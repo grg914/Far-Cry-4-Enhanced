@@ -28,8 +28,20 @@ class TestReport(unittest.TestCase):
         x["frames"][0]["inputs"][3]=desc(0,0,0)
         result=analyze(x,{sha})
         self.assertEqual(result["frames"][0]["geometry"],"missing")
+        self.assertEqual(result["frames"][0]["motion_scene_geometry"],"smaller_candidate")
         self.assertIsNotNone(result["constant_words"])
         self.assertFalse(result["activation_allowed"])
+    def test_partial_reflection_only(self):
+        x=report();x["constant_state"]=1;x["constant_sample"]=None
+        x["frames"][0]["match"]=2
+        x["frames"][0]["inputs"][1]=desc(0,0,0)
+        x["frames"][0]["inputs"][3]=desc(0,0,0)
+        result=analyze(x,set())
+        self.assertEqual(result["frames"][0]["geometry"],"missing")
+        self.assertEqual(result["frames"][0]["motion_scene_geometry"],"smaller_candidate")
+        self.assertFalse(result["activation_allowed"])
+        x["frames"][0]["inputs"][0]=desc(64,36)
+        self.assertEqual(analyze(x,set())["frames"][0]["motion_scene_geometry"],"inconsistent")
     def test_bad_sample(self):
         x = report(); x["constant_sample"]["hex"] = "ff"
         with self.assertRaises(ValueError): analyze(x, {SHA})

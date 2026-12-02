@@ -53,9 +53,48 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
        stats.drawsCandidate!=32||stats.observations!=32)return 13;
     return 0;
 }
+static constexpr char partialShader[]=R"(
+Texture2D<float4> MotionVectorTexture : register(t3);
+Texture2D<float4> OriginalSceneTexture : register(t7);
+float4 main(float4 pos:SV_Position):SV_Target {
+ return MotionVectorTexture.Load(int3(pos.xy,0))+OriginalSceneTexture.Load(int3(pos.xy,0));
+}
+)";
+static constexpr char ambiguousShader[]=R"(
+Texture2D<float4> MotionVectorTexture : register(t3);
+Texture2D<float4> MotionVectorsTexture : register(t4);
+Texture2D<float4> OriginalSceneTexture : register(t7);
+float4 main(float4 pos:SV_Position):SV_Target {
+ return MotionVectorTexture.Load(int3(pos.xy,0))+MotionVectorsTexture.Load(int3(pos.xy,0))+OriginalSceneTexture.Load(int3(pos.xy,0));
+}
+)";
+int runPartial(ID3D11Device* d,ID3D11DeviceContext* c){
+    auto make=[&](const char* text,SIZE_T n,ComPtr<ID3D11PixelShader>& ps){
+        ComPtr<ID3DBlob> code;
+        return SUCCEEDED(D3DCompile(text,n,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,code.GetAddressOf(),nullptr))&&
+            SUCCEEDED(d->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,ps.GetAddressOf()));
+    };
+    ComPtr<ID3D11PixelShader> partial,ambiguous;
+    if(!make(partialShader,sizeof(partialShader)-1,partial)||!make(ambiguousShader,sizeof(ambiguousShader)-1,ambiguous))return 20;
+    D3D11_TEXTURE2D_DESC desc{};desc.Width=64;desc.Height=32;desc.MipLevels=1;desc.ArraySize=1;
+    desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> motion,scene;ComPtr<ID3D11ShaderResourceView> mv,sv;
+    if(FAILED(d->CreateTexture2D(&desc,nullptr,motion.GetAddressOf()))||FAILED(d->CreateShaderResourceView(motion.Get(),nullptr,mv.GetAddressOf()))||
+       FAILED(d->CreateTexture2D(&desc,nullptr,scene.GetAddressOf()))||FAILED(d->CreateShaderResourceView(scene.Get(),nullptr,sv.GetAddressOf())))return 21;
+    auto m=mv.Get(),s=sv.Get();c->PSSetShaderResources(3,1,&m);c->PSSetShaderResources(7,1,&s);
+    c->PSSetShader(ambiguous.Get(),nullptr,0);c->Draw(0,0);if(observed)return 22;
+    c->PSSetShader(partial.Get(),nullptr,0);c->Draw(0,0);
+    if(observed!=1||last.matchKind!=FC4MatchReflection||last.constantBytes!=0||
+       last.width[0]!=64||last.width[2]!=64||last.width[1]||last.width[3]||last.width[4])return 23;
+    FC4ShaderStats stats{};if(!FC4ReadShaderStats(&stats)||stats.reflectionCreated!=1||stats.signatureCreated||stats.observations!=1)return 24;
+    FC4ConstantSample sample{};if(FC4ReadConstants(&sample))return 25;
+    return 0;
+}
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
     if(!FC4Start(d.Get(),c.Get(),report))return 11;
-    int result=run(d.Get(),c.Get());c->ClearState();if(!FC4Stop())return 12;return result;
+    int result=run(d.Get(),c.Get());c->ClearState();if(!FC4Stop())return 12;if(result)return result;
+    observed=0;last={};if(!FC4Start(d.Get(),c.Get(),report))return 26;
+    result=runPartial(d.Get(),c.Get());c->ClearState();if(!FC4Stop())return 27;return result;
 }

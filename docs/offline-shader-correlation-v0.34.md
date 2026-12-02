@@ -39,3 +39,7 @@ No original game code or shader bytecode is committed. Native activation
 must remain fail-closed until actual game resource and semantic evidence
 is available. A later integration validation may still be necessary,
 but no additional manual capture is required for this offline checkpoint.
+
+## Broadened diagnostic reflection
+
+The prior reports showed zero matching temporal binds, despite successful render-thread observation. The static inventory contains 53 motion-labelled candidates with alternative MotionVectorTexture/OriginalSceneTexture names. The diagnostic now accepts an unambiguous, single-sample Texture2D motion+scene pair even when history bindings are absent, using only descriptor reflection. Duplicate aliases, wrong resource types and multisampled inputs are rejected. Full-frame evidence remains missing for partial observations. No constant readback is enabled for reflection-only matches. The analyzer separately reports partial motion/scene geometry, never activation. WARP tests cover full and partial candidates and ambiguous aliases. This increases diagnostic coverage for a future distinct evidence collection; it does not establish actual game usage or require another identical capture now.

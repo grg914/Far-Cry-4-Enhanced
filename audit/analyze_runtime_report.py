@@ -48,9 +48,25 @@ def analyze(report, audited):
             geometry = "smaller_candidate"
         else:
             geometry = "other"
+        # Partial passes may reveal dimensions even without temporal history.
+        # This is descriptor evidence only, not a complete frame or usable DLSS input.
+        partial = (motion, scene, output)
+        if not all(x[0] and x[1] and x[2] for x in partial):
+            motion_scene = "missing"
+        elif any(x[2] != 1 for x in partial):
+            motion_scene = "multisampled"
+        elif motion[:2] != scene[:2]:
+            motion_scene = "inconsistent"
+        elif scene[:2] == output[:2]:
+            motion_scene = "native_size"
+        elif scene[0] < output[0] and scene[1] < output[1] and scene[0]*output[1] == scene[1]*output[0]:
+            motion_scene = "smaller_candidate"
+        else:
+            motion_scene = "other"
         summary.append({"sha256": sha, "audited_constant_layout": sha in audited,
                         "match": frame["match"], "scene": list(scene[:2]),
-                        "backbuffer": list(output[:2]), "geometry": geometry})
+                        "backbuffer": list(output[:2]), "geometry": geometry,
+                        "motion_scene_geometry": motion_scene})
     sample = report.get("constant_sample")
     decoded = None
     state = report.get("constant_state")

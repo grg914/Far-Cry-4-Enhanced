@@ -2,6 +2,7 @@
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
+#include <initializer_list>
 using Microsoft::WRL::ComPtr;
 namespace {
 int texture(ID3D11ShaderReflection* r,const char* name) noexcept {
@@ -10,20 +11,31 @@ int texture(ID3D11ShaderReflection* r,const char* name) noexcept {
     if(d.Type!=D3D_SIT_TEXTURE||d.Dimension!=D3D_SRV_DIMENSION_TEXTURE2D||d.BindCount!=1||d.BindPoint>=128)return -2;
     return static_cast<int>(d.BindPoint);
 }
+int uniqueTexture(ID3D11ShaderReflection* r,std::initializer_list<const char*> names) noexcept {
+    int found=-1;
+    for(auto name:names){
+        int slot=texture(r,name);
+        if(slot==-2||(slot>=0&&found>=0))return -2;
+        if(slot>=0)found=slot;
+    }
+    return found;
+}
 }
 bool reflectTemporalCandidate(const void* data,std::size_t size,fc4::TemporalSlots& out) noexcept {
     out={-1,-1,-1,-1,-1,-1};
     if(!data||size<32||size>16*1024*1024)return false;
     ComPtr<ID3D11ShaderReflection> r;
     if(FAILED(D3DReflect(data,size,__uuidof(ID3D11ShaderReflection),reinterpret_cast<void**>(r.GetAddressOf()))))return false;
-    int a=texture(r.Get(),"MotionVectorsTexture_TextureObject"),b=texture(r.Get(),"MotionVectorsTexture");
-    if(a==-2||b==-2||(a>=0&&b>=0))return false;
-    fc4::TemporalSlots s{a>=0?a:b,texture(r.Get(),"MotionVectorsHistoryTexture"),
-        texture(r.Get(),"SceneColorTexture"),texture(r.Get(),"SceneColorPreviousFrameTexture"),
+    // Static audit shows these alternative names in the original shader archive.
+    // A partial motion/scene pass is a diagnostic candidate, never DLSS evidence.
+    // Generic sampler names, MSAA, duplicate aliases and wrong types remain rejected.
+    fc4::TemporalSlots s{uniqueTexture(r.Get(),{"MotionVectorsTexture_TextureObject","MotionVectorsTexture","MotionVectorTexture"}),
+        texture(r.Get(),"MotionVectorsHistoryTexture"),
+        uniqueTexture(r.Get(),{"SceneColorTexture","OriginalSceneTexture"}),texture(r.Get(),"SceneColorPreviousFrameTexture"),
         texture(r.Get(),"SceneColorAccumulationTexture"),-1};
     int slots[]{s.motion,s.motionHistory,s.color,s.colorHistory,s.accumulation};
     for(unsigned i=0;i<5;++i) {
-        if(slots[i]<0){if(i<4||slots[i]!=-1)return false;continue;}
+        if(slots[i]<0){if(i==0||i==2||slots[i]!=-1)return false;continue;}
         for(unsigned j=0;j<i;++j)if(slots[j]==slots[i])return false;
     }
     D3D11_SHADER_INPUT_BIND_DESC cb{};
