@@ -1,3 +1,9 @@
+# Point d'arrêt : validation matérielle requise
+
+Suivre [le protocole de validation matérielle](docs/validation-materielle.md) et [ETAT_AVANCEMENT.txt](ETAT_AVANCEMENT.txt). Les composants contrôlés sont testés en CI ; le DLSS dans Far Cry 4 n'est pas activé. Ne pas confondre un test WARP avec un test RTX.
+
+---
+
 # v0.40 — collecte dynamique des matrices caméra
 
 Voir [le diagnostic v0.40](docs/diagnostic-session-v0.40.md) et [la passation](ETAT_AVANCEMENT.txt). Diagnostic uniquement ; aucun DLSS/HDR activé dans le jeu. Utiliser le kit complet d'une CI réussie.

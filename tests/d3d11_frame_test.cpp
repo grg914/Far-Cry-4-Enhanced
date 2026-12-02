@@ -199,5 +199,40 @@ int main(){
     // The mock wrote black to isolated output on failure; scene stays red.
     checkPixel(d.Get(),c.Get(),out.Get(),0);
     checkPixel(d.Get(),c.Get(),destination.Get(),0x3c00);
+    // A full overwrite cannot substitute a consumer with observable side
+    // effects or partial/conditional writes. Each rejected route is consumed
+    // and leaves the black native target intact.
+    failEval=false;
+    ComPtr<ID3D11Predicate> predicate;D3D11_QUERY_DESC pd{D3D11_QUERY_OCCLUSION_PREDICATE,0};
+    assert(SUCCEEDED(d->CreatePredicate(&pd,predicate.GetAddressOf())));
+    D3D11_BUFFER_DESC sb{};sb.ByteWidth=256;sb.BindFlags=D3D11_BIND_STREAM_OUTPUT;
+    ComPtr<ID3D11Buffer> stream;assert(SUCCEEDED(d->CreateBuffer(&sb,nullptr,stream.GetAddressOf())));
+    D3D11_TEXTURE2D_DESC ud{};ud.Width=192;ud.Height=108;ud.MipLevels=ud.ArraySize=ud.SampleDesc.Count=1;
+    ud.Format=DXGI_FORMAT_R32_UINT;ud.BindFlags=D3D11_BIND_UNORDERED_ACCESS;
+    ComPtr<ID3D11Texture2D> aux;ComPtr<ID3D11UnorderedAccessView> uav;
+    assert(SUCCEEDED(d->CreateTexture2D(&ud,nullptr,aux.GetAddressOf())));
+    assert(SUCCEEDED(d->CreateUnorderedAccessView(aux.Get(),nullptr,uav.GetAddressOf())));
+    D3D11_BLEND_DESC bd{};auto& b0=bd.RenderTarget[0];
+    b0.BlendEnable=TRUE;b0.SrcBlend=D3D11_BLEND_ONE;b0.DestBlend=D3D11_BLEND_ONE;b0.BlendOp=D3D11_BLEND_OP_ADD;
+    b0.SrcBlendAlpha=D3D11_BLEND_ONE;b0.DestBlendAlpha=D3D11_BLEND_ONE;b0.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+    b0.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+    ComPtr<ID3D11BlendState> blend;assert(SUCCEEDED(d->CreateBlendState(&bd,blend.GetAddressOf())));
+    D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;rd.ScissorEnable=TRUE;
+    ComPtr<ID3D11RasterizerState> raster;assert(SUCCEEDED(d->CreateRasterizerState(&rd,raster.GetAddressOf())));
+    for(UINT i=0;i<6;++i){
+        c->ClearState();c->ClearRenderTargetView(finalRtv.Get(),black);
+        f.index=6+i;f.constants.reset=sl::Boolean::eTrue;
+        assert(exec.stageHandoff(session,f,route).outcome==Outcome::ready);
+        c->OMSetRenderTargets(1,&targetView,nullptr);
+        c->PSSetShaderResources(3,1,&input);c->PSSetShader(consumer.Get(),nullptr,0);c->RSSetViewports(1,&vp);
+        if(i==0)c->SetPredication(predicate.Get(),TRUE);
+        if(i==1){auto* b=stream.Get();UINT offset=0;c->SOSetTargets(1,&b,&offset);}
+        if(i==2){auto* u=uav.Get();c->OMSetRenderTargetsAndUnorderedAccessViews(1,&targetView,nullptr,1,1,&u,nullptr);}
+        if(i==3)c->OMSetBlendState(blend.Get(),nullptr,~0u);
+        if(i==4)c->RSSetState(raster.Get());
+        if(i==5)c->OMSetBlendState(nullptr,nullptr,0);
+        assert(exec.publishHandoff(session,f.index,true,true).outcome==Outcome::missing_evidence&&!exec.handoffPending());
+        c->ClearState();checkPixel(d.Get(),c.Get(),final.Get(),0);
+    }
     assert(session.shutdown().outcome==Outcome::ready);
 }

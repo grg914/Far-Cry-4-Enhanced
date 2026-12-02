@@ -68,6 +68,7 @@ jobs:
             build-native/Release/warp_present_report_test.exe
             audit/game_preflight.py
             audit/analyze_runtime_report.py
+            audit/analyze_camera_samples.py
             audit/temporal-constants.json
             docs/diagnostic-preflight-v0.23.md
           if-no-files-found: error

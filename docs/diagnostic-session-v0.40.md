@@ -65,3 +65,7 @@ The analyzer also lists scene_geometry_links for ready perspective candidates wi
 ## Camera target identity lead
 
 The two-per-interval quota now distinguishes identical vertex shader digests used with different viewports; exact digest + viewport duplicates are still rejected. If the captured draw has a single full-extent mip-zero single-sample RTV, its canonical COM identity is retained until the first matching later accepted temporal scene SRV, Present or pause. DXGI backbuffers and unknown usage are excluded. The CSV adds scene_consumer_ordinal (0 when no match); the analyzer joins it to the exact observed temporal command and checks interval and extent. The result scene_identity_links is stronger than size matching but does not prove last writer, shader color encoding, main camera, or GPU execution. Multiple RTVs and intervening writes are not tracked. WARP uses distinct equal-size textures and an actual matching SRV, plus same-shader different viewport. Old sidecar headers remain supported. ABI changed; use a complete matched kit.
+
+## Next required step
+
+Follow [the hardware validation protocol](validation-materielle.md). Preserve the .camera.csv alongside the other logs. No further speculative engine activation before actual observations.

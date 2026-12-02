@@ -340,6 +340,43 @@ Reply D3DFrameExecutor::publishHandoff(Session& session,uint32_t index,bool nati
     ComPtr<ID3D11RenderTargetView> views[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
     unsigned n=0;for(unsigned i=0;i<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;++i){views[i].Attach(raw[i]);if(views[i])++n;}
     if(n!=1||!views[0]||depth)return reject(Outcome::invalid_resources,"handoff render targets");
+    // CopyResource is a full overwrite, not a draw. Reject observable
+    // side effects or conditional/partial writes before suppressing a consumer.
+    ComPtr<ID3D11Predicate> predicate;BOOL predicateValue=FALSE;
+    context_->GetPredication(predicate.GetAddressOf(),&predicateValue);
+    if(predicate)return reject(Outcome::missing_evidence,"handoff predication");
+    ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
+    context_->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+    bool streamOutput=false;
+    for(auto* b:so)if(b){streamOutput=true;b->Release();}
+    if(streamOutput)return reject(Outcome::missing_evidence,"handoff stream output");
+    ID3D11UnorderedAccessView* uavs[D3D11_1_UAV_SLOT_COUNT-1]{};
+    const UINT uavSlots=device_->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?
+        D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
+    context_->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,1,uavSlots-1,uavs);
+    bool omWrites=false;
+    for(UINT i=0;i<uavSlots-1;++i)if(uavs[i]){omWrites=true;uavs[i]->Release();}
+    if(omWrites)return reject(Outcome::missing_evidence,"handoff OM UAV");
+    ComPtr<ID3D11BlendState> blend;float factor[4]{};UINT mask=0;
+    context_->OMGetBlendState(blend.GetAddressOf(),factor,&mask);
+    if(!(mask&1))return reject(Outcome::missing_evidence,"handoff sample mask");
+    if(blend){
+        D3D11_BLEND_DESC bd{};blend->GetDesc(&bd);
+        if(bd.AlphaToCoverageEnable||bd.RenderTarget[0].BlendEnable||
+           bd.RenderTarget[0].RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL)
+            return reject(Outcome::missing_evidence,"handoff blend or write mask");
+        ComPtr<ID3D11BlendState1> blend1;
+        if(SUCCEEDED(blend.As(&blend1))){
+            D3D11_BLEND_DESC1 bd1{};blend1->GetDesc1(&bd1);
+            if(bd1.RenderTarget[0].LogicOpEnable)return reject(Outcome::missing_evidence,"handoff logic operation");
+        }
+    }
+    ComPtr<ID3D11RasterizerState> raster;context_->RSGetState(raster.GetAddressOf());
+    if(raster){
+        D3D11_RASTERIZER_DESC rd{};raster->GetDesc(&rd);
+        if(rd.ScissorEnable||rd.FillMode!=D3D11_FILL_SOLID)
+            return reject(Outcome::missing_evidence,"handoff scissor or wireframe");
+    }
     D3D11_RENDER_TARGET_VIEW_DESC tv{};views[0]->GetDesc(&tv);
     ComPtr<ID3D11Resource> target;views[0]->GetResource(target.GetAddressOf());
     if(!sameObject(target.Get(),p.destination.Get())||tv.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
