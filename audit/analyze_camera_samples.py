@@ -8,6 +8,18 @@ import struct
 COLUMNS=("sha256","command_ordinal","interval","slot","offset","storage","buffer_bytes",
          "first_constant","constant_count","state","viewport_x","viewport_y","viewport_w",
          "viewport_h","min_depth","max_depth","words_hex")
+EXTRA_NAMES=("inverse_projection","view_rotation_projection","previous_view_rotation_projection")
+EXTENDED_COLUMNS=COLUMNS+tuple(f"{prefix}_{suffix}" for prefix in ("inv","viewrot","previous") for suffix in ("offset","storage","words_hex"))
+def decode_matrix(words,storage):
+    if not re.fullmatch(r"[0-9a-f]{128}",words):raise ValueError("invalid matrix words")
+    v=[struct.unpack("<f",struct.pack("<I",int(words[i:i+8],16)))[0] for i in range(0,128,8)]
+    m=[v[i:i+4] for i in range(0,16,4)]
+    return transpose(m) if storage==3 else m
+def inverse_residual(a,b):
+    if not all(math.isfinite(v) for m in (a,b) for row in m for v in row):return None
+    # Check both multiplication orders; no inference of semantic use.
+    return max(abs(sum(x[i][k]*y[k][j] for k in range(4))-(i==j))
+               for x,y in ((a,b),(b,a)) for i in range(4) for j in range(4))
 def number(s,lo,hi):
     if not re.fullmatch(r"[0-9]{1,20}",s) or not lo<=int(s)<=hi:
         raise ValueError("invalid camera integer")
@@ -43,10 +55,11 @@ def analyze_camera_inventory(path,analysis):
     with path.open("rb") as f:raw=f.read(16385)
     if len(raw)>16384:raise ValueError("camera inventory too large")
     reader=csv.reader(io.StringIO(raw.decode("ascii"),newline=""),strict=True)
-    if tuple(next(reader,()))!=COLUMNS:raise ValueError("invalid camera header")
-    rows=[];last=0;last_interval=0;seen=set();counts={}
+    header=tuple(next(reader,()))
+    if header not in (COLUMNS,EXTENDED_COLUMNS):raise ValueError("invalid camera header")
+    rows=[];matrices=[];last=0;last_interval=0;seen=set();counts={}
     for r in reader:
-        if len(rows)>=8 or len(r)!=len(COLUMNS) or not re.fullmatch(r"[0-9a-f]{64}",r[0]):
+        if len(rows)>=8 or len(r)!=len(header) or not re.fullmatch(r"[0-9a-f]{64}",r[0]):
             raise ValueError("invalid camera row")
         sha=r[0];ordinal=number(r[1],1,2**64-1);interval=number(r[2],1,2**32-1)
         slot=number(r[3],0,13);offset=number(r[4],0,65472);storage=number(r[5],2,3)
@@ -63,18 +76,31 @@ def analyze_camera_inventory(path,analysis):
             raise ValueError("invalid camera viewport")
         if state==3 and not re.fullmatch(r"[0-9a-f]{128}",r[16]) or state!=3 and r[16]:
             raise ValueError("inconsistent camera readback")
-        hypotheses=[]
-        if state==3:
-            v=[struct.unpack("<f",struct.pack("<I",int(r[16][i:i+8],16)))[0] for i in range(0,128,8)]
-            matrix=[v[i:i+4] for i in range(0,16,4)]
-            if storage==3:matrix=transpose(matrix)
+        hypotheses=[];extra={};decoded={};ranges=[(offset,offset+64)]
+        matrix=decode_matrix(r[16],storage) if state==3 else None
+        if header==EXTENDED_COLUMNS:
+            for i,label in enumerate(EXTRA_NAMES):
+                off=number(r[17+i*3],0,65472);st=number(r[18+i*3],0,3);words=r[19+i*3]
+                if st==0:
+                    if off or words:raise ValueError("absent optional matrix has data")
+                    continue
+                if st not in (2,3) or off%16 or first*16+off+64>size or off+64>count*16 or any(off<b and a<off+64 for a,b in ranges):
+                    raise ValueError("invalid optional matrix range")
+                ranges.append((off,off+64))
+                if state==3:decoded[label]=decode_matrix(words,st)
+                elif words:raise ValueError("unready optional matrix has data")
+                extra[label]={"offset":off,"storage":st,"readback_ready":state==3}
+        if matrix is not None:
             for orientation,m in (("row_vector",matrix),("column_vector",transpose(matrix))):
                 result=candidate(m,vp)
                 if result is not None:hypotheses.append({"orientation":orientation,**result})
+        residual=inverse_residual(matrix,decoded["inverse_projection"]) if matrix is not None and "inverse_projection" in decoded else None
+        matrices.append(decoded)
         rows.append({"sha256":sha,"command_ordinal":ordinal,"interval":interval,
                      "slot":slot,"offset":offset,"storage":storage,"buffer_bytes":size,
                      "first_constant":first,"constant_count":count,"state":state,"viewport":vp,
-                     "projection_candidates":hypotheses,
+                     "projection_candidates":hypotheses,"optional_matrices":extra,
+                     "inverse_identity_max_error":residual,"inverse_consistent_candidate":residual is not None and residual<=1e-4,
                      "nearby_temporal_observations":[i for i,f in enumerate(analysis["frames"])
                          if f.get("presentation_interval")==interval and f.get("command_ordinal") is not None
                          and ordinal<=f["command_ordinal"]],"main_camera_verified":False})
@@ -90,5 +116,14 @@ def analyze_camera_inventory(path,analysis):
                     if 1e-4<max(map(abs,delta))<=1.0001:
                         leads.append({"first":i,"second":j,"orientation":x["orientation"],"relative_offset_pixels":delta,
                                       "absolute_jitter_verified":False})
-    return {"samples":rows,"relative_jitter_leads":leads,"main_camera_verified":False,
+    continuity=[]
+    for j,b in enumerate(rows):
+        for i,a in enumerate(rows[:j]):
+            if b["interval"]!=a["interval"]+1 or any(a[k]!=b[k] for k in ("sha256","slot","offset","storage","viewport")):continue
+            x=matrices[i].get("view_rotation_projection");y=matrices[j].get("previous_view_rotation_projection")
+            if x is None or y is None or not all(math.isfinite(v) for m in (x,y) for row in m for v in row):continue
+            error=max(abs(u-v) for ar,br in zip(x,y) for u,v in zip(ar,br))
+            continuity.append({"first":i,"second":j,"max_element_error":error,"consistent_candidate":error<=1e-5,
+                               "engine_frame_identity_verified":False})
+    return {"samples":rows,"relative_jitter_leads":leads,"view_rotation_continuity_leads":continuity,"main_camera_verified":False,
             "same_frame_provenance_verified":False,"activation_allowed":False}

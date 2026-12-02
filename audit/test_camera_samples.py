@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import struct
-from analyze_camera_samples import COLUMNS,analyze_camera_inventory
+from analyze_camera_samples import COLUMNS,EXTENDED_COLUMNS,analyze_camera_inventory
 
 def row(ordinal=10,interval=1,shift=0.,state=3,storage=2):
     # Synthetic row-vector projection, near=1 far=100, viewport=160x90.
@@ -33,6 +33,23 @@ class CameraSamplesTests(unittest.TestCase):
             for lines in (row()+"\n"+row(20),row()[:-1],row(20,2)+"\n"+row(10,1)):
                 p.write_text(",".join(COLUMNS)+"\n"+lines+"\n")
                 with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
+    def test_optional_matrix_inverse_and_continuity(self):
+        def hexwords(values):
+            return "".join(f"{struct.unpack('<I',struct.pack('<f',x))[0]:08x}" for x in values)
+        identity=[float(i%5==0) for i in range(16)]
+        inverse=[1/1.125,0,0,0,0,.5,0,0,0,0,0,-.99,0,0,1,1]
+        def extended(ordinal,interval):
+            fields=row(ordinal,interval).split(",");fields[6]="272";fields[8]="17"
+            return ",".join(fields+["80","2",hexwords(inverse),"144","2",hexwords(identity),"208","2",hexwords(identity)])
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/"report.camera.csv"
+            p.write_text(",".join(EXTENDED_COLUMNS)+"\n"+extended(10,1)+"\n"+extended(20,2)+"\n")
+            result=analyze_camera_inventory(p,{"frames":[]})
+            self.assertTrue(result["samples"][0]["inverse_consistent_candidate"])
+            self.assertTrue(result["view_rotation_continuity_leads"][0]["consistent_candidate"])
+            self.assertFalse(result["activation_allowed"])
+            p.write_text(",".join(EXTENDED_COLUMNS)+"\n"+extended(10,1).replace(",80,2,",",16,2,")+"\n")
+            with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))

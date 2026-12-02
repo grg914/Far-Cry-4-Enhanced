@@ -18,12 +18,27 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
        bd.BindCount!=1||bd.BindPoint>=D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT)return false;
     auto* cb=r->GetConstantBufferByName(provider);D3D11_SHADER_BUFFER_DESC desc{};
     if(!cb||FAILED(cb->GetDesc(&desc))||desc.Type!=D3D_CT_CBUFFER||desc.Size<64||desc.Size>65536)return false;
-    auto* var=cb->GetVariableByName("ProjectionMatrix");D3D11_SHADER_VARIABLE_DESC vd{};
-    if(!var||FAILED(var->GetDesc(&vd))||vd.Size!=64||vd.StartOffset%16||vd.StartOffset>desc.Size-64||!(vd.uFlags&D3D_SVF_USED))return false;
-    auto* type=var->GetType();D3D11_SHADER_TYPE_DESC td{};
-    if(!type||FAILED(type->GetDesc(&td))||td.Type!=D3D_SVT_FLOAT||td.Rows!=4||td.Columns!=4||td.Elements||td.Members||
-       (td.Class!=D3D_SVC_MATRIX_ROWS&&td.Class!=D3D_SVC_MATRIX_COLUMNS))return false;
-    out={bd.BindPoint,vd.StartOffset,td.Class==D3D_SVC_MATRIX_ROWS?2u:3u,desc.Size};return true;
+    // Capture only explicitly named, used 4x4 float variables. Optional
+    // variables must have independent valid reflected ranges; never guess offsets.
+    auto field=[&](const char* name,UINT& offset,UINT& storage){
+        auto* var=cb->GetVariableByName(name);D3D11_SHADER_VARIABLE_DESC vd{};
+        if(!var||FAILED(var->GetDesc(&vd))||vd.Size!=64||vd.StartOffset%16||vd.StartOffset>desc.Size-64||!(vd.uFlags&D3D_SVF_USED))return false;
+        auto* type=var->GetType();D3D11_SHADER_TYPE_DESC td{};
+        if(!type||FAILED(type->GetDesc(&td))||td.Type!=D3D_SVT_FLOAT||td.Rows!=4||td.Columns!=4||td.Elements||td.Members||
+           (td.Class!=D3D_SVC_MATRIX_ROWS&&td.Class!=D3D_SVC_MATRIX_COLUMNS))return false;
+        offset=vd.StartOffset;storage=td.Class==D3D_SVC_MATRIX_ROWS?2u:3u;return true;
+    };
+    CameraLayout proposed{};proposed.slot=bd.BindPoint;proposed.bytes=desc.Size;
+    if(!field("ProjectionMatrix",proposed.offset,proposed.storage))return false;
+    const char* names[]{"InvProjectionMatrix","ViewRotProjectionMatrix","ViewRotProjectionMatrix_Previous"};
+    for(unsigned i=0;i<3;++i){
+        UINT off=0,storage=0;if(!field(names[i],off,storage))continue;
+        auto overlaps=[&](UINT x){return off<x+64&&x<off+64;};
+        if(overlaps(proposed.offset))return false;
+        for(unsigned j=0;j<i;++j)if(proposed.extraStorage[j]&&overlaps(proposed.extraOffset[j]))return false;
+        proposed.extraOffset[i]=off;proposed.extraStorage[i]=storage;
+    }
+    out=proposed;return true;
 }
 void CameraCapture::registerShader(ID3D11VertexShader* shader,CameraLayout layout,const Digest& digest) noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -71,6 +86,8 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     auto& row=sample.row;std::memcpy(row.sha256,digest.data(),65);
     row.commandOrdinal=ordinal;row.interval=interval_;row.slot=layout.slot;row.offset=layout.offset;row.storage=layout.storage;
     row.bufferBytes=desc.ByteWidth;row.firstConstant=first;row.constantCount=range;row.state=FC4ConstantsFailed;
+    std::memcpy(row.extraOffset,layout.extraOffset,sizeof(row.extraOffset));
+    std::memcpy(row.extraStorage,layout.extraStorage,sizeof(row.extraStorage));
     row.viewport[0]=vp.TopLeftX;row.viewport[1]=vp.TopLeftY;row.viewport[2]=vp.Width;row.viewport[3]=vp.Height;
     row.viewport[4]=vp.MinDepth;row.viewport[5]=vp.MaxDepth;
     ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
@@ -94,6 +111,8 @@ void CameraCapture::poll() noexcept {
         if(FAILED(hr))s.row.state=FC4ConstantsFailed;
         else{
             std::memcpy(s.row.words,static_cast<const unsigned char*>(map.pData)+size_t(s.row.firstConstant)*16+s.row.offset,64);
+            for(unsigned j=0;j<3;++j)if(s.row.extraStorage[j])
+                std::memcpy(s.row.extraWords[j],static_cast<const unsigned char*>(map.pData)+size_t(s.row.firstConstant)*16+s.row.extraOffset[j],64);
             context_->Unmap(s.staging.Get(),0);s.row.state=FC4ConstantsReady;
         }
         s.staging.Reset();s.event.Reset();
@@ -108,7 +127,7 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
         std::wstring dest(path);
         if(dest.size()<4||dest.size()>1000||dest[1]!=L':'||dest[2]!=L'\\')return E_INVALIDARG;
         dest+=L".camera.csv";poll();
-        std::string data="sha256,command_ordinal,interval,slot,offset,storage,buffer_bytes,first_constant,constant_count,state,viewport_x,viewport_y,viewport_w,viewport_h,min_depth,max_depth,words_hex\n";
+        std::string data="sha256,command_ordinal,interval,slot,offset,storage,buffer_bytes,first_constant,constant_count,state,viewport_x,viewport_y,viewport_w,viewport_h,min_depth,max_depth,words_hex,inv_offset,inv_storage,inv_words_hex,viewrot_offset,viewrot_storage,viewrot_words_hex,previous_offset,previous_storage,previous_words_hex\n";
         for(UINT i=0;i<count_;++i){
             const auto& r=samples_[i].row;char line[512]{};
             int n=std::snprintf(line,sizeof(line),"%s,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,",
@@ -117,6 +136,12 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
             if(n<=0||n>=sizeof(line))return E_FAIL;
             data.append(line,n);
             if(r.state==FC4ConstantsReady)for(UINT word:r.words){char hex[9]{};std::snprintf(hex,sizeof(hex),"%08x",word);data+=hex;}
+            for(unsigned j=0;j<3;++j){
+                data+=',';data+=std::to_string(r.extraOffset[j]);data+=',';data+=std::to_string(r.extraStorage[j]);data+=',';
+                if(r.state==FC4ConstantsReady&&r.extraStorage[j])for(UINT word:r.extraWords[j]){
+                    char hex[9]{};std::snprintf(hex,sizeof(hex),"%08x",word);data+=hex;
+                }
+            }
             data+='\n';
         }
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);

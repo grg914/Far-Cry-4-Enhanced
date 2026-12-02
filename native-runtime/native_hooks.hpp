@@ -109,13 +109,16 @@ extern "C" FC4_API BOOL WINAPI FC4EnablePresentObserver(FC4PresentSink) noexcept
 extern "C" FC4_API BOOL WINAPI FC4PresentWatching() noexcept;
 // One explicit diagnostic capture, exact audited signature and 112-byte buffer only.
 // Arm before the bounded draw budget is exhausted. Poll outside a draw, owner thread.
-// Explicit opt-in, at most eight projection-only vertex-buffer samples.
+// Explicit opt-in, at most eight vertex-buffer samples of named matrices.
 struct FC4CameraSample {
     char sha256[65];
     UINT64 commandOrdinal;
     UINT interval,slot,offset,storage,bufferBytes,firstConstant,constantCount,state;
     float viewport[6];
     UINT words[16]; // IEEE-754 binary32 raw words, only if state==FC4ConstantsReady
+    // Optional inverse projection, current and previous view-rotation projection.
+    // Storage 0 = absent, 2/3 = reflected row/column layout.
+    UINT extraOffset[3],extraStorage[3],extraWords[3][16];
 };
 extern "C" FC4_API HRESULT WINAPI FC4ArmCamera() noexcept;
 extern "C" FC4_API UINT WINAPI FC4CameraSampleCount() noexcept;

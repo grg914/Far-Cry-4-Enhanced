@@ -5,7 +5,10 @@
 #include <array>
 #include <mutex>
 namespace fc4native {
-struct CameraLayout {UINT slot{},offset{},storage{},bytes{};};
+struct CameraLayout {
+    UINT slot{},offset{},storage{},bytes{};
+    UINT extraOffset[3]{},extraStorage[3]{};
+};
 bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
 // Registry is populated at shader creation; capture methods are owner-thread only.
 class CameraCapture {
