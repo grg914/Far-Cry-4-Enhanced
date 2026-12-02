@@ -24,4 +24,32 @@ int main(){
     camera.previousWorldToView[3].x=2;raw.currentToPrev[3]=2;c.storage=MatrixStorage::columnMajor;
     assert(convertDuniaTemporal(raw,c,camera,64,36,out));
     c.storage=MatrixStorage::rowMajor;assert(!convertDuniaTemporal(raw,c,camera,64,36,out));
+
+    // Explicit synthetic evidence: never claim these are the real engine's conventions.
+    camera={id,id,id,id};raw.currentToPrev[3]=0;
+    c.storage=MatrixStorage::rowMajor;c.jitterUnits=JitterUnits::pixels;c.jitterYDown=true;
+    raw.jitter[0]=.25f;raw.jitter[1]=-.125f;
+    DuniaFrameEvidence e{};e.renderWidth=64;e.renderHeight=36;e.outputWidth=96;e.outputHeight=54;
+    e.sceneUnits=SceneSizeUnits::pixels;e.motionUnits=MotionUnits::render_pixels;
+    e.position={0,0,0};e.up={0,1,0};e.right={1,0,0};e.forward={0,0,1};
+    e.nearPlane=.1f;e.farPlane=1000;e.verticalFov=1;e.aspect=16.f/9;
+    e.depthInverted=e.motionDilated=e.motionJittered=sl::Boolean::eFalse;
+    e.cameraMotionIncluded=e.reset=sl::Boolean::eTrue;e.previousMinusCurrent=e.motionYDown=true;
+    e.frame=e.temporalFrame=e.cameraFrame=e.colorFrame=e.depthFrame=e.motionFrame=17;
+    using A=TemporalAssembly;
+    out.jitterOffset={9,9};assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::missingEvidence&&out.jitterOffset.x==9);
+    e.sceneVerified=e.cameraVerified=e.depthVerified=e.motionVerified=e.sameFrameVerified=true;
+    assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::ready);
+    assert(out.mvecScale.x==1.f/64&&out.mvecScale.y==1.f/36&&out.cameraNear==.1f&&out.reset==sl::Boolean::eTrue&&out.jitterOffset.x==.25f);
+    auto bad=e;bad.depthFrame=16;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::frameMismatch);
+    bad=e;bad.outputWidth=100;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::geometryMismatch);
+    bad=e;bad.forward=bad.up;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidCamera);
+    bad=e;bad.cameraMotionIncluded=sl::Boolean::eFalse;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidMotionDepth);
+    bad=e;bad.motionUnits=static_cast<MotionUnits>(99);assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidMotionDepth);
+    raw.sceneSize[0]=65;assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::geometryMismatch);raw.sceneSize[0]=64;
+    raw.jitter[0]=.6f;assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::invalidTemporal&&out.jitterOffset.x==.25f);raw.jitter[0]=.25f;
+    c.storage=static_cast<MatrixStorage>(99);assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::invalidTemporal);c.storage=MatrixStorage::rowMajor;
+    e.sceneUnits=SceneSizeUnits::reciprocalPixels;raw.sceneSize[0]=1.f/64;raw.sceneSize[1]=1.f/36;
+    e.motionUnits=MotionUnits::ndc;e.motionYDown=false;e.previousMinusCurrent=false;
+    assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::ready&&out.mvecScale.x==-.5f&&out.mvecScale.y==.5f);
 }

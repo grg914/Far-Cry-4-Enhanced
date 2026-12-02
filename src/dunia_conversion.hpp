@@ -15,4 +15,25 @@ struct DuniaConvention {
 // matrix and jitter fields on success; other SL constants remain host-owned.
 bool convertDuniaTemporal(const DuniaTemporalRaw&,const DuniaConvention&,const CameraTransforms&,
     uint32_t width,uint32_t height,sl::Constants&) noexcept;
+
+// Scene size components are not established by reflection alone.
+enum class SceneSizeUnits { unknown, pixels, reciprocalPixels };
+struct DuniaFrameEvidence {
+    uint32_t frame{}, temporalFrame{}, cameraFrame{}, colorFrame{}, depthFrame{}, motionFrame{};
+    uint32_t renderWidth{},renderHeight{},outputWidth{},outputHeight{};
+    SceneSizeUnits sceneUnits{}; unsigned sceneX{},sceneY{1};
+    MotionUnits motionUnits{MotionUnits::normalized};
+    bool sceneVerified{},cameraVerified{},depthVerified{},motionVerified{},sameFrameVerified{};
+    bool previousMinusCurrent{},motionYDown{};
+    sl::float3 position{},up{},right{},forward{};
+    float nearPlane{},farPlane{},verticalFov{},aspect{};
+    sl::Boolean depthInverted{sl::Boolean::eInvalid},cameraMotionIncluded{sl::Boolean::eInvalid},
+        motionDilated{sl::Boolean::eInvalid},motionJittered{sl::Boolean::eInvalid},reset{sl::Boolean::eInvalid};
+    float motionInvalidValue{sl::INVALID_FLOAT};
+};
+enum class TemporalAssembly { ready, missingEvidence, frameMismatch, geometryMismatch, invalidCamera, invalidMotionDepth, invalidTemporal };
+// Transactional, explicit perspective/2D-motion path. No inferred conventions,
+// GPU work, resource binding or activation. Out is unchanged on every rejection.
+TemporalAssembly assembleDuniaFrameConstants(const DuniaTemporalRaw&,const DuniaConvention&,const CameraTransforms&,
+    const DuniaFrameEvidence&,sl::Constants&) noexcept;
 }

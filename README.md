@@ -1,3 +1,9 @@
+# Temporal frame assembly update
+
+See [Dunia frame evidence contract](docs/dunia-frame-assembly.md). Synthetic validation only; real resource provenance remains unverified.
+
+---
+
 # DLSS controlled-host mode update
 
 See [DLSS mode lifecycle](docs/streamline-modes.md) and [resize lifecycle](docs/streamline-resize.md). Quality K/M, Balanced K and Performance M are selectable requests. No automatic game activation. Check CI.
