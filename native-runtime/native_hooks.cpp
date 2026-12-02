@@ -31,7 +31,7 @@ const fc4::TemporalSlots* identify(const void* bytes,SIZE_T size) noexcept {
     for (size_t i=0;i<hash.size();++i) {hex[i*2]=digits[hash[i]>>4];hex[i*2+1]=digits[hash[i]&15];}
     return fc4::findTemporalShader(std::string_view(hex.data(),hex.size()));
 }
-HRESULT STDMETHODCALLTYPE create(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11PixelShader** out) noexcept {
+HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11PixelShader** out) noexcept {
     const auto hr=origCreate(d,bytes,size,l,out);
     if (active.load() && d==device.Get() && SUCCEEDED(hr) && out && *out) {
         ++created;
@@ -44,7 +44,7 @@ HRESULT STDMETHODCALLTYPE create(ID3D11Device* d,const void* bytes,SIZE_T size,I
     return hr;
 }
 bool onOwner(ID3D11DeviceContext* c) noexcept {return active.load() && c==context.Get() && GetCurrentThreadId()==owner;}
-void STDMETHODCALLTYPE bind(ID3D11DeviceContext* c,ID3D11PixelShader* s,ID3D11ClassInstance* const* instances,UINT count) noexcept {
+void STDMETHODCALLTYPE hookPSSetShader(ID3D11DeviceContext* c,ID3D11PixelShader* s,ID3D11ClassInstance* const* instances,UINT count) noexcept {
     origBind(c,s,instances,count);
     if (!onOwner(c) || !gate.remaining()) return;
     bound={};
@@ -71,8 +71,8 @@ void observe(ID3D11DeviceContext* c) noexcept {
     if(s.constants>=0){ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(static_cast<UINT>(s.constants),1,cb.GetAddressOf());if(cb){D3D11_BUFFER_DESC d{};cb->GetDesc(&d);o.constantBytes=d.ByteWidth;}}
     sink(&o);
 }
-void STDMETHODCALLTYPE draw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {observe(c);origDraw(c,n,start);}
-void STDMETHODCALLTYPE indexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {observe(c);origIndexed(c,n,start,base);}
+void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {observe(c);origDraw(c,n,start);}
+void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {observe(c);origIndexed(c,n,start,base);}
 // Lifecycle calls require exclusive ownership and no concurrent D3D work.
 bool cleanup() noexcept {
     active=false;
@@ -91,7 +91,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12]};
-    const void* hooks[]{reinterpret_cast<void*>(&create),reinterpret_cast<void*>(&bind),reinterpret_cast<void*>(&draw),reinterpret_cast<void*>(&indexed)};
+    const void* hooks[]{reinterpret_cast<void*>(&hookCreatePixelShader),reinterpret_cast<void*>(&hookPSSetShader),reinterpret_cast<void*>(&hookDraw),reinterpret_cast<void*>(&hookDrawIndexed)};
     void** originals[]{reinterpret_cast<void**>(&origCreate),reinterpret_cast<void**>(&origBind),reinterpret_cast<void**>(&origDraw),reinterpret_cast<void**>(&origIndexed)};
     for(unsigned i=0;i<targets.size();++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
     for(auto target:targets)if(MH_QueueEnableHook(target)!=MH_OK){cleanup();return FALSE;}
