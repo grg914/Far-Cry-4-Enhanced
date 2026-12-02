@@ -38,6 +38,8 @@ extern "C" FC4_API UINT WINAPI FC4CreatedShaders() noexcept;
 extern "C" FC4_API BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept;
 // Opt-in factory interception in an existing, quiescent owner-thread session.
 // Captures the first successful legacy CreateSwapChain for the observed device.
+// Cross-thread factory creation is accepted only for non-SINGLETHREADED devices.
+// Context access and report callbacks remain restricted to the original owner.
 // Retains the chain until FC4Stop; no retained backbuffer or view references.
 extern "C" FC4_API BOOL WINAPI FC4WatchFactory(IDXGIFactory*) noexcept;
 // Explicit owner-thread query; refreshes the actual backbuffer after a resize.

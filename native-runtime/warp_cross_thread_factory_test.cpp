@@ -1,0 +1,38 @@
+#include "native_hooks.hpp"
+#include <wrl/client.h>
+#include <thread>
+#include <atomic>
+using Microsoft::WRL::ComPtr;
+void WINAPI discard(const FC4Observation*) noexcept {}
+std::atomic<unsigned> callbacks{0};
+void WINAPI presented() noexcept {++callbacks;}
+int main(){
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
+    if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
+    ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory> f;
+    if(FAILED(d.As(&dx))||FAILED(dx->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(f.GetAddressOf()))))return 2;
+    if(!FC4Start(d.Get(),c.Get(),discard)||!FC4EnablePresentObserver(presented)||!FC4WatchFactory(f.Get()))return 3;
+    int workerResult=0;
+    std::thread worker([&]{
+        HWND w=CreateWindowExW(0,L"STATIC",L"FC4 cross-thread factory",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,128,128,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(!w){workerResult=4;return;}
+        DXGI_SWAP_CHAIN_DESC desc{};desc.BufferDesc.Width=64;desc.BufferDesc.Height=64;
+        desc.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;
+        desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=1;
+        desc.OutputWindow=w;desc.Windowed=TRUE;desc.SwapEffect=DXGI_SWAP_EFFECT_DISCARD;
+        ComPtr<IDXGISwapChain> chain;
+        if(FAILED(f->CreateSwapChain(d.Get(),&desc,chain.GetAddressOf()))||!chain)workerResult=5;
+        else {
+            if(chain->Present(0,0)!=S_OK)workerResult=6;
+            // No callback or immediate context access on the foreign thread.
+            if(callbacks.load()!=0||FC4PresentWatching())workerResult=7;
+        }
+        chain.Reset();DestroyWindow(w);
+    });
+    worker.join();
+    int result=workerResult;
+    if(!result&&!FC4PresentWatching())result=8;
+    if(!result&&callbacks.load()!=0)result=9;
+    c->ClearState();if(!FC4Stop())return 10;
+    return result;
+}
