@@ -157,6 +157,7 @@ def run_phase(folder,report,frames,name,ask=input):
             result["observations"]=analysis["observations"]
             result["evidence_summary"]=analysis["evidence_summary"]
             result["trace_event_count"]=(analysis.get("pass_trace") or {}).get("event_count",0)
+            result["discovery_event_count"]=(analysis.get("discovery_trace") or {}).get("event_count",0)
             result["camera_inventory_present"]=analysis.get("camera_inventory") is not None
         except (ValueError,KeyError,TypeError,OSError) as e:result["analysis_error"]=type(e).__name__
     if name in ("main_fov_175","main_ultra"):
@@ -230,6 +231,7 @@ def main():
     if os.name!="nt" or not a.confirm_experimental:p.error("Windows only; --confirm-experimental required")
     folder=a.bin.resolve(strict=True)
     os.environ["FC4_ENHANCED_FPS"]="1"
+    os.environ["FC4_ENHANCED_DISCOVERY_TRACE"]="1"
     if a.recover:
         ds.require_closed()
         recovery=json.loads((a.recover/"recovery.json").read_text(encoding="utf-8"))

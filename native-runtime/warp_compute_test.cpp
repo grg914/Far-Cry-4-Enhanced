@@ -137,6 +137,14 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     if(graph.event(2).segment!=2)return 42;
     graph.boundary();graph.capture(c,psHash,13,false);graph.boundary();graph.capture(c,psHash,14,false);
     if(graph.count()!=4||graph.enabled())return 43;
+    // Independent bounded discovery accepts a new full digest without
+    // changing the targeted trace gate or assigning it a semantic role.
+    fc4native::PassTrace discovery;std::array<char,65> novel{};novel.fill('a');novel[64]=0;
+    discovery.capture(c,novel,20,false);if(discovery.count())return 46;
+    for(unsigned i=0;i<40;++i)discovery.capture(c,novel,21+i,false,true);
+    if(discovery.count()!=32||discovery.discoveryEnabled())return 47;
+    discovery.boundary();discovery.capture(c,novel,100,false,true);
+    if(discovery.count()!=33||discovery.event(32).segment!=2)return 48;
     return 0;
 }
 int main(){

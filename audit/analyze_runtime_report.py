@@ -458,12 +458,12 @@ def analyze_compute_inventory(path, analysis):
             "submitted_shaders":sorted((v for v in by_digest.values() if v["dispatches"]),key=lambda v:(-v["dispatches"],v["sha256"])),
             "producer_links":linked,"inventory_completeness_verified":False,"activation_allowed":False}
 
-def analyze_pass_trace(path):
+def analyze_pass_trace(path,key='pass_trace'):
     """Only same-segment view identity; selected submissions, not actual reads/writes."""
     if not path.is_file():return None
     if path.stat().st_size>2000000:raise ValueError("active inventory too large")
     raw=json.loads(path.read_text(encoding="utf-8"))
-    trace=raw.get("pass_trace")
+    trace=raw.get(key)
     if trace is None:return None
     if not isinstance(trace,dict) or trace.get("schema")!=1:raise ValueError("invalid pass trace")
     events=trace.get("events");dropped=trace.get("identity_dropped")
@@ -514,6 +514,7 @@ def analyze_files(report_path, registry_folder):
     from analyze_camera_samples import analyze_camera_inventory
     result["camera_inventory"]=analyze_camera_inventory(report_path.with_name(report_path.name+".camera.csv"),result)
     result["pass_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"))
+    result["discovery_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"discovery_trace")
     return result
 
 def main():

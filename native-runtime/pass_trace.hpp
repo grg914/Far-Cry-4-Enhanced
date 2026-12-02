@@ -39,11 +39,12 @@ public:
         return false;
     }
     bool enabled() const noexcept {return segment_<=maxSegments&&count_<maxEvents;}
+    bool discoveryEnabled() const noexcept {return enabled()&&segmentEvents_<32;}
     unsigned count()const noexcept{return count_;}
     const Event& event(unsigned i)const noexcept{return events_[i];}
     void boundary() noexcept {
         for(auto& id:ids_)id.Reset();
-        idCount_=0;
+        idCount_=0;segmentEvents_=0;
         if(nonempty_){++segment_;nonempty_=false;}
     }
     void reset() noexcept {boundary();count_=0;segment_=1;dropped_=0;events_={};layouts_={};layoutCount_=0;}
@@ -68,9 +69,9 @@ public:
             if(j==96&&d.Name[j])row.truncated=true;
         }
     }
-    void capture(ID3D11DeviceContext* c,const std::array<char,65>& sha,UINT64 ordinal,bool compute) noexcept {
-        if(!enabled()||!c||!ordinal||!selected(std::string_view(sha.data(),64),compute))return;
-        auto& e=events_[count_++];e={};e.segment=segment_;e.ordinal=ordinal;e.compute=compute;e.sha=sha;nonempty_=true;
+    void capture(ID3D11DeviceContext* c,const std::array<char,65>& sha,UINT64 ordinal,bool compute,bool discovery=false) noexcept {
+        if(!enabled()||!c||!ordinal||!sha[0]||(discovery?!discoveryEnabled():!selected(std::string_view(sha.data(),64),compute)))return;
+        ++segmentEvents_;auto& e=events_[count_++];e={};e.segment=segment_;e.ordinal=ordinal;e.compute=compute;e.sha=sha;nonempty_=true;
         ID3D11ShaderResourceView* raw[16]{};
         if(compute)c->CSGetShaderResources(0,16,raw);else c->PSGetShaderResources(0,16,raw);
         for(UINT i=0;i<16;++i){
@@ -115,7 +116,7 @@ public:
 private:
     std::array<Unknown,maxIds> ids_{};
     std::array<Event,maxEvents> events_{};
-    unsigned idCount_{},count_{},segment_{1},dropped_{};bool nonempty_{};
+    unsigned idCount_{},count_{},segment_{1},dropped_{},segmentEvents_{};bool nonempty_{};
     std::array<Layout,12> layouts_{};unsigned layoutCount_{};
     template<class View> Binding binding(View* v,UINT slot,FC4TargetInfo desc) noexcept {
         if(!v||!desc.width||!desc.height||!desc.samples||!desc.format)return {};
