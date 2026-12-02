@@ -9,6 +9,7 @@
 #include <vector>
 #include <cstring>
 #include <string>
+#include <algorithm>
 using Microsoft::WRL::ComPtr;
 namespace {
 constexpr UINT width=1920,height=1080;
@@ -53,31 +54,41 @@ float half(UINT16 h) noexcept {
     const float v=exponent?std::ldexp(1.f+float(mantissa)/1024.f,int(exponent)-15):std::ldexp(float(mantissa),-24);
     return h&0x8000?-v:v;
 }
-bool inspect(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* src,ID3D11Texture2D* staging,UINT index){
+bool inspect(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* src,ID3D11Texture2D* staging,UINT index,UINT w,UINT h,float expectedEdge){
     c->CopyResource(staging,src);
     if(!waitGpu(d,c))return false;
     D3D11_MAPPED_SUBRESOURCE m{};
     if(FAILED(c->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m)))return false;
     bool finite=true;double left=0,right=0;UINT nl=0,nr=0;
-    for(UINT y=0;y<height;++y){
+    // Horizontal profile of the central band; avoids single-pixel noise.
+    std::vector<double> profile(w,0.);
+    for(UINT y=0;y<h;++y){
         auto* row=static_cast<const unsigned char*>(m.pData)+size_t(y)*m.RowPitch;
-        for(UINT x=0;x<width;++x){
+        for(UINT x=0;x<w;++x){
             UINT16 px[4];std::memcpy(px,row+x*8,8);
             for(unsigned k=0;k<3;++k)finite=finite&&std::isfinite(half(px[k]));
-            if(y>=height/4&&y<3*height/4){
-                if(x>=width/8&&x<width/4){left+=half(px[0]);++nl;}
-                if(x>=3*width/4&&x<7*width/8){right+=half(px[0]);++nr;}
+            if(y>=h/4&&y<3*h/4){
+                const auto red=half(px[0]);profile[x]+=red;
+                if(x>=w/8&&x<w/4){left+=red;++nl;}
+                if(x>=3*w/4&&x<7*w/8){right+=red;++nr;}
             }
         }
     }
     c->Unmap(staging,0);
     left/=nl;right/=nr;
-    std::printf("frame=%u finite_rgb=%s left_R=%.6f right_R=%.6f\n",index,finite?"yes":"no",left,right);
-    // Smoke only: detect unwritten output, uniform/black or reversed test pattern.
-    return finite&&std::isfinite(left)&&std::isfinite(right)&&right-left>0.05;
+    if(!finite||!std::isfinite(left)||!std::isfinite(right)||right-left<=0.05)return false;
+    const double mid=(left+right)*.5;
+    const UINT rows=3*h/4-h/4;
+    // Locate the moving edge by the first midpoint crossing in the central
+    // half of the output, not a claimed pixel-perfect quality comparison.
+    UINT crossing=w;
+    for(UINT x=w/4;x<3*w/4;++x)if(profile[x]/rows>=mid){crossing=x;break;}
+    const double measured=double(crossing)/w;
+    std::printf("frame=%u output=%ux%u finite_rgb=yes left_R=%.6f right_R=%.6f edge=%.5f expected=%.5f\n",index,w,h,left,right,measured,expectedEdge);
+    return crossing!=w&&std::abs(measured-expectedEdge)<=0.08;
 }
-bool constants(sl::Constants& k){
-    const float aspect=float(width)/height,nearPlane=.1f,farPlane=100.f,fov=1.f;
+bool constants(sl::Constants& k,UINT w,UINT h){
+    const float aspect=float(w)/h,nearPlane=.1f,farPlane=100.f,fov=1.f;
     const float ys=1.f/std::tan(fov/2),xs=ys/aspect,z=farPlane/(farPlane-nearPlane);
     fc4::CameraTransforms camera{};
     camera.viewToClip[0]={xs,0,0,0};camera.viewToClip[1]={0,ys,0,0};
@@ -87,16 +98,17 @@ bool constants(sl::Constants& k){
     if(!fc4::cameraMatrices(camera,k))return false;
     k.cameraPos={0,0,0};k.cameraUp={0,1,0};k.cameraRight={1,0,0};k.cameraFwd={0,0,1};
     k.cameraNear=nearPlane;k.cameraFar=farPlane;k.cameraFOV=fov;k.cameraAspectRatio=aspect;
-    // Static synthetic scene; no projection jitter is applied.
+    // Camera is static. Motion belongs to a translating planar surface.
+    // No projection jitter is applied.
     k.jitterOffset={0,0};k.mvecScale={1,1};k.cameraPinholeOffset={0,0};
     k.depthInverted=sl::Boolean::eFalse;k.cameraMotionIncluded=sl::Boolean::eTrue;
     k.motionVectors3D=k.motionVectorsDilated=k.motionVectorsJittered=k.orthographicProjection=sl::Boolean::eFalse;
     return true;
 }
-int run(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain){
-    FC4SlRenderSize size{};
-    if(!step("prepare",FC4SlPrepare(h,TRUE,TRUE,1,&size),h))return 7;
-    std::printf("render=%ux%u output=%ux%u\n",size.optimalWidth,size.optimalHeight,width,height);
+int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,
+             const FC4SlRenderSize& size,UINT w,UINT heightOut,UINT first,bool moving){
+    const UINT oh=heightOut;
+    std::printf("render=%ux%u output=%ux%u moving=%s\n",size.optimalWidth,size.optimalHeight,w,oh,moving?"yes":"no");
     Targets targets;auto& t=targets.t;
     if(!step("allocate",FC4SlCreateRenderTargets(h,&t),h))return 8;
     ComPtr<ID3D11Texture2D> destination,staging;
@@ -105,35 +117,56 @@ int run(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* ch
     desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     if(!step("readback allocation",d->CreateTexture2D(&desc,nullptr,staging.GetAddressOf())))return 9;
     const UINT rw=size.optimalWidth,rh=size.optimalHeight;
-    std::vector<UINT16> pattern(size_t(rw)*rh*4),poison(size_t(width)*height*4,sentinel);
-    for(UINT y=0;y<rh;++y)for(UINT x=0;x<rw;++x){
-        auto i=(size_t(y)*rw+x)*4;
-        pattern[i]=x<rw/2?0x3400:0x3c00; // 0.25 vs 1.0, linear HDR
-        pattern[i+1]=0x3800;pattern[i+2]=0x3400;pattern[i+3]=0x3c00;
-    }
-    sl::Constants k{};if(!constants(k))return 10;
+    std::vector<UINT16> pattern(size_t(rw)*rh*4),poison(size_t(w)*oh*4,sentinel);
+    sl::Constants k{};if(!constants(k,w,oh))return 10;
     FC4SlFrameInput f{};f.color=t.color;f.output=t.output;f.depth=t.depth;f.motion=t.motion;
     f.constants=&k;f.semanticsVerified=f.resolutionSeparated=f.hudSeparate=f.safeBoundary=f.hdr=f.autoExposure=TRUE;
     f.preExposure=1.f;
-    const float zero[4]{};const float z=100.f/(100.f-.1f)*(1.f-.1f/2.f);
+    const float z=100.f/(100.f-.1f)*(1.f-.1f/2.f);
+    UINT previousEdge=0;
     for(UINT i=0;i<8;++i){
+        // Shift a planar texture to the right by an integer number of render
+        // pixels. Current-to-previous normalized motion is negative.
+        const UINT edge=moving?(rw*3/8+i*(std::max)(1u,rw/32)):rw/2;
+        const bool reset=i==0||i==4;
+        const float velocity[4]{reset?0.f:(float(previousEdge)-float(edge))/float(rw),0,0,0};
+        previousEdge=edge;
+        for(UINT y=0;y<rh;++y)for(UINT x=0;x<rw;++x){
+            auto j=(size_t(y)*rw+x)*4;
+            pattern[j]=x<edge?0x3400:0x3c00;
+            pattern[j+1]=0x3800;pattern[j+2]=0x3400;pattern[j+3]=0x3c00;
+        }
         MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
         c->ClearState();
         c->UpdateSubresource(t.color,0,nullptr,pattern.data(),rw*8,0);
-        c->ClearRenderTargetView(t.motionRtv,zero);c->ClearDepthStencilView(t.depthDsv,D3D11_CLEAR_DEPTH,z,0);
-        c->UpdateSubresource(t.output,0,nullptr,poison.data(),width*8,0);
-        c->UpdateSubresource(destination.Get(),0,nullptr,poison.data(),width*8,0);
-        f.index=i;k.reset=(i==0||i==4)?sl::Boolean::eTrue:sl::Boolean::eFalse;
+        c->ClearRenderTargetView(t.motionRtv,velocity);c->ClearDepthStencilView(t.depthDsv,D3D11_CLEAR_DEPTH,z,0);
+        c->UpdateSubresource(t.output,0,nullptr,poison.data(),w*8,0);
+        c->UpdateSubresource(destination.Get(),0,nullptr,poison.data(),w*8,0);
+        f.index=first+i;k.reset=reset?sl::Boolean::eTrue:sl::Boolean::eFalse;
         if(!step("evaluate/publish",FC4SlEvaluateTo(h,c,&f,destination.Get()),h))return 11;
-        if(!inspect(d,c,destination.Get(),staging.Get(),i)){std::puts("FAIL: image/readback check");return 12;}
+        if(!inspect(d,c,destination.Get(),staging.Get(),f.index,w,oh,float(edge)/rw)){std::puts("FAIL: image/readback check");return 12;}
         ComPtr<ID3D11Texture2D> back;
         if(!step("backbuffer",chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()))))return 13;
         D3D11_TEXTURE2D_DESC b{};back->GetDesc(&b);
-        if(b.Width!=width||b.Height!=height||b.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||b.SampleDesc.Count!=1)return 13;
+        if(b.Width!=w||b.Height!=oh||b.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||b.SampleDesc.Count!=1)return 13;
         c->ClearState();c->CopyResource(back.Get(),destination.Get());back.Reset();
         if(!step("present",chain->Present(0,0),h))return 14;
     }
+    // Retire all work before the local resource bundle is destroyed.
+    c->ClearState();if(!waitGpu(d,c))return 16;
     return 0;
+}
+int run(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT mode){
+    FC4SlRenderSize size{};
+    if(!step("prepare",FC4SlPrepare(h,TRUE,TRUE,1,&size),h))return 7;
+    auto rc=sequence(h,d,c,chain,size,width,height,0,false);if(rc)return rc;
+    c->ClearState();if(!waitGpu(d,c))return 16;
+    if(!step("begin resize",FC4SlBeginResize(h,TRUE),h))return 19;
+    constexpr UINT newWidth=1280,newHeight=720;
+    if(!step("resize buffers",chain->ResizeBuffers(0,newWidth,newHeight,DXGI_FORMAT_UNKNOWN,0),h))return 20;
+    if(!step("finish resize",FC4SlFinishResizeMode(h,chain,mode,TRUE,TRUE,1,&size),h))return 21;
+    // Frame token indices remain globally monotonic across resize.
+    return sequence(h,d,c,chain,size,newWidth,newHeight,8,true);
 }
 }
 int wmain(int argc,wchar_t** argv){
@@ -170,7 +203,7 @@ int wmain(int argc,wchar_t** argv){
             if(!step("swapchain",factory->CreateSwapChain(d.Get(),&desc,chain.GetAddressOf())))return 6;
             auto* owned=chain.Detach();auto hr=FC4SlBindPresentation(h,&owned,TRUE);chain.Attach(owned);
             if(!step("upgrade swapchain",hr,h))return 6;
-            return run(h,d.Get(),c.Get(),chain.Get());
+            return run(h,d.Get(),c.Get(),chain.Get(),mode);
         }();
     }catch(...){std::puts("FAIL: host exception");rc=15;}
     if(c){c->ClearState();if(!waitGpu(d.Get(),c.Get())){
@@ -184,6 +217,6 @@ int wmain(int argc,wchar_t** argv){
     chain.Reset();c.Reset();d.Reset();adapter.Reset();factory.Reset();
     if(window)DestroyWindow(window);
     if(!step("close",FC4SlClose(h))){std::fflush(stdout);ExitProcess(18);}
-    std::puts(rc?"FAIL: hardware smoke did not complete":"PASS: eight real runtime evaluations, publication/readback and shutdown");
+    std::puts(rc?"FAIL: hardware smoke did not complete":"PASS: sixteen real runtime evaluations, moving edge, resize, publication/readback and shutdown");
     return rc;
 }
