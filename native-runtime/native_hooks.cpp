@@ -1,5 +1,6 @@
 #include "native_hooks.hpp"
 #include "gate.hpp"
+#include "startup_trace.hpp"
 #include "temporal_registry.hpp"
 #include "reflection.hpp"
 #include "hdr_dxgi.hpp"
@@ -13,6 +14,8 @@
 #include <mutex>
 using Microsoft::WRL::ComPtr;
 namespace {
+fc4native::StartupTrace trace;
+void note(unsigned id,const char* label,HRESULT hr=S_OK) noexcept {trace.event(L".hooks.log",id,label,hr);}
 using Create = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3D11ClassLinkage*,ID3D11PixelShader**);
 using Bind = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11PixelShader*,ID3D11ClassInstance* const*,UINT);
 using Draw = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT);
@@ -116,6 +119,8 @@ void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexce
 void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {observe(c);origIndexed(c,n,start,base);}
 HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** out) noexcept {
     const auto hr=origChain(f,d,desc,out);
+    note(0,"factory_create_called",hr);
+    if(active.load()&&GetCurrentThreadId()!=owner)note(1,"factory_thread_mismatch",E_FAIL);
     if(active.load()&&GetCurrentThreadId()==owner&&!watchedChain&&SUCCEEDED(hr)&&out&&*out&&d){
         ComPtr<IUnknown> expected,actual;
         if(SUCCEEDED(device.As(&expected))&&SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(actual.GetAddressOf())))&&expected.Get()==actual.Get())
@@ -125,6 +130,17 @@ HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_S
 }
 HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT flags) noexcept {
     const auto hr=origPresent(chain,interval,flags);
+    // Only log once per condition. Avoid per-frame locking after first event.
+    static std::atomic<unsigned> flagsSeen{0};
+    unsigned bits=1;
+    if(hr==S_OK&&!(flags&DXGI_PRESENT_TEST))bits|=2;
+    if(GetCurrentThreadId()!=owner)bits|=4;
+    if(chain!=watchedChain.Get())bits|=8;
+    const unsigned fresh=bits&~flagsSeen.fetch_or(bits,std::memory_order_relaxed);
+    if(fresh&1)note(2,"present_called",hr);
+    if(fresh&2)note(3,"present_success");
+    if(fresh&4)note(4,"present_thread_mismatch",E_FAIL);
+    if(fresh&8)note(5,"present_chain_mismatch",E_FAIL);
     if(hr==S_OK&&!(flags&DXGI_PRESENT_TEST)&&active.load()&&GetCurrentThreadId()==owner&&
        chain==watchedChain.Get()&&presentWatching&&presentSink)presentSink();
     return hr;
@@ -165,7 +181,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     for(unsigned i=0;i<4;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
     for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){cleanup();return FALSE;}
     if(MH_ApplyQueued()!=MH_OK){cleanup();return FALSE;}
-    active=true;return TRUE;
+    active=true;note(8,"draw_hooks_ready");return TRUE;
 }
 extern "C" BOOL WINAPI FC4Stop() noexcept {if(!initialized)return TRUE;if(GetCurrentThreadId()!=owner)return FALSE;return cleanup()?TRUE:FALSE;}
 extern "C" UINT WINAPI FC4CreatedShaders() noexcept {return created.load();}
@@ -208,7 +224,7 @@ extern "C" BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain* chain) noexcept {
     ComPtr<ID3D11Device> chainDevice;
     if(FAILED(chain->GetDevice(IID_PPV_ARGS(chainDevice.GetAddressOf())))||
        FAILED(chainDevice.As(&actual))||FAILED(device.As(&expected))||actual.Get()!=expected.Get())return FALSE;
-    watchedChain=chain;if(presentSink)installPresent();return TRUE;
+    watchedChain=chain;note(6,"swapchain_adopted");if(presentSink)note(7,"present_hook",installPresent()?S_OK:E_FAIL);return TRUE;
 }
 extern "C" BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo* out) noexcept {
     if(!out)return FALSE;

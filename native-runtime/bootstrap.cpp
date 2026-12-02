@@ -1,11 +1,14 @@
 #include "bootstrap.hpp"
 #include "report.hpp"
 #include "report_schedule.hpp"
+#include "startup_trace.hpp"
 #include <array>
 #include <atomic>
 #include <cwchar>
 #include <wrl/client.h>
 namespace {
+fc4native::StartupTrace trace;
+void note(unsigned id,const char* label,HRESULT hr=S_OK) noexcept {trace.event(L".bridge.log",id,label,hr);}
 using CreateDevice = decltype(&D3D11CreateDevice);
 using CreateSwap = decltype(&D3D11CreateDeviceAndSwapChain);
 // Process lifetime system module; no work in DllMain and no FreeLibrary race.
@@ -49,12 +52,13 @@ void WINAPI record(const FC4Observation* o) noexcept {
     }
 }
 void WINAPI afterPresent() noexcept {
+    static bool noted=false;if(!noted){noted=true;note(10,"owner_present");}
     if(!schedule.pending())return;
     if(waitingForMarker){
         if((markerPoll++%30)!=0)return;
         const DWORD attributes=GetFileAttributesW(markerPath);
         if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return;
-        waitingForMarker=false;
+        waitingForMarker=false;note(11,"marker_seen");
         if(captureRequested)FC4ArmConstants();
         FC4SetObservationEnabled(TRUE);
         return; // budget starts with the following presented frame
@@ -64,24 +68,29 @@ void WINAPI afterPresent() noexcept {
         FC4ConstantSample sample{};
         const bool ready=FC4ReadConstants(&sample)!=FALSE;
         reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr);
+        note(12,"report_write",reportResult);
         FC4SetObservationEnabled(FALSE);
     }
 }
 void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
-    if(FAILED(hr)||state.load()!=FC4Armed||!sameThread())return;
+    if(FAILED(hr)){note(3,"device_create_failed",hr);return;}
+    note(4,"device_create_success",hr);
+    if(state.load()!=FC4Armed){note(5,"not_armed",static_cast<HRESULT>(state.load()));return;}
+    if(!sameThread()){note(6,"attach_thread_mismatch",E_FAIL);return;}
     Microsoft::WRL::ComPtr<ID3D11Device> dev;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
     if(d&&*d)dev=*d;
     if(c&&*c)ctx=*c;
     if(!dev&&ctx)ctx->GetDevice(dev.GetAddressOf());
     if(dev&&!ctx)dev->GetImmediateContext(ctx.GetAddressOf());
-    if(!dev||!ctx)return;
+    if(!dev||!ctx){note(7,"missing_device_context",E_FAIL);return;}
     state=FC4Start(dev.Get(),ctx.Get(),record)?FC4Attached:FC4AttachFailed;
+    note(8,"attach_result",state.load()==FC4Attached?S_OK:E_FAIL);
     if(state.load()==FC4Attached){
         if(schedule.pending()){
             if(waitingForMarker)FC4SetObservationEnabled(FALSE);
             else if(captureRequested)FC4ArmConstants();
-            if(!FC4EnablePresentObserver(afterPresent))reportResult=E_FAIL;
+            if(!FC4EnablePresentObserver(afterPresent)){reportResult=E_FAIL;note(13,"observer_failed",E_FAIL);}
         }
         Microsoft::WRL::ComPtr<IDXGIDevice> dx;
         Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
@@ -89,11 +98,13 @@ void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
         if(SUCCEEDED(dev.As(&dx))&&SUCCEEDED(dx->GetAdapter(adapter.GetAddressOf()))&&
            SUCCEEDED(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf()))))
             factoryWatching=FC4WatchFactory(factory.Get())!=FALSE;
+        note(9,"factory_hook",factoryWatching?S_OK:E_FAIL);
     }
     // Never replace the D3D result or its output pointers with diagnostic status.
 }
 }
 extern "C" BOOL WINAPI FC4BridgeArm() noexcept {
+    note(1,"arm_called");
     if(state.load()!=FC4Idle) return FALSE;
     owner=GetCurrentThreadId();used=0;factoryWatching=false;schedule={};reportPath[0]=0;captureRequested=false;markerPath[0]=0;markerPoll=0;waitingForMarker=false;reportResult=E_PENDING;state=FC4Armed;return TRUE;
 }
@@ -122,15 +133,17 @@ extern "C" BOOL WINAPI FC4BridgeReadSwapChain(FC4SwapInfo* out) noexcept {
 }
 extern "C" HRESULT WINAPI FC4BridgeCreateDevice(IDXGIAdapter* a,D3D_DRIVER_TYPE t,HMODULE sw,UINT flags,
     const D3D_FEATURE_LEVEL* levels,UINT count,UINT sdk,ID3D11Device** d,D3D_FEATURE_LEVEL* level,ID3D11DeviceContext** c) noexcept {
+    note(0,"create_device_called");
     static const auto fn=resolve<CreateDevice>("D3D11CreateDevice");
-    if(!fn)return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    if(!fn){note(2,"system_export_missing",HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND));return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);}
     const auto hr=fn(a,t,sw,flags,levels,count,sdk,d,level,c);tryAttach(hr,d,c);return hr;
 }
 extern "C" HRESULT WINAPI FC4BridgeCreateDeviceAndSwapChain(IDXGIAdapter* a,D3D_DRIVER_TYPE t,HMODULE sw,UINT flags,
     const D3D_FEATURE_LEVEL* levels,UINT count,UINT sdk,const DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** chain,
     ID3D11Device** d,D3D_FEATURE_LEVEL* level,ID3D11DeviceContext** c) noexcept {
+    note(14,"create_device_swap_called");
     static const auto fn=resolve<CreateSwap>("D3D11CreateDeviceAndSwapChain");
-    if(!fn)return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+    if(!fn){note(2,"system_export_missing",HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND));return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);}
     const auto hr=fn(a,t,sw,flags,levels,count,sdk,desc,chain,d,level,c);
     tryAttach(hr,d,c);
     if(SUCCEEDED(hr)&&state.load()==FC4Attached&&sameThread()&&chain&&*chain)FC4AdoptSwapChain(*chain);
@@ -152,7 +165,7 @@ extern "C" HRESULT WINAPI FC4BridgeScheduleReport(const wchar_t* path,UINT deadl
     if(!sameThread()||state.load()!=FC4Armed||!path)return E_INVALIDARG;
     const auto len=std::wcslen(path);
     if(len<4||len>=std::size(reportPath)||path[1]!=L':'||path[2]!=L'\\'||!schedule.arm(deadline))return E_INVALIDARG;
-    std::wmemcpy(reportPath,path,len+1);captureRequested=capture!=FALSE;return S_OK;
+    std::wmemcpy(reportPath,path,len+1);captureRequested=capture!=FALSE;note(15,"report_scheduled");return S_OK;
 }
 extern "C" HRESULT WINAPI FC4BridgeReportResult() noexcept {
     return sameThread()?reportResult:E_INVALIDARG;

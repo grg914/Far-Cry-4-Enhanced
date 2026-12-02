@@ -99,6 +99,9 @@ def uninstall(folder):
         (folder/RECEIPT).unlink()
     return {"removed":removed,"retained":retained}
 
+def trace_paths(output):
+    return [output.with_name(output.name+s) for s in (".bridge.log",".hooks.log")]
+
 def marker_for(output):
     return output.with_name(output.name+".start")
 
@@ -129,6 +132,9 @@ def start_game(folder, output, frames, constants, manual=False):
     env=os.environ.copy()
     env.update(FC4_ENHANCED_DIAGNOSTICS="1",FC4_ENHANCED_REPORT=str(output),
                FC4_ENHANCED_REPORT_FRAMES=str(frames),FC4_ENHANCED_CONSTANTS="1" if constants else "0")
+    if any(t.exists() or t.is_symlink() or len(str(t))>=1024 for t in trace_paths(output)):
+        raise ValueError("trace path exists or too long; choose a new report name")
+    env["FC4_ENHANCED_TRACE"]=str(output)
     env.pop("FC4_ENHANCED_START_MARKER",None)
     if manual:
         marker=marker_for(output)
@@ -142,6 +148,7 @@ def launch(folder, output, frames, constants, manual=False):
     p=start_game(folder,output,frames,constants,manual)
     code=p.wait()
     return {"process_exit":code,"report":str(output),"report_exists":output.is_file(),
+            "startup_logs":[str(t) for t in trace_paths(output) if t.is_file()],
             "note":"An official launcher may restart the game without inheriting these variables. Close all game/launcher processes before uninstall."}
 
 def require_closed():
@@ -175,6 +182,7 @@ def guided(folder, kit, output, frames, *, ask=input):
         # The original process may have restarted via the official launcher.
         # Never infer that all game processes stopped from wait() alone.
         result["report_exists"]=output.is_file()
+        result["startup_logs"]=[str(t) for t in trace_paths(output) if t.is_file()]
         if result["report_exists"]:
             from analyze_runtime_report import analyze
             try:

@@ -27,6 +27,7 @@ int main(int argc,char**){
     wchar_t folder[MAX_PATH]{},path[MAX_PATH]{};
     if(!GetTempPathW(MAX_PATH,folder)||!GetTempFileNameW(folder,L"fc4",0,path))return 1;
     DeleteFileW(path);
+    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_TRACE",path))return 17;
     HWND window=CreateWindowExW(0,L"STATIC",L"FC4 Present report",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,128,128,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!window)return 2;
     if(!FC4BridgeArm()||FAILED(FC4BridgeScheduleReport(path,2,FALSE)))return 3;
@@ -39,5 +40,14 @@ int main(int argc,char**){
     auto hr=FC4BridgeCreateDeviceAndSwapChain(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&desc,chain.GetAddressOf(),d.GetAddressOf(),nullptr,c.GetAddressOf());
     int result=FAILED(hr)?11:run(chain.Get(),path,manual?marker.c_str():nullptr);
     if(c)c->ClearState();if(!FC4BridgeStop())return 12;
-    chain.Reset();DestroyWindow(window);DeleteFileW(path);if(manual)DeleteFileW(marker.c_str());return result;
+    chain.Reset();DestroyWindow(window);DeleteFileW(path);if(manual)DeleteFileW(marker.c_str());
+    for(const auto* suffix:{L".bridge.log",L".hooks.log"}){
+        const auto log=std::wstring(path)+suffix;
+        HANDLE f=CreateFileW(log.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(f==INVALID_HANDLE_VALUE)return 18;
+        char data[4096]{};DWORD count=0;BOOL ok=ReadFile(f,data,sizeof(data)-1,&count,nullptr);CloseHandle(f);
+        const std::string contents(data,count);
+        if(!ok||contents.find(suffix[1]==L'b'?"report_write":"present_success")==std::string::npos)return 19;
+    }
+    return result;
 }
