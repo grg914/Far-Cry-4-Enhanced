@@ -42,6 +42,22 @@ class TestReport(unittest.TestCase):
         self.assertFalse(result["activation_allowed"])
         x["frames"][0]["inputs"][0]=desc(64,36)
         self.assertEqual(analyze(x,set())["frames"][0]["motion_scene_geometry"],"inconsistent")
+    def test_txaa_usage(self):
+        x=report()
+        self.assertIsNone(analyze(x,{SHA})["txaa_usage"])
+        modes=[dict(mode=i,created=1,bindings=0,draw_episodes=0) for i in range(12)]
+        modes[5].update(bindings=4,draw_episodes=0)
+        modes[10].update(bindings=3,draw_episodes=2)
+        x["txaa_usage"]=dict(binding_budget=100000,binding_episodes=100000,registry_dropped=0,modes=modes)
+        u=analyze(x,{SHA})["txaa_usage"]
+        self.assertEqual(u["created_modes"],list(range(12)))
+        self.assertEqual(u["bound_modes"],[5,10])
+        self.assertEqual(u["draw_modes"],[10])
+        self.assertEqual(u["difference_draw_modes"],[10])
+        self.assertTrue(u["budget_exhausted"])
+        self.assertFalse(u["activation_allowed"])
+        modes[10]["draw_episodes"]=4
+        with self.assertRaises(ValueError):analyze(x,{SHA})
     def test_bad_sample(self):
         x = report(); x["constant_sample"]["hex"] = "ff"
         with self.assertRaises(ValueError): analyze(x, {SHA})

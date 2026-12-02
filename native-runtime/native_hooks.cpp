@@ -1,5 +1,6 @@
 #include "native_hooks.hpp"
 #include "gate.hpp"
+#include "txaa_usage.hpp"
 #include "startup_trace.hpp"
 #include "temporal_registry.hpp"
 #include "reflection.hpp"
@@ -56,6 +57,27 @@ ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
 struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; UINT kind{}; std::array<char,65> digest{}; };
 std::array<Entry,128> entries{}; std::mutex mutex;
+// Separate bounded registry: TXAA diagnostic shaders do not consume temporal
+// candidate slots. Retain identities to avoid pointer reuse false matches.
+struct TxaaEntry {ComPtr<ID3D11PixelShader> shader;int mode{-1};};
+std::array<TxaaEntry,128> txaaEntries{};
+std::array<UINT,12> txaaCreated{};
+UINT txaaDropped{};
+fc4native::TxaaUsage txaaUsage;
+ID3D11PixelShader* txaaBound{};
+int txaaModeFor(ID3D11PixelShader* shader) noexcept {
+    if(!shader)return -1;
+    std::lock_guard<std::mutex> lock(mutex);
+    for(const auto& e:txaaEntries)if(e.shader.Get()==shader)return e.mode;
+    return -1;
+}
+void selectTxaa(ID3D11PixelShader* shader) noexcept {
+    txaaBound=nullptr;
+    if(!txaaUsage.canBind())return;
+    const int mode=txaaModeFor(shader);
+    txaaUsage.bind(mode);
+    if(mode>=0)txaaBound=shader;
+}
 struct InventoryRow {std::array<char,65> sha{};UINT kind{},bytes{};};
 std::array<InventoryRow,4096> inventory{};
 UINT inventoryCount{},inventoryDropped{};
@@ -95,6 +117,16 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
             if(inventoryCount<inventory.size())inventory[inventoryCount++]={candidate.digest,candidate.kind,static_cast<UINT>(size)};
             else ++inventoryDropped;
         }
+        const int txaa=fc4native::txaaModeFromDigest(candidate.digest.data());
+        if(txaa>=0){
+            ++txaaCreated[txaa];
+            bool registered=false;
+            for(const auto& e:txaaEntries)if(e.shader.Get()==*out){registered=true;break;}
+            if(!registered){
+                for(auto& e:txaaEntries)if(!e.shader){e.shader=*out;e.mode=txaa;registered=true;break;}
+                if(!registered)++txaaDropped;
+            }
+        }
         if(matched){
             incrementCounter(candidate.kind==FC4MatchSignature?signatureCreated:reflectionCreated);
             for(auto& e:entries) if(e.shader.Get()==*out)return hr;
@@ -125,7 +157,9 @@ void STDMETHODCALLTYPE hookPSSetShader(ID3D11DeviceContext* c,ID3D11PixelShader*
     if(active.load())incrementCounter(c==context.Get()?bindsImmediate:bindsOther);
     if(!onOwner(c))return;
     incrementCounter(bindsSelected);
-    if(!observationEnabled||!gate.remaining())return;
+    if(!observationEnabled)return;
+    selectTxaa(s);
+    if(!gate.remaining())return;
     bound={};
     if(s) {std::lock_guard<std::mutex> lock(mutex);for(const auto& e:entries) if(e.shader.Get()==s){bound=e;break;}}
     if(bound.kind!=FC4MatchUnknown)incrementCounter(bindsMatched);
@@ -138,11 +172,19 @@ template<class View> FC4TargetInfo targetInfo(View* view,UINT format) noexcept {
     D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
     out={d.Width,d.Height,d.SampleDesc.Count,format};return out;
 }
-void observe(ID3D11DeviceContext* c) noexcept {
+void observe(ID3D11DeviceContext* c,UINT count) noexcept {
     if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(!onOwner(c))return;
     incrementCounter(drawsSelected);
-    if(!observationEnabled||!gate.take()||bound.kind==FC4MatchUnknown||!sink)return;
+    if(!observationEnabled)return;
+    // At most one PSGetShader per matching binding episode, and only on
+    // nonzero Draw/DrawIndexed. This is a submitted command, not GPU proof.
+    if(count&&txaaUsage.pending()){
+        ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+        txaaUsage.draw(ps.Get()==txaaBound);
+        txaaBound=nullptr;
+    }
+    if(!gate.take()||bound.kind==FC4MatchUnknown||!sink)return;
     incrementCounter(drawsCandidate);
     ComPtr<ID3D11PixelShader> ps; c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     if(ps.Get()!=bound.shader.Get()){incrementCounter(shaderChanged);return;}
@@ -178,8 +220,8 @@ void observe(ID3D11DeviceContext* c) noexcept {
         if((d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0)||d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DMS)o.depth=targetInfo(dsv.Get(),static_cast<UINT>(d.Format));}
     incrementCounter(observations);sink(&o);
 }
-void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {observe(c);origDraw(c,n,start);}
-void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {observe(c);origIndexed(c,n,start,base);}
+void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {observe(c,n);origDraw(c,n,start);}
+void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {observe(c,n);origIndexed(c,n,start,base);}
 HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** out) noexcept {
     const auto hr=origChain(f,d,desc,out);
     note(0,"factory_create_called",hr);
@@ -304,7 +346,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -312,7 +354,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;for(auto& c:counters)c.store(0);
+    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],nullptr,nullptr};
@@ -332,6 +374,18 @@ extern "C" BOOL WINAPI FC4ReadShaderStats(FC4ShaderStats* out) noexcept {
           counters[bindsImmediate].load(),counters[bindsOther].load(),counters[bindsSelected].load(),counters[bindsMatched].load(),
           counters[drawsImmediate].load(),counters[drawsOther].load(),counters[drawsSelected].load(),counters[drawsCandidate].load(),
           counters[shaderChanged].load(),counters[observations].load(),inventoryCount,inventoryDropped};
+    return TRUE;
+}
+extern "C" BOOL WINAPI FC4ReadTxaaUsage(FC4TxaaUsage* out) noexcept {
+    if(!out)return FALSE;*out={};
+    if(!active.load()||!captureThread())return FALSE;
+    std::lock_guard<std::mutex> lock(mutex);
+    out->bindingBudget=fc4native::TxaaUsage::budget;
+    out->bindingEpisodes=txaaUsage.episodes();
+    out->registryDropped=txaaDropped;
+    for(unsigned i=0;i<12;++i){
+        out->modes[i]={txaaCreated[i],txaaUsage.binds(i),txaaUsage.draws(i)};
+    }
     return TRUE;
 }
 extern "C" HRESULT WINAPI FC4WriteShaderInventory(const wchar_t* path) noexcept {
@@ -362,7 +416,7 @@ extern "C" HRESULT WINAPI FC4WriteShaderInventory(const wchar_t* path) noexcept 
 extern "C" BOOL WINAPI FC4EnableRenderDiscovery() noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
     if(!active.load()||GetCurrentThreadId()!=owner||!multithreadedDevice||presentSink||watchedChain||discoverRender.load())return FALSE;
-    observationEnabled=false;bound={};gate.bind(false);
+    observationEnabled=false;bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;
     discoverRender=true;return TRUE;
 }
 
@@ -441,9 +495,10 @@ extern "C" BOOL WINAPI FC4PresentWatching() noexcept {
 extern "C" BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept {
     if(!active.load()||!captureThread())return FALSE;
     observationEnabled=enabled!=FALSE;
-    bound={};gate.bind(false);
-    if(observationEnabled&&gate.remaining()){
+    bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;
+    if(observationEnabled&&(gate.remaining()||txaaUsage.canBind())){
         ComPtr<ID3D11PixelShader> ps;context->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+        selectTxaa(ps.Get());
         if(ps){std::lock_guard<std::mutex> lock(mutex);for(const auto& e:entries)if(e.shader.Get()==ps.Get()){bound=e;break;}}
         gate.bind(bound.kind!=FC4MatchUnknown);
     }

@@ -41,6 +41,11 @@ struct FC4ShaderStats {
     UINT inventoryCount,inventoryDropped;
 };
 extern "C" FC4_API BOOL WINAPI FC4ReadShaderStats(FC4ShaderStats*) noexcept;
+// Exact TXAA shader digest counters; creation is not use. "drawEpisodes"
+// counts verified nonzero submitted Draw/DrawIndexed after a binding episode.
+struct FC4TxaaModeUsage {UINT created,bindings,drawEpisodes;};
+struct FC4TxaaUsage {UINT bindingBudget,bindingEpisodes,registryDropped;FC4TxaaModeUsage modes[12];};
+extern "C" FC4_API BOOL WINAPI FC4ReadTxaaUsage(FC4TxaaUsage*) noexcept;
 // SHA-256 only, no shader bytecode, pointers or game assets. CREATE_NEW.
 extern "C" FC4_API HRESULT WINAPI FC4WriteShaderInventory(const wchar_t* reportPath) noexcept;
 // Owner-thread control, outside draw callbacks. Pause preserves the budget;

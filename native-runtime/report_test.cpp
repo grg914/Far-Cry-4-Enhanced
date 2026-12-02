@@ -13,7 +13,8 @@ int main(){
     FC4ConstantSample sample{};std::memcpy(sample.sha256,sha,65);sample.bytes[0]=0xab;
     using fc4native::writeDiagnosticReport;
     if(SUCCEEDED(writeDiagnosticReport(path,&e,33,1,true,FC4ConstantsReady,&sample)))return 2;
-    if(FAILED(writeDiagnosticReport(path,&e,1,1,true,FC4ConstantsReady,&sample)))return 3;
+    FC4TxaaUsage txaa{};txaa.bindingBudget=100000;txaa.bindingEpisodes=20;txaa.modes[5]={1,3,2};
+    if(FAILED(writeDiagnosticReport(path,&e,1,1,true,FC4ConstantsReady,&sample,nullptr,&txaa)))return 3;
     if(SUCCEEDED(writeDiagnosticReport(path,&e,1,2,true,FC4ConstantsReady,&sample)))return 4;
     HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(f==INVALID_HANDLE_VALUE)return 5;
@@ -21,6 +22,7 @@ int main(){
     if(!ok||!n)return 6;
     std::string s(bytes,n);
     if(s.find("\"created_shaders\":1")==std::string::npos||s.find("\"hex\":\"ab00")==std::string::npos||
-       s.find("\"backbuffer\":{\"width\":192,\"height\":108")==std::string::npos)return 7;
+       s.find("\"backbuffer\":{\"width\":192,\"height\":108")==std::string::npos||
+       s.find("\"mode\":5,\"created\":1,\"bindings\":3,\"draw_episodes\":2")==std::string::npos)return 7;
     return 0;
 }

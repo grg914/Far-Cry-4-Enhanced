@@ -86,8 +86,37 @@ def analyze(report, audited):
                    "jitter_words": list(map(safe, values[16:20])),
                    "scene_size_words": list(map(safe, values[20:24])),
                    "temporal_words": list(map(safe, values[24:28]))}
+    txaa = report.get("txaa_usage")
+    usage = None
+    if txaa is not None:
+        def uint(value):
+            if type(value) is not int or not 0 <= value <= 0xffffffff:
+                raise ValueError("invalid TXAA usage counter")
+            return value
+        if not isinstance(txaa, dict):
+            raise ValueError("invalid TXAA usage")
+        budget=uint(txaa.get("binding_budget")); episodes=uint(txaa.get("binding_episodes"))
+        dropped=uint(txaa.get("registry_dropped")); modes=txaa.get("modes")
+        if not budget or episodes>budget or not isinstance(modes,list) or len(modes)!=12:
+            raise ValueError("invalid TXAA usage bounds")
+        total=0
+        for i,m in enumerate(modes):
+            if not isinstance(m,dict) or type(m.get("mode")) is not int or m["mode"]!=i:
+                raise ValueError("invalid TXAA mode")
+            created=uint(m.get("created")); binds=uint(m.get("bindings")); draws=uint(m.get("draw_episodes"))
+            if draws>binds or (binds and not created):
+                raise ValueError("inconsistent TXAA counters")
+            total+=binds
+        if total>episodes:
+            raise ValueError("inconsistent TXAA episodes")
+        usage={"binding_episodes":episodes,"budget_exhausted":episodes==budget,"registry_dropped":dropped,
+               "created_modes":[m["mode"] for m in modes if m["created"]],
+               "bound_modes":[m["mode"] for m in modes if m["bindings"]],
+               "draw_modes":[m["mode"] for m in modes if m["draw_episodes"]],
+               "difference_draw_modes":[m["mode"] for m in modes if m["mode"]>=8 and m["draw_episodes"]],
+               "activation_allowed":False}
     return {"observations": len(summary), "frames": summary, "constant_words": decoded,
-            "activation_allowed": False}
+            "txaa_usage":usage,"activation_allowed": False}
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

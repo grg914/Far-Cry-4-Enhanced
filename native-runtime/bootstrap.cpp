@@ -80,7 +80,8 @@ void WINAPI afterPresent() noexcept {
         const bool ready=FC4ReadConstants(&sample)!=FALSE;
         FC4ShaderStats stats{};
         const bool haveStats=FC4ReadShaderStats(&stats)!=FALSE;
-        reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr);
+        FC4TxaaUsage txaa{};const bool haveTxaa=FC4ReadTxaaUsage(&txaa)!=FALSE;
+        reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr,haveTxaa?&txaa:nullptr);
         note(19,"shader_inventory_write",FC4WriteShaderInventory(reportPath));
         note(12,"report_write",reportResult);
         FC4SetObservationEnabled(FALSE);
