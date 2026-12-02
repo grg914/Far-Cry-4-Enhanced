@@ -184,10 +184,18 @@ void observe(ID3D11DeviceContext* c,UINT count) noexcept {
         txaaUsage.draw(ps.Get()==txaaBound);
         txaaBound=nullptr;
     }
-    if(!gate.take()||bound.kind==FC4MatchUnknown||!sink)return;
+    if(bound.kind==FC4MatchUnknown||!sink)return;
+    const bool diverse=discoverRender.load();
+    const bool exact=bound.kind==FC4MatchSignature;
+    if(diverse){
+        // Ignore empty draws in discovery. Reject overrepresented reflection
+        // candidates before PSGetShader; do not spend a slot on a stale PS.
+        if(!count||!gate.allowsDiverse(bound.digest.data(),exact)){if(count)gate.bind(false);return;}
+    }else if(!gate.take())return;
     incrementCounter(drawsCandidate);
     ComPtr<ID3D11PixelShader> ps; c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-    if(ps.Get()!=bound.shader.Get()){incrementCounter(shaderChanged);return;}
+    if(ps.Get()!=bound.shader.Get()){incrementCounter(shaderChanged);gate.bind(false);return;}
+    if(diverse&&!gate.takeDiverse(bound.digest.data(),exact))return;
     FC4Observation o{}; const auto& s=bound.slots;
     o.matchKind=bound.kind;std::memcpy(o.shaderSha256,bound.digest.data(),bound.digest.size());
     const int indices[]{s.motion,s.motionHistory,s.color,s.colorHistory,s.accumulation};
