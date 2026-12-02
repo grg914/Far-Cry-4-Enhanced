@@ -40,6 +40,8 @@ std::atomic<bool> contextConflict{false};
 std::atomic<UINT> generation{0};
 thread_local UINT contextGeneration=0;
 ComPtr<IDXGISwapChain> renderChain;
+ComPtr<IDXGISwapChain> pendingChain;
+UINT pendingPresents{},chainChanges{};
 std::atomic<IDXGISwapChain*> selectedChain{nullptr};
 DWORD owner{};
 bool captureThread() noexcept {
@@ -191,8 +193,26 @@ HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_S
     }
     return hr;
 }
+bool validPresentChain(IDXGISwapChain* chain) noexcept {
+    ComPtr<ID3D11Device> actualDevice;ComPtr<IUnknown> actual,expected;
+    if(FAILED(chain->GetDevice(IID_PPV_ARGS(actualDevice.GetAddressOf())))||
+       FAILED(actualDevice.As(&actual))||FAILED(device.As(&expected))||actual.Get()!=expected.Get()){
+        note(14,"present_device_mismatch",E_FAIL);return false;
+    }
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if(FAILED(chain->GetDesc(&desc))||!desc.OutputWindow){
+        note(15,"present_descriptor_rejected",E_FAIL);return false;
+    }
+    return true;
+}
 HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT flags) noexcept {
+    // Some DXGI wrappers forward into the same implementation. Count the
+    // outer successful call only, never nested Present calls.
+    static thread_local bool inside=false;
+    if(inside)return origPresent(chain,interval,flags);
+    inside=true;
     const auto hr=origPresent(chain,interval,flags);
+    inside=false;
     // Only log once per condition. Avoid per-frame locking after first event.
     static std::atomic<unsigned> flagsSeen{0};
     unsigned bits=1;
@@ -213,13 +233,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // claim capture. Validate the actual presenting chain's COM device, not
     // merely the first factory result. Never migrate after selection.
     if(!renderOwner.load()&&contextGeneration==generation.load()){
-        ComPtr<ID3D11Device> actualDevice;ComPtr<IUnknown> actual,expected;
-        if(FAILED(chain->GetDevice(IID_PPV_ARGS(actualDevice.GetAddressOf())))||
-           FAILED(actualDevice.As(&actual))||FAILED(device.As(&expected))||actual.Get()!=expected.Get()){
-            note(14,"present_device_mismatch",E_FAIL);return hr;
-        }
-        DXGI_SWAP_CHAIN_DESC desc{};
-        if(FAILED(chain->GetDesc(&desc))||!desc.OutputWindow){note(15,"present_descriptor_rejected",E_FAIL);return hr;}
+        if(!validPresentChain(chain))return hr;
         std::lock_guard<std::mutex> lock(adoptionMutex);
         if(!renderOwner.load()){
             renderChain=chain;selectedChain.store(chain);
@@ -227,7 +241,27 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             note(16,"render_thread_selected");
         }
     }
-    if(captureThread()&&chain==selectedChain.load()&&!contextConflict.load())presentSink();
+    if(!captureThread()||contextConflict.load())return hr;
+    if(chain==selectedChain.load()){
+        pendingChain.Reset();pendingPresents=0;presentSink();return hr;
+    }
+    // During the manual-marker wait no temporal samples or constant readback
+    // are armed. Follow a persistent replacement on the same render thread
+    // and COM device. Never mix observations across chains after arming.
+    if(!observationEnabled&&gate.remaining()==32&&constantCapture.state()==fc4native::CaptureState::idle&&chainChanges<4){
+        if(pendingChain.Get()!=chain){
+            pendingChain.Reset();pendingPresents=0;
+            if(!validPresentChain(chain))return hr;
+            pendingChain=chain;note(17,"alternate_present_candidate");
+        }
+        if(++pendingPresents>=30){
+            renderChain=pendingChain;
+            selectedChain.store(renderChain.Get());
+            pendingChain.Reset();pendingPresents=0;++chainChanges;
+            note(18,"present_chain_followed");
+            presentSink();
+        }
+    }else if(observationEnabled)note(19,"alternate_present_during_capture",E_FAIL);
     return hr;
 }
 bool installPresent() noexcept {
@@ -267,7 +301,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
