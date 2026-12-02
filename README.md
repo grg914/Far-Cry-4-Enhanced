@@ -1,3 +1,9 @@
+# v0.24 development update
+
+See [isolated ordinary-import experiment](docs/static-import-v0.24.md). Normal Windows loader test, not a playable game mod.
+
+---
+
 # v0.23 development update
 
 See [diagnostic preflight and isolated kit](docs/diagnostic-preflight-v0.23.md). Read-only compatibility scan and standalone self-test; no game deployment.

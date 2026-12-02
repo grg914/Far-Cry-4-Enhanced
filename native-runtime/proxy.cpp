@@ -2,6 +2,18 @@
 // Test-only, deliberately incomplete D3D11 export surface.
 // No DllMain, no injection, no alteration of any original DLL.
 namespace {
+UINT reportDeadline() noexcept {
+    wchar_t value[8]{};
+    const DWORD n=GetEnvironmentVariableW(L"FC4_ENHANCED_REPORT_FRAMES",value,8);
+    if(!n||n>=8)return 1800;
+    UINT result=0;
+    for(DWORD i=0;i<n;++i){
+        if(value[i]<L'0'||value[i]>L'9')return 1800;
+        result=result*10+static_cast<UINT>(value[i]-L'0');
+        if(result>36000)return 1800;
+    }
+    return result?result:1800;
+}
 INIT_ONCE once=INIT_ONCE_STATIC_INIT;
 BOOL CALLBACK configure(PINIT_ONCE,PVOID,PVOID*) noexcept {
     wchar_t v[2]{};
@@ -11,7 +23,7 @@ BOOL CALLBACK configure(PINIT_ONCE,PVOID,PVOID*) noexcept {
             const auto n=GetEnvironmentVariableW(L"FC4_ENHANCED_REPORT",path,1024);
             if(n&&n<1024){
                 const bool constants=GetEnvironmentVariableW(L"FC4_ENHANCED_CONSTANTS",capture,2)==1&&capture[0]==L'1';
-                FC4BridgeScheduleReport(path,1800,constants?TRUE:FALSE);
+                FC4BridgeScheduleReport(path,reportDeadline(),constants?TRUE:FALSE);
             }
         }
     return TRUE;

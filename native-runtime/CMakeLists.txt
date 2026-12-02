@@ -39,7 +39,7 @@ if(WIN32 AND MSVC)
   add_test(NAME native_warp_temporal COMMAND warp_temporal_test)
   # Isolated test proxy; NEVER copy this into a game directory without further audit.
   add_library(FC4D3D11Proxy SHARED proxy.cpp proxy.def)
-  set_target_properties(FC4D3D11Proxy PROPERTIES OUTPUT_NAME d3d11 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/proxy")
+  set_target_properties(FC4D3D11Proxy PROPERTIES OUTPUT_NAME d3d11 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/proxy" ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/proxy")
   target_link_libraries(FC4D3D11Proxy PRIVATE FC4D3D11Bridge)
   add_executable(warp_proxy_test warp_proxy_test.cpp)
   target_link_libraries(warp_proxy_test PRIVATE user32)
@@ -76,4 +76,13 @@ if(WIN32 AND MSVC)
   add_executable(warp_present_report_test warp_present_report_test.cpp)
   target_link_libraries(warp_present_report_test PRIVATE FC4D3D11Bridge user32)
   add_test(NAME native_warp_present_report COMMAND warp_present_report_test)
+  # Ordinary PE imports, no LoadLibrary: isolated executable directory.
+  add_executable(static_import_host_test static_import_host_test.cpp)
+  target_link_libraries(static_import_host_test PRIVATE FC4D3D11Proxy dxgi user32)
+  set_target_properties(static_import_host_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/proxy")
+  add_custom_command(TARGET static_import_host_test POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:FC4Enhanced>" "$<TARGET_FILE_DIR:static_import_host_test>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:FC4D3D11Bridge>" "$<TARGET_FILE_DIR:static_import_host_test>")
+  add_test(NAME native_static_import_passive COMMAND static_import_host_test passive)
+  add_test(NAME native_static_import_active COMMAND static_import_host_test active)
 endif()
