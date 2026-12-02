@@ -11,3 +11,5 @@ Close game/launcher, use check first, follow the guided prompts; see docs/diagno
     python diagnostic_session.py uninstall "C:\Game\Far Cry 4\bin" --confirm-experimental
 
 WARP test validates actual pixels, unaffected surrounding red background including the former top-right overlay area, restored RTV/topology and ResizeBuffers; portable test validates timing and reset. Neither proves visibility or overhead on FC4.
+
+Offline settings staging (not the diagnostic): `quality_preset=ultra` requests Ultra geometry, terrain, vegetation, water, environment and post FX; `lighting_quality=ultrahigh` and `alpha_to_coverage=0/1/2` are separate opt-ins. Only already-present fields are modified in a new staged GamerProfile.xml; no live profile writes. Existing AA, shadow and depth settings are retained. No claim that these exceed engine limits or improve FPS. See [quality and Reflex prerequisites](quality-reflex-plan.md) in the repository.

@@ -53,6 +53,14 @@ def plan(s):
         'golden_packages':[v for k,v in [('e3_lighting','E3 2014 Lighting.a3'),('vibrant_water','vibrantwater.a3')] if s[k]=='on'],
         'notes':'Archive modules require rebuild, conflict validation and restart. No automatic installation. DLSS/HDR/Reflex remain disabled; FPS is opt-in at diagnostic launch only.'}
 
+ULTRA_FIELDS=('GeometryQuality','TerrainQuality','VegetationQuality','WaterQuality','EnvironmentQuality','PostFxQuality')
+
+def quality_overrides(s):
+    q={k:'ultrahigh' for k in ULTRA_FIELDS} if s['quality_preset']=='ultra' else {}
+    if s['lighting_quality']=='ultrahigh':q['LightingQuality']='ultrahigh'
+    r={'AlphaToCoverage':s['alpha_to_coverage']} if s['alpha_to_coverage']!='preserve' else {}
+    return r,q
+
 def stage(s,profile,out):
     out=pathlib.Path(out).resolve()
     if out.exists(): raise FileExistsError(out)
@@ -60,6 +68,12 @@ def stage(s,profile,out):
     if len(raw)>2_000_000 or b'<!' in raw or b'\x00' in raw: raise ValueError('unsupported profile')
     tree=ET.fromstring(raw); r=tree.find('RenderProfile'); q=tree.find('RenderProfile/CustomQuality/quality')
     if tree.tag!='GamerProfile' or r is None or q is None: raise ValueError('unknown profile structure')
+    render_changes,quality_changes=quality_overrides(s)
+    for node,changes in ((r,render_changes),(q,quality_changes)):
+        for key in changes:
+            if key not in node.attrib:raise ValueError('profile does not expose '+key)
+        for key,value in changes.items():node.set(key,value)
+    if quality_changes:r.set('Quality','custom')
     if s['texture']=='ultrahigh': r.set('Quality','custom'); q.set('TextureQuality','ultrahigh')
     if s['mip0']=='full': r.set('DisableLoadingMip0','0')
     camera=camera_plan(s)
@@ -71,6 +85,7 @@ def stage(s,profile,out):
         (tmp/'GamerProfile.xml').write_bytes(ET.tostring(tree,encoding='utf-8'))
         (tmp/'Enhanced.cfg').write_text(settings_text(s),encoding='ascii')
         report=plan(s);report['profile_geometry']=profile_geometry(r,q)
+        report['quality_staging']={'render_profile':render_changes,'custom_quality':quality_changes,'engine_application_verified':False}
         (tmp/'plan.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
         if s['natural']=='on':
             (tmp/'reshade').mkdir(); shutil.copyfile(ROOT/'native-builder/reshade/FC4Natural.fx',tmp/'reshade/FC4Natural.fx')

@@ -67,6 +67,38 @@
     "label": "Blanc interface (nits)",
     "group": "HDR"
   },
+  "quality_preset": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "ultra"
+    ],
+    "label": "Qualite scene - Ultra",
+    "group": "Moteur"
+  },
+  "lighting_quality": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "ultrahigh"
+    ],
+    "label": "Eclairage - Ultra High",
+    "group": "Moteur"
+  },
+  "alpha_to_coverage": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "0",
+      "1",
+      "2"
+    ],
+    "label": "Alpha to Coverage (0/1/2)",
+    "group": "Moteur"
+  },
   "texture": {
     "type": "enum",
     "default": "preserve",

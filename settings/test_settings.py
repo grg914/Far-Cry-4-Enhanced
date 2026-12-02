@@ -27,6 +27,25 @@ class Tests(unittest.TestCase):
     self.assertEqual(p['requested']['upscaler'],mode)
     self.assertEqual(p['runtime_effective']['upscaler'],'native')
     self.assertIn('upscaler',p['pending_engine_binding'])
+ def test_quality_staging(self):
+  from stage import ULTRA_FIELDS
+  import json
+  with tempfile.TemporaryDirectory() as t:
+   p=pathlib.Path(t);f=p/'original.xml'
+   root=ET.Element('GamerProfile');r=ET.SubElement(root,'RenderProfile',{'Quality':'high','AlphaToCoverage':'1','AntiAliasingMode':'5'});q=ET.SubElement(ET.SubElement(r,'CustomQuality'),'quality',{**{k:'high' for k in ULTRA_FIELDS},'LightingQuality':'high','DepthPassQuality':'low','ShadowQuality':'high'})
+   raw=ET.tostring(root);f.write_bytes(raw)
+   out=stage(parse('quality_preset=ultra\nlighting_quality=ultrahigh\nalpha_to_coverage=2'),f,p/'out')
+   new=ET.parse(out/'GamerProfile.xml').getroot().find('RenderProfile');nq=new.find('CustomQuality/quality')
+   self.assertEqual(new.get('Quality'),'custom');self.assertEqual(new.get('AlphaToCoverage'),'2');self.assertEqual(new.get('AntiAliasingMode'),'5')
+   for k in (*ULTRA_FIELDS,'LightingQuality'):self.assertEqual(nq.get(k),'ultrahigh')
+   self.assertEqual(nq.get('DepthPassQuality'),'low');self.assertEqual(nq.get('ShadowQuality'),'high');self.assertEqual(f.read_bytes(),raw)
+   self.assertFalse(json.loads((out/'plan.json').read_text())['quality_staging']['engine_application_verified'])
+   preserve=ET.parse(stage(defaults(),f,p/'preserve')/'GamerProfile.xml').getroot().find('RenderProfile');self.assertEqual(preserve.attrib,r.attrib);self.assertEqual(preserve.find('CustomQuality/quality').attrib,q.attrib)
+   del q.attrib['GeometryQuality'];f.write_bytes(ET.tostring(root))
+   with self.assertRaises(ValueError):stage(parse('quality_preset=ultra'),f,p/'missing')
+   self.assertFalse((p/'missing').exists())
+  for value in ('quality_preset=extreme','lighting_quality=ultra','alpha_to_coverage=3'):
+   with self.subTest(value=value),self.assertRaises(ValueError):parse(value)
  def test_fov_staging(self):
   with tempfile.TemporaryDirectory() as t:
    import json
