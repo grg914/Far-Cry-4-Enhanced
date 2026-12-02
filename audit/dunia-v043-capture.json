@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "report_sha256": "72f98d7de4fd1fe07ec5ad295b5236596e6e04c1a9b586ec9bc17c8db281991d",
+  "active_sha256": "7b82f9657fd1f90381a432489064e88343d044f28d0e5a523629c113773c67ea",
+  "compute_sha256": "b1692e1bdff9e459fc0ed3d54b1e0cee20e01bbd7326d80cc02a98f4ce411440",
+  "hooks_sha256": "999dbfd81f9fa6e1846dc80e294c11e2d5483eb5ed4602b1c1df53752054b0c2",
+  "pixel_created": 1486,
+  "pixel_unique_created": 1477,
+  "active_pixel_draws": 100000,
+  "active_pixel_unique": 137,
+  "fullscreen_candidates": 9,
+  "compute_identities": 59,
+  "compute_active_identities": 32,
+  "compute_dispatches": 95554,
+  "active_ambiguous_uav": 23,
+  "named_depth_slots": 0,
+  "temporal_observations": 4,
+  "temporal_hash": "e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d",
+  "motion_candidate": [
+    3840,
+    2160,
+    2,
+    34
+  ],
+  "color_candidate": [
+    3840,
+    2160,
+    1,
+    10
+  ],
+  "output": [
+    1920,
+    1080,
+    1,
+    10
+  ],
+  "rtv_count": 2,
+  "viewport_count": 5,
+  "camera_samples": 0,
+  "consumer_links": 0,
+  "txaa_mode0_draw_episodes": 232,
+  "fps_draw_logged_success": true,
+  "fps_visual_verified": false,
+  "compute_lead": {
+    "sha256": "10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1",
+    "dispatches": 3600,
+    "groups": [
+      240,
+      135,
+      1
+    ],
+    "threads_verified": false
+  },
+  "activation_allowed": false
+}

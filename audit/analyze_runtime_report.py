@@ -378,18 +378,22 @@ def analyze(report, audited, candidate_roles=None):
 COMPUTE_COLUMNS=("sha256","bytes","dispatches","depth_slot","uav_slot","depth_w","depth_h",
                  "depth_samples","depth_format","out_w","out_h","out_samples","out_format","groups_x","groups_y","groups_z")
 
+COMPUTE_EXTENDED_COLUMNS=COMPUTE_COLUMNS+('threads_x','threads_y','threads_z','bound_srvs','bound_uavs')
+
 def analyze_compute_inventory(path, analysis):
     """Join the adjacent, bounded compute inventory by digest, never by size alone."""
     if not path.is_file():
         return None
-    if path.stat().st_size>512000:
+    if path.stat().st_size>2000000:
         raise ValueError("compute inventory too large")
     raw=path.read_bytes()
-    if len(raw)>512000:
+    if len(raw)>2000000:
         raise ValueError("compute inventory too large")
     reader=csv.reader(io.StringIO(raw.decode("ascii"),newline=""),strict=True)
-    if tuple(next(reader,()))!=COMPUTE_COLUMNS:
+    header=tuple(next(reader,()))
+    if header not in (COMPUTE_COLUMNS,COMPUTE_EXTENDED_COLUMNS):
         raise ValueError("unsupported compute inventory header")
+    extended=header==COMPUTE_EXTENDED_COLUMNS
     def number(value, low, high):
         if not re.fullmatch(r"-?[0-9]{1,10}",value):
             raise ValueError("invalid compute integer")
@@ -397,17 +401,33 @@ def analyze_compute_inventory(path, analysis):
         if not low<=n<=high:
             raise ValueError("compute integer outside bounds")
         return n
-    by_digest={}
+    def bindings(value,limit):
+        result=[];seen=set()
+        if not value:return result
+        for item in value.split(';'):
+            parts=item.split(':')
+            if len(parts)!=5:raise ValueError('invalid compute binding')
+            slot=number(parts[0],0,limit-1)
+            if slot in seen:raise ValueError('duplicate compute binding slot')
+            seen.add(slot);result.append({'slot':slot,'descriptor':[number(v,1,0xffffffff) for v in parts[1:]]})
+        return result
+    by_digest={};first_use_bindings=[]
     row_count=0;dispatches=0;descriptor_candidates=0
     for row in reader:
         row_count+=1
-        if row_count>1024 or len(row)!=len(COMPUTE_COLUMNS) or not DIGEST.fullmatch(row[0]):
+        if row_count>1024 or len(row)!=len(header) or not DIGEST.fullmatch(row[0]):
             raise ValueError("invalid compute inventory row")
         sha=row[0];size=number(row[1],32,16*1024*1024);count=number(row[2],0,100000)
         depth_slot=number(row[3],-2,127);uav_slot=number(row[4],-2,7)
         depth=tuple(number(x,0,0xffffffff) for x in row[5:9])
         output=tuple(number(x,0,0xffffffff) for x in row[9:13])
         groups=tuple(number(x,0,0xffffffff) for x in row[13:16])
+        if extended:
+            threads=tuple(number(v,0,1024) for v in row[16:19])
+            if any(threads) and (not all(threads) or threads[2]>64 or threads[0]*threads[1]*threads[2]>1024):raise ValueError('invalid thread group size')
+            srvs=bindings(row[19],16);uavs=bindings(row[20],8)
+            if not count and (srvs or uavs):raise ValueError('bindings without dispatch')
+            if count:first_use_bindings.append({'sha256':sha,'groups':groups,'threads':threads,'logical_dispatch_extent':[g*t for g,t in zip(groups,threads)] if all(threads) else None,'srvs':srvs,'uavs':uavs,'binding_usage_verified':False})
         if (count and not all(groups)) or (not count and any(groups+depth+output)):
             raise ValueError("inconsistent compute dispatch metadata")
         if (depth_slot<0 and any(depth)) or (uav_slot<0 and any(output)):
@@ -434,6 +454,7 @@ def analyze_compute_inventory(path, analysis):
                        "same_resource_reported":True,"last_writer_verified":False})
     return {"identity_rows":row_count,"unique_hashes":len(by_digest),"recorded_dispatches":dispatches,
             "first_use_descriptor_candidates":descriptor_candidates,
+            "first_use_bindings":first_use_bindings if extended else None,
             "submitted_shaders":sorted((v for v in by_digest.values() if v["dispatches"]),key=lambda v:(-v["dispatches"],v["sha256"])),
             "producer_links":linked,"inventory_completeness_verified":False,"activation_allowed":False}
 

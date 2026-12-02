@@ -52,14 +52,16 @@ int reflectDepthCandidate(const void* data,std::size_t size) noexcept {
     return uniqueTexture(r.Get(),{"DepthTexture","DepthTexture_TextureObject","LinearDepthTexture","LinearDepthTexture__TexObj__","HalfLinearDepthTexture"});
 }
 
-void reflectComputeCandidate(const void* data,std::size_t size,int& depth,int& uav) noexcept {
+void reflectComputeCandidate(const void* data,std::size_t size,int& depth,int& uav,unsigned* threads) noexcept {
     depth=uav=-1;
+    if(threads)threads[0]=threads[1]=threads[2]=0;
     if(!data||size<32||size>16*1024*1024)return;
     ComPtr<ID3D11ShaderReflection> r;
     if(FAILED(D3DReflect(data,size,__uuidof(ID3D11ShaderReflection),reinterpret_cast<void**>(r.GetAddressOf()))))return;
     D3D11_SHADER_DESC desc{};
     if(FAILED(r->GetDesc(&desc))||D3D11_SHVER_GET_TYPE(desc.Version)!=D3D11_SHVER_COMPUTE_SHADER)return;
     depth=uniqueTexture(r.Get(),{"DepthTexture","DepthTexture_TextureObject","LinearDepthTexture","LinearDepthTexture__TexObj__","HalfLinearDepthTexture"});
+    if(threads)r->GetThreadGroupSize(&threads[0],&threads[1],&threads[2]);
     // A unique typed 2D UAV is a lead only, not necessarily motion output.
     for(UINT i=0;i<desc.BoundResources;++i){
         D3D11_SHADER_INPUT_BIND_DESC d{};

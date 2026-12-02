@@ -42,6 +42,8 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     if(!FC4ReadComputeStats(&stats)||stats.created!=1||stats.registryCount!=1||stats.dispatches!=2||stats.unknownDispatches)return 6;
     if(!FC4ReadComputeRow(0,&row)||row.dispatches!=2||row.depthSlot!=3||row.uavSlot!=1||row.depth.width!=4||
        row.depth.format!=DXGI_FORMAT_R32_FLOAT||row.output.format!=DXGI_FORMAT_R32G32_FLOAT||row.groups[0]!=4||row.groups[1]!=4)return 7;
+    if(row.threads[0]!=1||row.threads[1]!=1||row.threads[2]!=1||row.boundSrvs[3].format!=DXGI_FORMAT_R32_FLOAT||
+       row.boundUavs[1].format!=DXGI_FORMAT_R32G32_FLOAT||row.boundSrvs[0].width||row.boundUavs[0].width)return 36;
     ID3D11UnorderedAccessView* nullUav=nullptr;c->CSSetUnorderedAccessViews(1,1,&nullUav,nullptr);
     ComPtr<ID3D11ShaderResourceView> mv;
     if(FAILED(d->CreateShaderResourceView(out.Get(),nullptr,mv.GetAddressOf())))return 11;
@@ -102,6 +104,17 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     if(!FC4SetObservationEnabled(FALSE)||!FC4SetObservationEnabled(TRUE))return 22;
     c->PSSetShader(ps.Get(),nullptr,0);c->Draw(3,0);
     if(last.pixelProducerOrdinal||last.pixelProducerRole)return 23;
+    // Ambiguous multiple UAVs: old single-output gate remains unchanged,
+    // while first-use inventory records actual independent bindings.
+    c->ClearState();
+    const char multi[]="Texture2D<float> Input:register(t7); RWTexture2D<float2> A:register(u0); RWTexture2D<float2> B:register(u2); [numthreads(2,2,1)] void main(uint3 p:SV_DispatchThreadID){A[p.xy]=Input.Load(int3(p.xy,0)).xx;B[p.xy]=float2(1,2);}";
+    ComPtr<ID3DBlob> mb;ComPtr<ID3D11ComputeShader> mc;
+    if(FAILED(D3DCompile(multi,sizeof(multi)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,mb.GetAddressOf(),nullptr))||FAILED(d->CreateComputeShader(mb->GetBufferPointer(),mb->GetBufferSize(),nullptr,mc.GetAddressOf())))return 37;
+    D3D11_TEXTURE2D_DESC od{};out->GetDesc(&od);ComPtr<ID3D11Texture2D> out2;ComPtr<ID3D11UnorderedAccessView> uav2;
+    if(FAILED(d->CreateTexture2D(&od,nullptr,out2.GetAddressOf()))||FAILED(d->CreateUnorderedAccessView(out2.Get(),nullptr,uav2.GetAddressOf())))return 38;
+    auto* ub=uav2.Get();c->CSSetShader(mc.Get(),nullptr,0);c->CSSetShaderResources(7,1,&sr);c->CSSetUnorderedAccessViews(0,1,&ua,nullptr);c->CSSetUnorderedAccessViews(2,1,&ub,nullptr);c->Dispatch(2,2,1);
+    FC4ComputeRow multiRow{};if(!FC4ReadComputeRow(1,&multiRow)||multiRow.uavSlot!=-2||multiRow.depthSlot!=-1||multiRow.output.width||
+       multiRow.threads[0]!=2||multiRow.threads[1]!=2||multiRow.threads[2]!=1||multiRow.boundSrvs[7].width!=4||multiRow.boundUavs[0].width!=4||multiRow.boundUavs[2].width!=4)return 39;
     return 0;
 }
 int main(){

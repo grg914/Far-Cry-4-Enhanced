@@ -9,7 +9,7 @@ bool reflectTemporalCandidate(const void* bytecode, std::size_t size, fc4::Tempo
 int reflectDepthCandidate(const void* bytecode,std::size_t size) noexcept;
 
 // Compute reflection: named depth input and unique typed 2D UAV, diagnostic only.
-void reflectComputeCandidate(const void*,std::size_t,int& depth,int& uav) noexcept;
+void reflectComputeCandidate(const void*,std::size_t,int& depth,int& uav,unsigned* threads=nullptr) noexcept;
 
 // Narrow single-sample depth/motion-only pixel prepass; role of output unknown.
 bool reflectPixelPrepass(const void*,std::size_t,int& depth,int& motion) noexcept;

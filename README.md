@@ -1,6 +1,6 @@
-# v0.43 — top-left FPS and saved preferences
+# v0.44 — first-use compute binding inventory
 
-See [v0.43 instructions](docs/diagnostic-session-v0.43.md). Opt-in --fps or --settings Enhanced.cfg (fps_overlay=on) on the reversible diagnostic, no ReShade needed. FPS is top-left. DLSS/HDR/Reflex are not enabled by these preferences.
+See [v0.44 instructions](docs/diagnostic-session-v0.44.md). Opt-in --fps or --settings Enhanced.cfg (fps_overlay=on) on the reversible diagnostic, no ReShade needed. FPS is top-left. DLSS/HDR/Reflex are not enabled by these preferences.
 
 ---
 

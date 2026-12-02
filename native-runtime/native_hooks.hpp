@@ -77,7 +77,7 @@ struct FC4ConsumerLinks {UINT count;FC4ConsumerLink rows[32];};
 extern "C" FC4_API BOOL WINAPI FC4ReadConsumerLinks(FC4ConsumerLinks*) noexcept;
 // Compute identities and direct dispatch submissions; first-use descriptors only.
 struct FC4ComputeStats {UINT created,hashFailed,registryCount,registryDropped,dispatchBudget,dispatches,unknownDispatches;};
-struct FC4ComputeRow {char sha256[65];UINT bytes,dispatches;INT depthSlot,uavSlot;FC4TargetInfo depth,output;UINT groups[3];};
+struct FC4ComputeRow {char sha256[65];UINT bytes,dispatches;INT depthSlot,uavSlot;FC4TargetInfo depth,output;UINT groups[3];UINT threads[3];FC4TargetInfo boundSrvs[16],boundUavs[8];};
 extern "C" FC4_API BOOL WINAPI FC4ReadComputeStats(FC4ComputeStats*) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4ReadComputeRow(UINT,FC4ComputeRow*) noexcept;
 extern "C" FC4_API HRESULT WINAPI FC4WriteComputeInventory(const wchar_t*) noexcept;

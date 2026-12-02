@@ -63,6 +63,20 @@ class TestReport(unittest.TestCase):
             with self.assertRaises(ValueError):analyze_compute_inventory(p,a)
             p.write_text(header+row.replace(",128,2,",",128,100001,"),encoding="ascii")
             with self.assertRaises(ValueError):analyze_compute_inventory(p,a)
+    def test_compute_extended_bindings(self):
+        from analyze_runtime_report import analyze_compute_inventory, COMPUTE_EXTENDED_COLUMNS
+        from pathlib import Path
+        import tempfile
+        a=analyze(report(),{SHA})
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'report.json.compute.csv'
+            header=','.join(COMPUTE_EXTENDED_COLUMNS)+'\n'
+            row=SHA+',128,1,-1,-2,0,0,0,0,0,0,0,0,240,135,1,16,16,1,7:3840:2160:2:34,0:3840:2160:1:34;2:3840:2160:1:41\n'
+            p.write_text(header+row,encoding='ascii');v=analyze_compute_inventory(p,a)['first_use_bindings'][0]
+            self.assertEqual(v['logical_dispatch_extent'],[3840,2160,1]);self.assertEqual(len(v['uavs']),2);self.assertFalse(v['binding_usage_verified'])
+            for invalid in (row.replace('2:3840','0:3840'),row.replace('16,16,1,7:','1024,16,1,7:'),row.replace('7:3840','16:3840')):
+                p.write_text(header+invalid,encoding='ascii')
+                with self.assertRaises(ValueError):analyze_compute_inventory(p,a)
     def test_consumer_links(self):
         x=report();f=x["frames"][0]
         f.update(draw_ordinal=10,command_ordinal=15,draw=dict(kind=1,elements=3,instances=1))

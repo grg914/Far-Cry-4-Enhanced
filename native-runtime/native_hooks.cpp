@@ -151,7 +151,8 @@ struct ComputeEntry {
     UINT bytes{},dispatches{};
     int depthSlot{-1},uavSlot{-1};
     FC4TargetInfo depth{},output{};
-    UINT groups[3]{};
+    UINT groups[3]{},threads[3]{};
+    FC4TargetInfo boundSrvs[16]{},boundUavs[8]{};
 };
 std::array<ComputeEntry,1024> computeEntries{};
 UINT computeCount{},computeDropped{},computeCreated{},computeHashFailed{};
@@ -345,7 +346,7 @@ HRESULT STDMETHODCALLTYPE hookCreateComputeShader(ID3D11Device* d,const void* by
     if(!active.load()||d!=device.Get()||FAILED(hr)||!out||!*out)return hr;
     ComputeEntry row{};
     const bool hashed=shaDigest(bytes,size,row.digest);
-    if(hashed){row.bytes=static_cast<UINT>(size);reflectComputeCandidate(bytes,size,row.depthSlot,row.uavSlot);}
+    if(hashed){row.bytes=static_cast<UINT>(size);reflectComputeCandidate(bytes,size,row.depthSlot,row.uavSlot,row.threads);}
     std::lock_guard<std::mutex> lock(mutex);
     ++computeCreated;
     if(!hashed){++computeHashFailed;return hr;}
@@ -464,9 +465,22 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
                 if(uav){D3D11_UNORDERED_ACCESS_VIEW_DESC d{};uav->GetDesc(&d);
                     if(d.ViewDimension==D3D11_UAV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0){output=targetInfo(uav.Get(),d.Format);producer.output=wholeTextureIdentity(uav.Get());}}
             }
+            // First nonempty dispatch per shader identity only. Actual bindings
+            // may be unused/stale; no semantic or producer claim follows.
+            FC4TargetInfo srvs[16]{},uavs[8]{};
+            if(sample){
+                ID3D11ShaderResourceView* rawSrvs[16]{};c->CSGetShaderResources(0,16,rawSrvs);
+                for(unsigned i=0;i<16;++i){ComPtr<ID3D11ShaderResourceView> v;v.Attach(rawSrvs[i]);srvs[i]=fc4native::describeSampledView(v.Get());}
+                ID3D11UnorderedAccessView* rawUavs[8]{};c->CSGetUnorderedAccessViews(0,8,rawUavs);
+                for(unsigned i=0;i<8;++i){ComPtr<ID3D11UnorderedAccessView> v;v.Attach(rawUavs[i]);if(!v)continue;
+                    D3D11_UNORDERED_ACCESS_VIEW_DESC d{};v->GetDesc(&d);
+                    if(d.ViewDimension==D3D11_UAV_DIMENSION_TEXTURE2D&&!d.Texture2D.MipSlice)uavs[i]=targetInfo(v.Get(),d.Format);
+                }
+            }
             std::lock_guard<std::mutex> lock(mutex);
             auto& row=computeEntries[index];
-            if(sample){row.depth=depth;row.output=output;row.groups[0]=x;row.groups[1]=y;row.groups[2]=z;}
+            if(sample){row.depth=depth;row.output=output;row.groups[0]=x;row.groups[1]=y;row.groups[2]=z;
+                std::memcpy(row.boundSrvs,srvs,sizeof(srvs));std::memcpy(row.boundUavs,uavs,sizeof(uavs));}
             producer.digest=row.digest;producer.ordinal=commandOrdinal;
             producer.depthInfo=depth;producer.outputInfo=output;
             rememberProducer(std::move(producer));
@@ -910,7 +924,8 @@ extern "C" BOOL WINAPI FC4ReadComputeRow(UINT index,FC4ComputeRow* out) noexcept
     const auto& row=computeEntries[index];*out={};
     std::memcpy(out->sha256,row.digest.data(),65);out->bytes=row.bytes;out->dispatches=row.dispatches;
     out->depthSlot=row.depthSlot;out->uavSlot=row.uavSlot;out->depth=row.depth;out->output=row.output;
-    std::memcpy(out->groups,row.groups,sizeof(row.groups));return TRUE;
+    std::memcpy(out->groups,row.groups,sizeof(row.groups));std::memcpy(out->threads,row.threads,sizeof(row.threads));
+    std::memcpy(out->boundSrvs,row.boundSrvs,sizeof(row.boundSrvs));std::memcpy(out->boundUavs,row.boundUavs,sizeof(row.boundUavs));return TRUE;
 }
 extern "C" HRESULT WINAPI FC4WriteComputeInventory(const wchar_t* path) noexcept {
     if(!path||!active.load()||!captureThread())return E_INVALIDARG;
@@ -919,17 +934,27 @@ extern "C" HRESULT WINAPI FC4WriteComputeInventory(const wchar_t* path) noexcept
         if(dest.size()<4||dest.size()>1000||dest[1]!=L':'||dest[2]!=L'\\')return E_INVALIDARG;
         dest+=L".compute.csv";
         FC4ComputeStats stats{};if(!FC4ReadComputeStats(&stats))return E_FAIL;
-        std::string data="sha256,bytes,dispatches,depth_slot,uav_slot,depth_w,depth_h,depth_samples,depth_format,out_w,out_h,out_samples,out_format,groups_x,groups_y,groups_z\n";
+        std::string data="sha256,bytes,dispatches,depth_slot,uav_slot,depth_w,depth_h,depth_samples,depth_format,out_w,out_h,out_samples,out_format,groups_x,groups_y,groups_z,threads_x,threads_y,threads_z,bound_srvs,bound_uavs\n";
         for(UINT i=0;i<stats.registryCount;++i){
             FC4ComputeRow row{};if(!FC4ReadComputeRow(i,&row))return E_FAIL;
             char line[512]{};
-            const int n=std::snprintf(line,sizeof(line),"%s,%u,%u,%d,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+            const int n=std::snprintf(line,sizeof(line),"%s,%u,%u,%d,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",
                 row.sha256,row.bytes,row.dispatches,row.depthSlot,row.uavSlot,row.depth.width,row.depth.height,row.depth.samples,row.depth.format,
-                row.output.width,row.output.height,row.output.samples,row.output.format,row.groups[0],row.groups[1],row.groups[2]);
+                row.output.width,row.output.height,row.output.samples,row.output.format,row.groups[0],row.groups[1],row.groups[2],row.threads[0],row.threads[1],row.threads[2]);
             if(n<=0||n>=static_cast<int>(sizeof(line)))return E_FAIL;
             data.append(line,static_cast<size_t>(n));
+            auto appendViews=[&](const FC4TargetInfo* views,unsigned count){
+                data+=',';bool first=true;
+                for(unsigned i=0;i<count;++i){const auto& v=views[i];if(!v.width||!v.height||!v.samples||!v.format)continue;
+                    const int len=std::snprintf(line,sizeof(line),"%s%u:%u:%u:%u:%u",first?"":";",i,v.width,v.height,v.samples,v.format);
+                    if(len<=0||len>=static_cast<int>(sizeof(line)))return false;
+                    data.append(line,static_cast<size_t>(len));first=false;
+                }return true;
+            };
+            if(!appendViews(row.boundSrvs,16)||!appendViews(row.boundUavs,8))return E_FAIL;
+            data+='\n';
         }
-        if(data.size()>512000)return E_FAIL;
+        if(data.size()>2000000)return E_FAIL;
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
         DWORD written=0;BOOL ok=WriteFile(f,data.data(),static_cast<DWORD>(data.size()),&written,nullptr);
