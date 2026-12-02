@@ -25,7 +25,10 @@ public:
     Reply start(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,bool beforeGraphics);
     Reply bindDevice(void* device,const sl::AdapterInfo& info);
     Reply bindPresentation(Presentation& swapchain,bool beforeFirstUse);
+    // Query without setting viewport options or evaluating any frame.
+    Reply queryOptimal(bool hdr,bool autoExposure,float preExposure,sl::DLSSOptimalSettings&);
     Reply prepare(bool hdr,bool autoExposure,float preExposure);
+    bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept;
     Reply render(const Frame&,const FrameHooks&);
     Reply shutdown();
     Phase phase() const noexcept{return phase_;}

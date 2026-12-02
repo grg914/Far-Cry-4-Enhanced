@@ -1,3 +1,9 @@
+# v0.18 development update
+
+See [DLSS optimal settings and presentation lifecycle](docs/streamline-presentation-v0.18.md). Controlled host only; no frame evaluation or game deployment.
+
+---
+
 # v0.17 development update
 
 See [Windows Streamline runtime host](docs/streamline-runtime-v0.17.md). Explicit verified runtime loading and initialization only; no in-game DLSS activation. Check CI for results.

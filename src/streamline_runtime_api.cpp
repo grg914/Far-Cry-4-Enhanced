@@ -18,11 +18,15 @@ struct FC4SlHandle {
     ComPtr<ID3D11Device> device;
     LUID luid{};
     DWORD owner{};
+    bool presentationAttempted{};
     sl::Result last{sl::Result::eOk};
 };
 namespace {
 std::atomic<bool> occupied{false};
 bool owner(FC4SlHandle* h) noexcept {return h&&h->owner==GetCurrentThreadId();}
+void copySize(FC4SlRenderSize& out,const sl::DLSSOptimalSettings& s) noexcept {
+    out={s.optimalRenderWidth,s.optimalRenderHeight,s.renderWidthMin,s.renderHeightMin,s.renderWidthMax,s.renderHeightMax};
+}
 HRESULT result(FC4SlHandle* h,fc4::Reply r) noexcept {
     h->last=r.result;return r.outcome==fc4::Outcome::ready?S_OK:E_FAIL;
 }
@@ -70,11 +74,44 @@ extern "C" HRESULT WINAPI FC4SlBindDevice(FC4SlHandle* h,ID3D11Device* device) n
     sl::AdapterInfo info{};info.deviceLUID=reinterpret_cast<uint8_t*>(&h->luid);info.deviceLUIDSizeInBytes=sizeof(LUID);
     try{return result(h,h->session->bindDevice(device,info));}catch(...){return E_FAIL;}
 }
+extern "C" HRESULT WINAPI FC4SlQueryOptimal(FC4SlHandle* h,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {
+    if(!out)return E_POINTER;*out={};
+    if(!owner(h)||!h->session)return E_INVALIDARG;
+    try{sl::DLSSOptimalSettings s{};auto hr=result(h,h->session->queryOptimal(hdr!=FALSE,automatic!=FALSE,exposure,s));if(SUCCEEDED(hr))copySize(*out,s);return hr;}catch(...){return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlBindPresentation(FC4SlHandle* h,IDXGISwapChain** chain,BOOL beforeFirstUse) noexcept {
+    if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::device_bound||!chain||!*chain||!beforeFirstUse)return E_INVALIDARG;
+    ComPtr<ID3D11Device> d;ComPtr<IUnknown> expected,actual;
+    if(FAILED((*chain)->GetDevice(IID_PPV_ARGS(d.GetAddressOf())))||FAILED(d.As(&actual))||FAILED(h->device.As(&expected))||actual.Get()!=expected.Get())return E_INVALIDARG;
+    fc4::Presentation p{*chain,false};
+    h->presentationAttempted=true;
+    try{
+        auto r=h->session->bindPresentation(p,true);
+        *chain=static_cast<IDXGISwapChain*>(p.nativeInterface);
+        return result(h,r);
+    }catch(...){*chain=static_cast<IDXGISwapChain*>(p.nativeInterface);return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlPrepare(FC4SlHandle* h,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {
+    if(!out)return E_POINTER;*out={};
+    if(!owner(h)||!h->session)return E_INVALIDARG;
+    try{
+        auto hr=result(h,h->session->prepare(hdr!=FALSE,automatic!=FALSE,exposure));if(FAILED(hr))return hr;
+        sl::DLSSOptimalSettings s{};if(!h->session->preparedSettings(s))return E_FAIL;
+        copySize(*out,s);return S_OK;
+    }catch(...){return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlShutdown(FC4SlHandle* h) noexcept {
+    if(!owner(h)||!h->session)return E_INVALIDARG;
+    try{auto r=h->session->shutdown();h->last=r.result;return r.outcome==fc4::Outcome::api_failure?E_FAIL:S_OK;}catch(...){return E_FAIL;}
+}
 extern "C" HRESULT WINAPI FC4SlLastResult(FC4SlHandle* h,std::int32_t* out) noexcept {
     if(!owner(h)||!out)return E_INVALIDARG;*out=static_cast<std::int32_t>(h->last);return S_OK;
 }
 extern "C" HRESULT WINAPI FC4SlClose(FC4SlHandle* h) noexcept {
     if(!owner(h))return E_INVALIDARG;
+    // An upgrade may have returned a proxy. Require separate SDK shutdown
+    // before the host releases that reference and calls Close.
+    if(h->presentationAttempted&&h->session&&h->session->phase()!=fc4::Phase::stopped)return HRESULT_FROM_WIN32(ERROR_BUSY);
     try{
         if(h->session){
             auto r=h->session->shutdown();h->last=r.result;

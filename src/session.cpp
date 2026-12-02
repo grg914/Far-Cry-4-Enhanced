@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include <cmath>
 namespace fc4 {
 namespace { using R=sl::Result; Reply error(R r,const char* s){return {Outcome::api_failure,r,s};} }
 Reply Session::reject(R r,const char* s) noexcept{phase_=Phase::failed;return error(r,s);}
@@ -26,6 +27,25 @@ Reply Session::bindPresentation(Presentation& p,bool beforeFirstUse){
     auto r=api_.core.upgrade(&p.nativeInterface);if(r!=R::eOk)return reject(r,"slUpgradeInterface");
     if(!p.nativeInterface)return reject(R::eErrorInvalidState,"null upgraded swapchain");
     p.upgraded=true;phase_=Phase::presentation_bound;return {Outcome::ready};
+}
+Reply Session::queryOptimal(bool hdr,bool autoExposure,float preExposure,sl::DLSSOptimalSettings& out){
+    out={};
+    if(phase_!=Phase::device_bound&&phase_!=Phase::presentation_bound)return error(R::eErrorInvalidState,"query phase");
+    if(!cfg_.width||!cfg_.height||!std::isfinite(preExposure)||preExposure<=0||preExposure==sl::INVALID_FLOAT)
+        return error(R::eErrorInvalidParameter,"query options");
+    void* ptr=nullptr;auto r=api_.feature(sl::kFeatureDLSS,"slDLSSGetOptimalSettings",ptr);
+    if(r!=R::eOk||!ptr)return error(r==R::eOk?R::eErrorMissingOrInvalidAPI:r,"optimal export");
+    auto fn=reinterpret_cast<PFun_slDLSSGetOptimalSettings*>(ptr);
+    sl::DLSSOptimalSettings s{};
+    auto options=optionsFor(cfg_,hdr,autoExposure,preExposure);
+    r=fn(options,s);if(r!=R::eOk)return error(r,"optimal");
+    if(!s.optimalRenderWidth||!s.optimalRenderHeight||s.optimalRenderWidth>=cfg_.width||s.optimalRenderHeight>=cfg_.height)
+        return error(R::eErrorInvalidParameter,"optimal resolution");
+    out=s;return {Outcome::ready};
+}
+bool Session::preparedSettings(sl::DLSSOptimalSettings& out) const noexcept {
+    out={};if(phase_!=Phase::prepared||!adapter_)return false;
+    out=adapter_->settings();return true;
 }
 Reply Session::prepare(bool hdr,bool autoExposure,float preExposure){
     if(phase_!=Phase::presentation_bound)return error(R::eErrorInvalidState,"prepare phase");
