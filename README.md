@@ -1,3 +1,9 @@
+# v0.46 — one supervised validation campaign across Kyrat and DLC
+
+[Complete validation instructions](docs/full-validation-v0.46.md). One command, isolated profile variants, one ZIP; offline single-player only. DLSS activation remains gated.
+
+---
+
 # v0.45 — bounded Dunia pass identity graph
 
 See [v0.45 instructions](docs/diagnostic-session-v0.45.md). Opt-in --fps or --settings Enhanced.cfg (fps_overlay=on) on the reversible diagnostic, no ReShade needed. FPS is top-left. DLSS/HDR/Reflex are not enabled by these preferences.
