@@ -80,7 +80,8 @@ if(WIN32 AND MSVC)
   add_executable(static_import_host_test static_import_host_test.cpp)
   target_link_libraries(static_import_host_test PRIVATE FC4D3D11Proxy dxgi user32)
   set_target_properties(static_import_host_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/proxy")
-  add_custom_command(TARGET static_import_host_test POST_BUILD
+  add_custom_target(static_import_stage ALL
+    DEPENDS static_import_host_test FC4Enhanced FC4D3D11Bridge
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:FC4Enhanced>" "$<TARGET_FILE_DIR:static_import_host_test>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:FC4D3D11Bridge>" "$<TARGET_FILE_DIR:static_import_host_test>")
   add_test(NAME native_static_import_passive COMMAND static_import_host_test passive)

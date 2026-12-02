@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <string>
 using Microsoft::WRL::ComPtr;
+// MSVC x64 import-library symbol: the resolved IAT slot, not the EXE thunk.
+// Read only; never patch the import table.
+extern "C" decltype(&D3D11CreateDevice) __imp_D3D11CreateDevice;
 using Status=UINT(WINAPI*)();
 using Stop=BOOL(WINAPI*)();
 static int fail(int code,HRESULT hr=E_FAIL){
@@ -17,7 +20,7 @@ int wmain(int argc,wchar_t** argv){
     // No LoadLibrary call: the Windows loader must resolve the ordinary import.
     HMODULE proxy=nullptr;
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        reinterpret_cast<LPCWSTR>(&D3D11CreateDevice),&proxy))return fail(3);
+        reinterpret_cast<LPCWSTR>(__imp_D3D11CreateDevice),&proxy))return fail(3);
     wchar_t exe[1024]{},dll[1024]{};
     DWORD e=GetModuleFileNameW(nullptr,exe,1024),m=GetModuleFileNameW(proxy,dll,1024);
     if(!e||e>=1024||!m||m>=1024)return fail(4);
@@ -26,7 +29,8 @@ int wmain(int argc,wchar_t** argv){
     if(_wcsicmp(expected.c_str(),dll)!=0){std::fwprintf(stderr,L"Unexpected import module: %ls\n",dll);return fail(6);}
     auto status=reinterpret_cast<Status>(GetProcAddress(proxy,"FC4ProxyStatus"));
     auto stop=reinterpret_cast<Stop>(GetProcAddress(proxy,"FC4ProxyStop"));
-    if(!status||!stop||status()!=0)return fail(7);
+    if(!status||!stop||status()!=0||
+       reinterpret_cast<decltype(&D3D11CreateDevice)>(GetProcAddress(proxy,"D3D11CreateDevice"))!=__imp_D3D11CreateDevice)return fail(7);
     wchar_t folder[MAX_PATH]{},report[MAX_PATH]{};
     if(!GetTempPathW(MAX_PATH,folder)||!GetTempFileNameW(folder,L"fc4",0,report))return fail(8);
     DeleteFileW(report);

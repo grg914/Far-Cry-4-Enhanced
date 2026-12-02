@@ -1,3 +1,9 @@
+# v0.25 development update
+
+See [static-import identity correction](docs/static-import-v0.25.md). Fixes the v0.24 test's import thunk check. No game installer.
+
+---
+
 # v0.24 development update
 
 See [isolated ordinary-import experiment](docs/static-import-v0.24.md). Normal Windows loader test, not a playable game mod.
