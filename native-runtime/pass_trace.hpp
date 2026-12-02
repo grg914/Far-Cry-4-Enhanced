@@ -1,0 +1,107 @@
+#pragma once
+#include "native_hooks.hpp"
+#include "sampled_view.hpp"
+#include <array>
+#include <string>
+#include <string_view>
+#include <wrl/client.h>
+namespace fc4native {
+// Diagnostic-only, same-segment canonical COM identity. Never exports pointers,
+// retains swapchain buffers, reads pixels, or proves last writer / actual access.
+// Segment ends at Present or pause/chain change; maximum 3 nonempty segments.
+class PassTrace {
+    using Unknown=Microsoft::WRL::ComPtr<IUnknown>;
+    using Resource=Microsoft::WRL::ComPtr<ID3D11Resource>;
+    using Texture=Microsoft::WRL::ComPtr<ID3D11Texture2D>;
+public:
+    struct Binding {UINT id{},slot{};FC4TargetInfo desc{};};
+    struct Event {UINT segment{};UINT64 ordinal{};bool compute{};std::array<char,65> sha{};std::array<Binding,16> inputs{};std::array<Binding,8> outputs{};};
+    static constexpr unsigned maxEvents=96,maxIds=128,maxSegments=3;
+    static bool selected(std::string_view sha,bool compute) noexcept {
+        if(compute)return sha=="10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1";
+        constexpr std::string_view keys[]{"390f2145462da63d9db415f56f6be30171b833e38ef18cd048d6474f945891c5",
+            "d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c",
+            "37e4554b974755b5bb8138b4b76f7562c0ee42dee212d19bfe0a0656a5aa2efa",
+            "333405084b10e592ff7707d7247fbe3b2915d44ce94316a834e61740990455a6",
+            "02c2635b7292536a48de2a758abe99a35ef460581d82700ebe00f587343e29be",
+            "e2e8aff3c6009bf558672b685e332c9043718da1e37cc96bd10dca870d5cc89a",
+            "e7d0d852e737b39a2212e9590cc126a6da5cf77248720e18917e978e17e5bc58",
+            "10a4e4ae9d76ebc262455d6c758394bf5b8eda743e79a5cbdb7f6d7433986a2f",
+            "d44dfe8af1bf1a227a1a28ed1a22f52b1c06e84e8eb815df2770999ea66c0874",
+            "e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d",
+            "cdc0d2c33b047b4fb5768caf5a6d54d4465162c71e89756858c46cbf00817fc6"};
+        for(auto k:keys)if(sha==k)return true;
+        return false;
+    }
+    bool enabled() const noexcept {return segment_<=maxSegments&&count_<maxEvents;}
+    unsigned count()const noexcept{return count_;}
+    const Event& event(unsigned i)const noexcept{return events_[i];}
+    void boundary() noexcept {
+        for(auto& id:ids_)id.Reset();
+        idCount_=0;
+        if(nonempty_){++segment_;nonempty_=false;}
+    }
+    void reset() noexcept {boundary();count_=0;segment_=1;dropped_=0;events_={};}
+    void capture(ID3D11DeviceContext* c,const std::array<char,65>& sha,UINT64 ordinal,bool compute) noexcept {
+        if(!enabled()||!c||!ordinal||!selected(std::string_view(sha.data(),64),compute))return;
+        auto& e=events_[count_++];e={};e.segment=segment_;e.ordinal=ordinal;e.compute=compute;e.sha=sha;nonempty_=true;
+        ID3D11ShaderResourceView* raw[16]{};
+        if(compute)c->CSGetShaderResources(0,16,raw);else c->PSGetShaderResources(0,16,raw);
+        for(UINT i=0;i<16;++i){
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v;v.Attach(raw[i]);
+            auto d=describeSampledView(v.Get());if(d.width)e.inputs[i]=binding(v.Get(),i,d);
+        }
+        if(compute){
+            ID3D11UnorderedAccessView* rawOut[8]{};c->CSGetUnorderedAccessViews(0,8,rawOut);
+            for(UINT i=0;i<8;++i){
+                Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> v;v.Attach(rawOut[i]);if(!v)continue;
+                D3D11_UNORDERED_ACCESS_VIEW_DESC d{};v->GetDesc(&d);
+                if(d.ViewDimension==D3D11_UAV_DIMENSION_TEXTURE2D&&!d.Texture2D.MipSlice)e.outputs[i]=output(v.Get(),i,d.Format);
+            }
+        }else{
+            ID3D11RenderTargetView* rawOut[8]{};c->OMGetRenderTargets(8,rawOut,nullptr);
+            for(UINT i=0;i<8;++i){
+                Microsoft::WRL::ComPtr<ID3D11RenderTargetView> v;v.Attach(rawOut[i]);if(!v)continue;
+                D3D11_RENDER_TARGET_VIEW_DESC d{};v->GetDesc(&d);
+                if((d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!d.Texture2D.MipSlice)||d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)e.outputs[i]=output(v.Get(),i,d.Format);
+            }
+        }
+    }
+    std::string json()const {
+        std::string s="{\"schema\":1,\"identity_dropped\":"+std::to_string(dropped_)+",\"events\":[";
+        auto views=[&](const auto& items){
+            s+='[';bool first=true;
+            for(const auto& b:items){if(!b.id)continue;if(!first)s+=',';first=false;
+                s+="["+std::to_string(b.slot)+","+std::to_string(b.id)+","+std::to_string(b.desc.width)+","+std::to_string(b.desc.height)+","+std::to_string(b.desc.samples)+","+std::to_string(b.desc.format)+"]";
+            }s+=']';
+        };
+        for(unsigned i=0;i<count_;++i){const auto& e=events_[i];if(i)s+=',';
+            s+="{\"segment\":"+std::to_string(e.segment)+",\"ordinal\":"+std::to_string(e.ordinal)+",\"stage\":\""+(e.compute?"compute":"pixel")+"\",\"sha256\":\""+std::string(e.sha.data())+"\",\"inputs\":";
+            views(e.inputs);s+=",\"outputs\":";views(e.outputs);s+='}';
+        }return s+"]}";
+    }
+private:
+    std::array<Unknown,maxIds> ids_{};
+    std::array<Event,maxEvents> events_{};
+    unsigned idCount_{},count_{},segment_{1},dropped_{};bool nonempty_{};
+    template<class View> Binding binding(View* v,UINT slot,FC4TargetInfo desc) noexcept {
+        if(!v||!desc.width||!desc.height||!desc.samples||!desc.format)return {};
+        Resource res;v->GetResource(res.GetAddressOf());Texture tex;
+        if(!res||FAILED(res.As(&tex)))return {};
+        D3D11_TEXTURE2D_DESC td{};tex->GetDesc(&td);
+        if(td.ArraySize!=1||td.MipLevels!=1)return {};
+        Microsoft::WRL::ComPtr<IDXGIResource> dxgi;DXGI_USAGE usage=0;
+        if(FAILED(res.As(&dxgi))||FAILED(dxgi->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))return {};
+        Unknown identity;if(FAILED(res.As(&identity)))return {};
+        for(UINT i=0;i<idCount_;++i)if(ids_[i].Get()==identity.Get())return {i+1,slot,desc};
+        if(idCount_>=maxIds){++dropped_;return {};}
+        ids_[idCount_]=std::move(identity);return {++idCount_,slot,desc};
+    }
+    template<class View> Binding output(View* v,UINT slot,UINT format) noexcept {
+        Resource res;v->GetResource(res.GetAddressOf());Texture tex;
+        if(!res||FAILED(res.As(&tex)))return {};
+        D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
+        return binding(v,slot,{d.Width,d.Height,d.SampleDesc.Count,format});
+    }
+};
+}

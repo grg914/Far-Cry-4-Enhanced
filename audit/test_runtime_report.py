@@ -77,6 +77,21 @@ class TestReport(unittest.TestCase):
             for invalid in (row.replace('2:3840','0:3840'),row.replace('16,16,1,7:','1024,16,1,7:'),row.replace('7:3840','16:3840')):
                 p.write_text(header+invalid,encoding='ascii')
                 with self.assertRaises(ValueError):analyze_compute_inventory(p,a)
+    def test_pass_trace_identity_scope(self):
+        from analyze_runtime_report import analyze_pass_trace
+        import json,tempfile
+        from pathlib import Path
+        def event(seg,ordinal,stage,inputs,outputs):
+            return dict(segment=seg,ordinal=ordinal,stage=stage,sha256=SHA,inputs=inputs,outputs=outputs)
+        v=[0,1,128,72,1,41];w=[1,2,128,72,1,41]
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"active.json"
+            trace=dict(schema=1,identity_dropped=0,events=[event(1,10,"compute",[],[v]),event(1,11,"pixel",[v,w],[]),event(2,12,"pixel",[v],[])])
+            p.write_text(json.dumps(dict(pass_trace=trace)))
+            a=analyze_pass_trace(p);self.assertEqual(len(a["links"]),1);self.assertFalse(a["links"][0]["last_writer_verified"])
+            trace["events"][1]["inputs"]=[[0,1,64,72,1,41]]
+            p.write_text(json.dumps(dict(pass_trace=trace)))
+            with self.assertRaises(ValueError):analyze_pass_trace(p)
     def test_consumer_links(self):
         x=report();f=x["frames"][0]
         f.update(draw_ordinal=10,command_ordinal=15,draw=dict(kind=1,elements=3,instances=1))

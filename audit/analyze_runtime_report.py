@@ -458,6 +458,40 @@ def analyze_compute_inventory(path, analysis):
             "submitted_shaders":sorted((v for v in by_digest.values() if v["dispatches"]),key=lambda v:(-v["dispatches"],v["sha256"])),
             "producer_links":linked,"inventory_completeness_verified":False,"activation_allowed":False}
 
+def analyze_pass_trace(path):
+    """Only same-segment view identity; selected submissions, not actual reads/writes."""
+    if not path.is_file():return None
+    if path.stat().st_size>2000000:raise ValueError("active inventory too large")
+    raw=json.loads(path.read_text(encoding="utf-8"))
+    trace=raw.get("pass_trace")
+    if trace is None:return None
+    if not isinstance(trace,dict) or trace.get("schema")!=1:raise ValueError("invalid pass trace")
+    events=trace.get("events");dropped=trace.get("identity_dropped")
+    if not isinstance(events,list) or len(events)>96 or type(dropped) is not int or not 0<=dropped<=2304:raise ValueError("invalid trace bounds")
+    segment=0;ordinal=0;prior={};geometry={};links=[]
+    for e in events:
+        if not isinstance(e,dict):raise ValueError("invalid trace event")
+        seg,order,stage,sha=(e.get(k) for k in ("segment","ordinal","stage","sha256"))
+        if type(seg) is not int or not max(1,segment)<=seg<=min(3,segment+1) or type(order) is not int or not ordinal<order<=0xffffffffffffffff or stage not in ("pixel","compute") or not isinstance(sha,str) or not DIGEST.fullmatch(sha):raise ValueError("invalid trace event identity")
+        if seg!=segment:prior={};geometry={}
+        segment=seg;ordinal=order
+        def views(key,limit):
+            rows=e.get(key);seen=set()
+            if not isinstance(rows,list) or len(rows)>limit:raise ValueError("invalid trace views")
+            for v in rows:
+                if not isinstance(v,list) or len(v)!=6 or any(type(x) is not int for x in v):raise ValueError("invalid trace view")
+                slot,rid,w,h,samples,fmt=v
+                if not 0<=slot<limit or slot in seen or not 1<=rid<=128 or any(not 1<=x<=0xffffffff for x in v[2:]):raise ValueError("invalid trace descriptor")
+                seen.add(slot)
+                if geometry.setdefault(rid,(w,h,samples))!=(w,h,samples):raise ValueError("inconsistent trace resource geometry")
+            return rows
+        inputs=views("inputs",16);outputs=views("outputs",8)
+        for v in inputs:
+            for prev,slot in prior.get(v[1],[]):
+                links.append({"segment":seg,"resource_id":v[1],"producer_sha256":prev["sha256"],"producer_stage":prev["stage"],"producer_ordinal":prev["ordinal"],"output_slot":slot,"consumer_sha256":sha,"consumer_stage":stage,"consumer_ordinal":order,"input_slot":v[0],"descriptor":v[2:],"actual_access_verified":False,"last_writer_verified":False})
+        for v in outputs:prior.setdefault(v[1],[]).append((e,v[0]))
+    return {"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"complete_graph":False,"activation_allowed":False}
+
 def analyze_files(report_path, registry_folder):
     if report_path.stat().st_size>65536:
         raise ValueError("report too large")
@@ -467,6 +501,7 @@ def analyze_files(report_path, registry_folder):
     result["compute_inventory"]=analyze_compute_inventory(report_path.with_name(report_path.name+".compute.csv"),result)
     from analyze_camera_samples import analyze_camera_inventory
     result["camera_inventory"]=analyze_camera_inventory(report_path.with_name(report_path.name+".camera.csv"),result)
+    result["pass_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"))
     return result
 
 def main():

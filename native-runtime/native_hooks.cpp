@@ -10,6 +10,7 @@
 #include "constant_capture.hpp"
 #include "camera_capture.hpp"
 #include "fps_overlay.hpp"
+#include "pass_trace.hpp"
 #include <cstring>
 #include <MinHook.h>
 #include <bcrypt.h>
@@ -219,7 +220,9 @@ std::array<char,65> pixelDigest(ID3D11PixelShader* shader) noexcept {
     }
     return {};
 }
+fc4native::PassTrace passTrace;
 void clearProducers() noexcept {
+    passTrace.boundary();
     for(auto& p:producers)p={};
     producerCursor=0;for(auto& p:pixelProducers)p={};pixelProducerCursor=0;pendingOutput={};
 }
@@ -445,14 +448,16 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
         ++computeSubmissions;
         ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
         unsigned index=static_cast<unsigned>(computeEntries.size());int depthSlot=-1,uavSlot=-1;bool sample=false;
+        std::array<char,65> dispatchDigest{};
         {
             std::lock_guard<std::mutex> lock(mutex);
             if(shader)for(unsigned i=0;i<computeCount;++i)if(computeEntries[i].shader.Get()==shader.Get()){
                 index=i;auto& row=computeEntries[i];sample=++row.dispatches==1;
-                depthSlot=row.depthSlot;uavSlot=row.uavSlot;break;
+                depthSlot=row.depthSlot;uavSlot=row.uavSlot;dispatchDigest=row.digest;break;
             }
             if(index==computeEntries.size())++computeUnknown;
         }
+        if(passTrace.enabled())passTrace.capture(c,dispatchDigest,commandOrdinal,true);
         if(sample||(depthSlot>=0&&uavSlot>=0)){
             FC4TargetInfo depth{},output{};Producer producer{};
             if(depthSlot>=0){
@@ -576,7 +581,9 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     if(kind==FC4DrawIndexedInstanced)incrementCounter(drawIndexedInstancedSelected);
     if(!observationEnabled)return;
     const bool nonempty=count!=0&&instances!=0;
-    if(nonempty){observeActivePixel(c,count,instances);cameraCapture.observe(c,commandOrdinal);observeConsumer(c);observePixelPrepass(c);}
+    if(nonempty){observeActivePixel(c,count,instances);cameraCapture.observe(c,commandOrdinal);observeConsumer(c);observePixelPrepass(c);
+        if(passTrace.enabled()&&count<=6&&instances==1){ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);passTrace.capture(c,pixelDigest(ps.Get()),commandOrdinal,false);}
+    }
     // At most one PSGetShader per matching binding episode, and only on
     // nonzero direct draw. This is a submitted command, not GPU proof.
     if(nonempty&&(txaaUsage.pending()||candidateUsage.pending())){
@@ -851,7 +858,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
+    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],dv[12],nullptr,nullptr};
@@ -998,7 +1005,7 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
             for(unsigned j=0;j<8;++j){if(j)data+=',';target(row.inputs[j]);}
             data+="]}";
         }
-        data+="]}\n";if(data.size()>2000000)return E_FAIL;
+        data+="],\"pass_trace\":"+passTrace.json()+"}\n";if(data.size()>2000000)return E_FAIL;
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
         DWORD written=0;BOOL ok=WriteFile(f,data.data(),static_cast<DWORD>(data.size()),&written,nullptr);

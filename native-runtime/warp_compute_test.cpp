@@ -1,5 +1,7 @@
 #include "native_hooks.hpp"
 #include "sampled_view.hpp"
+#include "pass_trace.hpp"
+#include <cstring>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <string_view>
@@ -115,6 +117,22 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     auto* ub=uav2.Get();c->CSSetShader(mc.Get(),nullptr,0);c->CSSetShaderResources(7,1,&sr);c->CSSetUnorderedAccessViews(0,1,&ua,nullptr);c->CSSetUnorderedAccessViews(2,1,&ub,nullptr);c->Dispatch(2,2,1);
     FC4ComputeRow multiRow{};if(!FC4ReadComputeRow(1,&multiRow)||multiRow.uavSlot!=-2||multiRow.depthSlot!=-1||multiRow.output.width||
        multiRow.threads[0]!=2||multiRow.threads[1]!=2||multiRow.threads[2]!=1||multiRow.boundSrvs[7].width!=4||multiRow.boundUavs[0].width!=4||multiRow.boundUavs[2].width!=4)return 39;
+    // Actual WARP bound resources: the two UAVs have distinct identities;
+    // same resource as PS input links across view types, but not boundaries.
+    fc4native::PassTrace graph;std::array<char,65> csHash{},psHash{};
+    std::memcpy(csHash.data(),"10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1",65);
+    std::memcpy(psHash.data(),"390f2145462da63d9db415f56f6be30171b833e38ef18cd048d6474f945891c5",65);
+    graph.capture(c,csHash,10,true);
+    if(graph.count()!=1||!graph.event(0).outputs[0].id||!graph.event(0).outputs[2].id||
+       graph.event(0).outputs[0].id==graph.event(0).outputs[2].id)return 40;
+    const auto id=graph.event(0).outputs[0].id;
+    c->ClearState();auto* sv=mv.Get();c->PSSetShaderResources(5,1,&sv);
+    graph.capture(c,psHash,11,false);
+    if(graph.count()!=2||graph.event(1).inputs[5].id!=id||graph.event(1).segment!=1)return 41;
+    graph.boundary();graph.capture(c,psHash,12,false);
+    if(graph.event(2).segment!=2)return 42;
+    graph.boundary();graph.capture(c,psHash,13,false);graph.boundary();graph.capture(c,psHash,14,false);
+    if(graph.count()!=4||graph.enabled())return 43;
     return 0;
 }
 int main(){

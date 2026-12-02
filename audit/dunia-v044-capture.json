@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "report_sha256": "ff4ce000058c5fc06cf385dd8ce7f4a7bf3d201579f096c2f7ddc9fb32887d35",
+  "active_sha256": "8e73c5707c624e7376cbef67c91199dc455406ce1fc737e4cab65ac0594971b9",
+  "compute_sha256": "69005039804a522314c4db4120d3851dd6c31a736f40502b00888a9a9c5f6b0b",
+  "created_pixel": 1489,
+  "active_pixel_rows": 137,
+  "draws": 100000,
+  "observations": 8,
+  "observed_temporal_candidates": [
+    "e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d",
+    "cdc0d2c33b047b4fb5768caf5a6d54d4465162c71e89756858c46cbf00817fc6"
+  ],
+  "compute_identities": 59,
+  "active_compute_identities": 32,
+  "dispatches": 98898,
+  "compute_lead": {
+    "sha256": "10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1",
+    "bytes": 2512,
+    "dispatches": 3600,
+    "groups": [
+      240,
+      135,
+      1
+    ],
+    "threads": [
+      16,
+      16,
+      1
+    ],
+    "srvs": [
+      [
+        0,
+        3840,
+        2160,
+        2,
+        21
+      ]
+    ],
+    "uavs": [
+      [
+        0,
+        3840,
+        2160,
+        1,
+        41
+      ],
+      [
+        1,
+        3840,
+        2160,
+        1,
+        54
+      ],
+      [
+        2,
+        1920,
+        1080,
+        1,
+        41
+      ],
+      [
+        3,
+        1920,
+        1080,
+        1,
+        54
+      ],
+      [
+        4,
+        960,
+        540,
+        1,
+        54
+      ],
+      [
+        5,
+        1920,
+        1080,
+        1,
+        63
+      ]
+    ]
+  },
+  "pixel_trace_targets": [
+    "390f2145462da63d9db415f56f6be30171b833e38ef18cd048d6474f945891c5",
+    "d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c",
+    "37e4554b974755b5bb8138b4b76f7562c0ee42dee212d19bfe0a0656a5aa2efa",
+    "333405084b10e592ff7707d7247fbe3b2915d44ce94316a834e61740990455a6",
+    "02c2635b7292536a48de2a758abe99a35ef460581d82700ebe00f587343e29be",
+    "e2e8aff3c6009bf558672b685e332c9043718da1e37cc96bd10dca870d5cc89a",
+    "e7d0d852e737b39a2212e9590cc126a6da5cf77248720e18917e978e17e5bc58",
+    "10a4e4ae9d76ebc262455d6c758394bf5b8eda743e79a5cbdb7f6d7433986a2f",
+    "d44dfe8af1bf1a227a1a28ed1a22f52b1c06e84e8eb815df2770999ea66c0874",
+    "e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d",
+    "cdc0d2c33b047b4fb5768caf5a6d54d4465162c71e89756858c46cbf00817fc6"
+  ],
+  "txaa_mode0_draw_episodes": 237,
+  "camera_samples": 0,
+  "consumer_links": 0,
+  "activation_allowed": false
+}

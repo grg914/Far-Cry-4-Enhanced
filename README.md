@@ -1,6 +1,6 @@
-# v0.44 — first-use compute binding inventory
+# v0.45 — bounded Dunia pass identity graph
 
-See [v0.44 instructions](docs/diagnostic-session-v0.44.md). Opt-in --fps or --settings Enhanced.cfg (fps_overlay=on) on the reversible diagnostic, no ReShade needed. FPS is top-left. DLSS/HDR/Reflex are not enabled by these preferences.
+See [v0.45 instructions](docs/diagnostic-session-v0.45.md). Opt-in --fps or --settings Enhanced.cfg (fps_overlay=on) on the reversible diagnostic, no ReShade needed. FPS is top-left. DLSS/HDR/Reflex are not enabled by these preferences.
 
 ---
 
