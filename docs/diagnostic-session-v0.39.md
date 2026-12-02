@@ -33,3 +33,7 @@ The standalone RTX smoke kit is a separate artifact, not a game DLL installation
 ## v0.39: pixel prepass and accurate sample count
 
 Includes the exact depth/motion-only pixel prepass identity correlation from CI 70. The reader now records actual Texture2DMS SRV descriptors instead of treating them as missing; no resolve, conversion or DLSS evaluation is attempted. The single constant-buffer capture is reserved for an exact match with nonempty, single-sample motion and scene descriptors. The analyzer preserves the temporal shader digest independently from the pixel producer digest and rejects duplicate command ordinals. WARP tests use actual 4x MSAA views and reject non-base mip views. No new ABI relative to CI 70, but always install a complete matched kit. This is the preferred distinct capture, rather than older v0.38. No native renderer activation or profile edits.
+
+## Separate PC subresolution experiment (offline staging)
+
+The kit includes subresolution_experiment.py. See docs/subresolution-experiment.md in the repository. It generates separate baseline, quality-field and explicitly experimental console-derived root-field variants in a new folder, never writes the supplied profile or the game. Compare actual observations of identical shader digests in separate controlled sessions; the XML is not proof that the renderer accepts these fields. No automatic profile installation or DLSS activation.
