@@ -25,7 +25,19 @@ using Create = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3
 using Bind = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11PixelShader*,ID3D11ClassInstance* const*,UINT);
 using Draw = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT);
 using Indexed = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,INT);
+using Instanced = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT,UINT);
+using IndexedInstanced = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT,INT,UINT);
 Create origCreate{}; Bind origBind{}; Draw origDraw{}; Indexed origIndexed{};
+Instanced origInstanced{};IndexedInstanced origIndexedInstanced{};
+constexpr unsigned baseHookCount=6;
+// Some driver implementations may forward one draw method to another.
+// Observe the outer submission only, including across hook entry points.
+thread_local bool insideDraw=false;
+struct DrawScope {
+    bool outer{!insideDraw};
+    DrawScope() noexcept {insideDraw=true;}
+    ~DrawScope(){if(outer)insideDraw=false;}
+};
 using CreateChain = HRESULT (STDMETHODCALLTYPE*)(IDXGIFactory*,IUnknown*,DXGI_SWAP_CHAIN_DESC*,IDXGISwapChain**);
 CreateChain origChain{};
 using Present = HRESULT (STDMETHODCALLTYPE*)(IDXGISwapChain*,UINT,UINT);
@@ -52,7 +64,7 @@ bool captureThread() noexcept {
 IDXGISwapChain* captureChain() noexcept {
     return discoverRender.load()?selectedChain.load():publishedChain.load();
 }
-std::array<void*,6> targets{}; unsigned installed{};
+std::array<void*,baseHookCount+2> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
@@ -82,7 +94,7 @@ void selectTxaa(ID3D11PixelShader* shader) noexcept {
 struct InventoryRow {std::array<char,65> sha{};UINT kind{},bytes{};};
 std::array<InventoryRow,4096> inventory{};
 UINT inventoryCount{},inventoryDropped{};
-enum Counter {signatureCreated,reflectionCreated,registryFull,hashed,bindsImmediate,bindsOther,bindsSelected,bindsMatched,drawsImmediate,drawsOther,drawsSelected,drawsCandidate,shaderChanged,observations,counterCount};
+enum Counter {signatureCreated,reflectionCreated,registryFull,hashed,bindsImmediate,bindsOther,bindsSelected,bindsMatched,drawsImmediate,drawsOther,drawsSelected,drawsCandidate,shaderChanged,observations,drawInstancedSelected,drawIndexedInstancedSelected,counterCount};
 std::array<std::atomic<UINT>,counterCount> counters{};
 void incrementCounter(Counter i) noexcept {counters[i].fetch_add(1,std::memory_order_relaxed);}
 std::atomic<UINT> created{0}; std::atomic<bool> active{false};
@@ -188,14 +200,17 @@ FC4TargetInfo sampledInfo(ID3D11DeviceContext* c,int slot) noexcept {
     if(v.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||v.Texture2D.MostDetailedMip!=0)return {};
     return targetInfo(view.Get(),static_cast<UINT>(v.Format));
 }
-void observe(ID3D11DeviceContext* c,UINT count) noexcept {
+void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) noexcept {
     if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(!onOwner(c))return;
     incrementCounter(drawsSelected);
+    if(kind==FC4DrawInstanced)incrementCounter(drawInstancedSelected);
+    if(kind==FC4DrawIndexedInstanced)incrementCounter(drawIndexedInstancedSelected);
     if(!observationEnabled)return;
+    const bool nonempty=count!=0&&instances!=0;
     // At most one PSGetShader per matching binding episode, and only on
-    // nonzero Draw/DrawIndexed. This is a submitted command, not GPU proof.
-    if(count&&txaaUsage.pending()){
+    // nonzero direct draw. This is a submitted command, not GPU proof.
+    if(nonempty&&txaaUsage.pending()){
         ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
         txaaUsage.draw(ps.Get()==txaaBound);
         txaaBound=nullptr;
@@ -206,13 +221,14 @@ void observe(ID3D11DeviceContext* c,UINT count) noexcept {
     if(diverse){
         // Ignore empty draws in discovery. Reject overrepresented reflection
         // candidates before PSGetShader; do not spend a slot on a stale PS.
-        if(!count||!gate.allowsDiverse(bound.digest.data(),exact)){if(count)gate.bind(false);return;}
+        if(!nonempty||!gate.allowsDiverse(bound.digest.data(),exact)){if(nonempty)gate.bind(false);return;}
     }else if(!gate.take())return;
     incrementCounter(drawsCandidate);
     ComPtr<ID3D11PixelShader> ps; c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     if(ps.Get()!=bound.shader.Get()){incrementCounter(shaderChanged);gate.bind(false);return;}
     if(diverse&&!gate.takeDiverse(bound.digest.data(),exact))return;
     FC4Observation o{}; const auto& s=bound.slots;
+    o.drawKind=kind;o.elementCount=count;o.instanceCount=instances;
     o.matchKind=bound.kind;std::memcpy(o.shaderSha256,bound.digest.data(),bound.digest.size());
     const int indices[]{s.motion,s.motionHistory,s.color,s.colorHistory,s.accumulation};
     for(unsigned i=0;i<5;++i) {
@@ -253,8 +269,18 @@ void observe(ID3D11DeviceContext* c,UINT count) noexcept {
         if((d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0)||d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DMS)o.depth=targetInfo(dsv.Get(),static_cast<UINT>(d.Format));}
     incrementCounter(observations);sink(&o);
 }
-void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {observe(c,n);origDraw(c,n,start);}
-void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {observe(c,n);origIndexed(c,n,start,base);}
+void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
+    DrawScope scope;if(scope.outer)observe(c,n,1,FC4DrawDirect);origDraw(c,n,start);
+}
+void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {
+    DrawScope scope;if(scope.outer)observe(c,n,1,FC4DrawIndexed);origIndexed(c,n,start,base);
+}
+void STDMETHODCALLTYPE hookDrawInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,UINT firstInstance) noexcept {
+    DrawScope scope;if(scope.outer)observe(c,n,instances,FC4DrawInstanced);origInstanced(c,n,instances,start,firstInstance);
+}
+void STDMETHODCALLTYPE hookDrawIndexedInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,INT base,UINT firstInstance) noexcept {
+    DrawScope scope;if(scope.outer)observe(c,n,instances,FC4DrawIndexedInstanced);origIndexedInstanced(c,n,instances,start,base,firstInstance);
+}
 HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** out) noexcept {
     const auto hr=origChain(f,d,desc,out);
     note(0,"factory_create_called",hr);
@@ -390,10 +416,13 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
-    targets={dv[15],cv[9],cv[13],cv[12],nullptr,nullptr};
-    const void* hooks[]{reinterpret_cast<void*>(&hookCreatePixelShader),reinterpret_cast<void*>(&hookPSSetShader),reinterpret_cast<void*>(&hookDraw),reinterpret_cast<void*>(&hookDrawIndexed)};
-    void** originals[]{reinterpret_cast<void**>(&origCreate),reinterpret_cast<void**>(&origBind),reinterpret_cast<void**>(&origDraw),reinterpret_cast<void**>(&origIndexed)};
-    for(unsigned i=0;i<4;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
+    targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],nullptr,nullptr};
+    const void* hooks[]{reinterpret_cast<void*>(&hookCreatePixelShader),reinterpret_cast<void*>(&hookPSSetShader),reinterpret_cast<void*>(&hookDraw),reinterpret_cast<void*>(&hookDrawIndexed),
+        reinterpret_cast<void*>(&hookDrawInstanced),reinterpret_cast<void*>(&hookDrawIndexedInstanced)};
+    void** originals[]{reinterpret_cast<void**>(&origCreate),reinterpret_cast<void**>(&origBind),reinterpret_cast<void**>(&origDraw),reinterpret_cast<void**>(&origIndexed),
+        reinterpret_cast<void**>(&origInstanced),reinterpret_cast<void**>(&origIndexedInstanced)};
+    static_assert(std::size(hooks)==baseHookCount&&std::size(originals)==baseHookCount);
+    for(unsigned i=0;i<baseHookCount;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
     for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){cleanup();return FALSE;}
     if(MH_ApplyQueued()!=MH_OK){cleanup();return FALSE;}
     active=true;note(8,"draw_hooks_ready");return TRUE;
@@ -406,7 +435,8 @@ extern "C" BOOL WINAPI FC4ReadShaderStats(FC4ShaderStats* out) noexcept {
     *out={counters[signatureCreated].load(),counters[reflectionCreated].load(),counters[registryFull].load(),counters[hashed].load(),
           counters[bindsImmediate].load(),counters[bindsOther].load(),counters[bindsSelected].load(),counters[bindsMatched].load(),
           counters[drawsImmediate].load(),counters[drawsOther].load(),counters[drawsSelected].load(),counters[drawsCandidate].load(),
-          counters[shaderChanged].load(),counters[observations].load(),inventoryCount,inventoryDropped};
+          counters[shaderChanged].load(),counters[observations].load(),inventoryCount,inventoryDropped,
+          counters[drawInstancedSelected].load(),counters[drawIndexedInstancedSelected].load()};
     return TRUE;
 }
 extern "C" BOOL WINAPI FC4ReadTxaaUsage(FC4TxaaUsage* out) noexcept {
@@ -455,14 +485,14 @@ extern "C" BOOL WINAPI FC4EnableRenderDiscovery() noexcept {
 
 extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
-    if(!active.load()||GetCurrentThreadId()!=owner||!factory||installed!=4||watchedFactory)return FALSE;
+    if(!active.load()||GetCurrentThreadId()!=owner||!factory||installed!=baseHookCount||watchedFactory)return FALSE;
     auto v=*reinterpret_cast<void***>(factory);
     // IUnknown (3), IDXGIObject (4), IDXGIFactory methods: slot 10 = CreateSwapChain.
-    targets[4]=v[10];
-    if(MH_CreateHook(targets[4],reinterpret_cast<void*>(&hookCreateSwapChain),reinterpret_cast<void**>(&origChain))!=MH_OK)return FALSE;
+    targets[baseHookCount]=v[10];
+    if(MH_CreateHook(targets[baseHookCount],reinterpret_cast<void*>(&hookCreateSwapChain),reinterpret_cast<void**>(&origChain))!=MH_OK)return FALSE;
     ++installed;watchedFactory=factory;
-    if(MH_EnableHook(targets[4])!=MH_OK){
-        if(MH_RemoveHook(targets[4])==MH_OK){--installed;watchedFactory.Reset();}
+    if(MH_EnableHook(targets[baseHookCount])!=MH_OK){
+        if(MH_RemoveHook(targets[baseHookCount])==MH_OK){--installed;watchedFactory.Reset();}
         // If removal failed, FC4Stop still owns this hook. Do not unload.
         return FALSE;
     }

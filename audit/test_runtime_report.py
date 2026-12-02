@@ -56,6 +56,18 @@ class TestReport(unittest.TestCase):
         self.assertFalse(analyze(x,{SHA})["frames"][0]["pass_geometry"]["full_target_viewport"])
         f["pass_geometry"]["sampled_depth_slot"]=-2
         with self.assertRaises(ValueError):analyze(x,{SHA})
+    def test_draw_metadata(self):
+        x=report();f=x["frames"][0]
+        self.assertIsNone(analyze(x,{SHA})["frames"][0]["draw"])
+        f["draw"]=dict(kind=4,elements=6,instances=3)
+        d=analyze(x,{SHA})["frames"][0]["draw"]
+        self.assertEqual(d["kind"],"draw_indexed_instanced")
+        self.assertTrue(d["nonempty_submission"])
+        self.assertFalse(d["gpu_execution_verified"])
+        f["draw"]["instances"]=0
+        self.assertFalse(analyze(x,{SHA})["frames"][0]["draw"]["nonempty_submission"])
+        f["draw"]["kind"]=1
+        with self.assertRaises(ValueError):analyze(x,{SHA})
     def test_txaa_usage(self):
         x=report()
         self.assertIsNone(analyze(x,{SHA})["txaa_usage"])

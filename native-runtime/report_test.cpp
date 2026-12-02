@@ -13,6 +13,7 @@ int main(){
     e.temporal.passGeometryKnown=TRUE;e.temporal.sampledDepthSlot=8;e.temporal.sampledDepth={128,72,1,41};
     e.temporal.viewportCount=1;e.temporal.viewportValid=TRUE;e.temporal.renderTargetCount=1;
     e.temporal.viewport[2]=128;e.temporal.viewport[3]=72;e.temporal.viewport[5]=1;
+    e.temporal.drawKind=FC4DrawIndexedInstanced;e.temporal.elementCount=6;e.temporal.instanceCount=3;
     FC4ConstantSample sample{};std::memcpy(sample.sha256,sha,65);sample.bytes[0]=0xab;
     using fc4native::writeDiagnosticReport;
     if(SUCCEEDED(writeDiagnosticReport(path,&e,33,1,true,FC4ConstantsReady,&sample)))return 2;
@@ -28,6 +29,7 @@ int main(){
        s.find("\"backbuffer\":{\"width\":192,\"height\":108")==std::string::npos||
        s.find("\"mode\":5,\"created\":1,\"bindings\":3,\"draw_episodes\":2")==std::string::npos||
        s.find("\"sampled_depth_slot\":8")==std::string::npos||
-       s.find("\"viewport\":[0,0,128,72,0,1]")==std::string::npos)return 7;
+       s.find("\"viewport\":[0,0,128,72,0,1]")==std::string::npos||
+       s.find("\"draw\":{\"kind\":4,\"elements\":6,\"instances\":3}")==std::string::npos)return 7;
     return 0;
 }

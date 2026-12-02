@@ -10,6 +10,7 @@
 #endif
 enum FC4MatchKind : UINT { FC4MatchUnknown=0, FC4MatchSignature=1, FC4MatchReflection=2 };
 struct FC4TargetInfo { UINT width, height, samples, format; };
+enum FC4DrawKind : UINT {FC4DrawUnknown=0,FC4DrawDirect=1,FC4DrawIndexed=2,FC4DrawInstanced=3,FC4DrawIndexedInstanced=4};
 struct FC4Observation {
     UINT width[5], height[5], samples[5], format[5];
     UINT constantBytes;
@@ -22,6 +23,8 @@ struct FC4Observation {
     FC4TargetInfo sampledDepth;
     UINT viewportCount,renderTargetCount;
     float viewport[6]; // x,y,width,height,minDepth,maxDepth; valid only for one viewport
+    FC4DrawKind drawKind;
+    UINT elementCount,instanceCount; // per instance; submitted, not completed
 };
 struct FC4SwapInfo {
     UINT width,height,format,samples,bufferCount,swapEffect;
@@ -45,10 +48,11 @@ struct FC4ShaderStats {
     UINT bindsImmediate,bindsOther,bindsSelected,bindsMatched;
     UINT drawsImmediate,drawsOther,drawsSelected,drawsCandidate,shaderChanged,observations;
     UINT inventoryCount,inventoryDropped;
+    UINT drawInstancedSelected,drawIndexedInstancedSelected;
 };
 extern "C" FC4_API BOOL WINAPI FC4ReadShaderStats(FC4ShaderStats*) noexcept;
 // Exact TXAA shader digest counters; creation is not use. "drawEpisodes"
-// counts verified nonzero submitted Draw/DrawIndexed after a binding episode.
+// counts verified nonzero submitted direct draws after a binding episode.
 struct FC4TxaaModeUsage {UINT created,bindings,drawEpisodes;};
 struct FC4TxaaUsage {UINT bindingBudget,bindingEpisodes,registryDropped;FC4TxaaModeUsage modes[12];};
 extern "C" FC4_API BOOL WINAPI FC4ReadTxaaUsage(FC4TxaaUsage*) noexcept;

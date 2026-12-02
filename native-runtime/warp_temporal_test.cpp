@@ -95,6 +95,12 @@ int runPartial(ID3D11Device* d,ID3D11DeviceContext* c){
        last.sampledDepthSlot!=8||last.sampledDepth.width!=64||last.sampledDepth.format!=DXGI_FORMAT_R32_FLOAT||
        last.depth.width||last.renderTargetCount)return 29;
     FC4ShaderStats stats{};if(!FC4ReadShaderStats(&stats)||stats.reflectionCreated!=1||stats.signatureCreated||stats.observations!=1)return 24;
+    if(last.drawKind!=FC4DrawDirect||last.elementCount!=0||last.instanceCount!=1)return 30;
+    c->PSSetShader(partial.Get(),nullptr,0);c->DrawInstanced(0,2,0,0);
+    if(observed!=2||last.drawKind!=FC4DrawInstanced||last.elementCount!=0||last.instanceCount!=2)return 31;
+    c->PSSetShader(partial.Get(),nullptr,0);c->DrawIndexedInstanced(0,3,0,0,0);
+    if(observed!=3||last.drawKind!=FC4DrawIndexedInstanced||last.instanceCount!=3)return 32;
+    if(!FC4ReadShaderStats(&stats)||stats.drawInstancedSelected!=1||stats.drawIndexedInstancedSelected!=1||stats.drawsSelected!=4)return 33;
     FC4ConstantSample sample{};if(FC4ReadConstants(&sample))return 25;
     return 0;
 }

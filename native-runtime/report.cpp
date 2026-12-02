@@ -46,6 +46,10 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
                 }else s<<"null";
                 s<<'}';
             }
+            if(o.drawKind!=FC4DrawUnknown){
+                if(o.drawKind>FC4DrawIndexedInstanced||(o.drawKind<=FC4DrawIndexed&&o.instanceCount!=1))return E_INVALIDARG;
+                s<<",\"draw\":{\"kind\":"<<o.drawKind<<",\"elements\":"<<o.elementCount<<",\"instances\":"<<o.instanceCount<<'}';
+            }
             s<<'}';
         }
         s<<"],\"constant_state\":"<<captureState<<",\"constant_sample\":";
@@ -63,7 +67,9 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
              <<",\"draws_immediate\":"<<stats->drawsImmediate<<",\"draws_other\":"<<stats->drawsOther
              <<",\"draws_selected\":"<<stats->drawsSelected<<",\"draws_candidate\":"<<stats->drawsCandidate
              <<",\"shader_changed\":"<<stats->shaderChanged<<",\"observations\":"<<stats->observations
-             <<",\"inventory_count\":"<<stats->inventoryCount<<",\"inventory_dropped\":"<<stats->inventoryDropped<<'}';
+             <<",\"inventory_count\":"<<stats->inventoryCount<<",\"inventory_dropped\":"<<stats->inventoryDropped
+             <<",\"draw_instanced_selected\":"<<stats->drawInstancedSelected
+             <<",\"draw_indexed_instanced_selected\":"<<stats->drawIndexedInstancedSelected<<'}';
         }
         if(txaa){
             s<<",\"txaa_usage\":{\"binding_budget\":"<<txaa->bindingBudget

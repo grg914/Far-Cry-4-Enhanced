@@ -90,10 +90,21 @@ def analyze(report, audited):
                            "target_extent":extent,"render_target_count":rtv_count,
                            "viewport_count":count,"viewport":viewport,"full_target_viewport":full,
                            "semantics_verified":False}
+        draw=frame.get("draw")
+        draw_evidence=None
+        if draw is not None:
+            if not isinstance(draw,dict):
+                raise ValueError("invalid draw metadata")
+            kind,elems,instances=(draw.get(k) for k in ("kind","elements","instances"))
+            if type(kind) is not int or not 1<=kind<=4 or any(type(v) is not int or not 0<=v<=0xffffffff for v in (elems,instances)) or (kind<=2 and instances!=1):
+                raise ValueError("invalid draw metadata")
+            draw_evidence={"kind":("draw","draw_indexed","draw_instanced","draw_indexed_instanced")[kind-1],
+                           "elements":elems,"instances":instances,"nonempty_submission":bool(elems and instances),
+                           "gpu_execution_verified":False}
         summary.append({"sha256": sha, "audited_constant_layout": sha in audited,
                         "match": frame["match"], "scene": list(scene[:2]),
                         "backbuffer": list(output[:2]), "geometry": geometry,
-                        "motion_scene_geometry": motion_scene,"pass_geometry":pass_evidence})
+                        "motion_scene_geometry": motion_scene,"pass_geometry":pass_evidence,"draw":draw_evidence})
     sample = report.get("constant_sample")
     decoded = None
     state = report.get("constant_state")
