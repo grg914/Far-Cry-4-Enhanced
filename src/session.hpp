@@ -39,6 +39,10 @@ public:
     Reply render(const Frame&,const FrameHooks&);
     Reply shutdown();
     void invalidateHistory() noexcept {historyResetRequired_=true;}
+    // A deferred publication is valid only for the most recent successful evaluation.
+    bool currentEvaluatedFrame(uint32_t index) const noexcept {
+        return phase_==Phase::prepared&&submitted_&&lastSubmitted_==index&&!historyResetRequired_;
+    }
     Phase phase() const noexcept{return phase_;}
 };
 }

@@ -97,7 +97,7 @@ endif()
 
 if(WIN32 AND MSVC)
   add_executable(d3d11_frame_test tests/d3d11_frame_test.cpp)
-  target_link_libraries(d3d11_frame_test PRIVATE fc4_adapter)
+  target_link_libraries(d3d11_frame_test PRIVATE fc4_adapter d3dcompiler)
   target_compile_options(d3d11_frame_test PRIVATE /UNDEBUG)
   add_test(NAME d3d11_warp_frame_evaluation COMMAND d3d11_frame_test)
 endif()

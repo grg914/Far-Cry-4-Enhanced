@@ -27,12 +27,28 @@ struct D3DRenderTargets {
     }
 };
 HRESULT createRenderTargets(ID3D11Device*,UINT renderWidth,UINT renderHeight,UINT outputWidth,UINT outputHeight,D3DRenderTargets&) noexcept;
+// Verified controlled-host route, not a diagnostic candidate. The expected
+// consumer shader object and both native resources are supplied independently.
+struct D3DHandoffRoute {
+    ID3D11Texture2D* nativeTemporalOutput{};
+    ID3D11Texture2D* destination{};
+    ID3D11PixelShader* consumerShader{};
+    UINT inputSlot{};
+    bool routeVerified{},sameColorEncoding{};
+};
 class D3DFrameExecutor {
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext1> context_;
     ComPtr<ID3DDeviceContextState> scratch_,previous_;
     DWORD owner_{};
     bool active_{};
+    struct Pending {
+        Session* session{};
+        uint32_t index{};
+        UINT slot{};
+        ComPtr<ID3D11Texture2D> result,nativeOutput,destination;
+        ComPtr<ID3D11PixelShader> shader;
+    } pending_;
     bool save() noexcept;
     void restore() noexcept;
     Reply renderImpl(Session&,const D3DFrame&,ID3D11Texture2D* destination);
@@ -48,6 +64,16 @@ public:
     Reply renderTo(Session&,const D3DFrame&,ID3D11Texture2D* destination);
     Reply renderDuniaTo(Session&,D3DFrame,const DuniaTemporalRaw&,const DuniaConvention&,
         const CameraTransforms&,const DuniaFrameEvidence&,ID3D11Texture2D* destination);
+    // Evaluate into isolated output while leaving the native temporal draw
+    // and its history intact. Caller runs native draw even on success.
+    Reply stageHandoff(Session&,const D3DFrame&,const D3DHandoffRoute&);
+    // Call before the independently verified native consumer, at most once.
+    // Only rendered means the caller may omit that consumer. Otherwise run it.
+    Reply publishHandoff(Session&,uint32_t frame,bool nativeSubmitted,bool beforeHud);
+    // Required before Present, resize, shutdown, or any skipped consumer.
+    // Session and executor must outlive a pending route; single owner thread.
+    bool cancelHandoff(Session&) noexcept;
+    bool handoffPending() const noexcept{return pending_.session!=nullptr;}
     bool matches(ID3D11DeviceContext* c) const noexcept;
 };
 }

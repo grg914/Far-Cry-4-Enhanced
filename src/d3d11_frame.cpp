@@ -14,7 +14,7 @@ bool describe(ID3D11Texture2D* texture,ID3D11Device* device,Role role,TextureInf
     const auto& d=out.desc;
     if(!sameObject(owner.Get(),device)||d.ArraySize!=1||d.MipLevels!=1||d.SampleDesc.Count!=1||
        d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags||d.MiscFlags)return false;
-    if(role==Role::destination)return d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT;
+    if(role==Role::destination)return d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&d.SampleDesc.Quality==0;
     if(role==Role::output)return d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&
         (d.BindFlags&D3D11_BIND_UNORDERED_ACCESS)&&(d.BindFlags&D3D11_BIND_SHADER_RESOURCE);
     if(!(d.BindFlags&D3D11_BIND_SHADER_RESOURCE))return false;
@@ -120,9 +120,84 @@ Reply D3DFrameExecutor::renderDuniaTo(Session& session,D3DFrame f,const DuniaTem
     }
     return renderTo(session,f,destination);
 }
+bool D3DFrameExecutor::cancelHandoff(Session& session) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||(pending_.session&&pending_.session!=&session))return false;
+    if(pending_.session){pending_={};session.invalidateHistory();}
+    return true;
+}
+Reply D3DFrameExecutor::stageHandoff(Session& session,const D3DFrame& f,const D3DHandoffRoute& route) {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)
+        return {Outcome::api_failure,sl::Result::eErrorInvalidState,"handoff ownership or pending route"};
+    auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
+    if(!route.routeVerified||!route.sameColorEncoding||!f.safeBoundary||!f.hudSeparate||!f.semanticsVerified||!f.resolutionSeparated)
+        return reject(Outcome::missing_evidence,"handoff route evidence");
+    if(!route.consumerShader||route.inputSlot>=D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT)
+        return reject(Outcome::invalid_resources,"handoff shader or slot");
+    ComPtr<ID3D11Device> shaderDevice;route.consumerShader->GetDevice(shaderDevice.GetAddressOf());
+    TextureInfo native,destination,output,color;
+    if(!sameObject(shaderDevice.Get(),device_.Get())||
+       !describe(route.nativeTemporalOutput,device_.Get(),Role::destination,native)||
+       !describe(route.destination,device_.Get(),Role::destination,destination)||
+       !describe(f.output,device_.Get(),Role::output,output)||
+       !describe(f.color,device_.Get(),Role::color,color)||
+       !(native.desc.BindFlags&D3D11_BIND_SHADER_RESOURCE)||!(native.desc.BindFlags&D3D11_BIND_RENDER_TARGET)||
+       !(destination.desc.BindFlags&D3D11_BIND_RENDER_TARGET)||
+       native.desc.Width!=color.desc.Width||native.desc.Height!=color.desc.Height||
+       destination.desc.Width!=output.desc.Width||destination.desc.Height!=output.desc.Height||
+       !compatibleRenderGeometry(native.desc.Width,native.desc.Height,destination.desc.Width,destination.desc.Height))
+        return reject(Outcome::invalid_resources,"handoff geometry or format");
+    ID3D11Texture2D* resources[]{f.color,f.output,f.depth,f.motion,f.autoExposure?nullptr:f.exposure,route.nativeTemporalOutput,route.destination};
+    for(unsigned i=0;i<7;++i)for(unsigned j=i+1;j<7;++j)if(sameObject(resources[i],resources[j]))
+        return reject(Outcome::invalid_resources,"handoff resource alias");
+    auto r=renderImpl(session,f,nullptr);
+    if(r.outcome!=Outcome::rendered)return r;
+    pending_.session=&session;pending_.index=f.index;pending_.slot=route.inputSlot;
+    pending_.result=f.output;pending_.nativeOutput=route.nativeTemporalOutput;pending_.destination=route.destination;pending_.shader=route.consumerShader;
+    // Ready is deliberately distinct from rendered: no native destination was changed.
+    return {Outcome::ready};
+}
+Reply D3DFrameExecutor::publishHandoff(Session& session,uint32_t index,bool nativeSubmitted,bool beforeHud) {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session)
+        return {Outcome::api_failure,sl::Result::eErrorInvalidState,"handoff ownership or no pending route"};
+    auto p=std::move(pending_);pending_={}; // consume once, even on rejection
+    auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
+    if(index!=p.index||!session.currentEvaluatedFrame(index)||!nativeSubmitted||!beforeHud)
+        return reject(Outcome::missing_evidence,"handoff frame or boundary");
+    ComPtr<ID3D11PixelShader> shader;context_->PSGetShader(shader.GetAddressOf(),nullptr,nullptr);
+    if(!sameObject(shader.Get(),p.shader.Get()))return reject(Outcome::missing_evidence,"handoff consumer shader");
+    ComPtr<ID3D11ShaderResourceView> srv;context_->PSGetShaderResources(p.slot,1,srv.GetAddressOf());
+    D3D11_SHADER_RESOURCE_VIEW_DESC sv{};ComPtr<ID3D11Resource> source;
+    if(srv){srv->GetDesc(&sv);srv->GetResource(source.GetAddressOf());}
+    if(!sameObject(source.Get(),p.nativeOutput.Get())||sv.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
+       sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||sv.Texture2D.MostDetailedMip||sv.Texture2D.MipLevels!=1)
+        return reject(Outcome::invalid_resources,"handoff consumer input");
+    ID3D11RenderTargetView* raw[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+    ComPtr<ID3D11DepthStencilView> depth;
+    context_->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,raw,depth.GetAddressOf());
+    ComPtr<ID3D11RenderTargetView> views[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
+    unsigned n=0;for(unsigned i=0;i<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;++i){views[i].Attach(raw[i]);if(views[i])++n;}
+    if(n!=1||!views[0]||depth)return reject(Outcome::invalid_resources,"handoff render targets");
+    D3D11_RENDER_TARGET_VIEW_DESC tv{};views[0]->GetDesc(&tv);
+    ComPtr<ID3D11Resource> target;views[0]->GetResource(target.GetAddressOf());
+    if(!sameObject(target.Get(),p.destination.Get())||tv.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
+       tv.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||tv.Texture2D.MipSlice)
+        return reject(Outcome::invalid_resources,"handoff consumer target");
+    D3D11_TEXTURE2D_DESC d{};p.destination->GetDesc(&d);
+    UINT count=0;context_->RSGetViewports(&count,nullptr);
+    if(count!=1)return reject(Outcome::invalid_resources,"handoff viewport count");
+    D3D11_VIEWPORT viewport{};context_->RSGetViewports(&count,&viewport);
+    if(count!=1||viewport.TopLeftX!=0||viewport.TopLeftY!=0||viewport.Width!=float(d.Width)||viewport.Height!=float(d.Height)||
+       viewport.MinDepth!=0||viewport.MaxDepth!=1)
+        return reject(Outcome::invalid_resources,"handoff viewport");
+    if(FAILED(device_->GetDeviceRemovedReason())||!save())return reject(Outcome::api_failure,"handoff state");
+    context_->CopyResource(p.destination.Get(),p.result.Get());
+    restore();
+    if(FAILED(device_->GetDeviceRemovedReason()))return reject(Outcome::api_failure,"handoff copy");
+    return {Outcome::rendered};
+}
 Reply D3DFrameExecutor::renderImpl(Session& session,const D3DFrame& f,ID3D11Texture2D* destination) {
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
-    if(!context_||GetCurrentThreadId()!=owner_||active_)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership"};
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership or pending handoff"};
     if(!f.safeBoundary||!f.semanticsVerified||!f.resolutionSeparated||!f.hudSeparate)return reject(Outcome::missing_evidence,"host evidence");
     TextureInfo color,output,depth,motion,exposure;
     if(!describe(f.color,device_.Get(),Role::color,color)||!describe(f.output,device_.Get(),Role::output,output)||

@@ -1,4 +1,5 @@
 #include "d3d11_frame.hpp"
+#include <d3dcompiler.h>
 #include <cassert>
 #include <cstring>
 using namespace fc4;
@@ -140,11 +141,48 @@ int main(){
     destination=texture(d.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,192,108);
     assert(exec.renderTo(session,f,destination.Get()).outcome==Outcome::rendered&&evaluated==2&&tagged==2);checkState();
     checkPixel(d.Get(),c.Get(),destination.Get(),0x3c00);
+    // Deferred route: native temporal target and destination are distinct.
+    auto makeTarget=[&](UINT w,UINT h,ComPtr<ID3D11Texture2D>& tex,ComPtr<ID3D11RenderTargetView>& rtv){
+        D3D11_TEXTURE2D_DESC x{};x.Width=w;x.Height=h;x.MipLevels=x.ArraySize=x.SampleDesc.Count=1;
+        x.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;x.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+        assert(SUCCEEDED(d->CreateTexture2D(&x,nullptr,tex.GetAddressOf())));
+        assert(SUCCEEDED(d->CreateRenderTargetView(tex.Get(),nullptr,rtv.GetAddressOf())));
+    };
+    ComPtr<ID3D11Texture2D> native,final;ComPtr<ID3D11RenderTargetView> nativeRtv,finalRtv;
+    makeTarget(128,72,native,nativeRtv);makeTarget(192,108,final,finalRtv);
+    ComPtr<ID3D11ShaderResourceView> nativeSrv;assert(SUCCEEDED(d->CreateShaderResourceView(native.Get(),nullptr,nativeSrv.GetAddressOf())));
+    const char code[]="Texture2D<float4> Input:register(t3); float4 main(float4 p:SV_Position):SV_Target{return Input.Load(int3(p.xy,0));}";
+    ComPtr<ID3DBlob> blob;ComPtr<ID3D11PixelShader> consumer;
+    assert(SUCCEEDED(D3DCompile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,blob.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(d->CreatePixelShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,consumer.GetAddressOf())));
+    D3DHandoffRoute route{native.Get(),final.Get(),consumer.Get(),3,true,true};
+    const float black[]{0,0,0,1};c->ClearRenderTargetView(finalRtv.Get(),black);
     f.index=2;f.constants.reset=sl::Boolean::eFalse;
+    assert(exec.stageHandoff(session,f,route).outcome==Outcome::ready&&exec.handoffPending()&&evaluated==3);
+    checkPixel(d.Get(),c.Get(),final.Get(),0);checkState();
+    // Wrong consumer (null shader) must not publish; result consumed and history reset.
+    assert(exec.publishHandoff(session,2,true,true).outcome==Outcome::missing_evidence&&!exec.handoffPending());
+    checkPixel(d.Get(),c.Get(),final.Get(),0);
+    f.index=3;f.constants.reset=sl::Boolean::eTrue;
+    assert(exec.stageHandoff(session,f,route).outcome==Outcome::ready&&evaluated==4);
+    auto* targetView=finalRtv.Get();c->OMSetRenderTargets(1,&targetView,nullptr);
+    auto* input=nativeSrv.Get();c->PSSetShaderResources(3,1,&input);c->PSSetShader(consumer.Get(),nullptr,0);
+    D3D11_VIEWPORT vp{0,0,192,108,0,1};c->RSSetViewports(1,&vp);
+    assert(exec.publishHandoff(session,3,true,true).outcome==Outcome::rendered&&!exec.handoffPending());
+    checkState();
+    ComPtr<ID3D11ShaderResourceView> restored;c->PSGetShaderResources(3,1,restored.GetAddressOf());assert(restored.Get()==nativeSrv.Get());
+    c->OMSetRenderTargets(0,nullptr,nullptr);
+    checkPixel(d.Get(),c.Get(),final.Get(),0x3c00);
+    assert(exec.publishHandoff(session,3,true,true).outcome==Outcome::api_failure);
+    f.index=4;f.constants.reset=sl::Boolean::eFalse;
+    assert(exec.stageHandoff(session,f,route).outcome==Outcome::ready&&evaluated==5);
+    assert(exec.cancelHandoff(session)&&!exec.handoffPending());
+    assert(exec.publishHandoff(session,4,true,true).outcome==Outcome::api_failure);
+    f.index=5;f.constants.reset=sl::Boolean::eFalse;
     invalid=f;invalid.semanticsVerified=false;assert(exec.render(session,invalid).outcome==Outcome::missing_evidence);
-    assert(exec.render(session,f).outcome==Outcome::api_failure&&evaluated==2);checkState();
+    assert(exec.render(session,f).outcome==Outcome::api_failure&&evaluated==5);checkState();
     f.constants.reset=sl::Boolean::eTrue;failEval=true;
-    assert(exec.renderTo(session,f,destination.Get()).result==R::eErrorNGXFailed&&evaluated==3);checkState();
+    assert(exec.renderTo(session,f,destination.Get()).result==R::eErrorNGXFailed&&evaluated==6);checkState();
     // The mock wrote black to isolated output on failure; scene stays red.
     checkPixel(d.Get(),c.Get(),out.Get(),0);
     checkPixel(d.Get(),c.Get(),destination.Get(),0x3c00);
