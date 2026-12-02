@@ -194,11 +194,6 @@ int main(){
     f.index=5;f.constants.reset=sl::Boolean::eFalse;
     invalid=f;invalid.semanticsVerified=false;assert(exec.render(session,invalid).outcome==Outcome::missing_evidence);
     assert(exec.render(session,f).outcome==Outcome::api_failure&&evaluated==5);checkState();
-    f.constants.reset=sl::Boolean::eTrue;failEval=true;
-    assert(exec.renderTo(session,f,destination.Get()).result==R::eErrorNGXFailed&&evaluated==6);checkState();
-    // The mock wrote black to isolated output on failure; scene stays red.
-    checkPixel(d.Get(),c.Get(),out.Get(),0);
-    checkPixel(d.Get(),c.Get(),destination.Get(),0x3c00);
     // A full overwrite cannot substitute a consumer with observable side
     // effects or partial/conditional writes. Each rejected route is consumed
     // and leaves the black native target intact.
@@ -221,8 +216,8 @@ int main(){
     ComPtr<ID3D11RasterizerState> raster;assert(SUCCEEDED(d->CreateRasterizerState(&rd,raster.GetAddressOf())));
     for(UINT i=0;i<6;++i){
         c->ClearState();c->ClearRenderTargetView(finalRtv.Get(),black);
-        f.index=6+i;f.constants.reset=sl::Boolean::eTrue;
-        assert(exec.stageHandoff(session,f,route).outcome==Outcome::ready);
+        f.index=5+i;f.constants.reset=sl::Boolean::eTrue;
+        assert(exec.stageHandoff(session,f,route).outcome==Outcome::ready&&evaluated==6+i);
         c->OMSetRenderTargets(1,&targetView,nullptr);
         c->PSSetShaderResources(3,1,&input);c->PSSetShader(consumer.Get(),nullptr,0);c->RSSetViewports(1,&vp);
         if(i==0)c->SetPredication(predicate.Get(),TRUE);
@@ -234,5 +229,16 @@ int main(){
         assert(exec.publishHandoff(session,f.index,true,true).outcome==Outcome::missing_evidence&&!exec.handoffPending());
         c->ClearState();checkPixel(d.Get(),c.Get(),final.Get(),0);
     }
+    // An SDK error is terminal for this session. Run it LAST, not before
+    // the recoverable route-rejection cases above.
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+    f.index=11;f.constants.reset=sl::Boolean::eTrue;failEval=true;
+    assert(exec.renderTo(session,f,destination.Get()).result==R::eErrorNGXFailed&&evaluated==12);checkState();
+    assert(session.phase()==Phase::failed);
+    // Mock wrote black to isolated output; destination still red.
+    checkPixel(d.Get(),c.Get(),out.Get(),0);
+    checkPixel(d.Get(),c.Get(),destination.Get(),0x3c00);
+    f.index=12;failEval=false;
+    assert(exec.stageHandoff(session,f,route).outcome==Outcome::disabled&&evaluated==12&&!exec.handoffPending());
     assert(session.shutdown().outcome==Outcome::ready);
 }

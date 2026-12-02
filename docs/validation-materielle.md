@@ -45,3 +45,7 @@ Retourner ensemble tous les fichiers existants avec le préfixe fc4-baseline.jso
 - Une fois les conventions et la frontière pré-HUD établies, seulement alors envisager le raccordement natif avec fallback.
 
 Le développement hors jeu a atteint le point où ces données sont indispensables. Aucune validation RTX ou capture réelle v0.40 n'est disponible au moment de cette rédaction. Aucun pourcentage arbitraire de complétion ni garantie de fonctionnement en jeu.
+
+## Correction de la CI 86
+
+La CI 86 a échoué lors du test WARP d3d11_warp_frame_evaluation après compilation réussie (14/15). Le scénario injectait une erreur SDK fatale avant les nouvelles vérifications de repli ; il a été réordonné sans modifier le verrouillage de la session failed. Ne pas utiliser les artefacts partiels de la CI 86. Préférer le run complet réussi du correctif ; à défaut, la CI 85 est la dernière référence validée antérieure.
