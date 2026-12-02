@@ -6,7 +6,7 @@ namespace fc4 {
 // No injection, dynamic loading or game-specific assumptions in this class.
 struct SessionApi { Api core; PFun_slGetFeatureFunction* feature{}; };
 enum class Phase { idle, initialized, device_bound, presentation_bound, prepared, failed, stopped };
-struct Presentation { void* interface{}; bool upgraded{}; }; // caller owns COM reference
+struct Presentation { void* nativeInterface{}; bool upgraded{}; }; // caller owns COM reference
 struct FrameHooks {
     void* user{};
     bool (*save)(void*) noexcept{};

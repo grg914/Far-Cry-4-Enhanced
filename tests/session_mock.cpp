@@ -32,7 +32,7 @@ static void native(void*) noexcept{trace+='N';}
 static SessionApi sessionApi(){SessionApi a{};a.core.init=init;a.core.shutdown=shutdownSDK;a.core.device=device;a.core.supported=supported;a.core.upgrade=upgrade;a.feature=feature;a.core.token=token;a.core.constants=constants;a.core.tag=tag;a.core.evaluate=trackedEvaluate;a.core.freeResources=trackedFree;return a;}
 static const wchar_t* path[]={L"trusted-sdk"}; static uint8_t luid[8]={};
 static sl::AdapterInfo info(){sl::AdapterInfo i{};i.deviceLUID=luid;i.deviceLUIDSizeInBytes=8;return i;}
-static void setup(Session& s){assert(s.start(path,1,1,nullptr,true).outcome==Outcome::ready);assert(s.bindDevice(&handles[0],info()).outcome==Outcome::ready);Presentation p{&handles[0]};assert(s.bindPresentation(p,true).outcome==Outcome::ready&&p.upgraded&&p.interface==&handles[1]);assert(s.prepare(true,false,1).outcome==Outcome::ready);assert(trace=="IDSUFF");trace.clear();}
+static void setup(Session& s){assert(s.start(path,1,1,nullptr,true).outcome==Outcome::ready);assert(s.bindDevice(&handles[0],info()).outcome==Outcome::ready);Presentation p{&handles[0]};assert(s.bindPresentation(p,true).outcome==Outcome::ready&&p.upgraded&&p.nativeInterface==&handles[1]);assert(s.prepare(true,false,1).outcome==Outcome::ready);assert(trace=="IDSUFF");trace.clear();}
 int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto f=frame();
     {Session s(sessionApi(),cfg);assert(s.start(path,1,1,nullptr,true).outcome==Outcome::disabled);assert(s.render(f,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();}
     cfg.enabled=true;

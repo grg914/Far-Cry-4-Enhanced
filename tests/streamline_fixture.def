@@ -1,0 +1,12 @@
+EXPORTS
+    slInit
+    slShutdown
+    slSetD3DDevice
+    slIsFeatureSupported
+    slUpgradeInterface
+    slGetNewFrameToken
+    slSetConstants
+    slSetTagForFrame
+    slEvaluateFeature
+    slFreeResources
+    slGetFeatureFunction

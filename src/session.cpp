@@ -21,10 +21,10 @@ Reply Session::bindDevice(void* device,const sl::AdapterInfo& info){
 }
 Reply Session::bindPresentation(Presentation& p,bool beforeFirstUse){
     if(phase_!=Phase::device_bound)return error(R::eErrorInvalidState,"presentation phase");
-    if(!p.interface||p.upgraded||!beforeFirstUse)return reject(R::eErrorInvalidParameter,"swapchain prerequisites");
+    if(!p.nativeInterface||p.upgraded||!beforeFirstUse)return reject(R::eErrorInvalidParameter,"swapchain prerequisites");
     // In/out pointer must be returned to caller; SDK defines COM ownership. Never substitute guessed proxy.
-    auto r=api_.core.upgrade(&p.interface);if(r!=R::eOk)return reject(r,"slUpgradeInterface");
-    if(!p.interface)return reject(R::eErrorInvalidState,"null upgraded swapchain");
+    auto r=api_.core.upgrade(&p.nativeInterface);if(r!=R::eOk)return reject(r,"slUpgradeInterface");
+    if(!p.nativeInterface)return reject(R::eErrorInvalidState,"null upgraded swapchain");
     p.upgraded=true;phase_=Phase::presentation_bound;return {Outcome::ready};
 }
 Reply Session::prepare(bool hdr,bool autoExposure,float preExposure){
