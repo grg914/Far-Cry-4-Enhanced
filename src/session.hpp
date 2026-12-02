@@ -5,7 +5,7 @@ namespace fc4 {
 // Single render-thread owner. Caller owns trusted SDK module, device, swapchain and plugin paths.
 // No injection, dynamic loading or game-specific assumptions in this class.
 struct SessionApi { Api core; PFun_slGetFeatureFunction* feature{}; };
-enum class Phase { idle, initialized, device_bound, presentation_bound, prepared, failed, stopped };
+enum class Phase { idle, initialized, device_bound, presentation_bound, prepared, resize_pending, failed, stopped };
 struct Presentation { void* nativeInterface{}; bool upgraded{}; }; // caller owns COM reference
 struct FrameHooks {
     void* user{};
@@ -17,6 +17,7 @@ struct FrameHooks {
 class Session {
     SessionApi api_; Config cfg_; Phase phase_{Phase::idle}; bool initialized_{}; bool historyResetRequired_{true};
     std::unique_ptr<Adapter> adapter_;
+    bool submitted_{}; uint32_t lastSubmitted_{};
     Reply reject(sl::Result r,const char* stage) noexcept;
 public:
     Session(SessionApi api,Config cfg):api_(api),cfg_(cfg){}
@@ -28,6 +29,10 @@ public:
     // Query without setting viewport options or evaluating any frame.
     Reply queryOptimal(bool hdr,bool autoExposure,float preExposure,sl::DLSSOptimalSettings&);
     Reply prepare(bool hdr,bool autoExposure,float preExposure);
+    // Caller must stop submitting frames and finish outstanding GPU work.
+    // Begin releases old feature resources before the host resizes its own chain.
+    Reply beginResize(bool graphicsQuiescent);
+    Reply finishResize(uint32_t width,uint32_t height,bool hdr,bool autoExposure,float preExposure);
     bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept;
     Reply render(const Frame&,const FrameHooks&);
     Reply shutdown();

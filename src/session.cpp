@@ -44,6 +44,22 @@ Reply Session::queryOptimal(bool hdr,bool autoExposure,float preExposure,sl::DLS
         return error(R::eErrorInvalidParameter,"optimal resolution");
     out=s;return {Outcome::ready};
 }
+Reply Session::beginResize(bool graphicsQuiescent){
+    if(phase_!=Phase::prepared||!adapter_||!graphicsQuiescent)
+        return error(R::eErrorInvalidState,"resize prerequisites");
+    historyResetRequired_=true;
+    auto r=adapter_->release();
+    if(r.outcome!=Outcome::ready)return reject(r.result,"resize release");
+    adapter_.reset();phase_=Phase::resize_pending;return {Outcome::ready};
+}
+Reply Session::finishResize(uint32_t w,uint32_t h,bool hdr,bool automatic,float exposure){
+    if(phase_!=Phase::resize_pending)return error(R::eErrorInvalidState,"resize phase");
+    if(!w||!h||!std::isfinite(exposure)||exposure<=0||exposure==sl::INVALID_FLOAT)
+        return error(R::eErrorInvalidParameter,"resize dimensions or exposure");
+    cfg_.width=w;cfg_.height=h;
+    phase_=Phase::presentation_bound;
+    return prepare(hdr,automatic,exposure);
+}
 bool Session::preparedSettings(sl::DLSSOptimalSettings& out) const noexcept {
     out={};if(phase_!=Phase::prepared||!adapter_)return false;
     out=adapter_->settings();return true;
@@ -68,8 +84,11 @@ Reply Session::render(const Frame& f,const FrameHooks& h){
     if(!h.save||!h.restore||!h.publish)return fallback(error(R::eErrorInvalidParameter,"frame callbacks"));
     auto v=validate(cfg_,f,adapter_->settings());if(v.outcome!=Outcome::ready)return fallback(v);
     if(historyResetRequired_&&f.constants.reset!=sl::Boolean::eTrue)return fallback(error(R::eErrorInvalidParameter,"temporal history reset required"));
+    if(submitted_&&f.index<=lastSubmitted_)return fallback(error(R::eErrorInvalidParameter,"session frame order"));
     if(!h.save(h.user))return fallback(error(R::eErrorInvalidState,"state save failed"));
-    Reply r=adapter_->evaluate(f);
+    submitted_=true;lastSubmitted_=f.index;
+    Reply r{Outcome::api_failure,R::eErrorInvalidState,"evaluation exception"};
+    try{r=adapter_->evaluate(f);}catch(...){h.restore(h.user);phase_=Phase::failed;return fallback(r);}
     h.restore(h.user);
     if(r.outcome!=Outcome::rendered){phase_=Phase::failed;return fallback(r);}
     if(!h.publish(h.user)){phase_=Phase::failed;return fallback(error(R::eErrorInvalidState,"publish failed"));}

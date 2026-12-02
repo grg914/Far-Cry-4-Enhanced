@@ -22,6 +22,7 @@ struct FC4SlHandle {
     LUID luid{};
     DWORD owner{};
     bool presentationAttempted{};
+    IDXGISwapChain* presentationIdentity{}; // non-owning, caller retains same upgraded chain
     sl::Result last{sl::Result::eOk};
 };
 namespace {
@@ -92,6 +93,7 @@ extern "C" HRESULT WINAPI FC4SlBindPresentation(FC4SlHandle* h,IDXGISwapChain** 
     try{
         auto r=h->session->bindPresentation(p,true);
         *chain=static_cast<IDXGISwapChain*>(p.nativeInterface);
+        if(r.outcome==fc4::Outcome::ready)h->presentationIdentity=*chain;
         return result(h,r);
     }catch(...){*chain=static_cast<IDXGISwapChain*>(p.nativeInterface);return E_FAIL;}
 }
@@ -102,6 +104,34 @@ extern "C" HRESULT WINAPI FC4SlPrepare(FC4SlHandle* h,BOOL hdr,BOOL automatic,fl
         auto hr=result(h,h->session->prepare(hdr!=FALSE,automatic!=FALSE,exposure));if(FAILED(hr))return hr;
         sl::DLSSOptimalSettings s{};if(!h->session->preparedSettings(s))return E_FAIL;
         copySize(*out,s);return S_OK;
+    }catch(...){return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlBeginResize(FC4SlHandle* h,BOOL quiescent) noexcept {
+    if(!owner(h)||!h->session||!h->presentationIdentity||!quiescent)return E_INVALIDARG;
+    try{return result(h,h->session->beginResize(true));}catch(...){return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlFinishResize(FC4SlHandle* h,IDXGISwapChain* chain,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {
+    if(!out)return E_POINTER;*out={};
+    if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::resize_pending||
+       !chain||chain!=h->presentationIdentity)return E_INVALIDARG;
+    ComPtr<ID3D11Device> d;ComPtr<IUnknown> actual,expected;
+    if(FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf())))||FAILED(d.As(&actual))||
+       FAILED(h->device.As(&expected))||actual.Get()!=expected.Get())return E_INVALIDARG;
+    D3D11_TEXTURE2D_DESC desc{};
+    {
+        ComPtr<ID3D11Texture2D> buffer;
+        auto hr=chain->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()));
+        if(FAILED(hr))return hr;
+        buffer->GetDesc(&desc);
+    } // do not retain a backbuffer reference across host resize
+    if(!desc.Width||!desc.Height||desc.SampleDesc.Count!=1)return E_INVALIDARG;
+    try{
+        auto hr=result(h,h->session->finishResize(desc.Width,desc.Height,hdr!=FALSE,automatic!=FALSE,exposure));
+        if(FAILED(hr))return hr;
+        sl::DLSSOptimalSettings settings{};
+        if(!h->session->preparedSettings(settings))return E_FAIL;
+        h->width=desc.Width;h->height=desc.Height;
+        copySize(*out,settings);return S_OK;
     }catch(...){return E_FAIL;}
 }
 extern "C" HRESULT WINAPI FC4SlCreateOutput(FC4SlHandle* h,ID3D11Texture2D** out) noexcept {

@@ -26,6 +26,14 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlQueryOptimal(FC4SlHandle*,BOOL hdr,BOO
 // Caller must use the returned pointer, even on error, and never keep an obsolete copy.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlBindPresentation(FC4SlHandle*,IDXGISwapChain**,BOOL beforeFirstUse) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlPrepare(FC4SlHandle*,BOOL hdr,BOOL autoExposure,float preExposure,FC4SlRenderSize*) noexcept;
+// Explicit two-stage resize of the existing upgraded swapchain, not a new chain.
+// Caller stops frame submissions and completes outstanding GPU work first.
+// Release all caller-owned old render targets before ResizeBuffers.
+// No automatic ResizeBuffers, GPU wait, or game hook occurs here.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlBeginResize(FC4SlHandle*,BOOL graphicsQuiescent) noexcept;
+// Call after successful host resize (or after restoring the old dimensions).
+// Derives output extent from the actual new backbuffer of the same chain.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlFinishResize(FC4SlHandle*,IDXGISwapChain*,BOOL hdr,BOOL autoExposure,float preExposure,FC4SlRenderSize*) noexcept;
 // The SDK constants must be populated using verified engine conventions.
 struct FC4SlFrameInput {
     ID3D11Texture2D* color,*output,*depth,*motion,*exposure;
