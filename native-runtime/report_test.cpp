@@ -1,0 +1,26 @@
+#include "report.hpp"
+#include <cstring>
+#include <string>
+int main(){
+    wchar_t folder[MAX_PATH]{},path[MAX_PATH]{};
+    if(!GetTempPathW(MAX_PATH,folder)||!GetTempFileNameW(folder,L"fc4",0,path))return 1;
+    DeleteFileW(path);
+    FC4FrameEvidence e{};
+    const char sha[]="0512721bb227d75f92113cc1cd2f873ff268d2fc6a7dbe6adc2f60f6b63cd696";
+    std::memcpy(e.temporal.shaderSha256,sha,65);e.temporal.matchKind=FC4MatchSignature;e.temporal.constantBytes=112;
+    for(unsigned i=0;i<5;++i){e.temporal.width[i]=128;e.temporal.height[i]=72;e.temporal.samples[i]=1;e.temporal.format[i]=10;}
+    e.backBuffer={192,108,1,28};
+    FC4ConstantSample sample{};std::memcpy(sample.sha256,sha,65);sample.bytes[0]=0xab;
+    using fc4native::writeDiagnosticReport;
+    if(SUCCEEDED(writeDiagnosticReport(path,&e,33,1,true,FC4ConstantsReady,&sample)))return 2;
+    if(FAILED(writeDiagnosticReport(path,&e,1,1,true,FC4ConstantsReady,&sample)))return 3;
+    if(SUCCEEDED(writeDiagnosticReport(path,&e,1,2,true,FC4ConstantsReady,&sample)))return 4;
+    HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(f==INVALID_HANDLE_VALUE)return 5;
+    char bytes[4096]{};DWORD n=0;BOOL ok=ReadFile(f,bytes,sizeof(bytes)-1,&n,nullptr);CloseHandle(f);DeleteFileW(path);
+    if(!ok||!n)return 6;
+    std::string s(bytes,n);
+    if(s.find("\"created_shaders\":1")==std::string::npos||s.find("\"hex\":\"ab00")==std::string::npos||
+       s.find("\"backbuffer\":{\"width\":192,\"height\":108")==std::string::npos)return 7;
+    return 0;
+}

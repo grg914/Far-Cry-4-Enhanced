@@ -1,3 +1,9 @@
+# v0.21 development update
+
+See [runtime evidence export](docs/runtime-report-v0.21.md). Controlled-host report and offline analyzer; no game deployment or DLSS/HDR activation.
+
+---
+
 # v0.20 development update
 
 See [Dunia temporal constants](docs/dunia-constants-v0.20.md). Opt-in one-shot diagnostic and conservative decoder; no actual game capture or activation yet.

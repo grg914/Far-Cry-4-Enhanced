@@ -1,4 +1,5 @@
 #include "bootstrap.hpp"
+#include "report.hpp"
 #include <array>
 #include <atomic>
 #include <cwchar>
@@ -102,4 +103,15 @@ extern "C" HRESULT WINAPI FC4BridgeCreateDeviceAndSwapChain(IDXGIAdapter* a,D3D_
     tryAttach(hr,d,c);
     if(SUCCEEDED(hr)&&state.load()==FC4Attached&&sameThread()&&chain&&*chain)FC4AdoptSwapChain(*chain);
     return hr;
+}
+
+extern "C" HRESULT WINAPI FC4BridgeArmConstants() noexcept {
+    if(!sameThread()||state.load()!=FC4Attached)return E_INVALIDARG;
+    return FC4ArmConstants();
+}
+extern "C" HRESULT WINAPI FC4BridgeWriteReport(const wchar_t* path) noexcept {
+    if(!sameThread()||state.load()!=FC4Attached)return E_INVALIDARG;
+    const auto capture=FC4PollConstants();FC4ConstantSample sample{};
+    const bool ready=FC4ReadConstants(&sample)!=FALSE;
+    return fc4native::writeDiagnosticReport(path,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr);
 }

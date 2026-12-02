@@ -22,6 +22,10 @@ extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgeReadFrameEvidence(UINT index, FC4
 // Indicates whether the parent factory hook was installed; not game compatibility.
 extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgeFactoryWatching() noexcept;
 extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgeReadSwapChain(FC4SwapInfo* out) noexcept;
+// Optional one-shot constant capture and explicit report export, owner thread.
+// Call outside draws. The report never overwrites an existing file.
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeArmConstants() noexcept;
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeWriteReport(const wchar_t* absolutePath) noexcept;
 extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeCreateDevice(
     IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT,
     ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**) noexcept;

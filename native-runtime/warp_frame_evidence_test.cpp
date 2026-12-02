@@ -43,6 +43,14 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain){
     c->PSSetShader(ps.Get(),nullptr,0);c->Draw(0,0);
     if(!FC4BridgeReadFrameEvidence(1,&e)||e.backBuffer.width!=256||e.backBuffer.height!=144)return 10;
     if(!FC4BridgeReadFrameEvidence(0,&e)||e.backBuffer.width!=192)return 11;
+    wchar_t folder[MAX_PATH]{},path[MAX_PATH]{};
+    if(!GetTempPathW(MAX_PATH,folder)||!GetTempFileNameW(folder,L"fc4",0,path))return 17;
+    DeleteFileW(path);
+    if(FAILED(FC4BridgeWriteReport(path)))return 18;
+    HANDLE report=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(report==INVALID_HANDLE_VALUE)return 19;
+    LARGE_INTEGER size{};BOOL ok=GetFileSizeEx(report,&size);CloseHandle(report);DeleteFileW(path);
+    if(!ok||size.QuadPart<=0)return 20;
     return 0;
 }
 int main(){

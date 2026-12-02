@@ -26,3 +26,5 @@ extern "C" HRESULT WINAPI ProxyCreateDeviceAndSwapChain(IDXGIAdapter* a,D3D_DRIV
 }
 extern "C" UINT WINAPI FC4ProxyStatus() noexcept {return FC4BridgeStatus();}
 extern "C" BOOL WINAPI FC4ProxyStop() noexcept {return FC4BridgeStop();}
+extern "C" HRESULT WINAPI FC4ProxyArmConstants() noexcept {return FC4BridgeArmConstants();}
+extern "C" HRESULT WINAPI FC4ProxyWriteReport(const wchar_t* path) noexcept {return FC4BridgeWriteReport(path);}

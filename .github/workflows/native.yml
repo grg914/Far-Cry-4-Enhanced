@@ -3,6 +3,7 @@ on:
   push:
     paths:
       - 'native-runtime/**'
+      - 'audit/**'
       - 'src/**'
       - 'shaders/**'
       - 'tests/**'
@@ -21,6 +22,7 @@ jobs:
       - run: cmake -S native-runtime -B build-native -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build-native
       - run: ctest --test-dir build-native --output-on-failure
+      - run: python -m unittest discover -s audit -p test_runtime_report.py
   windows:
     runs-on: windows-2022
     steps:
