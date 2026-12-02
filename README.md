@@ -1,3 +1,9 @@
+# v0.27 development update
+
+See [experimental diagnostic with manual gameplay trigger](docs/diagnostic-session-v0.27.md). No DLSS/HDR activation or game validation.
+
+---
+
 # v0.26 development update
 
 See [experimental reversible diagnostic](docs/diagnostic-session-v0.26.md). Opt-in game trial only; no playable graphics mod. Check CI before using the kit.

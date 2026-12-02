@@ -16,6 +16,9 @@ extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgeArm() noexcept;
 // capture completion, or at deadline successful Presents. No automatic retry.
 // Absolute path, never overwrite. File I/O occurs once on render thread.
 extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeScheduleReport(const wchar_t* absolutePath,UINT deadline,BOOL captureConstants) noexcept;
+// Optional manual trigger: configure a new absolute marker path while armed,
+// after scheduling. No sample budget consumed before the marker is observed.
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeWaitForMarker(const wchar_t* absolutePath) noexcept;
 extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeReportResult() noexcept;
 extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgePresentWatching() noexcept;
 extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgeStop() noexcept;

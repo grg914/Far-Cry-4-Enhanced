@@ -23,7 +23,12 @@ BOOL CALLBACK configure(PINIT_ONCE,PVOID,PVOID*) noexcept {
             const auto n=GetEnvironmentVariableW(L"FC4_ENHANCED_REPORT",path,1024);
             if(n&&n<1024){
                 const bool constants=GetEnvironmentVariableW(L"FC4_ENHANCED_CONSTANTS",capture,2)==1&&capture[0]==L'1';
-                FC4BridgeScheduleReport(path,reportDeadline(),constants?TRUE:FALSE);
+                if(SUCCEEDED(FC4BridgeScheduleReport(path,reportDeadline(),constants?TRUE:FALSE))){
+                    wchar_t marker[1024]{};
+                    const auto m=GetEnvironmentVariableW(L"FC4_ENHANCED_START_MARKER",marker,1024);
+                    // Invalid manual configuration fails closed: no automatic capture.
+                    if(m&&(m>=1024||FAILED(FC4BridgeWaitForMarker(marker))))FC4BridgeStop();
+                }
             }
         }
     return TRUE;

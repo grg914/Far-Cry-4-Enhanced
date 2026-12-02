@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from diagnostic_session import NAMES, RECEIPT, install, uninstall
+from diagnostic_session import NAMES, RECEIPT, install, uninstall, trigger, marker_for
 
 class TestSession(unittest.TestCase):
     def setUp(self):
@@ -39,6 +39,16 @@ class TestSession(unittest.TestCase):
         (self.kit/NAMES[0]).write_bytes(b"bad")
         with self.assertRaises(ValueError): self.install()
         self.assertFalse((self.bin/RECEIPT).exists())
+    def test_trigger(self):
+        output=self.bin/"capture.json"
+        trigger(output)
+        self.assertTrue(marker_for(output).is_file())
+        self.assertFalse(output.exists())
+        with self.assertRaises(FileExistsError): trigger(output)
+    def test_trigger_existing_report(self):
+        output=self.bin/"capture.json";output.write_text("existing")
+        with self.assertRaises(ValueError): trigger(output)
+        self.assertFalse(marker_for(output).exists())
     def test_preflight(self):
         with self.assertRaises(ValueError): install(self.bin,self.kit,lambda _:{"static_checks_pass":False})
         self.assertFalse((self.bin/RECEIPT).exists())

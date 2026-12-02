@@ -76,6 +76,7 @@ if(WIN32 AND MSVC)
   add_executable(warp_present_report_test warp_present_report_test.cpp)
   target_link_libraries(warp_present_report_test PRIVATE FC4D3D11Bridge user32)
   add_test(NAME native_warp_present_report COMMAND warp_present_report_test)
+  add_test(NAME native_warp_manual_report COMMAND warp_present_report_test manual)
   # Ordinary PE imports, no LoadLibrary: isolated executable directory.
   add_executable(static_import_host_test static_import_host_test.cpp)
   target_link_libraries(static_import_host_test PRIVATE FC4D3D11Proxy dxgi user32)

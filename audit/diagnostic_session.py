@@ -99,7 +99,17 @@ def uninstall(folder):
         (folder/RECEIPT).unlink()
     return {"removed":removed,"retained":retained}
 
-def launch(folder, output, frames, constants):
+def marker_for(output):
+    return output.with_name(output.name+".start")
+
+def trigger(output):
+    marker=marker_for(output)
+    if output.exists() or output.is_symlink() or not output.parent.is_dir():
+        raise ValueError("report already exists or parent is missing")
+    exclusive_write(marker,b"FC4 diagnostic start\n")
+    return {"trigger":str(marker)}
+
+def launch(folder, output, frames, constants, manual=False):
     hashes=read_receipt(folder)
     for name in NAMES:
         if hash_file(folder/name)!=hashes[name]:
@@ -108,7 +118,7 @@ def launch(folder, output, frames, constants):
         raise ValueError("frames must be 1..36000")
     if output.exists() or output.is_symlink() or not output.parent.is_dir():
         raise ValueError("report path must be new and parent must exist")
-    if len(str(output))>=1024:
+    if len(str(marker_for(output) if manual else output))>=1024:
         raise ValueError("report path too long")
     exe=folder/"FarCry4.exe"
     # Verify original game identity again without attempting to defeat launchers.
@@ -119,6 +129,13 @@ def launch(folder, output, frames, constants):
     env=os.environ.copy()
     env.update(FC4_ENHANCED_DIAGNOSTICS="1",FC4_ENHANCED_REPORT=str(output),
                FC4_ENHANCED_REPORT_FRAMES=str(frames),FC4_ENHANCED_CONSTANTS="1" if constants else "0")
+    env.pop("FC4_ENHANCED_START_MARKER",None)
+    if manual:
+        marker=marker_for(output)
+        if marker.exists() or marker.is_symlink():
+            raise ValueError("stale trigger marker; use a new report path")
+        env["FC4_ENHANCED_START_MARKER"]=str(marker)
+        print(f"Load a single-player save, then trigger the capture with: python diagnostic_session.py trigger \"{output}\"",flush=True)
     p=subprocess.Popen([str(exe)],cwd=folder,env=env)
     code=p.wait()
     return {"process_exit":code,"report":str(output),"report_exists":output.is_file(),
@@ -134,13 +151,16 @@ def require_closed():
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action",choices=["check","install","run","uninstall"])
+    p.add_argument("action",choices=["check","install","run","uninstall","trigger"])
     p.add_argument("bin",type=Path)
     p.add_argument("--confirm-experimental",action="store_true")
     p.add_argument("--report",type=Path)
     p.add_argument("--frames",type=int,default=18000)
     p.add_argument("--constants",action="store_true")
+    p.add_argument("--manual",action="store_true")
     args=p.parse_args()
+    if args.action=="trigger":
+        print(json.dumps(trigger(args.bin.resolve()),indent=2));return
     folder=args.bin.resolve(strict=True)
     if args.action=="check":
         print(json.dumps(inventory(folder),indent=2));return
@@ -153,7 +173,7 @@ def main():
         result=uninstall(folder)
     else:
         output=(args.report or (Path.cwd()/("fc4-report-"+uuid.uuid4().hex+".json"))).resolve()
-        result=launch(folder,output,args.frames,args.constants)
+        result=launch(folder,output,args.frames,args.constants,args.manual)
     print(json.dumps(result,indent=2))
     if result.get("retained"):
         sys.exit(2)

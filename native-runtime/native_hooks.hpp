@@ -33,6 +33,9 @@ extern "C" FC4_API BOOL WINAPI FC4Start(ID3D11Device*, ID3D11DeviceContext*, FC4
 // Same quiescent render thread; on failure retain module and retry. Do not unload.
 extern "C" FC4_API BOOL WINAPI FC4Stop() noexcept;
 extern "C" FC4_API UINT WINAPI FC4CreatedShaders() noexcept;
+// Owner-thread control, outside draw callbacks. Pause preserves the budget;
+// resuming refreshes the currently bound shader. No resource changes.
+extern "C" FC4_API BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept;
 // Opt-in factory interception in an existing, quiescent owner-thread session.
 // Captures the first successful legacy CreateSwapChain for the observed device.
 // Retains the chain until FC4Stop; no retained backbuffer or view references.

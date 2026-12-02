@@ -31,7 +31,7 @@ ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
 struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; UINT kind{}; std::array<char,65> digest{}; };
 std::array<Entry,128> entries{}; std::mutex mutex;
 std::atomic<UINT> created{0}; std::atomic<bool> active{false};
-DWORD owner{}; FC4Sink sink{}; fc4native::Gate gate; Entry bound;
+DWORD owner{}; FC4Sink sink{}; fc4native::Gate gate; Entry bound; bool observationEnabled=true;
 bool initialized{};
 fc4native::ConstantCapture constantCapture;
 bool identify(const void* bytes,SIZE_T size,Entry& entry) noexcept {
@@ -64,7 +64,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
 bool onOwner(ID3D11DeviceContext* c) noexcept {return active.load() && c==context.Get() && GetCurrentThreadId()==owner;}
 void STDMETHODCALLTYPE hookPSSetShader(ID3D11DeviceContext* c,ID3D11PixelShader* s,ID3D11ClassInstance* const* instances,UINT count) noexcept {
     origBind(c,s,instances,count);
-    if (!onOwner(c) || !gate.remaining()) return;
+    if (!onOwner(c) || !observationEnabled || !gate.remaining()) return;
     bound={};
     if(s) {std::lock_guard<std::mutex> lock(mutex);for(const auto& e:entries) if(e.shader.Get()==s){bound=e;break;}}
     gate.bind(bound.kind!=FC4MatchUnknown);
@@ -77,7 +77,7 @@ template<class View> FC4TargetInfo targetInfo(View* view,UINT format) noexcept {
     out={d.Width,d.Height,d.SampleDesc.Count,format};return out;
 }
 void observe(ID3D11DeviceContext* c) noexcept {
-    if(!onOwner(c) || !gate.take() || bound.kind==FC4MatchUnknown || !sink) return;
+    if(!onOwner(c) || !observationEnabled || !gate.take() || bound.kind==FC4MatchUnknown || !sink) return;
     ComPtr<ID3D11PixelShader> ps; c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     if(ps.Get()!=bound.shader.Get()) return;
     FC4Observation o{}; const auto& s=bound.slots;
@@ -156,7 +156,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;device=d;context=c;owner=GetCurrentThreadId();sink=out;gate={};created=0;
+    initialized=true;device=d;context=c;owner=GetCurrentThreadId();sink=out;gate={};observationEnabled=true;created=0;
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],nullptr,nullptr};
@@ -241,4 +241,16 @@ extern "C" BOOL WINAPI FC4EnablePresentObserver(FC4PresentSink callback) noexcep
 }
 extern "C" BOOL WINAPI FC4PresentWatching() noexcept {
     return active.load()&&GetCurrentThreadId()==owner&&presentWatching?TRUE:FALSE;
+}
+
+extern "C" BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept {
+    if(!active.load()||GetCurrentThreadId()!=owner)return FALSE;
+    observationEnabled=enabled!=FALSE;
+    bound={};gate.bind(false);
+    if(observationEnabled&&gate.remaining()){
+        ComPtr<ID3D11PixelShader> ps;context->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+        if(ps){std::lock_guard<std::mutex> lock(mutex);for(const auto& e:entries)if(e.shader.Get()==ps.Get()){bound=e;break;}}
+        gate.bind(bound.kind!=FC4MatchUnknown);
+    }
+    return TRUE;
 }
