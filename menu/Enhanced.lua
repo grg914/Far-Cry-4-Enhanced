@@ -1,7 +1,9 @@
 -- Optional FC4Hook Lua 5.4 menu; no engine writes, no network.
 -- Requires separately trusted FC4Hook. Not the original options screen.
 local specs = {
+  {key="fps_overlay", label="Compteur FPS (session diagnostic)", group="Affichage (redemarrage)", default="off", values={"off","on"}, min=0, max=0},
   {key="upscaler", label="DLSS (projet)", group="Reconstruction", default="native", values={"native","quality_k","quality_m","balanced_k","performance_m"}, min=0, max=0},
+  {key="reflex", label="NVIDIA Reflex (projet, inactif)", group="Latence", default="off", values={"off","on","on_boost"}, min=0, max=0},
   {key="hdr", label="HDR natif (projet)", group="HDR", default="off", values={"off","scrgb"}, min=0, max=0},
   {key="peak_nits", label="Pic lumineux (nits)", group="HDR", default=1000, values=nil, min=400, max=2000},
   {key="paper_white", label="Blanc diffus (nits)", group="HDR", default=203, values=nil, min=100, max=300},
@@ -45,7 +47,7 @@ if ok and type(raw)=="string" and #raw<=16384 then
   if good then for k,v in pairs(candidate) do state[k]=v end end
 end
 local w=fc4.ui.window("Enhanced - Parametres graphiques", {width=600,height=680})
-w:text("Configuration uniquement - HDR/DLSS inactifs. Aucun changement a chaud.")
+w:text("Configuration uniquement - HDR/DLSS/Reflex inactifs. FPS au lancement diagnostic avec --settings. Aucun changement a chaud.")
 local status=w:text("Enregistrer puis reconstruire hors jeu pour les modules.")
 local group=""
 for _,spec in ipairs(specs) do

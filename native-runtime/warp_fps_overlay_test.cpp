@@ -26,9 +26,13 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         c->CopyResource(read.Get(),back.Get());D3D11_MAPPED_SUBRESOURCE m{};
         if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)))return 8;
         auto* bytes=static_cast<unsigned char*>(m.pData);
-        bool intact=bytes[0]==255&&bytes[1]==0&&bytes[2]==0,white=false,dark=false;
-        for(UINT y=8;y<19;++y)for(UINT x=184;x<312;++x){
+        bool intact=true,white=false,dark=false;
+        for(UINT y=0;y<180;++y)for(UINT x=0;x<320;++x){
             auto* pixel=bytes+y*m.RowPitch+x*4;
+            if(x<8||x>=136||y<8||y>=19){
+                intact=intact&&pixel[0]==255&&pixel[1]==0&&pixel[2]==0;
+                continue;
+            }
             white=white||(pixel[0]>220&&pixel[1]>220&&pixel[2]>220);
             dark=dark||(pixel[0]<32&&pixel[1]<32&&pixel[2]<32);
         }

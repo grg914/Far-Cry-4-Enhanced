@@ -1,6 +1,6 @@
-# v0.42 — optional FPS and frametime overlay
+# v0.43 — top-left FPS and saved preferences
 
-See [v0.42 instructions](docs/diagnostic-session-v0.42.md). Opt-in --fps on the reversible diagnostic, no ReShade needed. The game renderer and DLSS remain native/inactive respectively.
+See [v0.43 instructions](docs/diagnostic-session-v0.43.md). Opt-in --fps or --settings Enhanced.cfg (fps_overlay=on) on the reversible diagnostic, no ReShade needed. FPS is top-left. DLSS/HDR/Reflex are not enabled by these preferences.
 
 ---
 

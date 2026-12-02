@@ -10,7 +10,16 @@ class Tests(unittest.TestCase):
    p=pathlib.Path(t);f=p/'original.xml';raw=b'<GamerProfile><RenderProfile ResolutionX="3840" DisableLoadingMip0="1"><CustomQuality><quality TextureQuality="low" WaterQuality="ultrahigh"/></CustomQuality></RenderProfile><SoundProfile Language="french"/></GamerProfile>';f.write_bytes(raw)
    o=stage(parse('texture=ultrahigh\nmip0=full\nnatural=on\nsharpness_pct=20'),f,p/'out');self.assertEqual(f.read_bytes(),raw);r=ET.parse(o/'GamerProfile.xml').getroot();self.assertEqual(r.find('RenderProfile').get('DisableLoadingMip0'),'0');self.assertEqual(r.find('RenderProfile/CustomQuality/quality').get('WaterQuality'),'ultrahigh');self.assertEqual(r.find('SoundProfile').get('Language'),'french');self.assertIn('Strength=0.2',(o/'reshade/Enhanced-SDR.ini').read_text());self.assertRaises(FileExistsError,stage,defaults(),f,o)
  def test_plan(self):
-  p=plan(parse('hdr=scrgb\nupscaler=quality_m\ne3_lighting=on\nblood=on'));self.assertEqual(p['runtime_effective'],{'upscaler':'native','hdr':'off'});self.assertEqual(p['golden_packages'],['E3 2014 Lighting.a3']);self.assertEqual(p['native_builder_flags'],['--blood'])
+  p=plan(parse('hdr=scrgb\nupscaler=quality_m\ne3_lighting=on\nblood=on'));self.assertEqual(p['runtime_effective'],{'upscaler':'native','hdr':'off','reflex':'off','fps_overlay':'off'});self.assertEqual(p['golden_packages'],['E3 2014 Lighting.a3']);self.assertEqual(p['native_builder_flags'],['--blood'])
+ def test_overlay_reflex(self):
+  p=plan(parse('fps_overlay=on\nreflex=on_boost'))
+  self.assertEqual(p['diagnostic_launch_args'],['--fps'])
+  self.assertEqual(p['runtime_effective']['fps_overlay'],'off')
+  self.assertEqual(p['runtime_effective']['reflex'],'off')
+  self.assertIn('reflex',p['pending_engine_binding'])
+  self.assertEqual(plan(defaults())['diagnostic_launch_args'],[])
+  for value in ('fps_overlay=yes','reflex=boost'):
+   with self.subTest(value=value),self.assertRaises(ValueError):parse(value)
  def test_dlss_modes(self):
   for mode in ('quality_k','quality_m','balanced_k','performance_m'):
    with self.subTest(mode=mode):

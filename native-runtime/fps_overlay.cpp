@@ -87,7 +87,7 @@ HRESULT FpsOverlay::draw(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* 
     }
     Restore restore(ctx.Get(),scratch_.Get());ctx->ClearState();
     ctx->UpdateSubresource(mask_.Get(),0,nullptr,bitmap,W,0);
-    D3D11_VIEWPORT vp{float(td.Width-w-margin),float(margin),float(w),float(h),0,1};
+    D3D11_VIEWPORT vp{float(margin),float(margin),float(w),float(h),0,1};
     ctx->RSSetViewports(1,&vp);ctx->RSSetState(raster_.Get());
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetShader(vs_.Get(),nullptr,0);ctx->PSSetShader(ps_.Get(),nullptr,0);

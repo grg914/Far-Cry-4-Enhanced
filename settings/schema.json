@@ -1,4 +1,14 @@
 {
+  "fps_overlay": {
+    "type": "enum",
+    "default": "off",
+    "values": [
+      "off",
+      "on"
+    ],
+    "label": "Compteur FPS (session diagnostic)",
+    "group": "Affichage (redemarrage)"
+  },
   "upscaler": {
     "type": "enum",
     "default": "native",
@@ -11,6 +21,17 @@
     ],
     "label": "DLSS (projet)",
     "group": "Reconstruction"
+  },
+  "reflex": {
+    "type": "enum",
+    "default": "off",
+    "values": [
+      "off",
+      "on",
+      "on_boost"
+    ],
+    "label": "NVIDIA Reflex (projet, inactif)",
+    "group": "Latence"
   },
   "hdr": {
     "type": "enum",

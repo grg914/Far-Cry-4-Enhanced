@@ -30,7 +30,7 @@ if ok and type(raw)=="string" and #raw<=16384 then
   if good then for k,v in pairs(candidate) do state[k]=v end end
 end
 local w=fc4.ui.window("Enhanced - Parametres graphiques", {width=600,height=680})
-w:text("Configuration uniquement - HDR/DLSS inactifs. Aucun changement a chaud.")
+w:text("Configuration uniquement - HDR/DLSS/Reflex inactifs. FPS au lancement diagnostic avec --settings. Aucun changement a chaud.")
 local status=w:text("Enregistrer puis reconstruire hors jeu pour les modules.")
 local group=""
 for _,spec in ipairs(specs) do

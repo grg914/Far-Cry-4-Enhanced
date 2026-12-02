@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
-from diagnostic_session import NAMES, RECEIPT, install, uninstall, trigger, marker_for, guided
+from diagnostic_session import NAMES, RECEIPT, install, uninstall, trigger, marker_for, guided, read_fps_setting
 
 class TestSession(unittest.TestCase):
     def setUp(self):
@@ -20,6 +20,13 @@ class TestSession(unittest.TestCase):
         (self.kit/"manifest.json").write_text(json.dumps({"schema":1,"diagnostic_only":True,"files":hashes}))
     def install(self):
         return install(self.bin,self.kit,lambda _:{"static_checks_pass":True})
+    def test_fps_config(self):
+        p=self.kit/'Enhanced.cfg'
+        for data,enabled in [('upscaler=quality_k\nreflex=on_boost',False),('fps_overlay=on\nupscaler=quality_k',True),('fps_overlay=off',False)]:
+            p.write_text(data,encoding='utf-8');self.assertEqual(read_fps_setting(p),enabled)
+        for data in ('fps_overlay=yes','fps_overlay=on\nfps_overlay=off','fps_overlay','x'*16385):
+            p.write_text(data,encoding='utf-8')
+            with self.assertRaises(ValueError):read_fps_setting(p)
     def test_roundtrip(self):
         self.install()
         self.assertEqual(len(uninstall(self.bin)["removed"]),3)
