@@ -168,6 +168,15 @@ def analyze(report, audited, candidate_roles=None):
                 raise ValueError("invalid compute producer evidence")
             producer_evidence={"sha256":digest,"command_ordinal":order,"depth_identity_match":depth_match,
                                "resource_identity_match":True,"write_provenance_verified":False}
+        prepass=frame.get("pixel_prepass")
+        pixel_evidence=None
+        if prepass is not None:
+            if not isinstance(prepass,dict):raise ValueError("invalid pixel prepass")
+            sha,order,role=(prepass.get(k) for k in ("sha256","command_ordinal","matched_input"))
+            if not isinstance(sha,str) or not DIGEST.fullmatch(sha) or type(order) is not int or command is None or not 0<order<command or type(role) is not int or role not in (1,2):
+                raise ValueError("invalid pixel prepass evidence")
+            pixel_evidence={"sha256":sha,"command_ordinal":order,"matched_input":"motion" if role==1 else "depth",
+                            "resource_identity_match":True,"write_provenance_verified":False}
         submitted=frame.get("constant_capture_submitted")
         if "constant_capture_submitted" in frame:
             if type(submitted) is not bool:
@@ -182,7 +191,7 @@ def analyze(report, audited, candidate_roles=None):
                         "backbuffer": list(output[:2]), "geometry": geometry,
                         "motion_scene_geometry": motion_scene,"pass_geometry":pass_evidence,"draw":draw_evidence,
                         "draw_ordinal":ordinal,"presentation_interval":interval,"constant_capture_submitted":submitted,
-                        "command_ordinal":command,"compute_producer":producer_evidence})
+                        "command_ordinal":command,"compute_producer":producer_evidence,"pixel_prepass":pixel_evidence})
     sample = report.get("constant_sample")
     decoded = None
     state = report.get("constant_state")
@@ -330,6 +339,7 @@ def analyze(report, audited, candidate_roles=None):
         "txaa_usage_recorded":usage is not None,
         "candidate_usage_recorded":candidate_usage is not None,
         "compute_identity_candidate_indices":[i for i,f in enumerate(summary) if f["compute_producer"] is not None],
+        "pixel_prepass_candidate_indices":[i for i,f in enumerate(summary) if f["pixel_prepass"] is not None],
         "full_display_consumer_candidates":sum(f["full_display_candidate"] for f in consumer_links or []),
         "blocking_verifications":["actual_scene_color_and_depth_encoding","motion_units_and_sign",
             "camera_and_jitter_conventions","same_frame_resource_provenance",

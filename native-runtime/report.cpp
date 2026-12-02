@@ -76,6 +76,12 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
                 s<<",\"compute_producer\":{\"sha256\":\""<<o.computeProducerSha256<<"\",\"command_ordinal\":"<<o.computeProducerOrdinal
                  <<",\"depth_identity_match\":"<<(o.computeDepthIdentityMatch?"true":"false")<<'}';
             }else if(o.computeDepthIdentityMatch)return E_INVALIDARG;
+            if(o.pixelProducerOrdinal){
+                if(!o.commandOrdinal||o.pixelProducerOrdinal>=o.commandOrdinal||!digest(o.pixelProducerSha256)||
+                   (o.pixelProducerRole!=1&&o.pixelProducerRole!=2))return E_INVALIDARG;
+                s<<",\"pixel_prepass\":{\"sha256\":\""<<o.pixelProducerSha256<<"\",\"command_ordinal\":"<<o.pixelProducerOrdinal
+                 <<",\"matched_input\":"<<o.pixelProducerRole<<'}';
+            }else if(o.pixelProducerRole)return E_INVALIDARG;
             if(o.drawOrdinal)s<<",\"draw_ordinal\":"<<o.drawOrdinal;
             if(f.presentationInterval)s<<",\"presentation_interval\":"<<f.presentationInterval;
             if(o.constantCaptureTracked)s<<",\"constant_capture_submitted\":"<<(o.constantCaptureSubmitted?"true":"false");

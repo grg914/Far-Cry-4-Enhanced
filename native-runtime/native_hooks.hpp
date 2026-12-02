@@ -30,6 +30,9 @@ struct FC4Observation {
     UINT64 commandOrdinal,computeProducerOrdinal;
     char computeProducerSha256[65];
     BOOL computeDepthIdentityMatch; // identity only; no write provenance
+    UINT64 pixelProducerOrdinal;
+    UINT pixelProducerRole; // 1 later motion SRV, 2 later depth SRV
+    char pixelProducerSha256[65];
 };
 struct FC4SwapInfo {
     UINT width,height,format,samples,bufferCount,swapEffect;

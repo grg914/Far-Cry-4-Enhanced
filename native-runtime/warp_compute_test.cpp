@@ -62,6 +62,22 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     FC4ConsumerLinks links{};
     if(!FC4ReadConsumerLinks(&links)||links.count!=1||links.rows[0].producerOrdinal!=producer||
        links.rows[0].inputSlot!=5||links.rows[0].source.width!=4||links.rows[0].target.width!=8)return 19;
+    // Depth/motion-only pixel pass is separate from temporal observations.
+    const char pre[]="Texture2D<float> DepthTexture:register(t0); Texture2D<float2> MotionVectorsTexture:register(t1); cbuffer CTemporalEffectsProvider:register(b0){float4 v;} float4 main(float4 p:SV_Position):SV_Target{return float4(MotionVectorsTexture.Load(int3(p.xy,0)),DepthTexture.Load(int3(p.xy,0)),v.x);}";
+    ComPtr<ID3DBlob> preBlob;ComPtr<ID3D11PixelShader> preShader;
+    if(FAILED(D3DCompile(pre,sizeof(pre)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,preBlob.GetAddressOf(),nullptr))||
+       FAILED(d->CreatePixelShader(preBlob->GetBufferPointer(),preBlob->GetBufferSize(),nullptr,preShader.GetAddressOf())))return 20;
+    c->ClearState();c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);c->VSSetShader(vs.Get(),nullptr,0);
+    ID3D11ShaderResourceView* preInputs[]{srv.Get(),mv.Get()};c->PSSetShaderResources(0,2,preInputs);
+    rt=tr.Get();c->OMSetRenderTargets(1,&rt,nullptr);vp.Width=vp.Height=4;c->RSSetViewports(1,&vp);
+    c->PSSetShader(preShader.Get(),nullptr,0);c->Draw(3,0);
+    rt=fr.Get();c->OMSetRenderTargets(1,&rt,nullptr);vp.Width=vp.Height=8;c->RSSetViewports(1,&vp);
+    ID3D11ShaderResourceView* nextInputs[]{ts.Get(),srv.Get(),srv.Get()};
+    c->PSSetShaderResources(0,3,nextInputs);c->PSSetShader(ps.Get(),nullptr,0);c->Draw(3,0);
+    if(!last.pixelProducerOrdinal||last.pixelProducerOrdinal>=last.commandOrdinal||last.pixelProducerRole!=1)return 21;
+    if(!FC4SetObservationEnabled(FALSE)||!FC4SetObservationEnabled(TRUE))return 22;
+    c->PSSetShader(ps.Get(),nullptr,0);c->Draw(3,0);
+    if(last.pixelProducerOrdinal||last.pixelProducerRole)return 23;
     return 0;
 }
 int main(){

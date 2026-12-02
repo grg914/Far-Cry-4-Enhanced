@@ -73,6 +73,15 @@ class TestReport(unittest.TestCase):
         self.assertFalse(a["consumer_links"][0]["hud_boundary_verified"])
         x["consumer_links"][0]["source"]=desc(64,36)
         with self.assertRaises(ValueError):analyze(x,{SHA})
+    def test_pixel_prepass(self):
+        x=report()
+        x["frames"][0].update(draw_ordinal=10,command_ordinal=15,pixel_prepass=dict(sha256=SHA,command_ordinal=12,matched_input=1))
+        a=analyze(x,{SHA})
+        self.assertEqual(a["evidence_summary"]["pixel_prepass_candidate_indices"],[0])
+        self.assertEqual(a["frames"][0]["pixel_prepass"]["matched_input"],"motion")
+        self.assertFalse(a["frames"][0]["pixel_prepass"]["write_provenance_verified"])
+        x["frames"][0]["pixel_prepass"]["matched_input"]=3
+        with self.assertRaises(ValueError):analyze(x,{SHA})
     def test_compute_identity_candidate(self):
         x=report()
         f=x["frames"][0]

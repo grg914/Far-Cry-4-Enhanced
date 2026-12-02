@@ -69,3 +69,17 @@ void reflectComputeCandidate(const void* data,std::size_t size,int& depth,int& u
         uav=static_cast<int>(d.BindPoint);
     }
 }
+
+bool reflectPixelPrepass(const void* data,std::size_t size,int& depth,int& motion) noexcept {
+    depth=motion=-1;
+    if(!data||size<32||size>16*1024*1024)return false;
+    ComPtr<ID3D11ShaderReflection> r;
+    if(FAILED(D3DReflect(data,size,__uuidof(ID3D11ShaderReflection),reinterpret_cast<void**>(r.GetAddressOf()))))return false;
+    D3D11_SHADER_DESC d{};D3D11_SHADER_INPUT_BIND_DESC cb{};
+    // Exact layout family in FC4 audit: only depth, motion and temporal CB.
+    // No inference about whether SV_Target contains depth or motion.
+    if(FAILED(r->GetDesc(&d))||D3D11_SHVER_GET_TYPE(d.Version)!=D3D11_SHVER_PIXEL_SHADER||d.BoundResources!=3||
+       FAILED(r->GetResourceBindingDescByName("CTemporalEffectsProvider",&cb))||cb.Type!=D3D_SIT_CBUFFER||cb.BindCount!=1||cb.BindPoint>=14)return false;
+    depth=texture(r.Get(),"DepthTexture");motion=texture(r.Get(),"MotionVectorsTexture");
+    return depth>=0&&motion>=0&&depth!=motion;
+}
