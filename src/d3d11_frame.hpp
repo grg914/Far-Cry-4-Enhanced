@@ -1,0 +1,35 @@
+#pragma once
+#ifdef _WIN32
+#include "d3d11_bridge.hpp"
+#include "session.hpp"
+namespace fc4 {
+// All resources and constants must be supplied by a verified host. This is not
+// a shader discovery routine. Output is isolated, caller publishes only on success.
+struct D3DFrame {
+    ID3D11Texture2D* color{},*output{},*depth{},*motion{},*exposure{};
+    sl::Constants constants{};
+    uint32_t index{};
+    bool semanticsVerified{},resolutionSeparated{},hudSeparate{},safeBoundary{};
+    bool hdr{},autoExposure{};
+    float preExposure{1.f};
+};
+HRESULT createDlssOutput(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**) noexcept;
+class D3DFrameExecutor {
+    ComPtr<ID3D11Device> device_;
+    ComPtr<ID3D11DeviceContext1> context_;
+    ComPtr<ID3DDeviceContextState> scratch_,previous_;
+    DWORD owner_{};
+    bool active_{};
+    bool save() noexcept;
+    void restore() noexcept;
+public:
+    D3DFrameExecutor()=default;
+    D3DFrameExecutor(const D3DFrameExecutor&)=delete;
+    D3DFrameExecutor& operator=(const D3DFrameExecutor&)=delete;
+    ~D3DFrameExecutor(){restore();}
+    HRESULT initialize(ID3D11DeviceContext*,ID3D11Device* expected) noexcept;
+    Reply render(Session&,const D3DFrame&);
+    bool matches(ID3D11DeviceContext* c) const noexcept;
+};
+}
+#endif

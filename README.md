@@ -1,3 +1,9 @@
+# v0.19 development update
+
+See [controlled D3D11 frame submission](docs/streamline-frame-v0.19.md). Real D3D11 resource validation and mock SDK evaluation; not a playable mod.
+
+---
+
 # v0.18 development update
 
 See [DLSS optimal settings and presentation lifecycle](docs/streamline-presentation-v0.18.md). Controlled host only; no frame evaluation or game deployment.

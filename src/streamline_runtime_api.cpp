@@ -1,5 +1,6 @@
 #include "streamline_runtime_api.hpp"
 #include "streamline_loader.hpp"
+#include "d3d11_frame.hpp"
 #include <dxgi.h>
 #include <wrl/client.h>
 #include <array>
@@ -16,6 +17,8 @@ struct FC4SlHandle {
     const wchar_t* paths[1]{};
     std::unique_ptr<fc4::Session> session;
     ComPtr<ID3D11Device> device;
+    std::unique_ptr<fc4::D3DFrameExecutor> executor;
+    UINT width{},height{};
     LUID luid{};
     DWORD owner{};
     bool presentationAttempted{};
@@ -59,6 +62,7 @@ extern "C" HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle** out) 
 extern "C" HRESULT WINAPI FC4SlStart(FC4SlHandle* h,UINT w,UINT height,BOOL m,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept {
     if(!owner(h)||h->session||!w||!height||!appId||!beforeGraphics)return E_INVALIDARG;
     try{
+        h->width=w;h->height=height;
         h->project=projectId?projectId:"";h->paths[0]=h->directory.c_str();
         h->session=std::make_unique<fc4::Session>(h->lib.api(),fc4::Config{w,height,m!=FALSE,true});
         return result(h,h->session->start(h->paths,1,appId,h->project.empty()?nullptr:h->project.c_str(),true));
@@ -99,6 +103,29 @@ extern "C" HRESULT WINAPI FC4SlPrepare(FC4SlHandle* h,BOOL hdr,BOOL automatic,fl
         sl::DLSSOptimalSettings s{};if(!h->session->preparedSettings(s))return E_FAIL;
         copySize(*out,s);return S_OK;
     }catch(...){return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlCreateOutput(FC4SlHandle* h,ID3D11Texture2D** out) noexcept {
+    if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::prepared)return E_INVALIDARG;
+    return fc4::createDlssOutput(h->device.Get(),h->width,h->height,out);
+}
+extern "C" HRESULT WINAPI FC4SlEvaluate(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in) noexcept {
+    if(!owner(h)||!h->session)return E_INVALIDARG;
+    auto reject=[&](HRESULT hr){h->session->invalidateHistory();return hr;};
+    if(!ctx||!in||!in->constants||h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
+    if(!in->safeBoundary||!in->semanticsVerified||!in->resolutionSeparated||!in->hudSeparate)return reject(E_INVALIDARG);
+    try{
+        if(!h->executor){
+            auto e=std::make_unique<fc4::D3DFrameExecutor>();
+            auto hr=e->initialize(ctx,h->device.Get());if(FAILED(hr))return reject(hr);h->executor=std::move(e);
+        }
+        if(!h->executor->matches(ctx))return reject(E_INVALIDARG);
+        fc4::D3DFrame f{};f.color=in->color;f.output=in->output;f.depth=in->depth;f.motion=in->motion;f.exposure=in->exposure;
+        f.constants=*in->constants;f.index=in->index;f.semanticsVerified=in->semanticsVerified!=FALSE;
+        f.resolutionSeparated=in->resolutionSeparated!=FALSE;f.hudSeparate=in->hudSeparate!=FALSE;f.safeBoundary=in->safeBoundary!=FALSE;
+        f.hdr=in->hdr!=FALSE;f.autoExposure=in->autoExposure!=FALSE;f.preExposure=in->preExposure;
+        auto r=h->executor->render(*h->session,f);h->last=r.result;
+        return r.outcome==fc4::Outcome::rendered?S_OK:E_FAIL;
+    }catch(...){return reject(E_FAIL);}
 }
 extern "C" HRESULT WINAPI FC4SlShutdown(FC4SlHandle* h) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;

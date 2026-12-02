@@ -1,0 +1,72 @@
+#include "d3d11_frame.hpp"
+#include <cassert>
+#include <cstring>
+using namespace fc4;
+using R=sl::Result;
+static ID3D11Texture2D* expected[4]{};
+static unsigned evaluated{},tagged{};
+static bool failEval{};
+struct Token:sl::FrameToken{uint32_t n{};operator uint32_t()const override{return n;}};
+static Token tok;
+static R init(const sl::Preferences&,uint64_t){return R::eOk;}
+static R shutdown(){return R::eOk;}
+static R device(void*){return R::eOk;}
+static R supported(sl::Feature,const sl::AdapterInfo&){return R::eOk;}
+static R upgrade(void**){return R::eOk;}
+static R optimal(const sl::DLSSOptions&,sl::DLSSOptimalSettings& s){s.optimalRenderWidth=64;s.optimalRenderHeight=36;return R::eOk;}
+static R options(const sl::ViewportHandle&,const sl::DLSSOptions&){return R::eOk;}
+static R feature(sl::Feature,const char* name,void*& f){
+    if(!std::strcmp(name,"slDLSSGetOptimalSettings"))f=reinterpret_cast<void*>(optimal);
+    else if(!std::strcmp(name,"slDLSSSetOptions"))f=reinterpret_cast<void*>(options);
+    else return R::eErrorFeatureMissing;return R::eOk;
+}
+static R token(sl::FrameToken*& t,const uint32_t* i){tok.n=*i;t=&tok;return R::eOk;}
+static R constants(const sl::Constants&,const sl::FrameToken&,const sl::ViewportHandle&){return R::eOk;}
+static R tag(const sl::FrameToken&,const sl::ViewportHandle&,const sl::ResourceTag* tags,uint32_t n,sl::CommandBuffer* c){
+    assert(c&&n==4);for(unsigned i=0;i<4;++i)assert(tags[i].resource->native==expected[i]);
+    ++tagged;return R::eOk;
+}
+static R evaluate(sl::Feature f,const sl::FrameToken&,const sl::BaseStructure**,uint32_t,sl::CommandBuffer* c){
+    assert(f==sl::kFeatureDLSS);++evaluated;
+    auto ctx=reinterpret_cast<ID3D11DeviceContext*>(c);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+    return failEval?R::eErrorNGXFailed:R::eOk;
+}
+static R release(sl::Feature,const sl::ViewportHandle&){return R::eOk;}
+static ComPtr<ID3D11Texture2D> texture(ID3D11Device* d,DXGI_FORMAT format){
+    D3D11_TEXTURE2D_DESC desc{};desc.Width=64;desc.Height=36;desc.MipLevels=1;desc.ArraySize=1;
+    desc.Format=format;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> t;assert(SUCCEEDED(d->CreateTexture2D(&desc,nullptr,t.GetAddressOf())));return t;
+}
+int main(){
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
+    assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())));
+    SessionApi api{};api.core.init=init;api.core.shutdown=shutdown;api.core.device=device;api.core.supported=supported;api.core.upgrade=upgrade;api.feature=feature;
+    api.core.token=token;api.core.constants=constants;api.core.tag=tag;api.core.evaluate=evaluate;api.core.freeResources=release;
+    Session session(api,{96,54,false,true});const wchar_t* path[]={L"mock"};
+    assert(session.start(path,1,1,nullptr,true).outcome==Outcome::ready);
+    uint8_t luid[8]{};sl::AdapterInfo info{};info.deviceLUID=luid;info.deviceLUIDSizeInBytes=8;
+    assert(session.bindDevice(d.Get(),info).outcome==Outcome::ready);
+    Presentation p{d.Get()};assert(session.bindPresentation(p,true).outcome==Outcome::ready);
+    assert(session.prepare(true,true,1).outcome==Outcome::ready);
+    D3DFrameExecutor exec;assert(SUCCEEDED(exec.initialize(c.Get(),d.Get()))&&exec.matches(c.Get()));
+    auto color=texture(d.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT),depth=texture(d.Get(),DXGI_FORMAT_R32_FLOAT),motion=texture(d.Get(),DXGI_FORMAT_R16G16_FLOAT);
+    ComPtr<ID3D11Texture2D> out;assert(SUCCEEDED(createDlssOutput(d.Get(),96,54,out.GetAddressOf())));
+    D3DFrame f{};f.color=expected[0]=color.Get();f.output=expected[1]=out.Get();f.depth=expected[2]=depth.Get();f.motion=expected[3]=motion.Get();
+    f.semanticsVerified=f.resolutionSeparated=f.hudSeparate=f.safeBoundary=f.hdr=f.autoExposure=true;
+    auto& k=f.constants;for(auto m:{&k.cameraViewToClip,&k.clipToCameraView,&k.clipToPrevClip,&k.prevClipToClip})for(unsigned i=0;i<4;++i)(*m)[i]={float(i==0),float(i==1),float(i==2),float(i==3)};
+    k.jitterOffset={0.25f,-0.25f};k.mvecScale={1,1};k.cameraPos={0,0,0};k.cameraUp={0,1,0};k.cameraRight={1,0,0};k.cameraFwd={0,0,1};k.cameraNear=.1f;k.cameraFar=1000;k.cameraFOV=1;k.cameraAspectRatio=16.f/9;
+    k.depthInverted=sl::Boolean::eFalse;k.cameraMotionIncluded=sl::Boolean::eTrue;k.motionVectors3D=sl::Boolean::eFalse;k.reset=sl::Boolean::eTrue;
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+    auto checkState=[&](){D3D11_PRIMITIVE_TOPOLOGY t{};c->IAGetPrimitiveTopology(&t);assert(t==D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);};
+    auto invalid=f;invalid.safeBoundary=false;assert(exec.render(session,invalid).outcome==Outcome::missing_evidence);
+    invalid=f;invalid.motion=color.Get();assert(exec.render(session,invalid).outcome==Outcome::invalid_resources);
+    assert(evaluated==0&&tagged==0);checkState();
+    assert(exec.render(session,f).outcome==Outcome::rendered&&evaluated==1&&tagged==1);checkState();
+    f.index=1;f.constants.reset=sl::Boolean::eFalse;
+    invalid=f;invalid.semanticsVerified=false;assert(exec.render(session,invalid).outcome==Outcome::missing_evidence);
+    assert(exec.render(session,f).outcome==Outcome::api_failure&&evaluated==1);checkState();
+    f.constants.reset=sl::Boolean::eTrue;failEval=true;
+    assert(exec.render(session,f).result==R::eErrorNGXFailed&&evaluated==2);checkState();
+    assert(session.shutdown().outcome==Outcome::ready);
+}

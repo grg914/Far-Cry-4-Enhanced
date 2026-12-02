@@ -3,6 +3,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <cstdint>
+#include <sl.h>
 #ifdef FC4Streamline_EXPORTS
 #define FC4_SL_API __declspec(dllexport)
 #else
@@ -25,6 +26,18 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlQueryOptimal(FC4SlHandle*,BOOL hdr,BOO
 // Caller must use the returned pointer, even on error, and never keep an obsolete copy.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlBindPresentation(FC4SlHandle*,IDXGISwapChain**,BOOL beforeFirstUse) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlPrepare(FC4SlHandle*,BOOL hdr,BOOL autoExposure,float preExposure,FC4SlRenderSize*) noexcept;
+// The SDK constants must be populated using verified engine conventions.
+struct FC4SlFrameInput {
+    ID3D11Texture2D* color,*output,*depth,*motion,*exposure;
+    const sl::Constants* constants;
+    UINT index;
+    BOOL semanticsVerified,resolutionSeparated,hudSeparate,safeBoundary,hdr,autoExposure;
+    float preExposure;
+};
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlCreateOutput(FC4SlHandle*,ID3D11Texture2D**) noexcept;
+// S_OK only when the isolated output is ready. Otherwise run the original
+// renderer and never publish this texture. Caller owns all texture references.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlEvaluate(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*) noexcept;
 // Stop SDK first, then release all upgraded interfaces before closing/unloading the host.
 // Caller explicitly attests release by calling FC4SlClose after this sequence.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlShutdown(FC4SlHandle*) noexcept;

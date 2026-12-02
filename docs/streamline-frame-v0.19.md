@@ -1,0 +1,7 @@
+# v0.19 — controlled D3D11 frame submission
+
+FC4SlCreateOutput allocates a reusable FP16 output texture with SRV/UAV/RTV bindings. FC4SlEvaluate takes actual D3D11 texture interfaces and SDK 2.14.16 constants from an explicit host, checks device identity, format, sample count, mip/slice count and resource aliases, and forwards validated descriptors to the existing Session. The output is not published by this API; the host must publish only on S_OK, and run its original renderer on every failure. The input semantics, isolated output, safe immediate-context boundary, separate HUD and resolution split must be established by the host, not inferred from descriptors.
+
+The executor creates D3D11.1 state storage once, reuses it per frame and restores the original context even when the mock evaluation fails. No per-frame texture allocation or CPU readback is introduced. State restoration does not undo GPU resource writes. Rejected frames require a temporal history reset. The test creates real WARP textures but supplies mock SDK functions; verifies resource tags, format rejection, history reset and restoration on success/failure. It does not generate an actual reconstructed image. A production RTX runtime, authorized identity, real swapchain lifecycle and Dunia 2 data are still unvalidated. No automatic activation or installation.
+
+See NVIDIA manual hooking and DLSS guides at pinned commit 625db07d4bca5abc67d781c42af7e7fb0761f1b6.

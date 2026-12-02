@@ -31,6 +31,7 @@ public:
     bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept;
     Reply render(const Frame&,const FrameHooks&);
     Reply shutdown();
+    void invalidateHistory() noexcept {historyResetRequired_=true;}
     Phase phase() const noexcept{return phase_;}
 };
 }
