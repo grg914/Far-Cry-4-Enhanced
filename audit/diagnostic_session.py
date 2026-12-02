@@ -135,6 +135,7 @@ def start_game(folder, output, frames, constants, manual=False):
     if any(t.exists() or t.is_symlink() or len(str(t))>=1024 for t in trace_paths(output)):
         raise ValueError("trace path exists or too long; choose a new report name")
     env["FC4_ENHANCED_TRACE"]=str(output)
+    env["FC4_ENHANCED_DISCOVER_RENDER"]="1"
     env.pop("FC4_ENHANCED_START_MARKER",None)
     if manual:
         marker=marker_for(output)

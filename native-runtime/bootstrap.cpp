@@ -34,6 +34,8 @@ template<class T> T resolve(const char* symbol) noexcept {
 }
 std::atomic<UINT> state{FC4Idle};
 DWORD owner{};
+bool discoverRender{};
+std::atomic<DWORD> captureOwner{0};
 std::array<FC4FrameEvidence,32> samples{};
 bool factoryWatching{};
 UINT used{};
@@ -45,13 +47,22 @@ UINT markerPoll{};
 bool waitingForMarker{};
 HRESULT reportResult=E_PENDING;
 bool sameThread() noexcept { return owner==GetCurrentThreadId(); }
+bool captureThread() noexcept {return GetCurrentThreadId()==(discoverRender?captureOwner.load():owner);}
 void WINAPI record(const FC4Observation* o) noexcept {
-    if(o && sameThread() && used<samples.size()){
+    if(o && captureThread() && used<samples.size()){
         auto& sample=samples[used++];sample={};sample.temporal=*o;
         FC4ReadBackBuffer(&sample.backBuffer);
     }
 }
 void WINAPI afterPresent() noexcept {
+    if(discoverRender&&!captureOwner.load()){
+        captureOwner.store(GetCurrentThreadId());note(16,"capture_thread_selected");
+        if(!waitingForMarker){
+            if(captureRequested)note(17,"constants_arm",FC4ArmConstants());
+            FC4SetObservationEnabled(TRUE);
+        }
+        return;
+    }
     static bool noted=false;if(!noted){noted=true;note(10,"owner_present");}
     if(!schedule.pending())return;
     if(waitingForMarker){
@@ -88,8 +99,12 @@ void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
     note(8,"attach_result",state.load()==FC4Attached?S_OK:E_FAIL);
     if(state.load()==FC4Attached){
         if(schedule.pending()){
-            if(waitingForMarker)FC4SetObservationEnabled(FALSE);
-            else if(captureRequested)FC4ArmConstants();
+            if(discoverRender){
+                if(!FC4EnableRenderDiscovery()){note(18,"discovery_rejected",E_FAIL);return;}
+            }else{
+                if(waitingForMarker)FC4SetObservationEnabled(FALSE);
+                else if(captureRequested)FC4ArmConstants();
+            }
             if(!FC4EnablePresentObserver(afterPresent)){reportResult=E_FAIL;note(13,"observer_failed",E_FAIL);}
         }
         Microsoft::WRL::ComPtr<IDXGIDevice> dx;
@@ -106,7 +121,11 @@ void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
 extern "C" BOOL WINAPI FC4BridgeArm() noexcept {
     note(1,"arm_called");
     if(state.load()!=FC4Idle) return FALSE;
-    owner=GetCurrentThreadId();used=0;factoryWatching=false;schedule={};reportPath[0]=0;captureRequested=false;markerPath[0]=0;markerPoll=0;waitingForMarker=false;reportResult=E_PENDING;state=FC4Armed;return TRUE;
+    owner=GetCurrentThreadId();discoverRender=false;captureOwner=0;used=0;factoryWatching=false;schedule={};reportPath[0]=0;captureRequested=false;markerPath[0]=0;markerPoll=0;waitingForMarker=false;reportResult=E_PENDING;state=FC4Armed;return TRUE;
+}
+extern "C" BOOL WINAPI FC4BridgeEnableRenderDiscovery() noexcept {
+    if(!sameThread()||state.load()!=FC4Armed||!schedule.pending())return FALSE;
+    discoverRender=true;return TRUE;
 }
 extern "C" BOOL WINAPI FC4BridgeStop() noexcept {
     const auto current=state.load();
@@ -116,13 +135,13 @@ extern "C" BOOL WINAPI FC4BridgeStop() noexcept {
     owner=0;used=0;factoryWatching=false;state=FC4Idle;return TRUE;
 }
 extern "C" UINT WINAPI FC4BridgeStatus() noexcept { return state.load(); }
-extern "C" UINT WINAPI FC4BridgeObservationCount() noexcept { return sameThread()?used:0; }
+extern "C" UINT WINAPI FC4BridgeObservationCount() noexcept { return captureThread()?used:0; }
 extern "C" BOOL WINAPI FC4BridgeReadObservation(UINT i, FC4Observation* out) noexcept {
-    if(!out||!sameThread()||i>=used)return FALSE;
+    if(!out||!captureThread()||i>=used)return FALSE;
     *out=samples[i].temporal;return TRUE;
 }
 extern "C" BOOL WINAPI FC4BridgeReadFrameEvidence(UINT i,FC4FrameEvidence* out) noexcept {
-    if(!out||!sameThread()||i>=used)return FALSE;
+    if(!out||!captureThread()||i>=used)return FALSE;
     *out=samples[i];return TRUE;
 }
 extern "C" BOOL WINAPI FC4BridgeFactoryWatching() noexcept {
@@ -151,11 +170,11 @@ extern "C" HRESULT WINAPI FC4BridgeCreateDeviceAndSwapChain(IDXGIAdapter* a,D3D_
 }
 
 extern "C" HRESULT WINAPI FC4BridgeArmConstants() noexcept {
-    if(!sameThread()||state.load()!=FC4Attached)return E_INVALIDARG;
+    if(!captureThread()||state.load()!=FC4Attached)return E_INVALIDARG;
     return FC4ArmConstants();
 }
 extern "C" HRESULT WINAPI FC4BridgeWriteReport(const wchar_t* path) noexcept {
-    if(!sameThread()||state.load()!=FC4Attached)return E_INVALIDARG;
+    if(!captureThread()||state.load()!=FC4Attached)return E_INVALIDARG;
     const auto capture=FC4PollConstants();FC4ConstantSample sample{};
     const bool ready=FC4ReadConstants(&sample)!=FALSE;
     return fc4native::writeDiagnosticReport(path,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr);
@@ -168,7 +187,7 @@ extern "C" HRESULT WINAPI FC4BridgeScheduleReport(const wchar_t* path,UINT deadl
     std::wmemcpy(reportPath,path,len+1);captureRequested=capture!=FALSE;note(15,"report_scheduled");return S_OK;
 }
 extern "C" HRESULT WINAPI FC4BridgeReportResult() noexcept {
-    return sameThread()?reportResult:E_INVALIDARG;
+    return captureThread()?reportResult:E_INVALIDARG;
 }
 extern "C" BOOL WINAPI FC4BridgePresentWatching() noexcept {
     return sameThread()&&FC4PresentWatching()?TRUE:FALSE;

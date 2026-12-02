@@ -52,6 +52,9 @@ extern "C" FC4_API BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo*) noexcept;
 // occurs on owner thread after successful non-test legacy Present. No teardown
 // or reentrant rendering from callback. No Present1 interception.
 using FC4PresentSink = void (WINAPI*)() noexcept;
+// Experimental opt-in before factory/observer configuration. Select once on
+// successful Present from a thread observed using the exact immediate context.
+extern "C" FC4_API BOOL WINAPI FC4EnableRenderDiscovery() noexcept;
 extern "C" FC4_API BOOL WINAPI FC4EnablePresentObserver(FC4PresentSink) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4PresentWatching() noexcept;
 // One explicit diagnostic capture, exact audited signature and 112-byte buffer only.

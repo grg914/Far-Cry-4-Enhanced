@@ -31,6 +31,19 @@ std::atomic<bool> presentWatching{false};bool presentAttempted{};
 std::mutex adoptionMutex;
 std::atomic<IDXGISwapChain*> publishedChain{nullptr};
 bool multithreadedDevice{};
+std::atomic<bool> discoverRender{false};
+std::atomic<DWORD> renderOwner{0};
+std::atomic<bool> contextConflict{false};
+std::atomic<UINT> generation{0};
+thread_local UINT contextGeneration=0;
+ComPtr<IDXGISwapChain> renderChain;
+std::atomic<IDXGISwapChain*> selectedChain{nullptr};
+bool captureThread() noexcept {
+    return GetCurrentThreadId()==(discoverRender.load()?renderOwner.load():owner);
+}
+IDXGISwapChain* captureChain() noexcept {
+    return discoverRender.load()?selectedChain.load():publishedChain.load();
+}
 std::array<void*,6> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
@@ -70,6 +83,14 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
 }
 bool onOwner(ID3D11DeviceContext* c) noexcept {
     if(!active.load()||c!=context.Get())return false;
+    if(discoverRender.load()){
+        contextGeneration=generation.load();
+        const DWORD selected=renderOwner.load();
+        if(!selected)return false;
+        if(GetCurrentThreadId()==selected)return !contextConflict.load();
+        if(!contextConflict.exchange(true))note(13,"context_used_by_second_thread",E_FAIL);
+        return false;
+    }
     if(GetCurrentThreadId()==owner)return true;
     static std::atomic<bool> noted{false};
     if(!noted.exchange(true,std::memory_order_relaxed))note(9,"context_thread_mismatch",E_FAIL);
@@ -157,8 +178,30 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(fresh&2)note(3,"present_success");
     if(fresh&4)note(4,"present_thread_mismatch",E_FAIL);
     if(fresh&8)note(5,"present_chain_mismatch",E_FAIL);
-    if(hr==S_OK&&!(flags&DXGI_PRESENT_TEST)&&active.load()&&GetCurrentThreadId()==owner&&
-       chain==publishedChain.load()&&presentWatching&&presentSink)presentSink();
+    if(hr!=S_OK||(flags&DXGI_PRESENT_TEST)||!active.load()||!presentWatching||!presentSink)return hr;
+    if(!discoverRender.load()){
+        if(GetCurrentThreadId()==owner&&chain==publishedChain.load())presentSink();
+        return hr;
+    }
+    // Only a thread already observed using the exact immediate context may
+    // claim capture. Validate the actual presenting chain's COM device, not
+    // merely the first factory result. Never migrate after selection.
+    if(!renderOwner.load()&&contextGeneration==generation.load()){
+        ComPtr<ID3D11Device> actualDevice;ComPtr<IUnknown> actual,expected;
+        if(FAILED(chain->GetDevice(IID_PPV_ARGS(actualDevice.GetAddressOf())))||
+           FAILED(actualDevice.As(&actual))||FAILED(device.As(&expected))||actual.Get()!=expected.Get()){
+            note(14,"present_device_mismatch",E_FAIL);return hr;
+        }
+        DXGI_SWAP_CHAIN_DESC desc{};
+        if(FAILED(chain->GetDesc(&desc))||!desc.OutputWindow){note(15,"present_descriptor_rejected",E_FAIL);return hr;}
+        std::lock_guard<std::mutex> lock(adoptionMutex);
+        if(!renderOwner.load()){
+            renderChain=chain;selectedChain.store(chain);
+            renderOwner.store(GetCurrentThreadId());
+            note(16,"render_thread_selected");
+        }
+    }
+    if(captureThread()&&chain==selectedChain.load()&&!contextConflict.load())presentSink();
     return hr;
 }
 bool installPresent() noexcept {
@@ -198,7 +241,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -206,7 +249,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};observationEnabled=true;created=0;
+    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};observationEnabled=true;created=0;
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],nullptr,nullptr};
@@ -219,6 +262,12 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
 }
 extern "C" BOOL WINAPI FC4Stop() noexcept {if(!initialized)return TRUE;if(GetCurrentThreadId()!=owner)return FALSE;return cleanup()?TRUE:FALSE;}
 extern "C" UINT WINAPI FC4CreatedShaders() noexcept {return created.load();}
+extern "C" BOOL WINAPI FC4EnableRenderDiscovery() noexcept {
+    std::lock_guard<std::mutex> lock(adoptionMutex);
+    if(!active.load()||GetCurrentThreadId()!=owner||!multithreadedDevice||presentSink||watchedChain||discoverRender.load())return FALSE;
+    observationEnabled=false;bound={};gate.bind(false);
+    discoverRender=true;return TRUE;
+}
 
 extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
@@ -238,8 +287,8 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
 extern "C" BOOL WINAPI FC4ReadSwapChain(FC4SwapInfo* out) noexcept {
     if(!out)return FALSE;
     *out={};
-    if(!active.load()||GetCurrentThreadId()!=owner)return FALSE;
-    auto* chain=publishedChain.load();if(!chain)return FALSE;
+    if(!active.load()||!captureThread())return FALSE;
+    auto* chain=captureChain();if(!chain)return FALSE;
     DXGI_SWAP_CHAIN_DESC desc{};
     if(FAILED(chain->GetDesc(&desc)))return FALSE;
     FC4TargetInfo b{};
@@ -260,8 +309,8 @@ extern "C" BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain* chain) noexcept {
 extern "C" BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo* out) noexcept {
     if(!out)return FALSE;
     *out={};
-    if(!active.load()||GetCurrentThreadId()!=owner)return FALSE;
-    auto* chain=publishedChain.load();if(!chain)return FALSE;
+    if(!active.load()||!captureThread())return FALSE;
+    auto* chain=captureChain();if(!chain)return FALSE;
     ComPtr<ID3D11Texture2D> buffer;
     if(FAILED(chain->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))))return FALSE;
     D3D11_TEXTURE2D_DESC d{};buffer->GetDesc(&d);
@@ -270,16 +319,16 @@ extern "C" BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo* out) noexcept {
 }
 
 extern "C" HRESULT WINAPI FC4ArmConstants() noexcept {
-    if(!active.load()||GetCurrentThreadId()!=owner||!gate.remaining())return E_INVALIDARG;
+    if(!active.load()||!captureThread()||!gate.remaining())return E_INVALIDARG;
     return constantCapture.arm(context.Get());
 }
 extern "C" UINT WINAPI FC4PollConstants() noexcept {
-    if(!active.load()||GetCurrentThreadId()!=owner)return FC4ConstantsFailed;
+    if(!active.load()||!captureThread())return FC4ConstantsFailed;
     return static_cast<UINT>(constantCapture.poll());
 }
 extern "C" BOOL WINAPI FC4ReadConstants(FC4ConstantSample* out) noexcept {
     if(!out)return FALSE;*out={};
-    if(!active.load()||GetCurrentThreadId()!=owner)return FALSE;
+    if(!active.load()||!captureThread())return FALSE;
     return constantCapture.read(out->bytes,out->sha256)?TRUE:FALSE;
 }
 
@@ -293,7 +342,7 @@ extern "C" BOOL WINAPI FC4PresentWatching() noexcept {
 }
 
 extern "C" BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept {
-    if(!active.load()||GetCurrentThreadId()!=owner)return FALSE;
+    if(!active.load()||!captureThread())return FALSE;
     observationEnabled=enabled!=FALSE;
     bound={};gate.bind(false);
     if(observationEnabled&&gate.remaining()){

@@ -24,6 +24,9 @@ BOOL CALLBACK configure(PINIT_ONCE,PVOID,PVOID*) noexcept {
             if(n&&n<1024){
                 const bool constants=GetEnvironmentVariableW(L"FC4_ENHANCED_CONSTANTS",capture,2)==1&&capture[0]==L'1';
                 if(SUCCEEDED(FC4BridgeScheduleReport(path,reportDeadline(),constants?TRUE:FALSE))){
+                    wchar_t discovery[2]{};
+                    if(GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVER_RENDER",discovery,2)==1&&discovery[0]==L'1')
+                        if(!FC4BridgeEnableRenderDiscovery()){FC4BridgeStop();return TRUE;}
                     wchar_t marker[1024]{};
                     const auto m=GetEnvironmentVariableW(L"FC4_ENHANCED_START_MARKER",marker,1024);
                     // Invalid manual configuration fails closed: no automatic capture.
