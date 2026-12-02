@@ -16,6 +16,12 @@ struct FC4Observation {
     UINT matchKind;
     FC4TargetInfo output, depth;
     char shaderSha256[65];
+    // Appended diagnostic fields: rebuild bridge and hooks together.
+    BOOL passGeometryKnown,viewportValid;
+    INT sampledDepthSlot; // -1 missing/unknown, -2 ambiguous/unsupported
+    FC4TargetInfo sampledDepth;
+    UINT viewportCount,renderTargetCount;
+    float viewport[6]; // x,y,width,height,minDepth,maxDepth; valid only for one viewport
 };
 struct FC4SwapInfo {
     UINT width,height,format,samples,bufferCount,swapEffect;

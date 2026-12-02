@@ -45,3 +45,9 @@ bool reflectTemporalCandidate(const void* data,std::size_t size,fc4::TemporalSlo
     }
     out=s;return true;
 }
+int reflectDepthCandidate(const void* data,std::size_t size) noexcept {
+    if(!data||size<32||size>16*1024*1024)return -1;
+    ComPtr<ID3D11ShaderReflection> r;
+    if(FAILED(D3DReflect(data,size,__uuidof(ID3D11ShaderReflection),reinterpret_cast<void**>(r.GetAddressOf()))))return -1;
+    return uniqueTexture(r.Get(),{"DepthTexture","DepthTexture_TextureObject","LinearDepthTexture","LinearDepthTexture__TexObj__","HalfLinearDepthTexture"});
+}

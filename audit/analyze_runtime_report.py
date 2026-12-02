@@ -33,7 +33,7 @@ def analyze(report, audited):
             raise ValueError("invalid input list")
         motion, history, scene, previous, accumulation = map(target, inputs)
         output = target(frame.get("backbuffer"))
-        target(frame.get("output"))
+        pass_output = target(frame.get("output"))
         target(frame.get("depth_attachment"))
         relevant = (motion, history, scene, previous, output)
         if not all(x[0] and x[1] and x[2] for x in relevant):
@@ -63,10 +63,37 @@ def analyze(report, audited):
             motion_scene = "smaller_candidate"
         else:
             motion_scene = "other"
+        pass_geometry=frame.get("pass_geometry")
+        pass_evidence=None
+        if pass_geometry is not None:
+            if not isinstance(pass_geometry,dict):
+                raise ValueError("invalid pass geometry")
+            slot=pass_geometry.get("sampled_depth_slot")
+            count=pass_geometry.get("viewport_count")
+            rtv_count=pass_geometry.get("render_target_count")
+            if type(slot) is not int or not -2<=slot<128 or type(count) is not int or not 0<=count<=16 or type(rtv_count) is not int or not 0<=rtv_count<=8:
+                raise ValueError("invalid pass geometry metadata")
+            depth=target(pass_geometry.get("sampled_depth"))
+            if slot<0 and any(depth):
+                raise ValueError("depth descriptor without slot")
+            viewport=pass_geometry.get("viewport")
+            if viewport is not None and (count!=1 or not isinstance(viewport,list) or len(viewport)!=6 or any(type(v) not in (int,float) or not -1e10<=v<=1e10 for v in viewport)):
+                raise ValueError("invalid viewport")
+            full=None if viewport is None or not all(pass_output[:2]) else (
+                viewport[:4]==[0,0,pass_output[0],pass_output[1]] and viewport[4:]==[0,1])
+            if not all(pass_output[:3]): extent="missing"
+            elif pass_output[:2]==scene[:2]: extent="scene_size"
+            elif pass_output[:2]==output[:2]: extent="display_size"
+            else: extent="other"
+            pass_evidence={"sampled_depth_slot":slot,"sampled_depth":list(depth),
+                           "sampled_depth_matches_scene":bool(slot>=0 and all(depth[:2]) and depth[:2]==scene[:2] and depth[2]==1),
+                           "target_extent":extent,"render_target_count":rtv_count,
+                           "viewport_count":count,"viewport":viewport,"full_target_viewport":full,
+                           "semantics_verified":False}
         summary.append({"sha256": sha, "audited_constant_layout": sha in audited,
                         "match": frame["match"], "scene": list(scene[:2]),
                         "backbuffer": list(output[:2]), "geometry": geometry,
-                        "motion_scene_geometry": motion_scene})
+                        "motion_scene_geometry": motion_scene,"pass_geometry":pass_evidence})
     sample = report.get("constant_sample")
     decoded = None
     state = report.get("constant_state")

@@ -3,6 +3,9 @@
 #include <locale>
 #include <string>
 #include <cwchar>
+#include <cmath>
+#include <iomanip>
+#include <limits>
 namespace fc4native {
 namespace {
 void target(std::ostream& s,FC4TargetInfo t){
@@ -29,7 +32,21 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
             s<<"{\"sha256\":\""<<o.shaderSha256<<"\",\"match\":"<<o.matchKind<<",\"constant_bytes\":"<<o.constantBytes<<",\"inputs\":[";
             for(UINT j=0;j<5;++j){if(j)s<<',';target(s,{o.width[j],o.height[j],o.samples[j],o.format[j]});}
             s<<"],\"output\":";target(s,o.output);s<<",\"depth_attachment\":";target(s,o.depth);
-            s<<",\"backbuffer\":";target(s,f.backBuffer);s<<'}';
+            s<<",\"backbuffer\":";target(s,f.backBuffer);
+            if(o.passGeometryKnown){
+                if(o.sampledDepthSlot < -2||o.sampledDepthSlot>=128||o.viewportCount>16||o.renderTargetCount>8||
+                   (o.viewportValid&&o.viewportCount!=1))return E_INVALIDARG;
+                s<<",\"pass_geometry\":{\"sampled_depth_slot\":"<<o.sampledDepthSlot<<",\"sampled_depth\":";
+                target(s,o.sampledDepth);
+                s<<",\"render_target_count\":"<<o.renderTargetCount<<",\"viewport_count\":"<<o.viewportCount<<",\"viewport\":";
+                if(o.viewportValid){
+                    s<<'['<<std::setprecision(std::numeric_limits<float>::max_digits10);
+                    for(unsigned j=0;j<6;++j){if(!std::isfinite(o.viewport[j]))return E_INVALIDARG;if(j)s<<',';s<<o.viewport[j];}
+                    s<<']';
+                }else s<<"null";
+                s<<'}';
+            }
+            s<<'}';
         }
         s<<"],\"constant_state\":"<<captureState<<",\"constant_sample\":";
         if(sample){

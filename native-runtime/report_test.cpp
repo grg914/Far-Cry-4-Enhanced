@@ -10,6 +10,9 @@ int main(){
     std::memcpy(e.temporal.shaderSha256,sha,65);e.temporal.matchKind=FC4MatchSignature;e.temporal.constantBytes=112;
     for(unsigned i=0;i<5;++i){e.temporal.width[i]=128;e.temporal.height[i]=72;e.temporal.samples[i]=1;e.temporal.format[i]=10;}
     e.backBuffer={192,108,1,28};
+    e.temporal.passGeometryKnown=TRUE;e.temporal.sampledDepthSlot=8;e.temporal.sampledDepth={128,72,1,41};
+    e.temporal.viewportCount=1;e.temporal.viewportValid=TRUE;e.temporal.renderTargetCount=1;
+    e.temporal.viewport[2]=128;e.temporal.viewport[3]=72;e.temporal.viewport[5]=1;
     FC4ConstantSample sample{};std::memcpy(sample.sha256,sha,65);sample.bytes[0]=0xab;
     using fc4native::writeDiagnosticReport;
     if(SUCCEEDED(writeDiagnosticReport(path,&e,33,1,true,FC4ConstantsReady,&sample)))return 2;
@@ -23,6 +26,8 @@ int main(){
     std::string s(bytes,n);
     if(s.find("\"created_shaders\":1")==std::string::npos||s.find("\"hex\":\"ab00")==std::string::npos||
        s.find("\"backbuffer\":{\"width\":192,\"height\":108")==std::string::npos||
-       s.find("\"mode\":5,\"created\":1,\"bindings\":3,\"draw_episodes\":2")==std::string::npos)return 7;
+       s.find("\"mode\":5,\"created\":1,\"bindings\":3,\"draw_episodes\":2")==std::string::npos||
+       s.find("\"sampled_depth_slot\":8")==std::string::npos||
+       s.find("\"viewport\":[0,0,128,72,0,1]")==std::string::npos)return 7;
     return 0;
 }

@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include <cstdio>
+#include <cmath>
 using Microsoft::WRL::ComPtr;
 namespace {
 fc4native::StartupTrace trace;
@@ -55,7 +56,7 @@ std::array<void*,6> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
-struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; UINT kind{}; std::array<char,65> digest{}; };
+struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; int sampledDepthSlot{-1}; UINT kind{}; std::array<char,65> digest{}; };
 std::array<Entry,128> entries{}; std::mutex mutex;
 // Separate bounded registry: TXAA diagnostic shaders do not consume temporal
 // candidate slots. Retain identities to avoid pointer reuse false matches.
@@ -111,6 +112,12 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         ++created;
         Entry candidate;
         const bool matched=identify(bytes,size,candidate);
+        if(matched){
+            candidate.sampledDepthSlot=reflectDepthCandidate(bytes,size);
+            const auto& x=candidate.slots;
+            for(int slot:{x.motion,x.motionHistory,x.color,x.colorHistory,x.accumulation})
+                if(slot>=0&&slot==candidate.sampledDepthSlot)candidate.sampledDepthSlot=-2;
+        }
         std::lock_guard<std::mutex> lock(mutex);
         if(candidate.digest[0]){
             incrementCounter(hashed);
@@ -172,6 +179,15 @@ template<class View> FC4TargetInfo targetInfo(View* view,UINT format) noexcept {
     D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
     out={d.Width,d.Height,d.SampleDesc.Count,format};return out;
 }
+FC4TargetInfo sampledInfo(ID3D11DeviceContext* c,int slot) noexcept {
+    if(slot<0)return {};
+    ComPtr<ID3D11ShaderResourceView> view;
+    c->PSGetShaderResources(static_cast<UINT>(slot),1,view.GetAddressOf());
+    if(!view)return {};
+    D3D11_SHADER_RESOURCE_VIEW_DESC v{};view->GetDesc(&v);
+    if(v.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||v.Texture2D.MostDetailedMip!=0)return {};
+    return targetInfo(view.Get(),static_cast<UINT>(v.Format));
+}
 void observe(ID3D11DeviceContext* c,UINT count) noexcept {
     if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(!onOwner(c))return;
@@ -200,15 +216,8 @@ void observe(ID3D11DeviceContext* c,UINT count) noexcept {
     o.matchKind=bound.kind;std::memcpy(o.shaderSha256,bound.digest.data(),bound.digest.size());
     const int indices[]{s.motion,s.motionHistory,s.color,s.colorHistory,s.accumulation};
     for(unsigned i=0;i<5;++i) {
-        if(indices[i]<0) continue;
-        ComPtr<ID3D11ShaderResourceView> view; c->PSGetShaderResources(static_cast<UINT>(indices[i]),1,view.GetAddressOf());
-        if(!view) continue;
-        ComPtr<ID3D11Resource> res; view->GetResource(res.GetAddressOf());
-        ComPtr<ID3D11Texture2D> tex; if(!res || FAILED(res.As(&tex))) continue;
-        D3D11_SHADER_RESOURCE_VIEW_DESC v{}; view->GetDesc(&v);
-        if(v.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D || v.Texture2D.MostDetailedMip!=0) continue;
-        D3D11_TEXTURE2D_DESC d{}; tex->GetDesc(&d);
-        o.width[i]=d.Width; o.height[i]=d.Height; o.samples[i]=d.SampleDesc.Count; o.format[i]=static_cast<UINT>(v.Format);
+        const auto t=sampledInfo(c,indices[i]);
+        o.width[i]=t.width;o.height[i]=t.height;o.samples[i]=t.samples;o.format[i]=t.format;
     }
     if(s.constants>=0){ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(static_cast<UINT>(s.constants),1,cb.GetAddressOf());if(cb){D3D11_BUFFER_DESC d{};cb->GetDesc(&d);o.constantBytes=d.ByteWidth;
         if(bound.kind==FC4MatchSignature&&constantCapture.state()==fc4native::CaptureState::armed){
@@ -220,8 +229,24 @@ void observe(ID3D11DeviceContext* c,UINT count) noexcept {
             constantCapture.submit(cb.Get(),bound.digest.data(),first,count);
         }
     }}
-    ComPtr<ID3D11RenderTargetView> rtv;ComPtr<ID3D11DepthStencilView> dsv;
-    c->OMGetRenderTargets(1,rtv.GetAddressOf(),dsv.GetAddressOf());
+    o.passGeometryKnown=TRUE;
+    o.sampledDepthSlot=bound.sampledDepthSlot;
+    o.sampledDepth=sampledInfo(c,bound.sampledDepthSlot);
+    // Sample only accepted diagnostic draws; no extra GPU work or retained views.
+    D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    UINT n=static_cast<UINT>(std::size(vp));c->RSGetViewports(&n,vp);
+    o.viewportCount=n;
+    if(n==1){
+        const float values[]{vp[0].TopLeftX,vp[0].TopLeftY,vp[0].Width,vp[0].Height,vp[0].MinDepth,vp[0].MaxDepth};
+        bool finite=true;for(float v:values)finite=finite&&std::isfinite(v);
+        if(finite){o.viewportValid=TRUE;std::memcpy(o.viewport,values,sizeof(values));}
+    }
+    ID3D11RenderTargetView* rawRtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+    ComPtr<ID3D11DepthStencilView> dsv;
+    c->OMGetRenderTargets(static_cast<UINT>(std::size(rawRtv)),rawRtv,dsv.GetAddressOf());
+    std::array<ComPtr<ID3D11RenderTargetView>,D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> rtvs;
+    for(unsigned i=0;i<rtvs.size();++i){rtvs[i].Attach(rawRtv[i]);if(rtvs[i])++o.renderTargetCount;}
+    auto& rtv=rtvs[0];
     if(rtv){D3D11_RENDER_TARGET_VIEW_DESC d{};rtv->GetDesc(&d);
         if((d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0)||d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)o.output=targetInfo(rtv.Get(),static_cast<UINT>(d.Format));}
     if(dsv){D3D11_DEPTH_STENCIL_VIEW_DESC d{};dsv->GetDesc(&d);

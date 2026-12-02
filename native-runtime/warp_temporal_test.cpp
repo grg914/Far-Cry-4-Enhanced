@@ -56,8 +56,9 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
 static constexpr char partialShader[]=R"(
 Texture2D<float4> MotionVectorTexture : register(t3);
 Texture2D<float4> OriginalSceneTexture : register(t7);
+Texture2D<float> LinearDepthTexture : register(t8);
 float4 main(float4 pos:SV_Position):SV_Target {
- return MotionVectorTexture.Load(int3(pos.xy,0))+OriginalSceneTexture.Load(int3(pos.xy,0));
+ return MotionVectorTexture.Load(int3(pos.xy,0))+OriginalSceneTexture.Load(int3(pos.xy,0))+LinearDepthTexture.Load(int3(pos.xy,0));
 }
 )";
 static constexpr char ambiguousShader[]=R"(
@@ -81,11 +82,18 @@ int runPartial(ID3D11Device* d,ID3D11DeviceContext* c){
     ComPtr<ID3D11Texture2D> motion,scene;ComPtr<ID3D11ShaderResourceView> mv,sv;
     if(FAILED(d->CreateTexture2D(&desc,nullptr,motion.GetAddressOf()))||FAILED(d->CreateShaderResourceView(motion.Get(),nullptr,mv.GetAddressOf()))||
        FAILED(d->CreateTexture2D(&desc,nullptr,scene.GetAddressOf()))||FAILED(d->CreateShaderResourceView(scene.Get(),nullptr,sv.GetAddressOf())))return 21;
-    auto m=mv.Get(),s=sv.Get();c->PSSetShaderResources(3,1,&m);c->PSSetShaderResources(7,1,&s);
+    desc.Format=DXGI_FORMAT_R32_FLOAT;
+    ComPtr<ID3D11Texture2D> depth;ComPtr<ID3D11ShaderResourceView> dv;
+    if(FAILED(d->CreateTexture2D(&desc,nullptr,depth.GetAddressOf()))||FAILED(d->CreateShaderResourceView(depth.Get(),nullptr,dv.GetAddressOf())))return 28;
+    auto m=mv.Get(),s=sv.Get(),z=dv.Get();c->PSSetShaderResources(3,1,&m);c->PSSetShaderResources(7,1,&s);c->PSSetShaderResources(8,1,&z);
+    D3D11_VIEWPORT vp{2,3,60,28,0,1};c->RSSetViewports(1,&vp);
     c->PSSetShader(ambiguous.Get(),nullptr,0);c->Draw(0,0);if(observed)return 22;
     c->PSSetShader(partial.Get(),nullptr,0);c->Draw(0,0);
     if(observed!=1||last.matchKind!=FC4MatchReflection||last.constantBytes!=0||
        last.width[0]!=64||last.width[2]!=64||last.width[1]||last.width[3]||last.width[4])return 23;
+    if(!last.passGeometryKnown||!last.viewportValid||last.viewportCount!=1||last.viewport[0]!=2||last.viewport[2]!=60||
+       last.sampledDepthSlot!=8||last.sampledDepth.width!=64||last.sampledDepth.format!=DXGI_FORMAT_R32_FLOAT||
+       last.depth.width||last.renderTargetCount)return 29;
     FC4ShaderStats stats{};if(!FC4ReadShaderStats(&stats)||stats.reflectionCreated!=1||stats.signatureCreated||stats.observations!=1)return 24;
     FC4ConstantSample sample{};if(FC4ReadConstants(&sample))return 25;
     return 0;

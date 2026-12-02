@@ -42,6 +42,20 @@ class TestReport(unittest.TestCase):
         self.assertFalse(result["activation_allowed"])
         x["frames"][0]["inputs"][0]=desc(64,36)
         self.assertEqual(analyze(x,set())["frames"][0]["motion_scene_geometry"],"inconsistent")
+    def test_pass_geometry(self):
+        x=report();f=x["frames"][0]
+        self.assertIsNone(analyze(x,{SHA})["frames"][0]["pass_geometry"])
+        f["pass_geometry"]=dict(sampled_depth_slot=8,sampled_depth=desc(128,72),render_target_count=1,
+                                viewport_count=1,viewport=[0,0,128,72,0,1])
+        g=analyze(x,{SHA})["frames"][0]["pass_geometry"]
+        self.assertTrue(g["sampled_depth_matches_scene"])
+        self.assertTrue(g["full_target_viewport"])
+        self.assertEqual(g["target_extent"],"scene_size")
+        self.assertFalse(g["semantics_verified"])
+        f["pass_geometry"]["viewport"][0]=2
+        self.assertFalse(analyze(x,{SHA})["frames"][0]["pass_geometry"]["full_target_viewport"])
+        f["pass_geometry"]["sampled_depth_slot"]=-2
+        with self.assertRaises(ValueError):analyze(x,{SHA})
     def test_txaa_usage(self):
         x=report()
         self.assertIsNone(analyze(x,{SHA})["txaa_usage"])
