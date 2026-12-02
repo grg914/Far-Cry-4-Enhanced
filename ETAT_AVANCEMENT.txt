@@ -1,0 +1,122 @@
+FAR CRY 4 ENHANCED — ETAT D'AVANCEMENT / PASSATION GPT
+Date de mise à jour : 2 décembre 2026
+Dépôt : https://github.com/grg914/Far-Cry-4-Enhanced
+Branche : main
+Référence de code au moment de cette passation : 115e9c2ddd7caefdc3248a28e81af935355373cd
+Les commits ultérieurs et leurs CI priment sur ce document ; vérifier HEAD avant modification.
+
+================================================================
+1. FINALITÉ RECHERCHÉE ET MÉTHODE
+================================================================
+Créer un mod Far Cry 4 Enhanced réellement utilisable sous Windows x64 / Direct3D 11 / Dunia 2, avec NVIDIA DLSS Super Resolution (Quality K, Balanced K, Performance M ; Quality M expérimental), séparation réelle résolution interne / sortie écran, pipeline temporel cohérent et HUD non dégradé. HDR scRGB et améliorations graphiques modulaires sont des objectifs complémentaires. Préserver le rendu natif en cas d'échec, le profil d'origine, le FOV et les fichiers originaux. Le résultat final attendu est un kit installable/désinstallable et documenté, avec résultats matériels et jeu réels, pas uniquement des diagnostics ou des tests simulés.
+
+Consigne utilisateur : poursuivre de manière autonome autant que possible dans chaque session, rechercher les sources, implémenter, publier les commits, vérifier les CI, corriger les erreurs et enchaîner sans redemander l'accord à chaque étape. Actualiser ce fichier de passation à chaque étape significative. Ne pas prétendre travailler en arrière-plan après la fin d'une réponse. Ne solliciter l'utilisateur que lorsqu'une intervention réelle indispensable ne peut être réalisée par les outils disponibles. Une compilation réussie ne constitue pas une validation RTX ou en jeu.
+
+================================================================
+2. ÉTAT RÉEL, VALIDATIONS ET ARTEFACTS
+================================================================
+Dernière base entièrement validée au moment de rédaction : commit 2461c65a5ea16039379004fea1dab3c8c597e6c2 (CI 65, succès).
+CI 63 (banc RTX initial) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46978279563 — succès.
+CI 64 (mouvement/resize) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46978640131 — succès.
+CI 65 (GUID de projet) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46978956674 — succès.
+CI 66 (banc RTX étendu, commit 115e9c2) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46979582763 — en attente au moment de rédaction, vérifier.
+Le commit qui contient cette passation prépare aussi le kit v0.38 ; vérifier son propre workflow avant de recommander les binaires.
+
+CI : .github/workflows/native.yml ; CMake x64, Windows MSVC (WARP), Linux (contrats portables), tests Python. WARP = rasterisation logicielle D3D11, pas GPU NVIDIA. Mock SDK = simulation des appels Streamline, pas DLSS réel.
+Artefacts après succès :
+- fc4-streamline-host-windows-x64 (FC4Streamline.dll)
+- fc4-rtx-smoke-windows-x64 (exe + DLL + doc, sans runtime NVIDIA)
+- fc4-experimental-diagnostic-v0.38-windows-x64 (proxy d3d11.dll + FC4Enhanced.dll + FC4D3D11Bridge.dll + scripts, sans activation DLSS/HDR)
+- fc4-native-diagnostics-windows-x64 et fc4-diagnostic-selftest-windows-x64 (tests/diagnostics).
+Les artefacts expirent ; reconstruire via Actions si nécessaire. Ne pas mélanger les DLL de versions différentes.
+
+ÉTAT :
+[validé CI] adaptateur, modes, tailles SDK, textures isolées, matrices, conversion Dunia conditionnée aux preuves, état D3D11.1, publication FP16 directe/différée, exports DLL, cycle resize, diagnostics compute/pixel et consommateurs.
+[implémenté ; CI à contrôler] extension banc RTX : 16 évaluations, 14 publications et 2 replis natifs synthétiques ; kit v0.38.
+[non réalisé] exécution effective du runtime NVIDIA sur RTX ; aucune image DLSS réelle vérifiée.
+[non réalisé] raccordement automatique aux ressources de Dunia 2, réduction effective de résolution interne, jitter moteur, vraie frontière avant HUD, remplacement sécurisé du consommateur final.
+[non réalisé] HDR natif intégré au jeu, menu graphique natif connecté, FOV des armes effectivement appliqué au jeu, FOV actions/véhicules déverrouillé.
+Les options de configuration ne signifient pas que leurs fonctionnalités sont actives. Valeurs effectives par défaut : rendu natif, HDR off, FOV preserve.
+
+================================================================
+3. ARCHITECTURE ET FICHIERS À LIRE
+================================================================
+src/adapter.hpp/.cpp : SessionApi, Frame, Texture, Config, QualityMode ; options Streamline, validation des dimensions et ressources, slSetConstants, slSetTagForFrame, slEvaluateFeature ; tags color/depth/motion/output, autoexposure ou exposition 1x1.
+src/session.hpp/.cpp : cycle idle -> initialized -> device_bound -> presentation_bound -> prepared -> resize_pending -> prepared ; fail-closed, indices strictement croissants, reset d'historique après invalidation, libération/arrêt explicites.
+src/streamline_loader.* + src/streamline_runtime_api.* : chargement local SHA-256 épinglé, quatre DLL NVIDIA ; FC4SlOpen, Start/StartMode/StartProject, BindDevice, QueryOptimal, BindPresentation, Prepare, BeginResize/FinishResizeMode, CreateRenderTargets, Evaluate/EvaluateTo/EvaluateDuniaTo, StageHandoff/StageDuniaHandoff, PublishHandoff, CancelHandoff, Shutdown/Close. Pas d'initialisation automatique dans le jeu.
+src/d3d11_frame.* : textures FP16, mouvements RG16F, profondeur R32 typeless/D32 ; vérification du même device, sous-ressource unique, format et absence d'alias ; isolation via SwapDeviceContextState, CopyResource uniquement après succès. Handoff = sortie isolée, conserver passe native, vérifier PS/SRV/RTV, viewport, frame et backbuffer, publier une seule fois, fallback natif.
+src/temporal.* et src/dunia_conversion.* : matrices row-major non jitterées, conversion du jitter, motionScale, cohérence caméra/profondeur/mouvement, frame IDs indépendants. Aucun paramètre moteur inféré automatiquement.
+native-runtime/native_hooks.cpp : MinHook, CreatePixelShader/PSSetShader/Draw/DrawIndexed/DrawInstanced/DrawIndexedInstanced ; CreateComputeShader/Dispatch ; suivi de swapchain/Present, thread de rendu sélectionné. Diagnostic uniquement, aucun Draw remplacé.
+native-runtime/reflection.* : candidats par noms de ressources et SHA ; profondeur échantillonnée séparée du DSV. Pas de preuve sémantique.
+native-runtime/bootstrap.cpp, report.cpp : rapport JSON borné + .shaders.csv + .compute.csv + .bridge.log + .hooks.log ; déclenchement manuel après chargement d'une partie. Gate 32 observations, diversité et réserve signatures exactes ; copie 112 octets de constantes uniquement pour signature auditée. Identifiants de commandes et intervalles Present (pas de vrais frame IDs du moteur).
+native-runtime/txaa_usage.hpp, candidate_usage.hpp : 12 SHA TXAA, 68 SHA candidats pixel, comptage des épisodes de liaison et commandes non nulles. Le fait qu'un shader existe ne prouve pas qu'il est utilisé.
+Suivi compute : 1024 identités, budget 100000 dispatches ; 16 producteurs retenus temporairement, correspondance UAV -> SRV mouvement via IUnknown canonique, profondeur séparée.
+Suivi consommateur : un output RTV en attente, 64 draws non vides, 16 slots SRV, un RTV distinct et viewport complet, hash PS, jusqu'à 32 liens. Ne prouve pas le dernier auteur de la texture, l'absence d'écritures intermédiaires, le HUD ou l'exécution GPU. Indirect, deferred, ExecuteCommandList hors couverture.
+audit/analyze_runtime_report.py : analyse rapport + inventaire compute adjacent ; activation_allowed reste false. audit/correlate_shader_inventory.py : rapprochement offline des hashes. audit/game_preflight.py, diagnostic_session.py, build_diagnostic_kit.py : installation réversible, contrôle SHA original, exécution explicitement consentie.
+tests/rtx_smoke.cpp : banc autonome réel sur RTX (à exécuter), scène synthétique. tests/d3d11_frame_test.cpp : WARP/mock ; tests/session_mock.cpp et tests/mock.cpp : cycle SDK simulé.
+settings/schema.json, stage.py, rebuild.py, generate_menu.py, Enhanced.cfg, menu/Enhanced.lua : paramètres et staging ; menu FC4Hook facultatif, pas menu natif. native-builder/build.py, native-manifest.json, golden-audit.json : sources de mods locales vérifiées, ne pas redistribuer de données propriétaires.
+
+================================================================
+4. SOURCES UTILES ET AUDITS EXISTANTS
+================================================================
+Référence prioritaire :
+Luma Framework https://github.com/Filoppi/Luma-Framework
+Commit audité 30c4045a47edc1a175646bd8a0e18b89778f91e5
+- Source/Games/Far Cry 5/main.cpp : compute de mouvement/profondeur, TAA/visée, DLSS puis maintien de TAA natif et réinsertion au consommateur sharpening/upscale avec identité de ressource. Même famille Dunia, pas la même version : ne jamais transposer directement hash, slot, offset, convention, format.
+- Source/Games/Far Cry 5/validation.h : cohérence caméra/jitter/projection, validation subresources.
+- Source/Games/Far Cry 5/camera_probe.h
+- Source/Core/dlss/DLSS.cpp : NGX direct D3D11 ; notre architecture conserve Streamline pour l'instant.
+- Licence : https://github.com/Filoppi/Luma-Framework/blob/30c4045a47edc1a175646bd8a0e18b89778f91e5/LICENSE.md ; attribution et conditions commerciales à respecter si réutilisation. Approche actuelle = code indépendant inspiré du design, pas de copie de Luma.
+Synthèse détaillée : docs/luma-reference-and-source-audit.md.
+
+NVIDIA Streamline : https://github.com/NVIDIA-RTX/Streamline
+SDK 2.14.16, commit 625db07d4bca5abc67d781c42af7e7fb0761f1b6
+docs/ProgrammingGuide.md, ProgrammingGuideDLSS.md, ProgrammingGuideManualHooking.md ; include/sl_consts.h, sl_dlss.h, sl_core_types.h ; source/plugins/sl.common/commonEntry.cpp.
+Le code source prévoit NVSDK_NGX_D3D11_Init_with_ProjectID si GUID et engineVersion sont renseignés. Mode projet du banc : GUID e86ff07d-5c71-4016-9195-54c21d097336, eCustom, FC4Enhanced-Smoke/1.0. GUID propre au banc ; pas de certification NVIDIA ni d'acceptation réelle confirmée. Mode numérique séparé avec ID légitime ; ne pas emprunter celui d'un jeu. OTA désactivée. Les SHA-256 de sl.interposer.dll, sl.common.dll, sl.dlss.dll, nvngx_dlss.dll sont dans src/streamline_runtime_api.cpp. Aucun runtime NVIDIA livré dans les artefacts.
+MinHook épinglé : https://github.com/TsudaKageyu/minhook commit c3fcafdc10146beb5919319d0683e44e3c30d537.
+Ubisoft GDC 2015 : https://www.gdcvault.com/play/1022235/Rendering-the-World-of-Far — distinguer reconstruction finale des nombreux effets temporels intermédiaires.
+HRAA SIGGRAPH 2014 : https://michaldrobot.com/2014/08/13/hraa-siggraph-2014-slides-available/
+NVIDIA guide FC4 FOV : https://www.nvidia.com/en-us/geforce/news/far-cry-4-graphics-performance-and-tweaking-guide/
+D3D11 API : https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nn-d3d11-id3d11devicecontext
+Docs internes : docs/offline-shader-correlation-v0.34.md, docs/dunia-frame-assembly.md, docs/streamline-resize.md, docs/streamline-scene-publication.md, docs/rtx-smoke.md, docs/diagnostic-session-v0.38.md, docs/camera-profile-settings.md.
+
+Archives utilisateur déjà inspectées (voir docs/luma-reference-and-source-audit.md ; chercher les fichiers dans le projet/la bibliothèque si disponibles ; ne pas inventer de chemin local) :
+- FC4-Enhanced-Dev-v0.9.zip : code + audit statique.
+- streamline-runtime new.zip : 16 DLL, les 4 requises concordent avec les hashes épinglés, sans validation de signature Authenticode ni matériel.
+- Nouveau dossier (2).7z.001–004 : archive reconstituée ; Golden Path 1.48, Improved Graphics, Weapons and Attachments vérifiés ; Blood Size Splatter et RTGI Realistic Visual RAR identifiés, payloads internes non inspectés lors de cet audit.
+- Données originales du jeu localement détenues : FarCry4.exe, FC64.dll, GFSDK_TXAA.win64.dll, archives FAT/DAT etc. Ne pas les publier. Empreintes : audit/game-sha256.txt.
+- GamerProfile.xml original : 3840x2160, FOVScaleFactor=1.5, UseWidescreenFOV=1, AspectRatio=0 ; 1280x720 dans le quality element ne prouve pas une résolution interne effective.
+
+================================================================
+5. PREUVES RÉELLES ET LIMITES À NE PAS OUBLIER
+================================================================
+Rapports utilisateur v0.33/v0.34 : fc4-report-f46c2e1e10d84feeb6ff1b617d36bda9.json ; fc4-report-b17a5fad4c36473c9024cf53aa6d9f7c.json. v0.34 : 1506 créations, 1497 SHA distincts, 1495 corrélés à archive/DLL, 2 signatures temporelles créées, 0 liaison correspondante, 0 observation temporelle et aucun échantillon de constantes. Le proxy et le suivi de présentation ont fonctionné. Ne pas redemander une capture IDENTIQUE.
+Audit archive : 34925 entrées, 34663 shaders distincts ; 925 compute, 29324 pixel, 4403 vertex, 8 domain, 3 hull. Les 745 candidats classés dans audit/native-pipeline-evidence.json étaient pixel ; 54 hashes candidats parmi les hashes effectivement créés. Les 12 variantes TXAA ont été créées, pas de preuve d'usage. Cela ne permet pas de choisir le shader final.
+Preuves manquantes : encodage réel scene color/profondeur ; unités et signe des mouvements ; conventions caméra/jitter ; provenance même frame, dernier auteur et ordre ; contrôle de résolution interne ; frontière HUD ; reconstruction RTX.
+FOV : mode preserve par défaut, 100–175 % si custom, original 150 % conservé. Golden Path : fNearFovDegrees et fDriveAndShootNearFOVDegrees, 75–120° par 5°. Option identifiée/stagée, application nécessite revue des conflits avec Weapons. FOV Scaler/Unlocker touchent FC64.dll et ne doivent PAS être appliqués automatiquement. Ne pas confondre facteur de FOV avec angle horizontal. FOV actions/conduite = demande en attente.
+Le profil, les archives/mods et la DLL originale restent inchangés ; ne pas annoncer un HDR/DLSS/FOV natif fonctionnel.
+
+================================================================
+6. PROCHAINES ÉTAPES CONCRÈTES, PAR ORDRE DE PRIORITÉ
+================================================================
+A. Vérifier CI 66 et la CI du kit v0.38. Corriger les erreurs si besoin. Télécharger/partager seulement après succès.
+B. Banc RTX (sans jeu) : docs/rtx-smoke.md. Sous Windows RTX, extraire artefact fc4-rtx-smoke-windows-x64, DLL de projet à côté de l'EXE ; runtime NVIDIA original dans un répertoire séparé et fiable. Commande :
+    .\fc4_rtx_smoke.exe "C:\Trusted\Streamline" project 0
+    .\fc4_rtx_smoke.exe "C:\Trusted\Streamline" project 1
+    .\fc4_rtx_smoke.exe "C:\Trusted\Streamline" project 2
+Capturer stdout/stderr et code de sortie. Nouveau banc : 8 frames directes 1920x1080 puis resize 1280x720, 8 frames avec contour mobile, 6 publications différées et 2 replis natifs intentionnels ; vérifier pixels finis/contraste/position, destination intacte avant/rejet, reset historique et arrêt. Les dessins natifs sont des stand-ins synthétiques, pas le TAA Dunia. En cas d'échec, diagnostiquer le premier HRESULT/sl.Result, ne pas désactiver les garde-fous. Ne pas inventer de résultat RTX. Ce test requiert un utilisateur ou runner Windows RTX accessible, absent à la date de rédaction.
+C. Nouvelle collecte DISTINCTE en jeu : si nécessaire seulement, kit v0.38 après CI, préflight version du jeu, offline solo avec accord explicite :
+    python diagnostic_session.py check "C:\Games\Far Cry 4\bin"
+    python diagnostic_session.py guided "C:\Games\Far Cry 4\bin" --confirm-experimental --frames 3600
+Charger une partie réelle avant déclenchement, confirmer nettoyage après fermeture du jeu/lanceur. Conserver JSON + .compute.csv + .shaders.csv + logs. Ne pas installer en même temps ReShade/Luma et proxy indépendant sans validation de compatibilité. Récupération :
+    python diagnostic_session.py uninstall "C:\Games\Far Cry 4\bin" --confirm-experimental
+Ce test diffère des précédents : usages TXAA/candidats, compute, ordres, identité producteur/consommateur. S'il n'y a toujours aucun lien, réexaminer le chemin actif à partir des inventaires et sources ; envisager analyseur graphique ReShade/Luma séparé, pas refaire le même diagnostic en boucle.
+D. À partir de véritables observations et sources : établir la passe de résolution interne, paramètres de caméra et jitter, formats et provenance des ressources, la chaîne consommateur et HUD. Implémenter un raccordement minimal vérifié avec garde-fous fail-closed. Conserver passe temporelle native, ne publier que si contrat pré-HUD et correspondance des ressources indépendamment démontrés. Si format/traitement diffère du FP16 simple, prévoir conversion spécifique validée (pas CopyResource aveugle).
+E. Tester en jeu résolution native et modes DLSS à 3840x2160, HUD, visée, déplacements, cinématiques, véhicules, changement de résolution, reset/cut, alt-tab, absence d'artefacts ; comparer rendu et performances avec référence native. Valider HDR séparément (scRGB, écran compatible, niveaux UI) et FOV préservé. Intégrer menu natif/installation modulaire seulement quand les fonctionnalités sont réelles.
+F. Finaliser distribution réversible, README et rapport de tests. Aucun asset original, DLL NVIDIA non autorisée, ni identifiant d'autre jeu. Signaler clairement les limites, éviter de multiplier les diagnostics synthétiques sans lien avec une preuve réelle.
+
+================================================================
+7. REPRISE TECHNIQUE GITHUB
+================================================================
+Lire ce fichier et les sources exactes depuis main. Avec le connecteur GitHub : obtenir HEAD et tree SHA (API commits), charger les fichiers au ref exact, créer un tree atomique, commit avec parent HEAD, update_ref non forcé avec expected_sha, vérifier success. Utiliser Actions pour contrôler chaque job et lire logs en cas d'échec. Ne pas publier les identifiants privés de connecteurs, tokens ou secrets. Les SHA et liens du dépôt sont documentés ici. Modifier ce fichier de passation après les avancées. Si une nouvelle session n'a pas le connecteur, reconnecter GitHub ou fournir un checkout du dépôt ; ne jamais annoncer une publication non réalisée.
+FIN DE PASSATION

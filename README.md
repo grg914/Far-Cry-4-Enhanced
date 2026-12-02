@@ -1,3 +1,9 @@
+# État du projet et reprise de session
+
+Lire [ETAT_AVANCEMENT.txt](ETAT_AVANCEMENT.txt) avant toute nouvelle session de développement. Kit de diagnostic [v0.38](docs/diagnostic-session-v0.38.md) et [banc RTX autonome](docs/rtx-smoke.md). Utiliser uniquement les artefacts d'une CI entièrement réussie. Ni DLSS ni HDR ne sont actuellement activés dans le jeu.
+
+---
+
 # v0.37 compute/pixel dependency diagnostic
 
 See [v0.37 diagnostic kit](docs/diagnostic-session-v0.37.md). Compute discovery, bounded resource identity correlation and adjacent compute-inventory analysis. Diagnostic only; no renderer activation. Use a fully successful CI artifact.
