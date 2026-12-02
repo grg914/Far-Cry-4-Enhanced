@@ -1,3 +1,9 @@
+# Validation RTX autonome réussie — prochaine étape Dunia 2
+
+Le premier essai RTX utilisateur a réussi dans les trois modes. Voir [résultats agrégés](audit/rtx-hardware-validation.json) et [protocole](docs/validation-materielle.md). La [CI 87](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46989671628) est verte. Le diagnostic v0.40 en jeu est maintenant requis ; le DLSS natif Far Cry 4 reste inactif.
+
+---
+
 # Point d'arrêt : validation matérielle requise
 
 Suivre [le protocole de validation matérielle](docs/validation-materielle.md) et [ETAT_AVANCEMENT.txt](ETAT_AVANCEMENT.txt). Les composants contrôlés sont testés en CI ; le DLSS dans Far Cry 4 n'est pas activé. Ne pas confondre un test WARP avec un test RTX.

@@ -37,3 +37,7 @@ The moving sequence now renders a known RG8_UNORM synthetic velocity field with 
 ## Linear-depth hardware path
 
 The moving sequence also allocates a scalar R32_FLOAT linear view-Z source and converts it via FC4SlProjectDepth to R32_FLOAT device Z. Its camera uses finite reversed Z, with depthInverted set accordingly; the first static sequence retains conventional Z. Each moving frame verifies every projected sample against an independent double-precision reference before passing the texture to the SDK. The runner requires eight ordered depth_decode_frame records in addition to motion and image records. This is a synthetic controlled-host test, not evidence of Dunia's depth convention. Use a complete matched kit, not older executables or runners.
+
+## First user hardware result
+
+The supplied three logs and summary report all_passed=true with 48 successful real runtime evaluations, 42 DLSS publications, six intentional native fallbacks, 24 motion and 24 reversed-Z readbacks. See [aggregate evidence](../audit/rtx-hardware-validation.json). The earlier statements that no RTX run had occurred are superseded. This validates the synthetic standalone host on the tested machine, not Dunia integration or a particular network preset independently. The exact build provenance is not attested by the logs; binary hashes are preserved in the record.

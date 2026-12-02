@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "source": "User-supplied standalone smoke summary and three logs; inspected offline",
+  "scope": "Synthetic controlled D3D11 host, not game integration",
+  "adapter": {
+    "vendor_id": "0x10de",
+    "device_id": "0x2d04"
+  },
+  "identity_mode": "project_guid",
+  "timeout_seconds": 180,
+  "all_passed": true,
+  "runtime_sha256": {
+    "sl.interposer.dll": "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf",
+    "sl.common.dll": "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75",
+    "sl.dlss.dll": "18871eea87c90345da97d8109faa81ea7d5840e8d99b51b55b0e46cfa177f84e",
+    "nvngx_dlss.dll": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e"
+  },
+  "kit_sha256": {
+    "fc4_rtx_smoke.exe": "174bd38f8d6099f0618acd76aec9b11384798fa3fcc612b2e8105b77b732260f",
+    "FC4Streamline.dll": "a4ebebb2ea97dd95660c72cfde0a130ea07f0f4c8c00cee2851620cbda671ccf"
+  },
+  "kit_source_run_verified": false,
+  "modes": [
+    {
+      "mode": "quality_k",
+      "render_1080p": [
+        1280,
+        720
+      ],
+      "render_720p": [
+        853,
+        480
+      ],
+      "max_edge_error_output_pixels": 0.32,
+      "log_sha256": "a000ec284d85819c57795d044c0ffe55ff854892e2736abe2a7cceb7d77acf75",
+      "exit_code": 0,
+      "complete_log": true,
+      "evaluations": 16,
+      "finite_rgb_frames": 16,
+      "motion_readbacks": 8,
+      "depth_readbacks": 8,
+      "dlss_publications": 14,
+      "native_fallbacks": 2,
+      "resize": true,
+      "shutdown": true
+    },
+    {
+      "mode": "balanced_k",
+      "render_1080p": [
+        1114,
+        626
+      ],
+      "render_720p": [
+        742,
+        418
+      ],
+      "max_edge_error_output_pixels": 0.4352,
+      "log_sha256": "725a5fd822ad24ec70dd1c344d2812666baec24d31f6c8a3b1acecc6d89a4de0",
+      "exit_code": 0,
+      "complete_log": true,
+      "evaluations": 16,
+      "finite_rgb_frames": 16,
+      "motion_readbacks": 8,
+      "depth_readbacks": 8,
+      "dlss_publications": 14,
+      "native_fallbacks": 2,
+      "resize": true,
+      "shutdown": true
+    },
+    {
+      "mode": "performance_m",
+      "render_1080p": [
+        960,
+        540
+      ],
+      "render_720p": [
+        640,
+        360
+      ],
+      "max_edge_error_output_pixels": 0,
+      "log_sha256": "ad32366ffbc3489bb4cc428a721610342228a2d76a14adc8b3fd8daa68b8d55b",
+      "exit_code": 0,
+      "complete_log": true,
+      "evaluations": 16,
+      "finite_rgb_frames": 16,
+      "motion_readbacks": 8,
+      "depth_readbacks": 8,
+      "dlss_publications": 14,
+      "native_fallbacks": 2,
+      "resize": true,
+      "shutdown": true
+    }
+  ],
+  "limitations": [
+    "Reported preset modes, not independently attested network selection",
+    "Edge error calculated from rounded logged midpoint coordinates, not general image quality",
+    "Exact source CI for uploaded binary hashes not established",
+    "No game observations, no performance benchmark, no engine activation"
+  ]
+}

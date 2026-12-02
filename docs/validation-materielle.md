@@ -49,3 +49,7 @@ Le développement hors jeu a atteint le point où ces données sont indispensabl
 ## Correction de la CI 86
 
 La CI 86 a échoué lors du test WARP d3d11_warp_frame_evaluation après compilation réussie (14/15). Le scénario injectait une erreur SDK fatale avant les nouvelles vérifications de repli ; il a été réordonné sans modifier le verrouillage de la session failed. Ne pas utiliser les artefacts partiels de la CI 86. Préférer le run complet réussi du correctif ; à défaut, la CI 85 est la dernière référence validée antérieure.
+
+## Résultat matériel obtenu : étape A réussie
+
+Les trois modes du banc autonome ont réussi sur un GPU NVIDIA physique (vendor 0x10de, device 0x2d04) avec project_guid. Voir [les données agrégées](../audit/rtx-hardware-validation.json). Les 48 évaluations, 42 publications et 6 replis natifs sont confirmés dans les journaux ; les conversions mouvement/profondeur et le resize sont validés pour les scènes synthétiques. Le run CI exact du kit testé n'est pas établi par les fichiers. La CI 87 est entièrement réussie : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46989671628#artifacts . L'étape B est maintenant prioritaire. Pas de répétition du test A identique nécessaire. Ne pas confondre ce résultat avec une intégration au jeu.
