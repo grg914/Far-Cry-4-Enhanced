@@ -153,6 +153,38 @@ def analyze(report, audited):
                "draw_modes":[m["mode"] for m in modes if m["draw_episodes"]],
                "difference_draw_modes":[m["mode"] for m in modes if m["mode"]>=8 and m["draw_episodes"]],
                "activation_allowed":False}
+    candidates=report.get("candidate_usage")
+    candidate_usage=None
+    if candidates is not None:
+        def counter(v):
+            if type(v) is not int or not 0<=v<=0xffffffff:
+                raise ValueError("invalid candidate usage counter")
+            return v
+        if not isinstance(candidates,dict):
+            raise ValueError("invalid candidate usage")
+        budget=counter(candidates.get("binding_budget")); episodes=counter(candidates.get("binding_episodes"))
+        dropped=counter(candidates.get("registry_dropped")); rows=candidates.get("rows")
+        if not budget or episodes>budget or not isinstance(rows,list) or len(rows)>128:
+            raise ValueError("invalid candidate usage bounds")
+        total=0;previous=""
+        for row in rows:
+            if not isinstance(row,dict):
+                raise ValueError("invalid candidate row")
+            sha=row.get("sha256")
+            if not isinstance(sha,str) or not DIGEST.fullmatch(sha) or sha<=previous:
+                raise ValueError("invalid or duplicate candidate digest")
+            previous=sha
+            created=counter(row.get("created")); binds=counter(row.get("bindings")); draws=counter(row.get("draw_episodes"))
+            if not created or draws>binds:
+                raise ValueError("inconsistent candidate counters")
+            total+=binds
+        if total>episodes:
+            raise ValueError("inconsistent candidate episodes")
+        candidate_usage={"binding_episodes":episodes,"budget_exhausted":episodes==budget,
+            "registry_dropped":dropped,"created_hashes":[r["sha256"] for r in rows],
+            "bound_hashes":[r["sha256"] for r in rows if r["bindings"]],
+            "draw_hashes":[r["sha256"] for r in rows if r["draw_episodes"]],
+            "activation_allowed":False}
     # Keep candidate signals correlated within one observation. Separate
     # positive findings from missing data; never combine unrelated samples.
     def complete_descriptor_candidate(f):
@@ -170,12 +202,13 @@ def analyze(report, audited):
         "descriptor_candidate_indices":[i for i,f in enumerate(summary) if complete_descriptor_candidate(f)],
         "audited_constant_sample_present":decoded is not None,
         "txaa_usage_recorded":usage is not None,
+        "candidate_usage_recorded":candidate_usage is not None,
         "blocking_verifications":["actual_scene_color_and_depth_encoding","motion_units_and_sign",
             "camera_and_jitter_conventions","same_frame_resource_provenance",
             "engine_internal_resolution_control","pre_hud_boundary","rtx_reconstruction"],
         "activation_allowed":False}
     return {"observations": len(summary), "frames": summary, "constant_words": decoded,
-            "txaa_usage":usage,"evidence_summary":evidence,"activation_allowed": False}
+            "txaa_usage":usage,"candidate_usage":candidate_usage,"evidence_summary":evidence,"activation_allowed": False}
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

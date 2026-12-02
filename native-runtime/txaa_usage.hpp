@@ -23,12 +23,12 @@ inline int txaaModeFromDigest(std::string_view sha) noexcept {
     return -1;
 }
 // Render-owner thread only. No heap allocation or GPU access.
-class TxaaUsage {
-    std::array<uint32_t,12> binds_{},draws_{};
+template<std::size_t N,uint32_t Budget> class BindingUsage {
+    std::array<uint32_t,N> binds_{},draws_{};
     uint32_t episodes_{};
     int pending_{-1};
 public:
-    static constexpr uint32_t budget=100000;
+    static constexpr uint32_t budget=Budget;
     bool canBind() const noexcept{return episodes_<budget;}
     bool pending() const noexcept{return pending_>=0;}
     void cancel() noexcept{pending_=-1;}
@@ -36,14 +36,15 @@ public:
         cancel();
         if(!canBind())return;
         ++episodes_;
-        if(mode>=0&&mode<12){++binds_[mode];pending_=mode;}
+        if(mode>=0&&static_cast<std::size_t>(mode)<N){++binds_[mode];pending_=mode;}
     }
     void draw(bool actualShaderMatches) noexcept{
         if(pending_>=0&&actualShaderMatches)++draws_[pending_];
         cancel();
     }
     uint32_t episodes() const noexcept{return episodes_;}
-    uint32_t binds(unsigned mode) const noexcept{return mode<12?binds_[mode]:0;}
-    uint32_t draws(unsigned mode) const noexcept{return mode<12?draws_[mode]:0;}
+    uint32_t binds(unsigned mode) const noexcept{return mode<N?binds_[mode]:0;}
+    uint32_t draws(unsigned mode) const noexcept{return mode<N?draws_[mode]:0;}
 };
+using TxaaUsage=BindingUsage<12,100000>;
 }

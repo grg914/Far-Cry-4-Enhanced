@@ -1,6 +1,7 @@
 #include "native_hooks.hpp"
 #include "gate.hpp"
 #include "txaa_usage.hpp"
+#include "candidate_usage.hpp"
 #include "startup_trace.hpp"
 #include "temporal_registry.hpp"
 #include "reflection.hpp"
@@ -91,6 +92,45 @@ void selectTxaa(ID3D11PixelShader* shader) noexcept {
     txaaUsage.bind(mode);
     if(mode>=0)txaaBound=shader;
 }
+// Independent exact-digest registry for audited motion/depth/SMAA candidates.
+// Bounded open addressing; no raw addresses in reports and no resource retention.
+struct CandidateEntry {ComPtr<ID3D11PixelShader> shader;int index{-1};};
+std::array<CandidateEntry,256> candidateEntries{};
+std::array<UINT,fc4native::candidateDigests.size()> candidateCreated{};
+UINT candidateDropped{};
+fc4native::CandidateUsage candidateUsage;
+ID3D11PixelShader* candidateBound{};
+std::size_t candidateBucket(ID3D11PixelShader* p) noexcept {
+    return (reinterpret_cast<std::uintptr_t>(p)>>4)&(candidateEntries.size()-1);
+}
+// Caller holds mutex.
+bool registerCandidate(ID3D11PixelShader* shader,int index) noexcept {
+    const auto start=candidateBucket(shader);
+    for(std::size_t i=0;i<candidateEntries.size();++i){
+        auto& e=candidateEntries[(start+i)&(candidateEntries.size()-1)];
+        if(e.shader.Get()==shader)return e.index==index;
+        if(!e.shader){e.shader=shader;e.index=index;return true;}
+    }
+    return false;
+}
+int candidateIndexFor(ID3D11PixelShader* shader) noexcept {
+    if(!shader)return -1;
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto start=candidateBucket(shader);
+    for(std::size_t i=0;i<candidateEntries.size();++i){
+        const auto& e=candidateEntries[(start+i)&(candidateEntries.size()-1)];
+        if(!e.shader)return -1;
+        if(e.shader.Get()==shader)return e.index;
+    }
+    return -1;
+}
+void selectCandidate(ID3D11PixelShader* shader) noexcept {
+    candidateBound=nullptr;candidateUsage.cancel();
+    if(!candidateUsage.canBind())return;
+    const int index=candidateIndexFor(shader);
+    candidateUsage.bind(index);
+    if(index>=0)candidateBound=shader;
+}
 struct InventoryRow {std::array<char,65> sha{};UINT kind{},bytes{};};
 std::array<InventoryRow,4096> inventory{};
 UINT inventoryCount{},inventoryDropped{};
@@ -136,6 +176,11 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
             if(inventoryCount<inventory.size())inventory[inventoryCount++]={candidate.digest,candidate.kind,static_cast<UINT>(size)};
             else ++inventoryDropped;
         }
+        const int candidateIndex=fc4native::candidateIndexFromDigest(candidate.digest.data());
+        if(candidateIndex>=0){
+            ++candidateCreated[candidateIndex];
+            if(!registerCandidate(*out,candidateIndex))++candidateDropped;
+        }
         const int txaa=fc4native::txaaModeFromDigest(candidate.digest.data());
         if(txaa>=0){
             ++txaaCreated[txaa];
@@ -177,7 +222,7 @@ void STDMETHODCALLTYPE hookPSSetShader(ID3D11DeviceContext* c,ID3D11PixelShader*
     if(!onOwner(c))return;
     incrementCounter(bindsSelected);
     if(!observationEnabled)return;
-    selectTxaa(s);
+    selectTxaa(s);selectCandidate(s);
     if(!gate.remaining())return;
     bound={};
     if(s) {std::lock_guard<std::mutex> lock(mutex);for(const auto& e:entries) if(e.shader.Get()==s){bound=e;break;}}
@@ -210,10 +255,11 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     const bool nonempty=count!=0&&instances!=0;
     // At most one PSGetShader per matching binding episode, and only on
     // nonzero direct draw. This is a submitted command, not GPU proof.
-    if(nonempty&&txaaUsage.pending()){
+    if(nonempty&&(txaaUsage.pending()||candidateUsage.pending())){
         ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-        txaaUsage.draw(ps.Get()==txaaBound);
-        txaaBound=nullptr;
+        if(txaaUsage.pending())txaaUsage.draw(ps.Get()==txaaBound);
+        if(candidateUsage.pending())candidateUsage.draw(ps.Get()==candidateBound);
+        txaaBound=nullptr;candidateBound=nullptr;
     }
     if(bound.kind==FC4MatchUnknown||!sink)return;
     const bool diverse=discoverRender.load();
@@ -405,7 +451,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -413,7 +459,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;for(auto& c:counters)c.store(0);
+    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],nullptr,nullptr};
@@ -451,6 +497,22 @@ extern "C" BOOL WINAPI FC4ReadTxaaUsage(FC4TxaaUsage* out) noexcept {
     }
     return TRUE;
 }
+extern "C" BOOL WINAPI FC4ReadCandidateUsage(FC4CandidateUsage* out) noexcept {
+    if(!out)return FALSE;*out={};
+    if(!active.load()||!captureThread())return FALSE;
+    std::lock_guard<std::mutex> lock(mutex);
+    out->bindingBudget=fc4native::CandidateUsage::budget;
+    out->bindingEpisodes=candidateUsage.episodes();
+    out->registryDropped=candidateDropped;
+    static_assert(fc4native::candidateDigests.size()<=128);
+    for(unsigned i=0;i<fc4native::candidateDigests.size();++i){
+        if(!candidateCreated[i])continue;
+        auto& row=out->rows[out->count++];
+        std::memcpy(row.sha256,fc4native::candidateDigests[i].data(),64);
+        row.created=candidateCreated[i];row.bindings=candidateUsage.binds(i);row.drawEpisodes=candidateUsage.draws(i);
+    }
+    return TRUE;
+}
 extern "C" HRESULT WINAPI FC4WriteShaderInventory(const wchar_t* path) noexcept {
     if(!path||!active.load()||!captureThread())return E_INVALIDARG;
     try{
@@ -479,7 +541,7 @@ extern "C" HRESULT WINAPI FC4WriteShaderInventory(const wchar_t* path) noexcept 
 extern "C" BOOL WINAPI FC4EnableRenderDiscovery() noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
     if(!active.load()||GetCurrentThreadId()!=owner||!multithreadedDevice||presentSink||watchedChain||discoverRender.load())return FALSE;
-    observationEnabled=false;bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;
+    observationEnabled=false;bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;candidateUsage.cancel();candidateBound=nullptr;
     discoverRender=true;return TRUE;
 }
 
@@ -558,10 +620,10 @@ extern "C" BOOL WINAPI FC4PresentWatching() noexcept {
 extern "C" BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept {
     if(!active.load()||!captureThread())return FALSE;
     observationEnabled=enabled!=FALSE;
-    bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;
-    if(observationEnabled&&(gate.remaining()||txaaUsage.canBind())){
+    bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;candidateUsage.cancel();candidateBound=nullptr;
+    if(observationEnabled&&(gate.remaining()||txaaUsage.canBind()||candidateUsage.canBind())){
         ComPtr<ID3D11PixelShader> ps;context->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-        selectTxaa(ps.Get());
+        selectTxaa(ps.Get());selectCandidate(ps.Get());
         if(ps){std::lock_guard<std::mutex> lock(mutex);for(const auto& e:entries)if(e.shader.Get()==ps.Get()){bound=e;break;}}
         gate.bind(bound.kind!=FC4MatchUnknown);
     }

@@ -2,6 +2,7 @@
 #include <sstream>
 #include <locale>
 #include <string>
+#include <string_view>
 #include <cwchar>
 #include <cmath>
 #include <iomanip>
@@ -17,7 +18,7 @@ bool digest(const char* s){
 }
 }
 HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames,UINT count,
-    UINT created,bool watching,UINT captureState,const FC4ConstantSample* sample,const FC4ShaderStats* stats,const FC4TxaaUsage* txaa) noexcept {
+    UINT created,bool watching,UINT captureState,const FC4ConstantSample* sample,const FC4ShaderStats* stats,const FC4TxaaUsage* txaa,const FC4CandidateUsage* candidates) noexcept {
     if(!path||std::wcslen(path)<4||path[1]!=L':'||path[2]!=L'\\'||count>32||(!frames&&count)||
        captureState>FC4ConstantsFailed||(sample&&(!digest(sample->sha256)||captureState!=FC4ConstantsReady))||
        (!sample&&captureState==FC4ConstantsReady))return E_INVALIDARG;
@@ -79,6 +80,21 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
                 const auto& m=txaa->modes[i];
                 s<<"{\"mode\":"<<i<<",\"created\":"<<m.created<<",\"bindings\":"<<m.bindings<<",\"draw_episodes\":"<<m.drawEpisodes<<'}';
             }
+            s<<"]}";
+        }
+        if(candidates){
+            if(candidates->count>128||!candidates->bindingBudget||candidates->bindingEpisodes>candidates->bindingBudget)return E_INVALIDARG;
+            s<<",\"candidate_usage\":{\"binding_budget\":"<<candidates->bindingBudget
+             <<",\"binding_episodes\":"<<candidates->bindingEpisodes<<",\"registry_dropped\":"<<candidates->registryDropped<<",\"rows\":[";
+            UINT64 total=0;
+            for(unsigned i=0;i<candidates->count;++i){
+                const auto& m=candidates->rows[i];
+                if(!digest(m.sha256)||!m.created||m.drawEpisodes>m.bindings||
+                   (i&&std::string_view(candidates->rows[i-1].sha256)>=std::string_view(m.sha256)))return E_INVALIDARG;
+                total+=m.bindings;if(i)s<<',';
+                s<<"{\"sha256\":\""<<m.sha256<<"\",\"created\":"<<m.created<<",\"bindings\":"<<m.bindings<<",\"draw_episodes\":"<<m.drawEpisodes<<'}';
+            }
+            if(total>candidates->bindingEpisodes)return E_INVALIDARG;
             s<<"]}";
         }
         s<<"}\n";const std::string json=s.str();

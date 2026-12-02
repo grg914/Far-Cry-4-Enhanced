@@ -81,7 +81,8 @@ void WINAPI afterPresent() noexcept {
         FC4ShaderStats stats{};
         const bool haveStats=FC4ReadShaderStats(&stats)!=FALSE;
         FC4TxaaUsage txaa{};const bool haveTxaa=FC4ReadTxaaUsage(&txaa)!=FALSE;
-        reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr,haveTxaa?&txaa:nullptr);
+        FC4CandidateUsage candidates{};const bool haveCandidates=FC4ReadCandidateUsage(&candidates)!=FALSE;
+        reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr,haveTxaa?&txaa:nullptr,haveCandidates?&candidates:nullptr);
         note(19,"shader_inventory_write",FC4WriteShaderInventory(reportPath));
         note(12,"report_write",reportResult);
         FC4SetObservationEnabled(FALSE);
@@ -181,7 +182,10 @@ extern "C" HRESULT WINAPI FC4BridgeWriteReport(const wchar_t* path) noexcept {
     if(!captureThread()||state.load()!=FC4Attached)return E_INVALIDARG;
     const auto capture=FC4PollConstants();FC4ConstantSample sample{};
     const bool ready=FC4ReadConstants(&sample)!=FALSE;
-    return fc4native::writeDiagnosticReport(path,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr);
+    FC4ShaderStats stats{};const bool haveStats=FC4ReadShaderStats(&stats)!=FALSE;
+    FC4TxaaUsage txaa{};const bool haveTxaa=FC4ReadTxaaUsage(&txaa)!=FALSE;
+    FC4CandidateUsage candidates{};const bool haveCandidates=FC4ReadCandidateUsage(&candidates)!=FALSE;
+    return fc4native::writeDiagnosticReport(path,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr,haveTxaa?&txaa:nullptr,haveCandidates?&candidates:nullptr);
 }
 
 extern "C" HRESULT WINAPI FC4BridgeScheduleReport(const wchar_t* path,UINT deadline,BOOL capture) noexcept {

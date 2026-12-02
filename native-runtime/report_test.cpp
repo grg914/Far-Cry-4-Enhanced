@@ -18,7 +18,9 @@ int main(){
     using fc4native::writeDiagnosticReport;
     if(SUCCEEDED(writeDiagnosticReport(path,&e,33,1,true,FC4ConstantsReady,&sample)))return 2;
     FC4TxaaUsage txaa{};txaa.bindingBudget=100000;txaa.bindingEpisodes=20;txaa.modes[5]={1,3,2};
-    if(FAILED(writeDiagnosticReport(path,&e,1,1,true,FC4ConstantsReady,&sample,nullptr,&txaa)))return 3;
+    FC4CandidateUsage candidates{};candidates.bindingBudget=1000000;candidates.bindingEpisodes=20;candidates.count=1;
+    std::memcpy(candidates.rows[0].sha256,sha,65);candidates.rows[0].created=1;candidates.rows[0].bindings=4;candidates.rows[0].drawEpisodes=2;
+    if(FAILED(writeDiagnosticReport(path,&e,1,1,true,FC4ConstantsReady,&sample,nullptr,&txaa,&candidates)))return 3;
     if(SUCCEEDED(writeDiagnosticReport(path,&e,1,2,true,FC4ConstantsReady,&sample)))return 4;
     HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(f==INVALID_HANDLE_VALUE)return 5;
@@ -30,6 +32,7 @@ int main(){
        s.find("\"mode\":5,\"created\":1,\"bindings\":3,\"draw_episodes\":2")==std::string::npos||
        s.find("\"sampled_depth_slot\":8")==std::string::npos||
        s.find("\"viewport\":[0,0,128,72,0,1]")==std::string::npos||
-       s.find("\"draw\":{\"kind\":4,\"elements\":6,\"instances\":3}")==std::string::npos)return 7;
+       s.find("\"draw\":{\"kind\":4,\"elements\":6,\"instances\":3}")==std::string::npos||
+       s.find("\"candidate_usage\":{\"binding_budget\":1000000")==std::string::npos)return 7;
     return 0;
 }

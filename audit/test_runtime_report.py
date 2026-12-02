@@ -84,6 +84,27 @@ class TestReport(unittest.TestCase):
         other["draw"]["elements"]=0
         x["frames"].append(other)
         self.assertEqual(analyze(x,{SHA})["evidence_summary"]["descriptor_candidate_indices"],[])
+    def test_candidate_usage(self):
+        x=report()
+        self.assertIsNone(analyze(x,{SHA})["candidate_usage"])
+        rows=[dict(sha256=SHA,created=1,bindings=3,draw_episodes=2)]
+        x["candidate_usage"]=dict(binding_budget=1000000,binding_episodes=30,registry_dropped=0,rows=rows)
+        u=analyze(x,{SHA})["candidate_usage"]
+        self.assertEqual(u["draw_hashes"],[SHA])
+        self.assertFalse(u["activation_allowed"])
+        rows.append(rows[0].copy())
+        with self.assertRaises(ValueError):analyze(x,{SHA})
+        rows.pop();rows[0]["draw_episodes"]=4
+        with self.assertRaises(ValueError):analyze(x,{SHA})
+    def test_candidate_registry_matches_audit(self):
+        import json,re
+        from pathlib import Path
+        root=Path(__file__).resolve().parent.parent
+        data=json.loads((root/"audit/native-pipeline-evidence.json").read_text())
+        labels={"motion_candidate","temporal_scene","depth_candidate","smaa_candidate"}
+        expected=sorted({x["sha256"] for x in data["candidates"] if x["stage"]=="pixel" and labels.intersection(x["labels"])})
+        actual=re.findall(r'"([0-9a-f]{64})"',(root/"native-runtime/candidate_usage.hpp").read_text())
+        self.assertEqual(actual,expected)
     def test_txaa_usage(self):
         x=report()
         self.assertIsNone(analyze(x,{SHA})["txaa_usage"])

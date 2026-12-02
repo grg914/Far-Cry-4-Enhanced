@@ -56,6 +56,10 @@ extern "C" FC4_API BOOL WINAPI FC4ReadShaderStats(FC4ShaderStats*) noexcept;
 struct FC4TxaaModeUsage {UINT created,bindings,drawEpisodes;};
 struct FC4TxaaUsage {UINT bindingBudget,bindingEpisodes,registryDropped;FC4TxaaModeUsage modes[12];};
 extern "C" FC4_API BOOL WINAPI FC4ReadTxaaUsage(FC4TxaaUsage*) noexcept;
+// Static-audit candidate usage is separate from temporal descriptor capture.
+struct FC4CandidateUsageRow {char sha256[65];UINT created,bindings,drawEpisodes;};
+struct FC4CandidateUsage {UINT bindingBudget,bindingEpisodes,registryDropped,count;FC4CandidateUsageRow rows[128];};
+extern "C" FC4_API BOOL WINAPI FC4ReadCandidateUsage(FC4CandidateUsage*) noexcept;
 // SHA-256 only, no shader bytecode, pointers or game assets. CREATE_NEW.
 extern "C" FC4_API HRESULT WINAPI FC4WriteShaderInventory(const wchar_t* reportPath) noexcept;
 // Owner-thread control, outside draw callbacks. Pause preserves the budget;
