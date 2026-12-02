@@ -168,6 +168,21 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
     desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     if(!step("readback allocation",d->CreateTexture2D(&desc,nullptr,staging.GetAddressOf())))return 9;
     const UINT rw=size.optimalWidth,rh=size.optimalHeight;
+    // Deliberately encode the known synthetic displacement in UNORM8.
+    // Integer pixel offsets fit in signed 8-bit range at this smoke extent.
+    ComPtr<ID3D11Texture2D> encoded,normalized,velocityReadback;
+    ComPtr<ID3D11ShaderResourceView> encodedSrv;
+    ComPtr<ID3D11RenderTargetView> encodedRtv;
+    if(moving){
+        D3D11_TEXTURE2D_DESC md{};md.Width=rw;md.Height=rh;md.MipLevels=md.ArraySize=md.SampleDesc.Count=1;
+        md.Format=DXGI_FORMAT_R8G8_UNORM;md.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;
+        if(!step("encoded motion",d->CreateTexture2D(&md,nullptr,encoded.GetAddressOf()))||
+           !step("encoded motion SRV",d->CreateShaderResourceView(encoded.Get(),nullptr,encodedSrv.GetAddressOf()))||
+           !step("encoded motion RTV",d->CreateRenderTargetView(encoded.Get(),nullptr,encodedRtv.GetAddressOf()))||
+           !step("normalized motion",FC4SlCreateNormalizedMotion(h,normalized.GetAddressOf()),h))return 29;
+        normalized->GetDesc(&md);md.Usage=D3D11_USAGE_STAGING;md.BindFlags=0;md.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        if(!step("motion readback allocation",d->CreateTexture2D(&md,nullptr,velocityReadback.GetAddressOf())))return 29;
+    }
     NativeRoute native;
     if(moving&&!native.initialize(d,destination.Get(),rw,rh)){std::puts("FAIL: native stand-in creation");return 22;}
     FC4SlHandoffRoute route{native.native.Get(),destination.Get(),native.ps.Get(),3,TRUE,TRUE};
@@ -183,7 +198,8 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
         // pixels. Current-to-previous normalized motion is negative.
         const UINT edge=moving?(rw*3/8+i*(std::max)(1u,rw/32)):rw/2;
         const bool reset=i==0||i==4||(moving&&i==7);
-        const float velocity[4]{reset?0.f:(float(previousEdge)-float(edge))/float(rw),0,0,0};
+        const int displacement=reset?0:int(previousEdge)-int(edge);
+        const float velocity[4]{float(displacement)/float(rw),0,0,0};
         previousEdge=edge;
         for(UINT y=0;y<rh;++y)for(UINT x=0;x<rw;++x){
             auto j=(size_t(y)*rw+x)*4;
@@ -193,7 +209,28 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
         MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
         c->ClearState();
         c->UpdateSubresource(t.color,0,nullptr,pattern.data(),rw*8,0);
-        c->ClearRenderTargetView(t.motionRtv,velocity);c->ClearDepthStencilView(t.depthDsv,D3D11_CLEAR_DEPTH,z,0);
+        if(!moving)c->ClearRenderTargetView(t.motionRtv,velocity);
+        else{
+            if(displacement<-128||displacement>127)return 29;
+            const float packed[]{float(128+displacement)/255.f,128.f/255.f,0,0};
+            c->ClearRenderTargetView(encodedRtv.Get(),packed);
+            FC4SlMotionDecode decode{255.f/rw,255.f/rh,-128.f/rw,-128.f/rh,first+i,first+i,TRUE,TRUE,TRUE,TRUE};
+            if(!step("normalize encoded motion",FC4SlNormalizeMotion(h,c,encodedSrv.Get(),normalized.Get(),&decode),h))return 30;
+            c->CopyResource(velocityReadback.Get(),normalized.Get());
+            if(!waitGpu(d,c))return 16;
+            D3D11_MAPPED_SUBRESOURCE mv{};
+            if(FAILED(c->Map(velocityReadback.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mv)))return 31;
+            bool valid=true;
+            for(UINT y=0;y<rh&&valid;++y)for(UINT x=0;x<rw;++x){
+                float xy[2];std::memcpy(xy,static_cast<const unsigned char*>(mv.pData)+size_t(y)*mv.RowPitch+x*8,8);
+                if(!std::isfinite(xy[0])||!std::isfinite(xy[1])||std::abs(xy[0]-velocity[0])>1e-5f||std::abs(xy[1])>1e-5f){valid=false;break;}
+            }
+            c->Unmap(velocityReadback.Get(),0);
+            if(!valid){std::puts("FAIL: normalized motion readback");return 31;}
+            std::printf("motion_decode_frame=%u verified_synthetic_readback=yes\n",first+i);
+            f.motion=normalized.Get();
+        }
+        c->ClearDepthStencilView(t.depthDsv,D3D11_CLEAR_DEPTH,z,0);
         c->UpdateSubresource(t.output,0,nullptr,poison.data(),w*8,0);
         c->UpdateSubresource(destination.Get(),0,nullptr,poison.data(),w*8,0);
         f.index=first+i;k.reset=reset?sl::Boolean::eTrue:sl::Boolean::eFalse;
@@ -301,6 +338,6 @@ int wmain(int argc,wchar_t** argv){
     chain.Reset();c.Reset();d.Reset();adapter.Reset();factory.Reset();
     if(window)DestroyWindow(window);
     if(!step("close",FC4SlClose(h))){std::fflush(stdout);ExitProcess(18);}
-    std::puts(rc?"FAIL: hardware smoke did not complete":"PASS: sixteen runtime evaluations, resize, deferred publication, native fallback/readback and shutdown");
+    std::puts(rc?"FAIL: hardware smoke did not complete":"PASS: sixteen runtime evaluations, resize, motion decode, deferred publication, native fallback/readback and shutdown");
     return rc;
 }
