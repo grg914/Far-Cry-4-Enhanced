@@ -59,7 +59,8 @@ def analyze(report, audited, candidate_roles=None):
     if not isinstance(frames, list) or len(frames) > 32:
         raise ValueError("invalid frame count")
     summary = []
-    for frame in frames:
+    last_ordinal=0; last_interval=0; tracked=[]; capture_indices=[]
+    for i,frame in enumerate(frames):
         sha = frame.get("sha256", "")
         if not DIGEST.fullmatch(sha) or frame.get("match") not in (1, 2):
             raise ValueError("invalid shader identification")
@@ -136,15 +137,39 @@ def analyze(report, audited, candidate_roles=None):
             draw_evidence={"kind":("draw","draw_indexed","draw_instanced","draw_indexed_instanced")[kind-1],
                            "elements":elems,"instances":instances,"nonempty_submission":bool(elems and instances),
                            "gpu_execution_verified":False}
+        ordinal=frame.get("draw_ordinal")
+        interval=frame.get("presentation_interval")
+        if ordinal is not None:
+            if type(ordinal) is not int or not last_ordinal<ordinal<=0xffffffffffffffff:
+                raise ValueError("invalid draw ordinal")
+            last_ordinal=ordinal
+        if interval is not None:
+            if type(interval) is not int or not max(1,last_interval)<=interval<=0xffffffff or ordinal is None:
+                raise ValueError("invalid presentation interval")
+            last_interval=interval
+        elif last_interval:
+            raise ValueError("missing presentation interval after anchor")
+        submitted=frame.get("constant_capture_submitted")
+        if "constant_capture_submitted" in frame:
+            if type(submitted) is not bool:
+                raise ValueError("invalid constant capture marker")
+            tracked.append(i)
+            if submitted:
+                if capture_indices or frame["match"]!=1 or frame.get("constant_bytes")!=112 or ordinal is None or sha not in audited:
+                    raise ValueError("invalid constant capture provenance")
+                capture_indices.append(i)
         summary.append({"sha256": sha, "audited_constant_layout": sha in audited,
                         "match": frame["match"], "scene": list(scene[:2]),
                         "backbuffer": list(output[:2]), "geometry": geometry,
-                        "motion_scene_geometry": motion_scene,"pass_geometry":pass_evidence,"draw":draw_evidence})
+                        "motion_scene_geometry": motion_scene,"pass_geometry":pass_evidence,"draw":draw_evidence,
+                        "draw_ordinal":ordinal,"presentation_interval":interval,"constant_capture_submitted":submitted})
     sample = report.get("constant_sample")
     decoded = None
     state = report.get("constant_state")
     if type(state) is not int or not 0 <= state <= 4 or (state == 3) != (sample is not None):
         raise ValueError("invalid capture state")
+    if tracked and (len(tracked)!=len(frames) or bool(capture_indices)!=(state in (2,3,4))):
+        raise ValueError("inconsistent constant capture provenance")
     if sample is not None:
         sha = sample.get("sha256", "")
         raw = sample.get("hex", "")
@@ -152,10 +177,18 @@ def analyze(report, audited, candidate_roles=None):
             raise ValueError("unknown layout or malformed sample")
         if not any(f["sha256"] == sha and f["match"] == 1 for f in summary):
             raise ValueError("sample not correlated with an exact match")
+        observation_index=sample.get("observation_index")
+        if tracked:
+            if type(observation_index) is not int or observation_index!=capture_indices[0] or summary[observation_index]["sha256"]!=sha:
+                raise ValueError("constant sample observation mismatch")
+        elif "observation_index" in sample:
+            raise ValueError("untracked constant sample index")
         values = struct.unpack("<28f", bytes.fromhex(raw))
         def safe(v):
             return v if math.isfinite(v) else None
         decoded = {"sha256": sha, "matrix_words": list(map(safe, values[:16])),
+                   "observation_index":observation_index,
+                   "presentation_interval":None if observation_index is None else summary[observation_index]["presentation_interval"],
                    "jitter_words": list(map(safe, values[16:20])),
                    "scene_size_words": list(map(safe, values[20:24])),
                    "temporal_words": list(map(safe, values[24:28]))}

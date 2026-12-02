@@ -19,6 +19,25 @@ class TestReport(unittest.TestCase):
         self.assertEqual(x["frames"][0]["geometry"], "smaller_candidate")
         self.assertEqual(x["constant_words"]["jitter_words"], [16.,17.,18.,19.])
         self.assertFalse(x["activation_allowed"])
+    def test_exact_constant_observation(self):
+        import copy
+        x=report()
+        f=x["frames"][0]
+        f.update(draw_ordinal=5,presentation_interval=1,constant_capture_submitted=False,constant_bytes=112)
+        other=copy.deepcopy(f)
+        other.update(draw_ordinal=9,presentation_interval=2,constant_capture_submitted=True)
+        x["frames"].append(other)
+        x["constant_sample"]["observation_index"]=1
+        result=analyze(x,{SHA})
+        self.assertEqual(result["constant_words"]["observation_index"],1)
+        self.assertEqual(result["constant_words"]["presentation_interval"],2)
+        x["constant_sample"]["observation_index"]=0
+        with self.assertRaises(ValueError):analyze(x,{SHA})
+        x["constant_sample"]["observation_index"]=1
+        other["draw_ordinal"]=5
+        with self.assertRaises(ValueError):analyze(x,{SHA})
+        other["draw_ordinal"]=9;other["presentation_interval"]=0
+        with self.assertRaises(ValueError):analyze(x,{SHA})
     def test_partial_candidate(self):
         sha = "91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20"
         x=report()

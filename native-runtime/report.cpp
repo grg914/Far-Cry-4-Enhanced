@@ -23,6 +23,22 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
        captureState>FC4ConstantsFailed||(sample&&(!digest(sample->sha256)||captureState!=FC4ConstantsReady))||
        (!sample&&captureState==FC4ConstantsReady))return E_INVALIDARG;
     try{
+        int captureIndex=-1;bool tracked=false,untracked=false;
+        UINT64 lastOrdinal=0;UINT lastInterval=0;
+        for(UINT i=0;i<count;++i){
+            const auto& f=frames[i];const auto& o=f.temporal;
+            if(o.drawOrdinal){if(o.drawOrdinal<=lastOrdinal)return E_INVALIDARG;lastOrdinal=o.drawOrdinal;}
+            if(f.presentationInterval){if(f.presentationInterval<lastInterval||!o.drawOrdinal)return E_INVALIDARG;lastInterval=f.presentationInterval;}
+            else if(lastInterval)return E_INVALIDARG;
+            if(o.constantCaptureTracked)tracked=true;else untracked=true;
+            if(o.constantCaptureSubmitted){
+                if(!o.constantCaptureTracked||captureIndex>=0||o.matchKind!=FC4MatchSignature||o.constantBytes!=112||!o.drawOrdinal)return E_INVALIDARG;
+                captureIndex=static_cast<int>(i);
+            }
+        }
+        if(tracked&&untracked)return E_INVALIDARG;
+        if(tracked&&((captureIndex>=0)!=(captureState>=FC4ConstantsPending)))return E_INVALIDARG;
+        if(tracked&&sample&&(captureIndex<0||std::string_view(sample->sha256)!=std::string_view(frames[captureIndex].temporal.shaderSha256,64)))return E_INVALIDARG;
         std::ostringstream s;s.imbue(std::locale::classic());
         s<<"{\"schema\":1,\"diagnostic_only\":true,\"created_shaders\":"<<created
          <<",\"factory_watching\":"<<(watching?"true":"false")<<",\"frames\":[";
@@ -51,6 +67,9 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
                 if(o.drawKind>FC4DrawIndexedInstanced||(o.drawKind<=FC4DrawIndexed&&o.instanceCount!=1))return E_INVALIDARG;
                 s<<",\"draw\":{\"kind\":"<<o.drawKind<<",\"elements\":"<<o.elementCount<<",\"instances\":"<<o.instanceCount<<'}';
             }
+            if(o.drawOrdinal)s<<",\"draw_ordinal\":"<<o.drawOrdinal;
+            if(f.presentationInterval)s<<",\"presentation_interval\":"<<f.presentationInterval;
+            if(o.constantCaptureTracked)s<<",\"constant_capture_submitted\":"<<(o.constantCaptureSubmitted?"true":"false");
             s<<'}';
         }
         s<<"],\"constant_state\":"<<captureState<<",\"constant_sample\":";
@@ -58,7 +77,9 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
             s<<"{\"sha256\":\""<<sample->sha256<<"\",\"hex\":\"";
             constexpr char hex[]="0123456789abcdef";
             for(auto b:sample->bytes)s<<hex[b>>4]<<hex[b&15];
-            s<<"\"}";
+            s<<'"';
+            if(tracked)s<<",\"observation_index\":"<<captureIndex;
+            s<<'}';
         }else s<<"null";
         if(stats){
             s<<",\"shader_stats\":{\"signature_created\":"<<stats->signatureCreated

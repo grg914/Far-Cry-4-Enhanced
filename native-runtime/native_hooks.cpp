@@ -140,6 +140,7 @@ void incrementCounter(Counter i) noexcept {counters[i].fetch_add(1,std::memory_o
 std::atomic<UINT> created{0}; std::atomic<bool> active{false};
 FC4Sink sink{}; fc4native::Gate gate; Entry bound; bool observationEnabled=true;
 bool initialized{};
+UINT64 selectedDrawOrdinal{}; // render owner only, includes unobserved direct draws
 fc4native::ConstantCapture constantCapture;
 bool identify(const void* bytes,SIZE_T size,Entry& entry) noexcept {
     if (!bytes || size<32 || size>16*1024*1024) return false;
@@ -248,7 +249,7 @@ FC4TargetInfo sampledInfo(ID3D11DeviceContext* c,int slot) noexcept {
 void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) noexcept {
     if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(!onOwner(c))return;
-    incrementCounter(drawsSelected);
+    incrementCounter(drawsSelected);++selectedDrawOrdinal;
     if(kind==FC4DrawInstanced)incrementCounter(drawInstancedSelected);
     if(kind==FC4DrawIndexedInstanced)incrementCounter(drawIndexedInstancedSelected);
     if(!observationEnabled)return;
@@ -275,6 +276,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     if(diverse&&!gate.takeDiverse(bound.digest.data(),exact))return;
     FC4Observation o{}; const auto& s=bound.slots;
     o.drawKind=kind;o.elementCount=count;o.instanceCount=instances;
+    o.drawOrdinal=selectedDrawOrdinal;o.constantCaptureTracked=TRUE;
     o.matchKind=bound.kind;std::memcpy(o.shaderSha256,bound.digest.data(),bound.digest.size());
     const int indices[]{s.motion,s.motionHistory,s.color,s.colorHistory,s.accumulation};
     for(unsigned i=0;i<5;++i) {
@@ -288,7 +290,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
                 ComPtr<ID3D11Buffer> ranged;c1->PSGetConstantBuffers1(static_cast<UINT>(s.constants),1,ranged.GetAddressOf(),&first,&count);
                 if(ranged.Get()!=cb.Get())count=0;
             }
-            constantCapture.submit(cb.Get(),bound.digest.data(),first,count);
+            o.constantCaptureSubmitted=constantCapture.submit(cb.Get(),bound.digest.data(),first,count)?TRUE:FALSE;
         }
     }}
     o.passGeometryKnown=TRUE;
@@ -459,7 +461,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;for(auto& c:counters)c.store(0);
+    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],nullptr,nullptr};

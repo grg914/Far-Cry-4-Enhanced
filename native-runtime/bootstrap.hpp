@@ -26,7 +26,7 @@ extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgeStop() noexcept;
 extern "C" FC4_BRIDGE_API UINT WINAPI FC4BridgeStatus() noexcept;
 extern "C" FC4_BRIDGE_API UINT WINAPI FC4BridgeObservationCount() noexcept;
 extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgeReadObservation(UINT index, FC4Observation* out) noexcept;
-struct FC4FrameEvidence { FC4Observation temporal; FC4TargetInfo backBuffer; };
+struct FC4FrameEvidence { FC4Observation temporal; FC4TargetInfo backBuffer; UINT presentationInterval; }; // 0 unknown; not engine frame ID
 // Backbuffer descriptor sampled alongside the temporal observation, if available.
 extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgeReadFrameEvidence(UINT index, FC4FrameEvidence* out) noexcept;
 // Indicates whether the parent factory hook was installed; not game compatibility.

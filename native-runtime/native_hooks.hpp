@@ -25,6 +25,8 @@ struct FC4Observation {
     float viewport[6]; // x,y,width,height,minDepth,maxDepth; valid only for one viewport
     FC4DrawKind drawKind;
     UINT elementCount,instanceCount; // per instance; submitted, not completed
+    UINT64 drawOrdinal; // selected-context direct submissions, 1-based
+    BOOL constantCaptureTracked,constantCaptureSubmitted;
 };
 struct FC4SwapInfo {
     UINT width,height,format,samples,bufferCount,swapEffect;

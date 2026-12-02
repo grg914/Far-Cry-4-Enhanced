@@ -25,3 +25,7 @@ Offline analysis can also be run with:
     python analyze_runtime_report.py fc4-report-EXAMPLE.json
 
 This is not a playable DLSS mod. Real engine resource semantics, resolution control, pre-HUD boundary and RTX evaluation remain open. The manifest validates the packaged DLL hashes; use the trusted GitHub artifact. No game assets or NVIDIA binaries are redistributed. The original v0.35 documentation contains the earlier procedure and limitations.
+
+## Development extension: presentation and constant provenance
+
+Detailed observations now carry a monotonically increasing selected-context direct-draw ordinal. Scheduled collection also records an interval number after an accepted Present anchor (absent before anchor or in an unscheduled explicit report). The number is not an engine frame ID, does not cover unhooked commands, and does not establish that all submissions contributed to that presentation. A successful one-shot 112-byte constant-copy submission is marked on its precise observation; a ready sample includes the zero-based observation index. The writer and analyzer reject contradictory markers, mismatched digests and out-of-order metadata; old reports without markers remain readable. No new GPU readback. Rebuild all DLLs together; no activation.

@@ -39,6 +39,7 @@ std::atomic<DWORD> captureOwner{0};
 std::array<FC4FrameEvidence,32> samples{};
 bool factoryWatching{};
 UINT used{};
+UINT presentationInterval{}; // 0 = no observed starting Present
 fc4native::ReportSchedule schedule;
 wchar_t reportPath[1024]{};
 bool captureRequested{};
@@ -52,6 +53,7 @@ void WINAPI record(const FC4Observation* o) noexcept {
     if(o && captureThread() && used<samples.size()){
         auto& sample=samples[used++];sample={};sample.temporal=*o;
         FC4ReadBackBuffer(&sample.backBuffer);
+        sample.presentationInterval=presentationInterval;
     }
 }
 void WINAPI afterPresent() noexcept {
@@ -60,6 +62,7 @@ void WINAPI afterPresent() noexcept {
         if(!waitingForMarker){
             if(captureRequested)note(17,"constants_arm",FC4ArmConstants());
             FC4SetObservationEnabled(TRUE);
+            presentationInterval=1;
         }
         return;
     }
@@ -72,8 +75,10 @@ void WINAPI afterPresent() noexcept {
         waitingForMarker=false;note(11,"marker_seen");
         if(captureRequested)FC4ArmConstants();
         FC4SetObservationEnabled(TRUE);
+        presentationInterval=1;
         return; // budget starts with the following presented frame
     }
+    ++presentationInterval; // successful selected-chain Present; next interval
     const auto capture=FC4PollConstants();
     if(schedule.tick(used,capture==FC4ConstantsArmed||capture==FC4ConstantsPending)){
         FC4ConstantSample sample{};
@@ -126,7 +131,7 @@ void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
 extern "C" BOOL WINAPI FC4BridgeArm() noexcept {
     note(1,"arm_called");
     if(state.load()!=FC4Idle) return FALSE;
-    owner=GetCurrentThreadId();discoverRender=false;captureOwner=0;used=0;factoryWatching=false;schedule={};reportPath[0]=0;captureRequested=false;markerPath[0]=0;markerPoll=0;waitingForMarker=false;reportResult=E_PENDING;state=FC4Armed;return TRUE;
+    owner=GetCurrentThreadId();discoverRender=false;captureOwner=0;used=0;presentationInterval=0;factoryWatching=false;schedule={};reportPath[0]=0;captureRequested=false;markerPath[0]=0;markerPoll=0;waitingForMarker=false;reportResult=E_PENDING;state=FC4Armed;return TRUE;
 }
 extern "C" BOOL WINAPI FC4BridgeEnableRenderDiscovery() noexcept {
     if(!sameThread()||state.load()!=FC4Armed||!schedule.pending())return FALSE;
