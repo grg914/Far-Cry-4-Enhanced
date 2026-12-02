@@ -65,12 +65,16 @@ jobs:
             docs/diagnostic-preflight-v0.23.md
           if-no-files-found: error
           retention-days: 14
+      - name: Test diagnostic installation and guided session on Windows
+        run: python -m unittest discover -s audit -p test_diagnostic_session.py
       - name: Stage experimental reversible diagnostic (after native tests)
         run: python audit/build_diagnostic_kit.py build-native diagnostic-kit --minhook-license local/minhook/LICENSE.txt
+      - name: Verify staged manifest
+        run: python -c "import sys; from pathlib import Path; sys.path.insert(0,'diagnostic-kit'); from diagnostic_session import load_manifest; print(load_manifest(Path('diagnostic-kit')))"
       - name: Upload experimental diagnostic trial kit
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: fc4-experimental-diagnostic-v0.27-windows-x64
+          name: fc4-experimental-diagnostic-v0.28-windows-x64
           path: diagnostic-kit/
           if-no-files-found: error
           retention-days: 14

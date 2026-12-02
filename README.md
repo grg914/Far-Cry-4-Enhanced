@@ -1,3 +1,9 @@
+# v0.28 development update
+
+See [guided experimental diagnostic](docs/diagnostic-session-v0.28.md). One interactive command, explicit cleanup consent, no real game validation or DLSS/HDR activation.
+
+---
+
 # v0.27 development update
 
 See [experimental diagnostic with manual gameplay trigger](docs/diagnostic-session-v0.27.md). No DLSS/HDR activation or game validation.

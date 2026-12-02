@@ -109,7 +109,7 @@ def trigger(output):
     exclusive_write(marker,b"FC4 diagnostic start\n")
     return {"trigger":str(marker)}
 
-def launch(folder, output, frames, constants, manual=False):
+def start_game(folder, output, frames, constants, manual=False):
     hashes=read_receipt(folder)
     for name in NAMES:
         if hash_file(folder/name)!=hashes[name]:
@@ -136,7 +136,10 @@ def launch(folder, output, frames, constants, manual=False):
             raise ValueError("stale trigger marker; use a new report path")
         env["FC4_ENHANCED_START_MARKER"]=str(marker)
         print(f"Load a single-player save, then trigger the capture with: python diagnostic_session.py trigger \"{output}\"",flush=True)
-    p=subprocess.Popen([str(exe)],cwd=folder,env=env)
+    return subprocess.Popen([str(exe)],cwd=folder,env=env)
+
+def launch(folder, output, frames, constants, manual=False):
+    p=start_game(folder,output,frames,constants,manual)
     code=p.wait()
     return {"process_exit":code,"report":str(output),"report_exists":output.is_file(),
             "note":"An official launcher may restart the game without inheriting these variables. Close all game/launcher processes before uninstall."}
@@ -149,9 +152,53 @@ def require_closed():
         if row and row[0].casefold() in {"farcry4.exe","farcry4_d3d11.exe","ige_wpf64.exe"}:
             raise ValueError("close Far Cry 4 and its editor first")
 
+def guided(folder, kit, output, frames, *, ask=input):
+    """One interactive session. Never remove DLLs without explicit confirmation."""
+    if not 1<=frames<=36000:
+        raise ValueError("frames must be 1..36000")
+    if not output.parent.is_dir() or len(str(marker_for(output)))>=1024:
+        raise ValueError("invalid report path")
+    if any(p.exists() or p.is_symlink() for p in (output,marker_for(output))):
+        raise ValueError("report/marker already exists; choose a new path")
+    require_closed()
+    if ask("Experimental offline single-player diagnostic only. Install three temporary DLLs? [y/N] ").strip().lower()!="y":
+        return {"cancelled":True}
+    install(folder,kit)
+    print("Diagnostic installed. Recovery: diagnostic_session.py uninstall with --confirm-experimental.",flush=True)
+    result={"report":str(output),"cleanup":"not_attempted"}
+    try:
+        process=start_game(folder,output,frames,True,True)
+        if ask("Load your single-player save, then return here and press Enter to capture (q to skip): ").strip().lower()!="q":
+            result.update(trigger(output))
+            print("Capture requested. Return to the game until the report is created, then close the game.",flush=True)
+        result["process_exit"]=process.wait()
+        # The original process may have restarted via the official launcher.
+        # Never infer that all game processes stopped from wait() alone.
+        result["report_exists"]=output.is_file()
+        if result["report_exists"]:
+            from analyze_runtime_report import analyze
+            try:
+                if output.stat().st_size>65536:
+                    raise ValueError("report too large")
+                registry=json.loads((kit/"temporal-constants.json").read_text(encoding="utf-8"))
+                result["analysis"]=analyze(json.loads(output.read_text(encoding="utf-8")),
+                                           {e["sha256"] for e in registry})
+            except (OSError,ValueError,KeyError,TypeError) as e:
+                result["analysis_error"]=str(e)
+        if ask("Close ALL Far Cry 4 and launcher processes. Remove temporary DLLs now? [y/N] ").strip().lower()=="y":
+            require_closed()
+            result.update(uninstall(folder))
+            result["cleanup"]="partial" if result["retained"] else "complete"
+    except (KeyboardInterrupt,EOFError):
+        result["interrupted"]=True
+    finally:
+        if result["cleanup"]!="complete":
+            print("Temporary files may remain. Close the game and run the explicit uninstall command.",file=sys.stderr,flush=True)
+    return result
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action",choices=["check","install","run","uninstall","trigger"])
+    p.add_argument("action",choices=["check","install","run","uninstall","trigger","guided"])
     p.add_argument("bin",type=Path)
     p.add_argument("--confirm-experimental",action="store_true")
     p.add_argument("--report",type=Path)
@@ -173,9 +220,12 @@ def main():
         result=uninstall(folder)
     else:
         output=(args.report or (Path.cwd()/("fc4-report-"+uuid.uuid4().hex+".json"))).resolve()
-        result=launch(folder,output,args.frames,args.constants,args.manual)
+        if args.action=="guided":
+            result=guided(folder,Path(__file__).resolve().parent,output,args.frames)
+        else:
+            result=launch(folder,output,args.frames,args.constants,args.manual)
     print(json.dumps(result,indent=2))
-    if result.get("retained"):
+    if result.get("retained") or result.get("interrupted"):
         sys.exit(2)
 
 if __name__=="__main__":

@@ -3,7 +3,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from diagnostic_session import NAMES, RECEIPT, install, uninstall, trigger, marker_for
+from unittest.mock import patch, Mock
+from diagnostic_session import NAMES, RECEIPT, install, uninstall, trigger, marker_for, guided
 
 class TestSession(unittest.TestCase):
     def setUp(self):
@@ -49,6 +50,38 @@ class TestSession(unittest.TestCase):
         output=self.bin/"capture.json";output.write_text("existing")
         with self.assertRaises(ValueError): trigger(output)
         self.assertFalse(marker_for(output).exists())
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.install")
+    def test_guided_cancel(self, setup, closed):
+        result=guided(self.bin,self.kit,self.bin/"out.json",10,ask=lambda _: "n")
+        self.assertTrue(result["cancelled"])
+        setup.assert_not_called()
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.uninstall")
+    @patch("diagnostic_session.start_game")
+    @patch("diagnostic_session.install")
+    def test_guided_roundtrip(self, setup, start, remove, closed):
+        start.return_value=Mock()
+        start.return_value.wait.return_value=0
+        remove.return_value={"removed":list(NAMES),"retained":[]}
+        answers=iter(["y","","y"])
+        output=self.bin/"out.json"
+        result=guided(self.bin,self.kit,output,10,ask=lambda _:next(answers))
+        self.assertEqual(result["cleanup"],"complete")
+        self.assertTrue(marker_for(output).is_file())
+        start.assert_called_once_with(self.bin,output,10,True,True)
+        self.assertEqual(closed.call_count,2)
+        remove.assert_called_once_with(self.bin)
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.uninstall")
+    @patch("diagnostic_session.start_game")
+    @patch("diagnostic_session.install")
+    def test_guided_no_cleanup_without_consent(self, setup, start, remove, closed):
+        start.return_value.wait.return_value=0
+        answers=iter(["y","q","n"])
+        result=guided(self.bin,self.kit,self.bin/"out.json",10,ask=lambda _:next(answers))
+        self.assertEqual(result["cleanup"],"not_attempted")
+        remove.assert_not_called()
     def test_preflight(self):
         with self.assertRaises(ValueError): install(self.bin,self.kit,lambda _:{"static_checks_pass":False})
         self.assertFalse((self.bin/RECEIPT).exists())
