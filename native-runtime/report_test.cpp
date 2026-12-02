@@ -24,6 +24,9 @@ int main(){
     e.temporal.constantCaptureSubmitted=FALSE;
     if(SUCCEEDED(writeDiagnosticReport(path,&e,1,1,true,FC4ConstantsReady,&sample)))return 8;
     e.temporal.constantCaptureSubmitted=TRUE;
+    e.temporal.commandOrdinal=124;
+    FC4FrameEvidence repeated[]{e,e};repeated[1].temporal.drawOrdinal=124;repeated[1].temporal.constantCaptureSubmitted=FALSE;
+    if(SUCCEEDED(writeDiagnosticReport(path,repeated,2,1,true,FC4ConstantsReady,&sample)))return 9;
     if(FAILED(writeDiagnosticReport(path,&e,1,1,true,FC4ConstantsReady,&sample,nullptr,&txaa,&candidates)))return 3;
     if(SUCCEEDED(writeDiagnosticReport(path,&e,1,2,true,FC4ConstantsReady,&sample)))return 4;
     HANDLE f=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);

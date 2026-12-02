@@ -1,3 +1,9 @@
+# v0.39 — diagnostic du chemin single-sample et multisample
+
+Voir [le kit v0.39](docs/diagnostic-session-v0.39.md) et [ETAT_AVANCEMENT.txt](ETAT_AVANCEMENT.txt). Diagnostic uniquement ; aucune activation DLSS/HDR en jeu. Utiliser les artefacts d'une CI entièrement réussie.
+
+---
+
 # État du projet et reprise de session
 
 Lire [ETAT_AVANCEMENT.txt](ETAT_AVANCEMENT.txt) avant toute nouvelle session de développement. Kit de diagnostic [v0.38](docs/diagnostic-session-v0.38.md) et [banc RTX autonome](docs/rtx-smoke.md). Utiliser uniquement les artefacts d'une CI entièrement réussie. Ni DLSS ni HDR ne sont actuellement activés dans le jeu.

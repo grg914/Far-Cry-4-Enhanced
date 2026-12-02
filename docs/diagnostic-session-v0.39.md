@@ -1,0 +1,35 @@
+# v0.39 — compute/pixel dependency diagnostic
+
+**Diagnostic only. DLSS and HDR remain inactive.** This kit extends v0.38 with the Luma-inspired compute discovery and direct command ordering documented in [the technical audit](luma-reference-and-source-audit.md). It observes up to 1024 compute shader identities and 100000 nonempty direct dispatches. The bounded producer ring temporarily retains at most 32 resource identities, releases them at selected successful Present or pause/teardown, and correlates a previous compute UAV with a pixel shader's motion SRV. Matching depth resource identity is reported separately.
+
+The companion .compute.csv lists first-dispatch descriptors and counts, not captured pixels. The offline analyzer automatically reads this adjacent file if present, validates its schema and bounds, aggregates repeated shader digests and cross-references the JSON producer observations. Missing inventory remains unknown; even a matching submitted digest does not establish the last writer, true motion semantics, or GPU completion. Indirect and deferred commands and unobserved writes remain outside coverage. Presentation intervals are not engine frame IDs.
+
+## Reversible procedure
+
+Use only the artifact fc4-experimental-diagnostic-v0.39-windows-x64 from a fully successful Native runtime validation run. Extract all files into a new trusted folder. Do not mix DLLs from different versions. Python 3 required. Close all game/launcher processes and remove an older diagnostic with its original uninstall tool and receipt. Do not overwrite original files.
+
+    python diagnostic_session.py check "C:\Games\Far Cry 4\bin"
+
+For an explicitly accepted offline single-player session only:
+
+    python diagnostic_session.py guided "C:\Games\Far Cry 4\bin" --confirm-experimental --frames 3600
+
+Load actual gameplay before triggering. Follow prompts and confirm cleanup after closing the game and launcher. Preserve the report JSON and its adjacent .compute.csv, .shaders.csv, .bridge.log and .hooks.log. If no report is produced, retain the logs instead of repeating the same procedure blindly. Recovery:
+
+    python diagnostic_session.py uninstall "C:\Games\Far Cry 4\bin" --confirm-experimental
+
+Offline analysis:
+
+    python analyze_runtime_report.py fc4-report-EXAMPLE.json
+
+The native rendering path remains unchanged. No NVIDIA binaries or game assets are included. Actual internal resolution control, camera/depth/motion encoding, final output handoff, HUD separation and RTX evaluation remain unverified. The prior v0.37 instructions remain in the repository.
+
+## New in v0.39: later consumer evidence
+
+The report now includes consumer_links: a bounded search of up to 64 nonempty direct draws after an eligible temporal RTV observation, inspecting the first 16 pixel SRV slots. It records a unique identity match, the consumer SHA-256, the input slot and distinct full-viewport target. The analyzer identifies candidates whose destination matches the observed backbuffer size. This is not last-writer, HUD-boundary or shader semantic proof. Temporary retention of up to 4096 pixel shader identities and a single pending output texture is intentional; performance/compatibility in FC4 remain untested. No changes to shader bytecode, draw suppression or native resolution. Use this distinct capture only if earlier v0.33/v0.34 reports are insufficient: it can obtain compute dispatch inventory, real candidate usage and producer/consumer links that earlier reports could not record. Do not repeat older identical trials.
+
+The standalone RTX smoke kit is a separate artifact, not a game DLL installation. See the repository's docs/rtx-smoke.md and ETAT_AVANCEMENT.txt.
+
+## v0.39: pixel prepass and accurate sample count
+
+Includes the exact depth/motion-only pixel prepass identity correlation from CI 70. The reader now records actual Texture2DMS SRV descriptors instead of treating them as missing; no resolve, conversion or DLSS evaluation is attempted. The single constant-buffer capture is reserved for an exact match with nonempty, single-sample motion and scene descriptors. The analyzer preserves the temporal shader digest independently from the pixel producer digest and rejects duplicate command ordinals. WARP tests use actual 4x MSAA views and reject non-base mip views. No new ABI relative to CI 70, but always install a complete matched kit. This is the preferred distinct capture, rather than older v0.38. No native renderer activation or profile edits.

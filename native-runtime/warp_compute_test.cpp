@@ -1,4 +1,5 @@
 #include "native_hooks.hpp"
+#include "sampled_view.hpp"
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <string_view>
@@ -6,6 +7,25 @@ using Microsoft::WRL::ComPtr;
 FC4Observation last{};UINT observed{};
 void WINAPI ignore(const FC4Observation* o) noexcept {last=*o;++observed;}
 int run(ID3D11Device* d,ID3D11DeviceContext* c){
+    // Actual WARP views: report MSAA as multisampled, not missing. The
+    // descriptor reader accepts neither array views nor non-base mips.
+    D3D11_TEXTURE2D_DESC ms{};ms.Width=16;ms.Height=8;ms.MipLevels=ms.ArraySize=1;
+    ms.Format=DXGI_FORMAT_R8G8B8A8_UNORM;ms.SampleDesc.Count=4;
+    ms.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;
+    UINT levels=0;
+    if(FAILED(d->CheckMultisampleQualityLevels(ms.Format,4,&levels))||!levels)return 30;
+    ComPtr<ID3D11Texture2D> msTex;ComPtr<ID3D11ShaderResourceView> msView;
+    if(FAILED(d->CreateTexture2D(&ms,nullptr,msTex.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(msTex.Get(),nullptr,msView.GetAddressOf())))return 31;
+    const auto m=fc4native::describeSampledView(msView.Get());
+    if(m.width!=16||m.height!=8||m.samples!=4||m.format!=ms.Format)return 32;
+    if(fc4native::describeSampledView(nullptr).samples)return 33;
+    ms.SampleDesc.Count=1;ms.MipLevels=2;msTex.Reset();msView.Reset();
+    D3D11_SHADER_RESOURCE_VIEW_DESC vd{};vd.Format=ms.Format;vd.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;
+    vd.Texture2D.MostDetailedMip=1;vd.Texture2D.MipLevels=1;
+    if(FAILED(d->CreateTexture2D(&ms,nullptr,msTex.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(msTex.Get(),&vd,msView.GetAddressOf())))return 34;
+    if(fc4native::describeSampledView(msView.Get()).samples)return 35;
     const char code[]="Texture2D<float> DepthTexture:register(t3); RWTexture2D<float2> CandidateOutput:register(u1); [numthreads(1,1,1)] void main(uint3 p:SV_DispatchThreadID){CandidateOutput[p.xy]=DepthTexture.Load(int3(p.xy,0)).xx;}";
     ComPtr<ID3DBlob> blob;ComPtr<ID3D11ComputeShader> shader;
     if(FAILED(D3DCompile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,blob.GetAddressOf(),nullptr))||

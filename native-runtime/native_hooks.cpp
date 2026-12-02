@@ -5,6 +5,7 @@
 #include "startup_trace.hpp"
 #include "temporal_registry.hpp"
 #include "reflection.hpp"
+#include "sampled_view.hpp"
 #include "hdr_dxgi.hpp"
 #include "constant_capture.hpp"
 #include <cstring>
@@ -362,10 +363,7 @@ FC4TargetInfo sampledInfo(ID3D11DeviceContext* c,int slot) noexcept {
     if(slot<0)return {};
     ComPtr<ID3D11ShaderResourceView> view;
     c->PSGetShaderResources(static_cast<UINT>(slot),1,view.GetAddressOf());
-    if(!view)return {};
-    D3D11_SHADER_RESOURCE_VIEW_DESC v{};view->GetDesc(&v);
-    if(v.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||v.Texture2D.MostDetailedMip!=0)return {};
-    return targetInfo(view.Get(),static_cast<UINT>(v.Format));
+    return fc4native::describeSampledView(view.Get());
 }
 void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) noexcept {
     // Match the actually bound shader at a nonempty selected-context dispatch.
@@ -522,7 +520,11 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
         o.width[i]=t.width;o.height[i]=t.height;o.samples[i]=t.samples;o.format[i]=t.format;
     }
     if(s.constants>=0){ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(static_cast<UINT>(s.constants),1,cb.GetAddressOf());if(cb){D3D11_BUFFER_DESC d{};cb->GetDesc(&d);o.constantBytes=d.ByteWidth;
-        if(bound.kind==FC4MatchSignature&&constantCapture.state()==fc4native::CaptureState::armed){
+        // Save the single capture for an exact pass with actually bound
+        // single-sample motion and scene resources. MSAA remains diagnostic.
+        if(bound.kind==FC4MatchSignature&&o.samples[0]==1&&o.samples[2]==1&&
+           o.width[0]&&o.height[0]&&o.width[2]&&o.height[2]&&
+           constantCapture.state()==fc4native::CaptureState::armed){
             UINT first=0,count=7;ComPtr<ID3D11DeviceContext1> c1;
             if(SUCCEEDED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))){
                 ComPtr<ID3D11Buffer> ranged;c1->PSGetConstantBuffers1(static_cast<UINT>(s.constants),1,ranged.GetAddressOf(),&first,&count);

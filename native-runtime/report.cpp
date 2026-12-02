@@ -24,10 +24,11 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
        (!sample&&captureState==FC4ConstantsReady))return E_INVALIDARG;
     try{
         int captureIndex=-1;bool tracked=false,untracked=false;
-        UINT64 lastOrdinal=0;UINT lastInterval=0;
+        UINT64 lastOrdinal=0,lastCommand=0;UINT lastInterval=0;
         for(UINT i=0;i<count;++i){
             const auto& f=frames[i];const auto& o=f.temporal;
             if(o.drawOrdinal){if(o.drawOrdinal<=lastOrdinal)return E_INVALIDARG;lastOrdinal=o.drawOrdinal;}
+            if(o.commandOrdinal){if(o.commandOrdinal<=lastCommand||o.commandOrdinal<o.drawOrdinal)return E_INVALIDARG;lastCommand=o.commandOrdinal;}
             if(f.presentationInterval){if(f.presentationInterval<lastInterval||!o.drawOrdinal)return E_INVALIDARG;lastInterval=f.presentationInterval;}
             else if(lastInterval)return E_INVALIDARG;
             if(o.constantCaptureTracked)tracked=true;else untracked=true;

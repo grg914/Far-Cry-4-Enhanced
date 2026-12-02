@@ -75,8 +75,17 @@ class TestReport(unittest.TestCase):
         with self.assertRaises(ValueError):analyze(x,{SHA})
     def test_pixel_prepass(self):
         x=report()
-        x["frames"][0].update(draw_ordinal=10,command_ordinal=15,pixel_prepass=dict(sha256=SHA,command_ordinal=12,matched_input=1))
+        prepass_sha="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7"
+        x["frames"][0].update(draw_ordinal=10,command_ordinal=15,pixel_prepass=dict(sha256=prepass_sha,command_ordinal=12,matched_input=1),
+                             constant_bytes=112,constant_capture_submitted=True)
+        x["constant_sample"]["observation_index"]=0
         a=analyze(x,{SHA})
+        self.assertEqual(a["frames"][0]["sha256"],SHA)
+        self.assertEqual(a["frames"][0]["pixel_prepass"]["sha256"],prepass_sha)
+        self.assertEqual(a["constant_words"]["sha256"],SHA)
+        self.assertTrue(a["frames"][0]["audited_constant_layout"])
+        # The producer's digest cannot authorize a capture for a different pass.
+        with self.assertRaises(ValueError):analyze(x,{prepass_sha})
         self.assertEqual(a["evidence_summary"]["pixel_prepass_candidate_indices"],[0])
         self.assertEqual(a["frames"][0]["pixel_prepass"]["matched_input"],"motion")
         self.assertFalse(a["frames"][0]["pixel_prepass"]["write_provenance_verified"])
@@ -216,6 +225,16 @@ class TestReport(unittest.TestCase):
     def test_bad_sample(self):
         x = report(); x["constant_sample"]["hex"] = "ff"
         with self.assertRaises(ValueError): analyze(x, {SHA})
+    def test_multisampled_motion_is_not_missing(self):
+        x=report()
+        x["constant_sample"]=None;x["constant_state"]=1
+        x["frames"][0]["inputs"][0]=desc(128,72,4)
+        result=analyze(x,{SHA})
+        self.assertEqual(result["frames"][0]["geometry"],"multisampled")
+        self.assertEqual(result["frames"][0]["motion_scene_geometry"],"multisampled")
+        self.assertEqual(result["evidence_summary"]["multisampled_motion_scene_observation_indices"],[0])
+        self.assertEqual(result["evidence_summary"]["descriptor_candidate_indices"],[])
+        self.assertFalse(result["activation_allowed"])
     def test_mismatch(self):
         x = report(); x["frames"][0]["inputs"][1] = desc(64, 36)
         self.assertEqual(analyze(x, {SHA})["frames"][0]["geometry"], "inconsistent")

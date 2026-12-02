@@ -172,10 +172,10 @@ def analyze(report, audited, candidate_roles=None):
         pixel_evidence=None
         if prepass is not None:
             if not isinstance(prepass,dict):raise ValueError("invalid pixel prepass")
-            sha,order,role=(prepass.get(k) for k in ("sha256","command_ordinal","matched_input"))
-            if not isinstance(sha,str) or not DIGEST.fullmatch(sha) or type(order) is not int or command is None or not 0<order<command or type(role) is not int or role not in (1,2):
+            prepass_sha,order,role=(prepass.get(k) for k in ("sha256","command_ordinal","matched_input"))
+            if not isinstance(prepass_sha,str) or not DIGEST.fullmatch(prepass_sha) or type(order) is not int or command is None or not 0<order<command or type(role) is not int or role not in (1,2):
                 raise ValueError("invalid pixel prepass evidence")
-            pixel_evidence={"sha256":sha,"command_ordinal":order,"matched_input":"motion" if role==1 else "depth",
+            pixel_evidence={"sha256":prepass_sha,"command_ordinal":order,"matched_input":"motion" if role==1 else "depth",
                             "resource_identity_match":True,"write_provenance_verified":False}
         submitted=frame.get("constant_capture_submitted")
         if "constant_capture_submitted" in frame:
@@ -332,6 +332,7 @@ def analyze(report, audited, candidate_roles=None):
                 d is not None and d["nonempty_submission"])
     evidence={
         "exact_observations":sum(f["match"]==1 for f in summary),
+        "multisampled_motion_scene_observation_indices":[i for i,f in enumerate(summary) if f["motion_scene_geometry"]=="multisampled"],
         "partial_motion_scene_candidates":sum(f["motion_scene_geometry"]=="smaller_candidate" for f in summary),
         "depth_size_candidates":sum(f["pass_geometry"] is not None and f["pass_geometry"]["sampled_depth_matches_scene"] for f in summary),
         "descriptor_candidate_indices":[i for i,f in enumerate(summary) if complete_descriptor_candidate(f)],
