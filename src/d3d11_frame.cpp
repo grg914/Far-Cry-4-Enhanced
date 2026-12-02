@@ -1,6 +1,8 @@
 #include "d3d11_frame.hpp"
 #include "render_geometry.hpp"
 #ifdef _WIN32
+#include <d3dcompiler.h>
+#include <cmath>
 namespace fc4 {
 namespace {
 bool sameObject(IUnknown* a,IUnknown* b) noexcept {
@@ -38,6 +40,16 @@ HRESULT createDlssOutput(ID3D11Device* d,UINT w,UINT h,ID3D11Texture2D** out) no
     D3D11_TEXTURE2D_DESC desc{};desc.Width=w;desc.Height=h;desc.MipLevels=1;desc.ArraySize=1;
     desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_DEFAULT;
     desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_RENDER_TARGET;
+    return d->CreateTexture2D(&desc,nullptr,out);
+}
+HRESULT createNormalizedMotion(ID3D11Device* d,UINT w,UINT h,ID3D11Texture2D** out) noexcept {
+    if(!d||!out||*out||!w||!h||w>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||h>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)return E_INVALIDARG;
+    UINT support=0;auto hr=d->CheckFormatSupport(DXGI_FORMAT_R32G32_FLOAT,&support);
+    if(FAILED(hr))return hr;
+    constexpr UINT required=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_SHADER_LOAD|D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
+    if((support&required)!=required)return E_NOTIMPL;
+    D3D11_TEXTURE2D_DESC desc{};desc.Width=w;desc.Height=h;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+    desc.Format=DXGI_FORMAT_R32G32_FLOAT;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
     return d->CreateTexture2D(&desc,nullptr,out);
 }
 HRESULT createRenderTargets(ID3D11Device* d,UINT rw,UINT rh,UINT ow,UINT oh,D3DRenderTargets& out) noexcept {
@@ -90,6 +102,66 @@ void D3DFrameExecutor::restore() noexcept {
     if(!active_)return;
     context_->ClearState();context_->SwapDeviceContextState(previous_.Get(),nullptr);
     previous_.Reset();active_=false;
+}
+HRESULT D3DFrameExecutor::normalizeMotion(ID3D11ShaderResourceView* source,ID3D11Texture2D* destination,const MotionDecode& decode) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
+    if(!source||!destination||!decode.encodingVerified||!decode.sameFrameVerified||!decode.denseValid||!decode.safeBoundary||
+       decode.frame!=decode.sourceFrame||!std::isfinite(decode.scaleX)||!std::isfinite(decode.scaleY)||
+       !std::isfinite(decode.biasX)||!std::isfinite(decode.biasY)||!decode.scaleX||!decode.scaleY||
+       std::abs(decode.scaleX)>65536.f||std::abs(decode.scaleY)>65536.f||
+       std::abs(decode.biasX)>65536.f||std::abs(decode.biasY)>65536.f)return E_INVALIDARG;
+    D3D11_SHADER_RESOURCE_VIEW_DESC sv{};source->GetDesc(&sv);
+    if(sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||sv.Texture2D.MostDetailedMip||sv.Texture2D.MipLevels!=1)return E_INVALIDARG;
+    // Only unambiguous two-channel typed views. No implicit swizzle,
+    // packed channels, nonlinear decode, integer texture or sRGB input.
+    switch(sv.Format){
+    case DXGI_FORMAT_R8G8_UNORM:case DXGI_FORMAT_R8G8_SNORM:
+    case DXGI_FORMAT_R16G16_UNORM:case DXGI_FORMAT_R16G16_SNORM:
+    case DXGI_FORMAT_R16G16_FLOAT:case DXGI_FORMAT_R32G32_FLOAT:break;
+    default:return E_INVALIDARG;
+    }
+    ComPtr<ID3D11Resource> input;source->GetResource(input.GetAddressOf());
+    ComPtr<ID3D11Texture2D> texture;
+    if(!input||FAILED(input.As(&texture))||sameObject(input.Get(),destination))return E_INVALIDARG;
+    ComPtr<ID3D11Device> a,b;texture->GetDevice(a.GetAddressOf());destination->GetDevice(b.GetAddressOf());
+    if(!sameObject(a.Get(),device_.Get())||!sameObject(b.Get(),device_.Get()))return E_INVALIDARG;
+    D3D11_TEXTURE2D_DESC in{},out{};texture->GetDesc(&in);destination->GetDesc(&out);
+    auto plain=[](const D3D11_TEXTURE2D_DESC& d){
+        return d.Width&&d.Height&&d.MipLevels==1&&d.ArraySize==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality&&
+               d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags&&!d.MiscFlags;
+    };
+    if(!plain(in)||!plain(out)||in.Width!=out.Width||in.Height!=out.Height||
+       out.Format!=DXGI_FORMAT_R32G32_FLOAT||!(in.BindFlags&D3D11_BIND_SHADER_RESOURCE)||
+       (out.BindFlags&(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS))!=(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS))return E_INVALIDARG;
+    auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    ComPtr<ID3D11UnorderedAccessView> uav;
+    hr=device_->CreateUnorderedAccessView(destination,nullptr,uav.GetAddressOf());if(FAILED(hr))return hr;
+    struct alignas(16) Params {float scale[2],bias[2];UINT width,height,pad[2];};
+    static_assert(sizeof(Params)==32,"constant layout");
+    const Params params{{decode.scaleX,decode.scaleY},{decode.biasX,decode.biasY},out.Width,out.Height,{0,0}};
+    if(!motionDecodeShader_||!motionDecodeConstants_){
+        constexpr char code[]=
+            "Texture2D<float2> Source:register(t0);RWTexture2D<float2> Destination:register(u0);"
+            "cbuffer Params:register(b0){float2 Scale;float2 Bias;uint2 Extent;uint2 Padding;};"
+            "[numthreads(8,8,1)] void main(uint3 p:SV_DispatchThreadID){"
+            "if(any(p.xy>=Extent))return;Destination[p.xy]=Source.Load(int3(p.xy,0))*Scale+Bias;}";
+        ComPtr<ID3DBlob> blob;ComPtr<ID3D11ComputeShader> shader;ComPtr<ID3D11Buffer> cb;
+        hr=D3DCompile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,blob.GetAddressOf(),nullptr);
+        if(FAILED(hr))return hr;
+        hr=device_->CreateComputeShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,shader.GetAddressOf());if(FAILED(hr))return hr;
+        D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(Params);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        hr=device_->CreateBuffer(&bd,nullptr,cb.GetAddressOf());if(FAILED(hr))return hr;
+        motionDecodeShader_=shader;motionDecodeConstants_=cb;
+    }
+    if(!save())return E_UNEXPECTED;
+    auto* cb=motionDecodeConstants_.Get();auto* dst=uav.Get();
+    context_->UpdateSubresource(cb,0,nullptr,&params,0,0);
+    context_->CSSetShader(motionDecodeShader_.Get(),nullptr,0);
+    context_->CSSetConstantBuffers(0,1,&cb);context_->CSSetShaderResources(0,1,&source);
+    context_->CSSetUnorderedAccessViews(0,1,&dst,nullptr);
+    context_->Dispatch((out.Width+7)/8,(out.Height+7)/8,1);
+    restore();
+    return device_->GetDeviceRemovedReason();
 }
 Reply D3DFrameExecutor::render(Session& session,const D3DFrame& f) {
     return renderImpl(session,f,nullptr);

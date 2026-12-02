@@ -57,6 +57,19 @@ struct FC4SlFrameInput {
     float preExposure;
 };
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlCreateOutput(FC4SlHandle*,ID3D11Texture2D**) noexcept;
+// Optional verified affine motion decode at the prepared internal resolution.
+// Allocate once per extent; caller owns the returned reference. No game hook.
+struct FC4SlMotionDecode {
+    float scaleX,scaleY,biasX,biasY;
+    UINT frame,sourceFrame;
+    BOOL encodingVerified,sameFrameVerified,denseValid,safeBoundary;
+};
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlCreateNormalizedMotion(FC4SlHandle*,ID3D11Texture2D**) noexcept;
+// S_OK means submitted. The source must be dense valid 2D motion including
+// camera movement. Caller must use this frame's result with mvecScale={1,1}
+// and matching jitter metadata, never double-normalize. On failure fallback.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlNormalizeMotion(FC4SlHandle*,ID3D11DeviceContext*,
+    ID3D11ShaderResourceView*,ID3D11Texture2D*,const FC4SlMotionDecode*) noexcept;
 // Optional caller-owned targets, allocated at the SDK-recommended internal extent
 // and the current output extent. Initialize every pointer to null before calling.
 // On success release each returned COM reference (including views) separately;

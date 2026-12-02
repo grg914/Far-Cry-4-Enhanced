@@ -15,6 +15,16 @@ struct D3DFrame {
     float preExposure{1.f};
 };
 HRESULT createDlssOutput(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**) noexcept;
+// Explicit verified affine decode of typed SRV RG values into signed normalized
+// previous-minus-current UV displacement, +Y down. Not a Dunia format guess.
+// Host attests dense finite motion including camera movement, no invalid
+// sentinel, correct jitter convention, same frame and a safe command boundary.
+struct MotionDecode {
+    float scaleX{},scaleY{},biasX{},biasY{};
+    UINT frame{},sourceFrame{};
+    bool encodingVerified{},sameFrameVerified{},denseValid{},safeBoundary{};
+};
+HRESULT createNormalizedMotion(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**) noexcept;
 // Optional controlled-host resources. No engine allocations are intercepted.
 // All resources are created transactionally; existing bundles are not overwritten.
 struct D3DRenderTargets {
@@ -40,6 +50,8 @@ class D3DFrameExecutor {
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext1> context_;
     ComPtr<ID3DDeviceContextState> scratch_,previous_;
+    ComPtr<ID3D11ComputeShader> motionDecodeShader_;
+    ComPtr<ID3D11Buffer> motionDecodeConstants_;
     DWORD owner_{};
     bool active_{};
     struct Pending {
@@ -60,6 +72,9 @@ public:
     D3DFrameExecutor& operator=(const D3DFrameExecutor&)=delete;
     ~D3DFrameExecutor(){restore();}
     HRESULT initialize(ID3D11DeviceContext*,ID3D11Device* expected) noexcept;
+    // S_OK = conversion submitted, not GPU completion. Caller owns the
+    // destination; use only after success, and use mvecScale={1,1}.
+    HRESULT normalizeMotion(ID3D11ShaderResourceView*,ID3D11Texture2D*,const MotionDecode&) noexcept;
     Reply render(Session&,const D3DFrame&);
     // Optional controlled-host scene publication, same-size FP16 copy only.
     // Destination must be independently verified as safe before HUD, not a guessed game target.
