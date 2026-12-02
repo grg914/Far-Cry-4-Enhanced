@@ -1,0 +1,37 @@
+name: Native runtime validation
+on:
+  push:
+    paths:
+      - 'native-runtime/**'
+      - 'src/temporal_registry.*'
+      - '.github/workflows/native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: cmake -S native-runtime -B build-native -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build-native
+      - run: ctest --test-dir build-native --output-on-failure
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Obtain pinned MinHook source
+        shell: pwsh
+        run: |
+          git init local/minhook
+          git -C local/minhook remote add origin https://github.com/TsudaKageyu/minhook.git
+          git -C local/minhook fetch --depth 1 origin c3fcafdc10146beb5919319d0683e44e3c30d537
+          git -C local/minhook checkout --detach FETCH_HEAD
+          if ((git -C local/minhook rev-parse HEAD) -ne 'c3fcafdc10146beb5919319d0683e44e3c30d537') { exit 1 }
+      - run: cmake -S native-runtime -B build-native -A x64 -DMINHOOK_SOURCE_DIR="${{ github.workspace }}/local/minhook"
+      - run: cmake --build build-native --config Release
+      - run: ctest --test-dir build-native -C Release --output-on-failure
