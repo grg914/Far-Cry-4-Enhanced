@@ -155,6 +155,7 @@ struct Producer {
     ComPtr<IUnknown> output,depth;
     std::array<char,65> digest{};
     UINT64 ordinal{};
+    FC4TargetInfo depthInfo{},motionInfo{},outputInfo{};
 };
 std::array<Producer,16> producers{};
 UINT producerCursor{};
@@ -398,6 +399,7 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
             auto& row=computeEntries[index];
             if(sample){row.depth=depth;row.output=output;row.groups[0]=x;row.groups[1]=y;row.groups[2]=z;}
             producer.digest=row.digest;producer.ordinal=commandOrdinal;
+            producer.depthInfo=depth;producer.outputInfo=output;
             rememberProducer(std::move(producer));
         }
     }
@@ -477,6 +479,7 @@ void observePixelPrepass(ID3D11DeviceContext* c) noexcept {
     if(count!=1)return;
     D3D11_VIEWPORT vp{};c->RSGetViewports(&count,&vp);
     if(count!=1||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=info.width||vp.Height!=info.height||vp.MinDepth!=0||vp.MaxDepth!=1)return;
+    p.depthInfo=sampledInfo(c,prepassBound.depth);p.motionInfo=sampledInfo(c,prepassBound.motion);p.outputInfo=info;
     p.digest=prepassBound.digest;p.ordinal=commandOrdinal;
     for(auto& prior:pixelProducers)if(prior.output.Get()==p.output.Get()){prior=std::move(p);return;}
     pixelProducers[pixelProducerCursor++%pixelProducers.size()]=std::move(p);
@@ -546,6 +549,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
                 auto identity=wholeTextureIdentity(motion.Get());
                 if(identity)for(const auto& prior:producers)if(prior.output.Get()==identity.Get()&&prior.ordinal<commandOrdinal){
                     o.computeProducerOrdinal=prior.ordinal;std::memcpy(o.computeProducerSha256,prior.digest.data(),65);
+                    o.computeProducerDepth=prior.depthInfo;o.computeProducerOutput=prior.outputInfo;
                     if(bound.sampledDepthSlot>=0){
                         ComPtr<ID3D11ShaderResourceView> depth;c->PSGetShaderResources(static_cast<UINT>(bound.sampledDepthSlot),1,depth.GetAddressOf());
                         if(depth){D3D11_SHADER_RESOURCE_VIEW_DESC dd{};depth->GetDesc(&dd);
@@ -570,6 +574,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     }
     if(pixel){
         o.pixelProducerOrdinal=pixel->ordinal;o.pixelProducerRole=role;
+        o.pixelProducerDepth=pixel->depthInfo;o.pixelProducerMotion=pixel->motionInfo;o.pixelProducerOutput=pixel->outputInfo;
         std::memcpy(o.pixelProducerSha256,pixel->digest.data(),65);
     }
     // Sample only accepted diagnostic draws; no extra GPU work or retained views.

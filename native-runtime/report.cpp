@@ -75,13 +75,24 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
             if(o.computeProducerOrdinal){
                 if(!o.commandOrdinal||o.computeProducerOrdinal>=o.commandOrdinal||!digest(o.computeProducerSha256))return E_INVALIDARG;
                 s<<",\"compute_producer\":{\"sha256\":\""<<o.computeProducerSha256<<"\",\"command_ordinal\":"<<o.computeProducerOrdinal
-                 <<",\"depth_identity_match\":"<<(o.computeDepthIdentityMatch?"true":"false")<<'}';
+                 <<",\"depth_identity_match\":"<<(o.computeDepthIdentityMatch?"true":"false");
+                if(o.computeProducerDepth.width&&o.computeProducerOutput.width){
+                    s<<",\"depth_input\":";target(s,o.computeProducerDepth);
+                    s<<",\"output\":";target(s,o.computeProducerOutput);
+                }
+                s<<'}';
             }else if(o.computeDepthIdentityMatch)return E_INVALIDARG;
             if(o.pixelProducerOrdinal){
                 if(!o.commandOrdinal||o.pixelProducerOrdinal>=o.commandOrdinal||!digest(o.pixelProducerSha256)||
                    (o.pixelProducerRole!=1&&o.pixelProducerRole!=2))return E_INVALIDARG;
                 s<<",\"pixel_prepass\":{\"sha256\":\""<<o.pixelProducerSha256<<"\",\"command_ordinal\":"<<o.pixelProducerOrdinal
-                 <<",\"matched_input\":"<<o.pixelProducerRole<<'}';
+                 <<",\"matched_input\":"<<o.pixelProducerRole;
+                if(o.pixelProducerDepth.width&&o.pixelProducerMotion.width&&o.pixelProducerOutput.width){
+                    s<<",\"depth_input\":";target(s,o.pixelProducerDepth);
+                    s<<",\"motion_input\":";target(s,o.pixelProducerMotion);
+                    s<<",\"output\":";target(s,o.pixelProducerOutput);
+                }
+                s<<'}';
             }else if(o.pixelProducerRole)return E_INVALIDARG;
             if(o.drawOrdinal)s<<",\"draw_ordinal\":"<<o.drawOrdinal;
             if(f.presentationInterval)s<<",\"presentation_interval\":"<<f.presentationInterval;

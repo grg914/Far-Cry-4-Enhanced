@@ -91,6 +91,28 @@ class TestReport(unittest.TestCase):
         self.assertFalse(a["frames"][0]["pixel_prepass"]["write_provenance_verified"])
         x["frames"][0]["pixel_prepass"]["matched_input"]=3
         with self.assertRaises(ValueError):analyze(x,{SHA})
+    def test_upstream_depth_without_direct_depth_slot(self):
+        x=report();f=x["frames"][0]
+        f.update(draw_ordinal=10,command_ordinal=15,pixel_prepass=dict(sha256="a"*64,command_ordinal=12,matched_input=1,
+                 depth_input=desc(128,72),motion_input=desc(128,72),output=desc(128,72)))
+        a=analyze(x,{SHA})
+        self.assertIsNone(a["frames"][0]["pass_geometry"])
+        self.assertEqual(a["evidence_summary"]["upstream_depth_extent_candidate_indices"],[0])
+        u=a["frames"][0]["pixel_prepass"]["upstream_descriptors"]
+        self.assertTrue(u["depth_matches_scene_extent"])
+        self.assertFalse(u["depth_encoding_verified"])
+        self.assertFalse(a["activation_allowed"])
+        f["pixel_prepass"]["depth_input"]=desc(64,36)
+        self.assertEqual(analyze(x,{SHA})["evidence_summary"]["upstream_depth_extent_candidate_indices"],[])
+        f["pixel_prepass"]["output"]=desc(64,36)
+        with self.assertRaises(ValueError):analyze(x,{SHA})
+        f["pixel_prepass"]["output"]=desc(128,72)
+        del f["pixel_prepass"]["motion_input"]
+        with self.assertRaises(ValueError):analyze(x,{SHA})
+        del f["pixel_prepass"]
+        f["compute_producer"]=dict(sha256="b"*64,command_ordinal=11,depth_identity_match=False,
+                                    depth_input=desc(128,72),output=desc(128,72))
+        self.assertEqual(analyze(x,{SHA})["evidence_summary"]["upstream_depth_extent_candidate_indices"],[0])
     def test_compute_identity_candidate(self):
         x=report()
         f=x["frames"][0]

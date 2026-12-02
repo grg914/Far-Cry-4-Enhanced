@@ -54,6 +54,26 @@ def load_candidate_roles(folder):
         return candidate_roles_from_audit(json.loads(audit.read_text(encoding="utf-8")))
     return None # previous diagnostic kits are supported
 
+def upstream_descriptors(producer, keys, matched, scene):
+    """Producer-time views; identity does not imply encoding or last writer."""
+    present=[k in producer for k in keys]
+    if not any(present):
+        return None
+    if not all(present):
+        raise ValueError("incomplete upstream descriptors")
+    views={k:target(producer[k]) for k in keys}
+    if any(not all(v) or v[2]!=1 for v in views.values()):
+        raise ValueError("invalid upstream descriptor")
+    # View formats can differ for the same typeless resource, but extents
+    # and sample count must agree for the whole-resource identity link.
+    if views["output"][:3]!=matched[:3]:
+        raise ValueError("producer output geometry conflicts with matched input")
+    depth=views["depth_input"]
+    return {"views":{k:list(v) for k,v in views.items()},
+            "depth_matches_scene_extent":bool(scene[2]==1 and depth[:2]==scene[:2]),
+            "depth_encoding_verified":False,"motion_encoding_verified":False,
+            "last_writer_verified":False}
+
 def analyze(report, audited, candidate_roles=None):
     if report.get("schema") != 1 or report.get("diagnostic_only") is not True:
         raise ValueError("unsupported report")
@@ -167,7 +187,8 @@ def analyze(report, audited, candidate_roles=None):
             if not isinstance(digest,str) or not DIGEST.fullmatch(digest) or type(order) is not int or command is None or not 0<order<command or type(depth_match) is not bool:
                 raise ValueError("invalid compute producer evidence")
             producer_evidence={"sha256":digest,"command_ordinal":order,"depth_identity_match":depth_match,
-                               "resource_identity_match":True,"write_provenance_verified":False}
+                               "resource_identity_match":True,"write_provenance_verified":False,
+                               "upstream_descriptors":upstream_descriptors(producer,("depth_input","output"),motion,scene)}
         prepass=frame.get("pixel_prepass")
         pixel_evidence=None
         if prepass is not None:
@@ -176,7 +197,9 @@ def analyze(report, audited, candidate_roles=None):
             if not isinstance(prepass_sha,str) or not DIGEST.fullmatch(prepass_sha) or type(order) is not int or command is None or not 0<order<command or type(role) is not int or role not in (1,2):
                 raise ValueError("invalid pixel prepass evidence")
             pixel_evidence={"sha256":prepass_sha,"command_ordinal":order,"matched_input":"motion" if role==1 else "depth",
-                            "resource_identity_match":True,"write_provenance_verified":False}
+                            "resource_identity_match":True,"write_provenance_verified":False,
+                            "upstream_descriptors":upstream_descriptors(prepass,("depth_input","motion_input","output"),
+                                motion if role==1 else target(pass_geometry.get("sampled_depth")) if pass_geometry is not None else (0,0,0,0),scene)}
         submitted=frame.get("constant_capture_submitted")
         if "constant_capture_submitted" in frame:
             if type(submitted) is not bool:
@@ -341,6 +364,9 @@ def analyze(report, audited, candidate_roles=None):
         "candidate_usage_recorded":candidate_usage is not None,
         "compute_identity_candidate_indices":[i for i,f in enumerate(summary) if f["compute_producer"] is not None],
         "pixel_prepass_candidate_indices":[i for i,f in enumerate(summary) if f["pixel_prepass"] is not None],
+        "upstream_depth_extent_candidate_indices":[i for i,f in enumerate(summary) if any(
+            p is not None and p["upstream_descriptors"] is not None and p["upstream_descriptors"]["depth_matches_scene_extent"]
+            for p in (f["compute_producer"],f["pixel_prepass"]))],
         "full_display_consumer_candidates":sum(f["full_display_candidate"] for f in consumer_links or []),
         "blocking_verifications":["actual_scene_color_and_depth_encoding","motion_units_and_sign",
             "camera_and_jitter_conventions","same_frame_resource_provenance",

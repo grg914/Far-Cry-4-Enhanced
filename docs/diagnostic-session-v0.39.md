@@ -37,3 +37,7 @@ Includes the exact depth/motion-only pixel prepass identity correlation from CI 
 ## Separate PC subresolution experiment (offline staging)
 
 The kit includes subresolution_experiment.py. See docs/subresolution-experiment.md in the repository. It generates separate baseline, quality-field and explicitly experimental console-derived root-field variants in a new folder, never writes the supplied profile or the game. Compare actual observations of identical shader digests in separate controlled sessions; the XML is not proof that the renderer accepts these fields. No automatic profile installation or DLSS activation.
+
+## Upstream depth descriptors (updated v0.39 kit)
+
+None of the twelve temporal_scene RDEF signatures declares a named depth input. Producer records now preserve descriptors of the actual upstream depth and output views at compute submission, and depth, motion and output at pixel prepass submission. If the output identity matches a later temporal input, the JSON can report these descriptors even without a direct sampled-depth slot. The analyzer requires all descriptors in a group, checks output extent/sample count against the later matched input, and separately reports depth/scene extent correspondence. View formats may differ for typeless aliases. No extra retained texture references, pixel readback, semantic proof, or last-writer tracking. Older JSON without these optional fields remains readable. Rebuild both native DLLs and bridge together; use a matched kit from successful CI.

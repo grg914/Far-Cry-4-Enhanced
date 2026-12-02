@@ -52,7 +52,9 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     ID3D11ShaderResourceView* inputs[]{mv.Get(),srv.Get(),srv.Get()};
     c->PSSetShaderResources(0,3,inputs);c->PSSetShader(ps.Get(),nullptr,0);c->Draw(0,0);
     if(observed!=1||!last.computeProducerOrdinal||last.computeProducerOrdinal>=last.commandOrdinal||
-       !last.computeDepthIdentityMatch||std::string_view(last.computeProducerSha256)!=row.sha256)return 13;
+       !last.computeDepthIdentityMatch||std::string_view(last.computeProducerSha256)!=row.sha256||
+       last.computeProducerDepth.format!=DXGI_FORMAT_R32_FLOAT||last.computeProducerOutput.format!=DXGI_FORMAT_R32G32_FLOAT||
+       last.computeProducerDepth.width!=4||last.computeProducerOutput.width!=4)return 13;
     if(!FC4SetObservationEnabled(FALSE))return 8;
     c->Dispatch(1,1,1);
     if(!FC4ReadComputeStats(&stats)||stats.dispatches!=2)return 9;
@@ -94,7 +96,9 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     rt=fr.Get();c->OMSetRenderTargets(1,&rt,nullptr);vp.Width=vp.Height=8;c->RSSetViewports(1,&vp);
     ID3D11ShaderResourceView* nextInputs[]{ts.Get(),srv.Get(),srv.Get()};
     c->PSSetShaderResources(0,3,nextInputs);c->PSSetShader(ps.Get(),nullptr,0);c->Draw(3,0);
-    if(!last.pixelProducerOrdinal||last.pixelProducerOrdinal>=last.commandOrdinal||last.pixelProducerRole!=1)return 21;
+    if(!last.pixelProducerOrdinal||last.pixelProducerOrdinal>=last.commandOrdinal||last.pixelProducerRole!=1||
+       last.pixelProducerDepth.format!=DXGI_FORMAT_R32_FLOAT||last.pixelProducerMotion.format!=DXGI_FORMAT_R32G32_FLOAT||
+       last.pixelProducerOutput.format!=DXGI_FORMAT_R16G16B16A16_FLOAT||last.pixelProducerDepth.width!=4)return 21;
     if(!FC4SetObservationEnabled(FALSE)||!FC4SetObservationEnabled(TRUE))return 22;
     c->PSSetShader(ps.Get(),nullptr,0);c->Draw(3,0);
     if(last.pixelProducerOrdinal||last.pixelProducerRole)return 23;

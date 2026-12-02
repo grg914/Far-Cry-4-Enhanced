@@ -33,6 +33,9 @@ struct FC4Observation {
     UINT64 pixelProducerOrdinal;
     UINT pixelProducerRole; // 1 later motion SRV, 2 later depth SRV
     char pixelProducerSha256[65];
+    // Descriptors captured at the producer, not reconstructed from later views.
+    FC4TargetInfo computeProducerDepth,computeProducerOutput;
+    FC4TargetInfo pixelProducerDepth,pixelProducerMotion,pixelProducerOutput;
 };
 struct FC4SwapInfo {
     UINT width,height,format,samples,bufferCount,swapEffect;
