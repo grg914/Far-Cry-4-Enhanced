@@ -111,3 +111,7 @@ else()
   target_compile_options(dunia_constants_test PRIVATE -UNDEBUG)
 endif()
 add_test(NAME dunia_constants COMMAND dunia_constants_test)
+
+add_executable(fc4_render_geometry_test tests/render_geometry.cpp)
+target_include_directories(fc4_render_geometry_test PRIVATE src)
+add_test(NAME fc4_render_geometry COMMAND fc4_render_geometry_test)

@@ -1,4 +1,5 @@
 #include "adapter.hpp"
+#include "render_geometry.hpp"
 #include <cmath>
 namespace fc4 {
 namespace {
@@ -28,11 +29,12 @@ Reply validate(const Config& c,const Frame& f,const sl::DLSSOptimalSettings& s){
     if(!c.enabled)return {Outcome::disabled};
     if(!f.semanticsVerified||!f.resolutionSeparated||!f.stateRestoreReady||!f.hudSeparate)return {Outcome::missing_evidence};
     auto w=s.optimalRenderWidth,h=s.optimalRenderHeight;
-    if(!w||!h||w>=c.width||h>=c.height||!f.context||!texture(f.color,w,h)||!texture(f.output,c.width,c.height)||!texture(f.depth,w,h)||!texture(f.motion,w,h)||(!f.autoExposure&&!texture(f.exposure,1,1)))return {Outcome::invalid_resources};
+    if(!compatibleRenderGeometry(w,h,c.width,c.height)||!f.context||!texture(f.color,w,h)||!texture(f.output,c.width,c.height)||!texture(f.depth,w,h)||!texture(f.motion,w,h)||(!f.autoExposure&&!texture(f.exposure,1,1)))return {Outcome::invalid_resources};
     const void* ptrs[]={f.color.native,f.output.native,f.depth.native,f.motion.native,f.autoExposure?nullptr:f.exposure.native};
     for(unsigned i=0;i<5;i++)for(unsigned j=i+1;j<5;j++)if(ptrs[i]&&ptrs[i]==ptrs[j])return {Outcome::invalid_resources};
     auto& k=f.constants;
     if(!valid(k.cameraViewToClip)||!valid(k.clipToCameraView)||!valid(k.clipToPrevClip)||!valid(k.prevClipToClip)||!valid(k.jitterOffset)||!valid(k.mvecScale)||k.mvecScale.x==0||k.mvecScale.y==0||!valid(k.cameraPos)||!valid(k.cameraUp)||!valid(k.cameraRight)||!valid(k.cameraFwd)||!finite(k.cameraNear)||!finite(k.cameraFar)||k.cameraNear<=0||k.cameraFar<=k.cameraNear||!finite(k.cameraFOV)||k.cameraFOV<=0||!finite(k.cameraAspectRatio)||k.cameraAspectRatio<=0||!finite(f.preExposure)||f.preExposure<=0||!boolean(k.depthInverted)||!boolean(k.cameraMotionIncluded)||!boolean(k.motionVectors3D)||!boolean(k.reset)||!boolean(k.motionVectorsDilated)||!boolean(k.motionVectorsJittered)||!boolean(k.orthographicProjection)||(k.cameraMotionIncluded==sl::Boolean::eFalse&&!finite(k.motionVectorsInvalidValue)))return {Outcome::invalid_constants};
+    if(!compatibleCameraGeometry(k.cameraAspectRatio,k.cameraFOV,c.width,c.height))return {Outcome::invalid_constants};
     return {Outcome::ready}; // validation only; no GPU work at this stage
 }
 Reply Adapter::prepare(bool hdr,bool automatic,float exposure){
@@ -41,7 +43,7 @@ Reply Adapter::prepare(bool hdr,bool automatic,float exposure){
     if(!api_.optimal||!api_.options||!api_.token||!api_.constants||!api_.tag||!api_.evaluate||!api_.freeResources||!cfg_.width||!cfg_.height||!finite(exposure)||exposure<=0)return fail(sl::Result::eErrorInvalidParameter,"prepare");
     auto o=optionsFor(cfg_,hdr,automatic,exposure);auto r=api_.optimal(o,optimal_);
     if(r!=sl::Result::eOk)return fail(r,"optimal");
-    if(!optimal_.optimalRenderWidth||!optimal_.optimalRenderHeight||optimal_.optimalRenderWidth>=cfg_.width||optimal_.optimalRenderHeight>=cfg_.height)return fail(sl::Result::eErrorInvalidParameter,"optimal resolution");
+    if(!compatibleRenderGeometry(optimal_.optimalRenderWidth,optimal_.optimalRenderHeight,cfg_.width,cfg_.height))return fail(sl::Result::eErrorInvalidParameter,"optimal resolution");
     r=api_.options(viewport_,o);if(r!=sl::Result::eOk)return fail(r,"options");
     ready_=true;hdr_=hdr;autoExposure_=automatic;return {Outcome::ready};
 }
