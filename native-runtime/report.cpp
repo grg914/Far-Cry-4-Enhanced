@@ -14,7 +14,7 @@ bool digest(const char* s){
 }
 }
 HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames,UINT count,
-    UINT created,bool watching,UINT captureState,const FC4ConstantSample* sample) noexcept {
+    UINT created,bool watching,UINT captureState,const FC4ConstantSample* sample,const FC4ShaderStats* stats) noexcept {
     if(!path||std::wcslen(path)<4||path[1]!=L':'||path[2]!=L'\\'||count>32||(!frames&&count)||
        captureState>FC4ConstantsFailed||(sample&&(!digest(sample->sha256)||captureState!=FC4ConstantsReady))||
        (!sample&&captureState==FC4ConstantsReady))return E_INVALIDARG;
@@ -38,6 +38,16 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
             for(auto b:sample->bytes)s<<hex[b>>4]<<hex[b&15];
             s<<"\"}";
         }else s<<"null";
+        if(stats){
+            s<<",\"shader_stats\":{\"signature_created\":"<<stats->signatureCreated
+             <<",\"reflection_created\":"<<stats->reflectionCreated<<",\"registry_full\":"<<stats->registryFull<<",\"hashed\":"<<stats->hashed
+             <<",\"binds_immediate\":"<<stats->bindsImmediate<<",\"binds_other\":"<<stats->bindsOther
+             <<",\"binds_selected\":"<<stats->bindsSelected<<",\"binds_matched\":"<<stats->bindsMatched
+             <<",\"draws_immediate\":"<<stats->drawsImmediate<<",\"draws_other\":"<<stats->drawsOther
+             <<",\"draws_selected\":"<<stats->drawsSelected<<",\"draws_candidate\":"<<stats->drawsCandidate
+             <<",\"shader_changed\":"<<stats->shaderChanged<<",\"observations\":"<<stats->observations
+             <<",\"inventory_count\":"<<stats->inventoryCount<<",\"inventory_dropped\":"<<stats->inventoryDropped<<'}';
+        }
         s<<"}\n";const std::string json=s.str();
         if(json.size()>65536)return E_FAIL;
         HANDLE f=CreateFileW(path,GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);

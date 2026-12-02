@@ -47,6 +47,10 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     for(unsigned i=0;i<5;++i)if(last.width[i]!=64||last.height[i]!=32||last.samples[i]!=1||last.format[i]!=DXGI_FORMAT_R16G16B16A16_FLOAT)return 9;
     if(last.output.width!=64||last.output.height!=32||last.output.format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
        last.depth.width!=64||last.depth.height!=32||last.depth.format!=DXGI_FORMAT_D32_FLOAT)return 10;
+    FC4ShaderStats stats{};
+    if(!FC4ReadShaderStats(&stats)||stats.reflectionCreated!=1||stats.hashed!=1||
+       stats.inventoryCount!=1||stats.bindsSelected!=40||stats.drawsSelected!=40||
+       stats.drawsCandidate!=32||stats.observations!=32)return 13;
     return 0;
 }
 int main(){

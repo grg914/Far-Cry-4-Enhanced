@@ -78,7 +78,10 @@ void WINAPI afterPresent() noexcept {
     if(schedule.tick(used,capture==FC4ConstantsArmed||capture==FC4ConstantsPending)){
         FC4ConstantSample sample{};
         const bool ready=FC4ReadConstants(&sample)!=FALSE;
-        reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr);
+        FC4ShaderStats stats{};
+        const bool haveStats=FC4ReadShaderStats(&stats)!=FALSE;
+        reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr);
+        note(19,"shader_inventory_write",FC4WriteShaderInventory(reportPath));
         note(12,"report_write",reportResult);
         FC4SetObservationEnabled(FALSE);
     }

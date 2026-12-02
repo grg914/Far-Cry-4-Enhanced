@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import uuid
+import time
 from game_preflight import inventory
 
 NAMES = ("FC4Enhanced.dll", "FC4D3D11Bridge.dll", "d3d11.dll")
@@ -100,7 +101,7 @@ def uninstall(folder):
     return {"removed":removed,"retained":retained}
 
 def trace_paths(output):
-    return [output.with_name(output.name+s) for s in (".bridge.log",".hooks.log")]
+    return [output.with_name(output.name+s) for s in (".bridge.log",".hooks.log",".shaders.csv")]
 
 def marker_for(output):
     return output.with_name(output.name+".start")
@@ -145,12 +146,23 @@ def start_game(folder, output, frames, constants, manual=False):
         print(f"Load a single-player save, then trigger the capture with: python diagnostic_session.py trigger \"{output}\"",flush=True)
     return subprocess.Popen([str(exe)],cwd=folder,env=env)
 
-def launch(folder, output, frames, constants, manual=False):
-    p=start_game(folder,output,frames,constants,manual)
+def launch(folder, output, frames, constants, manual=False, delay=0):
+    if not 0<=delay<=900 or (delay and manual):
+        raise ValueError("delay must be 0..900 seconds and cannot be combined with --manual")
+    p=start_game(folder,output,frames,constants,manual or bool(delay))
+    if delay:
+        print(f"Automatic capture trigger in {delay} seconds. Load gameplay before then.",flush=True)
+        time.sleep(delay)
+        trigger(output)
     code=p.wait()
+    # The launcher may exit before its game process. Never treat that as
+    # completion of capture. Collect after the user closes the game instead.
+    if not output.is_file():
+        print("Initial process exited. If the game is still open, keep playing, then close it.",flush=True)
+        input("After closing Far Cry 4, press Enter to collect the files: ")
     return {"process_exit":code,"report":str(output),"report_exists":output.is_file(),
             "startup_logs":[str(t) for t in trace_paths(output) if t.is_file()],
-            "note":"An official launcher may restart the game without inheriting these variables. Close all game/launcher processes before uninstall."}
+            "note":"Initial process exit is not necessarily game exit. Close all game/launcher processes before uninstall."}
 
 def require_closed():
     # Read-only process inventory. Fail closed if tasklist cannot be queried.
@@ -214,6 +226,7 @@ def main():
     p.add_argument("--frames",type=int,default=18000)
     p.add_argument("--constants",action="store_true")
     p.add_argument("--manual",action="store_true")
+    p.add_argument("--delay-seconds",type=int,default=0)
     args=p.parse_args()
     if args.action=="trigger":
         print(json.dumps(trigger(args.bin.resolve()),indent=2));return
@@ -232,7 +245,7 @@ def main():
         if args.action=="guided":
             result=guided(folder,Path(__file__).resolve().parent,output,args.frames)
         else:
-            result=launch(folder,output,args.frames,args.constants,args.manual)
+            result=launch(folder,output,args.frames,args.constants,args.manual,args.delay_seconds)
     print(json.dumps(result,indent=2))
     if result.get("retained") or result.get("interrupted"):
         sys.exit(2)

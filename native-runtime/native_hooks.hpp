@@ -33,6 +33,16 @@ extern "C" FC4_API BOOL WINAPI FC4Start(ID3D11Device*, ID3D11DeviceContext*, FC4
 // Same quiescent render thread; on failure retain module and retry. Do not unload.
 extern "C" FC4_API BOOL WINAPI FC4Stop() noexcept;
 extern "C" FC4_API UINT WINAPI FC4CreatedShaders() noexcept;
+// Bounded diagnostic counters: distinguish identification, binding and draw paths.
+struct FC4ShaderStats {
+    UINT signatureCreated,reflectionCreated,registryFull,hashed;
+    UINT bindsImmediate,bindsOther,bindsSelected,bindsMatched;
+    UINT drawsImmediate,drawsOther,drawsSelected,drawsCandidate,shaderChanged,observations;
+    UINT inventoryCount,inventoryDropped;
+};
+extern "C" FC4_API BOOL WINAPI FC4ReadShaderStats(FC4ShaderStats*) noexcept;
+// SHA-256 only, no shader bytecode, pointers or game assets. CREATE_NEW.
+extern "C" FC4_API HRESULT WINAPI FC4WriteShaderInventory(const wchar_t* reportPath) noexcept;
 // Owner-thread control, outside draw callbacks. Pause preserves the budget;
 // resuming refreshes the currently bound shader. No resource changes.
 extern "C" FC4_API BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept;
