@@ -26,6 +26,7 @@ jobs:
       - run: python -m unittest discover -s audit -p test_subresolution_experiment.py
       - run: python -m unittest discover -s audit -p test_rtx_smoke_session.py
       - run: python -m unittest discover -s audit -p test_fc4hook_natives.py
+      - run: python -m unittest discover -s audit -p test_camera_shader_audit.py
       - run: python -m unittest discover -s audit -p test_correlate_shader_inventory.py
       - run: python settings/test_settings.py
       - run: python -m unittest discover -s audit -p test_game_preflight.py

@@ -1,0 +1,157 @@
+"""Local, read-only SM5 camera reflection inventory; emits metadata, never shader bytes."""
+import argparse
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import re
+import runpy
+import struct
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("fc4_dxbc_inspector", HERE/"inspect.py")
+inspector = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inspector)
+PROVIDERS = {"CViewportShaderParameterProvider"}
+EXACT = {"ProjectionMatrix", "InvProjectionMatrix", "ViewRotProjectionMatrix",
+         "ViewRotProjectionMatrix_Previous"}
+# Additional names are leads only, not a claim about the engine.
+MATRIX_NAME = re.compile(r"projection|viewmatrix|worldtoview|viewtoworld|cameramatrix|clipto", re.I)
+MAX_ENTRY = 128*1024*1024
+MAX_ROWS = 100000
+
+def unpack(fmt, data, offset):
+    if offset < 0 or offset + struct.calcsize(fmt) > len(data):
+        raise ValueError("reflection table outside chunk")
+    return struct.unpack_from(fmt, data, offset)
+
+def name(data, offset):
+    if not 0 <= offset < len(data):
+        raise ValueError("name offset")
+    end = data.find(b"\0", offset, min(len(data), offset+257))
+    if end < 0:
+        raise ValueError("unterminated reflection name")
+    return data[offset:end].decode("ascii")
+
+def reflection(chunk, bindings):
+    cb_count, table, _, _, version = unpack("<5I",chunk,0)
+    # SM5 vertex or pixel RDEF target identifiers.
+    if version not in (0xfffe0500,0xffff0500) or cb_count>64:
+        return []
+    unpack(f"<{cb_count*6}I",chunk,table)
+    rows=[]
+    for j in range(cb_count):
+        no,count,vt,bs,flags,kind=unpack("<6I",chunk,table+24*j)
+        provider=name(chunk,no)
+        if kind!=0 or not 0<bs<=65536 or not 0<count<=1024:
+            continue
+        slots=[b["slot"] for b in bindings if b["name"]==provider and b["type"]==0 and b["count"]==1 and 0<=b["slot"]<14]
+        if len(slots)!=1:
+            continue
+        unpack(f"<{count*10}I",chunk,vt)
+        variables=[]
+        for i in range(count):
+            vn,offset,size,used,to=unpack("<5I",chunk,vt+40*i)
+            var=name(chunk,vn)
+            if not MATRIX_NAME.search(var) and var not in EXACT:
+                continue
+            if size!=64 or offset%16 or offset+size>bs:
+                continue
+            cls,typ,rows_n,cols,elements,members=unpack("<6H",chunk,to)
+            # D3D_SVC_MATRIX_ROWS/COLUMNS, D3D_SVT_FLOAT, one 4x4.
+            if cls not in (2,3) or typ!=3 or (rows_n,cols,elements,members)!=(4,4,0,0):
+                continue
+            variables.append({"name":var,"offset":offset,"size":size,
+                              "storage":"rows" if cls==2 else "columns","used":bool(used&2),
+                              "reference_name":var in EXACT})
+        if variables:
+            if len({x["name"] for x in variables})!=len(variables):
+                raise ValueError("duplicate matrix name")
+            rows.append({"buffer":provider,"slot":slots[0],"buffer_bytes":bs,
+                         "reference_provider":provider in PROVIDERS,"matrices":variables})
+    return rows
+
+def inspect_resource(data, key):
+    for sh in inspector.inspect(data):
+        if sh["stage"] not in ("vertex","pixel"):
+            continue
+        offset=int(sh["file_offset"],16)
+        blob=data[offset:offset+sh["size"]]
+        count=unpack("<I",blob,28)[0]
+        rdefs=[]
+        for i in range(count):
+            co=unpack("<I",blob,32+4*i)[0]
+            if blob[co:co+4]==b"RDEF":
+                length=unpack("<I",blob,co+4)[0]
+                rdefs.append(blob[co+8:co+8+length])
+        if len(rdefs)!=1:
+            continue
+        for item in reflection(rdefs[0],sh["bindings"]):
+            yield {"resource":key,"sha256":sh["sha256"],"stage":sh["stage"],**item}
+
+def archive_resources(fat):
+    # Lazy import: loose DXBC inspection uses only Python stdlib.
+    base=runpy.run_path(str(HERE/"scan_patch.py"))
+    dat=fat.with_suffix(".dat")
+    size=dat.stat().st_size
+    if not 32<=fat.stat().st_size<=64*1024*1024:
+        raise ValueError("FAT size limit")
+    b=fat.read_bytes()
+    sig,ver,platform,subentries,subs,n=unpack("<6I",b,0)
+    if (sig,ver,subentries,subs)!=(0x46415432,9,0,0) or len(b)!=32+20*n or b[-8:]!=bytes(8):
+        raise ValueError("unsupported FAT")
+    seen=set()
+    with dat.open("rb") as f:
+        for a,h,x,o,z in struct.iter_unpack("<5I",b[24:-8]):
+            key=f"{a:08x}{h:08x}";off=(o<<2)|(z>>30);length=z&0x3fffffff
+            if key in seen or off+length>size or x&3 not in (0,1):
+                raise ValueError("invalid FAT entry")
+            seen.add(key)
+            if length>MAX_ENTRY or x>>2>MAX_ENTRY:
+                raise ValueError("oversized FAT entry; incomplete inventory")
+            f.seek(off);data=f.read(length)
+            if len(data)!=length:
+                raise ValueError("truncated DAT")
+            if x&3:
+                data=base["decompress"](data,x>>2)
+            yield key,data
+
+def inventory(resources):
+    result=[];scanned=0;seen=set()
+    for key,data in resources:
+        scanned+=1
+        for row in inspect_resource(data,key):
+            k=(row["resource"],row["sha256"],row["buffer"],row["slot"])
+            if k in seen:
+                continue
+            seen.add(k);result.append(row)
+            if len(result)>MAX_ROWS:
+                raise ValueError("candidate inventory limit")
+    result.sort(key=lambda x:(x["stage"],x["sha256"],x["buffer"],x["resource"]))
+    return {"schema":1,"resources_scanned":scanned,"candidate_buffers":result,
+            "runtime_usage_verified":False,"camera_semantics_verified":False,
+            "activation_allowed":False,
+            "limitations":"Names and reflection layout only. Stripped/non-SM5 shaders and other names may be absent."}
+
+def loose_resources(paths):
+    for p in paths:
+        with p.open("rb") as f:
+            data=f.read(MAX_ENTRY+1)
+        if len(data)>MAX_ENTRY:
+            raise ValueError("file exceeds limit")
+        # Use a content identifier, not a user's absolute file path.
+        yield hashlib.sha256(data).hexdigest(),data
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    group=p.add_mutually_exclusive_group(required=True)
+    group.add_argument("--fat",type=Path)
+    group.add_argument("--dxbc",type=Path,nargs="+")
+    args=p.parse_args()
+    try:
+        print(json.dumps(inventory(archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)),indent=2))
+    except (OSError,ValueError,struct.error) as e:
+        p.error(str(e))
+
+if __name__=="__main__":
+    main()
