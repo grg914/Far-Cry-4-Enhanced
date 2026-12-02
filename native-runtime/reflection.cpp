@@ -51,3 +51,21 @@ int reflectDepthCandidate(const void* data,std::size_t size) noexcept {
     if(FAILED(D3DReflect(data,size,__uuidof(ID3D11ShaderReflection),reinterpret_cast<void**>(r.GetAddressOf()))))return -1;
     return uniqueTexture(r.Get(),{"DepthTexture","DepthTexture_TextureObject","LinearDepthTexture","LinearDepthTexture__TexObj__","HalfLinearDepthTexture"});
 }
+
+void reflectComputeCandidate(const void* data,std::size_t size,int& depth,int& uav) noexcept {
+    depth=uav=-1;
+    if(!data||size<32||size>16*1024*1024)return;
+    ComPtr<ID3D11ShaderReflection> r;
+    if(FAILED(D3DReflect(data,size,__uuidof(ID3D11ShaderReflection),reinterpret_cast<void**>(r.GetAddressOf()))))return;
+    D3D11_SHADER_DESC desc{};
+    if(FAILED(r->GetDesc(&desc))||D3D11_SHVER_GET_TYPE(desc.Version)!=D3D11_SHVER_COMPUTE_SHADER)return;
+    depth=uniqueTexture(r.Get(),{"DepthTexture","DepthTexture_TextureObject","LinearDepthTexture","LinearDepthTexture__TexObj__","HalfLinearDepthTexture"});
+    // A unique typed 2D UAV is a lead only, not necessarily motion output.
+    for(UINT i=0;i<desc.BoundResources;++i){
+        D3D11_SHADER_INPUT_BIND_DESC d{};
+        if(FAILED(r->GetResourceBindingDesc(i,&d))){uav=-2;return;}
+        if(d.Type!=D3D_SIT_UAV_RWTYPED)continue;
+        if(d.Dimension!=D3D_SRV_DIMENSION_TEXTURE2D||d.BindCount!=1||d.BindPoint>=8||uav>=0){uav=-2;return;}
+        uav=static_cast<int>(d.BindPoint);
+    }
+}

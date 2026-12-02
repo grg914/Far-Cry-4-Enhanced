@@ -30,7 +30,10 @@ using Instanced = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT,
 using IndexedInstanced = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT,INT,UINT);
 Create origCreate{}; Bind origBind{}; Draw origDraw{}; Indexed origIndexed{};
 Instanced origInstanced{};IndexedInstanced origIndexedInstanced{};
-constexpr unsigned baseHookCount=6;
+using CreateCompute = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3D11ClassLinkage*,ID3D11ComputeShader**);
+using Dispatch = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT);
+CreateCompute origCompute{};Dispatch origDispatch{};
+constexpr unsigned baseHookCount=8;
 // Some driver implementations may forward one draw method to another.
 // Observe the outer submission only, including across hook entry points.
 thread_local bool insideDraw=false;
@@ -131,6 +134,20 @@ void selectCandidate(ID3D11PixelShader* shader) noexcept {
     candidateUsage.bind(index);
     if(index>=0)candidateBound=shader;
 }
+// Compute discovery is independent of the pixel registry. Keep only bounded
+// shader identities and metadata, never texture references or bytecode.
+struct ComputeEntry {
+    ComPtr<ID3D11ComputeShader> shader;
+    std::array<char,65> digest{};
+    UINT bytes{},dispatches{};
+    int depthSlot{-1},uavSlot{-1};
+    FC4TargetInfo depth{},output{};
+    UINT groups[3]{};
+};
+std::array<ComputeEntry,1024> computeEntries{};
+UINT computeCount{},computeDropped{},computeCreated{},computeHashFailed{};
+UINT computeSubmissions{},computeUnknown{};
+constexpr UINT computeBudget=100000;
 struct InventoryRow {std::array<char,65> sha{};UINT kind{},bytes{};};
 std::array<InventoryRow,4096> inventory{};
 UINT inventoryCount{},inventoryDropped{};
@@ -142,14 +159,18 @@ FC4Sink sink{}; fc4native::Gate gate; Entry bound; bool observationEnabled=true;
 bool initialized{};
 UINT64 selectedDrawOrdinal{}; // render owner only, includes unobserved direct draws
 fc4native::ConstantCapture constantCapture;
-bool identify(const void* bytes,SIZE_T size,Entry& entry) noexcept {
+bool shaDigest(const void* bytes,SIZE_T size,std::array<char,65>& digest) noexcept {
     if (!bytes || size<32 || size>16*1024*1024) return false;
     BCRYPT_ALG_HANDLE alg{}; std::array<UCHAR,32> hash{};
     if (BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0) return false;
     const auto result=BCryptHash(alg,nullptr,0,reinterpret_cast<PUCHAR>(const_cast<void*>(bytes)),static_cast<ULONG>(size),hash.data(),static_cast<ULONG>(hash.size()));
     BCryptCloseAlgorithmProvider(alg,0); if (result<0) return false;
     constexpr char digits[]="0123456789abcdef";
-    for(size_t i=0;i<hash.size();++i){entry.digest[i*2]=digits[hash[i]>>4];entry.digest[i*2+1]=digits[hash[i]&15];}
+    for(size_t i=0;i<hash.size();++i){digest[i*2]=digits[hash[i]>>4];digest[i*2+1]=digits[hash[i]&15];}
+    return true;
+}
+bool identify(const void* bytes,SIZE_T size,Entry& entry) noexcept {
+    if(!shaDigest(bytes,size,entry.digest))return false;
     if(auto slots=fc4::findTemporalShader(std::string_view(entry.digest.data(),64))){
         entry.slots=*slots;entry.kind=FC4MatchSignature;return true;
     }
@@ -201,6 +222,20 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
     }
     return hr;
 }
+HRESULT STDMETHODCALLTYPE hookCreateComputeShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11ComputeShader** out) noexcept {
+    const auto hr=origCompute(d,bytes,size,l,out);
+    if(!active.load()||d!=device.Get()||FAILED(hr)||!out||!*out)return hr;
+    ComputeEntry row{};
+    const bool hashed=shaDigest(bytes,size,row.digest);
+    if(hashed){row.bytes=static_cast<UINT>(size);reflectComputeCandidate(bytes,size,row.depthSlot,row.uavSlot);}
+    std::lock_guard<std::mutex> lock(mutex);
+    ++computeCreated;
+    if(!hashed){++computeHashFailed;return hr;}
+    for(unsigned i=0;i<computeCount;++i)if(computeEntries[i].shader.Get()==*out)return hr;
+    if(computeCount>=computeEntries.size()){++computeDropped;return hr;}
+    row.shader=*out;computeEntries[computeCount++]=std::move(row);
+    return hr;
+}
 bool onOwner(ID3D11DeviceContext* c) noexcept {
     if(!active.load()||c!=context.Get())return false;
     if(discoverRender.load()){
@@ -245,6 +280,39 @@ FC4TargetInfo sampledInfo(ID3D11DeviceContext* c,int slot) noexcept {
     D3D11_SHADER_RESOURCE_VIEW_DESC v{};view->GetDesc(&v);
     if(v.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||v.Texture2D.MostDetailedMip!=0)return {};
     return targetInfo(view.Get(),static_cast<UINT>(v.Format));
+}
+void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) noexcept {
+    // Match the actually bound shader at a nonempty selected-context dispatch.
+    // Budget is independent of pixel observations. No readback or extra dispatch.
+    if(onOwner(c)&&observationEnabled&&x&&y&&z&&computeSubmissions<computeBudget){
+        ++computeSubmissions;
+        ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
+        unsigned index=static_cast<unsigned>(computeEntries.size());int depthSlot=-1,uavSlot=-1;bool sample=false;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if(shader)for(unsigned i=0;i<computeCount;++i)if(computeEntries[i].shader.Get()==shader.Get()){
+                index=i;auto& row=computeEntries[i];sample=++row.dispatches==1;
+                depthSlot=row.depthSlot;uavSlot=row.uavSlot;break;
+            }
+            if(index==computeEntries.size())++computeUnknown;
+        }
+        if(sample){
+            FC4TargetInfo depth{},output{};
+            if(depthSlot>=0){
+                ComPtr<ID3D11ShaderResourceView> srv;c->CSGetShaderResources(static_cast<UINT>(depthSlot),1,srv.GetAddressOf());
+                if(srv){D3D11_SHADER_RESOURCE_VIEW_DESC d{};srv->GetDesc(&d);
+                    if(d.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D&&d.Texture2D.MostDetailedMip==0)depth=targetInfo(srv.Get(),d.Format);}
+            }
+            if(uavSlot>=0){
+                ComPtr<ID3D11UnorderedAccessView> uav;c->CSGetUnorderedAccessViews(static_cast<UINT>(uavSlot),1,uav.GetAddressOf());
+                if(uav){D3D11_UNORDERED_ACCESS_VIEW_DESC d{};uav->GetDesc(&d);
+                    if(d.ViewDimension==D3D11_UAV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0)output=targetInfo(uav.Get(),d.Format);}
+            }
+            std::lock_guard<std::mutex> lock(mutex);
+            auto& row=computeEntries[index];row.depth=depth;row.output=output;row.groups[0]=x;row.groups[1]=y;row.groups[2]=z;
+        }
+    }
+    origDispatch(c,x,y,z);
 }
 void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) noexcept {
     if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
@@ -453,7 +521,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -461,14 +529,14 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;for(auto& c:counters)c.store(0);
+    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
-    targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],nullptr,nullptr};
+    targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],nullptr,nullptr};
     const void* hooks[]{reinterpret_cast<void*>(&hookCreatePixelShader),reinterpret_cast<void*>(&hookPSSetShader),reinterpret_cast<void*>(&hookDraw),reinterpret_cast<void*>(&hookDrawIndexed),
-        reinterpret_cast<void*>(&hookDrawInstanced),reinterpret_cast<void*>(&hookDrawIndexedInstanced)};
+        reinterpret_cast<void*>(&hookDrawInstanced),reinterpret_cast<void*>(&hookDrawIndexedInstanced),reinterpret_cast<void*>(&hookCreateComputeShader),reinterpret_cast<void*>(&hookDispatch)};
     void** originals[]{reinterpret_cast<void**>(&origCreate),reinterpret_cast<void**>(&origBind),reinterpret_cast<void**>(&origDraw),reinterpret_cast<void**>(&origIndexed),
-        reinterpret_cast<void**>(&origInstanced),reinterpret_cast<void**>(&origIndexedInstanced)};
+        reinterpret_cast<void**>(&origInstanced),reinterpret_cast<void**>(&origIndexedInstanced),reinterpret_cast<void**>(&origCompute),reinterpret_cast<void**>(&origDispatch)};
     static_assert(std::size(hooks)==baseHookCount&&std::size(originals)==baseHookCount);
     for(unsigned i=0;i<baseHookCount;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
     for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){cleanup();return FALSE;}
@@ -514,6 +582,46 @@ extern "C" BOOL WINAPI FC4ReadCandidateUsage(FC4CandidateUsage* out) noexcept {
         row.created=candidateCreated[i];row.bindings=candidateUsage.binds(i);row.drawEpisodes=candidateUsage.draws(i);
     }
     return TRUE;
+}
+extern "C" BOOL WINAPI FC4ReadComputeStats(FC4ComputeStats* out) noexcept {
+    if(!out||!active.load()||!captureThread())return FALSE;
+    std::lock_guard<std::mutex> lock(mutex);
+    *out={computeCreated,computeHashFailed,computeCount,computeDropped,computeBudget,computeSubmissions,computeUnknown};return TRUE;
+}
+extern "C" BOOL WINAPI FC4ReadComputeRow(UINT index,FC4ComputeRow* out) noexcept {
+    if(!out||!active.load()||!captureThread())return FALSE;
+    std::lock_guard<std::mutex> lock(mutex);
+    if(index>=computeCount)return FALSE;
+    const auto& row=computeEntries[index];*out={};
+    std::memcpy(out->sha256,row.digest.data(),65);out->bytes=row.bytes;out->dispatches=row.dispatches;
+    out->depthSlot=row.depthSlot;out->uavSlot=row.uavSlot;out->depth=row.depth;out->output=row.output;
+    std::memcpy(out->groups,row.groups,sizeof(row.groups));return TRUE;
+}
+extern "C" HRESULT WINAPI FC4WriteComputeInventory(const wchar_t* path) noexcept {
+    if(!path||!active.load()||!captureThread())return E_INVALIDARG;
+    try{
+        std::wstring dest(path);
+        if(dest.size()<4||dest.size()>1000||dest[1]!=L':'||dest[2]!=L'\\')return E_INVALIDARG;
+        dest+=L".compute.csv";
+        FC4ComputeStats stats{};if(!FC4ReadComputeStats(&stats))return E_FAIL;
+        std::string data="sha256,bytes,dispatches,depth_slot,uav_slot,depth_w,depth_h,depth_samples,depth_format,out_w,out_h,out_samples,out_format,groups_x,groups_y,groups_z\n";
+        for(UINT i=0;i<stats.registryCount;++i){
+            FC4ComputeRow row{};if(!FC4ReadComputeRow(i,&row))return E_FAIL;
+            char line[512]{};
+            const int n=std::snprintf(line,sizeof(line),"%s,%u,%u,%d,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+                row.sha256,row.bytes,row.dispatches,row.depthSlot,row.uavSlot,row.depth.width,row.depth.height,row.depth.samples,row.depth.format,
+                row.output.width,row.output.height,row.output.samples,row.output.format,row.groups[0],row.groups[1],row.groups[2]);
+            if(n<=0||n>=static_cast<int>(sizeof(line)))return E_FAIL;
+            data.append(line,static_cast<size_t>(n));
+        }
+        if(data.size()>512000)return E_FAIL;
+        HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
+        DWORD written=0;BOOL ok=WriteFile(f,data.data(),static_cast<DWORD>(data.size()),&written,nullptr);
+        const DWORD err=ok?ERROR_WRITE_FAULT:GetLastError();CloseHandle(f);
+        if(!ok||written!=data.size()){DeleteFileW(dest.c_str());return HRESULT_FROM_WIN32(err);}
+        return S_OK;
+    }catch(...){return E_FAIL;}
 }
 extern "C" HRESULT WINAPI FC4WriteShaderInventory(const wchar_t* path) noexcept {
     if(!path||!active.load()||!captureThread())return E_INVALIDARG;

@@ -89,6 +89,7 @@ void WINAPI afterPresent() noexcept {
         FC4CandidateUsage candidates{};const bool haveCandidates=FC4ReadCandidateUsage(&candidates)!=FALSE;
         reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr,haveTxaa?&txaa:nullptr,haveCandidates?&candidates:nullptr);
         note(19,"shader_inventory_write",FC4WriteShaderInventory(reportPath));
+        note(22,"compute_inventory_write",FC4WriteComputeInventory(reportPath));
         note(12,"report_write",reportResult);
         FC4SetObservationEnabled(FALSE);
     }

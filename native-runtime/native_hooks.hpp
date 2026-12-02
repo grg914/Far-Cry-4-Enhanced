@@ -62,6 +62,12 @@ extern "C" FC4_API BOOL WINAPI FC4ReadTxaaUsage(FC4TxaaUsage*) noexcept;
 struct FC4CandidateUsageRow {char sha256[65];UINT created,bindings,drawEpisodes;};
 struct FC4CandidateUsage {UINT bindingBudget,bindingEpisodes,registryDropped,count;FC4CandidateUsageRow rows[128];};
 extern "C" FC4_API BOOL WINAPI FC4ReadCandidateUsage(FC4CandidateUsage*) noexcept;
+// Compute identities and direct dispatch submissions; first-use descriptors only.
+struct FC4ComputeStats {UINT created,hashFailed,registryCount,registryDropped,dispatchBudget,dispatches,unknownDispatches;};
+struct FC4ComputeRow {char sha256[65];UINT bytes,dispatches;INT depthSlot,uavSlot;FC4TargetInfo depth,output;UINT groups[3];};
+extern "C" FC4_API BOOL WINAPI FC4ReadComputeStats(FC4ComputeStats*) noexcept;
+extern "C" FC4_API BOOL WINAPI FC4ReadComputeRow(UINT,FC4ComputeRow*) noexcept;
+extern "C" FC4_API HRESULT WINAPI FC4WriteComputeInventory(const wchar_t*) noexcept;
 // SHA-256 only, no shader bytecode, pointers or game assets. CREATE_NEW.
 extern "C" FC4_API HRESULT WINAPI FC4WriteShaderInventory(const wchar_t* reportPath) noexcept;
 // Owner-thread control, outside draw callbacks. Pause preserves the budget;
