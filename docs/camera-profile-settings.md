@@ -1,0 +1,30 @@
+# Camera settings and offline geometry audit
+
+The existing configuration pipeline now exposes a camera mode (preserve/custom),
+a native FOV multiplier (100–175%), an optional viewmodel FOV request
+(75–120 degrees in steps of five), and a pending action/vehicle FOV request.
+Defaults preserve the original profile, including existing FOVScaleFactor.
+Only the custom multiplier is written into a staged GamerProfile.xml, never
+the input profile. Values are requests: the engine may clamp or ignore them.
+The prior 75-degree baseline is an approximation, not a verified angle conversion.
+
+The user's supplied original XML has FOVScaleFactor=1.5, UseWidescreenFOV=1,
+AspectRatio=0 and ResolutionX/Y=3840/2160; the nested quality element contains
+1280/720. Both dimension pairs are 16:9. These fields alone do not demonstrate
+actual render resolution or a stretched HUD. The staging report records these
+values without guessing the aspect-ratio enumeration or changing resolution.
+
+The local Golden Path 1.48 container was inspected. Selectable Viewmodel FOV.a3
+has an option WpnFOV (75–120) and replaces weapon/drive-and-shoot near FOV
+fields in entity archetypes. Rebuild stages the original hash-verified package
+and reports the requested option; applying it requires a compatible installer
+and conflict review with Weapons and Attachments. No proprietary files committed.
+FOV Scaler and FOV Unlocker are NOT enabled because they modify FC64.dll,
+which would invalidate the native diagnostic preflight. The former can also
+change the meaning of the profile factor; the latter targets ultrawide slider
+availability rather than gameplay actions. The action/vehicle FOV remains a
+request, not an implemented patch. No live engine hook, native game menu, or
+DLSS/HDR activation. The generated optional FC4Hook menu remains configuration only.
+
+Reference: NVIDIA Far Cry 4 Graphics, Performance & Tweaking Guide,
+https://www.nvidia.com/en-us/geforce/news/far-cry-4-graphics-performance-and-tweaking-guide/

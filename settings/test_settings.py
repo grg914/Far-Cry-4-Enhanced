@@ -11,6 +11,34 @@ class Tests(unittest.TestCase):
    o=stage(parse('texture=ultrahigh\nmip0=full\nnatural=on\nsharpness_pct=20'),f,p/'out');self.assertEqual(f.read_bytes(),raw);r=ET.parse(o/'GamerProfile.xml').getroot();self.assertEqual(r.find('RenderProfile').get('DisableLoadingMip0'),'0');self.assertEqual(r.find('RenderProfile/CustomQuality/quality').get('WaterQuality'),'ultrahigh');self.assertEqual(r.find('SoundProfile').get('Language'),'french');self.assertIn('Strength=0.2',(o/'reshade/Enhanced-SDR.ini').read_text());self.assertRaises(FileExistsError,stage,defaults(),f,o)
  def test_plan(self):
   p=plan(parse('hdr=scrgb\nupscaler=quality_m\ne3_lighting=on\nblood=on'));self.assertEqual(p['runtime_effective'],{'upscaler':'native','hdr':'off'});self.assertEqual(p['golden_packages'],['E3 2014 Lighting.a3']);self.assertEqual(p['native_builder_flags'],['--blood'])
+ def test_fov_staging(self):
+  with tempfile.TemporaryDirectory() as t:
+   import json
+   p=pathlib.Path(t);f=p/'original.xml'
+   raw=b'<GamerProfile><RenderProfile ResolutionX="3840" ResolutionY="2160" FOVScaleFactor="1.5" AspectRatio="0" UseWidescreenFOV="1"><CustomQuality><quality ResolutionX="1280" ResolutionY="720"/></CustomQuality></RenderProfile></GamerProfile>'
+   f.write_bytes(raw)
+   preserved=stage(defaults(),f,p/'preserved')
+   self.assertEqual(ET.parse(preserved/'GamerProfile.xml').getroot().find('RenderProfile').get('FOVScaleFactor'),'1.5')
+   out=stage(parse('fov_mode=custom\nfov_scale_pct=140\nviewmodel_fov=100\naction_fov=requested'),f,p/'custom')
+   r=ET.parse(out/'GamerProfile.xml').getroot().find('RenderProfile')
+   self.assertEqual(r.get('FOVScaleFactor'),'1.40')
+   self.assertEqual(r.get('AspectRatio'),'0')
+   self.assertEqual(r.get('UseWidescreenFOV'),'1')
+   self.assertEqual(f.read_bytes(),raw)
+   report=json.loads((out/'plan.json').read_text())
+   self.assertEqual(report['camera']['viewmodel_degrees'],100)
+   self.assertTrue(report['camera']['action_fov_pending'])
+   self.assertFalse(report['camera']['engine_application_verified'])
+   self.assertTrue(report['profile_geometry']['same_aspect_if_both_present'])
+   self.assertFalse(report['profile_geometry']['actual_render_resolution_verified'])
+ def test_fov_invalid(self):
+  for value in ('fov_mode=invalid','fov_scale_pct=99','fov_scale_pct=176','viewmodel_fov=101','viewmodel_fov=125'):
+   with self.subTest(value=value),self.assertRaises(ValueError):parse(value)
+ def test_fov_missing_profile_attribute(self):
+  with tempfile.TemporaryDirectory() as t:
+   p=pathlib.Path(t);f=p/'original.xml';f.write_text('<GamerProfile><RenderProfile><CustomQuality><quality/></CustomQuality></RenderProfile></GamerProfile>')
+   with self.assertRaises(ValueError):stage(parse('fov_mode=custom'),f,p/'output')
+   self.assertFalse((p/'output').exists())
  def test_menu_generator(self):
   p=ROOT/'menu/Enhanced.lua';original=p.read_bytes();subprocess.run([sys.executable,str(ROOT/'settings/generate_menu.py')],check=True);self.assertEqual(original,p.read_bytes())
 if __name__=='__main__':unittest.main(verbosity=2)

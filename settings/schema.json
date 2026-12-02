@@ -1,17 +1,190 @@
 {
- "upscaler": {"type":"enum","default":"native","values":["native","quality_k","quality_m"],"label":"DLSS (projet)","group":"Reconstruction"},
- "hdr": {"type":"enum","default":"off","values":["off","scrgb"],"label":"HDR natif (projet)","group":"HDR"},
- "peak_nits": {"type":"int","default":1000,"min":400,"max":2000,"label":"Pic lumineux (nits)","group":"HDR"},
- "paper_white": {"type":"int","default":203,"min":100,"max":300,"label":"Blanc diffus (nits)","group":"HDR"},
- "ui_white": {"type":"int","default":180,"min":80,"max":300,"label":"Blanc interface (nits)","group":"HDR"},
- "texture": {"type":"enum","default":"preserve","values":["preserve","ultrahigh"],"label":"Textures", "group":"Moteur"},
- "mip0": {"type":"enum","default":"preserve","values":["preserve","full"],"label":"Mip0 (textures completes)","group":"Moteur"},
- "natural": {"type":"enum","default":"off","values":["off","on"],"label":"FC4 Natural SDR", "group":"Post-traitement"},
- "sharpness_pct": {"type":"int","default":12,"min":0,"max":50,"label":"Nettete (%)","group":"Post-traitement"},
- "saturation_pct": {"type":"int","default":96,"min":50,"max":150,"label":"Saturation (%)","group":"Post-traitement"},
- "improved_graphics": {"type":"enum","default":"off","values":["off","on"],"label":"Improved Graphics","group":"Modules (redemarrage)"},
- "weapons": {"type":"enum","default":"off","values":["off","on"],"label":"Weapons and Attachments","group":"Modules (redemarrage)"},
- "blood": {"type":"enum","default":"off","values":["off","on"],"label":"Blood Size Splatter x3","group":"Modules (redemarrage)"},
- "e3_lighting": {"type":"enum","default":"off","values":["off","on"],"label":"Golden Path - E3 Lighting","group":"Modules (redemarrage)"},
- "vibrant_water": {"type":"enum","default":"off","values":["off","on"],"label":"Golden Path - Vibrant Water","group":"Modules (redemarrage)"}
+  "upscaler": {
+    "type": "enum",
+    "default": "native",
+    "values": [
+      "native",
+      "quality_k",
+      "quality_m"
+    ],
+    "label": "DLSS (projet)",
+    "group": "Reconstruction"
+  },
+  "hdr": {
+    "type": "enum",
+    "default": "off",
+    "values": [
+      "off",
+      "scrgb"
+    ],
+    "label": "HDR natif (projet)",
+    "group": "HDR"
+  },
+  "peak_nits": {
+    "type": "int",
+    "default": 1000,
+    "min": 400,
+    "max": 2000,
+    "label": "Pic lumineux (nits)",
+    "group": "HDR"
+  },
+  "paper_white": {
+    "type": "int",
+    "default": 203,
+    "min": 100,
+    "max": 300,
+    "label": "Blanc diffus (nits)",
+    "group": "HDR"
+  },
+  "ui_white": {
+    "type": "int",
+    "default": 180,
+    "min": 80,
+    "max": 300,
+    "label": "Blanc interface (nits)",
+    "group": "HDR"
+  },
+  "texture": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "ultrahigh"
+    ],
+    "label": "Textures",
+    "group": "Moteur"
+  },
+  "mip0": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "full"
+    ],
+    "label": "Mip0 (textures completes)",
+    "group": "Moteur"
+  },
+  "fov_mode": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "custom"
+    ],
+    "label": "Champ de vision - mode",
+    "group": "Camera (redemarrage)"
+  },
+  "fov_scale_pct": {
+    "type": "int",
+    "default": 130,
+    "min": 100,
+    "max": 175,
+    "label": "Champ de vision - facteur (%)",
+    "group": "Camera (redemarrage)"
+  },
+  "viewmodel_fov": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "75",
+      "80",
+      "85",
+      "90",
+      "95",
+      "100",
+      "105",
+      "110",
+      "115",
+      "120"
+    ],
+    "label": "Champ de vision arme (degres)",
+    "group": "Camera (redemarrage)"
+  },
+  "action_fov": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "requested"
+    ],
+    "label": "FOV actions et conduite (projet)",
+    "group": "Camera (redemarrage)"
+  },
+  "natural": {
+    "type": "enum",
+    "default": "off",
+    "values": [
+      "off",
+      "on"
+    ],
+    "label": "FC4 Natural SDR",
+    "group": "Post-traitement"
+  },
+  "sharpness_pct": {
+    "type": "int",
+    "default": 12,
+    "min": 0,
+    "max": 50,
+    "label": "Nettete (%)",
+    "group": "Post-traitement"
+  },
+  "saturation_pct": {
+    "type": "int",
+    "default": 96,
+    "min": 50,
+    "max": 150,
+    "label": "Saturation (%)",
+    "group": "Post-traitement"
+  },
+  "improved_graphics": {
+    "type": "enum",
+    "default": "off",
+    "values": [
+      "off",
+      "on"
+    ],
+    "label": "Improved Graphics",
+    "group": "Modules (redemarrage)"
+  },
+  "weapons": {
+    "type": "enum",
+    "default": "off",
+    "values": [
+      "off",
+      "on"
+    ],
+    "label": "Weapons and Attachments",
+    "group": "Modules (redemarrage)"
+  },
+  "blood": {
+    "type": "enum",
+    "default": "off",
+    "values": [
+      "off",
+      "on"
+    ],
+    "label": "Blood Size Splatter x3",
+    "group": "Modules (redemarrage)"
+  },
+  "e3_lighting": {
+    "type": "enum",
+    "default": "off",
+    "values": [
+      "off",
+      "on"
+    ],
+    "label": "Golden Path - E3 Lighting",
+    "group": "Modules (redemarrage)"
+  },
+  "vibrant_water": {
+    "type": "enum",
+    "default": "off",
+    "values": [
+      "off",
+      "on"
+    ],
+    "label": "Golden Path - Vibrant Water",
+    "group": "Modules (redemarrage)"
+  }
 }

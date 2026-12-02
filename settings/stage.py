@@ -22,9 +22,32 @@ def parse(text):
 
 def settings_text(s): return ''.join(f'{k}={v}\n' for k,v in s.items())
 
+def camera_plan(s):
+    # The native profile exposes a multiplier, not a verified degree value.
+    scale = f"{s['fov_scale_pct']/100:.2f}" if s['fov_mode']=='custom' else None
+    return {'profile_scale':scale,
+            'viewmodel_degrees':None if s['viewmodel_fov']=='preserve' else int(s['viewmodel_fov']),
+            'action_fov_pending':s['action_fov']=='requested',
+            'native_menu_bound':False,
+            'engine_application_verified':False}
+
+def profile_geometry(r,q):
+    def dimensions(node):
+        values=[node.get(k) for k in ('ResolutionX','ResolutionY')]
+        if not all(v and re.fullmatch(r'[0-9]{1,5}',v) and int(v)>0 for v in values):
+            return None
+        return list(map(int,values))
+    output,quality=dimensions(r),dimensions(q)
+    return {'profile_resolution':output,'quality_resolution_fields':quality,
+            'same_aspect_if_both_present':None if not output or not quality else output[0]*quality[1]==output[1]*quality[0],
+            'aspect_ratio_raw':r.get('AspectRatio'),'widescreen_fov_raw':r.get('UseWidescreenFOV'),
+            'fov_scale_raw':r.get('FOVScaleFactor'),
+            'actual_render_resolution_verified':False}
+
 def plan(s):
     return {'requested':s,'runtime_effective':{'upscaler':'native','hdr':'off'},
-        'pending_engine_binding': [k for k in ('upscaler','hdr') if s[k] not in ('off','native')],
+        'pending_engine_binding': [k for k in ('upscaler','hdr') if s[k] not in ('off','native')]+(['action_fov'] if s['action_fov']=='requested' else []),
+        'camera':camera_plan(s),
         'native_builder_flags': [v for k,v in [('improved_graphics','--graphics'),('weapons','--weapons'),('blood','--blood')] if s[k]=='on'],
         'golden_packages':[v for k,v in [('e3_lighting','E3 2014 Lighting.a3'),('vibrant_water','vibrantwater.a3')] if s[k]=='on'],
         'notes':'Archive modules require rebuild, conflict validation and restart. No automatic installation. DLSS/HDR remain disabled.'}
@@ -38,11 +61,16 @@ def stage(s,profile,out):
     if tree.tag!='GamerProfile' or r is None or q is None: raise ValueError('unknown profile structure')
     if s['texture']=='ultrahigh': r.set('Quality','custom'); q.set('TextureQuality','ultrahigh')
     if s['mip0']=='full': r.set('DisableLoadingMip0','0')
+    camera=camera_plan(s)
+    if camera['profile_scale'] is not None:
+        if 'FOVScaleFactor' not in r.attrib:raise ValueError('profile does not expose FOVScaleFactor')
+        r.set('FOVScaleFactor',camera['profile_scale'])
     out.parent.mkdir(parents=True,exist_ok=True); tmp=pathlib.Path(tempfile.mkdtemp(prefix='.fc4-stage-',dir=out.parent))
     try:
         (tmp/'GamerProfile.xml').write_bytes(ET.tostring(tree,encoding='utf-8'))
         (tmp/'Enhanced.cfg').write_text(settings_text(s),encoding='ascii')
-        (tmp/'plan.json').write_text(json.dumps(plan(s),indent=2),encoding='utf-8')
+        report=plan(s);report['profile_geometry']=profile_geometry(r,q)
+        (tmp/'plan.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
         if s['natural']=='on':
             (tmp/'reshade').mkdir(); shutil.copyfile(ROOT/'native-builder/reshade/FC4Natural.fx',tmp/'reshade/FC4Natural.fx')
             (tmp/'reshade/Enhanced-SDR.ini').write_text('Techniques=FC4Natural@FC4Natural.fx\nTechniqueSorting=FC4Natural@FC4Natural.fx\n\n[FC4Natural.fx]\nStrength='+str(s['sharpness_pct']/100)+'\nSaturation='+str(s['saturation_pct']/100)+'\n')

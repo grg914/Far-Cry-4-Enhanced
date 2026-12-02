@@ -25,13 +25,16 @@ def rebuild(s,a):
     for key in ('graphics','weapons','blood'):
         enabled='--'+key in p['native_builder_flags']
         if enabled and not getattr(a,key):raise ValueError('Missing input: '+key)
-    if p['golden_packages'] and not a.golden:raise ValueError('Missing Golden Path container')
+    if (p['golden_packages'] or s['viewmodel_fov']!='preserve') and not a.golden:raise ValueError('Missing Golden Path container')
     out.parent.mkdir(parents=True,exist_ok=True);tmp=pathlib.Path(tempfile.mkdtemp(prefix='.fc4-native-',dir=out.parent))
     try:
         report={'native':b.native(a.base,a.graphics if s['improved_graphics']=='on' else None,a.weapons if s['weapons']=='on' else None,tmp/'native'),'warning':'Cross-archive compatibility and functional conflicts not validated; no installation performed.'}
-        if p['golden_packages'] or s['blood']=='on':
+        if p['golden_packages'] or s['blood']=='on' or s['viewmodel_fov']!='preserve':
             dest=tmp/'packages';dest.mkdir()
             if p['golden_packages']:report['golden_count']=selected_golden(pathlib.Path(a.golden),p['golden_packages'],dest)
+            if s['viewmodel_fov']!='preserve':
+                selected_golden(pathlib.Path(a.golden),['Selectable Viewmodel FOV.a3'],dest)
+                report['viewmodel']={'package':'Selectable Viewmodel FOV.a3','option_id':'WpnFOV','requested_value':s['viewmodel_fov'],'applied':False,'instruction':'Select this option in a compatible Mod Installer. Check conflicts with weapon archive modifications first.'}
             if s['blood']=='on':
                 blood=pathlib.Path(a.blood);b.require(blood,b.M['blood']);shutil.copyfile(blood,dest/'FC4 Blood Size Splatter.a3')
         (tmp/'report.json').write_text(json.dumps(report,indent=2));tmp.rename(out);return report
