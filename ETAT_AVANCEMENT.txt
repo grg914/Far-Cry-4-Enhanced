@@ -2,7 +2,7 @@ FAR CRY 4 ENHANCED — ETAT D'AVANCEMENT / PASSATION GPT
 Date de mise à jour : 2 décembre 2026
 Dépôt : https://github.com/grg914/Far-Cry-4-Enhanced
 Branche : main
-Référence de code avant l'ajout du lanceur RTX : f30ea98a63dcbc77cbe7ee4273b82faf743f3b4a
+Référence de code : 56ab5d5d641b93ce7868cdd3c09ce6a083b1749f (lanceur RTX inclus)
 Les commits ultérieurs et leurs CI priment sur ce document ; vérifier HEAD avant modification.
 
 ================================================================
@@ -15,12 +15,13 @@ Consigne utilisateur : poursuivre de manière autonome autant que possible dans 
 ================================================================
 2. ÉTAT RÉEL, VALIDATIONS ET ARTEFACTS
 ================================================================
-Dernière base entièrement validée au moment de rédaction : commit 115e9c2ddd7caefdc3248a28e81af935355373cd (CI 66, succès).
+Dernière base entièrement validée au moment de rédaction : commit f30ea98a63dcbc77cbe7ee4273b82faf743f3b4a (CI 67, succès).
 CI 63 (banc RTX initial) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46978279563 — succès.
 CI 64 (mouvement/resize) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46978640131 — succès.
 CI 65 (GUID de projet) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46978956674 — succès.
 CI 66 (banc RTX étendu, commit 115e9c2) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46979582763 — succès.
-CI 67 (kit v0.38 et passation) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46979945056 — à contrôler. Le nouveau lanceur RTX est ajouté par le commit suivant ; vérifier sa CI également.
+CI 67 (kit v0.38 et passation) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46979945056 — succès.
+CI 68 (lanceur RTX des trois modes) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46980273177 — à contrôler avant usage du nouvel artefact.
 
 CI : .github/workflows/native.yml ; CMake x64, Windows MSVC (WARP), Linux (contrats portables), tests Python. WARP = rasterisation logicielle D3D11, pas GPU NVIDIA. Mock SDK = simulation des appels Streamline, pas DLSS réel.
 Artefacts après succès :
@@ -33,7 +34,8 @@ Les artefacts expirent ; reconstruire via Actions si nécessaire. Ne pas mélang
 ÉTAT :
 [validé CI] adaptateur, modes, tailles SDK, textures isolées, matrices, conversion Dunia conditionnée aux preuves, état D3D11.1, publication FP16 directe/différée, exports DLL, cycle resize, diagnostics compute/pixel et consommateurs.
 [validé CI] extension banc RTX : 16 évaluations prévues, 14 publications et 2 replis natifs synthétiques ; compilation et interface testées, exécution matérielle non réalisée.
-[implémenté ; CI à contrôler] kit v0.38 et lanceur automatique des trois modes RTX (audit/rtx_smoke_session.py).
+[validé CI 67] kit v0.38.
+[implémenté ; CI 68 à contrôler] lanceur automatique des trois modes RTX (audit/rtx_smoke_session.py).
 [non réalisé] exécution effective du runtime NVIDIA sur RTX ; aucune image DLSS réelle vérifiée.
 [non réalisé] raccordement automatique aux ressources de Dunia 2, réduction effective de résolution interne, jitter moteur, vraie frontière avant HUD, remplacement sécurisé du consommateur final.
 [non réalisé] HDR natif intégré au jeu, menu graphique natif connecté, FOV des armes effectivement appliqué au jeu, FOV actions/véhicules déverrouillé.
@@ -100,7 +102,7 @@ Le profil, les archives/mods et la DLL originale restent inchangés ; ne pas ann
 ================================================================
 6. PROCHAINES ÉTAPES CONCRÈTES, PAR ORDRE DE PRIORITÉ
 ================================================================
-A. CI 66 réussie. Vérifier CI 67 et la CI du lanceur RTX. Corriger les erreurs si besoin. Télécharger/partager seulement après succès.
+A. CI 66 et 67 réussies. Vérifier CI 68 (lanceur RTX). Corriger les erreurs si besoin. Télécharger/partager seulement après succès.
 B. Banc RTX (sans jeu) : docs/rtx-smoke.md. Sous Windows RTX, extraire artefact fc4-rtx-smoke-windows-x64, DLL de projet à côté de l'EXE ; runtime NVIDIA original dans un répertoire séparé et fiable. Commande :
     .\fc4_rtx_smoke.exe "C:\Trusted\Streamline" project 0
     .\fc4_rtx_smoke.exe "C:\Trusted\Streamline" project 1
