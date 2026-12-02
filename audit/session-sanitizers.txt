@@ -1,0 +1,10 @@
+Internal ctest changing into directory: /tmp/fc4-v03-sanitize
+Test project /tmp/fc4-v03-sanitize
+    Start 1: streamline_mock
+1/2 Test #1: streamline_mock ..................   Passed    0.01 sec
+    Start 2: session_mock
+2/2 Test #2: session_mock .....................   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   0.02 sec

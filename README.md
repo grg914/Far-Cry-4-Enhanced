@@ -1,17 +1,89 @@
-# Far Cry 4 Enhanced — v0.9 (development)
+# Far Cry 4 Enhanced — v0.9 (development only)
 
-Native DirectX 11 x64 module independent of ReShade and FC4Hook. This repository currently contains the v0.9 native diagnostic module and its shader signature registry. The full v0.9 development snapshot (including earlier DLSS adapter, HDR prototype, menu/configuration, builder and evidence) is delivered separately as an archive; it has not all been imported here yet.
+Native DirectX 11 observation DLL, independent of ReShade and FC4Hook. Not a playable mod. No DLSS, HDR or native menu activation. Full previous source retained; game/mod binaries and original assets excluded.
 
-## Build
+## v0.9 native module
 
-Linux portable diagnostic gate: cmake -S native-runtime -B build-native && cmake --build build-native && ctest --test-dir build-native --output-on-failure
+`native-runtime/` builds the independent `FC4Enhanced.dll` on MSVC x64 using a local MinHook checkout. It hooks CreatePixelShader, PSSetShader, Draw and DrawIndexed for an explicitly supplied device and immediate context. It recognizes 12 known shader signatures, samples at most 32 candidate bindings per session, and sends texture descriptors and constant-buffer sizes to a caller-provided sink. No pixel or constant readback, extra GPU render pass, replacement shader or modification to the game files. No automatic bootstrap, injection, logging or DLL loading in the game. The host must initialize before shader creation, on the render thread, with all D3D work quiescent, and stop under the same conditions. Keep the module loaded and call FC4Stop if FC4Start fails after partial installation. Do not unload if stopping fails. Diagnostic coverage excludes deferred contexts, other draw variants and shader binds before initialization. The fixed table keeps at most 128 known shader objects alive until shutdown. Descriptor inspection may miss other engine passes; it is not proof of motion vector units, depth, jitter or HDR.
 
-Windows x64: use MSVC and a locally audited checkout of https://github.com/TsudaKageyu/minhook . Configure with cmake -S native-runtime -B build-native -A x64 -DMINHOOK_SOURCE_DIR=C:/local/minhook, build with --config Release, test with ctest --test-dir build-native -C Release --output-on-failure.
+Build (portable gate test): `cmake -S native-runtime -B build-native && cmake --build build-native && ctest --test-dir build-native --output-on-failure`. On Windows use `-A x64 -DMINHOOK_SOURCE_DIR=C:/local/minhook`, build and test with `--config Release` / `-C Release`. WARP is a software D3D11 smoke test, not a DLSS or hardware benchmark. MinHook is not bundled. API contract: https://github.com/TsudaKageyu/minhook and https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-createpixelshader .
 
-The hook smoke test uses WARP software D3D11. It is not a DLSS test. No automatic loading into Far Cry 4, no GPU pixel readback or rendering replacement. Start and stop only on an explicitly supplied quiescent immediate render context. If start fails after partial setup, keep the module loaded and call FC4Stop; if stop fails, do not unload. The module samples at most 32 known shader bindings per session and retains at most 128 matched shader objects. Deferred contexts and other draw variants are outside its coverage.
+Verified locally: 6 inherited C++ suites and 1 new gate suite on Linux; Windows native hooks and WARP test not compiled or executed here. The SDK emits a deprecation warning for the legacy sharpness field. No FPS claim. No third-party executable run.
 
-Locally verified: 1 portable gate test and 6 inherited CPU/mock tests in the complete archive. Windows hook code and WARP smoke test not yet compiled or executed. No FPS claims.
+## Next engine milestones
 
-## Target
+1. Validate WARP hook forwarding, install/stop and failure rollback on Windows.
+2. Implement a game-specific bootstrap at an early, verified render initialization boundary. No changes to game binaries.
+3. Identify actual temporal pass and depth, jitter, motion units, exposure and independent internal render resolution. Keep native path as fallback.
+4. Implement the pre-tonemap HDR and original menu binding. Test RTX hardware and display before enabling features.
 
-4K output, Ultra textures, native DLSS Super Resolution without frame generation, native scRGB HDR before UI composition, original-game options menu. All still require engine integration and hardware validation. No game archives, licensed mods, SDK binaries or credentials belong in Git, even in a private repository.
+## Earlier development
+
+# v0.8 — Temporal shader registry and Windows observation prototype
+
+See [v0.8 implementation and limitations](docs/temporal-probe-v0.8.md). Six C++ suites and three Python registry tests passed on Linux; eight actual constant-buffer layouts independently reflected. Windows probe and WARP smoke test not yet compiled. No hooks installed, no native menu modification, no HDR or DLSS activation.
+
+# v0.7 — Native pipeline audit
+
+See [new evidence and limitations](docs/native-pipeline-v0.7.md). v0.6 runtime prototype is unchanged; no DLSS/HDR activation or native menu patch is provided.
+
+# Far Cry 4 Enhanced Edition — v0.6 (development)
+
+**Not ready to install in the game.** DLSS and native HDR are inactive. The native Options menu is not modified. No third-party binaries or game archives are distributed. This is the continuation of DLSS v0.5, with the offline mod builder from Enhanced v0.3.
+
+## Implemented
+
+- Single settings schema (`settings/schema.json`, 15 options). All optional modules off by default; original texture/mip settings retained by default. DLSS K/M and HDR settings are requests only.
+- Optional in-game F8 settings window `menu/Enhanced.lua` for the documented FC4Hook Lua 5.4 interface. It loads/saves `Enhanced.cfg` inside the hook directory, does not access process memory or call game functions, and clearly reports that changes are not applied. It is NOT an original-game Options submenu. FC4Hook is not bundled, was not executed and is not approved by the static audit; this route is a prototype only. No need to install it now.
+- `settings/stage.py` validates settings, emits a new GamerProfile XML (preserves other XML attributes semantically), a matching SDR ReShade preset if requested, and a module plan. Original files untouched; no network or game write. Rejects SDR FC4Natural together with HDR. Preset not compiled in ReShade.
+- `settings/rebuild.py` uses the hash-pinned builder to reconstruct selected native archive modules and stage selected Golden Path packages. Direct path conflicts between selected Golden Path packages are rejected; indirect, cross-archive and functional conflicts are not yet resolved. It stages Blood Size Splatter as a separate package. Does not run Mod Installer. Does not install.
+- `src/hdr.*`: independently written reference mapping from pre-tonemap linear Rec.709 to linear scRGB, reference-white and peak-nits controls, smooth highlight shoulder, separate straight-alpha UI composition; CPU reference and activation guard. It is not a physical calibration or wide-gamut expansion. `shaders/FC4_HDR_scRGB.hlsl` is the corresponding reference GPU shader. It assumes reference diffuse white = 1, and must not be used on the already SDR-tonemapped backbuffer.
+- `src/hdr_dxgi.*`: Windows DXGI output/float16 flip-model swapchain/scRGB capability query. Does not resize, modify the color space or set HDR metadata. The Windows bridge and HLSL are not compiled or tested here. Actual scRGB output requires a correctly upgraded swapchain, color space negotiation, color-resource compatibility, pre-tonemap binding, a separate UI pass and runtime validation. No actual HDR signal has been produced.
+- Streamline 2.14.16 code and previous tests retained. Frame generation remains excluded. DLSS Quality K/M remains a development target, not an activated feature.
+
+## Reproduction (developer only)
+
+No actions are needed on the user's PC for this release. Python 3.11+ recommended. Use a local copy of the game and local original mods; never commit them. For Linux CPU/mock tests:
+
+```
+cmake -S . -B build -DSTREAMLINE_INCLUDE_DIR=/path/to/streamline/include -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+python settings/test_settings.py
+lua5.4 tests/menu_mock.lua
+```
+
+The menu generator is `python settings/generate_menu.py`. The schema is authoritative. To stage config and native resources into **new directories**:
+
+```
+python settings/stage.py --settings settings/Enhanced.cfg --profile /local/GamerProfile.xml --output /local/staged-settings
+python settings/rebuild.py --settings settings/Enhanced.cfg --base /local/original/data_win32 --graphics /local/graphics/data_win32 --weapons /local/weapons/data_win32 --blood /local/blood.a3 --golden /local/_FC4_GoldenPath.bin --output /local/staged-native
+```
+
+Enable requested modules in the cfg first; unselected source paths are not used. The preexisting `native-builder/build.py` also supports building the full filtered Golden Path staging container, separately. The original game is not modified by either workflow. Do not publish rebuilt game archives or other authors' assets without permission.
+
+## Verified on this release
+
+- Five C++ suites with the actual supplied Streamline headers: pass (`audit/v0.6-cpp-tests.txt`). CPU maths and mocked calls, not GPU tests.
+- Five Python settings tests: pass. Lua 5.4 menu mock: pass; actual FC4Hook not tested.
+- Staging from the actual supplied game XML and hash-pinned game/mod archives: succeeded, 524 HD archive resources, two selected eligible Golden Path packages and blood package staged; no cross-archive or in-game test. Temporary rebuilt game files deleted and not included.
+
+## Native menu and HDR: remaining engine work
+
+1. Obtain `common.dat`/`common.fat` (menu/HUD assets), `shadersobj.dat`/`shadersobj.fat` (shaders). Identify menu screen definitions, localization, callbacks and graphics setting storage. The F8 prototype is not the target architecture.
+2. Identify actual HRAA/pre-tonemap buffers, exposure/jitter and renderer's internal/output resolution split. Prior TXAA findings are evidence of candidates only.
+3. Bind verified menu events and settings to the renderer. Upgrade DXGI swapchain and resources for scRGB FP16; use CheckColorSpaceSupport and SetColorSpace1 with rollback/native path. Confirm HDR monitor/Windows HDR and correct UI composition. Distinguish the engine's internal HDR from HDR display output.
+4. Validate on Windows with RTX hardware and benchmark native 4K versus DLSS Quality, preserving Ultra and mip0. No promised FPS. Shader source is not a ready game patch.
+
+## Private repository
+
+Suggested `farcry4-enhanced` (private), with this source tree, issues and releases containing our code only. `.gitignore` excludes local game files, executable binaries, packages, archives and SDK directories. Also inspect tracked files before first push. Use local `local/` or `game/` outside Git for licensed inputs; private repo does not imply redistribution permission. Do not store saves, login files, credentials, logs or proprietary premium shaders in Git. For huge legitimate external input files use local storage; no need for Git LFS unless authorized and actually necessary. No repository created or modified in this step.
+
+## Public documentation
+
+- Far Cry 4 file layout: https://mods.farcry.info/fc4 — `common.dat/fat` for menus/HUD, `shadersobj.dat/fat` for shaders.
+- FC4Hook: https://www.nexusmods.com/farcry4/mods/185 — optional overlay only; actual script API checked against supplied `fc4hook/lua/README.txt` and `ui_demo.lua`.
+- RenoDX: https://github.com/clshortfuse/renodx — shader replacement, resource and swapchain upgrades, overlays. Far Cry Primal reference: https://www.nexusmods.com/farcryprimal/mods/28?tab=description (not compatible directly with FC4).
+- Microsoft Advanced Color: https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range — FP16 scRGB, DXGI color spaces and display support.
+- NVIDIA: https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md — DLSS inputs, motion, exposure and HDR color. Local 2.14.16 SDK is the compilation reference.
+- GitHub: https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github — 100 MiB ordinary Git file cap.

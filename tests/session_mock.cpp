@@ -1,0 +1,44 @@
+#include "adapter.hpp"
+#include <cassert>
+#include <iostream>
+using namespace fc4;
+using R=sl::Result;
+static unsigned calls=0, evals=0, tagCount=0; static bool failEval=false; static sl::DLSSOptions last{};
+struct Token:sl::FrameToken{ uint32_t n{}; operator uint32_t()const override{return n;} };static Token tok;
+static R optimal(const sl::DLSSOptions& o,sl::DLSSOptimalSettings& s){++calls;assert(o.mode==sl::DLSSMode::eMaxQuality);s.optimalRenderWidth=2560;s.optimalRenderHeight=1440;return R::eOk;}
+static R opts(const sl::ViewportHandle&,const sl::DLSSOptions& o){++calls;last=o;return R::eOk;}
+static R token(sl::FrameToken*& t,const uint32_t* i){++calls;tok.n=*i;t=&tok;return R::eOk;}
+static R constants(const sl::Constants&,const sl::FrameToken& t,const sl::ViewportHandle&){++calls;assert(uint32_t(t)==tok.n);return R::eOk;}
+static R tag(const sl::FrameToken& t,const sl::ViewportHandle&,const sl::ResourceTag* a,uint32_t n,sl::CommandBuffer* c){++calls;tagCount=n;assert(c&&uint32_t(t)==tok.n&&a[0].extent.width==2560&&a[1].extent.width==3840&&a[3].type==sl::kBufferTypeMotionVectors);for(uint32_t i=0;i<n;i++)assert(a[i].resource->state==0&&a[i].resource->native);return R::eOk;}
+static R evaluate(sl::Feature feature,const sl::FrameToken& t,const sl::BaseStructure**,uint32_t n,sl::CommandBuffer*){++calls;++evals;assert(feature==sl::kFeatureDLSS&&uint32_t(t)==tok.n&&n==1);return failEval?R::eErrorNGXFailed:R::eOk;}
+static R freeR(sl::Feature,const sl::ViewportHandle&){++calls;return R::eOk;}
+static int handles[6];
+static Frame frame(){Frame f;f.color={&handles[0],2560,1440,1};f.output={&handles[1],3840,2160,1};f.depth={&handles[2],2560,1440,1};f.motion={&handles[3],2560,1440,1};f.exposure={&handles[4],1,1,1};f.context=&handles[5];f.semanticsVerified=f.resolutionSeparated=f.stateRestoreReady=f.hudSeparate=true;f.colorHDR=true;f.autoExposure=false;auto& c=f.constants;for(auto m:{&c.cameraViewToClip,&c.clipToCameraView,&c.clipToPrevClip,&c.prevClipToClip})for(unsigned i=0;i<4;i++)(*m)[i]={float(i==0),float(i==1),float(i==2),float(i==3)};c.jitterOffset={0.25f,-0.25f};c.mvecScale={1,1};c.cameraPos={0,0,0};c.cameraUp={0,1,0};c.cameraRight={1,0,0};c.cameraFwd={0,0,1};c.cameraNear=.1f;c.cameraFar=1000;c.cameraFOV=1;c.cameraAspectRatio=16.f/9;c.depthInverted=sl::Boolean::eFalse;c.cameraMotionIncluded=sl::Boolean::eTrue;c.motionVectors3D=sl::Boolean::eFalse;c.reset=sl::Boolean::eTrue;return f;}
+#include "session.hpp"
+#include <string>
+static std::string trace; static bool failSupport=false, failSave=false, failPublish=false, failFree=false;
+static R init(const sl::Preferences& p,uint64_t version){trace+='I';assert(version==sl::kSDKVersion&&p.numPathsToPlugins==1);return R::eOk;}
+static R shutdownSDK(){trace+='X';return R::eOk;}
+static R device(void* p){trace+='D';assert(p);return R::eOk;}
+static R supported(sl::Feature f,const sl::AdapterInfo& i){trace+='S';assert(f==sl::kFeatureDLSS&&i.deviceLUIDSizeInBytes==8);return failSupport?R::eErrorAdapterNotSupported:R::eOk;}
+static R upgrade(void** p){trace+='U';assert(*p);*p=&handles[1];return R::eOk;}
+static R feature(sl::Feature f,const char* name,void*& ptr){trace+='F';assert(f==sl::kFeatureDLSS);std::string n(name);if(n=="slDLSSGetOptimalSettings")ptr=reinterpret_cast<void*>(optimal);else if(n=="slDLSSSetOptions")ptr=reinterpret_cast<void*>(opts);else return R::eErrorFeatureMissing;return R::eOk;}
+static R trackedEvaluate(sl::Feature f,const sl::FrameToken& t,const sl::BaseStructure** s,uint32_t n,sl::CommandBuffer* c){trace+='E';return evaluate(f,t,s,n,c);}
+static R trackedFree(sl::Feature f,const sl::ViewportHandle& v){trace+='R';return failFree?R::eErrorInvalidState:freeR(f,v);}
+static bool save(void*) noexcept{trace+='A';return !failSave;}
+static void restore(void*) noexcept{trace+='B';}
+static bool publish(void*) noexcept{trace+='P';return !failPublish;}
+static void native(void*) noexcept{trace+='N';}
+static SessionApi sessionApi(){SessionApi a{};a.core.init=init;a.core.shutdown=shutdownSDK;a.core.device=device;a.core.supported=supported;a.core.upgrade=upgrade;a.feature=feature;a.core.token=token;a.core.constants=constants;a.core.tag=tag;a.core.evaluate=trackedEvaluate;a.core.freeResources=trackedFree;return a;}
+static const wchar_t* path[]={L"trusted-sdk"}; static uint8_t luid[8]={};
+static sl::AdapterInfo info(){sl::AdapterInfo i{};i.deviceLUID=luid;i.deviceLUIDSizeInBytes=8;return i;}
+static void setup(Session& s){assert(s.start(path,1,1,nullptr,true).outcome==Outcome::ready);assert(s.bindDevice(&handles[0],info()).outcome==Outcome::ready);Presentation p{&handles[0]};assert(s.bindPresentation(p,true).outcome==Outcome::ready&&p.upgraded&&p.interface==&handles[1]);assert(s.prepare(true,false,1).outcome==Outcome::ready);assert(trace=="IDSUFF");trace.clear();}
+int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto f=frame();
+    {Session s(sessionApi(),cfg);assert(s.start(path,1,1,nullptr,true).outcome==Outcome::disabled);assert(s.render(f,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();}
+    cfg.enabled=true;
+    {Session s(sessionApi(),cfg);assert(s.start(path,1,1,nullptr,false).outcome==Outcome::api_failure&&trace.empty());assert(s.shutdown().outcome==Outcome::ready&&trace.empty());}
+    {Session s(sessionApi(),cfg);assert(s.start(path,1,1,nullptr,true).outcome==Outcome::ready);failSupport=true;assert(s.bindDevice(&handles[0],info()).result==R::eErrorAdapterNotSupported);assert(s.render(f,hooks).outcome==Outcome::disabled);assert(s.shutdown().outcome==Outcome::ready&&trace=="IDSNX");trace.clear();failSupport=false;}
+    {Session s(sessionApi(),cfg);setup(s);auto bad=f;bad.semanticsVerified=false;assert(s.render(bad,hooks).outcome==Outcome::missing_evidence&&trace=="N");trace.clear();auto noReset=f;noReset.constants.reset=sl::Boolean::eFalse;assert(s.render(noReset,hooks).outcome==Outcome::api_failure&&trace=="N");trace.clear();failSave=true;assert(s.render(f,hooks).outcome==Outcome::api_failure&&trace=="AN");trace.clear();failSave=false;assert(s.render(f,hooks).outcome==Outcome::rendered&&trace=="AEBP");trace.clear();f.index=1;failEval=true;assert(s.render(f,hooks).result==R::eErrorNGXFailed&&trace=="AEBN");trace.clear();failEval=false;f.index=2;assert(s.render(f,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();failFree=true;assert(s.shutdown().outcome==Outcome::api_failure&&trace=="R");trace.clear();failFree=false;assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();}
+    {Session s(sessionApi(),cfg);setup(s);failPublish=true;assert(s.render(f,hooks).outcome==Outcome::api_failure&&trace=="AEBPN");trace.clear();failPublish=false;assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");}
+    std::cout<<"PASS session: lifecycle, disabled mode, GPU support, callback ordering, native fallback, failed release retry. MOCK ONLY\n";
+}

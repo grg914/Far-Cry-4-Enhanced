@@ -1,0 +1,9 @@
+PASS: disabled, OTA off, K/M options, semantic gate, MSAA rejection, alias rejection, constants, resolution gate, exposure, frame sequencing, error propagation, resource release, autoexposure. Mock only; no GPU.
+Internal ctest changing into directory: /mnt/data/fc4-dlss-dev-work/cmake-build
+Test project /mnt/data/fc4-dlss-dev-work/cmake-build
+    Start 1: streamline_mock
+1/1 Test #1: streamline_mock ..................   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.00 sec

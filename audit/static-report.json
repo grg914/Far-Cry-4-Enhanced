@@ -1,0 +1,438 @@
+{
+  "txaa_sha256": "6294d6526860737890b1688eeadb428af0660e256ea76978f0e26a6bed2b83ee",
+  "shaders": [
+    {
+      "file_offset": "0xea00",
+      "size": 1084,
+      "stage": "vertex",
+      "constant_buffers": 1,
+      "bindings": [
+        {
+          "name": "cb0",
+          "type": 0,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 0,
+          "count": 1
+        }
+      ],
+      "sha256": "b5999eb68620a6def25889b0d30c195ac2ba4add1337387a7162378965fabd46"
+    },
+    {
+      "file_offset": "0xee40",
+      "size": 540,
+      "stage": "pixel",
+      "constant_buffers": 0,
+      "bindings": [],
+      "sha256": "02c2635b7292536a48de2a758abe99a35ef460581d82700ebe00f587343e29be"
+    },
+    {
+      "file_offset": "0xf060",
+      "size": 540,
+      "stage": "pixel",
+      "constant_buffers": 0,
+      "bindings": [],
+      "sha256": "90f95ea2ee8a950f72e6426c44e5b6abcb5908a80c1b5b891e8fdddc1466dd62"
+    },
+    {
+      "file_offset": "0xf280",
+      "size": 608,
+      "stage": "pixel",
+      "constant_buffers": 0,
+      "bindings": [],
+      "sha256": "8bcd9d034afadc64427154eb21cac41c9b97da6095bf74489eb6dc07bd8d8f8f"
+    },
+    {
+      "file_offset": "0xf4e0",
+      "size": 608,
+      "stage": "pixel",
+      "constant_buffers": 0,
+      "bindings": [],
+      "sha256": "67aea2071a0f90e9342912d18d6420a8dab7f794c6e0da62d701f98d15078580"
+    },
+    {
+      "file_offset": "0xf740",
+      "size": 1804,
+      "stage": "pixel",
+      "constant_buffers": 1,
+      "bindings": [
+        {
+          "name": "smpl1",
+          "type": 3,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 1,
+          "count": 1
+        },
+        {
+          "name": "tex1",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 4,
+          "samples": 4294967295,
+          "slot": 1,
+          "count": 1
+        },
+        {
+          "name": "cb0",
+          "type": 0,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 0,
+          "count": 1
+        }
+      ],
+      "sha256": "82df0b222695cd05304db2cfe9d76dda68228b68fc0db99bec930e6b29725a27"
+    },
+    {
+      "file_offset": "0xfe50",
+      "size": 732,
+      "stage": "pixel",
+      "constant_buffers": 0,
+      "bindings": [
+        {
+          "name": "smpl1",
+          "type": 3,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 1,
+          "count": 1
+        },
+        {
+          "name": "tex1",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 4,
+          "samples": 4294967295,
+          "slot": 1,
+          "count": 1
+        }
+      ],
+      "sha256": "8c011b632a9c3e4239f7b4ada68e92cd62307e14bdaa0f1de9ce39b9b90d1b2a"
+    },
+    {
+      "file_offset": "0x10130",
+      "size": 800,
+      "stage": "pixel",
+      "constant_buffers": 0,
+      "bindings": [
+        {
+          "name": "tex0",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 6,
+          "samples": 2,
+          "slot": 0,
+          "count": 1
+        }
+      ],
+      "sha256": "9b009d2983a436dc96e0193cbaa7f4723066e62937e37139654c8734d24356e6"
+    },
+    {
+      "file_offset": "0x10450",
+      "size": 944,
+      "stage": "pixel",
+      "constant_buffers": 0,
+      "bindings": [
+        {
+          "name": "tex0",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 6,
+          "samples": 4,
+          "slot": 0,
+          "count": 1
+        }
+      ],
+      "sha256": "92aec1f114a6f54785821e9dae8caff0e531ca5bb2cf7f6e718fd4e9e55b055b"
+    },
+    {
+      "file_offset": "0x10800",
+      "size": 2388,
+      "stage": "pixel",
+      "constant_buffers": 1,
+      "bindings": [
+        {
+          "name": "smpl1",
+          "type": 3,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 1,
+          "count": 1
+        },
+        {
+          "name": "smpl2",
+          "type": 3,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 2,
+          "count": 1
+        },
+        {
+          "name": "tex0",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 6,
+          "samples": 2,
+          "slot": 0,
+          "count": 1
+        },
+        {
+          "name": "tex1",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 4,
+          "samples": 4294967295,
+          "slot": 1,
+          "count": 1
+        },
+        {
+          "name": "tex2",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 4,
+          "samples": 4294967295,
+          "slot": 2,
+          "count": 1
+        },
+        {
+          "name": "cb0",
+          "type": 0,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 0,
+          "count": 1
+        }
+      ],
+      "sha256": "3ab3b4ccd9fff8def5bac829cfa75788ee6c1d5e63a9625b31fd9db943e75962"
+    },
+    {
+      "file_offset": "0x11160",
+      "size": 2532,
+      "stage": "pixel",
+      "constant_buffers": 1,
+      "bindings": [
+        {
+          "name": "smpl1",
+          "type": 3,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 1,
+          "count": 1
+        },
+        {
+          "name": "smpl2",
+          "type": 3,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 2,
+          "count": 1
+        },
+        {
+          "name": "tex0",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 6,
+          "samples": 4,
+          "slot": 0,
+          "count": 1
+        },
+        {
+          "name": "tex1",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 4,
+          "samples": 4294967295,
+          "slot": 1,
+          "count": 1
+        },
+        {
+          "name": "tex2",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 4,
+          "samples": 4294967295,
+          "slot": 2,
+          "count": 1
+        },
+        {
+          "name": "cb0",
+          "type": 0,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 0,
+          "count": 1
+        }
+      ],
+      "sha256": "ecd4f1ac372ef5105a9722de3950fc18347e011dae5dc4945c78b7756f90620a"
+    },
+    {
+      "file_offset": "0x11b50",
+      "size": 1268,
+      "stage": "pixel",
+      "constant_buffers": 0,
+      "bindings": [
+        {
+          "name": "smpl1",
+          "type": 3,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 1,
+          "count": 1
+        },
+        {
+          "name": "smpl2",
+          "type": 3,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 2,
+          "count": 1
+        },
+        {
+          "name": "tex0",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 6,
+          "samples": 2,
+          "slot": 0,
+          "count": 1
+        },
+        {
+          "name": "tex1",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 4,
+          "samples": 4294967295,
+          "slot": 1,
+          "count": 1
+        },
+        {
+          "name": "tex2",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 4,
+          "samples": 4294967295,
+          "slot": 2,
+          "count": 1
+        }
+      ],
+      "sha256": "af4cd71de72d1fe316abd306930399a65ca29d51497e32e428de565d09be1a00"
+    },
+    {
+      "file_offset": "0x12050",
+      "size": 1412,
+      "stage": "pixel",
+      "constant_buffers": 0,
+      "bindings": [
+        {
+          "name": "smpl1",
+          "type": 3,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 1,
+          "count": 1
+        },
+        {
+          "name": "smpl2",
+          "type": 3,
+          "return_type": 0,
+          "dimension": 0,
+          "samples": 0,
+          "slot": 2,
+          "count": 1
+        },
+        {
+          "name": "tex0",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 6,
+          "samples": 4,
+          "slot": 0,
+          "count": 1
+        },
+        {
+          "name": "tex1",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 4,
+          "samples": 4294967295,
+          "slot": 1,
+          "count": 1
+        },
+        {
+          "name": "tex2",
+          "type": 2,
+          "return_type": 5,
+          "dimension": 4,
+          "samples": 4294967295,
+          "slot": 2,
+          "count": 1
+        }
+      ],
+      "sha256": "f42eecb8844eab51dd06d2a11288dcfa243a890cf47474be8f44deee90783ba2"
+    }
+  ],
+  "sdk": {
+    "nvngx_dlss.dll": {
+      "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+      "size": 58956912,
+      "path": "bin/x64/nvngx_dlss.dll"
+    },
+    "sl.common.dll": {
+      "sha256": "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75",
+      "size": 843904,
+      "path": "bin/x64/sl.common.dll"
+    },
+    "sl.dlss.dll": {
+      "sha256": "18871eea87c90345da97d8109faa81ea7d5840e8d99b51b55b0e46cfa177f84e",
+      "size": 422016,
+      "path": "bin/x64/sl.dlss.dll"
+    },
+    "sl.interposer.dll": {
+      "sha256": "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf",
+      "size": 652928,
+      "path": "bin/x64/sl.interposer.dll"
+    }
+  },
+  "runtime": {
+    "nvngx_dlss.dll": {
+      "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+      "size": 58956912,
+      "path": "Nouveau dossier/nvngx_dlss.dll"
+    },
+    "sl.common.dll": {
+      "sha256": "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75",
+      "size": 843904,
+      "path": "Nouveau dossier/sl.common.dll"
+    },
+    "sl.dlss.dll": {
+      "sha256": "18871eea87c90345da97d8109faa81ea7d5840e8d99b51b55b0e46cfa177f84e",
+      "size": 422016,
+      "path": "Nouveau dossier/sl.dlss.dll"
+    },
+    "sl.interposer.dll": {
+      "sha256": "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf",
+      "size": 652928,
+      "path": "Nouveau dossier/sl.interposer.dll"
+    }
+  },
+  "matching": {
+    "nvngx_dlss.dll": true,
+    "sl.common.dll": true,
+    "sl.dlss.dll": true,
+    "sl.interposer.dll": true
+  }
+}

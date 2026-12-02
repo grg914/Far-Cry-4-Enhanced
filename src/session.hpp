@@ -1,0 +1,33 @@
+#pragma once
+#include "adapter.hpp"
+#include <memory>
+namespace fc4 {
+// Single render-thread owner. Caller owns trusted SDK module, device, swapchain and plugin paths.
+// No injection, dynamic loading or game-specific assumptions in this class.
+struct SessionApi { Api core; PFun_slGetFeatureFunction* feature{}; };
+enum class Phase { idle, initialized, device_bound, presentation_bound, prepared, failed, stopped };
+struct Presentation { void* interface{}; bool upgraded{}; }; // caller owns COM reference
+struct FrameHooks {
+    void* user{};
+    bool (*save)(void*) noexcept{};
+    void (*restore)(void*) noexcept{};
+    bool (*publish)(void*) noexcept{}; // only after success, output must be isolated until this point
+    void (*native)(void*) noexcept{}; // original native path, including any required upscaling
+};
+class Session {
+    SessionApi api_; Config cfg_; Phase phase_{Phase::idle}; bool initialized_{}; bool historyResetRequired_{true};
+    std::unique_ptr<Adapter> adapter_;
+    Reply reject(sl::Result r,const char* stage) noexcept;
+public:
+    Session(SessionApi api,Config cfg):api_(api),cfg_(cfg){}
+    Session(const Session&)=delete; Session& operator=(const Session&)=delete;
+    // Explicit shutdown is required on owning thread before unloading SDK or releasing device.
+    Reply start(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,bool beforeGraphics);
+    Reply bindDevice(void* device,const sl::AdapterInfo& info);
+    Reply bindPresentation(Presentation& swapchain,bool beforeFirstUse);
+    Reply prepare(bool hdr,bool autoExposure,float preExposure);
+    Reply render(const Frame&,const FrameHooks&);
+    Reply shutdown();
+    Phase phase() const noexcept{return phase_;}
+};
+}

@@ -1,0 +1,24 @@
+[
+  {
+    "archive": "patch.fat",
+    "stats": {
+      "entries": 73052,
+      "decoded": 73052,
+      "decoded_bytes": 2715283565
+    },
+    "errors": [],
+    "shader_resources": [],
+    "string_hints": []
+  },
+  {
+    "archive": "patch_hd.fat",
+    "stats": {
+      "entries": 166,
+      "decoded": 166,
+      "decoded_bytes": 104119200
+    },
+    "errors": [],
+    "shader_resources": [],
+    "string_hints": []
+  }
+]

@@ -1,0 +1,17 @@
+{
+  "native": {
+    "resources": 524,
+    "sha256": {
+      "fat": "53af81005599651591c6bc285cd08adb424abdae4e4d2bf6b81eaae069b24dc4",
+      "dat": "684ab525ab1eadb80a5187f686a80b970c94b50bfab0c7aacd228d72ca01f070"
+    },
+    "modules": [
+      "base",
+      "graphics",
+      "weapons"
+    ]
+  },
+  "warning": "Cross-archive compatibility and functional conflicts not validated; no installation performed.",
+  "golden_count": 2
+}
+Actual inputs: staging only, original game unchanged.

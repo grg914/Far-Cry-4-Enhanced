@@ -1,0 +1,12 @@
+Internal ctest changing into directory: /tmp/fc4v4-asan
+Test project /tmp/fc4v4-asan
+    Start 1: streamline_mock
+1/3 Test #1: streamline_mock ..................   Passed    0.01 sec
+    Start 2: session_mock
+2/3 Test #2: session_mock .....................   Passed    0.01 sec
+    Start 3: temporal_math
+3/3 Test #3: temporal_math ....................   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 3
+
+Total Test time (real) =   0.03 sec

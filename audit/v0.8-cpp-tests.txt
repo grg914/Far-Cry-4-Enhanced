@@ -1,0 +1,18 @@
+Internal ctest changing into directory: /tmp/fc4v08-build
+Test project /tmp/fc4v08-build
+    Start 1: streamline_mock
+1/6 Test #1: streamline_mock ..................   Passed    0.00 sec
+    Start 2: session_mock
+2/6 Test #2: session_mock .....................   Passed    0.00 sec
+    Start 3: temporal_math
+3/6 Test #3: temporal_math ....................   Passed    0.00 sec
+    Start 4: txaa_evidence
+4/6 Test #4: txaa_evidence ....................   Passed    0.00 sec
+    Start 5: hdr_math
+5/6 Test #5: hdr_math .........................   Passed    0.00 sec
+    Start 6: temporal_registry
+6/6 Test #6: temporal_registry ................   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 6
+
+Total Test time (real) =   0.02 sec

@@ -1,0 +1,10 @@
+test_bad (__main__.Tests.test_bad) ... ok
+test_defaults (__main__.Tests.test_defaults) ... ok
+test_menu_generator (__main__.Tests.test_menu_generator) ... ok
+test_plan (__main__.Tests.test_plan) ... ok
+test_stage (__main__.Tests.test_stage) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 1.292s
+
+OK

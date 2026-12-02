@@ -1,0 +1,63 @@
+#include "session.hpp"
+namespace fc4 {
+namespace { using R=sl::Result; Reply error(R r,const char* s){return {Outcome::api_failure,r,s};} }
+Reply Session::reject(R r,const char* s) noexcept{phase_=Phase::failed;return error(r,s);}
+Reply Session::start(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,bool beforeGraphics){
+    if(!cfg_.enabled)return {Outcome::disabled};
+    if(phase_!=Phase::idle)return error(R::eErrorInvalidState,"start phase");
+    if(!beforeGraphics||!appId||!count||!paths||!api_.core.init||!api_.core.shutdown||!api_.core.device||!api_.core.supported||!api_.core.upgrade||!api_.feature)return reject(R::eErrorInvalidParameter,"init prerequisites");
+    for(uint32_t i=0;i<count;++i)if(!paths[i]||!*paths[i])return reject(R::eErrorInvalidParameter,"plugin path");
+    auto p=preferences(paths,count,appId,projectId);
+    auto r=api_.core.init(p,sl::kSDKVersion);
+    if(r!=R::eOk)return reject(r,"slInit");
+    initialized_=true; phase_=Phase::initialized;return {Outcome::ready};
+}
+Reply Session::bindDevice(void* device,const sl::AdapterInfo& info){
+    if(phase_!=Phase::initialized)return error(R::eErrorInvalidState,"device phase");
+    if(!device||!info.deviceLUID||info.deviceLUIDSizeInBytes!=8||info.vkPhysicalDevice)return reject(R::eErrorInvalidParameter,"D3D adapter LUID");
+    auto r=api_.core.device(device);if(r!=R::eOk)return reject(r,"slSetD3DDevice");
+    r=api_.core.supported(sl::kFeatureDLSS,info);if(r!=R::eOk)return reject(r,"slIsFeatureSupported");
+    phase_=Phase::device_bound;return {Outcome::ready};
+}
+Reply Session::bindPresentation(Presentation& p,bool beforeFirstUse){
+    if(phase_!=Phase::device_bound)return error(R::eErrorInvalidState,"presentation phase");
+    if(!p.interface||p.upgraded||!beforeFirstUse)return reject(R::eErrorInvalidParameter,"swapchain prerequisites");
+    // In/out pointer must be returned to caller; SDK defines COM ownership. Never substitute guessed proxy.
+    auto r=api_.core.upgrade(&p.interface);if(r!=R::eOk)return reject(r,"slUpgradeInterface");
+    if(!p.interface)return reject(R::eErrorInvalidState,"null upgraded swapchain");
+    p.upgraded=true;phase_=Phase::presentation_bound;return {Outcome::ready};
+}
+Reply Session::prepare(bool hdr,bool autoExposure,float preExposure){
+    if(phase_!=Phase::presentation_bound)return error(R::eErrorInvalidState,"prepare phase");
+    void* ptr=nullptr; auto r=api_.feature(sl::kFeatureDLSS,"slDLSSGetOptimalSettings",ptr);
+    if(r!=R::eOk||!ptr)return reject(r==R::eOk?R::eErrorMissingOrInvalidAPI:r,"optimal export");
+    api_.core.optimal=reinterpret_cast<PFun_slDLSSGetOptimalSettings*>(ptr);
+    ptr=nullptr;r=api_.feature(sl::kFeatureDLSS,"slDLSSSetOptions",ptr);
+    if(r!=R::eOk||!ptr)return reject(r==R::eOk?R::eErrorMissingOrInvalidAPI:r,"options export");
+    api_.core.options=reinterpret_cast<PFun_slDLSSSetOptions*>(ptr);
+    adapter_=std::make_unique<Adapter>(api_.core,cfg_);
+    auto reply=adapter_->prepare(hdr,autoExposure,preExposure);
+    if(reply.outcome!=Outcome::ready){phase_=Phase::failed;return reply;}
+    phase_=Phase::prepared;return reply;
+}
+Reply Session::render(const Frame& f,const FrameHooks& h){
+    if(!h.native)return error(R::eErrorInvalidParameter,"native fallback missing");
+    auto fallback=[&](Reply r){historyResetRequired_=true;h.native(h.user);return r;};
+    if(phase_!=Phase::prepared||!adapter_)return fallback({Outcome::disabled});
+    if(!h.save||!h.restore||!h.publish)return fallback(error(R::eErrorInvalidParameter,"frame callbacks"));
+    auto v=validate(cfg_,f,adapter_->settings());if(v.outcome!=Outcome::ready)return fallback(v);
+    if(historyResetRequired_&&f.constants.reset!=sl::Boolean::eTrue)return fallback(error(R::eErrorInvalidParameter,"temporal history reset required"));
+    if(!h.save(h.user))return fallback(error(R::eErrorInvalidState,"state save failed"));
+    Reply r=adapter_->evaluate(f);
+    h.restore(h.user);
+    if(r.outcome!=Outcome::rendered){phase_=Phase::failed;return fallback(r);}
+    if(!h.publish(h.user)){phase_=Phase::failed;return fallback(error(R::eErrorInvalidState,"publish failed"));}
+    historyResetRequired_=false;return r;
+}
+Reply Session::shutdown(){
+    if(phase_==Phase::stopped)return {Outcome::disabled};
+    if(adapter_){auto r=adapter_->release();if(r.outcome==Outcome::api_failure)return reject(r.result,"free resources before shutdown");adapter_.reset();}
+    if(initialized_){auto r=api_.core.shutdown();if(r!=R::eOk)return reject(r,"slShutdown");initialized_=false;}
+    phase_=Phase::stopped;return {Outcome::ready};
+}
+}

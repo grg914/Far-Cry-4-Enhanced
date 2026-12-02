@@ -1,0 +1,226 @@
+[
+  {
+    "key": "bc2fe2aff57a51d3",
+    "sha256": "0512721bb227d75f92113cc1cd2f873ff268d2fc6a7dbe6adc2f60f6b63cd696",
+    "buffer": "CTemporalEffectsProvider",
+    "size": 112,
+    "variables": [
+      {
+        "name": "_CurrentToPrevMatrix",
+        "offset": 0,
+        "size": 64
+      },
+      {
+        "name": "_JitterParameters",
+        "offset": 64,
+        "size": 16
+      },
+      {
+        "name": "_SceneTextureSize",
+        "offset": 80,
+        "size": 16
+      },
+      {
+        "name": "_TemporalParameters",
+        "offset": 96,
+        "size": 16
+      }
+    ]
+  },
+  {
+    "key": "bc2fe2affe3a5eef",
+    "sha256": "21d081374b910245d344ae73766d68ec9b1c9e7a451f04bca5384fe56b6a8032",
+    "buffer": "CTemporalEffectsProvider",
+    "size": 112,
+    "variables": [
+      {
+        "name": "_CurrentToPrevMatrix",
+        "offset": 0,
+        "size": 64
+      },
+      {
+        "name": "_JitterParameters",
+        "offset": 64,
+        "size": 16
+      },
+      {
+        "name": "_SceneTextureSize",
+        "offset": 80,
+        "size": 16
+      },
+      {
+        "name": "_TemporalParameters",
+        "offset": 96,
+        "size": 16
+      }
+    ]
+  },
+  {
+    "key": "bc2fe2affd5a5c65",
+    "sha256": "2d563582d3247709f48fd78e816e517a0b259b7873b46d1c83b96dac9b30a258",
+    "buffer": "CTemporalEffectsProvider",
+    "size": 112,
+    "variables": [
+      {
+        "name": "_CurrentToPrevMatrix",
+        "offset": 0,
+        "size": 64
+      },
+      {
+        "name": "_JitterParameters",
+        "offset": 64,
+        "size": 16
+      },
+      {
+        "name": "_SceneTextureSize",
+        "offset": 80,
+        "size": 16
+      },
+      {
+        "name": "_TemporalParameters",
+        "offset": 96,
+        "size": 16
+      }
+    ]
+  },
+  {
+    "key": "bc2fe2affcea5d20",
+    "sha256": "87e4cd8613c2497c66f96423b45877ec36f006f562a346cfcc28f301d9136151",
+    "buffer": "CTemporalEffectsProvider",
+    "size": 112,
+    "variables": [
+      {
+        "name": "_CurrentToPrevMatrix",
+        "offset": 0,
+        "size": 64
+      },
+      {
+        "name": "_JitterParameters",
+        "offset": 64,
+        "size": 16
+      },
+      {
+        "name": "_SceneTextureSize",
+        "offset": 80,
+        "size": 16
+      },
+      {
+        "name": "_TemporalParameters",
+        "offset": 96,
+        "size": 16
+      }
+    ]
+  },
+  {
+    "key": "bc2fe2affb9a5971",
+    "sha256": "ab6ab73c821bb60b0f36fa1e321d161bbb4dbc396b258d09320f87cc15ecc003",
+    "buffer": "CTemporalEffectsProvider",
+    "size": 112,
+    "variables": [
+      {
+        "name": "_CurrentToPrevMatrix",
+        "offset": 0,
+        "size": 64
+      },
+      {
+        "name": "_JitterParameters",
+        "offset": 64,
+        "size": 16
+      },
+      {
+        "name": "_SceneTextureSize",
+        "offset": 80,
+        "size": 16
+      },
+      {
+        "name": "_TemporalParameters",
+        "offset": 96,
+        "size": 16
+      }
+    ]
+  },
+  {
+    "key": "bc2fe2af8ffa1eeb",
+    "sha256": "b60f25447c8075e5ad620a8a7f74c078ebe5cb7e07fc7ac56db3b8b5f7421300",
+    "buffer": "CTemporalEffectsProvider",
+    "size": 112,
+    "variables": [
+      {
+        "name": "_CurrentToPrevMatrix",
+        "offset": 0,
+        "size": 64
+      },
+      {
+        "name": "_JitterParameters",
+        "offset": 64,
+        "size": 16
+      },
+      {
+        "name": "_SceneTextureSize",
+        "offset": 80,
+        "size": 16
+      },
+      {
+        "name": "_TemporalParameters",
+        "offset": 96,
+        "size": 16
+      }
+    ]
+  },
+  {
+    "key": "bc2fe2afff8a5faa",
+    "sha256": "cddc528c8e45987dcf8f421bec698d5cf25cef27035e603ceae07cb227682a5c",
+    "buffer": "CTemporalEffectsProvider",
+    "size": 112,
+    "variables": [
+      {
+        "name": "_CurrentToPrevMatrix",
+        "offset": 0,
+        "size": 64
+      },
+      {
+        "name": "_JitterParameters",
+        "offset": 64,
+        "size": 16
+      },
+      {
+        "name": "_SceneTextureSize",
+        "offset": 80,
+        "size": 16
+      },
+      {
+        "name": "_TemporalParameters",
+        "offset": 96,
+        "size": 16
+      }
+    ]
+  },
+  {
+    "key": "bc2fe2aff4ca5096",
+    "sha256": "fcc8bb7dc1d6e6fb07bdfbaba70d89ae40b09f6a2aadbd030a10f4bcd1c3f975",
+    "buffer": "CTemporalEffectsProvider",
+    "size": 112,
+    "variables": [
+      {
+        "name": "_CurrentToPrevMatrix",
+        "offset": 0,
+        "size": 64
+      },
+      {
+        "name": "_JitterParameters",
+        "offset": 64,
+        "size": 16
+      },
+      {
+        "name": "_SceneTextureSize",
+        "offset": 80,
+        "size": 16
+      },
+      {
+        "name": "_TemporalParameters",
+        "offset": 96,
+        "size": 16
+      }
+    ]
+  }
+]
