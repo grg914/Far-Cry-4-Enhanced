@@ -50,6 +50,24 @@ class CameraSamplesTests(unittest.TestCase):
             self.assertFalse(result["activation_allowed"])
             p.write_text(",".join(EXTENDED_COLUMNS)+"\n"+extended(10,1).replace(",80,2,",",16,2,")+"\n")
             with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
+    def test_scene_geometry_links(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/"report.camera.csv"
+            p.write_text(",".join(COLUMNS)+"\n"+row()+"\n"+row(20,2)+"\n")
+            frame={"presentation_interval":1,"command_ordinal":12,"match":1,
+                   "scene":[160,90],"motion_scene_geometry":"smaller_candidate",
+                   "draw":{"nonempty_submission":True}}
+            frames=[frame,dict(frame,command_ordinal=13,scene=[160,160]),
+                    dict(frame,command_ordinal=14,motion_scene_geometry="multisampled"),
+                    dict(frame,command_ordinal=15,match=2),
+                    dict(frame,command_ordinal=16,draw={"nonempty_submission":False}),
+                    dict(frame,command_ordinal=9),dict(frame,presentation_interval=3)]
+            result=analyze_camera_inventory(p,{"frames":frames})
+            self.assertEqual(len(result["scene_geometry_links"]),1)
+            link=result["scene_geometry_links"][0]
+            self.assertEqual((link["camera_index"],link["observation_index"],link["command_distance"]),(0,0,2))
+            self.assertFalse(link["same_camera_verified"])
+            self.assertFalse(result["activation_allowed"])
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))

@@ -50,6 +50,28 @@ def candidate(m,viewport):
             "center_offset_pixels_candidate":[m[2][0]*viewport[2]/2,-m[2][1]*viewport[3]/2],
             "viewport_aspect_matches":abs((sy/sx)/(viewport[2]/viewport[3])-1)<=.01,
             "projection_coefficients":[sx,sy,A,B]}
+def geometry_links(rows,frames):
+    """Join submitted draws only by observed interval, order and extent.
+    Equal geometry is not evidence that two passes use the same camera."""
+    links=[]
+    for i,c in enumerate(rows):
+        vp=c["viewport"]
+        if c["state"]!=3 or not any(p["viewport_aspect_matches"] for p in c["projection_candidates"]):
+            continue
+        for j in c["nearby_temporal_observations"]:
+            f=frames[j]
+            scene=f.get("scene")
+            draw=f.get("draw")
+            if f.get("match")!=1 or not isinstance(draw,dict) or not draw.get("nonempty_submission"):
+                continue
+            if f.get("motion_scene_geometry") not in ("native_size","smaller_candidate"):
+                continue
+            if not scene or len(scene)!=2 or vp[:4]!=[0,0,*scene]:continue
+            links.append({"camera_index":i,"observation_index":j,
+                          "command_distance":f["command_ordinal"]-c["command_ordinal"],
+                          "scene_extent":scene,"inverse_consistent_candidate":c["inverse_consistent_candidate"],
+                          "same_camera_verified":False})
+    return sorted(links,key=lambda x:(not x["inverse_consistent_candidate"],x["command_distance"],x["camera_index"],x["observation_index"]))
 def analyze_camera_inventory(path,analysis):
     if not path.is_file():return None
     with path.open("rb") as f:raw=f.read(16385)
@@ -125,5 +147,6 @@ def analyze_camera_inventory(path,analysis):
             error=max(abs(u-v) for ar,br in zip(x,y) for u,v in zip(ar,br))
             continuity.append({"first":i,"second":j,"max_element_error":error,"consistent_candidate":error<=1e-5,
                                "engine_frame_identity_verified":False})
-    return {"samples":rows,"relative_jitter_leads":leads,"view_rotation_continuity_leads":continuity,"main_camera_verified":False,
+    return {"samples":rows,"relative_jitter_leads":leads,"view_rotation_continuity_leads":continuity,
+            "scene_geometry_links":geometry_links(rows,analysis["frames"]),"main_camera_verified":False,
             "same_frame_provenance_verified":False,"activation_allowed":False}
