@@ -2,6 +2,7 @@
 #ifdef _WIN32
 #include "d3d11_bridge.hpp"
 #include "session.hpp"
+#include "dunia_conversion.hpp"
 namespace fc4 {
 // All resources and constants must be supplied by a verified host. This is not
 // a shader discovery routine. Output is isolated, caller publishes only on success.
@@ -33,6 +34,8 @@ public:
     // Optional controlled-host scene publication, same-size FP16 copy only.
     // Destination must be independently verified as safe before HUD, not a guessed game target.
     Reply renderTo(Session&,const D3DFrame&,ID3D11Texture2D* destination);
+    Reply renderDuniaTo(Session&,D3DFrame,const DuniaTemporalRaw&,const DuniaConvention&,
+        const CameraTransforms&,const DuniaFrameEvidence&,ID3D11Texture2D* destination);
     bool matches(ID3D11DeviceContext* c) const noexcept;
 };
 }

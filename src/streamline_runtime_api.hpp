@@ -4,6 +4,7 @@
 #include <dxgi.h>
 #include <cstdint>
 #include <sl.h>
+#include "dunia_conversion.hpp"
 #ifdef FC4Streamline_EXPORTS
 #define FC4_SL_API __declspec(dllexport)
 #else
@@ -57,6 +58,15 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlEvaluate(FC4SlHandle*,ID3D11DeviceCont
 // Exact size/format, no scaling, tonemap, UI composition or Present. On failure use native rendering.
 // Destination is not touched if resource validation or DLSS evaluation fails.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlEvaluateTo(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*,ID3D11Texture2D* sceneDestination) noexcept;
+// Explicit evidence-based path: input.constants must be null; generated constants
+// come only from this verified frame evidence. All references remain caller-owned.
+struct FC4SlDuniaEvidence {
+    const fc4::DuniaTemporalRaw* temporal;
+    const fc4::DuniaConvention* convention;
+    const fc4::CameraTransforms* camera;
+    const fc4::DuniaFrameEvidence* frame;
+};
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlEvaluateDuniaTo(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*,const FC4SlDuniaEvidence*,ID3D11Texture2D* sceneDestination) noexcept;
 // Stop SDK first, then release all upgraded interfaces before closing/unloading the host.
 // Caller explicitly attests release by calling FC4SlClose after this sequence.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlShutdown(FC4SlHandle*) noexcept;

@@ -72,6 +72,27 @@ Reply D3DFrameExecutor::renderTo(Session& session,const D3DFrame& f,ID3D11Textur
     if(!destination){session.invalidateHistory();return {Outcome::invalid_resources,sl::Result::eErrorInvalidParameter,"missing scene destination"};}
     return renderImpl(session,f,destination);
 }
+Reply D3DFrameExecutor::renderDuniaTo(Session& session,D3DFrame f,const DuniaTemporalRaw& raw,const DuniaConvention& convention,
+    const CameraTransforms& camera,const DuniaFrameEvidence& evidence,ID3D11Texture2D* destination) {
+    if(!context_||GetCurrentThreadId()!=owner_||active_)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership"};
+    auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
+    sl::DLSSOptimalSettings optimal{};
+    if(!session.preparedSettings(optimal))return reject(Outcome::disabled,"session not prepared");
+    if(!f.semanticsVerified||!f.safeBoundary||!f.resolutionSeparated||!f.hudSeparate)return reject(Outcome::missing_evidence,"host evidence");
+    if(f.index!=evidence.frame)return reject(Outcome::missing_evidence,"Dunia frame index");
+    TextureInfo output;
+    if(!describe(f.output,device_.Get(),Role::output,output)||
+       evidence.renderWidth!=optimal.optimalRenderWidth||evidence.renderHeight!=optimal.optimalRenderHeight||
+       evidence.outputWidth!=output.desc.Width||evidence.outputHeight!=output.desc.Height)
+        return reject(Outcome::invalid_resources,"Dunia frame extent");
+    switch(assembleDuniaFrameConstants(raw,convention,camera,evidence,f.constants)){
+    case TemporalAssembly::ready:break;
+    case TemporalAssembly::missingEvidence:case TemporalAssembly::frameMismatch:return reject(Outcome::missing_evidence,"Dunia temporal evidence");
+    case TemporalAssembly::geometryMismatch:return reject(Outcome::invalid_resources,"Dunia temporal geometry");
+    default:return reject(Outcome::invalid_constants,"Dunia temporal constants");
+    }
+    return renderTo(session,f,destination);
+}
 Reply D3DFrameExecutor::renderImpl(Session& session,const D3DFrame& f,ID3D11Texture2D* destination) {
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
     if(!context_||GetCurrentThreadId()!=owner_||active_)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership"};

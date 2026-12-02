@@ -1,3 +1,9 @@
+# Connected controlled-host DLSS pipeline
+
+See [Dunia frame evidence](docs/dunia-frame-assembly.md), [scene publication](docs/streamline-scene-publication.md) and [DLSS mode lifecycle](docs/streamline-modes.md). The portable evidence-to-SDK path is now connected to D3D11 publication. The game engine binding and RTX validation are still pending; defaults remain native.
+
+---
+
 # Controlled FP16 scene publication update
 
 See [scene publication](docs/streamline-scene-publication.md). Opt-in controlled host, not a game hook.

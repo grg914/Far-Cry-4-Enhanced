@@ -80,7 +80,24 @@ int main(){
     assert(exec.renderTo(session,f,out.Get()).outcome==Outcome::invalid_resources);
     assert(exec.renderTo(session,f,color.Get()).outcome==Outcome::invalid_resources);
     assert(evaluated==0&&tagged==0);checkState();
-    assert(exec.renderTo(session,f,destination.Get()).outcome==Outcome::rendered&&evaluated==1&&tagged==1);checkState();
+    // Exercise the connected Dunia assembly -> SDK -> publication path.
+    DuniaTemporalRaw raw{};for(unsigned i=0;i<4;++i)raw.currentToPrev[i*5]=1;
+    raw.jitter[0]=.25f;raw.jitter[1]=-.25f;raw.sceneSize[0]=64;raw.sceneSize[1]=36;
+    DuniaConvention convention{};convention.storage=MatrixStorage::rowMajor;convention.jitterUnits=JitterUnits::pixels;
+    convention.verified=convention.unjitteredMatrix=convention.jitterYDown=convention.jitterSignMatches=true;
+    CameraTransforms camera{k.cameraViewToClip,k.cameraViewToClip,k.cameraViewToClip,k.cameraViewToClip};
+    DuniaFrameEvidence e{};e.renderWidth=64;e.renderHeight=36;e.outputWidth=96;e.outputHeight=54;
+    e.sceneUnits=SceneSizeUnits::pixels;e.motionUnits=MotionUnits::normalized;
+    e.sceneVerified=e.cameraVerified=e.depthVerified=e.motionVerified=e.sameFrameVerified=true;
+    e.previousMinusCurrent=e.motionYDown=true;e.position=k.cameraPos;e.up=k.cameraUp;e.right=k.cameraRight;e.forward=k.cameraFwd;
+    e.nearPlane=k.cameraNear;e.farPlane=k.cameraFar;e.verticalFov=k.cameraFOV;e.aspect=k.cameraAspectRatio;
+    e.depthInverted=e.motionDilated=e.motionJittered=sl::Boolean::eFalse;e.cameraMotionIncluded=e.reset=sl::Boolean::eTrue;
+    auto stale=e;stale.depthFrame=1;
+    assert(exec.renderDuniaTo(session,f,raw,convention,camera,stale,destination.Get()).outcome==Outcome::missing_evidence);
+    stale=e;stale.renderWidth=63;
+    assert(exec.renderDuniaTo(session,f,raw,convention,camera,stale,destination.Get()).outcome==Outcome::invalid_resources);
+    assert(evaluated==0&&tagged==0);checkState();
+    assert(exec.renderDuniaTo(session,f,raw,convention,camera,e,destination.Get()).outcome==Outcome::rendered&&evaluated==1&&tagged==1);checkState();
     checkPixel(d.Get(),c.Get(),destination.Get(),0x3c00);
     // Controlled host: retire GPU work before releasing viewport resources.
     D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT,0};
