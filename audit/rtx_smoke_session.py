@@ -16,7 +16,7 @@ PINS = {
     "nvngx_dlss.dll": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
 }
 MODES = ("quality_k", "balanced_k", "performance_m")
-PASS = "PASS: sixteen runtime evaluations, resize, motion decode, deferred publication, native fallback/readback and shutdown"
+PASS = "PASS: sixteen runtime evaluations, resize, motion and depth decode, deferred publication, native fallback/readback and shutdown"
 FRAME = re.compile(r"^frame=(\d+) output=(\d+)x(\d+) finite_rgb=yes\b", re.M)
 
 def sha256(path):
@@ -48,6 +48,7 @@ def check_log(path):
                 for i in range(16)]
     return (FRAME.findall(data) == expected and
             re.findall(r"^motion_decode_frame=(\d+) verified_synthetic_readback=yes$", data, re.M) == [str(i) for i in range(8,16)] and
+            re.findall(r"^depth_decode_frame=(\d+) reversed_z=yes verified_synthetic_readback=yes$", data, re.M) == [str(i) for i in range(8,16)] and
             data.splitlines().count(PASS) == 1 and
             "intentional boundary rejection:" in data and
             "cancel deferred: HRESULT=0x00000000" in data and

@@ -33,3 +33,7 @@ The script checks all four SHA-256 pins, records the executable/DLL hashes for t
 ## Encoded-motion hardware path
 
 The moving sequence now renders a known RG8_UNORM synthetic velocity field with integer displacement packed around code 128. FC4SlNormalizeMotion decodes it to RG32F normalized displacement. Before each of frames 8–15, all decoded pixels are read back and compared to the independently known displacement (absolute tolerance 1e-5). The decoded texture is then supplied to the real SDK with unit motion scale. This exercises the actual conversion path in the same host as DLSS and deferred publication. The Python runner requires eight ordered motion_decode_frame records as well as the sixteen image records and updated final PASS. This encoding is a synthetic fixture ONLY, not a Dunia 2 convention. No RTX run has yet been recorded.
+
+## Linear-depth hardware path
+
+The moving sequence also allocates a scalar R32_FLOAT linear view-Z source and converts it via FC4SlProjectDepth to R32_FLOAT device Z. Its camera uses finite reversed Z, with depthInverted set accordingly; the first static sequence retains conventional Z. Each moving frame verifies every projected sample against an independent double-precision reference before passing the texture to the SDK. The runner requires eight ordered depth_decode_frame records in addition to motion and image records. This is a synthetic controlled-host test, not evidence of Dunia's depth convention. Use a complete matched kit, not older executables or runners.

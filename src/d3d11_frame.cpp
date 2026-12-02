@@ -190,7 +190,7 @@ HRESULT D3DFrameExecutor::projectDepth(ID3D11ShaderResourceView* source,ID3D11Te
     const auto& m=decode.projection;
     for(unsigned i=0;i<4;++i){const auto v=m[i];if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z)||!std::isfinite(v.w))return E_INVALIDARG;}
     if(m[0].z!=0||m[1].z!=0||m[0].w!=0||m[1].w!=0||m[2].w!=1||m[3].w!=0||
-       std::abs(m[2].z-A)>1e-6f||std::abs(m[3].z-B)>1e-6f*std::abs(B))return E_INVALIDARG;
+       std::abs(m[2].z-A)>1e-6f*std::abs(A)||std::abs(m[3].z-B)>1e-6f*std::abs(B))return E_INVALIDARG;
     D3D11_SHADER_RESOURCE_VIEW_DESC sv{};source->GetDesc(&sv);
     if(sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||sv.Texture2D.MostDetailedMip||sv.Texture2D.MipLevels!=1)return E_INVALIDARG;
     // Explicit scalar typed view only; no packed depth/stencil or MSAA.

@@ -10,6 +10,7 @@ def good_log():
     return ("\n".join(f"frame={i} output={'1920x1080' if i<8 else '1280x720'} finite_rgb=yes left_R=.25 right_R=1"
                       for i in range(16)) +
             "\n" + "\n".join(f"motion_decode_frame={i} verified_synthetic_readback=yes" for i in range(8,16)) +
+            "\n" + "\n".join(f"depth_decode_frame={i} reversed_z=yes verified_synthetic_readback=yes" for i in range(8,16)) +
             "\nintentional boundary rejection: 0x80004005\ncancel deferred: HRESULT=0x00000000 sl.Result=0\n" + PASS + "\n").encode()
 
 class SmokeSessionTests(unittest.TestCase):

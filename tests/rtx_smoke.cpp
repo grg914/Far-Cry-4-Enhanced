@@ -138,12 +138,13 @@ struct NativeRoute {
         D3D11_VIEWPORT vp{0,0,float(w),float(h),0,1};c->RSSetViewports(1,&vp);
     }
 };
-bool constants(sl::Constants& k,UINT w,UINT h){
+bool constants(sl::Constants& k,UINT w,UINT h,bool reversed){
     const float aspect=float(w)/h,nearPlane=.1f,farPlane=100.f,fov=1.f;
     const float ys=1.f/std::tan(fov/2),xs=ys/aspect,z=farPlane/(farPlane-nearPlane);
     fc4::CameraTransforms camera{};
     camera.viewToClip[0]={xs,0,0,0};camera.viewToClip[1]={0,ys,0,0};
-    camera.viewToClip[2]={0,0,z,1};camera.viewToClip[3]={0,0,-nearPlane*z,0};
+    camera.viewToClip[2]={0,0,reversed?-nearPlane/(farPlane-nearPlane):z,1};
+    camera.viewToClip[3]={0,0,reversed?nearPlane*z:-nearPlane*z,0};
     for(unsigned i=0;i<4;++i)camera.worldToView[i]={float(i==0),float(i==1),float(i==2),float(i==3)};
     camera.previousViewToClip=camera.viewToClip;camera.previousWorldToView=camera.worldToView;
     if(!fc4::cameraMatrices(camera,k))return false;
@@ -152,7 +153,7 @@ bool constants(sl::Constants& k,UINT w,UINT h){
     // Camera is static. Motion belongs to a translating planar surface.
     // No projection jitter is applied.
     k.jitterOffset={0,0};k.mvecScale={1,1};k.cameraPinholeOffset={0,0};
-    k.depthInverted=sl::Boolean::eFalse;k.cameraMotionIncluded=sl::Boolean::eTrue;
+    k.depthInverted=reversed?sl::Boolean::eTrue:sl::Boolean::eFalse;k.cameraMotionIncluded=sl::Boolean::eTrue;
     k.motionVectors3D=k.motionVectorsDilated=k.motionVectorsJittered=k.orthographicProjection=sl::Boolean::eFalse;
     return true;
 }
@@ -171,6 +172,9 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
     // Deliberately encode the known synthetic displacement in UNORM8.
     // Integer pixel offsets fit in signed 8-bit range at this smoke extent.
     ComPtr<ID3D11Texture2D> encoded,normalized,velocityReadback;
+    ComPtr<ID3D11Texture2D> linearDepth,projectedDepth,depthReadback;
+    ComPtr<ID3D11ShaderResourceView> linearDepthSrv;
+    ComPtr<ID3D11RenderTargetView> linearDepthRtv;
     ComPtr<ID3D11ShaderResourceView> encodedSrv;
     ComPtr<ID3D11RenderTargetView> encodedRtv;
     if(moving){
@@ -182,12 +186,20 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
            !step("normalized motion",FC4SlCreateNormalizedMotion(h,normalized.GetAddressOf()),h))return 29;
         normalized->GetDesc(&md);md.Usage=D3D11_USAGE_STAGING;md.BindFlags=0;md.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         if(!step("motion readback allocation",d->CreateTexture2D(&md,nullptr,velocityReadback.GetAddressOf())))return 29;
+        md.Format=DXGI_FORMAT_R32_FLOAT;md.Usage=D3D11_USAGE_DEFAULT;md.CPUAccessFlags=0;
+        md.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;
+        if(!step("linear depth",d->CreateTexture2D(&md,nullptr,linearDepth.GetAddressOf()))||
+           !step("linear depth SRV",d->CreateShaderResourceView(linearDepth.Get(),nullptr,linearDepthSrv.GetAddressOf()))||
+           !step("linear depth RTV",d->CreateRenderTargetView(linearDepth.Get(),nullptr,linearDepthRtv.GetAddressOf()))||
+           !step("projective depth",FC4SlCreateProjectiveDepth(h,projectedDepth.GetAddressOf()),h))return 32;
+        projectedDepth->GetDesc(&md);md.Usage=D3D11_USAGE_STAGING;md.BindFlags=0;md.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        if(!step("depth readback allocation",d->CreateTexture2D(&md,nullptr,depthReadback.GetAddressOf())))return 32;
     }
     NativeRoute native;
     if(moving&&!native.initialize(d,destination.Get(),rw,rh)){std::puts("FAIL: native stand-in creation");return 22;}
     FC4SlHandoffRoute route{native.native.Get(),destination.Get(),native.ps.Get(),3,TRUE,TRUE};
     std::vector<UINT16> pattern(size_t(rw)*rh*4),poison(size_t(w)*oh*4,sentinel);
-    sl::Constants k{};if(!constants(k,w,oh))return 10;
+    sl::Constants k{};if(!constants(k,w,oh,moving))return 10;
     FC4SlFrameInput f{};f.color=t.color;f.output=t.output;f.depth=t.depth;f.motion=t.motion;
     f.constants=&k;f.semanticsVerified=f.resolutionSeparated=f.hudSeparate=f.safeBoundary=f.hdr=f.autoExposure=TRUE;
     f.preExposure=1.f;
@@ -230,7 +242,31 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
             std::printf("motion_decode_frame=%u verified_synthetic_readback=yes\n",first+i);
             f.motion=normalized.Get();
         }
-        c->ClearDepthStencilView(t.depthDsv,D3D11_CLEAR_DEPTH,z,0);
+        if(!moving)c->ClearDepthStencilView(t.depthDsv,D3D11_CLEAR_DEPTH,z,0);
+        else{
+            // Same planar synthetic surface, now supplied as linear view Z.
+            // The second sequence has an independently constructed reversed-Z
+            // projection and resets temporal history after resize.
+            const float linear[4]{2.f,0,0,0};
+            c->ClearRenderTargetView(linearDepthRtv.Get(),linear);
+            FC4SlDepthDecode decode{1.f,0.f,k.cameraNear,k.cameraFar,&k.cameraViewToClip,
+                first+i,first+i,TRUE,TRUE,TRUE,TRUE,TRUE,TRUE};
+            if(!step("project linear depth",FC4SlProjectDepth(h,c,linearDepthSrv.Get(),projectedDepth.Get(),&decode),h))return 33;
+            c->CopyResource(depthReadback.Get(),projectedDepth.Get());
+            if(!waitGpu(d,c))return 16;
+            D3D11_MAPPED_SUBRESOURCE dm{};
+            if(FAILED(c->Map(depthReadback.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&dm)))return 34;
+            const double expected=double(k.cameraNear)/(k.cameraFar-k.cameraNear)*(double(k.cameraFar)/2.-1.);
+            bool valid=true;
+            for(UINT y=0;y<rh&&valid;++y)for(UINT x=0;x<rw;++x){
+                float v;std::memcpy(&v,static_cast<const unsigned char*>(dm.pData)+size_t(y)*dm.RowPitch+x*4,4);
+                if(!std::isfinite(v)||std::abs(v-expected)>1e-5){valid=false;break;}
+            }
+            c->Unmap(depthReadback.Get(),0);
+            if(!valid){std::puts("FAIL: projective depth readback");return 34;}
+            std::printf("depth_decode_frame=%u reversed_z=yes verified_synthetic_readback=yes\n",first+i);
+            f.depth=projectedDepth.Get();
+        }
         c->UpdateSubresource(t.output,0,nullptr,poison.data(),w*8,0);
         c->UpdateSubresource(destination.Get(),0,nullptr,poison.data(),w*8,0);
         f.index=first+i;k.reset=reset?sl::Boolean::eTrue:sl::Boolean::eFalse;
@@ -338,6 +374,6 @@ int wmain(int argc,wchar_t** argv){
     chain.Reset();c.Reset();d.Reset();adapter.Reset();factory.Reset();
     if(window)DestroyWindow(window);
     if(!step("close",FC4SlClose(h))){std::fflush(stdout);ExitProcess(18);}
-    std::puts(rc?"FAIL: hardware smoke did not complete":"PASS: sixteen runtime evaluations, resize, motion decode, deferred publication, native fallback/readback and shutdown");
+    std::puts(rc?"FAIL: hardware smoke did not complete":"PASS: sixteen runtime evaluations, resize, motion and depth decode, deferred publication, native fallback/readback and shutdown");
     return rc;
 }
