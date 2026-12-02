@@ -20,7 +20,11 @@ using Indexed = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,INT);
 Create origCreate{}; Bind origBind{}; Draw origDraw{}; Indexed origIndexed{};
 using CreateChain = HRESULT (STDMETHODCALLTYPE*)(IDXGIFactory*,IUnknown*,DXGI_SWAP_CHAIN_DESC*,IDXGISwapChain**);
 CreateChain origChain{};
-std::array<void*,5> targets{}; unsigned installed{};
+using Present = HRESULT (STDMETHODCALLTYPE*)(IDXGISwapChain*,UINT,UINT);
+Present origPresent{};
+FC4PresentSink presentSink{};
+bool presentWatching{},presentAttempted{};
+std::array<void*,6> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
@@ -119,13 +123,32 @@ HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_S
     }
     return hr;
 }
+HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT flags) noexcept {
+    const auto hr=origPresent(chain,interval,flags);
+    if(hr==S_OK&&!(flags&DXGI_PRESENT_TEST)&&active.load()&&GetCurrentThreadId()==owner&&
+       chain==watchedChain.Get()&&presentWatching&&presentSink)presentSink();
+    return hr;
+}
+bool installPresent() noexcept {
+    if(!presentSink||!watchedChain||presentAttempted||installed>=targets.size())return false;
+    presentAttempted=true;
+    auto v=*reinterpret_cast<void***>(watchedChain.Get());
+    auto target=v[8]; // IDXGISwapChain::Present
+    if(MH_CreateHook(target,reinterpret_cast<void*>(&hookPresent),reinterpret_cast<void**>(&origPresent))!=MH_OK)return false;
+    targets[installed++]=target;
+    if(MH_EnableHook(target)!=MH_OK){
+        if(MH_RemoveHook(target)==MH_OK)--installed;
+        return false;
+    }
+    presentWatching=true;return true;
+}
 // Lifecycle calls require exclusive ownership and no concurrent D3D work.
 bool cleanup() noexcept {
     active=false;
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;constantCapture.reset();watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -136,7 +159,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     initialized=true;device=d;context=c;owner=GetCurrentThreadId();sink=out;gate={};created=0;
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
-    targets={dv[15],cv[9],cv[13],cv[12],nullptr};
+    targets={dv[15],cv[9],cv[13],cv[12],nullptr,nullptr};
     const void* hooks[]{reinterpret_cast<void*>(&hookCreatePixelShader),reinterpret_cast<void*>(&hookPSSetShader),reinterpret_cast<void*>(&hookDraw),reinterpret_cast<void*>(&hookDrawIndexed)};
     void** originals[]{reinterpret_cast<void**>(&origCreate),reinterpret_cast<void**>(&origBind),reinterpret_cast<void**>(&origDraw),reinterpret_cast<void**>(&origIndexed)};
     for(unsigned i=0;i<4;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
@@ -185,7 +208,7 @@ extern "C" BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain* chain) noexcept {
     ComPtr<ID3D11Device> chainDevice;
     if(FAILED(chain->GetDevice(IID_PPV_ARGS(chainDevice.GetAddressOf())))||
        FAILED(chainDevice.As(&actual))||FAILED(device.As(&expected))||actual.Get()!=expected.Get())return FALSE;
-    watchedChain=chain;return TRUE;
+    watchedChain=chain;if(presentSink)installPresent();return TRUE;
 }
 extern "C" BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo* out) noexcept {
     if(!out)return FALSE;
@@ -210,4 +233,12 @@ extern "C" BOOL WINAPI FC4ReadConstants(FC4ConstantSample* out) noexcept {
     if(!out)return FALSE;*out={};
     if(!active.load()||GetCurrentThreadId()!=owner)return FALSE;
     return constantCapture.read(out->bytes,out->sha256)?TRUE:FALSE;
+}
+
+extern "C" BOOL WINAPI FC4EnablePresentObserver(FC4PresentSink callback) noexcept {
+    if(!active.load()||GetCurrentThreadId()!=owner||!callback||presentSink||watchedChain)return FALSE;
+    presentSink=callback;return TRUE;
+}
+extern "C" BOOL WINAPI FC4PresentWatching() noexcept {
+    return active.load()&&GetCurrentThreadId()==owner&&presentWatching?TRUE:FALSE;
 }

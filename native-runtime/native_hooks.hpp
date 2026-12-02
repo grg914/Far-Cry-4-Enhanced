@@ -43,6 +43,12 @@ extern "C" FC4_API BOOL WINAPI FC4ReadSwapChain(FC4SwapInfo*) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain*) noexcept;
 // Lightweight bounded-sample query, without display/HDR discovery.
 extern "C" FC4_API BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo*) noexcept;
+// Explicit controlled host only. Configure before chain creation; callback
+// occurs on owner thread after successful non-test legacy Present. No teardown
+// or reentrant rendering from callback. No Present1 interception.
+using FC4PresentSink = void (WINAPI*)() noexcept;
+extern "C" FC4_API BOOL WINAPI FC4EnablePresentObserver(FC4PresentSink) noexcept;
+extern "C" FC4_API BOOL WINAPI FC4PresentWatching() noexcept;
 // One explicit diagnostic capture, exact audited signature and 112-byte buffer only.
 // Arm before the bounded draw budget is exhausted. Poll outside a draw, owner thread.
 extern "C" FC4_API HRESULT WINAPI FC4ArmConstants() noexcept;

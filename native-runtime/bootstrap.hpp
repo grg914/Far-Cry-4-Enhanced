@@ -12,6 +12,12 @@ enum FC4BridgeState : UINT { FC4Idle=0, FC4Armed=1, FC4Attached=2, FC4AttachFail
 // must occur on the same thread, with no simultaneous D3D work. Do not unload
 // the module while attached or after a failed stop. Not a drop-in d3d11.dll.
 extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgeArm() noexcept;
+// Opt in before device creation. One new report after 32 observations and
+// capture completion, or at deadline successful Presents. No automatic retry.
+// Absolute path, never overwrite. File I/O occurs once on render thread.
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeScheduleReport(const wchar_t* absolutePath,UINT deadline,BOOL captureConstants) noexcept;
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeReportResult() noexcept;
+extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgePresentWatching() noexcept;
 extern "C" FC4_BRIDGE_API BOOL WINAPI FC4BridgeStop() noexcept;
 extern "C" FC4_BRIDGE_API UINT WINAPI FC4BridgeStatus() noexcept;
 extern "C" FC4_BRIDGE_API UINT WINAPI FC4BridgeObservationCount() noexcept;

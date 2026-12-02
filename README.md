@@ -1,3 +1,9 @@
+# v0.22 development update
+
+See [automatic diagnostic report](docs/present-report-v0.22.md). Explicit controlled host, legacy Present only. No game installation or DLSS/HDR activation.
+
+---
+
 # v0.21 development update
 
 See [runtime evidence export](docs/runtime-report-v0.21.md). Controlled-host report and offline analyzer; no game deployment or DLSS/HDR activation.

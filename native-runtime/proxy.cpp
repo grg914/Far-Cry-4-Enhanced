@@ -6,7 +6,14 @@ INIT_ONCE once=INIT_ONCE_STATIC_INIT;
 BOOL CALLBACK configure(PINIT_ONCE,PVOID,PVOID*) noexcept {
     wchar_t v[2]{};
     if(GetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",v,2)==1&&v[0]==L'1')
-        FC4BridgeArm();
+        if(FC4BridgeArm()){
+            wchar_t path[1024]{},capture[2]{};
+            const auto n=GetEnvironmentVariableW(L"FC4_ENHANCED_REPORT",path,1024);
+            if(n&&n<1024){
+                const bool constants=GetEnvironmentVariableW(L"FC4_ENHANCED_CONSTANTS",capture,2)==1&&capture[0]==L'1';
+                FC4BridgeScheduleReport(path,1800,constants?TRUE:FALSE);
+            }
+        }
     return TRUE;
 }
 void configureOnce() noexcept {

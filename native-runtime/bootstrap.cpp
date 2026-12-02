@@ -1,5 +1,6 @@
 #include "bootstrap.hpp"
 #include "report.hpp"
+#include "report_schedule.hpp"
 #include <array>
 #include <atomic>
 #include <cwchar>
@@ -33,11 +34,24 @@ DWORD owner{};
 std::array<FC4FrameEvidence,32> samples{};
 bool factoryWatching{};
 UINT used{};
+fc4native::ReportSchedule schedule;
+wchar_t reportPath[1024]{};
+bool captureRequested{};
+HRESULT reportResult=E_PENDING;
 bool sameThread() noexcept { return owner==GetCurrentThreadId(); }
 void WINAPI record(const FC4Observation* o) noexcept {
     if(o && sameThread() && used<samples.size()){
         auto& sample=samples[used++];sample={};sample.temporal=*o;
         FC4ReadBackBuffer(&sample.backBuffer);
+    }
+}
+void WINAPI afterPresent() noexcept {
+    if(!schedule.pending())return;
+    const auto capture=FC4PollConstants();
+    if(schedule.tick(used,capture==FC4ConstantsArmed||capture==FC4ConstantsPending)){
+        FC4ConstantSample sample{};
+        const bool ready=FC4ReadConstants(&sample)!=FALSE;
+        reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr);
     }
 }
 void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
@@ -51,6 +65,10 @@ void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
     if(!dev||!ctx)return;
     state=FC4Start(dev.Get(),ctx.Get(),record)?FC4Attached:FC4AttachFailed;
     if(state.load()==FC4Attached){
+        if(schedule.pending()){
+            if(captureRequested)FC4ArmConstants();
+            if(!FC4EnablePresentObserver(afterPresent))reportResult=E_FAIL;
+        }
         Microsoft::WRL::ComPtr<IDXGIDevice> dx;
         Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
         Microsoft::WRL::ComPtr<IDXGIFactory> factory;
@@ -63,7 +81,7 @@ void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
 }
 extern "C" BOOL WINAPI FC4BridgeArm() noexcept {
     if(state.load()!=FC4Idle) return FALSE;
-    owner=GetCurrentThreadId();used=0;factoryWatching=false;state=FC4Armed;return TRUE;
+    owner=GetCurrentThreadId();used=0;factoryWatching=false;schedule={};reportPath[0]=0;captureRequested=false;reportResult=E_PENDING;state=FC4Armed;return TRUE;
 }
 extern "C" BOOL WINAPI FC4BridgeStop() noexcept {
     const auto current=state.load();
@@ -114,4 +132,17 @@ extern "C" HRESULT WINAPI FC4BridgeWriteReport(const wchar_t* path) noexcept {
     const auto capture=FC4PollConstants();FC4ConstantSample sample{};
     const bool ready=FC4ReadConstants(&sample)!=FALSE;
     return fc4native::writeDiagnosticReport(path,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr);
+}
+
+extern "C" HRESULT WINAPI FC4BridgeScheduleReport(const wchar_t* path,UINT deadline,BOOL capture) noexcept {
+    if(!sameThread()||state.load()!=FC4Armed||!path)return E_INVALIDARG;
+    const auto len=std::wcslen(path);
+    if(len<4||len>=std::size(reportPath)||path[1]!=L':'||path[2]!=L'\\'||!schedule.arm(deadline))return E_INVALIDARG;
+    std::wmemcpy(reportPath,path,len+1);captureRequested=capture!=FALSE;return S_OK;
+}
+extern "C" HRESULT WINAPI FC4BridgeReportResult() noexcept {
+    return sameThread()?reportResult:E_INVALIDARG;
+}
+extern "C" BOOL WINAPI FC4BridgePresentWatching() noexcept {
+    return sameThread()&&FC4PresentWatching()?TRUE:FALSE;
 }
