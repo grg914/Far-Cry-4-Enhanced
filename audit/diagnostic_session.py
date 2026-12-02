@@ -1,0 +1,166 @@
+"""Experimental diagnostic only. No modification of original game binaries."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import uuid
+from game_preflight import inventory
+
+NAMES = ("FC4Enhanced.dll", "FC4D3D11Bridge.dll", "d3d11.dll")
+RECEIPT = "FC4Enhanced-diagnostic-receipt.json"
+MAX_DLL = 64 * 1024 * 1024
+
+def hash_file(path):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_DLL:
+        raise ValueError(f"invalid file: {path.name}")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def exclusive_write(path, data):
+    with path.open("xb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+def matching_names(folder):
+    return {p.name.casefold() for p in folder.iterdir()}
+
+def load_manifest(kit):
+    data = json.loads((kit/"manifest.json").read_text(encoding="utf-8"))
+    if data.get("schema") != 1 or data.get("diagnostic_only") is not True:
+        raise ValueError("invalid package manifest")
+    hashes = data["files"]
+    if set(hashes) != set(NAMES):
+        raise ValueError("unexpected package files")
+    for name in NAMES:
+        if hash_file(kit/name) != hashes[name]:
+            raise ValueError(f"package hash mismatch: {name}")
+    return hashes
+
+def read_receipt(folder):
+    path = folder/RECEIPT
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
+        raise ValueError("missing or invalid diagnostic receipt")
+    r = json.loads(path.read_text(encoding="utf-8"))
+    if r.get("schema") != 1 or r.get("diagnostic_only") is not True or set(r.get("files", {})) != set(NAMES):
+        raise ValueError("invalid diagnostic receipt")
+    for digest in r["files"].values():
+        if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
+            raise ValueError("invalid digest")
+    return r["files"]
+
+def install(folder, kit, check=inventory):
+    hashes = load_manifest(kit)
+    if matching_names(folder) & {n.casefold() for n in (*NAMES,RECEIPT,"dxgi.dll")}:
+        raise ValueError("existing diagnostic/mod files; nothing overwritten")
+    preflight = check(folder)
+    if not preflight["static_checks_pass"]:
+        raise ValueError("static preflight failed; run game_preflight.py for details")
+    # Record intended hashes before copying. If interrupted, uninstall can
+    # remove complete matching files; partial/changed files are preserved.
+    receipt = json.dumps({"schema":1,"diagnostic_only":True,"files":hashes},indent=2).encode()
+    exclusive_write(folder/RECEIPT,receipt)
+    copied=[]
+    try:
+        for name in NAMES:
+            data=(kit/name).read_bytes()
+            if hashlib.sha256(data).hexdigest()!=hashes[name]:
+                raise ValueError("package changed")
+            exclusive_write(folder/name,data)
+            copied.append(name)
+    except Exception:
+        # Never delete a file created by another process or a changed file.
+        for name in copied:
+            p=folder/name
+            if hash_file(p)==hashes[name]:
+                p.unlink()
+        # Keep receipt for manual recovery if any file remains.
+        raise
+    return hashes
+
+def uninstall(folder):
+    hashes=read_receipt(folder)
+    removed, retained=[],[]
+    for name in reversed(NAMES):
+        p=folder/name
+        if not p.exists() and not p.is_symlink():
+            continue
+        try:
+            if hash_file(p)!=hashes[name]:
+                retained.append(name)
+                continue
+            p.unlink()
+            removed.append(name)
+        except (OSError,ValueError):
+            retained.append(name)
+    if not retained:
+        (folder/RECEIPT).unlink()
+    return {"removed":removed,"retained":retained}
+
+def launch(folder, output, frames, constants):
+    hashes=read_receipt(folder)
+    for name in NAMES:
+        if hash_file(folder/name)!=hashes[name]:
+            raise ValueError("installed files changed; refusing launch")
+    if not 1<=frames<=36000:
+        raise ValueError("frames must be 1..36000")
+    if output.exists() or output.is_symlink() or not output.parent.is_dir():
+        raise ValueError("report path must be new and parent must exist")
+    if len(str(output))>=1024:
+        raise ValueError("report path too long")
+    exe=folder/"FarCry4.exe"
+    # Verify original game identity again without attempting to defeat launchers.
+    from game_preflight import REQUIRED
+    for name in ("FarCry4.exe","FC64.dll"):
+        if hash_file(folder/name)!=REQUIRED[name.lower()]:
+            raise ValueError("game binary changed; refusing launch")
+    env=os.environ.copy()
+    env.update(FC4_ENHANCED_DIAGNOSTICS="1",FC4_ENHANCED_REPORT=str(output),
+               FC4_ENHANCED_REPORT_FRAMES=str(frames),FC4_ENHANCED_CONSTANTS="1" if constants else "0")
+    p=subprocess.Popen([str(exe)],cwd=folder,env=env)
+    code=p.wait()
+    return {"process_exit":code,"report":str(output),"report_exists":output.is_file(),
+            "note":"An official launcher may restart the game without inheriting these variables. Close all game/launcher processes before uninstall."}
+
+def require_closed():
+    # Read-only process inventory. Fail closed if tasklist cannot be queried.
+    import csv
+    result=subprocess.run(["tasklist","/FO","CSV","/NH"],capture_output=True,text=True,check=True)
+    for row in csv.reader(result.stdout.splitlines()):
+        if row and row[0].casefold() in {"farcry4.exe","farcry4_d3d11.exe","ige_wpf64.exe"}:
+            raise ValueError("close Far Cry 4 and its editor first")
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("action",choices=["check","install","run","uninstall"])
+    p.add_argument("bin",type=Path)
+    p.add_argument("--confirm-experimental",action="store_true")
+    p.add_argument("--report",type=Path)
+    p.add_argument("--frames",type=int,default=18000)
+    p.add_argument("--constants",action="store_true")
+    args=p.parse_args()
+    folder=args.bin.resolve(strict=True)
+    if args.action=="check":
+        print(json.dumps(inventory(folder),indent=2));return
+    if os.name!="nt" or not args.confirm_experimental:
+        p.error("Windows only; explicit --confirm-experimental required")
+    require_closed()
+    if args.action=="install":
+        result={"installed":install(folder,Path(__file__).resolve().parent),"diagnostic_only":True}
+    elif args.action=="uninstall":
+        result=uninstall(folder)
+    else:
+        output=(args.report or (Path.cwd()/("fc4-report-"+uuid.uuid4().hex+".json"))).resolve()
+        result=launch(folder,output,args.frames,args.constants)
+    print(json.dumps(result,indent=2))
+    if result.get("retained"):
+        sys.exit(2)
+
+if __name__=="__main__":
+    try:
+        main()
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError) as e:
+        print(f"Diagnostic stopped: {e}",file=sys.stderr)
+        sys.exit(1)

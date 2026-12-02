@@ -1,3 +1,9 @@
+# v0.26 development update
+
+See [experimental reversible diagnostic](docs/diagnostic-session-v0.26.md). Opt-in game trial only; no playable graphics mod. Check CI before using the kit.
+
+---
+
 # v0.25 development update
 
 See [static-import identity correction](docs/static-import-v0.25.md). Fixes the v0.24 test's import thunk check. No game installer.
