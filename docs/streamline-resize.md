@@ -20,3 +20,7 @@ or original assets are required for these development tests.
 
 Reference: NVIDIA Streamline ProgrammingGuideDLSS.md (optimal settings,
 resource release, viewport/frame token consistency).
+
+## Follow-up validation
+
+Initial preparation now verifies the upgraded swapchain's actual single-sample backbuffer against the output dimensions passed to Start, using the same device/extent inspection as FinishResize. A mismatch fails before setting DLSS options; no backbuffer reference is retained. The session fixture clears its previous scenario's trace and tests restoration/native fallback when a mock SDK call throws. The WARP frame test recreates real D3D11 input/output textures across a controlled session resize, checks rejection of stale dimensions and repeated frame tokens, requires history reset, and verifies restored pipeline state. This is synthetic frame validation, not a real swapchain resize or RTX evaluation. The geometry test explicitly retains assertions in Release. No game hook or default activation changes.

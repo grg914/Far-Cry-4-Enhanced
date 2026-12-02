@@ -31,6 +31,19 @@ bool owner(FC4SlHandle* h) noexcept {return h&&h->owner==GetCurrentThreadId();}
 void copySize(FC4SlRenderSize& out,const sl::DLSSOptimalSettings& s) noexcept {
     out={s.optimalRenderWidth,s.optimalRenderHeight,s.renderWidthMin,s.renderHeightMin,s.renderWidthMax,s.renderHeightMax};
 }
+// Inspect the actual backbuffer without retaining a COM reference.
+HRESULT presentationExtent(IDXGISwapChain* chain,ID3D11Device* device,UINT& w,UINT& h) noexcept {
+    w=0;h=0;
+    if(!chain||!device)return E_INVALIDARG;
+    ComPtr<ID3D11Device> d;ComPtr<IUnknown> actual,expected;
+    if(FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf())))||FAILED(d.As(&actual))||
+       FAILED(device->QueryInterface(IID_PPV_ARGS(expected.GetAddressOf())))||actual.Get()!=expected.Get())return E_INVALIDARG;
+    ComPtr<ID3D11Texture2D> buffer;
+    auto hr=chain->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()));if(FAILED(hr))return hr;
+    D3D11_TEXTURE2D_DESC desc{};buffer->GetDesc(&desc);
+    if(!desc.Width||!desc.Height||desc.SampleDesc.Count!=1)return E_INVALIDARG;
+    w=desc.Width;h=desc.Height;return S_OK;
+}
 HRESULT result(FC4SlHandle* h,fc4::Reply r) noexcept {
     h->last=r.result;return r.outcome==fc4::Outcome::ready?S_OK:E_FAIL;
 }
@@ -99,7 +112,11 @@ extern "C" HRESULT WINAPI FC4SlBindPresentation(FC4SlHandle* h,IDXGISwapChain** 
 }
 extern "C" HRESULT WINAPI FC4SlPrepare(FC4SlHandle* h,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {
     if(!out)return E_POINTER;*out={};
-    if(!owner(h)||!h->session)return E_INVALIDARG;
+    if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::presentation_bound)return E_INVALIDARG;
+    UINT w=0,height=0;
+    auto extent= presentationExtent(h->presentationIdentity,h->device.Get(),w,height);
+    if(FAILED(extent))return extent;
+    if(w!=h->width||height!=h->height)return E_INVALIDARG;
     try{
         auto hr=result(h,h->session->prepare(hdr!=FALSE,automatic!=FALSE,exposure));if(FAILED(hr))return hr;
         sl::DLSSOptimalSettings s{};if(!h->session->preparedSettings(s))return E_FAIL;
@@ -114,23 +131,15 @@ extern "C" HRESULT WINAPI FC4SlFinishResize(FC4SlHandle* h,IDXGISwapChain* chain
     if(!out)return E_POINTER;*out={};
     if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::resize_pending||
        !chain||chain!=h->presentationIdentity)return E_INVALIDARG;
-    ComPtr<ID3D11Device> d;ComPtr<IUnknown> actual,expected;
-    if(FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf())))||FAILED(d.As(&actual))||
-       FAILED(h->device.As(&expected))||actual.Get()!=expected.Get())return E_INVALIDARG;
-    D3D11_TEXTURE2D_DESC desc{};
-    {
-        ComPtr<ID3D11Texture2D> buffer;
-        auto hr=chain->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()));
-        if(FAILED(hr))return hr;
-        buffer->GetDesc(&desc);
-    } // do not retain a backbuffer reference across host resize
-    if(!desc.Width||!desc.Height||desc.SampleDesc.Count!=1)return E_INVALIDARG;
+    UINT w=0,height=0;
+    auto extent=presentationExtent(chain,h->device.Get(),w,height);
+    if(FAILED(extent))return extent;
     try{
-        auto hr=result(h,h->session->finishResize(desc.Width,desc.Height,hdr!=FALSE,automatic!=FALSE,exposure));
+        auto hr=result(h,h->session->finishResize(w,height,hdr!=FALSE,automatic!=FALSE,exposure));
         if(FAILED(hr))return hr;
         sl::DLSSOptimalSettings settings{};
         if(!h->session->preparedSettings(settings))return E_FAIL;
-        h->width=desc.Width;h->height=desc.Height;
+        h->width=w;h->height=height;
         copySize(*out,settings);return S_OK;
     }catch(...){return E_FAIL;}
 }

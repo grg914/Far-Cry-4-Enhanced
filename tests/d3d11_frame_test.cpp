@@ -13,7 +13,7 @@ static R shutdown(){return R::eOk;}
 static R device(void*){return R::eOk;}
 static R supported(sl::Feature,const sl::AdapterInfo&){return R::eOk;}
 static R upgrade(void**){return R::eOk;}
-static R optimal(const sl::DLSSOptions&,sl::DLSSOptimalSettings& s){s.optimalRenderWidth=64;s.optimalRenderHeight=36;return R::eOk;}
+static R optimal(const sl::DLSSOptions& o,sl::DLSSOptimalSettings& s){s.optimalRenderWidth=o.outputWidth*2/3;s.optimalRenderHeight=o.outputHeight*2/3;return R::eOk;}
 static R options(const sl::ViewportHandle&,const sl::DLSSOptions&){return R::eOk;}
 static R feature(sl::Feature,const char* name,void*& f){
     if(!std::strcmp(name,"slDLSSGetOptimalSettings"))f=reinterpret_cast<void*>(optimal);
@@ -33,8 +33,8 @@ static R evaluate(sl::Feature f,const sl::FrameToken&,const sl::BaseStructure**,
     return failEval?R::eErrorNGXFailed:R::eOk;
 }
 static R release(sl::Feature,const sl::ViewportHandle&){return R::eOk;}
-static ComPtr<ID3D11Texture2D> texture(ID3D11Device* d,DXGI_FORMAT format){
-    D3D11_TEXTURE2D_DESC desc{};desc.Width=64;desc.Height=36;desc.MipLevels=1;desc.ArraySize=1;
+static ComPtr<ID3D11Texture2D> texture(ID3D11Device* d,DXGI_FORMAT format,UINT w=64,UINT h=36){
+    D3D11_TEXTURE2D_DESC desc{};desc.Width=w;desc.Height=h;desc.MipLevels=1;desc.ArraySize=1;
     desc.Format=format;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     ComPtr<ID3D11Texture2D> t;assert(SUCCEEDED(d->CreateTexture2D(&desc,nullptr,t.GetAddressOf())));return t;
 }
@@ -63,10 +63,34 @@ int main(){
     invalid=f;invalid.motion=color.Get();assert(exec.render(session,invalid).outcome==Outcome::invalid_resources);
     assert(evaluated==0&&tagged==0);checkState();
     assert(exec.render(session,f).outcome==Outcome::rendered&&evaluated==1&&tagged==1);checkState();
-    f.index=1;f.constants.reset=sl::Boolean::eFalse;
-    invalid=f;invalid.semanticsVerified=false;assert(exec.render(session,invalid).outcome==Outcome::missing_evidence);
+    // Controlled host: retire GPU work before releasing viewport resources.
+    D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT,0};
+    ComPtr<ID3D11Query> q;assert(SUCCEEDED(d->CreateQuery(&qd,q.GetAddressOf())));
+    c->End(q.Get());c->Flush();
+    HRESULT wait=S_FALSE;
+    const ULONGLONG start=GetTickCount64();
+    while(wait==S_FALSE&&GetTickCount64()-start<5000){wait=c->GetData(q.Get(),nullptr,0,0);if(wait==S_FALSE)Sleep(1);}
+    assert(wait==S_OK);
+    assert(session.beginResize(true).outcome==Outcome::ready);
+    assert(exec.render(session,f).outcome==Outcome::disabled&&evaluated==1);checkState();
+    assert(session.finishResize(192,108,true,true,1).outcome==Outcome::ready);
+    sl::DLSSOptimalSettings size{};assert(session.preparedSettings(size)&&size.optimalRenderWidth==128&&size.optimalRenderHeight==72);
+    assert(exec.render(session,f).outcome==Outcome::invalid_resources&&evaluated==1);checkState();
+    color=texture(d.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,128,72);
+    depth=texture(d.Get(),DXGI_FORMAT_R32_FLOAT,128,72);
+    motion=texture(d.Get(),DXGI_FORMAT_R16G16_FLOAT,128,72);
+    out.Reset();assert(SUCCEEDED(createDlssOutput(d.Get(),192,108,out.GetAddressOf())));
+    f.color=expected[0]=color.Get();f.output=expected[1]=out.Get();f.depth=expected[2]=depth.Get();f.motion=expected[3]=motion.Get();
+    // New textures alone are insufficient: frame token and history must be valid.
     assert(exec.render(session,f).outcome==Outcome::api_failure&&evaluated==1);checkState();
+    f.index=1;f.constants.reset=sl::Boolean::eFalse;
+    assert(exec.render(session,f).outcome==Outcome::api_failure&&evaluated==1);checkState();
+    f.constants.reset=sl::Boolean::eTrue;
+    assert(exec.render(session,f).outcome==Outcome::rendered&&evaluated==2&&tagged==2);checkState();
+    f.index=2;f.constants.reset=sl::Boolean::eFalse;
+    invalid=f;invalid.semanticsVerified=false;assert(exec.render(session,invalid).outcome==Outcome::missing_evidence);
+    assert(exec.render(session,f).outcome==Outcome::api_failure&&evaluated==2);checkState();
     f.constants.reset=sl::Boolean::eTrue;failEval=true;
-    assert(exec.render(session,f).result==R::eErrorNGXFailed&&evaluated==2);checkState();
+    assert(exec.render(session,f).result==R::eErrorNGXFailed&&evaluated==3);checkState();
     assert(session.shutdown().outcome==Outcome::ready);
 }
