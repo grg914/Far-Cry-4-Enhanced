@@ -59,7 +59,7 @@ std::array<InventoryRow,4096> inventory{};
 UINT inventoryCount{},inventoryDropped{};
 enum Counter {signatureCreated,reflectionCreated,registryFull,hashed,bindsImmediate,bindsOther,bindsSelected,bindsMatched,drawsImmediate,drawsOther,drawsSelected,drawsCandidate,shaderChanged,observations,counterCount};
 std::array<std::atomic<UINT>,counterCount> counters{};
-void count(Counter i) noexcept {counters[i].fetch_add(1,std::memory_order_relaxed);}
+void incrementCounter(Counter i) noexcept {counters[i].fetch_add(1,std::memory_order_relaxed);}
 std::atomic<UINT> created{0}; std::atomic<bool> active{false};
 FC4Sink sink{}; fc4native::Gate gate; Entry bound; bool observationEnabled=true;
 bool initialized{};
@@ -86,15 +86,15 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         const bool matched=identify(bytes,size,candidate);
         std::lock_guard<std::mutex> lock(mutex);
         if(candidate.digest[0]){
-            count(hashed);
+            incrementCounter(hashed);
             if(inventoryCount<inventory.size())inventory[inventoryCount++]={candidate.digest,candidate.kind,static_cast<UINT>(size)};
             else ++inventoryDropped;
         }
         if(matched){
-            count(candidate.kind==FC4MatchSignature?signatureCreated:reflectionCreated);
+            incrementCounter(candidate.kind==FC4MatchSignature?signatureCreated:reflectionCreated);
             for(auto& e:entries) if(e.shader.Get()==*out)return hr;
             for(auto& e:entries) if(!e.shader){candidate.shader=*out;e=candidate;return hr;}
-            count(registryFull);
+            incrementCounter(registryFull);
         }
     }
     return hr;
@@ -117,13 +117,13 @@ bool onOwner(ID3D11DeviceContext* c) noexcept {
 BOOL adoptChain(IDXGISwapChain*) noexcept;
 void STDMETHODCALLTYPE hookPSSetShader(ID3D11DeviceContext* c,ID3D11PixelShader* s,ID3D11ClassInstance* const* instances,UINT count) noexcept {
     origBind(c,s,instances,count);
-    if(active.load())count(c==context.Get()?bindsImmediate:bindsOther);
+    if(active.load())incrementCounter(c==context.Get()?bindsImmediate:bindsOther);
     if(!onOwner(c))return;
-    count(bindsSelected);
+    incrementCounter(bindsSelected);
     if(!observationEnabled||!gate.remaining())return;
     bound={};
     if(s) {std::lock_guard<std::mutex> lock(mutex);for(const auto& e:entries) if(e.shader.Get()==s){bound=e;break;}}
-    if(bound.kind!=FC4MatchUnknown)count(bindsMatched);
+    if(bound.kind!=FC4MatchUnknown)incrementCounter(bindsMatched);
     gate.bind(bound.kind!=FC4MatchUnknown);
 }
 template<class View> FC4TargetInfo targetInfo(View* view,UINT format) noexcept {
@@ -134,13 +134,13 @@ template<class View> FC4TargetInfo targetInfo(View* view,UINT format) noexcept {
     out={d.Width,d.Height,d.SampleDesc.Count,format};return out;
 }
 void observe(ID3D11DeviceContext* c) noexcept {
-    if(active.load())count(c==context.Get()?drawsImmediate:drawsOther);
+    if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(!onOwner(c))return;
-    count(drawsSelected);
+    incrementCounter(drawsSelected);
     if(!observationEnabled||!gate.take()||bound.kind==FC4MatchUnknown||!sink)return;
-    count(drawsCandidate);
+    incrementCounter(drawsCandidate);
     ComPtr<ID3D11PixelShader> ps; c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-    if(ps.Get()!=bound.shader.Get()){count(shaderChanged);return;}
+    if(ps.Get()!=bound.shader.Get()){incrementCounter(shaderChanged);return;}
     FC4Observation o{}; const auto& s=bound.slots;
     o.matchKind=bound.kind;std::memcpy(o.shaderSha256,bound.digest.data(),bound.digest.size());
     const int indices[]{s.motion,s.motionHistory,s.color,s.colorHistory,s.accumulation};
@@ -171,7 +171,7 @@ void observe(ID3D11DeviceContext* c) noexcept {
         if((d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0)||d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)o.output=targetInfo(rtv.Get(),static_cast<UINT>(d.Format));}
     if(dsv){D3D11_DEPTH_STENCIL_VIEW_DESC d{};dsv->GetDesc(&d);
         if((d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0)||d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DMS)o.depth=targetInfo(dsv.Get(),static_cast<UINT>(d.Format));}
-    count(observations);sink(&o);
+    incrementCounter(observations);sink(&o);
 }
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {observe(c);origDraw(c,n,start);}
 void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {observe(c);origIndexed(c,n,start,base);}
