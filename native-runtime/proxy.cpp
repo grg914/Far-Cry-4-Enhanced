@@ -1,0 +1,28 @@
+#include "bootstrap.hpp"
+// Test-only, deliberately incomplete D3D11 export surface.
+// No DllMain, no injection, no alteration of any original DLL.
+namespace {
+INIT_ONCE once=INIT_ONCE_STATIC_INIT;
+BOOL CALLBACK configure(PINIT_ONCE,PVOID,PVOID*) noexcept {
+    wchar_t v[2]{};
+    if(GetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",v,2)==1&&v[0]==L'1')
+        FC4BridgeArm();
+    return TRUE;
+}
+void configureOnce() noexcept {
+    InitOnceExecuteOnce(&once,configure,nullptr,nullptr);
+}
+}
+extern "C" HRESULT WINAPI ProxyCreateDevice(IDXGIAdapter* a,D3D_DRIVER_TYPE t,HMODULE sw,UINT flags,
+    const D3D_FEATURE_LEVEL* levels,UINT count,UINT sdk,ID3D11Device** d,D3D_FEATURE_LEVEL* level,ID3D11DeviceContext** c) noexcept {
+    configureOnce();
+    return FC4BridgeCreateDevice(a,t,sw,flags,levels,count,sdk,d,level,c);
+}
+extern "C" HRESULT WINAPI ProxyCreateDeviceAndSwapChain(IDXGIAdapter* a,D3D_DRIVER_TYPE t,HMODULE sw,UINT flags,
+    const D3D_FEATURE_LEVEL* levels,UINT count,UINT sdk,const DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** chain,
+    ID3D11Device** d,D3D_FEATURE_LEVEL* level,ID3D11DeviceContext** c) noexcept {
+    configureOnce();
+    return FC4BridgeCreateDeviceAndSwapChain(a,t,sw,flags,levels,count,sdk,desc,chain,d,level,c);
+}
+extern "C" UINT WINAPI FC4ProxyStatus() noexcept {return FC4BridgeStatus();}
+extern "C" BOOL WINAPI FC4ProxyStop() noexcept {return FC4BridgeStop();}

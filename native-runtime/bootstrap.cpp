@@ -1,12 +1,26 @@
 #include "bootstrap.hpp"
 #include <array>
 #include <atomic>
+#include <cwchar>
+#include <wrl/client.h>
 namespace {
 using CreateDevice = decltype(&D3D11CreateDevice);
 using CreateSwap = decltype(&D3D11CreateDeviceAndSwapChain);
 // Process lifetime system module; no work in DllMain and no FreeLibrary race.
 HMODULE systemD3D() noexcept {
-    static const HMODULE mod=LoadLibraryExW(L"d3d11.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    static const HMODULE mod=[]() noexcept -> HMODULE {
+        wchar_t path[1024]{};
+        const UINT n=GetSystemDirectoryW(path,static_cast<UINT>(std::size(path)));
+        constexpr wchar_t tail[]=L"\\d3d11.dll";
+        if(!n||n>=std::size(path)||n+std::size(tail)>std::size(path))return nullptr;
+        std::wmemcpy(path+n,tail,std::size(tail));
+        const auto h=LoadLibraryExW(path,nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if(!h)return nullptr;
+        wchar_t actual[1024]{};
+        const DWORD len=GetModuleFileNameW(h,actual,static_cast<DWORD>(std::size(actual)));
+        if(!len||len>=std::size(actual)||_wcsicmp(actual,path)!=0){FreeLibrary(h);return nullptr;}
+        return h;
+    }();
     return mod;
 }
 template<class T> T resolve(const char* symbol) noexcept {
@@ -22,8 +36,15 @@ void WINAPI record(const FC4Observation* o) noexcept {
     if(o && sameThread() && used<samples.size()) samples[used++]=*o;
 }
 void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
-    if(FAILED(hr)||state.load()!=FC4Armed||!sameThread()||!d||!*d||!c||!*c) return;
-    state=FC4Start(*d,*c,record)?FC4Attached:FC4AttachFailed;
+    if(FAILED(hr)||state.load()!=FC4Armed||!sameThread())return;
+    Microsoft::WRL::ComPtr<ID3D11Device> dev;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+    if(d&&*d)dev=*d;
+    if(c&&*c)ctx=*c;
+    if(!dev&&ctx)ctx->GetDevice(dev.GetAddressOf());
+    if(dev&&!ctx)dev->GetImmediateContext(ctx.GetAddressOf());
+    if(!dev||!ctx)return;
+    state=FC4Start(dev.Get(),ctx.Get(),record)?FC4Attached:FC4AttachFailed;
     // Never replace the D3D result or its output pointers with diagnostic status.
 }
 }

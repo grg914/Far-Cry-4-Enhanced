@@ -1,0 +1,11 @@
+Read-only inspection with GNU objdump -p of supplied PE binaries, no execution.
+FC64.dll SHA256 0c5ddf37657cd82afbb46f418616d38fea5a8014fc61c40ee18cc8c9677d44c2
+    DLL Name: d3d11.dll
+    IAT RVA 0470e010  D3D11CreateDevice
+    DLL Name: dxgi.dll
+    IAT RVA 0470e020  CreateDXGIFactory
+    DLL Name: D3DCOMPILER_43.dll
+    IAT RVA 0470e030  D3DReflect
+FarCry4.exe SHA256 e98d3077382b42a22f80d477e454b4f757e474ca56304b2c2e3d88fe7309fa2d
+No direct d3d11.dll or dxgi.dll named imports observed in FarCry4.exe, IGE_WPF64.exe, GFSDK_GodraysLib.x64.dll, GFSDK_SSAO.win64.dll, GFSDK_ShadowLib.x64.dll (actual supplied filename GFSDK_ShadowLib.win64.dll), GFSDK_TXAA.win64.dll.
+Scope: normal import table visible in supplied files only; no claim about dynamic loads, delay imports, other game dependencies, protection, loader search order, actual call flow or swap-chain creation method.

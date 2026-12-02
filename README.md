@@ -1,3 +1,9 @@
+# v0.12 development update
+
+See [isolated native D3D11 proxy experiment](docs/native-proxy-v0.12.md). New Windows WARP tests exercise real DLL loading; this remains a test-only prototype, not a game installer. No DLSS or HDR is activated.
+
+---
+
 # v0.11 development update
 
 See [native temporal diagnostics](docs/native-temporal-v0.11.md). This is a diagnostic prototype, not a playable DLSS or HDR integration. Check GitHub Actions for compilation/test results.
