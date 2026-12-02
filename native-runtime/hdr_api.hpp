@@ -1,0 +1,20 @@
+#pragma once
+#include <d3d11.h>
+#include <dxgi.h>
+#ifdef FC4Enhanced_EXPORTS
+#define FC4_HDR_API __declspec(dllexport)
+#else
+#define FC4_HDR_API __declspec(dllimport)
+#endif
+struct FC4HdrHandle;
+// Explicit controlled host, same quiescent immediate-context thread for every call.
+// The caller is responsible for proving linear pre-tonemap input, calibrated white,
+// separate straight-alpha UI and the correct engine render boundary.
+extern "C" FC4_HDR_API HRESULT WINAPI FC4HdrCreate(ID3D11DeviceContext*, FC4HdrHandle**) noexcept;
+extern "C" FC4_HDR_API HRESULT WINAPI FC4HdrRender(FC4HdrHandle*, ID3D11ShaderResourceView* scene,
+    ID3D11ShaderResourceView* ui, ID3D11RenderTargetView* output, float peak, float paperWhite, float uiWhite) noexcept;
+// Explicit opt-in; only an existing single-sampled FP16 flip chain on a verified
+// HDR output. Does not resize, present, bind, or restore the host's color space.
+// Caller owns the swapchain and must revalidate after output/format changes.
+extern "C" FC4_HDR_API HRESULT WINAPI FC4HdrConfigureOutput(FC4HdrHandle*, IDXGISwapChain*) noexcept;
+extern "C" FC4_HDR_API HRESULT WINAPI FC4HdrDestroy(FC4HdrHandle*) noexcept;

@@ -1,3 +1,9 @@
+# v0.16 development update
+
+See [native HDR DLL API](docs/native-hdr-v0.16.md). Explicit host API and guarded DXGI output configuration. Not an in-game HDR integration.
+
+---
+
 # v0.15 development update
 
 See [native HDR rendering pass](docs/native-hdr-v0.15.md). Actual controlled-host HLSL draw, not yet a game integration. Check CI for results.
