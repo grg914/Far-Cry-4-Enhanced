@@ -30,6 +30,12 @@ struct DuniaFrameEvidence {
     sl::Boolean depthInverted{sl::Boolean::eInvalid},cameraMotionIncluded{sl::Boolean::eInvalid},
         motionDilated{sl::Boolean::eInvalid},motionJittered{sl::Boolean::eInvalid},reset{sl::Boolean::eInvalid};
     float motionInvalidValue{sl::INVALID_FLOAT};
+    // Independent actual raster projection, before removal of temporal jitter.
+    // Supported contract: centered finite positive-Z D3D perspective,
+    // row vectors; jitter shifts clip X/Y in pixel coordinates (+Y down).
+    sl::float4x4 rasterProjection{};
+    uint32_t rasterProjectionFrame{};
+    bool rasterProjectionVerified{};
 };
 enum class TemporalAssembly { ready, missingEvidence, frameMismatch, geometryMismatch, invalidCamera, invalidMotionDepth, invalidTemporal };
 // Transactional, explicit perspective/2D-motion path. No inferred conventions,

@@ -2,6 +2,7 @@
 #include <d3dcompiler.h>
 #include <cassert>
 #include <cstring>
+#include <cmath>
 using namespace fc4;
 using R=sl::Result;
 static ID3D11Texture2D* expected[4]{};
@@ -100,13 +101,19 @@ int main(){
     raw.jitter[0]=.25f;raw.jitter[1]=-.25f;raw.sceneSize[0]=64;raw.sceneSize[1]=36;
     DuniaConvention convention{};convention.storage=MatrixStorage::rowMajor;convention.jitterUnits=JitterUnits::pixels;
     convention.verified=convention.unjitteredMatrix=convention.jitterYDown=convention.jitterSignMatches=true;
-    CameraTransforms camera{k.cameraViewToClip,k.cameraViewToClip,k.cameraViewToClip,k.cameraViewToClip};
+    sl::float4x4 identity{};for(unsigned i=0;i<4;++i)identity[i]={float(i==0),float(i==1),float(i==2),float(i==3)};
+    CameraTransforms camera{identity,identity,identity,identity};
     DuniaFrameEvidence e{};e.renderWidth=64;e.renderHeight=36;e.outputWidth=96;e.outputHeight=54;
     e.sceneUnits=SceneSizeUnits::pixels;e.motionUnits=MotionUnits::normalized;
     e.sceneVerified=e.cameraVerified=e.depthVerified=e.motionVerified=e.sameFrameVerified=true;
     e.previousMinusCurrent=e.motionYDown=true;e.position=k.cameraPos;e.up=k.cameraUp;e.right=k.cameraRight;e.forward=k.cameraFwd;
     e.nearPlane=k.cameraNear;e.farPlane=k.cameraFar;e.verticalFov=k.cameraFOV;e.aspect=k.cameraAspectRatio;
     e.depthInverted=e.motionDilated=e.motionJittered=sl::Boolean::eFalse;e.cameraMotionIncluded=e.reset=sl::Boolean::eTrue;
+    const float sy=1.f/std::tan(e.verticalFov/2),sx=sy/e.aspect,az=e.farPlane/(e.farPlane-e.nearPlane);
+    camera.viewToClip[0]={sx,0,0,0};camera.viewToClip[1]={0,sy,0,0};
+    camera.viewToClip[2]={0,0,az,1};camera.viewToClip[3]={0,0,-e.nearPlane*az,0};camera.previousViewToClip=camera.viewToClip;
+    e.rasterProjectionVerified=true;e.rasterProjection=camera.viewToClip;
+    e.rasterProjection[2].x=2*raw.jitter[0]/e.renderWidth;e.rasterProjection[2].y=-2*raw.jitter[1]/e.renderHeight;
     auto stale=e;stale.depthFrame=1;
     assert(exec.renderDuniaTo(session,f,raw,convention,camera,stale,destination.Get()).outcome==Outcome::missing_evidence);
     stale=e;stale.renderWidth=63;
@@ -166,7 +173,8 @@ int main(){
     f.index=3;f.constants.reset=sl::Boolean::eTrue;
     raw.sceneSize[0]=128;raw.sceneSize[1]=72;
     e.renderWidth=128;e.renderHeight=72;e.outputWidth=192;e.outputHeight=108;
-    e.frame=e.cameraFrame=e.colorFrame=e.depthFrame=e.motionFrame=e.temporalFrame=3;
+    e.frame=e.cameraFrame=e.colorFrame=e.depthFrame=e.motionFrame=e.temporalFrame=e.rasterProjectionFrame=3;
+    e.rasterProjection[2].x=2*raw.jitter[0]/e.renderWidth;e.rasterProjection[2].y=-2*raw.jitter[1]/e.renderHeight;
     auto wrongFrame=e;wrongFrame.motionFrame=2;
     assert(exec.stageDuniaHandoff(session,f,raw,convention,camera,wrongFrame,route).outcome==Outcome::missing_evidence&&evaluated==3);
     assert(exec.stageDuniaHandoff(session,f,raw,convention,camera,e,route).outcome==Outcome::ready&&evaluated==4);

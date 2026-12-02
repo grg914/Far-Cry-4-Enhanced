@@ -35,13 +35,34 @@ int main(){
     e.nearPlane=.1f;e.farPlane=1000;e.verticalFov=1;e.aspect=16.f/9;
     e.depthInverted=e.motionDilated=e.motionJittered=sl::Boolean::eFalse;
     e.cameraMotionIncluded=e.reset=sl::Boolean::eTrue;e.previousMinusCurrent=e.motionYDown=true;
-    e.frame=e.temporalFrame=e.cameraFrame=e.colorFrame=e.depthFrame=e.motionFrame=17;
+    e.frame=e.temporalFrame=e.cameraFrame=e.colorFrame=e.depthFrame=e.motionFrame=e.rasterProjectionFrame=17;
+    // Realistic synthetic perspective, not the identity fixture used for
+    // the lower-level reprojection unit tests above.
+    const float sy=1.f/std::tan(e.verticalFov/2),sx=sy/e.aspect;
+    const float Acoef=e.farPlane/(e.farPlane-e.nearPlane);
+    sl::float4x4 projection{};
+    projection[0]={sx,0,0,0};projection[1]={0,sy,0,0};
+    projection[2]={0,0,Acoef,1};projection[3]={0,0,-e.nearPlane*Acoef,0};
+    camera={projection,id,projection,id};
+    e.rasterProjection=projection;e.rasterProjection[2].x=2*.25f/64;e.rasterProjection[2].y=-2*(-.125f)/36;
+    e.rasterProjectionVerified=true;
     using A=TemporalAssembly;
     out.jitterOffset={9,9};assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::missingEvidence&&out.jitterOffset.x==9);
     e.sceneVerified=e.cameraVerified=e.depthVerified=e.motionVerified=e.sameFrameVerified=true;
     assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::ready);
     assert(out.mvecScale.x==1.f/64&&out.mvecScale.y==1.f/36&&out.cameraNear==.1f&&out.reset==sl::Boolean::eTrue&&out.jitterOffset.x==.25f);
-    auto bad=e;bad.depthFrame=16;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::frameMismatch);
+    auto bad=e;bad.rasterProjectionVerified=false;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::missingEvidence);
+    bad=e;bad.rasterProjectionFrame=16;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::frameMismatch);
+    bad=e;bad.rasterProjection[2].x=0;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidTemporal);
+    bad=e;bad.rasterProjection[0].x*=1.01f;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidTemporal);
+    bad=e;bad.position.x=1;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidCamera);
+    bad=e;bad.verticalFov=.8f;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidCamera);
+    bad=e;bad.depthInverted=sl::Boolean::eTrue;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidCamera);
+    auto wrongCamera=camera;wrongCamera.viewToClip=id;assert(assembleDuniaFrameConstants(raw,c,wrongCamera,e,out)==A::invalidCamera);
+    // Valid camera translated in world space with the matching view transform.
+    auto translated=camera;translated.worldToView[3].x=-2;translated.previousWorldToView=translated.worldToView;
+    bad=e;bad.position.x=2;assert(assembleDuniaFrameConstants(raw,c,translated,bad,out)==A::ready);
+    bad=e;bad.depthFrame=16;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::frameMismatch);
     bad=e;bad.outputWidth=100;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::geometryMismatch);
     bad=e;bad.forward=bad.up;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidCamera);
     bad=e;bad.cameraMotionIncluded=sl::Boolean::eFalse;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidMotionDepth);
