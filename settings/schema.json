@@ -5,7 +5,9 @@
     "values": [
       "native",
       "quality_k",
-      "quality_m"
+      "quality_m",
+      "balanced_k",
+      "performance_m"
     ],
     "label": "DLSS (projet)",
     "group": "Reconstruction"

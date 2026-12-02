@@ -11,6 +11,13 @@ class Tests(unittest.TestCase):
    o=stage(parse('texture=ultrahigh\nmip0=full\nnatural=on\nsharpness_pct=20'),f,p/'out');self.assertEqual(f.read_bytes(),raw);r=ET.parse(o/'GamerProfile.xml').getroot();self.assertEqual(r.find('RenderProfile').get('DisableLoadingMip0'),'0');self.assertEqual(r.find('RenderProfile/CustomQuality/quality').get('WaterQuality'),'ultrahigh');self.assertEqual(r.find('SoundProfile').get('Language'),'french');self.assertIn('Strength=0.2',(o/'reshade/Enhanced-SDR.ini').read_text());self.assertRaises(FileExistsError,stage,defaults(),f,o)
  def test_plan(self):
   p=plan(parse('hdr=scrgb\nupscaler=quality_m\ne3_lighting=on\nblood=on'));self.assertEqual(p['runtime_effective'],{'upscaler':'native','hdr':'off'});self.assertEqual(p['golden_packages'],['E3 2014 Lighting.a3']);self.assertEqual(p['native_builder_flags'],['--blood'])
+ def test_dlss_modes(self):
+  for mode in ('quality_k','quality_m','balanced_k','performance_m'):
+   with self.subTest(mode=mode):
+    p=plan(parse('upscaler='+mode))
+    self.assertEqual(p['requested']['upscaler'],mode)
+    self.assertEqual(p['runtime_effective']['upscaler'],'native')
+    self.assertIn('upscaler',p['pending_engine_binding'])
  def test_fov_staging(self):
   with tempfile.TemporaryDirectory() as t:
    import json

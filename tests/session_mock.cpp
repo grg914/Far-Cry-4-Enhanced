@@ -5,11 +5,12 @@ using namespace fc4;
 using R=sl::Result;
 static unsigned calls=0, evals=0, tagCount=0; static bool failEval=false; static sl::DLSSOptions last{};
 struct Token:sl::FrameToken{ uint32_t n{}; operator uint32_t()const override{return n;} };static Token tok;
-static R optimal(const sl::DLSSOptions& o,sl::DLSSOptimalSettings& s){++calls;assert(o.mode==sl::DLSSMode::eMaxQuality);s.optimalRenderWidth=o.outputWidth*2/3;s.optimalRenderHeight=o.outputHeight*2/3;return R::eOk;}
+static R optimal(const sl::DLSSOptions& o,sl::DLSSOptimalSettings& s){++calls;if(o.mode==sl::DLSSMode::eMaxPerformance){s.optimalRenderWidth=o.outputWidth/2;s.optimalRenderHeight=o.outputHeight/2;}
+else {assert(o.mode==sl::DLSSMode::eMaxQuality||o.mode==sl::DLSSMode::eBalanced);s.optimalRenderWidth=o.outputWidth*2/3;s.optimalRenderHeight=o.outputHeight*2/3;}return R::eOk;}
 static R opts(const sl::ViewportHandle&,const sl::DLSSOptions& o){++calls;last=o;return R::eOk;}
 static R token(sl::FrameToken*& t,const uint32_t* i){++calls;tok.n=*i;t=&tok;return R::eOk;}
 static R constants(const sl::Constants&,const sl::FrameToken& t,const sl::ViewportHandle&){++calls;assert(uint32_t(t)==tok.n);return R::eOk;}
-static R tag(const sl::FrameToken& t,const sl::ViewportHandle&,const sl::ResourceTag* a,uint32_t n,sl::CommandBuffer* c){++calls;tagCount=n;assert(c&&uint32_t(t)==tok.n&&a[0].extent.width==last.outputWidth*2/3&&a[1].extent.width==last.outputWidth&&a[3].type==sl::kBufferTypeMotionVectors);for(uint32_t i=0;i<n;i++)assert(a[i].resource->state==0&&a[i].resource->native);return R::eOk;}
+static R tag(const sl::FrameToken& t,const sl::ViewportHandle&,const sl::ResourceTag* a,uint32_t n,sl::CommandBuffer* c){++calls;tagCount=n;assert(c&&uint32_t(t)==tok.n&&a[0].extent.width==(last.mode==sl::DLSSMode::eMaxPerformance?last.outputWidth/2:last.outputWidth*2/3)&&a[1].extent.width==last.outputWidth&&a[3].type==sl::kBufferTypeMotionVectors);for(uint32_t i=0;i<n;i++)assert(a[i].resource->state==0&&a[i].resource->native);return R::eOk;}
 static R evaluate(sl::Feature feature,const sl::FrameToken& t,const sl::BaseStructure**,uint32_t n,sl::CommandBuffer*){++calls;++evals;assert(feature==sl::kFeatureDLSS&&uint32_t(t)==tok.n&&n==1);return failEval?R::eErrorNGXFailed:R::eOk;}
 static R freeR(sl::Feature,const sl::ViewportHandle&){++calls;return R::eOk;}
 static int handles[6];
@@ -66,6 +67,24 @@ int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto
     {Session s(sessionApi(),cfg);setup(s);auto input=frame();throwEval=true;
      assert(s.render(input,hooks).outcome==Outcome::api_failure&&s.phase()==Phase::failed&&trace=="AEBN");trace.clear();
      throwEval=false;assert(s.render(input,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();
+     assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();}
+    {Session s(sessionApi(),cfg);setup(s);auto input=frame();input.index=100;
+     assert(s.render(input,hooks).outcome==Outcome::rendered&&trace=="AEBP");trace.clear();
+     assert(s.beginResize(true).outcome==Outcome::ready&&trace=="R");trace.clear();
+     assert(s.finishResizeMode(3840,2160,static_cast<QualityMode>(99),true,false,1).outcome==Outcome::api_failure&&s.phase()==Phase::resize_pending&&trace.empty());
+     assert(s.finishResizeMode(3840,2160,QualityMode::performance,true,false,1).outcome==Outcome::ready&&trace=="FF");trace.clear();
+     assert(last.mode==sl::DLSSMode::eMaxPerformance&&last.performancePreset==sl::DLSSPreset::ePresetM);
+     sl::DLSSOptimalSettings size{};assert(s.preparedSettings(size)&&size.optimalRenderWidth==1920&&size.optimalRenderHeight==1080);
+     assert(s.render(input,hooks).outcome==Outcome::invalid_resources&&trace=="N");trace.clear();
+     input.color.width=input.depth.width=input.motion.width=1920;
+     input.color.height=input.depth.height=input.motion.height=1080;
+     assert(s.render(input,hooks).outcome==Outcome::api_failure&&trace=="N");trace.clear();
+     input.index=101;input.constants.reset=sl::Boolean::eFalse;
+     assert(s.render(input,hooks).outcome==Outcome::api_failure&&trace=="N");trace.clear();
+     input.constants.reset=sl::Boolean::eTrue;assert(s.render(input,hooks).outcome==Outcome::rendered&&trace=="AEBP");trace.clear();
+     assert(s.beginResize(true).outcome==Outcome::ready&&trace=="R");trace.clear();
+     assert(s.finishResize(1920,1080,true,false,1).outcome==Outcome::ready&&trace=="FF");trace.clear();
+     assert(last.mode==sl::DLSSMode::eMaxPerformance&&s.preparedSettings(size)&&size.optimalRenderWidth==960);
      assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();}
     std::cout<<"PASS session: lifecycle, disabled mode, GPU support, callback ordering, native fallback, failed release retry. MOCK ONLY\n";
 }

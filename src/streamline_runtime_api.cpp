@@ -74,11 +74,15 @@ extern "C" HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle** out) 
     }catch(...){occupied=false;return E_OUTOFMEMORY;}
 }
 extern "C" HRESULT WINAPI FC4SlStart(FC4SlHandle* h,UINT w,UINT height,BOOL m,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept {
-    if(!owner(h)||h->session||!w||!height||!appId||!beforeGraphics)return E_INVALIDARG;
+    return FC4SlStartMode(h,w,height,0,m,appId,projectId,beforeGraphics);
+}
+extern "C" HRESULT WINAPI FC4SlStartMode(FC4SlHandle* h,UINT w,UINT height,UINT mode,BOOL m,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept {
+    if(!owner(h)||h->session||!w||!height||!appId||!beforeGraphics||
+       !fc4::validMode(static_cast<fc4::QualityMode>(mode)))return E_INVALIDARG;
     try{
         h->width=w;h->height=height;
         h->project=projectId?projectId:"";h->paths[0]=h->directory.c_str();
-        h->session=std::make_unique<fc4::Session>(h->lib.api(),fc4::Config{w,height,m!=FALSE,true});
+        h->session=std::make_unique<fc4::Session>(h->lib.api(),fc4::Config{w,height,m!=FALSE,true,static_cast<fc4::QualityMode>(mode)});
         return result(h,h->session->start(h->paths,1,appId,h->project.empty()?nullptr:h->project.c_str(),true));
     }catch(...){return E_FAIL;}
 }
@@ -127,7 +131,7 @@ extern "C" HRESULT WINAPI FC4SlBeginResize(FC4SlHandle* h,BOOL quiescent) noexce
     if(!owner(h)||!h->session||!h->presentationIdentity||!quiescent)return E_INVALIDARG;
     try{return result(h,h->session->beginResize(true));}catch(...){return E_FAIL;}
 }
-extern "C" HRESULT WINAPI FC4SlFinishResize(FC4SlHandle* h,IDXGISwapChain* chain,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {
+static HRESULT finishResize(FC4SlHandle* h,IDXGISwapChain* chain,const fc4::QualityMode* mode,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {
     if(!out)return E_POINTER;*out={};
     if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::resize_pending||
        !chain||chain!=h->presentationIdentity)return E_INVALIDARG;
@@ -135,13 +139,23 @@ extern "C" HRESULT WINAPI FC4SlFinishResize(FC4SlHandle* h,IDXGISwapChain* chain
     auto extent=presentationExtent(chain,h->device.Get(),w,height);
     if(FAILED(extent))return extent;
     try{
-        auto hr=result(h,h->session->finishResize(w,height,hdr!=FALSE,automatic!=FALSE,exposure));
+        auto hr=result(h,mode?h->session->finishResizeMode(w,height,*mode,hdr!=FALSE,automatic!=FALSE,exposure):
+            h->session->finishResize(w,height,hdr!=FALSE,automatic!=FALSE,exposure));
         if(FAILED(hr))return hr;
         sl::DLSSOptimalSettings settings{};
         if(!h->session->preparedSettings(settings))return E_FAIL;
         h->width=w;h->height=height;
         copySize(*out,settings);return S_OK;
     }catch(...){return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlFinishResize(FC4SlHandle* h,IDXGISwapChain* chain,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {
+    return finishResize(h,chain,nullptr,hdr,automatic,exposure,out);
+}
+extern "C" HRESULT WINAPI FC4SlFinishResizeMode(FC4SlHandle* h,IDXGISwapChain* chain,UINT mode,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {
+    if(!out)return E_POINTER;*out={};
+    auto m=static_cast<fc4::QualityMode>(mode);
+    if(!fc4::validMode(m))return E_INVALIDARG;
+    return finishResize(h,chain,&m,hdr,automatic,exposure,out);
 }
 extern "C" HRESULT WINAPI FC4SlCreateOutput(FC4SlHandle* h,ID3D11Texture2D** out) noexcept {
     if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::prepared)return E_INVALIDARG;

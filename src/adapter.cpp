@@ -19,8 +19,13 @@ sl::Preferences preferences(const wchar_t** paths,uint32_t count,uint32_t appId,
     return p; // OTA and downloaded plugins are explicitly NOT enabled.
 }
 sl::DLSSOptions optionsFor(const Config& c,bool hdr,bool automatic,float exposure){
-    sl::DLSSOptions o{};o.mode=sl::DLSSMode::eMaxQuality;o.outputWidth=c.width;o.outputHeight=c.height;
-    o.qualityPreset=c.experimentalM?sl::DLSSPreset::ePresetM:sl::DLSSPreset::ePresetK;
+    sl::DLSSOptions o{};o.outputWidth=c.width;o.outputHeight=c.height;
+    switch(c.mode){
+    case QualityMode::quality:o.mode=sl::DLSSMode::eMaxQuality;o.qualityPreset=c.experimentalM?sl::DLSSPreset::ePresetM:sl::DLSSPreset::ePresetK;break;
+    case QualityMode::balanced:o.mode=sl::DLSSMode::eBalanced;o.balancedPreset=sl::DLSSPreset::ePresetK;break;
+    case QualityMode::performance:o.mode=sl::DLSSMode::eMaxPerformance;o.performancePreset=sl::DLSSPreset::ePresetM;break;
+    default:break; // invalid modes rejected before SDK call
+    }
     o.colorBuffersHDR=hdr?sl::Boolean::eTrue:sl::Boolean::eFalse;
     o.useAutoExposure=automatic?sl::Boolean::eTrue:sl::Boolean::eFalse;o.preExposure=exposure;
     return o;
@@ -40,7 +45,7 @@ Reply validate(const Config& c,const Frame& f,const sl::DLSSOptimalSettings& s){
 Reply Adapter::prepare(bool hdr,bool automatic,float exposure){
     if(!cfg_.enabled)return {Outcome::disabled};
     if(ready_)return fail(sl::Result::eErrorInvalidState,"already prepared");
-    if(!api_.optimal||!api_.options||!api_.token||!api_.constants||!api_.tag||!api_.evaluate||!api_.freeResources||!cfg_.width||!cfg_.height||!finite(exposure)||exposure<=0)return fail(sl::Result::eErrorInvalidParameter,"prepare");
+    if(!validMode(cfg_.mode)||!api_.optimal||!api_.options||!api_.token||!api_.constants||!api_.tag||!api_.evaluate||!api_.freeResources||!cfg_.width||!cfg_.height||!finite(exposure)||exposure<=0)return fail(sl::Result::eErrorInvalidParameter,"prepare");
     auto o=optionsFor(cfg_,hdr,automatic,exposure);auto r=api_.optimal(o,optimal_);
     if(r!=sl::Result::eOk)return fail(r,"optimal");
     if(!compatibleRenderGeometry(optimal_.optimalRenderWidth,optimal_.optimalRenderHeight,cfg_.width,cfg_.height))return fail(sl::Result::eErrorInvalidParameter,"optimal resolution");

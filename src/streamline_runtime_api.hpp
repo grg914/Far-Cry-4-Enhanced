@@ -18,6 +18,10 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHan
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlStart(FC4SlHandle*,UINT width,UINT height,
     BOOL experimentalM,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlBindDevice(FC4SlHandle*,ID3D11Device*) noexcept;
+// Stable wrapper mode values (not the numerical SDK DLSSMode enum).
+// 0 = Quality (legacy K/M flag), 1 = Balanced K, 2 = Performance M.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlStartMode(FC4SlHandle*,UINT width,UINT height,
+    UINT mode,BOOL experimentalM,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept;
 struct FC4SlRenderSize {
     UINT optimalWidth,optimalHeight,minWidth,minHeight,maxWidth,maxHeight;
 };
@@ -35,6 +39,8 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlBeginResize(FC4SlHandle*,BOOL graphics
 // Call after successful host resize (or after restoring the old dimensions).
 // Derives output extent from the actual new backbuffer of the same chain.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlFinishResize(FC4SlHandle*,IDXGISwapChain*,BOOL hdr,BOOL autoExposure,float preExposure,FC4SlRenderSize*) noexcept;
+// Mode transition is only accepted after BeginResize; may retain the same output extent.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlFinishResizeMode(FC4SlHandle*,IDXGISwapChain*,UINT mode,BOOL hdr,BOOL autoExposure,float preExposure,FC4SlRenderSize*) noexcept;
 // The SDK constants must be populated using verified engine conventions.
 struct FC4SlFrameInput {
     ID3D11Texture2D* color,*output,*depth,*motion,*exposure;

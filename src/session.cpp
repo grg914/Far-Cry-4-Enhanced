@@ -7,7 +7,7 @@ Reply Session::reject(R r,const char* s) noexcept{phase_=Phase::failed;return er
 Reply Session::start(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,bool beforeGraphics){
     if(!cfg_.enabled)return {Outcome::disabled};
     if(phase_!=Phase::idle)return error(R::eErrorInvalidState,"start phase");
-    if(!beforeGraphics||!appId||!count||!paths||!api_.core.init||!api_.core.shutdown||!api_.core.device||!api_.core.supported||!api_.core.upgrade||!api_.feature)return reject(R::eErrorInvalidParameter,"init prerequisites");
+    if(!validMode(cfg_.mode)||!beforeGraphics||!appId||!count||!paths||!api_.core.init||!api_.core.shutdown||!api_.core.device||!api_.core.supported||!api_.core.upgrade||!api_.feature)return reject(R::eErrorInvalidParameter,"init prerequisites");
     for(uint32_t i=0;i<count;++i)if(!paths[i]||!*paths[i])return reject(R::eErrorInvalidParameter,"plugin path");
     auto p=preferences(paths,count,appId,projectId);
     auto r=api_.core.init(p,sl::kSDKVersion);
@@ -53,10 +53,13 @@ Reply Session::beginResize(bool graphicsQuiescent){
     adapter_.reset();phase_=Phase::resize_pending;return {Outcome::ready};
 }
 Reply Session::finishResize(uint32_t w,uint32_t h,bool hdr,bool automatic,float exposure){
+    return finishResizeMode(w,h,cfg_.mode,hdr,automatic,exposure);
+}
+Reply Session::finishResizeMode(uint32_t w,uint32_t h,QualityMode mode,bool hdr,bool automatic,float exposure){
     if(phase_!=Phase::resize_pending)return error(R::eErrorInvalidState,"resize phase");
-    if(!w||!h||!std::isfinite(exposure)||exposure<=0||exposure==sl::INVALID_FLOAT)
+    if(!validMode(mode)||!w||!h||!std::isfinite(exposure)||exposure<=0||exposure==sl::INVALID_FLOAT)
         return error(R::eErrorInvalidParameter,"resize dimensions or exposure");
-    cfg_.width=w;cfg_.height=h;
+    cfg_.width=w;cfg_.height=h;cfg_.mode=mode;
     phase_=Phase::presentation_bound;
     return prepare(hdr,automatic,exposure);
 }

@@ -1,3 +1,9 @@
+# DLSS controlled-host mode update
+
+See [DLSS mode lifecycle](docs/streamline-modes.md) and [resize lifecycle](docs/streamline-resize.md). Quality K/M, Balanced K and Performance M are selectable requests. No automatic game activation. Check CI.
+
+---
+
 # v0.28 development update
 
 See [guided experimental diagnostic](docs/diagnostic-session-v0.28.md). One interactive command, explicit cleanup consent, no real game validation or DLSS/HDR activation.

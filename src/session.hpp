@@ -33,6 +33,8 @@ public:
     // Begin releases old feature resources before the host resizes its own chain.
     Reply beginResize(bool graphicsQuiescent);
     Reply finishResize(uint32_t width,uint32_t height,bool hdr,bool autoExposure,float preExposure);
+    // Mode changes use the same quiescent two-stage lifecycle, including at identical output size.
+    Reply finishResizeMode(uint32_t width,uint32_t height,QualityMode,bool hdr,bool autoExposure,float preExposure);
     bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept;
     Reply render(const Frame&,const FrameHooks&);
     Reply shutdown();
