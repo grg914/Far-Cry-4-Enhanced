@@ -1,0 +1,13 @@
+// Generated from local shader reflection; no shader bytecode.
+    {"0512721bb227d75f92113cc1cd2f873ff268d2fc6a7dbe6adc2f60f6b63cd696", {0, 1, 2, 3, 4, 0}},
+    {"21d081374b910245d344ae73766d68ec9b1c9e7a451f04bca5384fe56b6a8032", {0, 1, 2, 3, 4, 0}},
+    {"2d563582d3247709f48fd78e816e517a0b259b7873b46d1c83b96dac9b30a258", {0, 1, 2, 3, 4, 0}},
+    {"3c81d75156cf00693b7cf69ee57d9e5abeb3c9fa57fddd88eb0683895454d071", {0, 1, 2, 3, -1, -1}},
+    {"87e4cd8613c2497c66f96423b45877ec36f006f562a346cfcc28f301d9136151", {0, 1, 2, 3, 4, 0}},
+    {"ab6ab73c821bb60b0f36fa1e321d161bbb4dbc396b258d09320f87cc15ecc003", {0, 1, 2, 3, 4, 0}},
+    {"b60f25447c8075e5ad620a8a7f74c078ebe5cb7e07fc7ac56db3b8b5f7421300", {0, 1, 2, 3, 4, 0}},
+    {"cb02e1dba2b0ab753d5ad20855c44dad50c1c9bcc45a600df0e754d51a400c36", {0, 1, 2, 3, -1, -1}},
+    {"cddc528c8e45987dcf8f421bec698d5cf25cef27035e603ceae07cb227682a5c", {0, 1, 2, 3, 4, 0}},
+    {"f9519cc7073ab6fb068c52230172ca7ca11c31bd0a213346e4bbffafcd80f3a3", {0, 1, 2, 3, -1, -1}},
+    {"fcc8bb7dc1d6e6fb07bdfbaba70d89ae40b09f6a2aadbd030a10f4bcd1c3f975", {0, 1, 2, 3, 4, 0}},
+    {"feaa66aad6ba2a701e6080ca641e2195cbd1e79719008904789081de22d79f18", {0, 1, 2, 3, -1, -1}},
