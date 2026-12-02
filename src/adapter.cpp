@@ -11,10 +11,10 @@ bool boolean(sl::Boolean x){return x==sl::Boolean::eTrue||x==sl::Boolean::eFalse
 bool texture(Texture t,uint32_t w,uint32_t h){return t.native&&t.width==w&&t.height==h&&t.samples==1;}
 Reply fail(sl::Result r,const char* stage){return {Outcome::api_failure,r,stage};}
 }
-sl::Preferences preferences(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId){
+sl::Preferences preferences(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,const char* engineVersion){
     static const sl::Feature features[]={sl::kFeatureDLSS};
     sl::Preferences p{};p.renderAPI=sl::RenderAPI::eD3D11;p.featuresToLoad=features;p.numFeaturesToLoad=1;
-    p.pathsToPlugins=paths;p.numPathsToPlugins=count;p.applicationId=appId;p.projectId=projectId;
+    p.pathsToPlugins=paths;p.numPathsToPlugins=count;p.applicationId=appId;p.projectId=projectId;p.engine=sl::EngineType::eCustom;p.engineVersion=engineVersion;
     p.flags=sl::PreferenceFlags::eUseManualHooking|sl::PreferenceFlags::eUseFrameBasedResourceTagging|sl::PreferenceFlags::eDisableCLStateTracking;
     return p; // OTA and downloaded plugins are explicitly NOT enabled.
 }

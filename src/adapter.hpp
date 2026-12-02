@@ -28,7 +28,7 @@ constexpr bool validMode(QualityMode m) noexcept {return m==QualityMode::quality
 struct Config { uint32_t width{3840},height{2160}; bool experimentalM{}; bool enabled{}; QualityMode mode{QualityMode::quality}; };
 enum class Outcome { ready, rendered, disabled, missing_evidence, invalid_resources, invalid_constants, api_failure };
 struct Reply { Outcome outcome; sl::Result result{sl::Result::eOk}; const char* stage{}; };
-sl::Preferences preferences(const wchar_t** paths, uint32_t count, uint32_t appId, const char* projectId);
+sl::Preferences preferences(const wchar_t** paths, uint32_t count, uint32_t appId, const char* projectId,const char* engineVersion=nullptr);
 sl::DLSSOptions optionsFor(const Config&,bool hdr,bool autoExposure,float preExposure);
 Reply validate(const Config&,const Frame&,const sl::DLSSOptimalSettings&);
 // Host owns SDK/device lifetime and must run this on render thread, restore state even on failure,

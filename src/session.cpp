@@ -2,14 +2,33 @@
 #include "render_geometry.hpp"
 #include <cmath>
 namespace fc4 {
-namespace { using R=sl::Result; Reply error(R r,const char* s){return {Outcome::api_failure,r,s};} }
+namespace {
+using R=sl::Result;
+Reply error(R r,const char* s){return {Outcome::api_failure,r,s};}
+bool projectIdentity(const char* id,const char* version) noexcept {
+    if(!id||!version||!*version)return false;
+    bool nonzero=false;
+    for(unsigned i=0;i<36;++i){
+        const char c=id[i];if(!c)return false;
+        if(i==8||i==13||i==18||i==23){if(c!='-')return false;}
+        else {if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F')))return false;
+              if(c!='0')nonzero=true;}
+    }
+    if(id[36]||!nonzero)return false;
+    unsigned n=0;for(;version[n];++n)if(n>=127||version[n]<32||version[n]>126)return false;
+    return n!=0;
+}
+}
 Reply Session::reject(R r,const char* s) noexcept{phase_=Phase::failed;return error(r,s);}
-Reply Session::start(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,bool beforeGraphics){
+Reply Session::start(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,bool beforeGraphics,const char* engineVersion){
     if(!cfg_.enabled)return {Outcome::disabled};
     if(phase_!=Phase::idle)return error(R::eErrorInvalidState,"start phase");
-    if(!validMode(cfg_.mode)||!beforeGraphics||!appId||!count||!paths||!api_.core.init||!api_.core.shutdown||!api_.core.device||!api_.core.supported||!api_.core.upgrade||!api_.feature)return reject(R::eErrorInvalidParameter,"init prerequisites");
+    // Explicit mutually exclusive identity modes. Never use the SDK's temporary
+    // numeric ID as an application identity or borrow another title's ID.
+    const bool identity=appId?(!projectId&&!engineVersion):projectIdentity(projectId,engineVersion);
+    if(!validMode(cfg_.mode)||!beforeGraphics||!identity||!count||!paths||!api_.core.init||!api_.core.shutdown||!api_.core.device||!api_.core.supported||!api_.core.upgrade||!api_.feature)return reject(R::eErrorInvalidParameter,"init prerequisites");
     for(uint32_t i=0;i<count;++i)if(!paths[i]||!*paths[i])return reject(R::eErrorInvalidParameter,"plugin path");
-    auto p=preferences(paths,count,appId,projectId);
+    auto p=preferences(paths,count,appId,projectId,engineVersion);
     auto r=api_.core.init(p,sl::kSDKVersion);
     if(r!=R::eOk)return reject(r,"slInit");
     initialized_=true; phase_=Phase::initialized;return {Outcome::ready};

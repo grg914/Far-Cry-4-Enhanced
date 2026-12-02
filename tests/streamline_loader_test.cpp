@@ -39,6 +39,7 @@ int wmain(int argc,wchar_t** argv){
     if(FC4SlStageHandoff(nullptr,nullptr,nullptr,nullptr)!=E_INVALIDARG||
        FC4SlStageDuniaHandoff(nullptr,nullptr,nullptr,nullptr,nullptr)!=E_INVALIDARG||
        FC4SlPublishHandoff(nullptr,nullptr,0,TRUE,TRUE)!=E_INVALIDARG||
-       FC4SlCancelHandoff(nullptr)!=E_INVALIDARG)return fail(19);
+       FC4SlCancelHandoff(nullptr)!=E_INVALIDARG||
+       FC4SlStartProject(nullptr,1920,1080,0,FALSE,"e86ff07d-5c71-4016-9195-54c21d097336","FC4Enhanced-Smoke/1.0",TRUE)!=E_INVALIDARG)return fail(19);
     return 0;
 }

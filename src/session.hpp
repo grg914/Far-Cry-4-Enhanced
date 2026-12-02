@@ -23,7 +23,7 @@ public:
     Session(SessionApi api,Config cfg):api_(api),cfg_(cfg){}
     Session(const Session&)=delete; Session& operator=(const Session&)=delete;
     // Explicit shutdown is required on owning thread before unloading SDK or releasing device.
-    Reply start(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,bool beforeGraphics);
+    Reply start(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,bool beforeGraphics,const char* engineVersion=nullptr);
     Reply bindDevice(void* device,const sl::AdapterInfo& info);
     Reply bindPresentation(Presentation& swapchain,bool beforeFirstUse);
     // Query without setting viewport options or evaluating any frame.

@@ -22,9 +22,10 @@ bool parse(const wchar_t* text,UINT& value) noexcept {
     value=static_cast<UINT>(v);return true;
 }
 void usage(){
-    std::puts("fc4_rtx_smoke.exe <absolute trusted runtime folder> <authorized NVIDIA app ID> <mode 0/1/2>");
+    std::puts("fc4_rtx_smoke.exe <absolute trusted runtime folder> <project | authorized NVIDIA app ID> <mode 0/1/2>");
     std::puts("Standalone Windows D3D11 hardware test; requires RTX driver and the four pinned NVIDIA DLLs.");
     std::puts("Mode 0 Quality K, 1 Balanced K, 2 Performance M. No game installation.");
+    std::puts("project selects the standalone test's own GUID and custom engine version.");
 }
 bool step(const char* name,HRESULT hr,FC4SlHandle* h=nullptr){
     int32_t slResult=0;if(h)FC4SlLastResult(h,&slResult);
@@ -172,7 +173,8 @@ int run(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* ch
 int wmain(int argc,wchar_t** argv){
     if(argc==2&&std::wcscmp(argv[1],L"--help")==0){usage();return 0;}
     UINT app=0,mode=0;
-    if(argc!=4||!parse(argv[2],app)||!app||!parse(argv[3],mode)||mode>2){usage();return 2;}
+    const bool projectMode=argc==4&&std::wcscmp(argv[2],L"project")==0;
+    if(argc!=4||(!projectMode&&(!parse(argv[2],app)||!app))||!parse(argv[3],mode)||mode>2){usage();return 2;}
     FC4SlHandle* h=nullptr;
     if(!step("open pinned runtime",FC4SlOpen(argv[1],&h)))return 3;
     ComPtr<IDXGIFactory1> factory;ComPtr<IDXGIAdapter1> adapter;
@@ -181,7 +183,11 @@ int wmain(int argc,wchar_t** argv){
     int rc=4;
     try{
         rc=[&](){
-            if(!step("start",FC4SlStartMode(h,width,height,mode,FALSE,app,nullptr,TRUE),h))return 4;
+            // Unique GUID generated specifically for this standalone test project.
+            const auto started=projectMode?FC4SlStartProject(h,width,height,mode,FALSE,
+                "e86ff07d-5c71-4016-9195-54c21d097336","FC4Enhanced-Smoke/1.0",TRUE):
+                FC4SlStartMode(h,width,height,mode,FALSE,app,nullptr,TRUE);
+            if(!step("start",started,h))return 4;
             if(!step("factory",CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))return 5;
             for(UINT i=0;;++i){
                 ComPtr<IDXGIAdapter1> candidate;auto hr=factory->EnumAdapters1(i,candidate.GetAddressOf());

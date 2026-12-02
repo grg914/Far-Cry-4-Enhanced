@@ -19,7 +19,12 @@ static Frame frame(){Frame f;f.color={&handles[0],2560,1440,1};f.output={&handle
 #include <string>
 #include <stdexcept>
 static std::string trace; static bool failSupport=false, failSave=false, failPublish=false, failFree=false, throwEval=false;
-static R init(const sl::Preferences& p,uint64_t version){trace+='I';assert(version==sl::kSDKVersion&&p.numPathsToPlugins==1);return R::eOk;}
+static bool expectProject=false;
+static constexpr char project[]="e86ff07d-5c71-4016-9195-54c21d097336";
+static R init(const sl::Preferences& p,uint64_t version){trace+='I';assert(version==sl::kSDKVersion&&p.numPathsToPlugins==1);
+    if(expectProject)assert(p.applicationId==0&&p.projectId&&std::string(p.projectId)==project&&p.engineVersion&&std::string(p.engineVersion)=="FC4Enhanced-Smoke/1.0"&&p.engine==sl::EngineType::eCustom);
+    else assert(p.applicationId==1&&!p.projectId&&!p.engineVersion);
+    return R::eOk;}
 static R shutdownSDK(){trace+='X';return R::eOk;}
 static R device(void* p){trace+='D';assert(p);return R::eOk;}
 static R supported(sl::Feature f,const sl::AdapterInfo& i){trace+='S';assert(f==sl::kFeatureDLSS&&i.deviceLUIDSizeInBytes==8);return failSupport?R::eErrorAdapterNotSupported:R::eOk;}
@@ -38,6 +43,13 @@ static void setup(Session& s){assert(trace.empty());assert(s.start(path,1,1,null
 int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto f=frame();
     {Session s(sessionApi(),cfg);assert(s.start(path,1,1,nullptr,true).outcome==Outcome::disabled);assert(s.render(f,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();}
     cfg.enabled=true;
+    {Session s(sessionApi(),cfg);assert(s.start(path,1,0,nullptr,true).outcome==Outcome::api_failure&&trace.empty());}
+    {Session s(sessionApi(),cfg);assert(s.start(path,1,0,"not-a-guid",true,"test").outcome==Outcome::api_failure&&trace.empty());}
+    {Session s(sessionApi(),cfg);assert(s.start(path,1,0,project,true).outcome==Outcome::api_failure&&trace.empty());}
+    {Session s(sessionApi(),cfg);assert(s.start(path,1,1,project,true,"test").outcome==Outcome::api_failure&&trace.empty());}
+    {Session s(sessionApi(),cfg);expectProject=true;
+      assert(s.start(path,1,0,project,true,"FC4Enhanced-Smoke/1.0").outcome==Outcome::ready);
+      assert(s.shutdown().outcome==Outcome::ready&&trace=="IX");trace.clear();expectProject=false;}
     {Session s(sessionApi(),cfg);assert(s.start(path,1,1,nullptr,false).outcome==Outcome::api_failure&&trace.empty());assert(s.shutdown().outcome==Outcome::ready&&trace.empty());}
     {Session s(sessionApi(),cfg);assert(s.start(path,1,1,nullptr,true).outcome==Outcome::ready);failSupport=true;assert(s.bindDevice(&handles[0],info()).result==R::eErrorAdapterNotSupported);assert(s.render(f,hooks).outcome==Outcome::disabled);assert(s.shutdown().outcome==Outcome::ready&&trace=="IDSNX");trace.clear();failSupport=false;}
     {Session s(sessionApi(),cfg);setup(s);auto bad=f;bad.semanticsVerified=false;assert(s.render(bad,hooks).outcome==Outcome::missing_evidence&&trace=="N");trace.clear();auto noReset=f;noReset.constants.reset=sl::Boolean::eFalse;assert(s.render(noReset,hooks).outcome==Outcome::api_failure&&trace=="N");trace.clear();failSave=true;assert(s.render(f,hooks).outcome==Outcome::api_failure&&trace=="AN");trace.clear();failSave=false;assert(s.render(f,hooks).outcome==Outcome::rendered&&trace=="AEBP");trace.clear();f.index=1;failEval=true;assert(s.render(f,hooks).result==R::eErrorNGXFailed&&trace=="AEBN");trace.clear();failEval=false;f.index=2;assert(s.render(f,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();failFree=true;assert(s.shutdown().outcome==Outcome::api_failure&&trace=="R");trace.clear();failFree=false;assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();}

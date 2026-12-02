@@ -13,7 +13,7 @@ struct FC4SlHandle {
     std::array<fc4::VerifiedFile,3> plugins;
     fc4::RuntimeLibrary lib;
     std::wstring directory;
-    std::string project;
+    std::string project,engineVersion;
     const wchar_t* paths[1]{};
     std::unique_ptr<fc4::Session> session;
     ComPtr<ID3D11Device> device;
@@ -76,15 +76,24 @@ extern "C" HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle** out) 
 extern "C" HRESULT WINAPI FC4SlStart(FC4SlHandle* h,UINT w,UINT height,BOOL m,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept {
     return FC4SlStartMode(h,w,height,0,m,appId,projectId,beforeGraphics);
 }
-extern "C" HRESULT WINAPI FC4SlStartMode(FC4SlHandle* h,UINT w,UINT height,UINT mode,BOOL m,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept {
-    if(!owner(h)||h->session||!w||!height||!appId||!beforeGraphics||
+static HRESULT startIdentity(FC4SlHandle* h,UINT w,UINT height,UINT mode,BOOL m,UINT appId,const char* projectId,const char* version,BOOL beforeGraphics) noexcept {
+    if(!owner(h)||h->session||!w||!height||!beforeGraphics||
        !fc4::validMode(static_cast<fc4::QualityMode>(mode)))return E_INVALIDARG;
     try{
         h->width=w;h->height=height;
-        h->project=projectId?projectId:"";h->paths[0]=h->directory.c_str();
+        h->project=projectId?projectId:"";h->engineVersion=version?version:"";h->paths[0]=h->directory.c_str();
         h->session=std::make_unique<fc4::Session>(h->lib.api(),fc4::Config{w,height,m!=FALSE,true,static_cast<fc4::QualityMode>(mode)});
-        return result(h,h->session->start(h->paths,1,appId,h->project.empty()?nullptr:h->project.c_str(),true));
+        return result(h,h->session->start(h->paths,1,appId,h->project.empty()?nullptr:h->project.c_str(),true,
+            h->engineVersion.empty()?nullptr:h->engineVersion.c_str()));
     }catch(...){return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlStartMode(FC4SlHandle* h,UINT w,UINT height,UINT mode,BOOL m,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept {
+    if(!appId||projectId)return E_INVALIDARG;
+    return startIdentity(h,w,height,mode,m,appId,nullptr,nullptr,beforeGraphics);
+}
+extern "C" HRESULT WINAPI FC4SlStartProject(FC4SlHandle* h,UINT w,UINT height,UINT mode,BOOL m,const char* projectId,const char* version,BOOL beforeGraphics) noexcept {
+    if(!projectId||!*projectId||!version||!*version)return E_INVALIDARG;
+    return startIdentity(h,w,height,mode,m,0,projectId,version,beforeGraphics);
 }
 extern "C" HRESULT WINAPI FC4SlBindDevice(FC4SlHandle* h,ID3D11Device* device) noexcept {
     if(!owner(h)||!h->session||!device||h->session->phase()!=fc4::Phase::initialized)return E_INVALIDARG;

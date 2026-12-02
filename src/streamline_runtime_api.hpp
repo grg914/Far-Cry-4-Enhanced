@@ -15,7 +15,8 @@ struct FC4SlHandle;
 // Directory must be trusted, local and contain the four exact audited binaries.
 // Opening resolves exports only; no SDK initialization, rendering or OTA.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle**) noexcept;
-// Caller must supply its legitimately assigned NVIDIA identity, not a guessed ID.
+// Numeric mode: caller supplies a legitimately assigned NVIDIA application ID.
+// projectId must be null; use FC4SlStartProject for a project GUID.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlStart(FC4SlHandle*,UINT width,UINT height,
     BOOL experimentalM,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlBindDevice(FC4SlHandle*,ID3D11Device*) noexcept;
@@ -23,6 +24,11 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlBindDevice(FC4SlHandle*,ID3D11Device*)
 // 0 = Quality (legacy K/M flag), 1 = Balanced K, 2 = Performance M.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlStartMode(FC4SlHandle*,UINT width,UINT height,
     UINT mode,BOOL experimentalM,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept;
+// Documented Streamline/NGX project identity mode, eCustom engine.
+// Caller supplies an actual project GUID and nonempty engine version.
+// No numeric application ID, borrowed game identity or automatic OTA.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlStartProject(FC4SlHandle*,UINT width,UINT height,
+    UINT mode,BOOL experimentalM,const char* projectId,const char* engineVersion,BOOL beforeGraphics) noexcept;
 struct FC4SlRenderSize {
     UINT optimalWidth,optimalHeight,minWidth,minHeight,maxWidth,maxHeight;
 };
