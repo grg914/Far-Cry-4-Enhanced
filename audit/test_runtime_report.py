@@ -89,6 +89,8 @@ class TestReport(unittest.TestCase):
             trace=dict(schema=1,identity_dropped=0,events=[event(1,10,"compute",[],[v]),event(1,11,"pixel",[v,w],[]),event(2,12,"pixel",[v],[])])
             p.write_text(json.dumps(dict(pass_trace=trace)))
             a=analyze_pass_trace(p);self.assertEqual(len(a["links"]),1);self.assertFalse(a["links"][0]["last_writer_verified"])
+            trace["layouts"]=[dict(sha256=SHA,stage="compute",available=True,truncated=False,bindings=[dict(name="Depth",type=2,slot=0,count=1,dimension=6,return_type=5)])]
+            p.write_text(json.dumps(dict(pass_trace=trace)));self.assertEqual(analyze_pass_trace(p)["layouts"][0]["bindings"][0]["name"],"Depth")
             trace["events"][1]["inputs"]=[[0,1,64,72,1,41]]
             p.write_text(json.dumps(dict(pass_trace=trace)))
             with self.assertRaises(ValueError):analyze_pass_trace(p)

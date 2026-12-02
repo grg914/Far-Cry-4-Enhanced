@@ -122,6 +122,10 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     fc4native::PassTrace graph;std::array<char,65> csHash{},psHash{};
     std::memcpy(csHash.data(),"10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1",65);
     std::memcpy(psHash.data(),"390f2145462da63d9db415f56f6be30171b833e38ef18cd048d6474f945891c5",65);
+    graph.reflect(mb->GetBufferPointer(),mb->GetBufferSize(),csHash,true);
+    if(graph.layoutCount()!=1||!graph.layout(0).available||graph.layout(0).count!=3)return 44;
+    bool inputDeclared=false;for(unsigned i=0;i<graph.layout(0).count;++i){const auto& b=graph.layout(0).bindings[i];if(std::string_view(b.name.data())=="Input"&&b.slot==7)inputDeclared=true;}
+    if(!inputDeclared)return 45;
     graph.capture(c,csHash,10,true);
     if(graph.count()!=1||!graph.event(0).outputs[0].id||!graph.event(0).outputs[2].id||
        graph.event(0).outputs[0].id==graph.event(0).outputs[2].id)return 40;

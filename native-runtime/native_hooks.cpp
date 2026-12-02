@@ -315,6 +315,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
             if(!e.shader){e.shader=*out;e.digest=candidate.digest;e.depth=preDepth;e.motion=preMotion;break;}
         }
         if(candidate.digest[0]){
+            passTrace.reflect(bytes,size,candidate.digest,false);
             registerPixelIdentity(*out,candidate.digest);
             incrementCounter(hashed);
             if(inventoryCount<inventory.size())inventory[inventoryCount++]={candidate.digest,candidate.kind,static_cast<UINT>(size)};
@@ -353,6 +354,7 @@ HRESULT STDMETHODCALLTYPE hookCreateComputeShader(ID3D11Device* d,const void* by
     std::lock_guard<std::mutex> lock(mutex);
     ++computeCreated;
     if(!hashed){++computeHashFailed;return hr;}
+    passTrace.reflect(bytes,size,row.digest,true);
     for(unsigned i=0;i<computeCount;++i)if(computeEntries[i].shader.Get()==*out)return hr;
     if(computeCount>=computeEntries.size()){++computeDropped;return hr;}
     row.shader=*out;computeEntries[computeCount++]=std::move(row);
@@ -1005,7 +1007,7 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
             for(unsigned j=0;j<8;++j){if(j)data+=',';target(row.inputs[j]);}
             data+="]}";
         }
-        data+="],\"pass_trace\":"+passTrace.json()+"}\n";if(data.size()>2000000)return E_FAIL;
+        {std::lock_guard<std::mutex> lock(mutex);data+="],\"pass_trace\":"+passTrace.json()+"}\n";}if(data.size()>2000000)return E_FAIL;
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
         DWORD written=0;BOOL ok=WriteFile(f,data.data(),static_cast<DWORD>(data.size()),&written,nullptr);

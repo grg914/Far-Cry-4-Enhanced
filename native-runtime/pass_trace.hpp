@@ -4,6 +4,9 @@
 #include <array>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <d3dcompiler.h>
+#include <d3d11shader.h>
 #include <wrl/client.h>
 namespace fc4native {
 // Diagnostic-only, same-segment canonical COM identity. Never exports pointers,
@@ -17,6 +20,8 @@ public:
     struct Binding {UINT id{},slot{};FC4TargetInfo desc{};};
     struct Event {UINT segment{};UINT64 ordinal{};bool compute{};std::array<char,65> sha{};std::array<Binding,16> inputs{};std::array<Binding,8> outputs{};};
     static constexpr unsigned maxEvents=96,maxIds=128,maxSegments=3;
+    struct Declaration {std::array<char,97> name{};UINT type{},slot{},count{},dimension{},returnType{};};
+    struct Layout {std::array<char,65> sha{};bool compute{},available{},truncated{};UINT count{};std::array<Declaration,64> bindings{};};
     static bool selected(std::string_view sha,bool compute) noexcept {
         if(compute)return sha=="10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1";
         constexpr std::string_view keys[]{"390f2145462da63d9db415f56f6be30171b833e38ef18cd048d6474f945891c5",
@@ -41,7 +46,28 @@ public:
         idCount_=0;
         if(nonempty_){++segment_;nonempty_=false;}
     }
-    void reset() noexcept {boundary();count_=0;segment_=1;dropped_=0;events_={};}
+    void reset() noexcept {boundary();count_=0;segment_=1;dropped_=0;events_={};layouts_={};layoutCount_=0;}
+    unsigned layoutCount()const noexcept{return layoutCount_;}
+    const Layout& layout(unsigned i)const noexcept{return layouts_[i];}
+    // Call with the registry mutex held at shader creation; no bytecode retained.
+    void reflect(const void* bytes,SIZE_T size,const std::array<char,65>& sha,bool compute) noexcept {
+        if(!selected(std::string_view(sha.data(),64),compute)||!bytes||size<32||size>16*1024*1024)return;
+        for(unsigned i=0;i<layoutCount_;++i)if(layouts_[i].sha==sha)return;
+        if(layoutCount_>=layouts_.size())return;
+        auto& row=layouts_[layoutCount_++];row.sha=sha;row.compute=compute;
+        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;
+        if(FAILED(D3DReflect(bytes,size,__uuidof(ID3D11ShaderReflection),reinterpret_cast<void**>(ref.GetAddressOf()))))return;
+        D3D11_SHADER_DESC desc{};if(FAILED(ref->GetDesc(&desc)))return;
+        const auto stage=D3D11_SHVER_GET_TYPE(desc.Version);
+        if(stage!=(compute?D3D11_SHVER_COMPUTE_SHADER:D3D11_SHVER_PIXEL_SHADER))return;
+        row.available=true;row.truncated=desc.BoundResources>row.bindings.size();
+        for(UINT i=0;i<desc.BoundResources&&i<row.bindings.size();++i){
+            D3D11_SHADER_INPUT_BIND_DESC d{};if(FAILED(ref->GetResourceBindingDesc(i,&d))||!d.Name){row.truncated=true;continue;}
+            auto& b=row.bindings[row.count++];b.type=d.Type;b.slot=d.BindPoint;b.count=d.BindCount;b.dimension=d.Dimension;b.returnType=d.ReturnType;
+            unsigned j=0;for(;j<96&&d.Name[j];++j){const unsigned char ch=d.Name[j];b.name[j]=ch>=32&&ch<=126&&ch!='\\'&&ch!='"'?static_cast<char>(ch):'_';}
+            if(j==96&&d.Name[j])row.truncated=true;
+        }
+    }
     void capture(ID3D11DeviceContext* c,const std::array<char,65>& sha,UINT64 ordinal,bool compute) noexcept {
         if(!enabled()||!c||!ordinal||!selected(std::string_view(sha.data(),64),compute))return;
         auto& e=events_[count_++];e={};e.segment=segment_;e.ordinal=ordinal;e.compute=compute;e.sha=sha;nonempty_=true;
@@ -78,12 +104,19 @@ public:
         for(unsigned i=0;i<count_;++i){const auto& e=events_[i];if(i)s+=',';
             s+="{\"segment\":"+std::to_string(e.segment)+",\"ordinal\":"+std::to_string(e.ordinal)+",\"stage\":\""+(e.compute?"compute":"pixel")+"\",\"sha256\":\""+std::string(e.sha.data())+"\",\"inputs\":";
             views(e.inputs);s+=",\"outputs\":";views(e.outputs);s+='}';
+        }s+="],\"layouts\":[";
+        for(unsigned i=0;i<layoutCount_;++i){const auto& row=layouts_[i];if(i)s+=',';
+            s+="{\"sha256\":\""+std::string(row.sha.data())+"\",\"stage\":\""+(row.compute?"compute":"pixel")+"\",\"available\":"+(row.available?"true":"false")+",\"truncated\":"+(row.truncated?"true":"false")+",\"bindings\":[";
+            for(unsigned j=0;j<row.count;++j){const auto& b=row.bindings[j];if(j)s+=',';
+                s+="{\"name\":\""+std::string(b.name.data())+"\",\"type\":"+std::to_string(b.type)+",\"slot\":"+std::to_string(b.slot)+",\"count\":"+std::to_string(b.count)+",\"dimension\":"+std::to_string(b.dimension)+",\"return_type\":"+std::to_string(b.returnType)+"}";
+            }s+="]}";
         }return s+"]}";
     }
 private:
     std::array<Unknown,maxIds> ids_{};
     std::array<Event,maxEvents> events_{};
     unsigned idCount_{},count_{},segment_{1},dropped_{};bool nonempty_{};
+    std::array<Layout,12> layouts_{};unsigned layoutCount_{};
     template<class View> Binding binding(View* v,UINT slot,FC4TargetInfo desc) noexcept {
         if(!v||!desc.width||!desc.height||!desc.samples||!desc.format)return {};
         Resource res;v->GetResource(res.GetAddressOf());Texture tex;

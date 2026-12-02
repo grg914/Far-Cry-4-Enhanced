@@ -468,7 +468,17 @@ def analyze_pass_trace(path):
     if not isinstance(trace,dict) or trace.get("schema")!=1:raise ValueError("invalid pass trace")
     events=trace.get("events");dropped=trace.get("identity_dropped")
     if not isinstance(events,list) or len(events)>96 or type(dropped) is not int or not 0<=dropped<=2304:raise ValueError("invalid trace bounds")
-    segment=0;ordinal=0;prior={};geometry={};links=[]
+    segment=0;ordinal=0;prior={};geometry={};links=[];link_count=0
+    layouts=trace.get('layouts',[])
+    if not isinstance(layouts,list) or len(layouts)>12:raise ValueError('invalid trace layouts')
+    seen_layouts=set()
+    for layout in layouts:
+        if not isinstance(layout,dict):raise ValueError('invalid trace layout')
+        sha=layout.get('sha256');stage=layout.get('stage');bindings=layout.get('bindings')
+        if not isinstance(sha,str) or not DIGEST.fullmatch(sha) or sha in seen_layouts or stage not in ('pixel','compute') or type(layout.get('available')) is not bool or type(layout.get('truncated')) is not bool or not isinstance(bindings,list) or len(bindings)>64 or (not layout['available'] and bindings):raise ValueError('invalid trace layout')
+        seen_layouts.add(sha)
+        for b in bindings:
+            if not isinstance(b,dict) or not isinstance(b.get('name'),str) or not 1<=len(b['name'])<=96 or any(not 32<=ord(c)<=126 for c in b['name']) or any(type(b.get(k)) is not int or not 0<=b[k]<=0xffffffff for k in ('type','slot','count','dimension','return_type')):raise ValueError('invalid trace declaration')
     for e in events:
         if not isinstance(e,dict):raise ValueError("invalid trace event")
         seg,order,stage,sha=(e.get(k) for k in ("segment","ordinal","stage","sha256"))
@@ -488,9 +498,11 @@ def analyze_pass_trace(path):
         inputs=views("inputs",16);outputs=views("outputs",8)
         for v in inputs:
             for prev,slot in prior.get(v[1],[]):
+                link_count+=1
+                if len(links)>=4096:continue
                 links.append({"segment":seg,"resource_id":v[1],"producer_sha256":prev["sha256"],"producer_stage":prev["stage"],"producer_ordinal":prev["ordinal"],"output_slot":slot,"consumer_sha256":sha,"consumer_stage":stage,"consumer_ordinal":order,"input_slot":v[0],"descriptor":v[2:],"actual_access_verified":False,"last_writer_verified":False})
         for v in outputs:prior.setdefault(v[1],[]).append((e,v[0]))
-    return {"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"complete_graph":False,"activation_allowed":False}
+    return {"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
 
 def analyze_files(report_path, registry_folder):
     if report_path.stat().st_size>65536:
