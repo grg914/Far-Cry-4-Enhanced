@@ -1,4 +1,5 @@
 #include "d3d11_frame.hpp"
+#include "render_geometry.hpp"
 #ifdef _WIN32
 namespace fc4 {
 namespace {
@@ -32,12 +33,38 @@ HRESULT createDlssOutput(ID3D11Device* d,UINT w,UINT h,ID3D11Texture2D** out) no
     if(!d||!out||*out||!w||!h)return E_INVALIDARG;
     UINT support=0;auto hr=d->CheckFormatSupport(DXGI_FORMAT_R16G16B16A16_FLOAT,&support);
     if(FAILED(hr))return hr;
-    constexpr UINT required=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_SHADER_SAMPLE|D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
+    constexpr UINT required=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_SHADER_SAMPLE|D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW|D3D11_FORMAT_SUPPORT_RENDER_TARGET;
     if((support&required)!=required)return E_NOTIMPL;
     D3D11_TEXTURE2D_DESC desc{};desc.Width=w;desc.Height=h;desc.MipLevels=1;desc.ArraySize=1;
     desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_DEFAULT;
     desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_RENDER_TARGET;
     return d->CreateTexture2D(&desc,nullptr,out);
+}
+HRESULT createRenderTargets(ID3D11Device* d,UINT rw,UINT rh,UINT ow,UINT oh,D3DRenderTargets& out) noexcept {
+    if(!d||!out.empty()||!compatibleRenderGeometry(rw,rh,ow,oh)||
+       ow>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||oh>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)return E_INVALIDARG;
+    if(d->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return E_NOTIMPL;
+    D3DRenderTargets next;
+    D3D11_TEXTURE2D_DESC desc{};desc.Width=rw;desc.Height=rh;desc.MipLevels=1;desc.ArraySize=1;
+    desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_DEFAULT;
+    desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+    auto hr=d->CreateTexture2D(&desc,nullptr,next.color.GetAddressOf());if(FAILED(hr))return hr;
+    hr=d->CreateRenderTargetView(next.color.Get(),nullptr,next.colorRtv.GetAddressOf());if(FAILED(hr))return hr;
+    hr=d->CreateShaderResourceView(next.color.Get(),nullptr,next.colorSrv.GetAddressOf());if(FAILED(hr))return hr;
+    desc.Format=DXGI_FORMAT_R16G16_FLOAT;
+    hr=d->CreateTexture2D(&desc,nullptr,next.motion.GetAddressOf());if(FAILED(hr))return hr;
+    hr=d->CreateRenderTargetView(next.motion.Get(),nullptr,next.motionRtv.GetAddressOf());if(FAILED(hr))return hr;
+    hr=d->CreateShaderResourceView(next.motion.Get(),nullptr,next.motionSrv.GetAddressOf());if(FAILED(hr))return hr;
+    desc.Format=DXGI_FORMAT_R32_TYPELESS;desc.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
+    hr=d->CreateTexture2D(&desc,nullptr,next.depth.GetAddressOf());if(FAILED(hr))return hr;
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};dsv.Format=DXGI_FORMAT_D32_FLOAT;dsv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
+    hr=d->CreateDepthStencilView(next.depth.Get(),&dsv,next.depthDsv.GetAddressOf());if(FAILED(hr))return hr;
+    D3D11_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=DXGI_FORMAT_R32_FLOAT;srv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;srv.Texture2D.MipLevels=1;
+    hr=d->CreateShaderResourceView(next.depth.Get(),&srv,next.depthSrv.GetAddressOf());if(FAILED(hr))return hr;
+    hr=createDlssOutput(d,ow,oh,next.output.GetAddressOf());if(FAILED(hr))return hr;
+    hr=d->CreateShaderResourceView(next.output.Get(),nullptr,next.outputSrv.GetAddressOf());if(FAILED(hr))return hr;
+    out=std::move(next);return S_OK;
 }
 HRESULT D3DFrameExecutor::initialize(ID3D11DeviceContext* c,ID3D11Device* expected) noexcept {
     if(context_||!c||!expected||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return E_INVALIDARG;

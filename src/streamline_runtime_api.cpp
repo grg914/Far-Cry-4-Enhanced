@@ -161,6 +161,20 @@ extern "C" HRESULT WINAPI FC4SlCreateOutput(FC4SlHandle* h,ID3D11Texture2D** out
     if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::prepared)return E_INVALIDARG;
     return fc4::createDlssOutput(h->device.Get(),h->width,h->height,out);
 }
+extern "C" HRESULT WINAPI FC4SlCreateRenderTargets(FC4SlHandle* h,FC4SlRenderTargets* out) noexcept {
+    if(!out)return E_POINTER;
+    if(!owner(h)||!h->session||out->color||out->depth||out->motion||out->output||
+       out->colorRtv||out->motionRtv||out->depthDsv||out->colorSrv||out->depthSrv||out->motionSrv||out->outputSrv)return E_INVALIDARG;
+    sl::DLSSOptimalSettings size{};
+    if(!h->session->preparedSettings(size))return E_INVALIDARG;
+    fc4::D3DRenderTargets bundle;
+    auto hr=fc4::createRenderTargets(h->device.Get(),size.optimalRenderWidth,size.optimalRenderHeight,h->width,h->height,bundle);
+    if(FAILED(hr))return hr;
+    *out={bundle.color.Detach(),bundle.depth.Detach(),bundle.motion.Detach(),bundle.output.Detach(),
+          bundle.colorRtv.Detach(),bundle.motionRtv.Detach(),bundle.depthDsv.Detach(),
+          bundle.colorSrv.Detach(),bundle.depthSrv.Detach(),bundle.motionSrv.Detach(),bundle.outputSrv.Detach()};
+    return S_OK;
+}
 static HRESULT evaluateFrame(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,ID3D11Texture2D* destination,bool publish,const FC4SlDuniaEvidence* evidence=nullptr) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
     auto reject=[&](HRESULT hr){h->session->invalidateHistory();return hr;};

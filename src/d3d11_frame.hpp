@@ -15,6 +15,18 @@ struct D3DFrame {
     float preExposure{1.f};
 };
 HRESULT createDlssOutput(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**) noexcept;
+// Optional controlled-host resources. No engine allocations are intercepted.
+// All resources are created transactionally; existing bundles are not overwritten.
+struct D3DRenderTargets {
+    ComPtr<ID3D11Texture2D> color,depth,motion,output;
+    ComPtr<ID3D11RenderTargetView> colorRtv,motionRtv;
+    ComPtr<ID3D11DepthStencilView> depthDsv;
+    ComPtr<ID3D11ShaderResourceView> colorSrv,depthSrv,motionSrv,outputSrv;
+    bool empty() const noexcept {
+        return !color&&!depth&&!motion&&!output&&!colorRtv&&!motionRtv&&!depthDsv&&!colorSrv&&!depthSrv&&!motionSrv&&!outputSrv;
+    }
+};
+HRESULT createRenderTargets(ID3D11Device*,UINT renderWidth,UINT renderHeight,UINT outputWidth,UINT outputHeight,D3DRenderTargets&) noexcept;
 class D3DFrameExecutor {
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext1> context_;

@@ -51,6 +51,17 @@ struct FC4SlFrameInput {
     float preExposure;
 };
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlCreateOutput(FC4SlHandle*,ID3D11Texture2D**) noexcept;
+// Optional caller-owned targets, allocated at the SDK-recommended internal extent
+// and the current output extent. Initialize every pointer to null before calling.
+// On success release each returned COM reference (including views) separately;
+// on failure none are transferred. The host still renders the actual scene.
+struct FC4SlRenderTargets {
+    ID3D11Texture2D *color,*depth,*motion,*output;
+    ID3D11RenderTargetView *colorRtv,*motionRtv;
+    ID3D11DepthStencilView *depthDsv;
+    ID3D11ShaderResourceView *colorSrv,*depthSrv,*motionSrv,*outputSrv;
+};
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlCreateRenderTargets(FC4SlHandle*,FC4SlRenderTargets*) noexcept;
 // S_OK only when the isolated output is ready. Otherwise run the original
 // renderer and never publish this texture. Caller owns all texture references.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlEvaluate(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*) noexcept;

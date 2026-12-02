@@ -62,8 +62,22 @@ int main(){
     Presentation p{d.Get()};assert(session.bindPresentation(p,true).outcome==Outcome::ready);
     assert(session.prepare(true,true,1).outcome==Outcome::ready);
     D3DFrameExecutor exec;assert(SUCCEEDED(exec.initialize(c.Get(),d.Get()))&&exec.matches(c.Get()));
-    auto color=texture(d.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT),depth=texture(d.Get(),DXGI_FORMAT_R32_FLOAT),motion=texture(d.Get(),DXGI_FORMAT_R16G16_FLOAT);
-    ComPtr<ID3D11Texture2D> out;assert(SUCCEEDED(createDlssOutput(d.Get(),96,54,out.GetAddressOf())));
+    D3DRenderTargets targets;
+    assert(FAILED(createRenderTargets(d.Get(),64,40,96,54,targets))&&targets.empty());
+    assert(FAILED(createRenderTargets(d.Get(),96,54,96,54,targets))&&targets.empty());
+    assert(SUCCEEDED(createRenderTargets(d.Get(),64,36,96,54,targets)));
+    assert(FAILED(createRenderTargets(d.Get(),64,36,96,54,targets)));
+    auto& color=targets.color;auto& depth=targets.depth;auto& motion=targets.motion;auto& out=targets.output;
+    D3D11_TEXTURE2D_DESC td{};depth->GetDesc(&td);
+    assert(td.Width==64&&td.Height==36&&td.Format==DXGI_FORMAT_R32_TYPELESS&&td.SampleDesc.Count==1);
+    D3D11_DEPTH_STENCIL_VIEW_DESC dd{};targets.depthDsv->GetDesc(&dd);assert(dd.Format==DXGI_FORMAT_D32_FLOAT);
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd{};targets.depthSrv->GetDesc(&sd);assert(sd.Format==DXGI_FORMAT_R32_FLOAT);
+    // Bind actual internal render targets, clear and unbind before evaluation.
+    ID3D11RenderTargetView* views[]{targets.colorRtv.Get(),targets.motionRtv.Get()};
+    c->OMSetRenderTargets(2,views,targets.depthDsv.Get());
+    const float zero[4]{};c->ClearRenderTargetView(views[0],zero);c->ClearRenderTargetView(views[1],zero);
+    c->ClearDepthStencilView(targets.depthDsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    c->OMSetRenderTargets(0,nullptr,nullptr);
     D3DFrame f{};f.color=expected[0]=color.Get();f.output=expected[1]=out.Get();f.depth=expected[2]=depth.Get();f.motion=expected[3]=motion.Get();
     f.semanticsVerified=f.resolutionSeparated=f.hudSeparate=f.safeBoundary=f.hdr=f.autoExposure=true;
     auto& k=f.constants;for(auto m:{&k.cameraViewToClip,&k.clipToCameraView,&k.clipToPrevClip,&k.prevClipToClip})for(unsigned i=0;i<4;++i)(*m)[i]={float(i==0),float(i==1),float(i==2),float(i==3)};
@@ -112,10 +126,10 @@ int main(){
     assert(session.finishResize(192,108,true,true,1).outcome==Outcome::ready);
     sl::DLSSOptimalSettings size{};assert(session.preparedSettings(size)&&size.optimalRenderWidth==128&&size.optimalRenderHeight==72);
     assert(exec.render(session,f).outcome==Outcome::invalid_resources&&evaluated==1);checkState();
-    color=texture(d.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,128,72);
-    depth=texture(d.Get(),DXGI_FORMAT_R32_FLOAT,128,72);
-    motion=texture(d.Get(),DXGI_FORMAT_R16G16_FLOAT,128,72);
-    out.Reset();assert(SUCCEEDED(createDlssOutput(d.Get(),192,108,out.GetAddressOf())));
+    targets={};
+    assert(SUCCEEDED(createRenderTargets(d.Get(),size.optimalRenderWidth,size.optimalRenderHeight,192,108,targets)));
+    depth->GetDesc(&td);assert(td.Width==128&&td.Height==72);
+    out->GetDesc(&td);assert(td.Width==192&&td.Height==108);
     f.color=expected[0]=color.Get();f.output=expected[1]=out.Get();f.depth=expected[2]=depth.Get();f.motion=expected[3]=motion.Get();
     // New textures alone are insufficient: frame token and history must be valid.
     assert(exec.render(session,f).outcome==Outcome::api_failure&&evaluated==1);checkState();
