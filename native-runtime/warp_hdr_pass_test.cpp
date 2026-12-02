@@ -1,0 +1,47 @@
+#include "hdr_pass.hpp"
+#include <DirectXPackedVector.h>
+#include <cmath>
+using Microsoft::WRL::ComPtr;
+using DirectX::PackedVector::XMConvertHalfToFloat;
+int run(ID3D11Device* d,ID3D11DeviceContext* c){
+    fc4native::HdrPass pass;if(FAILED(pass.initialize(c)))return 2;
+    D3D11_TEXTURE2D_DESC desc{};desc.Width=2;desc.Height=1;desc.MipLevels=1;desc.ArraySize=1;
+    desc.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    float scene[]{1,1,1,1,8,4,2,1},ui[]{0,0,0,0,1,1,1,0.5f};
+    D3D11_SUBRESOURCE_DATA sa{scene,32,0},sb{ui,32,0};
+    ComPtr<ID3D11Texture2D> a,b,out,read;
+    ComPtr<ID3D11ShaderResourceView> av,bv;
+    if(FAILED(d->CreateTexture2D(&desc,&sa,a.GetAddressOf()))||FAILED(d->CreateTexture2D(&desc,&sb,b.GetAddressOf())))return 3;
+    if(FAILED(d->CreateShaderResourceView(a.Get(),nullptr,av.GetAddressOf()))||FAILED(d->CreateShaderResourceView(b.Get(),nullptr,bv.GetAddressOf())))return 4;
+    desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11RenderTargetView> rtv;ComPtr<ID3D11ShaderResourceView> outSrv;
+    if(FAILED(d->CreateTexture2D(&desc,nullptr,out.GetAddressOf()))||FAILED(d->CreateRenderTargetView(out.Get(),nullptr,rtv.GetAddressOf()))||FAILED(d->CreateShaderResourceView(out.Get(),nullptr,outSrv.GetAddressOf())))return 5;
+    if(SUCCEEDED(pass.render(outSrv.Get(),bv.Get(),rtv.Get(),{})))return 6;
+    if(SUCCEEDED(pass.render(av.Get(),bv.Get(),rtv.Get(),{0,203,180})))return 7;
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+    ID3D11ShaderResourceView* before=av.Get();c->PSSetShaderResources(7,1,&before);
+    if(FAILED(pass.render(av.Get(),bv.Get(),rtv.Get(),{})))return 8;
+    D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
+    ComPtr<ID3D11ShaderResourceView> after;c->PSGetShaderResources(7,1,after.GetAddressOf());
+    if(topology!=D3D11_PRIMITIVE_TOPOLOGY_POINTLIST||after.Get()!=before)return 9;
+    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if(FAILED(d->CreateTexture2D(&desc,nullptr,read.GetAddressOf())))return 10;
+    c->CopyResource(read.Get(),out.Get());
+    D3D11_MAPPED_SUBRESOURCE map{};if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&map)))return 11;
+    const auto* p=static_cast<const unsigned short*>(map.pData);
+    float values[8]{};for(unsigned i=0;i<8;++i)values[i]=XMConvertHalfToFloat(p[i]);
+    c->Unmap(read.Get(),0);
+    const auto first=fc4::hdr::sceneToScRgb({1,1,1},{});
+    const auto second=fc4::hdr::compositeUi(fc4::hdr::sceneToScRgb({8,4,2},{}),{1,1,1},0.5f,{});
+    const float expected[]{first.r,first.g,first.b,1,second.r,second.g,second.b,1};
+    for(unsigned i=0;i<8;++i)if(!std::isfinite(values[i])||std::fabs(values[i]-expected[i])>0.012f)return 12;
+    if(values[0]<=1||values[4]<=values[5])return 13;
+    // Repeat to exercise reusable shaders, state and constants.
+    if(FAILED(pass.render(av.Get(),bv.Get(),rtv.Get(),{800,160,120})))return 14;
+    c->ClearState();return 0;
+}
+int main(){
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
+    if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
+    return run(d.Get(),c.Get());
+}

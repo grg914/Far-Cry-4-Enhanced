@@ -1,3 +1,9 @@
+# v0.15 development update
+
+See [native HDR rendering pass](docs/native-hdr-v0.15.md). Actual controlled-host HLSL draw, not yet a game integration. Check CI for results.
+
+---
+
 # v0.14 development update
 
 See [correlated frame geometry](docs/native-frame-evidence-v0.14.md). Native diagnostic only; no game deployment or DLSS/HDR activation.

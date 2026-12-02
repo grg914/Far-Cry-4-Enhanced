@@ -1,0 +1,4 @@
+#pragma once
+inline constexpr char fc4HdrPixelSource[]=R"FC4HDR(
+@FC4_HDR_SOURCE@
+)FC4HDR";

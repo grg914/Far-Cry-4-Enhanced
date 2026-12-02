@@ -4,6 +4,7 @@ on:
     paths:
       - 'native-runtime/**'
       - 'src/**'
+      - 'shaders/**'
       - 'tests/**'
       - 'CMakeLists.txt'
       - '.github/workflows/native.yml'
