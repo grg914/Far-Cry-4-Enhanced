@@ -25,6 +25,15 @@ struct MotionDecode {
     bool encodingVerified{},sameFrameVerified{},denseValid{},safeBoundary{};
 };
 HRESULT createNormalizedMotion(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**) noexcept;
+// Only finite perspective projection with positive view-axis Z, not radial
+// distance, log depth or an inferred engine convention.
+struct DepthDecode {
+    float scale{},bias{},nearPlane{},farPlane{};
+    sl::float4x4 projection{};
+    UINT frame{},sourceFrame{};
+    bool reversedZ{},encodingVerified{},projectionVerified{},sameFrameVerified{},denseValid{},safeBoundary{};
+};
+HRESULT createProjectiveDepth(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**) noexcept;
 // Optional controlled-host resources. No engine allocations are intercepted.
 // All resources are created transactionally; existing bundles are not overwritten.
 struct D3DRenderTargets {
@@ -52,6 +61,8 @@ class D3DFrameExecutor {
     ComPtr<ID3DDeviceContextState> scratch_,previous_;
     ComPtr<ID3D11ComputeShader> motionDecodeShader_;
     ComPtr<ID3D11Buffer> motionDecodeConstants_;
+    ComPtr<ID3D11ComputeShader> depthDecodeShader_;
+    ComPtr<ID3D11Buffer> depthDecodeConstants_;
     DWORD owner_{};
     bool active_{};
     struct Pending {
@@ -75,6 +86,7 @@ public:
     // S_OK = conversion submitted, not GPU completion. Caller owns the
     // destination; use only after success, and use mvecScale={1,1}.
     HRESULT normalizeMotion(ID3D11ShaderResourceView*,ID3D11Texture2D*,const MotionDecode&) noexcept;
+    HRESULT projectDepth(ID3D11ShaderResourceView*,ID3D11Texture2D*,const DepthDecode&) noexcept;
     Reply render(Session&,const D3DFrame&);
     // Optional controlled-host scene publication, same-size FP16 copy only.
     // Destination must be independently verified as safe before HUD, not a guessed game target.

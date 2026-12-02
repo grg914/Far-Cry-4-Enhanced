@@ -70,6 +70,17 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlCreateNormalizedMotion(FC4SlHandle*,ID
 // and matching jitter metadata, never double-normalize. On failure fallback.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlNormalizeMotion(FC4SlHandle*,ID3D11DeviceContext*,
     ID3D11ShaderResourceView*,ID3D11Texture2D*,const FC4SlMotionDecode*) noexcept;
+// Explicit linear view-axis depth -> device Z. Projection must match the
+// same frame and finite D3D perspective. Use corresponding depthInverted flag.
+struct FC4SlDepthDecode {
+    float scale,bias,nearPlane,farPlane;
+    const sl::float4x4* projection;
+    UINT frame,sourceFrame;
+    BOOL reversedZ,encodingVerified,projectionVerified,sameFrameVerified,denseValid,safeBoundary;
+};
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlCreateProjectiveDepth(FC4SlHandle*,ID3D11Texture2D**) noexcept;
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlProjectDepth(FC4SlHandle*,ID3D11DeviceContext*,
+    ID3D11ShaderResourceView*,ID3D11Texture2D*,const FC4SlDepthDecode*) noexcept;
 // Optional caller-owned targets, allocated at the SDK-recommended internal extent
 // and the current output extent. Initialize every pointer to null before calling.
 // On success release each returned COM reference (including views) separately;

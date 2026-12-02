@@ -52,6 +52,16 @@ HRESULT createNormalizedMotion(ID3D11Device* d,UINT w,UINT h,ID3D11Texture2D** o
     desc.Format=DXGI_FORMAT_R32G32_FLOAT;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
     return d->CreateTexture2D(&desc,nullptr,out);
 }
+HRESULT createProjectiveDepth(ID3D11Device* d,UINT w,UINT h,ID3D11Texture2D** out) noexcept {
+    if(!d||!out||*out||!w||!h||w>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||h>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)return E_INVALIDARG;
+    UINT support=0;auto hr=d->CheckFormatSupport(DXGI_FORMAT_R32_FLOAT,&support);
+    if(FAILED(hr))return hr;
+    constexpr UINT required=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_SHADER_LOAD|D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
+    if((support&required)!=required)return E_NOTIMPL;
+    D3D11_TEXTURE2D_DESC desc{};desc.Width=w;desc.Height=h;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+    desc.Format=DXGI_FORMAT_R32_FLOAT;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
+    return d->CreateTexture2D(&desc,nullptr,out);
+}
 HRESULT createRenderTargets(ID3D11Device* d,UINT rw,UINT rh,UINT ow,UINT oh,D3DRenderTargets& out) noexcept {
     if(!d||!out.empty()||!compatibleRenderGeometry(rw,rh,ow,oh)||
        ow>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||oh>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)return E_INVALIDARG;
@@ -157,6 +167,77 @@ HRESULT D3DFrameExecutor::normalizeMotion(ID3D11ShaderResourceView* source,ID3D1
     auto* cb=motionDecodeConstants_.Get();auto* dst=uav.Get();
     context_->UpdateSubresource(cb,0,nullptr,&params,0,0);
     context_->CSSetShader(motionDecodeShader_.Get(),nullptr,0);
+    context_->CSSetConstantBuffers(0,1,&cb);context_->CSSetShaderResources(0,1,&source);
+    context_->CSSetUnorderedAccessViews(0,1,&dst,nullptr);
+    context_->Dispatch((out.Width+7)/8,(out.Height+7)/8,1);
+    restore();
+    return device_->GetDeviceRemovedReason();
+}
+HRESULT D3DFrameExecutor::projectDepth(ID3D11ShaderResourceView* source,ID3D11Texture2D* destination,const DepthDecode& decode) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
+    if(!source||!destination||!decode.encodingVerified||!decode.projectionVerified||!decode.sameFrameVerified||
+       !decode.denseValid||!decode.safeBoundary||decode.frame!=decode.sourceFrame||
+       !std::isfinite(decode.scale)||decode.scale<=0||!std::isfinite(decode.bias)||
+       !std::isfinite(decode.nearPlane)||!std::isfinite(decode.farPlane)||
+       decode.nearPlane<1e-6f||decode.farPlane>1e6f||decode.farPlane<=decode.nearPlane||
+       decode.farPlane/decode.nearPlane>1e7f||decode.farPlane/decode.nearPlane<1.001f||
+       decode.scale>1e7f||std::abs(decode.bias)>1e7f)return E_INVALIDARG;
+    // D3D [0,1] clip depth, row-vector matrix, clip.w = positive view Z.
+    // Reject oblique, orthographic, infinite-far or different handedness.
+    const double n=decode.nearPlane,f=decode.farPlane;
+    const float A=static_cast<float>(decode.reversedZ?-n/(f-n):f/(f-n));
+    const float B=static_cast<float>(decode.reversedZ?n*f/(f-n):-n*f/(f-n));
+    const auto& m=decode.projection;
+    for(unsigned i=0;i<4;++i){const auto v=m[i];if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.z)||!std::isfinite(v.w))return E_INVALIDARG;}
+    if(m[0].z!=0||m[1].z!=0||m[0].w!=0||m[1].w!=0||m[2].w!=1||m[3].w!=0||
+       std::abs(m[2].z-A)>1e-6f||std::abs(m[3].z-B)>1e-6f*std::abs(B))return E_INVALIDARG;
+    D3D11_SHADER_RESOURCE_VIEW_DESC sv{};source->GetDesc(&sv);
+    if(sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||sv.Texture2D.MostDetailedMip||sv.Texture2D.MipLevels!=1)return E_INVALIDARG;
+    // Explicit scalar typed view only; no packed depth/stencil or MSAA.
+    switch(sv.Format){
+    case DXGI_FORMAT_R16_UNORM:case DXGI_FORMAT_R16_FLOAT:case DXGI_FORMAT_R32_FLOAT:break;
+    default:return E_INVALIDARG;
+    }
+    ComPtr<ID3D11Resource> input;source->GetResource(input.GetAddressOf());
+    ComPtr<ID3D11Texture2D> texture;
+    if(!input||FAILED(input.As(&texture))||sameObject(input.Get(),destination))return E_INVALIDARG;
+    ComPtr<ID3D11Device> a,b;texture->GetDevice(a.GetAddressOf());destination->GetDevice(b.GetAddressOf());
+    if(!sameObject(a.Get(),device_.Get())||!sameObject(b.Get(),device_.Get()))return E_INVALIDARG;
+    D3D11_TEXTURE2D_DESC in{},out{};texture->GetDesc(&in);destination->GetDesc(&out);
+    auto plain=[](const D3D11_TEXTURE2D_DESC& d){
+        return d.Width&&d.Height&&d.MipLevels==1&&d.ArraySize==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality&&
+               d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags&&!d.MiscFlags;
+    };
+    if(!plain(in)||!plain(out)||in.Width!=out.Width||in.Height!=out.Height||
+       out.Format!=DXGI_FORMAT_R32_FLOAT||!(in.BindFlags&D3D11_BIND_SHADER_RESOURCE)||
+       (out.BindFlags&(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS))!=(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS))return E_INVALIDARG;
+    auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    ComPtr<ID3D11UnorderedAccessView> uav;
+    hr=device_->CreateUnorderedAccessView(destination,nullptr,uav.GetAddressOf());if(FAILED(hr))return hr;
+    struct alignas(16) Params {float scale,bias,A,B;float nearPlane,farPlane;UINT width,height;};
+    static_assert(sizeof(Params)==32,"constant layout");
+    const Params params{decode.scale,decode.bias,m[2].z,m[3].z,decode.nearPlane,decode.farPlane,out.Width,out.Height};
+    if(!depthDecodeShader_||!depthDecodeConstants_){
+        constexpr char code[]=
+            "Texture2D<float> Source:register(t0);RWTexture2D<float> Destination:register(u0);"
+            "cbuffer Params:register(b0){float Scale;float Bias;float A;float B;float NearZ;float FarZ;uint2 Extent;};"
+            "[numthreads(8,8,1)] void main(uint3 p:SV_DispatchThreadID){"
+            "if(any(p.xy>=Extent))return;float z=Source.Load(int3(p.xy,0))*Scale+Bias;"
+            // Do not disguise out-of-contract values as valid depth.
+            "if(!isfinite(z)||z<NearZ*(1-2e-6)||z>FarZ*(1+2e-6)){Destination[p.xy]=asfloat(0x7fc00000);return;}"
+            "Destination[p.xy]=saturate(A+B/z);}";
+        ComPtr<ID3DBlob> blob;ComPtr<ID3D11ComputeShader> shader;ComPtr<ID3D11Buffer> cb;
+        hr=D3DCompile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,blob.GetAddressOf(),nullptr);
+        if(FAILED(hr))return hr;
+        hr=device_->CreateComputeShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,shader.GetAddressOf());if(FAILED(hr))return hr;
+        D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(Params);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        hr=device_->CreateBuffer(&bd,nullptr,cb.GetAddressOf());if(FAILED(hr))return hr;
+        depthDecodeShader_=shader;depthDecodeConstants_=cb;
+    }
+    if(!save())return E_UNEXPECTED;
+    auto* cb=depthDecodeConstants_.Get();auto* dst=uav.Get();
+    context_->UpdateSubresource(cb,0,nullptr,&params,0,0);
+    context_->CSSetShader(depthDecodeShader_.Get(),nullptr,0);
     context_->CSSetConstantBuffers(0,1,&cb);context_->CSSetShaderResources(0,1,&source);
     context_->CSSetUnorderedAccessViews(0,1,&dst,nullptr);
     context_->Dispatch((out.Width+7)/8,(out.Height+7)/8,1);

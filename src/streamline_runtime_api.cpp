@@ -200,6 +200,33 @@ extern "C" HRESULT WINAPI FC4SlNormalizeMotion(FC4SlHandle* h,ID3D11DeviceContex
         return FAILED(hr)?reject(hr):hr;
     }catch(...){return reject(E_FAIL);}
 }
+extern "C" HRESULT WINAPI FC4SlCreateProjectiveDepth(FC4SlHandle* h,ID3D11Texture2D** out) noexcept {
+    if(!owner(h)||!h->session)return E_INVALIDARG;
+    sl::DLSSOptimalSettings size{};if(!h->session->preparedSettings(size))return E_INVALIDARG;
+    return fc4::createProjectiveDepth(h->device.Get(),size.optimalRenderWidth,size.optimalRenderHeight,out);
+}
+extern "C" HRESULT WINAPI FC4SlProjectDepth(FC4SlHandle* h,ID3D11DeviceContext* ctx,ID3D11ShaderResourceView* source,
+    ID3D11Texture2D* output,const FC4SlDepthDecode* decode) noexcept {
+    if(!owner(h)||!h->session)return E_INVALIDARG;
+    if(h->executor&&h->executor->handoffPending())return HRESULT_FROM_WIN32(ERROR_BUSY);
+    auto reject=[&](HRESULT hr){h->session->invalidateHistory();return hr;};
+    sl::DLSSOptimalSettings size{};
+    if(!ctx||!source||!output||!decode||!decode->projection||!h->session->preparedSettings(size))return reject(E_INVALIDARG);
+    D3D11_TEXTURE2D_DESC d{};output->GetDesc(&d);
+    if(d.Width!=size.optimalRenderWidth||d.Height!=size.optimalRenderHeight)return reject(E_INVALIDARG);
+    try{
+        if(!h->executor){
+            auto e=std::make_unique<fc4::D3DFrameExecutor>();
+            auto hr=e->initialize(ctx,h->device.Get());if(FAILED(hr))return reject(hr);h->executor=std::move(e);
+        }
+        if(!h->executor->matches(ctx))return reject(E_INVALIDARG);
+        const fc4::DepthDecode c{decode->scale,decode->bias,decode->nearPlane,decode->farPlane,*decode->projection,
+            decode->frame,decode->sourceFrame,decode->reversedZ!=FALSE,decode->encodingVerified!=FALSE,decode->projectionVerified!=FALSE,
+            decode->sameFrameVerified!=FALSE,decode->denseValid!=FALSE,decode->safeBoundary!=FALSE};
+        auto hr=h->executor->projectDepth(source,output,c);
+        return FAILED(hr)?reject(hr):hr;
+    }catch(...){return reject(E_FAIL);}
+}
 extern "C" HRESULT WINAPI FC4SlCreateRenderTargets(FC4SlHandle* h,FC4SlRenderTargets* out) noexcept {
     if(!out)return E_POINTER;
     if(!owner(h)||!h->session||out->color||out->depth||out->motion||out->output||
