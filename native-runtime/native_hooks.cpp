@@ -188,14 +188,19 @@ std::array<FC4ConsumerLink,32> consumerLinks{};
 UINT consumerCount{};
 // Exact shader identity for a later unknown consumer, independently of the
 // temporal registry. Bounded retained shader identities prevent pointer reuse.
-struct PixelIdentity {ComPtr<ID3D11PixelShader> shader;std::array<char,65> digest{};};
+struct PixelIdentity {
+    ComPtr<ID3D11PixelShader> shader;std::array<char,65> digest{};
+    FC4ActivePixelRow usage{};
+};
+constexpr UINT activePixelBudget=100000;
+UINT activePixelDraws{},activePixelUnknown{},activePixelNull{};
 std::array<PixelIdentity,4096> pixelIdentities{};
 void registerPixelIdentity(ID3D11PixelShader* shader,const std::array<char,65>& digest) noexcept {
     const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
     for(std::size_t i=0;i<pixelIdentities.size();++i){
         auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
         if(e.shader.Get()==shader)return;
-        if(!e.shader){e.shader=shader;e.digest=digest;return;}
+        if(!e.shader){e.shader=shader;e.digest=digest;std::memcpy(e.usage.sha256,digest.data(),65);return;}
     }
 }
 std::array<char,65> pixelDigest(ID3D11PixelShader* shader) noexcept {
@@ -387,6 +392,44 @@ FC4TargetInfo sampledInfo(ID3D11DeviceContext* c,int slot) noexcept {
     c->PSGetShaderResources(static_cast<UINT>(slot),1,view.GetAddressOf());
     return fc4native::describeSampledView(view.Get());
 }
+// Independent of the temporal registry and its gate. Sample the actual
+// bound PS on nonempty direct draws only; no assumptions from reflection names.
+void observeActivePixel(ID3D11DeviceContext* c,UINT count,UINT instances) noexcept {
+    if(activePixelDraws>=activePixelBudget)return;
+    ++activePixelDraws;
+    ComPtr<ID3D11PixelShader> shader;c->PSGetShader(shader.GetAddressOf(),nullptr,nullptr);
+    if(!shader){++activePixelNull;return;}
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto start=(reinterpret_cast<std::uintptr_t>(shader.Get())>>4)&(pixelIdentities.size()-1);
+    FC4ActivePixelRow* row=nullptr;
+    for(std::size_t i=0;i<pixelIdentities.size();++i){
+        auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
+        if(!e.shader)break;
+        if(e.shader.Get()==shader.Get()){row=&e.usage;break;}
+    }
+    if(!row){++activePixelUnknown;return;}
+    if(!row->draws++)row->firstOrdinal=commandOrdinal;
+    if(row->fullscreenOrdinal||count>6||instances!=1)return;
+    // A small draw and full viewport are merely a possible postprocess pass.
+    UINT n=0;c->RSGetViewports(&n,nullptr);if(n!=1)return;
+    D3D11_VIEWPORT vp{};c->RSGetViewports(&n,&vp);
+    if(vp.TopLeftX!=0||vp.TopLeftY!=0||vp.MinDepth!=0||vp.MaxDepth!=1)return;
+    ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;
+    c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
+    std::array<ComPtr<ID3D11RenderTargetView>,8> targets;
+    UINT used=0;for(unsigned i=0;i<8;++i){targets[i].Attach(raw[i]);if(targets[i])++used;}
+    if(used!=1||!targets[0])return;
+    D3D11_RENDER_TARGET_VIEW_DESC vd{};targets[0]->GetDesc(&vd);
+    if(!((vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!vd.Texture2D.MipSlice)||
+         vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS))return;
+    const auto output=targetInfo(targets[0].Get(),vd.Format);
+    if(!output.width||!output.height||vp.Width!=output.width||vp.Height!=output.height)return;
+    FC4TargetInfo inputs[8]{};bool found=false;
+    for(unsigned i=0;i<8;++i){inputs[i]=sampledInfo(c,i);found=found||inputs[i].width!=0;}
+    if(!found)return;
+    row->fullscreenOrdinal=commandOrdinal;row->output=output;row->depthBound=depth?TRUE:FALSE;
+    std::memcpy(row->inputs,inputs,sizeof(inputs));
+}
 void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) noexcept {
     // Match the actually bound shader at a nonempty selected-context dispatch.
     // Budget is independent of pixel observations. No readback or extra dispatch.
@@ -513,7 +556,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     if(kind==FC4DrawIndexedInstanced)incrementCounter(drawIndexedInstancedSelected);
     if(!observationEnabled)return;
     const bool nonempty=count!=0&&instances!=0;
-    if(nonempty){cameraCapture.observe(c,commandOrdinal);observeConsumer(c);observePixelPrepass(c);}
+    if(nonempty){observeActivePixel(c,count,instances);cameraCapture.observe(c,commandOrdinal);observeConsumer(c);observePixelPrepass(c);}
     // At most one PSGetShader per matching binding episode, and only on
     // nonzero direct draw. This is a submitted command, not GPU proof.
     if(nonempty&&(txaaUsage.pending()||candidateUsage.pending())){
@@ -778,7 +821,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
+    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],dv[12],nullptr,nullptr};
@@ -874,6 +917,50 @@ extern "C" HRESULT WINAPI FC4WriteComputeInventory(const wchar_t* path) noexcept
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
         DWORD written=0;BOOL ok=WriteFile(f,data.data(),static_cast<DWORD>(data.size()),&written,nullptr);
         const DWORD err=ok?ERROR_WRITE_FAULT:GetLastError();CloseHandle(f);
+        if(!ok||written!=data.size()){DeleteFileW(dest.c_str());return HRESULT_FROM_WIN32(err);}
+        return S_OK;
+    }catch(...){return E_FAIL;}
+}
+extern "C" BOOL WINAPI FC4ReadActivePixelStats(FC4ActivePixelStats* out) noexcept {
+    if(!out||!active.load()||!captureThread())return FALSE;
+    std::lock_guard<std::mutex> lock(mutex);
+    *out={activePixelBudget,activePixelDraws,activePixelUnknown,activePixelNull};return TRUE;
+}
+extern "C" BOOL WINAPI FC4ReadActivePixelRow(UINT index,FC4ActivePixelRow* out) noexcept {
+    if(!out||!active.load()||!captureThread()||index>=pixelIdentities.size())return FALSE;
+    std::lock_guard<std::mutex> lock(mutex);
+    *out=pixelIdentities[index].usage;return out->draws!=0;
+}
+extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noexcept {
+    if(!path||!active.load()||!captureThread())return E_INVALIDARG;
+    try{
+        std::wstring dest(path);
+        if(dest.size()<4||dest.size()>1000||dest[1]!=L':'||dest[2]!=L'\\')return E_INVALIDARG;
+        dest+=L".active.json";
+        FC4ActivePixelStats stats{};if(!FC4ReadActivePixelStats(&stats))return E_FAIL;
+        std::string data="{\"schema\":1,\"draw_budget\":"+std::to_string(stats.budget)+
+            ",\"observed_draws\":"+std::to_string(stats.draws)+",\"unknown_draws\":"+std::to_string(stats.unknown)+
+            ",\"null_shader_draws\":"+std::to_string(stats.nullShader)+",\"rows\":[";
+        bool first=true;
+        auto target=[&](const FC4TargetInfo& t){
+            data+="["+std::to_string(t.width)+","+std::to_string(t.height)+","+
+                  std::to_string(t.samples)+","+std::to_string(t.format)+"]";
+        };
+        for(UINT i=0;i<pixelIdentities.size();++i){
+            FC4ActivePixelRow row{};if(!FC4ReadActivePixelRow(i,&row))continue;
+            if(!first)data+=',';first=false;
+            data+="{\"sha256\":\""+std::string(row.sha256)+"\",\"draws\":"+std::to_string(row.draws)+
+                ",\"first_ordinal\":"+std::to_string(row.firstOrdinal)+",\"fullscreen_ordinal\":"+std::to_string(row.fullscreenOrdinal)+
+                ",\"depth_bound\":"+std::string(row.depthBound?"true":"false")+",\"output\":";
+            target(row.output);data+=",\"inputs\":[";
+            for(unsigned j=0;j<8;++j){if(j)data+=',';target(row.inputs[j]);}
+            data+="]}";
+        }
+        data+="]}\n";if(data.size()>2000000)return E_FAIL;
+        HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
+        DWORD written=0;BOOL ok=WriteFile(f,data.data(),static_cast<DWORD>(data.size()),&written,nullptr);
+        DWORD err=ok?ERROR_WRITE_FAULT:GetLastError();CloseHandle(f);
         if(!ok||written!=data.size()){DeleteFileW(dest.c_str());return HRESULT_FROM_WIN32(err);}
         return S_OK;
     }catch(...){return E_FAIL;}

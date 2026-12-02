@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "scope": "Actual user FC4 v0.40 diagnostic; no activation",
+  "source_report_sha256": "5bd31b8201298edf7c48b2f0ead1cc397e77dfde124bad317bc342552e7b72a9",
+  "shader_csv_sha256": "1813775cc601668a24ce0886714a555572e9d60b2746b2d30ffd25a082261a63",
+  "camera_csv_sha256": "6ec9f2093ec3400c79c01d44c34d5e558c9292e9c70a44c3c17b1cc7f8e85383",
+  "compute_csv_sha256": "e5afc540b29d8de55e7216e58bf27a8916d1682870720609364f5b5c278954d9",
+  "marker_seen": true,
+  "report_written": true,
+  "pixel_creation_records": 1473,
+  "pixel_unique": 1464,
+  "signature_created": 2,
+  "reflection_created": 4,
+  "selected_draws_cumulative": 1762657,
+  "matched_bindings": 0,
+  "temporal_observations": 0,
+  "candidate_binding_episodes": 238719,
+  "txaa_modes_created": 12,
+  "txaa_observed_draws": 0,
+  "camera_samples": 0,
+  "compute_unique": 59,
+  "observed_compute_dispatches": 3600,
+  "active_compute": {
+    "sha256": "e90d2d361eb464ac8bed6e01da5df9ebf1446eb08163ceebbac1ae8529c49fe3",
+    "groups": [
+      1,
+      1,
+      1
+    ],
+    "depth_slot": -1,
+    "uav_slot": -1
+  },
+  "static_candidate_matches": 54,
+  "static_labels": {
+    "hdr_candidate": 43,
+    "motion_candidate": 10,
+    "depth_candidate": 7,
+    "smaa_candidate": 2,
+    "temporal_scene": 1
+  },
+  "limitations": [
+    "Creation does not prove execution",
+    "Current AA/profile not supplied",
+    "No confirmed engine resource semantics",
+    "No proof of absence of other paths"
+  ]
+}

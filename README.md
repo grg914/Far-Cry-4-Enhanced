@@ -1,3 +1,9 @@
+# v0.41 — découverte du chemin de rendu actif
+
+Le rapport réel v0.40 a confirmé le hook, mais aucun shader temporel reconnu n'a été utilisé pendant la collecte. Le nouveau [diagnostic v0.41](docs/diagnostic-session-v0.41.md) inventorie les pixel shaders réellement liés, indépendamment des signatures. Diagnostic seulement. Le runtime DLSS autonome RTX est déjà validé ; ne pas refaire le même test matériel.
+
+---
+
 # Validation RTX autonome réussie — prochaine étape Dunia 2
 
 Le premier essai RTX utilisateur a réussi dans les trois modes. Voir [résultats agrégés](audit/rtx-hardware-validation.json) et [protocole](docs/validation-materielle.md). La [CI 87](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46989671628) est verte. Le diagnostic v0.40 en jeu est maintenant requis ; le DLSS natif Far Cry 4 reste inactif.

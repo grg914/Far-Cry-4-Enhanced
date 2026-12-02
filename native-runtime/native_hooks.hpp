@@ -81,6 +81,16 @@ struct FC4ComputeRow {char sha256[65];UINT bytes,dispatches;INT depthSlot,uavSlo
 extern "C" FC4_API BOOL WINAPI FC4ReadComputeStats(FC4ComputeStats*) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4ReadComputeRow(UINT,FC4ComputeRow*) noexcept;
 extern "C" FC4_API HRESULT WINAPI FC4WriteComputeInventory(const wchar_t*) noexcept;
+// Bounded active PS inventory, first nonempty direct submissions regardless
+// of exact signature. Small full-viewport draw descriptors are leads only.
+struct FC4ActivePixelStats {UINT budget,draws,unknown,nullShader;};
+struct FC4ActivePixelRow {
+    char sha256[65];UINT draws;UINT64 firstOrdinal,fullscreenOrdinal;
+    BOOL depthBound;FC4TargetInfo output,inputs[8];
+};
+extern "C" FC4_API BOOL WINAPI FC4ReadActivePixelStats(FC4ActivePixelStats*) noexcept;
+extern "C" FC4_API BOOL WINAPI FC4ReadActivePixelRow(UINT,FC4ActivePixelRow*) noexcept;
+extern "C" FC4_API HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t*) noexcept;
 // SHA-256 only, no shader bytecode, pointers or game assets. CREATE_NEW.
 extern "C" FC4_API HRESULT WINAPI FC4WriteShaderInventory(const wchar_t* reportPath) noexcept;
 // Owner-thread control, outside draw callbacks. Pause preserves the budget;

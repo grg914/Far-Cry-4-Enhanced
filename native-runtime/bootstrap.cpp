@@ -92,6 +92,7 @@ void WINAPI afterPresent() noexcept {
         note(19,"shader_inventory_write",FC4WriteShaderInventory(reportPath));
         note(22,"compute_inventory_write",FC4WriteComputeInventory(reportPath));
         note(24,"camera_inventory_write",FC4WriteCameraInventory(reportPath));
+        note(25,"active_pixel_inventory_write",FC4WriteActivePixelInventory(reportPath));
         note(12,"report_write",reportResult);
         FC4SetObservationEnabled(FALSE);
     }

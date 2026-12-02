@@ -14,5 +14,19 @@ int main(){
     if(FAILED(D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,code.GetAddressOf(),nullptr)))result=3;
     else if(FAILED(device->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,ps.GetAddressOf())))result=4;
     else {ctx->PSSetShader(ps.Get(),nullptr,0);ctx->Draw(0,0);ctx->DrawIndexed(0,0,0);if(FC4CreatedShaders()!=1||observations!=0)result=5;}
+    if(!result){
+        FC4ActivePixelStats stats{};
+        if(!FC4ReadActivePixelStats(&stats)||stats.draws)return 7;
+        ctx->Draw(3,0);ctx->DrawIndexed(3,0,0);
+        ctx->PSSetShader(nullptr,nullptr,0);ctx->Draw(3,0);
+        if(!FC4ReadActivePixelStats(&stats)||stats.draws!=3||stats.nullShader!=1||stats.unknown)return 8;
+        unsigned rows=0;
+        for(UINT i=0;i<4096;++i){FC4ActivePixelRow row{};if(FC4ReadActivePixelRow(i,&row)){
+            ++rows;if(row.draws!=2||!row.firstOrdinal||row.fullscreenOrdinal)return 9;
+        }}
+        if(rows!=1||observations!=0)return 10;
+        if(!FC4SetObservationEnabled(FALSE))return 11;
+        ctx->Draw(3,0);if(!FC4ReadActivePixelStats(&stats)||stats.draws!=3)return 12;
+    }
     ctx->ClearState();if(!FC4Stop())return 6;return result;
 }
