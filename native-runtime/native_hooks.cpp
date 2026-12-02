@@ -104,7 +104,7 @@ HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_S
     if(active.load()&&GetCurrentThreadId()==owner&&f==watchedFactory.Get()&&!watchedChain&&SUCCEEDED(hr)&&out&&*out&&d){
         ComPtr<IUnknown> expected,actual;
         if(SUCCEEDED(device.As(&expected))&&SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(actual.GetAddressOf())))&&expected.Get()==actual.Get())
-            watchedChain=*out;
+            FC4AdoptSwapChain(*out);
     }
     return hr;
 }
@@ -156,15 +156,33 @@ extern "C" BOOL WINAPI FC4ReadSwapChain(FC4SwapInfo* out) noexcept {
     if(!active.load()||GetCurrentThreadId()!=owner||!watchedChain)return FALSE;
     DXGI_SWAP_CHAIN_DESC desc{};
     if(FAILED(watchedChain->GetDesc(&desc)))return FALSE;
-    // The buffer is temporary and released before returning, permitting ResizeBuffers.
-    ComPtr<ID3D11Texture2D> buffer;
-    if(FAILED(watchedChain->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))))return FALSE;
-    D3D11_TEXTURE2D_DESC b{};buffer->GetDesc(&b);buffer.Reset();
-    out->width=b.Width;out->height=b.Height;out->format=static_cast<UINT>(b.Format);out->samples=b.SampleDesc.Count;
+    FC4TargetInfo b{};
+    if(!FC4ReadBackBuffer(&b))return FALSE;
+    out->width=b.width;out->height=b.height;out->format=b.format;out->samples=b.samples;
     out->bufferCount=desc.BufferCount;out->swapEffect=static_cast<UINT>(desc.SwapEffect);out->windowed=desc.Windowed;
     fc4::hdr::OutputSupport hdr{};out->hdrQueryResult=fc4::hdr::inspectOutput(watchedChain.Get(),hdr);
     if(SUCCEEDED(out->hdrQueryResult)){
         out->hdrDisplay=hdr.displayHdr;out->float16Flip=hdr.float16Flip;out->scRgbPresent=hdr.scRgbPresent;out->maxLuminance=hdr.maxLuminance;
     }
+    return TRUE;
+}
+
+extern "C" BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain* chain) noexcept {
+    if(!active.load()||GetCurrentThreadId()!=owner||!chain)return FALSE;
+    if(watchedChain)return watchedChain.Get()==chain?TRUE:FALSE;
+    ComPtr<IUnknown> expected,actual;
+    ComPtr<ID3D11Device> chainDevice;
+    if(FAILED(chain->GetDevice(IID_PPV_ARGS(chainDevice.GetAddressOf())))||
+       FAILED(chainDevice.As(&actual))||FAILED(device.As(&expected))||actual.Get()!=expected.Get())return FALSE;
+    watchedChain=chain;return TRUE;
+}
+extern "C" BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo* out) noexcept {
+    if(!out)return FALSE;
+    *out={};
+    if(!active.load()||GetCurrentThreadId()!=owner||!watchedChain)return FALSE;
+    ComPtr<ID3D11Texture2D> buffer;
+    if(FAILED(watchedChain->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))))return FALSE;
+    D3D11_TEXTURE2D_DESC d{};buffer->GetDesc(&d);
+    *out={d.Width,d.Height,d.SampleDesc.Count,static_cast<UINT>(d.Format)};
     return TRUE;
 }

@@ -37,4 +37,8 @@ extern "C" FC4_API UINT WINAPI FC4CreatedShaders() noexcept;
 extern "C" FC4_API BOOL WINAPI FC4WatchFactory(IDXGIFactory*) noexcept;
 // Explicit owner-thread query; refreshes the actual backbuffer after a resize.
 extern "C" FC4_API BOOL WINAPI FC4ReadSwapChain(FC4SwapInfo*) noexcept;
+// Adopt an already-created chain only if it belongs to the observed device.
+extern "C" FC4_API BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain*) noexcept;
+// Lightweight bounded-sample query, without display/HDR discovery.
+extern "C" FC4_API BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo*) noexcept;
 #endif

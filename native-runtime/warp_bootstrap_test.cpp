@@ -43,6 +43,7 @@ int main(){
         const auto hr=FC4BridgeCreateDeviceAndSwapChain(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
             D3D11_SDK_VERSION,&desc,chain.GetAddressOf(),d.GetAddressOf(),nullptr,c.GetAddressOf());
         if(FAILED(hr)||!chain||!d||!c||FC4BridgeStatus()!=FC4Attached)result=12;
+        FC4SwapInfo info{};if(!FC4BridgeReadSwapChain(&info)||info.width!=64||info.height!=64)result=14;
         if(!FC4BridgeStop())result=13;
     }
     chain.Reset();c.Reset();d.Reset();DestroyWindow(window);return result;

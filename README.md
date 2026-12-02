@@ -1,3 +1,9 @@
+# v0.14 development update
+
+See [correlated frame geometry](docs/native-frame-evidence-v0.14.md). Native diagnostic only; no game deployment or DLSS/HDR activation.
+
+---
+
 # v0.13 development update
 
 See [DXGI observation and resolution evidence](docs/native-dxgi-v0.13.md). Explicit controlled-host factory hook and backbuffer inspection; no game deployment, HDR or DLSS activation.

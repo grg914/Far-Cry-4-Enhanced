@@ -1,0 +1,7 @@
+# v0.14 — correlated frame geometry
+
+After explicit opt-in, the bridge obtains IDXGIDevice, IDXGIAdapter and the parent IDXGIFactory from the observed D3D11 device and attempts the legacy factory hook. The D3D call's HRESULT and output pointers are unchanged if optional observation fails. The combined creation API also adopts its returned swap chain, after validating device identity. Independently created factories with different COM identity, modern factory creation methods, thread changes and multiple chains remain unsupported.
+
+Each bounded temporal sample now includes the actual backbuffer descriptor read at the same draw observation, if a chain is available. The temporary reference is released immediately. Historical records retain their original dimensions after resizing. No readback, copy, rendering replacement, resolution change or HDR activation. The bounded descriptor query has unmeasured CPU cost.
+
+The geometry classifier requires four consistent single-sampled input textures and a single-sampled backbuffer. A smaller matching-aspect input is a geometry candidate, not proof of scene semantics or DLSS readiness. The new WARP test uses a synthetic shader, real textures and a separately created swap chain; verifies 128x72 input versus 192x108 output, then resizes to 256x144 and checks that the older record remains intact. Combined creation also checks adoption. No game or RTX testing.
