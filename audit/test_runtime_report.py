@@ -68,6 +68,22 @@ class TestReport(unittest.TestCase):
         self.assertFalse(analyze(x,{SHA})["frames"][0]["draw"]["nonempty_submission"])
         f["draw"]["kind"]=1
         with self.assertRaises(ValueError):analyze(x,{SHA})
+    def test_evidence_summary_same_observation(self):
+        x=report();f=x["frames"][0]
+        f["output"]=desc(192,108)
+        f["draw"]=dict(kind=1,elements=3,instances=1)
+        f["pass_geometry"]=dict(sampled_depth_slot=8,sampled_depth=desc(128,72),render_target_count=1,
+                                viewport_count=1,viewport=[0,0,192,108,0,1])
+        result=analyze(x,{SHA})
+        self.assertEqual(result["evidence_summary"]["descriptor_candidate_indices"],[0])
+        self.assertFalse(result["evidence_summary"]["activation_allowed"])
+        self.assertIn("rtx_reconstruction",result["evidence_summary"]["blocking_verifications"])
+        import copy
+        other=copy.deepcopy(f)
+        f["pass_geometry"]["sampled_depth"]=desc(64,36)
+        other["draw"]["elements"]=0
+        x["frames"].append(other)
+        self.assertEqual(analyze(x,{SHA})["evidence_summary"]["descriptor_candidate_indices"],[])
     def test_txaa_usage(self):
         x=report()
         self.assertIsNone(analyze(x,{SHA})["txaa_usage"])

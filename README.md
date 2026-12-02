@@ -1,3 +1,9 @@
+# v0.35 experimental diagnostic update
+
+See [diagnostic kit v0.35](docs/diagnostic-session-v0.35.md). New sampled-depth, viewport, TXAA usage and direct instanced-draw evidence. No playable DLSS/HDR mod. Check the complete CI before using the kit.
+
+---
+
 # Controlled render-target separation
 
 See [target allocation and resize](docs/streamline-resize.md). SDK-recommended internal textures and isolated output are available to a controlled host. Native engine allocation/viewport binding and RTX tests remain pending.

@@ -153,8 +153,29 @@ def analyze(report, audited):
                "draw_modes":[m["mode"] for m in modes if m["draw_episodes"]],
                "difference_draw_modes":[m["mode"] for m in modes if m["mode"]>=8 and m["draw_episodes"]],
                "activation_allowed":False}
+    # Keep candidate signals correlated within one observation. Separate
+    # positive findings from missing data; never combine unrelated samples.
+    def complete_descriptor_candidate(f):
+        g=f["pass_geometry"]
+        d=f["draw"]
+        return (f["match"]==1 and f["audited_constant_layout"] and
+                f["geometry"]=="smaller_candidate" and g is not None and
+                g["sampled_depth_matches_scene"] and g["target_extent"]=="display_size" and
+                g["render_target_count"]==1 and g["full_target_viewport"] is True and
+                d is not None and d["nonempty_submission"])
+    evidence={
+        "exact_observations":sum(f["match"]==1 for f in summary),
+        "partial_motion_scene_candidates":sum(f["motion_scene_geometry"]=="smaller_candidate" for f in summary),
+        "depth_size_candidates":sum(f["pass_geometry"] is not None and f["pass_geometry"]["sampled_depth_matches_scene"] for f in summary),
+        "descriptor_candidate_indices":[i for i,f in enumerate(summary) if complete_descriptor_candidate(f)],
+        "audited_constant_sample_present":decoded is not None,
+        "txaa_usage_recorded":usage is not None,
+        "blocking_verifications":["actual_scene_color_and_depth_encoding","motion_units_and_sign",
+            "camera_and_jitter_conventions","same_frame_resource_provenance",
+            "engine_internal_resolution_control","pre_hud_boundary","rtx_reconstruction"],
+        "activation_allowed":False}
     return {"observations": len(summary), "frames": summary, "constant_words": decoded,
-            "txaa_usage":usage,"activation_allowed": False}
+            "txaa_usage":usage,"evidence_summary":evidence,"activation_allowed": False}
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
