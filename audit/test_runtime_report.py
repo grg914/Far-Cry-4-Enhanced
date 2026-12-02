@@ -19,6 +19,17 @@ class TestReport(unittest.TestCase):
         self.assertEqual(x["frames"][0]["geometry"], "smaller_candidate")
         self.assertEqual(x["constant_words"]["jitter_words"], [16.,17.,18.,19.])
         self.assertFalse(x["activation_allowed"])
+    def test_partial_candidate(self):
+        sha = "91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20"
+        x=report()
+        x["constant_sample"]["sha256"]=sha
+        x["frames"][0]["sha256"]=sha
+        x["frames"][0]["inputs"][1]=desc(0,0,0)
+        x["frames"][0]["inputs"][3]=desc(0,0,0)
+        result=analyze(x,{sha})
+        self.assertEqual(result["frames"][0]["geometry"],"missing")
+        self.assertIsNotNone(result["constant_words"])
+        self.assertFalse(result["activation_allowed"])
     def test_bad_sample(self):
         x = report(); x["constant_sample"]["hex"] = "ff"
         with self.assertRaises(ValueError): analyze(x, {SHA})

@@ -23,7 +23,7 @@ def main():
     root=Path(__file__).resolve().parent
     for name in ("diagnostic_session.py","game_preflight.py","analyze_runtime_report.py","temporal-constants.json"):
         shutil.copyfile(root/name,a.output/name)
-    shutil.copyfile(root.parent/"docs"/"diagnostic-session-v0.33.md",a.output/"README.md")
+    shutil.copyfile(root.parent/"docs"/"diagnostic-session-v0.34.md",a.output/"README.md")
     shutil.copyfile(a.minhook_license,a.output/"MinHook-LICENSE.txt")
     (a.output/"manifest.json").write_text(json.dumps({"schema":1,"diagnostic_only":True,"files":hashes},indent=2),encoding="utf-8")
 if __name__=="__main__":

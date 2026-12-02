@@ -3,7 +3,7 @@ import argparse, hashlib, json, pathlib, runpy, struct
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 def extract(fat):
     base=runpy.run_path(str(ROOT/'audit/scan_patch.py')); evidence=json.loads((ROOT/'audit/native-pipeline-evidence.json').read_text())
-    target={(s['key'],s['sha256']) for s in evidence['candidates'] if 'temporal_scene' in s['labels'] and any(b['name']=='CTemporalEffectsProvider' for b in s['bindings'])}; keys={k for k,h in target}
+    target={(s['key'],s['sha256']) for s in evidence['candidates'] if ('temporal_scene' in s['labels'] or (s['key'],s['sha256'])==('bc2fe2af8d2a1d24','91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20')) and any(b['name']=='CTemporalEffectsProvider' for b in s['bindings'])}; keys={k for k,h in target}
     data=fat.read_bytes(); dat=fat.with_suffix('.dat'); size=dat.stat().st_size
     sig,ver,platform,subentries,subs,n=struct.unpack_from('<6I',data)
     if (sig,ver,subentries,subs)!=(0x46415432,9,0,0) or len(data)!=32+20*n or data[-8:]!=bytes(8):raise ValueError('invalid FAT')

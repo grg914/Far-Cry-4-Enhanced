@@ -112,6 +112,34 @@
     ]
   },
   {
+    "key": "bc2fe2af8d2a1d24",
+    "sha256": "91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20",
+    "buffer": "CTemporalEffectsProvider",
+    "size": 112,
+    "variables": [
+      {
+        "name": "_CurrentToPrevMatrix",
+        "offset": 0,
+        "size": 64
+      },
+      {
+        "name": "_JitterParameters",
+        "offset": 64,
+        "size": 16
+      },
+      {
+        "name": "_SceneTextureSize",
+        "offset": 80,
+        "size": 16
+      },
+      {
+        "name": "_TemporalParameters",
+        "offset": 96,
+        "size": 16
+      }
+    ]
+  },
+  {
     "key": "bc2fe2affb9a5971",
     "sha256": "ab6ab73c821bb60b0f36fa1e321d161bbb4dbc396b258d09320f87cc15ecc003",
     "buffer": "CTemporalEffectsProvider",

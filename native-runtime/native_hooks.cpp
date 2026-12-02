@@ -77,6 +77,9 @@ bool identify(const void* bytes,SIZE_T size,Entry& entry) noexcept {
     if(auto slots=fc4::findTemporalShader(std::string_view(entry.digest.data(),64))){
         entry.slots=*slots;entry.kind=FC4MatchSignature;return true;
     }
+    if(auto slots=fc4::findPartialTemporalShader(std::string_view(entry.digest.data(),64))){
+        entry.slots=*slots;entry.kind=FC4MatchSignature;return true;
+    }
     if(reflectTemporalCandidate(bytes,size,entry.slots)){entry.kind=FC4MatchReflection;return true;}
     return false;
 }

@@ -15,5 +15,11 @@ int main(){
     TemporalSlots extra{0,1,2,3,4,0};assert(assessTemporalObservation(&extra,o)==ObservationStatus::MissingResource);
     o.textures[4]=o.textures[0];assert(assessTemporalObservation(&extra,o)==ObservationStatus::MissingResource);o.constantBytes=96;assert(assessTemporalObservation(&extra,o)==ObservationStatus::IncompatibleResource);o.constantBytes=112;
     assert(assessTemporalObservation(&extra,o)==ObservationStatus::CandidateOnly);
+    auto partial=findPartialTemporalShader("91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20");
+    if(!partial||partial->motion!=0||partial->motionHistory!=-1||partial->color!=1||
+       partial->colorHistory!=-1||partial->accumulation!=2||partial->constants!=0)return 1;
+    if(findTemporalShader("91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20")||
+       findPartialTemporalShader("unknown")||
+       assessTemporalObservation(partial,o)!=ObservationStatus::MissingResource)return 2;
     assert(!temporalActivationAllowed());
 }
