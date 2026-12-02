@@ -24,6 +24,7 @@ jobs:
       - run: ctest --test-dir build-native --output-on-failure
       - run: python -m unittest discover -s audit -p test_runtime_report.py
       - run: python -m unittest discover -s audit -p test_rtx_smoke_session.py
+      - run: python -m unittest discover -s audit -p test_fc4hook_natives.py
       - run: python -m unittest discover -s audit -p test_correlate_shader_inventory.py
       - run: python settings/test_settings.py
       - run: python -m unittest discover -s audit -p test_game_preflight.py

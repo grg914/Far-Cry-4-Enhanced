@@ -28,3 +28,7 @@ DLSS/HDR activation. The generated optional FC4Hook menu remains configuration o
 
 Reference: NVIDIA Far Cry 4 Graphics, Performance & Tweaking Guide,
 https://www.nvidia.com/en-us/geforce/news/far-cry-4-graphics-performance-and-tweaking-guide/
+
+## Alternative FC4Hook (not integrated or game-tested)
+
+The upstream FC4Hook source now provides camera and weapon FOV overrides through the game's CAPI_Player functions, including a release during aiming. See [engine API audit](fc4hook-engine-api.md). Prefer its existing menu over stacking another runtime override. This is an independent degree-based control, not a conversion of FOVScaleFactor and not a reason to modify FC64.dll. The existing Enhanced menu remains configuration-only.
