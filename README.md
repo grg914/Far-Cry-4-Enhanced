@@ -1,3 +1,9 @@
+# v0.42 — optional FPS and frametime overlay
+
+See [v0.42 instructions](docs/diagnostic-session-v0.42.md). Opt-in --fps on the reversible diagnostic, no ReShade needed. The game renderer and DLSS remain native/inactive respectively.
+
+---
+
 # v0.41 — découverte du chemin de rendu actif
 
 Le rapport réel v0.40 a confirmé le hook, mais aucun shader temporel reconnu n'a été utilisé pendant la collecte. Le nouveau [diagnostic v0.41](docs/diagnostic-session-v0.41.md) inventorie les pixel shaders réellement liés, indépendamment des signatures. Diagnostic seulement. Le runtime DLSS autonome RTX est déjà validé ; ne pas refaire le même test matériel.

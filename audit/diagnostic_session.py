@@ -224,7 +224,11 @@ def main():
     p.add_argument("--constants",action="store_true")
     p.add_argument("--manual",action="store_true")
     p.add_argument("--delay-seconds",type=int,default=0)
+    p.add_argument("--fps",action="store_true",help="opt-in experimental FPS overlay during this diagnostic launch")
     args=p.parse_args()
+    if args.fps and args.action not in ("guided","run"):p.error("--fps requires guided or run")
+    if args.fps:os.environ["FC4_ENHANCED_FPS"]="1"
+    else:os.environ.pop("FC4_ENHANCED_FPS",None)
     if args.action=="trigger":
         print(json.dumps(trigger(args.bin.resolve()),indent=2));return
     folder=args.bin.resolve(strict=True)

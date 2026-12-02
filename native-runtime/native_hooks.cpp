@@ -9,6 +9,7 @@
 #include "hdr_dxgi.hpp"
 #include "constant_capture.hpp"
 #include "camera_capture.hpp"
+#include "fps_overlay.hpp"
 #include <cstring>
 #include <MinHook.h>
 #include <bcrypt.h>
@@ -79,6 +80,9 @@ ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
 struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; int sampledDepthSlot{-1}; UINT kind{}; std::array<char,65> digest{}; };
 std::array<Entry,128> entries{}; std::mutex mutex;
 fc4native::CameraCapture cameraCapture;
+fc4native::FpsOverlay fpsOverlay;
+bool fpsEnabled{};
+thread_local bool overlayInternal=false;
 // Separate bounded registry: TXAA diagnostic shaders do not consume temporal
 // candidate slots. Retain identities to avoid pointer reuse false matches.
 struct TxaaEntry {ComPtr<ID3D11PixelShader> shader;int mode{-1};};
@@ -273,7 +277,7 @@ bool identify(const void* bytes,SIZE_T size,Entry& entry) noexcept {
 }
 HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11VertexShader** out) noexcept {
     const auto hr=origVertex(d,bytes,size,l,out);
-    if(active.load()&&d==device.Get()&&SUCCEEDED(hr)&&out&&*out){
+    if(!overlayInternal&&active.load()&&d==device.Get()&&SUCCEEDED(hr)&&out&&*out){
         fc4native::CameraLayout layout{};
         if(fc4native::reflectCameraProjection(bytes,size,layout)){
             std::array<char,65> digest{};
@@ -284,7 +288,7 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
 }
 HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11PixelShader** out) noexcept {
     const auto hr=origCreate(d,bytes,size,l,out);
-    if (active.load() && d==device.Get() && SUCCEEDED(hr) && out && *out) {
+    if (!overlayInternal && active.load() && d==device.Get() && SUCCEEDED(hr) && out && *out) {
         ++created;
         Entry candidate;
         const bool matched=identify(bytes,size,candidate);
@@ -368,6 +372,7 @@ bool onOwner(ID3D11DeviceContext* c) noexcept {
 BOOL adoptChain(IDXGISwapChain*) noexcept;
 void STDMETHODCALLTYPE hookPSSetShader(ID3D11DeviceContext* c,ID3D11PixelShader* s,ID3D11ClassInstance* const* instances,UINT count) noexcept {
     origBind(c,s,instances,count);
+    if(overlayInternal)return;
     if(active.load())incrementCounter(c==context.Get()?bindsImmediate:bindsOther);
     if(!onOwner(c))return;
     incrementCounter(bindsSelected);
@@ -549,6 +554,7 @@ void observePixelPrepass(ID3D11DeviceContext* c) noexcept {
     pixelProducers[pixelProducerCursor++%pixelProducers.size()]=std::move(p);
 }
 void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) noexcept {
+    if(overlayInternal)return;
     if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(!onOwner(c))return;
     incrementCounter(drawsSelected);++selectedDrawOrdinal;++commandOrdinal;
@@ -723,7 +729,16 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     static thread_local bool inside=false;
     if(inside)return origPresent(chain,interval,flags);
     inside=true;
+    const bool measure=fpsEnabled&&active.load()&&captureThread()&&!contextConflict.load()&&chain==captureChain()&&flags==0;
+    if(measure){
+        overlayInternal=true;
+        const auto result=fpsOverlay.draw(device.Get(),context.Get(),chain);
+        overlayInternal=false;
+        if(FAILED(result))note(25,"fps_overlay_unavailable",result);
+        else if(result==S_OK)note(26,"fps_overlay_drawn");
+    }
     const auto hr=origPresent(chain,interval,flags);
+    if(measure){if(hr==S_OK)fpsOverlay.presented();else fpsOverlay.resetTiming();}
     inside=false;
     // Only log once per condition. Avoid per-frame locking after first event.
     static std::atomic<unsigned> flagsSeen{0};
@@ -768,6 +783,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         }
         if(++pendingPresents>=30){
             renderChain=pendingChain;
+            fpsOverlay.resetTiming();
             selectedChain.store(renderChain.Get());
             pendingChain.Reset();pendingPresents=0;++chainChanges;
             note(18,"present_chain_followed");
@@ -813,7 +829,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();cameraCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();cameraCapture.reset();fpsOverlay={};fpsEnabled=false;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -833,6 +849,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     for(unsigned i=0;i<baseHookCount;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
     for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){cleanup();return FALSE;}
     if(MH_ApplyQueued()!=MH_OK){cleanup();return FALSE;}
+    wchar_t fps[2]{};fpsEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_FPS",fps,2)==1&&fps[0]==L'1';
     active=true;note(8,"draw_hooks_ready");return TRUE;
 }
 extern "C" BOOL WINAPI FC4Stop() noexcept {if(!initialized)return TRUE;if(GetCurrentThreadId()!=owner)return FALSE;return cleanup()?TRUE:FALSE;}
