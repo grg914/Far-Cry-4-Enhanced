@@ -23,6 +23,7 @@ jobs:
       - run: cmake --build build-native
       - run: ctest --test-dir build-native --output-on-failure
       - run: python -m unittest discover -s audit -p test_runtime_report.py
+      - run: python -m unittest discover -s audit -p test_game_preflight.py
   windows:
     runs-on: windows-2022
     steps:
@@ -47,6 +48,20 @@ jobs:
           path: |
             build-native/Release/FC4Enhanced.dll
             build-native/Release/FC4D3D11Bridge.dll
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload standalone diagnostic self-test kit (not a game installer)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fc4-diagnostic-selftest-windows-x64
+          path: |
+            build-native/Release/FC4Enhanced.dll
+            build-native/Release/FC4D3D11Bridge.dll
+            build-native/Release/warp_present_report_test.exe
+            audit/game_preflight.py
+            audit/analyze_runtime_report.py
+            audit/temporal-constants.json
+            docs/diagnostic-preflight-v0.23.md
           if-no-files-found: error
           retention-days: 14
   full-adapter:

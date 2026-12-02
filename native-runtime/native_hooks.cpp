@@ -116,7 +116,7 @@ void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexce
 void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {observe(c);origIndexed(c,n,start,base);}
 HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** out) noexcept {
     const auto hr=origChain(f,d,desc,out);
-    if(active.load()&&GetCurrentThreadId()==owner&&f==watchedFactory.Get()&&!watchedChain&&SUCCEEDED(hr)&&out&&*out&&d){
+    if(active.load()&&GetCurrentThreadId()==owner&&!watchedChain&&SUCCEEDED(hr)&&out&&*out&&d){
         ComPtr<IUnknown> expected,actual;
         if(SUCCEEDED(device.As(&expected))&&SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(actual.GetAddressOf())))&&expected.Get()==actual.Get())
             FC4AdoptSwapChain(*out);

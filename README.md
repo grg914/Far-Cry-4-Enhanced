@@ -1,3 +1,9 @@
+# v0.23 development update
+
+See [diagnostic preflight and isolated kit](docs/diagnostic-preflight-v0.23.md). Read-only compatibility scan and standalone self-test; no game deployment.
+
+---
+
 # v0.22 development update
 
 See [automatic diagnostic report](docs/present-report-v0.22.md). Explicit controlled host, legacy Present only. No game installation or DLSS/HDR activation.
