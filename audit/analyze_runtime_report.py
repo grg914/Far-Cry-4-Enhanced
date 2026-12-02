@@ -220,7 +220,7 @@ def analyze(report, audited, candidate_roles=None):
     state = report.get("constant_state")
     if type(state) is not int or not 0 <= state <= 4 or (state == 3) != (sample is not None):
         raise ValueError("invalid capture state")
-    if tracked and (len(tracked)!=len(frames) or bool(capture_indices)!=(state in (2,3,4))):
+    if tracked and (len(tracked)!=len(frames) or (state!=4 and bool(capture_indices)!=(state in (2,3)))):
         raise ValueError("inconsistent constant capture provenance")
     if sample is not None:
         sha = sample.get("sha256", "")

@@ -262,6 +262,19 @@ class TestReport(unittest.TestCase):
         self.assertEqual(analyze(x, {SHA})["frames"][0]["geometry"], "inconsistent")
     def test_unverified_layout(self):
         with self.assertRaises(ValueError): analyze(report(), set())
+    def test_failed_capture_before_or_after_submission(self):
+        x=report()
+        x["constant_sample"]=None;x["constant_state"]=4
+        f=x["frames"][0]
+        f.update(draw_ordinal=5,constant_bytes=112,constant_capture_submitted=False)
+        self.assertIsNone(analyze(x,{SHA})["constant_words"])
+        f["constant_capture_submitted"]=True
+        self.assertIsNone(analyze(x,{SHA})["constant_words"])
+        x["constant_state"]=1
+        with self.assertRaises(ValueError):analyze(x,{SHA})
+        f["constant_capture_submitted"]=False
+        x["constant_state"]=2
+        with self.assertRaises(ValueError):analyze(x,{SHA})
     def test_no_capture(self):
         x = report(); x["constant_state"] = 0; x["constant_sample"] = None
         self.assertIsNone(analyze(x, {SHA})["constant_words"])

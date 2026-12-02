@@ -209,7 +209,9 @@ void clearProducers() noexcept {
     for(auto& p:producers)p={};
     producerCursor=0;for(auto& p:pixelProducers)p={};pixelProducerCursor=0;pendingOutput={};
 }
-template<class View> ComPtr<IUnknown> wholeTextureIdentity(View* view) noexcept {
+// Retained identities must never include a swapchain buffer. A transient
+// consumer destination can still be inspected, including the real backbuffer.
+template<class View> ComPtr<IUnknown> wholeTextureIdentity(View* view,bool retain=true) noexcept {
     ComPtr<IUnknown> identity;
     if(!view)return identity;
     ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
@@ -217,6 +219,10 @@ template<class View> ComPtr<IUnknown> wholeTextureIdentity(View* view) noexcept 
     if(!resource||FAILED(resource.As(&texture)))return identity;
     D3D11_TEXTURE2D_DESC d{};texture->GetDesc(&d);
     if(d.MipLevels!=1||d.ArraySize!=1||d.SampleDesc.Count!=1||d.SampleDesc.Quality!=0)return identity;
+    if(retain){
+        ComPtr<IDXGIResource> dxgi;DXGI_USAGE usage=0;
+        if(FAILED(resource.As(&dxgi))||FAILED(dxgi->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))return identity;
+    }
     resource.As(&identity);return identity;
 }
 void rememberProducer(Producer p) noexcept {
@@ -431,7 +437,7 @@ void observeConsumer(ID3D11DeviceContext* c) noexcept {
     if(count!=1||!targets[0]){expire();return;}
     D3D11_RENDER_TARGET_VIEW_DESC td{};targets[0]->GetDesc(&td);
     if(td.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||td.Texture2D.MipSlice!=0){expire();return;}
-    auto identity=wholeTextureIdentity(targets[0].Get());
+    auto identity=wholeTextureIdentity(targets[0].Get(),false);
     if(!identity||identity.Get()==pendingOutput.identity.Get()){expire();return;}
     const auto target=targetInfo(targets[0].Get(),td.Format);
     UINT n=0;c->RSGetViewports(&n,nullptr);
@@ -554,7 +560,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
                         ComPtr<ID3D11ShaderResourceView> depth;c->PSGetShaderResources(static_cast<UINT>(bound.sampledDepthSlot),1,depth.GetAddressOf());
                         if(depth){D3D11_SHADER_RESOURCE_VIEW_DESC dd{};depth->GetDesc(&dd);
                             if(dd.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D&&dd.Texture2D.MostDetailedMip==0)
-                                o.computeDepthIdentityMatch=wholeTextureIdentity(depth.Get()).Get()==prior.depth.Get();}
+                                o.computeDepthIdentityMatch=prior.depth&&wholeTextureIdentity(depth.Get()).Get()==prior.depth.Get();}
                     }
                     break;
                 }

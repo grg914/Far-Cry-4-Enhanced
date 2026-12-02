@@ -38,7 +38,9 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
             }
         }
         if(tracked&&untracked)return E_INVALIDARG;
-        if(tracked&&((captureIndex>=0)!=(captureState>=FC4ConstantsPending)))return E_INVALIDARG;
+        // Failure can be reported before or after an actual GPU submission.
+        if(tracked&&captureState!=FC4ConstantsFailed&&
+           ((captureIndex>=0)!=(captureState==FC4ConstantsPending||captureState==FC4ConstantsReady)))return E_INVALIDARG;
         if(tracked&&sample&&(captureIndex<0||std::string_view(sample->sha256)!=std::string_view(frames[captureIndex].temporal.shaderSha256,64)))return E_INVALIDARG;
         std::ostringstream s;s.imbue(std::locale::classic());
         s<<"{\"schema\":1,\"diagnostic_only\":true,\"created_shaders\":"<<created

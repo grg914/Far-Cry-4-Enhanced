@@ -23,6 +23,11 @@ int main(){
     std::memcpy(candidates.rows[0].sha256,sha,65);candidates.rows[0].created=1;candidates.rows[0].bindings=4;candidates.rows[0].drawEpisodes=2;
     e.temporal.constantCaptureSubmitted=FALSE;
     if(SUCCEEDED(writeDiagnosticReport(path,&e,1,1,true,FC4ConstantsReady,&sample)))return 8;
+    if(FAILED(writeDiagnosticReport(path,&e,1,1,true,FC4ConstantsFailed,nullptr)))return 10;
+    DeleteFileW(path);
+    e.temporal.constantCaptureSubmitted=TRUE;
+    if(FAILED(writeDiagnosticReport(path,&e,1,1,true,FC4ConstantsFailed,nullptr)))return 11;
+    DeleteFileW(path);
     e.temporal.constantCaptureSubmitted=TRUE;
     e.temporal.commandOrdinal=124;
     FC4FrameEvidence repeated[]{e,e};repeated[1].temporal.drawOrdinal=124;repeated[1].temporal.constantCaptureSubmitted=FALSE;

@@ -41,3 +41,7 @@ The kit includes subresolution_experiment.py. See docs/subresolution-experiment.
 ## Upstream depth descriptors (updated v0.39 kit)
 
 None of the twelve temporal_scene RDEF signatures declares a named depth input. Producer records now preserve descriptors of the actual upstream depth and output views at compute submission, and depth, motion and output at pixel prepass submission. If the output identity matches a later temporal input, the JSON can report these descriptors even without a direct sampled-depth slot. The analyzer requires all descriptors in a group, checks output extent/sample count against the later matched input, and separately reports depth/scene extent correspondence. View formats may differ for typeless aliases. No extra retained texture references, pixel readback, semantic proof, or last-writer tracking. Older JSON without these optional fields remains readable. Rebuild both native DLLs and bridge together; use a matched kit from successful CI.
+
+## DXGI lifetime safeguard
+
+Producer identity retention rejects DXGI back buffers and resources with unknown usage, using IDXGIResource::GetUsage and DXGI_USAGE_BACK_BUFFER. The final consumer destination remains inspectable via a transient reference only. WARP exercises a draw to an actual backbuffer followed by ResizeBuffers without Present. Capture failure reports are accepted with or without an earlier submission marker; pending/ready still require one. No new hook or ABI change. The test is not proof of compatibility with every driver or wrapper.
