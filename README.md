@@ -1,3 +1,9 @@
+# v0.11 development update
+
+See [native temporal diagnostics](docs/native-temporal-v0.11.md). This is a diagnostic prototype, not a playable DLSS or HDR integration. Check GitHub Actions for compilation/test results.
+
+---
+
 # v0.10 development update
 
 See [native bootstrap and CI](docs/native-bootstrap-v0.10.md). The independent D3D11 bridge is a controlled-host prototype, not a drop-in game proxy. CI results must be checked before using the development binaries.

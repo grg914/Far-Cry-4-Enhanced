@@ -7,9 +7,14 @@
 #else
 #define FC4_API __declspec(dllimport)
 #endif
+enum FC4MatchKind : UINT { FC4MatchUnknown=0, FC4MatchSignature=1, FC4MatchReflection=2 };
+struct FC4TargetInfo { UINT width, height, samples, format; };
 struct FC4Observation {
     UINT width[5], height[5], samples[5], format[5];
     UINT constantBytes;
+    UINT matchKind;
+    FC4TargetInfo output, depth;
+    char shaderSha256[65];
 };
 using FC4Sink = void (WINAPI*)(const FC4Observation*) noexcept;
 // Explicit host only: call on the render thread, before creating shaders, while
