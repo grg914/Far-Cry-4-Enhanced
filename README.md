@@ -1,3 +1,9 @@
+# v0.36 targeted diagnostic
+
+See [v0.36 diagnostic kit](docs/diagnostic-session-v0.36.md). Adds exact candidate-usage tracking and offline static-role correlation. No rendering activation. Use only a fully successful CI artifact; do not mix versions.
+
+---
+
 # v0.35 experimental diagnostic update
 
 See [diagnostic kit v0.35](docs/diagnostic-session-v0.35.md). New sampled-depth, viewport, TXAA usage and direct instanced-draw evidence. No playable DLSS/HDR mod. Check the complete CI before using the kit.

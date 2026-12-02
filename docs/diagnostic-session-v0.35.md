@@ -31,7 +31,3 @@ Follow the prompts, load a single-player save, trigger after actual gameplay is 
 Keep the report JSON, .shaders.csv, .bridge.log and .hooks.log from the same session. If there is no report, retain the logs and do not repeat long gameplay blindly. The manifest checks DLL integrity, not publisher authenticity. Obtain the kit directly from the trusted repository. No original game files or NVIDIA runtime binaries are redistributed.
 
 Historical procedures and earlier limitations are retained in docs/diagnostic-session-v0.34.md in the repository.
-
-## Subsequent candidate-usage extension
-
-The next development revision also tracks 68 unique exact pixel-shader digests from the static motion, temporal-scene, depth and SMAA audit, excluding HDR-only candidates. Creation, binding episodes and verified nonempty direct draw submissions are recorded independently of the 32 descriptor samples, within a separate one-million binding-episode budget. The fixed shader-identity registry retains at most 256 COM shader identities, reports overflow, and never retains scene resources. Only observed creations are listed. No pixel readback, new draw commands or activation. A draw hash is a runtime lead, not proof of the final reconstruction pass. Older v0.35 reports do not contain this optional field.

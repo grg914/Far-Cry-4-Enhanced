@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+from analyze_runtime_report import candidate_roles_from_audit
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -23,7 +24,9 @@ def main():
     root=Path(__file__).resolve().parent
     for name in ("diagnostic_session.py","game_preflight.py","analyze_runtime_report.py","temporal-constants.json"):
         shutil.copyfile(root/name,a.output/name)
-    shutil.copyfile(root.parent/"docs"/"diagnostic-session-v0.35.md",a.output/"README.md")
+    roles=candidate_roles_from_audit(json.loads((root/"native-pipeline-evidence.json").read_text(encoding="utf-8")))
+    (a.output/"candidate-roles.json").write_text(json.dumps(roles,indent=2,sort_keys=True),encoding="utf-8")
+    shutil.copyfile(root.parent/"docs"/"diagnostic-session-v0.36.md",a.output/"README.md")
     shutil.copyfile(a.minhook_license,a.output/"MinHook-LICENSE.txt")
     (a.output/"manifest.json").write_text(json.dumps({"schema":1,"diagnostic_only":True,"files":hashes},indent=2),encoding="utf-8")
 if __name__=="__main__":

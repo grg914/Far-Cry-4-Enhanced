@@ -17,7 +17,42 @@ def target(value):
         raise ValueError("invalid descriptor")
     return fields
 
-def analyze(report, audited):
+CANDIDATE_LABELS=frozenset({"motion_candidate","temporal_scene","depth_candidate","smaa_candidate"})
+
+def candidate_roles_from_audit(audit):
+    roles={}
+    for item in audit["candidates"]:
+        if item["stage"]!="pixel":
+            continue
+        selected=CANDIDATE_LABELS.intersection(item["labels"])
+        if selected:
+            roles.setdefault(item["sha256"],set()).update(selected)
+    return validate_candidate_roles({sha:sorted(labels) for sha,labels in sorted(roles.items())})
+
+def validate_candidate_roles(roles):
+    if not isinstance(roles,dict) or not 1<=len(roles)<=128:
+        raise ValueError("invalid candidate role registry")
+    for sha,labels in roles.items():
+        if not isinstance(sha,str) or not DIGEST.fullmatch(sha) or not isinstance(labels,list) or not labels:
+            raise ValueError("invalid candidate role entry")
+        if any(not isinstance(x,str) or x not in CANDIDATE_LABELS for x in labels) or labels!=sorted(set(labels)):
+            raise ValueError("invalid candidate role labels")
+    return roles
+
+def load_candidate_roles(folder):
+    packaged=folder/"candidate-roles.json"
+    audit=folder/"native-pipeline-evidence.json"
+    if packaged.is_file():
+        if packaged.stat().st_size>32768:
+            raise ValueError("candidate registry too large")
+        return validate_candidate_roles(json.loads(packaged.read_text(encoding="utf-8")))
+    if audit.is_file():
+        if audit.stat().st_size>8*1024*1024:
+            raise ValueError("static audit too large")
+        return candidate_roles_from_audit(json.loads(audit.read_text(encoding="utf-8")))
+    return None # previous diagnostic kits are supported
+
+def analyze(report, audited, candidate_roles=None):
     if report.get("schema") != 1 or report.get("diagnostic_only") is not True:
         raise ValueError("unsupported report")
     frames = report.get("frames")
@@ -153,6 +188,8 @@ def analyze(report, audited):
                "draw_modes":[m["mode"] for m in modes if m["draw_episodes"]],
                "difference_draw_modes":[m["mode"] for m in modes if m["mode"]>=8 and m["draw_episodes"]],
                "activation_allowed":False}
+    if candidate_roles is not None:
+        validate_candidate_roles(candidate_roles)
     candidates=report.get("candidate_usage")
     candidate_usage=None
     if candidates is not None:
@@ -185,6 +222,18 @@ def analyze(report, audited):
             "bound_hashes":[r["sha256"] for r in rows if r["bindings"]],
             "draw_hashes":[r["sha256"] for r in rows if r["draw_episodes"]],
             "activation_allowed":False}
+        if candidate_roles is not None:
+            # Static labels are hypotheses, even for a confirmed submission.
+            unknown=[r["sha256"] for r in rows if r["sha256"] not in candidate_roles]
+            candidate_usage["registry_consistent"]=not unknown
+            candidate_usage["unrecognized_hashes"]=unknown
+            candidate_usage["submitted_by_static_role"]={
+                label:[r["sha256"] for r in rows if r["draw_episodes"] and label in candidate_roles.get(r["sha256"],())]
+                for label in sorted(CANDIDATE_LABELS)}
+            candidate_usage["submitted_candidates"]=[
+                {"sha256":r["sha256"],"static_roles":candidate_roles.get(r["sha256"],[]),
+                 "draw_episodes":r["draw_episodes"],"semantics_verified":False}
+                for r in rows if r["draw_episodes"]]
     # Keep candidate signals correlated within one observation. Separate
     # positive findings from missing data; never combine unrelated samples.
     def complete_descriptor_candidate(f):
@@ -218,7 +267,8 @@ def main():
         p.error("report too large")
     registry = json.loads(Path(__file__).with_name("temporal-constants.json").read_text(encoding="utf-8"))
     print(json.dumps(analyze(json.loads(args.report.read_text(encoding="utf-8")),
-                            {e["sha256"] for e in registry}), indent=2, allow_nan=False))
+                            {e["sha256"] for e in registry},
+                            load_candidate_roles(Path(__file__).resolve().parent)), indent=2, allow_nan=False))
 
 if __name__ == "__main__":
     main()

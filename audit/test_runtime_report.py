@@ -1,6 +1,6 @@
 import struct
 import unittest
-from analyze_runtime_report import analyze
+from analyze_runtime_report import analyze, candidate_roles_from_audit, load_candidate_roles
 
 SHA = "0512721bb227d75f92113cc1cd2f873ff268d2fc6a7dbe6adc2f60f6b63cd696"
 def desc(w, h, samples=1):
@@ -96,6 +96,24 @@ class TestReport(unittest.TestCase):
         with self.assertRaises(ValueError):analyze(x,{SHA})
         rows.pop();rows[0]["draw_episodes"]=4
         with self.assertRaises(ValueError):analyze(x,{SHA})
+    def test_candidate_role_mapping(self):
+        x=report()
+        x["candidate_usage"]=dict(binding_budget=1000000,binding_episodes=30,registry_dropped=0,
+                                  rows=[dict(sha256=SHA,created=1,bindings=3,draw_episodes=2)])
+        u=analyze(x,{SHA},{SHA:["motion_candidate","temporal_scene"]})["candidate_usage"]
+        self.assertTrue(u["registry_consistent"])
+        self.assertEqual(u["submitted_by_static_role"]["motion_candidate"],[SHA])
+        self.assertEqual(u["submitted_by_static_role"]["depth_candidate"],[])
+        self.assertFalse(u["submitted_candidates"][0]["semantics_verified"])
+        self.assertFalse(analyze(x,{SHA},{"a"*64:["depth_candidate"]})["candidate_usage"]["registry_consistent"])
+        with self.assertRaises(ValueError):analyze(x,{SHA},{SHA:["not_a_role"]})
+        import tempfile,json
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            self.assertIsNone(load_candidate_roles(folder))
+            (folder/"candidate-roles.json").write_text(json.dumps({SHA:["motion_candidate"]}))
+            self.assertEqual(load_candidate_roles(folder),{SHA:["motion_candidate"]})
     def test_candidate_registry_matches_audit(self):
         import json,re
         from pathlib import Path
@@ -105,6 +123,7 @@ class TestReport(unittest.TestCase):
         expected=sorted({x["sha256"] for x in data["candidates"] if x["stage"]=="pixel" and labels.intersection(x["labels"])})
         actual=re.findall(r'"([0-9a-f]{64})"',(root/"native-runtime/candidate_usage.hpp").read_text())
         self.assertEqual(actual,expected)
+        self.assertEqual(sorted(candidate_roles_from_audit(data)),expected)
     def test_txaa_usage(self):
         x=report()
         self.assertIsNone(analyze(x,{SHA})["txaa_usage"])

@@ -73,10 +73,12 @@ jobs:
         run: python audit/build_diagnostic_kit.py build-native diagnostic-kit --minhook-license local/minhook/LICENSE.txt
       - name: Verify staged manifest
         run: python -c "import sys; from pathlib import Path; sys.path.insert(0,'diagnostic-kit'); from diagnostic_session import load_manifest; print(load_manifest(Path('diagnostic-kit')))"
+      - name: Verify staged candidate registry
+        run: python -c "import sys; from pathlib import Path; sys.path.insert(0,'diagnostic-kit'); from analyze_runtime_report import load_candidate_roles; a=load_candidate_roles(Path('diagnostic-kit')); assert a and len(a)==68"
       - name: Upload experimental diagnostic trial kit
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: fc4-experimental-diagnostic-v0.35-windows-x64
+          name: fc4-experimental-diagnostic-v0.36-windows-x64
           path: diagnostic-kit/
           if-no-files-found: error
           retention-days: 14
