@@ -14,3 +14,7 @@ Use only explicitly accepted offline single-player. Load actual gameplay before 
     python diagnostic_session.py uninstall "C:\Game\Far Cry 4\bin" --confirm-experimental
 
 No DLSS or HDR activated in FC4. No original game files modified.
+
+## Confirmed profile and next controlled AA trial
+
+CI 89 passed: https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46991927845#artifacts . User profile and GFXSettings both report AA=6; the latter gives only integer range 0..6, no labels. Do not infer its enum mapping from the menu order. Output 3840x2160 at 144 Hz, FOVScaleFactor=1.5, D3D11, async shader loading enabled; nested quality size 1280x720 is not evidence of internal rendering. Back up the profile, note the initial actual in-game AA label, select TXAA 2x explicitly in the graphics menu if available, apply and exit, keep all other settings unchanged. If unavailable, leave AA unchanged and report its actual label. Then perform the v0.41 capture in the same save, and include the updated GamerProfile.xml with the report. A different mode is a controlled trial, not a direct identical-settings comparison with v0.40. Restore the original setting afterward. No manual enum edits. No RTX retest required.
