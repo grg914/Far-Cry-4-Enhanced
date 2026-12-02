@@ -1,3 +1,9 @@
+# v0.13 development update
+
+See [DXGI observation and resolution evidence](docs/native-dxgi-v0.13.md). Explicit controlled-host factory hook and backbuffer inspection; no game deployment, HDR or DLSS activation.
+
+---
+
 # v0.12 development update
 
 See [isolated native D3D11 proxy experiment](docs/native-proxy-v0.12.md). New Windows WARP tests exercise real DLL loading; this remains a test-only prototype, not a game installer. No DLSS or HDR is activated.

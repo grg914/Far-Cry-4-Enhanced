@@ -2,6 +2,7 @@
 #include "gate.hpp"
 #include "temporal_registry.hpp"
 #include "reflection.hpp"
+#include "hdr_dxgi.hpp"
 #include <cstring>
 #include <MinHook.h>
 #include <bcrypt.h>
@@ -16,7 +17,11 @@ using Bind = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11PixelShader*,I
 using Draw = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT);
 using Indexed = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,INT);
 Create origCreate{}; Bind origBind{}; Draw origDraw{}; Indexed origIndexed{};
-std::array<void*,4> targets{}; unsigned installed{};
+using CreateChain = HRESULT (STDMETHODCALLTYPE*)(IDXGIFactory*,IUnknown*,DXGI_SWAP_CHAIN_DESC*,IDXGISwapChain**);
+CreateChain origChain{};
+std::array<void*,5> targets{}; unsigned installed{};
+ComPtr<IDXGIFactory> watchedFactory;
+ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
 struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; UINT kind{}; std::array<char,65> digest{}; };
 std::array<Entry,128> entries{}; std::mutex mutex;
@@ -94,13 +99,22 @@ void observe(ID3D11DeviceContext* c) noexcept {
 }
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {observe(c);origDraw(c,n,start);}
 void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {observe(c);origIndexed(c,n,start,base);}
+HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** out) noexcept {
+    const auto hr=origChain(f,d,desc,out);
+    if(active.load()&&GetCurrentThreadId()==owner&&f==watchedFactory.Get()&&!watchedChain&&SUCCEEDED(hr)&&out&&*out&&d){
+        ComPtr<IUnknown> expected,actual;
+        if(SUCCEEDED(device.As(&expected))&&SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(actual.GetAddressOf())))&&expected.Get()==actual.Get())
+            watchedChain=*out;
+    }
+    return hr;
+}
 // Lifecycle calls require exclusive ownership and no concurrent D3D work.
 bool cleanup() noexcept {
     active=false;
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;bound={};for(auto& e:entries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -111,13 +125,46 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     initialized=true;device=d;context=c;owner=GetCurrentThreadId();sink=out;gate={};created=0;
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
-    targets={dv[15],cv[9],cv[13],cv[12]};
+    targets={dv[15],cv[9],cv[13],cv[12],nullptr};
     const void* hooks[]{reinterpret_cast<void*>(&hookCreatePixelShader),reinterpret_cast<void*>(&hookPSSetShader),reinterpret_cast<void*>(&hookDraw),reinterpret_cast<void*>(&hookDrawIndexed)};
     void** originals[]{reinterpret_cast<void**>(&origCreate),reinterpret_cast<void**>(&origBind),reinterpret_cast<void**>(&origDraw),reinterpret_cast<void**>(&origIndexed)};
-    for(unsigned i=0;i<targets.size();++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
-    for(auto target:targets)if(MH_QueueEnableHook(target)!=MH_OK){cleanup();return FALSE;}
+    for(unsigned i=0;i<4;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
+    for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){cleanup();return FALSE;}
     if(MH_ApplyQueued()!=MH_OK){cleanup();return FALSE;}
     active=true;return TRUE;
 }
 extern "C" BOOL WINAPI FC4Stop() noexcept {if(!initialized)return TRUE;if(GetCurrentThreadId()!=owner)return FALSE;return cleanup()?TRUE:FALSE;}
 extern "C" UINT WINAPI FC4CreatedShaders() noexcept {return created.load();}
+
+extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
+    if(!active.load()||GetCurrentThreadId()!=owner||!factory||installed!=4||watchedFactory)return FALSE;
+    auto v=*reinterpret_cast<void***>(factory);
+    // IUnknown (3), IDXGIObject (4), IDXGIFactory methods: slot 10 = CreateSwapChain.
+    targets[4]=v[10];
+    if(MH_CreateHook(targets[4],reinterpret_cast<void*>(&hookCreateSwapChain),reinterpret_cast<void**>(&origChain))!=MH_OK)return FALSE;
+    ++installed;watchedFactory=factory;
+    if(MH_EnableHook(targets[4])!=MH_OK){
+        if(MH_RemoveHook(targets[4])==MH_OK){--installed;watchedFactory.Reset();}
+        // If removal failed, FC4Stop still owns this hook. Do not unload.
+        return FALSE;
+    }
+    return TRUE;
+}
+extern "C" BOOL WINAPI FC4ReadSwapChain(FC4SwapInfo* out) noexcept {
+    if(!out)return FALSE;
+    *out={};
+    if(!active.load()||GetCurrentThreadId()!=owner||!watchedChain)return FALSE;
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if(FAILED(watchedChain->GetDesc(&desc)))return FALSE;
+    // The buffer is temporary and released before returning, permitting ResizeBuffers.
+    ComPtr<ID3D11Texture2D> buffer;
+    if(FAILED(watchedChain->GetBuffer(0,IID_PPV_ARGS(buffer.GetAddressOf()))))return FALSE;
+    D3D11_TEXTURE2D_DESC b{};buffer->GetDesc(&b);buffer.Reset();
+    out->width=b.Width;out->height=b.Height;out->format=static_cast<UINT>(b.Format);out->samples=b.SampleDesc.Count;
+    out->bufferCount=desc.BufferCount;out->swapEffect=static_cast<UINT>(desc.SwapEffect);out->windowed=desc.Windowed;
+    fc4::hdr::OutputSupport hdr{};out->hdrQueryResult=fc4::hdr::inspectOutput(watchedChain.Get(),hdr);
+    if(SUCCEEDED(out->hdrQueryResult)){
+        out->hdrDisplay=hdr.displayHdr;out->float16Flip=hdr.float16Flip;out->scRgbPresent=hdr.scRgbPresent;out->maxLuminance=hdr.maxLuminance;
+    }
+    return TRUE;
+}
