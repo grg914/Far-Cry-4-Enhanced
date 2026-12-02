@@ -38,6 +38,31 @@ class TestReport(unittest.TestCase):
         with self.assertRaises(ValueError):analyze(x,{SHA})
         other["draw_ordinal"]=9;other["presentation_interval"]=0
         with self.assertRaises(ValueError):analyze(x,{SHA})
+    def test_compute_inventory_join(self):
+        from analyze_runtime_report import analyze_compute_inventory, COMPUTE_COLUMNS
+        from pathlib import Path
+        import tempfile
+        x=report()
+        x["frames"][0].update(draw_ordinal=10,command_ordinal=15,compute_producer=dict(sha256=SHA,command_ordinal=12,depth_identity_match=True))
+        a=analyze(x,{SHA})
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"report.json.compute.csv"
+            self.assertIsNone(analyze_compute_inventory(p,a))
+            header=",".join(COMPUTE_COLUMNS)+"\n"
+            row=SHA+",128,2,3,1,128,72,1,41,128,72,1,16,16,9,1\n"
+            p.write_text(header+row+row,encoding="ascii")
+            result=analyze_compute_inventory(p,a)
+            self.assertEqual(result["identity_rows"],2)
+            self.assertEqual(result["unique_hashes"],1)
+            self.assertEqual(result["recorded_dispatches"],4)
+            self.assertEqual(result["first_use_descriptor_candidates"],2)
+            self.assertTrue(result["producer_links"][0]["inventory_has_submitted_digest"])
+            self.assertFalse(result["producer_links"][0]["last_writer_verified"])
+            self.assertFalse(result["activation_allowed"])
+            p.write_text(header+row.replace(",128,2,",",128,0,"),encoding="ascii")
+            with self.assertRaises(ValueError):analyze_compute_inventory(p,a)
+            p.write_text(header+row.replace(",128,2,",",128,100001,"),encoding="ascii")
+            with self.assertRaises(ValueError):analyze_compute_inventory(p,a)
     def test_compute_identity_candidate(self):
         x=report()
         f=x["frames"][0]

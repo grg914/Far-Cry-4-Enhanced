@@ -1,5 +1,7 @@
 """Inspect a bounded FC4 diagnostic report; no activation decision."""
 import argparse
+import csv
+import io
 import json
 import math
 import re
@@ -311,16 +313,85 @@ def analyze(report, audited, candidate_roles=None):
     return {"observations": len(summary), "frames": summary, "constant_words": decoded,
             "txaa_usage":usage,"candidate_usage":candidate_usage,"evidence_summary":evidence,"activation_allowed": False}
 
+COMPUTE_COLUMNS=("sha256","bytes","dispatches","depth_slot","uav_slot","depth_w","depth_h",
+                 "depth_samples","depth_format","out_w","out_h","out_samples","out_format","groups_x","groups_y","groups_z")
+
+def analyze_compute_inventory(path, analysis):
+    """Join the adjacent, bounded compute inventory by digest, never by size alone."""
+    if not path.is_file():
+        return None
+    if path.stat().st_size>512000:
+        raise ValueError("compute inventory too large")
+    raw=path.read_bytes()
+    if len(raw)>512000:
+        raise ValueError("compute inventory too large")
+    reader=csv.reader(io.StringIO(raw.decode("ascii"),newline=""),strict=True)
+    if tuple(next(reader,()))!=COMPUTE_COLUMNS:
+        raise ValueError("unsupported compute inventory header")
+    def number(value, low, high):
+        if not re.fullmatch(r"-?[0-9]{1,10}",value):
+            raise ValueError("invalid compute integer")
+        n=int(value)
+        if not low<=n<=high:
+            raise ValueError("compute integer outside bounds")
+        return n
+    by_digest={}
+    row_count=0;dispatches=0;descriptor_candidates=0
+    for row in reader:
+        row_count+=1
+        if row_count>1024 or len(row)!=len(COMPUTE_COLUMNS) or not DIGEST.fullmatch(row[0]):
+            raise ValueError("invalid compute inventory row")
+        sha=row[0];size=number(row[1],32,16*1024*1024);count=number(row[2],0,100000)
+        depth_slot=number(row[3],-2,127);uav_slot=number(row[4],-2,7)
+        depth=tuple(number(x,0,0xffffffff) for x in row[5:9])
+        output=tuple(number(x,0,0xffffffff) for x in row[9:13])
+        groups=tuple(number(x,0,0xffffffff) for x in row[13:16])
+        if (count and not all(groups)) or (not count and any(groups+depth+output)):
+            raise ValueError("inconsistent compute dispatch metadata")
+        if (depth_slot<0 and any(depth)) or (uav_slot<0 and any(output)):
+            raise ValueError("compute descriptor without slot")
+        dispatches+=count
+        if dispatches>100000:
+            raise ValueError("compute dispatch budget exceeded")
+        # Multiple COM shader identities may legitimately share a digest.
+        entry=by_digest.setdefault(sha,{"sha256":sha,"bytes":size,"identities":0,"dispatches":0,"first_use_descriptor_candidates":0})
+        if entry["bytes"]!=size:
+            raise ValueError("inconsistent compute digest size")
+        entry["identities"]+=1;entry["dispatches"]+=count
+        if (count and depth_slot>=0 and uav_slot>=0 and depth[0] and depth[1]
+                and depth[:2]==output[:2] and depth[2]==output[2]==1):
+            entry["first_use_descriptor_candidates"]+=1;descriptor_candidates+=1
+    linked=[]
+    for i,frame in enumerate(analysis["frames"]):
+        producer=frame.get("compute_producer")
+        if producer is None:continue
+        item=by_digest.get(producer["sha256"])
+        linked.append({"observation_index":i,"sha256":producer["sha256"],
+                       "inventory_has_submitted_digest":bool(item and item["dispatches"]),
+                       "inventory_dispatches":item["dispatches"] if item else 0,
+                       "same_resource_reported":True,"last_writer_verified":False})
+    return {"identity_rows":row_count,"unique_hashes":len(by_digest),"recorded_dispatches":dispatches,
+            "first_use_descriptor_candidates":descriptor_candidates,
+            "submitted_shaders":sorted((v for v in by_digest.values() if v["dispatches"]),key=lambda v:(-v["dispatches"],v["sha256"])),
+            "producer_links":linked,"inventory_completeness_verified":False,"activation_allowed":False}
+
+def analyze_files(report_path, registry_folder):
+    if report_path.stat().st_size>65536:
+        raise ValueError("report too large")
+    registry=json.loads((registry_folder/"temporal-constants.json").read_text(encoding="utf-8"))
+    result=analyze(json.loads(report_path.read_text(encoding="utf-8")),
+                   {e["sha256"] for e in registry},load_candidate_roles(registry_folder))
+    result["compute_inventory"]=analyze_compute_inventory(report_path.with_name(report_path.name+".compute.csv"),result)
+    return result
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("report", type=Path)
     args = p.parse_args()
-    if args.report.stat().st_size > 65536:
-        p.error("report too large")
-    registry = json.loads(Path(__file__).with_name("temporal-constants.json").read_text(encoding="utf-8"))
-    print(json.dumps(analyze(json.loads(args.report.read_text(encoding="utf-8")),
-                            {e["sha256"] for e in registry},
-                            load_candidate_roles(Path(__file__).resolve().parent)), indent=2, allow_nan=False))
+    try:
+        print(json.dumps(analyze_files(args.report,Path(__file__).resolve().parent),indent=2,allow_nan=False))
+    except (OSError,ValueError,KeyError,TypeError,csv.Error) as e:
+        p.error(str(e))
 
 if __name__ == "__main__":
     main()

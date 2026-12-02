@@ -197,14 +197,11 @@ def guided(folder, kit, output, frames, *, ask=input):
         result["report_exists"]=output.is_file()
         result["startup_logs"]=[str(t) for t in trace_paths(output) if t.is_file()]
         if result["report_exists"]:
-            from analyze_runtime_report import analyze, load_candidate_roles
+            from analyze_runtime_report import analyze_files
+            import csv
             try:
-                if output.stat().st_size>65536:
-                    raise ValueError("report too large")
-                registry=json.loads((kit/"temporal-constants.json").read_text(encoding="utf-8"))
-                result["analysis"]=analyze(json.loads(output.read_text(encoding="utf-8")),
-                                           {e["sha256"] for e in registry},load_candidate_roles(kit))
-            except (OSError,ValueError,KeyError,TypeError) as e:
+                result["analysis"]=analyze_files(output,kit)
+            except (OSError,ValueError,KeyError,TypeError,csv.Error) as e:
                 result["analysis_error"]=str(e)
         if ask("Close ALL Far Cry 4 and launcher processes. Remove temporary DLLs now? [y/N] ").strip().lower()=="y":
             require_closed()

@@ -1,3 +1,9 @@
+# v0.37 compute/pixel dependency diagnostic
+
+See [v0.37 diagnostic kit](docs/diagnostic-session-v0.37.md). Compute discovery, bounded resource identity correlation and adjacent compute-inventory analysis. Diagnostic only; no renderer activation. Use a fully successful CI artifact.
+
+---
+
 # v0.36 targeted diagnostic
 
 See [v0.36 diagnostic kit](docs/diagnostic-session-v0.36.md). Adds exact candidate-usage tracking and offline static-role correlation. No rendering activation. Use only a fully successful CI artifact; do not mix versions.
