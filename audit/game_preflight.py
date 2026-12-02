@@ -1,4 +1,4 @@
-"""Read-only PE32+ compatibility inventory. Does not load or modify any DLL."""
+"""Read-only PE32 and PE32+ compatibility inventory. Does not load or modify any DLL."""
 import argparse
 import hashlib
 import json
@@ -13,7 +13,7 @@ REQUIRED = {
 SUPPORTED = {"D3D11CreateDevice", "D3D11CreateDeviceAndSwapChain"}
 CONFLICT = {"d3d11.dll", "dxgi.dll", "fc4enhanced.dll", "fc4d3d11bridge.dll"}
 
-def imports(data):
+def inspect_pe(data):
     def unpack(fmt, off):
         if off < 0 or off + struct.calcsize(fmt) > len(data):
             raise ValueError("truncated PE")
@@ -26,13 +26,18 @@ def imports(data):
     machine, sections, _, _, _, opt_size, _ = unpack("<HHIIIHH", pe+4)
     opt = pe+24
     magic, = unpack("<H", opt)
-    if machine != 0x8664 or magic != 0x20b:
-        raise ValueError("not AMD64 PE32+")
-    if not 1 <= sections <= 96 or opt_size < 112:
+    if (machine, magic) == (0x8664, 0x20b):
+        arch, dir_start, width, fmt = "x64", 112, 8, "<Q"
+    elif (machine, magic) == (0x14c, 0x10b):
+        arch, dir_start, width, fmt = "x86", 96, 4, "<I"
+    else:
+        raise ValueError("unsupported PE machine/magic")
+    if not 1 <= sections <= 96 or opt_size < dir_start or opt+opt_size+40*sections > len(data):
         raise ValueError("invalid header")
-    n_dirs, = unpack("<I", opt+108)
+    n_dirs, = unpack("<I", opt+dir_start-4)
+    if n_dirs > (opt_size-dir_start)//8:
+        raise ValueError("invalid directory count")
     header_size, = unpack("<I", opt+60)
-    image_base, = unpack("<Q", opt+24)
     table = []
     for i in range(sections):
         virtual, va, raw_size, raw = unpack("<IIII", opt+opt_size+40*i+8)
@@ -56,10 +61,10 @@ def imports(data):
     def thunks(rva):
         out = []
         for i in range(65536):
-            value, = unpack("<Q", offset(rva+i*8,8))
+            value, = unpack(fmt, offset(rva+i*width,width))
             if not value:
                 return out
-            if value & (1<<63):
+            if value & (1<<(width*8-1)):
                 out.append("#"+str(value&0xffff))
             else:
                 out.append(string(value+2))
@@ -67,9 +72,9 @@ def imports(data):
     def directory(index):
         if n_dirs <= index:
             return 0,0
-        if opt_size < 112+8*(index+1):
+        if opt_size < dir_start+8*(index+1):
             raise ValueError("invalid directory table")
-        return unpack("<II",opt+112+8*index)
+        return unpack("<II",opt+dir_start+8*index)
     result = []
     for index, stride in ((1,20),(13,32)):
         base, size = directory(index)
@@ -93,13 +98,17 @@ def imports(data):
             result.append({"library":string(name).lower(),"delayed":index==13,"symbols":thunks(lookup)})
         else:
             raise ValueError("unterminated directory")
-    return result
+    return arch, result
+
+def imports(data):
+    return inspect_pe(data)[1]
 
 def inventory(folder):
     binaries = sorted((p for p in folder.iterdir() if p.suffix.lower() in (".exe",".dll")),key=lambda p:p.name.lower())
     if len(binaries)>512:
         raise ValueError("too many binaries")
     found = {}
+    architectures = {}
     errors, unsupported, conflicts, observed = [], [], [], []
     for p in binaries:
         name = p.name.lower()
@@ -115,17 +124,21 @@ def inventory(folder):
             data=p.read_bytes()
             if name in REQUIRED:
                 found[name]=hashlib.sha256(data).hexdigest()
-            for item in imports(data):
+            arch, entries = inspect_pe(data)
+            architectures[p.name] = arch
+            if name in REQUIRED and arch != "x64":
+                raise ValueError("game binary must be AMD64")
+            for item in entries:
                 if item["library"] == "d3d11.dll":
-                    observed.append({"file":p.name,**item})
-                    unsupported.extend({"file":p.name,"symbol":s,"delayed":item["delayed"]} for s in item["symbols"] if s not in SUPPORTED)
+                    observed.append({"file":p.name,"architecture":arch,**item})
+                    unsupported.extend({"file":p.name,"symbol":s,"delayed":item["delayed"]} for s in item["symbols"] if arch != "x64" or s not in SUPPORTED)
         except (OSError, ValueError, struct.error) as exc:
             errors.append({"file":p.name,"error":str(exc)})
     hashes={name:{"expected":sha,"actual":found.get(name),"matches":found.get(name)==sha} for name,sha in REQUIRED.items()}
     return {"schema":1,"files_scanned":len(binaries),"hashes":hashes,
-            "d3d11_imports":observed,"unsupported_imports":unsupported,"conflicts":conflicts,
+            "architectures":architectures,"d3d11_imports":observed,"unsupported_imports":unsupported,"conflicts":conflicts,
             "parse_errors":errors,"static_checks_pass":all(x["matches"] for x in hashes.values()) and bool(observed) and not (errors or unsupported or conflicts),
-            "deployment_allowed":False,"limitations":["static local imports only","dynamic loads and loader behavior unverified","no game execution"]}
+            "deployment_allowed":False,"limitations":["static local imports only","dynamic loads, managed P/Invoke and loader behavior unverified","no game execution"]}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
