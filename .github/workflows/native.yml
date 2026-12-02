@@ -3,7 +3,9 @@ on:
   push:
     paths:
       - 'native-runtime/**'
-      - 'src/temporal_registry.*'
+      - 'src/**'
+      - 'tests/**'
+      - 'CMakeLists.txt'
       - '.github/workflows/native.yml'
   workflow_dispatch:
 permissions:
@@ -35,3 +37,35 @@ jobs:
       - run: cmake -S native-runtime -B build-native -A x64 -DMINHOOK_SOURCE_DIR="${{ github.workspace }}/local/minhook"
       - run: cmake --build build-native --config Release
       - run: ctest --test-dir build-native -C Release --output-on-failure
+      - name: Upload diagnostic DLLs (not a game installer)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fc4-native-diagnostics-windows-x64
+          path: |
+            build-native/Release/FC4Enhanced.dll
+            build-native/Release/FC4D3D11Bridge.dll
+          if-no-files-found: error
+          retention-days: 14
+  full-adapter:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch pinned Streamline headers only
+        shell: bash
+        run: |
+          git init local/streamline
+          git -C local/streamline remote add origin https://github.com/NVIDIA-RTX/Streamline.git
+          git -C local/streamline sparse-checkout init --cone
+          git -C local/streamline sparse-checkout set include
+          git -C local/streamline fetch --depth 1 --filter=blob:none origin 625db07d4bca5abc67d781c42af7e7fb0761f1b6
+          git -C local/streamline checkout --detach FETCH_HEAD
+          test "$(git -C local/streamline rev-parse HEAD)" = "625db07d4bca5abc67d781c42af7e7fb0761f1b6"
+      - run: cmake -S . -B build-full -DSTREAMLINE_INCLUDE_DIR="${{ github.workspace }}/local/streamline/include" -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build-full --config Release
+      - run: ctest --test-dir build-full -C Release --output-on-failure

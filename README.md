@@ -1,3 +1,9 @@
+# v0.10 development update
+
+See [native bootstrap and CI](docs/native-bootstrap-v0.10.md). The independent D3D11 bridge is a controlled-host prototype, not a drop-in game proxy. CI results must be checked before using the development binaries.
+
+---
+
 # Far Cry 4 Enhanced — v0.9 (development only)
 
 Native DirectX 11 observation DLL, independent of ReShade and FC4Hook. Not a playable mod. No DLSS, HDR or native menu activation. Full previous source retained; game/mod binaries and original assets excluded.
