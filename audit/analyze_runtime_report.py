@@ -444,6 +444,8 @@ def analyze_files(report_path, registry_folder):
     result=analyze(json.loads(report_path.read_text(encoding="utf-8")),
                    {e["sha256"] for e in registry},load_candidate_roles(registry_folder))
     result["compute_inventory"]=analyze_compute_inventory(report_path.with_name(report_path.name+".compute.csv"),result)
+    from analyze_camera_samples import analyze_camera_inventory
+    result["camera_inventory"]=analyze_camera_inventory(report_path.with_name(report_path.name+".camera.csv"),result)
     return result
 
 def main():

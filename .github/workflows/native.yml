@@ -27,6 +27,7 @@ jobs:
       - run: python -m unittest discover -s audit -p test_rtx_smoke_session.py
       - run: python -m unittest discover -s audit -p test_fc4hook_natives.py
       - run: python -m unittest discover -s audit -p test_camera_shader_audit.py
+      - run: python -m unittest discover -s audit -p test_camera_samples.py
       - run: python -m unittest discover -s audit -p test_correlate_shader_inventory.py
       - run: python settings/test_settings.py
       - run: python -m unittest discover -s audit -p test_game_preflight.py
@@ -82,7 +83,7 @@ jobs:
       - name: Upload experimental diagnostic trial kit
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: fc4-experimental-diagnostic-v0.39-windows-x64
+          name: fc4-experimental-diagnostic-v0.40-windows-x64
           path: diagnostic-kit/
           if-no-files-found: error
           retention-days: 14

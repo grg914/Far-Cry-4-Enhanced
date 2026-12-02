@@ -1,3 +1,9 @@
+# v0.40 — collecte dynamique des matrices caméra
+
+Voir [le diagnostic v0.40](docs/diagnostic-session-v0.40.md) et [la passation](ETAT_AVANCEMENT.txt). Diagnostic uniquement ; aucun DLSS/HDR activé dans le jeu. Utiliser le kit complet d'une CI réussie.
+
+---
+
 # v0.39 — diagnostic du chemin single-sample et multisample
 
 Voir [le kit v0.39](docs/diagnostic-session-v0.39.md) et [ETAT_AVANCEMENT.txt](ETAT_AVANCEMENT.txt). Diagnostic uniquement ; aucune activation DLSS/HDR en jeu. Utiliser les artefacts d'une CI entièrement réussie.

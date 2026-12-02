@@ -1,0 +1,39 @@
+import tempfile
+import unittest
+from pathlib import Path
+import struct
+from analyze_camera_samples import COLUMNS,analyze_camera_inventory
+
+def row(ordinal=10,interval=1,shift=0.,state=3,storage=2):
+    # Synthetic row-vector projection, near=1 far=100, viewport=160x90.
+    matrix=[1.125,0,0,0,0,2,0,0,shift,0,100/99,1,0,0,-100/99,0]
+    if storage==3:matrix=[matrix[j*4+i] for i in range(4) for j in range(4)]
+    words="".join(f"{struct.unpack('<I',struct.pack('<f',x))[0]:08x}" for x in matrix) if state==3 else ""
+    return ",".join(map(str,["a"*64,ordinal,interval,3,16,storage,80,0,5,state,0,0,160,90,0,1,words]))
+class CameraSamplesTests(unittest.TestCase):
+    def test_candidates_and_relative_jitter(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/"report.camera.csv"
+            p.write_text(",".join(COLUMNS)+"\n"+row()+"\n"+row(20,2,.00625)+"\n")
+            result=analyze_camera_inventory(p,{"frames":[{"presentation_interval":1,"command_ordinal":11}]})
+            self.assertEqual(result["samples"][0]["nearby_temporal_observations"],[0])
+            self.assertAlmostEqual(result["samples"][0]["projection_candidates"][0]["near_candidate"],1)
+            self.assertAlmostEqual(result["relative_jitter_leads"][0]["relative_offset_pixels"][0],.5)
+            self.assertFalse(result["activation_allowed"])
+    def test_column_storage_and_pending(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/"report.camera.csv"
+            p.write_text(",".join(COLUMNS)+"\n"+row(storage=3)+"\n"+row(20,2,state=2,storage=3)+"\n")
+            result=analyze_camera_inventory(p,{"frames":[]})
+            self.assertEqual(result["samples"][0]["projection_candidates"][0]["orientation"],"row_vector")
+            self.assertEqual(result["samples"][1]["projection_candidates"],[])
+    def test_reject_duplicate_and_bad_words(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/"report.camera.csv"
+            for lines in (row()+"\n"+row(20),row()[:-1],row(20,2)+"\n"+row(10,1)):
+                p.write_text(",".join(COLUMNS)+"\n"+lines+"\n")
+                with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
+    def test_optional(self):
+        with tempfile.TemporaryDirectory() as t:
+            self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))
+if __name__=="__main__":unittest.main()

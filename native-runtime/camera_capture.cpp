@@ -49,7 +49,8 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     if(!layout.bytes)return;
     for(UINT i=0;i<count_;++i)if(samples_[i].row.interval==interval_&&
         std::memcmp(samples_[i].row.sha256,digest.data(),65)==0)return;
-    UINT n=1;D3D11_VIEWPORT vp{};c->RSGetViewports(&n,&vp);
+    UINT n=0;c->RSGetViewports(&n,nullptr);if(n!=1)return;
+    D3D11_VIEWPORT vp{};c->RSGetViewports(&n,&vp);
     if(n!=1||!std::isfinite(vp.TopLeftX)||!std::isfinite(vp.TopLeftY)||!std::isfinite(vp.Width)||!std::isfinite(vp.Height)||
        vp.Width<64||vp.Height<64||vp.MinDepth!=0||vp.MaxDepth!=1)return;
     ComPtr<ID3D11Buffer> cb;c->VSGetConstantBuffers(layout.slot,1,cb.GetAddressOf());
