@@ -35,5 +35,10 @@ int wmain(int argc,wchar_t** argv){
     *basename=0;
     if(SUCCEEDED(FC4SlOpen(folder,&h))||h)return fail(13);
     if(SUCCEEDED(FC4SlClose(nullptr)))return fail(14);
+    // Link all new DLL exports; reject invalid calls without loading the SDK.
+    if(FC4SlStageHandoff(nullptr,nullptr,nullptr,nullptr)!=E_INVALIDARG||
+       FC4SlStageDuniaHandoff(nullptr,nullptr,nullptr,nullptr,nullptr)!=E_INVALIDARG||
+       FC4SlPublishHandoff(nullptr,nullptr,0,TRUE,TRUE)!=E_INVALIDARG||
+       FC4SlCancelHandoff(nullptr)!=E_INVALIDARG)return fail(19);
     return 0;
 }

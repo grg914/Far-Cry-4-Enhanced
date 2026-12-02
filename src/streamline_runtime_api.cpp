@@ -129,7 +129,10 @@ extern "C" HRESULT WINAPI FC4SlPrepare(FC4SlHandle* h,BOOL hdr,BOOL automatic,fl
 }
 extern "C" HRESULT WINAPI FC4SlBeginResize(FC4SlHandle* h,BOOL quiescent) noexcept {
     if(!owner(h)||!h->session||!h->presentationIdentity||!quiescent)return E_INVALIDARG;
-    try{return result(h,h->session->beginResize(true));}catch(...){return E_FAIL;}
+    try{
+        if(h->executor&&!h->executor->cancelHandoff(*h->session))return E_FAIL;
+        return result(h,h->session->beginResize(true));
+    }catch(...){return E_FAIL;}
 }
 static HRESULT finishResize(FC4SlHandle* h,IDXGISwapChain* chain,const fc4::QualityMode* mode,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {
     if(!out)return E_POINTER;*out={};
@@ -175,12 +178,13 @@ extern "C" HRESULT WINAPI FC4SlCreateRenderTargets(FC4SlHandle* h,FC4SlRenderTar
           bundle.colorSrv.Detach(),bundle.depthSrv.Detach(),bundle.motionSrv.Detach(),bundle.outputSrv.Detach()};
     return S_OK;
 }
-static HRESULT evaluateFrame(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,ID3D11Texture2D* destination,bool publish,const FC4SlDuniaEvidence* evidence=nullptr) noexcept {
+static HRESULT evaluateFrame(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,ID3D11Texture2D* destination,bool publish,const FC4SlDuniaEvidence* evidence=nullptr,const FC4SlHandoffRoute* route=nullptr) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
     auto reject=[&](HRESULT hr){h->session->invalidateHistory();return hr;};
-    if(!ctx||!in||(publish&&!destination)||h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
+    if(h->executor&&h->executor->handoffPending())return HRESULT_FROM_WIN32(ERROR_BUSY);
+    if(!ctx||!in||(publish&&!destination)||(publish&&route)||h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
     if(evidence){
-        if(in->constants||!publish||!evidence->temporal||!evidence->convention||!evidence->camera||!evidence->frame)return reject(E_INVALIDARG);
+        if(in->constants||(!publish&&!route)||!evidence->temporal||!evidence->convention||!evidence->camera||!evidence->frame)return reject(E_INVALIDARG);
     }else if(!in->constants)return reject(E_INVALIDARG);
     if(!in->safeBoundary||!in->semanticsVerified||!in->resolutionSeparated||!in->hudSeparate)return reject(E_INVALIDARG);
     try{
@@ -193,10 +197,18 @@ static HRESULT evaluateFrame(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4Sl
         if(in->constants)f.constants=*in->constants;f.index=in->index;f.semanticsVerified=in->semanticsVerified!=FALSE;
         f.resolutionSeparated=in->resolutionSeparated!=FALSE;f.hudSeparate=in->hudSeparate!=FALSE;f.safeBoundary=in->safeBoundary!=FALSE;
         f.hdr=in->hdr!=FALSE;f.autoExposure=in->autoExposure!=FALSE;f.preExposure=in->preExposure;
-        auto r=evidence?h->executor->renderDuniaTo(*h->session,f,*evidence->temporal,*evidence->convention,*evidence->camera,*evidence->frame,destination):
-            publish?h->executor->renderTo(*h->session,f,destination):h->executor->render(*h->session,f);
+        fc4::Reply r{fc4::Outcome::api_failure};
+        if(route){
+            fc4::D3DHandoffRoute verified{route->nativeTemporalOutput,route->destination,route->consumerShader,
+                route->inputSlot,route->routeVerified!=FALSE,route->sameColorEncoding!=FALSE};
+            r=evidence?h->executor->stageDuniaHandoff(*h->session,f,*evidence->temporal,*evidence->convention,*evidence->camera,*evidence->frame,verified):
+                h->executor->stageHandoff(*h->session,f,verified);
+        }else{
+            r=evidence?h->executor->renderDuniaTo(*h->session,f,*evidence->temporal,*evidence->convention,*evidence->camera,*evidence->frame,destination):
+                publish?h->executor->renderTo(*h->session,f,destination):h->executor->render(*h->session,f);
+        }
         h->last=r.result;
-        return r.outcome==fc4::Outcome::rendered?S_OK:E_FAIL;
+        return r.outcome==(route?fc4::Outcome::ready:fc4::Outcome::rendered)?S_OK:E_FAIL;
     }catch(...){return reject(E_FAIL);}
 }
 extern "C" HRESULT WINAPI FC4SlEvaluate(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in) noexcept {
@@ -210,9 +222,45 @@ extern "C" HRESULT WINAPI FC4SlEvaluateDuniaTo(FC4SlHandle* h,ID3D11DeviceContex
     if(!evidence){h->session->invalidateHistory();return E_INVALIDARG;}
     return evaluateFrame(h,ctx,in,destination,true,evidence);
 }
+extern "C" HRESULT WINAPI FC4SlStageHandoff(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,const FC4SlHandoffRoute* route) noexcept {
+    if(!owner(h)||!h->session)return E_INVALIDARG;
+    if(!route){h->session->invalidateHistory();return E_INVALIDARG;}
+    return evaluateFrame(h,ctx,in,nullptr,false,nullptr,route);
+}
+extern "C" HRESULT WINAPI FC4SlStageDuniaHandoff(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,const FC4SlDuniaEvidence* evidence,const FC4SlHandoffRoute* route) noexcept {
+    if(!owner(h)||!h->session)return E_INVALIDARG;
+    if(!evidence||!route){h->session->invalidateHistory();return E_INVALIDARG;}
+    return evaluateFrame(h,ctx,in,nullptr,false,evidence,route);
+}
+extern "C" HRESULT WINAPI FC4SlPublishHandoff(FC4SlHandle* h,ID3D11DeviceContext* ctx,UINT index,BOOL nativeSubmitted,BOOL beforeHud) noexcept {
+    if(!owner(h)||!h->session||!h->executor||!h->executor->handoffPending())return E_INVALIDARG;
+    auto reject=[&](HRESULT hr){
+        h->executor->cancelHandoff(*h->session);
+        h->session->invalidateHistory();
+        h->last=sl::Result::eErrorInvalidParameter;return hr;
+    };
+    if(!ctx||!h->executor->matches(ctx)||h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
+    // Recheck the real backbuffer: even a correctly bound old consumer must
+    // not publish after an unannounced resize.
+    UINT w=0,height=0;
+    auto hr=presentationExtent(h->presentationIdentity,h->device.Get(),w,height);
+    if(FAILED(hr)||w!=h->width||height!=h->height)return reject(FAILED(hr)?hr:E_INVALIDARG);
+    try{
+        auto r=h->executor->publishHandoff(*h->session,index,nativeSubmitted!=FALSE,beforeHud!=FALSE);
+        h->last=r.result;return r.outcome==fc4::Outcome::rendered?S_OK:E_FAIL;
+    }catch(...){return reject(E_FAIL);}
+}
+extern "C" HRESULT WINAPI FC4SlCancelHandoff(FC4SlHandle* h) noexcept {
+    if(!owner(h)||!h->session)return E_INVALIDARG;
+    if(!h->executor)return S_OK;
+    return h->executor->cancelHandoff(*h->session)?S_OK:E_FAIL;
+}
 extern "C" HRESULT WINAPI FC4SlShutdown(FC4SlHandle* h) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
-    try{auto r=h->session->shutdown();h->last=r.result;return r.outcome==fc4::Outcome::api_failure?E_FAIL:S_OK;}catch(...){return E_FAIL;}
+    try{
+        if(h->executor&&!h->executor->cancelHandoff(*h->session))return E_FAIL;
+        auto r=h->session->shutdown();h->last=r.result;return r.outcome==fc4::Outcome::api_failure?E_FAIL:S_OK;
+    }catch(...){return E_FAIL;}
 }
 extern "C" HRESULT WINAPI FC4SlLastResult(FC4SlHandle* h,std::int32_t* out) noexcept {
     if(!owner(h)||!out)return E_INVALIDARG;*out=static_cast<std::int32_t>(h->last);return S_OK;
@@ -224,6 +272,7 @@ extern "C" HRESULT WINAPI FC4SlClose(FC4SlHandle* h) noexcept {
     if(h->presentationAttempted&&h->session&&h->session->phase()!=fc4::Phase::stopped)return HRESULT_FROM_WIN32(ERROR_BUSY);
     try{
         if(h->session){
+            if(h->executor&&!h->executor->cancelHandoff(*h->session))return E_FAIL;
             auto r=h->session->shutdown();h->last=r.result;
             if(r.outcome==fc4::Outcome::api_failure)return E_FAIL;
         }

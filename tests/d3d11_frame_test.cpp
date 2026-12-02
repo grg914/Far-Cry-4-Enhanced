@@ -164,7 +164,12 @@ int main(){
     assert(exec.publishHandoff(session,2,true,true).outcome==Outcome::missing_evidence&&!exec.handoffPending());
     checkPixel(d.Get(),c.Get(),final.Get(),0);
     f.index=3;f.constants.reset=sl::Boolean::eTrue;
-    assert(exec.stageHandoff(session,f,route).outcome==Outcome::ready&&evaluated==4);
+    raw.sceneSize[0]=128;raw.sceneSize[1]=72;
+    e.renderWidth=128;e.renderHeight=72;e.outputWidth=192;e.outputHeight=108;
+    e.frame=e.cameraFrame=e.colorFrame=e.depthFrame=e.motionFrame=e.temporalFrame=3;
+    auto wrongFrame=e;wrongFrame.motionFrame=2;
+    assert(exec.stageDuniaHandoff(session,f,raw,convention,camera,wrongFrame,route).outcome==Outcome::missing_evidence&&evaluated==3);
+    assert(exec.stageDuniaHandoff(session,f,raw,convention,camera,e,route).outcome==Outcome::ready&&evaluated==4);
     auto* targetView=finalRtv.Get();c->OMSetRenderTargets(1,&targetView,nullptr);
     auto* input=nativeSrv.Get();c->PSSetShaderResources(3,1,&input);c->PSSetShader(consumer.Get(),nullptr,0);
     D3D11_VIEWPORT vp{0,0,192,108,0,1};c->RSSetViewports(1,&vp);

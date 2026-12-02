@@ -52,6 +52,8 @@ class D3DFrameExecutor {
     bool save() noexcept;
     void restore() noexcept;
     Reply renderImpl(Session&,const D3DFrame&,ID3D11Texture2D* destination);
+    Reply assembleDunia(Session&,D3DFrame&,const DuniaTemporalRaw&,const DuniaConvention&,
+        const CameraTransforms&,const DuniaFrameEvidence&);
 public:
     D3DFrameExecutor()=default;
     D3DFrameExecutor(const D3DFrameExecutor&)=delete;
@@ -67,6 +69,8 @@ public:
     // Evaluate into isolated output while leaving the native temporal draw
     // and its history intact. Caller runs native draw even on success.
     Reply stageHandoff(Session&,const D3DFrame&,const D3DHandoffRoute&);
+    Reply stageDuniaHandoff(Session&,D3DFrame,const DuniaTemporalRaw&,const DuniaConvention&,
+        const CameraTransforms&,const DuniaFrameEvidence&,const D3DHandoffRoute&);
     // Call before the independently verified native consumer, at most once.
     // Only rendered means the caller may omit that consumer. Otherwise run it.
     Reply publishHandoff(Session&,uint32_t frame,bool nativeSubmitted,bool beforeHud);

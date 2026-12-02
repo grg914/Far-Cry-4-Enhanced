@@ -101,7 +101,12 @@ Reply D3DFrameExecutor::renderTo(Session& session,const D3DFrame& f,ID3D11Textur
 }
 Reply D3DFrameExecutor::renderDuniaTo(Session& session,D3DFrame f,const DuniaTemporalRaw& raw,const DuniaConvention& convention,
     const CameraTransforms& camera,const DuniaFrameEvidence& evidence,ID3D11Texture2D* destination) {
-    if(!context_||GetCurrentThreadId()!=owner_||active_)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership"};
+    auto assembled=assembleDunia(session,f,raw,convention,camera,evidence);
+    return assembled.outcome==Outcome::ready?renderTo(session,f,destination):assembled;
+}
+Reply D3DFrameExecutor::assembleDunia(Session& session,D3DFrame& f,const DuniaTemporalRaw& raw,const DuniaConvention& convention,
+    const CameraTransforms& camera,const DuniaFrameEvidence& evidence) {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership or pending handoff"};
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
     sl::DLSSOptimalSettings optimal{};
     if(!session.preparedSettings(optimal))return reject(Outcome::disabled,"session not prepared");
@@ -118,7 +123,12 @@ Reply D3DFrameExecutor::renderDuniaTo(Session& session,D3DFrame f,const DuniaTem
     case TemporalAssembly::geometryMismatch:return reject(Outcome::invalid_resources,"Dunia temporal geometry");
     default:return reject(Outcome::invalid_constants,"Dunia temporal constants");
     }
-    return renderTo(session,f,destination);
+    return {Outcome::ready};
+}
+Reply D3DFrameExecutor::stageDuniaHandoff(Session& session,D3DFrame f,const DuniaTemporalRaw& raw,const DuniaConvention& convention,
+    const CameraTransforms& camera,const DuniaFrameEvidence& evidence,const D3DHandoffRoute& route) {
+    auto assembled=assembleDunia(session,f,raw,convention,camera,evidence);
+    return assembled.outcome==Outcome::ready?stageHandoff(session,f,route):assembled;
 }
 bool D3DFrameExecutor::cancelHandoff(Session& session) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||(pending_.session&&pending_.session!=&session))return false;

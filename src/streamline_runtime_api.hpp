@@ -78,6 +78,26 @@ struct FC4SlDuniaEvidence {
     const fc4::DuniaFrameEvidence* frame;
 };
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlEvaluateDuniaTo(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*,const FC4SlDuniaEvidence*,ID3D11Texture2D* sceneDestination) noexcept;
+// Deferred publication route: caller independently verifies shader, resources,
+// native execution, color encoding, and the pre-HUD boundary. Diagnostic
+// candidate identity alone is insufficient. References retained until consumed.
+struct FC4SlHandoffRoute {
+    ID3D11Texture2D* nativeTemporalOutput,*destination;
+    ID3D11PixelShader* consumerShader;
+    UINT inputSlot;
+    BOOL routeVerified,sameColorEncoding;
+};
+// S_OK means isolated output staged, NOT published. Always execute the native
+// temporal pass. Ordinary evaluation is blocked while this route is pending.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlStageHandoff(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*,const FC4SlHandoffRoute*) noexcept;
+// Same as stage above, but input.constants must be null; independently verified
+// Dunia evidence is converted by the existing constants assembly contract.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlStageDuniaHandoff(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*,const FC4SlDuniaEvidence*,const FC4SlHandoffRoute*) noexcept;
+// S_OK alone permits omission of the verified consumer; on failure run native.
+// One attempt per staged result. Caller must cancel any skipped consumer before
+// Present. BeginResize and Shutdown cancel pending work automatically.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlPublishHandoff(FC4SlHandle*,ID3D11DeviceContext*,UINT frame,BOOL nativeSubmitted,BOOL beforeHud) noexcept;
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlCancelHandoff(FC4SlHandle*) noexcept;
 // Stop SDK first, then release all upgraded interfaces before closing/unloading the host.
 // Caller explicitly attests release by calling FC4SlClose after this sequence.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlShutdown(FC4SlHandle*) noexcept;
