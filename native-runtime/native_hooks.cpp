@@ -38,6 +38,7 @@ std::atomic<UINT> generation{0};
 thread_local UINT contextGeneration=0;
 ComPtr<IDXGISwapChain> renderChain;
 std::atomic<IDXGISwapChain*> selectedChain{nullptr};
+DWORD owner{};
 bool captureThread() noexcept {
     return GetCurrentThreadId()==(discoverRender.load()?renderOwner.load():owner);
 }
@@ -51,7 +52,7 @@ ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
 struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; UINT kind{}; std::array<char,65> digest{}; };
 std::array<Entry,128> entries{}; std::mutex mutex;
 std::atomic<UINT> created{0}; std::atomic<bool> active{false};
-DWORD owner{}; FC4Sink sink{}; fc4native::Gate gate; Entry bound; bool observationEnabled=true;
+FC4Sink sink{}; fc4native::Gate gate; Entry bound; bool observationEnabled=true;
 bool initialized{};
 fc4native::ConstantCapture constantCapture;
 bool identify(const void* bytes,SIZE_T size,Entry& entry) noexcept {
