@@ -1,3 +1,9 @@
+# v0.17 development update
+
+See [Windows Streamline runtime host](docs/streamline-runtime-v0.17.md). Explicit verified runtime loading and initialization only; no in-game DLSS activation. Check CI for results.
+
+---
+
 # v0.16 development update
 
 See [native HDR DLL API](docs/native-hdr-v0.16.md). Explicit host API and guarded DXGI output configuration. Not an in-game HDR integration.

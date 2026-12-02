@@ -1,0 +1,85 @@
+#include "streamline_runtime_api.hpp"
+#include "streamline_loader.hpp"
+#include <dxgi.h>
+#include <wrl/client.h>
+#include <array>
+#include <atomic>
+#include <memory>
+#include <new>
+#include <string>
+using Microsoft::WRL::ComPtr;
+struct FC4SlHandle {
+    std::array<fc4::VerifiedFile,3> plugins;
+    fc4::RuntimeLibrary lib;
+    std::wstring directory;
+    std::string project;
+    const wchar_t* paths[1]{};
+    std::unique_ptr<fc4::Session> session;
+    ComPtr<ID3D11Device> device;
+    LUID luid{};
+    DWORD owner{};
+    sl::Result last{sl::Result::eOk};
+};
+namespace {
+std::atomic<bool> occupied{false};
+bool owner(FC4SlHandle* h) noexcept {return h&&h->owner==GetCurrentThreadId();}
+HRESULT result(FC4SlHandle* h,fc4::Reply r) noexcept {
+    h->last=r.result;return r.outcome==fc4::Outcome::ready?S_OK:E_FAIL;
+}
+}
+extern "C" HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle** out) noexcept {
+    if(!directory||!out||*out)return E_INVALIDARG;
+    bool no=false;if(!occupied.compare_exchange_strong(no,true))return HRESULT_FROM_WIN32(ERROR_BUSY);
+    try{
+        auto h=std::make_unique<FC4SlHandle>();
+        h->directory=directory;
+        const auto& d=h->directory;
+        if(d.size()<3||d[1]!=L':'||d[2]!=L'\\'){occupied=false;return E_INVALIDARG;}
+        if(h->directory.back()!=L'\\')h->directory+=L'\\';
+        constexpr const wchar_t* names[]{L"sl.common.dll",L"sl.dlss.dll",L"nvngx_dlss.dll"};
+        constexpr const char* hashes[]{
+          "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75",
+          "18871eea87c90345da97d8109faa81ea7d5840e8d99b51b55b0e46cfa177f84e",
+          "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e"};
+        for(unsigned i=0;i<3;++i){
+            const auto path=h->directory+names[i];
+            auto hr=h->plugins[i].open(path.c_str(),hashes[i]);
+            if(FAILED(hr)){h.reset();occupied=false;return hr;}
+        }
+        const auto path=h->directory+L"sl.interposer.dll";
+        auto hr=h->lib.load(path.c_str(),"b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf");
+        if(FAILED(hr)){h.reset();occupied=false;return hr;}
+        h->owner=GetCurrentThreadId();*out=h.release();return S_OK;
+    }catch(...){occupied=false;return E_OUTOFMEMORY;}
+}
+extern "C" HRESULT WINAPI FC4SlStart(FC4SlHandle* h,UINT w,UINT height,BOOL m,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept {
+    if(!owner(h)||h->session||!w||!height||!appId||!beforeGraphics)return E_INVALIDARG;
+    try{
+        h->project=projectId?projectId:"";h->paths[0]=h->directory.c_str();
+        h->session=std::make_unique<fc4::Session>(h->lib.api(),fc4::Config{w,height,m!=FALSE,true});
+        return result(h,h->session->start(h->paths,1,appId,h->project.empty()?nullptr:h->project.c_str(),true));
+    }catch(...){return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlBindDevice(FC4SlHandle* h,ID3D11Device* device) noexcept {
+    if(!owner(h)||!h->session||!device||h->session->phase()!=fc4::Phase::initialized)return E_INVALIDARG;
+    ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;
+    HRESULT hr=device->QueryInterface(IID_PPV_ARGS(dx.GetAddressOf()));if(FAILED(hr))return hr;
+    hr=dx->GetAdapter(adapter.GetAddressOf());if(FAILED(hr))return hr;
+    DXGI_ADAPTER_DESC desc{};hr=adapter->GetDesc(&desc);if(FAILED(hr))return hr;
+    h->device=device;h->luid=desc.AdapterLuid;
+    sl::AdapterInfo info{};info.deviceLUID=reinterpret_cast<uint8_t*>(&h->luid);info.deviceLUIDSizeInBytes=sizeof(LUID);
+    try{return result(h,h->session->bindDevice(device,info));}catch(...){return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlLastResult(FC4SlHandle* h,std::int32_t* out) noexcept {
+    if(!owner(h)||!out)return E_INVALIDARG;*out=static_cast<std::int32_t>(h->last);return S_OK;
+}
+extern "C" HRESULT WINAPI FC4SlClose(FC4SlHandle* h) noexcept {
+    if(!owner(h))return E_INVALIDARG;
+    try{
+        if(h->session){
+            auto r=h->session->shutdown();h->last=r.result;
+            if(r.outcome==fc4::Outcome::api_failure)return E_FAIL;
+        }
+        delete h;occupied=false;return S_OK;
+    }catch(...){return E_FAIL;}
+}
