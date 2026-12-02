@@ -30,6 +30,9 @@ static R evaluate(sl::Feature f,const sl::FrameToken&,const sl::BaseStructure**,
     assert(f==sl::kFeatureDLSS);++evaluated;
     auto ctx=reinterpret_cast<ID3D11DeviceContext*>(c);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+    ComPtr<ID3D11Device> d;ctx->GetDevice(d.GetAddressOf());
+    ComPtr<ID3D11RenderTargetView> view;assert(SUCCEEDED(d->CreateRenderTargetView(expected[1],nullptr,view.GetAddressOf())));
+    const float pixel[]{failEval?0.f:1.f,0.f,0.f,1.f};ctx->ClearRenderTargetView(view.Get(),pixel);
     return failEval?R::eErrorNGXFailed:R::eOk;
 }
 static R release(sl::Feature,const sl::ViewportHandle&){return R::eOk;}
@@ -37,6 +40,15 @@ static ComPtr<ID3D11Texture2D> texture(ID3D11Device* d,DXGI_FORMAT format,UINT w
     D3D11_TEXTURE2D_DESC desc{};desc.Width=w;desc.Height=h;desc.MipLevels=1;desc.ArraySize=1;
     desc.Format=format;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     ComPtr<ID3D11Texture2D> t;assert(SUCCEEDED(d->CreateTexture2D(&desc,nullptr,t.GetAddressOf())));return t;
+}
+static void checkPixel(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* texture,UINT16 red){
+    D3D11_TEXTURE2D_DESC desc{};texture->GetDesc(&desc);
+    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;assert(SUCCEEDED(d->CreateTexture2D(&desc,nullptr,staging.GetAddressOf())));
+    c->CopyResource(staging.Get(),texture);
+    D3D11_MAPPED_SUBRESOURCE mapped{};assert(SUCCEEDED(c->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)));
+    UINT16 pixel[4]{};std::memcpy(pixel,mapped.pData,sizeof(pixel));c->Unmap(staging.Get(),0);
+    assert(pixel[0]==red&&pixel[1]==0&&pixel[2]==0&&pixel[3]==0x3c00);
 }
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
@@ -62,7 +74,14 @@ int main(){
     auto invalid=f;invalid.safeBoundary=false;assert(exec.render(session,invalid).outcome==Outcome::missing_evidence);
     invalid=f;invalid.motion=color.Get();assert(exec.render(session,invalid).outcome==Outcome::invalid_resources);
     assert(evaluated==0&&tagged==0);checkState();
-    assert(exec.render(session,f).outcome==Outcome::rendered&&evaluated==1&&tagged==1);checkState();
+    auto destination=texture(d.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,96,54);
+    auto wrongFormat=texture(d.Get(),DXGI_FORMAT_R8G8B8A8_UNORM,96,54);
+    assert(exec.renderTo(session,f,wrongFormat.Get()).outcome==Outcome::invalid_resources);
+    assert(exec.renderTo(session,f,out.Get()).outcome==Outcome::invalid_resources);
+    assert(exec.renderTo(session,f,color.Get()).outcome==Outcome::invalid_resources);
+    assert(evaluated==0&&tagged==0);checkState();
+    assert(exec.renderTo(session,f,destination.Get()).outcome==Outcome::rendered&&evaluated==1&&tagged==1);checkState();
+    checkPixel(d.Get(),c.Get(),destination.Get(),0x3c00);
     // Controlled host: retire GPU work before releasing viewport resources.
     D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT,0};
     ComPtr<ID3D11Query> q;assert(SUCCEEDED(d->CreateQuery(&qd,q.GetAddressOf())));
@@ -86,11 +105,17 @@ int main(){
     f.index=1;f.constants.reset=sl::Boolean::eFalse;
     assert(exec.render(session,f).outcome==Outcome::api_failure&&evaluated==1);checkState();
     f.constants.reset=sl::Boolean::eTrue;
-    assert(exec.render(session,f).outcome==Outcome::rendered&&evaluated==2&&tagged==2);checkState();
+    assert(exec.renderTo(session,f,destination.Get()).outcome==Outcome::invalid_resources&&evaluated==1);checkState();
+    destination=texture(d.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,192,108);
+    assert(exec.renderTo(session,f,destination.Get()).outcome==Outcome::rendered&&evaluated==2&&tagged==2);checkState();
+    checkPixel(d.Get(),c.Get(),destination.Get(),0x3c00);
     f.index=2;f.constants.reset=sl::Boolean::eFalse;
     invalid=f;invalid.semanticsVerified=false;assert(exec.render(session,invalid).outcome==Outcome::missing_evidence);
     assert(exec.render(session,f).outcome==Outcome::api_failure&&evaluated==2);checkState();
     f.constants.reset=sl::Boolean::eTrue;failEval=true;
-    assert(exec.render(session,f).result==R::eErrorNGXFailed&&evaluated==3);checkState();
+    assert(exec.renderTo(session,f,destination.Get()).result==R::eErrorNGXFailed&&evaluated==3);checkState();
+    // The mock wrote black to isolated output on failure; scene stays red.
+    checkPixel(d.Get(),c.Get(),out.Get(),0);
+    checkPixel(d.Get(),c.Get(),destination.Get(),0x3c00);
     assert(session.shutdown().outcome==Outcome::ready);
 }

@@ -22,6 +22,7 @@ class D3DFrameExecutor {
     bool active_{};
     bool save() noexcept;
     void restore() noexcept;
+    Reply renderImpl(Session&,const D3DFrame&,ID3D11Texture2D* destination);
 public:
     D3DFrameExecutor()=default;
     D3DFrameExecutor(const D3DFrameExecutor&)=delete;
@@ -29,6 +30,9 @@ public:
     ~D3DFrameExecutor(){restore();}
     HRESULT initialize(ID3D11DeviceContext*,ID3D11Device* expected) noexcept;
     Reply render(Session&,const D3DFrame&);
+    // Optional controlled-host scene publication, same-size FP16 copy only.
+    // Destination must be independently verified as safe before HUD, not a guessed game target.
+    Reply renderTo(Session&,const D3DFrame&,ID3D11Texture2D* destination);
     bool matches(ID3D11DeviceContext* c) const noexcept;
 };
 }

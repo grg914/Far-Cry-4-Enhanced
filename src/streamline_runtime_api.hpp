@@ -53,6 +53,10 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlCreateOutput(FC4SlHandle*,ID3D11Textur
 // S_OK only when the isolated output is ready. Otherwise run the original
 // renderer and never publish this texture. Caller owns all texture references.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlEvaluate(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*) noexcept;
+// Optional same-frame publication to a distinct, caller-verified pre-HUD FP16 scene target.
+// Exact size/format, no scaling, tonemap, UI composition or Present. On failure use native rendering.
+// Destination is not touched if resource validation or DLSS evaluation fails.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlEvaluateTo(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*,ID3D11Texture2D* sceneDestination) noexcept;
 // Stop SDK first, then release all upgraded interfaces before closing/unloading the host.
 // Caller explicitly attests release by calling FC4SlClose after this sequence.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlShutdown(FC4SlHandle*) noexcept;

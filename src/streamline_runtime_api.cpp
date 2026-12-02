@@ -161,10 +161,10 @@ extern "C" HRESULT WINAPI FC4SlCreateOutput(FC4SlHandle* h,ID3D11Texture2D** out
     if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::prepared)return E_INVALIDARG;
     return fc4::createDlssOutput(h->device.Get(),h->width,h->height,out);
 }
-extern "C" HRESULT WINAPI FC4SlEvaluate(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in) noexcept {
+static HRESULT evaluateFrame(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,ID3D11Texture2D* destination,bool publish) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
     auto reject=[&](HRESULT hr){h->session->invalidateHistory();return hr;};
-    if(!ctx||!in||!in->constants||h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
+    if(!ctx||!in||!in->constants||(publish&&!destination)||h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
     if(!in->safeBoundary||!in->semanticsVerified||!in->resolutionSeparated||!in->hudSeparate)return reject(E_INVALIDARG);
     try{
         if(!h->executor){
@@ -176,9 +176,15 @@ extern "C" HRESULT WINAPI FC4SlEvaluate(FC4SlHandle* h,ID3D11DeviceContext* ctx,
         f.constants=*in->constants;f.index=in->index;f.semanticsVerified=in->semanticsVerified!=FALSE;
         f.resolutionSeparated=in->resolutionSeparated!=FALSE;f.hudSeparate=in->hudSeparate!=FALSE;f.safeBoundary=in->safeBoundary!=FALSE;
         f.hdr=in->hdr!=FALSE;f.autoExposure=in->autoExposure!=FALSE;f.preExposure=in->preExposure;
-        auto r=h->executor->render(*h->session,f);h->last=r.result;
+        auto r=publish?h->executor->renderTo(*h->session,f,destination):h->executor->render(*h->session,f);h->last=r.result;
         return r.outcome==fc4::Outcome::rendered?S_OK:E_FAIL;
     }catch(...){return reject(E_FAIL);}
+}
+extern "C" HRESULT WINAPI FC4SlEvaluate(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in) noexcept {
+    return evaluateFrame(h,ctx,in,nullptr,false);
+}
+extern "C" HRESULT WINAPI FC4SlEvaluateTo(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,ID3D11Texture2D* destination) noexcept {
+    return evaluateFrame(h,ctx,in,destination,true);
 }
 extern "C" HRESULT WINAPI FC4SlShutdown(FC4SlHandle* h) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;

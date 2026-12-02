@@ -6,13 +6,14 @@ bool sameObject(IUnknown* a,IUnknown* b) noexcept {
     ComPtr<IUnknown> x,y;
     return a&&b&&SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(x.GetAddressOf())))&&SUCCEEDED(b->QueryInterface(IID_PPV_ARGS(y.GetAddressOf())))&&x.Get()==y.Get();
 }
-enum class Role { color,output,depth,motion,exposure };
+enum class Role { color,output,depth,motion,exposure,destination };
 bool describe(ID3D11Texture2D* texture,ID3D11Device* device,Role role,TextureInfo& out) noexcept {
     if(!texture||!describeTexture(texture,out))return false;
     ComPtr<ID3D11Device> owner;texture->GetDevice(owner.GetAddressOf());
     const auto& d=out.desc;
     if(!sameObject(owner.Get(),device)||d.ArraySize!=1||d.MipLevels!=1||d.SampleDesc.Count!=1||
        d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags||d.MiscFlags)return false;
+    if(role==Role::destination)return d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT;
     if(role==Role::output)return d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&
         (d.BindFlags&D3D11_BIND_UNORDERED_ACCESS)&&(d.BindFlags&D3D11_BIND_SHADER_RESOURCE);
     if(!(d.BindFlags&D3D11_BIND_SHADER_RESOURCE))return false;
@@ -64,6 +65,14 @@ void D3DFrameExecutor::restore() noexcept {
     previous_.Reset();active_=false;
 }
 Reply D3DFrameExecutor::render(Session& session,const D3DFrame& f) {
+    return renderImpl(session,f,nullptr);
+}
+Reply D3DFrameExecutor::renderTo(Session& session,const D3DFrame& f,ID3D11Texture2D* destination) {
+    if(!context_||GetCurrentThreadId()!=owner_||active_)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership"};
+    if(!destination){session.invalidateHistory();return {Outcome::invalid_resources,sl::Result::eErrorInvalidParameter,"missing scene destination"};}
+    return renderImpl(session,f,destination);
+}
+Reply D3DFrameExecutor::renderImpl(Session& session,const D3DFrame& f,ID3D11Texture2D* destination) {
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
     if(!context_||GetCurrentThreadId()!=owner_||active_)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership"};
     if(!f.safeBoundary||!f.semanticsVerified||!f.resolutionSeparated||!f.hudSeparate)return reject(Outcome::missing_evidence,"host evidence");
@@ -73,18 +82,39 @@ Reply D3DFrameExecutor::render(Session& session,const D3DFrame& f) {
        (!f.autoExposure&&!describe(f.exposure,device_.Get(),Role::exposure,exposure)))return reject(Outcome::invalid_resources,"D3D11 descriptors");
     ID3D11Texture2D* textures[]{f.color,f.output,f.depth,f.motion,f.autoExposure?nullptr:f.exposure};
     for(unsigned i=0;i<5;++i)for(unsigned j=i+1;j<5;++j)if(sameObject(textures[i],textures[j]))return reject(Outcome::invalid_resources,"resource alias");
+    if(destination){
+        TextureInfo target;
+        if(!describe(destination,device_.Get(),Role::destination,target)||
+           target.desc.Width!=output.desc.Width||target.desc.Height!=output.desc.Height||
+           target.desc.SampleDesc.Quality!=output.desc.SampleDesc.Quality)
+            return reject(Outcome::invalid_resources,"scene destination descriptors");
+        for(auto* resource:textures)if(sameObject(destination,resource))return reject(Outcome::invalid_resources,"scene destination alias");
+    }
     Frame frame{};frame.color=color.view();frame.output=output.view();frame.depth=depth.view();frame.motion=motion.view();frame.exposure=exposure.view();
     // Pass the base immediate context interface, not an arbitrary native pointer.
     frame.context=static_cast<ID3D11DeviceContext*>(context_.Get());frame.index=f.index;frame.constants=f.constants;
     frame.semanticsVerified=frame.resolutionSeparated=frame.stateRestoreReady=frame.hudSeparate=true;
     frame.colorHDR=f.hdr;frame.autoExposure=f.autoExposure;frame.preExposure=f.preExposure;
-    FrameHooks hooks{this,
-      [](void* p) noexcept{return static_cast<D3DFrameExecutor*>(p)->save();},
-      [](void* p) noexcept{static_cast<D3DFrameExecutor*>(p)->restore();},
-      [](void* p) noexcept{return SUCCEEDED(static_cast<D3DFrameExecutor*>(p)->device_->GetDeviceRemovedReason());},
+    struct Publication {D3DFrameExecutor* exec;ID3D11Texture2D* source;ID3D11Texture2D* destination;};
+    Publication publication{this,f.output,destination};
+    FrameHooks hooks{&publication,
+      [](void* p) noexcept{return static_cast<Publication*>(p)->exec->save();},
+      [](void* p) noexcept{static_cast<Publication*>(p)->exec->restore();},
+      [](void* p) noexcept{
+          auto& request=*static_cast<Publication*>(p);auto& exec=*request.exec;
+          if(FAILED(exec.device_->GetDeviceRemovedReason()))return false;
+          if(!request.destination)return true;
+          // Same immediate context orders the copy after evaluation. Clear
+          // bindings in isolated context state before touching destination.
+          if(!exec.save())return false;
+          exec.context_->CopyResource(request.destination,request.source);
+          exec.restore();
+          return SUCCEEDED(exec.device_->GetDeviceRemovedReason());
+      },
       [](void*) noexcept{}};
     // Native callback deliberately does not render: caller runs its original
-    // rendering path on every non-rendered result. No output is published here.
+    // rendering path on every non-rendered result. Publication is opt-in and
+    // only executes after successful evaluation and original state restoration.
     try{return session.render(frame,hooks);}catch(...){restore();session.invalidateHistory();return {Outcome::api_failure,sl::Result::eErrorInvalidState,"evaluation exception"};}
 }
 }

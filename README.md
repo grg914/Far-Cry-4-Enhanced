@@ -1,3 +1,9 @@
+# Controlled FP16 scene publication update
+
+See [scene publication](docs/streamline-scene-publication.md). Opt-in controlled host, not a game hook.
+
+---
+
 # Temporal frame assembly update
 
 See [Dunia frame evidence contract](docs/dunia-frame-assembly.md). Synthetic validation only; real resource provenance remains unverified.
