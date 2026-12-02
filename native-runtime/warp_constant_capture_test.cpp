@@ -1,0 +1,26 @@
+#include "constant_capture.hpp"
+#include "dunia_constants.hpp"
+#include <cstring>
+using Microsoft::WRL::ComPtr;
+using namespace fc4native;
+int main(){
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
+    if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
+    ConstantCapture cap;if(FAILED(cap.arm(c.Get()))||SUCCEEDED(cap.arm(c.Get())))return 2;
+    float data[28]{};for(unsigned i=0;i<28;++i)data[i]=float(i);
+    D3D11_BUFFER_DESC desc{};desc.ByteWidth=112;desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SUBRESOURCE_DATA initial{data,0,0};ComPtr<ID3D11Buffer> source;
+    if(FAILED(d->CreateBuffer(&desc,&initial,source.GetAddressOf())))return 3;
+    constexpr char sha[]="0512721bb227d75f92113cc1cd2f873ff268d2fc6a7dbe6adc2f60f6b63cd696";
+    if(cap.submit(source.Get(),sha,1,7)||cap.submit(source.Get(),sha,0,6))return 4;
+    unsigned char bytes[112]{};char digest[65]{};
+    if(cap.read(bytes,digest)||!cap.submit(source.Get(),sha,0,7)||cap.submit(source.Get(),sha,0,7))return 5;
+    // Only the test host flushes to guarantee completion; production poll never flushes.
+    c->Flush();
+    for(unsigned i=0;i<2000&&cap.poll()==CaptureState::pending;++i)Sleep(1);
+    if(cap.state()!=CaptureState::ready||!cap.read(bytes,digest)||std::strcmp(sha,digest)||std::memcmp(bytes,data,112))return 6;
+    fc4::DuniaTemporalRaw raw;
+    if(!fc4::decodeDuniaTemporal(bytes,112,raw)||raw.jitter[0]!=16||raw.sceneSize[0]!=20||raw.temporal[3]!=27)return 7;
+    cap.reset();if(cap.state()!=CaptureState::idle||cap.read(bytes,digest))return 8;
+    return 0;
+}

@@ -24,6 +24,8 @@ struct FC4SwapInfo {
     float maxLuminance;
     HRESULT hdrQueryResult;
 };
+enum FC4ConstantState:UINT {FC4ConstantsIdle,FC4ConstantsArmed,FC4ConstantsPending,FC4ConstantsReady,FC4ConstantsFailed};
+struct FC4ConstantSample {unsigned char bytes[112];char sha256[65];};
 using FC4Sink = void (WINAPI*)(const FC4Observation*) noexcept;
 // Explicit host only: call on the render thread, before creating shaders, while
 // all D3D calls are quiescent. No automatic injection or loader-lock work.
@@ -41,4 +43,9 @@ extern "C" FC4_API BOOL WINAPI FC4ReadSwapChain(FC4SwapInfo*) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain*) noexcept;
 // Lightweight bounded-sample query, without display/HDR discovery.
 extern "C" FC4_API BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo*) noexcept;
+// One explicit diagnostic capture, exact audited signature and 112-byte buffer only.
+// Arm before the bounded draw budget is exhausted. Poll outside a draw, owner thread.
+extern "C" FC4_API HRESULT WINAPI FC4ArmConstants() noexcept;
+extern "C" FC4_API UINT WINAPI FC4PollConstants() noexcept;
+extern "C" FC4_API BOOL WINAPI FC4ReadConstants(FC4ConstantSample*) noexcept;
 #endif

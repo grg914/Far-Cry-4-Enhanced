@@ -3,6 +3,7 @@
 #include "temporal_registry.hpp"
 #include "reflection.hpp"
 #include "hdr_dxgi.hpp"
+#include "constant_capture.hpp"
 #include <cstring>
 #include <MinHook.h>
 #include <bcrypt.h>
@@ -28,6 +29,7 @@ std::array<Entry,128> entries{}; std::mutex mutex;
 std::atomic<UINT> created{0}; std::atomic<bool> active{false};
 DWORD owner{}; FC4Sink sink{}; fc4native::Gate gate; Entry bound;
 bool initialized{};
+fc4native::ConstantCapture constantCapture;
 bool identify(const void* bytes,SIZE_T size,Entry& entry) noexcept {
     if (!bytes || size<32 || size>16*1024*1024) return false;
     BCRYPT_ALG_HANDLE alg{}; std::array<UCHAR,32> hash{};
@@ -88,7 +90,16 @@ void observe(ID3D11DeviceContext* c) noexcept {
         D3D11_TEXTURE2D_DESC d{}; tex->GetDesc(&d);
         o.width[i]=d.Width; o.height[i]=d.Height; o.samples[i]=d.SampleDesc.Count; o.format[i]=static_cast<UINT>(v.Format);
     }
-    if(s.constants>=0){ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(static_cast<UINT>(s.constants),1,cb.GetAddressOf());if(cb){D3D11_BUFFER_DESC d{};cb->GetDesc(&d);o.constantBytes=d.ByteWidth;}}
+    if(s.constants>=0){ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(static_cast<UINT>(s.constants),1,cb.GetAddressOf());if(cb){D3D11_BUFFER_DESC d{};cb->GetDesc(&d);o.constantBytes=d.ByteWidth;
+        if(bound.kind==FC4MatchSignature&&constantCapture.state()==fc4native::CaptureState::armed){
+            UINT first=0,count=7;ComPtr<ID3D11DeviceContext1> c1;
+            if(SUCCEEDED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))){
+                ComPtr<ID3D11Buffer> ranged;c1->PSGetConstantBuffers1(static_cast<UINT>(s.constants),1,ranged.GetAddressOf(),&first,&count);
+                if(ranged.Get()!=cb.Get())count=0;
+            }
+            constantCapture.submit(cb.Get(),bound.digest.data(),first,count);
+        }
+    }}
     ComPtr<ID3D11RenderTargetView> rtv;ComPtr<ID3D11DepthStencilView> dsv;
     c->OMGetRenderTargets(1,rtv.GetAddressOf(),dsv.GetAddressOf());
     if(rtv){D3D11_RENDER_TARGET_VIEW_DESC d{};rtv->GetDesc(&d);
@@ -114,7 +125,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;constantCapture.reset();watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -185,4 +196,18 @@ extern "C" BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo* out) noexcept {
     D3D11_TEXTURE2D_DESC d{};buffer->GetDesc(&d);
     *out={d.Width,d.Height,d.SampleDesc.Count,static_cast<UINT>(d.Format)};
     return TRUE;
+}
+
+extern "C" HRESULT WINAPI FC4ArmConstants() noexcept {
+    if(!active.load()||GetCurrentThreadId()!=owner||!gate.remaining())return E_INVALIDARG;
+    return constantCapture.arm(context.Get());
+}
+extern "C" UINT WINAPI FC4PollConstants() noexcept {
+    if(!active.load()||GetCurrentThreadId()!=owner)return FC4ConstantsFailed;
+    return static_cast<UINT>(constantCapture.poll());
+}
+extern "C" BOOL WINAPI FC4ReadConstants(FC4ConstantSample* out) noexcept {
+    if(!out)return FALSE;*out={};
+    if(!active.load()||GetCurrentThreadId()!=owner)return FALSE;
+    return constantCapture.read(out->bytes,out->sha256)?TRUE:FALSE;
 }

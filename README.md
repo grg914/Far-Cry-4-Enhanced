@@ -1,3 +1,9 @@
+# v0.20 development update
+
+See [Dunia temporal constants](docs/dunia-constants-v0.20.md). Opt-in one-shot diagnostic and conservative decoder; no actual game capture or activation yet.
+
+---
+
 # v0.19 development update
 
 See [controlled D3D11 frame submission](docs/streamline-frame-v0.19.md). Real D3D11 resource validation and mock SDK evaluation; not a playable mod.
