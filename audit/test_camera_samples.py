@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import struct
-from analyze_camera_samples import COLUMNS,EXTENDED_COLUMNS,analyze_camera_inventory
+from analyze_camera_samples import COLUMNS,EXTENDED_COLUMNS,IDENTITY_COLUMNS,analyze_camera_inventory
 
 def row(ordinal=10,interval=1,shift=0.,state=3,storage=2):
     # Synthetic row-vector projection, near=1 far=100, viewport=160x90.
@@ -68,6 +68,23 @@ class CameraSamplesTests(unittest.TestCase):
             self.assertEqual((link["camera_index"],link["observation_index"],link["command_distance"]),(0,0,2))
             self.assertFalse(link["same_camera_verified"])
             self.assertFalse(result["activation_allowed"])
+    def test_identity_links_and_viewport_diversity(self):
+        def extended(ordinal,width,consumer):
+            fields=row(ordinal).split(",");fields[12]=str(width)
+            return ",".join(fields+["0","0",""]*3+[str(consumer)])
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/"report.camera.csv"
+            p.write_text(",".join(IDENTITY_COLUMNS)+"\n"+extended(10,160,15)+"\n"+extended(11,128,0)+"\n")
+            frames=[{"presentation_interval":1,"command_ordinal":15,"scene":[160,90],"match":1,
+                     "motion_scene_geometry":"smaller_candidate","draw":{"nonempty_submission":True}}]
+            result=analyze_camera_inventory(p,{"frames":frames})
+            self.assertEqual(len(result["samples"]),2)
+            self.assertEqual(result["scene_identity_links"][0]["observation_index"],0)
+            self.assertFalse(result["scene_identity_links"][0]["last_writer_verified"])
+            self.assertFalse(result["activation_allowed"])
+            with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
+            p.write_text(",".join(IDENTITY_COLUMNS)+"\n"+extended(10,160,0)+"\n"+extended(11,160,0)+"\n")
+            with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))

@@ -119,6 +119,7 @@ struct FC4CameraSample {
     // Optional inverse projection, current and previous view-rotation projection.
     // Storage 0 = absent, 2/3 = reflected row/column layout.
     UINT extraOffset[3],extraStorage[3],extraWords[3][16];
+    UINT64 sceneConsumerOrdinal; // same-interval RTV identity observed as scene SRV, not last-writer proof
 };
 extern "C" FC4_API HRESULT WINAPI FC4ArmCamera() noexcept;
 extern "C" FC4_API UINT WINAPI FC4CameraSampleCount() noexcept;

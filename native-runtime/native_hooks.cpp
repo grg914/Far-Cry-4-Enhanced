@@ -543,6 +543,10 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
         const auto t=sampledInfo(c,indices[i]);
         o.width[i]=t.width;o.height[i]=t.height;o.samples[i]=t.samples;o.format[i]=t.format;
     }
+    if(nonempty&&cameraCapture.hasTargets()&&(!diverse||exact)&&o.samples[2]==1){
+        auto sceneIdentity=pixelSrvIdentity(c,s.color);
+        cameraCapture.linkScene(sceneIdentity.Get(),commandOrdinal);
+    }
     if(s.constants>=0){ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(static_cast<UINT>(s.constants),1,cb.GetAddressOf());if(cb){D3D11_BUFFER_DESC d{};cb->GetDesc(&d);o.constantBytes=d.ByteWidth;
         // Save the single capture for an exact pass with actually bound
         // single-sample motion and scene resources. MSAA remains diagnostic.

@@ -18,6 +18,7 @@ class CameraCapture {
         FC4CameraSample row{};
         Microsoft::WRL::ComPtr<ID3D11Buffer> staging;
         Microsoft::WRL::ComPtr<ID3D11Query> event;
+        Microsoft::WRL::ComPtr<IUnknown> target; // only until Present/pause
     };
     std::mutex mutex_;
     std::array<Entry,256> registry_{};
@@ -31,7 +32,9 @@ public:
     void observe(ID3D11DeviceContext*,UINT64) noexcept;
     void present() noexcept;
     void poll() noexcept;
-    void pause() noexcept {armed_=false;}
+    void pause() noexcept;
+    void linkScene(IUnknown*,UINT64) noexcept;
+    bool hasTargets() const noexcept;
     UINT count() const noexcept{return count_;}
     bool read(UINT,FC4CameraSample&) const noexcept;
     HRESULT write(const wchar_t*) noexcept;

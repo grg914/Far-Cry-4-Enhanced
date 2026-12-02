@@ -1,6 +1,7 @@
 #include "camera_capture.hpp"
 #include <d3dcompiler.h>
 #include <d3d11shader.h>
+#include <dxgi.h>
 #include <cstring>
 #include <cmath>
 #include <cstdio>
@@ -62,12 +63,14 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
         if(e.shader.Get()==shader.Get()){layout=e.layout;digest=e.digest;break;}
     }}
     if(!layout.bytes)return;
-    for(UINT i=0;i<count_;++i)if(samples_[i].row.interval==interval_&&
-        std::memcmp(samples_[i].row.sha256,digest.data(),65)==0)return;
     UINT n=0;c->RSGetViewports(&n,nullptr);if(n!=1)return;
     D3D11_VIEWPORT vp{};c->RSGetViewports(&n,&vp);
     if(n!=1||!std::isfinite(vp.TopLeftX)||!std::isfinite(vp.TopLeftY)||!std::isfinite(vp.Width)||!std::isfinite(vp.Height)||
        vp.Width<64||vp.Height<64||vp.MinDepth!=0||vp.MaxDepth!=1)return;
+    const float viewport[]{vp.TopLeftX,vp.TopLeftY,vp.Width,vp.Height,vp.MinDepth,vp.MaxDepth};
+    for(UINT i=0;i<count_;++i)if(samples_[i].row.interval==interval_&&
+        std::memcmp(samples_[i].row.sha256,digest.data(),65)==0&&
+        std::memcmp(samples_[i].row.viewport,viewport,sizeof(viewport))==0)return;
     ComPtr<ID3D11Buffer> cb;c->VSGetConstantBuffers(layout.slot,1,cb.GetAddressOf());
     if(!cb)return;
     D3D11_BUFFER_DESC desc{};cb->GetDesc(&desc);
@@ -95,6 +98,25 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     D3D11_QUERY_DESC q{D3D11_QUERY_EVENT,0};
     if(FAILED(d->CreateBuffer(&st,nullptr,sample.staging.GetAddressOf()))||
        FAILED(d->CreateQuery(&q,sample.event.GetAddressOf()))){sample.staging.Reset();sample.event.Reset();return;}
+    // A narrow positive identity lead: sole full-extent, mip-zero, single-
+    // sample RTV. Never retain a swapchain buffer or unknown DXGI usage.
+    if(vp.TopLeftX==0&&vp.TopLeftY==0){
+        ID3D11RenderTargetView* raw[8]{};c->OMGetRenderTargets(8,raw,nullptr);
+        std::array<ComPtr<ID3D11RenderTargetView>,8> rt;
+        UINT used=0;for(UINT i=0;i<8;++i){rt[i].Attach(raw[i]);if(rt[i])++used;}
+        if(used==1&&rt[0]){
+            D3D11_RENDER_TARGET_VIEW_DESC vd{};rt[0]->GetDesc(&vd);
+            ComPtr<ID3D11Resource> resource;rt[0]->GetResource(resource.GetAddressOf());
+            ComPtr<ID3D11Texture2D> tex;ComPtr<IDXGIResource> dxgi;DXGI_USAGE usage=0;
+            if(vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&vd.Texture2D.MipSlice==0&&resource&&
+               SUCCEEDED(resource.As(&tex))&&SUCCEEDED(resource.As(&dxgi))&&
+               SUCCEEDED(dxgi->GetUsage(&usage))&&!(usage&DXGI_USAGE_BACK_BUFFER)){
+                D3D11_TEXTURE2D_DESC td{};tex->GetDesc(&td);
+                if(td.MipLevels==1&&td.ArraySize==1&&td.SampleDesc.Count==1&&!td.SampleDesc.Quality&&
+                   vp.Width==td.Width&&vp.Height==td.Height)resource.As(&sample.target);
+            }
+        }
+    }
     context_=c;c->CopyResource(sample.staging.Get(),cb.Get());c->End(sample.event.Get());row.state=FC4ConstantsPending;
 }
 void CameraCapture::poll() noexcept {
@@ -118,7 +140,27 @@ void CameraCapture::poll() noexcept {
         s.staging.Reset();s.event.Reset();
     }
 }
-void CameraCapture::present() noexcept {poll();if(armed_){++interval_;inInterval_=0;}}
+bool CameraCapture::hasTargets() const noexcept {
+    if(!armed_)return false;
+    for(UINT i=0;i<count_;++i)if(samples_[i].target)return true;
+    return false;
+}
+void CameraCapture::linkScene(IUnknown* source,UINT64 ordinal) noexcept {
+    if(!armed_||!source)return;
+    for(UINT i=0;i<count_;++i){
+        auto& s=samples_[i];
+        if(s.target.Get()==source&&s.row.interval==interval_&&s.row.commandOrdinal<ordinal&&!s.row.sceneConsumerOrdinal){
+            s.row.sceneConsumerOrdinal=ordinal;s.target.Reset();
+        }
+    }
+}
+void CameraCapture::pause() noexcept {
+    armed_=false;for(auto& s:samples_)s.target.Reset();
+}
+void CameraCapture::present() noexcept {
+    poll();for(auto& s:samples_)s.target.Reset();
+    if(armed_){++interval_;inInterval_=0;}
+}
 bool CameraCapture::read(UINT i,FC4CameraSample& out) const noexcept {
     if(i>=count_)return false;out=samples_[i].row;return true;
 }
@@ -127,7 +169,7 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
         std::wstring dest(path);
         if(dest.size()<4||dest.size()>1000||dest[1]!=L':'||dest[2]!=L'\\')return E_INVALIDARG;
         dest+=L".camera.csv";poll();
-        std::string data="sha256,command_ordinal,interval,slot,offset,storage,buffer_bytes,first_constant,constant_count,state,viewport_x,viewport_y,viewport_w,viewport_h,min_depth,max_depth,words_hex,inv_offset,inv_storage,inv_words_hex,viewrot_offset,viewrot_storage,viewrot_words_hex,previous_offset,previous_storage,previous_words_hex\n";
+        std::string data="sha256,command_ordinal,interval,slot,offset,storage,buffer_bytes,first_constant,constant_count,state,viewport_x,viewport_y,viewport_w,viewport_h,min_depth,max_depth,words_hex,inv_offset,inv_storage,inv_words_hex,viewrot_offset,viewrot_storage,viewrot_words_hex,previous_offset,previous_storage,previous_words_hex,scene_consumer_ordinal\n";
         for(UINT i=0;i<count_;++i){
             const auto& r=samples_[i].row;char line[512]{};
             int n=std::snprintf(line,sizeof(line),"%s,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,",
@@ -142,7 +184,7 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
                     char hex[9]{};std::snprintf(hex,sizeof(hex),"%08x",word);data+=hex;
                 }
             }
-            data+='\n';
+            data+=',';data+=std::to_string(r.sceneConsumerOrdinal);data+='\n';
         }
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
