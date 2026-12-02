@@ -2,6 +2,7 @@
 #include "streamline_runtime_api.hpp"
 #include "temporal.hpp"
 #include <wrl/client.h>
+#include <d3dcompiler.h>
 #include <cstdio>
 #include <cwchar>
 #include <cmath>
@@ -58,11 +59,11 @@ float half(UINT16 h) noexcept {
 bool inspect(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* src,ID3D11Texture2D* staging,UINT index,UINT w,UINT h,float expectedEdge){
     c->CopyResource(staging,src);
     if(!waitGpu(d,c))return false;
+    // Allocate before mapping, so allocation failure cannot leave a mapped resource.
+    std::vector<double> profile(w,0.);
     D3D11_MAPPED_SUBRESOURCE m{};
     if(FAILED(c->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m)))return false;
     bool finite=true;double left=0,right=0;UINT nl=0,nr=0;
-    // Horizontal profile of the central band; avoids single-pixel noise.
-    std::vector<double> profile(w,0.);
     for(UINT y=0;y<h;++y){
         auto* row=static_cast<const unsigned char*>(m.pData)+size_t(y)*m.RowPitch;
         for(UINT x=0;x<w;++x){
@@ -88,6 +89,55 @@ bool inspect(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* src,ID3D11T
     std::printf("frame=%u output=%ux%u finite_rgb=yes left_R=%.6f right_R=%.6f edge=%.5f expected=%.5f\n",index,w,h,left,right,measured,expectedEdge);
     return crossing!=w&&std::abs(measured-expectedEdge)<=0.08;
 }
+bool untouched(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* src,ID3D11Texture2D* staging,UINT w,UINT h){
+    c->CopyResource(staging,src);if(!waitGpu(d,c))return false;
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if(FAILED(c->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m)))return false;
+    bool same=true;
+    for(UINT y=0;y<h&&same;++y){
+        auto* row=static_cast<const unsigned char*>(m.pData)+size_t(y)*m.RowPitch;
+        for(UINT x=0;x<w*4;++x){UINT16 v;std::memcpy(&v,row+2*x,2);if(v!=sentinel){same=false;break;}}
+    }
+    c->Unmap(staging,0);return same;
+}
+// Native stand-in: an actual full-screen copy/point-upscale draw. It is NOT
+// Dunia's TAA and does not claim to reproduce its history or sharpening.
+struct NativeRoute {
+    ComPtr<ID3D11Texture2D> native;
+    ComPtr<ID3D11RenderTargetView> nativeRtv,finalRtv;
+    ComPtr<ID3D11ShaderResourceView> nativeSrv;
+    ComPtr<ID3D11VertexShader> vs;
+    ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11SamplerState> sampler;
+    ComPtr<ID3D11RasterizerState> raster;
+    bool initialize(ID3D11Device* d,ID3D11Texture2D* destination,UINT rw,UINT rh){
+        D3D11_TEXTURE2D_DESC desc{};desc.Width=rw;desc.Height=rh;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+        desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;
+        if(FAILED(d->CreateTexture2D(&desc,nullptr,native.GetAddressOf()))||
+           FAILED(d->CreateRenderTargetView(native.Get(),nullptr,nativeRtv.GetAddressOf()))||
+           FAILED(d->CreateShaderResourceView(native.Get(),nullptr,nativeSrv.GetAddressOf()))||
+           FAILED(d->CreateRenderTargetView(destination,nullptr,finalRtv.GetAddressOf())))return false;
+        constexpr char vertex[]="struct V{float4 p:SV_Position;float2 uv:TEXCOORD0;}; V main(uint i:SV_VertexID){V o;o.uv=float2((i<<1)&2,i&2);o.p=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);return o;}";
+        constexpr char pixel[]="Texture2D<float4> Input:register(t3);SamplerState Point:register(s0);float4 main(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target{return Input.SampleLevel(Point,uv,0);}";
+        ComPtr<ID3DBlob> code;
+        if(FAILED(D3DCompile(vertex,sizeof(vertex)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,code.GetAddressOf(),nullptr))||
+           FAILED(d->CreateVertexShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,vs.GetAddressOf())))return false;
+        code.Reset();
+        if(FAILED(D3DCompile(pixel,sizeof(pixel)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,code.GetAddressOf(),nullptr))||
+           FAILED(d->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,ps.GetAddressOf())))return false;
+        D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_MIP_POINT;sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.MaxAnisotropy=1;sd.ComparisonFunc=D3D11_COMPARISON_NEVER;sd.MaxLOD=D3D11_FLOAT32_MAX;
+        D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;
+        return SUCCEEDED(d->CreateSamplerState(&sd,sampler.GetAddressOf()))&&SUCCEEDED(d->CreateRasterizerState(&rd,raster.GetAddressOf()));
+    }
+    void bind(ID3D11DeviceContext* c,ID3D11ShaderResourceView* input,ID3D11RenderTargetView* target,UINT w,UINT h){
+        c->ClearState();c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        c->VSSetShader(vs.Get(),nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);
+        auto* s=sampler.Get();c->PSSetSamplers(0,1,&s);c->PSSetShaderResources(3,1,&input);
+        c->OMSetRenderTargets(1,&target,nullptr);c->RSSetState(raster.Get());
+        D3D11_VIEWPORT vp{0,0,float(w),float(h),0,1};c->RSSetViewports(1,&vp);
+    }
+};
 bool constants(sl::Constants& k,UINT w,UINT h){
     const float aspect=float(w)/h,nearPlane=.1f,farPlane=100.f,fov=1.f;
     const float ys=1.f/std::tan(fov/2),xs=ys/aspect,z=farPlane/(farPlane-nearPlane);
@@ -118,6 +168,9 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
     desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     if(!step("readback allocation",d->CreateTexture2D(&desc,nullptr,staging.GetAddressOf())))return 9;
     const UINT rw=size.optimalWidth,rh=size.optimalHeight;
+    NativeRoute native;
+    if(moving&&!native.initialize(d,destination.Get(),rw,rh)){std::puts("FAIL: native stand-in creation");return 22;}
+    FC4SlHandoffRoute route{native.native.Get(),destination.Get(),native.ps.Get(),3,TRUE,TRUE};
     std::vector<UINT16> pattern(size_t(rw)*rh*4),poison(size_t(w)*oh*4,sentinel);
     sl::Constants k{};if(!constants(k,w,oh))return 10;
     FC4SlFrameInput f{};f.color=t.color;f.output=t.output;f.depth=t.depth;f.motion=t.motion;
@@ -129,7 +182,7 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
         // Shift a planar texture to the right by an integer number of render
         // pixels. Current-to-previous normalized motion is negative.
         const UINT edge=moving?(rw*3/8+i*(std::max)(1u,rw/32)):rw/2;
-        const bool reset=i==0||i==4;
+        const bool reset=i==0||i==4||(moving&&i==7);
         const float velocity[4]{reset?0.f:(float(previousEdge)-float(edge))/float(rw),0,0,0};
         previousEdge=edge;
         for(UINT y=0;y<rh;++y)for(UINT x=0;x<rw;++x){
@@ -144,7 +197,32 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
         c->UpdateSubresource(t.output,0,nullptr,poison.data(),w*8,0);
         c->UpdateSubresource(destination.Get(),0,nullptr,poison.data(),w*8,0);
         f.index=first+i;k.reset=reset?sl::Boolean::eTrue:sl::Boolean::eFalse;
-        if(!step("evaluate/publish",FC4SlEvaluateTo(h,c,&f,destination.Get()),h))return 11;
+        if(!moving){
+            if(!step("evaluate/publish",FC4SlEvaluateTo(h,c,&f,destination.Get()),h))return 11;
+        }else{
+            if(!step("stage deferred",FC4SlStageHandoff(h,c,&f,&route),h))return 23;
+            // Staging cannot change the native destination.
+            if(!untouched(d,c,destination.Get(),staging.Get(),w,oh))return 24;
+            native.bind(c,t.colorSrv,native.nativeRtv.Get(),rw,rh);c->Draw(3,0);
+            native.bind(c,native.nativeSrv.Get(),native.finalRtv.Get(),w,oh);
+            if(i==3||i==6){
+                // Deliberately withhold pre-HUD evidence or cancel. In both
+                // cases the actual native consumer must remain usable.
+                if(i==3){
+                    const auto hr=FC4SlPublishHandoff(h,c,f.index,TRUE,FALSE);
+                    std::printf("intentional boundary rejection: 0x%08lx\n",static_cast<unsigned long>(hr));
+                    if(SUCCEEDED(hr))return 25;
+                }else if(!step("cancel deferred",FC4SlCancelHandoff(h),h))return 25;
+                c->ClearState();
+                if(!untouched(d,c,destination.Get(),staging.Get(),w,oh))return 26;
+                native.bind(c,native.nativeSrv.Get(),native.finalRtv.Get(),w,oh);c->Draw(3,0);
+            }else{
+                if(!step("publish deferred",FC4SlPublishHandoff(h,c,f.index,TRUE,TRUE),h))return 27;
+                // The same staged frame must not be publishable twice.
+                if(SUCCEEDED(FC4SlPublishHandoff(h,c,f.index,TRUE,TRUE)))return 28;
+            }
+            c->ClearState();
+        }
         if(!inspect(d,c,destination.Get(),staging.Get(),f.index,w,oh,float(edge)/rw)){std::puts("FAIL: image/readback check");return 12;}
         ComPtr<ID3D11Texture2D> back;
         if(!step("backbuffer",chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()))))return 13;
@@ -223,6 +301,6 @@ int wmain(int argc,wchar_t** argv){
     chain.Reset();c.Reset();d.Reset();adapter.Reset();factory.Reset();
     if(window)DestroyWindow(window);
     if(!step("close",FC4SlClose(h))){std::fflush(stdout);ExitProcess(18);}
-    std::puts(rc?"FAIL: hardware smoke did not complete":"PASS: sixteen real runtime evaluations, moving edge, resize, publication/readback and shutdown");
+    std::puts(rc?"FAIL: hardware smoke did not complete":"PASS: sixteen runtime evaluations, resize, deferred publication, native fallback/readback and shutdown");
     return rc;
 }

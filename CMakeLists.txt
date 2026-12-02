@@ -87,7 +87,7 @@ if(WIN32 AND MSVC)
   target_link_libraries(FC4Streamline PRIVATE fc4_streamline_loader dxgi)
   # Hardware execution is manual; CI checks CLI only.
   add_executable(fc4_rtx_smoke tests/rtx_smoke.cpp)
-  target_link_libraries(fc4_rtx_smoke PRIVATE FC4Streamline fc4_adapter d3d11 dxgi user32)
+  target_link_libraries(fc4_rtx_smoke PRIVATE FC4Streamline fc4_adapter d3d11 dxgi user32 d3dcompiler)
   add_test(NAME rtx_smoke_help COMMAND fc4_rtx_smoke --help)
   add_test(NAME rtx_smoke_reject_missing_identity COMMAND fc4_rtx_smoke invalid 0 0)
   set_tests_properties(rtx_smoke_reject_missing_identity PROPERTIES WILL_FAIL TRUE)
