@@ -158,9 +158,36 @@ struct Producer {
 std::array<Producer,16> producers{};
 UINT producerCursor{};
 UINT64 commandOrdinal{};
+struct PendingOutput {ComPtr<IUnknown> identity;UINT64 ordinal{};FC4TargetInfo target{};UINT remaining{};};
+PendingOutput pendingOutput;
+std::array<FC4ConsumerLink,32> consumerLinks{};
+UINT consumerCount{};
+// Exact shader identity for a later unknown consumer, independently of the
+// temporal registry. Bounded retained shader identities prevent pointer reuse.
+struct PixelIdentity {ComPtr<ID3D11PixelShader> shader;std::array<char,65> digest{};};
+std::array<PixelIdentity,4096> pixelIdentities{};
+void registerPixelIdentity(ID3D11PixelShader* shader,const std::array<char,65>& digest) noexcept {
+    const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
+    for(std::size_t i=0;i<pixelIdentities.size();++i){
+        auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
+        if(e.shader.Get()==shader)return;
+        if(!e.shader){e.shader=shader;e.digest=digest;return;}
+    }
+}
+std::array<char,65> pixelDigest(ID3D11PixelShader* shader) noexcept {
+    if(!shader)return {};
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
+    for(std::size_t i=0;i<pixelIdentities.size();++i){
+        const auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
+        if(!e.shader)return {};
+        if(e.shader.Get()==shader)return e.digest;
+    }
+    return {};
+}
 void clearProducers() noexcept {
     for(auto& p:producers)p={};
-    producerCursor=0;
+    producerCursor=0;pendingOutput={};
 }
 template<class View> ComPtr<IUnknown> wholeTextureIdentity(View* view) noexcept {
     ComPtr<IUnknown> identity;
@@ -223,6 +250,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         }
         std::lock_guard<std::mutex> lock(mutex);
         if(candidate.digest[0]){
+            registerPixelIdentity(*out,candidate.digest);
             incrementCounter(hashed);
             if(inventoryCount<inventory.size())inventory[inventoryCount++]={candidate.digest,candidate.kind,static_cast<UINT>(size)};
             else ++inventoryDropped;
@@ -348,6 +376,48 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
     }
     origDispatch(c,x,y,z);
 }
+void observeConsumer(ID3D11DeviceContext* c) noexcept {
+    if(!pendingOutput.identity||!pendingOutput.remaining||consumerCount>=consumerLinks.size())return;
+    --pendingOutput.remaining;
+    auto expire=[&]() noexcept {if(!pendingOutput.remaining)pendingOutput={};};
+    // Inspect only the first 16 PS SRVs for at most 64 subsequent nonempty draws.
+    // A unique identity match is a possible consumer, not a last-writer proof.
+    ID3D11ShaderResourceView* raw[16]{};
+    c->PSGetShaderResources(0,16,raw);
+    std::array<ComPtr<ID3D11ShaderResourceView>,16> views;
+    int slot=-1;UINT format=0;
+    for(unsigned i=0;i<views.size();++i){
+        views[i].Attach(raw[i]);
+        if(!views[i])continue;
+        D3D11_SHADER_RESOURCE_VIEW_DESC d{};views[i]->GetDesc(&d);
+        if(d.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||d.Texture2D.MostDetailedMip!=0)continue;
+        if(wholeTextureIdentity(views[i].Get()).Get()!=pendingOutput.identity.Get())continue;
+        if(slot!=-1){slot=-2;continue;}
+        slot=static_cast<int>(i);format=d.Format;
+    }
+    if(slot<0){expire();return;}
+    ID3D11RenderTargetView* rawTargets[8]{};c->OMGetRenderTargets(8,rawTargets,nullptr);
+    std::array<ComPtr<ID3D11RenderTargetView>,8> targets;
+    UINT count=0;for(unsigned i=0;i<targets.size();++i){targets[i].Attach(rawTargets[i]);if(targets[i])++count;}
+    if(count!=1||!targets[0]){expire();return;}
+    D3D11_RENDER_TARGET_VIEW_DESC td{};targets[0]->GetDesc(&td);
+    if(td.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||td.Texture2D.MipSlice!=0){expire();return;}
+    auto identity=wholeTextureIdentity(targets[0].Get());
+    if(!identity||identity.Get()==pendingOutput.identity.Get()){expire();return;}
+    const auto target=targetInfo(targets[0].Get(),td.Format);
+    UINT n=0;c->RSGetViewports(&n,nullptr);
+    if(n!=1){expire();return;}
+    D3D11_VIEWPORT vp{};c->RSGetViewports(&n,&vp);
+    if(n!=1||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=target.width||vp.Height!=target.height||vp.MinDepth!=0||vp.MaxDepth!=1){expire();return;}
+    ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    const auto digest=pixelDigest(ps.Get());
+    if(!digest[0]){expire();return;}
+    auto& link=consumerLinks[consumerCount++];
+    link={};link.producerOrdinal=pendingOutput.ordinal;link.consumerOrdinal=commandOrdinal;
+    link.inputSlot=static_cast<UINT>(slot);link.source=pendingOutput.target;link.source.format=format;link.target=target;
+    std::memcpy(link.consumerSha256,digest.data(),65);
+    pendingOutput={};
+}
 void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) noexcept {
     if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(!onOwner(c))return;
@@ -356,6 +426,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     if(kind==FC4DrawIndexedInstanced)incrementCounter(drawIndexedInstancedSelected);
     if(!observationEnabled)return;
     const bool nonempty=count!=0&&instances!=0;
+    if(nonempty)observeConsumer(c);
     // At most one PSGetShader per matching binding episode, and only on
     // nonzero direct draw. This is a submitted command, not GPU proof.
     if(nonempty&&(txaaUsage.pending()||candidateUsage.pending())){
@@ -438,6 +509,17 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
         if((d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0)||d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)o.output=targetInfo(rtv.Get(),static_cast<UINT>(d.Format));}
     if(dsv){D3D11_DEPTH_STENCIL_VIEW_DESC d{};dsv->GetDesc(&d);
         if((d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0)||d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DMS)o.depth=targetInfo(dsv.Get(),static_cast<UINT>(d.Format));}
+    // A pending producer is replaced only by another eligible accepted draw.
+    if(nonempty&&o.renderTargetCount==1&&rtv&&o.output.samples==1&&o.viewportValid&&
+       o.viewport[0]==0&&o.viewport[1]==0&&o.viewport[2]==o.output.width&&o.viewport[3]==o.output.height&&
+       o.viewport[4]==0&&o.viewport[5]==1){
+        D3D11_RENDER_TARGET_VIEW_DESC d{};rtv->GetDesc(&d);
+        if(d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0){
+            auto identity=wholeTextureIdentity(rtv.Get());
+            if(identity){pendingOutput.identity=std::move(identity);pendingOutput.ordinal=commandOrdinal;
+                pendingOutput.target=o.output;pendingOutput.remaining=64;}
+        }
+    }
     incrementCounter(observations);sink(&o);
 }
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
@@ -576,7 +658,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -584,7 +666,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;clearProducers();observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
+    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;clearProducers();consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],nullptr,nullptr};
@@ -636,6 +718,12 @@ extern "C" BOOL WINAPI FC4ReadCandidateUsage(FC4CandidateUsage* out) noexcept {
         std::memcpy(row.sha256,fc4native::candidateDigests[i].data(),64);
         row.created=candidateCreated[i];row.bindings=candidateUsage.binds(i);row.drawEpisodes=candidateUsage.draws(i);
     }
+    return TRUE;
+}
+extern "C" BOOL WINAPI FC4ReadConsumerLinks(FC4ConsumerLinks* out) noexcept {
+    if(!out||!active.load()||!captureThread())return FALSE;
+    *out={};out->count=consumerCount;
+    for(unsigned i=0;i<consumerCount;++i)out->rows[i]=consumerLinks[i];
     return TRUE;
 }
 extern "C" BOOL WINAPI FC4ReadComputeStats(FC4ComputeStats* out) noexcept {

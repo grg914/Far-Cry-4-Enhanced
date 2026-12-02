@@ -39,6 +39,29 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     if(!FC4SetObservationEnabled(TRUE))return 14;
     c->PSSetShader(ps.Get(),nullptr,0);c->Draw(0,0);
     if(observed!=2||last.computeProducerOrdinal||last.computeDepthIdentityMatch)return 15;
+    // Real texture bindings for the later consumer; original graphics calls are
+    // forwarded. No GPU output validation is claimed by this diagnostic.
+    const char vertex[]="float4 main(uint i:SV_VertexID):SV_Position{return float4(i==2?3:-1,i==1?-3:1,0,1);}";
+    const char consumer[]="Texture2D<float4> InputTexture:register(t5);float4 main(float4 p:SV_Position):SV_Target{return InputTexture.Load(int3(int2(p.xy)/2,0));}";
+    ComPtr<ID3DBlob> vb,cb;ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> cp;
+    if(FAILED(D3DCompile(vertex,sizeof(vertex)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,vb.GetAddressOf(),nullptr))||
+       FAILED(d->CreateVertexShader(vb->GetBufferPointer(),vb->GetBufferSize(),nullptr,vs.GetAddressOf()))||
+       FAILED(D3DCompile(consumer,sizeof(consumer)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,cb.GetAddressOf(),nullptr))||
+       FAILED(d->CreatePixelShader(cb->GetBufferPointer(),cb->GetBufferSize(),nullptr,cp.GetAddressOf())))return 16;
+    desc.Width=4;desc.Height=4;desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> temp,final;ComPtr<ID3D11RenderTargetView> tr,fr;ComPtr<ID3D11ShaderResourceView> ts;
+    if(FAILED(d->CreateTexture2D(&desc,nullptr,temp.GetAddressOf()))||FAILED(d->CreateRenderTargetView(temp.Get(),nullptr,tr.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(temp.Get(),nullptr,ts.GetAddressOf())))return 17;
+    desc.Width=8;desc.Height=8;
+    if(FAILED(d->CreateTexture2D(&desc,nullptr,final.GetAddressOf()))||FAILED(d->CreateRenderTargetView(final.Get(),nullptr,fr.GetAddressOf())))return 18;
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);c->VSSetShader(vs.Get(),nullptr,0);
+    auto* rt=tr.Get();c->OMSetRenderTargets(1,&rt,nullptr);D3D11_VIEWPORT vp{0,0,4,4,0,1};c->RSSetViewports(1,&vp);
+    c->PSSetShader(ps.Get(),nullptr,0);c->Draw(3,0);const auto producer=last.commandOrdinal;
+    rt=fr.Get();c->OMSetRenderTargets(1,&rt,nullptr);vp.Width=vp.Height=8;c->RSSetViewports(1,&vp);
+    auto* input=ts.Get();c->PSSetShaderResources(5,1,&input);c->PSSetShader(cp.Get(),nullptr,0);c->Draw(3,0);
+    FC4ConsumerLinks links{};
+    if(!FC4ReadConsumerLinks(&links)||links.count!=1||links.rows[0].producerOrdinal!=producer||
+       links.rows[0].inputSlot!=5||links.rows[0].source.width!=4||links.rows[0].target.width!=8)return 19;
     return 0;
 }
 int main(){

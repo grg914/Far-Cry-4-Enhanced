@@ -287,6 +287,30 @@ def analyze(report, audited, candidate_roles=None):
                 {"sha256":r["sha256"],"static_roles":candidate_roles.get(r["sha256"],[]),
                  "draw_episodes":r["draw_episodes"],"semantics_verified":False}
                 for r in rows if r["draw_episodes"]]
+    links=report.get("consumer_links")
+    consumer_links=None
+    if links is not None:
+        if not isinstance(links,list) or len(links)>32:
+            raise ValueError("invalid consumer links")
+        consumer_links=[];last=0
+        for link in links:
+            if not isinstance(link,dict):raise ValueError("invalid consumer link")
+            producer,consumer,slot=(link.get(k) for k in ("producer_ordinal","consumer_ordinal","input_slot"))
+            sha=link.get("sha256")
+            if type(producer) is not int or type(consumer) is not int or not 0<producer<consumer<=0xffffffffffffffff or consumer<=last or type(slot) is not int or not 0<=slot<16 or not isinstance(sha,str) or not DIGEST.fullmatch(sha):
+                raise ValueError("invalid consumer link metadata")
+            source=target(link.get("source"));dest=target(link.get("target"))
+            matches=[i for i,f in enumerate(summary) if f["command_ordinal"]==producer]
+            if len(matches)!=1 or not all(source[:2]) or not all(dest[:2]) or source[2]!=1 or dest[2]!=1:
+                raise ValueError("invalid consumer link geometry")
+            i=matches[0]
+            if not summary[i]["draw"] or not summary[i]["draw"]["nonempty_submission"] or target(frames[i]["output"])[:3]!=source[:3]:
+                raise ValueError("consumer source does not match observation")
+            last=consumer
+            consumer_links.append({"observation_index":i,"producer_ordinal":producer,"consumer_ordinal":consumer,
+                "sha256":sha,"input_slot":slot,"source":list(source),"target":list(dest),
+                "full_display_candidate":dest[:2]==tuple(summary[i]["backbuffer"]) and source[0]<dest[0] and source[1]<dest[1],
+                "same_resource_reported":True,"last_writer_verified":False,"hud_boundary_verified":False})
     # Keep candidate signals correlated within one observation. Separate
     # positive findings from missing data; never combine unrelated samples.
     def complete_descriptor_candidate(f):
@@ -306,12 +330,13 @@ def analyze(report, audited, candidate_roles=None):
         "txaa_usage_recorded":usage is not None,
         "candidate_usage_recorded":candidate_usage is not None,
         "compute_identity_candidate_indices":[i for i,f in enumerate(summary) if f["compute_producer"] is not None],
+        "full_display_consumer_candidates":sum(f["full_display_candidate"] for f in consumer_links or []),
         "blocking_verifications":["actual_scene_color_and_depth_encoding","motion_units_and_sign",
             "camera_and_jitter_conventions","same_frame_resource_provenance",
             "engine_internal_resolution_control","pre_hud_boundary","rtx_reconstruction"],
         "activation_allowed":False}
     return {"observations": len(summary), "frames": summary, "constant_words": decoded,
-            "txaa_usage":usage,"candidate_usage":candidate_usage,"evidence_summary":evidence,"activation_allowed": False}
+            "txaa_usage":usage,"candidate_usage":candidate_usage,"consumer_links":consumer_links,"evidence_summary":evidence,"activation_allowed": False}
 
 COMPUTE_COLUMNS=("sha256","bytes","dispatches","depth_slot","uav_slot","depth_w","depth_h",
                  "depth_samples","depth_format","out_w","out_h","out_samples","out_format","groups_x","groups_y","groups_z")

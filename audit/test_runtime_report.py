@@ -63,6 +63,16 @@ class TestReport(unittest.TestCase):
             with self.assertRaises(ValueError):analyze_compute_inventory(p,a)
             p.write_text(header+row.replace(",128,2,",",128,100001,"),encoding="ascii")
             with self.assertRaises(ValueError):analyze_compute_inventory(p,a)
+    def test_consumer_links(self):
+        x=report();f=x["frames"][0]
+        f.update(draw_ordinal=10,command_ordinal=15,draw=dict(kind=1,elements=3,instances=1))
+        x["consumer_links"]=[dict(producer_ordinal=15,consumer_ordinal=18,sha256=SHA,input_slot=0,source=desc(128,72),target=desc(192,108))]
+        a=analyze(x,{SHA})
+        self.assertEqual(a["evidence_summary"]["full_display_consumer_candidates"],1)
+        self.assertFalse(a["consumer_links"][0]["last_writer_verified"])
+        self.assertFalse(a["consumer_links"][0]["hud_boundary_verified"])
+        x["consumer_links"][0]["source"]=desc(64,36)
+        with self.assertRaises(ValueError):analyze(x,{SHA})
     def test_compute_identity_candidate(self):
         x=report()
         f=x["frames"][0]

@@ -18,7 +18,7 @@ bool digest(const char* s){
 }
 }
 HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames,UINT count,
-    UINT created,bool watching,UINT captureState,const FC4ConstantSample* sample,const FC4ShaderStats* stats,const FC4TxaaUsage* txaa,const FC4CandidateUsage* candidates) noexcept {
+    UINT created,bool watching,UINT captureState,const FC4ConstantSample* sample,const FC4ShaderStats* stats,const FC4TxaaUsage* txaa,const FC4CandidateUsage* candidates,const FC4ConsumerLinks* consumers) noexcept {
     if(!path||std::wcslen(path)<4||path[1]!=L':'||path[2]!=L'\\'||count>32||(!frames&&count)||
        captureState>FC4ConstantsFailed||(sample&&(!digest(sample->sha256)||captureState!=FC4ConstantsReady))||
        (!sample&&captureState==FC4ConstantsReady))return E_INVALIDARG;
@@ -126,6 +126,27 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
             }
             if(total>candidates->bindingEpisodes)return E_INVALIDARG;
             s<<"]}";
+        }
+        if(consumers){
+            if(consumers->count>32)return E_INVALIDARG;
+            s<<",\"consumer_links\":[";
+            UINT64 last=0;
+            for(unsigned i=0;i<consumers->count;++i){
+                const auto& row=consumers->rows[i];
+                if(!row.producerOrdinal||row.consumerOrdinal<=row.producerOrdinal||row.consumerOrdinal<=last||row.inputSlot>=16||
+                   !digest(row.consumerSha256)||!row.source.width||!row.source.height||!row.target.width||!row.target.height||
+                   row.source.samples!=1||row.target.samples!=1)return E_INVALIDARG;
+                bool found=false;
+                for(UINT j=0;j<count;++j){const auto& o=frames[j].temporal;
+                    if(o.commandOrdinal==row.producerOrdinal&&o.elementCount&&o.instanceCount&&
+                       o.output.width==row.source.width&&o.output.height==row.source.height&&o.output.samples==1)found=true;}
+                if(!found)return E_INVALIDARG;
+                last=row.consumerOrdinal;if(i)s<<',';
+                s<<"{\"producer_ordinal\":"<<row.producerOrdinal<<",\"consumer_ordinal\":"<<row.consumerOrdinal
+                 <<",\"sha256\":\""<<row.consumerSha256<<"\",\"input_slot\":"<<row.inputSlot<<",\"source\":";
+                target(s,row.source);s<<",\"target\":";target(s,row.target);s<<'}';
+            }
+            s<<']';
         }
         s<<"}\n";const std::string json=s.str();
         if(json.size()>65536)return E_FAIL;

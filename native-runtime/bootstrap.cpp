@@ -87,7 +87,8 @@ void WINAPI afterPresent() noexcept {
         const bool haveStats=FC4ReadShaderStats(&stats)!=FALSE;
         FC4TxaaUsage txaa{};const bool haveTxaa=FC4ReadTxaaUsage(&txaa)!=FALSE;
         FC4CandidateUsage candidates{};const bool haveCandidates=FC4ReadCandidateUsage(&candidates)!=FALSE;
-        reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr,haveTxaa?&txaa:nullptr,haveCandidates?&candidates:nullptr);
+        FC4ConsumerLinks consumers{};const bool haveConsumers=FC4ReadConsumerLinks(&consumers)!=FALSE;
+        reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr,haveTxaa?&txaa:nullptr,haveCandidates?&candidates:nullptr,haveConsumers?&consumers:nullptr);
         note(19,"shader_inventory_write",FC4WriteShaderInventory(reportPath));
         note(22,"compute_inventory_write",FC4WriteComputeInventory(reportPath));
         note(12,"report_write",reportResult);
@@ -191,7 +192,8 @@ extern "C" HRESULT WINAPI FC4BridgeWriteReport(const wchar_t* path) noexcept {
     FC4ShaderStats stats{};const bool haveStats=FC4ReadShaderStats(&stats)!=FALSE;
     FC4TxaaUsage txaa{};const bool haveTxaa=FC4ReadTxaaUsage(&txaa)!=FALSE;
     FC4CandidateUsage candidates{};const bool haveCandidates=FC4ReadCandidateUsage(&candidates)!=FALSE;
-    return fc4native::writeDiagnosticReport(path,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr,haveTxaa?&txaa:nullptr,haveCandidates?&candidates:nullptr);
+    FC4ConsumerLinks consumers{};const bool haveConsumers=FC4ReadConsumerLinks(&consumers)!=FALSE;
+    return fc4native::writeDiagnosticReport(path,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr,haveTxaa?&txaa:nullptr,haveCandidates?&candidates:nullptr,haveConsumers?&consumers:nullptr);
 }
 
 extern "C" HRESULT WINAPI FC4BridgeScheduleReport(const wchar_t* path,UINT deadline,BOOL capture) noexcept {
