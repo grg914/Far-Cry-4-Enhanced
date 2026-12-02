@@ -2,7 +2,7 @@ FAR CRY 4 ENHANCED — ETAT D'AVANCEMENT / PASSATION GPT
 Date de mise à jour : 2 décembre 2026
 Dépôt : https://github.com/grg914/Far-Cry-4-Enhanced
 Branche : main
-Référence de code au moment de cette passation : 115e9c2ddd7caefdc3248a28e81af935355373cd
+Référence de code avant l'ajout du lanceur RTX : f30ea98a63dcbc77cbe7ee4273b82faf743f3b4a
 Les commits ultérieurs et leurs CI priment sur ce document ; vérifier HEAD avant modification.
 
 ================================================================
@@ -15,12 +15,12 @@ Consigne utilisateur : poursuivre de manière autonome autant que possible dans 
 ================================================================
 2. ÉTAT RÉEL, VALIDATIONS ET ARTEFACTS
 ================================================================
-Dernière base entièrement validée au moment de rédaction : commit 2461c65a5ea16039379004fea1dab3c8c597e6c2 (CI 65, succès).
+Dernière base entièrement validée au moment de rédaction : commit 115e9c2ddd7caefdc3248a28e81af935355373cd (CI 66, succès).
 CI 63 (banc RTX initial) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46978279563 — succès.
 CI 64 (mouvement/resize) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46978640131 — succès.
 CI 65 (GUID de projet) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46978956674 — succès.
-CI 66 (banc RTX étendu, commit 115e9c2) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46979582763 — en attente au moment de rédaction, vérifier.
-Le commit qui contient cette passation prépare aussi le kit v0.38 ; vérifier son propre workflow avant de recommander les binaires.
+CI 66 (banc RTX étendu, commit 115e9c2) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46979582763 — succès.
+CI 67 (kit v0.38 et passation) : https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/46979945056 — à contrôler. Le nouveau lanceur RTX est ajouté par le commit suivant ; vérifier sa CI également.
 
 CI : .github/workflows/native.yml ; CMake x64, Windows MSVC (WARP), Linux (contrats portables), tests Python. WARP = rasterisation logicielle D3D11, pas GPU NVIDIA. Mock SDK = simulation des appels Streamline, pas DLSS réel.
 Artefacts après succès :
@@ -32,7 +32,8 @@ Les artefacts expirent ; reconstruire via Actions si nécessaire. Ne pas mélang
 
 ÉTAT :
 [validé CI] adaptateur, modes, tailles SDK, textures isolées, matrices, conversion Dunia conditionnée aux preuves, état D3D11.1, publication FP16 directe/différée, exports DLL, cycle resize, diagnostics compute/pixel et consommateurs.
-[implémenté ; CI à contrôler] extension banc RTX : 16 évaluations, 14 publications et 2 replis natifs synthétiques ; kit v0.38.
+[validé CI] extension banc RTX : 16 évaluations prévues, 14 publications et 2 replis natifs synthétiques ; compilation et interface testées, exécution matérielle non réalisée.
+[implémenté ; CI à contrôler] kit v0.38 et lanceur automatique des trois modes RTX (audit/rtx_smoke_session.py).
 [non réalisé] exécution effective du runtime NVIDIA sur RTX ; aucune image DLSS réelle vérifiée.
 [non réalisé] raccordement automatique aux ressources de Dunia 2, réduction effective de résolution interne, jitter moteur, vraie frontière avant HUD, remplacement sécurisé du consommateur final.
 [non réalisé] HDR natif intégré au jeu, menu graphique natif connecté, FOV des armes effectivement appliqué au jeu, FOV actions/véhicules déverrouillé.
@@ -99,12 +100,14 @@ Le profil, les archives/mods et la DLL originale restent inchangés ; ne pas ann
 ================================================================
 6. PROCHAINES ÉTAPES CONCRÈTES, PAR ORDRE DE PRIORITÉ
 ================================================================
-A. Vérifier CI 66 et la CI du kit v0.38. Corriger les erreurs si besoin. Télécharger/partager seulement après succès.
+A. CI 66 réussie. Vérifier CI 67 et la CI du lanceur RTX. Corriger les erreurs si besoin. Télécharger/partager seulement après succès.
 B. Banc RTX (sans jeu) : docs/rtx-smoke.md. Sous Windows RTX, extraire artefact fc4-rtx-smoke-windows-x64, DLL de projet à côté de l'EXE ; runtime NVIDIA original dans un répertoire séparé et fiable. Commande :
     .\fc4_rtx_smoke.exe "C:\Trusted\Streamline" project 0
     .\fc4_rtx_smoke.exe "C:\Trusted\Streamline" project 1
     .\fc4_rtx_smoke.exe "C:\Trusted\Streamline" project 2
-Capturer stdout/stderr et code de sortie. Nouveau banc : 8 frames directes 1920x1080 puis resize 1280x720, 8 frames avec contour mobile, 6 publications différées et 2 replis natifs intentionnels ; vérifier pixels finis/contraste/position, destination intacte avant/rejet, reset historique et arrêt. Les dessins natifs sont des stand-ins synthétiques, pas le TAA Dunia. En cas d'échec, diagnostiquer le premier HRESULT/sl.Result, ne pas désactiver les garde-fous. Ne pas inventer de résultat RTX. Ce test requiert un utilisateur ou runner Windows RTX accessible, absent à la date de rédaction.
+Alternative recommandée (kit contenant le lanceur Python, une seule commande pour les trois modes) :
+    python rtx_smoke_session.py "C:\Trusted\Streamline"
+Le lanceur vérifie les hashes, crée un dossier neuf et collecte summary.json et trois logs. Ne pas prétendre que CI exécute le GPU. Capturer stdout/stderr et code de sortie. Nouveau banc : 8 frames directes 1920x1080 puis resize 1280x720, 8 frames avec contour mobile, 6 publications différées et 2 replis natifs intentionnels ; vérifier pixels finis/contraste/position, destination intacte avant/rejet, reset historique et arrêt. Les dessins natifs sont des stand-ins synthétiques, pas le TAA Dunia. En cas d'échec, diagnostiquer le premier HRESULT/sl.Result, ne pas désactiver les garde-fous. Ne pas inventer de résultat RTX. Ce test requiert un utilisateur ou runner Windows RTX accessible, absent à la date de rédaction.
 C. Nouvelle collecte DISTINCTE en jeu : si nécessaire seulement, kit v0.38 après CI, préflight version du jeu, offline solo avec accord explicite :
     python diagnostic_session.py check "C:\Games\Far Cry 4\bin"
     python diagnostic_session.py guided "C:\Games\Far Cry 4\bin" --confirm-experimental --frames 3600

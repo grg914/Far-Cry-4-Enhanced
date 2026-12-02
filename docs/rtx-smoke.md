@@ -21,3 +21,11 @@ The pinned NVIDIA Streamline 2.14.16 source explicitly supports project identity
 ## Deferred hardware path and deliberate fallback
 
 The moving phase now uses FC4SlStageHandoff followed by a real synthetic native full-screen draw, then FC4SlPublishHandoff at the verified point-upscale consumer. It does not use or emulate Dunia's TAA history. All staged destinations are checked against the FP16 NaN sentinel before publication. At local frame 3 the host withholds pre-HUD evidence and requires publication rejection; at local frame 6 it explicitly cancels. Both rejected outputs must remain bitwise untouched, then the original synthetic point-upscale draw runs and is read back. The next frame resets temporal history. Six successful deferred publications require a second publication attempt to fail. PASS requires 16 actual SDK evaluations, 14 successful publications (8 direct + 6 deferred), 2 native fallback draws, both extents, readback checks and shutdown. The first run with real NVIDIA hardware has not yet been performed.
+
+## One-command hardware session (all three modes)
+
+The updated kit contains rtx_smoke_session.py beside the executable and DLL. Extract the trusted NVIDIA archive into a separate local directory first. Python 3 is required. Run:
+
+    python rtx_smoke_session.py "C:\Trusted\Streamline"
+
+The script checks all four SHA-256 pins, records the executable/DLL hashes for traceability, creates a fresh result directory, and launches Quality, Balanced and Performance as separate processes using the standalone GUID. It records combined stdout/stderr per mode and summary.json (exit code, expected 16 frame lines and final PASS). It stops on timeout, process crash or failed GPU/SDK teardown, rather than continuing after a possible device fault. Normal test failures are recorded; a success line without all frame records is not a pass. No game installation, no changes to the runtime folder, no NVIDIA binary download, no claim of RTX validation by CI. Return the result folder's JSON and log files. Optional --output chooses a new directory, --timeout controls per-mode process timeout, --app-id selects a legitimately assigned numeric ID instead of the project GUID. Use a trusted local kit; hashing the project files records provenance, not publisher authentication.

@@ -23,6 +23,7 @@ jobs:
       - run: cmake --build build-native
       - run: ctest --test-dir build-native --output-on-failure
       - run: python -m unittest discover -s audit -p test_runtime_report.py
+      - run: python -m unittest discover -s audit -p test_rtx_smoke_session.py
       - run: python -m unittest discover -s audit -p test_correlate_shader_inventory.py
       - run: python settings/test_settings.py
       - run: python -m unittest discover -s audit -p test_game_preflight.py
@@ -113,14 +114,21 @@ jobs:
           path: build-full/Release/FC4Streamline.dll
           if-no-files-found: error
           retention-days: 14
+      - name: Stage standalone RTX hardware kit
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path rtx-kit | Out-Null
+          Copy-Item build-full/Release/fc4_rtx_smoke.exe,build-full/Release/FC4Streamline.dll,audit/rtx_smoke_session.py rtx-kit/
+          Copy-Item docs/rtx-smoke.md rtx-kit/README.md
+          python -m unittest discover -s audit -p test_rtx_smoke_session.py
+          python rtx-kit/rtx_smoke_session.py --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload standalone RTX hardware test (without NVIDIA runtime)
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fc4-rtx-smoke-windows-x64
-          path: |
-            build-full/Release/fc4_rtx_smoke.exe
-            build-full/Release/FC4Streamline.dll
-            docs/rtx-smoke.md
+          path: rtx-kit/
           if-no-files-found: error
           retention-days: 14
