@@ -1,0 +1,134 @@
+#include "camera_capture.hpp"
+#include <d3dcompiler.h>
+#include <d3d11shader.h>
+#include <cstring>
+#include <cmath>
+#include <cstdio>
+#include <string>
+using Microsoft::WRL::ComPtr;
+namespace fc4native {
+bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) noexcept {
+    if(!data||bytes<32||bytes>16*1024*1024)return false;
+    ComPtr<ID3D11ShaderReflection> r;
+    if(FAILED(D3DReflect(data,bytes,IID_PPV_ARGS(r.GetAddressOf()))))return false;
+    D3D11_SHADER_DESC sd{};D3D11_SHADER_INPUT_BIND_DESC bd{};
+    constexpr char provider[]="CViewportShaderParameterProvider";
+    if(FAILED(r->GetDesc(&sd))||D3D11_SHVER_GET_TYPE(sd.Version)!=D3D11_SHVER_VERTEX_SHADER||
+       FAILED(r->GetResourceBindingDescByName(provider,&bd))||bd.Type!=D3D_SIT_CBUFFER||
+       bd.BindCount!=1||bd.BindPoint>=D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT)return false;
+    auto* cb=r->GetConstantBufferByName(provider);D3D11_SHADER_BUFFER_DESC desc{};
+    if(!cb||FAILED(cb->GetDesc(&desc))||desc.Type!=D3D_CT_CBUFFER||desc.Size<64||desc.Size>65536)return false;
+    auto* var=cb->GetVariableByName("ProjectionMatrix");D3D11_SHADER_VARIABLE_DESC vd{};
+    if(!var||FAILED(var->GetDesc(&vd))||vd.Size!=64||vd.StartOffset%16||vd.StartOffset>desc.Size-64||!(vd.uFlags&D3D_SVF_USED))return false;
+    auto* type=var->GetType();D3D11_SHADER_TYPE_DESC td{};
+    if(!type||FAILED(type->GetDesc(&td))||td.Type!=D3D_SVT_FLOAT||td.Rows!=4||td.Columns!=4||td.Elements||td.Members||
+       (td.Class!=D3D_SVC_MATRIX_ROWS&&td.Class!=D3D_SVC_MATRIX_COLUMNS))return false;
+    out={bd.BindPoint,vd.StartOffset,td.Class==D3D_SVC_MATRIX_ROWS?2u:3u,desc.Size};return true;
+}
+void CameraCapture::registerShader(ID3D11VertexShader* shader,CameraLayout layout,const Digest& digest) noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for(auto& e:registry_){
+        if(e.shader.Get()==shader)return;
+        if(!e.shader){e.shader=shader;e.layout=layout;e.digest=digest;return;}
+    }
+}
+HRESULT CameraCapture::arm() noexcept {
+    if(everArmed_)return E_UNEXPECTED;
+    armed_=everArmed_=true;interval_=1;return S_OK;
+}
+void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
+    if(!armed_||count_>=samples_.size()||inInterval_>=2||inspected_>=100000)return;
+    ++inspected_;
+    ComPtr<ID3D11VertexShader> shader;c->VSGetShader(shader.GetAddressOf(),nullptr,nullptr);
+    if(!shader)return;
+    CameraLayout layout{};Digest digest{};
+    {std::lock_guard<std::mutex> lock(mutex_);for(const auto& e:registry_){
+        if(!e.shader)break;
+        if(e.shader.Get()==shader.Get()){layout=e.layout;digest=e.digest;break;}
+    }}
+    if(!layout.bytes)return;
+    for(UINT i=0;i<count_;++i)if(samples_[i].row.interval==interval_&&
+        std::memcmp(samples_[i].row.sha256,digest.data(),65)==0)return;
+    UINT n=1;D3D11_VIEWPORT vp{};c->RSGetViewports(&n,&vp);
+    if(n!=1||!std::isfinite(vp.TopLeftX)||!std::isfinite(vp.TopLeftY)||!std::isfinite(vp.Width)||!std::isfinite(vp.Height)||
+       vp.Width<64||vp.Height<64||vp.MinDepth!=0||vp.MaxDepth!=1)return;
+    ComPtr<ID3D11Buffer> cb;c->VSGetConstantBuffers(layout.slot,1,cb.GetAddressOf());
+    if(!cb)return;
+    D3D11_BUFFER_DESC desc{};cb->GetDesc(&desc);
+    if(!(desc.BindFlags&D3D11_BIND_CONSTANT_BUFFER)||desc.ByteWidth>65536||desc.ByteWidth<layout.bytes)return;
+    UINT first=0,range=desc.ByteWidth/16;
+    ComPtr<ID3D11DeviceContext1> c1;
+    if(SUCCEEDED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))){
+        ComPtr<ID3D11Buffer> ranged;
+        c1->VSGetConstantBuffers1(layout.slot,1,ranged.GetAddressOf(),&first,&range);
+        if(ranged.Get()!=cb.Get())return;
+    }
+    if(UINT64(first)*16+layout.bytes>desc.ByteWidth||UINT64(range)*16<layout.bytes)return;
+    // Bounded whole-buffer copy avoids partial constant buffer copy limitations.
+    // Only the reflected projection bytes are ever read into CPU storage.
+    auto& sample=samples_[count_++];++inInterval_;
+    auto& row=sample.row;std::memcpy(row.sha256,digest.data(),65);
+    row.commandOrdinal=ordinal;row.interval=interval_;row.slot=layout.slot;row.offset=layout.offset;row.storage=layout.storage;
+    row.bufferBytes=desc.ByteWidth;row.firstConstant=first;row.constantCount=range;row.state=FC4ConstantsFailed;
+    row.viewport[0]=vp.TopLeftX;row.viewport[1]=vp.TopLeftY;row.viewport[2]=vp.Width;row.viewport[3]=vp.Height;
+    row.viewport[4]=vp.MinDepth;row.viewport[5]=vp.MaxDepth;
+    ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
+    D3D11_BUFFER_DESC st{};st.ByteWidth=desc.ByteWidth;st.Usage=D3D11_USAGE_STAGING;st.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    D3D11_QUERY_DESC q{D3D11_QUERY_EVENT,0};
+    if(FAILED(d->CreateBuffer(&st,nullptr,sample.staging.GetAddressOf()))||
+       FAILED(d->CreateQuery(&q,sample.event.GetAddressOf()))){sample.staging.Reset();sample.event.Reset();return;}
+    context_=c;c->CopyResource(sample.staging.Get(),cb.Get());c->End(sample.event.Get());row.state=FC4ConstantsPending;
+}
+void CameraCapture::poll() noexcept {
+    if(!context_)return;
+    for(UINT i=0;i<count_;++i){
+        auto& s=samples_[i];if(s.row.state!=FC4ConstantsPending)continue;
+        BOOL complete=FALSE;
+        auto hr=context_->GetData(s.event.Get(),&complete,sizeof(complete),D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        if(hr==S_FALSE||(hr==S_OK&&!complete))continue;
+        if(FAILED(hr)){s.row.state=FC4ConstantsFailed;s.staging.Reset();s.event.Reset();continue;}
+        D3D11_MAPPED_SUBRESOURCE map{};
+        hr=context_->Map(s.staging.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&map);
+        if(hr==DXGI_ERROR_WAS_STILL_DRAWING)continue;
+        if(FAILED(hr))s.row.state=FC4ConstantsFailed;
+        else{
+            std::memcpy(s.row.words,static_cast<const unsigned char*>(map.pData)+size_t(s.row.firstConstant)*16+s.row.offset,64);
+            context_->Unmap(s.staging.Get(),0);s.row.state=FC4ConstantsReady;
+        }
+        s.staging.Reset();s.event.Reset();
+    }
+}
+void CameraCapture::present() noexcept {poll();if(armed_){++interval_;inInterval_=0;}}
+bool CameraCapture::read(UINT i,FC4CameraSample& out) const noexcept {
+    if(i>=count_)return false;out=samples_[i].row;return true;
+}
+HRESULT CameraCapture::write(const wchar_t* path) noexcept {
+    try{
+        std::wstring dest(path);
+        if(dest.size()<4||dest.size()>1000||dest[1]!=L':'||dest[2]!=L'\\')return E_INVALIDARG;
+        dest+=L".camera.csv";poll();
+        std::string data="sha256,command_ordinal,interval,slot,offset,storage,buffer_bytes,first_constant,constant_count,state,viewport_x,viewport_y,viewport_w,viewport_h,min_depth,max_depth,words_hex\n";
+        for(UINT i=0;i<count_;++i){
+            const auto& r=samples_[i].row;char line[512]{};
+            int n=std::snprintf(line,sizeof(line),"%s,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,",
+                r.sha256,static_cast<unsigned long long>(r.commandOrdinal),r.interval,r.slot,r.offset,r.storage,r.bufferBytes,r.firstConstant,r.constantCount,r.state,
+                r.viewport[0],r.viewport[1],r.viewport[2],r.viewport[3],r.viewport[4],r.viewport[5]);
+            if(n<=0||n>=sizeof(line))return E_FAIL;
+            data.append(line,n);
+            if(r.state==FC4ConstantsReady)for(UINT word:r.words){char hex[9]{};std::snprintf(hex,sizeof(hex),"%08x",word);data+=hex;}
+            data+='\n';
+        }
+        HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
+        DWORD written=0;BOOL ok=WriteFile(f,data.data(),static_cast<DWORD>(data.size()),&written,nullptr);
+        const DWORD err=ok?ERROR_WRITE_FAULT:GetLastError();CloseHandle(f);
+        if(!ok||written!=data.size()){DeleteFileW(dest.c_str());return HRESULT_FROM_WIN32(err);}
+        return S_OK;
+    }catch(...){return E_FAIL;}
+}
+void CameraCapture::reset() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for(auto& e:registry_)e={};for(auto& s:samples_)s={};
+    context_.Reset();count_=inspected_=interval_=inInterval_=0;armed_=everArmed_=false;
+}
+}

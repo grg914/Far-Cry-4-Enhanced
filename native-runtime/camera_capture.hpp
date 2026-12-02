@@ -1,0 +1,37 @@
+#pragma once
+#include "native_hooks.hpp"
+#include <d3d11_1.h>
+#include <wrl/client.h>
+#include <array>
+#include <mutex>
+namespace fc4native {
+struct CameraLayout {UINT slot{},offset{},storage{},bytes{};};
+bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
+// Registry is populated at shader creation; capture methods are owner-thread only.
+class CameraCapture {
+    using Digest=std::array<char,65>;
+    struct Entry {Microsoft::WRL::ComPtr<ID3D11VertexShader> shader;CameraLayout layout;Digest digest;};
+    struct Sample {
+        FC4CameraSample row{};
+        Microsoft::WRL::ComPtr<ID3D11Buffer> staging;
+        Microsoft::WRL::ComPtr<ID3D11Query> event;
+    };
+    std::mutex mutex_;
+    std::array<Entry,256> registry_{};
+    std::array<Sample,8> samples_{};
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+    UINT count_{},inspected_{},interval_{},inInterval_{};
+    bool armed_{},everArmed_{};
+public:
+    void registerShader(ID3D11VertexShader*,CameraLayout,const Digest&) noexcept;
+    HRESULT arm() noexcept;
+    void observe(ID3D11DeviceContext*,UINT64) noexcept;
+    void present() noexcept;
+    void poll() noexcept;
+    void pause() noexcept {armed_=false;}
+    UINT count() const noexcept{return count_;}
+    bool read(UINT,FC4CameraSample&) const noexcept;
+    HRESULT write(const wchar_t*) noexcept;
+    void reset() noexcept;
+};
+}

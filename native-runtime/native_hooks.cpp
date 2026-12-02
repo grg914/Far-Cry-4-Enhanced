@@ -8,6 +8,7 @@
 #include "sampled_view.hpp"
 #include "hdr_dxgi.hpp"
 #include "constant_capture.hpp"
+#include "camera_capture.hpp"
 #include <cstring>
 #include <MinHook.h>
 #include <bcrypt.h>
@@ -34,7 +35,9 @@ Instanced origInstanced{};IndexedInstanced origIndexedInstanced{};
 using CreateCompute = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3D11ClassLinkage*,ID3D11ComputeShader**);
 using Dispatch = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT);
 CreateCompute origCompute{};Dispatch origDispatch{};
-constexpr unsigned baseHookCount=8;
+using CreateVertex = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3D11ClassLinkage*,ID3D11VertexShader**);
+CreateVertex origVertex{};
+constexpr unsigned baseHookCount=9;
 // Some driver implementations may forward one draw method to another.
 // Observe the outer submission only, including across hook entry points.
 thread_local bool insideDraw=false;
@@ -75,6 +78,7 @@ ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
 struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; int sampledDepthSlot{-1}; UINT kind{}; std::array<char,65> digest{}; };
 std::array<Entry,128> entries{}; std::mutex mutex;
+fc4native::CameraCapture cameraCapture;
 // Separate bounded registry: TXAA diagnostic shaders do not consume temporal
 // candidate slots. Retain identities to avoid pointer reuse false matches.
 struct TxaaEntry {ComPtr<ID3D11PixelShader> shader;int mode{-1};};
@@ -261,6 +265,17 @@ bool identify(const void* bytes,SIZE_T size,Entry& entry) noexcept {
     }
     if(reflectTemporalCandidate(bytes,size,entry.slots)){entry.kind=FC4MatchReflection;return true;}
     return false;
+}
+HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11VertexShader** out) noexcept {
+    const auto hr=origVertex(d,bytes,size,l,out);
+    if(active.load()&&d==device.Get()&&SUCCEEDED(hr)&&out&&*out){
+        fc4native::CameraLayout layout{};
+        if(fc4native::reflectCameraProjection(bytes,size,layout)){
+            std::array<char,65> digest{};
+            if(shaDigest(bytes,size,digest))cameraCapture.registerShader(*out,layout,digest);
+        }
+    }
+    return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11PixelShader** out) noexcept {
     const auto hr=origCreate(d,bytes,size,l,out);
@@ -498,7 +513,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     if(kind==FC4DrawIndexedInstanced)incrementCounter(drawIndexedInstancedSelected);
     if(!observationEnabled)return;
     const bool nonempty=count!=0&&instances!=0;
-    if(nonempty){observeConsumer(c);observePixelPrepass(c);}
+    if(nonempty){cameraCapture.observe(c,commandOrdinal);observeConsumer(c);observePixelPrepass(c);}
     // At most one PSGetShader per matching binding episode, and only on
     // nonzero direct draw. This is a submitted command, not GPU proof.
     if(nonempty&&(txaaUsage.pending()||candidateUsage.pending())){
@@ -676,7 +691,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(fresh&8)note(5,"present_chain_mismatch",E_FAIL);
     if(hr!=S_OK||(flags&DXGI_PRESENT_TEST)||!active.load()||!presentWatching||!presentSink)return hr;
     if(!discoverRender.load()){
-        if(GetCurrentThreadId()==owner&&chain==publishedChain.load()){clearProducers();presentSink();}
+        if(GetCurrentThreadId()==owner&&chain==publishedChain.load()){clearProducers();cameraCapture.present();presentSink();}
         return hr;
     }
     // Only a thread already observed using the exact immediate context may
@@ -693,7 +708,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     if(!captureThread()||contextConflict.load())return hr;
     if(chain==selectedChain.load()){
-        clearProducers();pendingChain.Reset();pendingPresents=0;presentSink();return hr;
+        clearProducers();cameraCapture.present();pendingChain.Reset();pendingPresents=0;presentSink();return hr;
     }
     // During the manual-marker wait no temporal samples or constant readback
     // are armed. Follow a persistent replacement on the same render thread
@@ -711,7 +726,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             note(18,"present_chain_followed");
             presentSink();
         }
-    }else if(observationEnabled){clearProducers();note(19,"alternate_present_during_capture",E_FAIL);}
+    }else if(observationEnabled){clearProducers();cameraCapture.pause();note(19,"alternate_present_during_capture",E_FAIL);}
     return hr;
 }
 bool installPresent() noexcept {
@@ -751,7 +766,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();cameraCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -762,11 +777,11 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
-    targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],nullptr,nullptr};
+    targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],dv[12],nullptr,nullptr};
     const void* hooks[]{reinterpret_cast<void*>(&hookCreatePixelShader),reinterpret_cast<void*>(&hookPSSetShader),reinterpret_cast<void*>(&hookDraw),reinterpret_cast<void*>(&hookDrawIndexed),
-        reinterpret_cast<void*>(&hookDrawInstanced),reinterpret_cast<void*>(&hookDrawIndexedInstanced),reinterpret_cast<void*>(&hookCreateComputeShader),reinterpret_cast<void*>(&hookDispatch)};
+        reinterpret_cast<void*>(&hookDrawInstanced),reinterpret_cast<void*>(&hookDrawIndexedInstanced),reinterpret_cast<void*>(&hookCreateComputeShader),reinterpret_cast<void*>(&hookDispatch),reinterpret_cast<void*>(&hookCreateVertexShader)};
     void** originals[]{reinterpret_cast<void**>(&origCreate),reinterpret_cast<void**>(&origBind),reinterpret_cast<void**>(&origDraw),reinterpret_cast<void**>(&origIndexed),
-        reinterpret_cast<void**>(&origInstanced),reinterpret_cast<void**>(&origIndexedInstanced),reinterpret_cast<void**>(&origCompute),reinterpret_cast<void**>(&origDispatch)};
+        reinterpret_cast<void**>(&origInstanced),reinterpret_cast<void**>(&origIndexedInstanced),reinterpret_cast<void**>(&origCompute),reinterpret_cast<void**>(&origDispatch),reinterpret_cast<void**>(&origVertex)};
     static_assert(std::size(hooks)==baseHookCount&&std::size(originals)==baseHookCount);
     for(unsigned i=0;i<baseHookCount;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
     for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){cleanup();return FALSE;}
@@ -940,6 +955,22 @@ extern "C" BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo* out) noexcept {
     return TRUE;
 }
 
+extern "C" HRESULT WINAPI FC4ArmCamera() noexcept {
+    if(!active.load()||!captureThread())return E_INVALIDARG;
+    return cameraCapture.arm();
+}
+extern "C" UINT WINAPI FC4CameraSampleCount() noexcept {
+    return active.load()&&captureThread()?cameraCapture.count():0;
+}
+extern "C" BOOL WINAPI FC4ReadCameraSample(UINT i,FC4CameraSample* out) noexcept {
+    if(!out||!active.load()||!captureThread())return FALSE;
+    cameraCapture.poll();
+    return cameraCapture.read(i,*out)?TRUE:FALSE;
+}
+extern "C" HRESULT WINAPI FC4WriteCameraInventory(const wchar_t* path) noexcept {
+    if(!path||!active.load()||!captureThread())return E_INVALIDARG;
+    return cameraCapture.write(path);
+}
 extern "C" HRESULT WINAPI FC4ArmConstants() noexcept {
     if(!active.load()||!captureThread()||!gate.remaining())return E_INVALIDARG;
     return constantCapture.arm(context.Get());
@@ -966,6 +997,7 @@ extern "C" BOOL WINAPI FC4PresentWatching() noexcept {
 extern "C" BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept {
     if(!active.load()||!captureThread())return FALSE;
     clearProducers();prepassBound={};prepassPending=false;observationEnabled=enabled!=FALSE;
+    if(!observationEnabled)cameraCapture.pause();
     bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;candidateUsage.cancel();candidateBound=nullptr;
     if(observationEnabled){
         ComPtr<ID3D11PixelShader> ps;context->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);

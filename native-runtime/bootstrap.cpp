@@ -60,7 +60,7 @@ void WINAPI afterPresent() noexcept {
     if(discoverRender&&!captureOwner.load()){
         captureOwner.store(GetCurrentThreadId());note(16,"capture_thread_selected");
         if(!waitingForMarker){
-            if(captureRequested)note(17,"constants_arm",FC4ArmConstants());
+            if(captureRequested){note(17,"constants_arm",FC4ArmConstants());note(23,"camera_arm",FC4ArmCamera());}
             FC4SetObservationEnabled(TRUE);
             presentationInterval=1;
         }
@@ -73,7 +73,7 @@ void WINAPI afterPresent() noexcept {
         const DWORD attributes=GetFileAttributesW(markerPath);
         if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return;
         waitingForMarker=false;note(11,"marker_seen");
-        if(captureRequested)FC4ArmConstants();
+        if(captureRequested){FC4ArmConstants();note(23,"camera_arm",FC4ArmCamera());}
         FC4SetObservationEnabled(TRUE);
         presentationInterval=1;
         return; // budget starts with the following presented frame
@@ -91,6 +91,7 @@ void WINAPI afterPresent() noexcept {
         reportResult=fc4native::writeDiagnosticReport(reportPath,samples.data(),used,FC4CreatedShaders(),factoryWatching,capture,ready?&sample:nullptr,haveStats?&stats:nullptr,haveTxaa?&txaa:nullptr,haveCandidates?&candidates:nullptr,haveConsumers?&consumers:nullptr);
         note(19,"shader_inventory_write",FC4WriteShaderInventory(reportPath));
         note(22,"compute_inventory_write",FC4WriteComputeInventory(reportPath));
+        note(24,"camera_inventory_write",FC4WriteCameraInventory(reportPath));
         note(12,"report_write",reportResult);
         FC4SetObservationEnabled(FALSE);
     }
@@ -115,7 +116,7 @@ void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
                 if(!FC4EnableRenderDiscovery()){note(18,"discovery_rejected",E_FAIL);return;}
             }else{
                 if(waitingForMarker)FC4SetObservationEnabled(FALSE);
-                else if(captureRequested)FC4ArmConstants();
+                else if(captureRequested){FC4ArmConstants();note(23,"camera_arm",FC4ArmCamera());}
             }
             if(!FC4EnablePresentObserver(afterPresent)){reportResult=E_FAIL;note(13,"observer_failed",E_FAIL);}
         }
