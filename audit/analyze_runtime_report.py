@@ -59,7 +59,7 @@ def analyze(report, audited, candidate_roles=None):
     if not isinstance(frames, list) or len(frames) > 32:
         raise ValueError("invalid frame count")
     summary = []
-    last_ordinal=0; last_interval=0; tracked=[]; capture_indices=[]
+    last_ordinal=0; last_interval=0; last_command=0; tracked=[]; capture_indices=[]
     for i,frame in enumerate(frames):
         sha = frame.get("sha256", "")
         if not DIGEST.fullmatch(sha) or frame.get("match") not in (1, 2):
@@ -149,6 +149,23 @@ def analyze(report, audited, candidate_roles=None):
             last_interval=interval
         elif last_interval:
             raise ValueError("missing presentation interval after anchor")
+        command=frame.get("command_ordinal")
+        if command is not None:
+            if type(command) is not int or not last_command<command<=0xffffffffffffffff or (ordinal is not None and command<ordinal):
+                raise ValueError("invalid command ordinal")
+            last_command=command
+        producer=frame.get("compute_producer")
+        producer_evidence=None
+        if producer is not None:
+            if not isinstance(producer,dict):
+                raise ValueError("invalid compute producer")
+            digest=producer.get("sha256")
+            order=producer.get("command_ordinal")
+            depth_match=producer.get("depth_identity_match")
+            if not isinstance(digest,str) or not DIGEST.fullmatch(digest) or type(order) is not int or command is None or not 0<order<command or type(depth_match) is not bool:
+                raise ValueError("invalid compute producer evidence")
+            producer_evidence={"sha256":digest,"command_ordinal":order,"depth_identity_match":depth_match,
+                               "resource_identity_match":True,"write_provenance_verified":False}
         submitted=frame.get("constant_capture_submitted")
         if "constant_capture_submitted" in frame:
             if type(submitted) is not bool:
@@ -162,7 +179,8 @@ def analyze(report, audited, candidate_roles=None):
                         "match": frame["match"], "scene": list(scene[:2]),
                         "backbuffer": list(output[:2]), "geometry": geometry,
                         "motion_scene_geometry": motion_scene,"pass_geometry":pass_evidence,"draw":draw_evidence,
-                        "draw_ordinal":ordinal,"presentation_interval":interval,"constant_capture_submitted":submitted})
+                        "draw_ordinal":ordinal,"presentation_interval":interval,"constant_capture_submitted":submitted,
+                        "command_ordinal":command,"compute_producer":producer_evidence})
     sample = report.get("constant_sample")
     decoded = None
     state = report.get("constant_state")
@@ -285,6 +303,7 @@ def analyze(report, audited, candidate_roles=None):
         "audited_constant_sample_present":decoded is not None,
         "txaa_usage_recorded":usage is not None,
         "candidate_usage_recorded":candidate_usage is not None,
+        "compute_identity_candidate_indices":[i for i,f in enumerate(summary) if f["compute_producer"] is not None],
         "blocking_verifications":["actual_scene_color_and_depth_encoding","motion_units_and_sign",
             "camera_and_jitter_conventions","same_frame_resource_provenance",
             "engine_internal_resolution_control","pre_hud_boundary","rtx_reconstruction"],

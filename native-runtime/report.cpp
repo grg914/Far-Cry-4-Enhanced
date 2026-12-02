@@ -67,6 +67,15 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
                 if(o.drawKind>FC4DrawIndexedInstanced||(o.drawKind<=FC4DrawIndexed&&o.instanceCount!=1))return E_INVALIDARG;
                 s<<",\"draw\":{\"kind\":"<<o.drawKind<<",\"elements\":"<<o.elementCount<<",\"instances\":"<<o.instanceCount<<'}';
             }
+            if(o.commandOrdinal){
+                if(o.commandOrdinal<o.drawOrdinal)return E_INVALIDARG;
+                s<<",\"command_ordinal\":"<<o.commandOrdinal;
+            }
+            if(o.computeProducerOrdinal){
+                if(!o.commandOrdinal||o.computeProducerOrdinal>=o.commandOrdinal||!digest(o.computeProducerSha256))return E_INVALIDARG;
+                s<<",\"compute_producer\":{\"sha256\":\""<<o.computeProducerSha256<<"\",\"command_ordinal\":"<<o.computeProducerOrdinal
+                 <<",\"depth_identity_match\":"<<(o.computeDepthIdentityMatch?"true":"false")<<'}';
+            }else if(o.computeDepthIdentityMatch)return E_INVALIDARG;
             if(o.drawOrdinal)s<<",\"draw_ordinal\":"<<o.drawOrdinal;
             if(f.presentationInterval)s<<",\"presentation_interval\":"<<f.presentationInterval;
             if(o.constantCaptureTracked)s<<",\"constant_capture_submitted\":"<<(o.constantCaptureSubmitted?"true":"false");

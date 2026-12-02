@@ -148,6 +148,35 @@ std::array<ComputeEntry,1024> computeEntries{};
 UINT computeCount{},computeDropped{},computeCreated{},computeHashFailed{};
 UINT computeSubmissions{},computeUnknown{};
 constexpr UINT computeBudget=100000;
+// Render-owner-only, bounded window of compute candidates. Retain canonical
+// identity only for single-subresource textures until the next Present/pause.
+struct Producer {
+    ComPtr<IUnknown> output,depth;
+    std::array<char,65> digest{};
+    UINT64 ordinal{};
+};
+std::array<Producer,16> producers{};
+UINT producerCursor{};
+UINT64 commandOrdinal{};
+void clearProducers() noexcept {
+    for(auto& p:producers)p={};
+    producerCursor=0;
+}
+template<class View> ComPtr<IUnknown> wholeTextureIdentity(View* view) noexcept {
+    ComPtr<IUnknown> identity;
+    if(!view)return identity;
+    ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+    ComPtr<ID3D11Texture2D> texture;
+    if(!resource||FAILED(resource.As(&texture)))return identity;
+    D3D11_TEXTURE2D_DESC d{};texture->GetDesc(&d);
+    if(d.MipLevels!=1||d.ArraySize!=1||d.SampleDesc.Count!=1||d.SampleDesc.Quality!=0)return identity;
+    resource.As(&identity);return identity;
+}
+void rememberProducer(Producer p) noexcept {
+    if(!p.output||!p.depth||p.output.Get()==p.depth.Get())return;
+    for(auto& prior:producers)if(prior.output.Get()==p.output.Get()){prior=std::move(p);return;}
+    producers[producerCursor++%producers.size()]=std::move(p);
+}
 struct InventoryRow {std::array<char,65> sha{};UINT kind{},bytes{};};
 std::array<InventoryRow,4096> inventory{};
 UINT inventoryCount{},inventoryDropped{};
@@ -284,7 +313,9 @@ FC4TargetInfo sampledInfo(ID3D11DeviceContext* c,int slot) noexcept {
 void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) noexcept {
     // Match the actually bound shader at a nonempty selected-context dispatch.
     // Budget is independent of pixel observations. No readback or extra dispatch.
-    if(onOwner(c)&&observationEnabled&&x&&y&&z&&computeSubmissions<computeBudget){
+    const bool selected=onOwner(c);
+    if(selected)++commandOrdinal;
+    if(selected&&observationEnabled&&x&&y&&z&&computeSubmissions<computeBudget){
         ++computeSubmissions;
         ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
         unsigned index=static_cast<unsigned>(computeEntries.size());int depthSlot=-1,uavSlot=-1;bool sample=false;
@@ -296,20 +327,23 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
             }
             if(index==computeEntries.size())++computeUnknown;
         }
-        if(sample){
-            FC4TargetInfo depth{},output{};
+        if(sample||(depthSlot>=0&&uavSlot>=0)){
+            FC4TargetInfo depth{},output{};Producer producer{};
             if(depthSlot>=0){
                 ComPtr<ID3D11ShaderResourceView> srv;c->CSGetShaderResources(static_cast<UINT>(depthSlot),1,srv.GetAddressOf());
                 if(srv){D3D11_SHADER_RESOURCE_VIEW_DESC d{};srv->GetDesc(&d);
-                    if(d.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D&&d.Texture2D.MostDetailedMip==0)depth=targetInfo(srv.Get(),d.Format);}
+                    if(d.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D&&d.Texture2D.MostDetailedMip==0){depth=targetInfo(srv.Get(),d.Format);producer.depth=wholeTextureIdentity(srv.Get());}}
             }
             if(uavSlot>=0){
                 ComPtr<ID3D11UnorderedAccessView> uav;c->CSGetUnorderedAccessViews(static_cast<UINT>(uavSlot),1,uav.GetAddressOf());
                 if(uav){D3D11_UNORDERED_ACCESS_VIEW_DESC d{};uav->GetDesc(&d);
-                    if(d.ViewDimension==D3D11_UAV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0)output=targetInfo(uav.Get(),d.Format);}
+                    if(d.ViewDimension==D3D11_UAV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0){output=targetInfo(uav.Get(),d.Format);producer.output=wholeTextureIdentity(uav.Get());}}
             }
             std::lock_guard<std::mutex> lock(mutex);
-            auto& row=computeEntries[index];row.depth=depth;row.output=output;row.groups[0]=x;row.groups[1]=y;row.groups[2]=z;
+            auto& row=computeEntries[index];
+            if(sample){row.depth=depth;row.output=output;row.groups[0]=x;row.groups[1]=y;row.groups[2]=z;}
+            producer.digest=row.digest;producer.ordinal=commandOrdinal;
+            rememberProducer(std::move(producer));
         }
     }
     origDispatch(c,x,y,z);
@@ -317,7 +351,7 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
 void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) noexcept {
     if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(!onOwner(c))return;
-    incrementCounter(drawsSelected);++selectedDrawOrdinal;
+    incrementCounter(drawsSelected);++selectedDrawOrdinal;++commandOrdinal;
     if(kind==FC4DrawInstanced)incrementCounter(drawInstancedSelected);
     if(kind==FC4DrawIndexedInstanced)incrementCounter(drawIndexedInstancedSelected);
     if(!observationEnabled)return;
@@ -344,7 +378,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     if(diverse&&!gate.takeDiverse(bound.digest.data(),exact))return;
     FC4Observation o{}; const auto& s=bound.slots;
     o.drawKind=kind;o.elementCount=count;o.instanceCount=instances;
-    o.drawOrdinal=selectedDrawOrdinal;o.constantCaptureTracked=TRUE;
+    o.drawOrdinal=selectedDrawOrdinal;o.commandOrdinal=commandOrdinal;o.constantCaptureTracked=TRUE;
     o.matchKind=bound.kind;std::memcpy(o.shaderSha256,bound.digest.data(),bound.digest.size());
     const int indices[]{s.motion,s.motionHistory,s.color,s.colorHistory,s.accumulation};
     for(unsigned i=0;i<5;++i) {
@@ -364,6 +398,27 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     o.passGeometryKnown=TRUE;
     o.sampledDepthSlot=bound.sampledDepthSlot;
     o.sampledDepth=sampledInfo(c,bound.sampledDepthSlot);
+    // Match the motion SRV to a prior compute UAV, not just its dimensions.
+    // This does not track intervening writes, indirect commands or GPU completion.
+    if(s.motion>=0){
+        ComPtr<ID3D11ShaderResourceView> motion;c->PSGetShaderResources(static_cast<UINT>(s.motion),1,motion.GetAddressOf());
+        if(motion){
+            D3D11_SHADER_RESOURCE_VIEW_DESC md{};motion->GetDesc(&md);
+            if(md.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D&&md.Texture2D.MostDetailedMip==0){
+                auto identity=wholeTextureIdentity(motion.Get());
+                if(identity)for(const auto& prior:producers)if(prior.output.Get()==identity.Get()&&prior.ordinal<commandOrdinal){
+                    o.computeProducerOrdinal=prior.ordinal;std::memcpy(o.computeProducerSha256,prior.digest.data(),65);
+                    if(bound.sampledDepthSlot>=0){
+                        ComPtr<ID3D11ShaderResourceView> depth;c->PSGetShaderResources(static_cast<UINT>(bound.sampledDepthSlot),1,depth.GetAddressOf());
+                        if(depth){D3D11_SHADER_RESOURCE_VIEW_DESC dd{};depth->GetDesc(&dd);
+                            if(dd.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D&&dd.Texture2D.MostDetailedMip==0)
+                                o.computeDepthIdentityMatch=wholeTextureIdentity(depth.Get()).Get()==prior.depth.Get();}
+                    }
+                    break;
+                }
+            }
+        }
+    }
     // Sample only accepted diagnostic draws; no extra GPU work or retained views.
     D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT n=static_cast<UINT>(std::size(vp));c->RSGetViewports(&n,vp);
@@ -446,7 +501,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(fresh&8)note(5,"present_chain_mismatch",E_FAIL);
     if(hr!=S_OK||(flags&DXGI_PRESENT_TEST)||!active.load()||!presentWatching||!presentSink)return hr;
     if(!discoverRender.load()){
-        if(GetCurrentThreadId()==owner&&chain==publishedChain.load())presentSink();
+        if(GetCurrentThreadId()==owner&&chain==publishedChain.load()){clearProducers();presentSink();}
         return hr;
     }
     // Only a thread already observed using the exact immediate context may
@@ -463,7 +518,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     if(!captureThread()||contextConflict.load())return hr;
     if(chain==selectedChain.load()){
-        pendingChain.Reset();pendingPresents=0;presentSink();return hr;
+        clearProducers();pendingChain.Reset();pendingPresents=0;presentSink();return hr;
     }
     // During the manual-marker wait no temporal samples or constant readback
     // are armed. Follow a persistent replacement on the same render thread
@@ -481,7 +536,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             note(18,"present_chain_followed");
             presentSink();
         }
-    }else if(observationEnabled)note(19,"alternate_present_during_capture",E_FAIL);
+    }else if(observationEnabled){clearProducers();note(19,"alternate_present_during_capture",E_FAIL);}
     return hr;
 }
 bool installPresent() noexcept {
@@ -521,7 +576,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -529,7 +584,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
+    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;clearProducers();observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],nullptr,nullptr};
@@ -651,7 +706,7 @@ extern "C" HRESULT WINAPI FC4WriteShaderInventory(const wchar_t* path) noexcept 
 extern "C" BOOL WINAPI FC4EnableRenderDiscovery() noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
     if(!active.load()||GetCurrentThreadId()!=owner||!multithreadedDevice||presentSink||watchedChain||discoverRender.load())return FALSE;
-    observationEnabled=false;bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;candidateUsage.cancel();candidateBound=nullptr;
+    clearProducers();observationEnabled=false;bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;candidateUsage.cancel();candidateBound=nullptr;
     discoverRender=true;return TRUE;
 }
 
@@ -729,7 +784,7 @@ extern "C" BOOL WINAPI FC4PresentWatching() noexcept {
 
 extern "C" BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept {
     if(!active.load()||!captureThread())return FALSE;
-    observationEnabled=enabled!=FALSE;
+    clearProducers();observationEnabled=enabled!=FALSE;
     bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;candidateUsage.cancel();candidateBound=nullptr;
     if(observationEnabled&&(gate.remaining()||txaaUsage.canBind()||candidateUsage.canBind())){
         ComPtr<ID3D11PixelShader> ps;context->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);

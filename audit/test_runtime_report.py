@@ -38,6 +38,16 @@ class TestReport(unittest.TestCase):
         with self.assertRaises(ValueError):analyze(x,{SHA})
         other["draw_ordinal"]=9;other["presentation_interval"]=0
         with self.assertRaises(ValueError):analyze(x,{SHA})
+    def test_compute_identity_candidate(self):
+        x=report()
+        f=x["frames"][0]
+        f.update(draw_ordinal=10,command_ordinal=15,compute_producer=dict(sha256=SHA,command_ordinal=12,depth_identity_match=True))
+        a=analyze(x,{SHA})
+        self.assertEqual(a["evidence_summary"]["compute_identity_candidate_indices"],[0])
+        self.assertTrue(a["frames"][0]["compute_producer"]["resource_identity_match"])
+        self.assertFalse(a["frames"][0]["compute_producer"]["write_provenance_verified"])
+        f["compute_producer"]["command_ordinal"]=15
+        with self.assertRaises(ValueError):analyze(x,{SHA})
     def test_partial_candidate(self):
         sha = "91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20"
         x=report()

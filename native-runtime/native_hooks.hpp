@@ -27,6 +27,9 @@ struct FC4Observation {
     UINT elementCount,instanceCount; // per instance; submitted, not completed
     UINT64 drawOrdinal; // selected-context direct submissions, 1-based
     BOOL constantCaptureTracked,constantCaptureSubmitted;
+    UINT64 commandOrdinal,computeProducerOrdinal;
+    char computeProducerSha256[65];
+    BOOL computeDepthIdentityMatch; // identity only; no write provenance
 };
 struct FC4SwapInfo {
     UINT width,height,format,samples,bufferCount,swapEffect;
