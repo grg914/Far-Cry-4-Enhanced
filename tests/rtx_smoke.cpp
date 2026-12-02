@@ -1,0 +1,189 @@
+// Explicit hardware-only test. No game files, injection or embedded app ID.
+#include "streamline_runtime_api.hpp"
+#include "temporal.hpp"
+#include <wrl/client.h>
+#include <cstdio>
+#include <cwchar>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+#include <cstring>
+#include <string>
+using Microsoft::WRL::ComPtr;
+namespace {
+constexpr UINT width=1920,height=1080;
+constexpr UINT16 sentinel=0x7e00;
+bool parse(const wchar_t* text,UINT& value) noexcept {
+    if(!text||!*text)return false;
+    uint64_t v=0;
+    for(auto p=text;*p;++p){if(*p<L'0'||*p>L'9')return false;
+        v=v*10+(*p-L'0');if(v>0xffffffffull)return false;}
+    value=static_cast<UINT>(v);return true;
+}
+void usage(){
+    std::puts("fc4_rtx_smoke.exe <absolute trusted runtime folder> <authorized NVIDIA app ID> <mode 0/1/2>");
+    std::puts("Standalone Windows D3D11 hardware test; requires RTX driver and the four pinned NVIDIA DLLs.");
+    std::puts("Mode 0 Quality K, 1 Balanced K, 2 Performance M. No game installation.");
+}
+bool step(const char* name,HRESULT hr,FC4SlHandle* h=nullptr){
+    int32_t slResult=0;if(h)FC4SlLastResult(h,&slResult);
+    std::printf("%s: HRESULT=0x%08lx sl.Result=%d\n",name,static_cast<unsigned long>(hr),slResult);
+    std::fflush(stdout);return hr==S_OK;
+}
+bool waitGpu(ID3D11Device* d,ID3D11DeviceContext* c){
+    D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT,0};ComPtr<ID3D11Query> q;
+    if(FAILED(d->CreateQuery(&qd,q.GetAddressOf())))return false;
+    c->End(q.Get());c->Flush();
+    const auto start=GetTickCount64();
+    for(;;){auto hr=c->GetData(q.Get(),nullptr,0,D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        if(hr==S_OK)return true;
+        if(hr!=S_FALSE||GetTickCount64()-start>=15000)return false;
+        Sleep(1);}
+}
+struct Targets {
+    FC4SlRenderTargets t{};
+    ~Targets(){
+        IUnknown* refs[]{t.colorRtv,t.motionRtv,t.depthDsv,t.colorSrv,t.depthSrv,t.motionSrv,t.outputSrv,t.color,t.depth,t.motion,t.output};
+        for(auto* p:refs)if(p)p->Release();
+    }
+};
+float half(UINT16 h) noexcept {
+    const unsigned exponent=(h>>10)&31,mantissa=h&1023;
+    if(exponent==31)return NAN;
+    const float v=exponent?std::ldexp(1.f+float(mantissa)/1024.f,int(exponent)-15):std::ldexp(float(mantissa),-24);
+    return h&0x8000?-v:v;
+}
+bool inspect(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* src,ID3D11Texture2D* staging,UINT index){
+    c->CopyResource(staging,src);
+    if(!waitGpu(d,c))return false;
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if(FAILED(c->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m)))return false;
+    bool finite=true;double left=0,right=0;UINT nl=0,nr=0;
+    for(UINT y=0;y<height;++y){
+        auto* row=static_cast<const unsigned char*>(m.pData)+size_t(y)*m.RowPitch;
+        for(UINT x=0;x<width;++x){
+            UINT16 px[4];std::memcpy(px,row+x*8,8);
+            for(unsigned k=0;k<3;++k)finite=finite&&std::isfinite(half(px[k]));
+            if(y>=height/4&&y<3*height/4){
+                if(x>=width/8&&x<width/4){left+=half(px[0]);++nl;}
+                if(x>=3*width/4&&x<7*width/8){right+=half(px[0]);++nr;}
+            }
+        }
+    }
+    c->Unmap(staging,0);
+    left/=nl;right/=nr;
+    std::printf("frame=%u finite_rgb=%s left_R=%.6f right_R=%.6f\n",index,finite?"yes":"no",left,right);
+    // Smoke only: detect unwritten output, uniform/black or reversed test pattern.
+    return finite&&std::isfinite(left)&&std::isfinite(right)&&right-left>0.05;
+}
+bool constants(sl::Constants& k){
+    const float aspect=float(width)/height,nearPlane=.1f,farPlane=100.f,fov=1.f;
+    const float ys=1.f/std::tan(fov/2),xs=ys/aspect,z=farPlane/(farPlane-nearPlane);
+    fc4::CameraTransforms camera{};
+    camera.viewToClip[0]={xs,0,0,0};camera.viewToClip[1]={0,ys,0,0};
+    camera.viewToClip[2]={0,0,z,1};camera.viewToClip[3]={0,0,-nearPlane*z,0};
+    for(unsigned i=0;i<4;++i)camera.worldToView[i]={float(i==0),float(i==1),float(i==2),float(i==3)};
+    camera.previousViewToClip=camera.viewToClip;camera.previousWorldToView=camera.worldToView;
+    if(!fc4::cameraMatrices(camera,k))return false;
+    k.cameraPos={0,0,0};k.cameraUp={0,1,0};k.cameraRight={1,0,0};k.cameraFwd={0,0,1};
+    k.cameraNear=nearPlane;k.cameraFar=farPlane;k.cameraFOV=fov;k.cameraAspectRatio=aspect;
+    // Static synthetic scene; no projection jitter is applied.
+    k.jitterOffset={0,0};k.mvecScale={1,1};k.cameraPinholeOffset={0,0};
+    k.depthInverted=sl::Boolean::eFalse;k.cameraMotionIncluded=sl::Boolean::eTrue;
+    k.motionVectors3D=k.motionVectorsDilated=k.motionVectorsJittered=k.orthographicProjection=sl::Boolean::eFalse;
+    return true;
+}
+int run(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain){
+    FC4SlRenderSize size{};
+    if(!step("prepare",FC4SlPrepare(h,TRUE,TRUE,1,&size),h))return 7;
+    std::printf("render=%ux%u output=%ux%u\n",size.optimalWidth,size.optimalHeight,width,height);
+    Targets targets;auto& t=targets.t;
+    if(!step("allocate",FC4SlCreateRenderTargets(h,&t),h))return 8;
+    ComPtr<ID3D11Texture2D> destination,staging;
+    if(!step("destination",FC4SlCreateOutput(h,destination.GetAddressOf()),h))return 9;
+    D3D11_TEXTURE2D_DESC desc{};destination->GetDesc(&desc);
+    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if(!step("readback allocation",d->CreateTexture2D(&desc,nullptr,staging.GetAddressOf())))return 9;
+    const UINT rw=size.optimalWidth,rh=size.optimalHeight;
+    std::vector<UINT16> pattern(size_t(rw)*rh*4),poison(size_t(width)*height*4,sentinel);
+    for(UINT y=0;y<rh;++y)for(UINT x=0;x<rw;++x){
+        auto i=(size_t(y)*rw+x)*4;
+        pattern[i]=x<rw/2?0x3400:0x3c00; // 0.25 vs 1.0, linear HDR
+        pattern[i+1]=0x3800;pattern[i+2]=0x3400;pattern[i+3]=0x3c00;
+    }
+    sl::Constants k{};if(!constants(k))return 10;
+    FC4SlFrameInput f{};f.color=t.color;f.output=t.output;f.depth=t.depth;f.motion=t.motion;
+    f.constants=&k;f.semanticsVerified=f.resolutionSeparated=f.hudSeparate=f.safeBoundary=f.hdr=f.autoExposure=TRUE;
+    f.preExposure=1.f;
+    const float zero[4]{};const float z=100.f/(100.f-.1f)*(1.f-.1f/2.f);
+    for(UINT i=0;i<8;++i){
+        MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
+        c->ClearState();
+        c->UpdateSubresource(t.color,0,nullptr,pattern.data(),rw*8,0);
+        c->ClearRenderTargetView(t.motionRtv,zero);c->ClearDepthStencilView(t.depthDsv,D3D11_CLEAR_DEPTH,z,0);
+        c->UpdateSubresource(t.output,0,nullptr,poison.data(),width*8,0);
+        c->UpdateSubresource(destination.Get(),0,nullptr,poison.data(),width*8,0);
+        f.index=i;k.reset=(i==0||i==4)?sl::Boolean::eTrue:sl::Boolean::eFalse;
+        if(!step("evaluate/publish",FC4SlEvaluateTo(h,c,&f,destination.Get()),h))return 11;
+        if(!inspect(d,c,destination.Get(),staging.Get(),i)){std::puts("FAIL: image/readback check");return 12;}
+        ComPtr<ID3D11Texture2D> back;
+        if(!step("backbuffer",chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()))))return 13;
+        D3D11_TEXTURE2D_DESC b{};back->GetDesc(&b);
+        if(b.Width!=width||b.Height!=height||b.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||b.SampleDesc.Count!=1)return 13;
+        c->ClearState();c->CopyResource(back.Get(),destination.Get());back.Reset();
+        if(!step("present",chain->Present(0,0),h))return 14;
+    }
+    return 0;
+}
+}
+int wmain(int argc,wchar_t** argv){
+    if(argc==2&&std::wcscmp(argv[1],L"--help")==0){usage();return 0;}
+    UINT app=0,mode=0;
+    if(argc!=4||!parse(argv[2],app)||!app||!parse(argv[3],mode)||mode>2){usage();return 2;}
+    FC4SlHandle* h=nullptr;
+    if(!step("open pinned runtime",FC4SlOpen(argv[1],&h)))return 3;
+    ComPtr<IDXGIFactory1> factory;ComPtr<IDXGIAdapter1> adapter;
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;ComPtr<IDXGISwapChain> chain;
+    HWND window=nullptr;
+    int rc=4;
+    try{
+        rc=[&](){
+            if(!step("start",FC4SlStartMode(h,width,height,mode,FALSE,app,nullptr,TRUE),h))return 4;
+            if(!step("factory",CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))return 5;
+            for(UINT i=0;;++i){
+                ComPtr<IDXGIAdapter1> candidate;auto hr=factory->EnumAdapters1(i,candidate.GetAddressOf());
+                if(hr==DXGI_ERROR_NOT_FOUND)break;if(FAILED(hr))return 5;
+                DXGI_ADAPTER_DESC1 a{};if(FAILED(candidate->GetDesc1(&a)))continue;
+                if(a.VendorId==0x10de&&!(a.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)){
+                    adapter=candidate;std::printf("NVIDIA adapter: vendor=0x%04x device=0x%04x\n",a.VendorId,a.DeviceId);break;}
+            }
+            if(!adapter){std::puts("No NVIDIA hardware adapter found; no WARP fallback.");return 5;}
+            D3D_FEATURE_LEVEL level=D3D_FEATURE_LEVEL_11_0;
+            if(!step("D3D11 hardware",D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,&level,1,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 5;
+            if(!step("bind device / DLSS support",FC4SlBindDevice(h,d.Get()),h))return 5;
+            window=CreateWindowExW(0,L"STATIC",L"FC4 RTX smoke - synthetic image",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
+                CW_USEDEFAULT,CW_USEDEFAULT,960,540,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+            if(!window)return 6;
+            DXGI_SWAP_CHAIN_DESC desc{};desc.BufferDesc.Width=width;desc.BufferDesc.Height=height;
+            desc.BufferDesc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;desc.SampleDesc.Count=1;desc.BufferCount=2;
+            desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.OutputWindow=window;desc.Windowed=TRUE;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            if(!step("swapchain",factory->CreateSwapChain(d.Get(),&desc,chain.GetAddressOf())))return 6;
+            auto* owned=chain.Detach();auto hr=FC4SlBindPresentation(h,&owned,TRUE);chain.Attach(owned);
+            if(!step("upgrade swapchain",hr,h))return 6;
+            return run(h,d.Get(),c.Get(),chain.Get());
+        }();
+    }catch(...){std::puts("FAIL: host exception");rc=15;}
+    if(c){c->ClearState();if(!waitGpu(d.Get(),c.Get())){
+        std::puts("FAIL: GPU did not quiesce; leaving SDK loaded until process termination.");
+        std::fflush(stdout);ExitProcess(16);
+    }}
+    if(!step("shutdown",FC4SlShutdown(h),h)){
+        std::puts("FAIL: SDK shutdown; leaving SDK loaded until process termination.");
+        std::fflush(stdout);ExitProcess(17);
+    }
+    chain.Reset();c.Reset();d.Reset();adapter.Reset();factory.Reset();
+    if(window)DestroyWindow(window);
+    if(!step("close",FC4SlClose(h))){std::fflush(stdout);ExitProcess(18);}
+    std::puts(rc?"FAIL: hardware smoke did not complete":"PASS: eight real runtime evaluations, publication/readback and shutdown");
+    return rc;
+}

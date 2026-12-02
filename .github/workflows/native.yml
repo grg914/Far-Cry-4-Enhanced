@@ -113,3 +113,14 @@ jobs:
           path: build-full/Release/FC4Streamline.dll
           if-no-files-found: error
           retention-days: 14
+      - name: Upload standalone RTX hardware test (without NVIDIA runtime)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fc4-rtx-smoke-windows-x64
+          path: |
+            build-full/Release/fc4_rtx_smoke.exe
+            build-full/Release/FC4Streamline.dll
+            docs/rtx-smoke.md
+          if-no-files-found: error
+          retention-days: 14
