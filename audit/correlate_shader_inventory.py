@@ -102,7 +102,7 @@ def main():
             if result["errors"] or result["stats"].get("skipped_size",0):
                 raise ValueError("incomplete archive scan")
             sources.append((path.name,[dict(s,key=x["key"]) for x in result["shader_resources"] for s in x["shaders"]]))
-    inspect = runpy.run_path(str(HERE/"inspect.py"))["inspect"]
+    inspect = runpy.run_path(str(HERE/"fc4_shader_inspect.py"))["inspect"]
     for path in args.dll:
         if path.stat().st_size > 128*1024*1024:
             raise ValueError("DLL too large")

@@ -9,7 +9,7 @@ import runpy
 import struct
 
 HERE = Path(__file__).resolve().parent
-spec = importlib.util.spec_from_file_location("fc4_dxbc_inspector", HERE/"inspect.py")
+spec = importlib.util.spec_from_file_location("fc4_dxbc_inspector", HERE/"fc4_shader_inspect.py")
 inspector = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inspector)
 PROVIDERS = {"CViewportShaderParameterProvider"}

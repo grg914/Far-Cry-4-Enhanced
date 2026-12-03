@@ -1,3 +1,6 @@
+ADDENDUM — CI132 références restantes
+Le test caméra n'importe plus inspect.py après renommage; deux consommateurs restants camera_shader_audit.py et correlate_shader_inventory.py corrigés après revue des scripts audit. CI132 gate échoue sur cette référence, le nouveau test kit passe. Vérifier CI suivante sans exclure de suites.
+
 ADDENDUM — CI131 détecte collision Python 3.14
 CI131 gate 8/8 C++ et 107/108 Python audit, seul nouveau test de kit échoue: audit/inspect.py masque inspect stdlib dans argparse/dataclasses. Renommé fc4_shader_inspect.py, références scan_patch/txaa_modes et README v0.2 corrigées; aucun test retiré. CI suivante à vérifier.
 
