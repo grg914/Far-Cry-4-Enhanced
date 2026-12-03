@@ -16,3 +16,37 @@ Without --include-files only relative paths, hashes and categories are collected
 
 ## Performance overlay — final requirement
 Native Options > Enhanced, upper left: Off / FPS only / FPS + measured PC latency. The legacy diagnostic `on` is explicitly FPS + Present-derived frame time (1000/FPS), not latency. Retain as a separate diagnostic option for backwards compatibility. `fps` and `--fps-only` select the implemented FPS-only backend; `fps_latency` records the requested final mode but falls back to FPS only until validated Reflex/PCL measurements are available. Do not synthesize latency from frame time. If a valid latency sample becomes unavailable, suppress it (never report 0 ms). Native menu binding and true latency backend remain pending; no new hardware test requested.
+
+## FEU source recovery — 2026-12-03
+The saved UI audit counted 290 common and 143 patch resources with magic
+55454608 (UEF version 8); the old scanner only recognized FWS/GFX/CWS/CFX.
+Community documentation for Dunia FEU describes an uncompressed SWF with
+the three-byte signature replaced. This is a lead, not a verified FC4 movie
+parse: the original volumes were located in Library, but the container
+became inaccessible after materialization. No new original movie was parsed.
+
+The public Open-Source-Modding/FarCry4-File-Lists common.filelist
+(blob cbf247be8873a18ae2ae6f771026c5ba1190ab48) and patch.filelist
+(blob c9f890121553d189a3664e74e0867f7ca2b0f842) name actual menu assets.
+CRC-64/ISO (reflected polynomial, zero initial and final XOR) agrees exactly
+with saved audit keys for inputactionmapcommon.xml, inputactionmapsingle.xml,
+defaultgameconfig.xml, profilespecificdefaultgameconfig.xml, and three
+weapon/icon FEUs. See Gibbed.Dunia NameHasher64/CRC64 for reference.
+New targeted reader `audit/feu_menu_sources.py` reads only 11 named keys
+from common/patch FAT2 v9, keeps both variants, validates sizes/offsets,
+supports raw or installed system liblzo2, validates UEF/FWS v8 and bounded
+SWF tag structure, reports action-tag string candidates and optionally
+exports normalized SWF for private JPEXS decompilation. It does not execute
+movies, patch archives or infer native signatures. Existing unpacked
+inventory now includes .feu. Synthetic tests are wired into existing gate.
+
+    python audit/feu_menu_sources.py "/path/to/data_win32" --output menu-evidence.json --export-dir private-swf
+    python audit/feu_menu_sources.py "/path/to/unpacked" --unpacked --output menu-evidence.json --export-dir private-swf
+
+Only use locally owned original data; output may contain proprietary strings
+and must not be committed. Next: inspect the selected actual FEUs and
+decompile their AS2 code; determine shared options registration, navigation
+and dispatch signatures from real code. Do not call guessed callbacks or
+claim that the native Enhanced menu exists. No gameplay test required.
+References: https://github.com/Open-Source-Modding/FarCry4-File-Lists ;
+https://github.com/gibbed/Gibbed.Dunia ; https://universalmodder.app/games/far-cry-6 .
