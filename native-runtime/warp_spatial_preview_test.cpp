@@ -87,6 +87,30 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         c->RSSetViewports(1,&vp);c->RSSetState(nullptr);c->RSSetScissorRects(0,nullptr);
         ID3D11SamplerState* empty=nullptr;c->PSSetSamplers(0,1,&empty);
     }
+    // Observe a synthetic MSAA resolve only when its source was registered
+    // as the exact producer RT0 in this segment. No original game bytecode.
+    {
+        D3D11_TEXTURE2D_DESC ms{};back->GetDesc(&ms);
+        ms.SampleDesc.Count=2;ms.SampleDesc.Quality=0;ms.BindFlags=D3D11_BIND_RENDER_TARGET;
+        ms.MiscFlags=0;ms.Usage=D3D11_USAGE_DEFAULT;ms.CPUAccessFlags=0;
+        UINT quality=0;if(FAILED(d->CheckMultisampleQualityLevels(ms.Format,2,&quality))||!quality)return 38;
+        ComPtr<ID3D11Texture2D> source;ComPtr<ID3D11RenderTargetView> view;
+        if(FAILED(d->CreateTexture2D(&ms,nullptr,source.GetAddressOf()))||
+           FAILED(d->CreateRenderTargetView(source.Get(),nullptr,view.GetAddressOf())))return 39;
+        auto trace=std::make_unique<fc4native::PassTrace>();
+        std::array<char,65> digest{};std::memcpy(digest.data(),fc4native::SpatialPreview::producer.data(),64);
+        trace->resolve(back.Get(),0,source.Get(),0,ms.Format,1,chain.Get());
+        if(trace->resolveCount())return 40;
+        auto* ptr=view.Get();c->OMSetRenderTargets(1,&ptr,nullptr);
+        trace->capture(c,digest,2,false,false,chain.Get());
+        trace->resolve(back.Get(),0,source.Get(),0,ms.Format,3,chain.Get());
+        if(trace->resolveCount()!=1||!trace->resolveLead(0).backbuffer||trace->resolveLead(0).producerOrdinal!=2||
+           trace->resolveLead(0).source.samples!=2||trace->resolveLead(0).destination.samples!=1||
+           trace->json().find("\"destination_backbuffer\":true")==std::string::npos)return 41;
+        trace->boundary();trace->resolve(back.Get(),0,source.Get(),0,ms.Format,4,chain.Get());
+        if(trace->resolveCount()!=1)return 42;
+        c->OMSetRenderTargets(1,&rt,dsv.Get());
+    }
     const float black[]{0,0,0,1};c->ClearRenderTargetView(output.Get(),black);
     if(pass.replace(d,c,chain.Get(),31)!=S_OK)return 11;
     D3D11_PRIMITIVE_TOPOLOGY top{};c->IAGetPrimitiveTopology(&top);

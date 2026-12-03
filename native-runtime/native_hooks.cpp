@@ -41,6 +41,8 @@ using Dispatch = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT);
 CreateCompute origCompute{};Dispatch origDispatch{};
 using CreateVertex = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3D11ClassLinkage*,ID3D11VertexShader**);
 CreateVertex origVertex{};
+using Resolve = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,UINT,ID3D11Resource*,UINT,DXGI_FORMAT);
+Resolve origResolve{};
 constexpr unsigned baseHookCount=9;
 // Some driver implementations may forward one draw method to another.
 // Observe the outer submission only, including across hook entry points.
@@ -76,7 +78,7 @@ bool captureThread() noexcept {
 IDXGISwapChain* captureChain() noexcept {
     return discoverRender.load()?selectedChain.load():publishedChain.load();
 }
-std::array<void*,baseHookCount+2> targets{}; unsigned installed{};
+std::array<void*,baseHookCount+3> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
@@ -812,6 +814,11 @@ bool spatialDraw(ID3D11DeviceContext* c,UINT n) noexcept {
     if(FAILED(hr))note(28,"spatial_preview_failed",hr);
     return false;
 }
+void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT ds,ID3D11Resource* src,UINT ss,DXGI_FORMAT fmt) noexcept {
+    if(!overlayInternal&&publicationTraceOnly&&onOwner(c)&&observationEnabled)
+        passTrace.resolve(dst,ds,src,ss,fmt,++commandOrdinal,captureChain());
+    origResolve(c,dst,ds,src,ss,fmt);
+}
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawDirect);if(spatialDraw(c,n))return;}origDraw(c,n,start);
 }
@@ -1007,6 +1014,12 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         reinterpret_cast<void**>(&origInstanced),reinterpret_cast<void**>(&origIndexedInstanced),reinterpret_cast<void**>(&origCompute),reinterpret_cast<void**>(&origDispatch),reinterpret_cast<void**>(&origVertex)};
     static_assert(std::size(hooks)==baseHookCount&&std::size(originals)==baseHookCount);
     for(unsigned i=0;i<baseHookCount;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
+    if(publicationTraceOnly){
+        // ID3D11DeviceContext::ResolveSubresource, documented COM slot 57.
+        targets[installed]=cv[57];
+        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookResolve),reinterpret_cast<void**>(&origResolve))!=MH_OK){cleanup();return FALSE;}
+        ++installed;
+    }
     for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){cleanup();return FALSE;}
     if(MH_ApplyQueued()!=MH_OK){cleanup();return FALSE;}
     wchar_t fps[2]{};
@@ -1264,14 +1277,14 @@ extern "C" BOOL WINAPI FC4EnableRenderDiscovery() noexcept {
 
 extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
-    if(!active.load()||GetCurrentThreadId()!=owner||!factory||installed!=baseHookCount||watchedFactory)return FALSE;
+    if(!active.load()||GetCurrentThreadId()!=owner||!factory||installed!=baseHookCount+(publicationTraceOnly?1u:0u)||watchedFactory)return FALSE;
     auto v=*reinterpret_cast<void***>(factory);
     // IUnknown (3), IDXGIObject (4), IDXGIFactory methods: slot 10 = CreateSwapChain.
-    targets[baseHookCount]=v[10];
-    if(MH_CreateHook(targets[baseHookCount],reinterpret_cast<void*>(&hookCreateSwapChain),reinterpret_cast<void**>(&origChain))!=MH_OK)return FALSE;
+    const auto index=installed;targets[index]=v[10];
+    if(MH_CreateHook(targets[index],reinterpret_cast<void*>(&hookCreateSwapChain),reinterpret_cast<void**>(&origChain))!=MH_OK)return FALSE;
     ++installed;watchedFactory=factory;
-    if(MH_EnableHook(targets[baseHookCount])!=MH_OK){
-        if(MH_RemoveHook(targets[baseHookCount])==MH_OK){--installed;watchedFactory.Reset();}
+    if(MH_EnableHook(targets[index])!=MH_OK){
+        if(MH_RemoveHook(targets[index])==MH_OK){--installed;watchedFactory.Reset();}
         // If removal failed, FC4Stop still owns this hook. Do not unload.
         return FALSE;
     }

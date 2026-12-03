@@ -52,6 +52,9 @@ public:
     };
     struct Event {RasterSnapshot raster{};UINT segment{};UINT64 ordinal{};bool compute{};UINT backbufferMask{},viewportCount{};std::array<char,65> sha{};std::array<Binding,16> inputs{};std::array<Binding,8> outputs{};};
     static constexpr unsigned maxEvents=96,maxIds=128,maxSegments=3;
+    struct ResolveLead {UINT segment{},sourceId{};UINT64 producerOrdinal{},ordinal{};FC4TargetInfo source{},destination{};UINT format{};bool backbuffer{};};
+    unsigned resolveCount()const noexcept{return resolveCount_;}
+    const ResolveLead& resolveLead(unsigned i)const noexcept{return resolves_[i];}
     struct Declaration {std::array<char,97> name{};UINT type{},slot{},count{},dimension{},returnType{};};
     struct Layout {std::array<char,65> sha{};bool compute{},available{},truncated{};UINT count{};std::array<Declaration,64> bindings{};};
     static bool selected(std::string_view sha,bool compute) noexcept {
@@ -89,7 +92,7 @@ public:
         idCount_=0;segmentEvents_=0;
         if(nonempty_){++segment_;nonempty_=false;}
     }
-    void reset() noexcept {boundary();count_=0;segment_=1;dropped_=0;events_={};layouts_={};layoutCount_=0;}
+    void reset() noexcept {boundary();count_=0;segment_=1;dropped_=0;events_={};layouts_={};layoutCount_=0;resolves_={};resolveCount_=0;}
     unsigned layoutCount()const noexcept{return layoutCount_;}
     const Layout& layout(unsigned i)const noexcept{return layouts_[i];}
     // Call with the registry mutex held at shader creation; no bytecode retained.
@@ -164,6 +167,29 @@ public:
             }
         }
     }
+    // Only observe whole, typed color resolves sourced from the exact
+    // producer's RT0 in the same segment. No GPU reads or destination retention.
+    void resolve(ID3D11Resource* dst,UINT ds,ID3D11Resource* src,UINT ss,DXGI_FORMAT format,UINT64 ordinal,IDXGISwapChain* chain) noexcept {
+        if(!src||!dst||ds||ss||!ordinal||segment_>maxSegments||resolveCount_>=resolves_.size()||format!=DXGI_FORMAT_B8G8R8A8_UNORM)return;
+        Unknown sid,did;if(FAILED(src->QueryInterface(IID_PPV_ARGS(sid.GetAddressOf())))||FAILED(dst->QueryInterface(IID_PPV_ARGS(did.GetAddressOf())))||sid.Get()==did.Get())return;
+        UINT id=0;for(UINT i=0;i<idCount_;++i)if(ids_[i].Get()==sid.Get()){id=i+1;break;}if(!id)return;
+        const Event* producer=nullptr;
+        for(unsigned i=count_;i>0;--i){
+            const auto& e=events_[i-1];if(e.segment!=segment_)break;
+            if(e.ordinal>=ordinal||e.compute||std::string_view(e.sha.data(),64)!="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5")continue;
+            if(e.outputs[0].id==id){producer=&e;break;}
+        }
+        if(!producer)return;
+        Texture a,b;if(FAILED(src->QueryInterface(IID_PPV_ARGS(a.GetAddressOf())))||FAILED(dst->QueryInterface(IID_PPV_ARGS(b.GetAddressOf()))))return;
+        D3D11_TEXTURE2D_DESC x{},y{};a->GetDesc(&x);b->GetDesc(&y);
+        if(x.ArraySize!=1||y.ArraySize!=1||x.MipLevels!=1||y.MipLevels!=1||x.SampleDesc.Count<=1||y.SampleDesc.Count!=1||
+           x.Width!=y.Width||x.Height!=y.Height||x.Format!=format||y.Format!=format||y.Usage!=D3D11_USAGE_DEFAULT)return;
+        const auto& prior=producer->outputs[0].desc;
+        if(prior.width!=x.Width||prior.height!=x.Height||prior.samples!=x.SampleDesc.Count||prior.format!=format)return;
+        bool back=false;Texture buf;Unknown bid;
+        if(chain&&SUCCEEDED(chain->GetBuffer(0,IID_PPV_ARGS(buf.GetAddressOf())))&&SUCCEEDED(buf.As(&bid)))back=bid.Get()==did.Get();
+        resolves_[resolveCount_++]={segment_,id,producer->ordinal,ordinal,{x.Width,x.Height,x.SampleDesc.Count,x.Format},{y.Width,y.Height,y.SampleDesc.Count,y.Format},format,back};
+    }
     std::string json()const {
         std::string s="{\"schema\":1,\"identity_dropped\":"+std::to_string(dropped_)+",\"events\":[";
         auto views=[&](const auto& items){
@@ -194,6 +220,10 @@ public:
             for(unsigned j=0;j<row.count;++j){const auto& b=row.bindings[j];if(j)s+=',';
                 s+="{\"name\":\""+std::string(b.name.data())+"\",\"type\":"+std::to_string(b.type)+",\"slot\":"+std::to_string(b.slot)+",\"count\":"+std::to_string(b.count)+",\"dimension\":"+std::to_string(b.dimension)+",\"return_type\":"+std::to_string(b.returnType)+"}";
             }s+="]}";
+        }s+="],\"resolve_leads\":[";
+        for(unsigned i=0;i<resolveCount_;++i){const auto& r=resolves_[i];if(i)s+=',';
+            auto desc=[](const FC4TargetInfo& x){return "["+std::to_string(x.width)+","+std::to_string(x.height)+","+std::to_string(x.samples)+","+std::to_string(x.format)+"]";};
+            s+="{\"segment\":"+std::to_string(r.segment)+",\"source_id\":"+std::to_string(r.sourceId)+",\"producer_ordinal\":"+std::to_string(r.producerOrdinal)+",\"ordinal\":"+std::to_string(r.ordinal)+",\"source\":"+desc(r.source)+",\"destination\":"+desc(r.destination)+",\"format\":"+std::to_string(r.format)+",\"destination_backbuffer\":"+(r.backbuffer?"true":"false")+"}";
         }return s+"]}";
     }
 private:
@@ -201,6 +231,7 @@ private:
     std::array<Event,maxEvents> events_{};
     unsigned idCount_{},count_{},segment_{1},dropped_{},segmentEvents_{};bool nonempty_{};
     std::array<Layout,24> layouts_{};unsigned layoutCount_{};
+    std::array<ResolveLead,12> resolves_{};unsigned resolveCount_{};
     template<class View> Binding binding(View* v,UINT slot,FC4TargetInfo desc) noexcept {
         if(!v||!desc.width||!desc.height||!desc.samples||!desc.format)return {};
         Resource res;v->GetResource(res.GetAddressOf());Texture tex;
