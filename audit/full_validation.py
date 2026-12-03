@@ -127,12 +127,38 @@ def snapshot(path):
 def write_json(path,obj):
     path.write_text(json.dumps(obj,indent=2,allow_nan=False)+"\n",encoding="utf-8")
 
-def recover_profile(profile,backup,expected):
+def recover_profile(profile,backup,expected,*,expected_current=None):
     original=bounded(backup)
     if digest(original)!=expected:raise ValueError("backup hash mismatch")
     parse_profile(original)
-    replace_profile(profile,original)
-    if digest(bounded(profile))!=expected:raise ValueError("profile restoration verification failed")
+    current=bounded(profile)
+    if expected_current is not None and current!=expected_current:
+        raise ValueError("profile changed since recovery approval")
+    if current!=original:
+        replace_profile(profile,original,expected_raw=current)
+    if bounded(profile)!=original:raise ValueError("profile restoration verification failed")
+
+def recovery_inputs(campaign_dir,requested_profile=None):
+    # Accept the original v0.55 receipt format; never redirect its backup to
+    # another user/account profile or accept an arbitrary backup filename.
+    recovery=json.loads(bounded(campaign_dir/"recovery.json",16384))
+    if (not isinstance(recovery,dict) or recovery.get("backup")!="original.GamerProfile.xml"
+        or not isinstance(recovery.get("profile"),str)
+        or not isinstance(recovery.get("sha256"),str)
+        or len(recovery["sha256"])!=64
+        or any(c not in "0123456789abcdef" for c in recovery["sha256"])):
+        raise ValueError("invalid campaign recovery receipt")
+    recorded=Path(recovery["profile"])
+    if not recorded.is_absolute():raise ValueError("receipt profile must be absolute")
+    profile=check_profile(recorded)
+    if requested_profile is not None and check_profile(requested_profile)!=profile:
+        raise ValueError("requested profile differs from recovery receipt")
+    backup=campaign_dir/recovery["backup"]
+    if backup.is_symlink() or not backup.is_file():raise ValueError("invalid recovery backup")
+    original=bounded(backup)
+    if digest(original)!=recovery["sha256"]:raise ValueError("backup hash mismatch")
+    parse_profile(original)
+    return profile,backup,recovery["sha256"]
 
 def package(folder,summary):
     write_json(folder/"summary.json",summary)
@@ -284,11 +310,11 @@ def main():
     if a.dense_surface and (not a.focused or a.recover):p.error("--dense-surface requires --focused without --recover")
     if a.recover:
         ds.require_closed()
-        recovery=json.loads((a.recover/"recovery.json").read_text(encoding="utf-8"))
-        backup=a.recover/"original.GamerProfile.xml"
-        profile=check_profile(a.profile or Path(recovery["profile"]))
-        if input(f"Restore {profile} from {backup} and remove diagnostic DLLs? [y/N] ").lower().strip()!="y":return
-        recover_profile(profile,backup,recovery["sha256"])
+        profile,backup,expected=recovery_inputs(a.recover,a.profile)
+        current=bounded(profile)
+        print("Current profile SHA256:",digest(current),"\nOriginal backup SHA256:",expected)
+        if input(f"Restore {profile} from {backup} (replaces current settings) and remove diagnostic DLLs? [y/N] ").lower().strip()!="y":return
+        recover_profile(profile,backup,expected,expected_current=current)
         if (folder/ds.RECEIPT).exists():print(ds.uninstall(folder))
     else:
         profile=a.profile or find_profile()

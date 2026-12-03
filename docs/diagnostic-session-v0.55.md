@@ -74,3 +74,16 @@ résumé et la confirmation visuelle dépendent du paramètre explicite,
 pas de l'environnement parent. Tests de non-héritage et transmission.
 Cela ferme un chemin d'activation involontaire, sans établir qu'il a causé
 les bandes v0.55. Ne pas activer cette option ni relancer le jeu actuellement.
+
+## Recovery receipt identity and explicit replacement (CI177 green)
+The recovery command remains compatible with original v0.55 receipts. It
+validates the bounded receipt, exact backup filename and SHA256 before
+prompting; an explicit --profile must resolve to the original recorded
+profile. It displays both hashes and warns that current settings will be
+replaced. A changed current profile between approval and replacement is
+refused, and an already restored profile is not rewritten. The existing
+late byte comparison is reused before atomic replace; concurrent writers
+must still be excluded (not filesystem CAS). No current user profile or
+backup inspected, no new game launch. This is a recovery safeguard, not
+a fix for the v0.55 rendering incident. The older downloaded kit does not
+contain it. CI of the new commit must be checked.

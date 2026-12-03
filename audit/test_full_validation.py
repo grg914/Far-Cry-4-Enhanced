@@ -100,6 +100,44 @@ class ValidationTests(unittest.TestCase):
             z=v.package(out,{"schema":1})
             with zipfile.ZipFile(z) as f:self.assertEqual(set(f.namelist()),{"summary.json","main_baseline/report.json"})
     @patch("full_validation.ds.require_closed")
+    def test_recovery_receipt_bound_to_original_profile(self,closed):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            first=root/"first";first.mkdir();second=root/"second";second.mkdir()
+            p=first/"GamerProfile.xml";p.write_bytes(PROFILE)
+            other=second/"GamerProfile.xml";other.write_bytes(PROFILE)
+            out=root/"campaign";out.mkdir()
+            backup=out/"original.GamerProfile.xml";backup.write_bytes(PROFILE)
+            receipt={"profile":str(p.resolve()),"backup":backup.name,"sha256":v.digest(PROFILE)}
+            (out/"recovery.json").write_text(json.dumps(receipt),encoding="utf-8")
+            self.assertEqual(v.recovery_inputs(out),(p.resolve(),backup,v.digest(PROFILE)))
+            self.assertEqual(v.recovery_inputs(out,p),(p.resolve(),backup,v.digest(PROFILE)))
+            with self.assertRaisesRegex(ValueError,"differs"):v.recovery_inputs(out,other)
+            for bad in ({"backup":"../original.GamerProfile.xml"},{"sha256":"x"*64},{"profile":"GamerProfile.xml"}):
+                (out/"recovery.json").write_text(json.dumps(dict(receipt,**bad)),encoding="utf-8")
+                with self.assertRaises(ValueError):v.recovery_inputs(out)
+            (out/"recovery.json").write_text(json.dumps(receipt),encoding="utf-8")
+            backup.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError,"backup hash"):v.recovery_inputs(out)
+            self.assertEqual(other.read_bytes(),PROFILE)
+    @patch("full_validation.ds.require_closed")
+    def test_recovery_refuses_changed_profile_and_noop(self,closed):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);p=root/"GamerProfile.xml";backup=root/"backup.xml"
+            p.write_bytes(PROFILE);backup.write_bytes(PROFILE)
+            with patch("full_validation.replace_profile") as replace:
+                v.recover_profile(p,backup,v.digest(PROFILE),expected_current=PROFILE)
+                replace.assert_not_called()
+            changed=PROFILE.replace(b'AntiAliasingMode="6"',b'AntiAliasingMode="0"')
+            self.assertNotEqual(changed,PROFILE)
+            p.write_bytes(changed)
+            with self.assertRaisesRegex(ValueError,"since recovery approval"):
+                v.recover_profile(p,backup,v.digest(PROFILE),expected_current=PROFILE)
+            self.assertEqual(p.read_bytes(),changed)
+            v.recover_profile(p,backup,v.digest(PROFILE),expected_current=changed)
+            self.assertEqual(p.read_bytes(),PROFILE)
+    @patch("full_validation.ds.require_closed")
     @patch("full_validation.ds.install")
     @patch("full_validation.ds.uninstall",return_value={"retained":[]})
     @patch("full_validation.run_phase",side_effect=ValueError("simulated"))
