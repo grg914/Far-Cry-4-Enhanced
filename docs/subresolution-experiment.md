@@ -19,3 +19,10 @@ Compare a baseline and each trial separately:
     python subresolution_experiment.py compare baseline.json trial.json --width 2560 --height 1440
 
 Only identical exact shader signatures with nonempty direct draw and single-sample matching motion/scene extents are compared. Inconsistent observations for one digest, changed output extent or changed formats are flagged instead of cherry-picking. A matching requested extent is a lead, not proof that an XML field controls the scene renderer, because the script cannot attest the active profile, actual scene, frame provenance or HUD. No common signatures means inconclusive, not proof of failure. No automatic DLSS activation. Repeat a positive trial with the baseline restored before considering the result reproducible.
+
+## Quarantine 2026-12-03
+A real v0.55 session produced persistent edge streaking. See the incident in
+ docs/diagnostic-session-v0.55.md. Do not retry root subresolution before
+ analyzing the submitted report. The current full_validation campaign skips
+ that phase by default and refuses focused mode without explicit unsafe opt-in.
+ Historical commands above are documentation, not current instructions.

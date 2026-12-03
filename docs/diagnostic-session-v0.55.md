@@ -35,3 +35,32 @@ All activation gates remain disabled. A real game test is required to
 interpret any captured candidates. CI169 passed 5/5 (37/37 native Windows tests). Exact validated artifact:
 https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/47053525308/artifacts/15694215957 .
 Do not use older kits for this option.
+
+## Incident réel 2026-12-03 — v0.55 (PRIORITÉ, suspend les commandes historiques)
+L'utilisateur a transmis fc4-validation-8b1a22155921405e8ff2f9872175ca41.zip
+(86 140 octets) et Capture d'écran 2026-12-03 080157.webp. La capture montre
+une portion d'image valide et l'étirement persistant des pixels de bord vers
+la droite et le bas. Le rendu est visiblement incorrect. Le ZIP n'a pas pu
+être ouvert : Python et conteneur ClientError, Files ne sait pas lire son
+contenu. Ne pas inventer les statistiques, le mode actif, le succès de la
+restauration ni la cause. Il faut récupérer summary.json et report.json,
+report.json.active.json, report.json.camera.csv et autres sidecars présents,
+extraits localement du même ZIP, sans relancer le jeu ni partager le backup.
+La commande v0.55 demandait AA off et root subresolution 2/3, sans option
+--spatial-preview. Le root subresolution est une hypothèse importante :
+le screenshot évoque un sampling hors du domaine valide avec clamp.
+Ce n'est pas une preuve de la cause exacte. Aucun DLSS effectif démontré.
+Ne pas demander de nouvelle session tant que les rapports ne sont pas lus.
+Si les bandes persistent après fermeture et relance normale, vérifier
+summary.json (profile_restored, cleanup); si restauration incertaine,
+fermer jeu et lanceur puis depuis kit extrait, utiliser le dossier original
+de campagne (pas ZIP) :
+    python full_validation.py "C:\Game\Far Cry 4\bin" --recover ".\fc4-validation-8b1a22155921405e8ff2f9872175ca41" --confirm-experimental
+Adapter le chemin au dossier réellement conservé. Le script contrôle le
+hash du backup et ne retire que les DLL diagnostiques correspondantes.
+Aucune suppression manuelle de DLL ou sauvegarde.
+Correctif conservatoire : full_validation.py refuse focused sans opt-in
+--allow-unsafe-subresolution, omet main_root_subresolution en campagne
+par défaut. Ne pas employer cet opt-in actuellement. Le kit v0.55 déjà
+téléchargé n'inclut PAS ce correctif. Ne pas confondre garde-fou et
+correction du moteur. Aucun nouveau kit matériel demandé.

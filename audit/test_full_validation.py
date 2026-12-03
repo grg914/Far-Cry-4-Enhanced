@@ -23,7 +23,7 @@ class ValidationTests(unittest.TestCase):
         import json
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);p=root/"GamerProfile.xml";p.write_bytes(PROFILE)
-            out=root/"out";dest=v.campaign(root,p,out,10,ask=lambda _:"y",focused=True,dense_surface=True)
+            out=root/"out";dest=v.campaign(root,p,out,10,ask=lambda _:"y",focused=True,dense_surface=True,allow_unsafe_subresolution=True)
             self.assertEqual(p.read_bytes(),PROFILE)
             self.assertEqual(run.call_count,1)
             self.assertTrue(run.call_args.kwargs["dense_surface"])
@@ -33,6 +33,23 @@ class ValidationTests(unittest.TestCase):
                 self.assertTrue(summary["profile_restored"])
                 self.assertEqual(list(summary["phases"]),[v.FOCUSED])
                 self.assertFalse(summary["activation_allowed"])
+    def test_focused_quarantine_before_install(self):
+        with self.assertRaisesRegex(ValueError,"quarantined"):
+            v.campaign(Path("."),Path("not-opened"),Path("not-created"),10,focused=True)
+    @patch("full_validation.ds.require_closed")
+    @patch("full_validation.ds.install")
+    @patch("full_validation.ds.uninstall",return_value={"retained":[]})
+    @patch("full_validation.run_phase",return_value={"report_exists":False})
+    def test_default_skips_root_subresolution(self,run,uninstall,install,closed):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);p=root/"GamerProfile.xml";p.write_bytes(PROFILE)
+            dest=v.campaign(root,p,root/"out",10,ask=lambda _:"y")
+            with zipfile.ZipFile(dest) as z:summary=json.loads(z.read("summary.json"))
+            self.assertNotIn("main_root_subresolution",summary["phases"])
+            self.assertTrue(summary["requests"]["root_subresolution_quarantined"])
+            self.assertEqual(run.call_count,9)
+            self.assertEqual(p.read_bytes(),PROFILE)
     def test_phases(self):
         phases,meta=v.build_phases(PROFILE)
         self.assertEqual(tuple(phases),v.PHASES)

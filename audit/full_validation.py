@@ -191,12 +191,16 @@ def run_phase(folder,report,frames,name,ask=input,*,dense_surface=False):
         result["visual_observation"]=ask("Visual observation (changed / unchanged / uncertain): ").strip().lower()[:30]
     return result
 
-def campaign(folder,profile,out,frames,ask=input,*,focused=False,dense_surface=False):
+def campaign(folder,profile,out,frames,ask=input,*,focused=False,dense_surface=False,allow_unsafe_subresolution=False):
     if dense_surface and not focused:raise ValueError("dense surface requires focused mode")
+    if focused and not allow_unsafe_subresolution:raise ValueError("focused root subresolution quarantined after persistent rendering corruption; explicit --allow-unsafe-subresolution required")
     ds.require_closed()
     profile=check_profile(profile)
     raw=bounded(profile)
     phases,meta=build_focused(raw) if focused else build_phases(raw)
+    if not allow_unsafe_subresolution:
+        phases.pop("main_root_subresolution",None)
+        meta["root_subresolution_quarantined"]=True
     if not 1<=frames<=36000:raise ValueError("frames must be 1..36000")
     if dense_surface and meta["internal_request"][0]*meta["internal_request"][1]>8388608:
         raise ValueError("requested focused extent exceeds dense surface cap")
@@ -260,12 +264,14 @@ def main():
     p.add_argument("--spatial-preview",action="store_true",help="experimental SDR bilinear replacement, not DLSS; requires --focused")
     p.add_argument("--focused",action="store_true",help="only AA off + root subresolution in Kyrat")
     p.add_argument("--dense-surface",action="store_true",help="one-shot aggregate depth/motion coverage and write leads; requires --focused")
+    p.add_argument("--allow-unsafe-subresolution",action="store_true",help="explicit opt-in to quarantined root subresolution; may corrupt rendering; not recommended")
     p.add_argument("--recover",type=Path,help="campaign directory, restore original profile and remove matching DLLs")
     a=p.parse_args()
     if os.name!="nt" or not a.confirm_experimental:p.error("Windows only; --confirm-experimental required")
     folder=a.bin.resolve(strict=True)
     os.environ["FC4_ENHANCED_FPS"]="1"
     os.environ["FC4_ENHANCED_DISCOVERY_TRACE"]="1"
+    if a.focused and not a.allow_unsafe_subresolution:p.error("focused root subresolution quarantined: do not retry until the v0.55 report has been analyzed")
     if a.spatial_preview and (not a.focused or a.recover):p.error("--spatial-preview requires --focused without --recover")
     if a.dense_surface and (not a.focused or a.recover):p.error("--dense-surface requires --focused without --recover")
     if a.spatial_preview:os.environ["FC4_ENHANCED_SPATIAL_PREVIEW"]="1"
@@ -281,7 +287,7 @@ def main():
     else:
         profile=a.profile or find_profile()
         output=(a.output or Path.cwd()/("fc4-validation-"+uuid.uuid4().hex)).resolve()
-        campaign(folder,profile,output,a.frames,focused=a.focused,dense_surface=a.dense_surface)
+        campaign(folder,profile,output,a.frames,focused=a.focused,dense_surface=a.dense_surface,allow_unsafe_subresolution=a.allow_unsafe_subresolution)
 
 if __name__=="__main__":
     try:main()
