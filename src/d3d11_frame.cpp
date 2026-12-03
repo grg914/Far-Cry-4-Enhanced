@@ -308,7 +308,7 @@ Reply D3DFrameExecutor::stageHandoff(Session& session,const D3DFrame& f,const D3
        !(destination.desc.BindFlags&D3D11_BIND_RENDER_TARGET)||
        native.desc.Width!=color.desc.Width||native.desc.Height!=color.desc.Height||
        destination.desc.Width!=output.desc.Width||destination.desc.Height!=output.desc.Height||
-       !compatibleRenderGeometry(native.desc.Width,native.desc.Height,destination.desc.Width,destination.desc.Height))
+       !compatibleModeGeometry(native.desc.Width,native.desc.Height,destination.desc.Width,destination.desc.Height,session.nativeResolutionMode()))
         return reject(Outcome::invalid_resources,"handoff geometry or format");
     ID3D11Texture2D* resources[]{f.color,f.output,f.depth,f.motion,f.autoExposure?nullptr:f.exposure,route.nativeTemporalOutput,route.destination};
     for(unsigned i=0;i<7;++i)for(unsigned j=i+1;j<7;++j)if(sameObject(resources[i],resources[j]))

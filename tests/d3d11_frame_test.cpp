@@ -15,7 +15,7 @@ static R shutdown(){return R::eOk;}
 static R device(void*){return R::eOk;}
 static R supported(sl::Feature,const sl::AdapterInfo&){return R::eOk;}
 static R upgrade(void**){return R::eOk;}
-static R optimal(const sl::DLSSOptions& o,sl::DLSSOptimalSettings& s){s.optimalRenderWidth=o.outputWidth*2/3;s.optimalRenderHeight=o.outputHeight*2/3;return R::eOk;}
+static R optimal(const sl::DLSSOptions& o,sl::DLSSOptimalSettings& s){s.optimalRenderWidth=o.mode==sl::DLSSMode::eDLAA?o.outputWidth:o.outputWidth*2/3;s.optimalRenderHeight=o.mode==sl::DLSSMode::eDLAA?o.outputHeight:o.outputHeight*2/3;return R::eOk;}
 static R options(const sl::ViewportHandle&,const sl::DLSSOptions&){return R::eOk;}
 static R feature(sl::Feature,const char* name,void*& f){
     if(!std::strcmp(name,"slDLSSGetOptimalSettings"))f=reinterpret_cast<void*>(optimal);
@@ -241,4 +241,30 @@ int main(){
     f.index=12;failEval=false;
     assert(exec.stageHandoff(session,f,route).outcome==Outcome::disabled&&evaluated==12&&!exec.handoffPending());
     assert(session.shutdown().outcome==Outcome::ready);
+    // Real WARP publication at equal extents with a mocked Streamline API.
+    // The destination stays untouched until the independently verified consumer.
+    Session dlaa(api,{96,54,false,true,QualityMode::dlaa});
+    assert(dlaa.start(path,1,1,nullptr,true).outcome==Outcome::ready);
+    assert(dlaa.bindDevice(d.Get(),info).outcome==Outcome::ready);
+    Presentation p2{d.Get()};assert(dlaa.bindPresentation(p2,true).outcome==Outcome::ready);
+    assert(dlaa.prepare(true,true,1).outcome==Outcome::ready);
+    D3DRenderTargets nt;assert(SUCCEEDED(createRenderTargets(d.Get(),96,54,96,54,nt,true)));
+    f.color=expected[0]=nt.color.Get();f.output=expected[1]=nt.output.Get();f.depth=expected[2]=nt.depth.Get();f.motion=expected[3]=nt.motion.Get();
+    f.index=0;f.constants.reset=sl::Boolean::eTrue;
+    ComPtr<ID3D11Texture2D> n2,final2;ComPtr<ID3D11RenderTargetView> nr2,fr2;
+    makeTarget(96,54,n2,nr2);makeTarget(96,54,final2,fr2);
+    ComPtr<ID3D11ShaderResourceView> ns2;assert(SUCCEEDED(d->CreateShaderResourceView(n2.Get(),nullptr,ns2.GetAddressOf())));
+    D3DHandoffRoute r2{n2.Get(),final2.Get(),consumer.Get(),3,true,true};
+    c->ClearState();c->ClearRenderTargetView(fr2.Get(),black);
+    auto alias=r2;alias.nativeTemporalOutput=nt.color.Get();
+    assert(exec.stageHandoff(dlaa,f,alias).outcome==Outcome::invalid_resources&&evaluated==12);
+    assert(exec.stageHandoff(dlaa,f,r2).outcome==Outcome::ready&&evaluated==13);
+    checkPixel(d.Get(),c.Get(),final2.Get(),0);
+    auto* tr2=fr2.Get();auto* sr2=ns2.Get();c->OMSetRenderTargets(1,&tr2,nullptr);
+    c->PSSetShaderResources(3,1,&sr2);c->PSSetShader(consumer.Get(),nullptr,0);
+    D3D11_VIEWPORT vp2{0,0,96,54,0,1};c->RSSetViewports(1,&vp2);
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+    assert(exec.publishHandoff(dlaa,0,true,true).outcome==Outcome::rendered);checkState();
+    c->ClearState();checkPixel(d.Get(),c.Get(),final2.Get(),0x3c00);
+    assert(dlaa.shutdown().outcome==Outcome::ready);
 }

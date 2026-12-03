@@ -95,4 +95,16 @@ int main(){
     e.nativeResolution=true;assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::ready);
     bad=e;bad.outputWidth=96;bad.outputHeight=54;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::geometryMismatch);
     bad=e;bad.rasterProjectionVerified=false;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::missingEvidence);
+    c.jitterUnits=JitterUnits::verifiedRaster;
+    raw.jitter.fill(std::numeric_limits<float>::quiet_NaN());
+    assert(!convertDuniaTemporal(raw,c,camera,e.renderWidth,e.renderHeight,out));
+    assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::missingEvidence);
+    e.jitterAppliedVerified=true;
+    assert(applyProjectionJitter(camera.viewToClip,64,36,{-.375f,.25f},e.rasterProjection));
+    assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::ready);
+    assert(std::abs(out.jitterOffset.x+.375f)<1e-6f&&std::abs(out.jitterOffset.y-.25f)<1e-6f);
+    bad=e;bad.rasterProjection[3].z*=2;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidTemporal);
+    bad=e;bad.rasterProjectionFrame--;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::frameMismatch);
+    raw.currentToPrev[0]=2;assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::invalidTemporal);
+    assert(std::abs(out.jitterOffset.x+.375f)<1e-6f);
 }

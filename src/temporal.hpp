@@ -14,4 +14,9 @@ bool motionScale(MotionUnits,uint32_t rw,uint32_t rh,uint32_t ow,uint32_t oh,boo
 // Reference Halton (2,3) sequence, not Far Cry 4's observed jitter. Never feed this
 // to DLSS unless these exact offsets are applied to the engine's projection.
 sl::float2 referenceJitter(uint32_t frame,uint32_t phases) noexcept;
+// Build/measure centered perspective raster jitter, row-vector, pixel Y down.
+// Caller must independently verify baseline and actual raster producer.
+// Transactional: output unchanged on failure. No engine state changes.
+bool applyProjectionJitter(const sl::float4x4&,uint32_t,uint32_t,sl::float2,sl::float4x4&) noexcept;
+bool measureProjectionJitter(const sl::float4x4&,const sl::float4x4&,uint32_t,uint32_t,sl::float2&) noexcept;
 }

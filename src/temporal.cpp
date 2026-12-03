@@ -33,5 +33,40 @@ bool motionScale(MotionUnits units,uint32_t rw,uint32_t rh,uint32_t ow,uint32_t 
     // Target contract: current -> previous displacement, normalized screen coordinates with Y down.
     if(!previousMinusCurrent){x=-x;y=-y;}if(!yDown)y=-y;out={x,y};return true;
 }
+namespace {
+bool centeredPerspective(const M& m) noexcept {
+    for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)if(!ok(get(m,i,j)))return false;
+    if(m[0].x<=0||m[1].y<=0||std::abs(m[2].w)!=1||m[3].z==0)return false;
+    for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j){
+        if((i==0&&j==0)||(i==1&&j==1)||(i==2&&(j==2||j==3))||(i==3&&j==2))continue;
+        if(get(m,i,j)!=0)return false;
+    }
+    return true;
+}
+bool boundedJitter(sl::float2 j) noexcept {
+    return std::isfinite(j.x)&&std::isfinite(j.y)&&std::abs(j.x)<=.5f&&std::abs(j.y)<=.5f;
+}
+}
+bool applyProjectionJitter(const M& base,uint32_t w,uint32_t h,sl::float2 j,M& out) noexcept {
+    if(!w||!h||w>16384||h>16384||!centeredPerspective(base)||!boundedJitter(j))return false;
+    M proposed=base;
+    proposed[2].x=float(double(base[2].w)*2*j.x/w);
+    proposed[2].y=float(-double(base[2].w)*2*j.y/h);
+    out=proposed;return true;
+}
+bool measureProjectionJitter(const M& base,const M& raster,uint32_t w,uint32_t h,sl::float2& out) noexcept {
+    if(!w||!h||w>16384||h>16384||!centeredPerspective(base))return false;
+    // Require exact agreement in all non-jitter entries. A FOV, depth or
+    // off-axis change cannot be silently interpreted as jitter.
+    for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j){
+        if(i==2&&j<2)continue;
+        if(get(base,i,j)!=get(raster,i,j))return false;
+    }
+    sl::float2 measured{float(double(base[2].w)*raster[2].x*w*.5),float(-double(base[2].w)*raster[2].y*h*.5)};
+    // Permit rounding at the +/- half pixel bound only, not an extra offset.
+    if(!std::isfinite(measured.x)||!std::isfinite(measured.y)||std::abs(measured.x)>.5000001f||std::abs(measured.y)>.5000001f)return false;
+    measured.x=std::clamp(measured.x,-.5f,.5f);measured.y=std::clamp(measured.y,-.5f,.5f);
+    out=measured;return true;
+}
 sl::float2 referenceJitter(uint32_t frame,uint32_t phases) noexcept {if(!phases)return {sl::INVALID_FLOAT,sl::INVALID_FLOAT};uint64_t i=uint64_t(frame%phases)+1;return {float(radical(i,2)-.5),float(radical(i,3)-.5)};}
 }

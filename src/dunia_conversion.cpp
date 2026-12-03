@@ -115,7 +115,19 @@ TemporalAssembly assembleDuniaFrameConstants(const DuniaTemporalRaw& raw,const D
     if(!cameraContract(camera,e))return A::invalidCamera;
     sl::Constants proposed{};
     if(!motionScale(e.motionUnits,e.renderWidth,e.renderHeight,e.outputWidth,e.outputHeight,e.previousMinusCurrent,e.motionYDown,proposed.mvecScale))return A::invalidMotionDepth;
-    if(!convertDuniaTemporal(raw,c,camera,e.renderWidth,e.renderHeight,proposed)||
+    // FC4's observed mask shader does not use its jitter words. Allow an
+    // independent, verified actual raster projection to provide the offset,
+    // without pretending the unused constant bytes contain jitter.
+    if(c.jitterUnits==JitterUnits::verifiedRaster){
+        if(!e.jitterAppliedVerified)return A::missingEvidence;
+        sl::float2 measured{};
+        if(!measureProjectionJitter(camera.viewToClip,e.rasterProjection,e.renderWidth,e.renderHeight,measured))return A::invalidTemporal;
+        DuniaTemporalRaw normalized=raw;
+        normalized.jitter={measured.x,measured.y,0,0};
+        auto convention=c;convention.jitterUnits=JitterUnits::pixels;convention.jitterX=0;convention.jitterY=1;
+        convention.jitterYDown=convention.jitterSignMatches=true;
+        if(!convertDuniaTemporal(normalized,convention,camera,e.renderWidth,e.renderHeight,proposed))return A::invalidTemporal;
+    }else if(!convertDuniaTemporal(raw,c,camera,e.renderWidth,e.renderHeight,proposed)||
        !rasterJitterMatches(camera.viewToClip,e.rasterProjection,e.renderWidth,e.renderHeight,proposed.jitterOffset,e.viewZ))return A::invalidTemporal;
     proposed.cameraPinholeOffset={0,0};
     proposed.cameraPos=e.position;proposed.cameraUp=e.up;proposed.cameraRight=e.right;proposed.cameraFwd=e.forward;

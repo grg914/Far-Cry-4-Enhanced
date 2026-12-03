@@ -4,7 +4,7 @@
 namespace fc4 {
 // Only an independently verified convention is accepted. No auto-detection.
 enum class MatrixStorage {unknown,rowMajor,columnMajor};
-enum class JitterUnits {unknown,pixels,uv,ndc};
+enum class JitterUnits {unknown,pixels,uv,ndc,verifiedRaster}; // last mode ignores raw jitter words, requires independent raster evidence
 struct DuniaConvention {
     MatrixStorage storage{};
     JitterUnits jitterUnits{};
@@ -37,6 +37,7 @@ struct DuniaFrameEvidence {
     sl::float4x4 rasterProjection{};
     uint32_t rasterProjectionFrame{};
     bool rasterProjectionVerified{};
+    bool jitterAppliedVerified{}; // verifiedRaster requires actual scene rasterization evidence
     ViewZDirection viewZ{ViewZDirection::positive};
     bool nativeResolution{}; // explicit DLAA only; checked against active session mode
 };
