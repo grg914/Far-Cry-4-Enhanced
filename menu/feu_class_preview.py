@@ -1,7 +1,8 @@
 """Private, compile-only class preview for two exact original FEU code movies.
 
 No game installation, archive rebuilding, stock callbacks or native receiver.
-Input must be an already decoded original UEF, not a compressed FAT record.
+Input must be an already decoded original UEF or its losslessly normalized
+FWS export, not a compressed FAT record.
 Writes only a NEW preview directory; never modifies its inputs. Not deployable.
 """
 import argparse
@@ -17,13 +18,17 @@ ORIGINALS = {
         "sha256": "e708dce57013c878651607244728e8333f2eef9cd6859e0a7b0ce3f3d578aca3",
         "bytes": 125720,
         "classes": 56,
-        "frame_offset": 125716
+        "frame_offset": 125716,
+        "preview_sha256": "97a6aff8395d035927deb1e173f09dd76dc90d2d65b4fc0e8e6d4285887112de",
+        "preview_bytes": 128356
     },
     "fa01acc3ada3e8ea": {
         "sha256": "51e469f84386f1f1bbc5dde69f6f0779621ccd263f29f0340ad81d6ae8b1612c",
         "bytes": 136559,
         "classes": 66,
-        "frame_offset": 136555
+        "frame_offset": 136555,
+        "preview_sha256": "23a535c44dd06ba61530ae368149319d5676857de0d5c4d1452137000a8ad035",
+        "preview_bytes": 139195
     }
 }
 MODULE_SHA256="1621ecdf2b1463a688bc520c2ff30a7f8cdbe2831852a0a3a2ca5fc1f8d04dc2"
@@ -87,7 +92,15 @@ def build_preview(raw,module,count):
         "class_export":name.decode("ascii"),"game_registration_verified":False,
         "native_binding_verified":False,"deployable":False}
 
+def original_uef(raw):
+    # The existing extractor changes only the UEF signature to FWS for
+    # these decoded v8 movies. All other bytes must match the pinned UEF.
+    if raw[:4]==b"FWS\x08":return b"UEF"+raw[3:]
+    if raw[:4]==b"UEF\x08":return raw
+    raise ValueError("expected decoded UEF8 or lossless FWS8 export")
+
 def verified_preview(raw,module,key):
+    raw=original_uef(raw)
     spec=ORIGINALS[key]
     if len(raw)!=spec["bytes"] or digest(raw)!=spec["sha256"]:
         raise ValueError("original UEF identity mismatch")
@@ -96,7 +109,10 @@ def verified_preview(raw,module,key):
     result,report=build_preview(raw,module,spec["classes"])
     if report["insertion_offset"]!=spec["frame_offset"]:
         raise ValueError("original frame offset mismatch")
+    if len(result)!=spec["preview_bytes"] or digest(result)!=spec["preview_sha256"]:
+        raise ValueError("preview differs from independent private reference")
     report["archive_key"]=key
+    report["independent_reference_match"]=True
     return result,report
 
 def read_bounded(path):

@@ -3,7 +3,9 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"menu"))
-from feu_class_preview import build_preview,verified_preview,check_host
+from feu_class_preview import build_preview,verified_preview,check_host,original_uef,ORIGINALS,MODULE_SHA256
+from compile_avm1 import digest
+from unittest.mock import patch
 from avm1_module_fixture import tag
 from test_avm1_module_fixture import module,sprite,export,init
 
@@ -27,6 +29,22 @@ class PreviewTests(unittest.TestCase):
         self.assertTrue(report["original_tag_bytes_preserved"])
         self.assertEqual(check_host(result,2)[1],{1,2})
         self.assertFalse(report["deployable"])
+    def test_reference_match_and_normalized_input(self):
+        raw=original();mod=module()
+        expected,_=build_preview(raw,mod,1)
+        key="aa518b5643125bbf"
+        spec={"bytes":len(raw),"sha256":digest(raw),"classes":1,
+              "frame_offset":len(raw)-4,"preview_bytes":len(expected),"preview_sha256":digest(expected)}
+        normalized=b"FWS"+raw[3:]
+        self.assertEqual(original_uef(normalized),raw)
+        with patch.dict(ORIGINALS,{key:spec}),patch("feu_class_preview.MODULE_SHA256",digest(mod)):
+            result,report=verified_preview(normalized,mod,key)
+            self.assertEqual(result,expected)
+            self.assertTrue(report["independent_reference_match"])
+            spec["preview_sha256"]="0"*64
+            with self.assertRaisesRegex(ValueError,"independent private reference"):
+                verified_preview(raw,mod,key)
+        with self.assertRaises(ValueError):original_uef(b"CWS"+raw[3:])
     def test_pin_and_refusals(self):
         with self.assertRaisesRegex(ValueError,"original UEF identity"):verified_preview(original(),module(),"aa518b5643125bbf")
         with self.assertRaises(ValueError):build_preview(original(),module(),2)

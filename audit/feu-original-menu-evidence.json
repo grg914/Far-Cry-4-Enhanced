@@ -695,6 +695,56 @@
         "existing_enhanced_export": false
       }
     ],
-    "limits": "Original bytes were inspected, not modified or executed. Preview builder is separately tested; actual original preview not yet produced."
+    "limits": "Private independent in-memory assemblies completed from original Base64 records and CI compiled module; only metadata retained. No original FEU execution, engine registration, archive repacking, or native receiver.",
+    "private_assembly_verification": {
+      "method": "Independent bounded JavaScript LZO and SWF triplet assembler in isolated tool runtime; SHA256 selftest abc; compared original tags byte-for-byte, original export names and exact initializer bytes. Python builder synthetic tests passed CI162; Python builder not executed against actual originals in this session.",
+      "ci_run": 47047027657,
+      "ci_job": 144049226682,
+      "ci_success": "5/5",
+      "module_sha256": "1621ecdf2b1463a688bc520c2ff30a7f8cdbe2831852a0a3a2ca5fc1f8d04dc2",
+      "initializer_sha256": "8836a3839cf196881ee0e8c32bdbe62f28707f4e34cdce64148aa0de5ffed46d",
+      "records": [
+        {
+          "key": "aa518b5643125bbf",
+          "source_sha256": "e708dce57013c878651607244728e8333f2eef9cd6859e0a7b0ce3f3d578aca3",
+          "preview_sha256": "97a6aff8395d035927deb1e173f09dd76dc90d2d65b4fc0e8e6d4285887112de",
+          "original_bytes": 125720,
+          "preview_bytes": 128356,
+          "added_bytes": 2636,
+          "insertion_offset": 125716,
+          "original_classes": 56,
+          "preview_classes": 57,
+          "new_character_id": 57,
+          "module_character_id": 20480,
+          "initializer_sha256": "8836a3839cf196881ee0e8c32bdbe62f28707f4e34cdce64148aa0de5ffed46d",
+          "original_tag_bytes_preserved": true,
+          "initializer_bytes_identical": true,
+          "original_exports_preserved": true,
+          "native_binding_verified": false,
+          "deployable": false
+        },
+        {
+          "key": "fa01acc3ada3e8ea",
+          "source_sha256": "51e469f84386f1f1bbc5dde69f6f0779621ccd263f29f0340ad81d6ae8b1612c",
+          "preview_sha256": "23a535c44dd06ba61530ae368149319d5676857de0d5c4d1452137000a8ad035",
+          "original_bytes": 136559,
+          "preview_bytes": 139195,
+          "added_bytes": 2636,
+          "insertion_offset": 136555,
+          "original_classes": 66,
+          "preview_classes": 67,
+          "new_character_id": 67,
+          "module_character_id": 20480,
+          "initializer_sha256": "8836a3839cf196881ee0e8c32bdbe62f28707f4e34cdce64148aa0de5ffed46d",
+          "original_tag_bytes_preserved": true,
+          "initializer_bytes_identical": true,
+          "original_exports_preserved": true,
+          "native_binding_verified": false,
+          "deployable": false
+        }
+      ],
+      "output_files_retained": false,
+      "deployable": false
+    }
   }
 }

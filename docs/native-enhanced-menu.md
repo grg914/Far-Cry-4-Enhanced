@@ -369,3 +369,19 @@ No stock action changes, no automatic registration, no archive repacking,
 no native receiver. Synthetic tests only at this commit; actual private
 preview not yet produced. --module-evidence exposes our own compiled SWF
 as Base64 in CI for private offline verification; no original bytes logged.
+
+## Private original class assembly evidence (CI162 green)
+Independent in-memory JS reconstruction verified the exact original UEF
+identities and the CI-built module digest. Both original class registries
+and all original tag bytes were preserved; the appended initializer hash
+matches the CI module exactly. See code_movie_class_preview.private_assembly_verification
+in audit/feu-original-menu-evidence.json. No proprietary bytes persisted.
+The Python preview CLI now pins the independently obtained output lengths
+and SHA256 values and accepts the existing extractor's lossless FWS8
+exports (restore only the UEF signature, then require the exact UEF hash).
+This is a regression oracle for a single compiled module version; intentional
+module changes require fresh reference generation, not bypassing the pin.
+No actual Python invocation on the original private movies was performed
+here. Structural evidence is not an engine execution or native binding.
+The remaining decisive gap is the actual game UI host and native receiver;
+no additional on-disk string scan or speculative game ID is justified.
