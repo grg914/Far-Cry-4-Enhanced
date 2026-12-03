@@ -1,6 +1,6 @@
 import struct
 import unittest
-from camera_shader_audit import inventory, reflection
+from camera_shader_audit import inventory, reflection, portable_lzo1x
 
 def fixture(version=0xfffe0500, cls=2, used=2, variable=b"ProjectionMatrix", size=64):
     # Minimal synthetic RDEF table; no original shader bytecode or offsets.
@@ -42,6 +42,12 @@ class CameraAuditTests(unittest.TestCase):
             self.assertEqual(inventory([("fixture",raw)])["candidate_buffers"],[])
     def test_bad_table(self):
         with self.assertRaises(ValueError):reflection(b"\0"*4,[])
+    def test_portable_lzo(self):
+        # 4 literals followed by length-3 overlapping M2 backreference.
+        raw=bytes([21])+b"abcd"+bytes([64,0,17,0,0])
+        self.assertEqual(portable_lzo1x(raw,7),b"abcdddd")
+        for damaged,size in ((raw[:-1],7),(raw+b"x",7),(raw,6),(raw,8)):
+            with self.assertRaises(ValueError):portable_lzo1x(damaged,size)
     def test_duplicate(self):
         self.assertEqual(len(inventory([("fixture",fixture()),("fixture",fixture())])["candidate_buffers"]),1)
 

@@ -90,9 +90,80 @@ def inspect_resource(data, key):
         for item in reflection(rdefs[0],sh["bindings"]):
             yield {"resource":key,"sha256":sh["sha256"],"stage":sh["stage"],**item}
 
+def portable_lzo1x(raw, size):
+    """Bounded classic LZO1X block decoder for original FAT v9 resources.
+    No native DLL required. Reject truncated, overlong and unsupported streams.
+    Port of the in-memory algorithm used on the actual private UI handoffs;
+    no LZO versioned zero-run extension is claimed.
+    """
+    if not raw or not 0 < size <= MAX_ENTRY:
+        raise ValueError("invalid LZO bounds")
+    out=bytearray()
+    i=0
+    state=0
+    def get():
+        nonlocal i
+        if i>=len(raw):raise ValueError("truncated LZO input")
+        x=raw[i];i+=1
+        return x
+    def literal(n):
+        nonlocal i
+        if len(out)+n>size or i+n>len(raw):
+            raise ValueError("LZO literal bounds")
+        out.extend(raw[i:i+n]);i+=n
+    def extend(n):
+        while True:
+            x=get()
+            if x:return n+x
+            n+=255
+            if n>size:raise ValueError("LZO length bounds")
+    def match(q,n):
+        p=len(out)
+        if not 0<=q<p or p+n>size:raise ValueError("LZO match bounds")
+        span=p-q
+        if n<=span:
+            out.extend(out[q:q+n])
+        else:
+            # Reproduce overlapping backreferences without per-byte loops.
+            pattern=out[q:p]
+            count,tail=divmod(n,span)
+            out.extend(pattern*count)
+            out.extend(pattern[:tail])
+    if raw[0]>17:
+        n=get()-17
+        literal(n);state=min(n,4)
+    while i<len(raw):
+        t=get();p=len(out)
+        if t<16:
+            if not state:
+                literal((t or extend(15))+3);state=4
+                continue
+            next_n=t&3
+            q=p-1-(t>>2)-(get()<<2)-(2048 if state==4 else 0)
+            n=3 if state==4 else 2
+        elif t>=64:
+            next_n=t&3;q=p-1-((t>>2)&7)-(get()<<3);n=(t>>5)+1
+        elif t>=32:
+            n=((t&31) or extend(31))+2
+            v=get()|(get()<<8);q=p-1-(v>>2);next_n=v&3
+        else:
+            q=p-((t&8)<<11);n=((t&7) or extend(7))+2
+            v=get()|(get()<<8);q-=v>>2;next_n=v&3
+            if q==p:
+                if n!=3 or i!=len(raw) or p!=size:
+                    raise ValueError("invalid LZO end marker or output size")
+                return bytes(out)
+            q-=16384
+        match(q,n);literal(next_n);state=next_n
+    raise ValueError("missing LZO end marker")
+
 def archive_resources(fat):
-    # Lazy import: loose DXBC inspection uses only Python stdlib.
-    base=runpy.run_path(str(HERE/"scan_patch.py"))
+    # Preserve the faster installed liblzo2 path. Windows or environments
+    # without it can read the same original resources using stdlib only.
+    try:
+        decode=runpy.run_path(str(HERE/"scan_patch.py"))["decompress"]
+    except OSError:
+        decode=portable_lzo1x
     dat=fat.with_suffix(".dat")
     size=dat.stat().st_size
     if not 32<=fat.stat().st_size<=64*1024*1024:
@@ -108,13 +179,14 @@ def archive_resources(fat):
             if key in seen or off+length>size or x&3 not in (0,1):
                 raise ValueError("invalid FAT entry")
             seen.add(key)
-            if length>MAX_ENTRY or x>>2>MAX_ENTRY:
+            if not 0<length<=MAX_ENTRY or x>>2>MAX_ENTRY or (x&3 and not x>>2):
                 raise ValueError("oversized FAT entry; incomplete inventory")
             f.seek(off);data=f.read(length)
             if len(data)!=length:
                 raise ValueError("truncated DAT")
             if x&3:
-                data=base["decompress"](data,x>>2)
+                data=decode(data,x>>2)
+                if len(data)!=x>>2:raise ValueError("LZO decoded length mismatch")
             yield key,data
 
 def inventory(resources):
@@ -205,11 +277,11 @@ def main():
     group=p.add_mutually_exclusive_group(required=True)
     group.add_argument("--fat",type=Path)
     group.add_argument("--dxbc",type=Path,nargs="+")
-    p.add_argument("--3dmigoto-map",action="store_true",help="map historical FC4 depth/HUD shader identifiers; metadata only")
+    p.add_argument("--3dmigoto-map",dest="migoto_map",action="store_true",help="map historical FC4 depth/HUD shader identifiers; metadata only")
     args=p.parse_args()
     try:
         resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)
-        print(json.dumps(correlate_migoto(resources) if args.__dict__["3dmigoto_map"] else inventory(resources),indent=2))
+        print(json.dumps(correlate_migoto(resources) if args.migoto_map else inventory(resources),indent=2))
     except (OSError,ValueError,struct.error) as e:
         p.error(str(e))
 
