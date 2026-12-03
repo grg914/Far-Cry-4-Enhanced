@@ -499,8 +499,43 @@ O main(float4 p:SV_Position){
     c->OMSetBlendState(nullptr,nullptr,~0u);
     assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::rendered&&evaluated==17);
     checkPost(128,64);
-    setupPost();postFrame.index=4;failEval=true;
-    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==18);
+    // Split the temporal boundary from the native-style post-FX producer.
+    // Reuse existing actual-view snapshot and its independent temporal proof.
+    // These are synthetic frames, not engine evidence.
+    auto stage=[&](UINT index){
+        c->ClearState();
+        isolatedFrame.index=index;
+        isolatedEvidence.frame=isolatedEvidence.cameraFrame=isolatedEvidence.colorFrame=isolatedEvidence.depthFrame=
+            isolatedEvidence.motionFrame=isolatedEvidence.temporalFrame=isolatedEvidence.rasterProjectionFrame=index;
+        expected[0]=cached.color.Get();expected[1]=inputTargets.output.Get();expected[2]=cached.depth.Get();expected[3]=cached.motion.Get();
+        return exec.stageDuniaPostFx(isolated,isolatedFrame,actualViews,isolatedRaw,convention,camera,isolatedEvidence,postPs.Get(),true);
+    };
+    assert(stage(4).outcome==Outcome::ready&&evaluated==18&&exec.handoffPending());
+    // Wrong API may not consume a pending post-FX route.
+    assert(exec.publishHandoff(isolated,4,true,true).outcome==Outcome::api_failure&&exec.handoffPending());
+    setupPost();
+    assert(exec.publishPostFx(isolated,5,postRoute,true,true).outcome==Outcome::missing_evidence&&!exec.handoffPending());
+    checkPost(0,0);
+    assert(stage(5).outcome==Outcome::ready&&evaluated==19);
+    setupPost();
+    // An intervening native scene write is not authorized by matching ID.
+    assert(exec.publishPostFx(isolated,5,postRoute,false,true).outcome==Outcome::missing_evidence&&!exec.handoffPending());
+    checkPost(0,0);
+    assert(stage(6).outcome==Outcome::ready&&evaluated==20);
+    setupPost();
+    assert(exec.cancelHandoff(isolated)&&!exec.handoffPending());
+    assert(exec.publishPostFx(isolated,6,postRoute,true,true).outcome==Outcome::api_failure);
+    checkPost(0,0);
+    assert(stage(7).outcome==Outcome::ready&&evaluated==21);
+    setupPost();
+    assert(exec.publishPostFx(isolated,7,postRoute,true,true).outcome==Outcome::rendered&&!exec.handoffPending()&&evaluated==21);
+    assert(exec.publishPostFx(isolated,7,postRoute,true,true).outcome==Outcome::api_failure&&evaluated==21);
+    restoredPost.Reset();c->PSGetShaderResources(0,1,restoredPost.GetAddressOf());
+    assert(restoredPost.Get()==inputTargets.colorSrv.Get());
+    checkPost(128,64);
+    setupPost();postFrame.index=8;failEval=true;
+    expected[0]=postFrame.color;expected[1]=postFrame.output;expected[2]=postFrame.depth;expected[3]=postFrame.motion;
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==22);
     checkPost(0,0);failEval=false;c->ClearState();
     post=std::move(single);
     assert(isolated.shutdown().outcome==Outcome::ready);

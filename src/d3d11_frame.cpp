@@ -467,7 +467,7 @@ Reply D3DFrameExecutor::stageHandoff(Session& session,const D3DFrame& f,const D3
     return {Outcome::ready};
 }
 Reply D3DFrameExecutor::publishHandoff(Session& session,uint32_t index,bool nativeSubmitted,bool beforeHud) {
-    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session)
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||pending_.postFx)
         return {Outcome::api_failure,sl::Result::eErrorInvalidState,"handoff ownership or no pending route"};
     auto p=std::move(pending_);pending_={}; // consume once, even on rejection
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
@@ -542,7 +542,50 @@ Reply D3DFrameExecutor::publishHandoff(Session& session,uint32_t index,bool nati
     if(FAILED(device_->GetDeviceRemovedReason()))return reject(Outcome::api_failure,"handoff copy");
     return {Outcome::rendered};
 }
+Reply D3DFrameExecutor::stageDuniaPostFx(Session& session,D3DFrame f,const D3DFrameViews& views,
+    const DuniaTemporalRaw& raw,const DuniaConvention& convention,const CameraTransforms& camera,
+    const DuniaFrameEvidence& evidence,ID3D11PixelShader* producer,bool routeVerified) {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)
+        return {Outcome::api_failure,sl::Result::eErrorInvalidState,"postfx stage ownership"};
+    auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
+    if(!routeVerified||!f.safeBoundary||!f.semanticsVerified||!f.resolutionSeparated||!f.hudSeparate)
+        return reject(Outcome::missing_evidence,"postfx stage evidence");
+    if(!producer||!views.color)return reject(Outcome::invalid_resources,"postfx stage source or shader");
+    ComPtr<ID3D11Device> owner;producer->GetDevice(owner.GetAddressOf());
+    ComPtr<ID3D11Resource> source;views.color->GetResource(source.GetAddressOf());
+    ComPtr<ID3D11Texture2D> scene;TextureInfo sceneInfo,output;
+    if(!sameObject(owner.Get(),device_.Get())||!source||FAILED(source.As(&scene))||
+       !describe(scene.Get(),device_.Get(),Role::destination,sceneInfo)||
+       !describe(f.output,device_.Get(),Role::output,output)||sameObject(scene.Get(),f.output)||
+       sceneInfo.desc.Width!=evidence.renderWidth||sceneInfo.desc.Height!=evidence.renderHeight)
+        return reject(Outcome::invalid_resources,"postfx stage geometry or identity");
+    // Use existing snapshot/temporal assembly and isolated evaluation. No
+    // native target is touched, no producer is suppressed at this boundary.
+    auto r=renderDuniaSnapshot(session,f,views,raw,convention,camera,evidence);
+    if(r.outcome!=Outcome::rendered)return r;
+    pending_.session=&session;pending_.index=f.index;pending_.postFx=true;
+    pending_.nativeOutput=scene;pending_.result=f.output;pending_.shader=producer;
+    return {Outcome::ready};
+}
+Reply D3DFrameExecutor::publishPostFx(Session& session,uint32_t index,const D3DPostFxRoute& route,
+    bool nativeSceneUnchanged,bool beforeHud) {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||!pending_.postFx)
+        return {Outcome::api_failure,sl::Result::eErrorInvalidState,"postfx publication ownership"};
+    auto p=std::move(pending_);pending_={};
+    auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
+    if(index!=p.index||!session.currentEvaluatedFrame(index)||!nativeSceneUnchanged||!beforeHud||
+       !sameObject(p.shader.Get(),route.producer))
+        return reject(Outcome::missing_evidence,"postfx deferred provenance");
+    D3DFrame f{};f.index=index;f.color=p.nativeOutput.Get();f.output=p.result.Get();
+    f.safeBoundary=f.semanticsVerified=f.resolutionSeparated=f.hudSeparate=true;
+    // Current bindings and all route attestations are revalidated by the same
+    // path as immediate publication; never evaluate or tag a second time.
+    return renderPostFxImpl(session,f,route,true);
+}
 Reply D3DFrameExecutor::renderPostFx(Session& session,const D3DFrame& f,const D3DPostFxRoute& route) {
+    return renderPostFxImpl(session,f,route,false);
+}
+Reply D3DFrameExecutor::renderPostFxImpl(Session& session,const D3DFrame& f,const D3DPostFxRoute& route,bool alreadyEvaluated) {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)
         return {Outcome::api_failure,sl::Result::eErrorInvalidState,"postfx ownership or pending handoff"};
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
@@ -656,8 +699,10 @@ Reply D3DFrameExecutor::renderPostFx(Session& session,const D3DFrame& f,const D3
     if(sideEffects)return reject(Outcome::missing_evidence,"postfx side effects");
     // Evaluation occurs in the existing isolated state scope. A failure
     // does not execute the post-FX draw and never writes these MRTs.
-    auto result=renderImpl(session,f,nullptr);
-    if(result.outcome!=Outcome::rendered)return result;
+    if(!alreadyEvaluated){
+        auto result=renderImpl(session,f,nullptr);
+        if(result.outcome!=Outcome::rendered)return result;
+    }
     if(!session.currentEvaluatedFrame(f.index)||FAILED(device_->GetDeviceRemovedReason()))
         return reject(Outcome::api_failure,"postfx evaluation state");
     auto* replacement=route.reconstructed;context_->PSSetShaderResources(0,1,&replacement);

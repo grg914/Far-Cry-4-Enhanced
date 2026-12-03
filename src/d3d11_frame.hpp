@@ -137,12 +137,14 @@ class D3DFrameExecutor {
         Session* session{};
         uint32_t index{};
         UINT slot{};
+        bool postFx{};
         ComPtr<ID3D11Texture2D> result,nativeOutput,destination;
         ComPtr<ID3D11PixelShader> shader;
     } pending_;
     bool save() noexcept;
     void restore() noexcept;
     Reply renderImpl(Session&,const D3DFrame&,ID3D11Texture2D* destination);
+    Reply renderPostFxImpl(Session&,const D3DFrame&,const D3DPostFxRoute&,bool alreadyEvaluated);
     Reply assembleDunia(Session&,D3DFrame&,const DuniaTemporalRaw&,const DuniaConvention&,
         const CameraTransforms&,const DuniaFrameEvidence&);
 public:
@@ -165,6 +167,18 @@ public:
     // means draw submitted, not GPU completion. On rejection before draw use
     // native path; never publish private MRTs after a failed evaluation.
     Reply renderPostFx(Session&,const D3DFrame&,const D3DPostFxRoute&);
+    // Evaluate at a verified temporal boundary using actual engine views.
+    // Retain original scene identity and isolated output, not a copy of native
+    // scene for later publication. The native passes must still run.
+    // The host must prove that views.color is the same image/encoding consumed
+    // by the eventual post-FX t0; no inferred equivalence between textures.
+    Reply stageDuniaPostFx(Session&,D3DFrame,const D3DFrameViews&,const DuniaTemporalRaw&,const DuniaConvention&,
+        const CameraTransforms&,const DuniaFrameEvidence&,ID3D11PixelShader* producer,bool routeVerified);
+    // Single-use, same-frame consumption. Host must prove original scene
+    // provenance unchanged (no intervening conflicting writes) and safe
+    // pre-HUD boundary. Cancel at Present/resize/shutdown if not consumed.
+    // Only rendered means the original producer Draw was submitted.
+    Reply publishPostFx(Session&,uint32_t frame,const D3DPostFxRoute&,bool nativeSceneUnchanged,bool beforeHud);
 
     // Isolated output only, using real engine views and independently verified
     // evidence. No publication, even on success. Caller must run native path.
