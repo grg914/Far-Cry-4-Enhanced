@@ -25,6 +25,7 @@ local specs = {
   {key="blood", label="Blood Size Splatter x3", group="Modules (redemarrage)", default="off", values={"off","on"}, min=0, max=0},
   {key="e3_lighting", label="Golden Path - E3 Lighting", group="Modules (redemarrage)", default="off", values={"off","on"}, min=0, max=0},
   {key="vibrant_water", label="Golden Path - Vibrant Water", group="Modules (redemarrage)", default="off", values={"off","on"}, min=0, max=0},
+  {key="dof_remover", label="Golden Path - DOF Remover (module)", group="Modules (redemarrage)", default="off", values={"off","on"}, min=0, max=0},
   {key="ads_mode", label="Sensibilite ADS (projet, inactive)", group="Commandes", default="preserve", values={"preserve","custom"}, min=0, max=0},
   {key="ads_scale_pct", label="Multiplicateur visee ADS (%)", group="Commandes", default=100, values=nil, min=25, max=200},
 }

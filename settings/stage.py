@@ -68,7 +68,7 @@ def plan(s):
         'camera':camera_plan(s),
         'input':{'ads_multiplier_request':s['ads_scale_pct']/100 if s['ads_mode']=='custom' else None,'engine_application_verified':False},
         'native_builder_flags': [v for k,v in [('improved_graphics','--graphics'),('weapons','--weapons'),('blood','--blood')] if s[k]=='on'],
-        'golden_packages':[v for k,v in [('e3_lighting','E3 2014 Lighting.a3'),('vibrant_water','vibrantwater.a3')] if s[k]=='on'],
+        'golden_packages':[v for k,v in [('e3_lighting','E3 2014 Lighting.a3'),('vibrant_water','vibrantwater.a3'),('dof_remover','DOF Remover FC4.a3')] if s[k]=='on'],
         'notes':'Archive modules require rebuild, conflict validation and restart. No automatic installation. DLSS/HDR/Reflex remain disabled; FPS is opt-in at diagnostic launch only.'}
 
 ULTRA_FIELDS=('GeometryQuality','TerrainQuality','VegetationQuality','WaterQuality','EnvironmentQuality','PostFxQuality')

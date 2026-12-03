@@ -245,6 +245,16 @@
     "label": "Golden Path - Vibrant Water",
     "group": "Modules (redemarrage)"
   },
+  "dof_remover": {
+    "type": "enum",
+    "default": "off",
+    "values": [
+      "off",
+      "on"
+    ],
+    "label": "Golden Path - DOF Remover (module)",
+    "group": "Modules (redemarrage)"
+  },
   "ads_mode": {
     "type": "enum",
     "default": "preserve",
