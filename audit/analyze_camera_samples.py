@@ -37,6 +37,57 @@ def full_camera_leads(full,projection,orientation):
     return {"view_inverse_error":residual,"view_projection_relative_error":error/scale,
             "affine_inverse_error":affine,"matrix_chain_consistent":max(residual,error/scale,affine)<=1e-4,
             "inverse_view_position_candidate":inv[3][:3],"position_verified":False,"jitter_verified":False}
+def combined_projection_leads(full,projection,viewrot,viewport,orientation,used_mask):
+    """Separate matrix-derived projection candidates, not actual raster evidence.
+
+    Extract only the first three rows using the orthonormal view basis,
+    avoiding cancellation between large world-space translations. The
+    fourth row is checked independently against the declared projection.
+    Reject changed FOV/depth coefficients and nonperspective transforms.
+    Reflection USED is reported, never interpreted as SV_Position use.
+    """
+    if not full or projection is None or len(viewport)!=6 or viewport[:2]!=[0,0] or viewport[4:]!=[0,1] or min(viewport[2:4])<64:return []
+    field=full.get("_ViewMatrix",{})
+    view=field.get("values")
+    if view is None:return []
+    if orientation=="column_vector":view,projection=transpose(view),transpose(projection)
+    if any(not math.isfinite(x) or abs(x)>1e8 for m in (view,projection) for row in m for x in row):return []
+    if max(abs(view[i][3]) for i in range(3))>1e-6 or abs(view[3][3]-1)>1e-6:return []
+    rot=[row[:3] for row in view[:3]]
+    residual=max(abs(sum(rot[k][i]*rot[k][j] for k in range(3))-(i==j)) for i in range(3) for j in range(3))
+    a,b,c=rot
+    det=a[0]*(b[1]*c[2]-b[2]*c[1])-a[1]*(b[0]*c[2]-b[2]*c[0])+a[2]*(b[0]*c[1]-b[1]*c[0])
+    if residual>1e-5 or abs(det-1)>1e-5:return []
+    baseline=candidate(projection,viewport)
+    if not baseline or not baseline["viewport_aspect_matches"]:return []
+    combined=full.get("_ViewProjectionMatrix",{})
+    result=[]
+    for name,m,used,translated in (
+        ("_ViewProjectionMatrix",combined.get("values"),combined.get("declared_used"),True),
+        ("_ViewRotProjectionMatrix",viewrot,None if used_mask is None else bool(used_mask&4),False)):
+        if m is None:continue
+        if orientation=="column_vector":m=transpose(m)
+        if any(not math.isfinite(x) or abs(x)>1e8 for row in m for x in row):continue
+        q=[[sum(rot[k][i]*m[k][j] for k in range(3)) for j in range(4)] for i in range(3)]
+        # Relative tolerance for homogeneous perspective coefficients, absolute
+        # tolerance for zero terms. Only row 2 X/Y may differ (center offset).
+        if any(not math.isclose(q[i][j],projection[i][j],rel_tol=1e-5,abs_tol=1e-6)
+               for i in range(3) for j in range(4) if not (i==2 and j<2)):continue
+        # Reconstruct the translation row forward, rather than subtracting
+        # large positions and mistaking cancellation noise for jitter.
+        expected=[projection[3][j]+(sum(view[3][k]*q[k][j] for k in range(3)) if translated else 0.) for j in range(4)]
+        if any(not math.isclose(m[3][j],expected[j],rel_tol=1e-5,abs_tol=1e-5) for j in range(4)):continue
+        sign=baseline["view_z_sign_candidate"]
+        offset=[sign*q[2][0]*viewport[2]/2,-sign*q[2][1]*viewport[3]/2]
+        delta=[x-y for x,y in zip(offset,baseline["center_offset_pixels_candidate"])]
+        result.append({"field":name,"declared_used":used,"view_declared_used":field.get("declared_used"),
+            "projection_declared_used":None if used_mask is None else bool(used_mask&1),
+            "center_offset_pixels_candidate":offset,"relative_to_declared_projection_pixels":delta,
+            "within_half_pixel_candidate":max(map(abs,offset))<=.5001,
+            "rotation_orthonormal_error":residual,"actual_raster_projection_verified":False,
+            "jitter_verified":False})
+    return result
+
 def reprojection_from_horizontal_fov(sample,extent):
     """Hypothesis derived from FC4's real v0.53 sample, not an engine setter.
     Column-major fields are already decoded to row-vector mathematical form.
@@ -269,7 +320,10 @@ def analyze_camera_inventory(path,analysis):
         present=number(r[40],0,8191) if header==PARTIAL_COLUMNS else (8191 if full_layout else 0)
         full=decode_full(state==3,full_layout,full_mask,r[39] if header in (FULL_COLUMNS,PARTIAL_COLUMNS) else '',present)
         for h in hypotheses:
-            if full:h['full_camera_lead']=full_camera_leads(full,matrix,h['orientation'])
+            if full:
+                h['full_camera_lead']=full_camera_leads(full,matrix,h['orientation'])
+                if selection==0 and vp_count==1:
+                    h['combined_projection_leads']=combined_projection_leads(full,matrix,decoded.get('view_rotation_projection'),vp,h['orientation'],used_mask)
             if residual is not None and residual<=1e-4 and 'view_rotation_projection' in decoded:
                 h['rotation_lead']=rotation_lead(decoded['inverse_projection'],decoded['view_rotation_projection'],h['orientation'])
         matrices.append(decoded)

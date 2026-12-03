@@ -3,3 +3,16 @@ The existing real FC4 sample from 91ae2cd5 has unused jitter/matrix fields. Do n
 applyProjectionJitter produces a centered finite perspective raster matrix for an explicit pixel offset; it does not apply it to any live shader or engine. The CPU test checks LH/RH and multiple view distances; a future engine integration must verify real scene raster use and motion consistency, not simply call the helper or feed Halton to Streamline. Zero measured jitter can be diagnosed, not evidence of a useful temporal sampling sequence.
 Deferred publication now admits equal render/output dimensions only when the prepared Session is DLAA. Native pass and distinct source/output/destination identities, shader, view, output masks, same frame, state isolation and all previous gates stay intact. WARP test exercises actual GPU copy with mocked DLSS API, no RTX inference.
 No change to game startup or menu. No live DLAA, DLSS, Reflex or ADS activation. CI117 (previous commit) fully green; new CI pending.
+## Combined projection candidates from existing real capture
+CI166 status checked before this change. The offline analyzer now separates
+projection inferred from _ViewProjectionMatrix and _ViewRotProjectionMatrix
+using the independently captured view rotation. It checks orthonormality,
+handedness, perspective coefficients, and the translation row in the forward
+direction (avoids subtracting large world positions to infer jitter).
+Report center offset and difference from declared projection in render pixels,
+with separate RDEF USED flags. No inferred actual raster use. The v0.53
+real focused sample has a reconstructed _ViewProjectionMatrix center offset
+approximately [-0.00002330, +0.00001707] pixels at 2560x1440, but the field
+is not marked USED. This supports a centered matrix candidate, not absence
+of jitter in geometry rendering. Synthetic offset, wrong FOV, translation,
+rotation, row/column and real-v0.53 regression tests. No new GPU hooks.

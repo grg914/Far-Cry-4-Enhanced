@@ -172,6 +172,44 @@ class CameraSamplesTests(unittest.TestCase):
         self.assertIsNone(full_camera_leads(values,[[0.]*4]*4,"row_vector"))
         with self.assertRaises(ValueError):decode_full(True,1,1<<12,raw,1<<11)
         with self.assertRaises(ValueError):decode_full(True,1,0,raw[:-1]+"1",1<<11)
+    def test_combined_projection_leads(self):
+        from analyze_camera_samples import combined_projection_leads,product,transpose
+        p=[[1.125,0,0,0],[0,2,0,0],[0,0,100/99,1],[0,0,-100/99,0]]
+        view=[[0,1,0,0],[-1,0,0,0],[0,0,1,0],[10000,-20000,30000,1]]
+        rot=[r[:] for r in view];rot[3]=[0,0,0,1]
+        q=[r[:] for r in p];q[2][0]=.00625;q[2][1]=-.005
+        full={"_ViewMatrix":{"values":view,"declared_used":False},
+              "_ViewProjectionMatrix":{"values":product(view,q),"declared_used":True}}
+        vp=[0,0,160,90,0,1]
+        leads=combined_projection_leads(full,p,product(rot,q),vp,"row_vector",4)
+        self.assertEqual(len(leads),2)
+        for lead in leads:
+            self.assertAlmostEqual(lead["center_offset_pixels_candidate"][0],.5)
+            self.assertAlmostEqual(lead["center_offset_pixels_candidate"][1],.225)
+            self.assertTrue(lead["declared_used"])
+            self.assertFalse(lead["projection_declared_used"])
+            self.assertFalse(lead["jitter_verified"])
+        col={k:{**v,"values":transpose(v["values"])} for k,v in full.items()}
+        self.assertEqual(combined_projection_leads(col,transpose(p),transpose(product(rot,q)),vp,"column_vector",4),leads)
+        wrong=[r[:] for r in q];wrong[0][0]*=1.01
+        self.assertEqual(combined_projection_leads({"_ViewMatrix":full["_ViewMatrix"]},p,product(rot,wrong),vp,"row_vector",4),[])
+        full["_ViewProjectionMatrix"]["values"][3][0]+=100
+        self.assertEqual(len(combined_projection_leads(full,p,None,vp,"row_vector",4)),0)
+        view[0][0]=.1
+        self.assertEqual(combined_projection_leads(full,p,product(rot,q),vp,"row_vector",4),[])
+    def test_real_v053_combined_projection(self):
+        import json
+        from analyze_camera_samples import decode_full,decode_matrix,combined_projection_leads
+        source=json.loads(Path(__file__).with_name("dunia-v053-focused.json").read_text())
+        c=source["camera"]
+        full=decode_full(True,1,c["full_used_mask"],c["full_hex"],c["full_present_mask"])
+        leads=combined_projection_leads(full,decode_matrix(c["projection_hex"],3),None,
+            [0,0,*source["extent"],0,1],"row_vector",None)
+        self.assertEqual(len(leads),1)
+        self.assertEqual(leads[0]["field"],"_ViewProjectionMatrix")
+        self.assertLess(max(map(abs,leads[0]["center_offset_pixels_candidate"])),.0001)
+        self.assertFalse(leads[0]["declared_used"])
+        self.assertFalse(leads[0]["actual_raster_projection_verified"])
     def test_real_v053_reprojection(self):
         import json,struct
         from analyze_camera_samples import decode_matrix,decode_full,compare_reprojection_samples
