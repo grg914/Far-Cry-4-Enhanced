@@ -161,3 +161,13 @@ Mismatch keeps pending changes and does not overwrite the newer request.
 Tests cover simulated intervening write, actual mismatch and stopped runtime.
 Mode comparison does not identify a lifetime or detect ABA; the host must
 still close the menu before teardown/replacement and serialize controller calls.
+
+Revision-aware preference contract: FC4ReadFpsPreference and
+FC4CompareFpsPreference expose a monotonically increasing 64-bit revision
+under adoptionMutex. Every actual preference change (including legacy
+setters) and successful Present-hook attachment advances it; no-op does not.
+No wrap or reuse during a loaded DLL lifetime. FpsMenuSession now compares
+revision even on no-op Apply, rejects ABA and stale attachments, and receives
+the applied snapshot atomically. WARP exercises off/on ABA and stop/reattach.
+The host still owns the DLL lifetime and menu provenance. No persistent writes
+or native engine callback registration introduced.

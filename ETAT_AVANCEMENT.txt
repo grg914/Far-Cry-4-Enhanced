@@ -1,3 +1,6 @@
+ADDENDUM PRIORITAIRE — révision FPS anti-ABA
+CI143/144 4/4 chacune confirmées. Nouveaux exports FC4ReadFpsPreference et FC4CompareFpsPreference: révision UINT64 protégée adoptionMutex, incrément changement réel (legacy compris) et attach Present réussi, pas de wrap ni reset à stop. Contrôleur compare révision même no-op, snapshot retour atomique. WARP ABA réel + stop/reattach, tests portables stale/retry/no-op. Scope DLL chargée; host doit conserver module et provenance. Aucune persistance ni receiver Dunia. CI suivante à vérifier. Aucun test matériel.
+ 
 ADDENDUM — contrôle concurrence FPS
 CI143 gate success au relevé, autres jobs en cours. Ajout FC4CompareRequestFpsOverlayMode(expected,desired) CAS sous adoptionMutex, retour ERROR_REVISION_MISMATCH sans write. Contrôleur FPS utilise CAS après lecture baseline, simulation concurrent writer en test portable et mismatch réel WARP, arrêt/invalide rejetés. Évite TOCTOU check/write. Ne prouve pas identité session ou ABA; host doit fermer menu avant stop/remplacement. Nouveau CI à vérifier. Aucun changement jeu ni hardware, aucune persistence.
  

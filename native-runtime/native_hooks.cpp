@@ -90,6 +90,14 @@ bool spatialEnabled{},spatialArmed{};
 UINT64 spatialDrawsBeforeCapture{};
 // UI threads publish a preference only; all overlay/D3D state is render-owned.
 std::atomic<UINT> fpsRequested{FC4FpsOff};
+// Protected by adoptionMutex. Never reset on stop; no wrap/reuse.
+UINT64 fpsRevision=0;
+constexpr UINT64 maxFpsRevision=~UINT64{0};
+HRESULT setFpsLocked(UINT mode) noexcept {
+    if(mode==fpsRequested.load())return S_OK;
+    if(fpsRevision==maxFpsRevision)return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
+    ++fpsRevision;fpsRequested.store(mode);return S_OK;
+}
 UINT fpsApplied=FC4FpsOff;
 constexpr UINT64 fpsStatus(UINT mode,HRESULT result) noexcept {
     return (static_cast<UINT64>(mode)<<32)|static_cast<UINT>(result);
@@ -925,7 +933,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     return hr;
 }
 bool installPresent() noexcept {
-    if((!presentSink&&!presentationOnly)||!watchedChain||presentAttempted||installed>=targets.size())return false;
+    if((!presentSink&&!presentationOnly)||!watchedChain||presentAttempted||installed>=targets.size()||fpsRevision==maxFpsRevision)return false;
     presentAttempted=true;
     auto v=*reinterpret_cast<void***>(watchedChain.Get());
     auto target=v[8]; // IDXGISwapChain::Present
@@ -935,7 +943,7 @@ bool installPresent() noexcept {
         if(MH_RemoveHook(target)==MH_OK)--installed;
         return false;
     }
-    presentWatching=true;return true;
+    ++fpsRevision;presentWatching=true;return true;
 }
 BOOL adoptChain(IDXGISwapChain* chain) noexcept {
     if(!active.load()||!chain)return FALSE;
@@ -1018,14 +1026,30 @@ extern "C" HRESULT WINAPI FC4RequestFpsOverlayMode(UINT mode) noexcept {
     if(mode>FC4FpsDiagnosticFrameTime)return E_INVALIDARG;
     std::lock_guard<std::mutex> lock(adoptionMutex);
     if(!active.load()||!presentWatching.load())return E_UNEXPECTED;
-    fpsRequested.store(mode);
-    return S_OK;
+    return setFpsLocked(mode);
 }
 extern "C" HRESULT WINAPI FC4CompareRequestFpsOverlayMode(UINT expected,UINT desired) noexcept {
     if(expected>FC4FpsDiagnosticFrameTime||desired>FC4FpsDiagnosticFrameTime)return E_INVALIDARG;
     std::lock_guard<std::mutex> lock(adoptionMutex);
     if(!active.load()||!presentWatching.load())return E_UNEXPECTED;
-    return fpsRequested.compare_exchange_strong(expected,desired)?S_OK:HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+    if(fpsRequested.load()!=expected)return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+    return setFpsLocked(desired);
+}
+extern "C" HRESULT WINAPI FC4ReadFpsPreference(FC4FpsPreference* out) noexcept {
+    if(!out)return E_POINTER;
+    std::lock_guard<std::mutex> lock(adoptionMutex);
+    if(!active.load()||!presentWatching.load())return E_UNEXPECTED;
+    *out={fpsRevision,fpsRequested.load()};return S_OK;
+}
+extern "C" HRESULT WINAPI FC4CompareFpsPreference(UINT64 expectedRevision,UINT desired,FC4FpsPreference* out) noexcept {
+    if(!out)return E_POINTER;
+    if(desired>FC4FpsDiagnosticFrameTime||!expectedRevision)return E_INVALIDARG;
+    std::lock_guard<std::mutex> lock(adoptionMutex);
+    if(!active.load()||!presentWatching.load())return E_UNEXPECTED;
+    if(fpsRevision!=expectedRevision)return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+    const auto hr=setFpsLocked(desired);
+    if(hr==S_OK)*out={fpsRevision,fpsRequested.load()};
+    return hr;
 }
 extern "C" HRESULT WINAPI FC4ReadFpsOverlayState(FC4FpsOverlayState* out) noexcept {
     if(!out)return E_POINTER;

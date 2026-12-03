@@ -6,17 +6,17 @@
 namespace fc4native {
 // Isolated controller for a single Enhanced-owned FPS row. Host must prove
 // menu provenance and allocate the row/value mapping; none are game constants.
-// Host serializes controller calls; backend compareRequest must compare/update
-// atomically with respect to other preference writers. The host must close the
-// menu before runtime teardown/replacement and keep callbacks alive until close().
+// Host serializes controller calls and keeps callback/module lifetime valid.
+// Revision is unique within the loaded backend lifetime, including reattach.
 class FpsMenuSession {
 public:
     struct Mapping {std::uint32_t index,offValue,fpsValue;};
     enum class Result {ok,closed,busy,invalid,unsupported,stale,backendFailure};
+    struct Snapshot {std::uint64_t revision;std::uint32_t mode;};
     struct Backend {
         void* context{};
-        bool (*read)(void*,std::uint32_t&) noexcept{};
-        Result (*compareRequest)(void*,std::uint32_t,std::uint32_t) noexcept{};
+        bool (*read)(void*,Snapshot&) noexcept{};
+        Result (*compareRequest)(void*,std::uint64_t,std::uint32_t,Snapshot&) noexcept{};
     };
     struct View {std::uint32_t index,value;bool dirty;};
     FpsMenuSession()=default;
@@ -25,10 +25,10 @@ public:
     Result open(Mapping map,Backend backend) noexcept {
         if(open_)return Result::busy;
         if(map.offValue==map.fpsValue||!backend.read||!backend.compareRequest)return Result::invalid;
-        std::uint32_t mode{};
-        if(!backend.read(backend.context,mode))return Result::backendFailure;
-        if(mode>1)return Result::unsupported; // no diagnostic frametime or fictitious latency
-        map_=map;backend_=backend;baseline_=pending_=mode;open_=true;
+        Snapshot initial{};
+        if(!backend.read(backend.context,initial)||!initial.revision)return Result::backendFailure;
+        if(initial.mode>1)return Result::unsupported; // no diagnostic frametime or fictitious latency
+        map_=map;backend_=backend;baseline_=pending_=initial.mode;revision_=initial.revision;open_=true;
         return Result::ok;
     }
     Result view(View& out) const noexcept {
@@ -60,16 +60,17 @@ public:
         if(!decimal(payload.substr(0,separator),index)||
            !decimal(payload.substr(separator+1),value)||index!=map_.index||
            !decode(value,mode)||mode!=pending_)return Result::invalid;
-        std::uint32_t current{};
-        if(!backend_.read(backend_.context,current))return Result::backendFailure;
-        if(current!=baseline_)return Result::stale;
-        if(mode==baseline_)return Result::ok;
-        const auto result=backend_.compareRequest(backend_.context,baseline_,mode);
+        // Even a no-op checks the exact revision; a read then compare by
+        // mode alone cannot reject ABA or a replaced runtime.
+        Snapshot applied{};
+        const auto result=backend_.compareRequest(backend_.context,revision_,mode,applied);
         if(result!=Result::ok)return result==Result::stale?result:Result::backendFailure;
-        baseline_=mode;return Result::ok;
+        if(applied.mode!=mode||applied.revision<revision_||
+           (mode!=baseline_&&applied.revision==revision_))return Result::backendFailure;
+        revision_=applied.revision;baseline_=mode;return Result::ok;
     }
     void close() noexcept {
-        open_=false;backend_={};map_={};baseline_=pending_=0;
+        open_=false;backend_={};map_={};baseline_=pending_=0;revision_=0;
     }
 private:
     static bool decimal(std::string_view text,std::uint32_t& out) noexcept {
@@ -85,6 +86,7 @@ private:
     }
     Mapping map_{};Backend backend_{};
     std::uint32_t baseline_{},pending_{};
+    std::uint64_t revision_{};
     bool open_{};
 };
 }

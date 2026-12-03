@@ -7,15 +7,16 @@
 using Microsoft::WRL::ComPtr;
 void WINAPI discard(const FC4Observation*) noexcept {}
 void WINAPI afterPresent() noexcept {}
-static bool readMenuFps(void*,std::uint32_t& mode) noexcept {
-    FC4FpsOverlayState state{};
-    if(FC4ReadFpsOverlayState(&state)!=S_OK)return false;
-    mode=state.requestedMode;return true;
+static bool readMenuFps(void*,fc4native::FpsMenuSession::Snapshot& snap) noexcept {
+    FC4FpsPreference state{};
+    if(FC4ReadFpsPreference(&state)!=S_OK)return false;
+    snap={state.revision,state.mode};return true;
 }
-static fc4native::FpsMenuSession::Result requestMenuFps(void*,std::uint32_t expected,std::uint32_t mode) noexcept {
+static fc4native::FpsMenuSession::Result requestMenuFps(void*,std::uint64_t expected,std::uint32_t mode,fc4native::FpsMenuSession::Snapshot& snap) noexcept {
     using R=fc4native::FpsMenuSession::Result;
-    const auto hr=FC4CompareRequestFpsOverlayMode(expected,mode);
-    if(hr==S_OK)return R::ok;
+    FC4FpsPreference applied{};
+    const auto hr=FC4CompareFpsPreference(expected,mode,&applied);
+    if(hr==S_OK){snap={applied.revision,applied.mode};return R::ok;}
     if(hr==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH))return R::stale;
     return R::backendFailure;
 }
@@ -62,6 +63,14 @@ int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool m
        FC4CompareRequestFpsOverlayMode(3,0)!=E_INVALIDARG||
        FC4CompareRequestFpsOverlayMode(FC4FpsOff,FC4FpsDiagnosticFrameTime)!=HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)||
        FC4ReadFpsOverlayState(&state)!=S_OK||state.requestedMode!=FC4FpsOnly)return 9;
+    FC4FpsPreference pref{},changed{};
+    if(FC4ReadFpsPreference(&pref)!=S_OK||
+       FC4RequestFpsOverlayMode(FC4FpsOff)!=S_OK||
+       FC4RequestFpsOverlayMode(FC4FpsOnly)!=S_OK||
+       FC4CompareFpsPreference(pref.revision,FC4FpsOff,&changed)!=HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)||
+       FC4ReadFpsPreference(&changed)!=S_OK||changed.mode!=FC4FpsOnly||changed.revision<=pref.revision)return 24;
+    pref=changed;
+    if(FC4CompareFpsPreference(pref.revision,FC4FpsOnly,&changed)!=S_OK||changed.revision!=pref.revision)return 25;
     if(chain->Present(0,DXGI_PRESENT_TEST)!=S_OK||
        FC4ReadFpsOverlayState(&state)!=S_OK||state.lastDrawAndPresent!=E_PENDING)return 10;
     if(chain->Present(0,0)!=S_OK||FC4ReadFpsOverlayState(&state)!=S_OK||
@@ -91,6 +100,8 @@ int main(int argc,char** argv){
     if(FAILED(D3D11CreateDeviceAndSwapChain(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
         D3D11_SDK_VERSION,&desc,chain.GetAddressOf(),d.GetAddressOf(),nullptr,c.GetAddressOf())))return 2;
     const int result=exercise(d.Get(),c.Get(),chain.Get(),minimal);
+    FC4FpsPreference old{};
+    if(!result&&FC4ReadFpsPreference(&old)!=S_OK)return 26;
     c->ClearState();
     if(!FC4Stop())return 15;
     FC4FpsOverlayState state{};
@@ -103,6 +114,14 @@ int main(int argc,char** argv){
         FC4ShaderStats stats{};
         const bool readable=FC4ReadShaderStats(&stats)!=FALSE;
         if(!FC4Stop()||!readable)return 23;
+    }
+    if(!result){
+        if(!FC4StartPresentationOnly(d.Get(),c.Get(),chain.Get()))return 27;
+        FC4FpsPreference next{};
+        const bool ok=FC4ReadFpsPreference(&next)==S_OK&&next.revision>old.revision&&
+            FC4CompareFpsPreference(old.revision,FC4FpsOnly,&next)==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)&&
+            FC4ReadFpsPreference(&next)==S_OK&&next.mode==FC4FpsOff;
+        if(!FC4Stop()||!ok)return 28;
     }
     chain.Reset();DestroyWindow(window);
     return result;

@@ -74,6 +74,12 @@ extern "C" FC4_API HRESULT WINAPI FC4RequestFpsOverlayMode(UINT mode) noexcept;
 // ERROR_REVISION_MISMATCH means no write. Does not establish session identity or
 // detect ABA; host must close menu before stopping/replacing its runtime.
 extern "C" FC4_API HRESULT WINAPI FC4CompareRequestFpsOverlayMode(UINT expected,UINT desired) noexcept;
+// Versioned snapshot: changes and successful Present-hook attachments each
+// advance revision. No ABA across a loaded DLL lifetime, including reattach.
+// No-op compare succeeds without advancing revision. Output only on success.
+struct FC4FpsPreference {UINT64 revision;UINT mode;};
+extern "C" FC4_API HRESULT WINAPI FC4ReadFpsPreference(FC4FpsPreference*) noexcept;
+extern "C" FC4_API HRESULT WINAPI FC4CompareFpsPreference(UINT64 expectedRevision,UINT desired,FC4FpsPreference*) noexcept;
 // Last eligible Present only; may be stale if the chain/thread becomes ineligible.
 // Does not guarantee display visibility. No D3D calls on the querying thread.
 extern "C" FC4_API HRESULT WINAPI FC4ReadFpsOverlayState(FC4FpsOverlayState*) noexcept;
