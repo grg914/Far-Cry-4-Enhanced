@@ -1,5 +1,6 @@
 """Offline staging only. No game writes, native installer execution or network."""
 import argparse, json, pathlib, shutil, tempfile, xml.etree.ElementTree as ET, re, hashlib
+from xml.parsers import expat
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 SCHEMA=json.loads((ROOT/'settings/schema.json').read_text())
 def defaults(): return {k:v['default'] for k,v in SCHEMA.items()}
@@ -119,6 +120,70 @@ def profile_nodes(raw):
     if len(qualities)!=1: raise ValueError('ambiguous or unknown quality')
     return tree,r,qualities[0]
 
+# Only the two previously validated XML elements may be changed. Expat
+# supplies actual byte offsets, not regex guesses at the element path.
+# The bounded lexical scan is confined to the selected start tags.
+_PROFILE_PATHS=(('GamerProfile','RenderProfile'),('GamerProfile','RenderProfile','CustomQuality','quality'))
+_XML_ATTR=re.compile(rb"""[ \t\r\n]+([^ \t\r\n=/>]+)[ \t\r\n]*=[ \t\r\n]*(["'])(.*?)\2""",re.S)
+_XML_END=re.compile(rb'[ \t\r\n]*(?:/?>)')
+
+def _edit_profile_bytes(raw,changes,expected_tree):
+    edits=[];stack=[];seen=set()
+    parser=expat.ParserCreate(namespace_separator='}')
+    def start(name,attrs):
+        stack.append(name)
+        path=tuple(stack)
+        if path not in _PROFILE_PATHS:return
+        if path in seen:raise ValueError('ambiguous profile edit path')
+        seen.add(path)
+        fields=changes[_PROFILE_PATHS.index(path)]
+        if not fields:return
+        pos=parser.CurrentByteIndex
+        prefix=b'<'+path[-1].encode('ascii')
+        if raw[pos:pos+len(prefix)]!=prefix:raise ValueError('unsupported profile start tag')
+        pos+=len(prefix)
+        found=set()
+        while True:
+            end=_XML_END.match(raw,pos)
+            if end:
+                missing=set(fields)-found
+                # Quality=custom is the sole existing policy that may add
+                # an attribute. All other requested fields must already exist.
+                if missing:
+                    if path!=_PROFILE_PATHS[0] or missing!={'Quality'} or 'Quality' in attrs:
+                        raise ValueError('unmapped profile attribute')
+                    edits.append((pos,pos,b' Quality="custom"'))
+                break
+            m=_XML_ATTR.match(raw,pos)
+            if not m:raise ValueError('unsupported profile attribute syntax')
+            key=m.group(1)
+            # Requested values are fixed ASCII schema values, not XML text
+            # supplied by an arbitrary caller.
+            for field,value in fields.items():
+                if key==field.encode('ascii'):
+                    if field in found or field not in attrs:raise ValueError('ambiguous profile attribute')
+                    if not re.fullmatch(r'[A-Za-z0-9.]+',value):raise ValueError('unsupported profile value')
+                    edits.append((m.start(3),m.end(3),value.encode('ascii')))
+                    found.add(field)
+            pos=m.end()
+    def end(name):
+        if not stack or stack.pop()!=name:raise ValueError('invalid profile path')
+    parser.StartElementHandler=start
+    parser.EndElementHandler=end
+    try:parser.Parse(raw,True)
+    except expat.ExpatError as exc:raise ValueError('unsupported profile encoding or structure') from exc
+    if seen!=set(_PROFILE_PATHS):raise ValueError('unmapped profile elements')
+    # Apply from the end, so offsets remain valid and all other bytes survive.
+    out=raw
+    for first,last,value in sorted(edits,reverse=True):
+        out=out[:first]+value+out[last:]
+    actual,_,_=profile_nodes(out)
+    # Independent semantic verification of the entire edited document against
+    # the previously validated tree, including all unrelated elements.
+    if ET.tostring(actual,encoding='utf-8')!=ET.tostring(expected_tree,encoding='utf-8'):
+        raise ValueError('profile edit verification failed')
+    return out
+
 def transform_profile(s,raw):
     s=validate_settings(s)
     tree,r,q=profile_nodes(raw)
@@ -147,7 +212,9 @@ def transform_profile(s,raw):
         'engine_application_verified':False}
     changed=r.attrib!=before_render or q.attrib!=before_quality
     report['profile_bytes_changed']=changed
-    return (ET.tostring(tree,encoding='utf-8') if changed else raw),report
+    report['profile_write_strategy']='targeted_attribute_bytes' if changed else 'unchanged'
+    changes=[{k:v['after'] for k,v in report['profile_edits'][group].items()} for group in ('render_profile','custom_quality')]
+    return (_edit_profile_bytes(raw,changes,tree) if changed else raw),report
 
 def stage(s,profile,out):
     s=validate_settings(s)

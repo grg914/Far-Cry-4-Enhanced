@@ -13,6 +13,7 @@ class ApplyTests(unittest.TestCase):
             result=a.apply(p,parse("fov_mode=custom\nfov_scale_pct=175\nlighting_quality=ultrahigh"),r,ask=lambda _:"y")
             self.assertIn(b'FOVScaleFactor="1.75"',p.read_bytes());self.assertIn(b'LightingQuality="ultrahigh"',p.read_bytes())
             self.assertIn(b'AntiAliasingMode="5"',p.read_bytes());self.assertFalse(result["quality_staging"]["engine_application_verified"])
+            self.assertEqual(p.read_bytes(),PROFILE.replace(b'FOVScaleFactor="1.5"',b'FOVScaleFactor="1.75"').replace(b'AntiAliasingMode="5">',b'AntiAliasingMode="5" Quality="custom">').replace(b'LightingQuality="high"',b'LightingQuality="ultrahigh"'))
             self.assertTrue(a.restore(p,r,ask=lambda _:"y"));self.assertEqual(p.read_bytes(),PROFILE)
             self.assertFalse(a.restore(p,r,ask=lambda _:"y"))
     @patch("apply_profile.require_closed")

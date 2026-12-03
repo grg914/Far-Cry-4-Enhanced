@@ -172,6 +172,24 @@ class Tests(unittest.TestCase):
   self.assertEqual(same,new)
   self.assertEqual(report['profile_edits']['render_profile'],{})
   self.assertEqual(report['profile_edits']['custom_quality'],{})
+ def test_profile_targeted_bytes(self):
+  from stage import transform_profile
+  raw=(b'\xef\xbb\xbf<?xml version="1.0" encoding="UTF-8"?>\r\n'
+       b'<?keep data?>\r\n<GamerProfile>\r\n'
+       b' <Other FOVScaleFactor="1.5" Quality="high" />\r\n'
+       b" <RenderProfile FOVScaleFactor = '1.5' Quality = 'high' AntiAliasingMode=\"5\" Note=\"a&gt;b\">\r\n"
+       b"  <CustomQuality><quality TextureQuality = 'high' Other=\"&#65;\" /></CustomQuality>\r\n"
+       b'  <Nested><quality TextureQuality="high"/></Nested>\r\n'
+       b' </RenderProfile>\r\n <SoundProfile Language="fran\xc3\xa7ais"/>\r\n</GamerProfile>\r\n')
+  s=parse('texture=ultrahigh\nfov_mode=custom\nfov_scale_pct=175')
+  expected=raw.replace(b"FOVScaleFactor = '1.5'",b"FOVScaleFactor = '1.75'").replace(b"Quality = 'high' AntiAliasingMode",b"Quality = 'custom' AntiAliasingMode").replace(b"TextureQuality = 'high'",b"TextureQuality = 'ultrahigh'")
+  actual,report=transform_profile(s,raw)
+  self.assertEqual(actual,expected)
+  self.assertEqual(report['profile_write_strategy'],'targeted_attribute_bytes')
+  self.assertEqual(transform_profile(s,actual)[0],actual)
+  missing=raw.replace(b" Quality = 'high'",b"")
+  result,_=transform_profile(s,missing)
+  self.assertEqual(result,expected.replace(b" Quality = 'custom'",b"").replace(b'Note="a&gt;b">',b'Note="a&gt;b" Quality="custom">'))
  def test_menu_generator(self):
   p=ROOT/'menu/Enhanced.lua';original=p.read_bytes();subprocess.run([sys.executable,str(ROOT/'settings/generate_menu.py')],check=True);self.assertEqual(original,p.read_bytes())
 if __name__=='__main__':unittest.main(verbosity=2)
