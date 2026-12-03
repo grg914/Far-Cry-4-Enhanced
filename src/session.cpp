@@ -124,10 +124,12 @@ Reply Session::render(const Frame& f,const FrameHooks& h){
     auto v=validate(cfg_,f,adapter_->settings());if(v.outcome!=Outcome::ready)return fallback(v);
     if(historyResetRequired_&&f.constants.reset!=sl::Boolean::eTrue)return fallback(error(R::eErrorInvalidParameter,"temporal history reset required"));
     if(submitted_&&f.index<=lastSubmitted_)return fallback(error(R::eErrorInvalidParameter,"session frame order"));
+    const auto* shared=reflex_.currentToken(f.index);
+    if(reflex_.active()&&!shared){reflex_.invalidate();return fallback(error(R::eErrorInvalidState,"Reflex frame or render boundary mismatch"));}
     if(!h.save(h.user))return fallback(error(R::eErrorInvalidState,"state save failed"));
     submitted_=true;lastSubmitted_=f.index;
     Reply r{Outcome::api_failure,R::eErrorInvalidState,"evaluation exception"};
-    try{r=adapter_->evaluate(f,reflex_.currentToken(f.index));}catch(...){h.restore(h.user);phase_=Phase::failed;return fallback(r);}
+    try{r=adapter_->evaluate(f,shared);}catch(...){h.restore(h.user);phase_=Phase::failed;return fallback(r);}
     h.restore(h.user);
     if(r.outcome!=Outcome::rendered){phase_=Phase::failed;return fallback(r);}
     if(!h.publish(h.user)){phase_=Phase::failed;return fallback(error(R::eErrorInvalidState,"publish failed"));}

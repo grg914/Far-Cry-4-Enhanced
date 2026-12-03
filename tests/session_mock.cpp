@@ -40,6 +40,47 @@ static SessionApi sessionApi(){SessionApi a{};a.core.init=init;a.core.shutdown=s
 static const wchar_t* path[]={L"trusted-sdk"}; static uint8_t luid[8]={};
 static sl::AdapterInfo info(){sl::AdapterInfo i{};i.deviceLUID=luid;i.deviceLUIDSizeInBytes=8;return i;}
 static void setup(Session& s){assert(trace.empty());assert(s.start(path,1,1,nullptr,true).outcome==Outcome::ready);assert(s.bindDevice(&handles[0],info()).outcome==Outcome::ready);Presentation p{&handles[0]};assert(s.bindPresentation(p,true).outcome==Outcome::ready&&p.upgraded&&p.nativeInterface==&handles[1]);assert(s.prepare(true,false,1).outcome==Outcome::ready);assert(trace=="IDSUFF");trace.clear();}
+static unsigned reflexTokenCalls=0,reflexSleeps=0,reflexMarks=0,reflexOptions=0;
+static bool reflexSupport=true;
+static R rxToken(sl::FrameToken*& t,const uint32_t* i){++reflexTokenCalls;return token(t,i);}
+static R rxSupport(sl::Feature f,const sl::AdapterInfo& i){
+    if(f==sl::kFeatureDLSS)return supported(f,i);
+    assert(f==sl::kFeatureReflex||f==sl::kFeaturePCL);
+    return reflexSupport?R::eOk:R::eErrorAdapterNotSupported;
+}
+static R rxState(sl::ReflexState& s){s.lowLatencyAvailable=true;return R::eOk;}
+static R rxPcl(sl::PCLState& s){s.statsWindowMessage=0xc123;return R::eOk;}
+static R rxOptions(const sl::ReflexOptions&){++reflexOptions;return R::eOk;}
+static R rxSleep(const sl::FrameToken&){++reflexSleeps;return R::eOk;}
+static R rxMark(sl::PCLMarker,const sl::FrameToken& t){assert(&t==&tok);++reflexMarks;return R::eOk;}
+static R rxFeature(sl::Feature f,const char* name,void*& ptr){
+    if(f==sl::kFeatureDLSS)return feature(f,name,ptr);
+    std::string n(name);
+    if(f==sl::kFeatureReflex&&n=="slReflexGetState")ptr=reinterpret_cast<void*>(rxState);
+    else if(f==sl::kFeatureReflex&&n=="slReflexSetOptions")ptr=reinterpret_cast<void*>(rxOptions);
+    else if(f==sl::kFeatureReflex&&n=="slReflexSleep")ptr=reinterpret_cast<void*>(rxSleep);
+    else if(f==sl::kFeaturePCL&&n=="slPCLSetMarker")ptr=reinterpret_cast<void*>(rxMark);
+    else if(f==sl::kFeaturePCL&&n=="slPCLGetState")ptr=reinterpret_cast<void*>(rxPcl);
+    else return R::eErrorFeatureMissing;
+    return R::eOk;
+}
+static void sharedReflexTest(Config cfg,const FrameHooks& hooks){
+    auto api=sessionApi();api.core.supported=rxSupport;api.core.token=rxToken;api.feature=rxFeature;cfg.reflex=true;
+    {Session s(api,cfg);setup(s);assert(s.reflex().available()&&reflexOptions==1);
+      auto f=frame();f.index=7;assert(s.reflex().begin(7,true)&&reflexTokenCalls==1&&reflexSleeps==1);
+      for(unsigned i=0;i<3;++i)assert(s.reflex().marker(7,static_cast<sl::PCLMarker>(i),true));
+      assert(s.render(f,hooks).outcome==Outcome::rendered&&trace=="AEBP"&&reflexTokenCalls==1);trace.clear();
+      for(unsigned i=3;i<6;++i)assert(s.reflex().marker(7,static_cast<sl::PCLMarker>(i),true));
+      assert(reflexMarks==6&&!s.reflex().active());
+      assert(s.reflex().begin(8,true));f.index=9;
+      assert(s.render(f,hooks).outcome==Outcome::api_failure&&trace=="N"&&!s.reflex().active()&&reflexTokenCalls==2);trace.clear();
+      assert(s.shutdown().outcome==Outcome::ready&&reflexOptions==2&&trace=="RX");trace.clear();}
+    reflexSupport=false;
+    {Session s(api,cfg);setup(s);assert(!s.reflex().available());auto f=frame();
+      assert(s.render(f,hooks).outcome==Outcome::rendered&&trace=="AEBP"&&reflexTokenCalls==3);trace.clear();
+      assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();}
+    reflexSupport=true;
+}
 int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto f=frame();
     {Session s(sessionApi(),cfg);assert(s.start(path,1,1,nullptr,true).outcome==Outcome::disabled);assert(s.render(f,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();}
     cfg.enabled=true;
@@ -127,5 +168,6 @@ int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto
      bad=input;bad.output.native=bad.color.native;assert(s.render(bad,hooks).outcome==Outcome::invalid_resources&&trace=="N");trace.clear();
      assert(s.render(input,hooks).outcome==Outcome::rendered&&trace=="AEBP");trace.clear();
      assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();}
+    sharedReflexTest(cfg,hooks);
     std::cout<<"PASS session: lifecycle, disabled mode, GPU support, callback ordering, native fallback, failed release retry. MOCK ONLY\n";
 }
