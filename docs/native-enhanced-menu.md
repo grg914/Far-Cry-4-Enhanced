@@ -50,3 +50,17 @@ and dispatch signatures from real code. Do not call guessed callbacks or
 claim that the native Enhanced menu exists. No gameplay test required.
 References: https://github.com/Open-Source-Modding/FarCry4-File-Lists ;
 https://github.com/gibbed/Gibbed.Dunia ; https://universalmodder.app/games/far-cry-6 .
+
+## Live FPS backend (controlled host)
+FC4Enhanced.dll now exports `FC4RequestFpsOverlayMode` and
+`FC4ReadFpsOverlayState`. Accepted requests require active hooks and a
+Present observer. Values 0 Off, 1 FPS only, 2 legacy diagnostic frame time
+(not PC latency). UI thread changes only the atomic preference; the selected
+render thread applies it on the next eligible legacy Present, resets timing
+on a mode transition, and leaves other chains/test Presents alone. Requested
+mode and last processed mode/result are distinct. The result is the last
+eligible Present, not a live visibility or compatibility assertion.
+Environment launch modes are retained. WARP integration regression exercises
+cross-thread request and real Present; original pixel coverage test unchanged.
+Native Options binding, persistence, HDR overlay and true PC latency still
+require implementation. Do not expose diagnostic mode 2 as PC latency.

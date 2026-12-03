@@ -52,6 +52,20 @@ using FC4Sink = void (WINAPI*)(const FC4Observation*) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4Start(ID3D11Device*, ID3D11DeviceContext*, FC4Sink) noexcept;
 // Same quiescent render thread; on failure retain module and retry. Do not unload.
 extern "C" FC4_API BOOL WINAPI FC4Stop() noexcept;
+// Live preference on an already attached, Present-observed host. Either UI
+// or render thread may request; only the selected render thread applies it.
+// No game menu injection, persistence, HDR support or latency measurement.
+// Keep diagnostic frame time separate from actual PC latency.
+enum FC4FpsOverlayMode : UINT {FC4FpsOff=0,FC4FpsOnly=1,FC4FpsDiagnosticFrameTime=2};
+struct FC4FpsOverlayState {
+    UINT requestedMode,lastProcessedMode;
+    HRESULT lastDrawAndPresent; // E_PENDING before first eligible Present; S_FALSE off/unsupported.
+};
+// Requests outside an attached Present-observed session are rejected.
+extern "C" FC4_API HRESULT WINAPI FC4RequestFpsOverlayMode(UINT mode) noexcept;
+// Last eligible Present only; may be stale if the chain/thread becomes ineligible.
+// Does not guarantee display visibility. No D3D calls on the querying thread.
+extern "C" FC4_API HRESULT WINAPI FC4ReadFpsOverlayState(FC4FpsOverlayState*) noexcept;
 extern "C" FC4_API UINT WINAPI FC4CreatedShaders() noexcept;
 // Bounded diagnostic counters: distinguish identification, binding and draw paths.
 struct FC4ShaderStats {

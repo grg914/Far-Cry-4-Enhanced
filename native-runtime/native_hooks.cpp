@@ -88,7 +88,13 @@ fc4native::FpsOverlay fpsOverlay;
 fc4native::SpatialPreview spatialPreview;
 bool spatialEnabled{},spatialArmed{};
 UINT64 spatialDrawsBeforeCapture{};
-bool fpsEnabled{};
+// UI threads publish a preference only; all overlay/D3D state is render-owned.
+std::atomic<UINT> fpsRequested{FC4FpsOff};
+UINT fpsApplied=FC4FpsOff;
+constexpr UINT64 fpsStatus(UINT mode,HRESULT result) noexcept {
+    return (static_cast<UINT64>(mode)<<32)|static_cast<UINT>(result);
+}
+std::atomic<UINT64> fpsLast{fpsStatus(FC4FpsOff,E_PENDING)};
 thread_local bool overlayInternal=false;
 // Separate bounded registry: TXAA diagnostic shaders do not consume temporal
 // candidate slots. Retain identities to avoid pointer reuse false matches.
@@ -824,16 +830,33 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     static thread_local bool inside=false;
     if(inside)return origPresent(chain,interval,flags);
     inside=true;
-    const bool measure=fpsEnabled&&active.load()&&captureThread()&&!contextConflict.load()&&chain==captureChain()&&flags==0;
-    if(measure){
-        overlayInternal=true;
-        const auto result=fpsOverlay.draw(device.Get(),context.Get(),chain);
-        overlayInternal=false;
-        if(FAILED(result))note(25,"fps_overlay_unavailable",result);
-        else if(result==S_OK)note(26,"fps_overlay_drawn");
+    const bool eligible=active.load()&&captureThread()&&!contextConflict.load()&&chain==captureChain()&&flags==0;
+    HRESULT overlayResult=S_FALSE;
+    if(eligible){
+        const UINT requested=fpsRequested.load();
+        if(requested!=fpsApplied){
+            // Timing must not carry across a disabled interval or mode change.
+            fpsOverlay.resetTiming();
+            fpsOverlay.showFrameTime(requested==FC4FpsDiagnosticFrameTime);
+            fpsApplied=requested;
+        }
+        if(fpsApplied!=FC4FpsOff){
+            overlayInternal=true;
+            overlayResult=fpsOverlay.draw(device.Get(),context.Get(),chain);
+            overlayInternal=false;
+            if(FAILED(overlayResult))note(25,"fps_overlay_unavailable",overlayResult);
+            else if(overlayResult==S_OK)note(26,"fps_overlay_drawn");
+        }
     }
     const auto hr=origPresent(chain,interval,flags);
-    if(measure){if(hr==S_OK)fpsOverlay.presented();else fpsOverlay.resetTiming();}
+    if(eligible){
+        if(fpsApplied!=FC4FpsOff){
+            if(hr==S_OK&&overlayResult==S_OK)fpsOverlay.presented();
+            else fpsOverlay.resetTiming();
+        }
+        // S_OK describes a draw plus successful Present, not visual confirmation.
+        fpsLast.store(fpsStatus(fpsApplied,hr==S_OK?overlayResult:hr));
+    }
     inside=false;
     // Only log once per condition. Avoid per-frame locking after first event.
     static std::atomic<unsigned> flagsSeen{0};
@@ -929,7 +952,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();surfaceProbe={};fpsOverlay={};fpsEnabled=false;spatialPreview={};spatialEnabled=false;spatialArmed=false;spatialDrawsBeforeCapture=0;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;spatialDrawsBeforeCapture=0;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -951,11 +974,28 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     if(MH_ApplyQueued()!=MH_OK){cleanup();return FALSE;}
     wchar_t fps[2]{};
     const bool fpsConfigured=GetEnvironmentVariableW(L"FC4_ENHANCED_FPS",fps,2)==1;
-    fpsEnabled=fpsConfigured&&(fps[0]==L'1'||fps[0]==L'2');
-    fpsOverlay.showFrameTime(fps[0]!=L'2');
+    fpsRequested=fpsConfigured&&fps[0]==L'1'?FC4FpsDiagnosticFrameTime:
+                 fpsConfigured&&fps[0]==L'2'?FC4FpsOnly:FC4FpsOff;
+    fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);
     active=true;note(8,"draw_hooks_ready");return TRUE;
 }
 extern "C" BOOL WINAPI FC4Stop() noexcept {if(!initialized)return TRUE;if(GetCurrentThreadId()!=owner)return FALSE;return cleanup()?TRUE:FALSE;}
+extern "C" HRESULT WINAPI FC4RequestFpsOverlayMode(UINT mode) noexcept {
+    if(mode>FC4FpsDiagnosticFrameTime)return E_INVALIDARG;
+    std::lock_guard<std::mutex> lock(adoptionMutex);
+    if(!active.load()||!presentWatching.load())return E_UNEXPECTED;
+    fpsRequested.store(mode);
+    return S_OK;
+}
+extern "C" HRESULT WINAPI FC4ReadFpsOverlayState(FC4FpsOverlayState* out) noexcept {
+    if(!out)return E_POINTER;
+    std::lock_guard<std::mutex> lock(adoptionMutex);
+    if(!active.load()||!presentWatching.load())return E_UNEXPECTED;
+    const auto last=fpsLast.load();
+    *out={fpsRequested.load(),static_cast<UINT>(last>>32),
+          static_cast<HRESULT>(static_cast<UINT>(last))};
+    return S_OK;
+}
 extern "C" UINT WINAPI FC4CreatedShaders() noexcept {return created.load();}
 extern "C" BOOL WINAPI FC4ReadShaderStats(FC4ShaderStats* out) noexcept {
     if(!out||!active.load()||!captureThread())return FALSE;
