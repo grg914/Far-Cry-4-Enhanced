@@ -1,0 +1,276 @@
+{
+  "schema": 1,
+  "source": "FC4_Enhanced_Sources_20261203_022934_2.7z.001 through .010; reconstructed, nested ZIP extracted; 11 files",
+  "archive_recovery": "Full original bytes remain user-owned, not committed. Audit bundle in Library /FC4_reprise_audits_2026-12-03.zip",
+  "files_sha256": {
+    "FC64.dll": "0c5ddf37657cd82afbb46f418616d38fea5a8014fc61c40ee18cc8c9677d44c2",
+    "FarCry4.exe": "e98d3077382b42a22f80d477e454b4f757e474ca56304b2c2e3d88fe7309fa2d",
+    "GFSDK_TXAA.win64.dll": "6294d6526860737890b1688eeadb428af0660e256ea76978f0e26a6bed2b83ee",
+    "common.dat": "53aac0426c57d3d1887f485b3e8f510753ae8eb536203294f14dbb973f9c944a",
+    "common.fat": "d735442e3917dc81238bc5b697510c3001e787ff18d1918c2004fef0c04cbe8a",
+    "patch.dat": "26bf2fa473d5104cddc3789e496ac38dc27b253657e41d27fdc89901dda732c0",
+    "patch.fat": "64f00103c2c0f449c695f9201ab43788bffcd01b47b95ac15be2d97092599cc1",
+    "patch_hd.dat": "82ad7b4befae8bebb6a340d089e13bfbfc9abff070b9985aed7ecdfbe5d6800d",
+    "patch_hd.fat": "b8ac46fa7c96683475a5ec44505b2a4e99ead113dc1db2a892d0994fe657ec25",
+    "shadersobj.dat": "44fa91c6397e9ab5797613b3c0e929f79cf59736ce621bbf5319a8b62d56da55",
+    "shadersobj.fat": "e2d332b89b0991b1ae0ff10c8f1f1ef21ac18e2b51e207d44dfc58e810198800"
+  },
+  "fat_decoded": {
+    "shadersobj": 34925,
+    "common": 3281,
+    "patch": 73052,
+    "patch_hd": 166
+  },
+  "distinct_dxbc": {
+    "pixel": 3947,
+    "vertex": 405,
+    "compute": 925,
+    "domain": 8,
+    "hull": 3,
+    "total": 5288
+  },
+  "camera_candidates": 1166,
+  "viewport_provider": {
+    "name": "CViewportShaderParameterProvider",
+    "bytes": 928,
+    "slot": 0,
+    "storage": "column_major for listed VS matrix fields",
+    "fields": [
+      [
+        "_InvProjectionMatrix",
+        352,
+        64
+      ],
+      [
+        "_ProjectionMatrix",
+        480,
+        64
+      ],
+      [
+        "_ViewMatrix",
+        560,
+        64
+      ],
+      [
+        "_ViewProjectionMatrix",
+        640,
+        64
+      ],
+      [
+        "_ViewRotProjectionMatrix",
+        704,
+        64
+      ],
+      [
+        "_ViewRotProjectionMatrix_Previous",
+        768,
+        64
+      ]
+    ],
+    "vs_used_counts": {
+      "_ViewRotProjectionMatrix": 345,
+      "_ViewProjectionMatrix": 18,
+      "_ViewMatrix": 12
+    },
+    "vs_projection_declared_unused": 373,
+    "vs_previous_viewrot_declared_unused": 373,
+    "ps_inverse_projection_used": 368,
+    "semantic_verification": false
+  },
+  "targets": [
+    {
+      "sha256": "10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1",
+      "resource_key": "a1effb7ffd2a21e0",
+      "stage": "compute",
+      "bytes": 2512,
+      "reflection": "t0 inDepthBuffer_TextureObject MSAA; u0 outDepth,u1 outLinearDepth,u2 outDepthDiv2,u3 outLinearDepthDiv2,u4 outLinearDepthDiv4,u5 outCoCDiv2; b0 CDepthMultiResProcessingProvider 48: _FocusDistances 0,_inDepthValueScale 16,_FocusPlane 32"
+    },
+    {
+      "sha256": "9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b",
+      "resource_key": "a1effb7f888cd73f",
+      "stage": "compute",
+      "bytes": 2412,
+      "reflection": "single-sample t0 inDepthBuffer; same UAV and b0 declarations as 10811a0e"
+    },
+    {
+      "sha256": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+      "resource_key": "84cfe2affb993546",
+      "stage": "pixel",
+      "bytes": 5412,
+      "reflection": "t0 ColorSampler,t1 ColorAndMaskTexture,t2 CombinedBloomTexture,t3 LinearDepthSampler,t4 ColorRemap0VolumeSampler; b0 CPostFxHDRBloomEffectsParameterProvider 352; final BGRA8 producer observed"
+    },
+    {
+      "sha256": "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d",
+      "resource_key": "d75fe2af8b9d11a1",
+      "stage": "pixel",
+      "bytes": 660,
+      "reflection": "s0 SourceSampler__SampObj__, t0 SourceSampler__TexObj__; no CB; observed final backbuffer blit"
+    },
+    {
+      "sha256": "26f839760f5befbd4a793996d06dc3e8e9c22a121d2f0ac3f308a5c54f86cccb",
+      "resource_key": "d75fe2aff88d23aa",
+      "stage": "pixel",
+      "bytes": 23548,
+      "reflection": "b0 viewport 928 uses CameraDistances 64,CameraPosition_DistanceScale 128,DepthScale 224; b3 CDepthReconstructionProvider 176 uses _InvViewRotProjectionMatrix offset0"
+    },
+    {
+      "sha256": "886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7",
+      "resource_key": "bc2fe2aff4ca2ba6",
+      "stage": "pixel",
+      "bytes": 1728,
+      "reflection": "t0 DepthTexture,t1 MotionVectorsTexture; b0 CTemporalEffectsProvider 112 uses _CurrentToPrevMatrix offset0"
+    },
+    {
+      "sha256": "91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20",
+      "resource_key": "bc2fe2af8d2a1d24",
+      "stage": "pixel",
+      "bytes": 2388,
+      "reflection": "t0 MotionVectorsTexture,t1 SceneColorTexture,t2 SceneColorAccumulationTexture; b0 112 uses ONLY _SceneTextureSize offset80 and _TemporalParameters offset96; matrix and jitter UNUSED, do not interpret sampled unused bytes as matrix or jitter evidence; R8_UNORM output"
+    },
+    {
+      "sha256": "e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d",
+      "resource_key": "965fe2af88fd659c",
+      "stage": "pixel",
+      "bytes": 2232,
+      "reflection": "t0 OriginalSceneTexture,t1 MotionVectorTexture,t2 CoCOnlyTexture; b0 CPostFxHDRPostEffectsParameterProvider 128"
+    },
+    {
+      "sha256": "cdc0d2c33b047b4fb5768caf5a6d54d4465162c71e89756858c46cbf00817fc6",
+      "resource_key": "fd2fe2aff88c94dc",
+      "stage": "pixel",
+      "bytes": 2592,
+      "reflection": "t0 OriginalSceneTexture,t1 MotionVectorTexture,t2 BlurMaskTexture,t3 CoCOnlyTexture; same postFX provider 128"
+    }
+  ],
+  "ui_audit": {
+    "candidate_count": 643,
+    "findings": [
+      {
+        "archive": "common/patch",
+        "key": "4881e4c778199500",
+        "role": "input bindings XML",
+        "look_sensitivity": 0.0002,
+        "curve": "Weapons:AimCurves/Mouse_Curve",
+        "patch_action": "updatemousealways"
+      },
+      {
+        "archive": "common/patch",
+        "key": "36a67ce0d3c22326",
+        "role": "action maps/driver XML",
+        "mouse_driver_sensitivity": 0.001,
+        "look_range": [
+          0.2,
+          4
+        ],
+        "mouse_look_range_common": [
+          0.2,
+          5
+        ],
+        "mouse_look_range_patch": [
+          0.2,
+          8
+        ]
+      },
+      {
+        "archive": "common",
+        "key": "9e2c2ce0dc90fdc4",
+        "role": "action maps import InputActionMapCommon.xml; pad zoom filter; not independent ADS"
+      },
+      {
+        "archive": "common/patch",
+        "key": "5c8ccadf9d542a47",
+        "role": "RenderQualityLimit profile XML; not native Options menu"
+      },
+      {
+        "archive": "common",
+        "key": "50c61851314582d5",
+        "role": "Profile with Sensitivity_x/y and Sensitivity; not proven ADS"
+      },
+      {
+        "archive": "common",
+        "key": "3931b7310e27d343",
+        "role": "Profile with Sensitivity_x/y and Sensitivity; not proven ADS"
+      }
+    ],
+    "menu_binding_verified": false,
+    "ads_binding_verified": false,
+    "limitations": "raw strings and simple CWS/CFX decoding, not complete hashed GFx/Scaleform parsing or FCbn decoding; 47459 FCbn records in patch. Need path dictionary, resource decoder and possibly original source slices."
+  },
+  "v047_reanalysis": {
+    "constant_sample_observation": 0,
+    "scene_size": [
+      2560,
+      1440
+    ],
+    "temporal_parameters": [
+      0,
+      0.25,
+      0,
+      0
+    ],
+    "unused_matrix_and_jitter_not_evidence": true,
+    "late_trace_segments": 3,
+    "producer_ordinals": [
+      10872098,
+      10876801,
+      10881573
+    ],
+    "consumer_ordinals": [
+      10872099,
+      10876802,
+      10881574
+    ],
+    "next_draw_ordinals": [
+      10872100,
+      10876803,
+      10881575
+    ],
+    "producer_rtvs": [
+      [
+        0,
+        23,
+        2560,
+        1440,
+        1,
+        87
+      ],
+      [
+        1,
+        24,
+        2560,
+        1440,
+        1,
+        61
+      ]
+    ],
+    "consumer_t0": [
+      0,
+      23,
+      2560,
+      1440,
+      1,
+      87
+    ],
+    "consumer_backbuffer_mask": 1,
+    "following_shader": "335bd3905d05e882652152662f2ad1da62d73f367fdcea141cb500f803f0e522",
+    "following_texture": [
+      0,
+      25,
+      512,
+      512,
+      1,
+      78
+    ],
+    "identity_scope": "segment-local; no proof of actual access or last writer",
+    "camera_registered": 0
+  },
+  "backup": {
+    "name": "FC4_reprise_audits_2026-12-03.zip",
+    "library_path": "/FC4_reprise_audits_2026-12-03.zip",
+    "library_file_id": "libfile_70954e42c3e48191b62d5d2a64770c06",
+    "bytes": 1265126,
+    "sha256": "13dea8187e453aa4b43d91fa0dc8cba26c0112e4b66a4ca4372def907094bdbe",
+    "contents": "27 entries, full shader_audit.json (1166 candidate rows, 9 target reflection layouts), ui_audit.json (643 candidate rows), local audit scripts, both campaign ZIPs, both groups of 8 v0.43/v0.44 files, screenshots, source hashes; no original binaries, archives or DXBC"
+  },
+  "activation_allowed": false
+}
