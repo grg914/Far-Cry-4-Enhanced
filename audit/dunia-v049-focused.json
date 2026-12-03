@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "zip_sha256": "4c673e2a791b62a6ba243e88ea64ded0ae1852bbd22155a0557dd60b2cdeaedf",
+  "library_path": "/FC4_v049_focused_fd1657e1.zip",
+  "library_file_id": "libfile_91cd986263e88191b1255aa775f3ae3f",
+  "screenshot_library_path": "/FC4_v049_capture_025425.webp",
+  "screenshot_library_file_id": "libfile_36f45b3573f8819182bf2db6ca553436",
+  "cleanup": "complete",
+  "profile_restored": true,
+  "internal": [
+    2560,
+    1440
+  ],
+  "display": [
+    3840,
+    2160
+  ],
+  "aa": 0,
+  "observations": 32,
+  "exact_observations": 28,
+  "active_pixel_rows": 273,
+  "camera_stats": {
+    "registered": 412,
+    "registry_dropped": 0,
+    "inspected": 100000,
+    "matched": 96245,
+    "viewport_rejected": 96245,
+    "buffer_rejected": 0,
+    "samples": 0
+  },
+  "motion_matrix_sample": {
+    "state": 3,
+    "command_ordinal": 6005870,
+    "buffer_bytes": 128,
+    "sha256": "886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7",
+    "matrix_hex": "8cff7f3f475c09bbf26442bc982422386215d93b7efd7f3fea1bdc3d71251abc4bdf1230c003b3b335ff7f3f0080842f004933b86085da3b068f773fbcfe7f3f",
+    "finite": true,
+    "determinant": 1.0000000474443969,
+    "semantics_verified": false
+  },
+  "trace": {
+    "segments": 3,
+    "producer_ordinals": [
+      6006674,
+      6011903,
+      6017075
+    ],
+    "consumer_ordinals": [
+      6006675,
+      6011904,
+      6017076
+    ],
+    "motion_prepass_ordinals": [
+      6005870,
+      6011099,
+      6016270
+    ],
+    "source": [
+      2560,
+      1440,
+      1,
+      87
+    ],
+    "viewport_count": 5,
+    "backbuffer_rtv_mask": 1
+  },
+  "spatial_preview": {
+    "requested_by_prior_instruction": true,
+    "request_recorded_in_v049_report": false,
+    "drawn_log_present": false,
+    "failed_log_present": false,
+    "actual_execution_verified": false,
+    "edge_stretch": true
+  },
+  "fps_instantaneous": 115,
+  "frame_ms": 8.7,
+  "activation_allowed": false
+}
