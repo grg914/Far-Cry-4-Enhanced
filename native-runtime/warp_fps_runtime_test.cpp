@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <string>
 #include <wrl/client.h>
 #include <thread>
 #include <d3dcompiler.h>
@@ -22,7 +23,7 @@ static bool configRoundtrip(){
     const std::string original="# fixture\r\nfps_overlay=off\r\nupscaler=native\r\n";
     const std::string edited="# fixture\r\nfps_overlay=fps\r\nupscaler=native\r\n";
     {std::ofstream f(path,std::ios::binary);f<<original;if(!f)return false;}
-    auto bytes=[&]{std::ifstream f(path,std::ios::binary);return std::string(std::istreambuf_iterator<char>(f),{});};
+    auto bytes=[&]{std::ifstream f(path,std::ios::binary);return std::string(std::istreambuf_iterator<char>(f),std::istreambuf_iterator<char>());};
     FC4FpsPreference p{},q{};
     if(FC4ReadFpsPreference(&p)!=S_OK||p.mode!=FC4FpsOnly)return false;
     if(FC4SaveFpsConfig(path.c_str(),p.revision,FC4FpsOnly)!=HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)||bytes()!=original)return false;

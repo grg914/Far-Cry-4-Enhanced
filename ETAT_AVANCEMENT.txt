@@ -1,3 +1,6 @@
+ADDENDUM — correctif CI Windows
+CI147 3/4 success, échec compilation warp_fps_runtime_test.cpp MSVC C2039 std::to_wstring (header <string> manquant), runtime fps_config_api.cpp compilé. Ajout header explicite + itérateur fin explicite; accepte également C:\Enhanced.cfg (longueur 15). CI148 en cours avant correctif; CI suivante à vérifier. Pas de test jeu.
+
 ADDENDUM PRIORITAIRE — reconnaissance récepteur Dunia
 CI146 4/4 success confirmée. CI147 gate/Linux success, Windows en cours au relevé. Nouveau audit/native_ui_receiver.py, lecture PE AMD64 locale, ancres FEU ASCII/UTF16LE + GFx/Scaleform, motifs RIP LEA/MOV vers RVA, range exception non ambigu, hash FC64. Metadata seule, pas d'octets executable, pas de signature vérifiée (motifs non désassemblés). Tests synthétiques et inclusion kit. Container ClientError: DLL originale en Library non accessible pour scan réel, ne pas prétendre résultats. Si besoin seul rapport JSON local (aucun nouveau test matériel ou transfert DLL). CI suivante à vérifier.
  

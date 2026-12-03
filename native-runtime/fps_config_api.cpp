@@ -18,7 +18,7 @@ struct File {
 bool validPath(const wchar_t* p) noexcept {
     if(!p)return false;
     const std::wstring_view s(p);
-    if(s.size()<16||s.size()>240||s[1]!=L':'||s[2]!=L'\\'||
+    if(s.size()<15||s.size()>240||s[1]!=L':'||s[2]!=L'\\'||
        !((s[0]>=L'A'&&s[0]<=L'Z')||(s[0]>=L'a'&&s[0]<=L'z'))||
        s.find(L':',2)!=s.npos||s.find(L'/')!=s.npos)return false;
     const auto last=s.find_last_of(L'\\');
