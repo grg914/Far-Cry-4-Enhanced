@@ -231,8 +231,8 @@ float4 main(uint i:SV_VertexID):SV_Position{
 }
 )";
     constexpr char fill[]=R"(
-float4 main(float4 p:SV_Position,uint sample:SV_SampleIndex):SV_Target{
-    return float4(float((uint)p.x*8),float((uint)p.y*8),sample==0?32.0:96.0,255.0)/255.0;
+float4 main(float4 p:SV_Position,uint sampleIndex:SV_SampleIndex):SV_Target{
+    return float4(float((uint)p.x*8),float((uint)p.y*8),sampleIndex==0?32.0:96.0,255.0)/255.0;
 }
 )";
     constexpr char resolve[]=R"(
