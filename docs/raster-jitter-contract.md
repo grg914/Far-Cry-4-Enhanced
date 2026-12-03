@@ -16,3 +16,19 @@ approximately [-0.00002330, +0.00001707] pixels at 2560x1440, but the field
 is not marked USED. This supports a centered matrix candidate, not absence
 of jitter in geometry rendering. Synthetic offset, wrong FOV, translation,
 rotation, row/column and real-v0.53 regression tests. No new GPU hooks.
+
+## Conservative SV_Position dependency candidates
+CI167 checked before this commit: gate:success, avm1-compile:success, windows:success, full-adapter (ubuntu-latest):success, full-adapter (windows-2022):success.
+On creation of a reflected FC4 928-byte b0 vertex shader, use D3DReflect
+position system-value register and bounded D3DDisassemble text to follow
+straight-line arithmetic dependencies from b0 constant rows to that output.
+Unsupported opcodes/control flow, relative indexing, uninitialized source
+lanes, incomplete position, size/instruction limits refuse the analysis.
+Source lane unions intentionally overapproximate component dependencies;
+no actual execution or exact dataflow proof. Other buffers/input values
+are not tracked; shader stages after VS are not covered. Only row indices
+and availability are retained, joined to sampled camera SHA and ordinal
+in camera_stats.position_dependencies. No shader bytes or text exported.
+WARP verifies the actual synthetic compiled shader and separate text fixtures;
+Python checks exact sample identity and bounded row metadata. No new hooks,
+no actual game vertex shader analysis yet, no automatic raster attestation.

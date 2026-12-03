@@ -1,0 +1,142 @@
+#pragma once
+// Bounded conservative dependency analysis of D3DDisassemble VS 5.0 text.
+// Not a general DXBC interpreter. Unknown syntax/control flow refuses the
+// whole analysis. No shader text or bytecode is retained in the registry.
+#include <array>
+#include <cstdint>
+#include <string_view>
+namespace fc4native {
+struct PositionDependencies {
+    bool available{};
+    std::uint64_t cb0Rows{};
+};
+namespace position_detail {
+using S=std::string_view;
+inline S trim(S s) noexcept {
+    while(!s.empty()&&(s.front()==' '||s.front()=='\t'||s.front()=='\r'))s.remove_prefix(1);
+    while(!s.empty()&&(s.back()==' '||s.back()=='\t'||s.back()=='\r'))s.remove_suffix(1);
+    return s;
+}
+inline bool starts(S s,S p) noexcept{return s.substr(0,p.size())==p;}
+inline bool number(S& s,unsigned& n,unsigned max) noexcept {
+    n=0;unsigned count=0;
+    while(!s.empty()&&s.front()>='0'&&s.front()<='9'){
+        if(++count>5)return false;
+        n=n*10+unsigned(s.front()-'0');s.remove_prefix(1);
+        if(n>max)return false;
+    }
+    return count!=0;
+}
+struct Reg {char kind{};unsigned index{},mask{},slot{};};
+inline bool parseReg(S s,Reg& r,bool dest) noexcept {
+    s=trim(s);
+    if(!dest&&!s.empty()&&s.front()=='-')s.remove_prefix(1);
+    if(!dest&&s.size()>2&&s.front()=='|'&&s.back()=='|'){s.remove_prefix(1);s.remove_suffix(1);}
+    if(s.empty())return false;
+    if(starts(s,"cb")||starts(s,"CB")){
+        if(dest)return false;s.remove_prefix(2);r.kind='c';
+        if(!number(s,r.slot,13)||s.empty()||s.front()!='[')return false;
+        s.remove_prefix(1);
+        if(!number(s,r.index,4095)||s.empty()||s.front()!=']')return false;
+        s.remove_prefix(1);
+    }else{
+        r.kind=s.front();s.remove_prefix(1);
+        if(r.kind!='r'&&r.kind!='o'&&(!(!dest&&r.kind=='v')))return false;
+        if(!number(s,r.index,r.kind=='r'?255:31))return false;
+    }
+    r.mask=15;
+    if(!s.empty()){
+        if(s.front()!='.')return false;s.remove_prefix(1);
+        if(s.empty()||s.size()>4)return false;r.mask=0;
+        for(char c:s){
+            const auto k=S("xyzw").find(c);
+            if(k==S::npos||(dest&&(r.mask&(1u<<k))))return false;
+            r.mask|=1u<<k;
+        }
+    }
+    return true;
+}
+struct Lanes {std::array<std::uint64_t,4> deps{};unsigned initialized{};};
+inline bool literal(S s) noexcept {
+    if(starts(s,"-"))s.remove_prefix(1);
+    if(!starts(s,"l(")||s.size()<4||s.back()!=')')return false;
+    // No embedded registers or expressions. Numeric literals do not
+    // depend on the tracked constant buffer.
+    s.remove_prefix(2);s.remove_suffix(1);
+    for(char c:s)if(S("0123456789abcdefABCDEFxX.,+- eE#INFinfNa").find(c)==S::npos)return false;
+    return !s.empty();
+}
+inline unsigned arity(S op) noexcept {
+    if(op.size()>4&&op.substr(op.size()-4)=="_sat")op.remove_suffix(4);
+    if(op=="mov"||op=="rcp"||op=="rsq"||op=="sqrt"||op=="exp"||op=="log"||op=="frc"||
+       op=="round_ne"||op=="round_ni"||op=="round_pi"||op=="round_z"||op=="ftoi"||
+       op=="ftou"||op=="itof"||op=="utof"||op=="not")return 1;
+    if(op=="add"||op=="mul"||op=="min"||op=="max"||op=="div"||op=="dp2"||
+       op=="dp3"||op=="dp4"||op=="lt"||op=="ge"||op=="eq"||op=="ne"||
+       op=="iadd"||op=="and"||op=="or"||op=="xor"||op=="ishl"||op=="ushr"||op=="ishr")return 2;
+    if(op=="mad"||op=="movc"||op=="imad"||op=="umad")return 3;
+    return 0;
+}
+}
+inline PositionDependencies analyzePositionDependencies(std::string_view text,unsigned positionReg) noexcept {
+    using namespace position_detail;
+    if(positionReg>=32||text.empty()||text.size()>1024*1024)return {};
+    std::array<Lanes,256> temp{};std::array<Lanes,32> output{};
+    bool version=false,started=false,returned=false;unsigned instructions=0;
+    while(!text.empty()){
+        auto nl=text.find('\n');auto line=trim(text.substr(0,nl));
+        if(nl==S::npos)text={};else text.remove_prefix(nl+1);
+        auto comment=line.find("//");if(comment!=S::npos)line=trim(line.substr(0,comment));
+        if(line.empty())continue;
+        if(returned)return {};
+        if(!version){if(line!="vs_5_0")return {};version=true;continue;}
+        auto space=line.find_first_of(" \t");S op=line.substr(0,space);
+        S args=space==S::npos?S{}:trim(line.substr(space+1));
+        if(starts(op,"dcl_")){
+            if(started)return {};
+            // Only non-indexed, ordinary shader declarations.
+            if(op!="dcl_globalFlags"&&op!="dcl_globalflags"&&op!="dcl_constantbuffer"&&
+               op!="dcl_input"&&op!="dcl_input_sgv"&&op!="dcl_input_siv"&&
+               op!="dcl_output"&&op!="dcl_output_siv"&&op!="dcl_output_sgv"&&op!="dcl_temps")return {};
+            if(op=="dcl_constantbuffer"&&args.find("dynamicIndexed")!=S::npos)return {};
+            continue;
+        }
+        started=true;
+        if(++instructions>4096)return {};
+        if(op=="ret"){if(!args.empty())return {};returned=true;continue;}
+        const unsigned count=arity(op);if(!count)return {};
+        std::array<S,4> operands{};unsigned n=0,depth=0;std::size_t begin=0;
+        for(std::size_t i=0;i<=args.size();++i){
+            if(i==args.size()||(args[i]==','&&!depth)){
+                if(n>=operands.size()||depth)return {};
+                operands[n++]=trim(args.substr(begin,i-begin));begin=i+1;
+            }else if(args[i]=='('){if(++depth>1)return {};}
+            else if(args[i]==')'){if(!depth)return {};--depth;}
+        }
+        if(n!=count+1)return {};
+        Reg dst{};if(!parseReg(operands[0],dst,true))return {};
+        std::uint64_t deps=0;
+        for(unsigned i=1;i<n;++i){
+            if(literal(operands[i]))continue;
+            Reg src{};if(!parseReg(operands[i],src,false))return {};
+            if(src.kind=='v')continue;
+            if(src.kind=='c'){
+                if(src.slot==0){if(src.index>=58)return {};deps|=std::uint64_t(1)<<src.index;}
+                continue;
+            }
+            const auto& value=src.kind=='r'?temp[src.index]:output[src.index];
+            if((value.initialized&src.mask)!=src.mask)return {};
+            for(unsigned lane=0;lane<4;++lane)if(src.mask&(1u<<lane))deps|=value.deps[lane];
+        }
+        // Union all source lanes for every written lane. This deliberately
+        // overapproximates swizzles and conditional choices, but preserves
+        // independent masked writes and full overwrites.
+        auto& out=dst.kind=='r'?temp[dst.index]:output[dst.index];
+        for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))out.deps[lane]=deps;
+        out.initialized|=dst.mask;
+    }
+    if(!returned||output[positionReg].initialized!=15)return {};
+    std::uint64_t rows=0;for(auto d:output[positionReg].deps)rows|=d;
+    return {true,rows};
+}
+}

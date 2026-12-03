@@ -60,6 +60,23 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
             if(vd.uFlags&D3D_SVF_USED)proposed.fullUsedMask|=1u<<i;
         }
         proposed.fullLayout=proposed.fullPresentMask!=0;
+        // Reflect the exact position output; never assume o0. Disassemble
+        // only matching FC4-layout vertex shaders, retaining a small bitset.
+        if(bytes<=1024*1024){
+            unsigned position=32,found=0;
+            for(UINT i=0;i<sd.OutputParameters;++i){
+                D3D11_SIGNATURE_PARAMETER_DESC sig{};
+                if(SUCCEEDED(r->GetOutputParameterDesc(i,&sig))&&sig.SystemValueType==D3D_NAME_POSITION&&sig.Mask==15){
+                    position=sig.Register;++found;
+                }
+            }
+            ComPtr<ID3DBlob> assembly;
+            if(found==1&&position<32&&SUCCEEDED(D3DDisassemble(data,bytes,0,nullptr,assembly.GetAddressOf()))&&assembly&&assembly->GetBufferSize()<=1024*1024){
+                std::string_view code(static_cast<const char*>(assembly->GetBufferPointer()),assembly->GetBufferSize());
+                if(!code.empty()&&code.back()=='\0')code.remove_suffix(1);
+                proposed.positionDependencies=analyzePositionDependencies(code,position);
+            }
+        }
         proposed.layoutKind=1;out=proposed;return true;
     }
     if(!field("ProjectionMatrix",proposed.offset,proposed.storage))return false;
@@ -172,6 +189,7 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     // Bounded whole-buffer copy avoids partial constant buffer copy limitations.
     // Only the reflected projection bytes are ever read into CPU storage.
     auto& sample=samples_[count_++];++inInterval_;
+    sample.positionDependencies=layout.positionDependencies;
     auto& row=sample.row;std::memcpy(row.sha256,digest.data(),65);
     row.commandOrdinal=ordinal;row.interval=interval_;row.slot=layout.slot;row.offset=layout.offset;row.storage=layout.storage;
     row.viewportCount=n;row.viewportIndex=index;row.layoutKind=layout.layoutKind;row.usedMask=layout.usedMask;row.viewportSelection=selection;
@@ -302,7 +320,19 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
 }
 std::string CameraCapture::diagnosticStats(){
     std::lock_guard<std::mutex> lock(mutex_);
-    return "{\"registered\":"+std::to_string(registered_)+",\"registry_dropped\":"+std::to_string(registryDropped_)+",\"inspected\":"+std::to_string(inspected_)+",\"matched\":"+std::to_string(matched_)+",\"viewport_rejected\":"+std::to_string(viewportRejected_)+",\"buffer_rejected\":"+std::to_string(bufferRejected_)+",\"samples\":"+std::to_string(count_)+",\"expected_depth_width\":"+std::to_string(expectedWidth_)+",\"expected_depth_height\":"+std::to_string(expectedHeight_)+",\"depth_rejected\":"+std::to_string(depthRejected_)+"}";
+    std::string stats="{\"registered\":"+std::to_string(registered_)+",\"registry_dropped\":"+std::to_string(registryDropped_)+",\"inspected\":"+std::to_string(inspected_)+",\"matched\":"+std::to_string(matched_)+",\"viewport_rejected\":"+std::to_string(viewportRejected_)+",\"buffer_rejected\":"+std::to_string(bufferRejected_)+",\"samples\":"+std::to_string(count_)+",\"expected_depth_width\":"+std::to_string(expectedWidth_)+",\"expected_depth_height\":"+std::to_string(expectedHeight_)+",\"depth_rejected\":"+std::to_string(depthRejected_)+",\"position_dependencies\":[";
+    for(UINT i=0;i<count_;++i){
+        if(i)stats+=',';
+        const auto& s=samples_[i];const auto& d=s.positionDependencies;
+        stats+="{\"sha256\":\""+std::string(s.row.sha256)+"\",\"command_ordinal\":"+std::to_string(s.row.commandOrdinal)+
+            ",\"available\":"+(d.available?"true":"false")+",\"cb0_rows\":[";
+        bool comma=false;
+        for(unsigned j=0;j<58;++j)if(d.cb0Rows&(std::uint64_t(1)<<j)){
+            if(comma)stats+=',';comma=true;stats+=std::to_string(j);
+        }
+        stats+="]}";
+    }
+    return stats+"]}";
 }
 void CameraCapture::reset() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);

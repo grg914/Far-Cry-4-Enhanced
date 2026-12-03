@@ -37,6 +37,29 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     CameraLayout layout{};
     if(!reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout)||layout.layoutKind!=1||layout.bytes!=928||
        layout.slot!=0||layout.offset!=480||layout.storage!=3||layout.usedMask!=4||layout.extraOffset[0]!=352||layout.extraOffset[1]!=704||layout.extraOffset[2]!=768||!layout.fullLayout||layout.fullUsedMask!=(1u<<11)||layout.fullPresentMask!=fullCameraMask)return 2;
+    // Actual compiler/disassembler integration. Projection and inverse
+    // are declared but not in the synthetic position dependency chain.
+    const auto rotRows=(std::uint64_t(15)<<44);
+    if(!layout.positionDependencies.available||
+       (layout.positionDependencies.cb0Rows&rotRows)!=rotRows||
+       (layout.positionDependencies.cb0Rows&(std::uint64_t(15)<<30))||
+       !(layout.positionDependencies.cb0Rows&(std::uint64_t(1)<<52)))return 23;
+    // Exact synthetic assembly checks: unrelated output and overwritten temp
+    // must not leak into the position; unsupported flow must refuse.
+    const char* lines="vs_5_0\n"
+        "dcl_temps 2\n"
+        "mov r0.xyzw, cb0[30].xyzw\n"
+        "mov r0.xyzw, v0.xyzw\n"
+        "mov o1.xyzw, cb0[40].xyzw\n"
+        "dp4 o0.x, r0.xyzw, cb0[44].xyzw\n"
+        "dp4 o0.y, r0.xyzw, cb0[45].xyzw\n"
+        "dp4 o0.z, r0.xyzw, cb0[46].xyzw\n"
+        "dp4 o0.w, r0.xyzw, cb0[47].xyzw\nret\n";
+    const auto direct=analyzePositionDependencies(lines,0);
+    if(!direct.available||direct.cb0Rows!=rotRows)return 24;
+    if(analyzePositionDependencies("vs_5_0\nmov o0.xyzw, cb0[r0.x+44].xyzw\nret\n",0).available||
+       analyzePositionDependencies("vs_5_0\nif_nz v0.x\nmov o0.xyzw, cb0[44].xyzw\nendif\nret\n",0).available||
+       analyzePositionDependencies("vs_5_0\nmov o0.x, cb0[44].x\nret\n",0).available)return 25;
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;ComPtr<ID3D11VertexShader> vs;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf()))||
        FAILED(d->CreateVertexShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,vs.GetAddressOf())))return 3;
@@ -61,6 +84,9 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
         }
         if(i==1999||row.state==FC4ConstantsFailed)return 9;Sleep(1);
     }
+    const auto stats=camera.diagnosticStats();
+    if(stats.find("\"position_dependencies\":[{\"sha256\":\""+std::string(digest.data())+
+       "\",\"command_ordinal\":1,\"available\":true,\"cb0_rows\":[") == std::string::npos)return 26;
     FC4CameraSample absent{};if(!camera.read(1,absent)||absent.viewportSelection!=2||absent.viewportCount!=0)return 12;
     CameraCapture focused;focused.registerShader(vs.Get(),layout,digest);
     if(FAILED(focused.arm(128,72)))return 13;

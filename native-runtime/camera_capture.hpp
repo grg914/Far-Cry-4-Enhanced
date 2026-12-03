@@ -1,6 +1,7 @@
 #pragma once
 #include "native_hooks.hpp"
 #include "fc4_camera_fields.hpp"
+#include "position_dependencies.hpp"
 #include <d3d11_1.h>
 #include <wrl/client.h>
 #include <array>
@@ -12,6 +13,7 @@ struct CameraLayout {
     UINT extraOffset[3]{},extraStorage[3]{};
     UINT layoutKind{},usedMask{},fullUsedMask{},fullPresentMask{};
     bool fullLayout{};
+    PositionDependencies positionDependencies{};
 };
 bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
 // Registry is populated at shader creation; capture methods are owner-thread only.
@@ -20,6 +22,7 @@ class CameraCapture {
     struct Entry {Microsoft::WRL::ComPtr<ID3D11VertexShader> shader;CameraLayout layout;Digest digest;};
     struct Sample {
         FC4CameraSample row{};
+        PositionDependencies positionDependencies{};
         Microsoft::WRL::ComPtr<ID3D11Buffer> staging;
         Microsoft::WRL::ComPtr<ID3D11Query> event;
         Microsoft::WRL::ComPtr<IUnknown> target,depthTarget; // only until Present/pause

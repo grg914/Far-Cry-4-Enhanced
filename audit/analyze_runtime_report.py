@@ -661,6 +661,35 @@ def analyze_surface_probe(path):
     result["sampled_color_finite"]=all(v is not None for v in values[2])
     return result
 
+def analyze_position_dependencies(path,camera):
+    if not path.is_file():return None
+    if path.stat().st_size>2_000_000:raise ValueError("active inventory too large")
+    stats=json.loads(path.read_text(encoding="utf-8")).get("camera_stats")
+    if not isinstance(stats,dict) or "position_dependencies" not in stats:return None
+    entries=stats["position_dependencies"]
+    if not isinstance(entries,list) or len(entries)>8:raise ValueError("invalid position dependency inventory")
+    rows=camera["samples"] if camera else []
+    if len(entries)!=len(rows):raise ValueError("position dependency/sample mismatch")
+    result=[]
+    fields={"_InvProjectionMatrix":range(22,26),"_ProjectionMatrix":range(30,34),
+            "_ViewMatrix":range(35,39),"_ViewProjectionMatrix":range(40,44),
+            "_ViewRotProjectionMatrix":range(44,48),"_ViewRotProjectionMatrix_Previous":range(48,52),
+            "_MotionVectorOffsets":range(53,54)}
+    for e,row in zip(entries,rows):
+        if (not isinstance(e,dict) or set(e)!={"sha256","command_ordinal","available","cb0_rows"} or
+            e["sha256"]!=row["sha256"] or type(e["command_ordinal"]) is not int or
+            e["command_ordinal"]!=row["command_ordinal"] or type(e["available"]) is not bool or
+            not isinstance(e["cb0_rows"],list) or len(e["cb0_rows"])>58 or
+            any(type(i) is not int or not 0<=i<58 for i in e["cb0_rows"]) or
+            e["cb0_rows"]!=sorted(set(e["cb0_rows"])) or
+            (not e["available"] and e["cb0_rows"]) or (e["available"] and row.get("layout_kind")!=1)):
+            raise ValueError("invalid position dependency record")
+        result.append({**e,"matrix_dependency_candidates":{k:sorted(set(v)&set(e["cb0_rows"]))
+                      for k,v in fields.items() if set(v)&set(e["cb0_rows"])},
+                      "scope":"conservative straight-line VS5.0 register dependency union",
+                      "actual_raster_projection_verified":False,"jitter_verified":False})
+    return {"samples":result,"activation_allowed":False}
+
 def analyze_files(report_path, registry_folder):
     if report_path.stat().st_size>65536:
         raise ValueError("report too large")
@@ -670,6 +699,7 @@ def analyze_files(report_path, registry_folder):
     result["compute_inventory"]=analyze_compute_inventory(report_path.with_name(report_path.name+".compute.csv"),result)
     from analyze_camera_samples import analyze_camera_inventory
     result["camera_inventory"]=analyze_camera_inventory(report_path.with_name(report_path.name+".camera.csv"),result)
+    result["position_dependencies"]=analyze_position_dependencies(report_path.with_name(report_path.name+".active.json"),result["camera_inventory"])
     result["pass_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"))
     result["discovery_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"discovery_trace")
     result["late_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"late_trace")
