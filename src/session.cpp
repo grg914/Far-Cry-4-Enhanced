@@ -27,7 +27,7 @@ Reply Session::start(const wchar_t** paths,uint32_t count,uint32_t appId,const c
     // Explicit mutually exclusive identity modes. Never use the SDK's temporary
     // numeric ID as an application identity or borrow another title's ID.
     const bool identity=appId?(!projectId&&!engineVersion):projectIdentity(projectId,engineVersion);
-    if((!cfg_.width!=!cfg_.height)||!validMode(cfg_.mode)||!beforeGraphics||!identity||!count||!paths||!api_.core.init||!api_.core.shutdown||!api_.core.device||!api_.core.supported||!api_.core.upgrade||!api_.feature)return reject(R::eErrorInvalidParameter,"init prerequisites");
+    if((!cfg_.width!=!cfg_.height)||cfg_.width>16384||cfg_.height>16384||!validMode(cfg_.mode)||!beforeGraphics||!identity||!count||!paths||!api_.core.init||!api_.core.shutdown||!api_.core.device||!api_.core.supported||!api_.core.upgrade||!api_.feature)return reject(R::eErrorInvalidParameter,"init prerequisites");
     for(uint32_t i=0;i<count;++i)if(!paths[i]||!*paths[i])return reject(R::eErrorInvalidParameter,"plugin path");
     auto p=preferences(paths,count,appId,projectId,engineVersion,cfg_.reflex);
     auto r=api_.core.init(p,sl::kSDKVersion);
@@ -93,7 +93,7 @@ Reply Session::finishResize(uint32_t w,uint32_t h,bool hdr,bool automatic,float 
 }
 Reply Session::finishResizeMode(uint32_t w,uint32_t h,QualityMode mode,bool hdr,bool automatic,float exposure){
     if(phase_!=Phase::resize_pending)return error(R::eErrorInvalidState,"resize phase");
-    if(!validMode(mode)||!w||!h||!std::isfinite(exposure)||exposure<=0||exposure==sl::INVALID_FLOAT)
+    if(!validMode(mode)||!w||!h||w>16384||h>16384||!std::isfinite(exposure)||exposure<=0||exposure==sl::INVALID_FLOAT)
         return error(R::eErrorInvalidParameter,"resize dimensions or exposure");
     cfg_.width=w;cfg_.height=h;cfg_.mode=mode;
     phase_=Phase::presentation_bound;

@@ -47,7 +47,7 @@ Reply validate(const Config& c,const Frame& f,const sl::DLSSOptimalSettings& s){
 Reply Adapter::prepare(bool hdr,bool automatic,float exposure){
     if(!cfg_.enabled)return {Outcome::disabled};
     if(ready_)return fail(sl::Result::eErrorInvalidState,"already prepared");
-    if(!validMode(cfg_.mode)||!api_.optimal||!api_.options||!api_.token||!api_.constants||!api_.tag||!api_.evaluate||!api_.freeResources||!cfg_.width||!cfg_.height||!finite(exposure)||exposure<=0)return fail(sl::Result::eErrorInvalidParameter,"prepare");
+    if(!validMode(cfg_.mode)||!api_.optimal||!api_.options||!api_.token||!api_.constants||!api_.tag||!api_.evaluate||!api_.freeResources||!cfg_.width||!cfg_.height||cfg_.width>16384||cfg_.height>16384||!finite(exposure)||exposure<=0)return fail(sl::Result::eErrorInvalidParameter,"prepare");
     auto o=optionsFor(cfg_,hdr,automatic,exposure);auto r=api_.optimal(o,optimal_);
     if(r!=sl::Result::eOk)return fail(r,"optimal");
     if(!compatibleModeGeometry(optimal_.optimalRenderWidth,optimal_.optimalRenderHeight,cfg_.width,cfg_.height,cfg_.mode==QualityMode::dlaa))return fail(sl::Result::eErrorInvalidParameter,"optimal resolution");

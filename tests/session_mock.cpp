@@ -99,6 +99,8 @@ int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto
       assert(s.prepare(true,false,1).outcome==Outcome::ready&&trace=="IDSUFF");
       assert(s.preparedSettings(sz)&&sz.optimalRenderWidth==2560&&sz.optimalRenderHeight==1440);
       assert(s.shutdown().outcome==Outcome::ready&&trace=="IDSUFFRX");trace.clear();}
+    {Config oversized=cfg;oversized.width=16385;Session s(sessionApi(),oversized);
+      assert(s.start(path,1,1,nullptr,true).outcome==Outcome::api_failure&&trace.empty());}
     {Config partial=cfg;partial.width=0;Session s(sessionApi(),partial);
       assert(s.start(path,1,1,nullptr,true).outcome==Outcome::api_failure&&trace.empty());}
 
@@ -120,6 +122,7 @@ int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto
      sl::DLSSOptimalSettings size{};assert(!s.preparedSettings(size));
      assert(s.render(original,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();
      assert(s.finishResize(0,1080,true,false,1).outcome==Outcome::api_failure&&s.phase()==Phase::resize_pending);
+     assert(s.finishResize(16385,1080,true,false,1).outcome==Outcome::api_failure&&s.phase()==Phase::resize_pending&&trace.empty());
      assert(s.finishResize(1920,1080,true,false,1).outcome==Outcome::ready&&trace=="FF");trace.clear();
      assert(s.preparedSettings(size)&&size.optimalRenderWidth==1280&&size.optimalRenderHeight==720);
      assert(s.render(original,hooks).outcome==Outcome::invalid_resources&&trace=="N");trace.clear();
