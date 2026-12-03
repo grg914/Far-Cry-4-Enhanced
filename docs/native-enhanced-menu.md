@@ -181,3 +181,18 @@ payload memory and close the panel. No stock action interception. WARP now
 exercises actual DLL exports, foreign-thread rejection, wrong row, reset,
 Apply and token invalidation, followed by real Present. These are controlled
 host APIs, not a registered Dunia menu or a persistent setting.
+
+## Explicit FPS persistence in existing Enhanced.cfg
+FC4LoadFpsConfig and FC4SaveFpsConfig operate on an explicitly supplied,
+trusted existing absolute local Enhanced.cfg. Load uses the revision-aware
+runtime API; save checks runtime revision and expected on-disk mode, edits
+only the fps_overlay value bytes, writes a new same-directory temp file,
+flushes, rechecks original bytes and replaces the file. No-op does not rewrite.
+Only off/fps are supported; diagnostic on and pending fps_latency are rejected
+rather than silently downgraded. Missing/duplicate/malformed FPS fields reject.
+The host must exclude all competing preference/file writers and own the
+trusted directory; not a hostile-filesystem or cross-process CAS guarantee.
+Runtime Apply and disk Save remain separate transactions with separate results;
+no automatic loading, profile writes, durability across power loss or verified
+Dunia callback. WARP checks real load/save roundtrip in a temporary directory;
+portable tests verify byte preservation and refusal paths.

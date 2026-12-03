@@ -1,5 +1,9 @@
 #include "native_hooks.hpp"
 #include "fps_menu_api.hpp"
+#include "fps_config_api.hpp"
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <wrl/client.h>
 #include <thread>
 #include <d3dcompiler.h>
@@ -7,6 +11,32 @@
 using Microsoft::WRL::ComPtr;
 void WINAPI discard(const FC4Observation*) noexcept {}
 void WINAPI afterPresent() noexcept {}
+static bool configRoundtrip(){
+    namespace fs=std::filesystem;
+    wchar_t tmp[MAX_PATH]{};
+    if(!GetTempPathW(MAX_PATH,tmp))return false;
+    const auto dir=fs::path(tmp)/(L"fc4-config-test-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
+    if(!fs::create_directory(dir))return false;
+    struct Cleanup{fs::path p;~Cleanup(){std::error_code e;fs::remove_all(p,e);}} cleanup{dir};
+    const auto path=dir/L"Enhanced.cfg";
+    const std::string original="# fixture\r\nfps_overlay=off\r\nupscaler=native\r\n";
+    const std::string edited="# fixture\r\nfps_overlay=fps\r\nupscaler=native\r\n";
+    {std::ofstream f(path,std::ios::binary);f<<original;if(!f)return false;}
+    auto bytes=[&]{std::ifstream f(path,std::ios::binary);return std::string(std::istreambuf_iterator<char>(f),{});};
+    FC4FpsPreference p{},q{};
+    if(FC4ReadFpsPreference(&p)!=S_OK||p.mode!=FC4FpsOnly)return false;
+    if(FC4SaveFpsConfig(path.c_str(),p.revision,FC4FpsOnly)!=HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)||bytes()!=original)return false;
+    if(FC4SaveFpsConfig(path.c_str(),p.revision,FC4FpsOff)!=S_OK||bytes()!=edited)return false;
+    if(FC4RequestFpsOverlayMode(FC4FpsOff)!=S_OK||FC4ReadFpsPreference(&q)!=S_OK||
+       FC4LoadFpsConfig(path.c_str(),p.revision,&p)!=HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH))return false;
+    if(FC4LoadFpsConfig(path.c_str(),q.revision,&p)!=S_OK||p.mode!=FC4FpsOnly)return false;
+    if(FC4SaveFpsConfig(path.c_str(),p.revision,FC4FpsOnly)!=S_OK||bytes()!=edited)return false;
+    {std::ofstream f(path,std::ios::binary|std::ios::trunc);f<<"fps_overlay=fps_latency\n";if(!f)return false;}
+    if(FC4SaveFpsConfig(path.c_str(),p.revision,FC4FpsOnly)!=HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)||
+       FC4LoadFpsConfig(path.c_str(),p.revision,&q)!=HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)||
+       bytes()!="fps_overlay=fps_latency\n")return false;
+    return true;
+}
 int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool minimal){
     FC4FpsOverlayState state{};
     UINT64 unavailable=0;
@@ -64,6 +94,7 @@ int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool m
        FC4CompareRequestFpsOverlayMode(3,0)!=E_INVALIDARG||
        FC4CompareRequestFpsOverlayMode(FC4FpsOff,FC4FpsDiagnosticFrameTime)!=HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)||
        FC4ReadFpsOverlayState(&state)!=S_OK||state.requestedMode!=FC4FpsOnly)return 9;
+    if(!configRoundtrip())return 29;
     FC4FpsPreference pref{},changed{};
     if(FC4ReadFpsPreference(&pref)!=S_OK||
        FC4RequestFpsOverlayMode(FC4FpsOff)!=S_OK||
