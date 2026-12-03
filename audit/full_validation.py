@@ -139,11 +139,10 @@ def package(folder,summary):
                     z.write(p,name+"/"+p.name)
     return dest
 
-def run_phase(folder,report,frames,name,ask=input):
+def run_phase(folder,report,frames,name,ask=input,*,dense_surface=False):
     ds.require_closed()
-    if name==FOCUSED:os.environ["FC4_ENHANCED_FOCUSED_CAMERA"]="1"
-    else:os.environ.pop("FC4_ENHANCED_FOCUSED_CAMERA",None)
-    proc=ds.start_game(folder,report,frames,True,True)
+    proc=ds.start_game(folder,report,frames,True,True,
+                       focused_camera=name==FOCUSED,dense_surface=dense_surface)
     print("Phase:",LABELS[name],". Select this content in SOLO only.",flush=True)
     print("Use the same Kyrat scene for all main_* phases. Look at a fixed landmark, then rotate and walk.",flush=True)
     answer=ask("Once gameplay is loaded, press Enter and return to the game (5-second countdown); q to skip: ").strip().lower()
@@ -175,6 +174,16 @@ def run_phase(folder,report,frames,name,ask=input):
             result["trace_event_count"]=(analysis.get("pass_trace") or {}).get("event_count",0)
             result["discovery_event_count"]=(analysis.get("discovery_trace") or {}).get("event_count",0)
             result["camera_inventory_present"]=analysis.get("camera_inventory") is not None
+            if name==FOCUSED:
+                surface=analysis.get("surface_probe") or {}
+                result["focused_surface_state"]=surface.get("state")
+                result["dense_statistics"]=surface.get("dense_statistics")
+                result["write_binding_leads"]=surface.get("write_binding_leads")
+                deps=analysis.get("position_dependencies")
+                result["position_dependency_samples"]=None if deps is None else [
+                    {"sha256":s["sha256"],"command_ordinal":s["command_ordinal"],
+                     "available":s["available"],"matrix_dependency_candidates":s["matrix_dependency_candidates"]}
+                    for s in deps["samples"]]
             result["late_event_count"]=(analysis.get("late_trace") or {}).get("event_count",0)
             result["backbuffer_draw_count"]=len((analysis.get("late_trace") or {}).get("backbuffer_draws",[]))
         except (ValueError,KeyError,TypeError,OSError) as e:result["analysis_error"]=type(e).__name__
@@ -182,13 +191,17 @@ def run_phase(folder,report,frames,name,ask=input):
         result["visual_observation"]=ask("Visual observation (changed / unchanged / uncertain): ").strip().lower()[:30]
     return result
 
-def campaign(folder,profile,out,frames,ask=input,*,focused=False):
+def campaign(folder,profile,out,frames,ask=input,*,focused=False,dense_surface=False):
+    if dense_surface and not focused:raise ValueError("dense surface requires focused mode")
     ds.require_closed()
     profile=check_profile(profile)
     raw=bounded(profile)
     phases,meta=build_focused(raw) if focused else build_phases(raw)
     if not 1<=frames<=36000:raise ValueError("frames must be 1..36000")
+    if dense_surface and meta["internal_request"][0]*meta["internal_request"][1]>8388608:
+        raise ValueError("requested focused extent exceeds dense surface cap")
     print("Profile:",profile,"\nPhases:",", ".join(phases),"\nInternal resolution request:",meta["internal_request"],flush=True)
+    if dense_surface:print("One-shot full depth/motion readback and aggregate write-binding observations; diagnostic only.",flush=True)
     print("Backup and restore original profile. The game may autosave; use suitable single-player saves. No save files touched by tool. One launch in focused mode; otherwise up to ten. One ZIP. No multiplayer.",flush=True)
     if ask("Authorize temporary profile changes and three diagnostic DLLs? [y/N] ").strip().lower()!="y":return None
     out.mkdir(parents=True,exist_ok=False)
@@ -197,7 +210,7 @@ def campaign(folder,profile,out,frames,ask=input,*,focused=False):
     expected=digest(raw)
     recovery={"profile":str(profile),"backup":backup.name,"sha256":expected}
     ds.exclusive_write(out/"recovery.json",json.dumps(recovery,indent=2).encode())
-    summary={"spatial_preview_requested":os.environ.get("FC4_ENHANCED_SPATIAL_PREVIEW")=="1","schema":1,"diagnostic_only":True,"activation_allowed":False,"requests":meta,"phases":{},"cleanup":"not_attempted","profile_restored":False,
+    summary={"dense_surface_requested":dense_surface,"spatial_preview_requested":os.environ.get("FC4_ENHANCED_SPATIAL_PREVIEW")=="1","schema":1,"diagnostic_only":True,"activation_allowed":False,"requests":meta,"phases":{},"cleanup":"not_attempted","profile_restored":False,
              "multiplayer":"not_tested","rtx_standalone":"previous_validation_not_repeated"}
     installed=False;profile_touched=False
     try:
@@ -211,7 +224,7 @@ def campaign(folder,profile,out,frames,ask=input,*,focused=False):
             replace_profile(profile,data)
             row={"requested":snapshot(profile),"identical_to_baseline":data==raw}
             summary["phases"][name]=row
-            row.update(run_phase(folder,phase_dir/"report.json",frames,name,ask))
+            row.update(run_phase(folder,phase_dir/"report.json",frames,name,ask,dense_surface=dense_surface))
             row["profile_after_exit"]=snapshot(profile)
             write_json(out/"summary.json",summary)
     except (OSError,ValueError,KeyboardInterrupt,EOFError,subprocess.SubprocessError) as e:
@@ -246,6 +259,7 @@ def main():
     p.add_argument("--confirm-experimental",action="store_true")
     p.add_argument("--spatial-preview",action="store_true",help="experimental SDR bilinear replacement, not DLSS; requires --focused")
     p.add_argument("--focused",action="store_true",help="only AA off + root subresolution in Kyrat")
+    p.add_argument("--dense-surface",action="store_true",help="one-shot aggregate depth/motion coverage and write leads; requires --focused")
     p.add_argument("--recover",type=Path,help="campaign directory, restore original profile and remove matching DLLs")
     a=p.parse_args()
     if os.name!="nt" or not a.confirm_experimental:p.error("Windows only; --confirm-experimental required")
@@ -253,6 +267,7 @@ def main():
     os.environ["FC4_ENHANCED_FPS"]="1"
     os.environ["FC4_ENHANCED_DISCOVERY_TRACE"]="1"
     if a.spatial_preview and (not a.focused or a.recover):p.error("--spatial-preview requires --focused without --recover")
+    if a.dense_surface and (not a.focused or a.recover):p.error("--dense-surface requires --focused without --recover")
     if a.spatial_preview:os.environ["FC4_ENHANCED_SPATIAL_PREVIEW"]="1"
     else:os.environ.pop("FC4_ENHANCED_SPATIAL_PREVIEW",None)
     if a.recover:
@@ -266,7 +281,7 @@ def main():
     else:
         profile=a.profile or find_profile()
         output=(a.output or Path.cwd()/("fc4-validation-"+uuid.uuid4().hex)).resolve()
-        campaign(folder,profile,output,a.frames,focused=a.focused)
+        campaign(folder,profile,output,a.frames,focused=a.focused,dense_surface=a.dense_surface)
 
 if __name__=="__main__":
     try:main()

@@ -12,6 +12,27 @@ class ValidationTests(unittest.TestCase):
         _,r,q=parse_profile(phases[v.FOCUSED]);self.assertEqual(r.get("AntiAliasingMode"),"0")
         self.assertEqual(r.get("EnableSubResolution"),"1");self.assertEqual(r.get("SubResolutionX"),"2560")
         self.assertEqual(r.get("FOVScaleFactor"),"1.5");self.assertEqual(q.get("ResolutionX"),"1280")
+    def test_dense_rejects_nonfocused(self):
+        with self.assertRaisesRegex(ValueError,"requires focused"):
+            v.campaign(Path("."),Path("not-opened"),Path("not-created"),10,dense_surface=True)
+    @patch("full_validation.ds.require_closed")
+    @patch("full_validation.ds.install")
+    @patch("full_validation.ds.uninstall",return_value={"retained":[]})
+    @patch("full_validation.run_phase",return_value={"report_exists":False})
+    def test_dense_focused_single_phase(self,run,uninstall,install,closed):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);p=root/"GamerProfile.xml";p.write_bytes(PROFILE)
+            out=root/"out";dest=v.campaign(root,p,out,10,ask=lambda _:"y",focused=True,dense_surface=True)
+            self.assertEqual(p.read_bytes(),PROFILE)
+            self.assertEqual(run.call_count,1)
+            self.assertTrue(run.call_args.kwargs["dense_surface"])
+            with zipfile.ZipFile(dest) as z:
+                summary=json.loads(z.read("summary.json"))
+                self.assertTrue(summary["dense_surface_requested"])
+                self.assertTrue(summary["profile_restored"])
+                self.assertEqual(list(summary["phases"]),[v.FOCUSED])
+                self.assertFalse(summary["activation_allowed"])
     def test_phases(self):
         phases,meta=v.build_phases(PROFILE)
         self.assertEqual(tuple(phases),v.PHASES)

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
-from diagnostic_session import NAMES, RECEIPT, install, uninstall, trigger, marker_for, guided, read_fps_setting, read_fps_mode
+from diagnostic_session import NAMES, RECEIPT, install, uninstall, trigger, marker_for, guided, read_fps_setting, read_fps_mode, focused_environment
 
 class TestSession(unittest.TestCase):
     def setUp(self):
@@ -20,6 +20,13 @@ class TestSession(unittest.TestCase):
         (self.kit/"manifest.json").write_text(json.dumps({"schema":1,"diagnostic_only":True,"files":hashes}))
     def install(self):
         return install(self.bin,self.kit,lambda _:{"static_checks_pass":True})
+    def test_focused_environment(self):
+        original={"FC4_ENHANCED_FOCUSED_CAMERA":"1","FC4_ENHANCED_DENSE_SURFACE":"1","PATH":"safe"}
+        self.assertEqual(focused_environment(original.copy()),{"PATH":"safe"})
+        self.assertEqual(focused_environment(original.copy(),focused_camera=True),
+                         {"PATH":"safe","FC4_ENHANCED_FOCUSED_CAMERA":"1"})
+        self.assertEqual(focused_environment({"PATH":"safe"},focused_camera=True,dense_surface=True),original)
+        with self.assertRaises(ValueError):focused_environment({},dense_surface=True)
     def test_fps_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'Enhanced.cfg'
