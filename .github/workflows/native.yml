@@ -29,6 +29,8 @@ jobs:
         run: python -m unittest discover -s audit -p "test_*.py"
       - name: Run all settings tests
         run: python -m unittest discover -s settings -p "test_*.py"
+      - name: Test original AS2-compatible FPS row adapter (Node fixture, not AVM1)
+        run: node menu/test_enhanced_fps_row.js
       - name: Verify generated files remain unchanged
         run: git diff --exit-code
   windows:

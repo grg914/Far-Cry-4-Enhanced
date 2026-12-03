@@ -85,7 +85,20 @@ int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool m
         if(FC4FpsMenuOpen(731,10,20,&next)!=S_OK){request=false;return;}
         request=request&&next>token&&FC4FpsMenuChange(token,731,10)==E_HANDLE&&
             FC4FpsMenuRead(next,&view)==S_OK&&view.value==20&&!view.dirty;
-        if(FC4FpsMenuClose(next)!=S_OK)request=false;
+        if(FC4FpsMenuClose(next)!=S_OK){request=false;return;}
+        // Real ABI mapping used by the AS2-compatible adapter: selector
+        // positions 0/1, isolated host row ID (not a Dunia option number).
+        UINT64 selector{};
+        if(FC4FpsMenuOpen(731,0,1,&selector)!=S_OK){request=false;return;}
+        request=request&&FC4FpsMenuRead(selector,&view)==S_OK&&view.value==1&&
+            FC4FpsMenuChange(selector,731,2)==E_INVALIDARG&&
+            FC4FpsMenuChange(selector,731,0)==S_OK&&
+            FC4FpsMenuApply(selector,"731;0,",6)==S_OK&&
+            FC4FpsMenuRead(selector,&view)==S_OK&&view.value==0&&!view.dirty&&
+            FC4FpsMenuChange(selector,731,1)==S_OK&&
+            FC4FpsMenuApply(selector,"731;1,",6)==S_OK&&
+            FC4FpsMenuRead(selector,&view)==S_OK&&view.value==1&&!view.dirty;
+        if(FC4FpsMenuClose(selector)!=S_OK)request=false;
     });
     ui.join();
     if(!request||FC4ReadFpsOverlayState(&state)!=S_OK||

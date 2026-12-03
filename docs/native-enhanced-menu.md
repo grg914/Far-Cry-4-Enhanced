@@ -279,3 +279,22 @@ or active menu has been produced. The reader now exposes exported symbols,
 top-level init references and immediate literal member/method access candidates.
 The analysis runtime remains unavailable; these findings were reconstructed
 through Files and a bounded independent JS decoder, without committing assets.
+
+## Original widget row adapter (CI153 validated)
+Original C_Selector.move calls onValueChange(index, helper) at 201883 or
+onValueChange(index) at 201910. CButtonOptions.onUnfocus clears the callback
+at 199925; CSidePanel.onValueChange updates native DataOptions and sends
+onValueChanged, which Enhanced must NOT reuse. The new original source
+menu/EnhancedFpsRow.as constructs an isolated Selection row with positions
+0=off, 1=fps, uses a per-focus callback lease and routes stage/apply/reset/close
+only through explicit host-supplied synchronous functions. On reset rebuild
+from rowData before rebinding; on focus rebind after setData, unbind before
+removal. On backend stage or invalid snapshot fault close is required.
+Host owns the 64-bit native token, never stores it as an AS Number; host
+must supply verified widget provenance, open and route the six actual C
+ABI methods, serialize calls, and handle errors/cleanup. Node fixture tests
+the shared ES3 subset only; no AVM1 compiler or execution, FEU injection,
+receiver registration, automatic config save or actual game UI is asserted.
+WARP now tests the actual exported API with selector values 0/1 as well as
+the previous arbitrary mapping, followed by Present. Other pending features
+are not exposed as inert rows. No original asset contents are included.

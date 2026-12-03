@@ -165,7 +165,42 @@
       "array_field": "m_aValues",
       "move_offset": 201605,
       "value_change_reference": "onValueChange",
-      "helper_array": "m_aHelpers"
+      "helper_array": "m_aHelpers",
+      "callback_analysis": {
+        "scope": "Original patch lib.feu; decoded C_Selector.move action instructions",
+        "callback_with_helper": {
+          "offset": 201883,
+          "argument_count": 2,
+          "arguments": [
+            "m_iIndex",
+            "m_aHelpers[m_iIndex]"
+          ]
+        },
+        "callback_without_helper": {
+          "offset": 201910,
+          "argument_count": 1,
+          "arguments": [
+            "m_iIndex"
+          ]
+        },
+        "focus_lifecycle": {
+          "class": "controls.CButtonOptions",
+          "onUnfocus_offset": 199774,
+          "clear_callback_offset": 199925
+        },
+        "stock_consumer": {
+          "class": "CSidePanel",
+          "method": "onValueChange",
+          "action_offset": 53776,
+          "args": [
+            "iValue",
+            "sDescription"
+          ],
+          "sets_current_value_offset": 53897,
+          "stock_send_offset": 53938
+        },
+        "limits": "No proof of host callback registration; do not intercept stock Send."
+      }
     },
     "slider": {
       "export": "__Packages.controls.C_SimpleBar",
