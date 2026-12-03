@@ -37,6 +37,8 @@ class Adapter {
     Api api_; Config cfg_; sl::ViewportHandle viewport_{0u};
     sl::DLSSOptimalSettings optimal_{}; bool ready_{}, evaluated_{}; bool hdr_{}, autoExposure_{};
     uint32_t lastIndex_{};
+    // Exclusive viewport owner; all other options are immutable while prepared.
+    bool optionsKnown_{};float appliedExposure_{};
 public:
     Adapter(Api a,Config c):api_(a),cfg_(c){}
     Adapter(const Adapter&)=delete; Adapter& operator=(const Adapter&)=delete;

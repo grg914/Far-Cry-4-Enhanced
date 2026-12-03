@@ -52,14 +52,24 @@ Reply Adapter::prepare(bool hdr,bool automatic,float exposure){
     if(r!=sl::Result::eOk)return fail(r,"optimal");
     if(!compatibleModeGeometry(optimal_.optimalRenderWidth,optimal_.optimalRenderHeight,cfg_.width,cfg_.height,cfg_.mode==QualityMode::dlaa))return fail(sl::Result::eErrorInvalidParameter,"optimal resolution");
     r=api_.options(viewport_,o);if(r!=sl::Result::eOk)return fail(r,"options");
-    ready_=true;hdr_=hdr;autoExposure_=automatic;return {Outcome::ready};
+    ready_=true;hdr_=hdr;autoExposure_=automatic;optionsKnown_=true;appliedExposure_=exposure;return {Outcome::ready};
 }
 Reply Adapter::evaluate(const Frame& f,const sl::FrameToken* sharedToken){
     if(!cfg_.enabled)return {Outcome::disabled};
     if(!ready_)return fail(sl::Result::eErrorNotInitialized,"prepare first");
     auto v=validate(cfg_,f,optimal_);if(v.outcome!=Outcome::ready)return v;
     if(f.colorHDR!=hdr_||f.autoExposure!=autoExposure_||(evaluated_&&f.index<=lastIndex_))return fail(sl::Result::eErrorInvalidParameter,"frame order or options mismatch");
-    auto o=optionsFor(cfg_,hdr_,autoExposure_,f.preExposure);auto r=api_.options(viewport_,o);if(r!=sl::Result::eOk)return fail(r,"frame options");
+    // Pinned Streamline sl.dlss stores options per viewport with frame index 0.
+    // Only exposure can change in a prepared Adapter. Do not skip an actual
+    // exposure update, and resubmit options after any failed SDK submission.
+    auto r=sl::Result::eOk;
+    const bool update=!optionsKnown_||appliedExposure_!=f.preExposure;
+    optionsKnown_=false;
+    if(update){
+        auto o=optionsFor(cfg_,hdr_,autoExposure_,f.preExposure);
+        r=api_.options(viewport_,o);if(r!=sl::Result::eOk)return fail(r,"frame options");
+        appliedExposure_=f.preExposure;
+    }
     sl::FrameToken* acquired=nullptr;
     if(!sharedToken){r=api_.token(acquired,&f.index);if(r!=sl::Result::eOk||!acquired)return fail(r==sl::Result::eOk?sl::Result::eErrorInvalidState:r,"token");}
     const auto* token=sharedToken?sharedToken:acquired;
@@ -72,7 +82,7 @@ Reply Adapter::evaluate(const Frame& f,const sl::FrameToken* sharedToken){
     sl::ResourceTag tags[]={{&a,sl::kBufferTypeScalingInputColor,sl::eValidUntilEvaluate,&in},{&b,sl::kBufferTypeScalingOutputColor,sl::eValidUntilEvaluate,&out},{&d,sl::kBufferTypeDepth,sl::eValidUntilEvaluate,&in},{&m,sl::kBufferTypeMotionVectors,sl::eValidUntilEvaluate,&in},{&e,sl::kBufferTypeExposure,sl::eValidUntilEvaluate,&one}};
     r=api_.tag(*token,viewport_,tags,f.autoExposure?4u:5u,f.context);if(r!=sl::Result::eOk)return fail(r,"tags");
     const sl::BaseStructure* inputs[]={&viewport_};r=api_.evaluate(sl::kFeatureDLSS,*token,inputs,1,f.context);if(r!=sl::Result::eOk)return fail(r,"evaluate");
-    return {Outcome::rendered};
+    optionsKnown_=true;return {Outcome::rendered};
 }
-Reply Adapter::release(){if(!ready_)return {Outcome::disabled};auto r=api_.freeResources(sl::kFeatureDLSS,viewport_);if(r!=sl::Result::eOk)return fail(r,"free");ready_=false;evaluated_=false;return {Outcome::ready};}
+Reply Adapter::release(){if(!ready_)return {Outcome::disabled};auto r=api_.freeResources(sl::kFeatureDLSS,viewport_);if(r!=sl::Result::eOk)return fail(r,"free");ready_=false;evaluated_=false;optionsKnown_=false;appliedExposure_=0;return {Outcome::ready};}
 }
