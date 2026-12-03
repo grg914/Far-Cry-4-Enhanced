@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "zip_sha256": "5fed1b28292423b98924e5a6357502a91c04c53e34b30204f64ba806ba99a8a5",
+  "profile_restored": true,
+  "cleanup": "complete",
+  "created_ps": 1443,
+  "observations": 32,
+  "exact_observations": 28,
+  "internal": [
+    2560,
+    1440
+  ],
+  "output": [
+    3840,
+    2160
+  ],
+  "motion": [
+    2560,
+    1440,
+    1,
+    34
+  ],
+  "depth": [
+    2560,
+    1440,
+    1,
+    41
+  ],
+  "camera_stats": {
+    "registered": 0,
+    "inspected": 100000,
+    "matched": 0,
+    "samples": 0
+  },
+  "temporal_capture": {
+    "allocation": 128,
+    "layout": 112,
+    "scene_size_words": [
+      2560,
+      1440,
+      0.000390625,
+      0.0006944444444444445
+    ],
+    "jitter_words": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "matrix_plausible": false,
+    "activation_allowed": false
+  },
+  "late_trace": {
+    "segments": 3,
+    "events": 96,
+    "backbuffer_draws": 39,
+    "producer": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+    "consumer": "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d",
+    "consecutive_identity_matches": 3,
+    "source": [
+      2560,
+      1440,
+      1,
+      87
+    ],
+    "following_pixel_sha256": "335bd3905d05e882652152662f2ad1da62d73f367fdcea141cb500f803f0e522",
+    "actual_writes_verified": false
+  },
+  "visual": {
+    "fps_instantaneous": 110,
+    "frame_ms": 9.1,
+    "edge_stretch": true,
+    "hud_outside_scene": true
+  },
+  "activation_allowed": false
+}

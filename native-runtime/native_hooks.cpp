@@ -10,6 +10,7 @@
 #include "constant_capture.hpp"
 #include "camera_capture.hpp"
 #include "fps_overlay.hpp"
+#include "spatial_preview.hpp"
 #include "pass_trace.hpp"
 #include <cstring>
 #include <MinHook.h>
@@ -82,6 +83,8 @@ struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; int
 std::array<Entry,128> entries{}; std::mutex mutex;
 fc4native::CameraCapture cameraCapture;
 fc4native::FpsOverlay fpsOverlay;
+fc4native::SpatialPreview spatialPreview;
+bool spatialEnabled{};
 bool fpsEnabled{};
 thread_local bool overlayInternal=false;
 // Separate bounded registry: TXAA diagnostic shaders do not consume temporal
@@ -225,7 +228,7 @@ bool lateAnchor{};UINT lateInspections{};
 UINT discoveryPixelInspections{};
 bool discoveryTraceEnabled{};
 void clearProducers() noexcept {
-    passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();lateAnchor=false;
+    passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();lateAnchor=false;spatialPreview.boundary();
     for(auto& p:producers)p={};
     producerCursor=0;for(auto& p:pixelProducers)p={};pixelProducerCursor=0;pendingOutput={};
 }
@@ -737,11 +740,24 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     }
     incrementCounter(observations);sink(&o);
 }
+bool spatialDraw(ID3D11DeviceContext* c,UINT n) noexcept {
+    if(!spatialEnabled||overlayInternal||!observationEnabled||!discoverRender.load()||n<3||n>6||!onOwner(c)||!captureChain())return false;
+    ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    const auto sha=pixelDigest(ps.Get());const std::string_view key(sha.data(),64);
+    if(key==fc4native::SpatialPreview::producer){spatialPreview.observeProducer(c,captureChain(),commandOrdinal);return false;}
+    if(key!=fc4native::SpatialPreview::blit)return false;
+    overlayInternal=true;
+    const auto hr=spatialPreview.replace(device.Get(),c,captureChain(),commandOrdinal);
+    overlayInternal=false;
+    if(hr==S_OK){note(27,"spatial_preview_drawn");return true;}
+    if(FAILED(hr))note(28,"spatial_preview_failed",hr);
+    return false;
+}
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
-    DrawScope scope;if(scope.outer)observe(c,n,1,FC4DrawDirect);origDraw(c,n,start);
+    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawDirect);if(spatialDraw(c,n))return;}origDraw(c,n,start);
 }
 void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {
-    DrawScope scope;if(scope.outer)observe(c,n,1,FC4DrawIndexed);origIndexed(c,n,start,base);
+    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawIndexed);if(spatialDraw(c,n))return;}origIndexed(c,n,start,base);
 }
 void STDMETHODCALLTYPE hookDrawInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,UINT firstInstance) noexcept {
     DrawScope scope;if(scope.outer)observe(c,n,instances,FC4DrawInstanced);origInstanced(c,n,instances,start,firstInstance);
@@ -883,7 +899,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();cameraCapture.reset();fpsOverlay={};fpsEnabled=false;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();cameraCapture.reset();fpsOverlay={};fpsEnabled=false;spatialPreview={};spatialEnabled=false;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -891,7 +907,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
+    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';wchar_t spatialFlag[2]{};spatialEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_SPATIAL_PREVIEW",spatialFlag,2)==1&&spatialFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],dv[12],nullptr,nullptr};

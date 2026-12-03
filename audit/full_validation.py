@@ -239,6 +239,7 @@ def main():
     p.add_argument("--output",type=Path)
     p.add_argument("--frames",type=int,default=1200)
     p.add_argument("--confirm-experimental",action="store_true")
+    p.add_argument("--spatial-preview",action="store_true",help="experimental SDR bilinear replacement, not DLSS; requires --focused")
     p.add_argument("--focused",action="store_true",help="only AA off + root subresolution in Kyrat")
     p.add_argument("--recover",type=Path,help="campaign directory, restore original profile and remove matching DLLs")
     a=p.parse_args()
@@ -246,6 +247,9 @@ def main():
     folder=a.bin.resolve(strict=True)
     os.environ["FC4_ENHANCED_FPS"]="1"
     os.environ["FC4_ENHANCED_DISCOVERY_TRACE"]="1"
+    if a.spatial_preview and (not a.focused or a.recover):p.error("--spatial-preview requires --focused without --recover")
+    if a.spatial_preview:os.environ["FC4_ENHANCED_SPATIAL_PREVIEW"]="1"
+    else:os.environ.pop("FC4_ENHANCED_SPATIAL_PREVIEW",None)
     if a.recover:
         ds.require_closed()
         recovery=json.loads((a.recover/"recovery.json").read_text(encoding="utf-8"))

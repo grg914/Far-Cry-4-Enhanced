@@ -1,0 +1,105 @@
+#include "spatial_preview.hpp"
+#include <d3dcompiler.h>
+using Microsoft::WRL::ComPtr;
+namespace fc4native {
+namespace {
+constexpr char vertex[]=R"(
+struct O{float4 p:SV_Position;float2 uv:TEXCOORD0;};
+O main(uint i:SV_VertexID){O o;o.uv=float2((i<<1)&2,i&2);o.p=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);return o;}
+)";
+constexpr char pixel[]=R"(
+Texture2D<float4> Scene:register(t0);
+SamplerState LinearClamp:register(s0);
+float4 main(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target{return Scene.SampleLevel(LinearClamp,uv,0);}
+)";
+bool describe(ID3D11Resource* r,D3D11_TEXTURE2D_DESC& d,ComPtr<IUnknown>& id) noexcept {
+    ComPtr<ID3D11Texture2D> t;
+    if(!r||FAILED(r->QueryInterface(IID_PPV_ARGS(t.GetAddressOf())))||FAILED(t.As(&id)))return false;
+    t->GetDesc(&d);
+    return d.Width&&d.Height&&d.ArraySize==1&&d.MipLevels==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality&&d.Format==DXGI_FORMAT_B8G8R8A8_UNORM;
+}
+bool target(ID3D11RenderTargetView* v,D3D11_TEXTURE2D_DESC& d,ComPtr<IUnknown>& id) noexcept {
+    if(!v)return false;D3D11_RENDER_TARGET_VIEW_DESC vd{};v->GetDesc(&vd);
+    if(vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice||vd.Format!=DXGI_FORMAT_B8G8R8A8_UNORM)return false;
+    ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());return describe(r.Get(),d,id);
+}
+bool backbuffer(IDXGISwapChain* chain,D3D11_TEXTURE2D_DESC& d,ComPtr<IUnknown>& id) noexcept {
+    ComPtr<ID3D11Texture2D> tex;
+    return chain&&SUCCEEDED(chain->GetBuffer(0,IID_PPV_ARGS(tex.GetAddressOf())))&&describe(tex.Get(),d,id);
+}
+bool geometry(const D3D11_TEXTURE2D_DESC& a,const D3D11_TEXTURE2D_DESC& b) noexcept {
+    return a.Width>=64&&a.Height>=64&&UINT64(a.Width)*3==UINT64(b.Width)*2&&UINT64(a.Height)*3==UINT64(b.Height)*2;
+}
+bool unpredicated(ID3D11DeviceContext* c) noexcept {
+    ComPtr<ID3D11Predicate> p;BOOL v=FALSE;c->GetPredication(p.GetAddressOf(),&v);return !p;
+}
+struct Restore {
+    ID3D11DeviceContext1* c;ComPtr<ID3DDeviceContextState> old;
+    Restore(ID3D11DeviceContext1* ctx,ID3DDeviceContextState* state):c(ctx){c->SwapDeviceContextState(state,old.GetAddressOf());}
+    ~Restore(){c->ClearState();c->SwapDeviceContextState(old.Get(),nullptr);}
+};
+}
+HRESULT SpatialPreview::initialize(ID3D11Device* d) noexcept {
+    if(attempted_)return failed_?E_FAIL:S_OK;
+    attempted_=failed_=true;ComPtr<ID3D11Device1> d1;
+    if(FAILED(d->QueryInterface(IID_PPV_ARGS(d1.GetAddressOf()))))return E_NOINTERFACE;
+    auto level=d->GetFeatureLevel();if(level<D3D_FEATURE_LEVEL_11_0)return E_NOTIMPL;
+    auto hr=d1->CreateDeviceContextState(0,&level,1,D3D11_SDK_VERSION,__uuidof(ID3D11Device),nullptr,scratch_.GetAddressOf());
+    if(FAILED(hr))return hr;
+    ComPtr<ID3DBlob> v,p;
+    if(FAILED(hr=D3DCompile(vertex,sizeof(vertex)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,v.GetAddressOf(),nullptr))||
+       FAILED(hr=D3DCompile(pixel,sizeof(pixel)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,p.GetAddressOf(),nullptr))||
+       FAILED(hr=d->CreateVertexShader(v->GetBufferPointer(),v->GetBufferSize(),nullptr,vs_.GetAddressOf()))||
+       FAILED(hr=d->CreatePixelShader(p->GetBufferPointer(),p->GetBufferSize(),nullptr,ps_.GetAddressOf())))return hr;
+    D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+    sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;sd.MaxAnisotropy=1;sd.ComparisonFunc=D3D11_COMPARISON_NEVER;sd.MaxLOD=D3D11_FLOAT32_MAX;
+    if(FAILED(hr=d->CreateSamplerState(&sd,sampler_.GetAddressOf())))return hr;
+    D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;
+    if(FAILED(hr=d->CreateRasterizerState(&rd,raster_.GetAddressOf())))return hr;
+    failed_=false;return S_OK;
+}
+bool SpatialPreview::observeProducer(ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
+    source_.Reset();producerOrdinal_=0;
+    if(used_||!c||!chain||!ordinal||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!unpredicated(c))return false;
+    ComPtr<ID3D11RenderTargetView> rt;c->OMGetRenderTargets(1,rt.GetAddressOf(),nullptr);
+    D3D11_TEXTURE2D_DESC a{},b{};ComPtr<IUnknown> source,back;
+    if(!target(rt.Get(),a,source)||!backbuffer(chain,b,back)||source.Get()==back.Get()||!geometry(a,b))return false;
+    // Ensure the source isn't a different chain's backbuffer.
+    ComPtr<IDXGIResource> dxgi;DXGI_USAGE usage=0;
+    if(FAILED(source.As(&dxgi))||FAILED(dxgi->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))return false;
+    source_=source;producerOrdinal_=ordinal;return true;
+}
+HRESULT SpatialPreview::replace(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
+    if(!d||!c||!chain||!source_||used_||!ordinal||ordinal!=producerOrdinal_+1||!unpredicated(c))return S_FALSE;
+    auto sourceIdentity=source_;source_.Reset();producerOrdinal_=0;
+    ComPtr<ID3D11DeviceContext1> ctx;ComPtr<ID3D11Device> owner;
+    c->GetDevice(owner.GetAddressOf());if(owner.Get()!=d||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||FAILED(c->QueryInterface(IID_PPV_ARGS(ctx.GetAddressOf()))))return S_FALSE;
+    ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
+    ComPtr<ID3D11RenderTargetView> targets[8];for(UINT i=0;i<8;++i)targets[i].Attach(raw[i]);
+    if(depth||!targets[0])return S_FALSE;for(UINT i=1;i<8;++i)if(targets[i])return S_FALSE;
+    // Reject output-merger UAVs and stream-output state; don't replace draws
+    // with side effects beyond the sole verified RTV.
+    ID3D11UnorderedAccessView* uavs[7]{};c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,1,7,uavs);
+    bool sideEffects=false;for(auto* u:uavs)if(u){sideEffects=true;u->Release();}
+    ID3D11Buffer* so[4]{};c->SOGetTargets(4,so);for(auto* v:so)if(v){sideEffects=true;v->Release();}
+    if(sideEffects)return S_FALSE;
+    ComPtr<ID3D11ShaderResourceView> srv;c->PSGetShaderResources(0,1,srv.GetAddressOf());
+    if(!srv)return S_FALSE;D3D11_SHADER_RESOURCE_VIEW_DESC sv{};srv->GetDesc(&sv);
+    if(sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||sv.Texture2D.MostDetailedMip||sv.Texture2D.MipLevels!=1||sv.Format!=DXGI_FORMAT_B8G8R8A8_UNORM)return S_FALSE;
+    ComPtr<ID3D11Resource> resource;srv->GetResource(resource.GetAddressOf());
+    D3D11_TEXTURE2D_DESC a{},b{},actual{};ComPtr<IUnknown> in,out,back;
+    if(!describe(resource.Get(),a,in)||!target(targets[0].Get(),b,out)||!backbuffer(chain,actual,back)||
+       in.Get()!=sourceIdentity.Get()||out.Get()!=back.Get()||in.Get()==out.Get()||!geometry(a,b))return S_FALSE;
+    auto hr=initialize(d);if(FAILED(hr))return hr;
+    // No changes until every prerequisite has passed. Restore all game state
+    // before returning; the original HUD draws still execute afterwards.
+    Restore restore(ctx.Get(),scratch_.Get());ctx->ClearState();
+    D3D11_VIEWPORT vp{0,0,float(b.Width),float(b.Height),0,1};ctx->RSSetViewports(1,&vp);ctx->RSSetState(raster_.Get());
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetShader(vs_.Get(),nullptr,0);ctx->PSSetShader(ps_.Get(),nullptr,0);
+    auto* s=srv.Get();ctx->PSSetShaderResources(0,1,&s);
+    auto* sampler=sampler_.Get();ctx->PSSetSamplers(0,1,&sampler);
+    auto* t=targets[0].Get();ctx->OMSetRenderTargets(1,&t,nullptr);
+    ctx->Draw(3,0);used_=true;return S_OK;
+}
+}

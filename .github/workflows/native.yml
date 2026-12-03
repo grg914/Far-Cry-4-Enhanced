@@ -90,7 +90,7 @@ jobs:
       - name: Upload experimental diagnostic trial kit
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: fc4-experimental-diagnostic-v0.47-windows-x64
+          name: fc4-experimental-diagnostic-v0.48-windows-x64
           path: diagnostic-kit/
           if-no-files-found: error
           retention-days: 14
