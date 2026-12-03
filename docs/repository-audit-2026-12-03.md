@@ -48,3 +48,6 @@ No source or runtime audit can certify the in-game result without a final
 consolidated validation on the target hardware. Keep main/pause native
 Enhanced menu, private release and no proprietary binaries in Git.
 No new hardware test requested. CI for this change must be checked.
+
+## Additional issue discovered by CI131
+The newly exercised kit subprocess failed under Python 3.14: local `audit/inspect.py` shadowed the standard-library `inspect` used by argparse/dataclasses. Rename the project script to `fc4_shader_inspect.py` and update its consumers and historical usage documentation. Keep the test enabled. 107 other audit tests passed; next CI must confirm the fix.

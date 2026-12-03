@@ -1,3 +1,6 @@
+ADDENDUM — CI131 détecte collision Python 3.14
+CI131 gate 8/8 C++ et 107/108 Python audit, seul nouveau test de kit échoue: audit/inspect.py masque inspect stdlib dans argparse/dataclasses. Renommé fc4_shader_inspect.py, références scan_patch/txaa_modes et README v0.2 corrigées; aucun test retiré. CI suivante à vérifier.
+
 ADDENDUM PRIORITAIRE — audit transversal et optimisations
 CI130 run47030798178 4/4 success, FPS dynamique testé WARP. Audit inventaire 289 fichiers 4,119,602 octets et revue ciblée code/CI/packaging/settings/D3D11/Streamline: docs/repository-audit-2026-12-03.md. Correctifs: découverte intégrale tests Python audit/settings (suites anciennes omises), contrôle génération git diff, trigger native-builder, extracteur FEU oublié du kit désormais inclus et smoke-test; profil preserve/no-op conserve octets exacts et pas de receipt, lecture staging bornée; provider BCrypt SHA256 réutilisé pendant lifecycle quiescent des hooks au lieu open/close par shader. Tests ajoutés. Nouvelle CI à vérifier. Gains non mesurés. Container toujours ClientError, audit non exhaustif ligne par ligne ni certification sécurité; aucun accès aux FEU réels, aucun test matériel demandé. Menu natif, raccordement Streamline, Reflex/PCL, installateur restent P0. Ne pas refaire diagnostics ni supprimer gates.
  

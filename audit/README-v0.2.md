@@ -28,7 +28,7 @@ ctest --test-dir build --output-on-failure
 ```
 Audit statique :
 ```
-python audit/inspect.py /path/to/GFSDK_TXAA.win64.dll /path/to/sdk.zip /path/to/runtime.zip
+python audit/fc4_shader_inspect.py /path/to/GFSDK_TXAA.win64.dll /path/to/sdk.zip /path/to/runtime.zip
 ```
 Aucun accès réseau ni installation de DLL. Les tests exécutés dans l'environnement Linux ont utilisé g++ et les vrais en-têtes NVIDIA, mais uniquement une API simulée. Pas de compilation Windows, de test NGX, de test de pilote RTX ni de benchmark en jeu. Cette version ne doit pas être copiée dans le dossier bin de Far Cry 4.
 

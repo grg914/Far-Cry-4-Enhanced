@@ -1,7 +1,7 @@
 """Static, exact-build TXAA mode map; no game code execution or shader redistribution."""
 import argparse, hashlib, json, pathlib, re, struct
 import importlib.util
-spec=importlib.util.spec_from_file_location('fc4_shader_inspector', pathlib.Path(__file__).with_name('inspect.py'))
+spec=importlib.util.spec_from_file_location('fc4_shader_inspector', pathlib.Path(__file__).with_name('fc4_shader_inspect.py'))
 mod=importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
 EXPECTED='6294d6526860737890b1688eeadb428af0660e256ea76978f0e26a6bed2b83ee'
 

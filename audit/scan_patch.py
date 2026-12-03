@@ -10,7 +10,7 @@ def decompress(data,size):
     out=c.create_string_buffer(size); n=c.c_size_t(size)
     if decode(data,len(data),out,c.byref(n),None)!=0 or n.value!=size: raise ValueError("LZO decode failed")
     return out.raw
-shader_inspect = runpy.run_path(str(pathlib.Path(__file__).with_name('inspect.py')))['inspect']
+shader_inspect = runpy.run_path(str(pathlib.Path(__file__).with_name('fc4_shader_inspect.py')))['inspect']
 def scan(fat):
     b=fat.read_bytes(); dat=fat.with_suffix('.dat'); size=dat.stat().st_size
     sig,ver,platform,subentries,subs,n=struct.unpack_from('<6I',b)
