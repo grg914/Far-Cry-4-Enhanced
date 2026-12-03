@@ -1,3 +1,6 @@
+ADDENDUM PRIORITAIRE — v0.52 CI114 régression fixture WARP
+CI114 run47019422628: compile OK, gate/full-adapter Linux/Windows OK, 30/31 tests natifs OK; seul native_warp_fc4_camera_layout échoue. Cause probable identifiée par revue: ancien cas négatif décale Projection c30 vers c29, chevauche maintenant InvView c26..c29 ajouté au fixture, fait échouer compilation HLSL plutôt que validation layout. Déplacer à c31..c34 (libre, toujours mauvais offset), conserver assertions; numéro check imprimé sur tout échec. CI115 en cours avant correctif, nouvelle CI à vérifier. Aucun changement runtime ni relâchement de test.
+
 ADDENDUM PRIORITAIRE — v0.52 chaîne couleur/profondeur/mouvement
 ZIP v0.51 relu, 3 séquences exact+late: 9de8d342 depth -> 886924cd -> 1f572a8b copie motion -> e93204fe anchor partagé par ordinal/full SHA/slots et descripteurs -> 130fccec t0 même FP16 -> BGRA8 RTV0 -> 1f572a8b backbuffer. Nouveau audit/dunia-v051-route-evidence.json et analyse analyze_frame_routes, tests de rejet ambiguïté/ordinals/formats/écritures observées; pas d'égalité ID entre traces. Aucun HDR encoding/last writer/dense motion/jitter prouvé, aucune activation. CI dernier commit à vérifier. Pas de nouvelle collecte immédiate; ne pas refaire v0.51. docs/dunia-original-instruction-audit.md actualisé.
 

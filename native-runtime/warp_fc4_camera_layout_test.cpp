@@ -1,10 +1,11 @@
 #include "camera_capture.hpp"
 #include <d3dcompiler.h>
 #include <cstring>
+#include <cstdio>
 #include <string>
 using Microsoft::WRL::ComPtr;
 using namespace fc4native;
-int main(){
+int runTest(){
     const std::string source=R"(
 cbuffer CViewportShaderParameterProvider:register(b0){
 float4 _CameraDirection_FOVDeg:packoffset(c3);
@@ -82,7 +83,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     focused.linkDepth(wrong.Get(),12);if(!focused.read(0,candidate)||candidate.depthConsumerOrdinal)return 18;
     focused.linkDepth(correct.Get(),13);if(!focused.read(0,candidate)||candidate.depthConsumerOrdinal!=13)return 19;
     c->OMSetRenderTargets(0,nullptr,nullptr);c->Flush();
-    for(const auto& edit:{std::pair<const char*,const char*>{"register(b0)","register(b1)"},{"packoffset(c30)","packoffset(c29)"},{"column_major float4x4 _ProjectionMatrix","row_major float4x4 _ProjectionMatrix"}}){
+    for(const auto& edit:{std::pair<const char*,const char*>{"register(b0)","register(b1)"},{"packoffset(c30)","packoffset(c31)"},{"column_major float4x4 _ProjectionMatrix","row_major float4x4 _ProjectionMatrix"}}){
         auto bad=source;bad.replace(bad.find(edit.first),std::strlen(edit.first),edit.second);
         if(FAILED(compile(bad,blob)))return 10;
         if(reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout))return 11;
@@ -91,3 +92,5 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     if(FAILED(compile(missing,blob))||!reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout)||layout.fullLayout||layout.fullUsedMask)return 22;
     return 0;
 }
+
+int main(){const int rc=runTest();if(rc)std::fprintf(stderr,"FC4 camera layout test failed at check %d\n",rc);return rc;}
