@@ -1,0 +1,225 @@
+{
+  "schema": 1,
+  "zip_sha256": "8b0362d07fe6e9b718ad6a21d64c2de7f0bfd2d5f140ca1d3a94988b14db2a09",
+  "profile_restored": true,
+  "cleanup": "complete",
+  "campaigns_confirmed": [
+    "main_baseline",
+    "yetis_baseline",
+    "durgesh_baseline"
+  ],
+  "campaigns_skipped": [
+    "hurk_deluxe",
+    "syringe"
+  ],
+  "multiplayer": "not_tested",
+  "phases": [
+    {
+      "phase": "main_baseline",
+      "created_pixel": 1474,
+      "observations": 4,
+      "active_pixel_rows": 155,
+      "targeted_events": 33,
+      "discovery_events": 96,
+      "camera_samples": 0,
+      "constant_sample_present": false
+    },
+    {
+      "phase": "yetis_baseline",
+      "created_pixel": 1478,
+      "observations": 4,
+      "active_pixel_rows": 155,
+      "targeted_events": 33,
+      "discovery_events": 96,
+      "camera_samples": 0,
+      "constant_sample_present": false
+    },
+    {
+      "phase": "durgesh_baseline",
+      "created_pixel": 1470,
+      "observations": 8,
+      "active_pixel_rows": 209,
+      "targeted_events": 33,
+      "discovery_events": 96,
+      "camera_samples": 0,
+      "constant_sample_present": false
+    },
+    {
+      "phase": "main_aa_off",
+      "created_pixel": 1440,
+      "observations": 32,
+      "active_pixel_rows": 221,
+      "targeted_events": 18,
+      "discovery_events": 96,
+      "camera_samples": 0,
+      "constant_sample_present": false
+    },
+    {
+      "phase": "main_quality_resolution",
+      "created_pixel": 1482,
+      "observations": 4,
+      "active_pixel_rows": 203,
+      "targeted_events": 33,
+      "discovery_events": 96,
+      "camera_samples": 0,
+      "constant_sample_present": false
+    },
+    {
+      "phase": "main_root_subresolution",
+      "created_pixel": 1480,
+      "observations": 4,
+      "active_pixel_rows": 275,
+      "targeted_events": 33,
+      "discovery_events": 96,
+      "camera_samples": 0,
+      "constant_sample_present": false
+    },
+    {
+      "phase": "main_fov_175",
+      "created_pixel": 1481,
+      "observations": 4,
+      "active_pixel_rows": 176,
+      "targeted_events": 33,
+      "discovery_events": 96,
+      "camera_samples": 0,
+      "constant_sample_present": false
+    },
+    {
+      "phase": "main_ultra",
+      "created_pixel": 1476,
+      "observations": 0,
+      "active_pixel_rows": 237,
+      "targeted_events": 30,
+      "discovery_events": 96,
+      "camera_samples": 0,
+      "constant_sample_present": false
+    }
+  ],
+  "root_resolution": {
+    "requested": [
+      2560,
+      1440
+    ],
+    "display": [
+      3840,
+      2160
+    ],
+    "baseline_color": [
+      3840,
+      2160,
+      1,
+      10
+    ],
+    "trial_color": [
+      2560,
+      1440,
+      1,
+      10
+    ],
+    "baseline_motion": [
+      3840,
+      2160,
+      2,
+      34
+    ],
+    "trial_motion": [
+      2560,
+      1440,
+      2,
+      34
+    ],
+    "baseline_depth": [
+      3840,
+      2160,
+      1,
+      41
+    ],
+    "trial_depth": [
+      2560,
+      1440,
+      1,
+      41
+    ],
+    "baseline_groups": [
+      240,
+      135,
+      1
+    ],
+    "trial_groups": [
+      160,
+      90,
+      1
+    ],
+    "threads": [
+      16,
+      16,
+      1
+    ],
+    "geometry_control_observed": true,
+    "hud_visual_outside_scene": true,
+    "output_composition_verified": false,
+    "combined_aa_off_tested": false,
+    "nested_fields_effect": "unchanged_observed_geometry"
+  },
+  "depth_reflection": {
+    "sha256": "10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1",
+    "bindings": [
+      [
+        "t0",
+        "inDepthBuffer_TextureObject"
+      ],
+      [
+        "u0",
+        "outDepth"
+      ],
+      [
+        "u1",
+        "outLinearDepth"
+      ],
+      [
+        "u2",
+        "outDepthDiv2"
+      ],
+      [
+        "u3",
+        "outLinearDepthDiv2"
+      ],
+      [
+        "u4",
+        "outLinearDepthDiv4"
+      ],
+      [
+        "u5",
+        "outCoCDiv2"
+      ]
+    ],
+    "encoding_verified": false
+  },
+  "aa_off": {
+    "exact_observations": 28,
+    "exact_sha256": "91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20",
+    "exact_output": [
+      3840,
+      2160,
+      1,
+      61
+    ],
+    "reported_cb_bytes": 128,
+    "audited_cb_bytes": 112,
+    "constant_sample_present": false,
+    "txaa_draw_episodes": 0,
+    "identity_route_prefixes": [
+      "886924cd",
+      "1f572a8b",
+      "91ae2cd5"
+    ],
+    "route_segments": 2,
+    "actual_access_verified": false,
+    "last_writer_verified": false
+  },
+  "fov_visual": "uncertain",
+  "ultra_visual": "unchanged",
+  "fps_quantified": false,
+  "user_report_last_test_no_gain": true,
+  "activation_allowed": false
+}
