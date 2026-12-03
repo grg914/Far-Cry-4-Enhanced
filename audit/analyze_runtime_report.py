@@ -560,6 +560,39 @@ def shader_resolve_candidates(events):
         for v in e["outputs"]:prior.setdefault((seg,v[1]),[]).append((e,v))
     return result
 
+def publication_binding_paths(events):
+    """Candidate paths through observed bindings, not proof of actual access.
+    Keep only the latest observed output per ID and reset at segment boundaries.
+    Any unobserved write or different resource view can invalidate a path.
+    """
+    producer="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"
+    segment=0;live={};consumers=[];backbuffer=[]
+    for e in events:
+        if e["segment"]!=segment:
+            segment=e["segment"];live={}
+        links=[]
+        for v in e["inputs"]:
+            prior=live.get(v[1])
+            if prior and prior["descriptor"]==v[2:]:
+                links.append({"input_slot":v[0],"resource_id":v[1],"path":prior["path"]})
+        node={"ordinal":e["ordinal"],"sha256":e["sha256"],"stage":e["stage"]}
+        if links:
+            consumers.append({"segment":segment,**node,"inputs":links,"outputs":e["outputs"]})
+        if e.get("backbuffer_rtv_mask",0):
+            backbuffer.append({"segment":segment,**node,"rtv_mask":e["backbuffer_rtv_mask"],
+                               "paths":links,"producer_connected":bool(links)})
+        # A newly observed output supersedes previous provenance, even
+        # when the new writer has no recorded producer-connected input.
+        for v in e["outputs"]:
+            live.pop(v[1],None)
+            if e["stage"]=="pixel" and e["sha256"]==producer and v[0]==0:
+                live[v[1]]={"descriptor":v[2:],"path":[{**node,"output_slot":0}]}
+            elif links:
+                # One representative path, not an exhaustive dependency graph.
+                live[v[1]]={"descriptor":v[2:],"path":links[0]["path"]+[{**node,"output_slot":v[0]}]}
+    return {"consumers":consumers,"backbuffer":backbuffer,"actual_access_verified":False,
+            "last_writer_verified":False,"complete_graph":False,"activation_allowed":False}
+
 def analyze_pass_trace(path,key='pass_trace'):
     """Only same-segment view identity; selected submissions, not actual reads/writes."""
     if not path.is_file():return None
@@ -615,7 +648,7 @@ def analyze_pass_trace(path,key='pass_trace'):
     tail=trace.get('publication_tail')
     if tail is not None and (not isinstance(tail,dict) or set(tail)!={'inspected','limited_segments'} or type(tail['inspected']) is not int or not 0<=tail['inspected']<=384 or type(tail['limited_segments']) is not int or not 0<=tail['limited_segments']<=3):raise ValueError('invalid publication tail bounds')
     resolves=publication_resolve_leads(trace,events)
-    return {"publication_tail":tail,"shader_resolve_candidates":shader_resolve_candidates(events),"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
+    return {"publication_tail":tail,"publication_binding_paths":publication_binding_paths(events),"shader_resolve_candidates":shader_resolve_candidates(events),"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
 
 MOTION_MATRIX_DIGEST="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7"
 def analyze_motion_matrix_sample(path):

@@ -1,7 +1,7 @@
 import copy
 import struct
 import unittest
-from analyze_runtime_report import final_blit_state,FRAME_ROUTE_SHADERS,publication_resolve_leads,shader_resolve_candidates
+from analyze_runtime_report import final_blit_state,FRAME_ROUTE_SHADERS,publication_resolve_leads,shader_resolve_candidates,publication_binding_paths
 
 def fixture():
     def words(*v):return list(struct.unpack("<6I",struct.pack("<6f",*v)))
@@ -60,4 +60,19 @@ class ShaderResolveTests(unittest.TestCase):
         self.assertIsNone(shader_resolve_candidates([p,{**c,"inputs":[[1,6,3840,2160,2,87]]}])[0]["producer_ordinal"])
         other={**p,"ordinal":11,"sha256":"a"*64}
         self.assertIsNone(shader_resolve_candidates([p,other,{**c,"ordinal":12}])[0]["producer_ordinal"])
+class PublicationPathsTests(unittest.TestCase):
+    def test_path_and_overwrite(self):
+        src=[0,5,3840,2160,2,87];dst=[0,6,3840,2160,1,28]
+        p={"segment":1,"ordinal":10,"stage":"pixel","sha256":FRAME_ROUTE_SHADERS["compose"],"inputs":[],"outputs":[src]}
+        c={"segment":1,"ordinal":11,"stage":"pixel","sha256":"a"*64,"inputs":[[7,*src[1:]]],"outputs":[dst]}
+        b={"segment":1,"ordinal":12,"stage":"pixel","sha256":"b"*64,"inputs":[dst],"outputs":[],"backbuffer_rtv_mask":1}
+        x=publication_binding_paths([p,c,b])
+        self.assertTrue(x["backbuffer"][0]["producer_connected"])
+        self.assertEqual([n["ordinal"] for n in x["backbuffer"][0]["paths"][0]["path"]],[10,11])
+        self.assertFalse(x["activation_allowed"])
+        self.assertFalse(publication_binding_paths([p,c,{**b,"segment":2}])["backbuffer"][0]["producer_connected"])
+        self.assertFalse(publication_binding_paths([p,c,{**b,"inputs":[[0,6,3840,2160,1,87]]}])["backbuffer"][0]["producer_connected"])
+        overwrite={**c,"ordinal":12,"stage":"compute","inputs":[]}
+        self.assertFalse(publication_binding_paths([p,c,overwrite,{**b,"ordinal":13}])["backbuffer"][0]["producer_connected"])
+        self.assertFalse(publication_binding_paths([p,{**b,"inputs":[[0,7,*src[2:]]]}])["backbuffer"][0]["producer_connected"])
 if __name__=="__main__":unittest.main()
