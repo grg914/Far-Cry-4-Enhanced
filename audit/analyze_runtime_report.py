@@ -468,8 +468,11 @@ def final_blit_state(event):
     r=event["final_blit_state"]
     if (event.get("stage")!="pixel" or event.get("sha256")!="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d"
         or event.get("backbuffer_rtv_mask")!=1 or not isinstance(r,dict)
-        or set(r)!={"viewport_words","scissors","scissor_enabled","sampler0","topology","geometry_shader_bound"}):
+        or set(r)-{"vertex_sha256"}!={"viewport_words","scissors","scissor_enabled","sampler0","topology","geometry_shader_bound"}):
         raise ValueError("invalid final blit state provenance")
+    vertex=r.get("vertex_sha256")
+    if vertex is not None and (not isinstance(vertex,str) or not DIGEST.fullmatch(vertex)):
+        raise ValueError("invalid final blit vertex digest")
     def uint(x):return type(x) is int and 0<=x<=0xffffffff
     vp=r["viewport_words"];sc=r["scissors"];sampler=r["sampler0"]
     if (not isinstance(vp,list) or len(vp)!=event.get("viewport_count") or len(vp)>16
@@ -491,6 +494,7 @@ def final_blit_state(event):
             raise ValueError("invalid scissor rectangle")
     return {"viewports":decoded,"scissors":sc,"scissor_enabled":r["scissor_enabled"],
             "sampler0":sampler,"topology":r["topology"],"geometry_shader_bound":r["geometry_shader_bound"],
+            "vertex_sha256":vertex,
             "uv_verified":False,"viewport_selection_verified":False,"raster_coverage_verified":False,"activation_allowed":False}
 
 def analyze_pass_trace(path,key='pass_trace'):

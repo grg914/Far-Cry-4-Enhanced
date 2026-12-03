@@ -17,6 +17,15 @@ class FinalBlitTests(unittest.TestCase):
         self.assertFalse(r["uv_verified"]);self.assertFalse(r["viewport_selection_verified"])
         self.assertFalse(r["activation_allowed"])
         del e["final_blit_state"];self.assertIsNone(final_blit_state(e))
+    def test_vertex_identity_optional(self):
+        e=fixture()
+        self.assertIsNone(final_blit_state(e)["vertex_sha256"])
+        for value in (None,"ab"*32):
+            e["final_blit_state"]["vertex_sha256"]=value
+            self.assertEqual(final_blit_state(e)["vertex_sha256"],value)
+        for value in ("abc","G"*64,12):
+            e["final_blit_state"]["vertex_sha256"]=value
+            with self.assertRaisesRegex(ValueError,"vertex digest"):final_blit_state(e)
     def test_bad_provenance_and_values(self):
         for field,value in (("backbuffer_rtv_mask",0),("sha256","a"*64),("viewport_count",3),("stage","compute")):
             e=fixture();e[field]=value

@@ -58,3 +58,18 @@ This is an isolated counterexample showing sufficiency of an assumed UV
 fault, not proof FC4 uses these UVs or that its real bands have this cause.
 No change to production renderer, no original bytecode used, no game test.
 CI of new test pending; root quarantine remains active.
+
+## Vertex identity at the exact native final blit (after CI181)
+CI181 passed 5/5, including the two-axis synthetic CLAMP counterexample.
+The old pixel instruction audit shows SAMPLE(v1.xy) without rescaling;
+identifying the actual producer of the interpolated coordinates is now the
+priority. Discovery-only CreateVertexShader interception reuses the existing
+SHA256 routine, storing up to 4096 shader identities with strong references
+(no bytecode or swapchain buffers, cleared on cleanup/start). At the exact
+native copy to the selected backbuffer, query the currently bound VS and
+report its digest or null if unavailable. Legacy reports remain accepted.
+WARP exercises unknown, registered and reset identities using a synthetic
+VS and injected test digest; Python checks optional digest parsing. This
+identifies a possible static-audit target, not actual UVs or effective shader
+linkage; no new hooks, draw modifications or GPU readback. CI pending.
+No new game test requested, root quarantine unchanged.

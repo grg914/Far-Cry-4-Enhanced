@@ -3,6 +3,7 @@
 #include "sampled_view.hpp"
 #include <array>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -13,6 +14,29 @@ namespace fc4native {
 // Diagnostic-only, same-segment canonical COM identity. Never exports pointers,
 // retains swapchain buffers, reads pixels, or proves last writer / actual access.
 // Segment ends at Present or pause/chain change; maximum 3 nonempty segments.
+// Optional discovery-only registry. Retain shader objects (never bytecode or
+// swapchain resources) to prevent pointer reuse from forging an identity.
+class VertexIdentityRegistry {
+    struct Entry {Microsoft::WRL::ComPtr<ID3D11VertexShader> shader;std::array<char,65> sha{};};
+    std::array<Entry,4096> entries_{};
+    std::mutex mutex_;
+public:
+    void add(ID3D11VertexShader* shader,const std::array<char,65>& sha) noexcept {
+        if(!shader||!sha[0])return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        for(auto& e:entries_){
+            if(e.shader.Get()==shader)return;
+            if(!e.shader){e.shader=shader;e.sha=sha;return;}
+        }
+    }
+    std::array<char,65> lookup(ID3D11VertexShader* shader) noexcept {
+        if(!shader)return {};
+        std::lock_guard<std::mutex> lock(mutex_);
+        for(const auto& e:entries_){if(!e.shader)break;if(e.shader.Get()==shader)return e.sha;}
+        return {};
+    }
+    void reset() noexcept {std::lock_guard<std::mutex> lock(mutex_);for(auto& e:entries_)e={};}
+};
 class PassTrace {
     using Unknown=Microsoft::WRL::ComPtr<IUnknown>;
     using Resource=Microsoft::WRL::ComPtr<ID3D11Resource>;
@@ -21,6 +45,7 @@ public:
     struct Binding {UINT id{},slot{};FC4TargetInfo desc{};};
     struct RasterSnapshot {
         bool present{},scissorEnabled{},samplerBound{},geometryShaderBound{};
+        std::array<char,65> vertexSha{};
         UINT topology{},viewportCount{},scissorCount{},filter{},addressU{},addressV{},addressW{};
         std::array<std::array<UINT,6>,16> viewports{};
         std::array<D3D11_RECT,16> scissors{};
@@ -85,7 +110,7 @@ public:
             if(j==96&&d.Name[j])row.truncated=true;
         }
     }
-    void capture(ID3D11DeviceContext* c,const std::array<char,65>& sha,UINT64 ordinal,bool compute,bool discovery=false,IDXGISwapChain* chain=nullptr) noexcept {
+    void capture(ID3D11DeviceContext* c,const std::array<char,65>& sha,UINT64 ordinal,bool compute,bool discovery=false,IDXGISwapChain* chain=nullptr,VertexIdentityRegistry* vertices=nullptr) noexcept {
         if(!enabled()||!c||!ordinal||!sha[0]||(discovery?!discoveryEnabled():!selected(std::string_view(sha.data(),64),compute)))return;
         ++segmentEvents_;auto& e=events_[count_++];e={};e.segment=segment_;e.ordinal=ordinal;e.compute=compute;e.sha=sha;nonempty_=true;
         ID3D11ShaderResourceView* raw[16]{};
@@ -133,6 +158,7 @@ public:
                     if(sampler){D3D11_SAMPLER_DESC desc{};sampler->GetDesc(&desc);r.samplerBound=true;r.filter=desc.Filter;r.addressU=desc.AddressU;r.addressV=desc.AddressV;r.addressW=desc.AddressW;}
                     D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);r.topology=topology;
                     Microsoft::WRL::ComPtr<ID3D11GeometryShader> gs;c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);r.geometryShaderBound=!!gs;
+                    if(vertices){Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);r.vertexSha=vertices->lookup(vs.Get());}
                 }
             }
         }
@@ -156,7 +182,9 @@ public:
                 for(UINT j=0;j<r.scissorCount;++j){if(j)s+=',';const auto& q=r.scissors[j];s+="["+std::to_string(q.left)+","+std::to_string(q.top)+","+std::to_string(q.right)+","+std::to_string(q.bottom)+"]";}
                 s+="],\"scissor_enabled\":"+std::string(r.scissorEnabled?"true":"false")+",\"sampler0\":";
                 if(r.samplerBound)s+="["+std::to_string(r.filter)+","+std::to_string(r.addressU)+","+std::to_string(r.addressV)+","+std::to_string(r.addressW)+"]";else s+="null";
-                s+=",\"topology\":"+std::to_string(r.topology)+",\"geometry_shader_bound\":"+std::string(r.geometryShaderBound?"true":"false")+"}";
+                s+=",\"topology\":"+std::to_string(r.topology)+",\"geometry_shader_bound\":"+std::string(r.geometryShaderBound?"true":"false")+",\"vertex_sha256\":";
+                if(r.vertexSha[0])s+="\""+std::string(r.vertexSha.data())+"\"";else s+="null";
+                s+='}';
             }
             s+='}';
         }s+="],\"layouts\":[";

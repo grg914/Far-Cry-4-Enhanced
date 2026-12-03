@@ -1,5 +1,5 @@
 ETAT D'AVANCEMENT CENTRALISE — 2026-12-03
-Lire d'abord cet état prioritaire et le prompt. v0.55 RAPPORTS EXTRAITS REÇUS ET LUS : summary profile_restored=true, cleanup=complete, exit0; AA5 baseline -> AA0, root 2560x1440 / 3840x2160, bandes persistantes signalées. Spatial preview false/false, 0 dessin, tous compteurs zéro; le remplacement spatial n'a pas dessiné dans ce test. 3 segments 130fccec -> 1f572a8b backbuffer, viewport_count5, UV/viewport exact et sampler non observés. Dense 3686400 pixels, zéro profondeur 272797 (7.4001%), aucune nonfinie/hors plage, motion aucune nonfinie/zéro/half-max; write leads 198/2, copy1, autres zéro, pas preuve last-writer. Caméra 8/8 ready et full8191, position deps 0/8. Reprojection indépendante JS erreur matrice 7.1047275e-8, max axe 0.0090594156px sur 9 points. Voir audit/dunia-v055-focused.json et annexe docs/diagnostic-session-v0.55.md. ZIP SHA non vérifié, Python/CAAS ClientError mais lecture texte opérationnelle. CI179 run47067108511 confirmée 5/5, parent 44c24dacae26183b9e8683bc026ca1214fc8df08. Nouveau final_blit_state: lecture viewports complets, scissor, sampler0, topology et GS sur exact blit vers backbuffer, sans modification ni readback. Tests WARP/offline validés CI180 run47068132037 5/5, parent a71ddf602597aad137d5ce3641f948f0ecc529cb. Nouveau test WARP 2 axes : rampe BGRA, 20736 pixels référence bilinéaire CPU, contre-exemple UV*1.5 CLAMP avec bords droite/bas; CI suivante à vérifier. Aucun changement renderer, aucun nouveau test jeu, cause réelle UV non démontrée. Ne plus demander les rapports déjà reçus. Quarantaine root maintenue, aucun DLSS. Menu natif/ADS/Reflex/HDR non intégrés; reconstruction preview CI177, preflight CI176, aucun déploiement. Historique conservé.
+Lire d'abord cet état prioritaire et le prompt. v0.55 RAPPORTS EXTRAITS REÇUS ET LUS : summary profile_restored=true, cleanup=complete, exit0; AA5 baseline -> AA0, root 2560x1440 / 3840x2160, bandes persistantes signalées. Spatial preview false/false, 0 dessin, tous compteurs zéro; le remplacement spatial n'a pas dessiné dans ce test. 3 segments 130fccec -> 1f572a8b backbuffer, viewport_count5, UV/viewport exact et sampler non observés. Dense 3686400 pixels, zéro profondeur 272797 (7.4001%), aucune nonfinie/hors plage, motion aucune nonfinie/zéro/half-max; write leads 198/2, copy1, autres zéro, pas preuve last-writer. Caméra 8/8 ready et full8191, position deps 0/8. Reprojection indépendante JS erreur matrice 7.1047275e-8, max axe 0.0090594156px sur 9 points. Voir audit/dunia-v055-focused.json et annexe docs/diagnostic-session-v0.55.md. ZIP SHA non vérifié, Python/CAAS ClientError mais lecture texte opérationnelle. CI179 run47067108511 confirmée 5/5, parent 44c24dacae26183b9e8683bc026ca1214fc8df08. Nouveau final_blit_state: lecture viewports complets, scissor, sampler0, topology et GS sur exact blit vers backbuffer, sans modification ni readback. Tests WARP/offline validés CI180 run47068132037 5/5, parent a71ddf602597aad137d5ce3641f948f0ecc529cb. Nouveau test WARP 2 axes : rampe BGRA, 20736 pixels référence bilinéaire CPU, contre-exemple UV*1.5 CLAMP avec bords droite/bas validé CI181 run47068698983 5/5, parent 3d4cf7d4c2cf830ef1eeb6f64025bd6308b938eb. Nouvelle identité VS exacte du blit via registre discovery borné 4096, SHA ou null, sans bytecode ni changement de rendu; tests WARP/Python ajoutés, CI suivante à vérifier. Aucun changement renderer, aucun nouveau test jeu, cause réelle UV non démontrée. Ne plus demander les rapports déjà reçus. Quarantaine root maintenue, aucun DLSS. Menu natif/ADS/Reflex/HDR non intégrés; reconstruction preview CI177, preflight CI176, aucun déploiement. Historique conservé.
 
 État antérieur conservé pour historique uniquement:
 ETAT D'AVANCEMENT CENTRALISE — 2026-12-03
@@ -3590,6 +3590,21 @@ This is an isolated counterexample showing sufficiency of an assumed UV
 fault, not proof FC4 uses these UVs or that its real bands have this cause.
 No change to production renderer, no original bytecode used, no game test.
 CI of new test pending; root quarantine remains active.
+
+## Vertex identity at the exact native final blit (after CI181)
+CI181 passed 5/5, including the two-axis synthetic CLAMP counterexample.
+The old pixel instruction audit shows SAMPLE(v1.xy) without rescaling;
+identifying the actual producer of the interpolated coordinates is now the
+priority. Discovery-only CreateVertexShader interception reuses the existing
+SHA256 routine, storing up to 4096 shader identities with strong references
+(no bytecode or swapchain buffers, cleared on cleanup/start). At the exact
+native copy to the selected backbuffer, query the currently bound VS and
+report its digest or null if unavailable. Legacy reports remain accepted.
+WARP exercises unknown, registered and reset identities using a synthetic
+VS and injected test digest; Python checks optional digest parsing. This
+identifies a possible static-audit target, not actual UVs or effective shader
+linkage; no new hooks, draw modifications or GPU readback. CI pending.
+No new game test requested, root quarantine unchanged.
 
 
 ========================================================================

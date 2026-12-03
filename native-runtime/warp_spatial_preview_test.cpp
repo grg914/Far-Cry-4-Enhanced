@@ -132,7 +132,26 @@ float4 main(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target{return Scene.Sam
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     c->VSSetShader(vs.Get(),nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);
     auto* smp=sm.Get();c->PSSetSamplers(0,1,&smp);c->PSSetShaderResources(0,1,&in);
-    c->OMSetRenderTargets(1,&rt,nullptr);c->ClearRenderTargetView(rt,black);c->Draw(3,0);c->ClearState();
+    c->OMSetRenderTargets(1,&rt,nullptr);c->ClearRenderTargetView(rt,black);
+    // Exercise identity lookup for an actual bound synthetic VS, using an
+    // injected test digest. Production registers SHA256 at CreateVertexShader.
+    {
+        auto vertices=std::make_unique<fc4native::VertexIdentityRegistry>();
+        auto trace=std::make_unique<fc4native::PassTrace>();
+        std::array<char,65> pixel{},vertex{};
+        std::memcpy(pixel.data(),fc4native::SpatialPreview::blit.data(),64);
+        std::memset(vertex.data(),'a',64);
+        trace->capture(c,pixel,40,false,true,chain.Get(),vertices.get());
+        if(trace->count()!=1||!trace->event(0).raster.present||trace->event(0).raster.vertexSha[0])return 29;
+        vertices->add(vs.Get(),vertex);
+        trace->capture(c,pixel,41,false,true,chain.Get(),vertices.get());
+        if(trace->count()!=2||trace->event(1).raster.vertexSha!=vertex)return 30;
+        if(trace->json().find("\"vertex_sha256\":\""+std::string(vertex.data())+"\"")==std::string::npos)return 31;
+        vertices->reset();
+        trace->capture(c,pixel,42,false,true,chain.Get(),vertices.get());
+        if(trace->count()!=3||trace->event(2).raster.vertexSha[0])return 32;
+    }
+    c->Draw(3,0);c->ClearState();
     return verify(1.5,true)?0:28;
 }
 int main(){
