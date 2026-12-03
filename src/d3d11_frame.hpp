@@ -15,6 +15,16 @@ struct D3DFrame {
     float preExposure{1.f};
 };
 HRESULT createDlssOutput(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**) noexcept;
+// Host must independently verify that this exact sampler/view pairing is
+// exclusively used by opaque scene material sampling with implicit LOD.
+// High-frequency, alpha-tested and shared/secondary-pass samplers excluded.
+// Create once per verified pairing and prepared mode; never bind globally.
+struct SceneSamplerEvidence {
+    bool opaqueMaterialVerified{},exclusivePairVerified{},implicitLodVerified{};
+};
+HRESULT createSceneSamplerVariant(ID3D11Device*,const Session&,ID3D11SamplerState* original,
+    ID3D11ShaderResourceView* material,const SceneSamplerEvidence&,UINT anisotropy,
+    ID3D11SamplerState** out) noexcept;
 // Explicit verified affine decode of typed SRV RG values into signed normalized
 // previous-minus-current UV displacement, +Y down. Not a Dunia format guess.
 // Host attests dense finite motion including camera movement, no invalid

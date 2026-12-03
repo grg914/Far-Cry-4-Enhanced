@@ -31,6 +31,42 @@ bool describe(ID3D11Texture2D* texture,ID3D11Device* device,Role role,TextureInf
     }
 }
 }
+HRESULT createSceneSamplerVariant(ID3D11Device* d,const Session& session,ID3D11SamplerState* original,
+    ID3D11ShaderResourceView* material,const SceneSamplerEvidence& e,UINT af,ID3D11SamplerState** out) noexcept {
+    if(!d||!original||!material||!out||*out||!e.opaqueMaterialVerified||!e.exclusivePairVerified||
+       !e.implicitLodVerified||(af!=0&&af!=2&&af!=4&&af!=8&&af!=16))return E_INVALIDARG;
+    ComPtr<ID3D11Device> a,b;original->GetDevice(a.GetAddressOf());material->GetDevice(b.GetAddressOf());
+    if(!sameObject(a.Get(),d)||!sameObject(b.Get(),d))return E_INVALIDARG;
+    D3D11_SAMPLER_DESC sampler{};original->GetDesc(&sampler);
+    if((sampler.Filter!=D3D11_FILTER_MIN_MAG_MIP_LINEAR&&sampler.Filter!=D3D11_FILTER_ANISOTROPIC)||
+       !std::isfinite(sampler.MinLOD)||!std::isfinite(sampler.MaxLOD)||sampler.MinLOD>=sampler.MaxLOD)return E_INVALIDARG;
+    D3D11_SHADER_RESOURCE_VIEW_DESC view{};material->GetDesc(&view);
+    if(view.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D)return E_INVALIDARG;
+    // Deliberately narrow typed material formats. Format alone is never
+    // evidence of role; the caller's verified pairing is mandatory.
+    switch(view.Format){
+    case DXGI_FORMAT_R8G8B8A8_UNORM:case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+    case DXGI_FORMAT_B8G8R8A8_UNORM:case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+    case DXGI_FORMAT_BC1_UNORM:case DXGI_FORMAT_BC1_UNORM_SRGB:
+    case DXGI_FORMAT_BC2_UNORM:case DXGI_FORMAT_BC2_UNORM_SRGB:
+    case DXGI_FORMAT_BC3_UNORM:case DXGI_FORMAT_BC3_UNORM_SRGB:
+    case DXGI_FORMAT_BC7_UNORM:case DXGI_FORMAT_BC7_UNORM_SRGB:break;
+    default:return E_INVALIDARG;
+    }
+    ComPtr<ID3D11Resource> res;material->GetResource(res.GetAddressOf());
+    ComPtr<ID3D11Texture2D> texture;if(!res||FAILED(res.As(&texture)))return E_INVALIDARG;
+    D3D11_TEXTURE2D_DESC td{};texture->GetDesc(&td);
+    const UINT base=view.Texture2D.MostDetailedMip;
+    if(td.ArraySize!=1||td.SampleDesc.Count!=1||base>=td.MipLevels||td.MipLevels-base<2)return E_INVALIDARG;
+    const UINT levels=view.Texture2D.MipLevels==UINT(-1)?td.MipLevels-base:view.Texture2D.MipLevels;
+    if(levels<2||levels>td.MipLevels-base)return E_INVALIDARG;
+    float bias=0;if(!session.preparedSceneMipBias(sampler.MipLODBias,bias))return E_INVALIDARG;
+    sampler.MipLODBias=bias;
+    if(af){sampler.Filter=D3D11_FILTER_ANISOTROPIC;sampler.MaxAnisotropy=af;}
+    // Original object and all other descriptor fields remain unchanged.
+    // No context access, resource allocation other than sampler, or state change.
+    return d->CreateSamplerState(&sampler,out);
+}
 HRESULT createDlssOutput(ID3D11Device* d,UINT w,UINT h,ID3D11Texture2D** out) noexcept {
     if(!d||!out||*out||!w||!h)return E_INVALIDARG;
     UINT support=0;auto hr=d->CheckFormatSupport(DXGI_FORMAT_R16G16B16A16_FLOAT,&support);

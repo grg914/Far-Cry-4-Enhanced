@@ -63,6 +63,41 @@ int main(){
     assert(session.bindDevice(d.Get(),info).outcome==Outcome::ready);
     Presentation p{d.Get()};assert(session.bindPresentation(p,true).outcome==Outcome::ready);
     assert(session.prepare(true,true,1).outcome==Outcome::ready);
+    // Controlled material sampler: actual WARP state creation, not a game binding.
+    {
+        D3D11_TEXTURE2D_DESC desc{};desc.Width=desc.Height=32;desc.ArraySize=1;desc.MipLevels=6;
+        desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> material;ComPtr<ID3D11ShaderResourceView> srv,single;
+        assert(SUCCEEDED(d->CreateTexture2D(&desc,nullptr,material.GetAddressOf())));
+        assert(SUCCEEDED(d->CreateShaderResourceView(material.Get(),nullptr,srv.GetAddressOf())));
+        D3D11_SHADER_RESOURCE_VIEW_DESC vd{};vd.Format=desc.Format;vd.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;vd.Texture2D.MipLevels=1;
+        assert(SUCCEEDED(d->CreateShaderResourceView(material.Get(),&vd,single.GetAddressOf())));
+        D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU=D3D11_TEXTURE_ADDRESS_WRAP;sd.AddressV=D3D11_TEXTURE_ADDRESS_CLAMP;sd.AddressW=D3D11_TEXTURE_ADDRESS_WRAP;
+        sd.ComparisonFunc=D3D11_COMPARISON_NEVER;sd.MaxAnisotropy=1;sd.MaxLOD=D3D11_FLOAT32_MAX;sd.MipLODBias=.25f;
+        ComPtr<ID3D11SamplerState> native,variant,comparison;
+        assert(SUCCEEDED(d->CreateSamplerState(&sd,native.GetAddressOf())));
+        auto* bound=native.Get();c->PSSetSamplers(3,1,&bound);
+        SceneSamplerEvidence proof{true,true,true};
+        auto make=[&](ID3D11SamplerState* s,ID3D11ShaderResourceView* v,SceneSamplerEvidence ev,UINT af){
+            return createSceneSamplerVariant(d.Get(),session,s,v,ev,af,variant.GetAddressOf());};
+        assert(FAILED(make(native.Get(),srv.Get(),{},16))&&!variant);
+        assert(FAILED(make(native.Get(),single.Get(),proof,16))&&!variant);
+        assert(FAILED(make(native.Get(),srv.Get(),proof,3))&&!variant);
+        auto cmp=sd;cmp.Filter=D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR;cmp.ComparisonFunc=D3D11_COMPARISON_LESS;
+        assert(SUCCEEDED(d->CreateSamplerState(&cmp,comparison.GetAddressOf())));
+        assert(FAILED(make(comparison.Get(),srv.Get(),proof,16))&&!variant);
+        assert(SUCCEEDED(make(native.Get(),srv.Get(),proof,16))&&variant);
+        D3D11_SAMPLER_DESC actual{};variant->GetDesc(&actual);
+        assert(actual.Filter==D3D11_FILTER_ANISOTROPIC&&actual.MaxAnisotropy==16&&std::abs(actual.MipLODBias+1.3349625f)<.0001f);
+        assert(actual.AddressU==sd.AddressU&&actual.AddressV==sd.AddressV&&actual.AddressW==sd.AddressW&&actual.MinLOD==sd.MinLOD&&actual.MaxLOD==sd.MaxLOD);
+        ComPtr<ID3D11SamplerState> current;c->PSGetSamplers(3,1,current.GetAddressOf());assert(current.Get()==native.Get());
+        assert(FAILED(make(native.Get(),srv.Get(),proof,16)));
+        variant.Reset();assert(SUCCEEDED(make(native.Get(),srv.Get(),proof,0)));
+        variant->GetDesc(&actual);assert(actual.Filter==sd.Filter&&actual.MaxAnisotropy==sd.MaxAnisotropy);
+        native->GetDesc(&actual);assert(actual.MipLODBias==sd.MipLODBias&&actual.Filter==sd.Filter);
+        bound=nullptr;c->PSSetSamplers(3,1,&bound);
+    }
     D3DFrameExecutor exec;assert(SUCCEEDED(exec.initialize(c.Get(),d.Get()))&&exec.matches(c.Get()));
     D3DRenderTargets targets;
     assert(FAILED(createRenderTargets(d.Get(),64,40,96,54,targets))&&targets.empty());
