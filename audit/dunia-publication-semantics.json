@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "source": "Private user FC4-publication-assembly.json; locally parsed, original assembly not redistributed",
+  "source_sha256": "b5ccaacf79d3bfdba1c2d26226b17f4c0c6b51cbe4fbd719339243c167d12c30",
+  "shaders": [
+    {
+      "role": "final_blit",
+      "sha256": "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d",
+      "fnv64": "b170347833ef0aaa",
+      "assembly_sha256": "223ba99702d6bfb74b80903385cf39804eb56a970c1163cbfaf48e403cbd5816",
+      "shader_model": "ps_4_0",
+      "texture_slots": [
+        0
+      ],
+      "sampler_slots": [
+        0
+      ],
+      "constant_buffers": 0,
+      "output_slots": [
+        0
+      ],
+      "uv_source": "interpolated TEXCOORD0.xy",
+      "uv_arithmetic": false,
+      "operation": "single implicit-LOD texture sample to color output"
+    },
+    {
+      "role": "producer",
+      "sha256": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+      "fnv64": "9db7703359ce9962",
+      "assembly_sha256": "75d8f5c9af8fa76f5939c08e97670f9475f2ef5de76a15ca499620558633dad3",
+      "shader_model": "ps_5_0",
+      "texture_slots": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "sampler_slots": [
+        0,
+        1
+      ],
+      "output_slots": [
+        0,
+        1
+      ],
+      "effect_leads": [
+        "depth-dependent focus blend",
+        "bloom addition",
+        "radial attenuation",
+        "nonlinear tone mapping",
+        "sRGB-like transfer",
+        "3D color LUT",
+        "color adjustment",
+        "pixel-coordinate noise",
+        "secondary luminance output"
+      ],
+      "color_output_is_pre_tonemap_linear": false
+    }
+  ],
+  "runtime_uv_verified": false,
+  "runtime_sampler_verified": false,
+  "runtime_source_coverage_verified": false,
+  "root_subresolution_quarantine": true,
+  "activation_allowed": false
+}

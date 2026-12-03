@@ -35,6 +35,22 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     if(!bindProducer(20))return 8;c->OMSetRenderTargets(1,&rt,nullptr);c->PSSetShaderResources(0,1,&in);
     if(pass.replace(d,c,chain.Get(),22)!=S_FALSE)return 9;
     if(pass.replace(d,c,chain.Get(),21)!=S_FALSE)return 33; // rejected evidence cannot be replayed
+    // Even a pure sample PS can depend on output merger blending/masks.
+    for(UINT mode=0;mode<3;++mode){
+        if(!bindProducer(100+mode*2))return 34;
+        c->OMSetRenderTargets(1,&rt,nullptr);c->PSSetShaderResources(0,1,&in);
+        D3D11_BLEND_DESC bd{};bd.RenderTarget[0].SrcBlend=D3D11_BLEND_ONE;
+        bd.RenderTarget[0].DestBlend=D3D11_BLEND_ZERO;bd.RenderTarget[0].BlendOp=D3D11_BLEND_OP_ADD;
+        bd.RenderTarget[0].SrcBlendAlpha=D3D11_BLEND_ONE;bd.RenderTarget[0].DestBlendAlpha=D3D11_BLEND_ZERO;
+        bd.RenderTarget[0].BlendOpAlpha=D3D11_BLEND_OP_ADD;
+        bd.RenderTarget[0].RenderTargetWriteMask=mode==1?D3D11_COLOR_WRITE_ENABLE_RED:D3D11_COLOR_WRITE_ENABLE_ALL;
+        bd.RenderTarget[0].BlendEnable=mode==0;
+        ComPtr<ID3D11BlendState> blend;
+        if(FAILED(d->CreateBlendState(&bd,blend.GetAddressOf())))return 35;
+        c->OMSetBlendState(blend.Get(),nullptr,mode==2?0:0xffffffffu);
+        if(pass.replace(d,c,chain.Get(),101+mode*2)!=S_FALSE)return 36;
+        c->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+    }
     if(!bindProducer(30))return 10;c->OMSetRenderTargets(1,&rt,nullptr);c->PSSetShaderResources(0,1,&in);
     D3D11_VIEWPORT vp{7,5,32,24,0,1};c->RSSetViewports(1,&vp);c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
     D3D11_TEXTURE2D_DESC dd=td;dd.Width=192;dd.Height=108;dd.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;dd.BindFlags=D3D11_BIND_DEPTH_STENCIL;

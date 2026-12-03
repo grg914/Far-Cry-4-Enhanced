@@ -84,6 +84,22 @@ HRESULT SpatialPreview::replace(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwap
     if(depth){ComPtr<ID3D11DepthStencilState> state;UINT ref=0;c->OMGetDepthStencilState(state.GetAddressOf(),&ref);
         D3D11_DEPTH_STENCIL_DESC desc{};if(!state)return reject(6);state->GetDesc(&desc);
         if(desc.StencilEnable||(desc.DepthEnable&&(desc.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO||desc.DepthFunc!=D3D11_COMPARISON_ALWAYS)))return reject(6);}
+    // The original PS is a pure texture sample, but output-merger state
+    // can still change its meaning. Never replace a blended/masked write
+    // with the scratch context's default full-channel overwrite.
+    ComPtr<ID3D11BlendState> blend;FLOAT factor[4]{};UINT mask=0;
+    c->OMGetBlendState(blend.GetAddressOf(),factor,&mask);
+    if(!(mask&1u))return reject(6); // verified single-sample target
+    if(blend){
+        D3D11_BLEND_DESC desc{};blend->GetDesc(&desc);
+        if(desc.AlphaToCoverageEnable||desc.RenderTarget[0].BlendEnable||
+           desc.RenderTarget[0].RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL)return reject(6);
+        ComPtr<ID3D11BlendState1> blend1;
+        if(SUCCEEDED(blend.As(&blend1))){
+            D3D11_BLEND_DESC1 extended{};blend1->GetDesc1(&extended);
+            if(extended.RenderTarget[0].LogicOpEnable)return reject(6);
+        }
+    }
     // Reject output-merger UAVs and stream-output state; don't replace draws
     // with side effects beyond the sole verified RTV.
     ID3D11UnorderedAccessView* uavs[D3D11_1_UAV_SLOT_COUNT-1]{};

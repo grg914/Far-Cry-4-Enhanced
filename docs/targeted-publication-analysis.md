@@ -29,3 +29,7 @@ python audit/camera_shader_audit.py --fat "C:\Game\Far Cry 4\data_win32\shaderso
 ```
 
 Do not repeat the earlier mapping. No game launch or proxy installation required.
+
+## Original disassembly received — closed
+
+Both exact pixel shaders were successfully disassembled on the user's PC. See `audit/dunia-publication-semantics.json` for derived metadata only. The final blit samples t0 with s0 from interpolated TEXCOORD0.xy, with no UV transformation or constant buffer. The producer includes tone mapping, sRGB-like transfer, LUT and a second luminance target. Its output must not be tagged as pre-tonemap linear HDR. Source coverage, bound VS, viewport selection and sampler state remain runtime evidence gaps; the original PS does not establish the UV fault. The spatial preview now rejects blend/logic operations and partial writes instead of replacing these with default overwrite. Root subresolution remains quarantined. No repeat mapping/disassembly, no new gameplay test requested. Existing final_blit_state observation is the next relevant runtime evidence, not a new global scanner.
