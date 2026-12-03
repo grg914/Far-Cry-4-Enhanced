@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "zip_sha256": "e14fd75e285005e27a1344e20688c64c2e39de6f2d0bb302bf880728eecce963",
+  "library_path": "/FC4_v050_focused_0c568c82.zip",
+  "library_file_id": "libfile_fc7aa1cec13081918aaa92f14ac5266c",
+  "cleanup": "complete",
+  "profile_restored": true,
+  "internal": [
+    2560,
+    1440
+  ],
+  "display": [
+    3840,
+    2160
+  ],
+  "aa": 0,
+  "observations": 32,
+  "exact_observations": 28,
+  "active_pixel_rows": 256,
+  "camera_stats": {
+    "registered": 412,
+    "registry_dropped": 0,
+    "inspected": 38,
+    "matched": 26,
+    "viewport_rejected": 0,
+    "buffer_rejected": 0,
+    "samples": 8
+  },
+  "camera_samples": {
+    "ready": 8,
+    "viewport": [
+      512,
+      512
+    ],
+    "projection": "orthographic",
+    "same_camera_verified": false,
+    "depth_identity_verified": false
+  },
+  "spatial_preview": {
+    "requested": true,
+    "enabled": true,
+    "armed": true,
+    "producer_seen": 28,
+    "producer_accepted": 28,
+    "blit_seen": 84,
+    "provenance_rejected": 56,
+    "drawn": 28,
+    "init_failed": 0,
+    "visual_verified": false
+  },
+  "motion_matrix_sample": {
+    "state": 3,
+    "command_ordinal": 3296158,
+    "buffer_bytes": 128,
+    "sha256": "886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7",
+    "matrix_hex": "eaff7f3f6a21e139c2bbfdbb3aad76ba80d0b0baa4ff7f3f95f9d3be01f07c3b63aee2b2d6fe123380ff7f3f0000a0ad7e5a0a3b806f33bb14eb1b3f0c00803f",
+    "finite": true,
+    "determinant": 1.0000001532520566
+  },
+  "motion_route_segment1": [
+    {
+      "ordinal": 3296157,
+      "sha": "9de8d342",
+      "depth_id": 1,
+      "raw_depth_output_id": 2
+    },
+    {
+      "ordinal": 3296158,
+      "sha": "886924cd",
+      "depth_id": 1,
+      "motion_input_id": 8,
+      "motion_output_id": 9
+    },
+    {
+      "ordinal": 3296159,
+      "sha": "1f572a8b",
+      "input_id": 9,
+      "output_id": 8
+    },
+    {
+      "ordinal": 3296161,
+      "sha": "91ae2cd5",
+      "motion_input_id": 8
+    }
+  ],
+  "actual_access_verified": false,
+  "activation_allowed": false
+}

@@ -581,6 +581,7 @@ void observePixelPrepass(ID3D11DeviceContext* c) noexcept {
         }
     }
     Producer p{};p.depth=pixelSrvIdentity(c,prepassBound.depth);
+    if(std::string_view(prepassBound.digest.data(),64)==motionMatrixDigest)cameraCapture.linkDepth(p.depth.Get(),commandOrdinal);
     auto motion=pixelSrvIdentity(c,prepassBound.motion);
     if(!p.depth||!motion||p.depth.Get()==motion.Get())return;
     ID3D11RenderTargetView* raw[8]{};c->OMGetRenderTargets(8,raw,nullptr);
@@ -1179,6 +1180,11 @@ extern "C" BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo* out) noexcept {
 
 extern "C" HRESULT WINAPI FC4ArmCamera() noexcept {
     if(!active.load()||!captureThread())return E_INVALIDARG;
+    wchar_t flag[2]{};
+    if(discoverRender.load()&&GetEnvironmentVariableW(L"FC4_ENHANCED_FOCUSED_CAMERA",flag,2)==1&&flag[0]==L'1'){
+        FC4TargetInfo b{};if(!FC4ReadBackBuffer(&b)||b.width%3||b.height%3)return E_INVALIDARG;
+        return cameraCapture.arm(b.width/3*2,b.height/3*2);
+    }
     return cameraCapture.arm();
 }
 extern "C" UINT WINAPI FC4CameraSampleCount() noexcept {

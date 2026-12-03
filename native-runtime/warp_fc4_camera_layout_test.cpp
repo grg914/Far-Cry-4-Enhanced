@@ -47,6 +47,27 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
         if(i==1999||row.state==FC4ConstantsFailed)return 9;Sleep(1);
     }
     FC4CameraSample absent{};if(!camera.read(1,absent)||absent.viewportSelection!=2||absent.viewportCount!=0)return 12;
+    CameraCapture focused;focused.registerShader(vs.Get(),layout,digest);
+    if(FAILED(focused.arm(128,72)))return 13;
+    D3D11_TEXTURE2D_DESC td{};td.Width=128;td.Height=72;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R32G8X24_TYPELESS;td.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> depth,other,shadow;
+    D3D11_DEPTH_STENCIL_VIEW_DESC vd{};vd.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT;vd.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
+    ComPtr<ID3D11DepthStencilView> ds,small;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,depth.GetAddressOf()))||
+       FAILED(d->CreateTexture2D(&td,nullptr,other.GetAddressOf()))||
+       FAILED(d->CreateDepthStencilView(depth.Get(),&vd,ds.GetAddressOf())))return 14;
+    td.Width=td.Height=64;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,shadow.GetAddressOf()))||
+       FAILED(d->CreateDepthStencilView(shadow.Get(),&vd,small.GetAddressOf())))return 15;
+    c->RSSetViewports(5,vps);c->OMSetRenderTargets(0,nullptr,small.Get());focused.observe(c.Get(),10);
+    if(focused.count())return 16;
+    c->OMSetRenderTargets(0,nullptr,ds.Get());focused.observe(c.Get(),11);
+    FC4CameraSample candidate{};if(!focused.read(0,candidate)||candidate.depthWidth!=128||candidate.depthHeight!=72||candidate.depthFormat!=19)return 17;
+    ComPtr<IUnknown> wrong,correct;other.As(&wrong);depth.As(&correct);
+    focused.linkDepth(wrong.Get(),12);if(!focused.read(0,candidate)||candidate.depthConsumerOrdinal)return 18;
+    focused.linkDepth(correct.Get(),13);if(!focused.read(0,candidate)||candidate.depthConsumerOrdinal!=13)return 19;
+    c->OMSetRenderTargets(0,nullptr,nullptr);c->Flush();
     for(const auto& edit:{std::pair<const char*,const char*>{"register(b0)","register(b1)"},{"packoffset(c30)","packoffset(c29)"},{"column_major float4x4 _ProjectionMatrix","row_major float4x4 _ProjectionMatrix"}}){
         auto bad=source;bad.replace(bad.find(edit.first),std::strlen(edit.first),edit.second);
         if(FAILED(compile(bad,blob)))return 10;

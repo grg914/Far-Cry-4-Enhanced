@@ -133,6 +133,8 @@ struct FC4CameraSample {
     UINT viewportCount,viewportIndex; // candidate only, selected index not proven to be used
     UINT layoutKind,usedMask; // 1=audited FC4 layout; bits 0..3 are RDEF USED, not actual access
     UINT viewportSelection; // 0=single/unique extent, 1=unverified fallback, 2=no usable viewport
+    UINT depthWidth,depthHeight,depthFormat,depthSamples;
+    UINT64 depthConsumerOrdinal; // same-interval DSV identity at audited motion prepass t0
 };
 extern "C" FC4_API HRESULT WINAPI FC4ArmCamera() noexcept;
 extern "C" FC4_API UINT WINAPI FC4CameraSampleCount() noexcept;

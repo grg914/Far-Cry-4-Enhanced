@@ -141,6 +141,8 @@ def package(folder,summary):
 
 def run_phase(folder,report,frames,name,ask=input):
     ds.require_closed()
+    if name==FOCUSED:os.environ["FC4_ENHANCED_FOCUSED_CAMERA"]="1"
+    else:os.environ.pop("FC4_ENHANCED_FOCUSED_CAMERA",None)
     proc=ds.start_game(folder,report,frames,True,True)
     print("Phase:",LABELS[name],". Select this content in SOLO only.",flush=True)
     print("Use the same Kyrat scene for all main_* phases. Look at a fixed landmark, then rotate and walk.",flush=True)
@@ -163,6 +165,9 @@ def run_phase(folder,report,frames,name,ask=input):
             "content_user_confirmed":False}
     if result["report_exists"]:
         result["content_user_confirmed"]=ask("Confirm requested content was actually loaded in SOLO [y/N]: ").strip().lower()=="y"
+        if name==FOCUSED and os.environ.get("FC4_ENHANCED_SPATIAL_PREVIEW")=="1":
+            answer=ask("After capture, did the scene fill the screen without stretched edges, with HUD in normal position? [y/n/uncertain]: ").strip().lower()
+            result["spatial_visual_confirmation"]=answer if answer in ("y","n") else "uncertain"
         try:
             analysis=analyze_files(report,KIT)
             result["observations"]=analysis["observations"]

@@ -111,6 +111,18 @@ class CameraSamplesTests(unittest.TestCase):
             self.assertFalse(a["main_camera_verified"])
             fields[12]="128";p.write_text(",".join(SELECTION_COLUMNS)+"\n"+",".join(fields)+"\n")
             with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
+    def test_focused_depth_identity(self):
+        from analyze_camera_samples import DEPTH_COLUMNS
+        fields=row(storage=3).split(",");fields[3]="0";fields[4]="480";fields[6]="960";fields[8]="60"
+        fields+=["352","3",fields[16],"704","3",fields[16],"768","3",fields[16],"0","5","0","1","4","1","2560","1440","19","1","20"]
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"camera.csv"
+            def write():p.write_text(",".join(DEPTH_COLUMNS)+"\n"+",".join(fields)+"\n")
+            write();result=analyze_camera_inventory(p,{"frames":[]})
+            self.assertEqual(result["depth_identity_links"][0]["consumer_ordinal"],20)
+            self.assertFalse(result["main_camera_verified"])
+            fields[-1]="10";write()
+            with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))
