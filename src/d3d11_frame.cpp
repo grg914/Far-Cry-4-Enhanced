@@ -587,14 +587,35 @@ Reply D3DFrameExecutor::renderPostFx(Session& session,const D3DFrame& f,const D3
     if(depth||n!=2||!attachment(views[0].Get(),targets.colorRtv.Get(),targets.color.Get(),DXGI_FORMAT_B8G8R8A8_UNORM)||
        !attachment(views[1].Get(),targets.luminanceRtv.Get(),targets.luminance.Get(),DXGI_FORMAT_R8_UNORM))
         return reject(Outcome::invalid_resources,"postfx MRT pair");
-    // This initial path is deliberately single full viewport, unlike the
-    // five-viewports observed in Dunia. Host must prove actual draw coverage.
-    UINT count=0;context_->RSGetViewports(&count,nullptr);
-    if(count!=1)return reject(Outcome::missing_evidence,"postfx viewport count");
-    D3D11_VIEWPORT vp{};context_->RSGetViewports(&count,&vp);
-    if(count!=1||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=float(output.desc.Width)||
+    // Multiple bound viewports do not imply multiple rasterized regions.
+    // Never guess a selected index from extent or rewrite the viewport array.
+    D3D11_VIEWPORT vps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    UINT count=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    context_->RSGetViewports(&count,vps);
+    if(!count||count>D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE)
+        return reject(Outcome::missing_evidence,"postfx viewport count");
+    if(count>1){
+        if(!route.viewport0OnlyVerified||!route.viewport0Vertex)
+            return reject(Outcome::missing_evidence,"postfx viewport routing");
+        ComPtr<ID3D11VertexShader> vs;context_->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+        ComPtr<ID3D11HullShader> hs;context_->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+        ComPtr<ID3D11DomainShader> ds;context_->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+        ComPtr<ID3D11GeometryShader> gs;context_->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+        if(!sameObject(vs.Get(),route.viewport0Vertex)||hs||ds||gs)
+            return reject(Outcome::missing_evidence,"postfx viewport shader stages");
+    }
+    const auto& vp=vps[0];
+    if(vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=float(output.desc.Width)||
        vp.Height!=float(output.desc.Height)||vp.MinDepth!=0||vp.MaxDepth!=1)
         return reject(Outcome::missing_evidence,"postfx viewport");
+    // This route expects full target coverage. Do not accept a clipped or
+    // wireframe draw just because the selected viewport has full extent.
+    ComPtr<ID3D11RasterizerState> raster;context_->RSGetState(raster.GetAddressOf());
+    if(raster){
+        D3D11_RASTERIZER_DESC rd{};raster->GetDesc(&rd);
+        if(rd.ScissorEnable||rd.FillMode!=D3D11_FILL_SOLID)
+            return reject(Outcome::missing_evidence,"postfx scissor or wireframe");
+    }
     ComPtr<ID3D11Predicate> predicate;BOOL value=FALSE;context_->GetPredication(predicate.GetAddressOf(),&value);
     if(predicate)return reject(Outcome::missing_evidence,"postfx predication");
     ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};context_->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);

@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstring>
 #include <cmath>
+#include <utility>
 using namespace fc4;
 using R=sl::Result;
 static ID3D11Texture2D* expected[4]{};
@@ -442,8 +443,33 @@ O main(float4 p:SV_Position){
     ComPtr<ID3D11ShaderResourceView> restoredPost;c->PSGetShaderResources(0,1,restoredPost.GetAddressOf());
     assert(restoredPost.Get()==inputTargets.colorSrv.Get());
     checkPost(128,64);checkPixel(d.Get(),c.Get(),inputTargets.color.Get(),0);
-    setupPost();postFrame.index=2;failEval=true;
-    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==16);
+    // Five synthetic viewports: only the first one is used by this known VS
+    // (no viewport index output). The others intentionally have smaller sizes.
+    // This does not identify Dunia's actual five viewport roles.
+    setupPost();postFrame.index=2;
+    D3D11_VIEWPORT five[]{vp2,{0,0,64,36,0,1},{0,0,48,27,0,1},{0,0,32,18,0,1},{4,3,16,9,0,1}};
+    c->RSSetViewports(5,five);
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::missing_evidence&&evaluated==15);
+    postRoute.viewport0OnlyVerified=true;postRoute.viewport0Vertex=postVs.Get();
+    c->VSSetShader(nullptr,nullptr,0);
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::missing_evidence&&evaluated==15);
+    c->VSSetShader(postVs.Get(),nullptr,0);
+    std::swap(five[0],five[1]);c->RSSetViewports(5,five);
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::missing_evidence&&evaluated==15);
+    std::swap(five[0],five[1]);c->RSSetViewports(5,five);
+    auto clipped=postRd;clipped.ScissorEnable=TRUE;
+    ComPtr<ID3D11RasterizerState> postClip;assert(SUCCEEDED(d->CreateRasterizerState(&clipped,postClip.GetAddressOf())));
+    c->RSSetState(postClip.Get());
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::missing_evidence&&evaluated==15);
+    c->RSSetState(postRaster.Get());
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::rendered&&evaluated==16);
+    D3D11_VIEWPORT after[5]{};UINT viewportCount=5;c->RSGetViewports(&viewportCount,after);
+    assert(viewportCount==5);
+    for(UINT i=0;i<5;++i)assert(after[i].TopLeftX==five[i].TopLeftX&&after[i].TopLeftY==five[i].TopLeftY&&
+        after[i].Width==five[i].Width&&after[i].Height==five[i].Height&&after[i].MinDepth==five[i].MinDepth&&after[i].MaxDepth==five[i].MaxDepth);
+    checkPost(128,64);
+    setupPost();postFrame.index=3;failEval=true;
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==17);
     checkPost(0,0);failEval=false;c->ClearState();
     assert(isolated.shutdown().outcome==Outcome::ready);
 }
