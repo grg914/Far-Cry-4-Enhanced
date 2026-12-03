@@ -44,3 +44,17 @@ WARP exercises two viewports, scissor and clamp sampler, verifies capture
 without changing viewport count, and excludes internal copies. This is bound
 state only: no effective viewport selection, vertex UVs, actual raster coverage
 or cause verified. No new game test; root quarantine remains in force.
+
+## Two-axis synthetic CLAMP reproduction (after CI180)
+The saved original shader instruction audit says 1f572a8b performs SAMPLE
+from t0/s0 using v1.xy, then RET; no scaling arithmetic in the pixel shader.
+The existing WARP replacement test now uses an affine two-axis BGRA ramp
+rather than a vertical split, compares all 20,736 output pixels against an
+independent CPU bilinear reference (2 UNORM levels tolerance), and deliberately
+renders a second synthetic fullscreen blit with UV multiplied by 1.5 on both
+axes and CLAMP addressing. It checks the right/bottom edge channels exactly
+and requires disagreement with the correct reference over half the image.
+This is an isolated counterexample showing sufficiency of an assumed UV
+fault, not proof FC4 uses these UVs or that its real bands have this cause.
+No change to production renderer, no original bytecode used, no game test.
+CI of new test pending; root quarantine remains active.

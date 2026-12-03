@@ -3,6 +3,8 @@
 #include <cstring>
 #include <vector>
 #include <memory>
+#include <algorithm>
+#include <cmath>
 using Microsoft::WRL::ComPtr;
 int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> a;ComPtr<IDXGIFactory> f;
@@ -12,7 +14,11 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     ComPtr<ID3D11Texture2D> back,scene,other,read;ComPtr<ID3D11RenderTargetView> output,source;
     ComPtr<ID3D11ShaderResourceView> srv,wrong;
     D3D11_TEXTURE2D_DESC td{};td.Width=128;td.Height=72;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;td.Format=DXGI_FORMAT_B8G8R8A8_TYPELESS;td.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
-    std::vector<UINT> pixels(128*72);for(UINT y=0;y<72;++y)for(UINT x=0;x<128;++x)pixels[y*128+x]=x<64?0xffff0000u:0xff00ff00u;
+    // Affine two-axis ramp: independent red X, green Y, blue X+Y.
+    // Unlike a vertical color split, detects stretching at the bottom too.
+    std::vector<UINT> pixels(128*72);
+    for(UINT y=0;y<72;++y)for(UINT x=0;x<128;++x)
+        pixels[y*128+x]=0xff000000u|(x<<16)|((3*y)<<8)|(16+x+y);
     D3D11_SUBRESOURCE_DATA data{pixels.data(),128*4,0};
     D3D11_RENDER_TARGET_VIEW_DESC rv{};rv.Format=sd.BufferDesc.Format;rv.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
     D3D11_SHADER_RESOURCE_VIEW_DESC sv{};sv.Format=sd.BufferDesc.Format;sv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;sv.Texture2D.MipLevels=1;
@@ -71,15 +77,63 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     if(pass.replace(d,c,chain.Get(),32)!=S_FALSE)return 13;
     c->ClearState();back->GetDesc(&td);td.BindFlags=td.MiscFlags=0;td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     if(FAILED(d->CreateTexture2D(&td,nullptr,read.GetAddressOf())))return 14;
-    c->CopyResource(read.Get(),back.Get());D3D11_MAPPED_SUBRESOURCE m{};
-    if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)))return 15;
-    bool ok=true;
-    for(UINT y=0;y<108;++y)for(UINT x=0;x<192;++x){
-        const auto* p=static_cast<const unsigned char*>(m.pData)+y*m.RowPitch+x*4;
-        if(x<90)ok=ok&&p[0]==0&&p[1]==0&&p[2]==255;
-        if(x>102)ok=ok&&p[0]==0&&p[1]==255&&p[2]==0;
-    }
-    c->Unmap(read.Get(),0);return ok?0:16;
+    // Compare every output pixel to an independent CPU bilinear reference.
+    // The affine ramp makes bilinear filtering exactly affine inside the
+    // clamped source bounds; tolerate two UNORM levels for GPU quantization.
+    auto verify=[&](double uvScale,bool requireWrong)->bool{
+        c->CopyResource(read.Get(),back.Get());D3D11_MAPPED_SUBRESOURCE m{};
+        if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)))return false;
+        bool ok=true;UINT differs=0;
+        auto coord=[](UINT i,UINT dst,UINT src,double scale){
+            return std::clamp((double(i)+.5)*double(src)/double(dst)*scale-.5,0.,double(src-1));
+        };
+        auto matches=[](const unsigned char* p,double x,double y){
+            return std::fabs(double(p[0])-(16+x+y))<=2&&std::fabs(double(p[1])-3*y)<=2&&
+                   std::fabs(double(p[2])-x)<=2&&p[3]==255;
+        };
+        for(UINT y=0;y<108;++y)for(UINT x=0;x<192;++x){
+            const auto* p=static_cast<const unsigned char*>(m.pData)+y*m.RowPitch+x*4;
+            ok=ok&&matches(p,coord(x,192,128,uvScale),coord(y,108,72,uvScale));
+            if(!matches(p,coord(x,192,128,1),coord(y,108,72,1)))++differs;
+            if(requireWrong){
+                // UV > 1 at x>=128 or y>=72: constant edge channels,
+                // not merely a missing draw or a black uncovered region.
+                if(x>=128)ok=ok&&p[2]==127;
+                if(y>=72)ok=ok&&p[1]==213;
+            }
+        }
+        c->Unmap(read.Get(),0);
+        return ok&&(requireWrong?differs>192*108/2:differs==0);
+    };
+    if(!verify(1.,false))return 16;
+    // Independent synthetic fault: same fullscreen output and texture but
+    // deliberately multiply UV by 3/2. This is NOT recovered FC4 bytecode
+    // and does not establish that its real vertex path has this fault.
+    constexpr char badVs[]=R"(
+struct O{float4 p:SV_Position;float2 uv:TEXCOORD0;};
+O main(uint i:SV_VertexID){O o;float2 uv=float2((i<<1)&2,i&2);
+o.p=float4(uv*float2(2,-2)+float2(-1,1),0,1);o.uv=uv*1.5;return o;}
+)";
+    constexpr char samplePs[]=R"(
+Texture2D<float4> Scene:register(t0);SamplerState S:register(s0);
+float4 main(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target{return Scene.SampleLevel(S,uv,0);}
+)";
+    ComPtr<ID3DBlob> vb,pb;ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
+    if(FAILED(D3DCompile(badVs,sizeof(badVs)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,vb.GetAddressOf(),nullptr))||
+       FAILED(D3DCompile(samplePs,sizeof(samplePs)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,pb.GetAddressOf(),nullptr))||
+       FAILED(d->CreateVertexShader(vb->GetBufferPointer(),vb->GetBufferSize(),nullptr,vs.GetAddressOf()))||
+       FAILED(d->CreatePixelShader(pb->GetBufferPointer(),pb->GetBufferSize(),nullptr,ps.GetAddressOf())))return 26;
+    D3D11_SAMPLER_DESC ss{};ss.Filter=D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+    ss.AddressU=ss.AddressV=ss.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;ss.MaxAnisotropy=1;ss.ComparisonFunc=D3D11_COMPARISON_NEVER;ss.MaxLOD=D3D11_FLOAT32_MAX;
+    D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;
+    ComPtr<ID3D11SamplerState> sm;ComPtr<ID3D11RasterizerState> rs;
+    if(FAILED(d->CreateSamplerState(&ss,sm.GetAddressOf()))||FAILED(d->CreateRasterizerState(&rd,rs.GetAddressOf())))return 27;
+    D3D11_VIEWPORT full{0,0,192,108,0,1};c->RSSetViewports(1,&full);c->RSSetState(rs.Get());
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    c->VSSetShader(vs.Get(),nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);
+    auto* smp=sm.Get();c->PSSetSamplers(0,1,&smp);c->PSSetShaderResources(0,1,&in);
+    c->OMSetRenderTargets(1,&rt,nullptr);c->ClearRenderTargetView(rt,black);c->Draw(3,0);c->ClearState();
+    return verify(1.5,true)?0:28;
 }
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;

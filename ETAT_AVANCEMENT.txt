@@ -1,5 +1,5 @@
 ETAT D'AVANCEMENT CENTRALISE — 2026-12-03
-Lire d'abord cet état prioritaire et le prompt. v0.55 RAPPORTS EXTRAITS REÇUS ET LUS : summary profile_restored=true, cleanup=complete, exit0; AA5 baseline -> AA0, root 2560x1440 / 3840x2160, bandes persistantes signalées. Spatial preview false/false, 0 dessin, tous compteurs zéro; le remplacement spatial n'a pas dessiné dans ce test. 3 segments 130fccec -> 1f572a8b backbuffer, viewport_count5, UV/viewport exact et sampler non observés. Dense 3686400 pixels, zéro profondeur 272797 (7.4001%), aucune nonfinie/hors plage, motion aucune nonfinie/zéro/half-max; write leads 198/2, copy1, autres zéro, pas preuve last-writer. Caméra 8/8 ready et full8191, position deps 0/8. Reprojection indépendante JS erreur matrice 7.1047275e-8, max axe 0.0090594156px sur 9 points. Voir audit/dunia-v055-focused.json et annexe docs/diagnostic-session-v0.55.md. ZIP SHA non vérifié, Python/CAAS ClientError mais lecture texte opérationnelle. CI179 run47067108511 confirmée 5/5, parent 44c24dacae26183b9e8683bc026ca1214fc8df08. Nouveau final_blit_state: lecture viewports complets, scissor, sampler0, topology et GS sur exact blit vers backbuffer, sans modification ni readback. Tests WARP/offline ajoutés, CI suivante à vérifier. Aucun nouveau test jeu, cause UV non démontrée. Ne plus demander les rapports déjà reçus. Quarantaine root maintenue, aucun DLSS. Menu natif/ADS/Reflex/HDR non intégrés; reconstruction preview CI177, preflight CI176, aucun déploiement. Historique conservé.
+Lire d'abord cet état prioritaire et le prompt. v0.55 RAPPORTS EXTRAITS REÇUS ET LUS : summary profile_restored=true, cleanup=complete, exit0; AA5 baseline -> AA0, root 2560x1440 / 3840x2160, bandes persistantes signalées. Spatial preview false/false, 0 dessin, tous compteurs zéro; le remplacement spatial n'a pas dessiné dans ce test. 3 segments 130fccec -> 1f572a8b backbuffer, viewport_count5, UV/viewport exact et sampler non observés. Dense 3686400 pixels, zéro profondeur 272797 (7.4001%), aucune nonfinie/hors plage, motion aucune nonfinie/zéro/half-max; write leads 198/2, copy1, autres zéro, pas preuve last-writer. Caméra 8/8 ready et full8191, position deps 0/8. Reprojection indépendante JS erreur matrice 7.1047275e-8, max axe 0.0090594156px sur 9 points. Voir audit/dunia-v055-focused.json et annexe docs/diagnostic-session-v0.55.md. ZIP SHA non vérifié, Python/CAAS ClientError mais lecture texte opérationnelle. CI179 run47067108511 confirmée 5/5, parent 44c24dacae26183b9e8683bc026ca1214fc8df08. Nouveau final_blit_state: lecture viewports complets, scissor, sampler0, topology et GS sur exact blit vers backbuffer, sans modification ni readback. Tests WARP/offline validés CI180 run47068132037 5/5, parent a71ddf602597aad137d5ce3641f948f0ecc529cb. Nouveau test WARP 2 axes : rampe BGRA, 20736 pixels référence bilinéaire CPU, contre-exemple UV*1.5 CLAMP avec bords droite/bas; CI suivante à vérifier. Aucun changement renderer, aucun nouveau test jeu, cause réelle UV non démontrée. Ne plus demander les rapports déjà reçus. Quarantaine root maintenue, aucun DLSS. Menu natif/ADS/Reflex/HDR non intégrés; reconstruction preview CI177, preflight CI176, aucun déploiement. Historique conservé.
 
 État antérieur conservé pour historique uniquement:
 ETAT D'AVANCEMENT CENTRALISE — 2026-12-03
@@ -3576,6 +3576,20 @@ WARP exercises two viewports, scissor and clamp sampler, verifies capture
 without changing viewport count, and excludes internal copies. This is bound
 state only: no effective viewport selection, vertex UVs, actual raster coverage
 or cause verified. No new game test; root quarantine remains in force.
+
+## Two-axis synthetic CLAMP reproduction (after CI180)
+The saved original shader instruction audit says 1f572a8b performs SAMPLE
+from t0/s0 using v1.xy, then RET; no scaling arithmetic in the pixel shader.
+The existing WARP replacement test now uses an affine two-axis BGRA ramp
+rather than a vertical split, compares all 20,736 output pixels against an
+independent CPU bilinear reference (2 UNORM levels tolerance), and deliberately
+renders a second synthetic fullscreen blit with UV multiplied by 1.5 on both
+axes and CLAMP addressing. It checks the right/bottom edge channels exactly
+and requires disagreement with the correct reference over half the image.
+This is an isolated counterexample showing sufficiency of an assumed UV
+fault, not proof FC4 uses these UVs or that its real bands have this cause.
+No change to production renderer, no original bytecode used, no game test.
+CI of new test pending; root quarantine remains active.
 
 
 ========================================================================
