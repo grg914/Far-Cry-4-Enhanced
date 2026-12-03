@@ -24,3 +24,18 @@ Ce document est une exigence de livraison et une stratégie de packaging, pas un
 
 ## Uploaded private NVIDIA payload audit
 See audit/nvidia-private-runtime-2026-12-03.json. Both archive volumes are complete; 16 x64 DLLs, four pinned SR files match the tested hashes exactly. NR component sl.dlss_nr.dll is 2.13.0.0 while other Streamline plugins are 2.14.16.0; the NGX NR library is 310.9.16.0. D3D11 export names are present but do not demonstrate support or correct SDK ABI. No headers, documentation or license files in this archive. Certificate tables exist but Authenticode trust was not verified. Do not mix versions, load NR, or label it operational yet. Reflex and PCL files available and versioned; actual PC latency needs validated markers and reports. Final installer must include only proven required dependencies, still private; no DLL committed.
+
+## Private local payload selection (not release packaging)
+New audit/stage_private_runtime.py consumes the user's existing private flat
+runtime directory and creates a separate new local folder. Explicit
+--confirm-private attests permission to copy, private storage and exclusive
+access; --with-reflex selects six pinned files instead of four. The exact
+recorded byte lengths and SHA256 values agree with the original inventory
+and current C++ loader. Unknown files, including NR/RR/FG, are not copied.
+Selected missing, ambiguous, linked, changed or mismatched files fail the
+operation. Staging uses bounded copies and an independent destination hash;
+report includes no absolute source paths. No execution, downloading,
+installation, upload, or distribution. Authenticode, license, actual
+dependency closure and game runtime remain unverified; deployable=false.
+Tests use original synthetic fixtures and compare pins with runtime source.
+This prepares one prerequisite of the future private EXE, not the installer.

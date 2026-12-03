@@ -32,5 +32,6 @@ A successful capture does not establish actual raster jitter, last writer,
 dense semantic motion, HDR encoding, native menu registration or DLSS
 evaluation. Position dependencies are conservative static candidates.
 All activation gates remain disabled. A real game test is required to
-interpret any captured candidates. CI169 must pass before recommending the
-artifact; do not use older kits for this option.
+interpret any captured candidates. CI169 passed 5/5 (37/37 native Windows tests). Exact validated artifact:
+https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/47053525308/artifacts/15694215957 .
+Do not use older kits for this option.
