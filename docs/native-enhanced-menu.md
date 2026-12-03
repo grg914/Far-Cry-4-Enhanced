@@ -260,3 +260,22 @@ execution, receiver registration or UI claim. Use a new output name:
     python feu_menu_sources.py "C:\\Game\\Far Cry 4\\data_win32" --widget-libraries --raw-bundle --output FC4-widget-libraries.zip
 Analyze with --widget-libraries --bundle-input. Synthetic test validates
 import parsing, malformed import rejection and target-set separation.
+
+## Recovered original widget libraries (CI152 validated)
+The private handoff contains all four observed libraries in common and patch.
+All eight stored SHA-256 hashes matched their manifest and decoded UEF v8
+tag trees validated, with matching FAT identities from the original audit.
+See audit/feu-widget-library-evidence.json for decoded identities and offsets.
+Patch lib.feu exports mcButtonOptions (id 125) and controls.CButtonOptions
+(id 245); the sprite init references Object.registerClass. Its setData reads
+sWidgetType, sName, sLocCurrentValues, sDescription, iCurrentValue, iIndex,
+bIsNvidia, bIsLocked, iStep and other fields. Selection attaches mcSelector,
+sets the values array, numeric current index and control ID. setValueChangeFunction
+assigns mCtrl.onValueChange. C_Selector renders m_aValues[m_iIndex]; C_SimpleBar
+clamps its value to 0..100. These are real widget semantics, not verified
+engine IDs. Enhanced must map selection indices and slider positions explicitly;
+stock Nvidia focus events are not custom settings dispatch. No modified FEU
+or active menu has been produced. The reader now exposes exported symbols,
+top-level init references and immediate literal member/method access candidates.
+The analysis runtime remains unavailable; these findings were reconstructed
+through Files and a bounded independent JS decoder, without committing assets.

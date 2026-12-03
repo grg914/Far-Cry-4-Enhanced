@@ -260,6 +260,7 @@ def inspect_avm1(raw):
                     "body_sha256":hashlib.sha256(swf[q:body_end]).hexdigest(),
                     "references":sorted({v for item in body for v in item.get("strings",[])})[:256],
                     "fscommand2_sites":dispatch_sites(body),
+                    "member_access_candidates":member_sites(body),
                     "branch_targets_valid":all(item["branch_target"] in {r["offset"] for r in body}|{body_end,body_end-1}
                                                for item in body if "branch_target" in item)}
                 stop=body_end
@@ -279,6 +280,17 @@ def inspect_avm1(raw):
                           "immediate_count_candidate":count,"preceding_push":operands,
                           "native_binding_verified":False})
         return sites
+    def member_sites(rows):
+        """Immediate literal member/method operand, not stack or type inference."""
+        sites=[]
+        for i,row in enumerate(rows):
+            if row["op"] not in (0x4e,0x52,0x53) or not i:continue
+            operands=rows[i-1].get("operands",[])
+            if not operands or "string" not in operands[-1]:continue
+            sites.append({"offset":row["offset"],"operation":{0x4e:"get_member",0x52:"call_method",0x53:"new_method"}[row["op"]],
+                          "literal_member":operands[-1]["string"]})
+            if len(sites)>=2048:break
+        return sites
     result=[];errors=[]
     for ident,pos,stop in blocks:
         try:
@@ -295,10 +307,13 @@ def inspect_avm1(raw):
                 methods.append(f)
             result.append({"sprite_id":ident,"export":exports.get(ident),"tag_offset":pos,
                 "tag_bytes":stop-pos,"action_bytes_sha256":hashlib.sha256(swf[pos+2:stop]).hexdigest(),
+                "top_level_references":sorted({v for item in rows for v in item.get("strings",[])})[:256],
+                "top_level_member_access_candidates":member_sites(rows),
                 "methods":methods})
         except ValueError as e:
             errors.append({"sprite_id":ident,"tag_offset":pos,"error":str(e)})
-    return {"binding_verified":False,"classes":result,"action_errors":errors}
+    return {"binding_verified":False,"exports":[{"id":i,"name":n} for i,n in sorted(exports.items())],
+            "classes":result,"action_errors":errors}
 
 def fat_rows(fat,dat_size,keys,raw_only=False):
     if len(fat)<32:

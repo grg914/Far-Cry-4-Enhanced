@@ -1,0 +1,187 @@
+{
+  "schema": 1,
+  "source": "User private FC4-widget-libraries.txt, eight stored records recovered from Base64",
+  "binding_verified": false,
+  "deployable": false,
+  "archive_fat_hashes_match_previous_audit": true,
+  "dat_full_hash_verified": false,
+  "sha256_selftest": "abc",
+  "records": [
+    {
+      "archive": "common",
+      "key": "38bbb66218459025",
+      "decoded_bytes": 231754,
+      "decoded_sha256": "2e3bee2a6ab82fabca9fb5b5e3b5cb9f969111d8f0347b1fdef3bff5e655c48d",
+      "tags": 6802,
+      "exports": 129,
+      "init_actions": 79,
+      "stored_sha256_verified": true
+    },
+    {
+      "archive": "common",
+      "key": "749a1bfffe52f19f",
+      "decoded_bytes": 19256,
+      "decoded_sha256": "7a3375168ef01ee0100d4b35c8f49ba75c78b67362e793d2e6cbfd93c9c16d0c",
+      "tags": 1450,
+      "exports": 14,
+      "init_actions": 0,
+      "stored_sha256_verified": true
+    },
+    {
+      "archive": "common",
+      "key": "ac1c4a458e199d72",
+      "decoded_bytes": 164537,
+      "decoded_sha256": "4742e75b776be77d7a70df0e12130c8fb070a6b6b454b85824ae1cf985b9baa5",
+      "tags": 9952,
+      "exports": 473,
+      "init_actions": 211,
+      "stored_sha256_verified": true
+    },
+    {
+      "archive": "common",
+      "key": "da4dfb70955f0462",
+      "decoded_bytes": 206252,
+      "decoded_sha256": "c3d3474efe5578037db6b50d26f2f23c60f4347481a6910dccc0e6c6113a7413",
+      "tags": 5289,
+      "exports": 121,
+      "init_actions": 99,
+      "stored_sha256_verified": true
+    },
+    {
+      "archive": "patch",
+      "key": "38bbb66218459025",
+      "decoded_bytes": 253974,
+      "decoded_sha256": "d17ce3762b4886bdef389b8b16a5fe2519c673de29e841ffe55f336f66a7534f",
+      "tags": 9155,
+      "exports": 132,
+      "init_actions": 79,
+      "stored_sha256_verified": true
+    },
+    {
+      "archive": "patch",
+      "key": "749a1bfffe52f19f",
+      "decoded_bytes": 30304,
+      "decoded_sha256": "43726d53703b2b2002da26e9bf3be192a4385b2e6326667d39f51b1c6e175ecd",
+      "tags": 3464,
+      "exports": 16,
+      "init_actions": 0,
+      "stored_sha256_verified": true
+    },
+    {
+      "archive": "patch",
+      "key": "ac1c4a458e199d72",
+      "decoded_bytes": 155493,
+      "decoded_sha256": "ef5c2c3816e61c1142542b72ea8de22a87394051bcf98171cf9fe370c13362d3",
+      "tags": 9410,
+      "exports": 473,
+      "init_actions": 211,
+      "stored_sha256_verified": true
+    },
+    {
+      "archive": "patch",
+      "key": "da4dfb70955f0462",
+      "decoded_bytes": 222960,
+      "decoded_sha256": "ef6e77614603f59dfa29d8e33275704dbe38910f79df504d5186fb3a7c688b37",
+      "tags": 6223,
+      "exports": 120,
+      "init_actions": 98,
+      "stored_sha256_verified": true
+    }
+  ],
+  "patch_lib": {
+    "key": "da4dfb70955f0462",
+    "widget_registration": {
+      "export": "mcButtonOptions",
+      "id": 125,
+      "init_offset": 221793,
+      "referenced_class": "controls.CButtonOptions",
+      "method_reference": "registerClass"
+    },
+    "button_options": {
+      "export": "__Packages.controls.CButtonOptions",
+      "id": 245,
+      "init_offset": 194140,
+      "setData": {
+        "action_offset": 195832,
+        "body_bytes": 2656,
+        "fields": [
+          "sName",
+          "sWidgetType",
+          "sLocCurrentValues",
+          "sDescription",
+          "iCurrentValue",
+          "iIndex",
+          "bIsNvidia",
+          "bIsLocked",
+          "sCurrentValue",
+          "iStep",
+          "sId",
+          "sState",
+          "sText"
+        ],
+        "widget_type_literals": [
+          "Toggle",
+          "Selection",
+          "UpdatableSelection",
+          "Slider",
+          "CustomizeControl",
+          "TextInput",
+          "ColorBG",
+          "CustomizeControlMenu",
+          "Blank",
+          "BrightnessMenu",
+          "Button",
+          "CategoryCaption"
+        ],
+        "selector_attach_offset": 196189,
+        "values_call_offset": 196561,
+        "current_call_offset": 196603,
+        "control_id_write_offset": 196637
+      },
+      "setValueChangeFunction": {
+        "action_offset": 198513,
+        "body_bytes": 16,
+        "member_references": [
+          "mCtrl",
+          "onValueChange"
+        ]
+      },
+      "onFocus": {
+        "action_offset": 199023,
+        "dispatch_offsets": [
+          199335,
+          199358
+        ],
+        "event_reference": "SelectorNvidiaFocused"
+      }
+    },
+    "selector": {
+      "export": "__Packages.controls.C_Selector",
+      "id": 246,
+      "init_offset": 200178,
+      "values_setter_offset": 201035,
+      "current_setter_offset": 201380,
+      "current_index_field": "m_iIndex",
+      "array_field": "m_aValues",
+      "move_offset": 201605,
+      "value_change_reference": "onValueChange",
+      "helper_array": "m_aHelpers"
+    },
+    "slider": {
+      "export": "__Packages.controls.C_SimpleBar",
+      "id": 248,
+      "init_offset": 204648,
+      "current_setter_offset": 206592,
+      "clamp_min": 0,
+      "clamp_max": 100,
+      "value_field": "iValue",
+      "increment_field": "iStep"
+    }
+  },
+  "limits": [
+    "Static AVM1 bytecode observations only, not VM execution, actual panel registration or a native dispatch ABI.",
+    "Widget selection index is not a game option ID or engine setting value.",
+    "Stock Nvidia focus dispatch is not an Enhanced callback. Do not set bIsNvidia to repurpose it.",
+    "No original asset bytes committed."
+  ]
+}

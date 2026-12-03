@@ -75,7 +75,7 @@ class FeuTests(unittest.TestCase):
             return bytes([op])+struct.pack("<H",len(data))+data
         pool=action(0x88,b"\x02\x00MethodFixture\0SaveFixture\0")
         push=action(0x96,b"\x08\x00")
-        code=action(0x96,b"\x08\x01")+b"\x17"+action(0x96,b"\x00Send\0\x07\x03\0\0\0")+b"\x2d\x17\x00"
+        code=action(0x96,b"\x08\x01")+b"\x4e\x17"+action(0x96,b"\x00Send\0\x07\x03\0\0\0")+b"\x2d\x17\x00"
         # Anonymous DefineFunction2: empty name, zero args, register count/flags, code size.
         fun=action(0x8e,b"\0\0\0\0\0\0"+struct.pack("<H",len(code)))+code
         init=tag(59,b"\x01\x00"+pool+push+fun+b"\x4f\0")
@@ -86,9 +86,12 @@ class FeuTests(unittest.TestCase):
         self.assertFalse(result["binding_verified"])
         self.assertEqual(result["action_errors"],[])
         cls=result["classes"][0];self.assertEqual(cls["export"],"__Packages.Fixture")
+        self.assertEqual(result["exports"],[{"id":1,"name":"__Packages.Fixture"}])
+        self.assertIn("MethodFixture",cls["top_level_references"])
         method=cls["methods"][0]
         self.assertEqual(method["member_name_candidate"],"MethodFixture")
         self.assertEqual(method["references"],["SaveFixture","Send"])
+        self.assertEqual(method["member_access_candidates"],[{"offset":method["body_offset"]+5,"operation":"get_member","literal_member":"SaveFixture"}])
         self.assertEqual(method["fscommand2_sites"][0]["immediate_command_candidate"],"Send")
         self.assertEqual(method["fscommand2_sites"][0]["immediate_count_candidate"],3)
         self.assertFalse(method["fscommand2_sites"][0]["native_binding_verified"])
