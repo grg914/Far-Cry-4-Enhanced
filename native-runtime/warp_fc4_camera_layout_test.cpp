@@ -7,6 +7,18 @@ using namespace fc4native;
 int main(){
     const std::string source=R"(
 cbuffer CViewportShaderParameterProvider:register(b0){
+float4 _CameraDirection_FOVDeg:packoffset(c3);
+float4 _CameraDistances:packoffset(c4);
+float4 _CameraNearPlaneSize:packoffset(c5);
+float4 _CameraPositionFractions_ZOffsetWS:packoffset(c6);
+float4 _CameraPositionFractions_ZOffsetWS_Previous:packoffset(c7);
+float4 _CameraPosition_DistanceScale:packoffset(c8);
+float4 _CameraPosition_DistanceScale_Previous:packoffset(c9);
+float4 _DepthScale:packoffset(c14);
+column_major float4x4 _InvViewMatrix:packoffset(c26);
+column_major float4x4 _ViewMatrix:packoffset(c35);
+float4 _ViewportSize:packoffset(c52);
+float2 _MotionVectorOffsets:packoffset(c53);
 column_major float4x4 _InvProjectionMatrix:packoffset(c22);
 column_major float4x4 _ProjectionMatrix:packoffset(c30);
 column_major float4x4 _ViewProjectionMatrix:packoffset(c40);
@@ -14,7 +26,7 @@ column_major float4x4 _ViewRotProjectionMatrix:packoffset(c44);
 column_major float4x4 _ViewRotProjectionMatrix_Previous:packoffset(c48);
 float4 tail:packoffset(c57);
 };
-float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_ViewRotProjectionMatrix)+tail;}
+float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_ViewRotProjectionMatrix)+tail+_ViewportSize;}
 )";
     auto compile=[](const std::string& s,ComPtr<ID3DBlob>& blob){
         return D3DCompile(s.data(),s.size(),nullptr,nullptr,nullptr,"main","vs_5_0",0,0,blob.ReleaseAndGetAddressOf(),nullptr);
@@ -23,7 +35,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     if(FAILED(compile(source,blob)))return 1;
     CameraLayout layout{};
     if(!reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout)||layout.layoutKind!=1||layout.bytes!=928||
-       layout.slot!=0||layout.offset!=480||layout.storage!=3||layout.usedMask!=4||layout.extraOffset[0]!=352||layout.extraOffset[1]!=704||layout.extraOffset[2]!=768)return 2;
+       layout.slot!=0||layout.offset!=480||layout.storage!=3||layout.usedMask!=4||layout.extraOffset[0]!=352||layout.extraOffset[1]!=704||layout.extraOffset[2]!=768||!layout.fullLayout||layout.fullUsedMask!=(1u<<11))return 2;
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;ComPtr<ID3D11VertexShader> vs;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf()))||
        FAILED(d->CreateVertexShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,vs.GetAddressOf())))return 3;
@@ -42,6 +54,8 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
         if(row.state==FC4ConstantsReady){
             if(row.layoutKind!=1||row.usedMask!=4||row.viewportSelection!=1||row.viewportIndex!=3||std::memcmp(row.words,words+120,64))return 7;
             for(unsigned j=0;j<3;++j)if(std::memcmp(row.extraWords[j],words+layout.extraOffset[j]/4,64))return 8;
+            if(!row.fullLayout||row.fullUsedMask!=(1u<<11))return 20;
+            unsigned cursor=0;for(const auto& f:fullCameraFields){if(std::memcmp(row.fullWords+cursor,words+f.offset/4,f.words*4))return 21;cursor+=f.words;}
             break;
         }
         if(i==1999||row.state==FC4ConstantsFailed)return 9;Sleep(1);
@@ -73,5 +87,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
         if(FAILED(compile(bad,blob)))return 10;
         if(reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout))return 11;
     }
+    auto missing=source;missing.replace(missing.find("_MotionVectorOffsets"),std::strlen("_MotionVectorOffsets"),"_UnknownOffsets");
+    if(FAILED(compile(missing,blob))||!reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout)||layout.fullLayout||layout.fullUsedMask)return 22;
     return 0;
 }

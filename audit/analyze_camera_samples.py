@@ -15,6 +15,45 @@ VIEWPORT_COLUMNS=IDENTITY_COLUMNS+('viewport_count','viewport_index')
 LAYOUT_COLUMNS=VIEWPORT_COLUMNS+('layout_kind','used_mask')
 SELECTION_COLUMNS=LAYOUT_COLUMNS+('viewport_selection',)
 DEPTH_COLUMNS=SELECTION_COLUMNS+('depth_width','depth_height','depth_format','depth_samples','depth_consumer_ordinal')
+FULL_COLUMNS=DEPTH_COLUMNS+('full_layout','full_used_mask','full_words_hex')
+FULL_FIELDS=[["_InvViewMatrix",416,16],["_ViewMatrix",560,16],["_ViewProjectionMatrix",640,16],["_CameraDirection_FOVDeg",48,4],["_CameraDistances",64,4],["_CameraNearPlaneSize",80,4],["_CameraPositionFractions_ZOffsetWS",96,4],["_CameraPositionFractions_ZOffsetWS_Previous",112,4],["_CameraPosition_DistanceScale",128,4],["_CameraPosition_DistanceScale_Previous",144,4],["_DepthScale",224,4],["_ViewportSize",832,4],["_MotionVectorOffsets",848,2]]
+def product(a,b):
+    return [[sum(a[i][k]*b[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+def full_camera_leads(full,projection,orientation):
+    # Only compare matrices; names/USED flags alone do not prove position,
+    # coordinate handedness, world-origin rebasing or jitter.
+    if not full or projection is None:return None
+    mats=[full[k]["values"] for k in ("_InvViewMatrix","_ViewMatrix","_ViewProjectionMatrix")]
+    if any(v is None for v in mats):return None
+    inv,view,combined=mats
+    if orientation=="column_vector":inv,view,combined,projection=map(transpose,(inv,view,combined,projection))
+    residual=inverse_residual(view,inv)
+    if residual is None or not all(math.isfinite(x) for m in (combined,projection) for row in m for x in row):return None
+    predicted=product(view,projection)
+    error=max(abs(x-y) for a,b in zip(predicted,combined) for x,y in zip(a,b))
+    scale=max(1.,max(abs(x) for row in combined for x in row))
+    affine=max(abs(inv[3][3]-1),*(abs(inv[i][3]) for i in range(3)))
+    return {"view_inverse_error":residual,"view_projection_relative_error":error/scale,
+            "affine_inverse_error":affine,"matrix_chain_consistent":max(residual,error/scale,affine)<=1e-4,
+            "inverse_view_position_candidate":inv[3][:3],"position_verified":False,"jitter_verified":False}
+def decode_full(ready,layout,mask,raw):
+    if layout not in (0,1) or not 0<=mask<8192 or (not layout and (mask or raw)):raise ValueError("invalid full camera layout")
+    if not layout:return {}
+    if not ready:
+        if raw:raise ValueError("unready full camera bytes")
+        return {}
+    if not re.fullmatch(r"[0-9a-f]{688}",raw):raise ValueError("invalid full camera words")
+    result={};cursor=0
+    for i,(name,offset,count) in enumerate(FULL_FIELDS):
+        words=raw[cursor:cursor+count*8];cursor+=count*8
+        if count==16:
+            values=decode_matrix(words,3)
+            if not all(math.isfinite(x) for row in values for x in row):values=None
+        else:
+            values=[struct.unpack("<f",struct.pack("<I",int(words[j:j+8],16)))[0] for j in range(0,len(words),8)]
+            values=[x if math.isfinite(x) else None for x in values]
+        result[name]={"offset":offset,"declared_used":bool(mask&(1<<i)),"values":values}
+    return result
 def decode_matrix(words,storage):
     if not re.fullmatch(r"[0-9a-f]{128}",words):raise ValueError("invalid matrix words")
     v=[struct.unpack("<f",struct.pack("<I",int(words[i:i+8],16)))[0] for i in range(0,128,8)]
@@ -99,7 +138,7 @@ def analyze_camera_inventory(path,analysis):
     if len(raw)>16384:raise ValueError("camera inventory too large")
     reader=csv.reader(io.StringIO(raw.decode("ascii"),newline=""),strict=True)
     header=tuple(next(reader,()))
-    if header not in (COLUMNS,EXTENDED_COLUMNS,IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS):raise ValueError("invalid camera header")
+    if header not in (COLUMNS,EXTENDED_COLUMNS,IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS,FULL_COLUMNS):raise ValueError("invalid camera header")
     rows=[];matrices=[];last=0;last_interval=0;seen=set();counts={}
     for r in reader:
         if len(rows)>=8 or len(r)!=len(header) or not re.fullmatch(r"[0-9a-f]{64}",r[0]):
@@ -115,28 +154,28 @@ def analyze_camera_inventory(path,analysis):
         if counts[interval]>2 or offset%16 or size%16 or first*16+offset+64>size or offset+64>count*16:
             raise ValueError("invalid camera range or budget")
         vp=[finite(x) for x in r[10:16]]
-        selection=number(r[31],0,2) if header in (SELECTION_COLUMNS,DEPTH_COLUMNS) else 0
+        selection=number(r[31],0,2) if header in (SELECTION_COLUMNS,DEPTH_COLUMNS,FULL_COLUMNS) else 0
         if selection==2:
             if vp!=[0]*6:raise ValueError("invalid absent viewport")
         elif not (64<=vp[2]<=32768 and 64<=vp[3]<=32768 and 0<=vp[4]<=vp[5]<=1 and (selection==1 or vp[4:]==[0,1])):
             raise ValueError("invalid camera viewport")
-        key=(interval,sha,tuple(vp)) if header in (IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS) else (interval,sha)
+        key=(interval,sha,tuple(vp)) if header in (IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS,FULL_COLUMNS) else (interval,sha)
         if key in seen:raise ValueError("duplicate camera observation")
         seen.add(key)
-        consumer=number(r[26],0,2**64-1) if header in (IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS) else 0
-        vp_count=number(r[27],0 if selection==2 else 1,16) if header in (VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS) else 1
-        vp_index=number(r[28],0,max(0,vp_count-1)) if header in (VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS) else 0
+        consumer=number(r[26],0,2**64-1) if header in (IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS,FULL_COLUMNS) else 0
+        vp_count=number(r[27],0 if selection==2 else 1,16) if header in (VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS,FULL_COLUMNS) else 1
+        vp_index=number(r[28],0,max(0,vp_count-1)) if header in (VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS,FULL_COLUMNS) else 0
         if consumer and (vp_count!=1 or selection!=0):raise ValueError("multi-viewport sample cannot claim identity link")
         if consumer and consumer<=ordinal:raise ValueError("invalid camera consumer order")
         if state==3 and not re.fullmatch(r"[0-9a-f]{128}",r[16]) or state!=3 and r[16]:
             raise ValueError("inconsistent camera readback")
-        depth=[number(x,0,65536) for x in r[32:36]] if header==DEPTH_COLUMNS else [0]*4
-        depth_consumer=number(r[36],0,2**64-1) if header==DEPTH_COLUMNS else 0
+        depth=[number(x,0,65536) for x in r[32:36]] if header in (DEPTH_COLUMNS,FULL_COLUMNS) else [0]*4
+        depth_consumer=number(r[36],0,2**64-1) if header in (DEPTH_COLUMNS,FULL_COLUMNS) else 0
         if depth!=[0]*4 and not (64<=depth[0]<=16384 and 64<=depth[1]<=16384 and depth[2:]==[19,1]):raise ValueError('invalid focused depth descriptor')
         if depth_consumer and (depth==[0]*4 or depth_consumer<=ordinal):raise ValueError('invalid depth identity order')
         hypotheses=[];extra={};decoded={};ranges=[(offset,offset+64)]
         matrix=decode_matrix(r[16],storage) if state==3 else None
-        if header in (EXTENDED_COLUMNS,IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS):
+        if header in (EXTENDED_COLUMNS,IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS,FULL_COLUMNS):
             for i,label in enumerate(EXTRA_NAMES):
                 off=number(r[17+i*3],0,65472);st=number(r[18+i*3],0,3);words=r[19+i*3]
                 if st==0:
@@ -148,8 +187,8 @@ def analyze_camera_inventory(path,analysis):
                 if state==3:decoded[label]=decode_matrix(words,st)
                 elif words:raise ValueError("unready optional matrix has data")
                 extra[label]={"offset":off,"storage":st,"readback_ready":state==3}
-        layout_kind=number(r[29],0,1) if header in (LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS) else None
-        used_mask=number(r[30],0,15) if header in (LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS) else None
+        layout_kind=number(r[29],0,1) if header in (LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS,FULL_COLUMNS) else None
+        used_mask=number(r[30],0,15) if header in (LAYOUT_COLUMNS,SELECTION_COLUMNS,DEPTH_COLUMNS,FULL_COLUMNS) else None
         if layout_kind==1:
             if slot!=0 or offset!=480 or storage!=3 or first*16+928>size or count*16<928 or [(extra.get(k,{}).get("offset"),extra.get(k,{}).get("storage")) for k in EXTRA_NAMES]!=[(352,3),(704,3),(768,3)]:raise ValueError("invalid FC4 viewport layout")
         elif layout_kind==0:
@@ -159,7 +198,12 @@ def analyze_camera_inventory(path,analysis):
                 result=candidate(m,vp)
                 if result is not None:hypotheses.append({"orientation":orientation,**result})
         residual=inverse_residual(matrix,decoded["inverse_projection"]) if matrix is not None and "inverse_projection" in decoded else None
+        full_layout=number(r[37],0,1) if header==FULL_COLUMNS else 0
+        full_mask=number(r[38],0,8191) if header==FULL_COLUMNS else 0
+        if full_layout and layout_kind!=1:raise ValueError('full fields require FC4 layout')
+        full=decode_full(state==3,full_layout,full_mask,r[39] if header==FULL_COLUMNS else '')
         for h in hypotheses:
+            if full:h['full_camera_lead']=full_camera_leads(full,matrix,h['orientation'])
             if residual is not None and residual<=1e-4 and 'view_rotation_projection' in decoded:
                 h['rotation_lead']=rotation_lead(decoded['inverse_projection'],decoded['view_rotation_projection'],h['orientation'])
         matrices.append(decoded)
@@ -171,7 +215,7 @@ def analyze_camera_inventory(path,analysis):
                      "inverse_identity_max_error":residual,"inverse_consistent_candidate":residual is not None and residual<=1e-4,
                      "nearby_temporal_observations":[i for i,f in enumerate(analysis["frames"])
                          if f.get("presentation_interval")==interval and f.get("command_ordinal") is not None
-                         and ordinal<=f["command_ordinal"]],"main_camera_verified":False})
+                         and ordinal<=f["command_ordinal"]],"full_camera_fields":full,"full_camera_layout":bool(full_layout),"full_camera_used_mask":full_mask,"main_camera_verified":False})
     leads=[]
     for j,b in enumerate(rows):
         for i,a in enumerate(rows[:j]):

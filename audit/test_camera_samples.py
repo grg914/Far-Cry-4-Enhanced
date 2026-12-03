@@ -146,6 +146,24 @@ class CameraSamplesTests(unittest.TestCase):
         self.assertAlmostEqual(h["near_candidate"],1)
         self.assertAlmostEqual(h["far_candidate"],100)
         self.assertAlmostEqual(h["center_offset_pixels_candidate"][0],-.5)
+    def test_full_camera_fields(self):
+        from analyze_camera_samples import FULL_COLUMNS,FULL_FIELDS
+        def words(values):return "".join(f"{struct.unpack('<I',struct.pack('<f',x))[0]:08x}" for x in values)
+        fields=row(storage=3).split(",");fields[3]="0";fields[4]="480";fields[6]="960";fields[8]="60"
+        fields+=["352","3",fields[16],"704","3",fields[16],"768","3",fields[16],"0","5","0","1","4","1","160","90","19","1","20"]
+        identity=words([float(i%5==0) for i in range(16)])
+        raw=identity+identity+fields[16]+words([0.]*38)
+        fields+=["1","2048",raw]
+        self.assertEqual(sum(f[2] for f in FULL_FIELDS),86)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"camera.csv"
+            def write():p.write_text(",".join(FULL_COLUMNS)+"\n"+",".join(fields)+"\n")
+            write();a=analyze_camera_inventory(p,{"frames":[]});sample=a["samples"][0]
+            self.assertTrue(sample["full_camera_fields"]["_ViewportSize"]["declared_used"])
+            self.assertTrue(sample["projection_candidates"][0]["full_camera_lead"]["matrix_chain_consistent"])
+            self.assertFalse(a["activation_allowed"])
+            fields[-1]=raw[:-8];write()
+            with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))

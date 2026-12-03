@@ -1,5 +1,6 @@
 #pragma once
 #include "native_hooks.hpp"
+#include "fc4_camera_fields.hpp"
 #include <d3d11_1.h>
 #include <wrl/client.h>
 #include <array>
@@ -9,7 +10,8 @@ namespace fc4native {
 struct CameraLayout {
     UINT slot{},offset{},storage{},bytes{};
     UINT extraOffset[3]{},extraStorage[3]{};
-    UINT layoutKind{},usedMask{};
+    UINT layoutKind{},usedMask{},fullUsedMask{};
+    bool fullLayout{};
 };
 bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
 // Registry is populated at shader creation; capture methods are owner-thread only.

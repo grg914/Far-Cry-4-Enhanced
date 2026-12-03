@@ -45,6 +45,20 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
             UINT off=0,storage=0;if(field(exactNames[i],off,storage))proposed.usedMask|=1u<<(i+1);
         }
         UINT off=0,storage=0;if(field("_ProjectionMatrix",off,storage))proposed.usedMask|=1;
+        // Additional fields are all-or-none, with exact RDEF offsets and
+        // types. Preserve legacy four-matrix capture if a shader lacks them.
+        proposed.fullLayout=true;
+        for(unsigned i=0;i<fullCameraFieldCount;++i){
+            const auto& f=fullCameraFields[i];auto* var=cb->GetVariableByName(f.name);
+            D3D11_SHADER_VARIABLE_DESC vd{};D3D11_SHADER_TYPE_DESC td{};
+            if(!var||FAILED(var->GetDesc(&vd))||vd.StartOffset!=f.offset||vd.Size!=f.words*4||
+               !var->GetType()||FAILED(var->GetType()->GetDesc(&td))||td.Type!=D3D_SVT_FLOAT||td.Elements||td.Members||
+               (i<3?(td.Class!=D3D_SVC_MATRIX_COLUMNS||td.Rows!=4||td.Columns!=4):
+                     (td.Class!=D3D_SVC_VECTOR||td.Rows!=1||td.Columns!=f.words))){
+                proposed.fullLayout=false;proposed.fullUsedMask=0;break;
+            }
+            if(vd.uFlags&D3D_SVF_USED)proposed.fullUsedMask|=1u<<i;
+        }
         proposed.layoutKind=1;out=proposed;return true;
     }
     if(!field("ProjectionMatrix",proposed.offset,proposed.storage))return false;
@@ -160,6 +174,7 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     auto& row=sample.row;std::memcpy(row.sha256,digest.data(),65);
     row.commandOrdinal=ordinal;row.interval=interval_;row.slot=layout.slot;row.offset=layout.offset;row.storage=layout.storage;
     row.viewportCount=n;row.viewportIndex=index;row.layoutKind=layout.layoutKind;row.usedMask=layout.usedMask;row.viewportSelection=selection;
+    row.fullLayout=layout.fullLayout?1u:0u;row.fullUsedMask=layout.fullUsedMask;
     if(depthIdentity){sample.depthTarget=depthIdentity;row.depthWidth=depthDesc.Width;row.depthHeight=depthDesc.Height;row.depthFormat=depthDesc.Format;row.depthSamples=depthDesc.SampleDesc.Count;}
     row.bufferBytes=desc.ByteWidth;row.firstConstant=first;row.constantCount=range;row.state=FC4ConstantsFailed;
     std::memcpy(row.extraOffset,layout.extraOffset,sizeof(row.extraOffset));
@@ -208,6 +223,14 @@ void CameraCapture::poll() noexcept {
             std::memcpy(s.row.words,static_cast<const unsigned char*>(map.pData)+size_t(s.row.firstConstant)*16+s.row.offset,64);
             for(unsigned j=0;j<3;++j)if(s.row.extraStorage[j])
                 std::memcpy(s.row.extraWords[j],static_cast<const unsigned char*>(map.pData)+size_t(s.row.firstConstant)*16+s.row.extraOffset[j],64);
+            if(s.row.fullLayout){
+                unsigned cursor=0;
+                static_assert(sizeof(s.row.fullWords)==fullCameraWordCount*4);
+                for(const auto& f:fullCameraFields){
+                    std::memcpy(s.row.fullWords+cursor,static_cast<const unsigned char*>(map.pData)+size_t(s.row.firstConstant)*16+f.offset,f.words*4);
+                    cursor+=f.words;
+                }
+            }
             context_->Unmap(s.staging.Get(),0);s.row.state=FC4ConstantsReady;
         }
         s.staging.Reset();s.event.Reset();
@@ -248,7 +271,7 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
         std::wstring dest(path);
         if(dest.size()<4||dest.size()>1000||dest[1]!=L':'||dest[2]!=L'\\')return E_INVALIDARG;
         dest+=L".camera.csv";poll();
-        std::string data="sha256,command_ordinal,interval,slot,offset,storage,buffer_bytes,first_constant,constant_count,state,viewport_x,viewport_y,viewport_w,viewport_h,min_depth,max_depth,words_hex,inv_offset,inv_storage,inv_words_hex,viewrot_offset,viewrot_storage,viewrot_words_hex,previous_offset,previous_storage,previous_words_hex,scene_consumer_ordinal,viewport_count,viewport_index,layout_kind,used_mask,viewport_selection,depth_width,depth_height,depth_format,depth_samples,depth_consumer_ordinal\n";
+        std::string data="sha256,command_ordinal,interval,slot,offset,storage,buffer_bytes,first_constant,constant_count,state,viewport_x,viewport_y,viewport_w,viewport_h,min_depth,max_depth,words_hex,inv_offset,inv_storage,inv_words_hex,viewrot_offset,viewrot_storage,viewrot_words_hex,previous_offset,previous_storage,previous_words_hex,scene_consumer_ordinal,viewport_count,viewport_index,layout_kind,used_mask,viewport_selection,depth_width,depth_height,depth_format,depth_samples,depth_consumer_ordinal,full_layout,full_used_mask,full_words_hex\n";
         for(UINT i=0;i<count_;++i){
             const auto& r=samples_[i].row;char line[512]{};
             int n=std::snprintf(line,sizeof(line),"%s,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,",
@@ -263,7 +286,9 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
                     char hex[9]{};std::snprintf(hex,sizeof(hex),"%08x",word);data+=hex;
                 }
             }
-            data+=',';data+=std::to_string(r.sceneConsumerOrdinal);data+=',';data+=std::to_string(r.viewportCount);data+=',';data+=std::to_string(r.viewportIndex);data+=',';data+=std::to_string(r.layoutKind);data+=',';data+=std::to_string(r.usedMask);data+=',';data+=std::to_string(r.viewportSelection);for(UINT value:{r.depthWidth,r.depthHeight,r.depthFormat,r.depthSamples}){data+=',';data+=std::to_string(value);}data+=',';data+=std::to_string(r.depthConsumerOrdinal);data+='\n';
+            data+=',';data+=std::to_string(r.sceneConsumerOrdinal);data+=',';data+=std::to_string(r.viewportCount);data+=',';data+=std::to_string(r.viewportIndex);data+=',';data+=std::to_string(r.layoutKind);data+=',';data+=std::to_string(r.usedMask);data+=',';data+=std::to_string(r.viewportSelection);for(UINT value:{r.depthWidth,r.depthHeight,r.depthFormat,r.depthSamples}){data+=',';data+=std::to_string(value);}data+=',';data+=std::to_string(r.depthConsumerOrdinal);data+=',';data+=std::to_string(r.fullLayout);data+=',';data+=std::to_string(r.fullUsedMask);data+=',';
+            if(r.fullLayout&&r.state==FC4ConstantsReady)for(UINT word:r.fullWords){char hex[9]{};std::snprintf(hex,sizeof(hex),"%08x",word);data+=hex;}
+            data+='\n';
         }
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
