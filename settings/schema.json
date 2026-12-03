@@ -117,10 +117,118 @@
     "default": "preserve",
     "values": [
       "preserve",
-      "full"
+      "full",
+      "reduced"
     ],
-    "label": "Mip0 (textures completes)",
+    "label": "Mip0 (full=detail, reduced=fluidite a tester)",
     "group": "Moteur"
+  },
+  "geometry_quality": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "high",
+      "veryhigh",
+      "ultrahigh"
+    ],
+    "label": "Geometrie",
+    "group": "Moteur - qualite individuelle"
+  },
+  "terrain_quality": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "high",
+      "veryhigh",
+      "ultrahigh"
+    ],
+    "label": "Terrain",
+    "group": "Moteur - qualite individuelle"
+  },
+  "vegetation_quality": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "high",
+      "veryhigh",
+      "ultrahigh"
+    ],
+    "label": "Vegetation",
+    "group": "Moteur - qualite individuelle"
+  },
+  "water_quality": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "high",
+      "veryhigh",
+      "ultrahigh"
+    ],
+    "label": "Eau",
+    "group": "Moteur - qualite individuelle"
+  },
+  "environment_quality": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "high",
+      "veryhigh",
+      "ultrahigh"
+    ],
+    "label": "Environnement",
+    "group": "Moteur - qualite individuelle"
+  },
+  "postfx_quality": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "high",
+      "veryhigh",
+      "ultrahigh"
+    ],
+    "label": "Post FX",
+    "group": "Moteur - qualite individuelle"
+  },
+  "gpu_buffered_frames": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "0",
+      "1",
+      "2",
+      "3"
+    ],
+    "label": "File rendu GPU (0-3, essai)",
+    "group": "Performance (redemarrage)"
+  },
+  "motion_blur": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "off",
+      "on"
+    ],
+    "label": "Flou de mouvement",
+    "group": "Performance (redemarrage)"
+  },
+  "tree_tessellation": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "off",
+      "on"
+    ],
+    "label": "Tessellation des arbres",
+    "group": "Performance (redemarrage)"
   },
   "fov_mode": {
     "type": "enum",

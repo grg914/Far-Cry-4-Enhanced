@@ -65,6 +65,7 @@ def plan(s):
         'diagnostic_launch_args':{'on':['--fps'],'fps':['--fps-only'],'fps_latency':['--fps-only']}.get(s['fps_overlay'],[]),
         'fps_latency_pending':s['fps_overlay']=='fps_latency',
         'pending_engine_binding': [k for k in ('upscaler','hdr','reflex') if s[k] not in ('off','native')]+(['action_fov'] if s['action_fov']=='requested' else [])+(['ads_mode'] if s['ads_mode']=='custom' else []),
+        'performance_policy':{'queue_request':s['gpu_buffered_frames'],'mip0_request':s['mip0'],'motion_blur_request':s['motion_blur'],'tree_tessellation_request':s['tree_tessellation'],'engine_application_verified':False,'performance_gain_measured':False,'note':'Restart required; reduced mip0 may reduce texture detail. Queue depth trades latency against frame pacing; not Reflex.'},
         'camera':camera_plan(s),
         'input':{'ads_multiplier_request':s['ads_scale_pct']/100 if s['ads_mode']=='custom' else None,'engine_application_verified':False},
         'native_builder_flags': [v for k,v in [('improved_graphics','--graphics'),('weapons','--weapons'),('blood','--blood')] if s[k]=='on'],
@@ -72,11 +73,19 @@ def plan(s):
         'notes':'Archive modules require rebuild, conflict validation and restart. No automatic installation. DLSS/HDR/Reflex remain disabled; FPS is opt-in at diagnostic launch only.'}
 
 ULTRA_FIELDS=('GeometryQuality','TerrainQuality','VegetationQuality','WaterQuality','EnvironmentQuality','PostFxQuality')
+INDIVIDUAL_QUALITY=dict(zip(('geometry_quality','terrain_quality','vegetation_quality','water_quality','environment_quality','postfx_quality'),ULTRA_FIELDS))
+PERFORMANCE_FIELDS={'gpu_buffered_frames':'GPUMaxBufferedFrames','motion_blur':'UseMotionBlur','tree_tessellation':'TreeTessellationLevel'}
+PROFILE_FIELDS={'quality_preset','lighting_quality','alpha_to_coverage','texture','mip0','fov_mode','fov_scale_pct',*INDIVIDUAL_QUALITY,*PERFORMANCE_FIELDS}
 
 def quality_overrides(s):
     q={k:'ultrahigh' for k in ULTRA_FIELDS} if s['quality_preset']=='ultra' else {}
     if s['lighting_quality']=='ultrahigh':q['LightingQuality']='ultrahigh'
+    # Individual choices override the stock preset, never create missing fields.
+    for key,attr in INDIVIDUAL_QUALITY.items():
+        if s[key]!='preserve':q[attr]=s[key]
     r={'AlphaToCoverage':s['alpha_to_coverage']} if s['alpha_to_coverage']!='preserve' else {}
+    for key,attr in PERFORMANCE_FIELDS.items():
+        if s[key]!='preserve':r[attr]={'off':'0','on':'1'}.get(s[key],s[key])
     return r,q
 
 def profile_nodes(raw):
@@ -97,7 +106,7 @@ def transform_profile(s,raw):
     before_render=dict(r.attrib);before_quality=dict(q.attrib)
     render_changes,quality_changes=quality_overrides(s)
     if s['texture']=='ultrahigh':quality_changes['TextureQuality']='ultrahigh'
-    if s['mip0']=='full':render_changes['DisableLoadingMip0']='0'
+    if s['mip0']!='preserve':render_changes['DisableLoadingMip0']={'full':'0','reduced':'1'}[s['mip0']]
     # Verify every explicit native field before editing any of them.
     for node,changes in ((r,render_changes),(q,quality_changes)):
         for key in changes:

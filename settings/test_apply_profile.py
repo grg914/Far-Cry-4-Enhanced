@@ -15,6 +15,17 @@ class ApplyTests(unittest.TestCase):
             self.assertIn(b'AntiAliasingMode="5"',p.read_bytes());self.assertFalse(result["quality_staging"]["engine_application_verified"])
             self.assertTrue(a.restore(p,r,ask=lambda _:"y"));self.assertEqual(p.read_bytes(),PROFILE)
             self.assertFalse(a.restore(p,r,ask=lambda _:"y"))
+    @patch("apply_profile.require_closed")
+    @patch("full_validation.ds.require_closed")
+    def test_performance_apply_restore(self,closed,closed2):
+        raw=PROFILE.replace(b'AntiAliasingMode="5"',b'AntiAliasingMode="5" GPUMaxBufferedFrames="0" DisableLoadingMip0="0" UseMotionBlur="1" TreeTessellationLevel="1"')
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"GamerProfile.xml";p.write_bytes(raw);r=Path(tmp)/"backup"
+            a.apply(p,parse("gpu_buffered_frames=1\nmip0=reduced\nmotion_blur=off\ntree_tessellation=off"),r,ask=lambda _:"y")
+            for field in (b'GPUMaxBufferedFrames="1"',b'DisableLoadingMip0="1"',b'UseMotionBlur="0"',b'TreeTessellationLevel="0"',b'AntiAliasingMode="5"'):
+                self.assertIn(field,p.read_bytes())
+            self.assertTrue(a.restore(p,r,ask=lambda _:"y"))
+            self.assertEqual(p.read_bytes(),raw)
     def test_pending_and_missing_fields(self):
         for request in ("upscaler=dlaa_k","ads_mode=custom","reflex=on","fps_overlay=on","mip0=full"):
             with self.subTest(request=request),self.assertRaises(ValueError):a.prepare(parse(request),PROFILE)

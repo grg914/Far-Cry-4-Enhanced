@@ -58,6 +58,29 @@ class Tests(unittest.TestCase):
   self.assertIsNone(plan(defaults())['input']['ads_multiplier_request'])
   for setting in ('ads_scale_pct=24','ads_scale_pct=201','ads_mode=on'):
    with self.assertRaises(ValueError):parse(setting)
+ def test_individual_quality_and_performance(self):
+  from stage import transform_profile,ULTRA_FIELDS
+  from apply_profile import prepare
+  root=ET.Element('GamerProfile')
+  r=ET.SubElement(root,'RenderProfile',{'Quality':'high','DisableLoadingMip0':'0','GPUMaxBufferedFrames':'0','UseMotionBlur':'1','TreeTessellationLevel':'1','AntiAliasingMode':'5','EnableSubResolution':'0'})
+  q=ET.SubElement(ET.SubElement(r,'CustomQuality'),'quality',{k:'high' for k in ULTRA_FIELDS})
+  raw=ET.tostring(root)
+  self.assertEqual(transform_profile(defaults(),raw)[0],raw)
+  request=parse('quality_preset=ultra\npostfx_quality=high\ngeometry_quality=veryhigh\nvegetation_quality=ultrahigh\ngpu_buffered_frames=1\nmip0=reduced\nmotion_blur=off\ntree_tessellation=off')
+  new,report=prepare(request,raw)
+  nr=ET.fromstring(new).find('RenderProfile');nq=nr.find('CustomQuality/quality')
+  for field,value in {'Quality':'custom','DisableLoadingMip0':'1','GPUMaxBufferedFrames':'1','UseMotionBlur':'0','TreeTessellationLevel':'0','AntiAliasingMode':'5','EnableSubResolution':'0'}.items():self.assertEqual(nr.get(field),value)
+  self.assertEqual(nq.get('GeometryQuality'),'veryhigh')
+  self.assertEqual(nq.get('PostFxQuality'),'high')
+  self.assertEqual(nq.get('VegetationQuality'),'ultrahigh')
+  self.assertEqual(nq.get('TerrainQuality'),'ultrahigh')
+  self.assertFalse(report['performance_policy']['performance_gain_measured'])
+  self.assertEqual(transform_profile(request,new)[0],new)
+  for setting in ('gpu_buffered_frames=4','motion_blur=2','tree_tessellation=yes','mip0=auto','geometry_quality=extreme'):
+   with self.assertRaises(ValueError):parse(setting)
+  for setting,field in (('gpu_buffered_frames=1','GPUMaxBufferedFrames'),('motion_blur=off','UseMotionBlur'),('tree_tessellation=off','TreeTessellationLevel'),('mip0=reduced','DisableLoadingMip0')):
+   broken=ET.fromstring(raw);del broken.find('RenderProfile').attrib[field]
+   with self.assertRaisesRegex(ValueError,field):prepare(parse(setting),ET.tostring(broken))
  def test_quality_staging(self):
   from stage import ULTRA_FIELDS
   import json

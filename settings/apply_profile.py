@@ -6,12 +6,12 @@ from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 
-from stage import defaults,parse,transform_profile,validate_settings
+from stage import defaults,parse,transform_profile,validate_settings,PROFILE_FIELDS
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/"audit"))
 from full_validation import check_profile,replace_profile
 from diagnostic_session import exclusive_write,require_closed
 
-FIELDS={"quality_preset","lighting_quality","alpha_to_coverage","texture","mip0","fov_mode","fov_scale_pct"}
+FIELDS=PROFILE_FIELDS
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def bounded(path,limit=2_000_000):
     with path.open("rb") as f:raw=f.read(limit+1)
