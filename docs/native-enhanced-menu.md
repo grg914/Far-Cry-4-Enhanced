@@ -418,3 +418,20 @@ CAPI_Entity in one Lua 5.1 resource. No native UI registration/dispatch
 candidate from that scope. This is a limited negative result, not an opcode
 analysis or a search of patch Lua, and does not exclude a binding elsewhere.
 Do not repeat the common scan. No original bytes committed or executed.
+
+## Append-only original patch archive preview (CI176 green)
+The private FEU class previews already have independent exact output hashes.
+New menu/feu_patch_preview.py accepts only the pinned original patch FAT/DAT
+and both verified UEF8 previews. It copies the entire original DAT unchanged,
+appends two aligned uncompressed resources and redirects only their two existing
+FAT2 v9 records, preserving key order, other records and trailer. Uncompressed
+PC records use zero scheme/uncompressed-size field (Gibbed.Dunia2 BigFile.cs
+format reference: https://github.com/gibbed/Gibbed.Dunia2/blob/master/Gibbed.Dunia2.FileFormats/BigFile.cs).
+It independently rehashes the original DAT prefix and compares appended bytes,
+checks source and output hashes and creates a new private preview folder only.
+No compression library needed, no game installation, no registration, no stock
+callback changes and no native binding. Requires roughly 1.92 GB free space
+for the output plus the existing inputs. Synthetic tests cover preservation,
+identity mismatch, duplicate records, bounds, corruption and refusal to replace.
+Actual original patch pair could not be read this turn (container ClientError);
+no real archive output or Dunia loading is claimed. Do not install the preview.
