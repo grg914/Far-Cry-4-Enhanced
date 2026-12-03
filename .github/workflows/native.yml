@@ -71,6 +71,11 @@ jobs:
           tar -xzf local/ruffle.tar.gz -C local/ruffle --no-same-owner
           test -x local/ruffle/ruffle
           command -v xvfb-run
+      - name: Supply missing X11 runtime libraries on ephemeral runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libgl1-mesa-dri
+          python -c "import ctypes; ctypes.CDLL('libxkbcommon-x11.so.0')"
       - name: Execute original controller in an isolated AVM1 fixture
         run: |
           python menu/execute_avm1_fixture.py --compiler local/mtasc/usr/bin/mtasc \
