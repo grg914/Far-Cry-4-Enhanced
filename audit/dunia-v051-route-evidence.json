@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "source_zip_sha256": "c52557b189d21b47ff08746278924180fe42535f27dc8014503782df9e7eb8d2",
+  "extent": [
+    2560,
+    1440
+  ],
+  "output": [
+    3840,
+    2160
+  ],
+  "shaders": {
+    "depth": "9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b",
+    "motion": "886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7",
+    "copy": "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d",
+    "anchor": "e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d",
+    "compose": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"
+  },
+  "raw_depth_descriptor": [
+    2560,
+    1440,
+    1,
+    41
+  ],
+  "motion_descriptor": [
+    2560,
+    1440,
+    1,
+    34
+  ],
+  "fp16_color_descriptor": [
+    2560,
+    1440,
+    1,
+    10
+  ],
+  "sdr_color_descriptor": [
+    2560,
+    1440,
+    1,
+    87
+  ],
+  "routes": [
+    {
+      "depth_dispatch": 11921955,
+      "motion_prepass": 11921956,
+      "motion_copy": 11921957,
+      "shared_anchor": 11922642,
+      "color_composition": 11922660,
+      "backbuffer_blit": 11922661
+    },
+    {
+      "depth_dispatch": 11927509,
+      "motion_prepass": 11927510,
+      "motion_copy": 11927511,
+      "shared_anchor": 11928196,
+      "color_composition": 11928214,
+      "backbuffer_blit": 11928215
+    },
+    {
+      "depth_dispatch": 11933057,
+      "motion_prepass": 11933058,
+      "motion_copy": 11933059,
+      "shared_anchor": 11933744,
+      "color_composition": 11933762,
+      "backbuffer_blit": 11933763
+    }
+  ],
+  "observed_bindings_only": true,
+  "last_writer_verified": false,
+  "hdr_encoding_verified": false,
+  "activation_allowed": false
+}

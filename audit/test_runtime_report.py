@@ -337,6 +337,37 @@ class TestReport(unittest.TestCase):
             for key,value in (("sha256","a"*64),("command_ordinal",0),("buffer_bytes",144),("state",2)):
                 bad=dict(s);bad[key]=value;p.write_text(json.dumps(dict(motion_matrix_sample=bad)))
                 with self.assertRaises(ValueError):analyze_motion_matrix_sample(p)
+    def test_full_binding_route_cross_trace(self):
+        from analyze_runtime_report import analyze_frame_routes,analyze_pass_trace,FRAME_ROUTE_SHADERS
+        import tempfile,json,copy
+        from pathlib import Path
+        def v(slot,rid,fmt):return [slot,rid,128,72,1,fmt]
+        def event(order,key,inputs,outputs,stage="pixel",mask=0):
+            return dict(segment=1,ordinal=order,stage=stage,sha256=FRAME_ROUTE_SHADERS[key],inputs=inputs,outputs=outputs,backbuffer_rtv_mask=mask)
+        exact=[event(10,"depth",[v(0,1,21)],[v(0,2,41)],"compute"),
+               event(11,"motion",[v(0,1,21),v(1,3,34)],[v(0,4,34)]),
+               event(12,"copy",[v(0,4,34)],[v(0,3,34)]),
+               event(20,"anchor",[v(0,5,10),v(1,3,34)],[v(0,6,10)])]
+        # Same anchor but completely different local IDs.
+        late=[event(20,"anchor",[v(0,40,10),v(1,41,34)],[v(0,42,10)]),
+              event(30,"compose",[v(0,40,10)],[v(0,43,87)]),
+              event(31,"copy",[v(0,43,87)],[],mask=1)]
+        def trace(events):return dict(schema=1,identity_dropped=0,events=events)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"active.json"
+            def analyze_route(a,b):
+                p.write_text(json.dumps(dict(pass_trace=trace(a),late_trace=trace(b))))
+                return analyze_frame_routes(p,analyze_pass_trace(p),analyze_pass_trace(p,"late_trace"))
+            result=analyze_route(exact,late)
+            self.assertEqual(len(result["routes"]),1);self.assertFalse(result["activation_allowed"])
+            self.assertFalse(result["routes"][0]["hdr_encoding_verified"])
+            for index,field,value in ((0,"ordinal",21),(1,"inputs",[v(0,44,10)]),(2,"backbuffer_rtv_mask",0)):
+                bad=copy.deepcopy(late);bad[index][field]=value
+                self.assertEqual(analyze_route(exact,bad)["routes"],[])
+            bad=copy.deepcopy(exact);bad[2]["outputs"]=[v(0,7,34)]
+            self.assertEqual(analyze_route(bad,late)["routes"],[])
+            bad=copy.deepcopy(exact);bad.insert(3,event(13,"copy",[v(0,4,34)],[v(0,3,34)]))
+            self.assertEqual(analyze_route(bad,late)["routes"],[])
     def test_no_capture(self):
         x = report(); x["constant_state"] = 0; x["constant_sample"] = None
         self.assertIsNone(analyze(x, {SHA})["constant_words"])

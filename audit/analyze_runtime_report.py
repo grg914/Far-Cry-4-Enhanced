@@ -531,6 +531,61 @@ def analyze_motion_matrix_sample(path):
     elif "matrix_hex" in s or "sha256" in s:raise ValueError("unready motion matrix bytes")
     return result
 
+FRAME_ROUTE_SHADERS={"depth":"9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b","motion":"886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7","copy":"1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d","anchor":"e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d","compose":"130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"}
+def analyze_frame_routes(path, exact_summary, late_summary):
+    """Strict observed binding route. Independent trace-local IDs never compare
+    across traces; bridge only the same command, stage, full SHA and slot descriptors.
+    No guarantee of complete write tracking or of temporal encoding."""
+    if exact_summary is None or late_summary is None:return None
+    if path.stat().st_size>2_000_000:raise ValueError("active inventory too large")
+    raw=json.loads(path.read_text(encoding="utf-8"))
+    result={"routes":[],"activation_allowed":False,"last_writer_verified":False,"actual_access_verified":False}
+    if exact_summary["identity_dropped"] or late_summary["identity_dropped"]:return result
+    exact=raw["pass_trace"]["events"];late=raw["late_trace"]["events"]
+    def binding(e,side,slot):return next((x for x in e[side] if x[0]==slot),None)
+    def match(e,key,stage="pixel"):return e["sha256"]==FRAME_ROUTE_SHADERS[key] and e["stage"]==stage
+    def desc(v,extent,fmt):return v is not None and v[2:]==[*extent,1,fmt]
+    def same(a,b):return a is not None and b is not None and a[1:]==b[1:]
+    def find(rows,ordinal,key,stage="pixel"):
+        return next((e for e in rows if e["ordinal"]==ordinal and match(e,key,stage)),None)
+    def unchanged(rows,start,end,rid):
+        return not any(start<e["ordinal"]<end and any(v[1]==rid for v in e["outputs"]) for e in rows)
+    for m in exact:
+        if not match(m,"motion"):continue
+        rows=[e for e in exact if e["segment"]==m["segment"]]
+        d=find(rows,m["ordinal"]-1,"depth","compute");copy=find(rows,m["ordinal"]+1,"copy")
+        if d is None or copy is None:continue
+        depth=binding(m,"inputs",0);motion=binding(m,"inputs",1);corrected=binding(m,"outputs",0)
+        if depth is None:continue
+        extent=depth[2:4]
+        if not all(64<=v<=16384 for v in extent):continue
+        raw_depth=binding(d,"outputs",0)
+        if not (desc(depth,extent,21) and desc(raw_depth,extent,41) and desc(motion,extent,34) and desc(corrected,extent,34) and same(depth,binding(d,"inputs",0)) and same(corrected,binding(copy,"inputs",0)) and same(motion,binding(copy,"outputs",0))):continue
+        if len({depth[1],raw_depth[1],motion[1],corrected[1]})!=4:continue
+        anchors=[e for e in rows if e["ordinal"]>copy["ordinal"] and match(e,"anchor") and same(motion,binding(e,"inputs",1)) and desc(binding(e,"inputs",0),extent,10)]
+        if len(anchors)!=1:continue
+        anchor=anchors[0]
+        if not unchanged(rows,copy["ordinal"],anchor["ordinal"],motion[1]) or not unchanged(rows,d["ordinal"],anchor["ordinal"],raw_depth[1]):continue
+        b=find(late,anchor["ordinal"],"anchor")
+        if b is None:continue
+        # Require the entire visible binding shape to agree at the join.
+        if any(sorted((v[0],*v[2:]) for v in anchor[side])!=sorted((v[0],*v[2:]) for v in b[side]) for side in ("inputs","outputs")):continue
+        end_rows=[e for e in late if e["segment"]==b["segment"]]
+        color=binding(b,"inputs",0)
+        compose=[e for e in end_rows if e["ordinal"]>b["ordinal"] and match(e,"compose") and same(color,binding(e,"inputs",0))]
+        if len(compose)!=1:continue
+        final=compose[0];sdr=binding(final,"outputs",0);blit=find(end_rows,final["ordinal"]+1,"copy")
+        if not desc(sdr,extent,87) or sdr[1]==color[1] or blit is None or blit.get("backbuffer_rtv_mask")!=1 or not same(sdr,binding(blit,"inputs",0)):continue
+        if not unchanged(end_rows,b["ordinal"],final["ordinal"],color[1]):continue
+        result["routes"].append({"exact_segment":m["segment"],"late_segment":b["segment"],"extent":extent,
+            "depth_dispatch":d["ordinal"],"motion_prepass":m["ordinal"],"motion_copy":copy["ordinal"],
+            "shared_anchor":anchor["ordinal"],"color_composition":final["ordinal"],"backbuffer_blit":blit["ordinal"],
+            "raw_depth_descriptor":raw_depth[2:],"motion_descriptor":motion[2:],
+            "fp16_color_descriptor":color[2:],"sdr_color_descriptor":sdr[2:],
+            "observed_identity_chain":True,"hdr_encoding_verified":False,"hud_boundary_verified":False,
+            "activation_allowed":False})
+    return result
+
 def analyze_files(report_path, registry_folder):
     if report_path.stat().st_size>65536:
         raise ValueError("report too large")
@@ -544,6 +599,7 @@ def analyze_files(report_path, registry_folder):
     result["discovery_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"discovery_trace")
     result["late_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"late_trace")
     result["motion_matrix_sample"]=analyze_motion_matrix_sample(report_path.with_name(report_path.name+".active.json"))
+    result["frame_route_candidates"]=analyze_frame_routes(report_path.with_name(report_path.name+".active.json"),result["pass_trace"],result["late_trace"])
     return result
 
 def main():
