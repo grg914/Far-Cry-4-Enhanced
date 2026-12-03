@@ -220,11 +220,12 @@ std::array<char,65> pixelDigest(ID3D11PixelShader* shader) noexcept {
     }
     return {};
 }
-fc4native::PassTrace passTrace,discoveryTrace;
+fc4native::PassTrace passTrace,discoveryTrace,lateTrace;
+bool lateAnchor{};UINT lateInspections{};
 UINT discoveryPixelInspections{};
 bool discoveryTraceEnabled{};
 void clearProducers() noexcept {
-    passTrace.boundary();discoveryTrace.boundary();
+    passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();lateAnchor=false;
     for(auto& p:producers)p={};
     producerCursor=0;for(auto& p:pixelProducers)p={};pixelProducerCursor=0;pendingOutput={};
 }
@@ -590,6 +591,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     if(nonempty){observeActivePixel(c,count,instances);cameraCapture.observe(c,commandOrdinal);observeConsumer(c);observePixelPrepass(c);
         if(count<=6&&instances==1){
             const bool exact=passTrace.enabled();
+            const bool late=discoveryTraceEnabled&&lateTrace.discoveryEnabled()&&lateInspections<4096;
             bool general=false;
             if(discoveryTraceEnabled&&discoveryTrace.discoveryEnabled()&&discoveryPixelInspections<4096){
                 ++discoveryPixelInspections;
@@ -601,9 +603,16 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
                         general=vp.Width==info.width&&vp.Height==info.height;}
                 }
             }
-            if(exact||general){ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);const auto sha=pixelDigest(ps.Get());
+            if(exact||general||late){ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);const auto sha=pixelDigest(ps.Get());
                 if(exact)passTrace.capture(c,sha,commandOrdinal,false);
                 if(general)discoveryTrace.capture(c,sha,commandOrdinal,false,true);
+                if(late){
+                    const std::string_view key(sha.data(),64);
+                    if(key=="02c2635b7292536a48de2a758abe99a35ef460581d82700ebe00f587343e29be"||
+                       key=="e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d"||
+                       key=="cdc0d2c33b047b4fb5768caf5a6d54d4465162c71e89756858c46cbf00817fc6")lateAnchor=true;
+                    if(lateAnchor){++lateInspections;lateTrace.capture(c,sha,commandOrdinal,false,true,captureChain());}
+                }
             }
         }
     }
@@ -882,7 +891,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
+    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],dv[12],nullptr,nullptr};
@@ -1029,7 +1038,7 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
             for(unsigned j=0;j<8;++j){if(j)data+=',';target(row.inputs[j]);}
             data+="]}";
         }
-        {std::lock_guard<std::mutex> lock(mutex);data+="],\"pass_trace\":"+passTrace.json();if(discoveryTraceEnabled)data+=",\"discovery_trace\":"+discoveryTrace.json();data+="}\n";}if(data.size()>2000000)return E_FAIL;
+        {std::lock_guard<std::mutex> lock(mutex);data+="],\"pass_trace\":"+passTrace.json();if(discoveryTraceEnabled)data+=",\"discovery_trace\":"+discoveryTrace.json()+",\"late_trace\":"+lateTrace.json();data+="}\n";}if(data.size()>2000000)return E_FAIL;
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
         DWORD written=0;BOOL ok=WriteFile(f,data.data(),static_cast<DWORD>(data.size()),&written,nullptr);

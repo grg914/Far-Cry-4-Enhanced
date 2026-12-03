@@ -471,7 +471,7 @@ def analyze_pass_trace(path,key='pass_trace'):
     if not isinstance(events,list) or len(events)>96 or type(dropped) is not int or not 0<=dropped<=2304:raise ValueError("invalid trace bounds")
     segment=0;ordinal=0;prior={};geometry={};links=[];link_count=0
     layouts=trace.get('layouts',[])
-    if not isinstance(layouts,list) or len(layouts)>12:raise ValueError('invalid trace layouts')
+    if not isinstance(layouts,list) or len(layouts)>24:raise ValueError('invalid trace layouts')
     seen_layouts=set()
     for layout in layouts:
         if not isinstance(layout,dict):raise ValueError('invalid trace layout')
@@ -496,6 +496,8 @@ def analyze_pass_trace(path,key='pass_trace'):
                 seen.add(slot)
                 if geometry.setdefault(rid,(w,h,samples))!=(w,h,samples):raise ValueError("inconsistent trace resource geometry")
             return rows
+        mask=e.get("backbuffer_rtv_mask",0);vp=e.get("viewport_count",0)
+        if type(mask) is not int or not 0<=mask<=255 or type(vp) is not int or not 0<=vp<=16 or (stage=="compute" and (mask or vp)):raise ValueError("invalid trace presentation metadata")
         inputs=views("inputs",16);outputs=views("outputs",8)
         for v in inputs:
             for prev,slot in prior.get(v[1],[]):
@@ -503,7 +505,8 @@ def analyze_pass_trace(path,key='pass_trace'):
                 if len(links)>=4096:continue
                 links.append({"segment":seg,"resource_id":v[1],"producer_sha256":prev["sha256"],"producer_stage":prev["stage"],"producer_ordinal":prev["ordinal"],"output_slot":slot,"consumer_sha256":sha,"consumer_stage":stage,"consumer_ordinal":order,"input_slot":v[0],"descriptor":v[2:],"actual_access_verified":False,"last_writer_verified":False})
         for v in outputs:prior.setdefault(v[1],[]).append((e,v[0]))
-    return {"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
+    backbuffer_draws=[{"segment":e["segment"],"ordinal":e["ordinal"],"sha256":e["sha256"],"rtv_mask":e["backbuffer_rtv_mask"],"viewport_count":e.get("viewport_count",0),"inputs":e["inputs"]} for e in events if e.get("backbuffer_rtv_mask",0)]
+    return {"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
 
 def analyze_files(report_path, registry_folder):
     if report_path.stat().st_size>65536:
@@ -516,6 +519,7 @@ def analyze_files(report_path, registry_folder):
     result["camera_inventory"]=analyze_camera_inventory(report_path.with_name(report_path.name+".camera.csv"),result)
     result["pass_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"))
     result["discovery_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"discovery_trace")
+    result["late_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"late_trace")
     return result
 
 def main():

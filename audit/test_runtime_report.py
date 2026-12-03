@@ -85,6 +85,16 @@ class TestReport(unittest.TestCase):
             for invalid in (row.replace('2:3840','0:3840'),row.replace('16,16,1,7:','1024,16,1,7:'),row.replace('7:3840','16:3840')):
                 p.write_text(header+invalid,encoding='ascii')
                 with self.assertRaises(ValueError):analyze_compute_inventory(p,a)
+    def test_late_trace_backbuffer_metadata(self):
+        from analyze_runtime_report import analyze_pass_trace
+        import json,tempfile
+        from pathlib import Path
+        event=dict(segment=1,ordinal=1,stage="pixel",sha256=SHA,inputs=[[0,1,128,72,1,10]],outputs=[],backbuffer_rtv_mask=1,viewport_count=5)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"active.json";trace=dict(schema=1,identity_dropped=0,events=[event]);p.write_text(json.dumps(dict(late_trace=trace)))
+            a=analyze_pass_trace(p,"late_trace");self.assertEqual(a["backbuffer_draws"][0]["viewport_count"],5);self.assertFalse(a["activation_allowed"])
+            event["backbuffer_rtv_mask"]=256;p.write_text(json.dumps(dict(late_trace=trace)))
+            with self.assertRaises(ValueError):analyze_pass_trace(p,"late_trace")
     def test_pass_trace_identity_scope(self):
         from analyze_runtime_report import analyze_pass_trace
         import json,tempfile

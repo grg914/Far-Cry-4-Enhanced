@@ -18,12 +18,12 @@ class PassTrace {
     using Texture=Microsoft::WRL::ComPtr<ID3D11Texture2D>;
 public:
     struct Binding {UINT id{},slot{};FC4TargetInfo desc{};};
-    struct Event {UINT segment{};UINT64 ordinal{};bool compute{};std::array<char,65> sha{};std::array<Binding,16> inputs{};std::array<Binding,8> outputs{};};
+    struct Event {UINT segment{};UINT64 ordinal{};bool compute{};UINT backbufferMask{},viewportCount{};std::array<char,65> sha{};std::array<Binding,16> inputs{};std::array<Binding,8> outputs{};};
     static constexpr unsigned maxEvents=96,maxIds=128,maxSegments=3;
     struct Declaration {std::array<char,97> name{};UINT type{},slot{},count{},dimension{},returnType{};};
     struct Layout {std::array<char,65> sha{};bool compute{},available{},truncated{};UINT count{};std::array<Declaration,64> bindings{};};
     static bool selected(std::string_view sha,bool compute) noexcept {
-        if(compute)return sha=="10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1";
+        if(compute)return sha=="10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1"||sha=="9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b";
         constexpr std::string_view keys[]{"390f2145462da63d9db415f56f6be30171b833e38ef18cd048d6474f945891c5",
             "d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c",
             "37e4554b974755b5bb8138b4b76f7562c0ee42dee212d19bfe0a0656a5aa2efa",
@@ -34,7 +34,16 @@ public:
             "10a4e4ae9d76ebc262455d6c758394bf5b8eda743e79a5cbdb7f6d7433986a2f",
             "d44dfe8af1bf1a227a1a28ed1a22f52b1c06e84e8eb815df2770999ea66c0874",
             "e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d",
-            "cdc0d2c33b047b4fb5768caf5a6d54d4465162c71e89756858c46cbf00817fc6"};
+            "cdc0d2c33b047b4fb5768caf5a6d54d4465162c71e89756858c46cbf00817fc6",
+            "886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7",
+            "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d",
+            "26f839760f5befbd4a793996d06dc3e8e9c22a121d2f0ac3f308a5c54f86cccb",
+            "91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20",
+            "f2ce2065e10dec235d49c707056594c57ec859ac3ecdb827fe8c5ed40f6a491d",
+            "ef8da748538e72e6d1ec7ff13ef2bba25f9e4cef5464d81ed4bbfc14549a62c5",
+            "785227afd8a5882f4fc1df9aa4d611bd3105927831d00684eae304aab2ae3aef",
+            "3dc6eeb977dffbc77fea2c7a0b9797bab1b3de1b90ba5631700a20761c89c6ef",
+            "d5f156e4275eb70cce703169b620e87c340721e1b4976fb3dc79e4f1a06f5aa2"};
         for(auto k:keys)if(sha==k)return true;
         return false;
     }
@@ -69,7 +78,7 @@ public:
             if(j==96&&d.Name[j])row.truncated=true;
         }
     }
-    void capture(ID3D11DeviceContext* c,const std::array<char,65>& sha,UINT64 ordinal,bool compute,bool discovery=false) noexcept {
+    void capture(ID3D11DeviceContext* c,const std::array<char,65>& sha,UINT64 ordinal,bool compute,bool discovery=false,IDXGISwapChain* chain=nullptr) noexcept {
         if(!enabled()||!c||!ordinal||!sha[0]||(discovery?!discoveryEnabled():!selected(std::string_view(sha.data(),64),compute)))return;
         ++segmentEvents_;auto& e=events_[count_++];e={};e.segment=segment_;e.ordinal=ordinal;e.compute=compute;e.sha=sha;nonempty_=true;
         ID3D11ShaderResourceView* raw[16]{};
@@ -86,10 +95,16 @@ public:
                 if(d.ViewDimension==D3D11_UAV_DIMENSION_TEXTURE2D&&!d.Texture2D.MipSlice)e.outputs[i]=output(v.Get(),i,d.Format);
             }
         }else{
+            // Compare transient canonical identity to the actual selected chain's
+            // buffer zero. Never retain a swapchain buffer in the trace registry.
+            Unknown backbuffer;
+            if(chain){Texture tex;if(SUCCEEDED(chain->GetBuffer(0,IID_PPV_ARGS(tex.GetAddressOf()))))tex.As(&backbuffer);}
+            c->RSGetViewports(&e.viewportCount,nullptr);
             ID3D11RenderTargetView* rawOut[8]{};c->OMGetRenderTargets(8,rawOut,nullptr);
             for(UINT i=0;i<8;++i){
                 Microsoft::WRL::ComPtr<ID3D11RenderTargetView> v;v.Attach(rawOut[i]);if(!v)continue;
                 D3D11_RENDER_TARGET_VIEW_DESC d{};v->GetDesc(&d);
+                if(backbuffer){Resource res;v->GetResource(res.GetAddressOf());Unknown id;if(res&&SUCCEEDED(res.As(&id))&&id.Get()==backbuffer.Get())e.backbufferMask|=1u<<i;}
                 if((d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!d.Texture2D.MipSlice)||d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)e.outputs[i]=output(v.Get(),i,d.Format);
             }
         }
@@ -104,7 +119,7 @@ public:
         };
         for(unsigned i=0;i<count_;++i){const auto& e=events_[i];if(i)s+=',';
             s+="{\"segment\":"+std::to_string(e.segment)+",\"ordinal\":"+std::to_string(e.ordinal)+",\"stage\":\""+(e.compute?"compute":"pixel")+"\",\"sha256\":\""+std::string(e.sha.data())+"\",\"inputs\":";
-            views(e.inputs);s+=",\"outputs\":";views(e.outputs);s+='}';
+            views(e.inputs);s+=",\"outputs\":";views(e.outputs);s+=",\"backbuffer_rtv_mask\":"+std::to_string(e.backbufferMask)+",\"viewport_count\":"+std::to_string(e.viewportCount)+"}";
         }s+="],\"layouts\":[";
         for(unsigned i=0;i<layoutCount_;++i){const auto& row=layouts_[i];if(i)s+=',';
             s+="{\"sha256\":\""+std::string(row.sha.data())+"\",\"stage\":\""+(row.compute?"compute":"pixel")+"\",\"available\":"+(row.available?"true":"false")+",\"truncated\":"+(row.truncated?"true":"false")+",\"bindings\":[";
@@ -117,7 +132,7 @@ private:
     std::array<Unknown,maxIds> ids_{};
     std::array<Event,maxEvents> events_{};
     unsigned idCount_{},count_{},segment_{1},dropped_{},segmentEvents_{};bool nonempty_{};
-    std::array<Layout,12> layouts_{};unsigned layoutCount_{};
+    std::array<Layout,24> layouts_{};unsigned layoutCount_{};
     template<class View> Binding binding(View* v,UINT slot,FC4TargetInfo desc) noexcept {
         if(!v||!desc.width||!desc.height||!desc.samples||!desc.format)return {};
         Resource res;v->GetResource(res.GetAddressOf());Texture tex;

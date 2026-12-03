@@ -238,3 +238,6 @@ ZIP 796cf17b2ff64f1d86c1298c9a12ce99 analysé; hash et agrégats audit/dunia-v04
 
 ADDENDUM — v0.46 correction allocation constantes
 ZIP original relu localement, main_aa_off 91ae2cd5 exact 128 octets physiques, layout statique 112. ConstantCapture préalloue staging 112/128, 128 seulement SHA exact 91ae2cd5 et offset0/range>=7, export 112 octets uniquement, pas de flush/wait, autres tailles rejetées. Writer et analyse Python cohérents ; test WARP padding et rejet SHA différent, test Python. Journal constants_arm dans toutes branches. Aucune nouvelle preuve sémantique, ne pas confondre masque R8 et couleur. CI à vérifier. Pas de répétition campagne.
+
+ADDENDUM — v0.47 late trace
+Trace ciblée étendue aux 10 SHA exacts AA off du ZIP (9de8d342 CS et 9 PS dont 886924cd/1f572a8b/91ae2cd5). Layouts max24. Trace indépendante late_trace opt-in après ancres 02c2635b/e93204fe/cdc0d2c3, petits draws, 32/segment, 3 segments, 128 identités non-backbuffer ; masque RTV backbuffer buffer0 chaîne sélectionnée vérifié par COM transitoire, nombre viewports, pas de rétention backbuffer. Ne prouve pas dernière écriture ni frontière HUD. Analyse Python et tests. v0.47 kit CI à vérifier ; pas de répétition campagne v0.46. Prochain test seulement combiné AA off + root lorsque prêt.

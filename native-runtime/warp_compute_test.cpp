@@ -145,6 +145,7 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     if(discovery.count()!=32||discovery.discoveryEnabled())return 47;
     discovery.boundary();discovery.capture(c,novel,100,false,true);
     if(discovery.count()!=33||discovery.event(32).segment!=2)return 48;
+    if(discovery.event(32).backbufferMask)return 49; // no selected chain supplied
     return 0;
 }
 int main(){
