@@ -355,3 +355,17 @@ Run the merged original fixture in Ruffle with the same fifteen cases;
 reject any stub trace. This tests a limited class relocation mechanism,
 not a general linker or an original FEU patch. No proprietary host accepted
 as supported; no native callback or actual Scaleform test. CI pending.
+
+## Exact-version offline FEU class preview
+CI161 Ruffle passed 15/15 with separately compiled initializer (2585 bytes)
+relocated from ID 20480 to 20481. Audit fixture generator error (missing
+empty payload) corrected separately. Original patch systemic/mainroot code
+movies contain 56/66 empty class sprites and one root frame; only observed
+triplets, initial header tags and final ShowFrame/End. New private tool
+menu/feu_class_preview.py pins exact UEF hashes and compiled module hash,
+checks the narrow topology, appends a new class triplet before ShowFrame
+(ID57 or67), preserves original tag bytes and writes a NEW preview directory.
+No stock action changes, no automatic registration, no archive repacking,
+no native receiver. Synthetic tests only at this commit; actual private
+preview not yet produced. --module-evidence exposes our own compiled SWF
+as Base64 in CI for private offline verification; no original bytes logged.

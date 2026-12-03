@@ -8,11 +8,11 @@ from avm1_module_fixture import tag,transplant,layout,index,STUB_MARKER
 NAME=b"__Packages.FC4EnhancedFpsRow"
 SYMBOLS=b"FC4EnhancedFpsRow\0FC4CreateFpsRowController\0bindFocusedWidget\0setValueChangeFunction\0sLocCurrentValues\0"
 def ident(i):return struct.pack("<H",i)
-def sprite(i):return tag(39,ident(i)+b"\x00\x00"+tag(0))
+def sprite(i):return tag(39,ident(i)+b"\x00\x00"+tag(0,b""))
 def export(i,name):return tag(56,b"\x01\x00"+ident(i)+name+b"\0")
 def init(i,data):return tag(59,ident(i)+data)
 def movie(tags):
-    body=b"\x08\x00\x00\x18\x01\x00"+tags+tag(1)+tag(0)
+    body=b"\x08\x00\x00\x18\x01\x00"+tags+tag(1,b"")+tag(0,b"")
     return b"FWS\x08"+struct.pack("<I",len(body)+8)+body
 def module(i=1):return movie(sprite(i)+export(i,NAME)+init(i,SYMBOLS))
 def host(i=7,marker=STUB_MARKER):

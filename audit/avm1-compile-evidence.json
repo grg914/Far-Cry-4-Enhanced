@@ -29,5 +29,23 @@
     "separate_module_execution": false,
     "native_binding_verified": false,
     "scaleform_verified": false
+  },
+  "relocated_vm_fixture": {
+    "commit": "acf6d11146f39944b0ac9aed0983cec5d3eaa190",
+    "ci_run": 47045396342,
+    "job": 144043802233,
+    "ci_success": "4/5; AVM1 execution passed; audit fixture generator missing empty tag payload",
+    "fixture_execution_verified": true,
+    "separate_module_execution": true,
+    "case_count": 15,
+    "source_character_id": 20480,
+    "host_character_id": 20481,
+    "class_export": "__Packages.FC4EnhancedFpsRow",
+    "initializer_bytes": 2585,
+    "initializer_bytes_identical": true,
+    "stub_host_sha256": "2dba1dd41acac923c7078d093c18a88a5ea710fb27ee603b624c94f42be8a843",
+    "merged_sha256": "cae0a65541e4e2c10839298e339df914d9f3b9203ab0c5403ccf0b2aefc3d124",
+    "artifact_url": "https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/47045396342/artifacts/15689659031",
+    "native_binding_verified": false
   }
 }

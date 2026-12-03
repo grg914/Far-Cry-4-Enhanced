@@ -638,5 +638,63 @@
       ]
     },
     "limits": "Imports prove asset dependency, not working Enhanced registration. Widget libraries not in first handoff; extract only four named paths, retain archive variants."
+  },
+  "code_movie_class_preview": {
+    "scope": "private original UEF8 patch movies, static inspection",
+    "movies": [
+      {
+        "key": "aa518b5643125bbf",
+        "sha256": "e708dce57013c878651607244728e8333f2eef9cd6859e0a7b0ce3f3d578aca3",
+        "bytes": 125720,
+        "classes": 56,
+        "frame_offset": 125716,
+        "header_bytes": 21,
+        "top_level_tags": 174,
+        "first_action_offset": 38,
+        "root_frame_count": 1,
+        "tag_counts": {
+          "0": 57,
+          "1": 1,
+          "9": 1,
+          "12": 1,
+          "39": 56,
+          "56": 56,
+          "59": 56,
+          "69": 1,
+          "249": 1
+        },
+        "unique_sprite_ids": 56,
+        "max_export_id": 56,
+        "proposed_new_id": 57,
+        "existing_enhanced_export": false
+      },
+      {
+        "key": "fa01acc3ada3e8ea",
+        "sha256": "51e469f84386f1f1bbc5dde69f6f0779621ccd263f29f0340ad81d6ae8b1612c",
+        "bytes": 136559,
+        "classes": 66,
+        "frame_offset": 136555,
+        "header_bytes": 21,
+        "top_level_tags": 204,
+        "first_action_offset": 38,
+        "root_frame_count": 1,
+        "tag_counts": {
+          "0": 67,
+          "1": 1,
+          "9": 1,
+          "12": 1,
+          "39": 66,
+          "56": 66,
+          "59": 66,
+          "69": 1,
+          "249": 1
+        },
+        "unique_sprite_ids": 66,
+        "max_export_id": 66,
+        "proposed_new_id": 67,
+        "existing_enhanced_export": false
+      }
+    ],
+    "limits": "Original bytes were inspected, not modified or executed. Preview builder is separately tested; actual original preview not yet produced."
   }
 }

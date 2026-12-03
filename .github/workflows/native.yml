@@ -59,6 +59,8 @@ jobs:
             --classpath local/mtasc/usr/share/mtasc/std \
             --classpath local/mtasc/usr/share/mtasc/std8 \
             --output avm1-output
+      - name: Record original compiled module bytes for offline private preview checks
+        run: python menu/feu_class_preview.py --module avm1-output/FC4EnhancedFpsRow.swf --module-evidence
       - name: Obtain hash-pinned Ruffle desktop emulator
         shell: bash
         run: |
