@@ -58,5 +58,56 @@
   "runtime_actual_writes_verified": false,
   "primary_scene_sample_count_verified": false,
   "single_sample_route_verified": false,
-  "activation_allowed": false
+  "activation_allowed": false,
+  "native_single_sample_observations": {
+    "source": "audit/dunia-v055-focused.json observations.final_blits",
+    "matching_adjacent_pairs": 3,
+    "producer_sha256": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+    "consumer_sha256": "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d",
+    "color": [
+      2560,
+      1440,
+      1,
+      87
+    ],
+    "luminance": [
+      2560,
+      1440,
+      1,
+      61
+    ],
+    "display": [
+      3840,
+      2160
+    ],
+    "profile_aa": "0",
+    "root_subresolution_enabled": true,
+    "reported_persistent_bands": true,
+    "observed_bindings_only": true,
+    "isolated_aa_effect_verified": false,
+    "native_extent_single_sample_pair_verified": false,
+    "other_luminance_consumers_verified": false
+  },
+  "earlier_native_aa_off_lead": {
+    "source": "audit/dunia-v046-campaign.json aa_off",
+    "extent": [
+      3840,
+      2160
+    ],
+    "observed_single_sample_r8": true,
+    "blit_identity_prefix": "1f572a8b",
+    "route_segments": 2,
+    "complete_mrt_route_verified": false
+  },
+  "controlled_test_ci": {
+    "CI214": {
+      "run": 47224816059,
+      "conclusion": "success"
+    },
+    "CI215": {
+      "run": 47224869507,
+      "jobs_passed": 5
+    },
+    "scope": "synthetic resolve vs single-sample load with full and clipped coverage; not game"
+  }
 }

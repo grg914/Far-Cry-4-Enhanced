@@ -61,6 +61,21 @@ struct D3DRenderTargets {
     }
 };
 HRESULT createRenderTargets(ID3D11Device*,UINT renderWidth,UINT renderHeight,UINT outputWidth,UINT outputHeight,D3DRenderTargets&,bool dlaa=false) noexcept;
+// Controlled-host output-resolution post-FX MRT pair, not engine allocation
+// interception. The host must independently verify producer/consumer roles,
+// native coverage, matching DSV (if any), luminance readers and color transfer.
+// Allocate once per output extent; never call this in a per-draw path.
+// BGRA8 is post-tonemap SDR, not a DLSS input or HDR scene surface.
+struct D3DPostFxTargets {
+    ComPtr<ID3D11Texture2D> color,luminance;
+    ComPtr<ID3D11RenderTargetView> colorRtv,luminanceRtv;
+    ComPtr<ID3D11ShaderResourceView> colorSrv,luminanceSrv;
+    bool empty() const noexcept {
+        return !color&&!luminance&&!colorRtv&&!luminanceRtv&&!colorSrv&&!luminanceSrv;
+    }
+};
+HRESULT createSingleSamplePostFxTargets(ID3D11Device*,UINT outputWidth,UINT outputHeight,D3DPostFxTargets&) noexcept;
+
 // Verified controlled-host route, not a diagnostic candidate. The expected
 // consumer shader object and both native resources are supplied independently.
 struct D3DHandoffRoute {

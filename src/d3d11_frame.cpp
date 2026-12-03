@@ -135,6 +135,31 @@ HRESULT createRenderTargets(ID3D11Device* d,UINT rw,UINT rh,UINT ow,UINT oh,D3DR
     hr=d->CreateShaderResourceView(next.output.Get(),nullptr,next.outputSrv.GetAddressOf());if(FAILED(hr))return hr;
     out=std::move(next);return S_OK;
 }
+HRESULT createSingleSamplePostFxTargets(ID3D11Device* d,UINT w,UINT h,D3DPostFxTargets& out) noexcept {
+    if(!d||!out.empty()||!w||!h||w>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||h>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)return E_INVALIDARG;
+    if(d->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return E_NOTIMPL;
+    constexpr UINT required=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_RENDER_TARGET|
+        D3D11_FORMAT_SUPPORT_SHADER_LOAD|D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+    for(auto format:{DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_R8_UNORM}){
+        UINT support=0;const auto hr=d->CheckFormatSupport(format,&support);
+        if(FAILED(hr))return hr;
+        if((support&required)!=required)return E_NOTIMPL;
+    }
+    D3DPostFxTargets next;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width=w;desc.Height=h;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+    desc.Usage=D3D11_USAGE_DEFAULT;
+    desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    auto allocate=[&](DXGI_FORMAT format,auto& texture,auto& rtv,auto& srv) noexcept -> HRESULT {
+        desc.Format=format;
+        auto hr=d->CreateTexture2D(&desc,nullptr,texture.GetAddressOf());if(FAILED(hr))return hr;
+        hr=d->CreateRenderTargetView(texture.Get(),nullptr,rtv.GetAddressOf());if(FAILED(hr))return hr;
+        return d->CreateShaderResourceView(texture.Get(),nullptr,srv.GetAddressOf());
+    };
+    auto hr=allocate(DXGI_FORMAT_B8G8R8A8_UNORM,next.color,next.colorRtv,next.colorSrv);if(FAILED(hr))return hr;
+    hr=allocate(DXGI_FORMAT_R8_UNORM,next.luminance,next.luminanceRtv,next.luminanceSrv);if(FAILED(hr))return hr;
+    out=std::move(next);return S_OK;
+}
 HRESULT D3DFrameExecutor::initialize(ID3D11DeviceContext* c,ID3D11Device* expected) noexcept {
     if(context_||!c||!expected||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return E_INVALIDARG;
     ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());

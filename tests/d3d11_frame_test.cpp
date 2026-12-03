@@ -111,6 +111,34 @@ int main(){
     assert(FAILED(createRenderTargets(d.Get(),96,54,96,54,targets))&&targets.empty());
     assert(SUCCEEDED(createRenderTargets(d.Get(),64,36,96,54,targets)));
     assert(FAILED(createRenderTargets(d.Get(),64,36,96,54,targets)));
+    // Controlled output-resolution pair: native post-FX color and luminance
+    // must be allocated together, never as mixed-sample attachments.
+    {
+        D3DPostFxTargets post;
+        assert(FAILED(createSingleSamplePostFxTargets(d.Get(),0,54,post))&&post.empty());
+        assert(FAILED(createSingleSamplePostFxTargets(d.Get(),16385,54,post))&&post.empty());
+        assert(SUCCEEDED(createSingleSamplePostFxTargets(d.Get(),96,54,post)));
+        auto* original=post.color.Get();
+        assert(FAILED(createSingleSamplePostFxTargets(d.Get(),192,108,post))&&post.color.Get()==original);
+        assert(post.color.Get()!=post.luminance.Get());
+        auto check=[&](ID3D11Texture2D* texture,ID3D11RenderTargetView* rtv,ID3D11ShaderResourceView* srv,DXGI_FORMAT format){
+            D3D11_TEXTURE2D_DESC td{};texture->GetDesc(&td);
+            assert(td.Width==96&&td.Height==54&&td.MipLevels==1&&td.ArraySize==1&&td.SampleDesc.Count==1&&td.SampleDesc.Quality==0&&td.Format==format);
+            D3D11_RENDER_TARGET_VIEW_DESC rd{};rtv->GetDesc(&rd);
+            D3D11_SHADER_RESOURCE_VIEW_DESC sd{};srv->GetDesc(&sd);
+            assert(rd.Format==format&&rd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&rd.Texture2D.MipSlice==0);
+            assert(sd.Format==format&&sd.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D&&sd.Texture2D.MostDetailedMip==0&&sd.Texture2D.MipLevels==1);
+        };
+        check(post.color.Get(),post.colorRtv.Get(),post.colorSrv.Get(),DXGI_FORMAT_B8G8R8A8_UNORM);
+        check(post.luminance.Get(),post.luminanceRtv.Get(),post.luminanceSrv.Get(),DXGI_FORMAT_R8_UNORM);
+        ID3D11RenderTargetView* mrt[]{post.colorRtv.Get(),post.luminanceRtv.Get()};
+        c->OMSetRenderTargets(2,mrt,nullptr);
+        ComPtr<ID3D11RenderTargetView> first,second;
+        ID3D11RenderTargetView* bound[2]{};c->OMGetRenderTargets(2,bound,nullptr);
+        first.Attach(bound[0]);second.Attach(bound[1]);
+        assert(first.Get()==mrt[0]&&second.Get()==mrt[1]);
+        c->OMSetRenderTargets(0,nullptr,nullptr);
+    }
     auto& color=targets.color;auto& depth=targets.depth;auto& motion=targets.motion;auto& out=targets.output;
     D3D11_TEXTURE2D_DESC td{};depth->GetDesc(&td);
     assert(td.Width==64&&td.Height==36&&td.Format==DXGI_FORMAT_R32_TYPELESS&&td.SampleDesc.Count==1);
