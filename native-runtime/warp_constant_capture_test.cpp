@@ -22,5 +22,16 @@ int main(){
     fc4::DuniaTemporalRaw raw;
     if(!fc4::decodeDuniaTemporal(bytes,112,raw)||raw.jitter[0]!=16||raw.sceneSize[0]!=20||raw.temporal[3]!=27)return 7;
     cap.reset();if(cap.state()!=CaptureState::idle||cap.read(bytes,digest))return 8;
+    // The exact FC4 partial shader has a reflected 112-byte layout in a
+    // 128-byte allocation. Reject the same padding on another digest.
+    constexpr char paddedSha[]="91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20";
+    float padded[32]{};for(unsigned i=0;i<32;++i)padded[i]=100.f+float(i);
+    desc.ByteWidth=128;D3D11_SUBRESOURCE_DATA paddedInitial{padded,0,0};
+    ComPtr<ID3D11Buffer> paddedSource;
+    if(FAILED(d->CreateBuffer(&desc,&paddedInitial,paddedSource.GetAddressOf()))||FAILED(cap.arm(c.Get())))return 9;
+    if(cap.submit(paddedSource.Get(),sha,0,8)||cap.submit(paddedSource.Get(),paddedSha,1,8)||cap.submit(paddedSource.Get(),paddedSha,0,6))return 10;
+    if(!cap.submit(paddedSource.Get(),paddedSha,0,8))return 11;
+    c->Flush();for(unsigned i=0;i<2000&&cap.poll()==CaptureState::pending;++i)Sleep(1);
+    if(!cap.read(bytes,digest)||std::strcmp(digest,paddedSha)||std::memcmp(bytes,padded,112))return 12;
     return 0;
 }

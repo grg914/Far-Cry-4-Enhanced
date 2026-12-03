@@ -6,7 +6,8 @@ namespace fc4native {
 enum class CaptureState:UINT {idle,armed,pending,ready,failed};
 // One opt-in capture. No allocation at the draw; no wait or flush on poll.
 class ConstantCapture {
-    Microsoft::WRL::ComPtr<ID3D11Buffer> staging_;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> staging_,paddedStaging_;
+    bool padded_{};
     Microsoft::WRL::ComPtr<ID3D11Query> event_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     CaptureState state_{CaptureState::idle};

@@ -1,4 +1,5 @@
 #include "report.hpp"
+#include "constant_layout_policy.hpp"
 #include <sstream>
 #include <locale>
 #include <string>
@@ -33,7 +34,7 @@ HRESULT writeDiagnosticReport(const wchar_t* path,const FC4FrameEvidence* frames
             else if(lastInterval)return E_INVALIDARG;
             if(o.constantCaptureTracked)tracked=true;else untracked=true;
             if(o.constantCaptureSubmitted){
-                if(!o.constantCaptureTracked||captureIndex>=0||o.matchKind!=FC4MatchSignature||o.constantBytes!=112||!o.drawOrdinal)return E_INVALIDARG;
+                if(!o.constantCaptureTracked||captureIndex>=0||o.matchKind!=FC4MatchSignature||!fc4native::supportedConstantAllocation(o.constantBytes,std::string_view(o.shaderSha256,64))||!o.drawOrdinal)return E_INVALIDARG;
                 captureIndex=static_cast<int>(i);
             }
         }

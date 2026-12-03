@@ -19,6 +19,14 @@ class TestReport(unittest.TestCase):
         self.assertEqual(x["frames"][0]["geometry"], "smaller_candidate")
         self.assertEqual(x["constant_words"]["jitter_words"], [16.,17.,18.,19.])
         self.assertFalse(x["activation_allowed"])
+    def test_padded_exact_constant_observation(self):
+        from analyze_runtime_report import PADDED_TEMPORAL_DIGEST
+        x=report();f=x["frames"][0]
+        f.update(sha256=PADDED_TEMPORAL_DIGEST,draw_ordinal=5,presentation_interval=1,constant_capture_submitted=True,constant_bytes=128)
+        x["constant_sample"].update(sha256=PADDED_TEMPORAL_DIGEST,observation_index=0)
+        self.assertIsNotNone(analyze(x,{PADDED_TEMPORAL_DIGEST})["constant_words"])
+        f["sha256"]=SHA;x["constant_sample"]["sha256"]=SHA
+        with self.assertRaises(ValueError):analyze(x,{SHA})
     def test_exact_constant_observation(self):
         import copy
         x=report()

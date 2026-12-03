@@ -10,6 +10,7 @@ from pathlib import Path
 
 DIGEST = re.compile(r"[0-9a-f]{64}")
 HEX = re.compile(r"[0-9a-f]{224}")
+PADDED_TEMPORAL_DIGEST = "91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20"
 
 def target(value):
     if not isinstance(value, dict):
@@ -206,7 +207,7 @@ def analyze(report, audited, candidate_roles=None):
                 raise ValueError("invalid constant capture marker")
             tracked.append(i)
             if submitted:
-                if capture_indices or frame["match"]!=1 or frame.get("constant_bytes")!=112 or ordinal is None or sha not in audited:
+                if capture_indices or frame["match"]!=1 or not (frame.get("constant_bytes")==112 or (frame.get("constant_bytes")==128 and sha==PADDED_TEMPORAL_DIGEST)) or ordinal is None or sha not in audited:
                     raise ValueError("invalid constant capture provenance")
                 capture_indices.append(i)
         summary.append({"sha256": sha, "audited_constant_layout": sha in audited,

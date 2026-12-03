@@ -642,7 +642,8 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     }
     if(s.constants>=0){ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(static_cast<UINT>(s.constants),1,cb.GetAddressOf());if(cb){D3D11_BUFFER_DESC d{};cb->GetDesc(&d);o.constantBytes=d.ByteWidth;
         // Save the single capture for an exact pass with actually bound
-        // single-sample motion and scene resources. MSAA remains diagnostic.
+        // single-sample motion and companion resource. This may be a mask,
+        // not HDR scene color. Never infer shader semantics from the slot.
         if(bound.kind==FC4MatchSignature&&o.samples[0]==1&&o.samples[2]==1&&
            o.width[0]&&o.height[0]&&o.width[2]&&o.height[2]&&
            constantCapture.state()==fc4native::CaptureState::armed){
