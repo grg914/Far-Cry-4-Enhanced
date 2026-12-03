@@ -1,7 +1,7 @@
 #include "fps_menu_session.hpp"
 using Session=fc4native::FpsMenuSession;
 using R=Session::Result;
-struct Fake {std::uint64_t revision{1};std::uint32_t mode{};unsigned reads{},compares{},writes{};bool failRead{},failWrite{},aba{};};
+struct Fake {std::uint64_t revision{1};std::uint32_t mode{};unsigned reads{},compares{},writes{};bool failRead{},failWrite{},aba{},badReply{};};
 static bool read(void* p,Session::Snapshot& snap) noexcept {
     auto& f=*static_cast<Fake*>(p);++f.reads;
     if(f.failRead)return false;
@@ -13,7 +13,7 @@ static R request(void* p,std::uint64_t revision,std::uint32_t mode,Session::Snap
     if(f.revision!=revision)return R::stale;
     if(f.failWrite)return R::backendFailure;
     if(f.mode!=mode){++f.writes;++f.revision;f.mode=mode;}
-    snap={f.revision,f.mode};return R::ok;
+    snap={f.revision,f.badReply?2u:f.mode};return R::ok;
 }
 int main(){
     Fake f;Session s;Session::View view{};
@@ -55,5 +55,7 @@ int main(){
     s.close();
     if(f.mode!=1||f.writes!=1||s.apply("4294967295;17,")!=R::closed||
        s.open(map,backend)!=R::ok||s.view(view)!=R::ok||view.value!=map.fpsValue)return 17;
+    f.badReply=true;
+    if(s.apply("4294967295;4294967295,")!=R::backendFailure||s.view(view)!=R::closed)return 19;
     return 0;
 }

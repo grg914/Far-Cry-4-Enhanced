@@ -34,6 +34,7 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     if(pass.replace(d,c,chain.Get(),11)!=S_FALSE)return 7;
     if(!bindProducer(20))return 8;c->OMSetRenderTargets(1,&rt,nullptr);c->PSSetShaderResources(0,1,&in);
     if(pass.replace(d,c,chain.Get(),22)!=S_FALSE)return 9;
+    if(pass.replace(d,c,chain.Get(),21)!=S_FALSE)return 33; // rejected evidence cannot be replayed
     if(!bindProducer(30))return 10;c->OMSetRenderTargets(1,&rt,nullptr);c->PSSetShaderResources(0,1,&in);
     D3D11_VIEWPORT vp{7,5,32,24,0,1};c->RSSetViewports(1,&vp);c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
     D3D11_TEXTURE2D_DESC dd=td;dd.Width=192;dd.Height=108;dd.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;dd.BindFlags=D3D11_BIND_DEPTH_STENCIL;

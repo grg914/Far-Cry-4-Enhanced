@@ -66,7 +66,11 @@ public:
         const auto result=backend_.compareRequest(backend_.context,revision_,mode,applied);
         if(result!=Result::ok)return result==Result::stale?result:Result::backendFailure;
         if(applied.mode!=mode||applied.revision<revision_||
-           (mode!=baseline_&&applied.revision==revision_))return Result::backendFailure;
+           (mode!=baseline_&&applied.revision==revision_)) {
+            // Backend reported success but returned contradictory state.
+            // Do not keep a session whose revision/ownership is uncertain.
+            close();return Result::backendFailure;
+        }
         revision_=applied.revision;baseline_=mode;
         if(accepted)*accepted=applied;
         return Result::ok;

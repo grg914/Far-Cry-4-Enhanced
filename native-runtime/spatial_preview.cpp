@@ -70,8 +70,12 @@ bool SpatialPreview::observeProducer(ID3D11DeviceContext* c,IDXGISwapChain* chai
     source_=source;producerOrdinal_=ordinal;bump(1);return true;
 }
 HRESULT SpatialPreview::replace(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
-    bump(3);if(!d||!c||!chain||!source_||used_||!ordinal||ordinal!=producerOrdinal_+1||!unpredicated(c))return reject(4);
-    auto sourceIdentity=source_;source_.Reset();producerOrdinal_=0;
+    bump(3);
+    // Consume the producer on every attempted publication, including rejects.
+    // A later call must never reuse evidence from a rejected consumer.
+    auto sourceIdentity=source_;const auto producerOrdinal=producerOrdinal_;
+    source_.Reset();producerOrdinal_=0;
+    if(!d||!c||!chain||!sourceIdentity||used_||!ordinal||ordinal!=producerOrdinal+1||!unpredicated(c))return reject(4);
     ComPtr<ID3D11DeviceContext1> ctx;ComPtr<ID3D11Device> owner;
     c->GetDevice(owner.GetAddressOf());if(owner.Get()!=d||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||FAILED(c->QueryInterface(IID_PPV_ARGS(ctx.GetAddressOf()))))return reject(5);
     ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
@@ -82,7 +86,9 @@ HRESULT SpatialPreview::replace(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwap
         if(desc.StencilEnable||(desc.DepthEnable&&(desc.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO||desc.DepthFunc!=D3D11_COMPARISON_ALWAYS)))return reject(6);}
     // Reject output-merger UAVs and stream-output state; don't replace draws
     // with side effects beyond the sole verified RTV.
-    ID3D11UnorderedAccessView* uavs[7]{};c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,1,7,uavs);
+    ID3D11UnorderedAccessView* uavs[D3D11_1_UAV_SLOT_COUNT-1]{};
+    const UINT slots=d->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
+    c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,1,slots-1,uavs);
     bool sideEffects=false;for(auto* u:uavs)if(u){sideEffects=true;u->Release();}
     ID3D11Buffer* so[4]{};c->SOGetTargets(4,so);for(auto* v:so)if(v){sideEffects=true;v->Release();}
     if(sideEffects)return reject(7);
