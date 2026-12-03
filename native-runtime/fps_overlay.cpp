@@ -77,7 +77,10 @@ HRESULT FpsOverlay::draw(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* 
     ComPtr<ID3D11RenderTargetView> target;
     if(FAILED(hr=d->CreateRenderTargetView(back.Get(),nullptr,target.GetAddressOf())))return hr;
     unsigned char bitmap[W*H]{};char label[32]{};
-    if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS %5.1f MS",
+    if(!frameTime_){
+        if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS",(std::min)(meter_.fps(),9999.));
+        else std::snprintf(label,sizeof(label),"---- FPS");
+    }else if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS %5.1f MS",
         (std::min)(meter_.fps(),9999.),(std::min)(meter_.ms(),999.9));
     else std::snprintf(label,sizeof(label),"---- FPS  ---- MS");
     for(unsigned i=0;i<20&&label[i];++i){

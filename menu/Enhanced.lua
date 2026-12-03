@@ -1,7 +1,7 @@
 -- Optional FC4Hook Lua 5.4 menu; no engine writes, no network.
 -- Requires separately trusted FC4Hook. Not the original options screen.
 local specs = {
-  {key="fps_overlay", label="Compteur FPS (session diagnostic)", group="Affichage (redemarrage)", default="off", values={"off","on"}, min=0, max=0},
+  {key="fps_overlay", label="Compteur FPS (on=temps image; fps_latency=projet)", group="Affichage (redemarrage)", default="off", values={"off","on","fps","fps_latency"}, min=0, max=0},
   {key="upscaler", label="DLSS (projet)", group="Reconstruction", default="native", values={"native","quality_k","quality_m","balanced_k","performance_m","dlaa_k"}, min=0, max=0},
   {key="reflex", label="NVIDIA Reflex (projet, inactif)", group="Latence", default="off", values={"off","on","on_boost"}, min=0, max=0},
   {key="hdr", label="HDR natif (projet)", group="HDR", default="off", values={"off","scrgb"}, min=0, max=0},

@@ -4,9 +4,11 @@
     "default": "off",
     "values": [
       "off",
-      "on"
+      "on",
+      "fps",
+      "fps_latency"
     ],
-    "label": "Compteur FPS (session diagnostic)",
+    "label": "Compteur FPS (on=temps image; fps_latency=projet)",
     "group": "Affichage (redemarrage)"
   },
   "upscaler": {

@@ -46,7 +46,8 @@ def profile_geometry(r,q):
 
 def plan(s):
     return {'requested':s,'runtime_effective':{'upscaler':'native','hdr':'off','reflex':'off','fps_overlay':'off'},
-        'diagnostic_launch_args':['--fps'] if s['fps_overlay']=='on' else [],
+        'diagnostic_launch_args':{'on':['--fps'],'fps':['--fps-only'],'fps_latency':['--fps-only']}.get(s['fps_overlay'],[]),
+        'fps_latency_pending':s['fps_overlay']=='fps_latency',
         'pending_engine_binding': [k for k in ('upscaler','hdr','reflex') if s[k] not in ('off','native')]+(['action_fov'] if s['action_fov']=='requested' else [])+(['ads_mode'] if s['ads_mode']=='custom' else []),
         'camera':camera_plan(s),
         'input':{'ads_multiplier_request':s['ads_scale_pct']/100 if s['ads_mode']=='custom' else None,'engine_application_verified':False},

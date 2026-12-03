@@ -949,7 +949,10 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     for(unsigned i=0;i<baseHookCount;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
     for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){cleanup();return FALSE;}
     if(MH_ApplyQueued()!=MH_OK){cleanup();return FALSE;}
-    wchar_t fps[2]{};fpsEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_FPS",fps,2)==1&&fps[0]==L'1';
+    wchar_t fps[2]{};
+    const bool fpsConfigured=GetEnvironmentVariableW(L"FC4_ENHANCED_FPS",fps,2)==1;
+    fpsEnabled=fpsConfigured&&(fps[0]==L'1'||fps[0]==L'2');
+    fpsOverlay.showFrameTime(fps[0]!=L'2');
     active=true;note(8,"draw_hooks_ready");return TRUE;
 }
 extern "C" BOOL WINAPI FC4Stop() noexcept {if(!initialized)return TRUE;if(GetCurrentThreadId()!=owner)return FALSE;return cleanup()?TRUE:FALSE;}

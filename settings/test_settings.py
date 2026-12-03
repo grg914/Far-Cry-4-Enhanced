@@ -18,6 +18,8 @@ class Tests(unittest.TestCase):
   self.assertEqual(p['runtime_effective']['reflex'],'off')
   self.assertIn('reflex',p['pending_engine_binding'])
   self.assertEqual(plan(defaults())['diagnostic_launch_args'],[])
+  self.assertEqual(plan(parse('fps_overlay=fps'))['diagnostic_launch_args'],['--fps-only'])
+  p=plan(parse('fps_overlay=fps_latency'));self.assertEqual(p['diagnostic_launch_args'],['--fps-only']);self.assertTrue(p['fps_latency_pending'])
   for value in ('fps_overlay=yes','reflex=boost'):
    with self.subTest(value=value),self.assertRaises(ValueError):parse(value)
  def test_dlss_modes(self):
