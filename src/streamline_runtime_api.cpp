@@ -24,7 +24,7 @@ struct FC4SlHandle {
     LUID luid{};
     fc4::StartupThreadOwner threadOwner;
     bool presentationAttempted{};
-    IDXGISwapChain* presentationIdentity{}; // non-owning, caller retains same upgraded chain
+    ComPtr<IDXGISwapChain> presentationIdentity; // keep exact upgraded interface alive through shutdown
     sl::Result last{sl::Result::eOk};
 };
 namespace {
@@ -167,7 +167,7 @@ extern "C" HRESULT WINAPI FC4SlPrepare(FC4SlHandle* h,BOOL hdr,BOOL automatic,fl
     if(!out)return E_POINTER;*out={};
     if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::presentation_bound)return E_INVALIDARG;
     UINT w=0,height=0;
-    auto extent= presentationExtent(h->presentationIdentity,h->device.Get(),w,height);
+    auto extent= presentationExtent(h->presentationIdentity.Get(),h->device.Get(),w,height);
     if(FAILED(extent))return extent;
     if(w!=h->width||height!=h->height)return E_INVALIDARG;
     try{
@@ -186,7 +186,7 @@ extern "C" HRESULT WINAPI FC4SlBeginResize(FC4SlHandle* h,BOOL quiescent) noexce
 static HRESULT finishResize(FC4SlHandle* h,IDXGISwapChain* chain,const fc4::QualityMode* mode,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {
     if(!out)return E_POINTER;*out={};
     if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::resize_pending||
-       !chain||chain!=h->presentationIdentity)return E_INVALIDARG;
+       !chain||chain!=h->presentationIdentity.Get())return E_INVALIDARG;
     UINT w=0,height=0;
     auto extent=presentationExtent(chain,h->device.Get(),w,height);
     if(FAILED(extent))return extent;
@@ -290,6 +290,9 @@ static HRESULT evaluateFrame(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4Sl
         if(in->constants||(!publish&&!route)||!evidence->temporal||!evidence->convention||!evidence->camera||!evidence->frame)return reject(E_INVALIDARG);
     }else if(!in->constants)return reject(E_INVALIDARG);
     if(!in->safeBoundary||!in->semanticsVerified||!in->resolutionSeparated||!in->hudSeparate)return reject(E_INVALIDARG);
+    // Apply the same extent validation as actual-view evaluation.
+    UINT w=0,height=0;auto extent=presentationExtent(h->presentationIdentity.Get(),h->device.Get(),w,height);
+    if(FAILED(extent)||w!=h->width||height!=h->height)return reject(FAILED(extent)?extent:E_INVALIDARG);
     try{
         if(!h->executor){
             auto e=std::make_unique<fc4::D3DFrameExecutor>();
@@ -330,7 +333,7 @@ static HRESULT evaluateDuniaViews(FC4SlHandle* h,ID3D11DeviceContext* ctx,const 
        !ctx||!in||!views||!evidence||!evidence->temporal||!evidence->convention||!evidence->camera||!evidence->frame||
        in->constants||in->color||in->depth||in->motion||!in->safeBoundary||!in->semanticsVerified||
        !in->resolutionSeparated||!in->hudSeparate||h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
-    UINT w=0,height=0;auto hr=presentationExtent(h->presentationIdentity,h->device.Get(),w,height);
+    UINT w=0,height=0;auto hr=presentationExtent(h->presentationIdentity.Get(),h->device.Get(),w,height);
     if(FAILED(hr)||w!=h->width||height!=h->height)return reject(FAILED(hr)?hr:E_INVALIDARG);
     try{
         if(!h->executor){
@@ -381,7 +384,7 @@ extern "C" HRESULT WINAPI FC4SlPublishHandoff(FC4SlHandle* h,ID3D11DeviceContext
     // Recheck the real backbuffer: even a correctly bound old consumer must
     // not publish after an unannounced resize.
     UINT w=0,height=0;
-    auto hr=presentationExtent(h->presentationIdentity,h->device.Get(),w,height);
+    auto hr=presentationExtent(h->presentationIdentity.Get(),h->device.Get(),w,height);
     if(FAILED(hr)||w!=h->width||height!=h->height)return reject(FAILED(hr)?hr:E_INVALIDARG);
     try{
         auto r=h->executor->publishHandoff(*h->session,index,nativeSubmitted!=FALSE,beforeHud!=FALSE);
@@ -399,7 +402,7 @@ extern "C" HRESULT WINAPI FC4SlPublishPostFx(FC4SlHandle* h,ID3D11DeviceContext*
     if(!ctx||!route||!route->colorRtv||!route->luminanceRtv||!h->executor->matches(ctx)||
        h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
     UINT w=0,height=0;
-    auto hr=presentationExtent(h->presentationIdentity,h->device.Get(),w,height);
+    auto hr=presentationExtent(h->presentationIdentity.Get(),h->device.Get(),w,height);
     if(FAILED(hr)||w!=h->width||height!=h->height)return reject(FAILED(hr)?hr:E_INVALIDARG);
     try{
         // Recover attachment identities from exact supplied RTVs. No allocation,
@@ -416,6 +419,23 @@ extern "C" HRESULT WINAPI FC4SlPublishPostFx(FC4SlHandle* h,ID3D11DeviceContext*
         auto r=h->executor->publishPostFx(*h->session,index,verified,nativeSceneUnchanged!=FALSE,beforeHud!=FALSE);
         h->last=r.result;return r.outcome==fc4::Outcome::rendered?S_OK:E_FAIL;
     }catch(...){return reject(E_FAIL);}
+}
+extern "C" HRESULT WINAPI FC4SlCheckPresentation(FC4SlHandle* h,IDXGISwapChain* primary,BOOL frameEnding) noexcept {
+    if(!owner(h)||!h->session||!h->presentationIdentity)return E_INVALIDARG;
+    const auto phase=h->session->phase();
+    if(phase!=fc4::Phase::presentation_bound&&phase!=fc4::Phase::prepared&&phase!=fc4::Phase::resize_pending)
+        return E_FAIL;
+    // Exact upgraded interface, not merely same adapter, extent, or window.
+    // Do not dereference a replacement chain, or upgrade it after first use.
+    if(primary!=h->presentationIdentity.Get()){
+        if(h->executor&&!h->executor->cancelHandoff(*h->session))return E_FAIL;
+        h->session->invalidatePresentation();
+        h->last=sl::Result::eErrorInvalidState;
+        return E_FAIL;
+    }
+    if(phase==fc4::Phase::resize_pending)return HRESULT_FROM_WIN32(ERROR_BUSY);
+    if(frameEnding&&h->executor&&!h->executor->cancelHandoff(*h->session))return E_FAIL;
+    return S_OK;
 }
 extern "C" HRESULT WINAPI FC4SlCancelHandoff(FC4SlHandle* h) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
@@ -455,7 +475,12 @@ extern "C" HRESULT WINAPI FC4SlShutdown(FC4SlHandle* h) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
     try{
         if(h->executor&&!h->executor->cancelHandoff(*h->session))return E_FAIL;
-        auto r=h->session->shutdown();h->last=r.result;return r.outcome==fc4::Outcome::api_failure?E_FAIL:S_OK;
+        auto r=h->session->shutdown();h->last=r.result;
+        if(r.outcome==fc4::Outcome::api_failure)return E_FAIL;
+        // Release our proxy reference only after SDK shutdown succeeds.
+        // Host still owns its references and must release before Close.
+        h->executor.reset();h->presentationIdentity.Reset();
+        return S_OK;
     }catch(...){return E_FAIL;}
 }
 extern "C" HRESULT WINAPI FC4SlLastResult(FC4SlHandle* h,std::int32_t* out) noexcept {

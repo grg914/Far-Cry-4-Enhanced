@@ -175,6 +175,15 @@ struct FC4SlPostFxRoute {
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlPublishPostFx(FC4SlHandle*,ID3D11DeviceContext*,UINT frame,
     const FC4SlPostFxRoute*,BOOL nativeSceneUnchanged,BOOL beforeHud) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlCancelHandoff(FC4SlHandle*) noexcept;
+// Explicit main-chain lifecycle notification. Call on the owner before frame
+// evaluation and before the selected chain's Present (frameEnding=TRUE).
+// Pass only the verified primary chain, never secondary/probe Presents.
+// A mismatch (including null, denoting loss of the primary chain) permanently
+// disables this session; host renders/presents natively and shuts down when
+// quiescent. No new chain is upgraded and no native Present is intercepted.
+// S_OK means the chain still matches; at frame end any unpublished handoff
+// has been canceled. Existing callers still must cancel skipped consumers.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlCheckPresentation(FC4SlHandle*,IDXGISwapChain* primary,BOOL frameEnding) noexcept;
 // Serial verified engine boundaries only. Modes: 0 Off, 1 On, 2 Boost.
 // Markers 0..5 match the pinned PCL SDK; 8 is a genuine consumed PCL ping.
 // Begin is the independently verified sleep point, NOT Present.
@@ -186,7 +195,9 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlReflexMarker(FC4SlHandle*,UINT,UINT,BO
 struct FC4SlReflexTimingSample {UINT frame;double simulationToGpuEndMs;};
 // Not full PC latency: excludes sampling and display; never use as PCL.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlReflexTiming(FC4SlHandle*,FC4SlReflexTimingSample*) noexcept;
-// Stop SDK first, then release all upgraded interfaces before closing/unloading the host.
+// Stop SDK first (after GPU quiescence); runtime releases its retained
+// selected-chain reference only on successful shutdown. Host then releases
+// all upgraded interfaces before closing/unloading the host.
 // Caller explicitly attests release by calling FC4SlClose after this sequence.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlShutdown(FC4SlHandle*) noexcept;
 // Raw last sl::Result numeric value for diagnostics. HRESULT reports wrapper errors.

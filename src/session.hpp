@@ -47,6 +47,13 @@ public:
     Reply render(const Frame&,const FrameHooks&);
     Reply shutdown();
     void invalidateHistory() noexcept {historyResetRequired_=true;}
+    // The selected presentation is no longer usable. Fail closed without
+    // SDK calls or early resource release. Only orderly shutdown remains.
+    void invalidatePresentation() noexcept {
+        if(phase_==Phase::presentation_bound||phase_==Phase::prepared||phase_==Phase::resize_pending){
+            historyResetRequired_=true;reflex_.invalidate();phase_=Phase::failed;
+        }
+    }
     // A deferred publication is valid only for the most recent successful evaluation.
     bool currentEvaluatedFrame(uint32_t index) const noexcept {
         return phase_==Phase::prepared&&submitted_&&lastSubmitted_==index&&!historyResetRequired_;

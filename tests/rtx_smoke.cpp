@@ -270,6 +270,7 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
         c->UpdateSubresource(t.output,0,nullptr,poison.data(),w*8,0);
         c->UpdateSubresource(destination.Get(),0,nullptr,poison.data(),w*8,0);
         f.index=first+i;k.reset=reset?sl::Boolean::eTrue:sl::Boolean::eFalse;
+        if(!step("selected presentation",FC4SlCheckPresentation(h,chain,FALSE),h))return 36;
         if(!moving){
             if(!step("evaluate/publish",FC4SlEvaluateTo(h,c,&f,destination.Get()),h))return 11;
         }else{
@@ -285,7 +286,7 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
                     const auto hr=FC4SlPublishHandoff(h,c,f.index,TRUE,FALSE);
                     std::printf("intentional boundary rejection: 0x%08lx\n",static_cast<unsigned long>(hr));
                     if(SUCCEEDED(hr))return 25;
-                }else if(!step("cancel deferred",FC4SlCancelHandoff(h),h))return 25;
+                }else if(!step("cancel skipped consumer at frame end",FC4SlCheckPresentation(h,chain,TRUE),h))return 25;
                 c->ClearState();
                 if(!untouched(d,c,destination.Get(),staging.Get(),w,oh))return 26;
                 native.bind(c,native.nativeSrv.Get(),native.finalRtv.Get(),w,oh);c->Draw(3,0);
@@ -302,6 +303,7 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
         D3D11_TEXTURE2D_DESC b{};back->GetDesc(&b);
         if(b.Width!=w||b.Height!=oh||b.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||b.SampleDesc.Count!=1)return 13;
         c->ClearState();c->CopyResource(back.Get(),destination.Get());back.Reset();
+        if(!step("selected presentation end",FC4SlCheckPresentation(h,chain,TRUE),h))return 36;
         if(!step("present",chain->Present(0,0),h))return 14;
     }
     // Retire all work before the local resource bundle is destroyed.
@@ -318,7 +320,13 @@ int run(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* ch
     if(!step("resize buffers",chain->ResizeBuffers(0,newWidth,newHeight,DXGI_FORMAT_UNKNOWN,0),h))return 20;
     if(!step("finish resize",FC4SlFinishResizeMode(h,chain,mode,TRUE,TRUE,1,&size),h))return 21;
     // Frame token indices remain globally monotonic across resize.
-    return sequence(h,d,c,chain,size,newWidth,newHeight,8,true);
+    rc=sequence(h,d,c,chain,size,newWidth,newHeight,8,true);if(rc)return rc;
+    // Simulate explicit retirement of the selected primary chain, after GPU
+    // quiescence. The original native chain is still valid and host-owned.
+    if(SUCCEEDED(FC4SlCheckPresentation(h,nullptr,FALSE))||
+       SUCCEEDED(FC4SlCheckPresentation(h,chain,FALSE))||
+       SUCCEEDED(FC4SlBeginResize(h,TRUE)))return 37;
+    return 0;
 }
 }
 int wmain(int argc,wchar_t** argv){
@@ -326,7 +334,8 @@ int wmain(int argc,wchar_t** argv){
     // proprietary plugins or requiring an NVIDIA device in CI.
     if(argc==2&&std::wcscmp(argv[1],L"--check-postfx-api")==0){
         if(FC4SlStageDuniaPostFx(nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,FALSE)!=E_INVALIDARG||
-           FC4SlPublishPostFx(nullptr,nullptr,0,nullptr,FALSE,FALSE)!=E_INVALIDARG)return 35;
+           FC4SlPublishPostFx(nullptr,nullptr,0,nullptr,FALSE,FALSE)!=E_INVALIDARG||
+           FC4SlCheckPresentation(nullptr,nullptr,FALSE)!=E_INVALIDARG)return 35;
         std::puts("PASS: deferred post-FX ABI exports and null-handle rejection");
         return 0;
     }

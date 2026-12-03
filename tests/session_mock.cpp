@@ -174,6 +174,19 @@ int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto
      bad=input;bad.output.native=bad.color.native;assert(s.render(bad,hooks).outcome==Outcome::invalid_resources&&trace=="N");trace.clear();
      assert(s.render(input,hooks).outcome==Outcome::rendered&&trace=="AEBP");trace.clear();
      assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();}
+    // Loss of the selected primary presentation is terminal for this
+    // session, even if the next frame has valid descriptors and reset=true.
+    {Session s(sessionApi(),cfg);setup(s);auto input=frame();input.index=200;
+     assert(s.render(input,hooks).outcome==Outcome::rendered&&trace=="AEBP"&&s.currentEvaluatedFrame(200));trace.clear();
+     s.invalidatePresentation();
+     assert(s.phase()==Phase::failed&&!s.currentEvaluatedFrame(200)&&trace.empty());
+     sl::DLSSOptimalSettings size{};assert(!s.preparedSettings(size));
+     assert(s.beginResize(true).outcome==Outcome::api_failure&&trace.empty());
+     assert(s.finishResize(3840,2160,true,false,1).outcome==Outcome::api_failure&&trace.empty());
+     input.index=201;assert(s.render(input,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();
+     failFree=true;assert(s.shutdown().outcome==Outcome::api_failure&&trace=="R");trace.clear();
+     failFree=false;assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();
+     s.invalidatePresentation();assert(s.phase()==Phase::stopped&&trace.empty());}
     sharedReflexTest(cfg,hooks);
     std::cout<<"PASS session: lifecycle, disabled mode, GPU support, callback ordering, native fallback, failed release retry. MOCK ONLY\n";
 }
