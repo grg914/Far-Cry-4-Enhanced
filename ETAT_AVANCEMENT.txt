@@ -223,3 +223,6 @@ CI 95 (0507ba2) 4 jobs réussis. L'utilisateur précise que les précédentes ca
 
 ADDENDUM — découverte indépendante des signatures Yétis, même kit v0.46
 Trace discovery_trace opt-in par full_validation.py, indépendante de pass_trace SHA exacts : CS enregistrés groupes >=8x8,z1 ; PS direct <=6 éléments, viewport correspondant RTV0, 4096 inspections max. 32 événements/segment, 3 segments, 128 IDs/segment, pas de commandes GPU ajoutées. Analyse rétrocompatible séparée ; tests WARP rejet SHA inédit dans trace exacte, admission bornée dans découverte. CI Windows exécute aussi test_full_validation. Utiliser uniquement le dernier kit v0.46 de CI réussie. Les passes hors filtre et multijoueur restent non couverts.
+
+ADDENDUM — DLAA K
+Utilisateur constate hausse FPS en AA off v0.46, sans chiffres. Mode wrapper 3 eDLAA preset K en adaptateur contrôlé : exact native extent, preuve sémantique et buffers distincts toujours requis ; handoff subresolution reste strict. Tests mock et géométrie, CI à vérifier. Ne pas interrompre campagne v0.46. ADS demandé, recherche séparée.

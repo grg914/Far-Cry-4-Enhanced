@@ -23,8 +23,8 @@ struct Api {
     PFun_slSetTagForFrame* tag{}; PFun_slEvaluateFeature* evaluate{};
     PFun_slFreeResources* freeResources{};
 };
-enum class QualityMode : uint32_t { quality=0, balanced=1, performance=2 };
-constexpr bool validMode(QualityMode m) noexcept {return m==QualityMode::quality||m==QualityMode::balanced||m==QualityMode::performance;}
+enum class QualityMode : uint32_t { quality=0, balanced=1, performance=2, dlaa=3 };
+constexpr bool validMode(QualityMode m) noexcept {return m==QualityMode::quality||m==QualityMode::balanced||m==QualityMode::performance||m==QualityMode::dlaa;}
 struct Config { uint32_t width{3840},height{2160}; bool experimentalM{}; bool enabled{}; QualityMode mode{QualityMode::quality}; };
 enum class Outcome { ready, rendered, disabled, missing_evidence, invalid_resources, invalid_constants, api_failure };
 struct Reply { Outcome outcome; sl::Result result{sl::Result::eOk}; const char* stage{}; };

@@ -11,6 +11,10 @@ constexpr bool compatibleRenderGeometry(uint32_t w,uint32_t h,uint32_t ow,uint32
     const auto difference=a>b?a-b:b-a;
     return difference<=b/100;
 }
+// Native-resolution DLAA is explicit; the original SR predicate stays strict.
+constexpr bool compatibleModeGeometry(uint32_t w,uint32_t h,uint32_t ow,uint32_t oh,bool dlaa) noexcept {
+    return dlaa ? (w&&h&&w==ow&&h==oh) : compatibleRenderGeometry(w,h,ow,oh);
+}
 inline bool compatibleCameraGeometry(float aspect,float verticalFov,uint32_t w,uint32_t h) noexcept {
     if(!w||!h||!std::isfinite(aspect)||!std::isfinite(verticalFov)||aspect<=0||
        verticalFov<=0||verticalFov>=3.14159265358979323846f)return false;

@@ -59,7 +59,7 @@ Reply Session::queryOptimal(bool hdr,bool autoExposure,float preExposure,sl::DLS
     sl::DLSSOptimalSettings s{};
     auto options=optionsFor(cfg_,hdr,autoExposure,preExposure);
     r=fn(options,s);if(r!=R::eOk)return error(r,"optimal");
-    if(!compatibleRenderGeometry(s.optimalRenderWidth,s.optimalRenderHeight,cfg_.width,cfg_.height))
+    if(!compatibleModeGeometry(s.optimalRenderWidth,s.optimalRenderHeight,cfg_.width,cfg_.height,cfg_.mode==QualityMode::dlaa))
         return error(R::eErrorInvalidParameter,"optimal resolution");
     out=s;return {Outcome::ready};
 }

@@ -234,7 +234,7 @@ extern "C" HRESULT WINAPI FC4SlCreateRenderTargets(FC4SlHandle* h,FC4SlRenderTar
     sl::DLSSOptimalSettings size{};
     if(!h->session->preparedSettings(size))return E_INVALIDARG;
     fc4::D3DRenderTargets bundle;
-    auto hr=fc4::createRenderTargets(h->device.Get(),size.optimalRenderWidth,size.optimalRenderHeight,h->width,h->height,bundle);
+    auto hr=fc4::createRenderTargets(h->device.Get(),size.optimalRenderWidth,size.optimalRenderHeight,h->width,h->height,bundle,h->session->nativeResolutionMode());
     if(FAILED(hr))return hr;
     *out={bundle.color.Detach(),bundle.depth.Detach(),bundle.motion.Detach(),bundle.output.Detach(),
           bundle.colorRtv.Detach(),bundle.motionRtv.Detach(),bundle.depthDsv.Detach(),

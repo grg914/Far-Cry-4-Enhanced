@@ -24,6 +24,7 @@ sl::DLSSOptions optionsFor(const Config& c,bool hdr,bool automatic,float exposur
     case QualityMode::quality:o.mode=sl::DLSSMode::eMaxQuality;o.qualityPreset=c.experimentalM?sl::DLSSPreset::ePresetM:sl::DLSSPreset::ePresetK;break;
     case QualityMode::balanced:o.mode=sl::DLSSMode::eBalanced;o.balancedPreset=sl::DLSSPreset::ePresetK;break;
     case QualityMode::performance:o.mode=sl::DLSSMode::eMaxPerformance;o.performancePreset=sl::DLSSPreset::ePresetM;break;
+    case QualityMode::dlaa:o.mode=sl::DLSSMode::eDLAA;o.dlaaPreset=sl::DLSSPreset::ePresetK;break;
     default:break; // invalid modes rejected before SDK call
     }
     o.colorBuffersHDR=hdr?sl::Boolean::eTrue:sl::Boolean::eFalse;
@@ -34,7 +35,7 @@ Reply validate(const Config& c,const Frame& f,const sl::DLSSOptimalSettings& s){
     if(!c.enabled)return {Outcome::disabled};
     if(!f.semanticsVerified||!f.resolutionSeparated||!f.stateRestoreReady||!f.hudSeparate)return {Outcome::missing_evidence};
     auto w=s.optimalRenderWidth,h=s.optimalRenderHeight;
-    if(!compatibleRenderGeometry(w,h,c.width,c.height)||!f.context||!texture(f.color,w,h)||!texture(f.output,c.width,c.height)||!texture(f.depth,w,h)||!texture(f.motion,w,h)||(!f.autoExposure&&!texture(f.exposure,1,1)))return {Outcome::invalid_resources};
+    if(!validMode(c.mode)||!compatibleModeGeometry(w,h,c.width,c.height,c.mode==QualityMode::dlaa)||!f.context||!texture(f.color,w,h)||!texture(f.output,c.width,c.height)||!texture(f.depth,w,h)||!texture(f.motion,w,h)||(!f.autoExposure&&!texture(f.exposure,1,1)))return {Outcome::invalid_resources};
     const void* ptrs[]={f.color.native,f.output.native,f.depth.native,f.motion.native,f.autoExposure?nullptr:f.exposure.native};
     for(unsigned i=0;i<5;i++)for(unsigned j=i+1;j<5;j++)if(ptrs[i]&&ptrs[i]==ptrs[j])return {Outcome::invalid_resources};
     auto& k=f.constants;
@@ -48,7 +49,7 @@ Reply Adapter::prepare(bool hdr,bool automatic,float exposure){
     if(!validMode(cfg_.mode)||!api_.optimal||!api_.options||!api_.token||!api_.constants||!api_.tag||!api_.evaluate||!api_.freeResources||!cfg_.width||!cfg_.height||!finite(exposure)||exposure<=0)return fail(sl::Result::eErrorInvalidParameter,"prepare");
     auto o=optionsFor(cfg_,hdr,automatic,exposure);auto r=api_.optimal(o,optimal_);
     if(r!=sl::Result::eOk)return fail(r,"optimal");
-    if(!compatibleRenderGeometry(optimal_.optimalRenderWidth,optimal_.optimalRenderHeight,cfg_.width,cfg_.height))return fail(sl::Result::eErrorInvalidParameter,"optimal resolution");
+    if(!compatibleModeGeometry(optimal_.optimalRenderWidth,optimal_.optimalRenderHeight,cfg_.width,cfg_.height,cfg_.mode==QualityMode::dlaa))return fail(sl::Result::eErrorInvalidParameter,"optimal resolution");
     r=api_.options(viewport_,o);if(r!=sl::Result::eOk)return fail(r,"options");
     ready_=true;hdr_=hdr;autoExposure_=automatic;return {Outcome::ready};
 }

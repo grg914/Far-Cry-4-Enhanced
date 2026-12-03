@@ -36,6 +36,7 @@ public:
     // Mode changes use the same quiescent two-stage lifecycle, including at identical output size.
     Reply finishResizeMode(uint32_t width,uint32_t height,QualityMode,bool hdr,bool autoExposure,float preExposure);
     bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept;
+    bool nativeResolutionMode() const noexcept {return cfg_.mode==QualityMode::dlaa;}
     Reply render(const Frame&,const FrameHooks&);
     Reply shutdown();
     void invalidateHistory() noexcept {historyResetRequired_=true;}

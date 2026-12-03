@@ -5,12 +5,12 @@ using namespace fc4;
 using R=sl::Result;
 static unsigned calls=0, evals=0, tagCount=0; static bool failEval=false; static sl::DLSSOptions last{};
 struct Token:sl::FrameToken{ uint32_t n{}; operator uint32_t()const override{return n;} };static Token tok;
-static R optimal(const sl::DLSSOptions& o,sl::DLSSOptimalSettings& s){++calls;if(o.mode==sl::DLSSMode::eMaxPerformance){s.optimalRenderWidth=o.outputWidth/2;s.optimalRenderHeight=o.outputHeight/2;}
+static R optimal(const sl::DLSSOptions& o,sl::DLSSOptimalSettings& s){++calls;if(o.mode==sl::DLSSMode::eDLAA){s.optimalRenderWidth=o.outputWidth;s.optimalRenderHeight=o.outputHeight;}else if(o.mode==sl::DLSSMode::eMaxPerformance){s.optimalRenderWidth=o.outputWidth/2;s.optimalRenderHeight=o.outputHeight/2;}
 else {assert(o.mode==sl::DLSSMode::eMaxQuality||o.mode==sl::DLSSMode::eBalanced);s.optimalRenderWidth=o.outputWidth*2/3;s.optimalRenderHeight=o.outputHeight*2/3;}return R::eOk;}
 static R opts(const sl::ViewportHandle&,const sl::DLSSOptions& o){++calls;last=o;return R::eOk;}
 static R token(sl::FrameToken*& t,const uint32_t* i){++calls;tok.n=*i;t=&tok;return R::eOk;}
 static R constants(const sl::Constants&,const sl::FrameToken& t,const sl::ViewportHandle&){++calls;assert(uint32_t(t)==tok.n);return R::eOk;}
-static R tag(const sl::FrameToken& t,const sl::ViewportHandle&,const sl::ResourceTag* a,uint32_t n,sl::CommandBuffer* c){++calls;tagCount=n;assert(c&&uint32_t(t)==tok.n&&a[0].extent.width==(last.mode==sl::DLSSMode::eMaxPerformance?last.outputWidth/2:last.outputWidth*2/3)&&a[1].extent.width==last.outputWidth&&a[3].type==sl::kBufferTypeMotionVectors);for(uint32_t i=0;i<n;i++)assert(a[i].resource->state==0&&a[i].resource->native);return R::eOk;}
+static R tag(const sl::FrameToken& t,const sl::ViewportHandle&,const sl::ResourceTag* a,uint32_t n,sl::CommandBuffer* c){++calls;tagCount=n;assert(c&&uint32_t(t)==tok.n&&a[0].extent.width==(last.mode==sl::DLSSMode::eDLAA?last.outputWidth:(last.mode==sl::DLSSMode::eMaxPerformance?last.outputWidth/2:last.outputWidth*2/3))&&a[1].extent.width==last.outputWidth&&a[3].type==sl::kBufferTypeMotionVectors);for(uint32_t i=0;i<n;i++)assert(a[i].resource->state==0&&a[i].resource->native);return R::eOk;}
 static R evaluate(sl::Feature feature,const sl::FrameToken& t,const sl::BaseStructure**,uint32_t n,sl::CommandBuffer*){++calls;++evals;assert(feature==sl::kFeatureDLSS&&uint32_t(t)==tok.n&&n==1);return failEval?R::eErrorNGXFailed:R::eOk;}
 static R freeR(sl::Feature,const sl::ViewportHandle&){++calls;return R::eOk;}
 static int handles[6];
@@ -97,6 +97,17 @@ int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto
      assert(s.beginResize(true).outcome==Outcome::ready&&trace=="R");trace.clear();
      assert(s.finishResize(1920,1080,true,false,1).outcome==Outcome::ready&&trace=="FF");trace.clear();
      assert(last.mode==sl::DLSSMode::eMaxPerformance&&s.preparedSettings(size)&&size.optimalRenderWidth==960);
+     assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();}
+    {Session s(sessionApi(),cfg);setup(s);auto input=frame();
+     assert(s.beginResize(true).outcome==Outcome::ready&&trace=="R");trace.clear();
+     assert(s.finishResizeMode(3840,2160,QualityMode::dlaa,true,false,1).outcome==Outcome::ready&&trace=="FF");trace.clear();
+     sl::DLSSOptimalSettings size{};assert(s.nativeResolutionMode()&&s.preparedSettings(size)&&size.optimalRenderWidth==3840&&size.optimalRenderHeight==2160);
+     assert(last.mode==sl::DLSSMode::eDLAA&&last.dlaaPreset==sl::DLSSPreset::ePresetK);
+     assert(s.render(input,hooks).outcome==Outcome::invalid_resources&&trace=="N");trace.clear();
+     input.color.width=input.depth.width=input.motion.width=3840;input.color.height=input.depth.height=input.motion.height=2160;
+     auto bad=input;bad.resolutionSeparated=false;assert(s.render(bad,hooks).outcome==Outcome::missing_evidence&&trace=="N");trace.clear();
+     bad=input;bad.output.native=bad.color.native;assert(s.render(bad,hooks).outcome==Outcome::invalid_resources&&trace=="N");trace.clear();
+     assert(s.render(input,hooks).outcome==Outcome::rendered&&trace=="AEBP");trace.clear();
      assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();}
     std::cout<<"PASS session: lifecycle, disabled mode, GPU support, callback ordering, native fallback, failed release retry. MOCK ONLY\n";
 }

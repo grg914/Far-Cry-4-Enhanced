@@ -21,7 +21,7 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlStart(FC4SlHandle*,UINT width,UINT hei
     BOOL experimentalM,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlBindDevice(FC4SlHandle*,ID3D11Device*) noexcept;
 // Stable wrapper mode values (not the numerical SDK DLSSMode enum).
-// 0 = Quality (legacy K/M flag), 1 = Balanced K, 2 = Performance M.
+// 0 = Quality (legacy K/M flag), 1 = Balanced K, 2 = Performance M, 3 = DLAA K.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlStartMode(FC4SlHandle*,UINT width,UINT height,
     UINT mode,BOOL experimentalM,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept;
 // Documented Streamline/NGX project identity mode, eCustom engine.
@@ -53,6 +53,8 @@ struct FC4SlFrameInput {
     ID3D11Texture2D* color,*output,*depth,*motion,*exposure;
     const sl::Constants* constants;
     UINT index;
+    // resolutionSeparated attests independent scene/output resources and verified extents;
+    // DLAA permits identical dimensions, never resource aliasing or unverified boundaries.
     BOOL semanticsVerified,resolutionSeparated,hudSeparate,safeBoundary,hdr,autoExposure;
     float preExposure;
 };

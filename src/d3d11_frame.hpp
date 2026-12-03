@@ -45,7 +45,7 @@ struct D3DRenderTargets {
         return !color&&!depth&&!motion&&!output&&!colorRtv&&!motionRtv&&!depthDsv&&!colorSrv&&!depthSrv&&!motionSrv&&!outputSrv;
     }
 };
-HRESULT createRenderTargets(ID3D11Device*,UINT renderWidth,UINT renderHeight,UINT outputWidth,UINT outputHeight,D3DRenderTargets&) noexcept;
+HRESULT createRenderTargets(ID3D11Device*,UINT renderWidth,UINT renderHeight,UINT outputWidth,UINT outputHeight,D3DRenderTargets&,bool dlaa=false) noexcept;
 // Verified controlled-host route, not a diagnostic candidate. The expected
 // consumer shader object and both native resources are supplied independently.
 struct D3DHandoffRoute {

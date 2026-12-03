@@ -62,8 +62,8 @@ HRESULT createProjectiveDepth(ID3D11Device* d,UINT w,UINT h,ID3D11Texture2D** ou
     desc.Format=DXGI_FORMAT_R32_FLOAT;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
     return d->CreateTexture2D(&desc,nullptr,out);
 }
-HRESULT createRenderTargets(ID3D11Device* d,UINT rw,UINT rh,UINT ow,UINT oh,D3DRenderTargets& out) noexcept {
-    if(!d||!out.empty()||!compatibleRenderGeometry(rw,rh,ow,oh)||
+HRESULT createRenderTargets(ID3D11Device* d,UINT rw,UINT rh,UINT ow,UINT oh,D3DRenderTargets& out,bool dlaa) noexcept {
+    if(!d||!out.empty()||!compatibleModeGeometry(rw,rh,ow,oh,dlaa)||
        ow>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||oh>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)return E_INVALIDARG;
     if(d->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return E_NOTIMPL;
     D3DRenderTargets next;
