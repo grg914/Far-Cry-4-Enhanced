@@ -10,10 +10,13 @@ import json
 from pathlib import Path
 import re
 import struct
+import zipfile
 
 MAX_MOVIE=16*1024*1024
 MAX_ENTRIES=200000
 MAX_TAGS=100000
+MAX_BUNDLE=64*1024*1024
+MAX_MANIFEST=128*1024
 # Paths from Open-Source-Modding/FarCry4-File-Lists common.filelist and
 # patch.filelist; these are candidate names, not verified menu callbacks.
 TARGETS=(
@@ -112,7 +115,7 @@ def inspect_movie(raw):
                 "action_string_candidates":hits,"strings_truncated":truncated,
                 "binding_verified":False}
 
-def fat_rows(fat,dat_size,keys):
+def fat_rows(fat,dat_size,keys,raw_only=False):
     if len(fat)<32:
         raise ValueError("truncated FAT")
     sig,version,platform,subentries,subs,n=struct.unpack_from("<6I",fat)
@@ -127,7 +130,7 @@ def fat_rows(fat,dat_size,keys):
         length=z&0x3fffffff
         if key in rows or off+length>dat_size or not 0<length<=MAX_MOVIE:
             raise ValueError("invalid target FAT record "+key)
-        if x&3 not in (0,1) or (x&3 and not 0<x>>2<=MAX_MOVIE):
+        if not raw_only and (x&3 not in (0,1) or (x&3 and not 0<x>>2<=MAX_MOVIE)):
             raise ValueError("unsupported target compression "+key)
         rows[key]=(off,length,x)
     return rows
@@ -197,16 +200,130 @@ def collect(root,unpacked=False,decode=None):
     return {"schema":1,"binding_verified":False,
             "missing_keys":sorted(set(targets)-present),"movies":records},movies
 
+def export_raw_bundle(root,output,unpacked=False):
+    """Small private bundle of exact on-disk records; no LZO dependency.
+    Never parses/executes game movies, never writes to game data.
+    """
+    targets={name_key(p):p for p in TARGETS}
+    manifest={"schema":1,"kind":"fc4-feu-raw-records","binding_verified":False,
+              "archives":{},"records":[]}
+    total=0
+    root=Path(root);output=Path(output)
+    if not unpacked and not (root/"common.fat").is_file() and (root/"data_win32"/"common.fat").is_file():
+        root=root/"data_win32"
+    # Exclusive creation before writing; remove only our incomplete output.
+    with output.open("xb") as f:
+        try:
+            with zipfile.ZipFile(f,"w",compression=zipfile.ZIP_DEFLATED) as z:
+                def add(archive,key,offset,flags,raw):
+                    nonlocal total
+                    if not 0<len(raw)<=MAX_MOVIE or total+len(raw)>MAX_BUNDLE:
+                        raise ValueError("raw bundle size limit")
+                    total+=len(raw)
+                    member="records/"+archive+"_"+key+".bin"
+                    row={"archive":archive,"key":key,"path":targets[key],
+                         "offset":offset,"flags":flags,"compression":flags&3,
+                         "decoded_size_hint":flags>>2 if flags&3 else len(raw),
+                         "stored_bytes":len(raw),"stored_sha256":hashlib.sha256(raw).hexdigest(),
+                         "stored_prefix_hex":raw[:8].hex(),"member":member}
+                    z.writestr(member,raw)
+                    manifest["records"].append(row)
+                if unpacked:
+                    for key,path in targets.items():
+                        file=root.joinpath(*path.split("\\"))
+                        if file.is_file():
+                            with file.open("rb") as stream:raw=stream.read(MAX_MOVIE+1)
+                            add("unpacked",key,0,0,raw)
+                else:
+                    for archive in ("common","patch"):
+                        fat=root/(archive+".fat");dat=root/(archive+".dat")
+                        with fat.open("rb") as stream:table=stream.read(33+20*MAX_ENTRIES)
+                        size=dat.stat().st_size
+                        rows=fat_rows(table,size,targets,raw_only=True)
+                        manifest["archives"][archive]={"fat_sha256":hashlib.sha256(table).hexdigest(),
+                            "fat_bytes":len(table),"dat_bytes":size,"dat_sha256_verified":False}
+                        with dat.open("rb") as stream:
+                            for key,(off,length,flags) in sorted(rows.items()):
+                                stream.seek(off);raw=stream.read(length)
+                                if len(raw)!=length:raise ValueError("short DAT read")
+                                add(archive,key,off,flags,raw)
+                if not manifest["records"]:raise ValueError("no target records found")
+                manifest["missing_keys"]=sorted(set(targets)-{r["key"] for r in manifest["records"]})
+                z.writestr("menu-records.json",json.dumps(manifest,indent=2))
+        except BaseException:
+            f.close();output.unlink(missing_ok=True);raise
+    return manifest
+
+def inspect_raw_bundle(source,decode=None):
+    """Read a raw bundle without extracting ZIP paths or trusting its metadata."""
+    targets={name_key(p):p for p in TARGETS}
+    with zipfile.ZipFile(source) as z:
+        infos=z.infolist()
+        names={i.filename for i in infos}
+        if len(names)!=len(infos) or not 2<=len(infos)<=2*len(targets)+1:
+            raise ValueError("invalid bundle members")
+        info=z.getinfo("menu-records.json")
+        if info.file_size>MAX_MANIFEST:raise ValueError("oversized bundle manifest")
+        manifest=json.loads(z.read(info))
+        if manifest.get("schema")!=1 or manifest.get("kind")!="fc4-feu-raw-records":
+            raise ValueError("invalid bundle manifest")
+        rows=manifest["records"]
+        if not isinstance(rows,list) or not 1<=len(rows)<=2*len(targets):raise ValueError("invalid records")
+        used={"menu-records.json"};total=0;records=[];movies={};errors=[]
+        for row in rows:
+            archive,key=row["archive"],row["key"]
+            if archive not in ("common","patch","unpacked") or key not in targets or row["path"]!=targets[key]:
+                raise ValueError("unexpected target")
+            member="records/"+archive+"_"+key+".bin"
+            if row["member"]!=member or member in used:raise ValueError("duplicate or invalid member")
+            used.add(member)
+            info=z.getinfo(member);size=info.file_size;total+=size
+            if not 0<size<=MAX_MOVIE or total>MAX_BUNDLE or row["stored_bytes"]!=size:
+                raise ValueError("invalid record size")
+            flags=row["flags"]
+            if type(flags) is not int or not 0<=flags<=0xffffffff or row["compression"]!=(flags&3):
+                raise ValueError("invalid record flags")
+            raw=z.read(info)
+            if hashlib.sha256(raw).hexdigest()!=row["stored_sha256"]:raise ValueError("record hash mismatch")
+            try:
+                if flags&3:
+                    if flags&3!=1 or not 0<flags>>2<=MAX_MOVIE:raise ValueError("unsupported compression")
+                    if decode is None:decode=system_lzo()
+                    raw=decode(raw,flags>>2)
+                    if len(raw)!=flags>>2:raise ValueError("decoded length mismatch")
+                swf,details=inspect_movie(raw)
+            except ValueError as e:
+                errors.append({"archive":archive,"key":key,"error":str(e)})
+                continue
+            name=archive+"_"+key+".swf"
+            records.append({"archive":archive,"key":key,"path":targets[key],"source_bytes":len(raw),
+                            "source_sha256":hashlib.sha256(raw).hexdigest(),
+                            "swf_sha256":hashlib.sha256(swf).hexdigest(),"export_name":name,**details})
+            movies[name]=swf
+        if names!=used:raise ValueError("unexpected bundle members")
+    return {"schema":1,"binding_verified":False,"movies":records,"record_errors":errors,
+            "missing_keys":sorted(set(targets)-{r["key"] for r in records})},movies
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("root",type=Path,help="local FAT/DAT folder or unpacked file tree")
     p.add_argument("--unpacked",action="store_true")
-    p.add_argument("--output",type=Path,required=True,help="new private JSON report")
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument("--raw-bundle",action="store_true",help="export exact stored records to ZIP, no decompression or game launch")
+    mode.add_argument("--bundle-input",action="store_true",help="inspect a previously exported raw ZIP")
+    p.add_argument("--output",type=Path,required=True,help="new private JSON report, or ZIP with --raw-bundle")
     p.add_argument("--export-dir",type=Path,help="optional new directory for local SWF decompilation")
     a=p.parse_args()
     try:
-        report,movies=collect(a.root,a.unpacked)
-        if not movies:
+        if a.raw_bundle:
+            if a.export_dir:raise ValueError("--export-dir is not used with --raw-bundle")
+            report=export_raw_bundle(a.root,a.output,a.unpacked)
+            print("Stored records:",len(report["records"]),"missing keys:",len(report["missing_keys"]))
+            print("Private output:",a.output)
+            return
+        if a.bundle_input and a.unpacked:raise ValueError("--unpacked cannot be combined with --bundle-input")
+        report,movies=inspect_raw_bundle(a.root) if a.bundle_input else collect(a.root,a.unpacked)
+        if not movies and not a.bundle_input:
             raise ValueError("no target movies found")
         if a.output.exists() or (a.export_dir and a.export_dir.exists()):
             raise ValueError("output already exists")
@@ -217,7 +334,7 @@ def main():
         with a.output.open("x",encoding="utf-8") as f:
             json.dump(report,f,indent=2)
         print("Movies:",len(movies),"missing keys:",len(report["missing_keys"]))
-    except (OSError,ValueError) as e:
+    except (OSError,ValueError,KeyError,TypeError,zipfile.BadZipFile) as e:
         p.error(str(e))
 
 if __name__=="__main__":

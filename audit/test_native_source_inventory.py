@@ -65,6 +65,46 @@ class FeuTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 collect(p)
 
+    def test_raw_bundle_without_lzo_and_partial_decode(self):
+        import struct,json
+        from feu_menu_sources import export_raw_bundle,inspect_raw_bundle,name_key,TARGETS
+        raw=self.movie();compressed=b"synthetic compressed bytes"
+        key=name_key(TARGETS[0]);a,h=int(key[:8],16),int(key[8:],16)
+        header=struct.pack("<6I",0x46415432,9,0,0,0,1)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);root=p/"data_win32";root.mkdir()
+            for archive,data,flags in (("common",raw,0),("patch",compressed,(len(raw)<<2)|1)):
+                (root/(archive+".fat")).write_bytes(header+struct.pack("<5I",a,h,flags,1,len(data))+bytes(8))
+                (root/(archive+".dat")).write_bytes(b"skip"+data)
+            out=p/"records.zip";r=export_raw_bundle(p,out)
+            self.assertEqual(len(r["records"]),2)
+            self.assertEqual(r["records"][1]["compression"],1)
+            self.assertFalse(r["archives"]["patch"]["dat_sha256_verified"])
+            with zipfile.ZipFile(out) as z:
+                self.assertEqual(z.read(r["records"][1]["member"]),compressed)
+            with self.assertRaises(FileExistsError):export_raw_bundle(p,out)
+            def decode(data,size):
+                self.assertEqual(data,compressed);self.assertEqual(size,len(raw));return raw
+            report,movies=inspect_raw_bundle(out,decode)
+            self.assertEqual(len(movies),2);self.assertEqual(report["record_errors"],[])
+            self.assertFalse(report["binding_verified"])
+            def reject(data,size):raise ValueError("no decoder")
+            report,movies=inspect_raw_bundle(out,reject)
+            self.assertEqual(len(movies),1);self.assertEqual(len(report["record_errors"]),1)
+            # A corrupt member must not be accepted, even when it has the same length.
+            bad=p/"bad.zip"
+            with zipfile.ZipFile(out) as src,zipfile.ZipFile(bad,"w") as dst:
+                for name in src.namelist():
+                    data=src.read(name)
+                    if name==r["records"][0]["member"]:data=b"X"+data[1:]
+                    dst.writestr(name,data)
+            with self.assertRaisesRegex(ValueError,"hash mismatch"):inspect_raw_bundle(bad,decode)
+    def test_raw_bundle_failure_cleanup(self):
+        from feu_menu_sources import export_raw_bundle
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);out=p/"out.zip"
+            with self.assertRaises(OSError):export_raw_bundle(p,out)
+            self.assertFalse(out.exists())
     def test_unpacked_and_inventory(self):
         from feu_menu_sources import collect as collect_feu,TARGETS
         with tempfile.TemporaryDirectory() as tmp:

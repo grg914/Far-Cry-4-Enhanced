@@ -85,3 +85,19 @@ no backbuffer/RTV is retained. QPC frequency cached once. WARP checks uploads
 on initial/repeated draw, equivalent reset, resize and mode transitions.
 No claim of measured FPS improvement; normal overlay draw/state restoration
 still occurs per eligible Present.
+
+## Targeted private source handoff (no Windows LZO dependency)
+Download the current `audit/feu_menu_sources.py` (single stdlib-only script).
+With the game closed, from the directory containing the script:
+    python feu_menu_sources.py "C:\\path\\to\\Far Cry 4\\data_win32" --raw-bundle --output FC4-menu-sources.zip
+The game root is accepted if it contains data_win32. Use a new ZIP filename.
+Only the 11 known keys from common and patch are read (both versions retained);
+exact stored bytes, compression flags, record offsets and hashes are collected.
+No game launch, DLL install, saves, user profile, network, or entire DAT copying.
+A raw record may need LZO or another decoder, and may still fail FEU parsing.
+The bundle includes FAT hashes and DAT sizes, not complete DAT hashes.
+Do not publish the ZIP or commit game resources; use it for private analysis.
+Analyze later: python feu_menu_sources.py FC4-menu-sources.zip --bundle-input --output menu-evidence.json --export-dir private-swf
+The analyzer verifies member sizes/hashes and expected names without extracting
+ZIP paths; undecodable movies are listed independently rather than losing the
+whole bundle. This is source extraction, not another gameplay diagnostic.
