@@ -380,6 +380,16 @@ class TestReport(unittest.TestCase):
             self.assertEqual(a["samples"][4],dict(x=1280,y=720,depth=.25,motion=[-.125,.25],color=[.5,1,2,1]))
             self.assertTrue(a["sampled_depth_in_unit_interval"]);self.assertFalse(a["dense_valid_verified"])
             self.assertFalse(a["activation_allowed"])
+            s["write_leads"]=dict(draws=5,dispatches=1,depth=1,motion=1,color=0,
+                                  expected_copy=1,truncated=False)
+            write();a=analyze_surface_probe(p)
+            self.assertEqual(a["write_binding_leads"]["motion"],1)
+            self.assertFalse(a["write_binding_leads"]["last_writer_verified"])
+            s["write_leads"]["expected_copy"]=2;write()
+            with self.assertRaises(ValueError):analyze_surface_probe(p)
+            s["write_leads"]["expected_copy"]=1;s["write_leads"]["dispatches"]=10002;write()
+            with self.assertRaises(ValueError):analyze_surface_probe(p)
+            del s["write_leads"]
             n=s["width"]*s["height"]
             s["dense"]=dict(state=3,pixels=n,depth_nonfinite=1,depth_out_of_range=0,
                 depth_zero=2,motion_nonfinite=3,motion_zero=4,motion_half_max=5)

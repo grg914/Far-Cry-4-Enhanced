@@ -475,6 +475,8 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
     // Budget is independent of pixel observations. No readback or extra dispatch.
     const bool selected=onOwner(c);
     if(selected)++commandOrdinal;
+    if(selected&&observationEnabled&&x&&y&&z&&surfaceProbe.wantsWrites())
+        surfaceProbe.observeWrites(c,commandOrdinal,true);
     if(selected&&observationEnabled&&x&&y&&z&&computeSubmissions<computeBudget){
         ++computeSubmissions;
         ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
@@ -633,6 +635,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     if(kind==FC4DrawIndexedInstanced)incrementCounter(drawIndexedInstancedSelected);
     if(!observationEnabled)return;
     const bool nonempty=count!=0&&instances!=0;
+    if(nonempty&&surfaceProbe.wantsWrites())surfaceProbe.observeWrites(c,commandOrdinal,false);
     if(nonempty){observeActivePixel(c,count,instances);cameraCapture.observe(c,commandOrdinal);observeConsumer(c);observePixelPrepass(c);
         if(count<=6&&instances==1){
             const bool exact=passTrace.enabled();

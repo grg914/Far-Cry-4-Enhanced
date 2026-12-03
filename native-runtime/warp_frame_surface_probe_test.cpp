@@ -41,12 +41,21 @@ int run(){
     };
     auto pixels=[&](UINT64 base,bool bad){
         auto* r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);ID3D11ShaderResourceView* inputs[]{input.srv.Get(),motion.srv.Get()};c->PSSetShaderResources(0,2,inputs);
+        p.observeWrites(c.Get(),base+1,false);
         p.pixel(c.Get(),P::motionShader,base+1);c->ClearState();
         r=motion.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);auto* in=corrected.srv.Get();c->PSSetShaderResources(0,1,&in);
+        p.observeWrites(c.Get(),base+2,false);
         p.pixel(c.Get(),P::copyShader,base+2);c->ClearState();
+        // Observe candidate output bindings without issuing an actual write.
+        auto* u=depth.uav.Get();c->CSSetUnorderedAccessViews(3,1,&u,nullptr);
+        p.observeWrites(c.Get(),base+3,true);c->ClearState();
+        r=motion.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);
+        p.observeWrites(c.Get(),base+4,false);c->ClearState();
         ID3D11ShaderResourceView* anchor[]{color.srv.Get(),motion.srv.Get()};c->PSSetShaderResources(0,2,anchor);
+        p.observeWrites(c.Get(),base+20,false);
         p.pixel(c.Get(),P::anchorShader,base+20);c->ClearState();
         in=bad?wrong.srv.Get():color.srv.Get();r=sdr.rtv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(1,&r,nullptr);
+        p.observeWrites(c.Get(),base+30,false);
         p.pixel(c.Get(),P::composeShader,base+30);c->ClearState();
     };
     cs(10);pixels(10,true);if(p.json().find("\"rejections\":1")==std::string::npos)return 4;
@@ -58,6 +67,7 @@ int run(){
     if(json.find("\"state\":3")==std::string::npos||json.find("\"ordinals\":[200,201,202,220,230]")==std::string::npos||
        json.find(depthHex)==std::string::npos||json.find(motionHex)==std::string::npos||json.find(colorHex)==std::string::npos)return 6;
     if(json.find("\"dense\":{\"state\":3,\"pixels\":9216,\"depth_nonfinite\":1,\"depth_out_of_range\":1,\"depth_zero\":1,\"motion_nonfinite\":1,\"motion_zero\":1,\"motion_half_max\":1}")==std::string::npos)return 7;
+    if(json.find("\"write_leads\":{\"draws\":5,\"dispatches\":1,\"depth\":1,\"motion\":1,\"color\":0,\"expected_copy\":1,\"truncated\":false}")==std::string::npos)return 10;
     P bounded;
     if(FAILED(bounded.arm(c.Get(),4096,4096,true))||
        bounded.json().find("\"dense\":{\"state\":4}")==std::string::npos)return 8;

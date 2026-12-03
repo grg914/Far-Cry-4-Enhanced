@@ -25,3 +25,18 @@ encoding, writer identity, actual raster jitter, or permission to activate.
 WARP synthetic fixture injects anomalies outside the sample grid, checks
 counts and cap; analyzer validates counts and never upgrades semantic gates.
 No new game capture requested until other diagnostic gaps are consolidated.
+
+## Bounded intervening output-binding observations (CI165 green)
+The dense opt-in additionally records potential writes to the matched depth,
+motion and scene color resources from their acquisition until composition.
+Use canonical COM identity on selected direct nonempty Draw RTV0..7 and
+Dispatch CS UAV0..7, including larger direct draws and dispatches outside
+the ordinary inventory budget. Count per command, not per binding. The
+expected motion copy at its validated next ordinal is counted separately.
+Limit 10002 observations; record truncation. Reset on rejected route or
+segment boundary. No hook additions, production effect or raw full image.
+These are potential output bindings only: copy/update/clear/resolve,
+indirect/auto draws, deferred lists, OM UAV/DSV/higher CS UAV slots, other
+contexts and actual access/coverage are not established. Zero leads is not
+proof of last writer. The WARP fixture exercises bound-output detection,
+not real shader writes. Analyzer preserves negative activation gates.

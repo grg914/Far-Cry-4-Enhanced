@@ -22,6 +22,11 @@ class FrameSurfaceProbe {
         UINT64 pixels{},depthNonfinite{},depthOutOfRange{},depthZero{},
             motionNonfinite{},motionZero{},motionHalfMax{};
     } denseStats_{};
+    bool trackWrites_{};
+    struct WriteLeads {
+        UINT draws{},dispatches{},depth{},motion{},color{},expectedCopy{};
+        bool truncated{};
+    } writes_{};
     UINT denseState_{}; // 0 disabled, 1 armed, 2 pending, 3 ready, 4 failed/unsupported
     void pollDense() noexcept;
     std::array<std::array<unsigned char,72>,3> pixels_{};
@@ -43,6 +48,10 @@ public:
     HRESULT arm(ID3D11DeviceContext*,UINT,UINT,bool dense=false) noexcept;
     bool wantsDepth()const noexcept{return state_==1&&attempts_<8;}
     bool wantsPixel()const noexcept{return state_==1&&step_!=0;}
+    bool wantsWrites()const noexcept{return trackWrites_&&wantsPixel();}
+    // Before selected direct nonempty Draw/Dispatch, before pixel()/depth().
+    // RTV 0..7 and CS UAV 0..7 only, conservative bound-output leads.
+    void observeWrites(ID3D11DeviceContext*,UINT64,bool compute) noexcept;
     void depth(ID3D11DeviceContext*,std::string_view,UINT64,UINT,UINT,UINT) noexcept;
     void pixel(ID3D11DeviceContext*,std::string_view,UINT64) noexcept;
     void boundary() noexcept;

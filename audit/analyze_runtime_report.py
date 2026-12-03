@@ -605,6 +605,20 @@ def analyze_surface_probe(path):
     elif state in (2,3):raise ValueError("missing surface route")
     result={"state":state,"extent":[w,h],"ordinals":orders,"attempts":attempts,"rejections":rejections,"samples":None,
             "sampled_values_only":True,"dense_valid_verified":False,"hdr_encoding_verified":False,"activation_allowed":False}
+    writes=s.get("write_leads")
+    if writes is not None:
+        fields=("draws","dispatches","depth","motion","color","expected_copy")
+        if (not isinstance(writes,dict) or set(writes)!={"truncated",*fields} or
+            type(writes["truncated"]) is not bool or state<2 or not all(orders) or
+            any(type(writes[k]) is not int or not 0<=writes[k]<=10002 for k in fields)):
+            raise ValueError("invalid write leads")
+        total=writes["draws"]+writes["dispatches"]
+        if total>10002 or total>orders[-1]-orders[0] or any(writes[k]>total for k in fields[2:5]) or writes["expected_copy"]>min(1,writes["draws"]):
+            raise ValueError("inconsistent write leads")
+        result["write_binding_leads"]={**writes,"scope":"selected nonempty direct draws RTV0-7 and dispatches CS UAV0-7",
+            "uncovered":["copy/update/clear/resolve","indirect/auto draws and indirect dispatch",
+                         "deferred command lists","OM UAVs/DSV/higher CS UAV slots","other contexts"],
+            "last_writer_verified":False,"actual_write_verified":False}
     dense=s.get("dense")
     if dense is not None:
         if not isinstance(dense,dict) or type(dense.get("state")) is not int or not 1<=dense["state"]<=4:

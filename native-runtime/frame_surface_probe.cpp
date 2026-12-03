@@ -28,7 +28,7 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense) 
     D3D11_QUERY_DESC q{D3D11_QUERY_EVENT,0};auto hr=d->CreateQuery(&q,event_.GetAddressOf());
     if(FAILED(hr))return hr;
     if(dense){
-        denseState_=4;
+        trackWrites_=true;denseState_=4;
         // Two four-byte surfaces, at most 64 MiB of logical staging data.
         // Optional allocation failure must not disable the nine-pixel probe.
         if(UINT64(w)*h<=8388608){
@@ -73,7 +73,7 @@ bool FrameSurfaceProbe::unpredicated()const noexcept {
 }
 void FrameSurfaceProbe::boundary() noexcept {
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
-    if(state_==1)route_={};
+    if(state_==1){route_={};writes_={};}
 }
 void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT x,UINT y,UINT z) noexcept {
     if(!wantsDepth()||GetCurrentThreadId()!=owner_||c!=context_.Get()||sha!=depthShader)return;
@@ -87,6 +87,39 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     auto out=resource(u.Get(),DXGI_FORMAT_R32_FLOAT);
     if(!out.identity||out.identity.Get()==in.identity.Get()){reject();return;}
     depthIn_=in;depth_=out;route_[0]=ordinal;step_=1;
+}
+void FrameSurfaceProbe::observeWrites(ID3D11DeviceContext* c,UINT64 ordinal,bool compute) noexcept {
+    if(!wantsWrites()||GetCurrentThreadId()!=owner_||c!=context_.Get())return;
+    if(ordinal<=route_[0]||ordinal-route_[0]>10002||writes_.draws+writes_.dispatches>=10002){
+        writes_.truncated=true;return;
+    }
+    if(compute)++writes_.dispatches;else ++writes_.draws;
+    unsigned mask=0;bool expected=false;
+    auto inspect=[&](ID3D11View* v,UINT slot){
+        if(!v)return;
+        ComPtr<ID3D11Resource> resource;v->GetResource(resource.GetAddressOf());
+        Identity id;
+        if(!resource||FAILED(resource.As(&id))||!id){writes_.truncated=true;return;}
+        if(depth_.identity&&id.Get()==depth_.identity.Get())mask|=1;
+        if(motion_.identity&&id.Get()==motion_.identity.Get()){
+            // Only the known copy draw at its exact next ordinal is excluded.
+            // The subsequent route checks must still confirm its shader and SRV.
+            if(!compute&&slot==0&&step_==2&&ordinal==route_[1]+1)expected=true;
+            else mask|=2;
+        }
+        if(color_.identity&&id.Get()==color_.identity.Get())mask|=4;
+    };
+    if(compute){
+        ID3D11UnorderedAccessView* raw[8]{};c->CSGetUnorderedAccessViews(0,8,raw);
+        for(UINT i=0;i<8;++i){ComPtr<ID3D11UnorderedAccessView> v;v.Attach(raw[i]);inspect(v.Get(),i);}
+    }else{
+        ID3D11RenderTargetView* raw[8]{};c->OMGetRenderTargets(8,raw,nullptr);
+        for(UINT i=0;i<8;++i){ComPtr<ID3D11RenderTargetView> v;v.Attach(raw[i]);inspect(v.Get(),i);}
+    }
+    if(mask&1)++writes_.depth;
+    if(mask&2)++writes_.motion;
+    if(mask&4)++writes_.color;
+    if(expected)++writes_.expectedCopy;
 }
 void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal) noexcept {
     if(!wantsPixel()||GetCurrentThreadId()!=owner_||c!=context_.Get())return;
@@ -200,6 +233,17 @@ std::string FrameSurfaceProbe::json()const {
         constexpr const char* keys[]{"depth_hex","motion_hex","color_hex"};constexpr char hex[]="0123456789abcdef";
         for(unsigned i=0;i<3;++i){s+=",\"";s+=keys[i];s+="\":\"";
             for(unsigned j=0;j<9*bytes[i];++j){auto v=pixels_[i][j];s+=hex[v>>4];s+=hex[v&15];}s+='"';}
+    }
+    // Only a completed route is exported. These are binding observations,
+    // not proof of execution, coverage of all commands or last-writer identity.
+    if(trackWrites_&&state_>=2&&route_[4]){
+        s+=",\"write_leads\":{\"draws\":"+std::to_string(writes_.draws)+
+           ",\"dispatches\":"+std::to_string(writes_.dispatches)+
+           ",\"depth\":"+std::to_string(writes_.depth)+
+           ",\"motion\":"+std::to_string(writes_.motion)+
+           ",\"color\":"+std::to_string(writes_.color)+
+           ",\"expected_copy\":"+std::to_string(writes_.expectedCopy)+
+           ",\"truncated\":"+(writes_.truncated?"true":"false")+"}";
     }
     if(denseState_){
         s+=",\"dense\":{\"state\":"+std::to_string(denseState_);
