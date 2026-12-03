@@ -115,6 +115,126 @@ def inspect_movie(raw):
                 "action_string_candidates":hits,"strings_truncated":truncated,
                 "binding_verified":False}
 
+def inspect_avm1(raw):
+    """Bounded static AVM1 class/method index. No VM or native callback execution.
+    Only DoInitAction + ExportAssets are indexed; other actions are not inferred.
+    Anonymous member names are syntactic candidates, not resolved stack values.
+    """
+    swf=normalize_feu(raw)
+    start=8+(5+4*(swf[8]>>3)+7)//8+4
+    exports={};blocks=[];budget=MAX_TAGS
+    def u16(pos,end):
+        if pos+2>end:raise ValueError("short u16")
+        return struct.unpack_from("<H",swf,pos)[0]
+    def cstr(pos,end):
+        stop=swf.find(b"\0",pos,end)
+        if stop<0:raise ValueError("unterminated AVM1 string")
+        return swf[pos:stop].decode("utf-8",errors="replace"),stop+1
+    def tags(pos,end,depth):
+        nonlocal budget
+        if depth>32:raise ValueError("tag nesting limit")
+        while pos<end:
+            h=u16(pos,end);pos+=2;kind,size=h>>6,h&63
+            if size==63:
+                if pos+4>end:raise ValueError("short tag length")
+                size=struct.unpack_from("<I",swf,pos)[0];pos+=4
+            stop=pos+size
+            budget-=1
+            if budget<0 or stop>end:raise ValueError("tag bounds/budget")
+            if kind==0:
+                if size or stop!=end:raise ValueError("invalid End tag")
+                return
+            if kind==39:
+                if size<4:raise ValueError("short sprite")
+                tags(pos+4,stop,depth+1)
+            elif kind==56:
+                n=u16(pos,stop);q=pos+2
+                for _ in range(n):
+                    ident=u16(q,stop);name,q=cstr(q+2,stop)
+                    if ident in exports and exports[ident]!=name:raise ValueError("ambiguous export")
+                    exports[ident]=name
+                if q!=stop:raise ValueError("trailing export bytes")
+            elif kind==59:
+                ident=u16(pos,stop)
+                blocks.append((ident,pos,stop))
+            pos=stop
+        raise ValueError("missing End tag")
+    tags(start,len(swf),0)
+    remaining=500000
+    def actions(pos,end,pool,depth):
+        nonlocal remaining
+        if depth>32:raise ValueError("action nesting limit")
+        rows=[]
+        while pos<end:
+            off=pos;op=swf[pos];pos+=1
+            remaining-=1
+            if remaining<0:raise ValueError("action budget")
+            if op==0:break
+            size=u16(pos,end) if op>=128 else 0
+            if op>=128:pos+=2
+            stop=pos+size
+            if stop>end:raise ValueError("action bounds")
+            row={"offset":off,"op":op}
+            if op==0x88:
+                n=u16(pos,stop);q=pos+2;pool=[]
+                for _ in range(n):
+                    value,q=cstr(q,stop);pool.append(value)
+                if q!=stop:raise ValueError("constant pool size")
+            elif op==0x96:
+                q=pos;values=[]
+                while q<stop:
+                    kind=swf[q];q+=1
+                    if kind==0:
+                        value,q=cstr(q,stop);values.append(value)
+                    elif kind in (8,9):
+                        if kind==8:
+                            if q>=stop:raise ValueError("short pool index")
+                            index=swf[q];q+=1
+                        else:index=u16(q,stop);q+=2
+                        if index>=len(pool):raise ValueError("invalid pool index")
+                        values.append(pool[index])
+                    elif kind in (1,2,3,4,5,6,7):
+                        q+={1:4,2:0,3:0,4:1,5:1,6:8,7:4}[kind]
+                        if q>stop:raise ValueError("short push")
+                    else:raise ValueError("unknown push type")
+                row["strings"]=values
+            elif op in (0x8e,0x9b):
+                name,q=cstr(pos,stop);n=u16(q,stop);q+=2
+                if op==0x8e:q+=3 # register count and flags
+                args=[]
+                for _ in range(n):
+                    if op==0x8e:q+=1
+                    arg,q=cstr(q,stop);args.append(arg)
+                count=u16(q,stop);q+=2;body_end=q+count
+                if body_end>end or stop not in (q,body_end):raise ValueError("function body bounds")
+                body=actions(q,body_end,pool,depth+1)
+                row["function"]={"name":name,"args":args,"body_offset":q,"body_bytes":count,
+                    "body_sha256":hashlib.sha256(swf[q:body_end]).hexdigest(),
+                    "references":sorted({v for item in body for v in item.get("strings",[])})[:256]}
+                stop=body_end
+            rows.append(row);pos=stop
+        return rows
+    result=[];errors=[]
+    for ident,pos,stop in blocks:
+        try:
+            rows=actions(pos+2,stop,[],0)
+            methods=[]
+            for i,row in enumerate(rows):
+                if "function" not in row:continue
+                f=dict(row["function"])
+                f["action_offset"]=row["offset"]
+                f["member_name_candidate"]=None
+                if not f["name"] and i+1<len(rows) and rows[i+1]["op"]==0x4f:
+                    preceding=[v for prior in rows[max(0,i-3):i] for v in prior.get("strings",[])]
+                    if preceding:f["member_name_candidate"]=preceding[-1]
+                methods.append(f)
+            result.append({"sprite_id":ident,"export":exports.get(ident),"tag_offset":pos,
+                "tag_bytes":stop-pos,"action_bytes_sha256":hashlib.sha256(swf[pos+2:stop]).hexdigest(),
+                "methods":methods})
+        except ValueError as e:
+            errors.append({"sprite_id":ident,"tag_offset":pos,"error":str(e)})
+    return {"binding_verified":False,"classes":result,"action_errors":errors}
+
 def fat_rows(fat,dat_size,keys,raw_only=False):
     if len(fat)<32:
         raise ValueError("truncated FAT")
@@ -313,10 +433,11 @@ def main():
     mode.add_argument("--bundle-input",action="store_true",help="inspect a previously exported raw ZIP")
     p.add_argument("--output",type=Path,required=True,help="new private JSON report, or ZIP with --raw-bundle")
     p.add_argument("--export-dir",type=Path,help="optional new directory for local SWF decompilation")
+    p.add_argument("--avm1",action="store_true",help="index exported AVM1 classes and method candidates in private report")
     a=p.parse_args()
     try:
         if a.raw_bundle:
-            if a.export_dir:raise ValueError("--export-dir is not used with --raw-bundle")
+            if a.export_dir or a.avm1:raise ValueError("analysis options are not used with --raw-bundle")
             report=export_raw_bundle(a.root,a.output,a.unpacked)
             print("Stored records:",len(report["records"]),"missing keys:",len(report["missing_keys"]))
             print("Private output:",a.output)
@@ -325,6 +446,9 @@ def main():
         report,movies=inspect_raw_bundle(a.root) if a.bundle_input else collect(a.root,a.unpacked)
         if not movies and not a.bundle_input:
             raise ValueError("no target movies found")
+        if a.avm1:
+            for movie in report["movies"]:
+                movie["avm1"]=inspect_avm1(movies[movie["export_name"]])
         if a.output.exists() or (a.export_dir and a.export_dir.exists()):
             raise ValueError("output already exists")
         if a.export_dir:

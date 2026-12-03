@@ -65,6 +65,34 @@ class FeuTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 collect(p)
 
+    def test_avm1_export_and_member_candidate(self):
+        import struct
+        from feu_menu_sources import inspect_avm1
+        def tag(kind,data):
+            if len(data)<63:return struct.pack("<H",(kind<<6)|len(data))+data
+            return struct.pack("<HI",(kind<<6)|63,len(data))+data
+        def action(op,data):
+            return bytes([op])+struct.pack("<H",len(data))+data
+        pool=action(0x88,b"\x02\x00MethodFixture\0SaveFixture\0")
+        push=action(0x96,b"\x08\x00")
+        code=action(0x96,b"\x08\x01")+b"\x17\x00"
+        # Anonymous DefineFunction2: empty name, zero args, register count/flags, code size.
+        fun=action(0x8e,b"\0\0\0\0\0\0"+struct.pack("<H",len(code)))+code
+        init=tag(59,b"\x01\x00"+pool+push+fun+b"\x4f\0")
+        export=tag(56,b"\x01\x00\x01\x00__Packages.Fixture\0")
+        body=b"\x08\x00\x00\x18\x01\x00"+init+export+b"\0\0"
+        raw=b"UEF\x08"+struct.pack("<I",len(body)+8)+body
+        result=inspect_avm1(raw)
+        self.assertFalse(result["binding_verified"])
+        self.assertEqual(result["action_errors"],[])
+        cls=result["classes"][0];self.assertEqual(cls["export"],"__Packages.Fixture")
+        method=cls["methods"][0]
+        self.assertEqual(method["member_name_candidate"],"MethodFixture")
+        self.assertEqual(method["references"],["SaveFixture"])
+        self.assertEqual(method["body_bytes"],len(code))
+        # Bad pool reference must be recorded as an error, not interpreted.
+        bad=raw.replace(b"\x08\x01",b"\x08\xff",1)
+        self.assertEqual(len(inspect_avm1(bad)["action_errors"]),1)
     def test_raw_bundle_without_lzo_and_partial_decode(self):
         import struct,json
         from feu_menu_sources import export_raw_bundle,inspect_raw_bundle,name_key,TARGETS

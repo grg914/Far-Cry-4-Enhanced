@@ -1,0 +1,274 @@
+{
+  "schema": 1,
+  "source": "Private user FC4-menu-sources.txt converted from FC4-menu-sources.zip; original bytes not in Git",
+  "binding_verified": false,
+  "archives": {
+    "common": {
+      "fat_sha256": "d735442e3917dc81238bc5b697510c3001e787ff18d1918c2004fef0c04cbe8a",
+      "dat_bytes": 128095667
+    },
+    "patch": {
+      "fat_sha256": "64f00103c2c0f449c695f9201ab43788bffcd01b47b95ac15be2d97092599cc1",
+      "dat_bytes": 1914532690
+    }
+  },
+  "counts": {
+    "unique_keys": 11,
+    "records": 20,
+    "stored_sha256_verified": 20,
+    "lzo_decoded": 20,
+    "uef_v8_structure_verified": 20,
+    "missing_keys": 0
+  },
+  "dat_full_sha256_verified": false,
+  "records": [
+    {
+      "archive": "common",
+      "key": "3eefd9e2c75fa30d",
+      "decoded_bytes": 23017,
+      "decoded_uef_sha256": "5404a3652f0c620a0856d408296bbf6aa814682e4eaa90dcf223c186b569f271",
+      "init_actions": 9
+    },
+    {
+      "archive": "common",
+      "key": "69613eeb1d1bb666",
+      "decoded_bytes": 71986,
+      "decoded_uef_sha256": "b1872d4cfbd47f92509cd8f11ccfc9c48c72e4c894a0cc132827bbafd333527b",
+      "init_actions": 41
+    },
+    {
+      "archive": "common",
+      "key": "88d6aeecc9ef2da3",
+      "decoded_bytes": 27747,
+      "decoded_uef_sha256": "158d0ac7221665f801f503f1496bb943ac8ee7d957dfd78496542f7d3fa8d2bb",
+      "init_actions": 0
+    },
+    {
+      "archive": "common",
+      "key": "aa518b5643125bbf",
+      "decoded_bytes": 61830,
+      "decoded_uef_sha256": "20f758e05e1929f8aae4bd25806f3630af45f8a9231aca55f3ae07ff19084cac",
+      "init_actions": 38
+    },
+    {
+      "archive": "common",
+      "key": "aba0ed5977f6c54e",
+      "decoded_bytes": 60188,
+      "decoded_uef_sha256": "c1d31156c9b9967084504d4cc650bfc864ea25182bdb88a69364ed9ecbfb2ee3",
+      "init_actions": 24
+    },
+    {
+      "archive": "common",
+      "key": "ad5f85e6cdbc981a",
+      "decoded_bytes": 53155,
+      "decoded_uef_sha256": "220c6df60d19e251023a39e7e563282a6f405f40586a5fda95f0bb3a8634eef3",
+      "init_actions": 40
+    },
+    {
+      "archive": "common",
+      "key": "b1b3a4a36b02ab2f",
+      "decoded_bytes": 1419,
+      "decoded_uef_sha256": "aed10768419f1bd5eee3b34c1423393e7ee75ae8550aad0fd3e87ae558d3bc6f",
+      "init_actions": 0
+    },
+    {
+      "archive": "common",
+      "key": "c710270b4b30b338",
+      "decoded_bytes": 1061,
+      "decoded_uef_sha256": "145a6e454647d06d8879d51540ef7ac543eb1fc689b13fbd15539a4c81a6e57f",
+      "init_actions": 0
+    },
+    {
+      "archive": "common",
+      "key": "c94ff9b2e0ca4dbc",
+      "decoded_bytes": 2044,
+      "decoded_uef_sha256": "b0e104d667702d453771ccd44e5238f7cdca338e8707a32f12a77162884a84c4",
+      "init_actions": 0
+    },
+    {
+      "archive": "common",
+      "key": "f1efe88e16da4ee1",
+      "decoded_bytes": 78871,
+      "decoded_uef_sha256": "dd1933ee11e5601e6eb8ddceb4fd5d13f93eb6d7d93b280ed8362add5a462bcd",
+      "init_actions": 51
+    },
+    {
+      "archive": "common",
+      "key": "fa01acc3ada3e8ea",
+      "decoded_bytes": 73940,
+      "decoded_uef_sha256": "7d715bfd6b173ae82b6a6fa439fe3b4930fd9dab254af126f21b008e2a48ed63",
+      "init_actions": 48
+    },
+    {
+      "archive": "patch",
+      "key": "3eefd9e2c75fa30d",
+      "decoded_bytes": 23134,
+      "decoded_uef_sha256": "aed25273e08f554241e04ba268eb3d00685e76366cbbb650c0c44861530cdce1",
+      "init_actions": 9
+    },
+    {
+      "archive": "patch",
+      "key": "69613eeb1d1bb666",
+      "decoded_bytes": 73350,
+      "decoded_uef_sha256": "cb47038303d42a922d628016580752e7c8c4f24921cf7925e85b7e2500e827f9",
+      "init_actions": 41
+    },
+    {
+      "archive": "patch",
+      "key": "88d6aeecc9ef2da3",
+      "decoded_bytes": 23393,
+      "decoded_uef_sha256": "e1757f28c7ed7ffdc3e41839098e086b37ebc54d813ea1b5c32b01042423b9ad",
+      "init_actions": 0
+    },
+    {
+      "archive": "patch",
+      "key": "aa518b5643125bbf",
+      "decoded_bytes": 125720,
+      "decoded_uef_sha256": "e708dce57013c878651607244728e8333f2eef9cd6859e0a7b0ce3f3d578aca3",
+      "init_actions": 56
+    },
+    {
+      "archive": "patch",
+      "key": "aba0ed5977f6c54e",
+      "decoded_bytes": 66908,
+      "decoded_uef_sha256": "36bd689ae477d4f92e960b37ab467d3d149a8812391bab48d122743f0f2aa7bb",
+      "init_actions": 24
+    },
+    {
+      "archive": "patch",
+      "key": "ad5f85e6cdbc981a",
+      "decoded_bytes": 57285,
+      "decoded_uef_sha256": "844c20255fad38ccb57a670c8daf5dd9eac02440cd63d62eb4a875bad50f7b2a",
+      "init_actions": 40
+    },
+    {
+      "archive": "patch",
+      "key": "c94ff9b2e0ca4dbc",
+      "decoded_bytes": 2044,
+      "decoded_uef_sha256": "e851745f9262d877df4b4d2064aef5c935838565dd11abda206b5c8b5cb7f3bc",
+      "init_actions": 0
+    },
+    {
+      "archive": "patch",
+      "key": "f1efe88e16da4ee1",
+      "decoded_bytes": 116516,
+      "decoded_uef_sha256": "3c7f5c2b0fa9caa496c331953499d0056c0df06cd6e41154cd26625a7deb2283",
+      "init_actions": 60
+    },
+    {
+      "archive": "patch",
+      "key": "fa01acc3ada3e8ea",
+      "decoded_bytes": 136559,
+      "decoded_uef_sha256": "51e469f84386f1f1bbc5dde69f6f0779621ccd263f29f0340ad81d6ae8b1612c",
+      "init_actions": 66
+    }
+  ],
+  "shared_class_candidates": [
+    {
+      "export": "__Packages.CSidePanel",
+      "tag_bytes": 9645,
+      "systemic": {
+        "sprite_id": 32,
+        "offset": 45929
+      },
+      "mainroot": {
+        "sprite_id": 33,
+        "offset": 50993
+      },
+      "methods": [
+        {
+          "name": "ApplyAndSaveOptions",
+          "systemic_action_offset": 49307,
+          "mainroot_action_offset": 54371,
+          "body_bytes": 28,
+          "args": [],
+          "member_assignment_candidate": true
+        },
+        {
+          "name": "DataOptionsUpdate",
+          "systemic_action_offset": 50036,
+          "mainroot_action_offset": 55100,
+          "body_bytes": 840,
+          "args": [
+            "_rData"
+          ],
+          "member_assignment_candidate": true
+        },
+        {
+          "name": "SetSaveAction",
+          "systemic_action_offset": 50903,
+          "mainroot_action_offset": 55967,
+          "body_bytes": 10,
+          "args": [
+            "_sText"
+          ],
+          "member_assignment_candidate": true
+        },
+        {
+          "name": "DisplayPanel",
+          "systemic_action_offset": 51075,
+          "mainroot_action_offset": 56139,
+          "body_bytes": 549,
+          "args": [
+            "bDisplay"
+          ],
+          "member_assignment_candidate": true
+        },
+        {
+          "name": "SaveData",
+          "systemic_action_offset": 51888,
+          "mainroot_action_offset": 56952,
+          "body_bytes": 106,
+          "args": [],
+          "member_assignment_candidate": true
+        },
+        {
+          "name": "onApplyButtonPressed",
+          "systemic_action_offset": 55149,
+          "mainroot_action_offset": 60213,
+          "body_bytes": 32,
+          "args": [
+            "oEvent"
+          ],
+          "member_assignment_candidate": true
+        }
+      ],
+      "constant_pool_candidates": [
+        "OnRequestGraphicsOptions",
+        "OnRequestColorSettings",
+        "OnRequestAdvancedSettings",
+        "SaveOptionData"
+      ]
+    },
+    {
+      "export": "__Packages.Menu.CSidePanelOptions",
+      "tag_bytes": 528,
+      "systemic": {
+        "sprite_id": 33,
+        "offset": 55628
+      },
+      "mainroot": {
+        "sprite_id": 34,
+        "offset": 60692
+      }
+    },
+    {
+      "export": "__Packages.PauseFacade",
+      "tag_bytes": 815,
+      "systemic": {
+        "sprite_id": 5,
+        "offset": 5439
+      },
+      "mainroot": {
+        "sprite_id": 2,
+        "offset": 5202
+      }
+    }
+  ],
+  "limitations": [
+    "Static AVM1 indexing through bounded JS reader, SHA-256 known-vector self-test and all stored record hashes matched",
+    "No proprietary code or original payload committed",
+    "Anonymous function member assignment names are static candidates; no VM stack/control-flow reconstruction or native ABI verification",
+    "No verification of archive precedence, full DAT hashes or actual menu invocation"
+  ]
+}

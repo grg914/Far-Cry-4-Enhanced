@@ -101,3 +101,19 @@ Analyze later: python feu_menu_sources.py FC4-menu-sources.zip --bundle-input --
 The analyzer verifies member sizes/hashes and expected names without extracting
 ZIP paths; undecodable movies are listed independently rather than losing the
 whole bundle. This is source extraction, not another gameplay diagnostic.
+
+## Original FEU recovery — actual user sources
+All 20 stored records were recovered from the private text handoff; all 20
+stored SHA-256 values, LZO decoded sizes and UEF v8 tag trees matched.
+Both FAT hashes agree with the existing original audit, and all 11 target
+keys are present. See audit/feu-original-menu-evidence.json (metadata only).
+The patch systemicmenu and mainroot each contain exported CSidePanel,
+CSidePanelOptions and PauseFacade classes. CSidePanel has matching tag size
+and candidate methods/offsets; its DataOptionsUpdate, ApplyAndSaveOptions,
+SaveData and SetSaveAction bodies were structurally located, as well as
+OnRequestAdvancedSettings/SaveOptionData constant-pool references. These
+are AVM1 script-level findings, not a verified engine dispatch ABI.
+The new optional --avm1 indexes exported DoInitAction class blocks and
+anonymous member-assignment candidates with offsets, body hashes and string
+references, without executing or rewriting movies. It is intentionally
+not a full decompiler or a proof of native callable addresses.
