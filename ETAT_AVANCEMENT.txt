@@ -1,3 +1,6 @@
+ADDENDUM PRIORITAIRE — validation intégration startup
+CI138 run47033297599 : 4/4 success, y compris nouveau test streamline_native_startup_integration sur Windows (SDK fixture, WARP, vraie Session et bridge). CI139 run47033482384 commit ff36e674b822af16dc90e14ab3d81da6f961e48b au relevé: windows=in_progress, full-adapter (windows-2022)=in_progress, full-adapter (ubuntu-latest)=success, gate=success. Vérifier fin CI139. Prochain chantier: propriétaire/factory réel Dunia, FEU natifs dès accès original restauré, connexion runtime sans attestation fictive. Aucun nouveau test matériel ni DLSS live; container ClientError vérifié sur true. 
+   
 ADDENDUM — optimisation overlay FPS et test shutdown
 CI137 4/4 success confirmée. CI138 gate/Linux adapter success, Windows en cours au relevé. FPS glyph-mask: génération/UpdateSubresource seulement quand texte affiché change, cache QPC fréquence, resize même chaîne garde masque, aucun backbuffer retenu. Test WARP compte uploads 1/1 après répétition/reset/resize, modes 2/3. Test inter-modules ExitProcess avant destruction locale si shutdown/clear échoue (fixture uniquement). Nouvelle CI à vérifier. Aucun gain FPS mesuré, aucun essai matériel, menu/Streamline live toujours non raccordés.
  
