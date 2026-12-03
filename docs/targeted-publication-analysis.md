@@ -33,3 +33,13 @@ Do not repeat the earlier mapping. No game launch or proxy installation required
 ## Original disassembly received — closed
 
 Both exact pixel shaders were successfully disassembled on the user's PC. See `audit/dunia-publication-semantics.json` for derived metadata only. The final blit samples t0 with s0 from interpolated TEXCOORD0.xy, with no UV transformation or constant buffer. The producer includes tone mapping, sRGB-like transfer, LUT and a second luminance target. Its output must not be tagged as pre-tonemap linear HDR. Source coverage, bound VS, viewport selection and sampler state remain runtime evidence gaps; the original PS does not establish the UV fault. The spatial preview now rejects blend/logic operations and partial writes instead of replacing these with default overwrite. Root subresolution remains quarantined. No repeat mapping/disassembly, no new gameplay test requested. Existing final_blit_state observation is the next relevant runtime evidence, not a new global scanner.
+
+## Next runtime observation (native resolution only, after CI validation)
+
+The existing guided diagnostic now accepts `--publication-trace`. This explicitly narrows the existing exact pass trace to the two confirmed pixel shaders, skips unrelated compute events and general discovery, and collects VS identities via the existing registry. Other legacy diagnostic hooks and the usual overall trace limits remain. It neither changes GamerProfile.xml nor enables the spatial replacement. The launcher clears stale publication/spatial/focused flags; publication cannot be combined with focused trials. No new DLL or parallel capture subsystem. Use the new CI artifact only after all checks pass; do not use the old downloaded v0.55 kit. This is a native-resolution baseline, not a reproduction of the quarantined bands. Inspect the resulting `.active.json` for exact pass events, bound VS digest, viewport and sampler. It may still miss the target due to the trace budget, registry limits or unsupported draw forms. No proof of actual UVs or source coverage until separately established.
+
+```powershell
+python diagnostic_session.py guided "C:\Game\Far Cry 4\bin" --confirm-experimental --frames 1200 --publication-trace
+```
+
+Use only normal offline single player and stock resolution; do not manually activate root subresolution. Confirm the existing temporary DLL installation/removal prompts. Do not repeat the two offline extractions. No test requested until CI passes.

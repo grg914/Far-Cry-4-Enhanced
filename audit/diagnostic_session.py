@@ -113,13 +113,19 @@ def trigger(output):
     exclusive_write(marker,b"FC4 diagnostic start\n")
     return {"trigger":str(marker)}
 
-def focused_environment(env, *, focused_camera=False, dense_surface=False, spatial_preview=False):
+def focused_environment(env, *, focused_camera=False, dense_surface=False, spatial_preview=False, publication_trace=False):
     # Only explicitly requested child-process flags. Do not inherit a stale
     # focused/dense opt-in from an earlier PowerShell or campaign.
     if dense_surface and not focused_camera:
         raise ValueError("dense surface capture requires focused camera")
     if spatial_preview and not focused_camera:
         raise ValueError("spatial preview requires focused camera")
+    if publication_trace and (focused_camera or dense_surface or spatial_preview):
+        raise ValueError("publication trace must be separate from focused trials")
+    env.pop("FC4_ENHANCED_PUBLICATION_TRACE",None)
+    if publication_trace:
+        env["FC4_ENHANCED_PUBLICATION_TRACE"]="1"
+        env.pop("FC4_ENHANCED_DISCOVERY_TRACE",None)
     env.pop("FC4_ENHANCED_SPATIAL_PREVIEW",None)
     if spatial_preview:env["FC4_ENHANCED_SPATIAL_PREVIEW"]="1"
     env.pop("FC4_ENHANCED_FOCUSED_CAMERA",None)
@@ -128,7 +134,7 @@ def focused_environment(env, *, focused_camera=False, dense_surface=False, spati
     if dense_surface:env["FC4_ENHANCED_DENSE_SURFACE"]="1"
     return env
 
-def start_game(folder, output, frames, constants, manual=False, *, focused_camera=False, dense_surface=False, spatial_preview=False):
+def start_game(folder, output, frames, constants, manual=False, *, focused_camera=False, dense_surface=False, spatial_preview=False, publication_trace=False):
     hashes=read_receipt(folder)
     for name in NAMES:
         if hash_file(folder/name)!=hashes[name]:
@@ -145,7 +151,7 @@ def start_game(folder, output, frames, constants, manual=False, *, focused_camer
     for name in ("FarCry4.exe","FC64.dll"):
         if hash_file(folder/name)!=REQUIRED[name.lower()]:
             raise ValueError("game binary changed; refusing launch")
-    env=focused_environment(os.environ.copy(),focused_camera=focused_camera,dense_surface=dense_surface,spatial_preview=spatial_preview)
+    env=focused_environment(os.environ.copy(),focused_camera=focused_camera,dense_surface=dense_surface,spatial_preview=spatial_preview,publication_trace=publication_trace)
     env.update(FC4_ENHANCED_DIAGNOSTICS="1",FC4_ENHANCED_REPORT=str(output),
                FC4_ENHANCED_REPORT_FRAMES=str(frames),FC4_ENHANCED_CONSTANTS="1" if constants else "0")
     if any(t.exists() or t.is_symlink() or len(str(t))>=1024 for t in trace_paths(output)):
@@ -187,7 +193,7 @@ def require_closed():
         if row and row[0].casefold() in {"farcry4.exe","farcry4_d3d11.exe","ige_wpf64.exe"}:
             raise ValueError("close Far Cry 4 and its editor first")
 
-def guided(folder, kit, output, frames, *, ask=input):
+def guided(folder, kit, output, frames, *, ask=input, publication_trace=False):
     """One interactive session. Never remove DLLs without explicit confirmation."""
     if not 1<=frames<=36000:
         raise ValueError("frames must be 1..36000")
@@ -202,7 +208,10 @@ def guided(folder, kit, output, frames, *, ask=input):
     print("Diagnostic installed. Recovery: diagnostic_session.py uninstall with --confirm-experimental.",flush=True)
     result={"report":str(output),"cleanup":"not_attempted"}
     try:
-        process=start_game(folder,output,frames,True,True)
+        if publication_trace:
+            print('Publication observation only: keep original render resolution and graphics settings.',flush=True)
+            process=start_game(folder,output,frames,True,True,publication_trace=True)
+        else:process=start_game(folder,output,frames,True,True)
         if ask("Load your single-player save, then return here and press Enter to capture (q to skip): ").strip().lower()!="q":
             result.update(trigger(output))
             print("Capture requested. Return to the game until the report is created, then close the game.",flush=True)
@@ -261,8 +270,10 @@ def main():
     p.add_argument("--delay-seconds",type=int,default=0)
     p.add_argument("--fps",action="store_true",help="opt-in FPS + frame time during diagnostic launch")
     p.add_argument("--fps-only",action="store_true",help="opt-in FPS without milliseconds")
+    p.add_argument("--publication-trace",action="store_true",help="guided read-only observation of two exact publication shaders; no profile changes")
     p.add_argument("--settings",type=Path,help="read fps_overlay opt-in from Enhanced.cfg; other settings are not applied")
     args=p.parse_args()
+    if args.publication_trace and args.action!='guided':p.error('--publication-trace requires guided')
     if (args.fps or args.fps_only or args.settings is not None) and args.action not in ("guided","run"):p.error("--fps/--settings require guided or run")
     if args.fps and args.fps_only:p.error("--fps and --fps-only are mutually exclusive")
     configured_fps=read_fps_mode(args.settings) if args.settings is not None else "off"
@@ -288,7 +299,7 @@ def main():
     else:
         output=(args.report or (Path.cwd()/("fc4-report-"+uuid.uuid4().hex+".json"))).resolve()
         if args.action=="guided":
-            result=guided(folder,Path(__file__).resolve().parent,output,args.frames)
+            result=guided(folder,Path(__file__).resolve().parent,output,args.frames,publication_trace=args.publication_trace)
         else:
             result=launch(folder,output,args.frames,args.constants,args.manual,args.delay_seconds)
     print(json.dumps(result,indent=2))

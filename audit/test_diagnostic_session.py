@@ -37,6 +37,24 @@ class TestSession(unittest.TestCase):
                          {"PATH":"safe","FC4_ENHANCED_FOCUSED_CAMERA":"1",key:"1"})
         with self.assertRaisesRegex(ValueError,"requires focused"):focused_environment({},spatial_preview=True)
         self.assertEqual(original,{key:"1","PATH":"safe"})
+    def test_publication_environment_explicit(self):
+        key="FC4_ENHANCED_PUBLICATION_TRACE"
+        stale={key:"1","FC4_ENHANCED_SPATIAL_PREVIEW":"1","FC4_ENHANCED_DISCOVERY_TRACE":"1"}
+        self.assertEqual(focused_environment(stale.copy()),{"FC4_ENHANCED_DISCOVERY_TRACE":"1"})
+        self.assertEqual(focused_environment(stale.copy(),publication_trace=True),{key:"1"})
+        with self.assertRaises(ValueError):focused_environment({},publication_trace=True,focused_camera=True)
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.uninstall")
+    @patch("diagnostic_session.start_game")
+    @patch("diagnostic_session.install")
+    def test_guided_publication(self, setup, start, remove, closed):
+        start.return_value.wait.return_value=0
+        remove.return_value={"removed":list(NAMES),"retained":[]}
+        answers=iter(["y","q","y"])
+        output=self.bin/"publication.json"
+        result=guided(self.bin,self.kit,output,10,ask=lambda _:next(answers),publication_trace=True)
+        start.assert_called_once_with(self.bin,output,10,True,True,publication_trace=True)
+        self.assertEqual(result["cleanup"],"complete")
     def test_fps_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'Enhanced.cfg'
