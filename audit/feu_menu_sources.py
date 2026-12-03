@@ -2,6 +2,7 @@
 FEU normalization is local for decompilation; no patched movie or game binding.
 """
 import argparse
+import base64
 import collections
 import ctypes
 import ctypes.util
@@ -504,6 +505,47 @@ def inspect_raw_bundle(source,decode=None,widget_libraries=False):
     return {"schema":1,"binding_verified":False,"movies":records,"record_errors":errors,
             "missing_keys":sorted(set(targets)-{r["key"] for r in records})},movies
 
+# Named in the previously audited public file lists, not yet inspected.
+UI_CONFIG_TARGETS=(
+    r"ui\fire_depload.xml",
+    r"ui\controls\actionmapkeyservicemapping.xml",
+    r"ui\defaultusercontrols.xml",
+)
+def export_ui_config_text(root,output):
+    """Read only selected original stored records, including compressed ones.
+    Text handoff avoids a large archive or a decompressor on Windows."""
+    root=Path(root);output=Path(output)
+    if not (root/"common.fat").is_file() and (root/"data_win32"/"common.fat").is_file():
+        root=root/"data_win32"
+    targets={name_key(p):p for p in UI_CONFIG_TARGETS}
+    report={"schema":1,"kind":"fc4-ui-config-stored-records","binding_verified":False,
+            "archives":{},"records":[]}
+    total=0
+    for archive in ("common","patch"):
+        fat=root/(archive+".fat");dat=root/(archive+".dat")
+        with fat.open("rb") as stream:table=stream.read(33+20*MAX_ENTRIES)
+        size=dat.stat().st_size
+        rows=fat_rows(table,size,targets,raw_only=True)
+        report["archives"][archive]={"fat_sha256":hashlib.sha256(table).hexdigest(),
+                                     "dat_bytes":size,"dat_sha256_verified":False}
+        with dat.open("rb") as stream:
+            for key,(off,length,flags) in sorted(rows.items()):
+                if length>1024*1024 or total+length>2*1024*1024:
+                    raise ValueError("UI config stored-record limit")
+                stream.seek(off);raw=stream.read(length)
+                if len(raw)!=length:raise ValueError("short DAT read")
+                total+=length
+                report["records"].append({"archive":archive,"key":key,"path":targets[key],
+                    "offset":off,"flags":flags,"stored_bytes":length,
+                    "stored_sha256":hashlib.sha256(raw).hexdigest(),
+                    "stored_base64":base64.b64encode(raw).decode("ascii")})
+    if not report["records"]:raise ValueError("no UI config candidates found")
+    report["missing_keys"]=sorted(set(targets)-{r["key"] for r in report["records"]})
+    # Exclusive creation outside the game archives; never overwrite an output.
+    with output.open("x",encoding="utf-8") as f:
+        json.dump(report,f,indent=2)
+    return report
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("root",type=Path,help="local FAT/DAT folder or unpacked file tree")
@@ -512,11 +554,17 @@ def main():
     mode=p.add_mutually_exclusive_group()
     mode.add_argument("--raw-bundle",action="store_true",help="export exact stored records to ZIP, no decompression or game launch")
     mode.add_argument("--bundle-input",action="store_true",help="inspect a previously exported raw ZIP")
+    mode.add_argument("--ui-config-text",action="store_true",help="export only three named UI XML candidates as stored-record text")
     p.add_argument("--output",type=Path,required=True,help="new private JSON report, or ZIP with --raw-bundle")
     p.add_argument("--export-dir",type=Path,help="optional new directory for local SWF decompilation")
     p.add_argument("--avm1",action="store_true",help="index exported AVM1 classes and method candidates in private report")
     a=p.parse_args()
     try:
+        if a.ui_config_text:
+            if a.unpacked or a.widget_libraries or a.export_dir or a.avm1:raise ValueError("UI config text requires original FAT/DAT input only")
+            report=export_ui_config_text(a.root,a.output)
+            print("UI config records:",len(report["records"]),"Private output:",a.output)
+            return
         if a.raw_bundle:
             if a.export_dir or a.avm1:raise ValueError("analysis options are not used with --raw-bundle")
             report=export_raw_bundle(a.root,a.output,a.unpacked,a.widget_libraries)
