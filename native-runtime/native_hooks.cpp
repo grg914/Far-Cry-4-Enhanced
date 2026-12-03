@@ -1021,6 +1021,12 @@ extern "C" HRESULT WINAPI FC4RequestFpsOverlayMode(UINT mode) noexcept {
     fpsRequested.store(mode);
     return S_OK;
 }
+extern "C" HRESULT WINAPI FC4CompareRequestFpsOverlayMode(UINT expected,UINT desired) noexcept {
+    if(expected>FC4FpsDiagnosticFrameTime||desired>FC4FpsDiagnosticFrameTime)return E_INVALIDARG;
+    std::lock_guard<std::mutex> lock(adoptionMutex);
+    if(!active.load()||!presentWatching.load())return E_UNEXPECTED;
+    return fpsRequested.compare_exchange_strong(expected,desired)?S_OK:HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+}
 extern "C" HRESULT WINAPI FC4ReadFpsOverlayState(FC4FpsOverlayState* out) noexcept {
     if(!out)return E_POINTER;
     std::lock_guard<std::mutex> lock(adoptionMutex);

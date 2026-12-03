@@ -6,24 +6,25 @@
 namespace fc4native {
 // Isolated controller for a single Enhanced-owned FPS row. Host must prove
 // menu provenance and allocate the row/value mapping; none are game constants.
-// Host serializes all controller calls and FPS preference writers. Callbacks
-// refer to the live backend only and must remain valid until close().
+// Host serializes controller calls; backend compareRequest must compare/update
+// atomically with respect to other preference writers. The host must close the
+// menu before runtime teardown/replacement and keep callbacks alive until close().
 class FpsMenuSession {
 public:
     struct Mapping {std::uint32_t index,offValue,fpsValue;};
+    enum class Result {ok,closed,busy,invalid,unsupported,stale,backendFailure};
     struct Backend {
         void* context{};
         bool (*read)(void*,std::uint32_t&) noexcept{};
-        bool (*request)(void*,std::uint32_t) noexcept{};
+        Result (*compareRequest)(void*,std::uint32_t,std::uint32_t) noexcept{};
     };
-    enum class Result {ok,closed,busy,invalid,unsupported,stale,backendFailure};
     struct View {std::uint32_t index,value;bool dirty;};
     FpsMenuSession()=default;
     FpsMenuSession(const FpsMenuSession&)=delete;
     FpsMenuSession& operator=(const FpsMenuSession&)=delete;
     Result open(Mapping map,Backend backend) noexcept {
         if(open_)return Result::busy;
-        if(map.offValue==map.fpsValue||!backend.read||!backend.request)return Result::invalid;
+        if(map.offValue==map.fpsValue||!backend.read||!backend.compareRequest)return Result::invalid;
         std::uint32_t mode{};
         if(!backend.read(backend.context,mode))return Result::backendFailure;
         if(mode>1)return Result::unsupported; // no diagnostic frametime or fictitious latency
@@ -63,7 +64,8 @@ public:
         if(!backend_.read(backend_.context,current))return Result::backendFailure;
         if(current!=baseline_)return Result::stale;
         if(mode==baseline_)return Result::ok;
-        if(!backend_.request(backend_.context,mode))return Result::backendFailure;
+        const auto result=backend_.compareRequest(backend_.context,baseline_,mode);
+        if(result!=Result::ok)return result==Result::stale?result:Result::backendFailure;
         baseline_=mode;return Result::ok;
     }
     void close() noexcept {

@@ -70,6 +70,10 @@ struct FC4FpsOverlayState {
 };
 // Requests outside an attached Present-observed session are rejected.
 extern "C" FC4_API HRESULT WINAPI FC4RequestFpsOverlayMode(UINT mode) noexcept;
+// Conditional update of the requested mode, atomic with respect to other writers.
+// ERROR_REVISION_MISMATCH means no write. Does not establish session identity or
+// detect ABA; host must close menu before stopping/replacing its runtime.
+extern "C" FC4_API HRESULT WINAPI FC4CompareRequestFpsOverlayMode(UINT expected,UINT desired) noexcept;
 // Last eligible Present only; may be stale if the chain/thread becomes ineligible.
 // Does not guarantee display visibility. No D3D calls on the querying thread.
 extern "C" FC4_API HRESULT WINAPI FC4ReadFpsOverlayState(FC4FpsOverlayState*) noexcept;

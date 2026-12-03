@@ -1,16 +1,19 @@
 #include "fps_menu_session.hpp"
 using Session=fc4native::FpsMenuSession;
 using R=Session::Result;
-struct Fake {std::uint32_t mode{};unsigned reads{},writes{};bool failRead{},failWrite{};};
+struct Fake {std::uint32_t mode{};unsigned reads{},writes{};bool failRead{},failWrite{},raceWrite{};};
 static bool read(void* p,std::uint32_t& mode) noexcept {
     auto& f=*static_cast<Fake*>(p);++f.reads;
     if(f.failRead)return false;
     mode=f.mode;return true;
 }
-static bool request(void* p,std::uint32_t mode) noexcept {
-    auto& f=*static_cast<Fake*>(p);++f.writes;
-    if(f.failWrite)return false;
-    f.mode=mode;return true;
+static R request(void* p,std::uint32_t expected,std::uint32_t mode) noexcept {
+    auto& f=*static_cast<Fake*>(p);
+    if(f.raceWrite)f.mode=mode; // external write just before compare
+    if(f.mode!=expected)return R::stale;
+    ++f.writes;
+    if(f.failWrite)return R::backendFailure;
+    f.mode=mode;return R::ok;
 }
 int main(){
     Fake f;Session s;Session::View view{};
@@ -36,6 +39,10 @@ int main(){
     if(s.change(map.index,map.fpsValue)!=R::ok)return 8;
     f.mode=1;
     if(s.apply("4294967295;4294967295,")!=R::stale||f.writes)return 9;
+    f.mode=0;f.raceWrite=true;
+    if(s.apply("4294967295;4294967295,")!=R::stale||f.writes||
+       s.view(view)!=R::ok||!view.dirty)return 16;
+    f.raceWrite=false;
     f.mode=0;f.failRead=true;
     if(s.apply("4294967295;4294967295,")!=R::backendFailure||f.writes)return 10;
     f.failRead=false;f.failWrite=true;

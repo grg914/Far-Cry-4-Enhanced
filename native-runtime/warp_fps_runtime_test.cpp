@@ -12,8 +12,12 @@ static bool readMenuFps(void*,std::uint32_t& mode) noexcept {
     if(FC4ReadFpsOverlayState(&state)!=S_OK)return false;
     mode=state.requestedMode;return true;
 }
-static bool requestMenuFps(void*,std::uint32_t mode) noexcept {
-    return FC4RequestFpsOverlayMode(mode)==S_OK;
+static fc4native::FpsMenuSession::Result requestMenuFps(void*,std::uint32_t expected,std::uint32_t mode) noexcept {
+    using R=fc4native::FpsMenuSession::Result;
+    const auto hr=FC4CompareRequestFpsOverlayMode(expected,mode);
+    if(hr==S_OK)return R::ok;
+    if(hr==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH))return R::stale;
+    return R::backendFailure;
 }
 int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool minimal){
     FC4FpsOverlayState state{};
@@ -54,7 +58,10 @@ int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool m
     if(!request||FC4ReadFpsOverlayState(&state)!=S_OK||
        state.requestedMode!=FC4FpsOnly||state.lastProcessedMode!=FC4FpsOff||
        state.lastDrawAndPresent!=E_PENDING)return 8;
-    if(FC4RequestFpsOverlayMode(3)!=E_INVALIDARG)return 9;
+    if(FC4RequestFpsOverlayMode(3)!=E_INVALIDARG||
+       FC4CompareRequestFpsOverlayMode(3,0)!=E_INVALIDARG||
+       FC4CompareRequestFpsOverlayMode(FC4FpsOff,FC4FpsDiagnosticFrameTime)!=HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)||
+       FC4ReadFpsOverlayState(&state)!=S_OK||state.requestedMode!=FC4FpsOnly)return 9;
     if(chain->Present(0,DXGI_PRESENT_TEST)!=S_OK||
        FC4ReadFpsOverlayState(&state)!=S_OK||state.lastDrawAndPresent!=E_PENDING)return 10;
     if(chain->Present(0,0)!=S_OK||FC4ReadFpsOverlayState(&state)!=S_OK||
@@ -88,7 +95,8 @@ int main(int argc,char** argv){
     if(!FC4Stop())return 15;
     FC4FpsOverlayState state{};
     if(FC4ReadFpsOverlayState(&state)!=E_UNEXPECTED||
-       FC4RequestFpsOverlayMode(FC4FpsOnly)!=E_UNEXPECTED)return 16;
+       FC4RequestFpsOverlayMode(FC4FpsOnly)!=E_UNEXPECTED||
+       FC4CompareRequestFpsOverlayMode(FC4FpsOff,FC4FpsOnly)!=E_UNEXPECTED)return 16;
     // After minimal stop, the complete diagnostic session must still attach.
     if(!result&&minimal){
         if(!FC4Start(d.Get(),c.Get(),discard))return 22;

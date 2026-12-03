@@ -152,3 +152,12 @@ connects the controller on the UI thread to the real FC4RequestFpsOverlayMode
 and checks the next eligible Present. No native receiver registration,
 proprietary data modifications, persistent config or atomic cross-writer CAS.
 Host must serialize preference writers; native FPS API itself is unchanged.
+
+Follow-up: FC4CompareRequestFpsOverlayMode(expected,desired) is now an
+atomic conditional preference update under the existing lifecycle mutex.
+FpsMenuSession calls it instead of the unconditional setter after checking
+its baseline, closing the check/write race with a concurrent FPS writer.
+Mismatch keeps pending changes and does not overwrite the newer request.
+Tests cover simulated intervening write, actual mismatch and stopped runtime.
+Mode comparison does not identify a lifetime or detect ABA; the host must
+still close the menu before teardown/replacement and serialize controller calls.
