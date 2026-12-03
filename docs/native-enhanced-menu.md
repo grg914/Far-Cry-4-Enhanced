@@ -64,3 +64,16 @@ Environment launch modes are retained. WARP integration regression exercises
 cross-thread request and real Present; original pixel coverage test unchanged.
 Native Options binding, persistence, HDR overlay and true PC latency still
 require implementation. Do not expose diagnostic mode 2 as PC latency.
+
+## Minimal presentation-only runtime
+`FC4StartPresentationOnly(device, immediateContext, primaryChain)` provides
+a controlled-host alternative to the diagnostic session: installs one legacy
+Present hook, no factory/shader/draw/dispatch interception, no SHA provider,
+no capture or render discovery. Explicit same-thread context and Present
+ownership is a prerequisite; a foreign-thread Present of this chain
+invalidates overlay eligibility. Start Off, apply existing live FPS API.
+Stop quiescently before replacing the chain. Existing diagnostic mode and
+tests remain separate. This is not the actual Dunia startup/menu connection
+and cannot yet supply DLSS or Reflex evidence. WARP test verifies mode
+transitions, rejected diagnostic calls, uncounted shader creation and
+diagnostic reattachment after stopping.

@@ -50,6 +50,13 @@ using FC4Sink = void (WINAPI*)(const FC4Observation*) noexcept;
 // Explicit host only: call on the render thread, before creating shaders, while
 // all D3D calls are quiescent. No automatic injection or loader-lock work.
 extern "C" FC4_API BOOL WINAPI FC4Start(ID3D11Device*, ID3D11DeviceContext*, FC4Sink) noexcept;
+// Minimal explicit-host path: install only legacy Present for the supplied
+// primary swapchain, already created, before use. FPS starts Off. The host
+// guarantees all context work and Present on this same owner thread and
+// quiescent start/stop. No automatic game attachment, discovery, migration,
+// shader/draw hooks, diagnostic evidence, or Streamline integration.
+// Stop before replacing the chain; same-chain resize remains supported.
+extern "C" FC4_API BOOL WINAPI FC4StartPresentationOnly(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*) noexcept;
 // Same quiescent render thread; on failure retain module and retry. Do not unload.
 extern "C" FC4_API BOOL WINAPI FC4Stop() noexcept;
 // Live preference on an already attached, Present-observed host. Either UI

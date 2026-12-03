@@ -1,15 +1,33 @@
 #include "native_hooks.hpp"
 #include <wrl/client.h>
 #include <thread>
+#include <d3dcompiler.h>
+#include <cstring>
 using Microsoft::WRL::ComPtr;
 void WINAPI discard(const FC4Observation*) noexcept {}
 void WINAPI afterPresent() noexcept {}
-int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain){
+int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool minimal){
     FC4FpsOverlayState state{};
     if(FC4RequestFpsOverlayMode(FC4FpsOnly)!=E_UNEXPECTED)return 3;
-    if(!FC4Start(d,c,discard))return 4;
-    if(FC4RequestFpsOverlayMode(FC4FpsOnly)!=E_UNEXPECTED)return 5;
-    if(!FC4EnablePresentObserver(afterPresent)||!FC4AdoptSwapChain(chain)||!FC4PresentWatching())return 6;
+    if(minimal){
+        if(FC4StartPresentationOnly(d,c,nullptr))return 17;
+        if(!FC4StartPresentationOnly(d,c,chain)||!FC4PresentWatching())return 4;
+        if(FC4Start(d,c,discard)||FC4EnablePresentObserver(afterPresent)||
+           FC4EnableRenderDiscovery()||FC4SetObservationEnabled(TRUE)||
+           FC4ArmCamera()!=E_INVALIDARG||FC4ArmConstants()!=E_INVALIDARG)return 18;
+        FC4ShaderStats stats{};
+        if(FC4ReadShaderStats(&stats))return 19;
+        const char shader[]="float4 main():SV_Target{return float4(1,0,0,1);}";
+        ComPtr<ID3DBlob> bytes;ComPtr<ID3D11PixelShader> ps;
+        if(FAILED(D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,bytes.GetAddressOf(),nullptr))||
+           FAILED(d->CreatePixelShader(bytes->GetBufferPointer(),bytes->GetBufferSize(),nullptr,ps.GetAddressOf())))return 20;
+        c->PSSetShader(ps.Get(),nullptr,0);
+        if(FC4CreatedShaders()!=0)return 21;
+    }else{
+        if(!FC4Start(d,c,discard))return 4;
+        if(FC4RequestFpsOverlayMode(FC4FpsOnly)!=E_UNEXPECTED)return 5;
+        if(!FC4EnablePresentObserver(afterPresent)||!FC4AdoptSwapChain(chain)||!FC4PresentWatching())return 6;
+    }
     if(FC4ReadFpsOverlayState(&state)!=S_OK||state.requestedMode!=FC4FpsOff||
        state.lastDrawAndPresent!=E_PENDING)return 7;
     HRESULT request=E_FAIL;
@@ -34,7 +52,8 @@ int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain){
        state.lastProcessedMode!=FC4FpsOnly||state.lastDrawAndPresent!=S_OK)return 14;
     return 0;
 }
-int main(){
+int main(int argc,char** argv){
+    const bool minimal=argc>1&&std::strcmp(argv[1],"minimal")==0;
     SetEnvironmentVariableW(L"FC4_ENHANCED_FPS",nullptr);
     HWND window=CreateWindowExW(0,L"STATIC",L"FC4 FPS runtime setting",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
         0,0,400,280,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -46,12 +65,19 @@ int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;ComPtr<IDXGISwapChain> chain;
     if(FAILED(D3D11CreateDeviceAndSwapChain(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
         D3D11_SDK_VERSION,&desc,chain.GetAddressOf(),d.GetAddressOf(),nullptr,c.GetAddressOf())))return 2;
-    const int result=exercise(d.Get(),c.Get(),chain.Get());
+    const int result=exercise(d.Get(),c.Get(),chain.Get(),minimal);
     c->ClearState();
     if(!FC4Stop())return 15;
     FC4FpsOverlayState state{};
     if(FC4ReadFpsOverlayState(&state)!=E_UNEXPECTED||
        FC4RequestFpsOverlayMode(FC4FpsOnly)!=E_UNEXPECTED)return 16;
+    // After minimal stop, the complete diagnostic session must still attach.
+    if(!result&&minimal){
+        if(!FC4Start(d.Get(),c.Get(),discard))return 22;
+        FC4ShaderStats stats{};
+        const bool readable=FC4ReadShaderStats(&stats)!=FALSE;
+        if(!FC4Stop()||!readable)return 23;
+    }
     chain.Reset();DestroyWindow(window);
     return result;
 }
