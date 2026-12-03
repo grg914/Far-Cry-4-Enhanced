@@ -123,6 +123,29 @@ class CameraSamplesTests(unittest.TestCase):
             self.assertFalse(result["main_camera_verified"])
             fields[-1]="10";write()
             with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
+    def test_real_fc4_reverse_z_projection(self):
+        from analyze_camera_samples import candidate,decode_matrix,inverse_residual,rotation_lead
+        p=decode_matrix("3fc8eb740000000000000000000000000000000040329868000000000000000000000000000000003751b7c43dcccd750000000000000000bf80000000000000",3)
+        inv=decode_matrix("3f23170a000000000000000000000000000000003eb779eb0000000000000000000000000000000000000000bf8000000000000000000000411fff7d3903126f",3)
+        vr=decode_matrix("bec906b7bfc287d83bebbb11000000003e6b8fbabd3d837b4031f67d00000000b74a505e3651671e358cdd933dcccd753f76f64fbe7f9d8ebdabf3ec00000000",3)
+        h=candidate(p,[0,0,2560,1440,0,1])
+        self.assertEqual(h["view_z_sign_candidate"],-1)
+        self.assertTrue(h["reversed_z_candidate"])
+        self.assertAlmostEqual(h["near_candidate"],.1,places=6)
+        self.assertAlmostEqual(h["far_candidate"],8000,places=2)
+        self.assertTrue(h["viewport_aspect_matches"])
+        self.assertLess(inverse_residual(p,inv),1e-6)
+        self.assertTrue(rotation_lead(inv,vr,"row_vector")["rotation_only_consistent"])
+        vr[3][0]=1
+        self.assertFalse(rotation_lead(inv,vr,"row_vector")["rotation_only_consistent"])
+    def test_negative_z_forward_and_offset(self):
+        from analyze_camera_samples import candidate
+        p=[[1.125,0,0,0],[0,2,0,0],[.00625,0,-100/99,-1],[0,0,-100/99,0]]
+        h=candidate(p,[0,0,160,90,0,1])
+        self.assertFalse(h["reversed_z_candidate"])
+        self.assertAlmostEqual(h["near_candidate"],1)
+        self.assertAlmostEqual(h["far_candidate"],100)
+        self.assertAlmostEqual(h["center_offset_pixels_candidate"][0],-.5)
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))

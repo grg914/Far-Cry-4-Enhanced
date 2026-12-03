@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "zip_sha256": "c52557b189d21b47ff08746278924180fe42535f27dc8014503782df9e7eb8d2",
+  "library_path": "/FC4_v051_focused_e3241ff2.zip",
+  "library_file_id": "libfile_b8d6cae1a690819197ab5fa6649bd039",
+  "profile_restored": true,
+  "cleanup": "complete",
+  "aa": 0,
+  "internal": [
+    2560,
+    1440
+  ],
+  "output": [
+    3840,
+    2160
+  ],
+  "observations": 32,
+  "exact_observations": 28,
+  "spatial_preview": {
+    "requested": true,
+    "enabled": true,
+    "armed": true,
+    "drawn": 28,
+    "producer_accepted": 28,
+    "blit_seen": 84,
+    "provenance_rejected": 56,
+    "init_failed": 0,
+    "visual_confirmed": true,
+    "user_observation": "bands visible a few seconds, then normal"
+  },
+  "camera_stats": {
+    "registered": 412,
+    "inspected": 10040,
+    "matched": 9825,
+    "depth_rejected": 9817,
+    "viewport_rejected": 0,
+    "buffer_rejected": 0,
+    "samples": 8
+  },
+  "camera": {
+    "ready": 8,
+    "depth_identity_links": 8,
+    "distinct_intervals": 4,
+    "consecutive_transitions": 3,
+    "previous_viewrot_equals_prior_current": true,
+    "viewport": [
+      2560,
+      1440
+    ],
+    "viewport_count": 5,
+    "viewport_selection": 1,
+    "used_mask": 12,
+    "allocation": 960,
+    "layout": 928,
+    "depth_base_format": 19,
+    "depth_samples": 1,
+    "shader_sha256": [
+      "79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586",
+      "196845743eaf42c213bb7811b97f8a67c6ac9438b6b3d68ed35807792804ebe0"
+    ],
+    "depth_consumer_ordinals": [
+      11921956,
+      11927510,
+      11933058,
+      11938285
+    ],
+    "projection_words": "3fc8eb740000000000000000000000000000000040329868000000000000000000000000000000003751b7c43dcccd750000000000000000bf80000000000000",
+    "inverse_words": "3f23170a000000000000000000000000000000003eb779eb0000000000000000000000000000000000000000bf8000000000000000000000411fff7d3903126f",
+    "first_viewrot_words": "bec906b7bfc287d83bebbb11000000003e6b8fbabd3d837b4031f67d00000000b74a505e3651671e358cdd933dcccd753f76f64fbe7f9d8ebdabf3ec00000000",
+    "near_candidate": 0.10000000317191407,
+    "far_candidate": 7999.999757859173,
+    "vertical_fov_deg_candidate": 39.43048683228793,
+    "aspect_candidate": 1.7777779127905757,
+    "view_z_sign_candidate": -1,
+    "reversed_z_candidate": true,
+    "inverse_residual": 3.867802433887846e-8,
+    "rotation_max_orthonormal_error": 2.05318295476431e-7,
+    "projection_center_offset_pixels": [
+      0,
+      0
+    ],
+    "jitter_verified": false,
+    "full_camera_translation_verified": false
+  },
+  "motion_matrix_sample": {
+    "state": 3,
+    "command_ordinal": 11921956,
+    "buffer_bytes": 128,
+    "sha256": "886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7",
+    "matrix_hex": "feff7f3f78ee36b81bf39ebbf0164cb99f1f1139f8ff7f3f61b2c1be7b10a73a2b22bbb1e6b642324eff7f3f00000aaf7a6ee43980af6dbaa9cf593f5400803f",
+    "rotation_only_reprojection_matches": false
+  },
+  "activation_allowed": false
+}

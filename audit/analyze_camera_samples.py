@@ -37,12 +37,14 @@ def finite(s):
 def transpose(m):
     return [list(x) for x in zip(*m)]
 def candidate(m,viewport):
-    # Positive-view-Z, clip.w=Z, finite perspective. No inference of matrix use.
+    # Finite perspective with clip.w=+Z or -Z. No inference of matrix use.
     if not all(math.isfinite(v) for row in m for v in row):
         return None
-    if any(abs(m[i][j])>1e-6 for i,j in ((0,1),(0,2),(0,3),(1,0),(1,2),(1,3),(3,0),(3,1),(3,3))) or abs(m[2][3]-1)>1e-6:
+    if any(abs(m[i][j])>1e-6 for i,j in ((0,1),(0,2),(0,3),(1,0),(1,2),(1,3),(3,0),(3,1),(3,3))) or abs(abs(m[2][3])-1)>1e-6:
         return None
-    sx,sy,A,B=m[0][0],m[1][1],m[2][2],m[3][2]
+    sx,sy,rawA,B=m[0][0],m[1][1],m[2][2],m[3][2]
+    sign=1 if m[2][3]>0 else -1
+    A=sign*rawA # view distance is positive, clip.w=distance
     if sx<=0 or sy<=0:return None
     if A>1 and B<0:
         n=-B/A;f=-B/(A-1);reverse=False
@@ -52,9 +54,23 @@ def candidate(m,viewport):
     if not 1e-6<=n<f<=1e9:return None
     return {"near_candidate":n,"far_candidate":f,"reversed_z_candidate":reverse,
             "vertical_fov_rad_candidate":2*math.atan(1/sy),"aspect_candidate":sy/sx,
-            "center_offset_pixels_candidate":[m[2][0]*viewport[2]/2,-m[2][1]*viewport[3]/2],
+            "view_z_sign_candidate":sign,
+            "center_offset_pixels_candidate":[sign*m[2][0]*viewport[2]/2,-sign*m[2][1]*viewport[3]/2],
             "viewport_aspect_matches":abs((sy/sx)/(viewport[2]/viewport[3])-1)<=.01,
             "projection_coefficients":[sx,sy,A,B]}
+
+def rotation_lead(inverse,viewrot,orientation):
+    # Reflection storage has already been decoded. Normalize to row vectors.
+    # A rotation-only candidate must have an affine homogeneous row/column,
+    # orthonormal axes and positive determinant. No position is inferred.
+    if orientation=="column_vector":inverse,viewrot=transpose(inverse),transpose(viewrot)
+    if not all(math.isfinite(v) and abs(v)<=1e12 for m in (inverse,viewrot) for row in m for v in row):return None
+    q=[[sum(viewrot[i][k]*inverse[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+    affine=max([abs(q[i][3]) for i in range(3)]+[abs(q[3][i]) for i in range(3)]+[abs(q[3][3]-1)])
+    a,b,c=q[:3]
+    det=a[0]*(b[1]*c[2]-b[2]*c[1])-a[1]*(b[0]*c[2]-b[2]*c[0])+a[2]*(b[0]*c[1]-b[1]*c[0])
+    err=max(abs(sum(q[i][k]*q[j][k] for k in range(3))-(i==j)) for i in range(3) for j in range(3))
+    return {"affine_error":affine,"orthonormal_error":err,"determinant":det,"rotation_only_consistent":max(affine,err,abs(det-1))<=1e-4,"camera_position_verified":False}
 def geometry_links(rows,frames):
     """Join submitted draws only by observed interval, order and extent.
     Equal geometry is not evidence that two passes use the same camera."""
@@ -143,6 +159,9 @@ def analyze_camera_inventory(path,analysis):
                 result=candidate(m,vp)
                 if result is not None:hypotheses.append({"orientation":orientation,**result})
         residual=inverse_residual(matrix,decoded["inverse_projection"]) if matrix is not None and "inverse_projection" in decoded else None
+        for h in hypotheses:
+            if residual is not None and residual<=1e-4 and 'view_rotation_projection' in decoded:
+                h['rotation_lead']=rotation_lead(decoded['inverse_projection'],decoded['view_rotation_projection'],h['orientation'])
         matrices.append(decoded)
         rows.append({"sha256":sha,"command_ordinal":ordinal,"interval":interval,
                      "slot":slot,"offset":offset,"storage":storage,"buffer_bytes":size,
@@ -159,7 +178,7 @@ def analyze_camera_inventory(path,analysis):
             if a["interval"]==b["interval"] or a.get("viewport_selection",0)!=0 or b.get("viewport_selection",0)!=0 or any(a[k]!=b[k] for k in ("sha256","slot","offset","storage","viewport")):continue
             for x in a["projection_candidates"]:
                 for y in b["projection_candidates"]:
-                    if x["orientation"]!=y["orientation"] or not x["viewport_aspect_matches"] or not y["viewport_aspect_matches"]:continue
+                    if x["orientation"]!=y["orientation"] or x["view_z_sign_candidate"]!=y["view_z_sign_candidate"] or not x["viewport_aspect_matches"] or not y["viewport_aspect_matches"]:continue
                     if not all(math.isclose(u,v,rel_tol=1e-5,abs_tol=1e-8) for u,v in zip(x["projection_coefficients"],y["projection_coefficients"])):continue
                     delta=[v-u for u,v in zip(x["center_offset_pixels_candidate"],y["center_offset_pixels_candidate"])]
                     if 1e-4<max(map(abs,delta))<=1.0001:
