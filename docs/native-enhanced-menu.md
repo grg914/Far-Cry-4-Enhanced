@@ -385,3 +385,23 @@ No actual Python invocation on the original private movies was performed
 here. Structural evidence is not an engine execution or native binding.
 The remaining decisive gap is the actual game UI host and native receiver;
 no additional on-disk string scan or speculative game ID is justified.
+
+## Native navigation boundary and camera FOV candidate (CI163 green)
+Original mainroot CMainRoot.requestPageChange dispatches a native Send;
+SetPageToLoad receives feu, parentID, stateMask and menuIndex from the host.
+MainMenu top/sub items are populated via providers; CSystemicMenu initializes
+native event/provider wiring. The verified class append is not registration.
+Public FC4Hook API v3 at commit 1587cbb3b771ba9a2da4a6bfd97a281a177c7184
+has script/render callbacks and no dedicated Scaleform receiver API. Its
+public source corroborates CAPI_Player.SetPlayerFOV and SetPlayerNearFOV
+(player, degrees, blendSeconds, enabled) and GetLocalPlayerId. No dependency
+on FC4Hook or its F8 UI is introduced. New original Lua 5.1 adapter
+EnhancedFovNative.lua calls these functions only when a controlled host
+attests safe offline local camera context, epoch and exclusive ownership.
+Limits world 50..150 degrees and weapon 75..120 degrees (project policy,
+not an engine limit); no conversion of existing profile factor percentage.
+Explicit release uses 0,false only for owned requests, stale context refuses;
+no auto-reassert, no guessed native addresses. Request success means no Lua
+exception or explicit false, not effective camera verification. No native
+binding, actual game call, ADS/cutscene behavior or installation validated.
+Fixture runs stock Lua 5.1, not Dunia's VM. See audit/native-navigation-fov-evidence.json.

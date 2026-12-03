@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "scope": "Public source corroboration and private original AVM1 static navigation analysis. No native address or verified game invocation.",
+  "ci163": {
+    "run": 47049549507,
+    "result": "5/5"
+  },
+  "public_source": {
+    "repo": "PropertyNotYours/FC4Hook",
+    "commit": "1587cbb3b771ba9a2da4a6bfd97a281a177c7184",
+    "references": [
+      {
+        "path": "include/fc4hook.h",
+        "observation": "Public API v3 exposes script/render callbacks, Lua, file IDs, generic hook primitives; no dedicated Scaleform movie registration or native UI callback."
+      },
+      {
+        "path": "src/page_cheats.cpp",
+        "lines": [
+          196,
+          209
+        ],
+        "observation": "World/near FOV UI uses CAPI_Player setters. External F8 menu is not accepted as final UI."
+      },
+      {
+        "path": "dist/fc4hook/scripts/autorun/46_cheats_world.lua",
+        "lines": [
+          1,
+          3,
+          44,
+          75
+        ],
+        "observation": "SetPlayerFOV(player,degrees,blendSeconds,true); release with 0,false. SetPlayerNearFOV same shape. Getter unit heuristic not adopted."
+      },
+      {
+        "path": "dist/fc4hook/scripts/autorun/00_core.lua",
+        "observation": "GetLocalPlayerId via pcall."
+      }
+    ]
+  },
+  "private_navigation": {
+    "root_systemic": {
+      "constructor": "SystemicMenu.CSystemicMenu",
+      "root_new_method": 92,
+      "onPageInit": 119025,
+      "menu_loaded_send": 120208
+    },
+    "root_mainroot": {
+      "constructor": "MainRoot.CMainRoot",
+      "root_new_method": 84,
+      "requestPageChange": 3266,
+      "send": 3367,
+      "onPageArtLoaded": 3398,
+      "onPageCodeLoaded": 3646,
+      "setPageToLoad": 4784,
+      "args": [
+        "feu",
+        "parentID",
+        "stateMask",
+        "menuIndex"
+      ]
+    },
+    "mainmenu": {
+      "constructor": "MainMenu.CMainMenuPage",
+      "root_new_method": 88,
+      "onPageInit": 35075,
+      "top_items_update": 36012,
+      "sub_items_update": 38049,
+      "activate": 40073,
+      "activate_send": 40545
+    }
+  },
+  "limits": [
+    "Navigation data is supplied by engine and native Send; neither a class export nor an appended class establishes new menu registration.",
+    "External SDK does not supply a verified GFx receiver; no addresses inferred.",
+    "Native FOV call signature is independently corroborated by community source only, not validated on user's FC64.dll. No degree-axis, cutscene or ADS behavior asserted.",
+    "No third-party implementation copied or dependency bundled."
+  ]
+}
