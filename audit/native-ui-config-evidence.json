@@ -1,0 +1,479 @@
+{
+  "schema": 1,
+  "source": "User FC4-ui-config.txt; stored bytes verified SHA256 with independent JS implementation, LZO1X exact input consumption and exact decoded length, decoded hashes calculated; XML structural token inventory; not full original DAT hash verification.",
+  "archives": {
+    "common": {
+      "fat_sha256": "d735442e3917dc81238bc5b697510c3001e787ff18d1918c2004fef0c04cbe8a",
+      "dat_bytes": 128095667,
+      "dat_sha256_verified": false
+    },
+    "patch": {
+      "fat_sha256": "64f00103c2c0f449c695f9201ab43788bffcd01b47b95ac15be2d97092599cc1",
+      "dat_bytes": 1914532690,
+      "dat_sha256_verified": false
+    }
+  },
+  "records": [
+    {
+      "archive": "common",
+      "key": "7b62d5405245ab32",
+      "path": "ui\\fire_depload.xml",
+      "offset": 50299654,
+      "flags": 2161185,
+      "stored_bytes": 65923,
+      "stored_sha256": "b656e649dade82b67e4e9198f4d9caaae40845443fb3ba3b24ff8b1c1e3225fa",
+      "stored_sha256_verified": true,
+      "decoded_bytes": 540296,
+      "decoded_sha256": "956b15f8a54c97d8d5eaa3115ac589ef89f1d1dab50da0912318efcf4b7625b9",
+      "root_entries": 302,
+      "target_entries": [
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\mainmenu\\xfl\\mainmenu\\m_mainmenu_asset.feu",
+          "child_counts": {
+            "CSoundResource": 2,
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 14,
+            "CFireAliasUIResource": 1,
+            "CFireUIResource": 1
+          },
+          "ui_children": [
+            {
+              "tag": "CFireAliasUIResource",
+              "path": "ui\\common\\lib.feu"
+            },
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\singleplayer\\library\\h_oasisassetlib.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\mainmenu\\xfl\\mainmenu\\m_mainmenu_code.feu",
+          "child_counts": {},
+          "ui_children": []
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\mainmenu\\xfl\\mainroot\\m_mainroot_assets.feu",
+          "child_counts": {
+            "CSoundResource": 10,
+            "CFireUIResource": 1,
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 4,
+            "CFireAliasUIResource": 1
+          },
+          "ui_children": [
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\buttonlib.feu"
+            },
+            {
+              "tag": "CFireAliasUIResource",
+              "path": "ui\\common\\lib.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\mainmenu\\xfl\\mainroot\\m_mainroot_code.feu",
+          "child_counts": {},
+          "ui_children": []
+        },
+        {
+          "tag": "CFireAliasUIResource",
+          "path": "ui\\singleplayer\\menu\\gameplaymenu\\m_gameplaymenu_assets.feu",
+          "child_counts": {
+            "CSoundResource": 1,
+            "CFireUIResource": 2,
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 12,
+            "CFireAliasUIResource": 1,
+            "CFireUiBlobResource": 3
+          },
+          "ui_children": [
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\buttonlib.feu"
+            },
+            {
+              "tag": "CFireAliasUIResource",
+              "path": "ui\\common\\lib.feu"
+            },
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\platform\\m_powderbg.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\singleplayer\\menu\\gameplaymenu\\m_gameplaymenu_code.feu",
+          "child_counts": {},
+          "ui_children": []
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\singleplayer\\menu\\mainmenu\\m_logoubi.feu",
+          "child_counts": {
+            "CFireTextureResource": 1
+          },
+          "ui_children": []
+        },
+        {
+          "tag": "CFireAliasUIResource",
+          "path": "ui\\singleplayer\\menu\\pauseroot\\m_pauseroot_assets.feu",
+          "child_counts": {
+            "CSoundResource": 8,
+            "CFireUIResource": 2,
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 10,
+            "CFireAliasUIResource": 1,
+            "CFireUiBlobResource": 2
+          },
+          "ui_children": [
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\buttonlib.feu"
+            },
+            {
+              "tag": "CFireAliasUIResource",
+              "path": "ui\\common\\lib.feu"
+            },
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\singleplayer\\library\\h_oasisassetlib.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\singleplayer\\menu\\systemicmenu\\m_remoteplaypopup.feu",
+          "child_counts": {
+            "CFireUIResource": 1,
+            "CFireTextureResource": 2
+          },
+          "ui_children": [
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\buttonlib.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireAliasUIResource",
+          "path": "ui\\singleplayer\\menu\\systemicmenu\\m_systemicmenu_assets.feu",
+          "child_counts": {
+            "CSoundResource": 1,
+            "CFireUIResource": 3,
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 64,
+            "CFireAliasUIResource": 1
+          },
+          "ui_children": [
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\buttonlib.feu"
+            },
+            {
+              "tag": "CFireAliasUIResource",
+              "path": "ui\\common\\lib.feu"
+            },
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\lib_pc.feu"
+            },
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\sidepanellib.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\singleplayer\\menu\\systemicmenu\\m_systemicmenu_code.feu",
+          "child_counts": {},
+          "ui_children": []
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\singleplayer\\menu\\systemicmenu\\m_systemicpopup.feu",
+          "child_counts": {
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 7
+          },
+          "ui_children": []
+        }
+      ],
+      "tag_counts": {
+        "root": 1,
+        "CFireUIResource": 420,
+        "CFireTextureResource": 3649,
+        "CFireUiBlobResource": 158,
+        "CFireUiFontResource": 346,
+        "CFireAliasUIResource": 80,
+        "CSoundResource": 205,
+        "CBinkResource": 7,
+        "CXmlResource": 3
+      },
+      "registration_verified": false
+    },
+    {
+      "archive": "common",
+      "key": "aa5f9e6f319495b5",
+      "path": "ui\\controls\\actionmapkeyservicemapping.xml",
+      "offset": 50297916,
+      "flags": 7849,
+      "stored_bytes": 446,
+      "stored_sha256": "7e1881cb9b5934ae0d57fc1e50d515991eb649b178610f1e3470dcb8006de7ef",
+      "stored_sha256_verified": true,
+      "decoded_bytes": 1962,
+      "decoded_sha256": "74ecfff44f6f618adb63d9bdceb2a226c9f44f3ee4eef2727a53eb3d0d42d27c",
+      "active_tags": {
+        "ActionMapKeyServiceMapping": 1,
+        "Mapping": 22,
+        "AdditionalMapping": 8
+      },
+      "ads_multiplier_found": false
+    },
+    {
+      "archive": "common",
+      "key": "c924a34db394a2c9",
+      "path": "ui\\defaultusercontrols.xml",
+      "offset": 50298362,
+      "flags": 29877,
+      "stored_bytes": 1292,
+      "stored_sha256": "05512968dafb5446184e23a71e6d1c7e655197e603d724d0d3ee95f1862fed3b",
+      "stored_sha256_verified": true,
+      "decoded_bytes": 7469,
+      "decoded_sha256": "c35e7e1d15428022ee6b6121cbd4b2aedf088f6417e6ac94c813c6d992ffb595",
+      "active_tags": {
+        "Root": 1,
+        "Category": 3,
+        "Control": 38
+      },
+      "ads_multiplier_found": false
+    },
+    {
+      "archive": "patch",
+      "key": "7b62d5405245ab32",
+      "path": "ui\\fire_depload.xml",
+      "offset": 1863794376,
+      "flags": 2543577,
+      "stored_bytes": 77828,
+      "stored_sha256": "89430e5f285fcc1abaeff18a83e182bde1455d0b6e1b889ba304855cf0f816b4",
+      "stored_sha256_verified": true,
+      "decoded_bytes": 635894,
+      "decoded_sha256": "78c102f660ba9148acdbe29d0c0220cfbfc233a621ac3f2029d22d46b06390fd",
+      "root_entries": 308,
+      "target_entries": [
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\mainmenu\\xfl\\mainmenu\\m_mainmenu_asset.feu",
+          "child_counts": {
+            "CSoundResource": 2,
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 13,
+            "CFireAliasUIResource": 1,
+            "CFireUIResource": 1,
+            "CFireUiBlobResource": 1
+          },
+          "ui_children": [
+            {
+              "tag": "CFireAliasUIResource",
+              "path": "ui\\common\\lib.feu"
+            },
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\singleplayer\\library\\h_oasisassetlib.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\mainmenu\\xfl\\mainmenu\\m_mainmenu_code.feu",
+          "child_counts": {},
+          "ui_children": []
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\mainmenu\\xfl\\mainroot\\m_mainroot_assets.feu",
+          "child_counts": {
+            "CSoundResource": 10,
+            "CFireUIResource": 1,
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 4,
+            "CFireAliasUIResource": 1
+          },
+          "ui_children": [
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\buttonlib.feu"
+            },
+            {
+              "tag": "CFireAliasUIResource",
+              "path": "ui\\common\\lib.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\mainmenu\\xfl\\mainroot\\m_mainroot_code.feu",
+          "child_counts": {},
+          "ui_children": []
+        },
+        {
+          "tag": "CFireAliasUIResource",
+          "path": "ui\\singleplayer\\menu\\gameplaymenu\\m_gameplaymenu_assets.feu",
+          "child_counts": {
+            "CSoundResource": 2,
+            "CFireUIResource": 3,
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 9,
+            "CFireAliasUIResource": 1,
+            "CFireUiBlobResource": 2
+          },
+          "ui_children": [
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\buttonlib.feu"
+            },
+            {
+              "tag": "CFireAliasUIResource",
+              "path": "ui\\common\\lib.feu"
+            },
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\lib_pc.feu"
+            },
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\platform\\m_powderbg.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\singleplayer\\menu\\gameplaymenu\\m_gameplaymenu_code.feu",
+          "child_counts": {},
+          "ui_children": []
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\singleplayer\\menu\\mainmenu\\m_logoubi.feu",
+          "child_counts": {
+            "CFireTextureResource": 1
+          },
+          "ui_children": []
+        },
+        {
+          "tag": "CFireAliasUIResource",
+          "path": "ui\\singleplayer\\menu\\pauseroot\\m_pauseroot_assets.feu",
+          "child_counts": {
+            "CSoundResource": 8,
+            "CFireUIResource": 2,
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 10,
+            "CFireAliasUIResource": 1,
+            "CFireUiBlobResource": 2
+          },
+          "ui_children": [
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\buttonlib.feu"
+            },
+            {
+              "tag": "CFireAliasUIResource",
+              "path": "ui\\common\\lib.feu"
+            },
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\singleplayer\\library\\h_oasisassetlib.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\singleplayer\\menu\\systemicmenu\\m_remoteplaypopup.feu",
+          "child_counts": {
+            "CFireUIResource": 1,
+            "CFireTextureResource": 2
+          },
+          "ui_children": [
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\buttonlib.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireAliasUIResource",
+          "path": "ui\\singleplayer\\menu\\systemicmenu\\m_systemicmenu_assets.feu",
+          "child_counts": {
+            "CSoundResource": 1,
+            "CFireUIResource": 3,
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 60,
+            "CFireAliasUIResource": 1
+          },
+          "ui_children": [
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\buttonlib.feu"
+            },
+            {
+              "tag": "CFireAliasUIResource",
+              "path": "ui\\common\\lib.feu"
+            },
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\lib_pc.feu"
+            },
+            {
+              "tag": "CFireUIResource",
+              "path": "ui\\common\\sidepanellib.feu"
+            }
+          ]
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\singleplayer\\menu\\systemicmenu\\m_systemicmenu_code.feu",
+          "child_counts": {},
+          "ui_children": []
+        },
+        {
+          "tag": "CFireUIResource",
+          "path": "ui\\singleplayer\\menu\\systemicmenu\\m_systemicpopup.feu",
+          "child_counts": {
+            "CFireUiFontResource": 2,
+            "CFireTextureResource": 7
+          },
+          "ui_children": []
+        }
+      ],
+      "tag_counts": {
+        "root": 1,
+        "CFireUIResource": 437,
+        "CFireTextureResource": 4624,
+        "CFireUiBlobResource": 166,
+        "CFireUiFontResource": 355,
+        "CFireAliasUIResource": 79,
+        "CSoundResource": 211,
+        "CBinkResource": 8,
+        "CXmlResource": 3
+      },
+      "registration_verified": false
+    }
+  ],
+  "findings": {
+    "crc64_ui_resource_matches": {
+      "common": 419,
+      "patch": 436
+    },
+    "manifest_dependency_only": true,
+    "native_menu_receiver_verified": false,
+    "ads_multiplier_found": false,
+    "activation_allowed": false
+  }
+}
