@@ -418,6 +418,15 @@ O main(float4 p:SV_Position){
         for(unsigned i=0;i<2;++i){
             auto* tex=i?post.luminance.Get():post.color.Get();
             D3D11_TEXTURE2D_DESC td{};tex->GetDesc(&td);
+            ComPtr<ID3D11Texture2D> resolved;
+            if(td.SampleDesc.Count>1){
+                UINT support=0;assert(SUCCEEDED(d->CheckFormatSupport(td.Format,&support)));
+                assert(support&D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE);
+                td.SampleDesc.Count=1;td.SampleDesc.Quality=0;td.BindFlags=0;
+                assert(SUCCEEDED(d->CreateTexture2D(&td,nullptr,resolved.GetAddressOf())));
+                c->ResolveSubresource(resolved.Get(),0,tex,0,td.Format);
+                tex=resolved.Get();
+            }
             td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
             ComPtr<ID3D11Texture2D> staging;assert(SUCCEEDED(d->CreateTexture2D(&td,nullptr,staging.GetAddressOf())));
             c->CopyResource(staging.Get(),tex);D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -468,8 +477,31 @@ O main(float4 p:SV_Position){
     for(UINT i=0;i<5;++i)assert(after[i].TopLeftX==five[i].TopLeftX&&after[i].TopLeftY==five[i].TopLeftY&&
         after[i].Width==five[i].Width&&after[i].Height==five[i].Height&&after[i].MinDepth==five[i].MinDepth&&after[i].MaxDepth==five[i].MaxDepth);
     checkPost(128,64);
-    setupPost();postFrame.index=3;failEval=true;
-    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==17);
+    // Preserve the downstream 2x resolve on a controlled host. These are
+    // synthetic native-style attachments, not the original game resources.
+    D3DPostFxTargets single=std::move(post);
+    auto makeMs=[&](DXGI_FORMAT format,auto& tex,auto& rtv,auto& srv){
+        UINT quality=0;assert(SUCCEEDED(d->CheckMultisampleQualityLevels(format,2,&quality))&&quality);
+        D3D11_TEXTURE2D_DESC td{};td.Width=96;td.Height=54;td.MipLevels=td.ArraySize=1;
+        td.SampleDesc.Count=2;td.Format=format;
+        td.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+        assert(SUCCEEDED(d->CreateTexture2D(&td,nullptr,tex.GetAddressOf())));
+        assert(SUCCEEDED(d->CreateRenderTargetView(tex.Get(),nullptr,rtv.GetAddressOf())));
+        assert(SUCCEEDED(d->CreateShaderResourceView(tex.Get(),nullptr,srv.GetAddressOf())));
+    };
+    makeMs(DXGI_FORMAT_B8G8R8A8_UNORM,post.color,post.colorRtv,post.colorSrv);
+    makeMs(DXGI_FORMAT_R8_UNORM,post.luminance,post.luminanceRtv,post.luminanceSrv);
+    setupPost();postFrame.index=3;
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::invalid_resources&&evaluated==16);
+    postRoute.preserveNativeMsaaVerified=true;
+    c->OMSetBlendState(nullptr,nullptr,1);
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::missing_evidence&&evaluated==16);
+    c->OMSetBlendState(nullptr,nullptr,~0u);
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::rendered&&evaluated==17);
+    checkPost(128,64);
+    setupPost();postFrame.index=4;failEval=true;
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==18);
     checkPost(0,0);failEval=false;c->ClearState();
+    post=std::move(single);
     assert(isolated.shutdown().outcome==Outcome::ready);
 }

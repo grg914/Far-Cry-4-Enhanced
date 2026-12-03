@@ -568,6 +568,10 @@ Reply D3DFrameExecutor::renderPostFx(Session& session,const D3DFrame& f,const D3
     if(!sameObject(ps.Get(),route.producer)||!fp16View(original.Get(),f.color)||!fp16View(route.reconstructed,f.output))
         return reject(Outcome::invalid_resources,"postfx shader or t0 identity");
     const auto& targets=*route.targets;
+    const UINT samples=route.preserveNativeMsaaVerified?2u:1u;
+    D3D11_TEXTURE2D_DESC nativeColorDesc{};
+    if(targets.color)targets.color->GetDesc(&nativeColorDesc);
+    const UINT quality=samples==2?nativeColorDesc.SampleDesc.Quality:0u;
     ID3D11RenderTargetView* raw[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
     ComPtr<ID3D11DepthStencilView> depth;
     context_->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,raw,depth.GetAddressOf());
@@ -581,12 +585,37 @@ Reply D3DFrameExecutor::renderPostFx(Session& session,const D3DFrame& f,const D3
         D3D11_RENDER_TARGET_VIEW_DESC vd{};v->GetDesc(&vd);
         return sameObject(owner.Get(),device_.Get())&&sameObject(resource.Get(),texture)&&
             td.Width==output.desc.Width&&td.Height==output.desc.Height&&td.MipLevels==1&&td.ArraySize==1&&
-            td.SampleDesc.Count==1&&td.SampleDesc.Quality==0&&td.Format==format&&td.Usage==D3D11_USAGE_DEFAULT&&
-            !td.CPUAccessFlags&&!td.MiscFlags&&vd.Format==format&&vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&vd.Texture2D.MipSlice==0;
+            td.SampleDesc.Count==samples&&td.SampleDesc.Quality==quality&&td.Format==format&&td.Usage==D3D11_USAGE_DEFAULT&&
+            !td.CPUAccessFlags&&!td.MiscFlags&&vd.Format==format&&
+            (samples==2?vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS:
+                vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&vd.Texture2D.MipSlice==0);
     };
     if(depth||n!=2||!attachment(views[0].Get(),targets.colorRtv.Get(),targets.color.Get(),DXGI_FORMAT_B8G8R8A8_UNORM)||
        !attachment(views[1].Get(),targets.luminanceRtv.Get(),targets.luminance.Get(),DXGI_FORMAT_R8_UNORM))
         return reject(Outcome::invalid_resources,"postfx MRT pair");
+    // A full overwrite must update both MRTs and all samples. Preserve native
+    // rasterization; reject partial/conditional writes rather than overriding OM.
+    if(samples==2){
+        ComPtr<ID3D11BlendState> blend;float factors[4]{};UINT mask=0;
+        context_->OMGetBlendState(blend.GetAddressOf(),factors,&mask);
+        if((mask&3u)!=3u)return reject(Outcome::missing_evidence,"postfx MSAA sample mask");
+        if(blend){
+            D3D11_BLEND_DESC bd{};blend->GetDesc(&bd);
+            if(bd.AlphaToCoverageEnable)return reject(Outcome::missing_evidence,"postfx MSAA alpha coverage");
+            for(UINT i=0;i<2;++i){
+                const auto& rt=bd.RenderTarget[bd.IndependentBlendEnable?i:0];
+                const UINT required=i?D3D11_COLOR_WRITE_ENABLE_RED:D3D11_COLOR_WRITE_ENABLE_ALL;
+                if(rt.BlendEnable||(rt.RenderTargetWriteMask&required)!=required)
+                    return reject(Outcome::missing_evidence,"postfx MSAA blend or write mask");
+            }
+            ComPtr<ID3D11BlendState1> blend1;
+            if(SUCCEEDED(blend.As(&blend1))){
+                D3D11_BLEND_DESC1 bd1{};blend1->GetDesc1(&bd1);
+                for(UINT i=0;i<2;++i)if(bd1.RenderTarget[bd1.IndependentBlendEnable?i:0].LogicOpEnable)
+                    return reject(Outcome::missing_evidence,"postfx MSAA logic operation");
+            }
+        }
+    }
     // Multiple bound viewports do not imply multiple rasterized regions.
     // Never guess a selected index from extent or rewrite the viewport array.
     D3D11_VIEWPORT vps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};

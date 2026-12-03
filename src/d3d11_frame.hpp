@@ -92,6 +92,11 @@ struct D3DPostFxRoute {
     // The bound VS must match and no HS/DS/GS may be active.
     ID3D11VertexShader* viewport0Vertex{};
     bool viewport0OnlyVerified{};
+    // Optional first-integration route: preserve existing native 2x BGRA8/R8
+    // MRTs and all downstream resolves/readers. Host verifies their exact role,
+    // complete overwrite and safety; no allocation interception or AA override.
+    // The default remains the original controlled single-sample route.
+    bool preserveNativeMsaaVerified{};
 };
 
 
