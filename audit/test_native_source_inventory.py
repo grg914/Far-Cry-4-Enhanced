@@ -130,6 +130,30 @@ class FeuTests(unittest.TestCase):
                     if name==r["records"][0]["member"]:data=b"X"+data[1:]
                     dst.writestr(name,data)
             with self.assertRaisesRegex(ValueError,"hash mismatch"):inspect_raw_bundle(bad,decode)
+    def test_widget_import_and_bundle(self):
+        import struct
+        from feu_menu_sources import inspect_movie,export_raw_bundle,inspect_raw_bundle,WIDGET_TARGETS
+        payload=b"UI\\Common\\SidePanelLib.feu\0\x01\x00\x01\x00\x62\x00sidePanel_REF\0"
+        tag=struct.pack("<H",(71<<6)|len(payload))+payload
+        body=b"\x08\x00\x00\x18\x01\x00"+tag+b"\0\0"
+        raw=b"UEF\x08"+struct.pack("<I",len(body)+8)+body
+        _,report=inspect_movie(raw)
+        self.assertEqual(report["imports"][0]["symbols"],[{"id":98,"name":"sidePanel_REF"}])
+        self.assertEqual(report["imports"][0]["url"],"UI\\Common\\SidePanelLib.feu")
+        broken=raw.replace(b"sidePanel_REF\0",b"sidePanel_REFX")
+        with self.assertRaisesRegex(ValueError,"unterminated import"):inspect_movie(broken)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);movie=p.joinpath(*WIDGET_TARGETS[0].split("\\"))
+            movie.parent.mkdir(parents=True);movie.write_bytes(raw)
+            out=p/"widget.zip"
+            manifest=export_raw_bundle(p,out,unpacked=True,widget_libraries=True)
+            self.assertEqual(manifest["target_set"],"widget_libraries")
+            self.assertEqual(len(manifest["records"]),1)
+            self.assertEqual(len(manifest["missing_keys"]),3)
+            with self.assertRaisesRegex(ValueError,"target set mismatch"):inspect_raw_bundle(out)
+            report,movies=inspect_raw_bundle(out,widget_libraries=True)
+            self.assertEqual(len(movies),1)
+            self.assertEqual(report["movies"][0]["imports"][0]["symbols"][0]["name"],"sidePanel_REF")
     def test_raw_bundle_failure_cleanup(self):
         from feu_menu_sources import export_raw_bundle
         with tempfile.TemporaryDirectory() as tmp:

@@ -564,5 +564,79 @@
       "DataProviderAS supports local row storage and existing thumbnail CreateList usage; no proof that an arbitrary Enhanced side panel can be installed, that local provider is equivalent to native DataOptions, or that callback registration is possible.",
       "No export named fire.utils.DataProvider implementation in the four inspected patch code movies; no ImportAssets/ImportAssets2 tags observed. Engine or another bootstrap source remains possible."
     ]
+  },
+  "widget_import_analysis": {
+    "scope": "Original patch assets, ImportAssets2 tag 71, metadata only",
+    "binding_verified": false,
+    "systemic": [
+      {
+        "offset": 35,
+        "url": "UI\\Common\\lib_PC.feu",
+        "id": 90,
+        "name": "mcTabContainer"
+      },
+      {
+        "offset": 79,
+        "url": "Ui\\Common\\ButtonLib.feu",
+        "id": 96,
+        "name": "buttonLib_REF"
+      },
+      {
+        "offset": 125,
+        "url": "UI\\Common\\lib_PC.feu",
+        "id": 97,
+        "name": "mcLibPCRef"
+      },
+      {
+        "offset": 165,
+        "url": "UI\\Common\\SidePanelLib.feu",
+        "id": 98,
+        "name": "sidePanel_REF"
+      },
+      {
+        "offset": 214,
+        "url": "UI\\Common\\lib.feu",
+        "id": 99,
+        "name": "mcLibRef"
+      }
+    ],
+    "mainroot": [
+      {
+        "offset": 35,
+        "url": "Ui\\Common\\ButtonLib.feu",
+        "id": 19,
+        "name": "buttonLib_REF"
+      },
+      {
+        "offset": 81,
+        "url": "UI\\Common\\lib.feu",
+        "id": 20,
+        "name": "mcLibRef"
+      },
+      {
+        "offset": 116,
+        "url": "UI\\Common\\lib.feu",
+        "id": 34,
+        "name": "mcLegendPCContainer"
+      }
+    ],
+    "sidepanel": {
+      "class": "__Packages.CSidePanel",
+      "list_constructor_offset": 50634,
+      "default_item_identifier": "mcButtonOptions",
+      "onListItemAdded": 53421,
+      "value_change_callback_setter": "setValueChangeFunction",
+      "setter_call_offset": 53559,
+      "activate_fields": [
+        "sWidgetType",
+        "iObjectId",
+        "bCallSave",
+        "bEnabled",
+        "sPanelType",
+        "sAction",
+        "sIndex"
+      ]
+    },
+    "limits": "Imports prove asset dependency, not working Enhanced registration. Widget libraries not in first handoff; extract only four named paths, retain archive variants."
   }
 }

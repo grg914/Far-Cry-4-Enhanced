@@ -241,3 +241,22 @@ in all file-backed sections, including executable ranges; never loads or
 unpacks the binary. Even an executable-section hit remains a heuristic.
 No hook address is accepted solely on this evidence. FC4Hook's documented
 F8 overlay is not an acceptable substitute for original Options > Enhanced.
+
+## Full on-disk scan closed; original widget libraries identified
+CI151 passed 4/4. The user's schema 3 report covers every file-backed section
+(44,515,840 bytes), same audited SHA. Only five nonterminated GFx substrings
+in .UBX2, no references, no co-reference groups. No native ABI evidence.
+Do not repeat the native string scan or infer packing/encryption. See original
+receiver evidence JSON full_scan.
+Actual patch systemic assets ImportAssets2 tags explicitly import
+UI/Common/SidePanelLib.feu (sidePanel_REF id 98), ButtonLib.feu, lib_PC.feu
+and lib.feu. Mainroot assets import ButtonLib and lib. CSidePanel creates
+mcButtonOptions via CreateList and sets setValueChangeFunction on list items.
+The four dependency movies are not in the initial 11-target handoff.
+The reader now indexes import symbols, and --widget-libraries selects only
+these four observed paths, both archive variants, with existing bounds and
+hashes. Default original menu bundle remains compatible. No movie rewriting,
+execution, receiver registration or UI claim. Use a new output name:
+    python feu_menu_sources.py "C:\\Game\\Far Cry 4\\data_win32" --widget-libraries --raw-bundle --output FC4-widget-libraries.zip
+Analyze with --widget-libraries --bundle-input. Synthetic test validates
+import parsing, malformed import rejection and target-set separation.

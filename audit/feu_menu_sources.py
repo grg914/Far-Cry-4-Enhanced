@@ -32,6 +32,19 @@ TARGETS=(
     r"ui\template\menu\m_menutemplate_assets.feu",
     r"ui\template\menu\m_menutemplate_code.feu",
 )
+# Exact imports observed in original patch menu asset movies (tag 71).
+WIDGET_TARGETS=(
+    r"ui\common\sidepanellib.feu",
+    r"ui\common\buttonlib.feu",
+    r"ui\common\lib_pc.feu",
+    r"ui\common\lib.feu",
+)
+def target_map(widget_libraries=False):
+    paths=WIDGET_TARGETS if widget_libraries else TARGETS
+    result={name_key(p):p for p in paths}
+    if len(result)!=len(paths):raise ValueError("target CRC collision")
+    return result
+
 TERMS=re.compile(rb"option|setting|graphics|video|display|pause|sensitivity|fov|externalinterface|fscommand|native|callback",re.I)
 
 def name_key(path):
@@ -61,6 +74,7 @@ def inspect_movie(raw):
     if start>len(swf):
         raise ValueError("truncated frame header")
     counts=collections.Counter()
+    imports=[]
     hits=[]
     seen=set()
     truncated=False
@@ -94,6 +108,26 @@ def inspect_movie(raw):
                 if size<4:
                     raise ValueError("truncated sprite")
                 tags(pos+4,stop,depth+1)
+            if kind in (57,71): # ImportAssets / ImportAssets2
+                q=pos
+                def string_at(q):
+                    z=swf.find(b"\0",q,stop)
+                    if z<0:raise ValueError("unterminated import name")
+                    return swf[q:z].decode("utf-8",errors="replace"),z+1
+                url,q=string_at(q)
+                if kind==71:
+                    if q+2>stop:raise ValueError("short ImportAssets2 flags")
+                    q+=2
+                if q+2>stop:raise ValueError("short import count")
+                count=struct.unpack_from("<H",swf,q)[0];q+=2
+                symbols=[]
+                for _ in range(count):
+                    if q+2>stop:raise ValueError("short import symbol")
+                    ident=struct.unpack_from("<H",swf,q)[0]
+                    name,q=string_at(q+2)
+                    symbols.append({"id":ident,"name":name})
+                if q!=stop:raise ValueError("trailing import bytes")
+                imports.append({"tag":kind,"offset":pos,"url":url,"symbols":symbols})
             if kind in (12,59,82): # action tags only, not arbitrary image bytes
                 for m in re.finditer(rb"[\x20-\x7e]{3,256}",swf[pos:stop]):
                     if not TERMS.search(m.group()):
@@ -112,6 +146,7 @@ def inspect_movie(raw):
 
     tags(start,len(swf),0)
     return swf,{"version":swf[3],"tags":dict(sorted(counts.items())),
+                "imports":imports,
                 "action_string_candidates":hits,"strings_truncated":truncated,
                 "binding_verified":False}
 
@@ -303,11 +338,9 @@ def system_lzo():
         return dest.raw
     return unpack
 
-def collect(root,unpacked=False,decode=None):
+def collect(root,unpacked=False,decode=None,widget_libraries=False):
     """Both common and patch variants are retained; no overlay precedence assumed."""
-    targets={name_key(p):p for p in TARGETS}
-    if len(targets)!=len(TARGETS):
-        raise ValueError("target CRC collision")
+    targets=target_map(widget_libraries)
     records=[]
     movies={}
     def add(archive,key,raw):
@@ -350,13 +383,13 @@ def collect(root,unpacked=False,decode=None):
     return {"schema":1,"binding_verified":False,
             "missing_keys":sorted(set(targets)-present),"movies":records},movies
 
-def export_raw_bundle(root,output,unpacked=False):
+def export_raw_bundle(root,output,unpacked=False,widget_libraries=False):
     """Small private bundle of exact on-disk records; no LZO dependency.
     Never parses/executes game movies, never writes to game data.
     """
-    targets={name_key(p):p for p in TARGETS}
+    targets=target_map(widget_libraries)
     manifest={"schema":1,"kind":"fc4-feu-raw-records","binding_verified":False,
-              "archives":{},"records":[]}
+              "archives":{},"records":[],"target_set":"widget_libraries" if widget_libraries else "menu"}
     total=0
     root=Path(root);output=Path(output)
     if not unpacked and not (root/"common.fat").is_file() and (root/"data_win32"/"common.fat").is_file():
@@ -404,9 +437,9 @@ def export_raw_bundle(root,output,unpacked=False):
             f.close();output.unlink(missing_ok=True);raise
     return manifest
 
-def inspect_raw_bundle(source,decode=None):
+def inspect_raw_bundle(source,decode=None,widget_libraries=False):
     """Read a raw bundle without extracting ZIP paths or trusting its metadata."""
-    targets={name_key(p):p for p in TARGETS}
+    targets=target_map(widget_libraries)
     with zipfile.ZipFile(source) as z:
         infos=z.infolist()
         names={i.filename for i in infos}
@@ -417,6 +450,8 @@ def inspect_raw_bundle(source,decode=None):
         manifest=json.loads(z.read(info))
         if manifest.get("schema")!=1 or manifest.get("kind")!="fc4-feu-raw-records":
             raise ValueError("invalid bundle manifest")
+        if manifest.get("target_set","menu")!=("widget_libraries" if widget_libraries else "menu"):
+            raise ValueError("bundle target set mismatch")
         rows=manifest["records"]
         if not isinstance(rows,list) or not 1<=len(rows)<=2*len(targets):raise ValueError("invalid records")
         used={"menu-records.json"};total=0;records=[];movies={};errors=[]
@@ -458,6 +493,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("root",type=Path,help="local FAT/DAT folder or unpacked file tree")
     p.add_argument("--unpacked",action="store_true")
+    p.add_argument("--widget-libraries",action="store_true",help="select only four shared widget libraries observed in actual menu imports")
     mode=p.add_mutually_exclusive_group()
     mode.add_argument("--raw-bundle",action="store_true",help="export exact stored records to ZIP, no decompression or game launch")
     mode.add_argument("--bundle-input",action="store_true",help="inspect a previously exported raw ZIP")
@@ -468,12 +504,12 @@ def main():
     try:
         if a.raw_bundle:
             if a.export_dir or a.avm1:raise ValueError("analysis options are not used with --raw-bundle")
-            report=export_raw_bundle(a.root,a.output,a.unpacked)
+            report=export_raw_bundle(a.root,a.output,a.unpacked,a.widget_libraries)
             print("Stored records:",len(report["records"]),"missing keys:",len(report["missing_keys"]))
             print("Private output:",a.output)
             return
         if a.bundle_input and a.unpacked:raise ValueError("--unpacked cannot be combined with --bundle-input")
-        report,movies=inspect_raw_bundle(a.root) if a.bundle_input else collect(a.root,a.unpacked)
+        report,movies=inspect_raw_bundle(a.root,widget_libraries=a.widget_libraries) if a.bundle_input else collect(a.root,a.unpacked,widget_libraries=a.widget_libraries)
         if not movies and not a.bundle_input:
             raise ValueError("no target movies found")
         if a.avm1:

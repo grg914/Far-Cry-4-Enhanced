@@ -44,5 +44,66 @@
   "scope": "non-executable file-backed sections only",
   "native_binding_verified": false,
   "deployment_allowed": false,
-  "interpretation": "Negative result limited to searched sections. No conclusion about packing, encryption, absence of a receiver, callable address, or dynamic data. Expanded on-disk scan is available, not an unpacker."
+  "interpretation": "Negative result limited to searched sections. No conclusion about packing, encryption, absence of a receiver, callable address, or dynamic data. Expanded on-disk scan is available, not an unpacker.",
+  "full_scan": {
+    "source": "User FC4-native-ui-full.json schema 3",
+    "scope": "all_file_backed_sections",
+    "file_bytes": 44527112,
+    "mapped_file_bytes": 44515840,
+    "anchor_search_bytes": 44515840,
+    "anchor_count": 29,
+    "hit_count": 5,
+    "co_reference_count": 0,
+    "hit_limits_reached": [],
+    "hits": [
+      {
+        "term": "GFx",
+        "rva": 74648625,
+        "section": ".UBX2",
+        "encoding": "ascii",
+        "nul_terminated": false,
+        "identifier_boundary": false,
+        "references": []
+      },
+      {
+        "term": "GFx",
+        "rva": 76702758,
+        "section": ".UBX2",
+        "encoding": "ascii",
+        "nul_terminated": false,
+        "identifier_boundary": true,
+        "references": []
+      },
+      {
+        "term": "GFx",
+        "rva": 98892725,
+        "section": ".UBX2",
+        "encoding": "ascii",
+        "nul_terminated": false,
+        "identifier_boundary": true,
+        "references": []
+      },
+      {
+        "term": "GFx",
+        "rva": 105788496,
+        "section": ".UBX2",
+        "encoding": "ascii",
+        "nul_terminated": false,
+        "identifier_boundary": false,
+        "references": []
+      },
+      {
+        "term": "GFx",
+        "rva": 111630284,
+        "section": ".UBX2",
+        "encoding": "ascii",
+        "nul_terminated": false,
+        "identifier_boundary": true,
+        "references": []
+      }
+    ],
+    "native_binding_verified": false,
+    "deployment_allowed": false,
+    "conclusion": "No usable native receiver reference. Do not repeat the on-disk string scan or infer encryption/packing. Focus on ordinary FEU asset dependencies."
+  }
 }
