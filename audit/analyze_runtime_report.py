@@ -603,6 +603,35 @@ def shader_resolve_candidates(events):
         for v in e["outputs"]:prior.setdefault((seg,v[1]),[]).append((e,v))
     return result
 
+def pre_tonemap_resolve_leads(events):
+    """Exact observed FP16 2x->1x resolve supplying the known post-FX PS t0.
+    Latest *observed* writer only; no inference about omitted commands,
+    original allocation roles, linear color or temporal input suitability.
+    """
+    resolve="e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2"
+    compose="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"
+    segment=0;writers={};leads=[]
+    for e in events:
+        if e["segment"]!=segment:
+            segment=e["segment"];writers={}
+        if e["stage"]=="pixel" and e["sha256"]==compose:
+            scene=next((v for v in e["inputs"] if v[0]==0 and v[4:]==[1,10]),None)
+            if scene and scene[1] in writers:
+                prior,dst=writers[scene[1]]
+                if (prior["stage"]=="pixel" and prior["sha256"]==resolve
+                    and not prior.get("backbuffer_rtv_mask",0)
+                    and dst[0]==0 and dst[1:]==scene[1:]
+                    and len(prior["outputs"])==1):
+                    src=next((v for v in prior["inputs"] if v[0]==0),None)
+                    if src and src[1]!=dst[1] and src[2:4]==dst[2:4] and src[4:]==[2,10]:
+                        leads.append({"segment":segment,"resolve_ordinal":prior["ordinal"],
+                                      "producer_ordinal":e["ordinal"],"source":src,"destination":dst,
+                                      "actual_access_verified":False,"last_writer_verified":False,
+                                      "primary_scene_samples_verified":False,"color_encoding_verified":False,
+                                      "activation_allowed":False})
+        for v in e["outputs"]:writers[v[1]]=(e,v)
+    return leads
+
 def publication_binding_paths(events):
     """Candidate paths through observed bindings, not proof of actual access.
     Keep only the latest observed output per ID and reset at segment boundaries.
@@ -697,7 +726,7 @@ def analyze_pass_trace(path,key='pass_trace'):
     tail=trace.get('publication_tail')
     if tail is not None and (not isinstance(tail,dict) or set(tail)!={'inspected','limited_segments'} or type(tail['inspected']) is not int or not 0<=tail['inspected']<=384 or type(tail['limited_segments']) is not int or not 0<=tail['limited_segments']<=3):raise ValueError('invalid publication tail bounds')
     resolves=publication_resolve_leads(trace,events)
-    return {"producer_raster_states":producer_states,"publication_tail":tail,"publication_binding_paths":publication_binding_paths(events),"shader_resolve_candidates":shader_resolve_candidates(events),"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
+    return {"pre_tonemap_resolve_leads":pre_tonemap_resolve_leads(events),"producer_raster_states":producer_states,"publication_tail":tail,"publication_binding_paths":publication_binding_paths(events),"shader_resolve_candidates":shader_resolve_candidates(events),"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
 
 MOTION_MATRIX_DIGEST="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7"
 def analyze_motion_matrix_sample(path):

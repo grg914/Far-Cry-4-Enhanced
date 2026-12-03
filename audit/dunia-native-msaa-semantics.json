@@ -109,5 +109,15 @@
       "jobs_passed": 5
     },
     "scope": "synthetic resolve vs single-sample load with full and clipped coverage; not game"
+  },
+  "ci220_correlation": {
+    "source": "audit/dunia-publication-ci220.json",
+    "same_shader_pre_tonemap_fp16_resolve_observed": true,
+    "matching_triplets": 3,
+    "source_samples": 2,
+    "source_role_verified": false,
+    "producer_input_format": 10,
+    "distinct_final_bgra8_resolve": true,
+    "digest_alone_sufficient": false
   }
 }

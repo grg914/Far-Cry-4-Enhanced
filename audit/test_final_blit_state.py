@@ -1,7 +1,7 @@
 import copy
 import struct
 import unittest
-from analyze_runtime_report import final_blit_state,producer_raster_state,publication_draw,FRAME_ROUTE_SHADERS,publication_resolve_leads,shader_resolve_candidates,publication_binding_paths
+from analyze_runtime_report import final_blit_state,producer_raster_state,publication_draw,pre_tonemap_resolve_leads,FRAME_ROUTE_SHADERS,publication_resolve_leads,shader_resolve_candidates,publication_binding_paths
 
 def fixture():
     def words(*v):return list(struct.unpack("<6I",struct.pack("<6f",*v)))
@@ -107,6 +107,25 @@ class ShaderResolveTests(unittest.TestCase):
         self.assertIsNone(shader_resolve_candidates([p,{**c,"inputs":[[1,6,3840,2160,2,87]]}])[0]["producer_ordinal"])
         other={**p,"ordinal":11,"sha256":"a"*64}
         self.assertIsNone(shader_resolve_candidates([p,other,{**c,"ordinal":12}])[0]["producer_ordinal"])
+class PreTonemapResolveTests(unittest.TestCase):
+    def test_exact_resolve_and_observed_writer(self):
+        src=[0,6,3840,2160,2,10];dst=[0,7,3840,2160,1,10]
+        resolve={"segment":1,"ordinal":10,"stage":"pixel","sha256":"e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2","inputs":[src],"outputs":[dst],"backbuffer_rtv_mask":0}
+        compose={"segment":1,"ordinal":81,"stage":"pixel","sha256":FRAME_ROUTE_SHADERS["compose"],"inputs":[dst],"outputs":[]}
+        result=pre_tonemap_resolve_leads([resolve,compose])
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0]["resolve_ordinal"],10)
+        self.assertFalse(result[0]["activation_allowed"])
+        self.assertFalse(result[0]["primary_scene_samples_verified"])
+        for changed in ({"segment":2},{"inputs":[[0,8,*dst[2:]]]},{"inputs":[[1,*dst[1:]]]}):
+            self.assertEqual(pre_tonemap_resolve_leads([resolve,{**compose,**changed}]),[])
+        for changed in ({"sha256":"a"*64},{"inputs":[[0,6,1920,1080,2,10]]},
+                        {"inputs":[[0,6,3840,2160,1,10]]},{"inputs":[[0,6,3840,2160,2,87]]},
+                        {"backbuffer_rtv_mask":1},{"outputs":[dst,[1,8,*dst[2:]]]}):
+            self.assertEqual(pre_tonemap_resolve_leads([{**resolve,**changed},compose]),[])
+        overwrite={**resolve,"ordinal":80,"sha256":"a"*64,"inputs":[]}
+        self.assertEqual(pre_tonemap_resolve_leads([resolve,overwrite,compose]),[])
+
 class PublicationPathsTests(unittest.TestCase):
     def test_path_and_overwrite(self):
         src=[0,5,3840,2160,2,87];dst=[0,6,3840,2160,1,28]

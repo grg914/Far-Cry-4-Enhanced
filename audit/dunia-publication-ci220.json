@@ -1,0 +1,242 @@
+{
+  "schema": 1,
+  "source": "FC4-CI220-20261204-003025.json and seven sidecars, mounted bytes hashed 2026-12-04",
+  "sha256": {
+    "report": "70184b823c9095bedec6ecfa521216de781770872fdfbdd7617728057b4ee75f",
+    "active": "b4c519b3398946ce6e1df525c9fe19c2b70fe7b59d1c50c0fa6616c7560b508a",
+    "compute": "d5123dad760d455a7a1dfa710e313583306835f8145f3ac30f52cf12f70c1419",
+    "hooks": "d762b40870f43ff9a56275ff515b4ff22bcbbf6f2541b4dde93f332f56e43ac9",
+    "shaders": "27ac1ef43cd1773e217762716d72ec084f979982975c70b84182f48f91ad1d98",
+    "marker": "bfd8974087bc217eabd3945a31f877b5b75776da57cf1dcb066166bc8c92c10c",
+    "bridge": "9605c2534465beafb59318ad4289fbb3e80e8cea4c5e5b0826d715447b34d38f",
+    "camera": "34b28c5ba6d3f73d3c9cc66c0645fffd7c20049e58a7fe1cd8f82353eb5cc0b3"
+  },
+  "ci": {
+    "number": 220,
+    "run": 47227331394,
+    "jobs_passed": 5
+  },
+  "trace": {
+    "events": 96,
+    "segments": 3,
+    "events_per_segment": 32,
+    "identity_dropped": 0,
+    "tail_inspected": 81,
+    "tail_limited_segments": 2,
+    "api_resolve_leads": []
+  },
+  "producer_sha256": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+  "resolve_sha256": "e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2",
+  "producer_vertex_sha256": "39b88963fec388a430c27a5b55b44540be40b1ce9226d951912d0bd2bbf32172",
+  "final_resolve_vertex_sha256": "d407d7a3c9da20c880b70a85f1f492d36fd5f1c3ee3018ac21a9e80b64f0157b",
+  "producer_and_final_resolve": {
+    "draw": [
+      1,
+      4,
+      1,
+      0,
+      0,
+      0
+    ],
+    "topology": 5,
+    "viewport_index_output": false,
+    "hull_shader_bound": false,
+    "domain_shader_bound": false,
+    "geometry_shader_bound": false,
+    "depth_bound": false,
+    "scissor_enabled": false,
+    "scissors": [
+      [
+        0,
+        0,
+        3840,
+        2160
+      ]
+    ],
+    "viewports": [
+      [
+        0,
+        0,
+        3840,
+        2160,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        3840,
+        2160,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ],
+    "default_viewport_index": 0
+  },
+  "producer_inputs": [
+    [
+      0,
+      7,
+      3840,
+      2160,
+      1,
+      10
+    ],
+    [
+      1,
+      8,
+      1920,
+      1080,
+      1,
+      10
+    ],
+    [
+      2,
+      9,
+      1920,
+      1080,
+      1,
+      26
+    ],
+    [
+      3,
+      10,
+      3840,
+      2160,
+      1,
+      54
+    ]
+  ],
+  "producer_outputs": [
+    [
+      0,
+      11,
+      3840,
+      2160,
+      2,
+      87
+    ],
+    [
+      1,
+      12,
+      3840,
+      2160,
+      2,
+      61
+    ]
+  ],
+  "earlier_fp16_resolve": {
+    "source": [
+      0,
+      6,
+      3840,
+      2160,
+      2,
+      10
+    ],
+    "destination": [
+      0,
+      7,
+      3840,
+      2160,
+      1,
+      10
+    ],
+    "draw": [
+      1,
+      4,
+      1,
+      0,
+      0,
+      0
+    ],
+    "backbuffer_mask": 0,
+    "raster_state_recorded": false
+  },
+  "final_resolve": {
+    "source": [
+      0,
+      11,
+      3840,
+      2160,
+      2,
+      87
+    ],
+    "backbuffer": [
+      3840,
+      2160,
+      1,
+      87
+    ]
+  },
+  "ordinal_triplets": [
+    [
+      1,
+      2460493,
+      2460564,
+      2460565
+    ],
+    [
+      2,
+      2462921,
+      2462992,
+      2462993
+    ],
+    [
+      3,
+      2465360,
+      2465431,
+      2465432
+    ]
+  ],
+  "luminance_following_ps_srv_matches": 0,
+  "luminance_complete_consumers_verified": false,
+  "performance": {
+    "scope": "instrumented selected-chain successful Present return intervals, not matched baseline",
+    "samples": 1199,
+    "frequency": 10000000,
+    "dropped": 0,
+    "discontinuities": 0,
+    "average_fps": 66.48157840374924,
+    "p50_ms": 14.5657,
+    "p95_ms": 16.6962,
+    "p99_ms": 18.302,
+    "max_ms": 344.7456,
+    "one_percent_low_fps": 21.201139985297008
+  },
+  "created_shaders": 1470,
+  "observed_draws": 100000,
+  "spatial_preview_enabled": false,
+  "fps_overlay_drawn_log": true,
+  "cleanup_receipt_received": false,
+  "actual_access_verified": false,
+  "last_writer_verified": false,
+  "pixel_coverage_verified": false,
+  "primary_scene_sample_count_verified": false,
+  "linear_hdr_encoding_verified": false,
+  "activation_allowed": false
+}
