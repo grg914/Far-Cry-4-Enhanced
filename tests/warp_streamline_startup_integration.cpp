@@ -60,9 +60,9 @@ static int run(fc4::RuntimeLibrary& lib,HWND window){
     // No draw/evaluation. Clear the state and release all owning interfaces
     // after SDK shutdown, before clearing bridge and unloading the fixture.
     if(c)c->ClearState();
-    if(session.shutdown().outcome==fc4::Outcome::api_failure)return 6;
+    if(session.shutdown().outcome==fc4::Outcome::api_failure)ExitProcess(6);
     chain.Reset();c.Reset();d.Reset();
-    if(FC4BridgeClearEarlyStartup(TRUE)!=S_OK)return 7;
+    if(FC4BridgeClearEarlyStartup(TRUE)!=S_OK)ExitProcess(7);
     return rc;
 }
 int wmain(int argc,wchar_t** argv){
@@ -74,7 +74,6 @@ int wmain(int argc,wchar_t** argv){
         0,0,128,128,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!window)return 8;
     const int rc=run(lib,window);DestroyWindow(window);
-    if(rc==6||rc==7)ExitProcess(rc); // don't unload while shutdown/ownership uncertain
     lib.close();
     return rc;
 }

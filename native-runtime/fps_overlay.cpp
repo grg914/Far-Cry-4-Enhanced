@@ -37,8 +37,15 @@ struct Restore {
 };
 }
 void FpsOverlay::presented() noexcept {
-    LARGE_INTEGER t{},f{};
-    if(QueryPerformanceCounter(&t)&&QueryPerformanceFrequency(&f))meter_.tick(t.QuadPart,f.QuadPart);
+    // QPC frequency is fixed for the system boot. Only the measured value
+    // changing can make the overlay label dirty (including timer reset).
+    static const LONGLONG frequency=[]() noexcept {LARGE_INTEGER f{};return QueryPerformanceFrequency(&f)?f.QuadPart:0ll;}();
+    LARGE_INTEGER t{};
+    if(frequency>0&&QueryPerformanceCounter(&t)){
+        const auto previous=meter_.fps();
+        meter_.tick(t.QuadPart,frequency);
+        if(meter_.fps()!=previous)labelDirty_=true;
+    }
 }
 HRESULT FpsOverlay::initialize(ID3D11Device* d) noexcept {
     if(attempted_)return failed_?E_FAIL:S_OK;
@@ -76,20 +83,29 @@ HRESULT FpsOverlay::draw(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* 
     auto hr=initialize(d);if(FAILED(hr))return hr;
     ComPtr<ID3D11RenderTargetView> target;
     if(FAILED(hr=d->CreateRenderTargetView(back.Get(),nullptr,target.GetAddressOf())))return hr;
-    unsigned char bitmap[W*H]{};char label[32]{};
-    if(!frameTime_){
-        if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS",(std::min)(meter_.fps(),9999.));
-        else std::snprintf(label,sizeof(label),"---- FPS");
-    }else if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS %5.1f MS",
-        (std::min)(meter_.fps(),9999.),(std::min)(meter_.ms(),999.9));
-    else std::snprintf(label,sizeof(label),"---- FPS  ---- MS");
-    for(unsigned i=0;i<20&&label[i];++i){
-        const auto* g=glyph(label[i]);
-        for(unsigned y=0;y<7;++y)for(unsigned x=0;x<5;++x)
-            if(g[y]&(1u<<(4-x)))bitmap[(y+2)*W+4+i*6+x]=255;
-    }
     Restore restore(ctx.Get(),scratch_.Get());ctx->ClearState();
-    ctx->UpdateSubresource(mask_.Get(),0,nullptr,bitmap,W,0);
+    if(labelDirty_){
+        char label[32]{};
+        if(!frameTime_){
+            if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS",(std::min)(meter_.fps(),9999.));
+            else std::snprintf(label,sizeof(label),"---- FPS");
+        }else if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS %5.1f MS",
+            (std::min)(meter_.fps(),9999.),(std::min)(meter_.ms(),999.9));
+        else std::snprintf(label,sizeof(label),"---- FPS  ---- MS");
+        // The device-owned mask does not depend on the swapchain extent.
+        // Update it only when the rounded visible text actually changes.
+        if(std::strcmp(label,uploadedLabel_)!=0){
+            unsigned char bitmap[W*H]{};
+            for(unsigned i=0;i<20&&label[i];++i){
+                const auto* g=glyph(label[i]);
+                for(unsigned y=0;y<7;++y)for(unsigned x=0;x<5;++x)
+                    if(g[y]&(1u<<(4-x)))bitmap[(y+2)*W+4+i*6+x]=255;
+            }
+            ctx->UpdateSubresource(mask_.Get(),0,nullptr,bitmap,W,0);
+            std::memcpy(uploadedLabel_,label,sizeof(label));++maskUploads_;
+        }
+        labelDirty_=false;
+    }
     D3D11_VIEWPORT vp{float(margin),float(margin),float(w),float(h),0,1};
     ctx->RSSetViewports(1,&vp);ctx->RSSetState(raster_.Get());
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

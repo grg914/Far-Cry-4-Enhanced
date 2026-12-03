@@ -77,3 +77,11 @@ tests remain separate. This is not the actual Dunia startup/menu connection
 and cannot yet supply DLSS or Reflex evidence. WARP test verifies mode
 transitions, rejected diagnostic calls, uncounted shader creation and
 diagnostic reattachment after stopping.
+
+FPS overlay optimization: cache the rendered glyph-mask texture contents.
+Only a visible text change submits UpdateSubresource; timer tick and mode
+changes mark the label dirty. Resize of the same chain keeps the cached mask;
+no backbuffer/RTV is retained. QPC frequency cached once. WARP checks uploads
+on initial/repeated draw, equivalent reset, resize and mode transitions.
+No claim of measured FPS improvement; normal overlay draw/state restoration
+still occurs per eligible Present.

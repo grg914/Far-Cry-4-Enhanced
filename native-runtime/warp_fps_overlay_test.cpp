@@ -16,7 +16,10 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         const float red[]{1,0,0,1};c->ClearRenderTargetView(target.Get(),red);
         c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
         auto* rt=target.Get();c->OMSetRenderTargets(1,&rt,nullptr);
-        if(overlay.draw(d,c,chain.Get())!=S_OK)return 5;
+        if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=1)return 5;
+        if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=1)return 13;
+        overlay.resetTiming(); // same displayed text, no redundant upload
+        if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=1)return 14;
         D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
         ComPtr<ID3D11RenderTargetView> restored;c->OMGetRenderTargets(1,restored.GetAddressOf(),nullptr);
         if(topology!=D3D11_PRIMITIVE_TOPOLOGY_POINTLIST||restored.Get()!=target.Get())return 6;
@@ -39,7 +42,12 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         c->Unmap(read.Get(),0);if(!intact||!white||!dark)return 9;
     }
     if(FAILED(chain->ResizeBuffers(1,640,360,DXGI_FORMAT_UNKNOWN,0)))return 10;
-    if(overlay.draw(d,c,chain.Get())!=S_OK)return 11;
+    if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=1)return 11;
+    overlay.showFrameTime(false);
+    if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=2)return 15;
+    if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=2)return 16;
+    overlay.showFrameTime(true);
+    if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=3)return 17;
     c->ClearState();return 0;
 }
 int main(){

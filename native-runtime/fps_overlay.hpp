@@ -8,6 +8,9 @@ class FpsOverlay {
     FpsMeter meter_;
     bool attempted_{},failed_{};
     bool frameTime_{true};
+    bool labelDirty_{true};
+    char uploadedLabel_[32]{};
+    UINT64 maskUploads_{};
     Microsoft::WRL::ComPtr<ID3DDeviceContextState> scratch_;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
@@ -16,8 +19,10 @@ class FpsOverlay {
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster_;
     HRESULT initialize(ID3D11Device*) noexcept;
 public:
-    void showFrameTime(bool enabled) noexcept {frameTime_=enabled;}
-    void resetTiming() noexcept {meter_.reset();}
+    void showFrameTime(bool enabled) noexcept {if(frameTime_!=enabled){frameTime_=enabled;labelDirty_=true;}}
+    void resetTiming() noexcept {meter_.reset();labelDirty_=true;}
+    // Counts submitted mask uploads, not completed GPU work.
+    UINT64 maskUploads() const noexcept {return maskUploads_;}
     void presented() noexcept;
     HRESULT draw(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*) noexcept;
 };

@@ -1,3 +1,6 @@
+ADDENDUM — optimisation overlay FPS et test shutdown
+CI137 4/4 success confirmée. CI138 gate/Linux adapter success, Windows en cours au relevé. FPS glyph-mask: génération/UpdateSubresource seulement quand texte affiché change, cache QPC fréquence, resize même chaîne garde masque, aucun backbuffer retenu. Test WARP compte uploads 1/1 après répétition/reset/resize, modes 2/3. Test inter-modules ExitProcess avant destruction locale si shutdown/clear échoue (fixture uniquement). Nouvelle CI à vérifier. Aucun gain FPS mesuré, aucun essai matériel, menu/Streamline live toujours non raccordés.
+ 
 ADDENDUM PRIORITAIRE — intégration CI inter-modules
 CI136 4/4 success confirmée. CI137 encore à vérifier. Nouveau test intégration Windows option FC4_NATIVE_BRIDGE_BUILD: construit bridge natif même commit avec MinHook épinglé, charge fixture SDK compilée via vrai RuntimeLibrary, pilote vraie Session à travers callbacks typés bridge + WARP device/swapchain 3840x2160, résolution différée, prepare optimal 2560x1440 et shutdown. Aucun bypass pins FC4SlOpen, aucun SDK NVIDIA réel, ni évaluation DLSS. Job full-adapter Windows inclut test; CI nouvelle à vérifier. Container toujours ClientError confirmé, pas de recapture matérielle. 
    
