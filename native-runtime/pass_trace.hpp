@@ -95,10 +95,10 @@ public:
     const Event& event(unsigned i)const noexcept{return events_[i];}
     void boundary() noexcept {
         for(auto& id:ids_)id.Reset();
-        idCount_=0;segmentEvents_=0;
+        idCount_=0;segmentEvents_=0;tailInspections_=0;tailLimitHit_=false;
         if(nonempty_){++segment_;nonempty_=false;}
     }
-    void reset() noexcept {boundary();count_=0;segment_=1;dropped_=0;events_={};layouts_={};layoutCount_=0;resolves_={};resolveCount_=0;}
+    void reset() noexcept {boundary();count_=0;segment_=1;dropped_=0;events_={};layouts_={};layoutCount_=0;resolves_={};resolveCount_=0;tailTotal_=tailLimitedSegments_=0;}
     unsigned layoutCount()const noexcept{return layoutCount_;}
     const Layout& layout(unsigned i)const noexcept{return layouts_[i];}
     // Call with the registry mutex held at shader creation; no bytecode retained.
@@ -173,6 +173,45 @@ public:
             }
         }
     }
+    // Inspect a bounded tail after the audited producer, irrespective of
+    // draw size or shader digest. Do not intern unrelated resources merely
+    // to test a match; only capture a draw with a producer RT0 SRV or a
+    // selected-chain RTV. This does not prove shader access or coverage.
+    bool publicationTail(ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
+        if(!enabled()||!c||!chain||!ordinal)return false;
+        const Event* producer=nullptr;
+        for(unsigned i=count_;i>0;--i){
+            const auto& row=events_[i-1];if(row.segment!=segment_)break;
+            if(row.ordinal<ordinal&&!row.compute&&row.outputs[0].id&&
+               std::string_view(row.sha.data(),64)=="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"){
+                producer=&row;break;
+            }
+        }
+        if(!producer||(count_&&events_[count_-1].ordinal==ordinal))return false;
+        if(tailInspections_>=128||!discoveryEnabled()){
+            if(!tailLimitHit_){tailLimitHit_=true;++tailLimitedSegments_;}
+            return false;
+        }
+        ++tailInspections_;++tailTotal_;
+        ID3D11ShaderResourceView* raw[16]{};c->PSGetShaderResources(0,16,raw);
+        bool source=false;
+        for(auto* ptr:raw){
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v;v.Attach(ptr);
+            if(v&&!source){Resource res;v->GetResource(res.GetAddressOf());Unknown id;
+                source=res&&SUCCEEDED(res.As(&id))&&id.Get()==ids_[producer->outputs[0].id-1].Get();}
+        }
+        if(source)return true;
+        Texture back;Unknown identity;
+        if(FAILED(chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf())))||FAILED(back.As(&identity)))return false;
+        ID3D11RenderTargetView* targets[8]{};c->OMGetRenderTargets(8,targets,nullptr);
+        bool destination=false;
+        for(auto* ptr:targets){
+            Microsoft::WRL::ComPtr<ID3D11RenderTargetView> v;v.Attach(ptr);
+            if(v&&!destination){Resource res;v->GetResource(res.GetAddressOf());Unknown id;
+                destination=res&&SUCCEEDED(res.As(&id))&&id.Get()==identity.Get();}
+        }
+        return destination;
+    }
     // Only observe whole, typed color resolves sourced from the exact
     // producer's RT0 in the same segment. No GPU reads or destination retention.
     void resolve(ID3D11Resource* dst,UINT ds,ID3D11Resource* src,UINT ss,DXGI_FORMAT format,UINT64 ordinal,IDXGISwapChain* chain) noexcept {
@@ -230,7 +269,7 @@ public:
         for(unsigned i=0;i<resolveCount_;++i){const auto& r=resolves_[i];if(i)s+=',';
             auto desc=[](const FC4TargetInfo& x){return "["+std::to_string(x.width)+","+std::to_string(x.height)+","+std::to_string(x.samples)+","+std::to_string(x.format)+"]";};
             s+="{\"segment\":"+std::to_string(r.segment)+",\"source_id\":"+std::to_string(r.sourceId)+",\"producer_ordinal\":"+std::to_string(r.producerOrdinal)+",\"ordinal\":"+std::to_string(r.ordinal)+",\"source\":"+desc(r.source)+",\"destination\":"+desc(r.destination)+",\"format\":"+std::to_string(r.format)+",\"destination_backbuffer\":"+(r.backbuffer?"true":"false")+"}";
-        }return s+"]}";
+        }return s+"],\"publication_tail\":{\"inspected\":"+std::to_string(tailTotal_)+",\"limited_segments\":"+std::to_string(tailLimitedSegments_)+"}}";
     }
 private:
     std::array<Unknown,maxIds> ids_{};
@@ -238,6 +277,7 @@ private:
     unsigned idCount_{},count_{},segment_{1},dropped_{},segmentEvents_{};bool nonempty_{};
     std::array<Layout,24> layouts_{};unsigned layoutCount_{};
     std::array<ResolveLead,12> resolves_{};unsigned resolveCount_{};
+    unsigned tailInspections_{},tailTotal_{},tailLimitedSegments_{};bool tailLimitHit_{};
     template<class View> Binding binding(View* v,UINT slot,FC4TargetInfo desc) noexcept {
         if(!v||!desc.width||!desc.height||!desc.samples||!desc.format)return {};
         Resource res;v->GetResource(res.GetAddressOf());Texture tex;

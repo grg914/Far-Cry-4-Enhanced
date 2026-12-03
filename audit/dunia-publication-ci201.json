@@ -1,0 +1,154 @@
+{
+  "schema": 1,
+  "source": "User CI201 report c9f92ed1515441a8ad4ca40f049b66e5; raw SHA256 calculated from eight mounted files",
+  "sha256": {
+    "report": "59065c4f141429131131833884d79431d4506d07de5283dcfdc53cbbfd871b56",
+    "active": "2b940270cd9840258b9b3a232d3767c286f790a62512bded10cf8ad9296df514",
+    "bridge": "2dcd4ed685b9ab537bf92bd44351d330f7a4d9c6e60ec9efe9d6e1dbef0fe52f",
+    "hooks": "cbface426ed6f69d380cde4b8deab5cc5cd6c8e6b8678e71d234f2d14c840482",
+    "camera": "418a6a02fe5c64f77a723b92b9da0da4229e1e3baca5f8e7c003b89abeeb6442",
+    "compute": "860829f10eab47ddca16fb312659798b81a6b73d2539a2a2797e0389263a5918",
+    "shaders": "8df679c062e4660178a4f1c59a127fbb585e23c00669647dffeda89eb5f9cfbc",
+    "marker": "bfd8974087bc217eabd3945a31f877b5b75776da57cf1dcb066166bc8c92c10c"
+  },
+  "backbuffer": [
+    3840,
+    2160,
+    1,
+    87
+  ],
+  "producer": {
+    "sha256": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+    "segments": [
+      1,
+      2,
+      3
+    ],
+    "ordinals": [
+      7311959,
+      7314597,
+      7317234
+    ],
+    "inputs": [
+      [
+        0,
+        1,
+        3840,
+        2160,
+        1,
+        10
+      ],
+      [
+        1,
+        2,
+        1920,
+        1080,
+        1,
+        10
+      ],
+      [
+        2,
+        3,
+        1920,
+        1080,
+        1,
+        26
+      ],
+      [
+        3,
+        4,
+        3840,
+        2160,
+        1,
+        54
+      ]
+    ],
+    "outputs": [
+      [
+        0,
+        5,
+        3840,
+        2160,
+        2,
+        87
+      ],
+      [
+        1,
+        6,
+        3840,
+        2160,
+        2,
+        61
+      ]
+    ],
+    "viewport_count": 5,
+    "backbuffer_mask": 0,
+    "draws": 38
+  },
+  "identity_dropped": 0,
+  "resolve_leads": [],
+  "active_draws": 100000,
+  "active_unique": 188,
+  "unknown_draws": 0,
+  "null_draws": 0,
+  "created_shaders": 1473,
+  "compute_inventory_rows": 59,
+  "camera_samples": 8,
+  "fps_overlay_drawn_log": true,
+  "cleanup_receipt_received": false,
+  "spatial_preview_enabled": false,
+  "blit_observed": false,
+  "shader_candidates": [
+    {
+      "sha256": "d44dfe8af1bf1a227a1a28ed1a22f52b1c06e84e8eb815df2770999ea66c0874",
+      "draws": 38,
+      "first_ordinal": 7311673,
+      "output": [
+        3840,
+        2160,
+        1,
+        28
+      ],
+      "inputs": [
+        [
+          3840,
+          2160,
+          1,
+          41
+        ],
+        [
+          3840,
+          2160,
+          2,
+          87
+        ]
+      ]
+    },
+    {
+      "sha256": "e2e8aff3c6009bf558672b685e332c9043718da1e37cc96bd10dca870d5cc89a",
+      "draws": 38,
+      "first_ordinal": 7311692,
+      "output": [
+        3840,
+        2160,
+        2,
+        87
+      ],
+      "inputs": [
+        [
+          3840,
+          2160,
+          1,
+          34
+        ],
+        [
+          3840,
+          2160,
+          1,
+          41
+        ]
+      ]
+    }
+  ],
+  "activation_allowed": false
+}

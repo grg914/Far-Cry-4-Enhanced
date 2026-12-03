@@ -91,7 +91,7 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     // as the exact producer RT0 in this segment. No original game bytecode.
     {
         D3D11_TEXTURE2D_DESC ms{};back->GetDesc(&ms);
-        ms.SampleDesc.Count=2;ms.SampleDesc.Quality=0;ms.BindFlags=D3D11_BIND_RENDER_TARGET;
+        ms.SampleDesc.Count=2;ms.SampleDesc.Quality=0;ms.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
         ms.MiscFlags=0;ms.Usage=D3D11_USAGE_DEFAULT;ms.CPUAccessFlags=0;
         UINT quality=0;if(FAILED(d->CheckMultisampleQualityLevels(ms.Format,2,&quality))||!quality)return 38;
         ComPtr<ID3D11Texture2D> source;ComPtr<ID3D11RenderTargetView> view;
@@ -107,7 +107,18 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         if(trace->resolveCount()!=1||!trace->resolveLead(0).backbuffer||trace->resolveLead(0).producerOrdinal!=2||
            trace->resolveLead(0).source.samples!=2||trace->resolveLead(0).destination.samples!=1||
            trace->json().find("\"destination_backbuffer\":true")==std::string::npos)return 41;
-        trace->boundary();trace->resolve(back.Get(),0,source.Get(),0,ms.Format,4,chain.Get());
+        // No tail before producer / on duplicate ordinal. Match exact source
+        // identity in another slot and direct backbuffer output.
+        if(trace->publicationTail(c,chain.Get(),2))return 43;
+        ComPtr<ID3D11ShaderResourceView> sourceSrv;
+        if(FAILED(d->CreateShaderResourceView(source.Get(),nullptr,sourceSrv.GetAddressOf())))return 44;
+        c->OMSetRenderTargets(1,&rt,dsv.Get());
+        auto* sourcePtr=sourceSrv.Get();c->PSSetShaderResources(7,1,&sourcePtr);
+        if(!trace->publicationTail(c,chain.Get(),4))return 45;
+        sourcePtr=nullptr;c->PSSetShaderResources(7,1,&sourcePtr);
+        if(!trace->publicationTail(c,chain.Get(),5))return 46;
+        trace->boundary();trace->resolve(back.Get(),0,source.Get(),0,ms.Format,6,chain.Get());
+        if(trace->publicationTail(c,chain.Get(),7))return 47;
         if(trace->resolveCount()!=1)return 42;
         c->OMSetRenderTargets(1,&rt,dsv.Get());
     }

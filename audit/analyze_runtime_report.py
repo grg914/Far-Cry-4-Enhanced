@@ -612,8 +612,10 @@ def analyze_pass_trace(path,key='pass_trace'):
         e=next(e for e in events if e["ordinal"]==row["ordinal"])
         state=final_blit_state(e)
         if state is not None:row["final_blit_state"]=state
+    tail=trace.get('publication_tail')
+    if tail is not None and (not isinstance(tail,dict) or set(tail)!={'inspected','limited_segments'} or type(tail['inspected']) is not int or not 0<=tail['inspected']<=384 or type(tail['limited_segments']) is not int or not 0<=tail['limited_segments']<=3):raise ValueError('invalid publication tail bounds')
     resolves=publication_resolve_leads(trace,events)
-    return {"shader_resolve_candidates":shader_resolve_candidates(events),"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
+    return {"publication_tail":tail,"shader_resolve_candidates":shader_resolve_candidates(events),"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
 
 MOTION_MATRIX_DIGEST="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7"
 def analyze_motion_matrix_sample(path):
