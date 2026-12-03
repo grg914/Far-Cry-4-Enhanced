@@ -298,3 +298,19 @@ receiver registration, automatic config save or actual game UI is asserted.
 WARP now tests the actual exported API with selector values 0/1 as well as
 the previous arbitrary mapping, followed by Present. Other pending features
 are not exposed as inert rows. No original asset contents are included.
+
+## Isolated AVM1 compilation gate (CI154 validated)
+MTASC 1.14-3 amd64 archival package (2013-06-11): SHA256
+86210e92dd51790c910b36d52f5075e35624833963a91f82deb9d83d3be4d782,
+from the Debian published upload record:
+https://tracker.debian.org/news/403232/accepted-mtasc-114-3-source-amd64/ .
+Package is extracted without installation, only in a separate CI job;
+no compiler or proprietary game assets are distributed. It is an obsolete
+toolchain and the published digest is pinned (PGP signature not independently
+validated here). menu/compile_avm1.py wraps the existing controller in an
+AS2 class, runs MTASC twice with version 8 and explicit classpaths, normalizes
+CWS if needed, checks size/tags/expected strings, rejects imported assets and
+AVM2, compares normalized bytes, outputs compile-only SWF and hash report.
+This is a compilation gate, not a VM test, native receiver, FEU patch, or
+release artifact. The original Node test remains separate. Local container
+is still unavailable; actual toolchain compatibility must be confirmed by CI.

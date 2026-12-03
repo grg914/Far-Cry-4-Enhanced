@@ -33,6 +33,39 @@ jobs:
         run: node menu/test_enhanced_fps_row.js
       - name: Verify generated files remain unchanged
         run: git diff --exit-code
+  avm1-compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Obtain hash-pinned archival MTASC (no system installation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p local/mtasc
+          curl --fail --location --proto '=https' --max-time 60 --retry 2 \
+            'https://archive.debian.org/debian-archive/debian/pool/main/m/mtasc/mtasc_1.14-3_amd64.deb' \
+            -o local/mtasc.deb
+          echo '86210e92dd51790c910b36d52f5075e35624833963a91f82deb9d83d3be4d782  local/mtasc.deb' | sha256sum -c -
+          dpkg-deb -x local/mtasc.deb local/mtasc
+          test -x local/mtasc/usr/bin/mtasc
+          test -d local/mtasc/usr/share/mtasc/std
+          test -d local/mtasc/usr/share/mtasc/std8
+      - name: Compile isolated original controller twice and check SWF v8
+        run: |
+          python menu/compile_avm1.py --compiler local/mtasc/usr/bin/mtasc \
+            --classpath local/mtasc/usr/share/mtasc/std \
+            --classpath local/mtasc/usr/share/mtasc/std8 \
+            --output avm1-output
+      - name: Upload isolated AVM1 compilation evidence (not a game asset)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fc4-avm1-controller-compile-only
+          path: avm1-output/
+          if-no-files-found: error
+          retention-days: 14
   windows:
     runs-on: windows-2022
     steps:
