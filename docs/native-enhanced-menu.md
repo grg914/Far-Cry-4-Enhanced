@@ -196,3 +196,18 @@ Runtime Apply and disk Save remain separate transactions with separate results;
 no automatic loading, profile writes, durability across power loss or verified
 Dunia callback. WARP checks real load/save roundtrip in a temporary directory;
 portable tests verify byte preservation and refusal paths.
+
+## Read-only native receiver reconnaissance
+New audit/native_ui_receiver.py inventories FEU-observed protocol anchor
+substrings (ASCII and UTF-16LE) and generic GFx/Scaleform clues in non-executable
+file-backed sections of a local AMD64 FC64.dll. Restricted RIP-relative
+LEA/MOV byte patterns are mapped to candidate anchor RVAs and unambiguous
+exception ranges. This is not disassembly; unaligned matches, hashed and
+indirect registrations, engine signature and callback ownership remain
+unresolved. The report contains offsets/metadata only, not executable bytes.
+    python native_ui_receiver.py "C:\\Game\\Far Cry 4\\bin\\FC64.dll" --output FC4-native-ui-receiver.json
+Use a new report name. No loading, patching, installation or game launch.
+Synthetic fixtures test ASCII/wide references, malformed PE and false positives.
+The saved original DLL cannot currently be read by the analysis container;
+no result from the actual FC64 binary is claimed. Do not hook any candidate
+without further disassembly and validation.
