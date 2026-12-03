@@ -59,3 +59,17 @@ The final offline EXE needs a verified, legally redistributable Microsoft
 runtime strategy and actual target-Windows/dynamic-load checks before release.
 No Authenticode trust, licensing, dependency closure or game runtime is
 asserted. No DLLs copied into Git. No new hardware test requested.
+
+## Windows x64 read-only prerequisite inventory (CI175 green)
+New audit/private_runtime_preflight.py accepts only a previously staged
+four- or six-DLL directory and verifies exact pinned bytes again. On native
+Windows x64 it uses GetSystemDirectoryW rather than PATH or user-selected
+locations, checks bounded PE headers of the observed ordinary system DLLs
+and UCRT host candidate, and reports missing/invalid/unreadable files.
+API-set contracts and the optional Vulkan delay import remain explicitly
+unresolved. It does not load NVIDIA DLLs, write files, install prerequisites,
+check Authenticode, or certify loader availability or dependency closure.
+A successful exit is a file-header inventory only, deployable remains false.
+Portable synthetic fixtures and native Windows system-directory smoke are
+included in CI; no actual NVIDIA payload uploaded to runners. This is a
+build/installer prerequisite check, not a new required user game test.

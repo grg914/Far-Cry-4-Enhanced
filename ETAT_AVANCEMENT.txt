@@ -1,5 +1,5 @@
 ETAT D'AVANCEMENT CENTRALISE — 2026-12-03
-Lire d'abord cet état prioritaire et le prompt. Les addenda historiques et annexes peuvent contenir des commandes obsolètes; l'état prioritaire les remplace. CI174 run47060890154 confirmée 5/5, parent 69a1d0b47d87e5ba8ffa204629456bc9b2050f3e. CI173/172/171 également vertes. Backend profil FOV/qualité : structure XML unique, champs texture/mip0 existants exigés, diff exact des attributs et relecture octets avant remplacement Apply/Restore, tests validés. Aucun effet moteur démontré. Audit réel des six DLL NVIDIA depuis ZIP Library exact : imports MSVC x64/UCRT, sl.common import D3D12/DXGI et delay NvLowLatencyVk.dll (non sélectionnée, nécessité D3D11 non prouvée); aucune fermeture de dépendances ni Authenticode/licence vérifiée. Voir audit/nvidia-private-runtime-2026-12-03.json et docs/release-installer.md. Aucun upload binaire, aucun nouveau test matériel. Incident v0.55 réel : bandes persistantes; ZIP absent des fichiers accessibles de cette nouvelle conversation et recherche Library. Conteneur opérationnel (ancien ZIP d'audit accessible); pas de nouvelle capture. Correctif supplémentaire validé par CI172 : spatial preview uniquement par paramètre explicite child process. Nouveau scan Lua ciblé common (3281/3281, 13 candidates; aucune passerelle UI identifiée), voir audit/native-navigation-fov-evidence.json; ne pas répéter. Aucun raccordement moteur démontré. Le ZIP v0.55 manque toujours; le renvoyer tel quel, aucun nouveau lancement. Pas de nouvelle capture demandée. Automatisation horaire désactivée. Tous les 96 documents textuels (docs/, README.md, audit/*.md et audit/*.txt) intégrés ci-dessous, y compris les deux documents actualisés. Les JSON d'audit et les sources restent dans le dépôt (pas du texte documentaire dupliqué). L'historique d'origine est conservé intégralement.
+Lire d'abord cet état prioritaire et le prompt. Les addenda historiques et annexes peuvent contenir des commandes obsolètes; l'état prioritaire les remplace. CI175 run47061339968 confirmée 5/5, parent 764e1488d6997398cc14e931ec5a6edc49a467ed. CI174/173/172/171 également vertes. Nouveau audit/private_runtime_preflight.py : rehash payload exact, inventaire PE AMD64 des DLL système Windows via GetSystemDirectoryW; API sets, delay import, trust/licence/fermeture non vérifiés; tests Linux et Windows, CI suivante à vérifier. Backend profil FOV/qualité : structure XML unique, champs texture/mip0 existants exigés, diff exact des attributs et relecture octets avant remplacement Apply/Restore, tests validés. Aucun effet moteur démontré. Audit réel des six DLL NVIDIA depuis ZIP Library exact : imports MSVC x64/UCRT, sl.common import D3D12/DXGI et delay NvLowLatencyVk.dll (non sélectionnée, nécessité D3D11 non prouvée); aucune fermeture de dépendances ni Authenticode/licence vérifiée. Voir audit/nvidia-private-runtime-2026-12-03.json et docs/release-installer.md. Aucun upload binaire, aucun nouveau test matériel. Incident v0.55 réel : bandes persistantes; ZIP absent des fichiers accessibles de cette nouvelle conversation et recherche Library. Conteneur opérationnel au début, puis ClientError/TransportError après matérialisation des cinq volumes far cry file.7z.001-.005; patch non extrait ni analysé dans ce tour, pas de nouvelle capture. Correctif supplémentaire validé par CI172 : spatial preview uniquement par paramètre explicite child process. Nouveau scan Lua ciblé common (3281/3281, 13 candidates; aucune passerelle UI identifiée), voir audit/native-navigation-fov-evidence.json; ne pas répéter. Aucun raccordement moteur démontré. Le ZIP v0.55 manque toujours; le renvoyer tel quel, aucun nouveau lancement. Pas de nouvelle capture demandée. Automatisation horaire désactivée. Tous les 96 documents textuels (docs/, README.md, audit/*.md et audit/*.txt) intégrés ci-dessous, y compris les deux documents actualisés. Les JSON d'audit et les sources restent dans le dépôt (pas du texte documentaire dupliqué). L'historique d'origine est conservé intégralement.
 
 ## Incident réel 2026-12-03 — v0.55 (PRIORITÉ, suspend les commandes historiques)
 L'utilisateur a transmis fc4-validation-8b1a22155921405e8ff2f9872175ca41.zip
@@ -3128,6 +3128,20 @@ The final offline EXE needs a verified, legally redistributable Microsoft
 runtime strategy and actual target-Windows/dynamic-load checks before release.
 No Authenticode trust, licensing, dependency closure or game runtime is
 asserted. No DLLs copied into Git. No new hardware test requested.
+
+## Windows x64 read-only prerequisite inventory (CI175 green)
+New audit/private_runtime_preflight.py accepts only a previously staged
+four- or six-DLL directory and verifies exact pinned bytes again. On native
+Windows x64 it uses GetSystemDirectoryW rather than PATH or user-selected
+locations, checks bounded PE headers of the observed ordinary system DLLs
+and UCRT host candidate, and reports missing/invalid/unreadable files.
+API-set contracts and the optional Vulkan delay import remain explicitly
+unresolved. It does not load NVIDIA DLLs, write files, install prerequisites,
+check Authenticode, or certify loader availability or dependency closure.
+A successful exit is a file-header inventory only, deployable remains false.
+Portable synthetic fixtures and native Windows system-directory smoke are
+included in CI; no actual NVIDIA payload uploaded to runners. This is a
+build/installer prerequisite check, not a new required user game test.
 
 
 ========================================================================
