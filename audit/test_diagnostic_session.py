@@ -27,6 +27,16 @@ class TestSession(unittest.TestCase):
                          {"PATH":"safe","FC4_ENHANCED_FOCUSED_CAMERA":"1"})
         self.assertEqual(focused_environment({"PATH":"safe"},focused_camera=True,dense_surface=True),original)
         with self.assertRaises(ValueError):focused_environment({},dense_surface=True)
+    def test_spatial_preview_environment_explicit(self):
+        key="FC4_ENHANCED_SPATIAL_PREVIEW"
+        original={key:"1","PATH":"safe"}
+        self.assertEqual(focused_environment(original.copy()),{"PATH":"safe"})
+        self.assertEqual(focused_environment(original.copy(),focused_camera=True),
+                         {"PATH":"safe","FC4_ENHANCED_FOCUSED_CAMERA":"1"})
+        self.assertEqual(focused_environment({"PATH":"safe"},focused_camera=True,spatial_preview=True),
+                         {"PATH":"safe","FC4_ENHANCED_FOCUSED_CAMERA":"1",key:"1"})
+        with self.assertRaisesRegex(ValueError,"requires focused"):focused_environment({},spatial_preview=True)
+        self.assertEqual(original,{key:"1","PATH":"safe"})
     def test_fps_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'Enhanced.cfg'

@@ -1,5 +1,5 @@
 ETAT D'AVANCEMENT CENTRALISE — 2026-12-03
-Lire d'abord cet état prioritaire et le prompt. Les addenda historiques et annexes peuvent contenir des commandes obsolètes; l'état prioritaire les remplace. CI170 run47054049070 confirmée 5/5, dernier parent bddd80535c1439f6568e499c8aa30954e41574d7. Incident v0.55 réel : bandes persistantes, archive reçue mais non lisible actuellement. Garde-fou de quarantaine ajouté, CI suivante à vérifier. Pas de nouvelle capture demandée. Automatisation horaire désactivée. Tous les 96 documents textuels (docs/, README.md, audit/*.md et audit/*.txt) intégrés ci-dessous, y compris les deux documents actualisés. Les JSON d'audit et les sources restent dans le dépôt (pas du texte documentaire dupliqué). L'historique d'origine est conservé intégralement.
+Lire d'abord cet état prioritaire et le prompt. Les addenda historiques et annexes peuvent contenir des commandes obsolètes; l'état prioritaire les remplace. CI171 run47056115458 confirmée 5/5 (gate, AVM1, Windows et deux full-adapter), parent 7bacdfabde5d8f2dec8f775459610cbbfbd8b3af. Incident v0.55 réel : bandes persistantes; ZIP absent des fichiers accessibles de cette nouvelle conversation et recherche Library. Conteneur opérationnel (ancien ZIP d'audit accessible); pas de nouvelle capture. Correctif supplémentaire : spatial preview uniquement par paramètre explicite child process; CI suivante à vérifier. Pas de nouvelle capture demandée. Automatisation horaire désactivée. Tous les 96 documents textuels (docs/, README.md, audit/*.md et audit/*.txt) intégrés ci-dessous, y compris les deux documents actualisés. Les JSON d'audit et les sources restent dans le dépôt (pas du texte documentaire dupliqué). L'historique d'origine est conservé intégralement.
 
 ## Incident réel 2026-12-03 — v0.55 (PRIORITÉ, suspend les commandes historiques)
 L'utilisateur a transmis fc4-validation-8b1a22155921405e8ff2f9872175ca41.zip
@@ -2083,6 +2083,16 @@ par défaut. Ne pas employer cet opt-in actuellement. Le kit v0.55 déjà
 téléchargé n'inclut PAS ce correctif. Ne pas confondre garde-fou et
 correction du moteur. Aucun nouveau kit matériel demandé.
 
+## Isolation du remplacement spatial expérimental
+CI171 a confirmé 5/5 pour la quarantaine initiale. Le lanceur commun
+supprime maintenant FC4_ENHANCED_SPATIAL_PREVIEW héritée, même en mode
+focused. Seul un paramètre explicite du processus enfant peut la réintroduire;
+la campagne exige focused ET l'opt-in de quarantaine déjà existant. Le
+résumé et la confirmation visuelle dépendent du paramètre explicite,
+pas de l'environnement parent. Tests de non-héritage et transmission.
+Cela ferme un chemin d'activation involontaire, sans établir qu'il a causé
+les bandes v0.55. Ne pas activer cette option ni relancer le jeu actuellement.
+
 
 ========================================================================
 DOCUMENT : docs/dunia-constants-v0.20.md
@@ -3432,6 +3442,10 @@ A real v0.55 session produced persistent edge streaking. See the incident in
  analyzing the submitted report. The current full_validation campaign skips
  that phase by default and refuses focused mode without explicit unsafe opt-in.
  Historical commands above are documentation, not current instructions.
+
+Le lanceur commun efface également la variable SPATIAL_PREVIEW héritée;
+seule une demande explicite de campagne focused, soumise à la quarantaine,
+peut la transmettre. Aucun nouveau test réel recommandé.
 
 
 ========================================================================

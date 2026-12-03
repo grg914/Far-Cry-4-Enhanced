@@ -139,10 +139,10 @@ def package(folder,summary):
                     z.write(p,name+"/"+p.name)
     return dest
 
-def run_phase(folder,report,frames,name,ask=input,*,dense_surface=False):
+def run_phase(folder,report,frames,name,ask=input,*,dense_surface=False,spatial_preview=False):
     ds.require_closed()
     proc=ds.start_game(folder,report,frames,True,True,
-                       focused_camera=name==FOCUSED,dense_surface=dense_surface)
+                       focused_camera=name==FOCUSED,dense_surface=dense_surface,spatial_preview=spatial_preview)
     print("Phase:",LABELS[name],". Select this content in SOLO only.",flush=True)
     print("Use the same Kyrat scene for all main_* phases. Look at a fixed landmark, then rotate and walk.",flush=True)
     answer=ask("Once gameplay is loaded, press Enter and return to the game (5-second countdown); q to skip: ").strip().lower()
@@ -164,7 +164,7 @@ def run_phase(folder,report,frames,name,ask=input,*,dense_surface=False):
             "content_user_confirmed":False}
     if result["report_exists"]:
         result["content_user_confirmed"]=ask("Confirm requested content was actually loaded in SOLO [y/N]: ").strip().lower()=="y"
-        if name==FOCUSED and os.environ.get("FC4_ENHANCED_SPATIAL_PREVIEW")=="1":
+        if name==FOCUSED and spatial_preview:
             answer=ask("After capture, did the scene fill the screen without stretched edges, with HUD in normal position? [y/n/uncertain]: ").strip().lower()
             result["spatial_visual_confirmation"]=answer if answer in ("y","n") else "uncertain"
         try:
@@ -191,7 +191,8 @@ def run_phase(folder,report,frames,name,ask=input,*,dense_surface=False):
         result["visual_observation"]=ask("Visual observation (changed / unchanged / uncertain): ").strip().lower()[:30]
     return result
 
-def campaign(folder,profile,out,frames,ask=input,*,focused=False,dense_surface=False,allow_unsafe_subresolution=False):
+def campaign(folder,profile,out,frames,ask=input,*,focused=False,dense_surface=False,spatial_preview=False,allow_unsafe_subresolution=False):
+    if spatial_preview and not focused:raise ValueError("spatial preview requires focused mode")
     if dense_surface and not focused:raise ValueError("dense surface requires focused mode")
     if focused and not allow_unsafe_subresolution:raise ValueError("focused root subresolution quarantined after persistent rendering corruption; explicit --allow-unsafe-subresolution required")
     ds.require_closed()
@@ -214,7 +215,7 @@ def campaign(folder,profile,out,frames,ask=input,*,focused=False,dense_surface=F
     expected=digest(raw)
     recovery={"profile":str(profile),"backup":backup.name,"sha256":expected}
     ds.exclusive_write(out/"recovery.json",json.dumps(recovery,indent=2).encode())
-    summary={"dense_surface_requested":dense_surface,"spatial_preview_requested":os.environ.get("FC4_ENHANCED_SPATIAL_PREVIEW")=="1","schema":1,"diagnostic_only":True,"activation_allowed":False,"requests":meta,"phases":{},"cleanup":"not_attempted","profile_restored":False,
+    summary={"dense_surface_requested":dense_surface,"spatial_preview_requested":spatial_preview,"schema":1,"diagnostic_only":True,"activation_allowed":False,"requests":meta,"phases":{},"cleanup":"not_attempted","profile_restored":False,
              "multiplayer":"not_tested","rtx_standalone":"previous_validation_not_repeated"}
     installed=False;profile_touched=False
     try:
@@ -228,7 +229,7 @@ def campaign(folder,profile,out,frames,ask=input,*,focused=False,dense_surface=F
             replace_profile(profile,data)
             row={"requested":snapshot(profile),"identical_to_baseline":data==raw}
             summary["phases"][name]=row
-            row.update(run_phase(folder,phase_dir/"report.json",frames,name,ask,dense_surface=dense_surface))
+            row.update(run_phase(folder,phase_dir/"report.json",frames,name,ask,dense_surface=dense_surface,spatial_preview=spatial_preview))
             row["profile_after_exit"]=snapshot(profile)
             write_json(out/"summary.json",summary)
     except (OSError,ValueError,KeyboardInterrupt,EOFError,subprocess.SubprocessError) as e:
@@ -274,8 +275,6 @@ def main():
     if a.focused and not a.allow_unsafe_subresolution:p.error("focused root subresolution quarantined: do not retry until the v0.55 report has been analyzed")
     if a.spatial_preview and (not a.focused or a.recover):p.error("--spatial-preview requires --focused without --recover")
     if a.dense_surface and (not a.focused or a.recover):p.error("--dense-surface requires --focused without --recover")
-    if a.spatial_preview:os.environ["FC4_ENHANCED_SPATIAL_PREVIEW"]="1"
-    else:os.environ.pop("FC4_ENHANCED_SPATIAL_PREVIEW",None)
     if a.recover:
         ds.require_closed()
         recovery=json.loads((a.recover/"recovery.json").read_text(encoding="utf-8"))
@@ -287,7 +286,7 @@ def main():
     else:
         profile=a.profile or find_profile()
         output=(a.output or Path.cwd()/("fc4-validation-"+uuid.uuid4().hex)).resolve()
-        campaign(folder,profile,output,a.frames,focused=a.focused,dense_surface=a.dense_surface,allow_unsafe_subresolution=a.allow_unsafe_subresolution)
+        campaign(folder,profile,output,a.frames,focused=a.focused,dense_surface=a.dense_surface,spatial_preview=a.spatial_preview,allow_unsafe_subresolution=a.allow_unsafe_subresolution)
 
 if __name__=="__main__":
     try:main()

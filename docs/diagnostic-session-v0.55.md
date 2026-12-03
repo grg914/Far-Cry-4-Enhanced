@@ -64,3 +64,13 @@ Correctif conservatoire : full_validation.py refuse focused sans opt-in
 par défaut. Ne pas employer cet opt-in actuellement. Le kit v0.55 déjà
 téléchargé n'inclut PAS ce correctif. Ne pas confondre garde-fou et
 correction du moteur. Aucun nouveau kit matériel demandé.
+
+## Isolation du remplacement spatial expérimental
+CI171 a confirmé 5/5 pour la quarantaine initiale. Le lanceur commun
+supprime maintenant FC4_ENHANCED_SPATIAL_PREVIEW héritée, même en mode
+focused. Seul un paramètre explicite du processus enfant peut la réintroduire;
+la campagne exige focused ET l'opt-in de quarantaine déjà existant. Le
+résumé et la confirmation visuelle dépendent du paramètre explicite,
+pas de l'environnement parent. Tests de non-héritage et transmission.
+Cela ferme un chemin d'activation involontaire, sans établir qu'il a causé
+les bandes v0.55. Ne pas activer cette option ni relancer le jeu actuellement.

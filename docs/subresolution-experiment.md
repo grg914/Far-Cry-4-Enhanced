@@ -26,3 +26,7 @@ A real v0.55 session produced persistent edge streaking. See the incident in
  analyzing the submitted report. The current full_validation campaign skips
  that phase by default and refuses focused mode without explicit unsafe opt-in.
  Historical commands above are documentation, not current instructions.
+
+Le lanceur commun efface également la variable SPATIAL_PREVIEW héritée;
+seule une demande explicite de campagne focused, soumise à la quarantaine,
+peut la transmettre. Aucun nouveau test réel recommandé.

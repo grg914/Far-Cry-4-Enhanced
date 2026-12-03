@@ -113,18 +113,22 @@ def trigger(output):
     exclusive_write(marker,b"FC4 diagnostic start\n")
     return {"trigger":str(marker)}
 
-def focused_environment(env, *, focused_camera=False, dense_surface=False):
+def focused_environment(env, *, focused_camera=False, dense_surface=False, spatial_preview=False):
     # Only explicitly requested child-process flags. Do not inherit a stale
     # focused/dense opt-in from an earlier PowerShell or campaign.
     if dense_surface and not focused_camera:
         raise ValueError("dense surface capture requires focused camera")
+    if spatial_preview and not focused_camera:
+        raise ValueError("spatial preview requires focused camera")
+    env.pop("FC4_ENHANCED_SPATIAL_PREVIEW",None)
+    if spatial_preview:env["FC4_ENHANCED_SPATIAL_PREVIEW"]="1"
     env.pop("FC4_ENHANCED_FOCUSED_CAMERA",None)
     env.pop("FC4_ENHANCED_DENSE_SURFACE",None)
     if focused_camera:env["FC4_ENHANCED_FOCUSED_CAMERA"]="1"
     if dense_surface:env["FC4_ENHANCED_DENSE_SURFACE"]="1"
     return env
 
-def start_game(folder, output, frames, constants, manual=False, *, focused_camera=False, dense_surface=False):
+def start_game(folder, output, frames, constants, manual=False, *, focused_camera=False, dense_surface=False, spatial_preview=False):
     hashes=read_receipt(folder)
     for name in NAMES:
         if hash_file(folder/name)!=hashes[name]:
@@ -141,7 +145,7 @@ def start_game(folder, output, frames, constants, manual=False, *, focused_camer
     for name in ("FarCry4.exe","FC64.dll"):
         if hash_file(folder/name)!=REQUIRED[name.lower()]:
             raise ValueError("game binary changed; refusing launch")
-    env=focused_environment(os.environ.copy(),focused_camera=focused_camera,dense_surface=dense_surface)
+    env=focused_environment(os.environ.copy(),focused_camera=focused_camera,dense_surface=dense_surface,spatial_preview=spatial_preview)
     env.update(FC4_ENHANCED_DIAGNOSTICS="1",FC4_ENHANCED_REPORT=str(output),
                FC4_ENHANCED_REPORT_FRAMES=str(frames),FC4_ENHANCED_CONSTANTS="1" if constants else "0")
     if any(t.exists() or t.is_symlink() or len(str(t))>=1024 for t in trace_paths(output)):

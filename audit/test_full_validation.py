@@ -1,4 +1,4 @@
-import tempfile,unittest,zipfile
+import os,tempfile,unittest,zipfile
 from pathlib import Path
 from unittest.mock import patch
 import full_validation as v
@@ -50,6 +50,29 @@ class ValidationTests(unittest.TestCase):
             self.assertTrue(summary["requests"]["root_subresolution_quarantined"])
             self.assertEqual(run.call_count,9)
             self.assertEqual(p.read_bytes(),PROFILE)
+    def test_spatial_preview_requires_focused_and_quarantine_opt_in(self):
+        for kwargs,reason in (({"spatial_preview":True},"requires focused"),
+                              ({"spatial_preview":True,"focused":True},"quarantined")):
+            with self.assertRaisesRegex(ValueError,reason):
+                v.campaign(Path("."),Path("not-opened"),Path("not-created"),10,**kwargs)
+    @patch("full_validation.ds.require_closed")
+    @patch("full_validation.ds.install")
+    @patch("full_validation.ds.uninstall",return_value={"retained":[]})
+    @patch("full_validation.run_phase",return_value={"report_exists":False})
+    def test_spatial_preview_never_inherited(self,run,uninstall,install,closed):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);p=root/"GamerProfile.xml";p.write_bytes(PROFILE)
+            for explicit,inherited in ((False,"1"),(True,"0")):
+                with patch.dict(os.environ,{"FC4_ENHANCED_SPATIAL_PREVIEW":inherited}):
+                    dest=v.campaign(root,p,root/("preview-"+str(explicit)),10,ask=lambda _:"y",
+                                    focused=True,allow_unsafe_subresolution=True,spatial_preview=explicit)
+                    self.assertEqual(os.environ["FC4_ENHANCED_SPATIAL_PREVIEW"],inherited)
+                with zipfile.ZipFile(dest) as z:summary=json.loads(z.read("summary.json"))
+                self.assertIs(summary["spatial_preview_requested"],explicit)
+                self.assertIs(run.call_args.kwargs["spatial_preview"],explicit)
+                self.assertTrue(summary["profile_restored"])
+                self.assertEqual(p.read_bytes(),PROFILE)
     def test_phases(self):
         phases,meta=v.build_phases(PROFILE)
         self.assertEqual(tuple(phases),v.PHASES)
