@@ -511,6 +511,26 @@ def analyze_pass_trace(path,key='pass_trace'):
     backbuffer_draws=[{"segment":e["segment"],"ordinal":e["ordinal"],"sha256":e["sha256"],"rtv_mask":e["backbuffer_rtv_mask"],"viewport_count":e.get("viewport_count",0),"inputs":e["inputs"]} for e in events if e.get("backbuffer_rtv_mask",0)]
     return {"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
 
+MOTION_MATRIX_DIGEST="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7"
+def analyze_motion_matrix_sample(path):
+    if not path.is_file():return None
+    if path.stat().st_size>2_000_000:raise ValueError("active inventory too large")
+    raw=json.loads(path.read_text(encoding="utf-8"))
+    s=raw.get("motion_matrix_sample")
+    if s is None:return None
+    if not isinstance(s,dict):raise ValueError("invalid motion matrix sample")
+    state=s.get("state");ordinal=s.get("command_ordinal");size=s.get("buffer_bytes")
+    if type(state) is not int or not 0<=state<=4 or type(ordinal) is not int or not 0<=ordinal<=2**64-1 or type(size) is not int:raise ValueError("invalid motion matrix state")
+    if bool(ordinal)!=bool(size) or (size and size not in (112,128)) or (state in (2,3) and not ordinal) or (state in (0,1) and ordinal):raise ValueError("invalid motion matrix provenance")
+    result={"state":state,"command_ordinal":ordinal or None,"buffer_bytes":size,"matrix_words":None,"matrix_declared_used":True,"matrix_semantics_verified":False,"activation_allowed":False}
+    if state==3:
+        h=s.get("matrix_hex")
+        if s.get("sha256")!=MOTION_MATRIX_DIGEST or not isinstance(h,str) or not re.fullmatch(r"[0-9a-f]{128}",h):raise ValueError("invalid motion matrix bytes")
+        values=struct.unpack("<16f",bytes.fromhex(h))
+        result["matrix_words"]=[x if math.isfinite(x) else None for x in values]
+    elif "matrix_hex" in s or "sha256" in s:raise ValueError("unready motion matrix bytes")
+    return result
+
 def analyze_files(report_path, registry_folder):
     if report_path.stat().st_size>65536:
         raise ValueError("report too large")
@@ -523,6 +543,7 @@ def analyze_files(report_path, registry_folder):
     result["pass_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"))
     result["discovery_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"discovery_trace")
     result["late_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"late_trace")
+    result["motion_matrix_sample"]=analyze_motion_matrix_sample(report_path.with_name(report_path.name+".active.json"))
     return result
 
 def main():

@@ -33,5 +33,10 @@ int main(){
     if(!cap.submit(paddedSource.Get(),paddedSha,0,8))return 11;
     c->Flush();for(unsigned i=0;i<2000&&cap.poll()==CaptureState::pending;++i)Sleep(1);
     if(!cap.read(bytes,digest)||std::strcmp(digest,paddedSha)||std::memcmp(bytes,padded,112))return 12;
+    cap.reset();if(FAILED(cap.arm(c.Get())))return 13;
+    constexpr char motionSha[]="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7";
+    if(!cap.submit(paddedSource.Get(),motionSha,0,8))return 14;
+    c->Flush();for(unsigned i=0;i<2000&&cap.poll()==CaptureState::pending;++i)Sleep(1);
+    if(!cap.read(bytes,digest)||std::strcmp(digest,motionSha)||std::memcmp(bytes,padded,112))return 15;
     return 0;
 }

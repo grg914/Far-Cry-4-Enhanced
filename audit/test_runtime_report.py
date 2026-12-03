@@ -326,6 +326,17 @@ class TestReport(unittest.TestCase):
         f["constant_capture_submitted"]=False
         x["constant_state"]=2
         with self.assertRaises(ValueError):analyze(x,{SHA})
+    def test_motion_matrix_sidecar(self):
+        import tempfile,json,struct
+        from pathlib import Path
+        from analyze_runtime_report import analyze_motion_matrix_sample,MOTION_MATRIX_DIGEST
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"active.json";s=dict(state=3,command_ordinal=12,buffer_bytes=128,sha256=MOTION_MATRIX_DIGEST,matrix_hex=struct.pack("<16f",*range(16)).hex())
+            p.write_text(json.dumps(dict(motion_matrix_sample=s)))
+            a=analyze_motion_matrix_sample(p);self.assertEqual(a["matrix_words"],list(range(16)));self.assertFalse(a["activation_allowed"])
+            for key,value in (("sha256","a"*64),("command_ordinal",0),("buffer_bytes",144),("state",2)):
+                bad=dict(s);bad[key]=value;p.write_text(json.dumps(dict(motion_matrix_sample=bad)))
+                with self.assertRaises(ValueError):analyze_motion_matrix_sample(p)
     def test_no_capture(self):
         x = report(); x["constant_state"] = 0; x["constant_sample"] = None
         self.assertIsNone(analyze(x, {SHA})["constant_words"])

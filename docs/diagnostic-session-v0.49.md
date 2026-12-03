@@ -1,0 +1,5 @@
+# v0.49 — audited FC4 camera and motion matrix
+The original shader archive has been audited. Capture the exact FC4 b0/928 viewport layout, with RDEF USED mask in camera.csv, and independently capture the first 64 bytes of CTemporalEffectsProvider b0 for exact 886924cd (112 or 128 backing bytes). This shader uses _CurrentToPrevMatrix, unlike 91ae2cd5. No matrix orientation, camera identity, jitter or motion convention is asserted. The separate motion_matrix_sample in active.json has ordinal, allocation, state and 64 bytes only when ready. No blocking GPU wait. Existing report format and old camera CSV supported.
+Optional spatial preview still experimental and SDR, not DLSS. If further material testing is needed, one focused session:
+    python full_validation.py "C:\Game\Far Cry 4\bin" --confirm-experimental --focused --spatial-preview
+Use offline solo, restore original profile and send ZIP. No repeat of full campaign or standalone RTX. Native menu and ADS are not yet bound. See ETAT_AVANCEMENT.txt for actual status and original-source audit.

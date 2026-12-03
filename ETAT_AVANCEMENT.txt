@@ -1,3 +1,6 @@
+ADDENDUM PRIORITAIRE — v0.49 capture temporelle exacte
+Collecte independente de 886924cd (b0 112/128 physique; seul champ matrix 64 octets exporte) sur prepass exact, avant gate de geometrie, ordinal/allocation/etat dans .active.json motion_matrix_sample. Aucun sens des matrices presume. Analyse et WARP ajoutés; CI a verifier. Kit v0.49 avec correction CameraCapture et spatial preview v0.48. Pas de nouvel essai avant CI verte. Rapport principal 91ae2cd5 conserve mais matrix/jitter USED false. Section native Enhanced non liee. Sources audit Library, anciens originaux expirables; ne redemander que ressources ciblees si necessaire.
+
 ADDENDUM PRIORITAIRE — reprise apres c7ee17d
 Correction CameraCapture FC4 implémentée: b0/928, offsets/types column_major exacts issus audit original, USED viewrot ou viewproj obligatoire, capture projection/inverse/previous déclarés mais potentiellement non initialisés, layout_kind et used_mask exportés, registre 1024, analyse rétrocompatible, WARP layout/copy/rejets, audit underscore. 91ae2cd5 champs matrix/jitter explicitement marqués non USED, jamais preuve. CI à vérifier; aucune activation DLSS ou preuve sémantique. Archives anciennes expirées, audit Library et GitHub disponibles. Pas de répétition de campagne.
 

@@ -263,7 +263,9 @@ std::atomic<UINT> created{0}; std::atomic<bool> active{false};
 FC4Sink sink{}; fc4native::Gate gate; Entry bound; bool observationEnabled=true;
 bool initialized{};
 UINT64 selectedDrawOrdinal{}; // render owner only, includes unobserved direct draws
-fc4native::ConstantCapture constantCapture;
+fc4native::ConstantCapture constantCapture,prepassConstants;
+UINT64 prepassConstantOrdinal{};UINT prepassConstantBytes{};
+constexpr char motionMatrixDigest[]="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7";
 bool shaDigest(const void* bytes,SIZE_T size,std::array<char,65>& digest) noexcept {
     if (!bytes || size<32 || size>16*1024*1024) return false;
     BCRYPT_ALG_HANDLE alg{}; std::array<UCHAR,32> hash{};
@@ -561,6 +563,23 @@ void observePixelPrepass(ID3D11DeviceContext* c) noexcept {
     // Even if the shader was registered before discovery, require exact
     // original identity when sampling the real game.
     if(discoverRender.load()&&std::string_view(prepassBound.digest.data(),64)!="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7")return;
+    // Separate opt-in sample: RDEF proves this exact shader uses matrix
+    // words at b0+0. No interpretation of the unused jitter words.
+    if(prepassConstants.state()==fc4native::CaptureState::armed&&
+       std::string_view(prepassBound.digest.data(),64)==motionMatrixDigest){
+        ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(0,1,cb.GetAddressOf());
+        if(cb){
+            D3D11_BUFFER_DESC bd{};cb->GetDesc(&bd);UINT first=0,count=bd.ByteWidth/16;
+            ComPtr<ID3D11DeviceContext1> c1;
+            if(SUCCEEDED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))){
+                ComPtr<ID3D11Buffer> ranged;c1->PSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&count);
+                if(ranged.Get()!=cb.Get())count=0;
+            }
+            if(prepassConstants.submit(cb.Get(),motionMatrixDigest,first,count)){
+                prepassConstantOrdinal=commandOrdinal;prepassConstantBytes=bd.ByteWidth;
+            }
+        }
+    }
     Producer p{};p.depth=pixelSrvIdentity(c,prepassBound.depth);
     auto motion=pixelSrvIdentity(c,prepassBound.motion);
     if(!p.depth||!motion||p.depth.Get()==motion.Get())return;
@@ -899,7 +918,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();cameraCapture.reset();fpsOverlay={};fpsEnabled=false;spatialPreview={};spatialEnabled=false;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();fpsOverlay={};fpsEnabled=false;spatialPreview={};spatialEnabled=false;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -1054,7 +1073,21 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
             for(unsigned j=0;j<8;++j){if(j)data+=',';target(row.inputs[j]);}
             data+="]}";
         }
-        {std::lock_guard<std::mutex> lock(mutex);data+="],\"camera_stats\":"+cameraCapture.diagnosticStats()+",\"pass_trace\":"+passTrace.json();if(discoveryTraceEnabled)data+=",\"discovery_trace\":"+discoveryTrace.json()+",\"late_trace\":"+lateTrace.json();data+="}\n";}if(data.size()>2000000)return E_FAIL;
+        {std::lock_guard<std::mutex> lock(mutex);data+="],\"camera_stats\":"+cameraCapture.diagnosticStats()+",\"pass_trace\":"+passTrace.json();if(discoveryTraceEnabled)data+=",\"discovery_trace\":"+discoveryTrace.json()+",\"late_trace\":"+lateTrace.json();data+="}";
+            // Append a separate root object, keeping the primary report's
+            // one-observation provenance contract intact.
+            data.pop_back();const auto state=prepassConstants.poll();
+            data+=",\"motion_matrix_sample\":{\"state\":"+std::to_string(static_cast<UINT>(state))+
+                ",\"command_ordinal\":"+std::to_string(prepassConstantOrdinal)+",\"buffer_bytes\":"+std::to_string(prepassConstantBytes);
+            unsigned char words[112]{};char digest[65]{};
+            if(prepassConstants.read(words,digest)){
+                data+=",\"sha256\":\""+std::string(digest)+"\",\"matrix_hex\":\"";
+                constexpr char digits[]="0123456789abcdef";
+                for(unsigned i=0;i<64;++i){data+=digits[words[i]>>4];data+=digits[words[i]&15];}
+                data+='\"';
+            }
+            data+="}}\n";
+        }if(data.size()>2000000)return E_FAIL;
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
         DWORD written=0;BOOL ok=WriteFile(f,data.data(),static_cast<DWORD>(data.size()),&written,nullptr);
@@ -1162,7 +1195,9 @@ extern "C" HRESULT WINAPI FC4WriteCameraInventory(const wchar_t* path) noexcept 
 }
 extern "C" HRESULT WINAPI FC4ArmConstants() noexcept {
     if(!active.load()||!captureThread()||!gate.remaining())return E_INVALIDARG;
-    return constantCapture.arm(context.Get());
+    const auto hr=constantCapture.arm(context.Get());
+    if(SUCCEEDED(hr)&&discoverRender.load())prepassConstants.arm(context.Get());
+    return hr;
 }
 extern "C" UINT WINAPI FC4PollConstants() noexcept {
     if(!active.load()||!captureThread())return FC4ConstantsFailed;
