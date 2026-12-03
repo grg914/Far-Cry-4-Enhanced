@@ -314,3 +314,14 @@ AVM2, compares normalized bytes, outputs compile-only SWF and hash report.
 This is a compilation gate, not a VM test, native receiver, FEU patch, or
 release artifact. The original Node test remains separate. Local container
 is still unavailable; actual toolchain compatibility must be confirmed by CI.
+
+## Verified compilation and AVM1 fixture execution gate
+CI156 passed 5/5. The original controller compiles reproducibly to 2674 bytes
+of SWF8; exact hashes and artifact recorded in audit/avm1-compile-evidence.json.
+New FC4Avm1Fixture.as calls the same compiled source through a synthetic
+host and synthetic widgets; Ruffle 0.7.1 desktop (release API SHA256 pinned)
+under Xvfb/software GL runs the movie, verifies fifteen ordered trace cases
+and a unique pass marker. No real C++ callback or Scaleform engine in this
+fixture. The compile-only movie is unchanged, the execution fixture is not
+published as a game asset. CI must confirm emulator compatibility. Tool
+source: https://github.com/ruffle-rs/ruffle/releases/tag/v0.7.1 .

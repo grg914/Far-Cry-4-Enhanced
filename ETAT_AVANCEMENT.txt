@@ -1,3 +1,6 @@
+ADDENDUM PRIORITAIRE — AVM1 compilation confirmée, gate exécution Ruffle
+CI156 5/5 success confirmée. MTASC produit SWF8 2674 bytes, double build identique SHA256 1621ecdf2b1463a688bc520c2ff30a7f8cdbe2831852a0a3a2ca5fc1f8d04dc2; artifact id15688946614, metadata audit/avm1-compile-evidence.json. Nouveau fixture AS2 FC4Avm1Fixture.as (15 cas ordonnés trace + unique PASS) appelle même classe compilée, host/widget synthétiques. Ruffle desktop 0.7.1 SHA256 asset release API 67950dfdde643f9087ae478eb3637fe52e0deefc79bdb55fe43cd69dab9fdd99, Xvfb logiciel, runner borné + logs et report. CI suivante vérifier; aucune preuve exécution avant réussite, aucune preuve Scaleform/native receiver, pas de modification jeu. Aucun fichier/test matériel requis.
+
 ADDENDUM — premier retour compilateur AVM1
 CI155 gate success; avm1-compile package vérifié SHA et extrait, MTASC exécuté, parse error ligne23 Unexpected validValue (déclaration fonction locale nommée). Convertit les six fonctions locales du même source en expressions de fonction ES3 (var ... = function ... ;), sans modifier comportement attendu. Nouvelle CI à vérifier. Pas encore de SWF compilé validé.
 

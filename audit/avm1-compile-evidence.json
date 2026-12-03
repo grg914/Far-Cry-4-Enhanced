@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "commit": "3b0df61484784150bb0bc4cadf0f2f53fccefb74",
+  "ci_run": 47043384113,
+  "job": 144037056042,
+  "ci_success": "5/5",
+  "artifact_url": "https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/47043384113/artifacts/15688946614",
+  "source_sha256": "c7004184e96914dda8e68479e4c737335aaf02fb20535987a0c6223ce365d139",
+  "wrapper_sha256": "ff4356d550c21251a31c114bd0e2822951e60c0a823a1384dcc2fbafe9a3715c",
+  "compiler_sha256": "d4dcbde89d422c1e862dc694b913fb7d38e9fce8657375a7df8400f4c4cbde19",
+  "normalized_swf_sha256": "1621ecdf2b1463a688bc520c2ff30a7f8cdbe2831852a0a3a2ca5fc1f8d04dc2",
+  "normalized_swf_bytes": 2674,
+  "repeat_build_identical": true,
+  "execution_verified": false,
+  "native_binding_verified": false,
+  "deployable": false
+}

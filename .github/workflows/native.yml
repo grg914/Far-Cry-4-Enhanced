@@ -59,7 +59,26 @@ jobs:
             --classpath local/mtasc/usr/share/mtasc/std \
             --classpath local/mtasc/usr/share/mtasc/std8 \
             --output avm1-output
+      - name: Obtain hash-pinned Ruffle desktop emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p local/ruffle
+          curl --fail --location --proto '=https' --max-time 90 --retry 2 \
+            'https://github.com/ruffle-rs/ruffle/releases/download/v0.7.1/ruffle-0.7.1-linux-x86_64.tar.gz' \
+            -o local/ruffle.tar.gz
+          echo '67950dfdde643f9087ae478eb3637fe52e0deefc79bdb55fe43cd69dab9fdd99  local/ruffle.tar.gz' | sha256sum -c -
+          tar -xzf local/ruffle.tar.gz -C local/ruffle --no-same-owner
+          test -x local/ruffle/ruffle
+          command -v xvfb-run
+      - name: Execute original controller in an isolated AVM1 fixture
+        run: |
+          python menu/execute_avm1_fixture.py --compiler local/mtasc/usr/bin/mtasc \
+            --classpath local/mtasc/usr/share/mtasc/std \
+            --classpath local/mtasc/usr/share/mtasc/std8 \
+            --ruffle local/ruffle/ruffle --output avm1-output
       - name: Upload isolated AVM1 compilation evidence (not a game asset)
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fc4-avm1-controller-compile-only
