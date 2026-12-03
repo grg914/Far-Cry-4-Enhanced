@@ -665,7 +665,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
                     // The exact publication route should not depend on late
                     // discovery's anchor or remaining per-segment budget.
                     const std::string_view key(sha.data(),64);
-                    const bool publication=key==fc4native::SpatialPreview::producer||key==fc4native::SpatialPreview::blit;
+                    const bool publication=key==fc4native::SpatialPreview::producer||key==fc4native::SpatialPreview::blit||fc4native::PassTrace::msaaPublicationCandidate(key);
                     if(!publicationTraceOnly||publication)
                         passTrace.capture(c,sha,commandOrdinal,false,false,publication?captureChain():nullptr,
                                           publication&&(discoveryTraceEnabled||publicationTraceOnly)?&blitVertices:nullptr);

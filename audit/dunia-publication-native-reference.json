@@ -224,5 +224,63 @@
   "cleanup_verified": false,
   "msaa_resolve_path_verified": false,
   "final_blit_uv_verified": false,
-  "activation_allowed": false
+  "activation_allowed": false,
+  "shader_resolve_descriptor_leads": {
+    "source": "CI196 active inventory original bytes rechecked; per-shader first observed fullscreen binding, not a same-frame route",
+    "consumer": {
+      "sha256": "d44dfe8af1bf1a227a1a28ed1a22f52b1c06e84e8eb815df2770999ea66c0874",
+      "draws": 41,
+      "first_ordinal": 9983435,
+      "fullscreen_ordinal": 9983435,
+      "output": [
+        3840,
+        2160,
+        1,
+        28
+      ],
+      "inputs": [
+        [
+          3840,
+          2160,
+          1,
+          41
+        ],
+        [
+          3840,
+          2160,
+          2,
+          87
+        ]
+      ]
+    },
+    "alternate_writer": {
+      "sha256": "e2e8aff3c6009bf558672b685e332c9043718da1e37cc96bd10dca870d5cc89a",
+      "draws": 41,
+      "first_ordinal": 9983454,
+      "fullscreen_ordinal": 9983454,
+      "output": [
+        3840,
+        2160,
+        2,
+        87
+      ],
+      "inputs": [
+        [
+          3840,
+          2160,
+          1,
+          34
+        ],
+        [
+          3840,
+          2160,
+          1,
+          41
+        ]
+      ]
+    },
+    "exact_producer_first_ordinal": 9984110,
+    "same_frame_provenance_verified": false,
+    "activation_allowed": false
+  }
 }

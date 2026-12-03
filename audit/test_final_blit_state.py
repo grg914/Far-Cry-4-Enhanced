@@ -1,7 +1,7 @@
 import copy
 import struct
 import unittest
-from analyze_runtime_report import final_blit_state,FRAME_ROUTE_SHADERS,publication_resolve_leads
+from analyze_runtime_report import final_blit_state,FRAME_ROUTE_SHADERS,publication_resolve_leads,shader_resolve_candidates
 
 def fixture():
     def words(*v):return list(struct.unpack("<6I",struct.pack("<6f",*v)))
@@ -49,4 +49,15 @@ class ResolveTests(unittest.TestCase):
                 publication_resolve_leads({"resolve_leads":[{**row,field:value}]},[event])
         with self.assertRaises(ValueError):publication_resolve_leads({"resolve_leads":[row,row]},[event])
         with self.assertRaises(ValueError):publication_resolve_leads({"resolve_leads":[{**row,"ordinal":103}]},[event,{**event,"ordinal":102}])
+class ShaderResolveTests(unittest.TestCase):
+    def test_identity_not_descriptor(self):
+        p={"segment":1,"ordinal":10,"stage":"pixel","sha256":FRAME_ROUTE_SHADERS["compose"],"inputs":[],"outputs":[[0,5,3840,2160,2,87]]}
+        c={"segment":1,"ordinal":11,"stage":"pixel","sha256":"d44dfe8af1bf1a227a1a28ed1a22f52b1c06e84e8eb815df2770999ea66c0874","inputs":[[1,5,3840,2160,2,87]],"outputs":[],"backbuffer_rtv_mask":1}
+        row=shader_resolve_candidates([p,c])[0]
+        self.assertEqual(row["producer_ordinal"],10)
+        self.assertFalse(row["activation_allowed"])
+        self.assertIsNone(shader_resolve_candidates([p,{**c,"segment":2}])[0]["producer_ordinal"])
+        self.assertIsNone(shader_resolve_candidates([p,{**c,"inputs":[[1,6,3840,2160,2,87]]}])[0]["producer_ordinal"])
+        other={**p,"ordinal":11,"sha256":"a"*64}
+        self.assertIsNone(shader_resolve_candidates([p,other,{**c,"ordinal":12}])[0]["producer_ordinal"])
 if __name__=="__main__":unittest.main()

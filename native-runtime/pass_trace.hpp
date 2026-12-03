@@ -57,6 +57,12 @@ public:
     const ResolveLead& resolveLead(unsigned i)const noexcept{return resolves_[i];}
     struct Declaration {std::array<char,97> name{};UINT type{},slot{},count{},dimension{},returnType{};};
     struct Layout {std::array<char,65> sha{};bool compute{},available{},truncated{};UINT count{};std::array<Declaration,64> bindings{};};
+    // Additional native-resolution candidates already in the exact registry.
+    // Descriptors alone do not establish producer/consumer identity.
+    static bool msaaPublicationCandidate(std::string_view sha) noexcept {
+        return sha=="d44dfe8af1bf1a227a1a28ed1a22f52b1c06e84e8eb815df2770999ea66c0874"||
+               sha=="e2e8aff3c6009bf558672b685e332c9043718da1e37cc96bd10dca870d5cc89a";
+    }
     static bool selected(std::string_view sha,bool compute) noexcept {
         if(compute)return sha=="10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1"||sha=="9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b";
         constexpr std::string_view keys[]{"390f2145462da63d9db415f56f6be30171b833e38ef18cd048d6474f945891c5",

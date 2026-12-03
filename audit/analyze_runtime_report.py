@@ -533,6 +533,33 @@ def publication_resolve_leads(trace, events):
         previous=order;previous_segment=seg
     return result
 
+def shader_resolve_candidates(events):
+    """Same-segment bindings only, not proof of shader execution or last writer."""
+    consumer="d44dfe8af1bf1a227a1a28ed1a22f52b1c06e84e8eb815df2770999ea66c0874"
+    producer="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"
+    alternate="e2e8aff3c6009bf558672b685e332c9043718da1e37cc96bd10dca870d5cc89a"
+    prior={};result=[]
+    for e in events:
+        if e["stage"]!="pixel":continue
+        seg=e["segment"];order=e["ordinal"]
+        if e["sha256"]==consumer:
+            src=next((v for v in e["inputs"] if v[0]==1 and v[4]>1 and v[5]==87),None)
+            if src is not None:
+                candidates=prior.get((seg,src[1]),[])
+                # Latest observed output binding only; intervening unknown
+                # commands or native writes may have changed the resource.
+                origin=candidates[-1] if candidates else None
+                if origin and origin[1][2:]!=src[2:]:origin=None
+                if origin and (origin[0]["sha256"] not in (producer,alternate) or origin[1][0]!=0):origin=None
+                result.append({"segment":seg,"consumer_ordinal":order,"source":src,
+                    "producer_ordinal":origin[0]["ordinal"] if origin else None,
+                    "producer_sha256":origin[0]["sha256"] if origin else None,
+                    "destination_backbuffer_mask":e.get("backbuffer_rtv_mask",0),
+                    "outputs":e["outputs"],"actual_access_verified":False,
+                    "last_writer_verified":False,"activation_allowed":False})
+        for v in e["outputs"]:prior.setdefault((seg,v[1]),[]).append((e,v))
+    return result
+
 def analyze_pass_trace(path,key='pass_trace'):
     """Only same-segment view identity; selected submissions, not actual reads/writes."""
     if not path.is_file():return None
@@ -586,7 +613,7 @@ def analyze_pass_trace(path,key='pass_trace'):
         state=final_blit_state(e)
         if state is not None:row["final_blit_state"]=state
     resolves=publication_resolve_leads(trace,events)
-    return {"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
+    return {"shader_resolve_candidates":shader_resolve_candidates(events),"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
 
 MOTION_MATRIX_DIGEST="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7"
 def analyze_motion_matrix_sample(path):
