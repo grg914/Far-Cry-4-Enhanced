@@ -17,7 +17,7 @@ struct FC4EarlyStartupApi {
     HRESULT (WINAPI *device)(FC4SlHandle*,ID3D11Device*) noexcept;
     HRESULT (WINAPI *presentation)(FC4SlHandle*,IDXGISwapChain**,BOOL) noexcept;
 };
-enum FC4EarlyPhase : UINT {FC4EarlyIdle,FC4EarlyArmed,FC4EarlyCreating,FC4EarlyDeviceBound,FC4EarlyPresentationBound,FC4EarlyFailed};
+enum FC4EarlyPhase : UINT {FC4EarlyIdle,FC4EarlyArmed,FC4EarlyCreating,FC4EarlyDeviceBound,FC4EarlyPresentationBound,FC4EarlyFailed,FC4EarlyInitialized};
 struct FC4EarlyStatus {UINT phase;HRESULT result;};
 // Explicit host selects the next real graphics creation, not an arbitrary
 // probe. Arm before any graphics creation; all calls on the same startup
@@ -25,6 +25,19 @@ struct FC4EarlyStatus {UINT phase;HRESULT result;};
 // Mutually exclusive with diagnostic bridge. Failure is one-shot, no retry.
 extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeArmEarlyStartup(
     FC4SlHandle*,const FC4EarlyStartupApi*,UINT,BOOL,const char*,const char*) noexcept;
+// Alternative explicit primary-device selection. Initialize the SDK now,
+// before graphics; subsequent forwarded probe/secondary creations stay native.
+// The host chooses the actual main device, then binds the owning swapchain
+// before first use. Neither the first device nor first Present proves identity.
+// Existing enum values and old automatic-next-creation ABI remain unchanged.
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeStartSelectedStartup(
+    FC4SlHandle*,const FC4EarlyStartupApi*,UINT,BOOL,const char*,const char*) noexcept;
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeBindSelectedDevice(ID3D11Device*,BOOL primaryVerified) noexcept;
+using FC4EarlyTransferOwner=HRESULT (WINAPI *)(FC4SlHandle*,DWORD,BOOL) noexcept;
+// Optional one-time host-synchronized transfer BEFORE the presentation bind.
+// The target must wait for this call to complete; no concurrent graphics/SDK
+// operations. The callback is the exact FC4SlTransferStartupOwner export.
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeTransferEarlyOwner(FC4EarlyTransferOwner,DWORD,BOOL quiescent) noexcept;
 // For split creation only: call immediately on the factory's owning result,
 // before its first use. Use the returned pointer even if upgrade fails.
 extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeBindEarlyPresentation(IDXGISwapChain**,BOOL) noexcept;

@@ -43,6 +43,7 @@ struct EarlyStartup {
     DWORD owner{};
     UINT mode{};
     BOOL experimental{};
+    bool selected{},transferred{};
     char project[37]{},version[128]{};
     FC4EarlyPhase phase{FC4EarlyIdle};
     HRESULT result{E_PENDING};
@@ -204,6 +205,38 @@ extern "C" HRESULT WINAPI FC4BridgeArmEarlyStartup(FC4SlHandle* handle,const FC4
     next.handle=handle;next.api=*api;next.owner=GetCurrentThreadId();next.mode=mode;
     next.experimental=experimental;next.phase=FC4EarlyArmed;
     early=next;return S_OK;
+}
+extern "C" HRESULT WINAPI FC4BridgeStartSelectedStartup(FC4SlHandle* handle,const FC4EarlyStartupApi* api,
+    UINT mode,BOOL experimental,const char* project,const char* version) noexcept {
+    const auto armed=FC4BridgeArmEarlyStartup(handle,api,mode,experimental,project,version);
+    if(armed!=S_OK)return armed;
+    early.selected=true;
+    // Unlike the legacy next-create path, start now, at an explicit verified
+    // pre-graphics host boundary. All later native creations forward unchanged.
+    if(!startEarly())return early.result;
+    early.phase=FC4EarlyInitialized;early.result=S_OK;
+    return S_OK;
+}
+extern "C" HRESULT WINAPI FC4BridgeBindSelectedDevice(ID3D11Device* device,BOOL primaryVerified) noexcept {
+    if(!earlyOwner()||!early.selected||early.phase!=FC4EarlyInitialized||!device||!primaryVerified)
+        return E_INVALIDARG;
+    // This is an explicit host attestation, not discovery by device order.
+    const auto hr=early.api.device(early.handle,device);
+    if(hr!=S_OK){earlyFail(hr);return early.result;}
+    early.phase=FC4EarlyDeviceBound;early.result=S_OK;
+    return S_OK;
+}
+extern "C" HRESULT WINAPI FC4BridgeTransferEarlyOwner(FC4EarlyTransferOwner transfer,DWORD target,BOOL quiescent) noexcept {
+    if(!earlyOwner()||!early.selected||early.transferred||!transfer||!target||
+       target==GetCurrentThreadId()||!quiescent||
+       (early.phase!=FC4EarlyInitialized&&early.phase!=FC4EarlyDeviceBound))
+        return E_INVALIDARG;
+    // Caller serializes both sides and releases the waiting thread only
+    // after this returns. Do not guess the render thread from Present.
+    const auto hr=transfer(early.handle,target,TRUE);
+    if(hr!=S_OK)return hr;
+    early.transferred=true;early.owner=target;
+    return S_OK;
 }
 extern "C" HRESULT WINAPI FC4BridgeBindEarlyPresentation(IDXGISwapChain** chain,BOOL beforeUse) noexcept {
     return bindEarlyChain(chain,beforeUse);

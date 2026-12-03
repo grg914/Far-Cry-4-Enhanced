@@ -148,8 +148,12 @@ extern "C" HRESULT WINAPI FC4SlBindPresentation(FC4SlHandle* h,IDXGISwapChain** 
     }catch(...){*chain=static_cast<IDXGISwapChain*>(p.nativeInterface);return E_FAIL;}
 }
 extern "C" HRESULT WINAPI FC4SlTransferStartupOwner(FC4SlHandle* h,DWORD target,BOOL quiescent) noexcept {
-    if(!owner(h)||!h->session||!target||!quiescent||h->executor||!h->presentationIdentity||h->session->reflex().active())return E_INVALIDARG;
-    if(h->session->phase()!=fc4::Phase::presentation_bound&&h->session->phase()!=fc4::Phase::prepared)return E_INVALIDARG;
+    if(!owner(h)||!h->session||!target||!quiescent||h->executor||h->session->reflex().active())return E_INVALIDARG;
+    const auto phase=h->session->phase();
+    const bool prePresentation=phase==fc4::Phase::initialized||phase==fc4::Phase::device_bound;
+    const bool postPresentation=phase==fc4::Phase::presentation_bound||phase==fc4::Phase::prepared;
+    if((!prePresentation&&!postPresentation)||(postPresentation&&!h->presentationIdentity)||
+       (prePresentation&&h->presentationAttempted))return E_INVALIDARG;
     // Only a live thread in this process. No arbitrary thread creation or
     // suspension; host must coordinate the handoff and lifetime itself.
     HANDLE thread=OpenThread(THREAD_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,target);
