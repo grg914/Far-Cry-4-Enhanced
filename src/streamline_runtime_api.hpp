@@ -40,6 +40,12 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlQueryOptimal(FC4SlHandle*,BOOL hdr,BOO
 // Upgrade the caller's owning swapchain reference in place immediately after creation.
 // Caller must use the returned pointer, even on error, and never keep an obsolete copy.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlBindPresentation(FC4SlHandle*,IDXGISwapChain**,BOOL beforeFirstUse) noexcept;
+// Optional one-time startup -> render-thread handoff, only after successful
+// presentation bind, before any executor exists. The old owner makes this its
+// final call, with the destination thread waiting and all graphics/SDK work
+// quiescent. The new owner is responsible for prepare/evaluate/shutdown/close.
+// No implicit handoff, concurrent access, or migration after first evaluation.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlTransferStartupOwner(FC4SlHandle*,DWORD targetThreadId,BOOL quiescent) noexcept;
 // Requires the actual single-sample backbuffer to match the configured output dimensions.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlPrepare(FC4SlHandle*,BOOL hdr,BOOL autoExposure,float preExposure,FC4SlRenderSize*) noexcept;
 // Explicit two-stage resize of the existing upgraded swapchain, not a new chain.

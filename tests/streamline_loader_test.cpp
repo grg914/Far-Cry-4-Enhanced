@@ -44,6 +44,9 @@ int wmain(int argc,wchar_t** argv){
        FC4SlNormalizeMotion(nullptr,nullptr,nullptr,nullptr,nullptr)!=E_INVALIDARG||
        FC4SlCreateProjectiveDepth(nullptr,nullptr)!=E_INVALIDARG||
        FC4SlProjectDepth(nullptr,nullptr,nullptr,nullptr,nullptr)!=E_INVALIDARG||
+       FC4SlTransferStartupOwner(nullptr,GetCurrentThreadId(),TRUE)!=E_INVALIDARG||
+       FC4SlStartProjectDeferred(nullptr,0,FALSE,"e86ff07d-5c71-4016-9195-54c21d097336","FC4Enhanced-Smoke/1.0",TRUE)!=E_INVALIDARG||
+       FC4SlEvaluateDuniaSnapshot(nullptr,nullptr,nullptr,nullptr,nullptr)!=E_INVALIDARG||
        FC4SlStartProject(nullptr,1920,1080,0,FALSE,"e86ff07d-5c71-4016-9195-54c21d097336","FC4Enhanced-Smoke/1.0",TRUE)!=E_INVALIDARG)return fail(19);
     return 0;
 }

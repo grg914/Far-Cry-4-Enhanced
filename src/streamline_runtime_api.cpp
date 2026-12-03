@@ -1,6 +1,7 @@
 #include "streamline_runtime_api.hpp"
 #include "streamline_loader.hpp"
 #include "d3d11_frame.hpp"
+#include "startup_thread_owner.hpp"
 #include <dxgi.h>
 #include <wrl/client.h>
 #include <array>
@@ -20,14 +21,14 @@ struct FC4SlHandle {
     std::unique_ptr<fc4::D3DFrameExecutor> executor;
     UINT width{},height{};
     LUID luid{};
-    DWORD owner{};
+    fc4::StartupThreadOwner threadOwner;
     bool presentationAttempted{};
     IDXGISwapChain* presentationIdentity{}; // non-owning, caller retains same upgraded chain
     sl::Result last{sl::Result::eOk};
 };
 namespace {
 std::atomic<bool> occupied{false};
-bool owner(FC4SlHandle* h) noexcept {return h&&h->owner==GetCurrentThreadId();}
+bool owner(FC4SlHandle* h) noexcept {return h&&h->threadOwner.owns(GetCurrentThreadId());}
 void copySize(FC4SlRenderSize& out,const sl::DLSSOptimalSettings& s) noexcept {
     out={s.optimalRenderWidth,s.optimalRenderHeight,s.renderWidthMin,s.renderHeightMin,s.renderWidthMax,s.renderHeightMax};
 }
@@ -70,7 +71,8 @@ extern "C" HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle** out) 
         const auto path=h->directory+L"sl.interposer.dll";
         auto hr=h->lib.load(path.c_str(),"b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf");
         if(FAILED(hr)){h.reset();occupied=false;return hr;}
-        h->owner=GetCurrentThreadId();*out=h.release();return S_OK;
+        if(!h->threadOwner.initialize(GetCurrentThreadId())){h.reset();occupied=false;return E_FAIL;}
+        *out=h.release();return S_OK;
     }catch(...){occupied=false;return E_OUTOFMEMORY;}
 }
 extern "C" HRESULT WINAPI FC4SlStart(FC4SlHandle* h,UINT w,UINT height,BOOL m,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept {
@@ -135,6 +137,18 @@ extern "C" HRESULT WINAPI FC4SlBindPresentation(FC4SlHandle* h,IDXGISwapChain** 
         if(r.outcome==fc4::Outcome::ready)h->presentationIdentity=*chain;
         return result(h,r);
     }catch(...){*chain=static_cast<IDXGISwapChain*>(p.nativeInterface);return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlTransferStartupOwner(FC4SlHandle* h,DWORD target,BOOL quiescent) noexcept {
+    if(!owner(h)||!h->session||!target||!quiescent||h->executor||!h->presentationIdentity)return E_INVALIDARG;
+    if(h->session->phase()!=fc4::Phase::presentation_bound&&h->session->phase()!=fc4::Phase::prepared)return E_INVALIDARG;
+    // Only a live thread in this process. No arbitrary thread creation or
+    // suspension; host must coordinate the handoff and lifetime itself.
+    HANDLE thread=OpenThread(THREAD_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,target);
+    if(!thread)return HRESULT_FROM_WIN32(GetLastError());
+    const bool valid=GetProcessIdOfThread(thread)==GetCurrentProcessId()&&WaitForSingleObject(thread,0)==WAIT_TIMEOUT;
+    CloseHandle(thread);
+    if(!valid)return E_INVALIDARG;
+    return h->threadOwner.transfer(GetCurrentThreadId(),target,true,true)?S_OK:E_INVALIDARG;
 }
 extern "C" HRESULT WINAPI FC4SlPrepare(FC4SlHandle* h,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {
     if(!out)return E_POINTER;*out={};
