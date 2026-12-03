@@ -322,6 +322,14 @@ int run(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* ch
 }
 }
 int wmain(int argc,wchar_t** argv){
+    // Link and exercise the new exports without opening the SDK, loading
+    // proprietary plugins or requiring an NVIDIA device in CI.
+    if(argc==2&&std::wcscmp(argv[1],L"--check-postfx-api")==0){
+        if(FC4SlStageDuniaPostFx(nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,FALSE)!=E_INVALIDARG||
+           FC4SlPublishPostFx(nullptr,nullptr,0,nullptr,FALSE,FALSE)!=E_INVALIDARG)return 35;
+        std::puts("PASS: deferred post-FX ABI exports and null-handle rejection");
+        return 0;
+    }
     if(argc==2&&std::wcscmp(argv[1],L"--help")==0){usage();return 0;}
     UINT app=0,mode=0;
     const bool projectMode=argc==4&&std::wcscmp(argv[2],L"project")==0;

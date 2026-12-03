@@ -316,12 +316,14 @@ extern "C" HRESULT WINAPI FC4SlEvaluate(FC4SlHandle* h,ID3D11DeviceContext* ctx,
 extern "C" HRESULT WINAPI FC4SlEvaluateTo(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,ID3D11Texture2D* destination) noexcept {
     return evaluateFrame(h,ctx,in,destination,true);
 }
-extern "C" HRESULT WINAPI FC4SlEvaluateDuniaSnapshot(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,
-    const FC4SlDuniaViews* views,const FC4SlDuniaEvidence* evidence) noexcept {
+static HRESULT evaluateDuniaViews(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,
+    const FC4SlDuniaViews* views,const FC4SlDuniaEvidence* evidence,ID3D11PixelShader* producer=nullptr,
+    bool stagePostFx=false,bool routeVerified=false) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
     auto reject=[&](HRESULT hr){h->session->invalidateHistory();return hr;};
     if(h->executor&&h->executor->handoffPending())return HRESULT_FROM_WIN32(ERROR_BUSY);
-    if(!ctx||!in||!views||!evidence||!evidence->temporal||!evidence->convention||!evidence->camera||!evidence->frame||
+    if((stagePostFx&&(!producer||!routeVerified))||
+       !ctx||!in||!views||!evidence||!evidence->temporal||!evidence->convention||!evidence->camera||!evidence->frame||
        in->constants||in->color||in->depth||in->motion||!in->safeBoundary||!in->semanticsVerified||
        !in->resolutionSeparated||!in->hudSeparate||h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
     UINT w=0,height=0;auto hr=presentationExtent(h->presentationIdentity,h->device.Get(),w,height);
@@ -336,9 +338,18 @@ extern "C" HRESULT WINAPI FC4SlEvaluateDuniaSnapshot(FC4SlHandle* h,ID3D11Device
         f.semanticsVerified=f.resolutionSeparated=f.hudSeparate=f.safeBoundary=true;
         f.hdr=in->hdr!=FALSE;f.autoExposure=in->autoExposure!=FALSE;f.preExposure=in->preExposure;
         fc4::D3DFrameViews source{views->color,views->depth,views->motion};
-        auto r=h->executor->renderDuniaSnapshot(*h->session,f,source,*evidence->temporal,*evidence->convention,*evidence->camera,*evidence->frame);
-        h->last=r.result;return r.outcome==fc4::Outcome::rendered?S_OK:E_FAIL;
+        auto r=stagePostFx?h->executor->stageDuniaPostFx(*h->session,f,source,*evidence->temporal,*evidence->convention,*evidence->camera,*evidence->frame,producer,routeVerified):
+            h->executor->renderDuniaSnapshot(*h->session,f,source,*evidence->temporal,*evidence->convention,*evidence->camera,*evidence->frame);
+        h->last=r.result;return r.outcome==(stagePostFx?fc4::Outcome::ready:fc4::Outcome::rendered)?S_OK:E_FAIL;
     }catch(...){return reject(E_FAIL);}
+}
+extern "C" HRESULT WINAPI FC4SlEvaluateDuniaSnapshot(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,
+    const FC4SlDuniaViews* views,const FC4SlDuniaEvidence* evidence) noexcept {
+    return evaluateDuniaViews(h,ctx,in,views,evidence);
+}
+extern "C" HRESULT WINAPI FC4SlStageDuniaPostFx(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,
+    const FC4SlDuniaViews* views,const FC4SlDuniaEvidence* evidence,ID3D11PixelShader* producer,BOOL routeVerified) noexcept {
+    return evaluateDuniaViews(h,ctx,in,views,evidence,producer,true,routeVerified!=FALSE);
 }
 extern "C" HRESULT WINAPI FC4SlEvaluateDuniaTo(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,const FC4SlDuniaEvidence* evidence,ID3D11Texture2D* destination) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
@@ -356,7 +367,7 @@ extern "C" HRESULT WINAPI FC4SlStageDuniaHandoff(FC4SlHandle* h,ID3D11DeviceCont
     return evaluateFrame(h,ctx,in,nullptr,false,evidence,route);
 }
 extern "C" HRESULT WINAPI FC4SlPublishHandoff(FC4SlHandle* h,ID3D11DeviceContext* ctx,UINT index,BOOL nativeSubmitted,BOOL beforeHud) noexcept {
-    if(!owner(h)||!h->session||!h->executor||!h->executor->handoffPending())return E_INVALIDARG;
+    if(!owner(h)||!h->session||!h->executor||!h->executor->handoffPending()||h->executor->postFxPending())return E_INVALIDARG;
     auto reject=[&](HRESULT hr){
         h->executor->cancelHandoff(*h->session);
         h->session->invalidateHistory();
@@ -370,6 +381,35 @@ extern "C" HRESULT WINAPI FC4SlPublishHandoff(FC4SlHandle* h,ID3D11DeviceContext
     if(FAILED(hr)||w!=h->width||height!=h->height)return reject(FAILED(hr)?hr:E_INVALIDARG);
     try{
         auto r=h->executor->publishHandoff(*h->session,index,nativeSubmitted!=FALSE,beforeHud!=FALSE);
+        h->last=r.result;return r.outcome==fc4::Outcome::rendered?S_OK:E_FAIL;
+    }catch(...){return reject(E_FAIL);}
+}
+extern "C" HRESULT WINAPI FC4SlPublishPostFx(FC4SlHandle* h,ID3D11DeviceContext* ctx,UINT index,
+    const FC4SlPostFxRoute* route,BOOL nativeSceneUnchanged,BOOL beforeHud) noexcept {
+    if(!owner(h)||!h->session||!h->executor||!h->executor->postFxPending())return E_INVALIDARG;
+    auto reject=[&](HRESULT hr){
+        h->executor->cancelHandoff(*h->session);
+        h->session->invalidateHistory();
+        h->last=sl::Result::eErrorInvalidParameter;return hr;
+    };
+    if(!ctx||!route||!route->colorRtv||!route->luminanceRtv||!h->executor->matches(ctx)||
+       h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
+    UINT w=0,height=0;
+    auto hr=presentationExtent(h->presentationIdentity,h->device.Get(),w,height);
+    if(FAILED(hr)||w!=h->width||height!=h->height)return reject(FAILED(hr)?hr:E_INVALIDARG);
+    try{
+        // Recover attachment identities from exact supplied RTVs. No allocation,
+        // substitute texture or inference of roles from matching descriptors.
+        fc4::D3DPostFxTargets targets;
+        targets.colorRtv=route->colorRtv;targets.luminanceRtv=route->luminanceRtv;
+        ComPtr<ID3D11Resource> color,luminance;
+        route->colorRtv->GetResource(color.GetAddressOf());route->luminanceRtv->GetResource(luminance.GetAddressOf());
+        if(!color||!luminance||FAILED(color.As(&targets.color))||FAILED(luminance.As(&targets.luminance)))
+            return reject(E_INVALIDARG);
+        fc4::D3DPostFxRoute verified{route->producer,route->reconstructed,&targets,route->vertexCount,route->startVertex,
+            route->routeVerified!=FALSE,route->geometryVerified!=FALSE,route->sameColorEncoding!=FALSE,route->auxiliaryInputsVerified!=FALSE,
+            route->viewport0Vertex,route->viewport0OnlyVerified!=FALSE,route->preserveNativeMsaaVerified!=FALSE};
+        auto r=h->executor->publishPostFx(*h->session,index,verified,nativeSceneUnchanged!=FALSE,beforeHud!=FALSE);
         h->last=r.result;return r.outcome==fc4::Outcome::rendered?S_OK:E_FAIL;
     }catch(...){return reject(E_FAIL);}
 }

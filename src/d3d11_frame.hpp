@@ -201,6 +201,7 @@ public:
     // Session and executor must outlive a pending route; single owner thread.
     bool cancelHandoff(Session&) noexcept;
     bool handoffPending() const noexcept{return pending_.session!=nullptr;}
+    bool postFxPending() const noexcept{return pending_.session!=nullptr&&pending_.postFx;}
     bool matches(ID3D11DeviceContext* c) const noexcept;
 };
 }

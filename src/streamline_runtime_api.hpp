@@ -150,6 +150,29 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlStageDuniaHandoff(FC4SlHandle*,ID3D11D
 // One attempt per staged result. Caller must cancel any skipped consumer before
 // Present. BeginResize and Shutdown cancel pending work automatically.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlPublishHandoff(FC4SlHandle*,ID3D11DeviceContext*,UINT frame,BOOL nativeSubmitted,BOOL beforeHud) noexcept;
+// Deferred post-FX path from verified actual scene views; the same snapshot
+// contract applies. S_OK stages the output only; native passes must continue.
+// No route discovery, game interception, or implicit evidence is supplied.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlStageDuniaPostFx(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*,
+    const FC4SlDuniaViews*,const FC4SlDuniaEvidence*,ID3D11PixelShader* producer,BOOL routeVerified) noexcept;
+// Exact caller-verified bound producer, geometry and output attachments.
+// All pointers are borrowed for this synchronous call. The reconstructed view
+// must address the staged isolated result. PreserveNativeMsaaVerified selects
+// the 2x native-style BGRA8/R8 pair; otherwise both attachments must be 1x.
+struct FC4SlPostFxRoute {
+    ID3D11PixelShader* producer;
+    ID3D11ShaderResourceView* reconstructed;
+    ID3D11RenderTargetView* colorRtv,*luminanceRtv;
+    ID3D11VertexShader* viewport0Vertex;
+    UINT vertexCount,startVertex;
+    BOOL routeVerified,geometryVerified,sameColorEncoding,auxiliaryInputsVerified;
+    BOOL viewport0OnlyVerified,preserveNativeMsaaVerified;
+};
+// S_OK means the actual producer Draw was submitted with the isolated output.
+// Do not submit it again. Any other result requires native fallback. Consume
+// the pending route once; cancel skipped draws before Present.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlPublishPostFx(FC4SlHandle*,ID3D11DeviceContext*,UINT frame,
+    const FC4SlPostFxRoute*,BOOL nativeSceneUnchanged,BOOL beforeHud) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlCancelHandoff(FC4SlHandle*) noexcept;
 // Serial verified engine boundaries only. Modes: 0 Off, 1 On, 2 Boost.
 // Markers 0..5 match the pinned PCL SDK; 8 is a genuine consumed PCL ping.
