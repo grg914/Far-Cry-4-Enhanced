@@ -1,0 +1,143 @@
+{
+  "schema": 1,
+  "source": "CI208 user capture 80753254d1bb4a20b9a136188dcf4ea8; eight mounted files hashed",
+  "sha256": {
+    "report": "0e4c5c25bf3145746a5b906cb39b1aa646bea108c4de2914a8be0e11ba180a81",
+    "active": "9ecb74db50ffff9a9c07819432574c70cd2d81628d6880e916f2ebab84fae6e7",
+    "bridge": "72675846d36f8e617ef014819273656d9333e640bffaf15739e54b6ca3aba84c",
+    "hooks": "42e1b7433e5f46a215fb006e8bb5e22f5bece2d523658b2ae2a455776cd1b1ed",
+    "camera": "d95e255989af9243ae079696f70b4d252a47d6c3b076f80fb271638f54b51086",
+    "compute": "9081f5d40f2f6021b73614b93d3cf2ee7cbb5467f9c9a3561cccc06b3f0d0cbc",
+    "shaders": "2751414b626171a1e3f7f640bb87a386932ecee3b5aa6a6147630b3c03b7155f",
+    "marker": "bfd8974087bc217eabd3945a31f877b5b75776da57cf1dcb066166bc8c92c10c"
+  },
+  "backbuffer": [
+    3840,
+    2160,
+    1,
+    87
+  ],
+  "producer_sha256": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+  "consumer_sha256": "e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2",
+  "consumer_bytecode_bytes": 788,
+  "producer_inputs": [
+    [
+      0,
+      6,
+      3840,
+      2160,
+      1,
+      10
+    ],
+    [
+      1,
+      7,
+      1920,
+      1080,
+      1,
+      10
+    ],
+    [
+      2,
+      8,
+      1920,
+      1080,
+      1,
+      26
+    ],
+    [
+      3,
+      9,
+      3840,
+      2160,
+      1,
+      54
+    ]
+  ],
+  "producer_outputs": [
+    [
+      0,
+      10,
+      3840,
+      2160,
+      2,
+      87
+    ],
+    [
+      1,
+      11,
+      3840,
+      2160,
+      2,
+      61
+    ]
+  ],
+  "consumer_inputs": [
+    [
+      0,
+      10,
+      3840,
+      2160,
+      2,
+      87
+    ]
+  ],
+  "consumer_backbuffer_mask": 1,
+  "producer_viewports": 5,
+  "consumer_viewports": 5,
+  "pairs": [
+    [
+      1,
+      2268976,
+      2268977
+    ],
+    [
+      2,
+      2271461,
+      2271462
+    ],
+    [
+      3,
+      2273946,
+      2273947
+    ]
+  ],
+  "trace_events": 93,
+  "identity_dropped": 0,
+  "resolve_leads": [],
+  "tail": {
+    "inspected": 87,
+    "limited_segments": 0
+  },
+  "active": {
+    "observed_draws": 100000,
+    "distinct_shaders": 165,
+    "unknown": 0,
+    "null": 0,
+    "consumer_draws": 80
+  },
+  "created_shaders": 1471,
+  "spatial_enabled": false,
+  "performance": {
+    "scope": "instrumented selected-chain CPU successful Present return intervals; user reports prior 90+ FPS and recent 60-70; no matched baseline",
+    "frequency": 10000000,
+    "samples": 1199,
+    "dropped": 0,
+    "discontinuities": 0,
+    "average_fps": 74.5159743107204,
+    "p50_ms": 12.9066,
+    "p95_ms": 15.3561,
+    "p99_ms": 16.073,
+    "max_ms": 295.1305,
+    "one_percent_low_fps": 24.178636602949915,
+    "slowest_interval_index_one_based": 267,
+    "last_699_fps": 73.03777283735468,
+    "attribution_verified": false
+  },
+  "fps_overlay_drawn_log": true,
+  "cleanup_receipt_received": false,
+  "actual_access_verified": false,
+  "coverage_verified": false,
+  "msaa_shader_assembly_verified": false,
+  "activation_allowed": false
+}

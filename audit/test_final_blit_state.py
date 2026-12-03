@@ -17,6 +17,10 @@ class FinalBlitTests(unittest.TestCase):
         self.assertFalse(r["uv_verified"]);self.assertFalse(r["viewport_selection_verified"])
         self.assertFalse(r["activation_allowed"])
         del e["final_blit_state"];self.assertIsNone(final_blit_state(e))
+    def test_native_msaa_blit(self):
+        e=fixture();e["sha256"]="e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2"
+        self.assertFalse(final_blit_state(e)["raster_coverage_verified"])
+        self.assertFalse(final_blit_state(e)["activation_allowed"])
     def test_vertex_identity_optional(self):
         e=fixture()
         self.assertIsNone(final_blit_state(e)["vertex_sha256"])

@@ -466,7 +466,7 @@ def final_blit_state(event):
     """Decode optional exact-native-blit binding state; never infer raster UVs."""
     if "final_blit_state" not in event:return None
     r=event["final_blit_state"]
-    if (event.get("stage")!="pixel" or event.get("sha256")!="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d"
+    if (event.get("stage")!="pixel" or event.get("sha256") not in ("1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d","e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2")
         or event.get("backbuffer_rtv_mask")!=1 or not isinstance(r,dict)
         or set(r)-{"vertex_sha256"}!={"viewport_words","scissors","scissor_enabled","sampler0","topology","geometry_shader_bound"}):
         raise ValueError("invalid final blit state provenance")

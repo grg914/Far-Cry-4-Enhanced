@@ -59,12 +59,15 @@ public:
     struct Layout {std::array<char,65> sha{};bool compute{},available{},truncated{};UINT count{};std::array<Declaration,64> bindings{};};
     // Additional native-resolution candidates already in the exact registry.
     // Descriptors alone do not establish producer/consumer identity.
+    static constexpr std::string_view nativeMsaaBlit="e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2";
     static bool msaaPublicationCandidate(std::string_view sha) noexcept {
+        if(sha==nativeMsaaBlit)return true;
         return sha=="d44dfe8af1bf1a227a1a28ed1a22f52b1c06e84e8eb815df2770999ea66c0874"||
                sha=="e2e8aff3c6009bf558672b685e332c9043718da1e37cc96bd10dca870d5cc89a";
     }
     static bool selected(std::string_view sha,bool compute) noexcept {
         if(compute)return sha=="10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1"||sha=="9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b";
+        if(sha==nativeMsaaBlit)return true;
         constexpr std::string_view keys[]{"390f2145462da63d9db415f56f6be30171b833e38ef18cd048d6474f945891c5",
             "d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c",
             "37e4554b974755b5bb8138b4b76f7562c0ee42dee212d19bfe0a0656a5aa2efa",
@@ -94,8 +97,9 @@ public:
     unsigned count()const noexcept{return count_;}
     const Event& event(unsigned i)const noexcept{return events_[i];}
     void boundary() noexcept {
-        for(auto& id:ids_)id.Reset();
-        idCount_=0;segmentEvents_=0;tailInspections_=0;tailLimitHit_=false;
+        // Release only occupied identity slots; no 128-slot walk every Present.
+        for(unsigned i=0;i<idCount_;++i)ids_[i].Reset();
+        idCount_=0;segmentEvents_=0;tailInspections_=0;tailLimitHit_=false;tailProducer_=0;
         if(nonempty_){++segment_;nonempty_=false;}
     }
     void reset() noexcept {boundary();count_=0;segment_=1;dropped_=0;events_={};layouts_={};layoutCount_=0;resolves_={};resolveCount_=0;tailTotal_=tailLimitedSegments_=0;}
@@ -149,9 +153,10 @@ public:
                 if(backbuffer){Resource res;v->GetResource(res.GetAddressOf());Unknown id;if(res&&SUCCEEDED(res.As(&id))&&id.Get()==backbuffer.Get())e.backbufferMask|=1u<<i;}
                 if((d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!d.Texture2D.MipSlice)||d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)e.outputs[i]=output(v.Get(),i,d.Format);
             }
+            if(e.outputs[0].id&&std::string_view(sha.data(),64)=="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5")tailProducer_=count_;
             // Exact audited native final blit only; not the same shader's
             // internal copies. Read pipeline bindings without changing state.
-            if(e.backbufferMask==1&&std::string_view(sha.data(),64)=="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d"){
+            if(e.backbufferMask==1&&(std::string_view(sha.data(),64)=="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d"||std::string_view(sha.data(),64)==nativeMsaaBlit)){
                 auto& r=e.raster;
                 D3D11_VIEWPORT vps[16]{};UINT n=16;c->RSGetViewports(&n,vps);
                 UINT sc=16;c->RSGetScissorRects(&sc,r.scissors.data());
@@ -179,15 +184,11 @@ public:
     // selected-chain RTV. This does not prove shader access or coverage.
     bool publicationTail(ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
         if(!enabled()||!c||!chain||!ordinal)return false;
-        const Event* producer=nullptr;
-        for(unsigned i=count_;i>0;--i){
-            const auto& row=events_[i-1];if(row.segment!=segment_)break;
-            if(row.ordinal<ordinal&&!row.compute&&row.outputs[0].id&&
-               std::string_view(row.sha.data(),64)=="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"){
-                producer=&row;break;
-            }
-        }
-        if(!producer||(count_&&events_[count_-1].ordinal==ordinal))return false;
+        // Owner-only monotonic command ordinals. Avoid reverse scanning the
+        // event array on every draw before the producer or after the cap.
+        if(!tailProducer_||tailLimitHit_)return false;
+        const auto* producer=&events_[tailProducer_-1];
+        if(producer->ordinal>=ordinal||events_[count_-1].ordinal==ordinal)return false;
         if(tailInspections_>=128||!discoveryEnabled()){
             if(!tailLimitHit_){tailLimitHit_=true;++tailLimitedSegments_;}
             return false;
@@ -277,7 +278,7 @@ private:
     unsigned idCount_{},count_{},segment_{1},dropped_{},segmentEvents_{};bool nonempty_{};
     std::array<Layout,24> layouts_{};unsigned layoutCount_{};
     std::array<ResolveLead,12> resolves_{};unsigned resolveCount_{};
-    unsigned tailInspections_{},tailTotal_{},tailLimitedSegments_{};bool tailLimitHit_{};
+    unsigned tailInspections_{},tailTotal_{},tailLimitedSegments_{},tailProducer_{};bool tailLimitHit_{};
     template<class View> Binding binding(View* v,UINT slot,FC4TargetInfo desc) noexcept {
         if(!v||!desc.width||!desc.height||!desc.samples||!desc.format)return {};
         Resource res;v->GetResource(res.GetAddressOf());Texture tex;

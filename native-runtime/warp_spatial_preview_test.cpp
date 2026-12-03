@@ -117,6 +117,14 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         if(!trace->publicationTail(c,chain.Get(),4))return 45;
         sourcePtr=nullptr;c->PSSetShaderResources(7,1,&sourcePtr);
         if(!trace->publicationTail(c,chain.Get(),5))return 46;
+        if(!fc4native::PassTrace::selected(fc4native::PassTrace::nativeMsaaBlit,false))return 48;
+        std::array<char,65> nativeDigest{};
+        std::memcpy(nativeDigest.data(),fc4native::PassTrace::nativeMsaaBlit.data(),64);
+        sourcePtr=sourceSrv.Get();c->PSSetShaderResources(0,1,&sourcePtr);
+        trace->capture(c,nativeDigest,5,false,false,chain.Get());
+        if(trace->count()!=2||!trace->event(1).raster.present||trace->event(1).backbufferMask!=1||
+           trace->event(1).inputs[0].id!=trace->event(0).outputs[0].id)return 49;
+        sourcePtr=nullptr;c->PSSetShaderResources(0,1,&sourcePtr);
         trace->boundary();trace->resolve(back.Get(),0,source.Get(),0,ms.Format,6,chain.Get());
         if(trace->publicationTail(c,chain.Get(),7))return 47;
         if(trace->resolveCount()!=1)return 42;
