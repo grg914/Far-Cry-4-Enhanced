@@ -44,7 +44,7 @@ class PassTrace {
 public:
     struct Binding {UINT id{},slot{};FC4TargetInfo desc{};};
     struct RasterSnapshot {
-        bool present{},scissorEnabled{},samplerBound{},geometryShaderBound{};
+        bool present{},producer{},scissorEnabled{},samplerBound{},geometryShaderBound{},hullShaderBound{},domainShaderBound{},depthBound{};
         std::array<char,65> vertexSha{};
         UINT topology{},viewportCount{},scissorCount{},filter{},addressU{},addressV{},addressW{};
         std::array<std::array<UINT,6>,16> viewports{};
@@ -154,10 +154,12 @@ public:
                 if((d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!d.Texture2D.MipSlice)||d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)e.outputs[i]=output(v.Get(),i,d.Format);
             }
             if(e.outputs[0].id&&std::string_view(sha.data(),64)=="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5")tailProducer_=count_;
-            // Exact audited native final blit only; not the same shader's
-            // internal copies. Read pipeline bindings without changing state.
-            if(e.backbufferMask==1&&(std::string_view(sha.data(),64)=="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d"||std::string_view(sha.data(),64)==nativeMsaaBlit)){
-                auto& r=e.raster;
+            // Exact producer with tracked RT0, or exact selected backbuffer
+            // blit. No unrelated per-draw raster snapshots.
+            const bool producer=e.outputs[0].id&&e.backbufferMask==0&&
+                std::string_view(sha.data(),64)=="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5";
+            if(producer||(e.backbufferMask==1&&(std::string_view(sha.data(),64)=="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d"||std::string_view(sha.data(),64)==nativeMsaaBlit))){
+                auto& r=e.raster;r.producer=producer;
                 D3D11_VIEWPORT vps[16]{};UINT n=16;c->RSGetViewports(&n,vps);
                 UINT sc=16;c->RSGetScissorRects(&sc,r.scissors.data());
                 if(n<=16&&sc<=16&&n==e.viewportCount){
@@ -174,6 +176,11 @@ public:
                     D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);r.topology=topology;
                     Microsoft::WRL::ComPtr<ID3D11GeometryShader> gs;c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);r.geometryShaderBound=!!gs;
                     if(vertices){Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);r.vertexSha=vertices->lookup(vs.Get());}
+                    if(producer){
+                        Microsoft::WRL::ComPtr<ID3D11HullShader> hs;c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);r.hullShaderBound=!!hs;
+                        Microsoft::WRL::ComPtr<ID3D11DomainShader> ds;c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);r.domainShaderBound=!!ds;
+                        Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());r.depthBound=!!depth;
+                    }
                 }
             }
         }
@@ -249,7 +256,7 @@ public:
             views(e.inputs);s+=",\"outputs\":";views(e.outputs);s+=",\"backbuffer_rtv_mask\":"+std::to_string(e.backbufferMask)+",\"viewport_count\":"+std::to_string(e.viewportCount);
             const auto& r=e.raster;
             if(r.present){
-                s+=",\"final_blit_state\":{\"viewport_words\":[";
+                s+=r.producer?",\"producer_raster_state\":{\"viewport_words\":[":",\"final_blit_state\":{\"viewport_words\":[";
                 for(UINT j=0;j<r.viewportCount;++j){if(j)s+=',';s+='[';for(UINT k=0;k<6;++k){if(k)s+=',';s+=std::to_string(r.viewports[j][k]);}s+=']';}
                 s+="],\"scissors\":[";
                 for(UINT j=0;j<r.scissorCount;++j){if(j)s+=',';const auto& q=r.scissors[j];s+="["+std::to_string(q.left)+","+std::to_string(q.top)+","+std::to_string(q.right)+","+std::to_string(q.bottom)+"]";}
@@ -257,6 +264,11 @@ public:
                 if(r.samplerBound)s+="["+std::to_string(r.filter)+","+std::to_string(r.addressU)+","+std::to_string(r.addressV)+","+std::to_string(r.addressW)+"]";else s+="null";
                 s+=",\"topology\":"+std::to_string(r.topology)+",\"geometry_shader_bound\":"+std::string(r.geometryShaderBound?"true":"false")+",\"vertex_sha256\":";
                 if(r.vertexSha[0])s+="\""+std::string(r.vertexSha.data())+"\"";else s+="null";
+                if(r.producer){
+                    s+=",\"hull_shader_bound\":"+std::string(r.hullShaderBound?"true":"false");
+                    s+=",\"domain_shader_bound\":"+std::string(r.domainShaderBound?"true":"false");
+                    s+=",\"depth_bound\":"+std::string(r.depthBound?"true":"false");
+                }
                 s+='}';
             }
             s+='}';

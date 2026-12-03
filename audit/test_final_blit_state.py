@@ -1,7 +1,7 @@
 import copy
 import struct
 import unittest
-from analyze_runtime_report import final_blit_state,FRAME_ROUTE_SHADERS,publication_resolve_leads,shader_resolve_candidates,publication_binding_paths
+from analyze_runtime_report import final_blit_state,producer_raster_state,FRAME_ROUTE_SHADERS,publication_resolve_leads,shader_resolve_candidates,publication_binding_paths
 
 def fixture():
     def words(*v):return list(struct.unpack("<6I",struct.pack("<6f",*v)))
@@ -37,6 +37,26 @@ class FinalBlitTests(unittest.TestCase):
         for field,value in (("viewport_words",[[0]*6,[0x7fc00000]*6]),("scissors",[[0,0,0,2**31]]),("sampler0",[21,0,3,3]),("geometry_shader_bound",1)):
             e=fixture();e["final_blit_state"][field]=value
             with self.assertRaises(ValueError):final_blit_state(e)
+class ProducerRasterTests(unittest.TestCase):
+    def test_producer_state_and_scope(self):
+        e=fixture()
+        e["sha256"]=FRAME_ROUTE_SHADERS["compose"]
+        e["backbuffer_rtv_mask"]=0
+        e["outputs"]=[[0,5,3840,2160,1,87],[1,6,3840,2160,1,61]]
+        state=e.pop("final_blit_state")
+        state.update(hull_shader_bound=False,domain_shader_bound=False,depth_bound=True)
+        e["producer_raster_state"]=state
+        r=producer_raster_state(e)
+        self.assertEqual(r["viewports"][1],[0,0,3840,2160,0,1])
+        self.assertTrue(r["depth_bound"])
+        self.assertFalse(r["viewport_selection_verified"])
+        self.assertFalse(r["activation_allowed"])
+        self.assertIsNone(final_blit_state(e))
+        for bad in ({"outputs":[]},{"sha256":"a"*64},{"backbuffer_rtv_mask":1},{"stage":"compute"}):
+            with self.assertRaises(ValueError):producer_raster_state({**e,**bad})
+        with self.assertRaises(ValueError):producer_raster_state({**e,"producer_raster_state":{**state,"depth_bound":1}})
+        del e["producer_raster_state"];self.assertIsNone(producer_raster_state(e))
+
 class ResolveTests(unittest.TestCase):
     def test_resolve_provenance(self):
         sha="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"

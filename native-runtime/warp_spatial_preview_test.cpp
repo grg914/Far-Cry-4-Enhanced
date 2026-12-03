@@ -102,7 +102,16 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         trace->resolve(back.Get(),0,source.Get(),0,ms.Format,1,chain.Get());
         if(trace->resolveCount())return 40;
         auto* ptr=view.Get();c->OMSetRenderTargets(1,&ptr,nullptr);
+        D3D11_VIEWPORT producerVps[]{vp,{0,0,192,108,0,1}};
+        c->RSSetViewports(2,producerVps);
         trace->capture(c,digest,2,false,false,chain.Get());
+        const auto& producerRaster=trace->event(0).raster;
+        if(!producerRaster.present||!producerRaster.producer||producerRaster.viewportCount!=2||
+           producerRaster.depthBound||producerRaster.hullShaderBound||producerRaster.domainShaderBound||
+           trace->json().find("\"producer_raster_state\"")==std::string::npos)return 62;
+        UINT producerCount=0;c->RSGetViewports(&producerCount,nullptr);
+        if(producerCount!=2)return 63;
+        c->RSSetViewports(1,&vp);
         trace->resolve(back.Get(),0,source.Get(),0,ms.Format,3,chain.Get());
         if(trace->resolveCount()!=1||!trace->resolveLead(0).backbuffer||trace->resolveLead(0).producerOrdinal!=2||
            trace->resolveLead(0).source.samples!=2||trace->resolveLead(0).destination.samples!=1||

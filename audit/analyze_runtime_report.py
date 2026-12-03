@@ -464,12 +464,27 @@ def analyze_compute_inventory(path, analysis):
 
 def final_blit_state(event):
     """Decode optional exact-native-blit binding state; never infer raster UVs."""
-    if "final_blit_state" not in event:return None
-    r=event["final_blit_state"]
-    if (event.get("stage")!="pixel" or event.get("sha256") not in ("1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d","e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2")
-        or event.get("backbuffer_rtv_mask")!=1 or not isinstance(r,dict)
-        or set(r)-{"vertex_sha256"}!={"viewport_words","scissors","scissor_enabled","sampler0","topology","geometry_shader_bound"}):
-        raise ValueError("invalid final blit state provenance")
+    return _publication_raster_state(event,False)
+
+def producer_raster_state(event):
+    """Decode optional exact post-FX producer state, not a routing proof."""
+    return _publication_raster_state(event,True)
+
+def _publication_raster_state(event,producer):
+    key="producer_raster_state" if producer else "final_blit_state"
+    if key not in event:return None
+    r=event[key]
+    fields={"viewport_words","scissors","scissor_enabled","sampler0","topology","geometry_shader_bound"}
+    if producer:
+        fields|={"hull_shader_bound","domain_shader_bound","depth_bound"}
+        outputs=event.get("outputs",[])
+        valid=(event.get("sha256")==FRAME_ROUTE_SHADERS["compose"] and event.get("backbuffer_rtv_mask")==0
+               and isinstance(outputs,list) and any(isinstance(v,list) and len(v)==6 and v[0]==0 for v in outputs))
+    else:
+        valid=(event.get("sha256") in ("1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d","e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2")
+               and event.get("backbuffer_rtv_mask")==1)
+    if event.get("stage")!="pixel" or not valid or not isinstance(r,dict) or set(r)-{"vertex_sha256"}!=fields:
+        raise ValueError("invalid "+key+" provenance")
     vertex=r.get("vertex_sha256")
     if vertex is not None and (not isinstance(vertex,str) or not DIGEST.fullmatch(vertex)):
         raise ValueError("invalid final blit vertex digest")
@@ -492,10 +507,15 @@ def final_blit_state(event):
     for v in sc:
         if not isinstance(v,list) or len(v)!=4 or any(type(x) is not int or not -2**31<=x<2**31 for x in v):
             raise ValueError("invalid scissor rectangle")
-    return {"viewports":decoded,"scissors":sc,"scissor_enabled":r["scissor_enabled"],
+    result={"viewports":decoded,"scissors":sc,"scissor_enabled":r["scissor_enabled"],
             "sampler0":sampler,"topology":r["topology"],"geometry_shader_bound":r["geometry_shader_bound"],
             "vertex_sha256":vertex,
             "uv_verified":False,"viewport_selection_verified":False,"raster_coverage_verified":False,"activation_allowed":False}
+    if producer:
+        for key in ("hull_shader_bound","domain_shader_bound","depth_bound"):
+            if type(r[key]) is not bool:raise ValueError("invalid producer raster stage flag")
+            result[key]=r[key]
+    return result
 
 def publication_resolve_leads(trace, events):
     """Validate optional resolve submissions against the exact producer RT0."""
@@ -633,7 +653,7 @@ def analyze_pass_trace(path,key='pass_trace'):
         mask=e.get("backbuffer_rtv_mask",0);vp=e.get("viewport_count",0)
         if type(mask) is not int or not 0<=mask<=255 or type(vp) is not int or not 0<=vp<=16 or (stage=="compute" and (mask or vp)):raise ValueError("invalid trace presentation metadata")
         inputs=views("inputs",16);outputs=views("outputs",8)
-        final_blit_state(e)
+        final_blit_state(e);producer_raster_state(e)
         for v in inputs:
             for prev,slot in prior.get(v[1],[]):
                 link_count+=1
@@ -645,10 +665,14 @@ def analyze_pass_trace(path,key='pass_trace'):
         e=next(e for e in events if e["ordinal"]==row["ordinal"])
         state=final_blit_state(e)
         if state is not None:row["final_blit_state"]=state
+    producer_states=[]
+    for e in events:
+        state=producer_raster_state(e)
+        if state is not None:producer_states.append({"segment":e["segment"],"ordinal":e["ordinal"],"sha256":e["sha256"],"outputs":e["outputs"],"raster":state})
     tail=trace.get('publication_tail')
     if tail is not None and (not isinstance(tail,dict) or set(tail)!={'inspected','limited_segments'} or type(tail['inspected']) is not int or not 0<=tail['inspected']<=384 or type(tail['limited_segments']) is not int or not 0<=tail['limited_segments']<=3):raise ValueError('invalid publication tail bounds')
     resolves=publication_resolve_leads(trace,events)
-    return {"publication_tail":tail,"publication_binding_paths":publication_binding_paths(events),"shader_resolve_candidates":shader_resolve_candidates(events),"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
+    return {"producer_raster_states":producer_states,"publication_tail":tail,"publication_binding_paths":publication_binding_paths(events),"shader_resolve_candidates":shader_resolve_candidates(events),"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
 
 MOTION_MATRIX_DIGEST="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7"
 def analyze_motion_matrix_sample(path):
