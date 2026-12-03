@@ -18,8 +18,17 @@ int main(){Config modes; modes.mode=QualityMode::balanced; auto balanced=options
 c.experimentalM=false;Adapter cached(a,c);unsigned startOptions=optionCalls;
 assert(cached.prepare(true,false,1).outcome==Outcome::ready&&optionCalls==startOptions+1);
 f=frame();assert(cached.evaluate(f).outcome==Outcome::rendered&&optionCalls==startOptions+1);
-f.index=1;assert(cached.evaluate(f).outcome==Outcome::rendered&&optionCalls==startOptions+1);
-f.index=2;f.preExposure=2;assert(cached.evaluate(f).outcome==Outcome::rendered&&optionCalls==startOptions+2&&last.preExposure==2);
+// Invalid shared tokens must not touch SDK state, including the options cache.
+Token wrong;wrong.n=99;
+f.index=1;unsigned beforeWrong=calls;
+auto wrongReply=cached.evaluate(f,&wrong);
+assert(wrongReply.result==R::eErrorInvalidParameter&&calls==beforeWrong);
+assert(cached.evaluate(f).outcome==Outcome::rendered&&optionCalls==startOptions+1);
+f.index=2;f.preExposure=2;beforeWrong=calls;
+wrongReply=cached.evaluate(f,&wrong);
+assert(wrongReply.result==R::eErrorInvalidParameter&&calls==beforeWrong&&last.preExposure==1);
+tok.n=f.index;beforeWrong=calls;
+assert(cached.evaluate(f,&tok).outcome==Outcome::rendered&&optionCalls==startOptions+2&&last.preExposure==2&&calls==beforeWrong+4);
 f.index=3;f.preExposure=3;failOptions=true;unsigned beforeEval=evals;
 assert(cached.evaluate(f).outcome==Outcome::api_failure&&optionCalls==startOptions+3&&evals==beforeEval);
 failOptions=false;assert(cached.evaluate(f).outcome==Outcome::rendered&&optionCalls==startOptions+4&&last.preExposure==3);

@@ -59,6 +59,9 @@ Reply Adapter::evaluate(const Frame& f,const sl::FrameToken* sharedToken){
     if(!ready_)return fail(sl::Result::eErrorNotInitialized,"prepare first");
     auto v=validate(cfg_,f,optimal_);if(v.outcome!=Outcome::ready)return v;
     if(f.colorHDR!=hdr_||f.autoExposure!=autoExposure_||(evaluated_&&f.index<=lastIndex_))return fail(sl::Result::eErrorInvalidParameter,"frame order or options mismatch");
+    // Reject a mismatched host/Reflex token before touching viewport options.
+    // In particular, a rejected frame must not change exposure or invalidate the cache.
+    if(sharedToken&&uint32_t(*sharedToken)!=f.index)return fail(sl::Result::eErrorInvalidParameter,"token index");
     // Pinned Streamline sl.dlss stores options per viewport with frame index 0.
     // Only exposure can change in a prepared Adapter. Do not skip an actual
     // exposure update, and resubmit options after any failed SDK submission.
