@@ -61,6 +61,21 @@ class CameraAuditTests(unittest.TestCase):
         self.assertEqual(result["unmatched"],["missing"])
         self.assertFalse(result["activation_allowed"])
         self.assertFalse(result["global_collision_check_performed"])
+    def test_publication_disassembly_exact_identity(self):
+        import hashlib
+        from unittest.mock import patch,Mock
+        from camera_shader_audit import publication_disassembly,migoto_hash
+        raw=b"prefixab";sha=hashlib.sha256(b"ab").hexdigest()
+        row=dict(sha256=sha,stage="pixel",file_offset="0x6",size=2,bindings=[])
+        keys={"a":("producer",sha,migoto_hash(b"ab"))}
+        dis=Mock(return_value="synthetic assembly")
+        with patch("camera_shader_audit.inspector.inspect",return_value=[row]):
+            result=publication_disassembly([("ignored",raw),("a",raw)],dis,keys)
+            dis.assert_called_once_with(b"ab")
+            self.assertFalse(result["activation_allowed"])
+            self.assertEqual(result["matches"][0]["assembly"],"synthetic assembly")
+            with self.assertRaises(ValueError):publication_disassembly([("a",b"prefixac")],dis,keys)
+            with self.assertRaises(ValueError):publication_disassembly([],dis,keys)
     def test_duplicate(self):
         self.assertEqual(len(inventory([("fixture",fixture()),("fixture",fixture())])["candidate_buffers"]),1)
 

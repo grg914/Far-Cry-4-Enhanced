@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "source": "User FC4-publication-map.json, UTF-16 LE BOM; parsed actual upload",
+  "source_sha256": "37843d0ccafd2e64c77b729e66d1b50743f8dfb9045c86c8e1ca440e8f6803de",
+  "algorithm": "fnv1_64_zero_full_dxbc",
+  "resources_scanned": 34925,
+  "matches": [
+    {
+      "sha256": "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d",
+      "role": "final_blit",
+      "fnv64": "b170347833ef0aaa",
+      "first_resource": "d75fe2af8b9d11a1",
+      "resource_count": 1
+    },
+    {
+      "sha256": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+      "role": "producer",
+      "fnv64": "9db7703359ce9962",
+      "first_resource": "84cfe2affb993546",
+      "resource_count": 1
+    }
+  ],
+  "unmatched": [],
+  "target_hash_collision": false,
+  "global_collision_check_performed": false,
+  "runtime_binding_verified": false,
+  "activation_allowed": false
+}

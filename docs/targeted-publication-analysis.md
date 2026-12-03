@@ -19,3 +19,13 @@ python audit/camera_shader_audit.py --fat "C:\Game\Far Cry 4\data_win32\shaderso
 ```
 
 Adjust only the local path if the original archive is elsewhere. Return the JSON only. If the blit is absent, do not repeat the same scan. Neither the prior twelve-role mapping nor a new in-game capture is requested. This input does not prove the UV fault or enable deployment.
+
+## Received mapping — complete
+
+CI192 passed. User report `audit/dunia-publication-map.json` confirms both original resource keys. No further full shader scan is needed. The new `--publication-disassembly` mode reads only these two records, checks both hashes and calls the [official Microsoft D3DDisassemble API](https://learn.microsoft.com/en-us/windows/win32/api/d3dcompiler/nf-d3dcompiler-d3ddisassemble) using the Windows system DLL. Private assembly output is not for the repository. Pixel shader semantics alone cannot verify the upstream VS or runtime viewport state.
+
+```powershell
+python audit/camera_shader_audit.py --fat "C:\Game\Far Cry 4\data_win32\shadersobj.fat" --publication-disassembly > "$HOME\Desktop\FC4-publication-assembly.json"
+```
+
+Do not repeat the earlier mapping. No game launch or proxy installation required.

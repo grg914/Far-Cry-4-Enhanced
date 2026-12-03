@@ -157,7 +157,7 @@ def portable_lzo1x(raw, size):
         match(q,n);literal(next_n);state=next_n
     raise ValueError("missing LZO end marker")
 
-def archive_resources(fat):
+def archive_resources(fat, selected=None):
     # Preserve the faster installed liblzo2 path. Windows or environments
     # without it can read the same original resources using stdlib only.
     try:
@@ -181,6 +181,7 @@ def archive_resources(fat):
             seen.add(key)
             if not 0<length<=MAX_ENTRY or x>>2>MAX_ENTRY or (x&3 and not x>>2):
                 raise ValueError("oversized FAT entry; incomplete inventory")
+            if selected is not None and key not in selected:continue
             f.seek(off);data=f.read(length)
             if len(data)!=length:
                 raise ValueError("truncated DAT")
@@ -303,16 +304,64 @@ def publication_migoto_map(resources, targets=None):
             "global_collision_check_performed":False,
             "runtime_binding_verified":False,"activation_allowed":False}
 
+# Resource keys now confirmed by the private publication map (2026-12-03).
+PUBLICATION_KEYS = {
+    "d75fe2af8b9d11a1": ("final_blit", "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d", "b170347833ef0aaa"),
+    "84cfe2affb993546": ("producer", "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5", "9db7703359ce9962"),
+}
+
+def disassemble_windows(blob):
+    # Official D3DDisassemble; system DLL only, no game DLL or device creation.
+    import ctypes as c
+    import sys
+    if sys.platform!="win32":raise ValueError("D3DDisassemble requires Windows")
+    dll=c.WinDLL("d3dcompiler_47.dll",winmode=0x800) # LOAD_LIBRARY_SEARCH_SYSTEM32
+    fn=dll.D3DDisassemble
+    fn.argtypes=[c.c_void_p,c.c_size_t,c.c_uint,c.c_char_p,c.POINTER(c.c_void_p)]
+    fn.restype=c.c_long
+    out=c.c_void_p();buf=c.create_string_buffer(blob)
+    hr=fn(buf,len(blob),0,None,c.byref(out))
+    if hr<0 or not out.value:raise ValueError("D3DDisassemble failed: "+hex(hr & 0xffffffff))
+    vt=c.cast(out,c.POINTER(c.POINTER(c.c_void_p))).contents
+    release=c.WINFUNCTYPE(c.c_ulong,c.c_void_p)(vt[2])
+    try:
+        ptr=c.WINFUNCTYPE(c.c_void_p,c.c_void_p)(vt[3])(out)
+        n=c.WINFUNCTYPE(c.c_size_t,c.c_void_p)(vt[4])(out)
+        if not ptr or not 0<n<=2*1024*1024:raise ValueError("disassembly size limit")
+        return c.string_at(ptr,n).rstrip(b"\0").decode("utf-8",errors="replace")
+    finally:
+        release(out)
+
+def publication_disassembly(resources, disassemble=disassemble_windows, keys=None):
+    keys=PUBLICATION_KEYS if keys is None else keys
+    rows={}
+    for key,data in resources:
+        if key not in keys:continue
+        role,sha,fnv=keys[key]
+        candidates=[sh for sh in inspector.inspect(data) if sh["sha256"]==sha and sh["stage"]=="pixel"]
+        if len(candidates)!=1 or key in rows:raise ValueError("missing/ambiguous exact shader: "+role)
+        sh=candidates[0];off=int(sh["file_offset"],16);blob=data[off:off+sh["size"]]
+        if hashlib.sha256(blob).hexdigest()!=sha or migoto_hash(blob)!=fnv:raise ValueError("publication identity mismatch: "+role)
+        rows[key]={"role":role,"resource":key,"sha256":sha,"fnv64":fnv,"bindings":sh["bindings"],"assembly":disassemble(blob)}
+    if set(rows)!=set(keys):raise ValueError("missing publication resource")
+    return {"schema":1,"private_original_disassembly":True,"matches":sorted(rows.values(),key=lambda row:row["role"]),
+            "runtime_binding_verified":False,"activation_allowed":False}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     group=p.add_mutually_exclusive_group(required=True)
     group.add_argument("--fat",type=Path)
     group.add_argument("--dxbc",type=Path,nargs="+")
     modes=p.add_mutually_exclusive_group()
+    modes.add_argument("--publication-disassembly",action="store_true",help="Windows: private assembly of only the two confirmed publication PS")
     modes.add_argument("--publication-map",action="store_true",help="reverse map exact v0.55 publication shaders; metadata only")
     modes.add_argument("--3dmigoto-map",dest="migoto_map",action="store_true",help="map historical FC4 depth/HUD shader identifiers; metadata only")
     args=p.parse_args()
     try:
+        if args.publication_disassembly:
+            if not args.fat:raise ValueError('publication disassembly requires --fat')
+            print(json.dumps(publication_disassembly(archive_resources(args.fat,PUBLICATION_KEYS)),indent=2))
+            return
         resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)
         print(json.dumps(publication_migoto_map(resources) if args.publication_map else correlate_migoto(resources) if args.migoto_map else inventory(resources),indent=2))
     except (OSError,ValueError,struct.error) as e:
