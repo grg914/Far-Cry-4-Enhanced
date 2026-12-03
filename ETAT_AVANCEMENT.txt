@@ -1,3 +1,6 @@
+ADDENDUM — CI133 fixture XML, garde conservée
+CI133 gate : 8/8 C++ et 108/108 audit Python OK. Settings 16/17: fixture no-op contenait <!--comment--> que garde b'<!' rejette intentionnellement. Remplacer fixture par XML déclaration/espaces valide et ajouter test rejet DTD/commentaire. Aucun changement du filtre XML. Vérifier CI suivante.
+
 ADDENDUM — CI132 références restantes
 Le test caméra n'importe plus inspect.py après renommage; deux consommateurs restants camera_shader_audit.py et correlate_shader_inventory.py corrigés après revue des scripts audit. CI132 gate échoue sur cette référence, le nouveau test kit passe. Vérifier CI suivante sans exclure de suites.
 

@@ -17,10 +17,10 @@ unavailable; no profiler, original game data or RTX run in this session.
 - Diagnostic kit omitted feu_menu_sources.py. Include and smoke-test --help;
   regression builds a synthetic kit without executing any DLL.
 - Profile preserve and already-effective requests could serialize the entire
-  XML, alter formatting/comments and create needless backups. Return exact
+  XML, alter formatting and create needless backups. Return exact
   original bytes when target attributes are unchanged; cap staging read
   before parsing; regression checks no consent/write/receipt for no-op.
-  Non-no-op XML serialization can still change formatting; retain backups.
+  Non-no-op XML serialization can still change formatting; retain backups. Existing rejection of XML declarations beginning with <! (including comments and DTDs) is unchanged.
 - SHA-256 opened and closed a Windows algorithm provider for every shader.
   Reuse one provider over the quiescent hook lifetime; BCryptHash still
   uses independent one-shot hash state per call, exact digests unchanged.
@@ -51,3 +51,5 @@ No new hardware test requested. CI for this change must be checked.
 
 ## Additional issue discovered by CI131
 The newly exercised kit subprocess failed under Python 3.14: local `audit/inspect.py` shadowed the standard-library `inspect` used by argparse/dataclasses. Rename the project script to `fc4_shader_inspect.py` and update its consumers and historical usage documentation. Keep the test enabled. 107 other audit tests passed; next CI must confirm the fix.
+
+CI132 found two remaining inspector references; fixed in b976cb9. CI133 all 108 audit tests passed, but the new no-op fixture contained a comment rejected by the existing conservative XML guard. Use a valid declaration/whitespace fixture and separately assert DTD/comment rejection; no runtime guard relaxed.

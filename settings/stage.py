@@ -67,7 +67,7 @@ def transform_profile(s,raw):
     if len(raw)>2_000_000 or b'<!' in raw or b'\x00' in raw: raise ValueError('unsupported profile')
     tree=ET.fromstring(raw); r=tree.find('RenderProfile'); q=tree.find('RenderProfile/CustomQuality/quality')
     if tree.tag!='GamerProfile' or r is None or q is None: raise ValueError('unknown profile structure')
-    # A preserve/no-op operation must not reserialize or strip original XML comments.
+    # A preserve/no-op operation must not reserialize or change original XML formatting.
     before_render=dict(r.attrib);before_quality=dict(q.attrib)
     render_changes,quality_changes=quality_overrides(s)
     for node,changes in ((r,render_changes),(q,quality_changes)):
