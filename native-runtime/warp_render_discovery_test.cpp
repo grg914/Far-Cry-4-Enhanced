@@ -6,7 +6,39 @@ using Microsoft::WRL::ComPtr;
 void WINAPI discard(const FC4Observation*) noexcept {}
 std::atomic<unsigned> callbacks{0};
 void WINAPI presented() noexcept {++callbacks;}
-int main(){
+// Exercise the actual detour, not only PassTrace's metadata recorder.
+// Resolve a uniform MSAA target and read every pixel from the destination.
+bool verifyResolve(ID3D11Device* d,ID3D11DeviceContext* c){
+    D3D11_TEXTURE2D_DESC td{};td.Width=td.Height=16;td.MipLevels=td.ArraySize=1;
+    td.Format=DXGI_FORMAT_B8G8R8A8_UNORM;td.SampleDesc.Count=2;
+    td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_RENDER_TARGET;
+    UINT quality=0;
+    if(FAILED(d->CheckMultisampleQualityLevels(td.Format,2,&quality))||!quality)return false;
+    ComPtr<ID3D11Texture2D> source,dest,staging;
+    ComPtr<ID3D11RenderTargetView> view;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,source.GetAddressOf()))||
+       FAILED(d->CreateRenderTargetView(source.Get(),nullptr,view.GetAddressOf())))return false;
+    td.SampleDesc.Count=1;td.BindFlags=0;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,dest.GetAddressOf())))return false;
+    td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,staging.GetAddressOf())))return false;
+    constexpr float color[]{1,0,1,1};
+    c->ClearRenderTargetView(view.Get(),color);
+    c->ResolveSubresource(dest.Get(),0,source.Get(),0,td.Format);
+    c->CopyResource(staging.Get(),dest.Get());
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if(FAILED(c->Map(staging.Get(),0,D3D11_MAP_READ,0,&m)))return false;
+    bool valid=m.pData&&m.RowPitch>=64;
+    if(valid)for(UINT y=0;y<16;++y)for(UINT x=0;x<16;++x){
+        const auto* p=static_cast<const unsigned char*>(m.pData)+y*m.RowPitch+x*4;
+        valid=valid&&p[0]==255&&p[1]==0&&p[2]==255&&p[3]==255;
+    }
+    c->Unmap(staging.Get(),0);
+    return valid;
+}
+int main(int argc,char**){
+    const bool publication=argc==2;
+    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publication?L"1":nullptr))return 20;
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
     ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory> f;
@@ -42,6 +74,7 @@ int main(){
                     FC4TargetInfo info{};
                     if(!FC4ReadBackBuffer(&info)||info.width!=96||info.height!=80)workerResult=16;
                     if(!FC4SetObservationEnabled(TRUE))workerResult=17;
+                    if(publication&&!verifyResolve(d.Get(),c.Get()))workerResult=21;
                     if(chain->Present(0,0)!=S_OK||callbacks.load()!=3)workerResult=18;
                     if(second->Present(0,0)!=S_OK||callbacks.load()!=4)workerResult=19;
                 }
@@ -55,5 +88,7 @@ int main(){
     if(!result&&!FC4PresentWatching())result=8;
     if(!result&&callbacks.load()!=4)result=9;
     c->ClearState();if(!FC4Stop())return 10;
+    // The original API must also work after detour removal.
+    if(publication&&!verifyResolve(d.Get(),c.Get()))return 22;
     return result;
 }
