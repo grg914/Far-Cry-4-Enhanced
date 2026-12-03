@@ -271,16 +271,17 @@ void incrementCounter(Counter i) noexcept {counters[i].fetch_add(1,std::memory_o
 std::atomic<UINT> created{0}; std::atomic<bool> active{false};
 FC4Sink sink{}; fc4native::Gate gate; Entry bound; bool observationEnabled=true;
 bool initialized{};
+// One provider for the quiescent hook lifetime; BCryptHash creates its own hash state.
+BCRYPT_ALG_HANDLE shaProvider{};
 UINT64 selectedDrawOrdinal{}; // render owner only, includes unobserved direct draws
 fc4native::ConstantCapture constantCapture,prepassConstants;
 UINT64 prepassConstantOrdinal{};UINT prepassConstantBytes{};
 constexpr char motionMatrixDigest[]="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7";
 bool shaDigest(const void* bytes,SIZE_T size,std::array<char,65>& digest) noexcept {
-    if (!bytes || size<32 || size>16*1024*1024) return false;
-    BCRYPT_ALG_HANDLE alg{}; std::array<UCHAR,32> hash{};
-    if (BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0) return false;
-    const auto result=BCryptHash(alg,nullptr,0,reinterpret_cast<PUCHAR>(const_cast<void*>(bytes)),static_cast<ULONG>(size),hash.data(),static_cast<ULONG>(hash.size()));
-    BCryptCloseAlgorithmProvider(alg,0); if (result<0) return false;
+    if (!shaProvider || !bytes || size<32 || size>16*1024*1024) return false;
+    std::array<UCHAR,32> hash{};
+    const auto result=BCryptHash(shaProvider,nullptr,0,reinterpret_cast<PUCHAR>(const_cast<void*>(bytes)),static_cast<ULONG>(size),hash.data(),static_cast<ULONG>(hash.size()));
+    if (result<0) return false;
     constexpr char digits[]="0123456789abcdef";
     for(size_t i=0;i<hash.size();++i){digest[i*2]=digits[hash[i]>>4];digest[i*2+1]=digits[hash[i]&15];}
     return true;
@@ -952,6 +953,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
+    if(shaProvider){BCryptCloseAlgorithmProvider(shaProvider,0);shaProvider=nullptr;}
     initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;spatialDrawsBeforeCapture=0;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
@@ -960,6 +962,9 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
+    if(BCryptOpenAlgorithmProvider(&shaProvider,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0){
+        shaProvider=nullptr;MH_Uninitialize();return FALSE;
+    }
     initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';wchar_t spatialFlag[2]{};spatialEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_SPATIAL_PREVIEW",spatialFlag,2)==1&&spatialFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.

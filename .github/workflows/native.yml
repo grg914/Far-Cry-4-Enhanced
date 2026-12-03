@@ -9,6 +9,7 @@ on:
       - 'tests/**'
       - 'settings/**'
       - 'menu/**'
+      - 'native-builder/**'
       - 'CMakeLists.txt'
       - '.github/workflows/native.yml'
   workflow_dispatch:
@@ -24,19 +25,12 @@ jobs:
       - run: cmake -S native-runtime -B build-native -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build-native
       - run: ctest --test-dir build-native --output-on-failure
-      - run: python -m unittest discover -s audit -p test_runtime_report.py
-      - run: python -m unittest discover -s audit -p test_subresolution_experiment.py
-      - run: python -m unittest discover -s audit -p test_rtx_smoke_session.py
-      - run: python -m unittest discover -s audit -p test_fc4hook_natives.py
-      - run: python -m unittest discover -s audit -p test_camera_shader_audit.py
-      - run: python -m unittest discover -s audit -p test_camera_samples.py
-      - run: python -m unittest discover -s audit -p test_correlate_shader_inventory.py
-      - run: python settings/test_settings.py
-      - run: python -m unittest discover -s audit -p test_game_preflight.py
-      - run: python -m unittest discover -s audit -p test_diagnostic_session.py
-      - run: python -m unittest discover -s audit -p test_full_validation.py
-      - run: python -m unittest discover -s audit -p test_native_source_inventory.py
-      - run: python -m unittest discover -s settings -p test_apply_profile.py
+      - name: Run all audit tests (including future suites)
+        run: python -m unittest discover -s audit -p "test_*.py"
+      - name: Run all settings tests
+        run: python -m unittest discover -s settings -p "test_*.py"
+      - name: Verify generated files remain unchanged
+        run: git diff --exit-code
   windows:
     runs-on: windows-2022
     steps:
@@ -85,6 +79,8 @@ jobs:
           python -m unittest discover -s audit -p test_full_validation.py
       - name: Stage experimental reversible diagnostic (after native tests)
         run: python audit/build_diagnostic_kit.py build-native diagnostic-kit --minhook-license local/minhook/LICENSE.txt
+      - name: Verify staged offline tools
+        run: python diagnostic-kit/feu_menu_sources.py --help
       - name: Verify staged manifest
         run: python -c "import sys; from pathlib import Path; sys.path.insert(0,'diagnostic-kit'); from diagnostic_session import load_manifest; print(load_manifest(Path('diagnostic-kit')))"
       - name: Verify staged candidate registry

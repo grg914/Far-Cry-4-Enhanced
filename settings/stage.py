@@ -67,6 +67,8 @@ def transform_profile(s,raw):
     if len(raw)>2_000_000 or b'<!' in raw or b'\x00' in raw: raise ValueError('unsupported profile')
     tree=ET.fromstring(raw); r=tree.find('RenderProfile'); q=tree.find('RenderProfile/CustomQuality/quality')
     if tree.tag!='GamerProfile' or r is None or q is None: raise ValueError('unknown profile structure')
+    # A preserve/no-op operation must not reserialize or strip original XML comments.
+    before_render=dict(r.attrib);before_quality=dict(q.attrib)
     render_changes,quality_changes=quality_overrides(s)
     for node,changes in ((r,render_changes),(q,quality_changes)):
         for key in changes:
@@ -81,12 +83,15 @@ def transform_profile(s,raw):
         r.set('FOVScaleFactor',camera['profile_scale'])
     report=plan(s);report['profile_geometry']=profile_geometry(r,q)
     report['quality_staging']={'render_profile':render_changes,'custom_quality':quality_changes,'engine_application_verified':False}
-    return ET.tostring(tree,encoding='utf-8'),report
+    changed=r.attrib!=before_render or q.attrib!=before_quality
+    report['profile_bytes_changed']=changed
+    return (ET.tostring(tree,encoding='utf-8') if changed else raw),report
 
 def stage(s,profile,out):
     out=pathlib.Path(out).resolve()
     if out.exists(): raise FileExistsError(out)
-    transformed,report=transform_profile(s,pathlib.Path(profile).read_bytes())
+    with pathlib.Path(profile).open('rb') as f:raw=f.read(2_000_001)
+    transformed,report=transform_profile(s,raw)
     out.parent.mkdir(parents=True,exist_ok=True); tmp=pathlib.Path(tempfile.mkdtemp(prefix='.fc4-stage-',dir=out.parent))
     try:
         (tmp/'GamerProfile.xml').write_bytes(transformed)

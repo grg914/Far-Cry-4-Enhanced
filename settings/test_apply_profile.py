@@ -27,4 +27,20 @@ class ApplyTests(unittest.TestCase):
             p.write_bytes(b"<newer/>")
             with self.assertRaises(ValueError):a.restore(p,r,ask=lambda _:"y")
             self.assertEqual(p.read_bytes(),b"<newer/>")
+    @patch("apply_profile.require_closed")
+    def test_preserve_is_byte_exact_noop(self,closed):
+        raw=b'<?xml version="1.0"?>\n<!--keep-->\n'+PROFILE+b'\n'
+        transformed,report=a.prepare(parse(""),raw)
+        self.assertEqual(transformed,raw)
+        self.assertFalse(report["profile_bytes_changed"])
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"GamerProfile.xml";p.write_bytes(raw);r=Path(tmp)/"backup"
+            self.assertIsNone(a.apply(p,parse(""),r,ask=lambda _:self.fail("no-op prompted")))
+            self.assertFalse(r.exists())
+            self.assertEqual(p.read_bytes(),raw)
+    def test_already_effective_preserves_original_bytes(self):
+        raw=PROFILE.replace(b'LightingQuality="high"',b'LightingQuality="ultrahigh"').replace(b'<RenderProfile ',b'<RenderProfile Quality="custom" ')+b'\n'
+        transformed,report=a.prepare(parse("lighting_quality=ultrahigh"),raw)
+        self.assertEqual(transformed,raw)
+        self.assertFalse(report["profile_bytes_changed"])
 if __name__=="__main__":unittest.main()
