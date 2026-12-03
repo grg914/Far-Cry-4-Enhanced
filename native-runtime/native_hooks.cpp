@@ -658,7 +658,14 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
             }
             if(exact||general||late||surfaceProbe.wantsPixel()){ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);const auto sha=pixelDigest(ps.Get());
                 if(surfaceProbe.wantsPixel())surfaceProbe.pixel(c,std::string_view(sha.data(),64),commandOrdinal);
-                if(exact)passTrace.capture(c,sha,commandOrdinal,false);
+                if(exact){
+                    // The exact publication route should not depend on late
+                    // discovery's anchor or remaining per-segment budget.
+                    const std::string_view key(sha.data(),64);
+                    const bool publication=key==fc4native::SpatialPreview::producer||key==fc4native::SpatialPreview::blit;
+                    passTrace.capture(c,sha,commandOrdinal,false,false,publication?captureChain():nullptr,
+                                      publication&&discoveryTraceEnabled?&blitVertices:nullptr);
+                }
                 if(general)discoveryTrace.capture(c,sha,commandOrdinal,false,true);
                 if(late){
                     const std::string_view key(sha.data(),64);

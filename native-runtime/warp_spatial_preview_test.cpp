@@ -71,7 +71,10 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         D3D11_SAMPLER_DESC ss{};ss.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;ss.AddressU=ss.AddressV=ss.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;ss.MaxAnisotropy=1;ss.ComparisonFunc=D3D11_COMPARISON_NEVER;ss.MaxLOD=D3D11_FLOAT32_MAX;
         ComPtr<ID3D11SamplerState> sampler;if(FAILED(d->CreateSamplerState(&ss,sampler.GetAddressOf())))return 20;
         auto* samplerPtr=sampler.Get();c->PSSetSamplers(0,1,&samplerPtr);
-        trace->capture(c,digest,31,false,true,chain.Get());
+        // Exercise the exact trace (not just late discovery).
+        if(!fc4native::PassTrace::selected(fc4native::SpatialPreview::producer,false)||
+           !fc4native::PassTrace::selected(fc4native::SpatialPreview::blit,false))return 37;
+        trace->capture(c,digest,31,false,false,chain.Get());
         if(trace->count()!=1)return 21;
         const auto& e=trace->event(0);const auto& r=e.raster;
         float width=0;std::memcpy(&width,&r.viewports[1][2],sizeof(width));
