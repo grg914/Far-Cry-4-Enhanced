@@ -10,7 +10,7 @@ namespace fc4native {
 struct CameraLayout {
     UINT slot{},offset{},storage{},bytes{};
     UINT extraOffset[3]{},extraStorage[3]{};
-    UINT layoutKind{},usedMask{},fullUsedMask{};
+    UINT layoutKind{},usedMask{},fullUsedMask{},fullPresentMask{};
     bool fullLayout{};
 };
 bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;

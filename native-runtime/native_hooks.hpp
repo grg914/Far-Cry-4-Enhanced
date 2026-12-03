@@ -135,7 +135,7 @@ struct FC4CameraSample {
     UINT viewportSelection; // 0=single/unique extent, 1=unverified fallback, 2=no usable viewport
     UINT depthWidth,depthHeight,depthFormat,depthSamples;
     UINT64 depthConsumerOrdinal; // same-interval DSV identity at audited motion prepass t0
-    UINT fullLayout,fullUsedMask,fullWords[86]; // optional exact FC4 fields, not semantic proof
+    UINT fullLayout,fullUsedMask,fullPresentMask,fullWords[86]; // optional exact FC4 fields, not semantic proof
 };
 extern "C" FC4_API HRESULT WINAPI FC4ArmCamera() noexcept;
 extern "C" FC4_API UINT WINAPI FC4CameraSampleCount() noexcept;

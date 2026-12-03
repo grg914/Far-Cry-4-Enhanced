@@ -164,6 +164,14 @@ class CameraSamplesTests(unittest.TestCase):
             self.assertFalse(a["activation_allowed"])
             fields[-1]=raw[:-8];write()
             with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
+    def test_independent_camera_fields(self):
+        from analyze_camera_samples import decode_full,full_camera_leads
+        raw="0"*688
+        values=decode_full(True,1,1<<11,raw,(1<<11)|(1<<0))
+        self.assertEqual(set(values),{"_InvViewMatrix","_ViewportSize"})
+        self.assertIsNone(full_camera_leads(values,[[0.]*4]*4,"row_vector"))
+        with self.assertRaises(ValueError):decode_full(True,1,1<<12,raw,1<<11)
+        with self.assertRaises(ValueError):decode_full(True,1,0,raw[:-1]+"1",1<<11)
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))

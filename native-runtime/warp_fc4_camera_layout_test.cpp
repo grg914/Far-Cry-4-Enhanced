@@ -36,7 +36,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     if(FAILED(compile(source,blob)))return 1;
     CameraLayout layout{};
     if(!reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout)||layout.layoutKind!=1||layout.bytes!=928||
-       layout.slot!=0||layout.offset!=480||layout.storage!=3||layout.usedMask!=4||layout.extraOffset[0]!=352||layout.extraOffset[1]!=704||layout.extraOffset[2]!=768||!layout.fullLayout||layout.fullUsedMask!=(1u<<11))return 2;
+       layout.slot!=0||layout.offset!=480||layout.storage!=3||layout.usedMask!=4||layout.extraOffset[0]!=352||layout.extraOffset[1]!=704||layout.extraOffset[2]!=768||!layout.fullLayout||layout.fullUsedMask!=(1u<<11)||layout.fullPresentMask!=fullCameraMask)return 2;
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;ComPtr<ID3D11VertexShader> vs;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf()))||
        FAILED(d->CreateVertexShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,vs.GetAddressOf())))return 3;
@@ -55,7 +55,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
         if(row.state==FC4ConstantsReady){
             if(row.layoutKind!=1||row.usedMask!=4||row.viewportSelection!=1||row.viewportIndex!=3||std::memcmp(row.words,words+120,64))return 7;
             for(unsigned j=0;j<3;++j)if(std::memcmp(row.extraWords[j],words+layout.extraOffset[j]/4,64))return 8;
-            if(!row.fullLayout||row.fullUsedMask!=(1u<<11))return 20;
+            if(!row.fullLayout||row.fullUsedMask!=(1u<<11)||row.fullPresentMask!=fullCameraMask)return 20;
             unsigned cursor=0;for(const auto& f:fullCameraFields){if(std::memcmp(row.fullWords+cursor,words+f.offset/4,f.words*4))return 21;cursor+=f.words;}
             break;
         }
@@ -89,7 +89,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
         if(reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout))return 11;
     }
     auto missing=source;missing.replace(missing.find("_MotionVectorOffsets"),std::strlen("_MotionVectorOffsets"),"_UnknownOffsets");
-    if(FAILED(compile(missing,blob))||!reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout)||layout.fullLayout||layout.fullUsedMask)return 22;
+    if(FAILED(compile(missing,blob))||!reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout)||!layout.fullLayout||layout.fullUsedMask!=(1u<<11)||layout.fullPresentMask!=(fullCameraMask&~(1u<<12)))return 22;
     return 0;
 }
 

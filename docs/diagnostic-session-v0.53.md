@@ -3,3 +3,4 @@ Previous v0.51 spatial preview is visually validated in Kyrat. No repeat of that
 Adapter supports independent verified raster jitter and native-resolution deferred DLAA publication (controlled host). No new engine activation. Keep original profile backup/cleanup. When requested after green CI, use one focused run with full camera and surface evidence:
     python full_validation.py "C:\Game\Far Cry 4\bin" --confirm-experimental --focused --spatial-preview
 Move camera and a few steps during capture. Solo only. Return ZIP. Do not repeat full campaign or RTX standalone.
+Optional full camera fields are independently reflected and carry full_present_mask. Missing fields stay zero on disk and are not decoded; a missing ancillary vector no longer prevents valid view/position fields from being captured. Old CSV headers remain accepted. No assumption that declared fields are initialized or used.
