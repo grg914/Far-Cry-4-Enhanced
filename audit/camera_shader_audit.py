@@ -143,14 +143,73 @@ def loose_resources(paths):
         # Use a content identifier, not a user's absolute file path.
         yield hashlib.sha256(data).hexdigest(),data
 
+# Upstream historical FC4 3DMigoto identifiers, not activation signatures.
+# See docs/accelerated-integration-plan.md; original bytes never exported.
+MIGOTO_TARGETS = {
+    "93351bc8c3e6bac3": "depth_no_aa_vs",
+    "f94492b144b195f5": "depth_aa_vs",
+    "11b40b7f902ffda9": "depth_no_aa_ps",
+    "da5bc632d34d55fb": "depth_msaa2_ps",
+    "013367696a98ac22": "depth_msaa4_ps",
+    "50344260ea3c9a9c": "crosshair_map_icons",
+    "765c3e296da52533": "weapon_sight",
+    "d7e9145d999432c7": "bow_sight",
+    "ba19f0c9ae1d7486": "hud_laser",
+    "149c09dd3792cebb": "lighting_no_aa_high",
+    "b674b00500663d60": "lighting_no_aa_very_high",
+    "7f6a827ab54982d8": "lighting_no_aa_soft"
+}
+def migoto_hash(blob):
+    """3DMigoto FNV-1, initial zero (not FNV offset basis or FNV-1a)."""
+    h=0
+    for byte in blob:
+        h=((h*0x100000001b3)^byte)&0xffffffffffffffff
+    return f"{h:016x}"
+
+def correlate_migoto(resources):
+    """Single pass through locally owned shader data, unique DXBC only.
+    64-bit matches are leads, not proof of runtime use or shader linkage."""
+    # Small deterministic check of the exact FNV ordering and initial value.
+    if migoto_hash(b"ab")!="000061000000a4b1":
+        raise ValueError("3DMigoto hash self-check failed")
+    seen={};matches={};scanned=0
+    for key,data in resources:
+        scanned+=1
+        for sh in inspector.inspect(data):
+            if sh["stage"] not in ("pixel","vertex"):
+                continue
+            sha=sh["sha256"]
+            if sha in seen:
+                if sha in matches:
+                    matches[sha]["resource_count"]+=1
+                continue
+            if len(seen)>=MAX_ROWS:raise ValueError("unique shader limit")
+            off=int(sh["file_offset"],16)
+            short=migoto_hash(data[off:off+sh["size"]])
+            seen[sha]=short
+            if short in MIGOTO_TARGETS:
+                matches[sha]={"fnv64":short,"sha256":sha,"role_lead":MIGOTO_TARGETS[short],
+                              "stage":sh["stage"],"bytes":sh["size"],"first_resource":key,
+                              "resource_count":1,"bindings":sh["bindings"]}
+    counts={k:0 for k in MIGOTO_TARGETS}
+    for m in matches.values():counts[m["fnv64"]]+=1
+    return {"schema":1,"algorithm":"fnv1_64_zero_full_dxbc","resources_scanned":scanned,
+            "unique_vertex_pixel_shaders":len(seen),
+            "matches":sorted(matches.values(),key=lambda x:(x["fnv64"],x["sha256"])),
+            "unmatched":sorted(k for k,v in counts.items() if not v),
+            "ambiguous":sorted(k for k,v in counts.items() if v>1),
+            "runtime_usage_verified":False,"activation_allowed":False}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     group=p.add_mutually_exclusive_group(required=True)
     group.add_argument("--fat",type=Path)
     group.add_argument("--dxbc",type=Path,nargs="+")
+    p.add_argument("--3dmigoto-map",action="store_true",help="map historical FC4 depth/HUD shader identifiers; metadata only")
     args=p.parse_args()
     try:
-        print(json.dumps(inventory(archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)),indent=2))
+        resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)
+        print(json.dumps(correlate_migoto(resources) if args.__dict__["3dmigoto_map"] else inventory(resources),indent=2))
     except (OSError,ValueError,struct.error) as e:
         p.error(str(e))
 
