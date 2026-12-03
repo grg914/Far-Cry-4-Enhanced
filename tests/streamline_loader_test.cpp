@@ -1,5 +1,11 @@
 #include "streamline_loader.hpp"
 #include "streamline_runtime_api.hpp"
+#include "../native-runtime/bootstrap.hpp"
+#include <type_traits>
+// ABI compatibility across the independently built DLLs, including noexcept/calling convention.
+static_assert(std::is_same_v<decltype(FC4EarlyStartupApi::start),decltype(&FC4SlStartProjectDeferred)>);
+static_assert(std::is_same_v<decltype(FC4EarlyStartupApi::device),decltype(&FC4SlBindDevice)>);
+static_assert(std::is_same_v<decltype(FC4EarlyStartupApi::presentation),decltype(&FC4SlBindPresentation)>);
 #include <cstring>
 #include <cstdio>
 static int fail(int n,HRESULT hr=E_FAIL){std::fprintf(stderr,"loader test step %d HRESULT=0x%08lx\n",n,static_cast<unsigned long>(hr));return n;}

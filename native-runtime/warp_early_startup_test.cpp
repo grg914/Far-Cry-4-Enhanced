@@ -15,6 +15,9 @@ static HRESULT WINAPI presentation(FC4SlHandle* h,IDXGISwapChain** chain,BOOL be
     if(h->calls++!=2||!chain||!*chain||!before)return E_UNEXPECTED;
     ComPtr<ID3D11Device> d;
     if(FAILED((*chain)->GetDevice(IID_PPV_ARGS(d.GetAddressOf())))||d.Get()!=h->device)return E_INVALIDARG;
+    // Model an SDK failure that consumes the caller's owning reference.
+    // Never synthesize or restore the old pointer in the bridge.
+    if(h->fail==4){(*chain)->Release();*chain=nullptr;return E_FAIL;}
     return h->fail==3?E_FAIL:S_OK;
 }
 static bool status(UINT phase,HRESULT result){
@@ -35,13 +38,25 @@ static int combined(HWND w,unsigned failure){
     // Native creation result and output ownership survive optional SDK failures.
     auto hr=FC4BridgeCreateDeviceAndSwapChain(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
         D3D11_SDK_VERSION,&desc,chain.GetAddressOf(),d.GetAddressOf(),nullptr,c.GetAddressOf());
-    if(hr!=S_OK||!chain||!d||!c)return 4;
-    if(h.calls!=(failure?failure:3)||!status(failure?FC4EarlyFailed:FC4EarlyPresentationBound,failure?E_FAIL:S_OK))return 5;
+    if(hr!=S_OK||!d||!c||((failure==4)==bool(chain)))return 4;
+    if(h.calls!=(failure&&failure<3?failure:3)||!status(failure?FC4EarlyFailed:FC4EarlyPresentationBound,failure?E_FAIL:S_OK))return 5;
     if(FC4BridgeBindEarlyPresentation(chain.GetAddressOf(),TRUE)!=E_INVALIDARG)return 6;
-    if(chain->Present(0,0)!=S_OK)return 7;
+    if(chain&&chain->Present(0,0)!=S_OK)return 7;
     c->ClearState();chain.Reset();c.Reset();d.Reset();
     if(FC4BridgeClearEarlyStartup(TRUE)!=S_OK||!status(FC4EarlyIdle,E_PENDING))return 8;
     return 0;
+}
+static int nativeFailure(){
+    FC4SlHandle h{};
+    if(arm(h)!=S_OK)return 17;
+    auto hr=FC4BridgeCreateDevice(nullptr,D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,nullptr,0,D3D11_SDK_VERSION,nullptr,nullptr,nullptr);
+    if(SUCCEEDED(hr)||h.calls!=1||!status(FC4EarlyFailed,hr))return 18;
+    // A failed native call must not silently retry SDK init on the next valid one.
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
+    if(FC4BridgeCreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())!=S_OK||
+       !d||!c||h.calls!=1||!status(FC4EarlyFailed,hr))return 19;
+    c.Reset();d.Reset();
+    return FC4BridgeClearEarlyStartup(TRUE)==S_OK?0:20;
 }
 static int split(HWND w){
     FC4SlHandle h{};
@@ -67,9 +82,10 @@ int main(){
     HWND w=CreateWindowExW(0,L"STATIC",L"FC4 early startup",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
         0,0,160,160,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!w)return 1;
-    for(unsigned i=0;i<4;++i){const int rc=combined(w,i);if(rc)return rc;}
+    for(unsigned i=0;i<5;++i){const int rc=combined(w,i);if(rc)return rc;}
     const auto rc=split(w);DestroyWindow(w);
     if(rc)return rc;
+    if(const auto failed=nativeFailure())return failed;
     if(!FC4BridgeArm()||!FC4BridgeStop())return 16;
     return 0;
 }

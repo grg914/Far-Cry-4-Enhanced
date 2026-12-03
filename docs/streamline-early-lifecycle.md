@@ -23,3 +23,12 @@ uses typed mock callbacks and real native D3D11 creation: combined success,
 each of three optional failures, and split creation. No NVIDIA runtime or
 original game executed. This connection is a controlled host integration,
 not proof of the actual Dunia primary device/factory route.
+
+Follow-up: full-adapter Windows compiles three exact function-pointer type
+assertions against the native bridge header. WARP adds the edge case where
+an SDK error consumes the owning chain reference (returned pointer null),
+and native device creation failure followed by a valid creation (no SDK
+retry). In such an error, native HRESULT alone is insufficient to use the
+chain; host must inspect the returned pointer and early status. Do not
+wire this into an uncontrolled game caller until ownership/failure behavior
+is established.
