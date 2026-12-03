@@ -1,0 +1,11 @@
+# Targeted publication analysis (3DMigoto, not deployed)
+
+CI191 passed. Existing v0.55 evidence shows persistent bands with the spatial preview disabled. The actual final blit UV and source provenance remain unverified.
+
+Reuse upstream [3DMigoto configuration reference](https://github.com/bo3b/3Dmigoto/blob/master/Dependencies/d3dx.ini), which supports per-shader frame-analysis options and selective resource dumps. Historical FC4 fixes are documented in the upstream releases; compatibility with the user's current executable is not verified.
+
+The existing offline scanner now supports `--publication-map`, which reverse-maps only the two exact runtime SHA256 identities to the FNV1 zero-seed shader identifiers used by the earlier successful correlation. It does not recompute the twelve already established mappings. If private original shader data becomes available, use the existing scanner with that flag, locally; no game launch required. Only metadata is emitted. Missing matches and target collisions are reported; global FNV collisions are not checked. Do not treat a mapping as authorization to replace a shader.
+
+A subsequent capture, only if necessary and authorized, should use a compatible existing tool with no competing proxy, native resolution, offline single player, and selective observation of the producer/final blit. Preserve original draw calls and avoid clear_rt, handling=skip, global DDS dumps and changes to root resolution. Confirm actual shader hash mode and bytecode identity, bound VS, viewports, sampler and source/output resource descriptions. Do not publish original shader bytecode, textures, full captures or game binaries.
+
+Native menu remains separately blocked on verified host ABI; the prior complete file-backed string scan is closed. No new tests on the user's PC are requested in this commit.

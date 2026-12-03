@@ -48,6 +48,19 @@ class CameraAuditTests(unittest.TestCase):
         self.assertEqual(portable_lzo1x(raw,7),b"abcdddd")
         for damaged,size in ((raw[:-1],7),(raw+b"x",7),(raw,6),(raw,8)):
             with self.assertRaises(ValueError):portable_lzo1x(damaged,size)
+    def test_publication_reverse_lookup(self):
+        import hashlib
+        from unittest.mock import patch
+        from camera_shader_audit import publication_migoto_map, migoto_hash
+        raw=b"prefixab";sha=hashlib.sha256(b"ab").hexdigest()
+        row=dict(sha256=sha,stage="pixel",file_offset="0x6",size=2)
+        with patch("camera_shader_audit.inspector.inspect",return_value=[row]):
+            result=publication_migoto_map([("a",raw),("b",raw)],{sha:"producer","missing":"final_blit"})
+        self.assertEqual(result["matches"][0]["fnv64"],migoto_hash(b"ab"))
+        self.assertEqual(result["matches"][0]["resource_count"],2)
+        self.assertEqual(result["unmatched"],["missing"])
+        self.assertFalse(result["activation_allowed"])
+        self.assertFalse(result["global_collision_check_performed"])
     def test_duplicate(self):
         self.assertEqual(len(inventory([("fixture",fixture()),("fixture",fixture())])["candidate_buffers"]),1)
 

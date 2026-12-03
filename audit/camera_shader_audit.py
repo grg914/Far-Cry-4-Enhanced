@@ -272,16 +272,49 @@ def correlate_migoto(resources):
             "ambiguous":sorted(k for k,v in counts.items() if v>1),
             "runtime_usage_verified":False,"activation_allowed":False}
 
+# Exact runtime SHA256 identities from the existing v0.55 evidence.
+PUBLICATION_TARGETS = {
+    "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5": "producer",
+    "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d": "final_blit",
+}
+def publication_migoto_map(resources, targets=None):
+    """Reverse lookup only the exact publication PS; no original bytes output."""
+    targets=PUBLICATION_TARGETS if targets is None else targets
+    matches={}; scanned=0
+    for key,data in resources:
+        scanned+=1
+        for sh in inspector.inspect(data):
+            sha=sh["sha256"]
+            if sha not in targets or sh["stage"]!="pixel":continue
+            if sha in matches:
+                matches[sha]["resource_count"]+=1
+                continue
+            off=int(sh["file_offset"],16)
+            matches[sha]={"sha256":sha,"role":targets[sha],
+                          "fnv64":migoto_hash(data[off:off+sh["size"]]),
+                          "first_resource":key,"resource_count":1}
+    rows=sorted(matches.values(),key=lambda row:row["role"])
+    # Refuse to produce a usable selector when the two roles collide.
+    collision=len({row["fnv64"] for row in rows})!=len(rows)
+    return {"schema":1,"algorithm":"fnv1_64_zero_full_dxbc",
+            "resources_scanned":scanned,"matches":rows,
+            "unmatched":sorted(set(targets)-set(matches)),
+            "target_hash_collision":collision,
+            "global_collision_check_performed":False,
+            "runtime_binding_verified":False,"activation_allowed":False}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     group=p.add_mutually_exclusive_group(required=True)
     group.add_argument("--fat",type=Path)
     group.add_argument("--dxbc",type=Path,nargs="+")
-    p.add_argument("--3dmigoto-map",dest="migoto_map",action="store_true",help="map historical FC4 depth/HUD shader identifiers; metadata only")
+    modes=p.add_mutually_exclusive_group()
+    modes.add_argument("--publication-map",action="store_true",help="reverse map exact v0.55 publication shaders; metadata only")
+    modes.add_argument("--3dmigoto-map",dest="migoto_map",action="store_true",help="map historical FC4 depth/HUD shader identifiers; metadata only")
     args=p.parse_args()
     try:
         resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)
-        print(json.dumps(correlate_migoto(resources) if args.migoto_map else inventory(resources),indent=2))
+        print(json.dumps(publication_migoto_map(resources) if args.publication_map else correlate_migoto(resources) if args.migoto_map else inventory(resources),indent=2))
     except (OSError,ValueError,struct.error) as e:
         p.error(str(e))
 
