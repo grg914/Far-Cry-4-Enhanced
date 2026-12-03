@@ -17,6 +17,21 @@ def parse(text):
             if not spec['min']<=value<=spec['max']: raise ValueError(key)
         elif value not in spec['values']: raise ValueError(key)
         result[key]=value
+    return validate_settings(result)
+
+def validate_settings(s):
+    # Native callers can bypass the text parser. Enforce the same schema at
+    # the shared backend boundary, with exact types (bool is not an int here).
+    if not isinstance(s,dict) or s.keys()!=SCHEMA.keys():
+        raise ValueError('settings must contain exactly the schema keys')
+    result=dict(s)
+    for key,spec in SCHEMA.items():
+        value=result[key]
+        if spec['type']=='int':
+            if type(value) is not int or not spec['min']<=value<=spec['max']:
+                raise ValueError(key)
+        elif type(value) is not str or value not in spec['values']:
+            raise ValueError(key)
     if result['hdr']!='off' and result['natural']=='on': raise ValueError('SDR FC4Natural incompatible with native HDR request')
     return result
 
@@ -45,6 +60,7 @@ def profile_geometry(r,q):
             'actual_render_resolution_verified':False}
 
 def plan(s):
+    s=validate_settings(s)
     return {'requested':s,'runtime_effective':{'upscaler':'native','hdr':'off','reflex':'off','fps_overlay':'off'},
         'diagnostic_launch_args':{'on':['--fps'],'fps':['--fps-only'],'fps_latency':['--fps-only']}.get(s['fps_overlay'],[]),
         'fps_latency_pending':s['fps_overlay']=='fps_latency',
@@ -75,6 +91,7 @@ def profile_nodes(raw):
     return tree,r,qualities[0]
 
 def transform_profile(s,raw):
+    s=validate_settings(s)
     tree,r,q=profile_nodes(raw)
     # A preserve/no-op operation must not reserialize or change original XML formatting.
     before_render=dict(r.attrib);before_quality=dict(q.attrib)
@@ -104,6 +121,7 @@ def transform_profile(s,raw):
     return (ET.tostring(tree,encoding='utf-8') if changed else raw),report
 
 def stage(s,profile,out):
+    s=validate_settings(s)
     out=pathlib.Path(out).resolve()
     if out.exists(): raise FileExistsError(out)
     with pathlib.Path(profile).open('rb') as f:raw=f.read(2_000_001)

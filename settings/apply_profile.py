@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 
-from stage import defaults,parse,transform_profile
+from stage import defaults,parse,transform_profile,validate_settings
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/"audit"))
 from full_validation import check_profile,replace_profile
 from diagnostic_session import exclusive_write,require_closed
@@ -19,6 +19,7 @@ def bounded(path,limit=2_000_000):
     return raw
 
 def prepare(settings,raw):
+    settings=validate_settings(settings)
     # Refuse to claim pending runtime, ADS, archive or overlay settings apply.
     unsupported=[k for k,v in settings.items() if k not in FIELDS and v!=defaults()[k]]
     if unsupported:raise ValueError("not applicable by native profile backend: "+", ".join(unsupported))

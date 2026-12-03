@@ -1,6 +1,16 @@
 import unittest,tempfile,pathlib,xml.etree.ElementTree as ET,subprocess,sys
 from stage import parse,defaults,settings_text,plan,stage,ROOT
 class Tests(unittest.TestCase):
+ def test_direct_backend_validation(self):
+  from stage import transform_profile
+  from apply_profile import prepare
+  raw=b'<GamerProfile><RenderProfile FOVScaleFactor="1.5"><CustomQuality><quality/></CustomQuality></RenderProfile></GamerProfile>'
+  missing=defaults();del missing['fov_mode']
+  for bad in (missing,{**defaults(),'unknown':1},{**defaults(),'fov_mode':'custom','fov_scale_pct':999},{**defaults(),'peak_nits':True},{**defaults(),'fov_scale_pct':130.0},{**defaults(),'upscaler':'invalid'},{**defaults(),'hdr':'scrgb','natural':'on'}):
+   with self.subTest(bad=bad):
+    for call in (lambda:plan(bad),lambda:transform_profile(bad,raw),lambda:prepare(bad,raw)):
+     with self.assertRaises(ValueError):call()
+  self.assertEqual(transform_profile(defaults(),raw)[0],raw)
  def test_defaults(self):self.assertEqual(parse(settings_text(defaults())),defaults())
  def test_bad(self):
   for s in ('bad=1','hdr=off\nhdr=scrgb','peak_nits=2001','hdr=scrgb\nnatural=on','upscaler=performance','peak_nits=nan'):
