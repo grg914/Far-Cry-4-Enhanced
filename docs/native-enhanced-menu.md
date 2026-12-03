@@ -117,3 +117,20 @@ The new optional --avm1 indexes exported DoInitAction class blocks and
 anonymous member-assignment candidates with offsets, body hashes and string
 references, without executing or rewriting movies. It is intentionally
 not a full decompiler or a proof of native callable addresses.
+
+## AVM1 dispatch evidence (CI141 validated)
+The two patch CSidePanel DoInitAction payloads after the 2-byte sprite ID
+are byte-for-byte identical (9643 bytes). Static instruction indexing found
+FSCommand2 (0x2d) after literal Send and argument-count pushes. SaveData
+sends the serialized values and configured save action; onValueChange writes
+iCurrentValue and emits onValueChanged; RequestPopup emits
+OnReceiveCurrentValues. The serialization uses index;value, skipping entries
+with undefined index/value. onListActivate handles graphics/color/advanced
+requests through a popup path, not simply direct default dispatch.
+See the offset-based metadata in audit/feu-original-menu-evidence.json.
+The analyzer now records immediate FSCommand2 command/count candidates,
+typed Push operands, branch target evidence and body hashes; no emulation
+or engine-side signature inferred. Reference: https://open-flash.github.io/documentation/avm1/actions/ .
+Next: map DataOptions provider and native receiver of Send, then introduce
+only validated Enhanced routing and capability/persistence mapping. Do not
+reuse stock action names for custom settings or assume free numeric indices.

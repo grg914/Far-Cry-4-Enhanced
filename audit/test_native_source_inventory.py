@@ -75,7 +75,7 @@ class FeuTests(unittest.TestCase):
             return bytes([op])+struct.pack("<H",len(data))+data
         pool=action(0x88,b"\x02\x00MethodFixture\0SaveFixture\0")
         push=action(0x96,b"\x08\x00")
-        code=action(0x96,b"\x08\x01")+b"\x17\x00"
+        code=action(0x96,b"\x08\x01")+b"\x17"+action(0x96,b"\x00Send\0\x07\x03\0\0\0")+b"\x2d\x17\x00"
         # Anonymous DefineFunction2: empty name, zero args, register count/flags, code size.
         fun=action(0x8e,b"\0\0\0\0\0\0"+struct.pack("<H",len(code)))+code
         init=tag(59,b"\x01\x00"+pool+push+fun+b"\x4f\0")
@@ -88,7 +88,10 @@ class FeuTests(unittest.TestCase):
         cls=result["classes"][0];self.assertEqual(cls["export"],"__Packages.Fixture")
         method=cls["methods"][0]
         self.assertEqual(method["member_name_candidate"],"MethodFixture")
-        self.assertEqual(method["references"],["SaveFixture"])
+        self.assertEqual(method["references"],["SaveFixture","Send"])
+        self.assertEqual(method["fscommand2_sites"][0]["immediate_command_candidate"],"Send")
+        self.assertEqual(method["fscommand2_sites"][0]["immediate_count_candidate"],3)
+        self.assertFalse(method["fscommand2_sites"][0]["native_binding_verified"])
         self.assertEqual(method["body_bytes"],len(code))
         # Bad pool reference must be recorded as an error, not interpreted.
         bad=raw.replace(b"\x08\x01",b"\x08\xff",1)

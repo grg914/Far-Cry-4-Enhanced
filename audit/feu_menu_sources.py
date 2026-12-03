@@ -181,23 +181,36 @@ def inspect_avm1(raw):
                     value,q=cstr(q,stop);pool.append(value)
                 if q!=stop:raise ValueError("constant pool size")
             elif op==0x96:
-                q=pos;values=[]
+                q=pos;values=[];operands=[]
                 while q<stop:
                     kind=swf[q];q+=1
                     if kind==0:
-                        value,q=cstr(q,stop);values.append(value)
+                        value,q=cstr(q,stop);values.append(value);operands.append({"string":value})
                     elif kind in (8,9):
                         if kind==8:
                             if q>=stop:raise ValueError("short pool index")
                             index=swf[q];q+=1
                         else:index=u16(q,stop);q+=2
                         if index>=len(pool):raise ValueError("invalid pool index")
-                        values.append(pool[index])
+                        values.append(pool[index]);operands.append({"string":pool[index],"pool_index":index})
                     elif kind in (1,2,3,4,5,6,7):
-                        q+={1:4,2:0,3:0,4:1,5:1,6:8,7:4}[kind]
-                        if q>stop:raise ValueError("short push")
+                        width={1:4,2:0,3:0,4:1,5:1,6:8,7:4}[kind]
+                        if q+width>stop:raise ValueError("short push")
+                        if kind==7:operands.append({"integer":struct.unpack_from("<i",swf,q)[0]})
+                        elif kind==4:operands.append({"register":swf[q]})
+                        elif kind==5:operands.append({"boolean":bool(swf[q])})
+                        elif kind==6:
+                            # AVM1 double uses swapped 32-bit words; preserve bits, not guessed values.
+                            value=struct.unpack("<d",swf[q+4:q+8]+swf[q:q+4])[0]
+                            operands.append({"double_integer":int(value)} if value.is_integer() and abs(value)<=0x7fffffff
+                                            else {"double_bits":swf[q:q+8].hex()})
+                        else:operands.append({"type":kind})
+                        q+=width
                     else:raise ValueError("unknown push type")
-                row["strings"]=values
+                row["strings"]=values;row["operands"]=operands
+            elif op in (0x99,0x9d):
+                if size!=2:raise ValueError("invalid branch size")
+                row["branch_target"]=stop+struct.unpack_from("<h",swf,pos)[0]
             elif op in (0x8e,0x9b):
                 name,q=cstr(pos,stop);n=u16(q,stop);q+=2
                 if op==0x8e:q+=3 # register count and flags
@@ -210,10 +223,27 @@ def inspect_avm1(raw):
                 body=actions(q,body_end,pool,depth+1)
                 row["function"]={"name":name,"args":args,"body_offset":q,"body_bytes":count,
                     "body_sha256":hashlib.sha256(swf[q:body_end]).hexdigest(),
-                    "references":sorted({v for item in body for v in item.get("strings",[])})[:256]}
+                    "references":sorted({v for item in body for v in item.get("strings",[])})[:256],
+                    "fscommand2_sites":dispatch_sites(body),
+                    "branch_targets_valid":all(item["branch_target"] in {r["offset"] for r in body}|{body_end,body_end-1}
+                                               for item in body if "branch_target" in item)}
                 stop=body_end
             rows.append(row);pos=stop
         return rows
+    def dispatch_sites(rows):
+        """Recognize immediate Push(command, count) before FSCommand2.
+        Preserve operand order; do not infer VM stack values or host ABI.
+        """
+        sites=[]
+        for i,row in enumerate(rows):
+            if row["op"]!=0x2d:continue
+            operands=rows[i-1].get("operands",[]) if i else []
+            command=operands[-2].get("string") if len(operands)>=2 else None
+            count=operands[-1].get("integer",operands[-1].get("double_integer")) if operands else None
+            sites.append({"offset":row["offset"],"immediate_command_candidate":command,
+                          "immediate_count_candidate":count,"preceding_push":operands,
+                          "native_binding_verified":False})
+        return sites
     result=[];errors=[]
     for ident,pos,stop in blocks:
         try:

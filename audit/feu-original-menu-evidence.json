@@ -238,7 +238,100 @@
         "OnRequestColorSettings",
         "OnRequestAdvancedSettings",
         "SaveOptionData"
-      ]
+      ],
+      "action_bytes_identical": true,
+      "action_bytes_compared": 9643,
+      "dispatch_analysis": {
+        "opcode": "0x2d FSCommand2",
+        "reference": "https://open-flash.github.io/documentation/avm1/actions/",
+        "scope": "static bytecode in patch systemicmenu; identical action bytes in patch mainroot, offsets +5064",
+        "sites": [
+          {
+            "method": "SaveData",
+            "action_offset": 51993,
+            "command": "Send",
+            "stack_count_literal": 3,
+            "operands_observed": [
+              "GetConcatenatedDataProviderVals() result",
+              "m_sSaveAction"
+            ],
+            "condition": "nonempty defined save action and m_bNeedsSave",
+            "post": "m_bNeedsSave=false"
+          },
+          {
+            "method": "onValueChange",
+            "action_offset": 53938,
+            "command": "Send",
+            "stack_count_literal": 4,
+            "operands_observed": [
+              "iValue",
+              "selected data.iIndex",
+              "onValueChanged"
+            ],
+            "before": "update iCurrentValue and CheckIfChanged"
+          },
+          {
+            "method": "onListActivate",
+            "action_offset": 54955,
+            "command": "Send",
+            "stack_count_literal": 3,
+            "operands_observed": [
+              "resultObject.sIndex",
+              "resultObject.sAction"
+            ],
+            "condition": "RequestPageChange"
+          },
+          {
+            "method": "onListActivate",
+            "action_offset": 55047,
+            "command": "Send",
+            "stack_count_literal": 3,
+            "operands_observed": [
+              "resultObject.sIndex",
+              "resultObject.sAction"
+            ],
+            "condition": "default action"
+          },
+          {
+            "method": "RequestPopup",
+            "action_offset": 55139,
+            "command": "Send",
+            "stack_count_literal": 5,
+            "operands_observed": [
+              "iReturnFromMenu",
+              "iTriggerShowSubmenu",
+              "GetConcatenatedDataProviderVals() result",
+              "OnReceiveCurrentValues"
+            ]
+          }
+        ],
+        "serialization": {
+          "method": "GetConcatenatedDataProviderVals",
+          "action_offset": 51653,
+          "fields": [
+            "iIndex",
+            "iCurrentValue"
+          ],
+          "pair_separator": ";",
+          "record_terminator": ",",
+          "skip_undefined": true
+        },
+        "navigation": {
+          "method": "onListActivate",
+          "action_offset": 54526,
+          "actions": [
+            "SaveOptionData",
+            "RequestPageChange",
+            "OnRequestGraphicsOptions",
+            "OnRequestColorSettings",
+            "OnRequestAdvancedSettings"
+          ],
+          "advanced_branch": "records sAction and sIndex as current submenu, requests popup rather than immediate default Send",
+          "apply_button": "calls RequestPopup"
+        },
+        "native_handler_verified": false,
+        "notes": "Observed stack push order, not a verified native C++ signature. No execution or patching."
+      }
     },
     {
       "export": "__Packages.Menu.CSidePanelOptions",
