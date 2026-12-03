@@ -377,5 +377,73 @@ int main(){
     assert(exec.renderDuniaSnapshot(isolated,isolatedFrame,actualViews,isolatedRaw,convention,camera,isolatedEvidence).outcome==Outcome::rendered&&evaluated==14&&tagged==14);
     checkState();checkPixel(d.Get(),c.Get(),inputTargets.output.Get(),0x3c00);
     checkPixel(d.Get(),c.Get(),inputTargets.color.Get(),0);checkPixel(d.Get(),c.Get(),final2.Get(),0x3c00);
+    // Real WARP producer draw consumes the exact mocked DLSS output directly.
+    // This synthetic producer has two different output values and does not
+    // stand in for the actual Dunia shader or its five-viewports configuration.
+    D3DPostFxTargets post;assert(SUCCEEDED(createSingleSamplePostFxTargets(d.Get(),96,54,post)));
+    constexpr char postVsCode[]=R"(
+float4 main(uint i:SV_VertexID):SV_Position{
+    float2 uv=float2((i<<1)&2,i&2);
+    return float4(uv*float2(2,-2)+float2(-1,1),0,1);
+}
+)";
+    constexpr char postPsCode[]=R"(
+Texture2D<float4> Scene:register(t0);
+struct O{float4 color:SV_Target0;float luminance:SV_Target1;};
+O main(float4 p:SV_Position){
+    O o;float4 scene=Scene.Load(int3(int2(p.xy),0));
+    o.color=float4(scene.r*0.5,0,0,1);o.luminance=scene.r*0.25;return o;
+}
+)";
+    ComPtr<ID3DBlob> postVb,postPb;ComPtr<ID3D11VertexShader> postVs;ComPtr<ID3D11PixelShader> postPs;
+    assert(SUCCEEDED(D3DCompile(postVsCode,sizeof(postVsCode)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,postVb.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(D3DCompile(postPsCode,sizeof(postPsCode)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,postPb.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(d->CreateVertexShader(postVb->GetBufferPointer(),postVb->GetBufferSize(),nullptr,postVs.GetAddressOf())));
+    assert(SUCCEEDED(d->CreatePixelShader(postPb->GetBufferPointer(),postPb->GetBufferSize(),nullptr,postPs.GetAddressOf())));
+    D3D11_RASTERIZER_DESC postRd{};postRd.FillMode=D3D11_FILL_SOLID;postRd.CullMode=D3D11_CULL_NONE;postRd.DepthClipEnable=TRUE;
+    ComPtr<ID3D11RasterizerState> postRaster;assert(SUCCEEDED(d->CreateRasterizerState(&postRd,postRaster.GetAddressOf())));
+    auto setupPost=[&](){
+        c->ClearState();
+        ID3D11RenderTargetView* mrt[]{post.colorRtv.Get(),post.luminanceRtv.Get()};
+        c->OMSetRenderTargets(2,mrt,nullptr);
+        c->ClearRenderTargetView(mrt[0],black);c->ClearRenderTargetView(mrt[1],black);
+        auto* src=inputTargets.colorSrv.Get();c->PSSetShaderResources(0,1,&src);
+        c->VSSetShader(postVs.Get(),nullptr,0);c->PSSetShader(postPs.Get(),nullptr,0);
+        c->RSSetState(postRaster.Get());c->RSSetViewports(1,&vp2);
+        c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    };
+    auto checkPost=[&](unsigned colorValue,unsigned luminanceValue){
+        c->OMSetRenderTargets(0,nullptr,nullptr);
+        for(unsigned i=0;i<2;++i){
+            auto* tex=i?post.luminance.Get():post.color.Get();
+            D3D11_TEXTURE2D_DESC td{};tex->GetDesc(&td);
+            td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            ComPtr<ID3D11Texture2D> staging;assert(SUCCEEDED(d->CreateTexture2D(&td,nullptr,staging.GetAddressOf())));
+            c->CopyResource(staging.Get(),tex);D3D11_MAPPED_SUBRESOURCE mapped{};
+            assert(SUCCEEDED(c->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)));
+            for(UINT y=0;y<td.Height;++y)for(UINT x=0;x<td.Width;++x){
+                const auto* pixel=static_cast<const unsigned char*>(mapped.pData)+y*mapped.RowPitch+x*(i?1:4);
+                if(i)assert(std::abs(int(pixel[0])-int(luminanceValue))<=1);
+                else assert(pixel[0]==0&&pixel[1]==0&&std::abs(int(pixel[2])-int(colorValue))<=1&&pixel[3]==255);
+            }
+            c->Unmap(staging.Get(),0);
+        }
+    };
+    D3DFrame postFrame=f;postFrame.color=expected[0]=inputTargets.color.Get();
+    postFrame.output=expected[1]=inputTargets.output.Get();postFrame.depth=expected[2]=inputTargets.depth.Get();
+    postFrame.motion=expected[3]=inputTargets.motion.Get();postFrame.index=1;postFrame.constants.reset=sl::Boolean::eTrue;
+    D3DPostFxRoute postRoute{postPs.Get(),inputTargets.outputSrv.Get(),&post,3,0,true,true,true,true};
+    setupPost();
+    auto invalidPost=postRoute;invalidPost.auxiliaryInputsVerified=false;
+    assert(exec.renderPostFx(isolated,postFrame,invalidPost).outcome==Outcome::missing_evidence&&evaluated==14);
+    invalidPost=postRoute;invalidPost.reconstructed=inputTargets.colorSrv.Get();
+    assert(exec.renderPostFx(isolated,postFrame,invalidPost).outcome==Outcome::invalid_resources&&evaluated==14);
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::rendered&&evaluated==15);
+    ComPtr<ID3D11ShaderResourceView> restoredPost;c->PSGetShaderResources(0,1,restoredPost.GetAddressOf());
+    assert(restoredPost.Get()==inputTargets.colorSrv.Get());
+    checkPost(128,64);checkPixel(d.Get(),c.Get(),inputTargets.color.Get(),0);
+    setupPost();postFrame.index=2;failEval=true;
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==16);
+    checkPost(0,0);failEval=false;c->ClearState();
     assert(isolated.shutdown().outcome==Outcome::ready);
 }

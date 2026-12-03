@@ -542,6 +542,85 @@ Reply D3DFrameExecutor::publishHandoff(Session& session,uint32_t index,bool nati
     if(FAILED(device_->GetDeviceRemovedReason()))return reject(Outcome::api_failure,"handoff copy");
     return {Outcome::rendered};
 }
+Reply D3DFrameExecutor::renderPostFx(Session& session,const D3DFrame& f,const D3DPostFxRoute& route) {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)
+        return {Outcome::api_failure,sl::Result::eErrorInvalidState,"postfx ownership or pending handoff"};
+    auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
+    if(!route.routeVerified||!route.geometryVerified||!route.sameColorEncoding||!route.auxiliaryInputsVerified||
+       !f.safeBoundary||!f.semanticsVerified||!f.resolutionSeparated||!f.hudSeparate)
+        return reject(Outcome::missing_evidence,"postfx host evidence");
+    if(!route.producer||!route.reconstructed||!route.targets||!route.vertexCount||
+       route.startVertex>UINT(-1)-route.vertexCount)
+        return reject(Outcome::invalid_resources,"postfx route");
+    TextureInfo input,output;
+    if(!describe(f.color,device_.Get(),Role::destination,input)||
+       !describe(f.output,device_.Get(),Role::output,output)||sameObject(f.color,f.output))
+        return reject(Outcome::invalid_resources,"postfx FP16 resources");
+    auto fp16View=[&](ID3D11ShaderResourceView* view,ID3D11Texture2D* expected){
+        if(!view)return false;
+        D3D11_SHADER_RESOURCE_VIEW_DESC vd{};view->GetDesc(&vd);
+        ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+        return sameObject(resource.Get(),expected)&&vd.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&
+            vd.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D&&vd.Texture2D.MostDetailedMip==0&&vd.Texture2D.MipLevels==1;
+    };
+    ComPtr<ID3D11PixelShader> ps;context_->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    ComPtr<ID3D11ShaderResourceView> original;context_->PSGetShaderResources(0,1,original.GetAddressOf());
+    if(!sameObject(ps.Get(),route.producer)||!fp16View(original.Get(),f.color)||!fp16View(route.reconstructed,f.output))
+        return reject(Outcome::invalid_resources,"postfx shader or t0 identity");
+    const auto& targets=*route.targets;
+    ID3D11RenderTargetView* raw[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+    ComPtr<ID3D11DepthStencilView> depth;
+    context_->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,raw,depth.GetAddressOf());
+    ComPtr<ID3D11RenderTargetView> views[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
+    unsigned n=0;for(unsigned i=0;i<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;++i){views[i].Attach(raw[i]);if(views[i])++n;}
+    auto attachment=[&](ID3D11RenderTargetView* v,ID3D11RenderTargetView* expected,ID3D11Texture2D* texture,DXGI_FORMAT format){
+        if(!v||!texture||!sameObject(v,expected))return false;
+        ComPtr<ID3D11Resource> resource;v->GetResource(resource.GetAddressOf());
+        ComPtr<ID3D11Device> owner;texture->GetDevice(owner.GetAddressOf());
+        D3D11_TEXTURE2D_DESC td{};texture->GetDesc(&td);
+        D3D11_RENDER_TARGET_VIEW_DESC vd{};v->GetDesc(&vd);
+        return sameObject(owner.Get(),device_.Get())&&sameObject(resource.Get(),texture)&&
+            td.Width==output.desc.Width&&td.Height==output.desc.Height&&td.MipLevels==1&&td.ArraySize==1&&
+            td.SampleDesc.Count==1&&td.SampleDesc.Quality==0&&td.Format==format&&td.Usage==D3D11_USAGE_DEFAULT&&
+            !td.CPUAccessFlags&&!td.MiscFlags&&vd.Format==format&&vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&vd.Texture2D.MipSlice==0;
+    };
+    if(depth||n!=2||!attachment(views[0].Get(),targets.colorRtv.Get(),targets.color.Get(),DXGI_FORMAT_B8G8R8A8_UNORM)||
+       !attachment(views[1].Get(),targets.luminanceRtv.Get(),targets.luminance.Get(),DXGI_FORMAT_R8_UNORM))
+        return reject(Outcome::invalid_resources,"postfx MRT pair");
+    // This initial path is deliberately single full viewport, unlike the
+    // five-viewports observed in Dunia. Host must prove actual draw coverage.
+    UINT count=0;context_->RSGetViewports(&count,nullptr);
+    if(count!=1)return reject(Outcome::missing_evidence,"postfx viewport count");
+    D3D11_VIEWPORT vp{};context_->RSGetViewports(&count,&vp);
+    if(count!=1||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=float(output.desc.Width)||
+       vp.Height!=float(output.desc.Height)||vp.MinDepth!=0||vp.MaxDepth!=1)
+        return reject(Outcome::missing_evidence,"postfx viewport");
+    ComPtr<ID3D11Predicate> predicate;BOOL value=FALSE;context_->GetPredication(predicate.GetAddressOf(),&value);
+    if(predicate)return reject(Outcome::missing_evidence,"postfx predication");
+    ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};context_->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+    bool sideEffects=false;for(auto* b:so)if(b){sideEffects=true;b->Release();}
+    const UINT slots=device_->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
+    ID3D11UnorderedAccessView* uavs[D3D11_1_UAV_SLOT_COUNT-2]{};
+    context_->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,2,slots-2,uavs);
+    for(auto* u:uavs)if(u){sideEffects=true;u->Release();}
+    if(sideEffects)return reject(Outcome::missing_evidence,"postfx side effects");
+    // Evaluation occurs in the existing isolated state scope. A failure
+    // does not execute the post-FX draw and never writes these MRTs.
+    auto result=renderImpl(session,f,nullptr);
+    if(result.outcome!=Outcome::rendered)return result;
+    if(!session.currentEvaluatedFrame(f.index)||FAILED(device_->GetDeviceRemovedReason()))
+        return reject(Outcome::api_failure,"postfx evaluation state");
+    auto* replacement=route.reconstructed;context_->PSSetShaderResources(0,1,&replacement);
+    ComPtr<ID3D11ShaderResourceView> bound;context_->PSGetShaderResources(0,1,bound.GetAddressOf());
+    if(!sameObject(bound.Get(),replacement)){
+        auto* restore=original.Get();context_->PSSetShaderResources(0,1,&restore);
+        return reject(Outcome::invalid_resources,"postfx SRV binding conflict");
+    }
+    // No CopyResource, new shader, viewport change or override of other inputs.
+    context_->Draw(route.vertexCount,route.startVertex);
+    auto* restore=original.Get();context_->PSSetShaderResources(0,1,&restore);
+    return {Outcome::rendered}; // submitted; a later device loss cannot be rolled back
+}
 Reply D3DFrameExecutor::renderImpl(Session& session,const D3DFrame& f,ID3D11Texture2D* destination) {
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership or pending handoff"};

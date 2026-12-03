@@ -75,6 +75,19 @@ struct D3DPostFxTargets {
     }
 };
 HRESULT createSingleSamplePostFxTargets(ID3D11Device*,UINT outputWidth,UINT outputHeight,D3DPostFxTargets&) noexcept;
+// Controlled host has configured the exact native producer for output-sized
+// SDR MRTs and independently verified its geometry, other inputs/constants,
+// color transfer/exposure and absence of external side effects. No game hook.
+// The original FP16 scene must be bound at PS t0, and the output SRV must
+// be the actual isolated DLSS output. Only one direct Draw is supported.
+struct D3DPostFxRoute {
+    ID3D11PixelShader* producer{};
+    ID3D11ShaderResourceView* reconstructed{};
+    const D3DPostFxTargets* targets{};
+    UINT vertexCount{},startVertex{};
+    bool routeVerified{},geometryVerified{},sameColorEncoding{},auxiliaryInputsVerified{};
+};
+
 
 // Verified controlled-host route, not a diagnostic candidate. The expected
 // consumer shader object and both native resources are supplied independently.
@@ -136,6 +149,12 @@ public:
     // The executor retains a reusable allocation; contents are overwritten next call.
     HRESULT snapshotInputs(const D3DFrameViews&,UINT width,UINT height,D3DInputSnapshot& out) noexcept;
     Reply render(Session&,const D3DFrame&);
+    // Evaluate then feed the reconstructed FP16 SRV directly to the original
+    // post-FX draw, restoring t0. Other bindings remain unchanged. rendered
+    // means draw submitted, not GPU completion. On rejection before draw use
+    // native path; never publish private MRTs after a failed evaluation.
+    Reply renderPostFx(Session&,const D3DFrame&,const D3DPostFxRoute&);
+
     // Isolated output only, using real engine views and independently verified
     // evidence. No publication, even on success. Caller must run native path.
     Reply renderDuniaSnapshot(Session&,D3DFrame,const D3DFrameViews&,const DuniaTemporalRaw&,const DuniaConvention&,
