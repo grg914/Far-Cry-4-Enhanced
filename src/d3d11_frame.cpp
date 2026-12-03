@@ -312,6 +312,8 @@ Reply D3DFrameExecutor::renderDuniaSnapshot(Session& session,D3DFrame f,const D3
     if(assembled.outcome!=Outcome::ready)return assembled;
     auto reject=[&](const char* stage){session.invalidateHistory();return Reply{Outcome::invalid_resources,sl::Result::eErrorInvalidParameter,stage};};
     if(f.color||f.depth||f.motion)return reject("snapshot requires views only");
+    ComPtr<IDXGIResource> outputResource;DXGI_USAGE usage=0;
+    if(FAILED(f.output->QueryInterface(IID_PPV_ARGS(outputResource.GetAddressOf())))||FAILED(outputResource->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))return reject("snapshot output must not be backbuffer");
     // Output must be distinct from all original engine inputs, not merely
     // from the copies that will be tagged to the SDK.
     for(ID3D11View* view:{static_cast<ID3D11View*>(views.color),static_cast<ID3D11View*>(views.depth),static_cast<ID3D11View*>(views.motion)}){

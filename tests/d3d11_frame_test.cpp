@@ -267,4 +267,36 @@ int main(){
     assert(exec.publishHandoff(dlaa,0,true,true).outcome==Outcome::rendered);checkState();
     c->ClearState();checkPixel(d.Get(),c.Get(),final2.Get(),0x3c00);
     assert(dlaa.shutdown().outcome==Outcome::ready);
+    // Complete verified-view snapshot -> Dunia assembly -> mocked SDK call.
+    // No scene destination is passed or written, even when evaluation succeeds.
+    Session isolated(api,{96,54,false,true});
+    assert(isolated.start(path,1,1,nullptr,true).outcome==Outcome::ready);
+    assert(isolated.bindDevice(d.Get(),info).outcome==Outcome::ready);
+    Presentation p3{d.Get()};assert(isolated.bindPresentation(p3,true).outcome==Outcome::ready);
+    assert(isolated.prepare(true,true,1).outcome==Outcome::ready);
+    D3DRenderTargets inputTargets;assert(SUCCEEDED(createRenderTargets(d.Get(),64,36,96,54,inputTargets)));
+    D3D11_TEXTURE2D_DESC depthDesc{};depthDesc.Width=64;depthDesc.Height=36;depthDesc.MipLevels=depthDesc.ArraySize=depthDesc.SampleDesc.Count=1;
+    depthDesc.Format=DXGI_FORMAT_R32_TYPELESS;depthDesc.BindFlags=D3D11_BIND_UNORDERED_ACCESS;
+    ComPtr<ID3D11Texture2D> rawDepth;assert(SUCCEEDED(d->CreateTexture2D(&depthDesc,nullptr,rawDepth.GetAddressOf())));
+    D3D11_UNORDERED_ACCESS_VIEW_DESC depthViewDesc{};depthViewDesc.Format=DXGI_FORMAT_R32_FLOAT;depthViewDesc.ViewDimension=D3D11_UAV_DIMENSION_TEXTURE2D;
+    ComPtr<ID3D11UnorderedAccessView> rawDepthView;assert(SUCCEEDED(d->CreateUnorderedAccessView(rawDepth.Get(),&depthViewDesc,rawDepthView.GetAddressOf())));
+    const float depthValue[]{.125f,0,0,0};c->ClearUnorderedAccessViewFloat(rawDepthView.Get(),depthValue);
+    c->ClearRenderTargetView(inputTargets.colorRtv.Get(),black);
+    const float motionValue[]{-.125f,.25f,0,0};c->ClearRenderTargetView(inputTargets.motionRtv.Get(),motionValue);
+    D3DFrameViews actualViews{inputTargets.colorSrv.Get(),rawDepthView.Get(),inputTargets.motionSrv.Get()};
+    D3DInputSnapshot cached;assert(SUCCEEDED(exec.snapshotInputs(actualViews,64,36,cached)));
+    expected[0]=cached.color.Get();expected[1]=inputTargets.output.Get();expected[2]=cached.depth.Get();expected[3]=cached.motion.Get();
+    D3DFrame isolatedFrame{};isolatedFrame.output=expected[1];isolatedFrame.index=0;
+    isolatedFrame.semanticsVerified=isolatedFrame.resolutionSeparated=isolatedFrame.safeBoundary=isolatedFrame.hudSeparate=isolatedFrame.hdr=isolatedFrame.autoExposure=true;
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+    auto staleEvidence=e;staleEvidence.depthFrame=1;
+    assert(exec.renderDuniaSnapshot(isolated,isolatedFrame,actualViews,raw,convention,camera,staleEvidence).outcome==Outcome::missing_evidence&&evaluated==13);
+    auto aliased=isolatedFrame;aliased.color=inputTargets.color.Get();
+    assert(exec.renderDuniaSnapshot(isolated,aliased,actualViews,raw,convention,camera,e).outcome==Outcome::invalid_resources&&evaluated==13);
+    auto noDepth=actualViews;noDepth.depth=nullptr;
+    assert(exec.renderDuniaSnapshot(isolated,isolatedFrame,noDepth,raw,convention,camera,e).outcome==Outcome::invalid_resources&&evaluated==13);
+    assert(exec.renderDuniaSnapshot(isolated,isolatedFrame,actualViews,raw,convention,camera,e).outcome==Outcome::rendered&&evaluated==14&&tagged==14);
+    checkState();checkPixel(d.Get(),c.Get(),inputTargets.output.Get(),0x3c00);
+    checkPixel(d.Get(),c.Get(),inputTargets.color.Get(),0);checkPixel(d.Get(),c.Get(),final2.Get(),0x3c00);
+    assert(isolated.shutdown().outcome==Outcome::ready);
 }
