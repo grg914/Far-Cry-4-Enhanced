@@ -9,3 +9,13 @@ The existing offline scanner now supports `--publication-map`, which reverse-map
 A subsequent capture, only if necessary and authorized, should use a compatible existing tool with no competing proxy, native resolution, offline single player, and selective observation of the producer/final blit. Preserve original draw calls and avoid clear_rt, handling=skip, global DDS dumps and changes to root resolution. Confirm actual shader hash mode and bytecode identity, bound VS, viewports, sampler and source/output resource descriptions. Do not publish original shader bytecode, textures, full captures or game binaries.
 
 Native menu remains separately blocked on verified host ABI; the prior complete file-backed string scan is closed. No new tests on the user's PC are requested in this commit.
+
+## Next decisive offline input
+
+CI192 Linux gate passed, including the synthetic reverse-map regression; Windows jobs were pending when checked. No original shader archive is currently accessible in this session. From a current repository checkout, with the game closed, use PowerShell:
+
+```powershell
+python audit/camera_shader_audit.py --fat "C:\Game\Far Cry 4\data_win32\shadersobj.fat" --publication-map > FC4-publication-map.json
+```
+
+Adjust only the local path if the original archive is elsewhere. Return the JSON only. If the blit is absent, do not repeat the same scan. Neither the prior twelve-role mapping nor a new in-game capture is requested. This input does not prove the UV fault or enable deployment.
