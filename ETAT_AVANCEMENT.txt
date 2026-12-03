@@ -1,3 +1,6 @@
+ADDENDUM — CI158 Ruffle backend graphique
+CI158 4/5, X11 résolu (plus panic xkbcommon), Ruffle échoue avant AVM1: No compatible graphics backends of any kind were available. Prépare Mesa Lavapipe Vulkan (mesa-vulkan-drivers libvulkan1 vulkan-tools), vérifie ICD exact et vulkaninfo sous Xvfb, force --graphics vulkan + XDG_RUNTIME_DIR privé. CI159 pour ApplyAndSave déjà déclenchée, prochaine CI à vérifier. Pas de modification de source AS2; aucune exécution de fixture encore confirmée.
+
 ADDENDUM PRIORITAIRE — application FPS + sauvegarde explicite
 CI157 terminée 4/5 (Ruffle dépendance X11), correctif e078bf7 CI158 run47044266873 en cours. FC4FpsMenuApplyAndSave ajouté: snapshot exact produit par compare révision, retourne S_OK (runtime+disque), S_FALSE (runtime accepté, échec save HRESULT explicite), FAILED (pas de réussite Apply, output intact). Save jamais appelé si Apply échoue, pas de mutex menu pendant I/O, hôte exclut writers et fournit chemin fiable. Retry même payload et mode disque attendu; pas rollback/atomicité runtime+disque, ancien Apply et adaptateur bool AS2 inchangés tant que host non raccordé. Tests portables output et WARP stale disk/retry/no-op/changement réel + bytes conservés. CI suivante à vérifier. Aucun test matériel ni patch jeu, récepteur natif absent.
 

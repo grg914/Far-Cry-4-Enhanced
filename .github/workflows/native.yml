@@ -71,11 +71,23 @@ jobs:
           tar -xzf local/ruffle.tar.gz -C local/ruffle --no-same-owner
           test -x local/ruffle/ruffle
           command -v xvfb-run
-      - name: Supply missing X11 runtime libraries on ephemeral runner
+      - name: Prepare X11 and Mesa software Vulkan on ephemeral runner
+        shell: bash
         run: |
+          set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libgl1-mesa-dri
-          python -c "import ctypes; ctypes.CDLL('libxkbcommon-x11.so.0')"
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers vulkan-tools
+          python -c "import ctypes; ctypes.CDLL('libxkbcommon-x11.so.0'); ctypes.CDLL('libvulkan.so.1')"
+          shopt -s nullglob
+          drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          test "${#drivers[@]}" -eq 1
+          export VK_DRIVER_FILES="${drivers[0]}"
+          export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          xvfb-run -a -s '-screen 0 1024x768x24' vulkaninfo --summary
+          printf 'VK_DRIVER_FILES=%s\nVK_ICD_FILENAMES=%s\n' "$VK_DRIVER_FILES" "$VK_DRIVER_FILES" >> "$GITHUB_ENV"
+          rmdir "$XDG_RUNTIME_DIR"
       - name: Execute original controller in an isolated AVM1 fixture
         run: |
           python menu/execute_avm1_fixture.py --compiler local/mtasc/usr/bin/mtasc \

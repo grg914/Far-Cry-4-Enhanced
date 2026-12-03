@@ -46,14 +46,15 @@ def run(compiler,paths,ruffle,output):
         movie.write_bytes(swf)
         log=p/"ruffle.log"
         env=os.environ.copy()
-        env.update({"RUST_LOG":"warn,avm_trace=info","NO_COLOR":"1",
+        runtime=p/"runtime";runtime.mkdir(mode=0o700)
+        env.update({"RUST_LOG":"warn,avm_trace=info","NO_COLOR":"1","XDG_RUNTIME_DIR":str(runtime),
                     "LIBGL_ALWAYS_SOFTWARE":"1","XDG_CONFIG_HOME":str(p/"config"),
                     "XDG_DATA_HOME":str(p/"data"),"XDG_CACHE_HOME":str(p/"cache")})
         # Prevent large core dumps if the emulator itself crashes.
         import resource
         resource.setrlimit(resource.RLIMIT_CORE,(0,0))
         with log.open("wb") as sink:
-            process=subprocess.Popen(["xvfb-run","-a",str(ruffle),"--no-gui","--graphics","gl",str(movie)],
+            process=subprocess.Popen(["xvfb-run","-a","-s","-screen 0 1024x768x24",str(ruffle),"--no-gui","--graphics","vulkan",str(movie)],
                 cwd=p,env=env,stdout=sink,stderr=subprocess.STDOUT,start_new_session=True)
             try:
                 deadline=time.monotonic()+40
