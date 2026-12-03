@@ -32,3 +32,12 @@ retry). In such an error, native HRESULT alone is insufficient to use the
 chain; host must inspect the returned pointer and early status. Do not
 wire this into an uncontrolled game caller until ownership/failure behavior
 is established.
+
+Cross-module CI test (optional FC4_NATIVE_BRIDGE_BUILD): build the native
+bridge from the same commit, load the repository SDK fixture via the real
+RuntimeLibrary, and drive the real Session from the native bridge callbacks
+with a WARP device and actual 3840x2160 swapchain. Verify the deferred extent
+and 2560x1440 SDK fixture recommendation, prepare and shutdown. This does
+not call the production FC4SlOpen pins on a fixture, run DLSS evaluation or
+claim RTX compatibility. The full-adapter Windows job now includes this
+integration; other jobs unchanged.

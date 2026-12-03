@@ -112,7 +112,26 @@ jobs:
           git -C local/streamline fetch --depth 1 --filter=blob:none origin 625db07d4bca5abc67d781c42af7e7fb0761f1b6
           git -C local/streamline checkout --detach FETCH_HEAD
           test "$(git -C local/streamline rev-parse HEAD)" = "625db07d4bca5abc67d781c42af7e7fb0761f1b6"
-      - run: cmake -S . -B build-full -DSTREAMLINE_INCLUDE_DIR="${{ github.workspace }}/local/streamline/include" -DCMAKE_BUILD_TYPE=Release
+      - name: Build native bridge for cross-module integration (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git init local/minhook
+          git -C local/minhook remote add origin https://github.com/TsudaKageyu/minhook.git
+          git -C local/minhook fetch --depth 1 origin c3fcafdc10146beb5919319d0683e44e3c30d537
+          git -C local/minhook checkout --detach FETCH_HEAD
+          if ((git -C local/minhook rev-parse HEAD) -ne 'c3fcafdc10146beb5919319d0683e44e3c30d537') { exit 1 }
+          cmake -S native-runtime -B build-native -A x64 "-DMINHOOK_SOURCE_DIR=$env:GITHUB_WORKSPACE/local/minhook"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-native --config Release --target FC4D3D11Bridge
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure adapter and native bridge integration
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: cmake -S . -B build-full -A x64 "-DSTREAMLINE_INCLUDE_DIR=$env:GITHUB_WORKSPACE/local/streamline/include" "-DFC4_NATIVE_BRIDGE_BUILD=$env:GITHUB_WORKSPACE/build-native"
+      - name: Configure portable adapter
+        if: runner.os != 'Windows'
+        run: cmake -S . -B build-full -DSTREAMLINE_INCLUDE_DIR="${{ github.workspace }}/local/streamline/include" -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build-full --config Release
       - run: ctest --test-dir build-full -C Release --output-on-failure
       - name: Upload Streamline host DLL (without NVIDIA runtime)

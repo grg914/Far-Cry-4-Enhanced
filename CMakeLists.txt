@@ -107,6 +107,26 @@ if(WIN32 AND MSVC)
   add_executable(streamline_loader_test tests/streamline_loader_test.cpp)
   target_link_libraries(streamline_loader_test PRIVATE fc4_streamline_loader FC4Streamline)
   add_test(NAME streamline_windows_loader COMMAND streamline_loader_test "$<TARGET_FILE:streamline_fixture>" "$<TARGET_FILE:streamline_incomplete_fixture>")
+  set(FC4_NATIVE_BRIDGE_BUILD "" CACHE PATH "Optional previously built native runtime, for cross-module WARP test")
+  if(FC4_NATIVE_BRIDGE_BUILD)
+    set(native_release "${FC4_NATIVE_BRIDGE_BUILD}/Release")
+    foreach(file FC4D3D11Bridge.lib FC4D3D11Bridge.dll FC4Enhanced.dll)
+      if(NOT EXISTS "${native_release}/${file}")
+        message(FATAL_ERROR "Missing native Release artifact: ${file}")
+      endif()
+    endforeach()
+    add_library(FC4NativeBridge SHARED IMPORTED)
+    set_target_properties(FC4NativeBridge PROPERTIES
+      IMPORTED_IMPLIB "${native_release}/FC4D3D11Bridge.lib"
+      IMPORTED_LOCATION "${native_release}/FC4D3D11Bridge.dll")
+    add_executable(warp_streamline_startup_integration tests/warp_streamline_startup_integration.cpp)
+    target_link_libraries(warp_streamline_startup_integration PRIVATE fc4_streamline_loader FC4NativeBridge user32)
+    add_dependencies(warp_streamline_startup_integration streamline_fixture)
+    add_custom_command(TARGET warp_streamline_startup_integration POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${native_release}/FC4D3D11Bridge.dll" "$<TARGET_FILE_DIR:warp_streamline_startup_integration>"
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${native_release}/FC4Enhanced.dll" "$<TARGET_FILE_DIR:warp_streamline_startup_integration>")
+    add_test(NAME streamline_native_startup_integration COMMAND warp_streamline_startup_integration "$<TARGET_FILE:streamline_fixture>")
+  endif()
 endif()
 
 if(WIN32 AND MSVC)

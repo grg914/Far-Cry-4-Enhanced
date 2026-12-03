@@ -1,3 +1,6 @@
+ADDENDUM PRIORITAIRE — intégration CI inter-modules
+CI136 4/4 success confirmée. CI137 encore à vérifier. Nouveau test intégration Windows option FC4_NATIVE_BRIDGE_BUILD: construit bridge natif même commit avec MinHook épinglé, charge fixture SDK compilée via vrai RuntimeLibrary, pilote vraie Session à travers callbacks typés bridge + WARP device/swapchain 3840x2160, résolution différée, prepare optimal 2560x1440 et shutdown. Aucun bypass pins FC4SlOpen, aucun SDK NVIDIA réel, ni évaluation DLSS. Job full-adapter Windows inclut test; CI nouvelle à vérifier. Container toujours ClientError confirmé, pas de recapture matérielle. 
+   
 ADDENDUM — régression ABI et échecs startup
 Après bridge 315627a: CI136 gate/Linux adapter success, Windows encore en cours au relevé. Ajout assertions types exacts des 3 exports FC4Streamline et table bridge dans test loader Windows; WARP erreur SDK consommant owning pointer (null propagé sans ressusciter original), échec natif puis création valide sans retry SDK. HRESULT natif conservé mais host doit contrôler pointer et status; pas de raccordement automatique au jeu. CI suivante à vérifier, aucun essai matériel.
  
