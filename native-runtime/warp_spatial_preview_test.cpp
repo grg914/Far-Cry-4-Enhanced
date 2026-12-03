@@ -101,7 +101,10 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         std::array<char,65> digest{};std::memcpy(digest.data(),fc4native::SpatialPreview::producer.data(),64);
         trace->resolve(back.Get(),0,source.Get(),0,ms.Format,1,chain.Get());
         if(trace->resolveCount())return 40;
-        auto* ptr=view.Get();c->OMSetRenderTargets(1,&ptr,nullptr);
+        ComPtr<ID3D11Texture2D> secondSource;ComPtr<ID3D11RenderTargetView> secondView;
+        if(FAILED(d->CreateTexture2D(&ms,nullptr,secondSource.GetAddressOf()))||
+           FAILED(d->CreateRenderTargetView(secondSource.Get(),nullptr,secondView.GetAddressOf())))return 65;
+        ID3D11RenderTargetView* pair[]{view.Get(),secondView.Get()};c->OMSetRenderTargets(2,pair,nullptr);
         D3D11_VIEWPORT producerVps[]{vp,{0,0,192,108,0,1}};
         c->RSSetViewports(2,producerVps);
         trace->capture(c,digest,2,false,false,chain.Get());
@@ -124,6 +127,10 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         c->OMSetRenderTargets(1,&rt,dsv.Get());
         auto* sourcePtr=sourceSrv.Get();c->PSSetShaderResources(7,1,&sourcePtr);
         if(!trace->publicationTail(c,chain.Get(),4))return 45;
+        ComPtr<ID3D11ShaderResourceView> secondSrv;
+        if(FAILED(d->CreateShaderResourceView(secondSource.Get(),nullptr,secondSrv.GetAddressOf())))return 66;
+        sourcePtr=secondSrv.Get();c->PSSetShaderResources(7,1,&sourcePtr);
+        if(!trace->publicationTail(c,chain.Get(),4))return 67;
         sourcePtr=nullptr;c->PSSetShaderResources(7,1,&sourcePtr);
         if(!trace->publicationTail(c,chain.Get(),5))return 46;
         if(!fc4native::PassTrace::selected(fc4native::PassTrace::nativeMsaaBlit,false))return 48;
@@ -216,13 +223,31 @@ float4 main(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target{return Scene.Sam
         std::memset(vertex.data(),'a',64);
         trace->capture(c,pixel,40,false,true,chain.Get(),vertices.get());
         if(trace->count()!=1||!trace->event(0).raster.present||trace->event(0).raster.vertexSha[0])return 29;
-        vertices->add(vs.Get(),vertex);
-        trace->capture(c,pixel,41,false,true,chain.Get(),vertices.get());
-        if(trace->count()!=2||trace->event(1).raster.vertexSha!=vertex)return 30;
+        vertices->add(vs.Get(),vertex,vb->GetBufferPointer(),vb->GetBufferSize());
+        trace->capture(c,pixel,41,false,true,chain.Get(),vertices.get(),{FC4DrawDirect,3,1,0,0,0});
+        if(trace->count()!=2||trace->event(1).raster.vertexSha!=vertex||
+           trace->event(1).raster.vertexViewportIndex!=fc4native::ViewportIndexOutput::absent||
+           trace->event(1).draw.kind!=FC4DrawDirect||trace->event(1).draw.elements!=3||
+           trace->json().find("\"vertex_viewport_index_output\":false")==std::string::npos||
+           trace->json().find("\"draw\":[1,3,1,0,0,0]")==std::string::npos)return 30;
         if(trace->json().find("\"vertex_sha256\":\""+std::string(vertex.data())+"\"")==std::string::npos)return 31;
         vertices->reset();
         trace->capture(c,pixel,42,false,true,chain.Get(),vertices.get());
-        if(trace->count()!=3||trace->event(2).raster.vertexSha[0])return 32;
+        if(trace->count()!=3||trace->event(2).raster.vertexSha[0]||
+           trace->event(2).raster.vertexViewportIndex!=fc4native::ViewportIndexOutput::unknown)return 32;
+        // Positive output-signature test on a legal GS; no capability-specific
+        // VS creation needed. Never bind this shader or alter the tested draw.
+        constexpr char indexedGs[]=R"(
+struct V{float4 p:SV_Position;};
+struct O{float4 p:SV_Position;uint vp:SV_ViewportArrayIndex;};
+[maxvertexcount(3)] void main(triangle V v[3],inout TriangleStream<O> stream){
+    O o;o.vp=1;[unroll]for(uint i=0;i<3;++i){o.p=v[i].p;stream.Append(o);}
+}
+)";
+        ComPtr<ID3DBlob> gsBytes;
+        if(FAILED(D3DCompile(indexedGs,sizeof(indexedGs)-1,nullptr,nullptr,nullptr,"main","gs_5_0",0,0,gsBytes.GetAddressOf(),nullptr))||
+           fc4native::reflectViewportIndexOutput(gsBytes->GetBufferPointer(),gsBytes->GetBufferSize())!=fc4native::ViewportIndexOutput::present||
+           fc4native::reflectViewportIndexOutput(nullptr,0)!=fc4native::ViewportIndexOutput::unknown)return 64;
     }
     c->Draw(3,0);c->ClearState();
     return verify(1.5,true)?0:28;

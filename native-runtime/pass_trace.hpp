@@ -16,27 +16,58 @@ namespace fc4native {
 // Segment ends at Present or pause/chain change; maximum 3 nonempty segments.
 // Optional discovery-only registry. Retain shader objects (never bytecode or
 // swapchain resources) to prevent pointer reuse from forging an identity.
+enum class ViewportIndexOutput {unknown,absent,present};
+// Reflect only the output signature; never retain or export original DXBC.
+// A failed or incomplete reflection is unknown, not absence.
+inline ViewportIndexOutput reflectViewportIndexOutput(const void* bytes,SIZE_T size) noexcept {
+    if(!bytes||size<32||size>16*1024*1024)return ViewportIndexOutput::unknown;
+    Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;
+    if(FAILED(D3DReflect(bytes,size,__uuidof(ID3D11ShaderReflection),reinterpret_cast<void**>(ref.GetAddressOf()))))return ViewportIndexOutput::unknown;
+    D3D11_SHADER_DESC desc{};
+    if(FAILED(ref->GetDesc(&desc))||!desc.OutputParameters||desc.OutputParameters>64)return ViewportIndexOutput::unknown;
+    bool found=false;
+    for(UINT i=0;i<desc.OutputParameters;++i){
+        D3D11_SIGNATURE_PARAMETER_DESC p{};
+        if(FAILED(ref->GetOutputParameterDesc(i,&p))||!p.SemanticName)return ViewportIndexOutput::unknown;
+        // Also check the semantic spelling, including compiler versions that
+        // might not classify it as a predefined system value for this stage.
+        constexpr std::string_view target="sv_viewportarrayindex";
+        std::string_view name(p.SemanticName);
+        bool matches=name.size()==target.size();
+        if(matches)for(size_t j=0;j<name.size();++j){
+            char ch=name[j];if(ch>='A'&&ch<='Z')ch=static_cast<char>(ch-'A'+'a');
+            if(ch!=target[j]){matches=false;break;}
+        }
+        found=found||matches||p.SystemValueType==D3D_NAME_VIEWPORT_ARRAY_INDEX;
+    }
+    return found?ViewportIndexOutput::present:ViewportIndexOutput::absent;
+}
 class VertexIdentityRegistry {
-    struct Entry {Microsoft::WRL::ComPtr<ID3D11VertexShader> shader;std::array<char,65> sha{};};
+public:
+    struct Identity {std::array<char,65> sha{};ViewportIndexOutput viewportIndex{};};
+private:
+    struct Entry {Microsoft::WRL::ComPtr<ID3D11VertexShader> shader;Identity identity;};
     std::array<Entry,4096> entries_{};
     std::mutex mutex_;
 public:
-    void add(ID3D11VertexShader* shader,const std::array<char,65>& sha) noexcept {
+    void add(ID3D11VertexShader* shader,const std::array<char,65>& sha,const void* bytes=nullptr,SIZE_T size=0) noexcept {
         if(!shader||!sha[0])return;
         std::lock_guard<std::mutex> lock(mutex_);
         for(auto& e:entries_){
             if(e.shader.Get()==shader)return;
-            if(!e.shader){e.shader=shader;e.sha=sha;return;}
+            if(!e.shader){e.shader=shader;e.identity={sha,reflectViewportIndexOutput(bytes,size)};return;}
         }
     }
-    std::array<char,65> lookup(ID3D11VertexShader* shader) noexcept {
+    Identity lookup(ID3D11VertexShader* shader) noexcept {
         if(!shader)return {};
         std::lock_guard<std::mutex> lock(mutex_);
-        for(const auto& e:entries_){if(!e.shader)break;if(e.shader.Get()==shader)return e.sha;}
+        for(const auto& e:entries_){if(!e.shader)break;if(e.shader.Get()==shader)return e.identity;}
         return {};
     }
     void reset() noexcept {std::lock_guard<std::mutex> lock(mutex_);for(auto& e:entries_)e={};}
 };
+// Original direct/instanced Draw arguments; diagnostic-only.
+struct TraceDraw {FC4DrawKind kind{};UINT elements{},instances{},start{};INT base{};UINT firstInstance{};};
 class PassTrace {
     using Unknown=Microsoft::WRL::ComPtr<IUnknown>;
     using Resource=Microsoft::WRL::ComPtr<ID3D11Resource>;
@@ -46,11 +77,12 @@ public:
     struct RasterSnapshot {
         bool present{},producer{},scissorEnabled{},samplerBound{},geometryShaderBound{},hullShaderBound{},domainShaderBound{},depthBound{};
         std::array<char,65> vertexSha{};
+        ViewportIndexOutput vertexViewportIndex{};
         UINT topology{},viewportCount{},scissorCount{},filter{},addressU{},addressV{},addressW{};
         std::array<std::array<UINT,6>,16> viewports{};
         std::array<D3D11_RECT,16> scissors{};
     };
-    struct Event {RasterSnapshot raster{};UINT segment{};UINT64 ordinal{};bool compute{};UINT backbufferMask{},viewportCount{};std::array<char,65> sha{};std::array<Binding,16> inputs{};std::array<Binding,8> outputs{};};
+    struct Event {RasterSnapshot raster{};TraceDraw draw{};UINT segment{};UINT64 ordinal{};bool compute{};UINT backbufferMask{},viewportCount{};std::array<char,65> sha{};std::array<Binding,16> inputs{};std::array<Binding,8> outputs{};};
     static constexpr unsigned maxEvents=96,maxIds=128,maxSegments=3;
     struct ResolveLead {UINT segment{},sourceId{};UINT64 producerOrdinal{},ordinal{};FC4TargetInfo source{},destination{};UINT format{};bool backbuffer{};};
     unsigned resolveCount()const noexcept{return resolveCount_;}
@@ -124,9 +156,9 @@ public:
             if(j==96&&d.Name[j])row.truncated=true;
         }
     }
-    void capture(ID3D11DeviceContext* c,const std::array<char,65>& sha,UINT64 ordinal,bool compute,bool discovery=false,IDXGISwapChain* chain=nullptr,VertexIdentityRegistry* vertices=nullptr) noexcept {
+    void capture(ID3D11DeviceContext* c,const std::array<char,65>& sha,UINT64 ordinal,bool compute,bool discovery=false,IDXGISwapChain* chain=nullptr,VertexIdentityRegistry* vertices=nullptr,const TraceDraw& draw={}) noexcept {
         if(!enabled()||!c||!ordinal||!sha[0]||(discovery?!discoveryEnabled():!selected(std::string_view(sha.data(),64),compute)))return;
-        ++segmentEvents_;auto& e=events_[count_++];e={};e.segment=segment_;e.ordinal=ordinal;e.compute=compute;e.sha=sha;nonempty_=true;
+        ++segmentEvents_;auto& e=events_[count_++];e={};e.segment=segment_;e.ordinal=ordinal;e.compute=compute;e.sha=sha;nonempty_=true;if(!compute)e.draw=draw;
         ID3D11ShaderResourceView* raw[16]{};
         if(compute)c->CSGetShaderResources(0,16,raw);else c->PSGetShaderResources(0,16,raw);
         for(UINT i=0;i<16;++i){
@@ -175,19 +207,20 @@ public:
                     if(sampler){D3D11_SAMPLER_DESC desc{};sampler->GetDesc(&desc);r.samplerBound=true;r.filter=desc.Filter;r.addressU=desc.AddressU;r.addressV=desc.AddressV;r.addressW=desc.AddressW;}
                     D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);r.topology=topology;
                     Microsoft::WRL::ComPtr<ID3D11GeometryShader> gs;c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);r.geometryShaderBound=!!gs;
-                    if(vertices){Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);r.vertexSha=vertices->lookup(vs.Get());}
-                    if(producer){
-                        Microsoft::WRL::ComPtr<ID3D11HullShader> hs;c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);r.hullShaderBound=!!hs;
-                        Microsoft::WRL::ComPtr<ID3D11DomainShader> ds;c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);r.domainShaderBound=!!ds;
-                        Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());r.depthBound=!!depth;
+                    if(vertices){
+                        Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+                        const auto identity=vertices->lookup(vs.Get());r.vertexSha=identity.sha;r.vertexViewportIndex=identity.viewportIndex;
                     }
+                    Microsoft::WRL::ComPtr<ID3D11HullShader> hs;c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);r.hullShaderBound=!!hs;
+                    Microsoft::WRL::ComPtr<ID3D11DomainShader> ds;c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);r.domainShaderBound=!!ds;
+                    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());r.depthBound=!!depth;
                 }
             }
         }
     }
     // Inspect a bounded tail after the audited producer, irrespective of
     // draw size or shader digest. Do not intern unrelated resources merely
-    // to test a match; only capture a draw with a producer RT0 SRV or a
+    // to test a match; only capture a draw with a producer RT0/RT1 SRV or a
     // selected-chain RTV. This does not prove shader access or coverage.
     bool publicationTail(ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
         if(!enabled()||!c||!chain||!ordinal)return false;
@@ -206,7 +239,11 @@ public:
         for(auto* ptr:raw){
             Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> v;v.Attach(ptr);
             if(v&&!source){Resource res;v->GetResource(res.GetAddressOf());Unknown id;
-                source=res&&SUCCEEDED(res.As(&id))&&id.Get()==ids_[producer->outputs[0].id-1].Get();}
+                if(res&&SUCCEEDED(res.As(&id))){
+                    const auto luminance=producer->outputs[1].id;
+                    source=id.Get()==ids_[producer->outputs[0].id-1].Get()||
+                        (luminance&&id.Get()==ids_[luminance-1].Get());
+                }}
         }
         if(source)return true;
         Texture back;Unknown identity;
@@ -254,6 +291,11 @@ public:
         for(unsigned i=0;i<count_;++i){const auto& e=events_[i];if(i)s+=',';
             s+="{\"segment\":"+std::to_string(e.segment)+",\"ordinal\":"+std::to_string(e.ordinal)+",\"stage\":\""+(e.compute?"compute":"pixel")+"\",\"sha256\":\""+std::string(e.sha.data())+"\",\"inputs\":";
             views(e.inputs);s+=",\"outputs\":";views(e.outputs);s+=",\"backbuffer_rtv_mask\":"+std::to_string(e.backbufferMask)+",\"viewport_count\":"+std::to_string(e.viewportCount);
+            if(e.draw.kind!=FC4DrawUnknown){
+                const auto& d=e.draw;
+                s+=",\"draw\":["+std::to_string(d.kind)+","+std::to_string(d.elements)+","+std::to_string(d.instances)+","+
+                    std::to_string(d.start)+","+std::to_string(d.base)+","+std::to_string(d.firstInstance)+"]";
+            }
             const auto& r=e.raster;
             if(r.present){
                 s+=r.producer?",\"producer_raster_state\":{\"viewport_words\":[":",\"final_blit_state\":{\"viewport_words\":[";
@@ -264,11 +306,12 @@ public:
                 if(r.samplerBound)s+="["+std::to_string(r.filter)+","+std::to_string(r.addressU)+","+std::to_string(r.addressV)+","+std::to_string(r.addressW)+"]";else s+="null";
                 s+=",\"topology\":"+std::to_string(r.topology)+",\"geometry_shader_bound\":"+std::string(r.geometryShaderBound?"true":"false")+",\"vertex_sha256\":";
                 if(r.vertexSha[0])s+="\""+std::string(r.vertexSha.data())+"\"";else s+="null";
-                if(r.producer){
-                    s+=",\"hull_shader_bound\":"+std::string(r.hullShaderBound?"true":"false");
-                    s+=",\"domain_shader_bound\":"+std::string(r.domainShaderBound?"true":"false");
-                    s+=",\"depth_bound\":"+std::string(r.depthBound?"true":"false");
-                }
+                s+=",\"hull_shader_bound\":"+std::string(r.hullShaderBound?"true":"false");
+                s+=",\"domain_shader_bound\":"+std::string(r.domainShaderBound?"true":"false");
+                s+=",\"depth_bound\":"+std::string(r.depthBound?"true":"false");
+                s+=",\"vertex_viewport_index_output\":";
+                s+=r.vertexViewportIndex==ViewportIndexOutput::unknown?"null":
+                    (r.vertexViewportIndex==ViewportIndexOutput::present?"true":"false");
                 s+='}';
             }
             s+='}';

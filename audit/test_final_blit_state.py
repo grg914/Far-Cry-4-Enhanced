@@ -1,7 +1,7 @@
 import copy
 import struct
 import unittest
-from analyze_runtime_report import final_blit_state,producer_raster_state,FRAME_ROUTE_SHADERS,publication_resolve_leads,shader_resolve_candidates,publication_binding_paths
+from analyze_runtime_report import final_blit_state,producer_raster_state,publication_draw,FRAME_ROUTE_SHADERS,publication_resolve_leads,shader_resolve_candidates,publication_binding_paths
 
 def fixture():
     def words(*v):return list(struct.unpack("<6I",struct.pack("<6f",*v)))
@@ -56,6 +56,29 @@ class ProducerRasterTests(unittest.TestCase):
             with self.assertRaises(ValueError):producer_raster_state({**e,**bad})
         with self.assertRaises(ValueError):producer_raster_state({**e,"producer_raster_state":{**state,"depth_bound":1}})
         del e["producer_raster_state"];self.assertIsNone(producer_raster_state(e))
+
+class PublicationDrawTests(unittest.TestCase):
+    def test_signature_and_draw_are_optional(self):
+        e=fixture();r=e["final_blit_state"]
+        self.assertIsNone(final_blit_state(e)["vertex_viewport_index_output"])
+        self.assertIsNone(publication_draw(e))
+        r.update(vertex_sha256="ab"*32,vertex_viewport_index_output=False,
+                 hull_shader_bound=False,domain_shader_bound=False,depth_bound=False,geometry_shader_bound=False)
+        self.assertTrue(final_blit_state(e)["viewport0_default_candidate"])
+        self.assertFalse(final_blit_state(e)["viewport_selection_verified"])
+        for key in ("hull_shader_bound","domain_shader_bound","geometry_shader_bound","vertex_viewport_index_output"):
+            r[key]=True
+            self.assertFalse(final_blit_state(e)["viewport0_default_candidate"])
+            r[key]=False
+        r["vertex_sha256"]=None
+        with self.assertRaises(ValueError):final_blit_state(e)
+        r["vertex_viewport_index_output"]=None
+        self.assertFalse(final_blit_state(e)["viewport0_default_candidate"])
+        e["draw"]=[2,6,1,5,-2,0]
+        self.assertEqual(publication_draw(e)["base_vertex"],-2)
+        for bad in ([0,3,1,0,0,0],[1,0,1,0,0,0],[1,3,2,0,0,0],[1,3,1,0,-1,0],[3,3,1,0,0,-1],[4,3,1,0,0,True]):
+            with self.assertRaises(ValueError):publication_draw({**e,"draw":bad})
+        with self.assertRaises(ValueError):publication_draw({**e,"stage":"compute"})
 
 class ResolveTests(unittest.TestCase):
     def test_resolve_provenance(self):

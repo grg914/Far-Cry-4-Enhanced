@@ -321,7 +321,7 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
             std::array<char,65> digest{};
             if(shaDigest(bytes,size,digest)){
                 if(camera)cameraCapture.registerShader(*out,layout,digest);
-                if(discoveryTraceEnabled||publicationTraceOnly)blitVertices.add(*out,digest);
+                if(discoveryTraceEnabled||publicationTraceOnly)blitVertices.add(*out,digest,bytes,size);
             }
         }
     }
@@ -634,7 +634,7 @@ void observePixelPrepass(ID3D11DeviceContext* c) noexcept {
     for(auto& prior:pixelProducers)if(prior.output.Get()==p.output.Get()){prior=std::move(p);return;}
     pixelProducers[pixelProducerCursor++%pixelProducers.size()]=std::move(p);
 }
-void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) noexcept {
+void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,UINT start,INT base=0,UINT firstInstance=0) noexcept {
     if(overlayInternal)return;
     if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(!onOwner(c))return;
@@ -643,6 +643,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     if(kind==FC4DrawIndexedInstanced)incrementCounter(drawIndexedInstancedSelected);
     if(!observationEnabled)return;
     const bool nonempty=count!=0&&instances!=0;
+    const fc4native::TraceDraw draw{kind,count,instances,start,base,firstInstance};
     if(nonempty&&surfaceProbe.wantsWrites())surfaceProbe.observeWrites(c,commandOrdinal,false);
     if(nonempty){observeActivePixel(c,count,instances);cameraCapture.observe(c,commandOrdinal);observeConsumer(c);observePixelPrepass(c);
         if(count<=6&&instances==1){
@@ -668,7 +669,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
                     const bool publication=key==fc4native::SpatialPreview::producer||key==fc4native::SpatialPreview::blit||fc4native::PassTrace::msaaPublicationCandidate(key);
                     if(!publicationTraceOnly||publication)
                         passTrace.capture(c,sha,commandOrdinal,false,false,publication?captureChain():nullptr,
-                                          publication&&(discoveryTraceEnabled||publicationTraceOnly)?&blitVertices:nullptr);
+                                          publication&&(discoveryTraceEnabled||publicationTraceOnly)?&blitVertices:nullptr,draw);
                 }
                 if(general)discoveryTrace.capture(c,sha,commandOrdinal,false,true);
                 if(late){
@@ -676,7 +677,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
                     if(key=="02c2635b7292536a48de2a758abe99a35ef460581d82700ebe00f587343e29be"||
                        key=="e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d"||
                        key=="cdc0d2c33b047b4fb5768caf5a6d54d4465162c71e89756858c46cbf00817fc6")lateAnchor=true;
-                    if(lateAnchor){++lateInspections;lateTrace.capture(c,sha,commandOrdinal,false,true,captureChain(),&blitVertices);}
+                    if(lateAnchor){++lateInspections;lateTrace.capture(c,sha,commandOrdinal,false,true,captureChain(),&blitVertices,draw);}
                 }
             }
         }
@@ -684,7 +685,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     if(nonempty&&publicationTraceOnly&&passTrace.publicationTail(c,captureChain(),commandOrdinal)){
         ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
         const auto sha=pixelDigest(ps.Get());
-        if(sha[0])passTrace.capture(c,sha,commandOrdinal,false,true,captureChain(),&blitVertices);
+        if(sha[0])passTrace.capture(c,sha,commandOrdinal,false,true,captureChain(),&blitVertices,draw);
     }
     // At most one PSGetShader per matching binding episode, and only on
     // nonzero direct draw. This is a submitted command, not GPU proof.
@@ -826,16 +827,16 @@ void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UI
     origResolve(c,dst,ds,src,ss,fmt);
 }
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
-    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawDirect);if(spatialDraw(c,n))return;}origDraw(c,n,start);
+    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawDirect,start);if(spatialDraw(c,n))return;}origDraw(c,n,start);
 }
 void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {
-    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawIndexed);if(spatialDraw(c,n))return;}origIndexed(c,n,start,base);
+    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawIndexed,start,base);if(spatialDraw(c,n))return;}origIndexed(c,n,start,base);
 }
 void STDMETHODCALLTYPE hookDrawInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,UINT firstInstance) noexcept {
-    DrawScope scope;if(scope.outer){observe(c,n,instances,FC4DrawInstanced);if(instances==1&&spatialDraw(c,n))return;}origInstanced(c,n,instances,start,firstInstance);
+    DrawScope scope;if(scope.outer){observe(c,n,instances,FC4DrawInstanced,start,0,firstInstance);if(instances==1&&spatialDraw(c,n))return;}origInstanced(c,n,instances,start,firstInstance);
 }
 void STDMETHODCALLTYPE hookDrawIndexedInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,INT base,UINT firstInstance) noexcept {
-    DrawScope scope;if(scope.outer){observe(c,n,instances,FC4DrawIndexedInstanced);if(instances==1&&spatialDraw(c,n))return;}origIndexedInstanced(c,n,instances,start,base,firstInstance);
+    DrawScope scope;if(scope.outer){observe(c,n,instances,FC4DrawIndexedInstanced,start,base,firstInstance);if(instances==1&&spatialDraw(c,n))return;}origIndexedInstanced(c,n,instances,start,base,firstInstance);
 }
 HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** out) noexcept {
     const auto hr=origChain(f,d,desc,out);

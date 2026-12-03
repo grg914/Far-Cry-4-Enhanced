@@ -475,15 +475,18 @@ def _publication_raster_state(event,producer):
     if key not in event:return None
     r=event[key]
     fields={"viewport_words","scissors","scissor_enabled","sampler0","topology","geometry_shader_bound"}
+    stage_fields={"hull_shader_bound","domain_shader_bound","depth_bound"}
     if producer:
-        fields|={"hull_shader_bound","domain_shader_bound","depth_bound"}
+        fields|=stage_fields
         outputs=event.get("outputs",[])
         valid=(event.get("sha256")==FRAME_ROUTE_SHADERS["compose"] and event.get("backbuffer_rtv_mask")==0
                and isinstance(outputs,list) and any(isinstance(v,list) and len(v)==6 and v[0]==0 for v in outputs))
     else:
         valid=(event.get("sha256") in ("1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d","e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2")
                and event.get("backbuffer_rtv_mask")==1)
-    if event.get("stage")!="pixel" or not valid or not isinstance(r,dict) or set(r)-{"vertex_sha256"}!=fields:
+    if not producer and isinstance(r,dict) and set(r)&stage_fields:
+        fields|=stage_fields
+    if event.get("stage")!="pixel" or not valid or not isinstance(r,dict) or set(r)-{"vertex_sha256","vertex_viewport_index_output"}!=fields:
         raise ValueError("invalid "+key+" provenance")
     vertex=r.get("vertex_sha256")
     if vertex is not None and (not isinstance(vertex,str) or not DIGEST.fullmatch(vertex)):
@@ -511,11 +514,31 @@ def _publication_raster_state(event,producer):
             "sampler0":sampler,"topology":r["topology"],"geometry_shader_bound":r["geometry_shader_bound"],
             "vertex_sha256":vertex,
             "uv_verified":False,"viewport_selection_verified":False,"raster_coverage_verified":False,"activation_allowed":False}
-    if producer:
-        for key in ("hull_shader_bound","domain_shader_bound","depth_bound"):
-            if type(r[key]) is not bool:raise ValueError("invalid producer raster stage flag")
-            result[key]=r[key]
+    for key in stage_fields&fields:
+        if type(r[key]) is not bool:raise ValueError("invalid publication raster stage flag")
+        result[key]=r[key]
+    index_output=r.get("vertex_viewport_index_output")
+    if index_output is not None and (type(index_output) is not bool or vertex is None):
+        raise ValueError("invalid vertex viewport output signature")
+    result["vertex_viewport_index_output"]=index_output
+    # A default-routing lead, not actual coverage or proof of a safe draw.
+    result["viewport0_default_candidate"]=bool(decoded and vertex and index_output is False
+        and all(result.get(k) is False for k in ("geometry_shader_bound","hull_shader_bound","domain_shader_bound")))
     return result
+
+def publication_draw(event):
+    """Optional exact submitted Draw arguments, never execution evidence."""
+    if "draw" not in event:return None
+    d=event["draw"]
+    if (event.get("stage")!="pixel" or not isinstance(d,list) or len(d)!=6
+        or any(type(x) is not int for x in d)):
+        raise ValueError("invalid publication draw")
+    kind,n,instances,start,base,first=d
+    if (kind not in (1,2,3,4) or not 0<n<=0xffffffff or not 0<instances<=0xffffffff
+        or not 0<=start<=0xffffffff or not -2**31<=base<2**31 or not 0<=first<=0xffffffff
+        or (kind in (1,2) and (instances!=1 or first)) or (kind in (1,3) and base)):
+        raise ValueError("invalid publication draw arguments")
+    return {"kind":kind,"elements":n,"instances":instances,"start":start,"base_vertex":base,"first_instance":first}
 
 def publication_resolve_leads(trace, events):
     """Validate optional resolve submissions against the exact producer RT0."""
@@ -653,7 +676,7 @@ def analyze_pass_trace(path,key='pass_trace'):
         mask=e.get("backbuffer_rtv_mask",0);vp=e.get("viewport_count",0)
         if type(mask) is not int or not 0<=mask<=255 or type(vp) is not int or not 0<=vp<=16 or (stage=="compute" and (mask or vp)):raise ValueError("invalid trace presentation metadata")
         inputs=views("inputs",16);outputs=views("outputs",8)
-        final_blit_state(e);producer_raster_state(e)
+        final_blit_state(e);producer_raster_state(e);publication_draw(e)
         for v in inputs:
             for prev,slot in prior.get(v[1],[]):
                 link_count+=1
@@ -665,10 +688,12 @@ def analyze_pass_trace(path,key='pass_trace'):
         e=next(e for e in events if e["ordinal"]==row["ordinal"])
         state=final_blit_state(e)
         if state is not None:row["final_blit_state"]=state
+        draw=publication_draw(e)
+        if draw is not None:row["draw"]=draw
     producer_states=[]
     for e in events:
         state=producer_raster_state(e)
-        if state is not None:producer_states.append({"segment":e["segment"],"ordinal":e["ordinal"],"sha256":e["sha256"],"outputs":e["outputs"],"raster":state})
+        if state is not None:producer_states.append({"segment":e["segment"],"ordinal":e["ordinal"],"sha256":e["sha256"],"outputs":e["outputs"],"raster":state,"draw":publication_draw(e)})
     tail=trace.get('publication_tail')
     if tail is not None and (not isinstance(tail,dict) or set(tail)!={'inspected','limited_segments'} or type(tail['inspected']) is not int or not 0<=tail['inspected']<=384 or type(tail['limited_segments']) is not int or not 0<=tail['limited_segments']<=3):raise ValueError('invalid publication tail bounds')
     resolves=publication_resolve_leads(trace,events)
