@@ -192,7 +192,7 @@ def campaign(folder,profile,out,frames,ask=input,*,focused=False):
     expected=digest(raw)
     recovery={"profile":str(profile),"backup":backup.name,"sha256":expected}
     ds.exclusive_write(out/"recovery.json",json.dumps(recovery,indent=2).encode())
-    summary={"schema":1,"diagnostic_only":True,"activation_allowed":False,"requests":meta,"phases":{},"cleanup":"not_attempted","profile_restored":False,
+    summary={"spatial_preview_requested":os.environ.get("FC4_ENHANCED_SPATIAL_PREVIEW")=="1","schema":1,"diagnostic_only":True,"activation_allowed":False,"requests":meta,"phases":{},"cleanup":"not_attempted","profile_restored":False,
              "multiplayer":"not_tested","rtx_standalone":"previous_validation_not_repeated"}
     installed=False;profile_touched=False
     try:

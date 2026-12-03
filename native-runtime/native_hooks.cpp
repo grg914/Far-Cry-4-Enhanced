@@ -84,7 +84,7 @@ std::array<Entry,128> entries{}; std::mutex mutex;
 fc4native::CameraCapture cameraCapture;
 fc4native::FpsOverlay fpsOverlay;
 fc4native::SpatialPreview spatialPreview;
-bool spatialEnabled{};
+bool spatialEnabled{},spatialArmed{};
 bool fpsEnabled{};
 thread_local bool overlayInternal=false;
 // Separate bounded registry: TXAA diagnostic shaders do not consume temporal
@@ -760,7 +760,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
     incrementCounter(observations);sink(&o);
 }
 bool spatialDraw(ID3D11DeviceContext* c,UINT n) noexcept {
-    if(!spatialEnabled||overlayInternal||!observationEnabled||!discoverRender.load()||n<3||n>6||!onOwner(c)||!captureChain())return false;
+    if(!spatialEnabled||!spatialArmed||overlayInternal||!discoverRender.load()||n<3||n>6||!onOwner(c)||!captureChain())return false;
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     const auto sha=pixelDigest(ps.Get());const std::string_view key(sha.data(),64);
     if(key==fc4native::SpatialPreview::producer){spatialPreview.observeProducer(c,captureChain(),commandOrdinal);return false;}
@@ -779,10 +779,10 @@ void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,
     DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawIndexed);if(spatialDraw(c,n))return;}origIndexed(c,n,start,base);
 }
 void STDMETHODCALLTYPE hookDrawInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,UINT firstInstance) noexcept {
-    DrawScope scope;if(scope.outer)observe(c,n,instances,FC4DrawInstanced);origInstanced(c,n,instances,start,firstInstance);
+    DrawScope scope;if(scope.outer){observe(c,n,instances,FC4DrawInstanced);if(instances==1&&spatialDraw(c,n))return;}origInstanced(c,n,instances,start,firstInstance);
 }
 void STDMETHODCALLTYPE hookDrawIndexedInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,INT base,UINT firstInstance) noexcept {
-    DrawScope scope;if(scope.outer)observe(c,n,instances,FC4DrawIndexedInstanced);origIndexedInstanced(c,n,instances,start,base,firstInstance);
+    DrawScope scope;if(scope.outer){observe(c,n,instances,FC4DrawIndexedInstanced);if(instances==1&&spatialDraw(c,n))return;}origIndexedInstanced(c,n,instances,start,base,firstInstance);
 }
 HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** out) noexcept {
     const auto hr=origChain(f,d,desc,out);
@@ -918,7 +918,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();fpsOverlay={};fpsEnabled=false;spatialPreview={};spatialEnabled=false;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();fpsOverlay={};fpsEnabled=false;spatialPreview={};spatialEnabled=false;spatialArmed=false;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -1073,7 +1073,7 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
             for(unsigned j=0;j<8;++j){if(j)data+=',';target(row.inputs[j]);}
             data+="]}";
         }
-        {std::lock_guard<std::mutex> lock(mutex);data+="],\"camera_stats\":"+cameraCapture.diagnosticStats()+",\"pass_trace\":"+passTrace.json();if(discoveryTraceEnabled)data+=",\"discovery_trace\":"+discoveryTrace.json()+",\"late_trace\":"+lateTrace.json();data+="}";
+        {std::lock_guard<std::mutex> lock(mutex);data+="],\"camera_stats\":"+cameraCapture.diagnosticStats()+",\"spatial_preview_enabled\":"+(spatialEnabled?std::string("true"):std::string("false"))+",\"spatial_preview_armed\":"+(spatialArmed?std::string("true"):std::string("false"))+",\"spatial_preview_stats\":"+spatialPreview.stats()+",\"pass_trace\":"+passTrace.json();if(discoveryTraceEnabled)data+=",\"discovery_trace\":"+discoveryTrace.json()+",\"late_trace\":"+lateTrace.json();data+="}";
             // Append a separate root object, keeping the primary report's
             // one-observation provenance contract intact.
             data.pop_back();const auto state=prepassConstants.poll();
@@ -1196,7 +1196,7 @@ extern "C" HRESULT WINAPI FC4WriteCameraInventory(const wchar_t* path) noexcept 
 extern "C" HRESULT WINAPI FC4ArmConstants() noexcept {
     if(!active.load()||!captureThread()||!gate.remaining())return E_INVALIDARG;
     const auto hr=constantCapture.arm(context.Get());
-    if(SUCCEEDED(hr)&&discoverRender.load())prepassConstants.arm(context.Get());
+    if(SUCCEEDED(hr)&&discoverRender.load()){prepassConstants.arm(context.Get());spatialArmed=spatialEnabled;}
     return hr;
 }
 extern "C" UINT WINAPI FC4PollConstants() noexcept {

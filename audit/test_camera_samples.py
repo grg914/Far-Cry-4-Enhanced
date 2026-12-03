@@ -100,6 +100,17 @@ class CameraSamplesTests(unittest.TestCase):
             self.assertFalse(a["activation_allowed"])
             fields[4]="464";p.write_text(",".join(LAYOUT_COLUMNS)+"\n"+",".join(fields)+"\n")
             with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
+    def test_camera_without_viewport(self):
+        from analyze_camera_samples import SELECTION_COLUMNS
+        fields=row(storage=3).split(",");fields[3]="0";fields[4]="480";fields[6]="928";fields[8]="58";fields[10:16]=["0"]*6
+        fields+=["352","3",fields[16],"704","3",fields[16],"768","3",fields[16],"0","0","0","1","4","2"]
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"camera.csv";p.write_text(",".join(SELECTION_COLUMNS)+"\n"+",".join(fields)+"\n")
+            a=analyze_camera_inventory(p,{"frames":[]})["samples"][0]
+            self.assertEqual(a["viewport_selection"],2);self.assertEqual(a["projection_candidates"],[])
+            self.assertFalse(a["main_camera_verified"])
+            fields[12]="128";p.write_text(",".join(SELECTION_COLUMNS)+"\n"+",".join(fields)+"\n")
+            with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))

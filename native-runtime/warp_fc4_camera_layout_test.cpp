@@ -35,15 +35,18 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);
     CameraCapture camera;std::array<char,65> digest{};digest.fill('a');digest[64]=0;
     camera.registerShader(vs.Get(),layout,digest);if(FAILED(camera.arm()))return 5;
-    camera.observe(c.Get(),1);c->Flush();
+    // Five bound viewports without an RTV: raw constants remain useful.
+    D3D11_VIEWPORT vps[]{vp,vp,{0,0,64,64,0,1},{0,0,256,144,.2f,.8f},vp};c->RSSetViewports(5,vps);
+    camera.observe(c.Get(),1);c->RSSetViewports(0,nullptr);camera.observe(c.Get(),2);c->Flush();
     for(unsigned i=0;i<2000;++i){camera.poll();FC4CameraSample row{};if(!camera.read(0,row))return 6;
         if(row.state==FC4ConstantsReady){
-            if(row.layoutKind!=1||row.usedMask!=4||std::memcmp(row.words,words+120,64))return 7;
+            if(row.layoutKind!=1||row.usedMask!=4||row.viewportSelection!=1||row.viewportIndex!=3||std::memcmp(row.words,words+120,64))return 7;
             for(unsigned j=0;j<3;++j)if(std::memcmp(row.extraWords[j],words+layout.extraOffset[j]/4,64))return 8;
             break;
         }
         if(i==1999||row.state==FC4ConstantsFailed)return 9;Sleep(1);
     }
+    FC4CameraSample absent{};if(!camera.read(1,absent)||absent.viewportSelection!=2||absent.viewportCount!=0)return 12;
     for(const auto& edit:{std::pair<const char*,const char*>{"register(b0)","register(b1)"},{"packoffset(c30)","packoffset(c29)"},{"column_major float4x4 _ProjectionMatrix","row_major float4x4 _ProjectionMatrix"}}){
         auto bad=source;bad.replace(bad.find(edit.first),std::strlen(edit.first),edit.second);
         if(FAILED(compile(bad,blob)))return 10;

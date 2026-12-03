@@ -16,7 +16,7 @@ bool describe(ID3D11Resource* r,D3D11_TEXTURE2D_DESC& d,ComPtr<IUnknown>& id) no
     ComPtr<ID3D11Texture2D> t;
     if(!r||FAILED(r->QueryInterface(IID_PPV_ARGS(t.GetAddressOf())))||FAILED(t.As(&id)))return false;
     t->GetDesc(&d);
-    return d.Width&&d.Height&&d.ArraySize==1&&d.MipLevels==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality&&d.Format==DXGI_FORMAT_B8G8R8A8_UNORM;
+    return d.Width&&d.Height&&d.ArraySize==1&&d.MipLevels==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality&&(d.Format==DXGI_FORMAT_B8G8R8A8_UNORM||d.Format==DXGI_FORMAT_B8G8R8A8_TYPELESS);
 }
 bool target(ID3D11RenderTargetView* v,D3D11_TEXTURE2D_DESC& d,ComPtr<IUnknown>& id) noexcept {
     if(!v)return false;D3D11_RENDER_TARGET_VIEW_DESC vd{};v->GetDesc(&vd);
@@ -59,38 +59,41 @@ HRESULT SpatialPreview::initialize(ID3D11Device* d) noexcept {
     failed_=false;return S_OK;
 }
 bool SpatialPreview::observeProducer(ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
-    source_.Reset();producerOrdinal_=0;
+    bump(0);source_.Reset();producerOrdinal_=0;
     if(used_||!c||!chain||!ordinal||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!unpredicated(c))return false;
     ComPtr<ID3D11RenderTargetView> rt;c->OMGetRenderTargets(1,rt.GetAddressOf(),nullptr);
     D3D11_TEXTURE2D_DESC a{},b{};ComPtr<IUnknown> source,back;
-    if(!target(rt.Get(),a,source)||!backbuffer(chain,b,back)||source.Get()==back.Get()||!geometry(a,b))return false;
+    if(!target(rt.Get(),a,source)||!backbuffer(chain,b,back)||source.Get()==back.Get()||!geometry(a,b)){bump(2);return false;}
     // Ensure the source isn't a different chain's backbuffer.
     ComPtr<IDXGIResource> dxgi;DXGI_USAGE usage=0;
-    if(FAILED(source.As(&dxgi))||FAILED(dxgi->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))return false;
-    source_=source;producerOrdinal_=ordinal;return true;
+    if(FAILED(source.As(&dxgi))||FAILED(dxgi->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)){bump(2);return false;}
+    source_=source;producerOrdinal_=ordinal;bump(1);return true;
 }
 HRESULT SpatialPreview::replace(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
-    if(!d||!c||!chain||!source_||used_||!ordinal||ordinal!=producerOrdinal_+1||!unpredicated(c))return S_FALSE;
+    bump(3);if(!d||!c||!chain||!source_||used_||!ordinal||ordinal!=producerOrdinal_+1||!unpredicated(c))return reject(4);
     auto sourceIdentity=source_;source_.Reset();producerOrdinal_=0;
     ComPtr<ID3D11DeviceContext1> ctx;ComPtr<ID3D11Device> owner;
-    c->GetDevice(owner.GetAddressOf());if(owner.Get()!=d||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||FAILED(c->QueryInterface(IID_PPV_ARGS(ctx.GetAddressOf()))))return S_FALSE;
+    c->GetDevice(owner.GetAddressOf());if(owner.Get()!=d||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||FAILED(c->QueryInterface(IID_PPV_ARGS(ctx.GetAddressOf()))))return reject(5);
     ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
     ComPtr<ID3D11RenderTargetView> targets[8];for(UINT i=0;i<8;++i)targets[i].Attach(raw[i]);
-    if(depth||!targets[0])return S_FALSE;for(UINT i=1;i<8;++i)if(targets[i])return S_FALSE;
+    if(!targets[0])return reject(6);for(UINT i=1;i<8;++i)if(targets[i])return reject(6);
+    if(depth){ComPtr<ID3D11DepthStencilState> state;UINT ref=0;c->OMGetDepthStencilState(state.GetAddressOf(),&ref);
+        D3D11_DEPTH_STENCIL_DESC desc{};if(!state)return reject(6);state->GetDesc(&desc);
+        if(desc.StencilEnable||(desc.DepthEnable&&(desc.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO||desc.DepthFunc!=D3D11_COMPARISON_ALWAYS)))return reject(6);}
     // Reject output-merger UAVs and stream-output state; don't replace draws
     // with side effects beyond the sole verified RTV.
     ID3D11UnorderedAccessView* uavs[7]{};c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,1,7,uavs);
     bool sideEffects=false;for(auto* u:uavs)if(u){sideEffects=true;u->Release();}
     ID3D11Buffer* so[4]{};c->SOGetTargets(4,so);for(auto* v:so)if(v){sideEffects=true;v->Release();}
-    if(sideEffects)return S_FALSE;
+    if(sideEffects)return reject(7);
     ComPtr<ID3D11ShaderResourceView> srv;c->PSGetShaderResources(0,1,srv.GetAddressOf());
-    if(!srv)return S_FALSE;D3D11_SHADER_RESOURCE_VIEW_DESC sv{};srv->GetDesc(&sv);
-    if(sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||sv.Texture2D.MostDetailedMip||sv.Texture2D.MipLevels!=1||sv.Format!=DXGI_FORMAT_B8G8R8A8_UNORM)return S_FALSE;
+    if(!srv)return reject(8);D3D11_SHADER_RESOURCE_VIEW_DESC sv{};srv->GetDesc(&sv);
+    if(sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||sv.Texture2D.MostDetailedMip||sv.Texture2D.MipLevels!=1||sv.Format!=DXGI_FORMAT_B8G8R8A8_UNORM)return reject(8);
     ComPtr<ID3D11Resource> resource;srv->GetResource(resource.GetAddressOf());
     D3D11_TEXTURE2D_DESC a{},b{},actual{};ComPtr<IUnknown> in,out,back;
     if(!describe(resource.Get(),a,in)||!target(targets[0].Get(),b,out)||!backbuffer(chain,actual,back)||
-       in.Get()!=sourceIdentity.Get()||out.Get()!=back.Get()||in.Get()==out.Get()||!geometry(a,b))return S_FALSE;
-    auto hr=initialize(d);if(FAILED(hr))return hr;
+       in.Get()!=sourceIdentity.Get()||out.Get()!=back.Get()||in.Get()==out.Get()||!geometry(a,b))return reject(9);
+    auto hr=initialize(d);if(FAILED(hr)){bump(10);return hr;}
     // No changes until every prerequisite has passed. Restore all game state
     // before returning; the original HUD draws still execute afterwards.
     Restore restore(ctx.Get(),scratch_.Get());ctx->ClearState();
@@ -100,6 +103,10 @@ HRESULT SpatialPreview::replace(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwap
     auto* s=srv.Get();ctx->PSSetShaderResources(0,1,&s);
     auto* sampler=sampler_.Get();ctx->PSSetSamplers(0,1,&sampler);
     auto* t=targets[0].Get();ctx->OMSetRenderTargets(1,&t,nullptr);
-    ctx->Draw(3,0);used_=true;return S_OK;
+    ctx->Draw(3,0);used_=true;bump(11);return S_OK;
+}
+std::string SpatialPreview::stats()const {
+    constexpr const char* names[]{"producer_seen","producer_accepted","producer_resource_rejected","blit_seen","provenance_rejected","context_rejected","output_depth_rejected","side_effects_rejected","srv_rejected","identity_geometry_rejected","init_failed","drawn"};
+    std::string out="{";for(unsigned i=0;i<stats_.size();++i){if(i)out+=',';out+='"';out+=names[i];out+="\":"+std::to_string(stats_[i]);}return out+"}";
 }
 }

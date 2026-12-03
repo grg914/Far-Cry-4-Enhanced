@@ -84,23 +84,36 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     if(!layout.bytes)return;
     ++matched_;
     UINT n=16;D3D11_VIEWPORT viewports[16]{};c->RSGetViewports(&n,viewports);
-    if(!n||n>16){++viewportRejected_;return;}
-    UINT index=0;
-    if(n>1){
-        // A unique viewport matching the full base RTV0 extent is a geometry
-        // lead, not proof the draw actually uses that viewport index.
-        ComPtr<ID3D11RenderTargetView> rt;c->OMGetRenderTargets(1,rt.GetAddressOf(),nullptr);
-        if(!rt){++viewportRejected_;return;}
-        D3D11_RENDER_TARGET_VIEW_DESC vd{};rt->GetDesc(&vd);
-        ComPtr<ID3D11Resource> res;rt->GetResource(res.GetAddressOf());ComPtr<ID3D11Texture2D> tex;
-        if(!((vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!vd.Texture2D.MipSlice)||vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)||!res||FAILED(res.As(&tex))){++viewportRejected_;return;}
-        D3D11_TEXTURE2D_DESC td{};tex->GetDesc(&td);UINT found=0;
-        for(UINT i=0;i<n;++i){const auto& p=viewports[i];if(p.TopLeftX==0&&p.TopLeftY==0&&p.Width==td.Width&&p.Height==td.Height&&p.MinDepth==0&&p.MaxDepth==1){index=i;++found;}}
-        if(found!=1){++viewportRejected_;return;}
+    if(n>16){++viewportRejected_;return;}
+    // Viewport geometry is not required to read an audited constant buffer.
+    // Prefer matching RTV0; otherwise record largest finite viewport as a
+    // diagnostic candidate. Never infer which index a shader actually uses.
+    UINT index=0,selection=2;double largest=0;
+    auto valid=[](const D3D11_VIEWPORT& p){
+        return std::isfinite(p.TopLeftX)&&std::isfinite(p.TopLeftY)&&std::isfinite(p.Width)&&std::isfinite(p.Height)&&
+               std::isfinite(p.MinDepth)&&std::isfinite(p.MaxDepth)&&p.Width>=64&&p.Height>=64&&p.Width<=32768&&p.Height<=32768&&
+               p.MinDepth>=0&&p.MaxDepth<=1&&p.MinDepth<=p.MaxDepth;
+    };
+    for(UINT i=0;i<n;++i)if(valid(viewports[i])){
+        double area=double(viewports[i].Width)*viewports[i].Height;
+        if(area>largest){largest=area;index=i;selection=1;}
     }
-    const auto& vp=viewports[index];
-    if(!std::isfinite(vp.TopLeftX)||!std::isfinite(vp.TopLeftY)||!std::isfinite(vp.Width)||!std::isfinite(vp.Height)||
-       vp.Width<64||vp.Height<64||vp.MinDepth!=0||vp.MaxDepth!=1){++viewportRejected_;return;}
+    if(n==1&&selection==1&&viewports[0].MinDepth==0&&viewports[0].MaxDepth==1)selection=0;
+    if(n>1&&selection==1){
+        ComPtr<ID3D11RenderTargetView> rt;c->OMGetRenderTargets(1,rt.GetAddressOf(),nullptr);
+        if(rt){
+            D3D11_RENDER_TARGET_VIEW_DESC vd{};rt->GetDesc(&vd);
+            ComPtr<ID3D11Resource> res;rt->GetResource(res.GetAddressOf());ComPtr<ID3D11Texture2D> tex;
+            if(((vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!vd.Texture2D.MipSlice)||vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)&&res&&SUCCEEDED(res.As(&tex))){
+                D3D11_TEXTURE2D_DESC td{};tex->GetDesc(&td);UINT found=0,match=0;
+                for(UINT i=0;i<n;++i){const auto& p=viewports[i];if(valid(p)&&p.TopLeftX==0&&p.TopLeftY==0&&p.Width==td.Width&&p.Height==td.Height&&p.MinDepth==0&&p.MaxDepth==1){match=i;++found;}}
+                if(found==1){index=match;selection=0;}
+                else if(found>1){index=match;selection=1;}
+            }
+        }
+    }
+    // The all-zero sentinel denotes no usable viewport, not zero-sized rendering.
+    const D3D11_VIEWPORT vp=selection==2?D3D11_VIEWPORT{}:viewports[index];
     const float viewport[]{vp.TopLeftX,vp.TopLeftY,vp.Width,vp.Height,vp.MinDepth,vp.MaxDepth};
     for(UINT i=0;i<count_;++i)if(samples_[i].row.interval==interval_&&
         std::memcmp(samples_[i].row.sha256,digest.data(),65)==0&&
@@ -122,7 +135,7 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     auto& sample=samples_[count_++];++inInterval_;
     auto& row=sample.row;std::memcpy(row.sha256,digest.data(),65);
     row.commandOrdinal=ordinal;row.interval=interval_;row.slot=layout.slot;row.offset=layout.offset;row.storage=layout.storage;
-    row.viewportCount=n;row.viewportIndex=index;row.layoutKind=layout.layoutKind;row.usedMask=layout.usedMask;
+    row.viewportCount=n;row.viewportIndex=index;row.layoutKind=layout.layoutKind;row.usedMask=layout.usedMask;row.viewportSelection=selection;
     row.bufferBytes=desc.ByteWidth;row.firstConstant=first;row.constantCount=range;row.state=FC4ConstantsFailed;
     std::memcpy(row.extraOffset,layout.extraOffset,sizeof(row.extraOffset));
     std::memcpy(row.extraStorage,layout.extraStorage,sizeof(row.extraStorage));
@@ -135,7 +148,7 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
        FAILED(d->CreateQuery(&q,sample.event.GetAddressOf()))){sample.staging.Reset();sample.event.Reset();return;}
     // A narrow positive identity lead: sole full-extent, mip-zero, single-
     // sample RTV. Never retain a swapchain buffer or unknown DXGI usage.
-    if(n==1&&vp.TopLeftX==0&&vp.TopLeftY==0){
+    if(selection==0&&n==1&&vp.TopLeftX==0&&vp.TopLeftY==0){
         ID3D11RenderTargetView* raw[8]{};c->OMGetRenderTargets(8,raw,nullptr);
         std::array<ComPtr<ID3D11RenderTargetView>,8> rt;
         UINT used=0;for(UINT i=0;i<8;++i){rt[i].Attach(raw[i]);if(rt[i])++used;}
@@ -204,7 +217,7 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
         std::wstring dest(path);
         if(dest.size()<4||dest.size()>1000||dest[1]!=L':'||dest[2]!=L'\\')return E_INVALIDARG;
         dest+=L".camera.csv";poll();
-        std::string data="sha256,command_ordinal,interval,slot,offset,storage,buffer_bytes,first_constant,constant_count,state,viewport_x,viewport_y,viewport_w,viewport_h,min_depth,max_depth,words_hex,inv_offset,inv_storage,inv_words_hex,viewrot_offset,viewrot_storage,viewrot_words_hex,previous_offset,previous_storage,previous_words_hex,scene_consumer_ordinal,viewport_count,viewport_index,layout_kind,used_mask\n";
+        std::string data="sha256,command_ordinal,interval,slot,offset,storage,buffer_bytes,first_constant,constant_count,state,viewport_x,viewport_y,viewport_w,viewport_h,min_depth,max_depth,words_hex,inv_offset,inv_storage,inv_words_hex,viewrot_offset,viewrot_storage,viewrot_words_hex,previous_offset,previous_storage,previous_words_hex,scene_consumer_ordinal,viewport_count,viewport_index,layout_kind,used_mask,viewport_selection\n";
         for(UINT i=0;i<count_;++i){
             const auto& r=samples_[i].row;char line[512]{};
             int n=std::snprintf(line,sizeof(line),"%s,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,",
@@ -219,7 +232,7 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
                     char hex[9]{};std::snprintf(hex,sizeof(hex),"%08x",word);data+=hex;
                 }
             }
-            data+=',';data+=std::to_string(r.sceneConsumerOrdinal);data+=',';data+=std::to_string(r.viewportCount);data+=',';data+=std::to_string(r.viewportIndex);data+=',';data+=std::to_string(r.layoutKind);data+=',';data+=std::to_string(r.usedMask);data+='\n';
+            data+=',';data+=std::to_string(r.sceneConsumerOrdinal);data+=',';data+=std::to_string(r.viewportCount);data+=',';data+=std::to_string(r.viewportIndex);data+=',';data+=std::to_string(r.layoutKind);data+=',';data+=std::to_string(r.usedMask);data+=',';data+=std::to_string(r.viewportSelection);data+='\n';
         }
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
