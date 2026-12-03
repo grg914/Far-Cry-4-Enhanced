@@ -218,9 +218,117 @@ float4 main(float4 p:SV_Position,float2 uv:TEXCOORD0):SV_Target{return Scene.Sam
     c->Draw(3,0);c->ClearState();
     return verify(1.5,true)?0:28;
 }
+
+ // Independent synthetic publication test: different values at sample 0/1,
+ // same-size mono-sample source, full and clipped raster coverage.
+ // This is not the original Dunia shader and is never installed into the game.
+int publicationResolveTest(ID3D11Device* d,ID3D11DeviceContext* c){
+    constexpr UINT n=16;
+    constexpr char vertex[]=R"(
+float4 main(uint i:SV_VertexID):SV_Position{
+    float2 uv=float2((i<<1)&2,i&2);
+    return float4(uv*float2(2,-2)+float2(-1,1),0,1);
+}
+)";
+    constexpr char fill[]=R"(
+float4 main(float4 p:SV_Position,uint sample:SV_SampleIndex):SV_Target{
+    return float4(float((uint)p.x*8),float((uint)p.y*8),sample==0?32.0:96.0,255.0)/255.0;
+}
+)";
+    constexpr char resolve[]=R"(
+Texture2DMS<float4,2> Color:register(t0);
+float4 main(float4 p:SV_Position):SV_Target{
+    int2 xy=int2(p.xy);
+    return (Color.Load(xy,0)+Color.Load(xy,1))*0.5;
+}
+)";
+    constexpr char mono[]=R"(
+Texture2D<float4> Color:register(t0);
+float4 main(float4 p:SV_Position):SV_Target{
+    return Color.Load(int3(int2(p.xy),0));
+}
+)";
+    c->ClearState();
+    ComPtr<ID3DBlob> v;
+    ComPtr<ID3D11VertexShader> vs;
+    if(FAILED(D3DCompile(vertex,sizeof(vertex)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,v.GetAddressOf(),nullptr))||
+       FAILED(d->CreateVertexShader(v->GetBufferPointer(),v->GetBufferSize(),nullptr,vs.GetAddressOf())))return 50;
+    auto compile=[&](const char* code,size_t len,ComPtr<ID3D11PixelShader>& out){
+        ComPtr<ID3DBlob> b;
+        return SUCCEEDED(D3DCompile(code,len,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,b.GetAddressOf(),nullptr))&&
+            SUCCEEDED(d->CreatePixelShader(b->GetBufferPointer(),b->GetBufferSize(),nullptr,out.GetAddressOf()));
+    };
+    ComPtr<ID3D11PixelShader> fillPs,resolvePs,monoPs;
+    if(!compile(fill,sizeof(fill)-1,fillPs)||!compile(resolve,sizeof(resolve)-1,resolvePs)||
+       !compile(mono,sizeof(mono)-1,monoPs))return 51;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width=desc.Height=n;desc.MipLevels=desc.ArraySize=1;
+    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=2;
+    desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> ms,single,out,read;
+    ComPtr<ID3D11RenderTargetView> msRt,outRt;
+    ComPtr<ID3D11ShaderResourceView> msSrv,singleSrv;
+    if(FAILED(d->CreateTexture2D(&desc,nullptr,ms.GetAddressOf()))||
+       FAILED(d->CreateRenderTargetView(ms.Get(),nullptr,msRt.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(ms.Get(),nullptr,msSrv.GetAddressOf())))return 52;
+    desc.SampleDesc.Count=1;
+    // Independent CPU reference with exactly representable 8-bit average.
+    std::array<UINT,n*n> pixels{};
+    for(UINT y=0;y<n;++y)for(UINT x=0;x<n;++x)pixels[y*n+x]=0xff000040u|(x*8<<16)|(y*8<<8);
+    D3D11_SUBRESOURCE_DATA init{pixels.data(),n*4,0};
+    if(FAILED(d->CreateTexture2D(&desc,&init,single.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(single.Get(),nullptr,singleSrv.GetAddressOf()))||
+       FAILED(d->CreateTexture2D(&desc,nullptr,out.GetAddressOf()))||
+       FAILED(d->CreateRenderTargetView(out.Get(),nullptr,outRt.GetAddressOf())))return 53;
+    desc.BindFlags=0;desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if(FAILED(d->CreateTexture2D(&desc,nullptr,read.GetAddressOf())))return 54;
+    D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;
+    rd.DepthClipEnable=TRUE;rd.MultisampleEnable=TRUE;
+    ComPtr<ID3D11RasterizerState> fullRs,clipRs;
+    if(FAILED(d->CreateRasterizerState(&rd,fullRs.GetAddressOf())))return 55;
+    rd.MultisampleEnable=FALSE;rd.ScissorEnable=TRUE;
+    if(FAILED(d->CreateRasterizerState(&rd,clipRs.GetAddressOf())))return 56;
+    const D3D11_VIEWPORT full{0,0,float(n),float(n),0,1},offset{3,2,10,8,0,1};
+    const D3D11_RECT rect{5,3,11,9};
+    c->RSSetViewports(1,&full);c->RSSetState(fullRs.Get());
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    c->VSSetShader(vs.Get(),nullptr,0);c->PSSetShader(fillPs.Get(),nullptr,0);
+    auto* rt=msRt.Get();c->OMSetRenderTargets(1,&rt,nullptr);c->Draw(3,0);
+    c->OMSetRenderTargets(0,nullptr,nullptr);
+    // Compare both shader paths against the CPU reference, including pixels
+    // outside the clipped draw, which must retain the sentinel color.
+    const FLOAT sentinel[]{1,0,1,1};
+    for(unsigned clipped=0;clipped<2;++clipped){
+        c->RSSetViewports(1,clipped?&offset:&full);
+        c->RSSetState(clipped?clipRs.Get():fullRs.Get());
+        c->RSSetScissorRects(1,&rect);
+        for(unsigned path=0;path<2;++path){
+            rt=outRt.Get();c->OMSetRenderTargets(1,&rt,nullptr);
+            c->ClearRenderTargetView(rt,sentinel);
+            auto* srv=path?singleSrv.Get():msSrv.Get();c->PSSetShaderResources(0,1,&srv);
+            c->PSSetShader(path?monoPs.Get():resolvePs.Get(),nullptr,0);c->Draw(3,0);
+            srv=nullptr;c->PSSetShaderResources(0,1,&srv);
+            c->OMSetRenderTargets(0,nullptr,nullptr);
+            c->CopyResource(read.Get(),out.Get());D3D11_MAPPED_SUBRESOURCE mapped{};
+            if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)))return 57;
+            bool ok=true;
+            for(UINT y=0;y<n;++y)for(UINT x=0;x<n;++x){
+                const bool covered=!clipped||(x>=5&&x<11&&y>=3&&y<9);
+                const UINT expected=covered?pixels[y*n+x]:0xffff00ffu;
+                UINT actual=0;
+                std::memcpy(&actual,static_cast<const unsigned char*>(mapped.pData)+y*mapped.RowPitch+x*4,4);
+                ok=ok&&actual==expected;
+            }
+            c->Unmap(read.Get(),0);
+            if(!ok)return 58+int(clipped*2+path);
+        }
+    }
+    c->ClearState();return 0;
+}
+
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
     HWND w=CreateWindowExW(0,L"STATIC",L"Spatial preview",WS_OVERLAPPEDWINDOW,0,0,320,180,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-    if(!w)return 17;int rc=run(d.Get(),c.Get(),w);DestroyWindow(w);return rc;
+    if(!w)return 17;int rc=run(d.Get(),c.Get(),w);DestroyWindow(w);return rc?rc:publicationResolveTest(d.Get(),c.Get());
 }

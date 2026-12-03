@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "source": "Private FC4-native-msaa-assembly.json, read and hashed locally; original shader assembly omitted",
+  "source_sha256": "2a9e4956510df90cd70486eec24ba14ebaae85eb6bf3c1e82e96ab87f26f4f16",
+  "assembly_sha256": "5d7af5f0ff3fad64d21f7b7c4e95afd8f425254b1e51625466e271ac73a6eaff",
+  "resources_scanned": 34925,
+  "matching_occurrences": 1,
+  "resource_key": "770fe2af8d5974c3",
+  "shader_sha256": "e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2",
+  "fnv64": "598d9967b06fb316",
+  "shader_bytes": 788,
+  "shader_model": "ps_4_1",
+  "input": {
+    "slot": 0,
+    "dimension": "Texture2DMS",
+    "samples": 2,
+    "coordinate": "integer conversion of SV_Position.xy",
+    "sample_indices": [
+      0,
+      1
+    ]
+  },
+  "output": {
+    "slot": 0,
+    "channels": "RGBA",
+    "operation": "arithmetic mean of two samples",
+    "weights": [
+      0.5,
+      0.5
+    ]
+  },
+  "sampler_slots": [],
+  "constant_buffers": 0,
+  "uses_texcoord": false,
+  "uv_scaling": false,
+  "correlation": {
+    "prior": "audit/dunia-publication-ci208.json",
+    "matching_adjacent_pairs": 3,
+    "source": [
+      3840,
+      2160,
+      2,
+      87
+    ],
+    "destination": [
+      3840,
+      2160,
+      1,
+      87
+    ],
+    "viewport_count": 5,
+    "producer_is_post_tonemap": true
+  },
+  "static_semantics_verified": true,
+  "original_bytecode_independently_rehashed": false,
+  "global_fnv_collision_checked": false,
+  "runtime_pixel_coverage_verified": false,
+  "runtime_actual_writes_verified": false,
+  "primary_scene_sample_count_verified": false,
+  "single_sample_route_verified": false,
+  "activation_allowed": false
+}
