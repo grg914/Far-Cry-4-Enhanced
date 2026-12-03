@@ -11,7 +11,8 @@
 #include <string>
 using Microsoft::WRL::ComPtr;
 struct FC4SlHandle {
-    std::array<fc4::VerifiedFile,3> plugins;
+    std::array<fc4::VerifiedFile,5> plugins;
+    bool reflexRequested{};
     fc4::RuntimeLibrary lib;
     std::wstring directory;
     std::string project,engineVersion;
@@ -49,12 +50,12 @@ HRESULT result(FC4SlHandle* h,fc4::Reply r) noexcept {
     h->last=r.result;return r.outcome==fc4::Outcome::ready?S_OK:E_FAIL;
 }
 }
-extern "C" HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle** out) noexcept {
+static HRESULT openRuntime(const wchar_t* directory,FC4SlHandle** out,bool reflex) noexcept {
     if(!directory||!out||*out)return E_INVALIDARG;
     bool no=false;if(!occupied.compare_exchange_strong(no,true))return HRESULT_FROM_WIN32(ERROR_BUSY);
     try{
         auto h=std::make_unique<FC4SlHandle>();
-        h->directory=directory;
+        h->directory=directory;h->reflexRequested=reflex;
         const auto& d=h->directory;
         if(d.size()<3||d[1]!=L':'||d[2]!=L'\\'){occupied=false;return E_INVALIDARG;}
         if(h->directory.back()!=L'\\')h->directory+=L'\\';
@@ -68,6 +69,12 @@ extern "C" HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle** out) 
             auto hr=h->plugins[i].open(path.c_str(),hashes[i]);
             if(FAILED(hr)){h.reset();occupied=false;return hr;}
         }
+        if(reflex){
+            auto hr=h->plugins[3].open((h->directory+L"sl.reflex.dll").c_str(),"443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122");
+            if(FAILED(hr)){h.reset();occupied=false;return hr;}
+            hr=h->plugins[4].open((h->directory+L"sl.pcl.dll").c_str(),"5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770");
+            if(FAILED(hr)){h.reset();occupied=false;return hr;}
+        }
         const auto path=h->directory+L"sl.interposer.dll";
         auto hr=h->lib.load(path.c_str(),"b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf");
         if(FAILED(hr)){h.reset();occupied=false;return hr;}
@@ -75,6 +82,8 @@ extern "C" HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle** out) 
         *out=h.release();return S_OK;
     }catch(...){occupied=false;return E_OUTOFMEMORY;}
 }
+extern "C" HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle** out) noexcept {return openRuntime(directory,out,false);}
+extern "C" HRESULT WINAPI FC4SlOpenWithReflex(const wchar_t* directory,FC4SlHandle** out) noexcept {return openRuntime(directory,out,true);}
 extern "C" HRESULT WINAPI FC4SlStart(FC4SlHandle* h,UINT w,UINT height,BOOL m,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept {
     return FC4SlStartMode(h,w,height,0,m,appId,projectId,beforeGraphics);
 }
@@ -84,7 +93,7 @@ static HRESULT startIdentity(FC4SlHandle* h,UINT w,UINT height,UINT mode,BOOL m,
     try{
         h->width=w;h->height=height;
         h->project=projectId?projectId:"";h->engineVersion=version?version:"";h->paths[0]=h->directory.c_str();
-        h->session=std::make_unique<fc4::Session>(h->lib.api(),fc4::Config{w,height,m!=FALSE,true,static_cast<fc4::QualityMode>(mode)});
+        h->session=std::make_unique<fc4::Session>(h->lib.api(),fc4::Config{w,height,m!=FALSE,true,static_cast<fc4::QualityMode>(mode),h->reflexRequested});
         return result(h,h->session->start(h->paths,1,appId,h->project.empty()?nullptr:h->project.c_str(),true,
             h->engineVersion.empty()?nullptr:h->engineVersion.c_str()));
     }catch(...){return E_FAIL;}
@@ -368,6 +377,35 @@ extern "C" HRESULT WINAPI FC4SlCancelHandoff(FC4SlHandle* h) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
     if(!h->executor)return S_OK;
     return h->executor->cancelHandoff(*h->session)?S_OK:E_FAIL;
+}
+namespace {
+bool reflexOwner(FC4SlHandle* h) noexcept {
+    return owner(h)&&h->session&&(h->session->phase()==fc4::Phase::presentation_bound||h->session->phase()==fc4::Phase::prepared);
+}
+}
+extern "C" HRESULT WINAPI FC4SlReflexCapabilities(FC4SlHandle* h,BOOL* available,UINT* pingMessage) noexcept {
+    if(!available||!pingMessage)return E_POINTER;*available=FALSE;*pingMessage=0;
+    if(!reflexOwner(h))return E_INVALIDARG;
+    *available=h->session->reflex().available()?TRUE:FALSE;*pingMessage=h->session->reflex().pingMessage();return S_OK;
+}
+extern "C" HRESULT WINAPI FC4SlReflexMode(FC4SlHandle* h,UINT mode) noexcept {
+    if(!reflexOwner(h)||mode>2)return E_INVALIDARG;
+    try{return h->session->reflex().configure(static_cast<sl::ReflexMode>(mode))?S_OK:S_FALSE;}catch(...){h->session->reflex().invalidate();return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlReflexBegin(FC4SlHandle* h,UINT frame,BOOL boundaryVerified) noexcept {
+    if(!reflexOwner(h))return E_INVALIDARG;
+    try{return h->session->reflex().begin(frame,boundaryVerified!=FALSE)?S_OK:S_FALSE;}catch(...){h->session->reflex().invalidate();return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlReflexMarker(FC4SlHandle* h,UINT frame,UINT marker,BOOL boundaryVerified) noexcept {
+    if(!reflexOwner(h)||(marker>5&&marker!=8))return E_INVALIDARG;
+    try{return h->session->reflex().marker(frame,static_cast<sl::PCLMarker>(marker),boundaryVerified!=FALSE)?S_OK:S_FALSE;}catch(...){h->session->reflex().invalidate();return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlReflexTiming(FC4SlHandle* h,FC4SlReflexTimingSample* out) noexcept {
+    if(!out)return E_POINTER;*out={};
+    if(!reflexOwner(h))return E_INVALIDARG;
+    try{fc4::ReflexTiming sample{};if(!h->session->reflex().readTiming(sample))return S_FALSE;
+        out->frame=sample.frame;out->simulationToGpuEndMs=sample.simulationToGpuEndMs;return S_OK;
+    }catch(...){return E_FAIL;}
 }
 extern "C" HRESULT WINAPI FC4SlShutdown(FC4SlHandle* h) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;

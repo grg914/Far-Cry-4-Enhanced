@@ -1,6 +1,7 @@
 #include "session.hpp"
 #include "render_geometry.hpp"
 #include <cmath>
+#include <type_traits>
 namespace fc4 {
 namespace {
 using R=sl::Result;
@@ -28,7 +29,7 @@ Reply Session::start(const wchar_t** paths,uint32_t count,uint32_t appId,const c
     const bool identity=appId?(!projectId&&!engineVersion):projectIdentity(projectId,engineVersion);
     if((!cfg_.width!=!cfg_.height)||!validMode(cfg_.mode)||!beforeGraphics||!identity||!count||!paths||!api_.core.init||!api_.core.shutdown||!api_.core.device||!api_.core.supported||!api_.core.upgrade||!api_.feature)return reject(R::eErrorInvalidParameter,"init prerequisites");
     for(uint32_t i=0;i<count;++i)if(!paths[i]||!*paths[i])return reject(R::eErrorInvalidParameter,"plugin path");
-    auto p=preferences(paths,count,appId,projectId,engineVersion);
+    auto p=preferences(paths,count,appId,projectId,engineVersion,cfg_.reflex);
     auto r=api_.core.init(p,sl::kSDKVersion);
     if(r!=R::eOk)return reject(r,"slInit");
     initialized_=true; phase_=Phase::initialized;return {Outcome::ready};
@@ -38,6 +39,16 @@ Reply Session::bindDevice(void* device,const sl::AdapterInfo& info){
     if(!device||!info.deviceLUID||info.deviceLUIDSizeInBytes!=8||info.vkPhysicalDevice)return reject(R::eErrorInvalidParameter,"D3D adapter LUID");
     auto r=api_.core.device(device);if(r!=R::eOk)return reject(r,"slSetD3DDevice");
     r=api_.core.supported(sl::kFeatureDLSS,info);if(r!=R::eOk)return reject(r,"slIsFeatureSupported");
+    if(cfg_.reflex&&api_.core.supported(sl::kFeatureReflex,info)==R::eOk&&api_.core.supported(sl::kFeaturePCL,info)==R::eOk){
+        ReflexApi a{};a.token=api_.core.token;
+        auto resolve=[&](sl::Feature feature,const char* name,auto& function){
+            void* p=nullptr;if(api_.feature(feature,name,p)!=R::eOk||!p)return false;
+            function=reinterpret_cast<std::remove_reference_t<decltype(function)>>(p);return true;
+        };
+        if(resolve(sl::kFeatureReflex,"slReflexGetState",a.state)&&resolve(sl::kFeatureReflex,"slReflexSetOptions",a.options)&&
+           resolve(sl::kFeatureReflex,"slReflexSleep",a.sleep)&&resolve(sl::kFeaturePCL,"slPCLSetMarker",a.marker)&&
+           resolve(sl::kFeaturePCL,"slPCLGetState",a.pclState))reflex_.initialize(a);
+    }
     phase_=Phase::device_bound;return {Outcome::ready};
 }
 Reply Session::setInitialOutput(uint32_t w,uint32_t h) noexcept {
@@ -72,7 +83,7 @@ Reply Session::queryOptimal(bool hdr,bool autoExposure,float preExposure,sl::DLS
 Reply Session::beginResize(bool graphicsQuiescent){
     if(phase_!=Phase::prepared||!adapter_||!graphicsQuiescent)
         return error(R::eErrorInvalidState,"resize prerequisites");
-    historyResetRequired_=true;
+    historyResetRequired_=true;reflex_.invalidate();
     auto r=adapter_->release();
     if(r.outcome!=Outcome::ready)return reject(r.result,"resize release");
     adapter_.reset();phase_=Phase::resize_pending;return {Outcome::ready};
@@ -116,7 +127,7 @@ Reply Session::render(const Frame& f,const FrameHooks& h){
     if(!h.save(h.user))return fallback(error(R::eErrorInvalidState,"state save failed"));
     submitted_=true;lastSubmitted_=f.index;
     Reply r{Outcome::api_failure,R::eErrorInvalidState,"evaluation exception"};
-    try{r=adapter_->evaluate(f);}catch(...){h.restore(h.user);phase_=Phase::failed;return fallback(r);}
+    try{r=adapter_->evaluate(f,reflex_.currentToken(f.index));}catch(...){h.restore(h.user);phase_=Phase::failed;return fallback(r);}
     h.restore(h.user);
     if(r.outcome!=Outcome::rendered){phase_=Phase::failed;return fallback(r);}
     if(!h.publish(h.user)){phase_=Phase::failed;return fallback(error(R::eErrorInvalidState,"publish failed"));}
@@ -125,6 +136,7 @@ Reply Session::render(const Frame& f,const FrameHooks& h){
 Reply Session::shutdown(){
     if(phase_==Phase::stopped)return {Outcome::disabled};
     if(adapter_){auto r=adapter_->release();if(r.outcome==Outcome::api_failure)return reject(r.result,"free resources before shutdown");adapter_.reset();}
+    if(initialized_&&!reflex_.stop())return reject(R::eErrorInvalidState,"Reflex stop");
     if(initialized_){auto r=api_.core.shutdown();if(r!=R::eOk)return reject(r,"slShutdown");initialized_=false;}
     phase_=Phase::stopped;return {Outcome::ready};
 }

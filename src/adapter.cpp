@@ -11,9 +11,10 @@ bool boolean(sl::Boolean x){return x==sl::Boolean::eTrue||x==sl::Boolean::eFalse
 bool texture(Texture t,uint32_t w,uint32_t h){return t.native&&t.width==w&&t.height==h&&t.samples==1;}
 Reply fail(sl::Result r,const char* stage){return {Outcome::api_failure,r,stage};}
 }
-sl::Preferences preferences(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,const char* engineVersion){
+sl::Preferences preferences(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,const char* engineVersion,bool reflex){
     static const sl::Feature features[]={sl::kFeatureDLSS};
-    sl::Preferences p{};p.renderAPI=sl::RenderAPI::eD3D11;p.featuresToLoad=features;p.numFeaturesToLoad=1;
+    static const sl::Feature withReflex[]={sl::kFeatureDLSS,sl::kFeatureReflex};
+    sl::Preferences p{};p.renderAPI=sl::RenderAPI::eD3D11;p.featuresToLoad=reflex?withReflex:features;p.numFeaturesToLoad=reflex?2u:1u;
     p.pathsToPlugins=paths;p.numPathsToPlugins=count;p.applicationId=appId;p.projectId=projectId;p.engine=sl::EngineType::eCustom;p.engineVersion=engineVersion;
     p.flags=sl::PreferenceFlags::eUseManualHooking|sl::PreferenceFlags::eUseFrameBasedResourceTagging|sl::PreferenceFlags::eDisableCLStateTracking;
     return p; // OTA and downloaded plugins are explicitly NOT enabled.
@@ -53,13 +54,16 @@ Reply Adapter::prepare(bool hdr,bool automatic,float exposure){
     r=api_.options(viewport_,o);if(r!=sl::Result::eOk)return fail(r,"options");
     ready_=true;hdr_=hdr;autoExposure_=automatic;return {Outcome::ready};
 }
-Reply Adapter::evaluate(const Frame& f){
+Reply Adapter::evaluate(const Frame& f,const sl::FrameToken* sharedToken){
     if(!cfg_.enabled)return {Outcome::disabled};
     if(!ready_)return fail(sl::Result::eErrorNotInitialized,"prepare first");
     auto v=validate(cfg_,f,optimal_);if(v.outcome!=Outcome::ready)return v;
     if(f.colorHDR!=hdr_||f.autoExposure!=autoExposure_||(evaluated_&&f.index<=lastIndex_))return fail(sl::Result::eErrorInvalidParameter,"frame order or options mismatch");
     auto o=optionsFor(cfg_,hdr_,autoExposure_,f.preExposure);auto r=api_.options(viewport_,o);if(r!=sl::Result::eOk)return fail(r,"frame options");
-    sl::FrameToken* token=nullptr;r=api_.token(token,&f.index);if(r!=sl::Result::eOk||!token)return fail(r==sl::Result::eOk?sl::Result::eErrorInvalidState:r,"token");
+    sl::FrameToken* acquired=nullptr;
+    if(!sharedToken){r=api_.token(acquired,&f.index);if(r!=sl::Result::eOk||!acquired)return fail(r==sl::Result::eOk?sl::Result::eErrorInvalidState:r,"token");}
+    const auto* token=sharedToken?sharedToken:acquired;
+    if(uint32_t(*token)!=f.index)return fail(sl::Result::eErrorInvalidParameter,"token index");
     evaluated_=true;lastIndex_=f.index; // do not resubmit a partially submitted frame
     r=api_.constants(f.constants,*token,viewport_);if(r!=sl::Result::eOk)return fail(r,"constants");
     auto w=optimal_.optimalRenderWidth,h=optimal_.optimalRenderHeight;

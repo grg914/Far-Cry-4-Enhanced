@@ -15,6 +15,8 @@ struct FC4SlHandle;
 // Directory must be trusted, local and contain the four exact audited binaries.
 // Opening resolves exports only; no SDK initialization, rendering or OTA.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle**) noexcept;
+// Optional Reflex/PCL runtime; validates two additional pinned binaries before SDK init.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlOpenWithReflex(const wchar_t*,FC4SlHandle**) noexcept;
 // Numeric mode: caller supplies a legitimately assigned NVIDIA application ID.
 // projectId must be null; use FC4SlStartProject for a project GUID.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlStart(FC4SlHandle*,UINT width,UINT height,
@@ -149,6 +151,17 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlStageDuniaHandoff(FC4SlHandle*,ID3D11D
 // Present. BeginResize and Shutdown cancel pending work automatically.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlPublishHandoff(FC4SlHandle*,ID3D11DeviceContext*,UINT frame,BOOL nativeSubmitted,BOOL beforeHud) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlCancelHandoff(FC4SlHandle*) noexcept;
+// Serial verified engine boundaries only. Modes: 0 Off, 1 On, 2 Boost.
+// Markers 0..5 match the pinned PCL SDK; 8 is a genuine consumed PCL ping.
+// Begin is the independently verified sleep point, NOT Present.
+// S_FALSE means unavailable/rejected; no successful measurement implied.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlReflexCapabilities(FC4SlHandle*,BOOL*,UINT*) noexcept;
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlReflexMode(FC4SlHandle*,UINT) noexcept;
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlReflexBegin(FC4SlHandle*,UINT,BOOL) noexcept;
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlReflexMarker(FC4SlHandle*,UINT,UINT,BOOL) noexcept;
+struct FC4SlReflexTimingSample {UINT frame;double simulationToGpuEndMs;};
+// Not full PC latency: excludes sampling and display; never use as PCL.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlReflexTiming(FC4SlHandle*,FC4SlReflexTimingSample*) noexcept;
 // Stop SDK first, then release all upgraded interfaces before closing/unloading the host.
 // Caller explicitly attests release by calling FC4SlClose after this sequence.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlShutdown(FC4SlHandle*) noexcept;

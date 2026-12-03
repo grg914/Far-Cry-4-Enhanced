@@ -1,5 +1,6 @@
 #pragma once
 #include "adapter.hpp"
+#include "reflex_session.hpp"
 #include <memory>
 namespace fc4 {
 // Single render-thread owner. Caller owns trusted SDK module, device, swapchain and plugin paths.
@@ -17,6 +18,7 @@ struct FrameHooks {
 class Session {
     SessionApi api_; Config cfg_; Phase phase_{Phase::idle}; bool initialized_{}; bool historyResetRequired_{true};
     std::unique_ptr<Adapter> adapter_;
+    ReflexSession reflex_;
     bool submitted_{}; uint32_t lastSubmitted_{};
     Reply reject(sl::Result r,const char* stage) noexcept;
 public:
@@ -47,6 +49,7 @@ public:
     bool currentEvaluatedFrame(uint32_t index) const noexcept {
         return phase_==Phase::prepared&&submitted_&&lastSubmitted_==index&&!historyResetRequired_;
     }
+    ReflexSession& reflex() noexcept{return reflex_;}
     Phase phase() const noexcept{return phase_;}
 };
 }
