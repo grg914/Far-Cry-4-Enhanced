@@ -13,5 +13,21 @@
   "repeat_build_identical": true,
   "execution_verified": false,
   "native_binding_verified": false,
-  "deployable": false
+  "deployable": false,
+  "independent_vm_fixture": {
+    "commit": "373361b41365ed16b77a5fd219da7dae926089c8",
+    "ci_run": 47044564552,
+    "job": 144041007204,
+    "ci_success": "5/5",
+    "vm": "Ruffle 0.7.1 desktop; Mesa Lavapipe",
+    "source_sha256": "c7004184e96914dda8e68479e4c737335aaf02fb20535987a0c6223ce365d139",
+    "fixture_sha256": "c2b25d99ea80e5e5fdba00d8cc54bb71644f329dd32b4b33239a1c7dc4146d26",
+    "fixture_swf_sha256": "2e8973b15888117fcb46af75b655553c57672dec0e292d3001de0b1ed73490b0",
+    "case_count": 15,
+    "fixture_execution_verified": true,
+    "artifact_url": "https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/47044564552/artifacts/15689922665",
+    "separate_module_execution": false,
+    "native_binding_verified": false,
+    "scaleform_verified": false
+  }
 }

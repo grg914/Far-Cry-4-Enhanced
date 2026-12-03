@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 from compile_avm1 import ROOT, SOURCE, CLASS_NAME, LIMIT, wrapped_source, inspect, digest
+from avm1_module_fixture import transplant
 
 CASES=("invalid-id","open-row","bind","invalid-value","stage","focus-lease",
        "apply-retry","apply","stage-off","reset","rebind","close-retry","close-discard",
@@ -35,14 +36,24 @@ def run(compiler,paths,ruffle,output):
         p=Path(directory)
         cls=p/(CLASS_NAME+".as")
         source=SOURCE.read_bytes()
-        cls.write_text(wrapped_source(source.decode("utf-8")),encoding="utf-8")
+        # Compile the fixture against a deliberately nonfunctional class.
+        # Replace that stub's initializer with the separately built module.
+        cls.write_text("class "+CLASS_NAME+" {\n"
+            "static function FC4CreateFpsRowController(host, rowId) {\n"
+            'trace("FC4_STUB_MUST_NOT_RUN"); return null;\n}\n}\n',encoding="utf-8")
         fixture=p/"FC4Avm1Fixture.as"
         shutil.copyfile(ROOT/fixture.name,fixture)
         movie=p/"fixture.swf"
         args=[str(compiler),"-version","8","-header","320:180:12","-main","-swf",str(movie)]
         for cp in paths:args+=["-cp",str(cp)]
         subprocess.run(args+[str(cls),str(fixture)],cwd=p,check=True,timeout=60)
-        with movie.open("rb") as f:swf,meta=inspect(f.read(LIMIT+1))
+        with movie.open("rb") as f:stub=f.read(LIMIT+1)
+        with (output/"FC4EnhancedFpsRow.swf").open("rb") as f:module=f.read(LIMIT+1)
+        build=json.loads((output/"build-report.json").read_text(encoding="utf-8"))
+        if build.get("source_sha256")!=digest(source) or build.get("normalized_swf_sha256")!=digest(module):
+            raise ValueError("compiled module/source identity mismatch")
+        swf,relocation=transplant(module,stub)
+        (output/"relocation-report.json").write_text(json.dumps(relocation,indent=2)+"\n",encoding="utf-8")
         movie.write_bytes(swf)
         log=p/"ruffle.log"
         env=os.environ.copy()
@@ -75,12 +86,13 @@ def run(compiler,paths,ruffle,output):
         trace=log.read_text(errors="replace")
         (output/"ruffle-trace.log").write_text(trace,encoding="utf-8")
         actual=markers(trace)
-        if actual!=EXPECTED:
+        if actual!=EXPECTED or "FC4_STUB_MUST_NOT_RUN" in trace:
             print(trace[-12000:])
             raise ValueError("AVM1 fixture did not emit expected cases: "+repr(actual))
         report={"fixture_execution_verified":True,"vm":"Ruffle 0.7.1 desktop",
                 "source_sha256":digest(source),"fixture_sha256":digest(fixture.read_bytes()),
                 "fixture_swf_sha256":digest(swf),"case_count":len(CASES),"cases":list(CASES),
+                "separate_module_execution":True,"relocation":relocation,
                 "native_binding_verified":False,"scaleform_verified":False,"deployable":False}
         report_path.write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
         return report

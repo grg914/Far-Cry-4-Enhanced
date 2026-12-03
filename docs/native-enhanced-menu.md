@@ -340,3 +340,18 @@ result. Host still must verify widget provenance, exclude other writers,
 provide a trusted absolute Enhanced.cfg path and keep ownership valid.
 WARP tests exact snapshot, stale disk, accepted real change with failed
 save, retry, no-op and byte preservation. No new game deployment.
+
+## Separate compiled module relocation fixture
+CI160 passed 5/5; all fifteen Ruffle cases executed from the combined
+fixture (not the standalone module), and Windows ApplyAndSave passed.
+Evidence is recorded under independent_vm_fixture. The new test compiles
+the original host fixture against a nonfunctional stub class, then replaces
+only its empty DefineSprite and DoInitAction using the independently
+compiled module. A narrow MTASC tag allowlist, unique registry, matching
+export and synthetic stub marker are required; remap the leading UI16
+character ID and preserve all other host tag bytes and export table.
+The initializer code is byte-identical to the separately compiled module.
+Run the merged original fixture in Ruffle with the same fifteen cases;
+reject any stub trace. This tests a limited class relocation mechanism,
+not a general linker or an original FEU patch. No proprietary host accepted
+as supported; no native callback or actual Scaleform test. CI pending.

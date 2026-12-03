@@ -1,3 +1,6 @@
+ADDENDUM PRIORITAIRE — CI160 5/5, exécution AVM1 confirmée et relocation module
+CI159 4/5 (Ruffle graph), Windows ApplyAndSave success. CI160 5/5 success, Ruffle Lavapipe 15/15 cas + PASS, fixture SHA 2e8973b15888117fcb46af75b655553c57672dec0e292d3001de0b1ed73490b0, artifact15689922665; evidence independent_vm_fixture. Nouveau menu/avm1_module_fixture.py: host synthétique compilé contre stub FC4_STUB_MUST_NOT_RUN, remplacement limité DefineSprite vide + DoInitAction par module SWF compilé séparément, remap UI16, export inchangé, rejets doublons/tags non supportés/marker absent, code initializer identique, vérification source+hash build. CI Ruffle exécute désormais module relocalisé, tests synthétiques. Pas de support FEU original, patch jeu, raccordement natif ou déploiement. Container ClientError encore confirmé. CI suivante à vérifier; aucun fichier/test matériel.
+
 ADDENDUM — CI158 Ruffle backend graphique
 CI158 4/5, X11 résolu (plus panic xkbcommon), Ruffle échoue avant AVM1: No compatible graphics backends of any kind were available. Prépare Mesa Lavapipe Vulkan (mesa-vulkan-drivers libvulkan1 vulkan-tools), vérifie ICD exact et vulkaninfo sous Xvfb, force --graphics vulkan + XDG_RUNTIME_DIR privé. CI159 pour ApplyAndSave déjà déclenchée, prochaine CI à vérifier. Pas de modification de source AS2; aucune exécution de fixture encore confirmée.
 
