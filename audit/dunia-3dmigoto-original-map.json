@@ -1,0 +1,845 @@
+{
+  "schema": 1,
+  "source": "User FC4-shader-map.json, parsed from text; raw shader bytes and full archive hash not independently verified in this session.",
+  "map": {
+    "schema": 1,
+    "algorithm": "fnv1_64_zero_full_dxbc",
+    "resources_scanned": 34925,
+    "unique_vertex_pixel_shaders": 33727,
+    "matches": [
+      {
+        "fnv64": "013367696a98ac22",
+        "sha256": "22cc6c191c1a203572885a22d99efa233898fe3ad202b9e23f5a200befa53f07",
+        "role_lead": "depth_msaa4_ps",
+        "stage": "pixel",
+        "bytes": 756,
+        "first_resource": "770fe2aff5094064",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "DepthVPSampler_TextureObject",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 6,
+            "samples": 4,
+            "slot": 0,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "fnv64": "11b40b7f902ffda9",
+        "sha256": "84b816133c6155e62c51a270b1d2ec82a420ff44584c2894ee346ee6244e8ae7",
+        "role_lead": "depth_no_aa_ps",
+        "stage": "pixel",
+        "bytes": 696,
+        "first_resource": "770fe2affe494f58",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "DepthVPSampler__SampObj__",
+            "type": 3,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "DepthVPSampler__TexObj__",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 0,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "fnv64": "149c09dd3792cebb",
+        "sha256": "cbd87c1bcd8a921e8277c488fb304bc6b756559dee9d75a824b7ff40021ec86d",
+        "role_lead": "lighting_no_aa_high",
+        "stage": "pixel",
+        "bytes": 20668,
+        "first_resource": "d75fe2aff8f88a4a",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "DepthVPSampler__SampObj__",
+            "type": 3,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "ShadowCmpSampler",
+            "type": 3,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 1,
+            "count": 1
+          },
+          {
+            "name": "VistaShadowTexture",
+            "type": 3,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 2,
+            "count": 1
+          },
+          {
+            "name": "DepthVPSampler__TexObj__",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "ShadowCmpSampler_TextureObject",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 5,
+            "samples": 4294967295,
+            "slot": 1,
+            "count": 1
+          },
+          {
+            "name": "SectorAtlasTexture_UINT_TextureObject",
+            "type": 2,
+            "return_type": 4,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 2,
+            "count": 1
+          },
+          {
+            "name": "VistaShadowTexture_TextureObject",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 3,
+            "count": 1
+          },
+          {
+            "name": "CViewportShaderParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "CNewLightingDataProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 1,
+            "count": 1
+          },
+          {
+            "name": "CSceneTerrainShadowAtlasPrivateData",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 2,
+            "count": 1
+          },
+          {
+            "name": "CDepthReconstructionProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 3,
+            "count": 1
+          },
+          {
+            "name": "CSceneTerrainVistaShadowPrivateData",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 4,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "fnv64": "50344260ea3c9a9c",
+        "sha256": "1e1cd547b31d294bdb115f860417482a0460c98655888c44b4de39a3138d2fe4",
+        "role_lead": "crosshair_map_icons",
+        "stage": "vertex",
+        "bytes": 1808,
+        "first_resource": "6acfe70ffb994653",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "CSceneFireUiPrimitiveParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "fnv64": "765c3e296da52533",
+        "sha256": "8b652cdc8003157c262594411f6cacbe3803b653a5c0f2fe7fdd1e3aaaaa3925",
+        "role_lead": "weapon_sight",
+        "stage": "vertex",
+        "bytes": 6364,
+        "first_resource": "a1efe70f893cd3da",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "CViewportShaderParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "CGlobalShaderParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 1,
+            "count": 1
+          },
+          {
+            "name": "SUserClipPlaneParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 2,
+            "count": 1
+          },
+          {
+            "name": "CSceneTransformParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 3,
+            "count": 1
+          },
+          {
+            "name": "CSceneGeometry",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 4,
+            "count": 1
+          },
+          {
+            "name": "Unlit",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 5,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "fnv64": "7f6a827ab54982d8",
+        "sha256": "1b462624f9bea30d9c07578f2abaaa6d6a09fcc98da27b4294a73cbe94bb8b4a",
+        "role_lead": "lighting_no_aa_soft",
+        "stage": "pixel",
+        "bytes": 13684,
+        "first_resource": "d75fe2aff8f8826a",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "DepthVPSampler__SampObj__",
+            "type": 3,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "SkyDomeColorWrap",
+            "type": 3,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 1,
+            "count": 1
+          },
+          {
+            "name": "VistaShadowTexture",
+            "type": 3,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 2,
+            "count": 1
+          },
+          {
+            "name": "DepthVPSampler__TexObj__",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "ShadowMaskPCSSSampler_TextureObject",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 1,
+            "count": 1
+          },
+          {
+            "name": "SectorAtlasTexture_UINT_TextureObject",
+            "type": 2,
+            "return_type": 4,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 2,
+            "count": 1
+          },
+          {
+            "name": "CloudShadowTexture",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 3,
+            "count": 1
+          },
+          {
+            "name": "VistaShadowTexture_TextureObject",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 4,
+            "count": 1
+          },
+          {
+            "name": "CViewportShaderParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "CNewLightingDataProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 1,
+            "count": 1
+          },
+          {
+            "name": "CSceneTerrainShadowAtlasPrivateData",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 2,
+            "count": 1
+          },
+          {
+            "name": "CDepthReconstructionProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 3,
+            "count": 1
+          },
+          {
+            "name": "CCloudShadowParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 4,
+            "count": 1
+          },
+          {
+            "name": "CSceneTerrainVistaShadowPrivateData",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 5,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "fnv64": "93351bc8c3e6bac3",
+        "sha256": "cff5ed55a4a1f51d95043bbbfba34756c81ae51a3f88e9bd7d43617169ccd551",
+        "role_lead": "depth_no_aa_vs",
+        "stage": "vertex",
+        "bytes": 1024,
+        "first_resource": "bc2fe70f8f8ca36b",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "CResolveBlitParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "fnv64": "b674b00500663d60",
+        "sha256": "26f839760f5befbd4a793996d06dc3e8e9c22a121d2f0ac3f308a5c54f86cccb",
+        "role_lead": "lighting_no_aa_very_high",
+        "stage": "pixel",
+        "bytes": 23548,
+        "first_resource": "d75fe2aff88d23aa",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "DepthVPSampler__SampObj__",
+            "type": 3,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "ShadowCmpSampler",
+            "type": 3,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 1,
+            "count": 1
+          },
+          {
+            "name": "SkyDomeColorWrap",
+            "type": 3,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 2,
+            "count": 1
+          },
+          {
+            "name": "VistaShadowTexture",
+            "type": 3,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 3,
+            "count": 1
+          },
+          {
+            "name": "DepthVPSampler__TexObj__",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "ShadowCmpSampler_TextureObject",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 5,
+            "samples": 4294967295,
+            "slot": 1,
+            "count": 1
+          },
+          {
+            "name": "SectorAtlasTexture_UINT_TextureObject",
+            "type": 2,
+            "return_type": 4,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 2,
+            "count": 1
+          },
+          {
+            "name": "CloudShadowTexture",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 3,
+            "count": 1
+          },
+          {
+            "name": "VistaShadowTexture_TextureObject",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 4,
+            "samples": 4294967295,
+            "slot": 4,
+            "count": 1
+          },
+          {
+            "name": "CViewportShaderParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "CNewLightingDataProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 1,
+            "count": 1
+          },
+          {
+            "name": "CSceneTerrainShadowAtlasPrivateData",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 2,
+            "count": 1
+          },
+          {
+            "name": "CDepthReconstructionProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 3,
+            "count": 1
+          },
+          {
+            "name": "CCloudShadowParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 4,
+            "count": 1
+          },
+          {
+            "name": "CSceneTerrainVistaShadowPrivateData",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 5,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "fnv64": "ba19f0c9ae1d7486",
+        "sha256": "6e13375bc3f59cbdf9ecb2e87d8f00669561b25e56c7f4910ec40267e17dc955",
+        "role_lead": "hud_laser",
+        "stage": "vertex",
+        "bytes": 3244,
+        "first_resource": "01bfe70ffe3d51cc",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "CViewportShaderParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "CScenePrimitiveParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 1,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "fnv64": "d7e9145d999432c7",
+        "sha256": "8597681714c8c20de6f5149cd0412ae45ff4b1dc421651186d03138a7d0328f4",
+        "role_lead": "bow_sight",
+        "stage": "vertex",
+        "bytes": 6780,
+        "first_resource": "a1efe70f888cd29f",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "CViewportShaderParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          },
+          {
+            "name": "CGlobalShaderParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 1,
+            "count": 1
+          },
+          {
+            "name": "SUserClipPlaneParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 2,
+            "count": 1
+          },
+          {
+            "name": "CSceneTransformParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 3,
+            "count": 1
+          },
+          {
+            "name": "CSceneGeometry",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 4,
+            "count": 1
+          },
+          {
+            "name": "Unlit",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 5,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "fnv64": "da5bc632d34d55fb",
+        "sha256": "18959ed618f6de02dd334fffce969a0ec55981ec3206e0923e27146b315b3e32",
+        "role_lead": "depth_msaa2_ps",
+        "stage": "pixel",
+        "bytes": 756,
+        "first_resource": "770fe2aff4b94121",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "DepthVPSampler_TextureObject",
+            "type": 2,
+            "return_type": 5,
+            "dimension": 6,
+            "samples": 2,
+            "slot": 0,
+            "count": 1
+          }
+        ]
+      },
+      {
+        "fnv64": "f94492b144b195f5",
+        "sha256": "38e8233fd88c3be0a422c60acb539e1ee0c141df48f521d653e5fe816bdc74df",
+        "role_lead": "depth_aa_vs",
+        "stage": "vertex",
+        "bytes": 1028,
+        "first_resource": "bc2fe70f8d5ca0a4",
+        "resource_count": 1,
+        "bindings": [
+          {
+            "name": "CResolveBlitParameterProvider",
+            "type": 0,
+            "return_type": 0,
+            "dimension": 0,
+            "samples": 0,
+            "slot": 0,
+            "count": 1
+          }
+        ]
+      }
+    ],
+    "unmatched": [],
+    "ambiguous": [],
+    "runtime_usage_verified": false,
+    "activation_allowed": false
+  },
+  "prior_capture": {
+    "source": "Previously extracted v0.55 report.json.active.json",
+    "observed_draws": 89221,
+    "unknown_draws": 0,
+    "null_shader_draws": 0,
+    "rows": 220,
+    "matched_pixel_rows": [
+      {
+        "role": "depth_no_aa_ps",
+        "sha256": "84b816133c6155e62c51a270b1d2ec82a420ff44584c2894ee346ee6244e8ae7",
+        "draws": 28,
+        "first_ordinal": 9625828,
+        "fullscreen_ordinal": 0,
+        "depth_bound": false,
+        "output": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "inputs": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      },
+      {
+        "role": "lighting_no_aa_very_high",
+        "sha256": "26f839760f5befbd4a793996d06dc3e8e9c22a121d2f0ac3f308a5c54f86cccb",
+        "draws": 28,
+        "first_ordinal": 9625654,
+        "fullscreen_ordinal": 0,
+        "depth_bound": false,
+        "output": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "inputs": [
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ]
+      }
+    ],
+    "limitations": "Active PS direct-draw observations only. fullscreen_ordinal=0 means no qualifying single-viewport fullscreen observation, not evidence of no resource. VS usage not measured by this inventory. No proof of pairing, last writer, complete HUD boundary or activation."
+  },
+  "activation_allowed": false
+}
