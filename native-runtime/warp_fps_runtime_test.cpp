@@ -1,5 +1,5 @@
 #include "native_hooks.hpp"
-#include "fps_menu_session.hpp"
+#include "fps_menu_api.hpp"
 #include <wrl/client.h>
 #include <thread>
 #include <d3dcompiler.h>
@@ -7,22 +7,11 @@
 using Microsoft::WRL::ComPtr;
 void WINAPI discard(const FC4Observation*) noexcept {}
 void WINAPI afterPresent() noexcept {}
-static bool readMenuFps(void*,fc4native::FpsMenuSession::Snapshot& snap) noexcept {
-    FC4FpsPreference state{};
-    if(FC4ReadFpsPreference(&state)!=S_OK)return false;
-    snap={state.revision,state.mode};return true;
-}
-static fc4native::FpsMenuSession::Result requestMenuFps(void*,std::uint64_t expected,std::uint32_t mode,fc4native::FpsMenuSession::Snapshot& snap) noexcept {
-    using R=fc4native::FpsMenuSession::Result;
-    FC4FpsPreference applied{};
-    const auto hr=FC4CompareFpsPreference(expected,mode,&applied);
-    if(hr==S_OK){snap={applied.revision,applied.mode};return R::ok;}
-    if(hr==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH))return R::stale;
-    return R::backendFailure;
-}
 int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool minimal){
     FC4FpsOverlayState state{};
-    if(FC4RequestFpsOverlayMode(FC4FpsOnly)!=E_UNEXPECTED)return 3;
+    UINT64 unavailable=0;
+    if(FC4RequestFpsOverlayMode(FC4FpsOnly)!=E_UNEXPECTED||
+       FC4FpsMenuOpen(731,10,20,&unavailable)!=E_FAIL||unavailable)return 3;
     if(minimal){
         if(FC4StartPresentationOnly(d,c,nullptr))return 17;
         if(!FC4StartPresentationOnly(d,c,chain)||!FC4PresentWatching())return 4;
@@ -46,14 +35,26 @@ int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool m
        state.lastDrawAndPresent!=E_PENDING)return 7;
     bool request=false;
     std::thread ui([&]{
-        using Session=fc4native::FpsMenuSession;using R=Session::Result;
-        Session menu;Session::View view{};
+        UINT64 token{},next{};FC4FpsMenuView view{};
         // Fixture indices are NOT native game option IDs.
-        request=menu.open({731,10,20},{nullptr,readMenuFps,requestMenuFps})==R::ok&&
-            menu.view(view)==R::ok&&view.value==10&&
-            menu.change(731,20)==R::ok&&menu.apply("732;20,")==R::invalid&&
-            menu.apply("731;20,")==R::ok&&menu.view(view)==R::ok&&!view.dirty;
-        menu.close();
+        if(FC4FpsMenuOpen(731,10,20,&token)!=S_OK||!token)return;
+        HRESULT foreign=E_FAIL;
+        std::thread other([&]{foreign=FC4FpsMenuChange(token,731,20);});
+        other.join();
+        request=foreign==RPC_E_WRONG_THREAD&&
+            FC4FpsMenuOpen(731,10,20,&next)==HRESULT_FROM_WIN32(ERROR_BUSY)&&!next&&
+            FC4FpsMenuRead(token,&view)==S_OK&&view.value==10&&!view.dirty&&
+            FC4FpsMenuChange(token,731,20)==S_OK&&
+            FC4FpsMenuApply(token,"732;20,",7)==E_INVALIDARG&&
+            FC4FpsMenuReset(token)==S_OK&&FC4FpsMenuRead(token,&view)==S_OK&&!view.dirty&&
+            FC4FpsMenuChange(token,731,20)==S_OK&&
+            FC4FpsMenuApply(token,"731;20,",7)==S_OK&&
+            FC4FpsMenuRead(token,&view)==S_OK&&!view.dirty;
+        if(FC4FpsMenuClose(token)!=S_OK){request=false;return;}
+        if(FC4FpsMenuOpen(731,10,20,&next)!=S_OK){request=false;return;}
+        request=request&&next>token&&FC4FpsMenuChange(token,731,10)==E_HANDLE&&
+            FC4FpsMenuRead(next,&view)==S_OK&&view.value==20&&!view.dirty;
+        if(FC4FpsMenuClose(next)!=S_OK)request=false;
     });
     ui.join();
     if(!request||FC4ReadFpsOverlayState(&state)!=S_OK||

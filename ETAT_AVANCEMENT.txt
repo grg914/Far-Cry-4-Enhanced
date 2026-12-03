@@ -1,3 +1,6 @@
+ADDENDUM — ABI C contrôleur menu FPS
+CI145 gate success au relevé, autres jobs en cours. FC4Enhanced.dll exporte FC4FpsMenuOpen/Read/Change/Reset/Apply/Close via fps_menu_api.hpp/cpp: une session, token UINT64 monotone non-pointer, thread UI propriétaire, mutex, payload ASCII borné, backend révisionné. WARP appelle vrais exports (pas adaptateur de test), mauvais index, autre thread, reset, apply, réouverture/token périmé, puis Present. Mapping fixture exclusivement, host doit prouver provenance/ownership et fermer, pas de receiver natif ni persistance ni menu live. CI suivante à vérifier; aucun test matériel.
+ 
 ADDENDUM PRIORITAIRE — révision FPS anti-ABA
 CI143/144 4/4 chacune confirmées. Nouveaux exports FC4ReadFpsPreference et FC4CompareFpsPreference: révision UINT64 protégée adoptionMutex, incrément changement réel (legacy compris) et attach Present réussi, pas de wrap ni reset à stop. Contrôleur compare révision même no-op, snapshot retour atomique. WARP ABA réel + stop/reattach, tests portables stale/retry/no-op. Scope DLL chargée; host doit conserver module et provenance. Aucune persistance ni receiver Dunia. CI suivante à vérifier. Aucun test matériel.
  

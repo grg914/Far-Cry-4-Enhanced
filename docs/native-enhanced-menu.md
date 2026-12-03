@@ -171,3 +171,13 @@ revision even on no-op Apply, rejects ABA and stale attachments, and receives
 the applied snapshot atomically. WARP exercises off/on ABA and stop/reattach.
 The host still owns the DLL lifetime and menu provenance. No persistent writes
 or native engine callback registration introduced.
+
+Controlled-host C ABI: fps_menu_api.hpp exports FC4FpsMenuOpen/Read/Change/
+Reset/Apply/Close inside FC4Enhanced.dll. One bounded panel, explicit host
+mapping, monotonic non-pointer menu token, opening-thread ownership and
+mutex-protected routing. Old tokens cannot affect a reopened panel; an
+Apply uses the revisioned backend. Host must verify menu provenance, own
+payload memory and close the panel. No stock action interception. WARP now
+exercises actual DLL exports, foreign-thread rejection, wrong row, reset,
+Apply and token invalidation, followed by real Present. These are controlled
+host APIs, not a registered Dunia menu or a persistent setting.
