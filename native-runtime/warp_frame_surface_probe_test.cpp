@@ -1,0 +1,56 @@
+#include "frame_surface_probe.hpp"
+#include <vector>
+#include <cstdio>
+using Microsoft::WRL::ComPtr;
+using P=fc4native::FrameSurfaceProbe;
+struct Tex {ComPtr<ID3D11Texture2D> t;ComPtr<ID3D11ShaderResourceView> srv;ComPtr<ID3D11RenderTargetView> rtv;ComPtr<ID3D11UnorderedAccessView> uav;};
+bool make(ID3D11Device* d,Tex& t,DXGI_FORMAT base,DXGI_FORMAT view,UINT flags,UINT stride,UINT64 word){
+    D3D11_TEXTURE2D_DESC td{};td.Width=128;td.Height=72;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;td.Format=base;td.BindFlags=flags;
+    std::vector<unsigned char> data(128*72*stride);
+    for(unsigned i=0;i<128*72;++i)for(unsigned j=0;j<stride;++j)data[i*stride+j]=static_cast<unsigned char>(word>>(j*8));
+    D3D11_SUBRESOURCE_DATA init{data.data(),128*stride,0};
+    if(FAILED(d->CreateTexture2D(&td,&init,t.t.GetAddressOf())))return false;
+    if(flags&D3D11_BIND_SHADER_RESOURCE){D3D11_SHADER_RESOURCE_VIEW_DESC v{};v.Format=view;v.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;v.Texture2D.MipLevels=1;if(FAILED(d->CreateShaderResourceView(t.t.Get(),&v,t.srv.GetAddressOf())))return false;}
+    if(flags&D3D11_BIND_RENDER_TARGET){D3D11_RENDER_TARGET_VIEW_DESC v{};v.Format=view;v.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;if(FAILED(d->CreateRenderTargetView(t.t.Get(),&v,t.rtv.GetAddressOf())))return false;}
+    if(flags&D3D11_BIND_UNORDERED_ACCESS){D3D11_UNORDERED_ACCESS_VIEW_DESC v{};v.Format=view;v.ViewDimension=D3D11_UAV_DIMENSION_TEXTURE2D;if(FAILED(d->CreateUnorderedAccessView(t.t.Get(),&v,t.uav.GetAddressOf())))return false;}
+    return true;
+}
+int run(){
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
+    if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
+    Tex input,depth,motion,corrected,color,wrong,sdr;
+    constexpr UINT srv=D3D11_BIND_SHADER_RESOURCE,rt=D3D11_BIND_RENDER_TARGET;
+    if(!make(d.Get(),input,DXGI_FORMAT_R32G8X24_TYPELESS,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,srv|D3D11_BIND_DEPTH_STENCIL,8,0x3f000000)||
+       !make(d.Get(),depth,DXGI_FORMAT_R32_TYPELESS,DXGI_FORMAT_R32_FLOAT,srv|D3D11_BIND_UNORDERED_ACCESS,4,0x3f000000)||
+       !make(d.Get(),motion,DXGI_FORMAT_R16G16_TYPELESS,DXGI_FORMAT_R16G16_FLOAT,srv|rt,4,0x3800b400)||
+       !make(d.Get(),corrected,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16_FLOAT,srv|rt,4,0x3800b400)||
+       !make(d.Get(),color,DXGI_FORMAT_R16G16B16A16_TYPELESS,DXGI_FORMAT_R16G16B16A16_FLOAT,srv,8,0x3c00400038003400ull)||
+       !make(d.Get(),wrong,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,srv,8,0)||
+       !make(d.Get(),sdr,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,rt,4,0))return 2;
+    P p;if(FAILED(p.arm(c.Get(),128,72)))return 3;
+    auto cs=[&](UINT64 ordinal){
+        c->ClearState();auto* in=input.srv.Get();auto* u=depth.uav.Get();c->CSSetShaderResources(0,1,&in);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+        p.depth(c.Get(),P::depthShader,ordinal,8,5,1);
+        c->ClearState();
+    };
+    auto pixels=[&](UINT64 base,bool bad){
+        auto* r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);ID3D11ShaderResourceView* inputs[]{input.srv.Get(),motion.srv.Get()};c->PSSetShaderResources(0,2,inputs);
+        p.pixel(c.Get(),P::motionShader,base+1);c->ClearState();
+        r=motion.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);auto* in=corrected.srv.Get();c->PSSetShaderResources(0,1,&in);
+        p.pixel(c.Get(),P::copyShader,base+2);c->ClearState();
+        ID3D11ShaderResourceView* anchor[]{color.srv.Get(),motion.srv.Get()};c->PSSetShaderResources(0,2,anchor);
+        p.pixel(c.Get(),P::anchorShader,base+20);c->ClearState();
+        in=bad?wrong.srv.Get():color.srv.Get();r=sdr.rtv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(1,&r,nullptr);
+        p.pixel(c.Get(),P::composeShader,base+30);c->ClearState();
+    };
+    cs(10);pixels(10,true);if(p.json().find("\"rejections\":1")==std::string::npos)return 4;
+    cs(100);p.boundary();pixels(100,false);if(p.json().find("\"state\":1")==std::string::npos)return 5;
+    cs(200);pixels(200,false);c->Flush();
+    for(unsigned i=0;i<2000;++i){p.poll();if(p.json().find("\"state\":3")!=std::string::npos)break;Sleep(1);}
+    auto json=p.json();std::string depthHex,motionHex,colorHex;
+    for(unsigned i=0;i<9;++i){depthHex+="0000003f";motionHex+="00b40038";colorHex+="003400380040003c";}
+    if(json.find("\"state\":3")==std::string::npos||json.find("\"ordinals\":[200,201,202,220,230]")==std::string::npos||
+       json.find(depthHex)==std::string::npos||json.find(motionHex)==std::string::npos||json.find(colorHex)==std::string::npos)return 6;
+    return 0;
+}
+int main(){int r=run();if(r)std::fprintf(stderr,"frame surface probe check %d\n",r);return r;}

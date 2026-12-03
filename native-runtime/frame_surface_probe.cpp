@@ -1,0 +1,151 @@
+#include "frame_surface_probe.hpp"
+#include <cstring>
+using Microsoft::WRL::ComPtr;
+namespace fc4native {
+namespace {
+constexpr DXGI_FORMAT formats[]{DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT};
+constexpr unsigned bytes[]{4,4,8};
+bool baseFormat(DXGI_FORMAT f,DXGI_FORMAT view) noexcept {
+    if(f==view)return true;
+    switch(view){
+    case DXGI_FORMAT_R32_FLOAT:return f==DXGI_FORMAT_R32_TYPELESS;
+    case DXGI_FORMAT_R16G16_FLOAT:return f==DXGI_FORMAT_R16G16_TYPELESS;
+    case DXGI_FORMAT_R16G16B16A16_FLOAT:return f==DXGI_FORMAT_R16G16B16A16_TYPELESS;
+    case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:return f==DXGI_FORMAT_R32G8X24_TYPELESS;
+    case DXGI_FORMAT_B8G8R8A8_UNORM:return f==DXGI_FORMAT_B8G8R8A8_TYPELESS;
+    default:return false;
+    }
+}
+}
+HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h) noexcept {
+    if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||w<64||h<64||w>16384||h>16384)return E_INVALIDARG;
+    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();state_=4;
+    ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
+    D3D11_TEXTURE2D_DESC td{};td.Width=td.Height=3;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    for(unsigned i=0;i<3;++i){td.Format=formats[i];auto hr=d->CreateTexture2D(&td,nullptr,staging_[i].GetAddressOf());if(FAILED(hr))return hr;}
+    D3D11_QUERY_DESC q{D3D11_QUERY_EVENT,0};auto hr=d->CreateQuery(&q,event_.GetAddressOf());
+    if(FAILED(hr))return hr;state_=1;return S_OK;
+}
+FrameSurfaceProbe::Surface FrameSurfaceProbe::resource(ID3D11View* view,DXGI_FORMAT fmt)const noexcept {
+    Surface s{};if(!view)return s;
+    ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
+    if(!r||FAILED(r.As(&s.texture))||FAILED(r.As(&s.identity)))return {};
+    D3D11_TEXTURE2D_DESC td{};s.texture->GetDesc(&td);
+    if(td.Width!=width_||td.Height!=height_||td.ArraySize!=1||td.MipLevels!=1||td.SampleDesc.Count!=1||td.SampleDesc.Quality||
+       td.Usage!=D3D11_USAGE_DEFAULT||td.CPUAccessFlags||!baseFormat(td.Format,fmt))return {};
+    ComPtr<IDXGIResource> dx;DXGI_USAGE usage=0;
+    if(FAILED(r.As(&dx))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))return {};
+    ComPtr<ID3D11Device> a,b;context_->GetDevice(a.GetAddressOf());s.texture->GetDevice(b.GetAddressOf());
+    if(a.Get()!=b.Get())return {};return s;
+}
+FrameSurfaceProbe::Surface FrameSurfaceProbe::srv(bool compute,UINT slot,DXGI_FORMAT fmt)const noexcept {
+    ComPtr<ID3D11ShaderResourceView> v;
+    if(compute)context_->CSGetShaderResources(slot,1,v.GetAddressOf());else context_->PSGetShaderResources(slot,1,v.GetAddressOf());
+    if(!v)return {};D3D11_SHADER_RESOURCE_VIEW_DESC d{};v->GetDesc(&d);
+    if(d.Format!=fmt||d.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||d.Texture2D.MostDetailedMip||d.Texture2D.MipLevels!=1)return {};
+    return resource(v.Get(),fmt);
+}
+FrameSurfaceProbe::Surface FrameSurfaceProbe::rtv(UINT slot,DXGI_FORMAT fmt)const noexcept {
+    // Only RTV0 is used by the audited route. Do not mistake a different slot.
+    if(slot!=0)return {};
+    ComPtr<ID3D11RenderTargetView> v;context_->OMGetRenderTargets(1,v.GetAddressOf(),nullptr);
+    if(!v)return {};D3D11_RENDER_TARGET_VIEW_DESC d{};v->GetDesc(&d);
+    if(d.Format!=fmt||d.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||d.Texture2D.MipSlice)return {};
+    return resource(v.Get(),fmt);
+}
+bool FrameSurfaceProbe::unpredicated()const noexcept {
+    ComPtr<ID3D11Predicate> p;BOOL value{};context_->GetPredication(p.GetAddressOf(),&value);return !p;
+}
+void FrameSurfaceProbe::boundary() noexcept {
+    depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
+    if(state_==1)route_={};
+}
+void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT x,UINT y,UINT z) noexcept {
+    if(!wantsDepth()||GetCurrentThreadId()!=owner_||c!=context_.Get()||sha!=depthShader)return;
+    boundary();++attempts_;
+    if(!ordinal||x!=(width_+15)/16||y!=(height_+15)/16||z!=1||!unpredicated()){reject();return;}
+    auto in=srv(true,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
+    ComPtr<ID3D11UnorderedAccessView> u;c->CSGetUnorderedAccessViews(0,1,u.GetAddressOf());
+    if(!u||!in.identity){reject();return;}
+    D3D11_UNORDERED_ACCESS_VIEW_DESC d{};u->GetDesc(&d);
+    if(d.ViewDimension!=D3D11_UAV_DIMENSION_TEXTURE2D||d.Texture2D.MipSlice||d.Format!=DXGI_FORMAT_R32_FLOAT){reject();return;}
+    auto out=resource(u.Get(),DXGI_FORMAT_R32_FLOAT);
+    if(!out.identity||out.identity.Get()==in.identity.Get()){reject();return;}
+    depthIn_=in;depth_=out;route_[0]=ordinal;step_=1;
+}
+void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal) noexcept {
+    if(!wantsPixel()||GetCurrentThreadId()!=owner_||c!=context_.Get())return;
+    if(step_==1){
+        if(ordinal!=route_[0]+1||sha!=motionShader||!unpredicated()){reject();return;}
+        auto d=srv(false,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
+        auto m=srv(false,1,DXGI_FORMAT_R16G16_FLOAT);
+        auto out=rtv(0,DXGI_FORMAT_R16G16_FLOAT);
+        if(!d.identity||d.identity.Get()!=depthIn_.identity.Get()||!m.identity||!out.identity||m.identity.Get()==out.identity.Get()||
+           m.identity.Get()==depth_.identity.Get()||out.identity.Get()==depth_.identity.Get()){reject();return;}
+        motion_=m;corrected_=out;route_[1]=ordinal;step_=2;return;
+    }
+    if(step_==2){
+        if(ordinal!=route_[1]+1||sha!=copyShader||!unpredicated()){reject();return;}
+        auto in=srv(false,0,DXGI_FORMAT_R16G16_FLOAT);
+        auto out=rtv(0,DXGI_FORMAT_R16G16_FLOAT);
+        if(in.identity.Get()!=corrected_.identity.Get()||out.identity.Get()!=motion_.identity.Get()){reject();return;}
+        corrected_={};depthIn_={};route_[2]=ordinal;step_=3;return;
+    }
+    // Bounded same-interval window; other draws may occur. This is not
+    // last-writer tracking, and sampled data is never treated as dense proof.
+    if(ordinal<=route_[2]||ordinal-route_[2]>10000){reject();return;}
+    if(step_==3&&sha==anchorShader){
+        if(!unpredicated()){reject();return;}
+        auto m=srv(false,1,DXGI_FORMAT_R16G16_FLOAT);
+        auto color=srv(false,0,DXGI_FORMAT_R16G16B16A16_FLOAT);
+        if(m.identity.Get()!=motion_.identity.Get()||!color.identity||color.identity.Get()==depth_.identity.Get()||color.identity.Get()==motion_.identity.Get()){reject();return;}
+        color_=color;route_[3]=ordinal;step_=4;return;
+    }
+    if(step_==4&&sha==composeShader){
+        if(!unpredicated()||ordinal<=route_[3]||ordinal-route_[3]>256){reject();return;}
+        auto color=srv(false,0,DXGI_FORMAT_R16G16B16A16_FLOAT);
+        auto out=rtv(0,DXGI_FORMAT_B8G8R8A8_UNORM);
+        if(color.identity.Get()!=color_.identity.Get()||!out.identity){reject();return;}
+        submit(ordinal);
+    }
+}
+void FrameSurfaceProbe::submit(UINT64 ordinal) noexcept {
+    // The three typed sources were independently checked against the same
+    // context/extent and exact route. No write to any of them.
+    ID3D11Texture2D* source[]{depth_.texture.Get(),motion_.texture.Get(),color_.texture.Get()};
+    for(unsigned i=0;i<3;++i)for(UINT y=0;y<3;++y)for(UINT x=0;x<3;++x){
+        const UINT px=(2*x+1)*width_/6,py=(2*y+1)*height_/6;
+        D3D11_BOX box{px,py,0,px+1,py+1,1};
+        context_->CopySubresourceRegion(staging_[i].Get(),0,x,y,0,source[i],0,&box);
+    }
+    context_->End(event_.Get());route_[4]=ordinal;state_=2;boundary();
+}
+void FrameSurfaceProbe::poll() noexcept {
+    if(state_!=2||GetCurrentThreadId()!=owner_)return;
+    BOOL complete=FALSE;auto hr=context_->GetData(event_.Get(),&complete,sizeof(complete),D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    if(hr==S_FALSE||(hr==S_OK&&!complete))return;
+    if(FAILED(hr)){state_=4;return;}
+    for(unsigned i=0;i<3;++i){
+        D3D11_MAPPED_SUBRESOURCE m{};
+        hr=context_->Map(staging_[i].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+        if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
+        if(FAILED(hr)){state_=4;return;}
+        for(unsigned y=0;y<3;++y)std::memcpy(pixels_[i].data()+y*3*bytes[i],static_cast<const unsigned char*>(m.pData)+y*m.RowPitch,3*bytes[i]);
+        context_->Unmap(staging_[i].Get(),0);
+    }
+    state_=3;
+}
+std::string FrameSurfaceProbe::json()const {
+    std::string s="{\"state\":"+std::to_string(state_)+",\"width\":"+std::to_string(width_)+",\"height\":"+std::to_string(height_)+
+        ",\"attempts\":"+std::to_string(attempts_)+",\"rejections\":"+std::to_string(rejections_)+",\"ordinals\":[";
+    // Never export an incomplete route.
+    for(unsigned i=0;i<5;++i){if(i)s+=',';s+=std::to_string(state_>=2?route_[i]:0);}s+=']';
+    if(state_==3){
+        constexpr const char* keys[]{"depth_hex","motion_hex","color_hex"};constexpr char hex[]="0123456789abcdef";
+        for(unsigned i=0;i<3;++i){s+=",\"";s+=keys[i];s+="\":\"";
+            for(unsigned j=0;j<9*bytes[i];++j){auto v=pixels_[i][j];s+=hex[v>>4];s+=hex[v&15];}s+='"';}
+    }
+    return s+"}";
+}
+}

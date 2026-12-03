@@ -12,6 +12,7 @@
 #include "fps_overlay.hpp"
 #include "spatial_preview.hpp"
 #include "pass_trace.hpp"
+#include "frame_surface_probe.hpp"
 #include <cstring>
 #include <MinHook.h>
 #include <bcrypt.h>
@@ -82,6 +83,7 @@ ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
 struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; int sampledDepthSlot{-1}; UINT kind{}; std::array<char,65> digest{}; };
 std::array<Entry,128> entries{}; std::mutex mutex;
 fc4native::CameraCapture cameraCapture;
+fc4native::FrameSurfaceProbe surfaceProbe;
 fc4native::FpsOverlay fpsOverlay;
 fc4native::SpatialPreview spatialPreview;
 bool spatialEnabled{},spatialArmed{};
@@ -228,7 +230,7 @@ bool lateAnchor{};UINT lateInspections{};
 UINT discoveryPixelInspections{};
 bool discoveryTraceEnabled{};
 void clearProducers() noexcept {
-    passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();lateAnchor=false;spatialPreview.boundary();
+    passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();lateAnchor=false;spatialPreview.boundary();surfaceProbe.boundary();
     for(auto& p:producers)p={};
     producerCursor=0;for(auto& p:pixelProducers)p={};pixelProducerCursor=0;pendingOutput={};
 }
@@ -467,6 +469,7 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
             }
             if(index==computeEntries.size())++computeUnknown;
         }
+        if(surfaceProbe.wantsDepth())surfaceProbe.depth(c,std::string_view(dispatchDigest.data(),64),commandOrdinal,x,y,z);
         if(passTrace.enabled())passTrace.capture(c,dispatchDigest,commandOrdinal,true);
         if(discoveryTraceEnabled&&discoveryTrace.discoveryEnabled()&&x>=8&&y>=8&&z==1)
             discoveryTrace.capture(c,dispatchDigest,commandOrdinal,true,true);
@@ -626,7 +629,8 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind) 
                         general=vp.Width==info.width&&vp.Height==info.height;}
                 }
             }
-            if(exact||general||late){ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);const auto sha=pixelDigest(ps.Get());
+            if(exact||general||late||surfaceProbe.wantsPixel()){ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);const auto sha=pixelDigest(ps.Get());
+                if(surfaceProbe.wantsPixel())surfaceProbe.pixel(c,std::string_view(sha.data(),64),commandOrdinal);
                 if(exact)passTrace.capture(c,sha,commandOrdinal,false);
                 if(general)discoveryTrace.capture(c,sha,commandOrdinal,false,true);
                 if(late){
@@ -919,7 +923,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();fpsOverlay={};fpsEnabled=false;spatialPreview={};spatialEnabled=false;spatialArmed=false;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();surfaceProbe={};fpsOverlay={};fpsEnabled=false;spatialPreview={};spatialEnabled=false;spatialArmed=false;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -1087,7 +1091,7 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
                 for(unsigned i=0;i<64;++i){data+=digits[words[i]>>4];data+=digits[words[i]&15];}
                 data+='\"';
             }
-            data+="}}\n";
+            surfaceProbe.poll();data+="},\"surface_probe\":"+surfaceProbe.json()+"}\n";
         }if(data.size()>2000000)return E_FAIL;
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
@@ -1183,7 +1187,9 @@ extern "C" HRESULT WINAPI FC4ArmCamera() noexcept {
     wchar_t flag[2]{};
     if(discoverRender.load()&&GetEnvironmentVariableW(L"FC4_ENHANCED_FOCUSED_CAMERA",flag,2)==1&&flag[0]==L'1'){
         FC4TargetInfo b{};if(!FC4ReadBackBuffer(&b)||b.width%3||b.height%3)return E_INVALIDARG;
-        return cameraCapture.arm(b.width/3*2,b.height/3*2);
+        const auto hr=cameraCapture.arm(b.width/3*2,b.height/3*2);
+        if(SUCCEEDED(hr))surfaceProbe.arm(context.Get(),b.width/3*2,b.height/3*2);
+        return hr;
     }
     return cameraCapture.arm();
 }

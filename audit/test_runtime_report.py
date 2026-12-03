@@ -368,6 +368,24 @@ class TestReport(unittest.TestCase):
             self.assertEqual(analyze_route(bad,late)["routes"],[])
             bad=copy.deepcopy(exact);bad.insert(3,event(13,"copy",[v(0,4,34)],[v(0,3,34)]))
             self.assertEqual(analyze_route(bad,late)["routes"],[])
+    def test_surface_probe(self):
+        from analyze_runtime_report import analyze_surface_probe
+        import tempfile,json,struct
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"active.json"
+            s=dict(state=3,width=2560,height=1440,attempts=1,rejections=0,ordinals=[10,11,12,20,30],depth_hex=struct.pack("<9f",*[.25]*9).hex(),motion_hex=struct.pack("<18e",*([-.125,.25]*9)).hex(),color_hex=struct.pack("<36e",*([.5,1,2,1]*9)).hex())
+            def write():p.write_text(json.dumps(dict(surface_probe=s)))
+            write();a=analyze_surface_probe(p)
+            self.assertEqual(a["samples"][4],dict(x=1280,y=720,depth=.25,motion=[-.125,.25],color=[.5,1,2,1]))
+            self.assertTrue(a["sampled_depth_in_unit_interval"]);self.assertFalse(a["dense_valid_verified"])
+            self.assertFalse(a["activation_allowed"])
+            s["depth_hex"]=struct.pack("<9f",*[float("nan")]*9).hex();write()
+            self.assertFalse(analyze_surface_probe(p)["sampled_depth_in_unit_interval"])
+            s["ordinals"]=[10,11,13,20,30];write()
+            with self.assertRaises(ValueError):analyze_surface_probe(p)
+            s["ordinals"]=[10,11,12,20,30];s["state"]=2;write()
+            with self.assertRaises(ValueError):analyze_surface_probe(p)
     def test_no_capture(self):
         x = report(); x["constant_state"] = 0; x["constant_sample"] = None
         self.assertIsNone(analyze(x, {SHA})["constant_words"])

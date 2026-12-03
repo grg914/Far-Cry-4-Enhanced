@@ -586,6 +586,44 @@ def analyze_frame_routes(path, exact_summary, late_summary):
             "activation_allowed":False})
     return result
 
+def analyze_surface_probe(path):
+    if not path.is_file():return None
+    if path.stat().st_size>2_000_000:raise ValueError("active inventory too large")
+    s=json.loads(path.read_text(encoding="utf-8")).get("surface_probe")
+    if s is None:return None
+    if not isinstance(s,dict):raise ValueError("invalid surface probe")
+    state,w,h,attempts,rejections=(s.get(k) for k in ("state","width","height","attempts","rejections"))
+    if any(type(x) is not int for x in (state,w,h,attempts,rejections)) or not 0<=state<=4 or not 0<=rejections<=attempts<=8:raise ValueError("invalid surface probe state")
+    if state==0:
+        if w or h or attempts or rejections:raise ValueError("unarmed surface probe")
+    elif not (64<=w<=16384 and 64<=h<=16384):raise ValueError("invalid surface extent")
+    orders=s.get("ordinals")
+    if not isinstance(orders,list) or len(orders)!=5 or any(type(x) is not int or not 0<=x<=2**64-1 for x in orders):raise ValueError("invalid surface ordinals")
+    if any(orders):
+        a,b,c,d,e=orders
+        if state<2 or not (0<a and b==a+1 and c==b+1 and c<d<e and e-c<=10000 and e-d<=256):raise ValueError("invalid surface route")
+    elif state in (2,3):raise ValueError("missing surface route")
+    result={"state":state,"extent":[w,h],"ordinals":orders,"attempts":attempts,"rejections":rejections,"samples":None,
+            "sampled_values_only":True,"dense_valid_verified":False,"hdr_encoding_verified":False,"activation_allowed":False}
+    keys=("depth_hex","motion_hex","color_hex")
+    if state!=3:
+        if any(k in s for k in keys):raise ValueError("unready surface bytes")
+        return result
+    values=[]
+    for key,n,fmt in zip(keys,(72,72,144),("<9f","<18e","<36e")):
+        raw=s.get(key)
+        if not isinstance(raw,str) or len(raw)!=n or not re.fullmatch(r"[0-9a-f]+",raw):raise ValueError("invalid surface bytes")
+        values.append([v if math.isfinite(v) else None for v in struct.unpack(fmt,bytes.fromhex(raw))])
+    rows=[]
+    for y in range(3):
+        for x in range(3):
+            i=y*3+x;rows.append({"x":(2*x+1)*w//6,"y":(2*y+1)*h//6,"depth":values[0][i],"motion":values[1][2*i:2*i+2],"color":values[2][4*i:4*i+4]})
+    result["samples"]=rows
+    result["sampled_depth_in_unit_interval"]=all(v is not None and 0<=v<=1 for v in values[0])
+    result["sampled_motion_finite"]=all(v is not None for v in values[1])
+    result["sampled_color_finite"]=all(v is not None for v in values[2])
+    return result
+
 def analyze_files(report_path, registry_folder):
     if report_path.stat().st_size>65536:
         raise ValueError("report too large")
@@ -600,6 +638,7 @@ def analyze_files(report_path, registry_folder):
     result["late_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"late_trace")
     result["motion_matrix_sample"]=analyze_motion_matrix_sample(report_path.with_name(report_path.name+".active.json"))
     result["frame_route_candidates"]=analyze_frame_routes(report_path.with_name(report_path.name+".active.json"),result["pass_trace"],result["late_trace"])
+    result["surface_probe"]=analyze_surface_probe(report_path.with_name(report_path.name+".active.json"))
     return result
 
 def main():

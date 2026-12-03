@@ -1,0 +1,44 @@
+#pragma once
+#include <d3d11.h>
+#include <dxgi.h>
+#include <wrl/client.h>
+#include <array>
+#include <string>
+#include <string_view>
+namespace fc4native {
+// One diagnostic frame only. Never evaluates DLSS or modifies game resources.
+// Retain non-backbuffer identities only until Present/route completion.
+class FrameSurfaceProbe {
+    using Texture=Microsoft::WRL::ComPtr<ID3D11Texture2D>;
+    using Identity=Microsoft::WRL::ComPtr<IUnknown>;
+    struct Surface {Texture texture;Identity identity;};
+    Surface depthIn_,depth_,motion_,corrected_,color_;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+    Microsoft::WRL::ComPtr<ID3D11Query> event_;
+    std::array<Texture,3> staging_{};
+    std::array<std::array<unsigned char,72>,3> pixels_{};
+    std::array<UINT64,5> route_{};
+    UINT width_{},height_{},state_{},step_{},owner_{};
+    UINT attempts_{},rejections_{};
+    Surface resource(ID3D11View*,DXGI_FORMAT)const noexcept;
+    Surface srv(bool compute,UINT slot,DXGI_FORMAT)const noexcept;
+    Surface rtv(UINT slot,DXGI_FORMAT)const noexcept;
+    bool unpredicated()const noexcept;
+    void submit(UINT64) noexcept;
+    void reject() noexcept {++rejections_;boundary();}
+public:
+    static constexpr std::string_view depthShader="9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b";
+    static constexpr std::string_view motionShader="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7";
+    static constexpr std::string_view copyShader="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d";
+    static constexpr std::string_view anchorShader="e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d";
+    static constexpr std::string_view composeShader="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5";
+    HRESULT arm(ID3D11DeviceContext*,UINT,UINT) noexcept;
+    bool wantsDepth()const noexcept{return state_==1&&attempts_<8;}
+    bool wantsPixel()const noexcept{return state_==1&&step_!=0;}
+    void depth(ID3D11DeviceContext*,std::string_view,UINT64,UINT,UINT,UINT) noexcept;
+    void pixel(ID3D11DeviceContext*,std::string_view,UINT64) noexcept;
+    void boundary() noexcept;
+    void poll() noexcept;
+    std::string json()const;
+};
+}
