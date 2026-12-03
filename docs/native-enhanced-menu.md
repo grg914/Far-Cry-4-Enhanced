@@ -134,3 +134,21 @@ or engine-side signature inferred. Reference: https://open-flash.github.io/docum
 Next: map DataOptions provider and native receiver of Send, then introduce
 only validated Enhanced routing and capability/persistence mapping. Do not
 reuse stock action names for custom settings or assume free numeric indices.
+
+## DataOptions provider and isolated FPS setting controller
+CI142 4/4 passed. The original CSidePanel Init constructs
+fire.utils.DataProvider("DataOptions"), assigns onDataReceived to
+DataOptionsUpdate, and wires list callbacks via m_oFacade.components.CreateList.
+ResetData emits the configured reset action with Send; CheckIfChanged compares
+current and initial values. Metadata in the original menu evidence JSON.
+The new portable FpsMenuSession is an isolated controller for an explicitly
+owned Enhanced FPS row. Host must allocate index/value mapping and verify
+provenance before routing. It stages changes, rejects unknown/mixed/duplicate
+or malformed serialized rows, checks stale backend preference, applies only
+on explicit confirmation, and keeps failed changes pending. Close discards
+unapplied changes; reset restores initial requested value. Off/FPS only;
+diagnostic frame time and true latency are not mapped. A WARP regression
+connects the controller on the UI thread to the real FC4RequestFpsOverlayMode
+and checks the next eligible Present. No native receiver registration,
+proprietary data modifications, persistent config or atomic cross-writer CAS.
+Host must serialize preference writers; native FPS API itself is unchanged.

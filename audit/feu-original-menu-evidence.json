@@ -331,6 +331,55 @@
         },
         "native_handler_verified": false,
         "notes": "Observed stack push order, not a verified native C++ signature. No execution or patching."
+      },
+      "provider_analysis": {
+        "scope": "static bytecode patch systemicmenu; mainroot same action bytes, +5064 offsets",
+        "provider": {
+          "method": "Init",
+          "action_offset": 48652,
+          "creation_offset": 49209,
+          "namespace": "fire.utils.DataProvider",
+          "name": "DataOptions",
+          "property": "m_dDataOptions",
+          "callback": "DataOptionsUpdate",
+          "callback_assignment_offset": 49239
+        },
+        "list": {
+          "method": "DataOptionsUpdate",
+          "action_offset": 50036,
+          "initial_value_field": "iCurrentValue",
+          "initial_values_property": "m_aInitialValues",
+          "list_factory": "m_oFacade.components.CreateList",
+          "provider_property": "m_dDataOptions",
+          "list_id": "optionslist",
+          "handlers": [
+            "onListLoad",
+            "onListFocused",
+            "onListActivate",
+            "onApplyButtonPressed",
+            "onListItemAdded",
+            "onListSelectionChanged",
+            "onListAction4"
+          ]
+        },
+        "change_check": {
+          "method": "CheckIfChanged",
+          "action_offset": 52283,
+          "compares": [
+            "iCurrentValue",
+            "m_aInitialValues"
+          ]
+        },
+        "reset": {
+          "method": "ResetData",
+          "action_offset": 52013,
+          "dispatch_offset": 52112,
+          "command": "Send",
+          "stack_count_literal": 2,
+          "action_property": "m_sResetAction"
+        },
+        "native_binding_verified": false,
+        "limits": "No native provider construction, ownership, or numeric setting index allocation established."
       }
     },
     {

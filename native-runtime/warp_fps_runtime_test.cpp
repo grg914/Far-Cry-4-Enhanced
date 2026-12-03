@@ -1,4 +1,5 @@
 #include "native_hooks.hpp"
+#include "fps_menu_session.hpp"
 #include <wrl/client.h>
 #include <thread>
 #include <d3dcompiler.h>
@@ -6,6 +7,14 @@
 using Microsoft::WRL::ComPtr;
 void WINAPI discard(const FC4Observation*) noexcept {}
 void WINAPI afterPresent() noexcept {}
+static bool readMenuFps(void*,std::uint32_t& mode) noexcept {
+    FC4FpsOverlayState state{};
+    if(FC4ReadFpsOverlayState(&state)!=S_OK)return false;
+    mode=state.requestedMode;return true;
+}
+static bool requestMenuFps(void*,std::uint32_t mode) noexcept {
+    return FC4RequestFpsOverlayMode(mode)==S_OK;
+}
 int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool minimal){
     FC4FpsOverlayState state{};
     if(FC4RequestFpsOverlayMode(FC4FpsOnly)!=E_UNEXPECTED)return 3;
@@ -30,10 +39,19 @@ int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool m
     }
     if(FC4ReadFpsOverlayState(&state)!=S_OK||state.requestedMode!=FC4FpsOff||
        state.lastDrawAndPresent!=E_PENDING)return 7;
-    HRESULT request=E_FAIL;
-    std::thread ui([&]{request=FC4RequestFpsOverlayMode(FC4FpsOnly);});
+    bool request=false;
+    std::thread ui([&]{
+        using Session=fc4native::FpsMenuSession;using R=Session::Result;
+        Session menu;Session::View view{};
+        // Fixture indices are NOT native game option IDs.
+        request=menu.open({731,10,20},{nullptr,readMenuFps,requestMenuFps})==R::ok&&
+            menu.view(view)==R::ok&&view.value==10&&
+            menu.change(731,20)==R::ok&&menu.apply("732;20,")==R::invalid&&
+            menu.apply("731;20,")==R::ok&&menu.view(view)==R::ok&&!view.dirty;
+        menu.close();
+    });
     ui.join();
-    if(request!=S_OK||FC4ReadFpsOverlayState(&state)!=S_OK||
+    if(!request||FC4ReadFpsOverlayState(&state)!=S_OK||
        state.requestedMode!=FC4FpsOnly||state.lastProcessedMode!=FC4FpsOff||
        state.lastDrawAndPresent!=E_PENDING)return 8;
     if(FC4RequestFpsOverlayMode(3)!=E_INVALIDARG)return 9;
