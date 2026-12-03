@@ -43,3 +43,7 @@ python diagnostic_session.py guided "C:\Game\Far Cry 4\bin" --confirm-experiment
 ```
 
 Use only normal offline single player and stock resolution; do not manually activate root subresolution. Confirm the existing temporary DLL installation/removal prompts. Do not repeat the two offline extractions. No test requested until CI passes.
+
+## Native reference received (CI196/197 passed)
+
+The actual native-resolution report is summarized in `audit/dunia-publication-native-reference.json`. The three sampled producer draws write multisampled 2x color and luminance targets, unlike the 1x v0.55 subresolution trial. The exact original blit shader was created but did not occur in the bounded trace or active inventory. The VS/viewport/sampler for that blit therefore remain unavailable. A ResolveSubresource route or another presentation path is a hypothesis, not a recorded event. Do not repeat this exact capture. First investigate the MSAA-specific route using the existing evidence. Spatial preview was off. The user reported no FPS display because the supplied launch command omitted the opt-in. If a later diagnostic is justified, append `--fps-only` to restore the FPS display; do not change the release default or relaunch solely for that display. Cleanup is not demonstrated by these report sidecars. Prior map/disassembly are complete.
