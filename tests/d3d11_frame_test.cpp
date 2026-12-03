@@ -55,6 +55,12 @@ static void checkPixel(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* t
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())));
+    LocalMemoryBudget budget{1,2,3,4};
+    assert(queryLocalMemoryBudget(nullptr,budget)==E_INVALIDARG&&!budget.budget&&!budget.usage&&!budget.reservation&&!budget.availableForReservation);
+    const auto budgetResult=queryLocalMemoryBudget(d.Get(),budget);
+    // WARP may not expose a meaningful local video memory budget.
+    if(budgetResult==S_OK)assert(budget.budget>0);
+    else assert(!budget.budget&&!budget.usage&&!budget.reservation&&!budget.availableForReservation);
     SessionApi api{};api.core.init=init;api.core.shutdown=shutdown;api.core.device=device;api.core.supported=supported;api.core.upgrade=upgrade;api.feature=feature;
     api.core.token=token;api.core.constants=constants;api.core.tag=tag;api.core.evaluate=evaluate;api.core.freeResources=release;
     Session session(api,{96,54,false,true});const wchar_t* path[]={L"mock"};
@@ -94,7 +100,8 @@ int main(){
         ComPtr<ID3D11SamplerState> current;c->PSGetSamplers(3,1,current.GetAddressOf());assert(current.Get()==native.Get());
         assert(FAILED(make(native.Get(),srv.Get(),proof,16)));
         variant.Reset();assert(SUCCEEDED(make(native.Get(),srv.Get(),proof,0)));
-        variant->GetDesc(&actual);assert(actual.Filter==sd.Filter&&actual.MaxAnisotropy==sd.MaxAnisotropy);
+        variant->GetDesc(&actual);// MaxAnisotropy is unused in trilinear filtering; the driver may canonicalize it.
+        assert(actual.Filter==sd.Filter&&std::abs(actual.MipLODBias+1.3349625f)<.0001f);
         native->GetDesc(&actual);assert(actual.MipLODBias==sd.MipLODBias&&actual.Filter==sd.Filter);
         bound=nullptr;c->PSSetSamplers(3,1,&bound);
     }

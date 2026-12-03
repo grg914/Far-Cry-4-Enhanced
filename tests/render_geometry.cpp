@@ -22,5 +22,17 @@ int main(){
     if(sceneMipBiasCandidate(std::numeric_limits<float>::infinity(),2560,1440,3840,2160,false,bias))return 17;
     if(sceneMipBiasCandidate(-16.f,2560,1440,3840,2160,false,bias))return 18;
     if(sceneMipBiasCandidate(0,2560,1440,3840,2160,true,bias))return 19;
+    uint64_t bytes=0;
+    if(!renderTargetPayloadBytes(2560,1440,3840,2160,false,bytes)||bytes!=125337600ull)return 20;
+    if(!renderTargetPayloadBytes(3840,2160,3840,2160,true,bytes)||bytes!=199065600ull)return 21;
+    if(renderTargetPayloadBytes(0,1440,3840,2160,false,bytes)||bytes)return 22;
+    if(renderTargetPayloadBytes(16385,16385,16385,16385,true,bytes)||bytes)return 23;
+    using P=BudgetPressure;
+    if(assessMemoryBudget(0,0,0,0)!=P::unknown)return 24;
+    if(assessMemoryBudget(100,101,0,0)!=P::at_or_over_budget)return 25;
+    if(assessMemoryBudget(100,100,0,0)!=P::at_or_over_budget)return 26;
+    if(assessMemoryBudget(100,60,30,11)!=P::insufficient_headroom)return 27;
+    if(assessMemoryBudget(100,60,30,10)!=P::within_budget)return 28;
+    if(assessMemoryBudget(100,60,~uint64_t{0},1)!=P::insufficient_headroom)return 29;
     return 0;
 }

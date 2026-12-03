@@ -2,6 +2,7 @@
 #include "render_geometry.hpp"
 #ifdef _WIN32
 #include <d3dcompiler.h>
+#include <dxgi1_4.h>
 #include <cmath>
 namespace fc4 {
 namespace {
@@ -30,6 +31,16 @@ bool describe(ID3D11Texture2D* texture,ID3D11Device* device,Role role,TextureInf
     default:return false;
     }
 }
+}
+HRESULT queryLocalMemoryBudget(ID3D11Device* d,LocalMemoryBudget& out) noexcept {
+    out={};if(!d)return E_INVALIDARG;
+    ComPtr<IDXGIDevice> dx;auto hr=d->QueryInterface(IID_PPV_ARGS(dx.GetAddressOf()));if(FAILED(hr))return hr;
+    ComPtr<IDXGIAdapter> adapter;hr=dx->GetAdapter(adapter.GetAddressOf());if(FAILED(hr))return hr;
+    ComPtr<IDXGIAdapter3> budget;hr=adapter.As(&budget);if(FAILED(hr))return hr;
+    DXGI_QUERY_VIDEO_MEMORY_INFO info{};
+    hr=budget->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&info);if(FAILED(hr))return hr;
+    if(!info.Budget)return S_FALSE;
+    out={info.Budget,info.CurrentUsage,info.AvailableForReservation,info.CurrentReservation};return S_OK;
 }
 HRESULT createSceneSamplerVariant(ID3D11Device* d,const Session& session,ID3D11SamplerState* original,
     ID3D11ShaderResourceView* material,const SceneSamplerEvidence& e,UINT af,ID3D11SamplerState** out) noexcept {

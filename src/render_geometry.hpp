@@ -26,6 +26,23 @@ inline bool sceneMipBiasCandidate(float nativeBias,uint32_t w,uint32_t h,uint32_
     if(!std::isfinite(bias)||bias<-16.0||bias>15.99)return false;
     out=static_cast<float>(bias);return true;
 }
+// Exact unpadded texel bytes of createRenderTargets' four allocations:
+// RGBA16F scene (8), R32 depth (4), RG16F motion (4), RGBA16F output (8).
+// Excludes driver padding, SDK working sets, snapshots and native resources.
+inline bool renderTargetPayloadBytes(uint32_t w,uint32_t h,uint32_t ow,uint32_t oh,bool dlaa,uint64_t& out) noexcept {
+    out=0;
+    if(ow>16384||oh>16384||!compatibleModeGeometry(w,h,ow,oh,dlaa))return false;
+    out=uint64_t(w)*h*16+uint64_t(ow)*oh*8;return true;
+}
+enum class BudgetPressure { unknown, within_budget, insufficient_headroom, at_or_over_budget };
+// Advisory snapshot only. "within" is not proof an allocation will succeed.
+constexpr BudgetPressure assessMemoryBudget(uint64_t budget,uint64_t usage,uint64_t additional,uint64_t reserve) noexcept {
+    if(!budget)return BudgetPressure::unknown;
+    if(usage>=budget)return BudgetPressure::at_or_over_budget;
+    const auto headroom=budget-usage;
+    if(additional>headroom||reserve>headroom-additional)return BudgetPressure::insufficient_headroom;
+    return BudgetPressure::within_budget;
+}
 inline bool compatibleCameraGeometry(float aspect,float verticalFov,uint32_t w,uint32_t h) noexcept {
     if(!w||!h||!std::isfinite(aspect)||!std::isfinite(verticalFov)||aspect<=0||
        verticalFov<=0||verticalFov>=3.14159265358979323846f)return false;

@@ -15,6 +15,11 @@ struct D3DFrame {
     float preExposure{1.f};
 };
 HRESULT createDlssOutput(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**) noexcept;
+// Current process budget on the actual device adapter, not physical VRAM capacity.
+// Single-node local memory segment. Call at controlled intervals, not per draw.
+// Query failure leaves a zeroed snapshot; zero budget is not usable evidence.
+struct LocalMemoryBudget {uint64_t budget{},usage{},availableForReservation{},reservation{};};
+HRESULT queryLocalMemoryBudget(ID3D11Device*,LocalMemoryBudget&) noexcept;
 // Host must independently verify that this exact sampler/view pairing is
 // exclusively used by opaque scene material sampling with implicit LOD.
 // High-frequency, alpha-tested and shared/secondary-pass samplers excluded.
