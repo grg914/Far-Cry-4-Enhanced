@@ -1,0 +1,53 @@
+#include "camera_capture.hpp"
+#include <d3dcompiler.h>
+#include <cstring>
+#include <string>
+using Microsoft::WRL::ComPtr;
+using namespace fc4native;
+int main(){
+    const std::string source=R"(
+cbuffer CViewportShaderParameterProvider:register(b0){
+column_major float4x4 _InvProjectionMatrix:packoffset(c22);
+column_major float4x4 _ProjectionMatrix:packoffset(c30);
+column_major float4x4 _ViewProjectionMatrix:packoffset(c40);
+column_major float4x4 _ViewRotProjectionMatrix:packoffset(c44);
+column_major float4x4 _ViewRotProjectionMatrix_Previous:packoffset(c48);
+float4 tail:packoffset(c57);
+};
+float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_ViewRotProjectionMatrix)+tail;}
+)";
+    auto compile=[](const std::string& s,ComPtr<ID3DBlob>& blob){
+        return D3DCompile(s.data(),s.size(),nullptr,nullptr,nullptr,"main","vs_5_0",0,0,blob.ReleaseAndGetAddressOf(),nullptr);
+    };
+    ComPtr<ID3DBlob> blob;
+    if(FAILED(compile(source,blob)))return 1;
+    CameraLayout layout{};
+    if(!reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout)||layout.layoutKind!=1||layout.bytes!=928||
+       layout.slot!=0||layout.offset!=480||layout.storage!=3||layout.usedMask!=4||layout.extraOffset[0]!=352||layout.extraOffset[1]!=704||layout.extraOffset[2]!=768)return 2;
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;ComPtr<ID3D11VertexShader> vs;
+    if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf()))||
+       FAILED(d->CreateVertexShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,vs.GetAddressOf())))return 3;
+    UINT words[232]{};for(UINT i=0;i<232;++i)words[i]=i+0x3f800000u;
+    D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(words);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SUBRESOURCE_DATA init{words,0,0};ComPtr<ID3D11Buffer> cb;
+    if(FAILED(d->CreateBuffer(&bd,&init,cb.GetAddressOf())))return 4;
+    auto* b=cb.Get();c->VSSetConstantBuffers(0,1,&b);c->VSSetShader(vs.Get(),nullptr,0);
+    D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);
+    CameraCapture camera;std::array<char,65> digest{};digest.fill('a');digest[64]=0;
+    camera.registerShader(vs.Get(),layout,digest);if(FAILED(camera.arm()))return 5;
+    camera.observe(c.Get(),1);c->Flush();
+    for(unsigned i=0;i<2000;++i){camera.poll();FC4CameraSample row{};if(!camera.read(0,row))return 6;
+        if(row.state==FC4ConstantsReady){
+            if(row.layoutKind!=1||row.usedMask!=4||std::memcmp(row.words,words+120,64))return 7;
+            for(unsigned j=0;j<3;++j)if(std::memcmp(row.extraWords[j],words+layout.extraOffset[j]/4,64))return 8;
+            break;
+        }
+        if(i==1999||row.state==FC4ConstantsFailed)return 9;Sleep(1);
+    }
+    for(const auto& edit:{std::pair<const char*,const char*>{"register(b0)","register(b1)"},{"packoffset(c30)","packoffset(c29)"},{"column_major float4x4 _ProjectionMatrix","row_major float4x4 _ProjectionMatrix"}}){
+        auto bad=source;bad.replace(bad.find(edit.first),std::strlen(edit.first),edit.second);
+        if(FAILED(compile(bad,blob)))return 10;
+        if(reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout))return 11;
+    }
+    return 0;
+}

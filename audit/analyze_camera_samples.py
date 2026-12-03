@@ -12,6 +12,7 @@ EXTRA_NAMES=("inverse_projection","view_rotation_projection","previous_view_rota
 EXTENDED_COLUMNS=COLUMNS+tuple(f"{prefix}_{suffix}" for prefix in ("inv","viewrot","previous") for suffix in ("offset","storage","words_hex"))
 IDENTITY_COLUMNS=EXTENDED_COLUMNS+('scene_consumer_ordinal',)
 VIEWPORT_COLUMNS=IDENTITY_COLUMNS+('viewport_count','viewport_index')
+LAYOUT_COLUMNS=VIEWPORT_COLUMNS+('layout_kind','used_mask')
 def decode_matrix(words,storage):
     if not re.fullmatch(r"[0-9a-f]{128}",words):raise ValueError("invalid matrix words")
     v=[struct.unpack("<f",struct.pack("<I",int(words[i:i+8],16)))[0] for i in range(0,128,8)]
@@ -80,7 +81,7 @@ def analyze_camera_inventory(path,analysis):
     if len(raw)>16384:raise ValueError("camera inventory too large")
     reader=csv.reader(io.StringIO(raw.decode("ascii"),newline=""),strict=True)
     header=tuple(next(reader,()))
-    if header not in (COLUMNS,EXTENDED_COLUMNS,IDENTITY_COLUMNS,VIEWPORT_COLUMNS):raise ValueError("invalid camera header")
+    if header not in (COLUMNS,EXTENDED_COLUMNS,IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS):raise ValueError("invalid camera header")
     rows=[];matrices=[];last=0;last_interval=0;seen=set();counts={}
     for r in reader:
         if len(rows)>=8 or len(r)!=len(header) or not re.fullmatch(r"[0-9a-f]{64}",r[0]):
@@ -98,19 +99,19 @@ def analyze_camera_inventory(path,analysis):
         vp=[finite(x) for x in r[10:16]]
         if not (64<=vp[2]<=32768 and 64<=vp[3]<=32768 and vp[4:]==[0,1]):
             raise ValueError("invalid camera viewport")
-        key=(interval,sha,tuple(vp)) if header in (IDENTITY_COLUMNS,VIEWPORT_COLUMNS) else (interval,sha)
+        key=(interval,sha,tuple(vp)) if header in (IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS) else (interval,sha)
         if key in seen:raise ValueError("duplicate camera observation")
         seen.add(key)
-        consumer=number(r[26],0,2**64-1) if header in (IDENTITY_COLUMNS,VIEWPORT_COLUMNS) else 0
-        vp_count=number(r[27],1,16) if header==VIEWPORT_COLUMNS else 1
-        vp_index=number(r[28],0,vp_count-1) if header==VIEWPORT_COLUMNS else 0
+        consumer=number(r[26],0,2**64-1) if header in (IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS) else 0
+        vp_count=number(r[27],1,16) if header in (VIEWPORT_COLUMNS,LAYOUT_COLUMNS) else 1
+        vp_index=number(r[28],0,vp_count-1) if header in (VIEWPORT_COLUMNS,LAYOUT_COLUMNS) else 0
         if consumer and vp_count!=1:raise ValueError("multi-viewport sample cannot claim identity link")
         if consumer and consumer<=ordinal:raise ValueError("invalid camera consumer order")
         if state==3 and not re.fullmatch(r"[0-9a-f]{128}",r[16]) or state!=3 and r[16]:
             raise ValueError("inconsistent camera readback")
         hypotheses=[];extra={};decoded={};ranges=[(offset,offset+64)]
         matrix=decode_matrix(r[16],storage) if state==3 else None
-        if header in (EXTENDED_COLUMNS,IDENTITY_COLUMNS,VIEWPORT_COLUMNS):
+        if header in (EXTENDED_COLUMNS,IDENTITY_COLUMNS,VIEWPORT_COLUMNS,LAYOUT_COLUMNS):
             for i,label in enumerate(EXTRA_NAMES):
                 off=number(r[17+i*3],0,65472);st=number(r[18+i*3],0,3);words=r[19+i*3]
                 if st==0:
@@ -122,6 +123,12 @@ def analyze_camera_inventory(path,analysis):
                 if state==3:decoded[label]=decode_matrix(words,st)
                 elif words:raise ValueError("unready optional matrix has data")
                 extra[label]={"offset":off,"storage":st,"readback_ready":state==3}
+        layout_kind=number(r[29],0,1) if header==LAYOUT_COLUMNS else None
+        used_mask=number(r[30],0,15) if header==LAYOUT_COLUMNS else None
+        if layout_kind==1:
+            if slot!=0 or offset!=480 or storage!=3 or first*16+928>size or count*16<928 or [(extra.get(k,{}).get("offset"),extra.get(k,{}).get("storage")) for k in EXTRA_NAMES]!=[(352,3),(704,3),(768,3)]:raise ValueError("invalid FC4 viewport layout")
+        elif layout_kind==0:
+            if not used_mask&1 or any(bool(used_mask&(1<<(i+1)))!=(k in extra) for i,k in enumerate(EXTRA_NAMES)):raise ValueError("invalid legacy USED mask")
         if matrix is not None:
             for orientation,m in (("row_vector",matrix),("column_vector",transpose(matrix))):
                 result=candidate(m,vp)
@@ -131,7 +138,7 @@ def analyze_camera_inventory(path,analysis):
         rows.append({"sha256":sha,"command_ordinal":ordinal,"interval":interval,
                      "slot":slot,"offset":offset,"storage":storage,"buffer_bytes":size,
                      "first_constant":first,"constant_count":count,"state":state,"viewport":vp,
-                     "projection_candidates":hypotheses,"optional_matrices":extra,
+                     "projection_candidates":hypotheses,"optional_matrices":extra,"layout_kind":layout_kind,"rdef_used_mask":used_mask,"projection_declared_used":None if used_mask is None else bool(used_mask&1),"unused_fields_may_be_uninitialized":layout_kind==1,
                      "scene_consumer_ordinal":consumer or None,"viewport_count":vp_count,"viewport_index":vp_index,"viewport_index_verified":False,
                      "inverse_identity_max_error":residual,"inverse_consistent_candidate":residual is not None and residual<=1e-4,
                      "nearby_temporal_observations":[i for i,f in enumerate(analysis["frames"])

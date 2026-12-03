@@ -85,6 +85,21 @@ class CameraSamplesTests(unittest.TestCase):
             with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
             p.write_text(",".join(IDENTITY_COLUMNS)+"\n"+extended(10,160,0)+"\n"+extended(11,160,0)+"\n")
             with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
+    def test_fc4_layout_unused_projection(self):
+        from analyze_camera_samples import LAYOUT_COLUMNS
+        fields=row(storage=3).split(",")
+        fields[3]="0";fields[4]="480";fields[6]="928";fields[8]="58"
+        fields+=["352","3",fields[16],"704","3",fields[16],"768","3",fields[16],"0","1","0","1","4"]
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"camera.csv"
+            p.write_text(",".join(LAYOUT_COLUMNS)+"\n"+",".join(fields)+"\n")
+            a=analyze_camera_inventory(p,{"frames":[]})
+            self.assertEqual(a["samples"][0]["rdef_used_mask"],4)
+            self.assertFalse(a["samples"][0]["projection_declared_used"])
+            self.assertTrue(a["samples"][0]["unused_fields_may_be_uninitialized"])
+            self.assertFalse(a["activation_allowed"])
+            fields[4]="464";p.write_text(",".join(LAYOUT_COLUMNS)+"\n"+",".join(fields)+"\n")
+            with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))

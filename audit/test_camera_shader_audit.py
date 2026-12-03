@@ -34,6 +34,9 @@ class CameraAuditTests(unittest.TestCase):
         m=a["candidate_buffers"][0]["matrices"][0]
         self.assertEqual(m["storage"],"columns")
         self.assertFalse(m["used"]);self.assertFalse(m["reference_name"])
+    def test_fc4_underscore_name(self):
+        m=inventory([('fixture',fixture(variable=b'_ProjectionMatrix',used=0))])['candidate_buffers'][0]['matrices'][0]
+        self.assertTrue(m['reference_name']);self.assertFalse(m['used'])
     def test_reject_wrong_types(self):
         for raw in (fixture(cls=1),fixture(size=48),fixture(version=0xfffe0400)):
             self.assertEqual(inventory([("fixture",raw)])["candidate_buffers"],[])

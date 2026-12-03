@@ -1,3 +1,6 @@
+ADDENDUM PRIORITAIRE — reprise apres c7ee17d
+Correction CameraCapture FC4 implémentée: b0/928, offsets/types column_major exacts issus audit original, USED viewrot ou viewproj obligatoire, capture projection/inverse/previous déclarés mais potentiellement non initialisés, layout_kind et used_mask exportés, registre 1024, analyse rétrocompatible, WARP layout/copy/rejets, audit underscore. 91ae2cd5 champs matrix/jitter explicitement marqués non USED, jamais preuve. CI à vérifier; aucune activation DLSS ou preuve sémantique. Archives anciennes expirées, audit Library et GitHub disponibles. Pas de répétition de campagne.
+
 ========================================================================
 REPRISE AUTONOME — 03 DECEMBRE 2026 — LIRE CE BLOC EN PREMIER
 ========================================================================

@@ -240,6 +240,9 @@ def analyze(report, audited, candidate_roles=None):
         def safe(v):
             return v if math.isfinite(v) else None
         decoded = {"sha256": sha, "matrix_words": list(map(safe, values[:16])),
+                   "matrix_declared_used": False if sha==PADDED_TEMPORAL_DIGEST else None,
+                   "jitter_declared_used": False if sha==PADDED_TEMPORAL_DIGEST else None,
+                   "matrix_and_jitter_semantics_verified":False,
                    "observation_index":observation_index,
                    "presentation_interval":None if observation_index is None else summary[observation_index]["presentation_interval"],
                    "jitter_words": list(map(safe, values[16:20])),

@@ -9,6 +9,7 @@ namespace fc4native {
 struct CameraLayout {
     UINT slot{},offset{},storage{},bytes{};
     UINT extraOffset[3]{},extraStorage[3]{};
+    UINT layoutKind{},usedMask{};
 };
 bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
 // Registry is populated at shader creation; capture methods are owner-thread only.
@@ -22,7 +23,7 @@ class CameraCapture {
         Microsoft::WRL::ComPtr<IUnknown> target; // only until Present/pause
     };
     std::mutex mutex_;
-    std::array<Entry,256> registry_{};
+    std::array<Entry,1024> registry_{};
     std::array<Sample,8> samples_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     UINT count_{},inspected_{},interval_{},inInterval_{};

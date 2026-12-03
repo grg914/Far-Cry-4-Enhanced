@@ -131,6 +131,7 @@ struct FC4CameraSample {
     UINT extraOffset[3],extraStorage[3],extraWords[3][16];
     UINT64 sceneConsumerOrdinal; // same-interval RTV identity observed as scene SRV, not last-writer proof
     UINT viewportCount,viewportIndex; // candidate only, selected index not proven to be used
+    UINT layoutKind,usedMask; // 1=audited FC4 layout; bits 0..3 are RDEF USED, not actual access
 };
 extern "C" FC4_API HRESULT WINAPI FC4ArmCamera() noexcept;
 extern "C" FC4_API UINT WINAPI FC4CameraSampleCount() noexcept;

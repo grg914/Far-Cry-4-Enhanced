@@ -21,23 +21,41 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
     if(!cb||FAILED(cb->GetDesc(&desc))||desc.Type!=D3D_CT_CBUFFER||desc.Size<64||desc.Size>65536)return false;
     // Capture only explicitly named, used 4x4 float variables. Optional
     // variables must have independent valid reflected ranges; never guess offsets.
-    auto field=[&](const char* name,UINT& offset,UINT& storage){
+    auto field=[&](const char* name,UINT& offset,UINT& storage,bool requireUsed=true){
         auto* var=cb->GetVariableByName(name);D3D11_SHADER_VARIABLE_DESC vd{};
-        if(!var||FAILED(var->GetDesc(&vd))||vd.Size!=64||vd.StartOffset%16||vd.StartOffset>desc.Size-64||!(vd.uFlags&D3D_SVF_USED))return false;
+        if(!var||FAILED(var->GetDesc(&vd))||vd.Size!=64||vd.StartOffset%16||vd.StartOffset>desc.Size-64||(requireUsed&&!(vd.uFlags&D3D_SVF_USED)))return false;
         auto* type=var->GetType();D3D11_SHADER_TYPE_DESC td{};
         if(!type||FAILED(type->GetDesc(&td))||td.Type!=D3D_SVT_FLOAT||td.Rows!=4||td.Columns!=4||td.Elements||td.Members||
            (td.Class!=D3D_SVC_MATRIX_ROWS&&td.Class!=D3D_SVC_MATRIX_COLUMNS))return false;
         offset=vd.StartOffset;storage=td.Class==D3D_SVC_MATRIX_ROWS?2u:3u;return true;
     };
     CameraLayout proposed{};proposed.slot=bd.BindPoint;proposed.bytes=desc.Size;
+    // FC4's audited b0 layout, distinct from the legacy synthetic/FC5-like
+    // convention. A declared field may be uninitialized when not USED.
+    if(desc.Size==928&&bd.BindPoint==0){
+        UINT vpOff=0,vpStorage=0;
+        bool currentUsed=field("_ViewRotProjectionMatrix",vpOff,vpStorage)&&vpOff==704&&vpStorage==3;
+        bool viewProjUsed=field("_ViewProjectionMatrix",vpOff,vpStorage)&&vpOff==640&&vpStorage==3;
+        if(!currentUsed&&!viewProjUsed)return false;
+        if(!field("_ProjectionMatrix",proposed.offset,proposed.storage,false)||proposed.offset!=480||proposed.storage!=3)return false;
+        const char* exactNames[]{"_InvProjectionMatrix","_ViewRotProjectionMatrix","_ViewRotProjectionMatrix_Previous"};
+        constexpr UINT expected[]{352,704,768};
+        for(unsigned i=0;i<3;++i){
+            if(!field(exactNames[i],proposed.extraOffset[i],proposed.extraStorage[i],false)||proposed.extraOffset[i]!=expected[i]||proposed.extraStorage[i]!=3)return false;
+            UINT off=0,storage=0;if(field(exactNames[i],off,storage))proposed.usedMask|=1u<<(i+1);
+        }
+        UINT off=0,storage=0;if(field("_ProjectionMatrix",off,storage))proposed.usedMask|=1;
+        proposed.layoutKind=1;out=proposed;return true;
+    }
     if(!field("ProjectionMatrix",proposed.offset,proposed.storage))return false;
+    proposed.usedMask=1;
     const char* names[]{"InvProjectionMatrix","ViewRotProjectionMatrix","ViewRotProjectionMatrix_Previous"};
     for(unsigned i=0;i<3;++i){
         UINT off=0,storage=0;if(!field(names[i],off,storage))continue;
         auto overlaps=[&](UINT x){return off<x+64&&x<off+64;};
         if(overlaps(proposed.offset))return false;
         for(unsigned j=0;j<i;++j)if(proposed.extraStorage[j]&&overlaps(proposed.extraOffset[j]))return false;
-        proposed.extraOffset[i]=off;proposed.extraStorage[i]=storage;
+        proposed.extraOffset[i]=off;proposed.extraStorage[i]=storage;proposed.usedMask|=1u<<(i+1);
     }
     out=proposed;return true;
 }
@@ -104,7 +122,7 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     auto& sample=samples_[count_++];++inInterval_;
     auto& row=sample.row;std::memcpy(row.sha256,digest.data(),65);
     row.commandOrdinal=ordinal;row.interval=interval_;row.slot=layout.slot;row.offset=layout.offset;row.storage=layout.storage;
-    row.viewportCount=n;row.viewportIndex=index;
+    row.viewportCount=n;row.viewportIndex=index;row.layoutKind=layout.layoutKind;row.usedMask=layout.usedMask;
     row.bufferBytes=desc.ByteWidth;row.firstConstant=first;row.constantCount=range;row.state=FC4ConstantsFailed;
     std::memcpy(row.extraOffset,layout.extraOffset,sizeof(row.extraOffset));
     std::memcpy(row.extraStorage,layout.extraStorage,sizeof(row.extraStorage));
@@ -186,7 +204,7 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
         std::wstring dest(path);
         if(dest.size()<4||dest.size()>1000||dest[1]!=L':'||dest[2]!=L'\\')return E_INVALIDARG;
         dest+=L".camera.csv";poll();
-        std::string data="sha256,command_ordinal,interval,slot,offset,storage,buffer_bytes,first_constant,constant_count,state,viewport_x,viewport_y,viewport_w,viewport_h,min_depth,max_depth,words_hex,inv_offset,inv_storage,inv_words_hex,viewrot_offset,viewrot_storage,viewrot_words_hex,previous_offset,previous_storage,previous_words_hex,scene_consumer_ordinal,viewport_count,viewport_index\n";
+        std::string data="sha256,command_ordinal,interval,slot,offset,storage,buffer_bytes,first_constant,constant_count,state,viewport_x,viewport_y,viewport_w,viewport_h,min_depth,max_depth,words_hex,inv_offset,inv_storage,inv_words_hex,viewrot_offset,viewrot_storage,viewrot_words_hex,previous_offset,previous_storage,previous_words_hex,scene_consumer_ordinal,viewport_count,viewport_index,layout_kind,used_mask\n";
         for(UINT i=0;i<count_;++i){
             const auto& r=samples_[i].row;char line[512]{};
             int n=std::snprintf(line,sizeof(line),"%s,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,",
@@ -201,7 +219,7 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
                     char hex[9]{};std::snprintf(hex,sizeof(hex),"%08x",word);data+=hex;
                 }
             }
-            data+=',';data+=std::to_string(r.sceneConsumerOrdinal);data+=',';data+=std::to_string(r.viewportCount);data+=',';data+=std::to_string(r.viewportIndex);data+='\n';
+            data+=',';data+=std::to_string(r.sceneConsumerOrdinal);data+=',';data+=std::to_string(r.viewportCount);data+=',';data+=std::to_string(r.viewportIndex);data+=',';data+=std::to_string(r.layoutKind);data+=',';data+=std::to_string(r.usedMask);data+='\n';
         }
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());

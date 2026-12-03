@@ -15,6 +15,7 @@ spec.loader.exec_module(inspector)
 PROVIDERS = {"CViewportShaderParameterProvider"}
 EXACT = {"ProjectionMatrix", "InvProjectionMatrix", "ViewRotProjectionMatrix",
          "ViewRotProjectionMatrix_Previous"}
+EXACT |= {"_"+x for x in EXACT}
 # Additional names are leads only, not a claim about the engine.
 MATRIX_NAME = re.compile(r"projection|viewmatrix|worldtoview|viewtoworld|cameramatrix|clipto", re.I)
 MAX_ENTRY = 128*1024*1024
