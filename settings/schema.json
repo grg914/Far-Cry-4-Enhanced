@@ -17,7 +17,8 @@
       "quality_k",
       "quality_m",
       "balanced_k",
-      "performance_m"
+      "performance_m",
+      "dlaa_k"
     ],
     "label": "DLSS (projet)",
     "group": "Reconstruction"
@@ -241,5 +242,23 @@
     ],
     "label": "Golden Path - Vibrant Water",
     "group": "Modules (redemarrage)"
+  },
+  "ads_mode": {
+    "type": "enum",
+    "default": "preserve",
+    "values": [
+      "preserve",
+      "custom"
+    ],
+    "label": "Sensibilite ADS (projet, inactive)",
+    "group": "Commandes"
+  },
+  "ads_scale_pct": {
+    "type": "int",
+    "default": 100,
+    "min": 25,
+    "max": 200,
+    "label": "Multiplicateur visee ADS (%)",
+    "group": "Commandes"
   }
 }

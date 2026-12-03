@@ -14,6 +14,7 @@ PATTERNS = {
     "resolution_viewport": re.compile(r"resolution|viewport|renderscale|render_scale|subresolution|backbuffer|screen(size|width|height)|displaymode", re.I),
     "camera_projection": re.compile(r"camera|projection|pinhole|jitter|fieldofview|fov|viewmatrix|viewangle", re.I),
     "temporal_resources": re.compile(r"motionvector|velocitybuffer|depthbuffer|scenecolor|temporal|antialias|upscal|dlss", re.I),
+    "aim_input": re.compile(r"sensitiv|ironsight|aimdown|aiming|zoom|mouse|lookinput|look_input|lookscale|look_scale|inputaxis", re.I),
     "hud_composition": re.compile(r"hud|overlay|uiscale|screenui", re.I),
 }
 def analyze(raw):

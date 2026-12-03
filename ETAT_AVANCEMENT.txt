@@ -226,3 +226,6 @@ Trace discovery_trace opt-in par full_validation.py, indépendante de pass_trace
 
 ADDENDUM — DLAA K
 Utilisateur constate hausse FPS en AA off v0.46, sans chiffres. Mode wrapper 3 eDLAA preset K en adaptateur contrôlé : exact native extent, preuve sémantique et buffers distincts toujours requis ; handoff subresolution reste strict. Tests mock et géométrie, CI à vérifier. Ne pas interrompre campagne v0.46. ADS demandé, recherche séparée.
+
+ADDENDUM — préférence ADS et menu DLAA
+Préférence ADS preserve/custom 25–200% de la sensibilité ADS native (pas du hip-fire), inerte, analyse native dump aim_input ; piste Competent Weapons modifie ADS arme par arme, champ exact non vérifié. Voir docs/ads-sensitivity-plan.md. Choix dlaa_k ajouté au menu de configuration. CI à vérifier. Ne pas interrompre ni refaire la campagne v0.46 en cours. Anciennes archives expirées, éventuelle analyse d'assets après résultats. Aucune intégration en jeu ou activation prétendue.

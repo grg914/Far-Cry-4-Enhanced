@@ -21,12 +21,20 @@ class Tests(unittest.TestCase):
   for value in ('fps_overlay=yes','reflex=boost'):
    with self.subTest(value=value),self.assertRaises(ValueError):parse(value)
  def test_dlss_modes(self):
-  for mode in ('quality_k','quality_m','balanced_k','performance_m'):
+  for mode in ('quality_k','quality_m','balanced_k','performance_m','dlaa_k'):
    with self.subTest(mode=mode):
     p=plan(parse('upscaler='+mode))
     self.assertEqual(p['requested']['upscaler'],mode)
     self.assertEqual(p['runtime_effective']['upscaler'],'native')
     self.assertIn('upscaler',p['pending_engine_binding'])
+ def test_ads_request_only(self):
+  p=plan(parse('ads_mode=custom\nads_scale_pct=70'))
+  self.assertEqual(p['input']['ads_multiplier_request'],0.7)
+  self.assertFalse(p['input']['engine_application_verified'])
+  self.assertIn('ads_mode',p['pending_engine_binding'])
+  self.assertIsNone(plan(defaults())['input']['ads_multiplier_request'])
+  for setting in ('ads_scale_pct=24','ads_scale_pct=201','ads_mode=on'):
+   with self.assertRaises(ValueError):parse(setting)
  def test_quality_staging(self):
   from stage import ULTRA_FIELDS
   import json

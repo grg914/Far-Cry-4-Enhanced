@@ -14,6 +14,11 @@ class NativeDumpTests(unittest.TestCase):
         for raw in (b"C SetHudVisible\nL SetHudVisible\n", b"wrong", b"", b"C Bad\x00Name\n", b"x"*(MAX_BYTES+1)):
             with self.subTest(raw=raw[:32]), self.assertRaises(ValueError):
                 analyze(raw)
+    def test_ads_candidates_only(self):
+        a=analyze(b'C CAPI_Player.SetAimSensitivity\nL IsAiming\nC SetHudVisible\n')
+        self.assertEqual([x['name'] for x in a['candidate_groups']['aim_input']],['CAPI_Player.SetAimSensitivity','IsAiming'])
+        self.assertFalse(a['signatures_verified'])
+        self.assertFalse(a['activation_allowed'])
     def test_unusual_keys_not_callable(self):
         a = analyze(b"C CAPI_Player.GetPlayerFOV\nL table.with-hyphen\n")
         self.assertEqual(a["nonidentifier_rows_ignored"],1)

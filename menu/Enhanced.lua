@@ -2,7 +2,7 @@
 -- Requires separately trusted FC4Hook. Not the original options screen.
 local specs = {
   {key="fps_overlay", label="Compteur FPS (session diagnostic)", group="Affichage (redemarrage)", default="off", values={"off","on"}, min=0, max=0},
-  {key="upscaler", label="DLSS (projet)", group="Reconstruction", default="native", values={"native","quality_k","quality_m","balanced_k","performance_m"}, min=0, max=0},
+  {key="upscaler", label="DLSS (projet)", group="Reconstruction", default="native", values={"native","quality_k","quality_m","balanced_k","performance_m","dlaa_k"}, min=0, max=0},
   {key="reflex", label="NVIDIA Reflex (projet, inactif)", group="Latence", default="off", values={"off","on","on_boost"}, min=0, max=0},
   {key="hdr", label="HDR natif (projet)", group="HDR", default="off", values={"off","scrgb"}, min=0, max=0},
   {key="peak_nits", label="Pic lumineux (nits)", group="HDR", default=1000, values=nil, min=400, max=2000},
@@ -25,6 +25,8 @@ local specs = {
   {key="blood", label="Blood Size Splatter x3", group="Modules (redemarrage)", default="off", values={"off","on"}, min=0, max=0},
   {key="e3_lighting", label="Golden Path - E3 Lighting", group="Modules (redemarrage)", default="off", values={"off","on"}, min=0, max=0},
   {key="vibrant_water", label="Golden Path - Vibrant Water", group="Modules (redemarrage)", default="off", values={"off","on"}, min=0, max=0},
+  {key="ads_mode", label="Sensibilite ADS (projet, inactive)", group="Commandes", default="preserve", values={"preserve","custom"}, min=0, max=0},
+  {key="ads_scale_pct", label="Multiplicateur visee ADS (%)", group="Commandes", default=100, values=nil, min=25, max=200},
 }
 local path = "Enhanced.cfg"
 local state = {}
