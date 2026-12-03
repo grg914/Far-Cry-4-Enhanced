@@ -280,6 +280,30 @@ extern "C" HRESULT WINAPI FC4SlEvaluate(FC4SlHandle* h,ID3D11DeviceContext* ctx,
 extern "C" HRESULT WINAPI FC4SlEvaluateTo(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,ID3D11Texture2D* destination) noexcept {
     return evaluateFrame(h,ctx,in,destination,true);
 }
+extern "C" HRESULT WINAPI FC4SlEvaluateDuniaSnapshot(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,
+    const FC4SlDuniaViews* views,const FC4SlDuniaEvidence* evidence) noexcept {
+    if(!owner(h)||!h->session)return E_INVALIDARG;
+    auto reject=[&](HRESULT hr){h->session->invalidateHistory();return hr;};
+    if(h->executor&&h->executor->handoffPending())return HRESULT_FROM_WIN32(ERROR_BUSY);
+    if(!ctx||!in||!views||!evidence||!evidence->temporal||!evidence->convention||!evidence->camera||!evidence->frame||
+       in->constants||in->color||in->depth||in->motion||!in->safeBoundary||!in->semanticsVerified||
+       !in->resolutionSeparated||!in->hudSeparate||h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
+    UINT w=0,height=0;auto hr=presentationExtent(h->presentationIdentity,h->device.Get(),w,height);
+    if(FAILED(hr)||w!=h->width||height!=h->height)return reject(FAILED(hr)?hr:E_INVALIDARG);
+    try{
+        if(!h->executor){
+            auto e=std::make_unique<fc4::D3DFrameExecutor>();
+            hr=e->initialize(ctx,h->device.Get());if(FAILED(hr))return reject(hr);h->executor=std::move(e);
+        }
+        if(!h->executor->matches(ctx))return reject(E_INVALIDARG);
+        fc4::D3DFrame f{};f.output=in->output;f.exposure=in->exposure;f.index=in->index;
+        f.semanticsVerified=f.resolutionSeparated=f.hudSeparate=f.safeBoundary=true;
+        f.hdr=in->hdr!=FALSE;f.autoExposure=in->autoExposure!=FALSE;f.preExposure=in->preExposure;
+        fc4::D3DFrameViews source{views->color,views->depth,views->motion};
+        auto r=h->executor->renderDuniaSnapshot(*h->session,f,source,*evidence->temporal,*evidence->convention,*evidence->camera,*evidence->frame);
+        h->last=r.result;return r.outcome==fc4::Outcome::rendered?S_OK:E_FAIL;
+    }catch(...){return reject(E_FAIL);}
+}
 extern "C" HRESULT WINAPI FC4SlEvaluateDuniaTo(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,const FC4SlDuniaEvidence* evidence,ID3D11Texture2D* destination) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
     if(!evidence){h->session->invalidateHistory();return E_INVALIDARG;}

@@ -55,6 +55,19 @@ struct D3DHandoffRoute {
     UINT inputSlot{};
     bool routeVerified{},sameColorEncoding{};
 };
+// Actual typed base-mip views from the same verified engine frame.
+// Depth is the R32_FLOAT UAV produced by the audited non-MSAA pass.
+// No inference of role, color transfer or temporal convention from formats.
+struct D3DFrameViews {
+    ID3D11ShaderResourceView* color{};
+    ID3D11UnorderedAccessView* depth{};
+    ID3D11ShaderResourceView* motion{};
+};
+struct D3DInputSnapshot {
+    ComPtr<ID3D11Texture2D> color,depth,motion;
+    UINT width{},height{};
+    bool empty()const noexcept{return !color&&!depth&&!motion;}
+};
 class D3DFrameExecutor {
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext1> context_;
@@ -63,6 +76,7 @@ class D3DFrameExecutor {
     ComPtr<ID3D11Buffer> motionDecodeConstants_;
     ComPtr<ID3D11ComputeShader> depthDecodeShader_;
     ComPtr<ID3D11Buffer> depthDecodeConstants_;
+    D3DInputSnapshot inputs_;
     DWORD owner_{};
     bool active_{};
     struct Pending {
@@ -87,7 +101,15 @@ public:
     // destination; use only after success, and use mvecScale={1,1}.
     HRESULT normalizeMotion(ID3D11ShaderResourceView*,ID3D11Texture2D*,const MotionDecode&) noexcept;
     HRESULT projectDepth(ID3D11ShaderResourceView*,ID3D11Texture2D*,const DepthDecode&) noexcept;
+    // Copy actual typed views into private typed textures. No shader conversion,
+    // CPU readback or game writes. Out owns references and must initially be empty.
+    // The executor retains a reusable allocation; contents are overwritten next call.
+    HRESULT snapshotInputs(const D3DFrameViews&,UINT width,UINT height,D3DInputSnapshot& out) noexcept;
     Reply render(Session&,const D3DFrame&);
+    // Isolated output only, using real engine views and independently verified
+    // evidence. No publication, even on success. Caller must run native path.
+    Reply renderDuniaSnapshot(Session&,D3DFrame,const D3DFrameViews&,const DuniaTemporalRaw&,const DuniaConvention&,
+        const CameraTransforms&,const DuniaFrameEvidence&);
     // Optional controlled-host scene publication, same-size FP16 copy only.
     // Destination must be independently verified as safe before HUD, not a guessed game target.
     Reply renderTo(Session&,const D3DFrame&,ID3D11Texture2D* destination);

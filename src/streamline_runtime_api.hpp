@@ -109,6 +109,15 @@ struct FC4SlDuniaEvidence {
     const fc4::CameraTransforms* camera;
     const fc4::DuniaFrameEvidence* frame;
 };
+// Isolated evaluation from actual typed views on the caller's verified frame.
+// input.color/depth/motion/constants must be null. Output remains private;
+// never suppress native rendering based on this return value.
+struct FC4SlDuniaViews {
+    ID3D11ShaderResourceView* color;
+    ID3D11UnorderedAccessView* depth;
+    ID3D11ShaderResourceView* motion;
+};
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlEvaluateDuniaSnapshot(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*,const FC4SlDuniaViews*,const FC4SlDuniaEvidence*) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlEvaluateDuniaTo(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*,const FC4SlDuniaEvidence*,ID3D11Texture2D* sceneDestination) noexcept;
 // Deferred publication route: caller independently verifies shader, resources,
 // native execution, color encoding, and the pre-HUD boundary. Diagnostic

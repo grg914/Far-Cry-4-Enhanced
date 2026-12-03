@@ -1,0 +1,59 @@
+#include "d3d11_frame.hpp"
+#include <cassert>
+#include <cstring>
+#include <vector>
+using namespace fc4;
+static ComPtr<ID3D11Texture2D> make(ID3D11Device* d,DXGI_FORMAT fmt,UINT flags,UINT stride,UINT64 word,UINT w=128,UINT h=72){
+    D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;td.Format=fmt;td.BindFlags=flags;
+    std::vector<unsigned char> data(w*h*stride);
+    for(UINT i=0;i<w*h;++i)for(UINT j=0;j<stride;++j)data[i*stride+j]=static_cast<unsigned char>(word>>(8*j));
+    D3D11_SUBRESOURCE_DATA init{data.data(),w*stride,0};
+    ComPtr<ID3D11Texture2D> t;assert(SUCCEEDED(d->CreateTexture2D(&td,&init,t.GetAddressOf())));return t;
+}
+static ComPtr<ID3D11ShaderResourceView> srv(ID3D11Device* d,ID3D11Texture2D* t,DXGI_FORMAT fmt){
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd{};sd.Format=fmt;sd.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;sd.Texture2D.MipLevels=1;
+    ComPtr<ID3D11ShaderResourceView> v;assert(SUCCEEDED(d->CreateShaderResourceView(t,&sd,v.GetAddressOf())));return v;
+}
+static void verify(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* t,DXGI_FORMAT fmt,UINT stride,UINT64 word){
+    D3D11_TEXTURE2D_DESC td{};t->GetDesc(&td);assert(td.Format==fmt);td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;td.Usage=D3D11_USAGE_STAGING;
+    ComPtr<ID3D11Texture2D> read;assert(SUCCEEDED(d->CreateTexture2D(&td,nullptr,read.GetAddressOf())));
+    c->CopyResource(read.Get(),t);D3D11_MAPPED_SUBRESOURCE m{};assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)));
+    for(UINT y=0;y<td.Height;++y)for(UINT x=0;x<td.Width;++x)for(UINT j=0;j<stride;++j)
+        assert(static_cast<const unsigned char*>(m.pData)[y*m.RowPitch+x*stride+j]==static_cast<unsigned char>(word>>(8*j)));
+    c->Unmap(read.Get(),0);
+}
+int main(){
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
+    assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())));
+    constexpr UINT64 rgba=0x4000450038003400ull;constexpr UINT motion=0x3800b400,depth=0x3dcccccd;
+    auto col=make(d.Get(),DXGI_FORMAT_R16G16B16A16_TYPELESS,D3D11_BIND_SHADER_RESOURCE,8,rgba);
+    auto mov=make(d.Get(),DXGI_FORMAT_R16G16_TYPELESS,D3D11_BIND_SHADER_RESOURCE,4,motion);
+    auto dep=make(d.Get(),DXGI_FORMAT_R32_TYPELESS,D3D11_BIND_UNORDERED_ACCESS,4,depth);
+    auto cv=srv(d.Get(),col.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT);
+    auto mv=srv(d.Get(),mov.Get(),DXGI_FORMAT_R16G16_FLOAT);
+    D3D11_UNORDERED_ACCESS_VIEW_DESC ud{};ud.Format=DXGI_FORMAT_R32_FLOAT;ud.ViewDimension=D3D11_UAV_DIMENSION_TEXTURE2D;
+    ComPtr<ID3D11UnorderedAccessView> dv;assert(SUCCEEDED(d->CreateUnorderedAccessView(dep.Get(),&ud,dv.GetAddressOf())));
+    D3DFrameExecutor exec;assert(SUCCEEDED(exec.initialize(c.Get(),d.Get())));
+    D3DFrameViews views{cv.Get(),dv.Get(),mv.Get()};D3DInputSnapshot first;
+    auto* p=cv.Get();c->PSSetShaderResources(0,1,&p);
+    auto* u=dv.Get();c->CSSetUnorderedAccessViews(0,1,&u,nullptr);c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+    assert(FAILED(exec.snapshotInputs(views,130,72,first))&&first.empty());
+    auto invalid=views;auto integer=srv(d.Get(),mov.Get(),DXGI_FORMAT_R16G16_UINT);invalid.motion=integer.Get();
+    assert(FAILED(exec.snapshotInputs(invalid,128,72,first))&&first.empty());
+    assert(SUCCEEDED(exec.snapshotInputs(views,128,72,first)));
+    ComPtr<ID3D11ShaderResourceView> restored;c->PSGetShaderResources(0,1,restored.GetAddressOf());
+    ComPtr<ID3D11UnorderedAccessView> restoredU;c->CSGetUnorderedAccessViews(0,1,restoredU.GetAddressOf());
+    D3D11_PRIMITIVE_TOPOLOGY top{};c->IAGetPrimitiveTopology(&top);
+    assert(restored.Get()==p&&restoredU.Get()==u&&top==D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+    assert(first.color.Get()!=col.Get()&&first.depth.Get()!=dep.Get()&&first.motion.Get()!=mov.Get());
+    c->ClearState();verify(d.Get(),c.Get(),first.color.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,8,rgba);
+    verify(d.Get(),c.Get(),first.motion.Get(),DXGI_FORMAT_R16G16_FLOAT,4,motion);
+    verify(d.Get(),c.Get(),first.depth.Get(),DXGI_FORMAT_R32_FLOAT,4,depth);
+    assert(FAILED(exec.snapshotInputs(views,128,72,first)));
+    D3DInputSnapshot next;assert(SUCCEEDED(exec.snapshotInputs(views,128,72,next)));
+    assert(next.color.Get()==first.color.Get()&&next.motion.Get()==first.motion.Get()&&next.depth.Get()==first.depth.Get());
+    // Predication must not silently skip the snapshot copy.
+    D3D11_QUERY_DESC q{D3D11_QUERY_OCCLUSION_PREDICATE,0};ComPtr<ID3D11Predicate> pred;
+    assert(SUCCEEDED(d->CreatePredicate(&q,pred.GetAddressOf())));c->SetPredication(pred.Get(),TRUE);
+    D3DInputSnapshot rejected;assert(FAILED(exec.snapshotInputs(views,128,72,rejected))&&rejected.empty());c->ClearState();
+}

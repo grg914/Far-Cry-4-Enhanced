@@ -252,6 +252,78 @@ Reply D3DFrameExecutor::renderTo(Session& session,const D3DFrame& f,ID3D11Textur
     if(!destination){session.invalidateHistory();return {Outcome::invalid_resources,sl::Result::eErrorInvalidParameter,"missing scene destination"};}
     return renderImpl(session,f,destination);
 }
+namespace {
+bool snapshotSource(ID3D11View* v,ID3D11Device* device,UINT w,UINT h,DXGI_FORMAT typed,DXGI_FORMAT typeless,ComPtr<ID3D11Texture2D>& t) noexcept {
+    if(!v)return false;
+    ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());
+    if(!r||FAILED(r.As(&t)))return false;
+    D3D11_TEXTURE2D_DESC d{};t->GetDesc(&d);
+    if(d.Width!=w||d.Height!=h||d.MipLevels!=1||d.ArraySize!=1||d.SampleDesc.Count!=1||d.SampleDesc.Quality||
+       d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags||d.MiscFlags||(d.Format!=typed&&d.Format!=typeless))return false;
+    ComPtr<ID3D11Device> owner;t->GetDevice(owner.GetAddressOf());
+    ComPtr<IDXGIResource> dx;DXGI_USAGE usage=0;
+    return sameObject(owner.Get(),device)&&SUCCEEDED(t.As(&dx))&&SUCCEEDED(dx->GetUsage(&usage))&&!(usage&DXGI_USAGE_BACK_BUFFER);
+}
+bool typedSrv(ID3D11ShaderResourceView* v,DXGI_FORMAT fmt) noexcept {
+    if(!v)return false;D3D11_SHADER_RESOURCE_VIEW_DESC d{};v->GetDesc(&d);
+    return d.Format==fmt&&d.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D&&!d.Texture2D.MostDetailedMip&&d.Texture2D.MipLevels==1;
+}
+}
+HRESULT D3DFrameExecutor::snapshotInputs(const D3DFrameViews& views,UINT w,UINT h,D3DInputSnapshot& out) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
+    if(!out.empty()||out.width||out.height||w<64||h<36||w>16384||h>16384||!views.depth||
+       !typedSrv(views.color,DXGI_FORMAT_R16G16B16A16_FLOAT)||!typedSrv(views.motion,DXGI_FORMAT_R16G16_FLOAT))return E_INVALIDARG;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC u{};views.depth->GetDesc(&u);
+    if(u.Format!=DXGI_FORMAT_R32_FLOAT||u.ViewDimension!=D3D11_UAV_DIMENSION_TEXTURE2D||u.Texture2D.MipSlice)return E_INVALIDARG;
+    D3DInputSnapshot source;
+    if(!snapshotSource(views.color,device_.Get(),w,h,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_TYPELESS,source.color)||
+       !snapshotSource(views.depth,device_.Get(),w,h,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_TYPELESS,source.depth)||
+       !snapshotSource(views.motion,device_.Get(),w,h,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16_TYPELESS,source.motion))return E_INVALIDARG;
+    ID3D11Texture2D* sources[]{source.color.Get(),source.depth.Get(),source.motion.Get()};
+    for(unsigned i=0;i<3;++i)for(unsigned j=i+1;j<3;++j)if(sameObject(sources[i],sources[j]))return E_INVALIDARG;
+    // No predicated copy. Stream-output state and active queries remain the
+    // caller's safe-boundary responsibility; do not infer that from descriptors.
+    ComPtr<ID3D11Predicate> predicate;BOOL value{};context_->GetPredication(predicate.GetAddressOf(),&value);
+    if(predicate)return E_INVALIDARG;
+    auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    if(inputs_.width!=w||inputs_.height!=h){
+        D3DInputSnapshot next;next.width=w;next.height=h;
+        D3D11_TEXTURE2D_DESC d{};d.Width=w;d.Height=h;d.MipLevels=d.ArraySize=d.SampleDesc.Count=1;
+        d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        d.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        hr=device_->CreateTexture2D(&d,nullptr,next.color.GetAddressOf());if(FAILED(hr))return hr;
+        d.Format=DXGI_FORMAT_R32_FLOAT;
+        hr=device_->CreateTexture2D(&d,nullptr,next.depth.GetAddressOf());if(FAILED(hr))return hr;
+        d.Format=DXGI_FORMAT_R16G16_FLOAT;
+        hr=device_->CreateTexture2D(&d,nullptr,next.motion.GetAddressOf());if(FAILED(hr))return hr;
+        inputs_=std::move(next);
+    }
+    ID3D11Texture2D* targets[]{inputs_.color.Get(),inputs_.depth.Get(),inputs_.motion.Get()};
+    for(auto* a:sources)for(auto* b:targets)if(sameObject(a,b))return E_INVALIDARG;
+    if(!save())return E_UNEXPECTED;
+    for(unsigned i=0;i<3;++i)context_->CopyResource(targets[i],sources[i]);
+    restore();
+    hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    out=inputs_;return S_OK;
+}
+Reply D3DFrameExecutor::renderDuniaSnapshot(Session& session,D3DFrame f,const D3DFrameViews& views,
+    const DuniaTemporalRaw& raw,const DuniaConvention& convention,const CameraTransforms& camera,const DuniaFrameEvidence& evidence){
+    auto assembled=assembleDunia(session,f,raw,convention,camera,evidence);
+    if(assembled.outcome!=Outcome::ready)return assembled;
+    auto reject=[&](const char* stage){session.invalidateHistory();return Reply{Outcome::invalid_resources,sl::Result::eErrorInvalidParameter,stage};};
+    if(f.color||f.depth||f.motion)return reject("snapshot requires views only");
+    // Output must be distinct from all original engine inputs, not merely
+    // from the copies that will be tagged to the SDK.
+    for(ID3D11View* view:{static_cast<ID3D11View*>(views.color),static_cast<ID3D11View*>(views.depth),static_cast<ID3D11View*>(views.motion)}){
+        if(!view)return reject("missing input view");
+        ComPtr<ID3D11Resource> res;view->GetResource(res.GetAddressOf());
+        if(sameObject(res.Get(),f.output)||sameObject(res.Get(),f.exposure))return reject("engine resource alias");
+    }
+    D3DInputSnapshot snapshot;
+    if(FAILED(snapshotInputs(views,evidence.renderWidth,evidence.renderHeight,snapshot)))return reject("snapshot input views");
+    f.color=snapshot.color.Get();f.depth=snapshot.depth.Get();f.motion=snapshot.motion.Get();
+    return renderImpl(session,f,nullptr);
+}
 Reply D3DFrameExecutor::renderDuniaTo(Session& session,D3DFrame f,const DuniaTemporalRaw& raw,const DuniaConvention& convention,
     const CameraTransforms& camera,const DuniaFrameEvidence& evidence,ID3D11Texture2D* destination) {
     auto assembled=assembleDunia(session,f,raw,convention,camera,evidence);
