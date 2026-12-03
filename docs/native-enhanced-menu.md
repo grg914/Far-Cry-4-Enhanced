@@ -228,3 +228,16 @@ in four inspected patch code movies. Native receiver still needs evidence.
 The PE inventory now includes additional provider/navigation anchors,
 string-boundary/termination evidence and co-reference candidates in exception
 ranges; schema 2. Grouping remains heuristic, not disassembly or a hook address.
+
+## Original FC64 static report (schema 2)
+User report matches the audited binary SHA-256. Zero hits across 29 anchors,
+zero co-reference candidates, 238156 nonoverlapping PE exception ranges.
+The original search covered only 1,237,504 bytes in three non-executable
+sections of 44,515,840 file-backed bytes; executable .UBX2 was excluded.
+See audit/native-ui-receiver-original-evidence.json. This is a scoped
+negative result, not evidence of encryption, absence of a receiver, or an ABI.
+Schema 3 reports coverage explicitly. Optional --all-sections scans raw bytes
+in all file-backed sections, including executable ranges; never loads or
+unpacks the binary. Even an executable-section hit remains a heuristic.
+No hook address is accepted solely on this evidence. FC4Hook's documented
+F8 overlay is not an acceptable substitute for original Options > Enhanced.

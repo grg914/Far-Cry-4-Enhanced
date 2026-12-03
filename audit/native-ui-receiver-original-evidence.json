@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "source": "User-provided FC4-native-ui-receiver.json, schema 2; private local static analysis",
+  "binary_sha256": "0c5ddf37657cd82afbb46f418616d38fea5a8014fc61c40ee18cc8c9677d44c2",
+  "matches_known_fc64": true,
+  "sections": [
+    {
+      "name": ".UBX1",
+      "rva": 74506240,
+      "offset": 1024,
+      "size": 1024,
+      "executable": false
+    },
+    {
+      "name": ".UBX2",
+      "rva": 74510336,
+      "offset": 2048,
+      "size": 43278336,
+      "executable": true
+    },
+    {
+      "name": ".rsrc",
+      "rva": 117788672,
+      "offset": 43280384,
+      "size": 1235968,
+      "executable": false
+    },
+    {
+      "name": ".reloc",
+      "rva": 119205888,
+      "offset": 44516352,
+      "size": 512,
+      "executable": false
+    }
+  ],
+  "exception_ranges": 238156,
+  "exception_ranges_nonoverlap": true,
+  "anchor_count": 29,
+  "hit_count": 0,
+  "co_reference_count": 0,
+  "hit_limits_reached": [],
+  "anchor_search_bytes": 1237504,
+  "mapped_file_bytes": 44515840,
+  "scope": "non-executable file-backed sections only",
+  "native_binding_verified": false,
+  "deployment_allowed": false,
+  "interpretation": "Negative result limited to searched sections. No conclusion about packing, encryption, absence of a receiver, callable address, or dynamic data. Expanded on-disk scan is available, not an unpacker."
+}

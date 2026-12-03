@@ -71,19 +71,24 @@ def pe_layout(data):
     nonoverlap=all(a[1]<=b[0] for a,b in zip(functions,functions[1:]))
     return sections,functions if nonoverlap else [],nonoverlap
 
-def inventory(data):
+def inventory(data,all_sections=False):
     if len(data)>MAX_FILE:raise ValueError("oversized binary")
     digest=hashlib.sha256(data).hexdigest()
     sections,functions,nonoverlap=pe_layout(data)
     starts=[x[0] for x in functions]
     hits=[];targets={};truncated=[]
+    scanned=[s for s in sections if all_sections or not s["executable"]]
+    coverage={"scope":"all_file_backed_sections" if all_sections else "non_executable_file_backed_sections",
+              "file_bytes":len(data),"mapped_file_bytes":sum(s["size"] for s in sections),
+              "anchor_search_bytes":sum(s["size"] for s in scanned),
+              "anchor_search_sections":[s["name"] for s in scanned]}
     for term in ANCHORS:
         for enc in ("ascii","utf-16le"):
             needle=term.encode(enc)
             count=0
-            for s in sections:
-                # Scan data sections only; executable strings not asserted.
-                if s["executable"]:continue
+            for s in scanned:
+                # Raw strings in executable ranges are candidates only.
+                # No unpacking or memory acquisition is performed.
                 start=s["offset"];end=start+s["size"];pos=start
                 while True:
                     pos=data.find(needle,pos,end)
@@ -103,7 +108,7 @@ def inventory(data):
                     terminated=right+width<=end and data[right:right+width]==bytes(width)
                     row={"term":term,"encoding":enc,"rva":rva,"section":s["name"],
                          "nul_terminated":terminated,"identifier_boundary":not identifier_at(left) and not identifier_at(right),
-                         "references":[]}
+                         "in_executable_section":s["executable"],"references":[]}
                     hits.append(row);targets.setdefault(rva,[]).append(row);count+=1
                 if count>=MAX_HITS:break
     if targets:
@@ -137,12 +142,15 @@ def inventory(data):
     grouped=[{"exception_range":g["exception_range"],"terms":sorted(g["terms"]),"reference_rvas":sorted(g["reference_rvas"])}
              for g in groups.values() if len(g["terms"])>=2]
     grouped.sort(key=lambda g:(-len(g["terms"]),g["exception_range"][0]))
-    return {"schema":2,"binary_sha256":digest,"matches_known_fc64":digest==REQUIRED["fc64.dll"],
+    return {"schema":3,"binary_sha256":digest,"matches_known_fc64":digest==REQUIRED["fc64.dll"],
+            "coverage":coverage,
             "co_reference_candidates":grouped,
             "sections":sections,"exception_ranges":len(functions),"exception_ranges_nonoverlap":nonoverlap,
             "anchors":list(ANCHORS),"hits":hits,"hit_limits_reached":truncated,
             "native_binding_verified":False,"deployment_allowed":False,
-            "limitations":["case-sensitive substring candidates in file-backed non-executable sections only",
+            "limitations":["case-sensitive raw substring candidates only; search scope in coverage",
+                "virtual-only regions and dynamically initialized data are not scanned",
+                "executable-section strings may be coincidental byte patterns",
                 "RIP-relative byte patterns may be unaligned or non-instructions; indirect/hashed references not covered",
                 "exception ranges do not prove callable signature or semantic role","no native ABI or callback ownership proof"]}
 
@@ -150,12 +158,13 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("binary",type=Path)
     p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--all-sections",action="store_true",help="search anchors in every file-backed PE section, including executable sections")
     a=p.parse_args()
     try:
         if a.binary.name.lower()!="fc64.dll" or a.binary.is_symlink() or not a.binary.is_file():
             raise ValueError("supply original local FC64.dll")
         with a.binary.open("rb") as f:data=f.read(MAX_FILE+1)
-        report=inventory(data)
+        report=inventory(data,a.all_sections)
         with a.output.open("x",encoding="utf-8") as f:json.dump(report,f,indent=2)
         print("Candidates:",len(report["hits"]),"references:",sum(len(x["references"]) for x in report["hits"]))
         print("Private report:",a.output)

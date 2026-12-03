@@ -37,6 +37,23 @@ class ReceiverTests(unittest.TestCase):
         a=next(x for x in report["hits"] if x["term"]=="DataOptions")
         self.assertFalse(a["identifier_boundary"])
         self.assertEqual(report["co_reference_candidates"],[])
+    def test_expanded_scope(self):
+        d=bytearray(fixture())
+        d[0x420:0x42c]=bytes(12)
+        d[0x280:0x28c]=b"DataOptions\0"
+        struct.pack_into("<i",d,0x213,0x1080-0x1017)
+        base=inventory(d)
+        self.assertFalse(any(x["term"]=="DataOptions" for x in base["hits"]))
+        self.assertEqual(base["coverage"]["anchor_search_bytes"],0x400)
+        expanded=inventory(d,all_sections=True)
+        self.assertEqual(expanded["schema"],3)
+        self.assertEqual(expanded["coverage"]["anchor_search_bytes"],0x600)
+        self.assertEqual(expanded["coverage"]["mapped_file_bytes"],0x600)
+        a=next(x for x in expanded["hits"] if x["term"]=="DataOptions")
+        self.assertTrue(a["in_executable_section"])
+        self.assertEqual(a["rva"],0x1080)
+        self.assertEqual(a["references"][0]["rva"],0x1010)
+        self.assertFalse(expanded["native_binding_verified"])
     def test_invalid_layout(self):
         d=bytearray(fixture());struct.pack_into("<I",d,0x98+240+40+12,0x1000)
         with self.assertRaisesRegex(ValueError,"overlapping"):pe_layout(d)
