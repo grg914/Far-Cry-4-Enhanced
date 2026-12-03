@@ -40,12 +40,8 @@ Do not use older kits for this option.
 L'utilisateur a transmis fc4-validation-8b1a22155921405e8ff2f9872175ca41.zip
 (86 140 octets) et Capture d'écran 2026-12-03 080157.webp. La capture montre
 une portion d'image valide et l'étirement persistant des pixels de bord vers
-la droite et le bas. Le rendu est visiblement incorrect. Le ZIP n'a pas pu
-être ouvert : Python et conteneur ClientError, Files ne sait pas lire son
-contenu. Ne pas inventer les statistiques, le mode actif, le succès de la
-restauration ni la cause. Il faut récupérer summary.json et report.json,
-report.json.active.json, report.json.camera.csv et autres sidecars présents,
-extraits localement du même ZIP, sans relancer le jeu ni partager le backup.
+la droite et le bas. Le rendu est visiblement incorrect. Le ZIP reste illisible directement; les rapports extraits ont été reçus et
+analysés (voir dernière section et audit/dunia-v055-focused.json).
 La commande v0.55 demandait AA off et root subresolution 2/3, sans option
 --spatial-preview. Le root subresolution est une hypothèse importante :
 le screenshot évoque un sampling hors du domaine valide avec clamp.
@@ -113,3 +109,6 @@ projection identical to v0.53 (vertical 39.43 deg); no absolute jitter or
 raster proof. No DLSS activation. Keep root quarantine; do not repeat v0.55.
 Next investigate final native blit viewport/UV and sampler on original code
 or offline capture evidence; exact cause remains unknown. No new test requested.
+
+CI179 validée 5/5. Nouvelle observation read-only final_blit_state, voir
+ docs/subresolution-experiment.md; pas de nouvelle capture demandée.

@@ -2,6 +2,7 @@
 #include "native_hooks.hpp"
 #include "sampled_view.hpp"
 #include <array>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,7 +19,13 @@ class PassTrace {
     using Texture=Microsoft::WRL::ComPtr<ID3D11Texture2D>;
 public:
     struct Binding {UINT id{},slot{};FC4TargetInfo desc{};};
-    struct Event {UINT segment{};UINT64 ordinal{};bool compute{};UINT backbufferMask{},viewportCount{};std::array<char,65> sha{};std::array<Binding,16> inputs{};std::array<Binding,8> outputs{};};
+    struct RasterSnapshot {
+        bool present{},scissorEnabled{},samplerBound{},geometryShaderBound{};
+        UINT topology{},viewportCount{},scissorCount{},filter{},addressU{},addressV{},addressW{};
+        std::array<std::array<UINT,6>,16> viewports{};
+        std::array<D3D11_RECT,16> scissors{};
+    };
+    struct Event {RasterSnapshot raster{};UINT segment{};UINT64 ordinal{};bool compute{};UINT backbufferMask{},viewportCount{};std::array<char,65> sha{};std::array<Binding,16> inputs{};std::array<Binding,8> outputs{};};
     static constexpr unsigned maxEvents=96,maxIds=128,maxSegments=3;
     struct Declaration {std::array<char,97> name{};UINT type{},slot{},count{},dimension{},returnType{};};
     struct Layout {std::array<char,65> sha{};bool compute{},available{},truncated{};UINT count{};std::array<Declaration,64> bindings{};};
@@ -107,6 +114,27 @@ public:
                 if(backbuffer){Resource res;v->GetResource(res.GetAddressOf());Unknown id;if(res&&SUCCEEDED(res.As(&id))&&id.Get()==backbuffer.Get())e.backbufferMask|=1u<<i;}
                 if((d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!d.Texture2D.MipSlice)||d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)e.outputs[i]=output(v.Get(),i,d.Format);
             }
+            // Exact audited native final blit only; not the same shader's
+            // internal copies. Read pipeline bindings without changing state.
+            if(e.backbufferMask==1&&std::string_view(sha.data(),64)=="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d"){
+                auto& r=e.raster;
+                D3D11_VIEWPORT vps[16]{};UINT n=16;c->RSGetViewports(&n,vps);
+                UINT sc=16;c->RSGetScissorRects(&sc,r.scissors.data());
+                if(n<=16&&sc<=16&&n==e.viewportCount){
+                    r.present=true;r.viewportCount=n;r.scissorCount=sc;
+                    for(UINT i=0;i<n;++i){
+                        const float values[]{vps[i].TopLeftX,vps[i].TopLeftY,vps[i].Width,vps[i].Height,vps[i].MinDepth,vps[i].MaxDepth};
+                        static_assert(sizeof(values)==6*sizeof(UINT));
+                        std::memcpy(r.viewports[i].data(),values,sizeof(values));
+                    }
+                    Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster;c->RSGetState(raster.GetAddressOf());
+                    if(raster){D3D11_RASTERIZER_DESC desc{};raster->GetDesc(&desc);r.scissorEnabled=desc.ScissorEnable!=FALSE;}
+                    Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler;c->PSGetSamplers(0,1,sampler.GetAddressOf());
+                    if(sampler){D3D11_SAMPLER_DESC desc{};sampler->GetDesc(&desc);r.samplerBound=true;r.filter=desc.Filter;r.addressU=desc.AddressU;r.addressV=desc.AddressV;r.addressW=desc.AddressW;}
+                    D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);r.topology=topology;
+                    Microsoft::WRL::ComPtr<ID3D11GeometryShader> gs;c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);r.geometryShaderBound=!!gs;
+                }
+            }
         }
     }
     std::string json()const {
@@ -119,7 +147,18 @@ public:
         };
         for(unsigned i=0;i<count_;++i){const auto& e=events_[i];if(i)s+=',';
             s+="{\"segment\":"+std::to_string(e.segment)+",\"ordinal\":"+std::to_string(e.ordinal)+",\"stage\":\""+(e.compute?"compute":"pixel")+"\",\"sha256\":\""+std::string(e.sha.data())+"\",\"inputs\":";
-            views(e.inputs);s+=",\"outputs\":";views(e.outputs);s+=",\"backbuffer_rtv_mask\":"+std::to_string(e.backbufferMask)+",\"viewport_count\":"+std::to_string(e.viewportCount)+"}";
+            views(e.inputs);s+=",\"outputs\":";views(e.outputs);s+=",\"backbuffer_rtv_mask\":"+std::to_string(e.backbufferMask)+",\"viewport_count\":"+std::to_string(e.viewportCount);
+            const auto& r=e.raster;
+            if(r.present){
+                s+=",\"final_blit_state\":{\"viewport_words\":[";
+                for(UINT j=0;j<r.viewportCount;++j){if(j)s+=',';s+='[';for(UINT k=0;k<6;++k){if(k)s+=',';s+=std::to_string(r.viewports[j][k]);}s+=']';}
+                s+="],\"scissors\":[";
+                for(UINT j=0;j<r.scissorCount;++j){if(j)s+=',';const auto& q=r.scissors[j];s+="["+std::to_string(q.left)+","+std::to_string(q.top)+","+std::to_string(q.right)+","+std::to_string(q.bottom)+"]";}
+                s+="],\"scissor_enabled\":"+std::string(r.scissorEnabled?"true":"false")+",\"sampler0\":";
+                if(r.samplerBound)s+="["+std::to_string(r.filter)+","+std::to_string(r.addressU)+","+std::to_string(r.addressV)+","+std::to_string(r.addressW)+"]";else s+="null";
+                s+=",\"topology\":"+std::to_string(r.topology)+",\"geometry_shader_bound\":"+std::string(r.geometryShaderBound?"true":"false")+"}";
+            }
+            s+='}';
         }s+="],\"layouts\":[";
         for(unsigned i=0;i<layoutCount_;++i){const auto& row=layouts_[i];if(i)s+=',';
             s+="{\"sha256\":\""+std::string(row.sha.data())+"\",\"stage\":\""+(row.compute?"compute":"pixel")+"\",\"available\":"+(row.available?"true":"false")+",\"truncated\":"+(row.truncated?"true":"false")+",\"bindings\":[";

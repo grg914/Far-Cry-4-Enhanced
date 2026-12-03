@@ -30,3 +30,17 @@ A real v0.55 session produced persistent edge streaking. See the incident in
 Le lanceur commun efface également la variable SPATIAL_PREVIEW héritée;
 seule une demande explicite de campagne focused, soumise à la quarantaine,
 peut la transmettre. Aucun nouveau test réel recommandé.
+
+## Exact native final-blit bound raster state (after CI179)
+The recovered v0.55 late trace has three adjacent compose/copy pairs, each
+with the same trace-local SDR resource and exact backbuffer mask, but only
+viewport_count=5. The final-blit state is now captured for the exact copy
+shader and backbuffer mask 1 only: all bound viewport float words, scissor
+rectangles and enable, PS sampler0 filter/address modes, IA topology and GS
+presence. No GPU readback, draw replacement, shader injection or state
+mutation; no swapchain buffer retained by the registry. Existing JSON schema
+remains backward compatible; optional metadata validated by offline analyzer.
+WARP exercises two viewports, scissor and clamp sampler, verifies capture
+without changing viewport count, and excludes internal copies. This is bound
+state only: no effective viewport selection, vertex UVs, actual raster coverage
+or cause verified. No new game test; root quarantine remains in force.

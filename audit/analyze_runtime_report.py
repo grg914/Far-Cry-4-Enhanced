@@ -462,6 +462,37 @@ def analyze_compute_inventory(path, analysis):
             "submitted_shaders":sorted((v for v in by_digest.values() if v["dispatches"]),key=lambda v:(-v["dispatches"],v["sha256"])),
             "producer_links":linked,"inventory_completeness_verified":False,"activation_allowed":False}
 
+def final_blit_state(event):
+    """Decode optional exact-native-blit binding state; never infer raster UVs."""
+    if "final_blit_state" not in event:return None
+    r=event["final_blit_state"]
+    if (event.get("stage")!="pixel" or event.get("sha256")!="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d"
+        or event.get("backbuffer_rtv_mask")!=1 or not isinstance(r,dict)
+        or set(r)!={"viewport_words","scissors","scissor_enabled","sampler0","topology","geometry_shader_bound"}):
+        raise ValueError("invalid final blit state provenance")
+    def uint(x):return type(x) is int and 0<=x<=0xffffffff
+    vp=r["viewport_words"];sc=r["scissors"];sampler=r["sampler0"]
+    if (not isinstance(vp,list) or len(vp)!=event.get("viewport_count") or len(vp)>16
+        or not isinstance(sc,list) or len(sc)>16 or type(r["scissor_enabled"]) is not bool
+        or type(r["geometry_shader_bound"]) is not bool or not uint(r["topology"])
+        or (sampler is not None and (not isinstance(sampler,list) or len(sampler)!=4
+            or not all(uint(x) for x in sampler) or any(not 1<=x<=5 for x in sampler[1:])))):
+        raise ValueError("invalid final blit state")
+    decoded=[]
+    for v in vp:
+        if not isinstance(v,list) or len(v)!=6 or not all(uint(x) for x in v):
+            raise ValueError("invalid viewport words")
+        values=list(struct.unpack("<6f",struct.pack("<6I",*v)))
+        if not all(math.isfinite(x) for x in values) or min(values[2:4])<0 or not 0<=values[4]<=values[5]<=1:
+            raise ValueError("invalid viewport geometry")
+        decoded.append(values)
+    for v in sc:
+        if not isinstance(v,list) or len(v)!=4 or any(type(x) is not int or not -2**31<=x<2**31 for x in v):
+            raise ValueError("invalid scissor rectangle")
+    return {"viewports":decoded,"scissors":sc,"scissor_enabled":r["scissor_enabled"],
+            "sampler0":sampler,"topology":r["topology"],"geometry_shader_bound":r["geometry_shader_bound"],
+            "uv_verified":False,"viewport_selection_verified":False,"raster_coverage_verified":False,"activation_allowed":False}
+
 def analyze_pass_trace(path,key='pass_trace'):
     """Only same-segment view identity; selected submissions, not actual reads/writes."""
     if not path.is_file():return None
@@ -502,6 +533,7 @@ def analyze_pass_trace(path,key='pass_trace'):
         mask=e.get("backbuffer_rtv_mask",0);vp=e.get("viewport_count",0)
         if type(mask) is not int or not 0<=mask<=255 or type(vp) is not int or not 0<=vp<=16 or (stage=="compute" and (mask or vp)):raise ValueError("invalid trace presentation metadata")
         inputs=views("inputs",16);outputs=views("outputs",8)
+        final_blit_state(e)
         for v in inputs:
             for prev,slot in prior.get(v[1],[]):
                 link_count+=1
@@ -509,6 +541,10 @@ def analyze_pass_trace(path,key='pass_trace'):
                 links.append({"segment":seg,"resource_id":v[1],"producer_sha256":prev["sha256"],"producer_stage":prev["stage"],"producer_ordinal":prev["ordinal"],"output_slot":slot,"consumer_sha256":sha,"consumer_stage":stage,"consumer_ordinal":order,"input_slot":v[0],"descriptor":v[2:],"actual_access_verified":False,"last_writer_verified":False})
         for v in outputs:prior.setdefault(v[1],[]).append((e,v[0]))
     backbuffer_draws=[{"segment":e["segment"],"ordinal":e["ordinal"],"sha256":e["sha256"],"rtv_mask":e["backbuffer_rtv_mask"],"viewport_count":e.get("viewport_count",0),"inputs":e["inputs"]} for e in events if e.get("backbuffer_rtv_mask",0)]
+    for row in backbuffer_draws:
+        e=next(e for e in events if e["ordinal"]==row["ordinal"])
+        state=final_blit_state(e)
+        if state is not None:row["final_blit_state"]=state
     return {"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
 
 MOTION_MATRIX_DIGEST="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7"

@@ -1,5 +1,8 @@
 #include "spatial_preview.hpp"
+#include "pass_trace.hpp"
+#include <cstring>
 #include <vector>
+#include <memory>
 using Microsoft::WRL::ComPtr;
 int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> a;ComPtr<IDXGIFactory> f;
@@ -32,6 +35,32 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     D3D11_DEPTH_STENCIL_DESC state{};state.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;state.DepthFunc=D3D11_COMPARISON_ALWAYS;
     if(FAILED(d->CreateTexture2D(&dd,nullptr,ds.GetAddressOf()))||FAILED(d->CreateDepthStencilView(ds.Get(),nullptr,dsv.GetAddressOf()))||FAILED(d->CreateDepthStencilState(&state,disabled.GetAddressOf())))return 18;
     c->OMSetRenderTargets(1,&rt,dsv.Get());c->OMSetDepthStencilState(disabled.Get(),0);
+    // Inspect the real pipeline state with a synthetic exact identity, not
+    // the game shader. No draw, no state mutation, no retained backbuffer.
+    {
+        auto trace=std::make_unique<fc4native::PassTrace>();
+        std::array<char,65> digest{};std::memcpy(digest.data(),fc4native::SpatialPreview::blit.data(),64);
+        D3D11_VIEWPORT vps[]{vp,{0,0,192,108,0,1}};c->RSSetViewports(2,vps);
+        D3D11_RECT rect{1,2,190,106};c->RSSetScissorRects(1,&rect);
+        D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.ScissorEnable=TRUE;rd.DepthClipEnable=TRUE;
+        ComPtr<ID3D11RasterizerState> rs;if(FAILED(d->CreateRasterizerState(&rd,rs.GetAddressOf())))return 19;
+        c->RSSetState(rs.Get());
+        D3D11_SAMPLER_DESC ss{};ss.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;ss.AddressU=ss.AddressV=ss.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;ss.MaxAnisotropy=1;ss.ComparisonFunc=D3D11_COMPARISON_NEVER;ss.MaxLOD=D3D11_FLOAT32_MAX;
+        ComPtr<ID3D11SamplerState> sampler;if(FAILED(d->CreateSamplerState(&ss,sampler.GetAddressOf())))return 20;
+        auto* samplerPtr=sampler.Get();c->PSSetSamplers(0,1,&samplerPtr);
+        trace->capture(c,digest,31,false,true,chain.Get());
+        if(trace->count()!=1)return 21;
+        const auto& e=trace->event(0);const auto& r=e.raster;
+        float width=0;std::memcpy(&width,&r.viewports[1][2],sizeof(width));
+        if(e.backbufferMask!=1||!r.present||r.viewportCount!=2||width!=192||r.scissorCount!=1||r.scissors[0].right!=190||!r.scissorEnabled||
+           !r.samplerBound||r.addressU!=D3D11_TEXTURE_ADDRESS_CLAMP||r.topology!=D3D11_PRIMITIVE_TOPOLOGY_POINTLIST||r.geometryShaderBound)return 22;
+        if(trace->json().find("\"final_blit_state\"")==std::string::npos)return 23;
+        UINT n=0;c->RSGetViewports(&n,nullptr);if(n!=2)return 24;
+        trace->capture(c,digest,32,false,true,nullptr);
+        if(trace->count()!=2||trace->event(1).raster.present)return 25;
+        c->RSSetViewports(1,&vp);c->RSSetState(nullptr);c->RSSetScissorRects(0,nullptr);
+        ID3D11SamplerState* empty=nullptr;c->PSSetSamplers(0,1,&empty);
+    }
     const float black[]{0,0,0,1};c->ClearRenderTargetView(output.Get(),black);
     if(pass.replace(d,c,chain.Get(),31)!=S_OK)return 11;
     D3D11_PRIMITIVE_TOPOLOGY top{};c->IAGetPrimitiveTopology(&top);
