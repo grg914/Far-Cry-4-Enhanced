@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <cwchar>
+#include <cstring>
 #include <wrl/client.h>
 namespace {
 fc4native::StartupTrace trace;
@@ -34,6 +35,50 @@ template<class T> T resolve(const char* symbol) noexcept {
 }
 std::atomic<UINT> state{FC4Idle};
 DWORD owner{};
+// Controlled startup bridge. No dependency on SDK headers or vendor DLLs.
+// Configuration/creation/reset are serialized by the host.
+struct EarlyStartup {
+    FC4SlHandle* handle{};
+    FC4EarlyStartupApi api{};
+    DWORD owner{};
+    UINT mode{};
+    BOOL experimental{};
+    char project[37]{},version[128]{};
+    FC4EarlyPhase phase{FC4EarlyIdle};
+    HRESULT result{E_PENDING};
+} early;
+bool earlyOwner() noexcept {return early.owner==GetCurrentThreadId();}
+void earlyFail(HRESULT hr) noexcept {early.result=hr==S_OK?E_FAIL:hr;early.phase=FC4EarlyFailed;}
+bool copyBounded(char* dst,size_t capacity,const char* src) noexcept {
+    if(!src)return false;
+    for(size_t i=0;i<capacity;++i){dst[i]=src[i];if(!src[i])return i!=0;}
+    return false;
+}
+bool startEarly() noexcept {
+    if(early.phase!=FC4EarlyArmed||!earlyOwner())return false;
+    early.phase=FC4EarlyCreating;
+    const auto hr=early.api.start(early.handle,early.mode,early.experimental,early.project,early.version,TRUE);
+    if(hr!=S_OK){earlyFail(hr);return false;}
+    return true;
+}
+void bindEarlyDevice(bool started,HRESULT native,ID3D11Device** d,ID3D11DeviceContext** c) noexcept {
+    if(!started)return;
+    if(native!=S_OK){earlyFail(FAILED(native)?native:E_FAIL);return;}
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    if(d&&*d)device=*d;
+    if(!device&&c&&*c)(*c)->GetDevice(device.GetAddressOf());
+    if(!device){earlyFail(E_POINTER);return;}
+    const auto hr=early.api.device(early.handle,device.Get());
+    if(hr!=S_OK){earlyFail(hr);return;}
+    early.phase=FC4EarlyDeviceBound;early.result=S_OK;
+}
+HRESULT bindEarlyChain(IDXGISwapChain** chain,BOOL beforeUse) noexcept {
+    if(!earlyOwner()||early.phase!=FC4EarlyDeviceBound||!beforeUse||!chain||!*chain)return E_INVALIDARG;
+    const auto hr=early.api.presentation(early.handle,chain,TRUE);
+    // Never resurrect the obsolete owning pointer after a possible upgrade.
+    if(hr!=S_OK||!*chain){earlyFail(hr);return early.result;}
+    early.phase=FC4EarlyPresentationBound;early.result=S_OK;return S_OK;
+}
 bool discoverRender{};
 std::atomic<DWORD> captureOwner{0};
 std::array<FC4FrameEvidence,32> samples{};
@@ -134,7 +179,7 @@ void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
 }
 extern "C" BOOL WINAPI FC4BridgeArm() noexcept {
     note(1,"arm_called");
-    if(state.load()!=FC4Idle) return FALSE;
+    if(state.load()!=FC4Idle||early.phase!=FC4EarlyIdle) return FALSE;
     owner=GetCurrentThreadId();discoverRender=false;captureOwner=0;used=0;presentationInterval=0;factoryWatching=false;schedule={};reportPath[0]=0;captureRequested=false;markerPath[0]=0;markerPoll=0;waitingForMarker=false;reportResult=E_PENDING;state=FC4Armed;return TRUE;
 }
 extern "C" BOOL WINAPI FC4BridgeEnableRenderDiscovery() noexcept {
@@ -143,10 +188,35 @@ extern "C" BOOL WINAPI FC4BridgeEnableRenderDiscovery() noexcept {
 }
 extern "C" BOOL WINAPI FC4BridgeStop() noexcept {
     const auto current=state.load();
+    if(early.phase!=FC4EarlyIdle)return FALSE;
     if(current==FC4Idle)return TRUE;
     if(!sameThread())return FALSE;
     if((current==FC4Attached||current==FC4AttachFailed)&&!FC4Stop())return FALSE;
     owner=0;used=0;factoryWatching=false;state=FC4Idle;return TRUE;
+}
+extern "C" HRESULT WINAPI FC4BridgeArmEarlyStartup(FC4SlHandle* handle,const FC4EarlyStartupApi* api,
+    UINT mode,BOOL experimental,const char* project,const char* version) noexcept {
+    if(early.phase!=FC4EarlyIdle||state.load()!=FC4Idle)return HRESULT_FROM_WIN32(ERROR_BUSY);
+    if(!handle||!api||!api->start||!api->device||!api->presentation||mode>3)return E_INVALIDARG;
+    EarlyStartup next{};
+    if(!copyBounded(next.project,sizeof(next.project),project)||std::strlen(next.project)!=36||
+       !copyBounded(next.version,sizeof(next.version),version))return E_INVALIDARG;
+    next.handle=handle;next.api=*api;next.owner=GetCurrentThreadId();next.mode=mode;
+    next.experimental=experimental;next.phase=FC4EarlyArmed;
+    early=next;return S_OK;
+}
+extern "C" HRESULT WINAPI FC4BridgeBindEarlyPresentation(IDXGISwapChain** chain,BOOL beforeUse) noexcept {
+    return bindEarlyChain(chain,beforeUse);
+}
+extern "C" HRESULT WINAPI FC4BridgeReadEarlyStatus(FC4EarlyStatus* out) noexcept {
+    if(!out)return E_POINTER;
+    if(early.phase!=FC4EarlyIdle&&!earlyOwner())return E_INVALIDARG;
+    *out={early.phase,early.result};return S_OK;
+}
+extern "C" HRESULT WINAPI FC4BridgeClearEarlyStartup(BOOL complete) noexcept {
+    if(early.phase==FC4EarlyIdle)return S_FALSE;
+    if(!earlyOwner()||!complete||early.phase==FC4EarlyCreating)return E_INVALIDARG;
+    early={};return S_OK;
 }
 extern "C" UINT WINAPI FC4BridgeStatus() noexcept { return state.load(); }
 extern "C" UINT WINAPI FC4BridgeObservationCount() noexcept { return captureThread()?used:0; }
@@ -169,7 +239,9 @@ extern "C" HRESULT WINAPI FC4BridgeCreateDevice(IDXGIAdapter* a,D3D_DRIVER_TYPE 
     note(0,"create_device_called");
     static const auto fn=resolve<CreateDevice>("D3D11CreateDevice");
     if(!fn){note(2,"system_export_missing",HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND));return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);}
-    const auto hr=fn(a,t,sw,flags,levels,count,sdk,d,level,c);tryAttach(hr,d,c);return hr;
+    const bool started=startEarly();
+    const auto hr=fn(a,t,sw,flags,levels,count,sdk,d,level,c);
+    bindEarlyDevice(started,hr,d,c);tryAttach(hr,d,c);return hr;
 }
 extern "C" HRESULT WINAPI FC4BridgeCreateDeviceAndSwapChain(IDXGIAdapter* a,D3D_DRIVER_TYPE t,HMODULE sw,UINT flags,
     const D3D_FEATURE_LEVEL* levels,UINT count,UINT sdk,const DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** chain,
@@ -177,7 +249,13 @@ extern "C" HRESULT WINAPI FC4BridgeCreateDeviceAndSwapChain(IDXGIAdapter* a,D3D_
     note(14,"create_device_swap_called");
     static const auto fn=resolve<CreateSwap>("D3D11CreateDeviceAndSwapChain");
     if(!fn){note(2,"system_export_missing",HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND));return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);}
+    const bool started=startEarly();
     const auto hr=fn(a,t,sw,flags,levels,count,sdk,desc,chain,d,level,c);
+    bindEarlyDevice(started,hr,d,c);
+    if(started&&early.phase==FC4EarlyDeviceBound){
+        if(!chain||!*chain)earlyFail(E_POINTER);
+        else bindEarlyChain(chain,TRUE);
+    }
     tryAttach(hr,d,c);
     if(SUCCEEDED(hr)&&state.load()==FC4Attached&&sameThread()&&chain&&*chain)FC4AdoptSwapChain(*chain);
     return hr;

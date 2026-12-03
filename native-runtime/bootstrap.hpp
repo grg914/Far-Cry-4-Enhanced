@@ -8,6 +8,30 @@
 #define FC4_BRIDGE_API __declspec(dllimport)
 #endif
 enum FC4BridgeState : UINT { FC4Idle=0, FC4Armed=1, FC4Attached=2, FC4AttachFailed=3 };
+// Optional typed connection to the separately loaded FC4Streamline.dll.
+// Exact signatures of FC4SlStartProjectDeferred, FC4SlBindDevice,
+// FC4SlBindPresentation; the owner retains the handle and module lifetime.
+struct FC4SlHandle;
+struct FC4EarlyStartupApi {
+    HRESULT (WINAPI *start)(FC4SlHandle*,UINT,BOOL,const char*,const char*,BOOL) noexcept;
+    HRESULT (WINAPI *device)(FC4SlHandle*,ID3D11Device*) noexcept;
+    HRESULT (WINAPI *presentation)(FC4SlHandle*,IDXGISwapChain**,BOOL) noexcept;
+};
+enum FC4EarlyPhase : UINT {FC4EarlyIdle,FC4EarlyArmed,FC4EarlyCreating,FC4EarlyDeviceBound,FC4EarlyPresentationBound,FC4EarlyFailed};
+struct FC4EarlyStatus {UINT phase;HRESULT result;};
+// Explicit host selects the next real graphics creation, not an arbitrary
+// probe. Arm before any graphics creation; all calls on the same startup
+// thread, no concurrent graphics work. No automatic SDK load or borrowed ID.
+// Mutually exclusive with diagnostic bridge. Failure is one-shot, no retry.
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeArmEarlyStartup(
+    FC4SlHandle*,const FC4EarlyStartupApi*,UINT,BOOL,const char*,const char*) noexcept;
+// For split creation only: call immediately on the factory's owning result,
+// before its first use. Use the returned pointer even if upgrade fails.
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeBindEarlyPresentation(IDXGISwapChain**,BOOL) noexcept;
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeReadEarlyStatus(FC4EarlyStatus*) noexcept;
+// Host owns shutdown/close and release of upgraded interfaces. Explicitly
+// attest completion and quiescence; this never calls SDK or frees the handle.
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeClearEarlyStartup(BOOL) noexcept;
 // Explicitly controlled host only. All lifecycle calls, observations and rendering
 // must occur on the same thread, with no simultaneous D3D work. Do not unload
 // the module while attached or after a failed stop. Not a drop-in d3d11.dll.
