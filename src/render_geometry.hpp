@@ -15,6 +15,17 @@ constexpr bool compatibleRenderGeometry(uint32_t w,uint32_t h,uint32_t ow,uint32
 constexpr bool compatibleModeGeometry(uint32_t w,uint32_t h,uint32_t ow,uint32_t oh,bool dlaa) noexcept {
     return dlaa ? (w&&h&&w==ow&&h==oh) : compatibleRenderGeometry(w,h,ow,oh);
 }
+// Candidate for verified scene-material samplers only. Start with epsilon=0
+// in NVIDIA's DLSS bias recommendation; tune high-frequency materials separately.
+// No sampler creation, state mutation, residency change or global driver override.
+inline bool sceneMipBiasCandidate(float nativeBias,uint32_t w,uint32_t h,uint32_t ow,uint32_t oh,bool dlaa,float& out) noexcept {
+    out=0;
+    if(!compatibleModeGeometry(w,h,ow,oh,dlaa)||!std::isfinite(nativeBias))return false;
+    const double bias=double(nativeBias)+std::log2(double(w)/ow)-1.0;
+    // D3D11 sampler range. Reject rather than silently clamp.
+    if(!std::isfinite(bias)||bias<-16.0||bias>15.99)return false;
+    out=static_cast<float>(bias);return true;
+}
 inline bool compatibleCameraGeometry(float aspect,float verticalFov,uint32_t w,uint32_t h) noexcept {
     if(!w||!h||!std::isfinite(aspect)||!std::isfinite(verticalFov)||aspect<=0||
        verticalFov<=0||verticalFov>=3.14159265358979323846f)return false;

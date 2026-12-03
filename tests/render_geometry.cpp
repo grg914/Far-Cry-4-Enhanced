@@ -14,5 +14,13 @@ int main(){
     if(compatibleCameraGeometry(16.f/9,1.f,0,2160))return 10;
     if(!compatibleModeGeometry(3840,2160,3840,2160,true))return 11;
     if(compatibleModeGeometry(2560,1440,3840,2160,true)||compatibleModeGeometry(3840,2160,3840,2160,false)||compatibleModeGeometry(0,0,0,0,true))return 12;
+    float bias=0;
+    if(!sceneMipBiasCandidate(0,2560,1440,3840,2160,false,bias)||std::abs(bias+1.5849625f)>0.00001f)return 13;
+    if(!sceneMipBiasCandidate(0.25f,1920,1080,3840,2160,false,bias)||bias!=-1.75f)return 14;
+    if(!sceneMipBiasCandidate(0,3840,2160,3840,2160,true,bias)||bias!=-1.f)return 15;
+    if(sceneMipBiasCandidate(0,0,1440,3840,2160,false,bias)||bias!=0)return 16;
+    if(sceneMipBiasCandidate(std::numeric_limits<float>::infinity(),2560,1440,3840,2160,false,bias))return 17;
+    if(sceneMipBiasCandidate(-16.f,2560,1440,3840,2160,false,bias))return 18;
+    if(sceneMipBiasCandidate(0,2560,1440,3840,2160,true,bias))return 19;
     return 0;
 }

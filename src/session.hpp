@@ -41,6 +41,8 @@ public:
     // Mode changes use the same quiescent two-stage lifecycle, including at identical output size.
     Reply finishResizeMode(uint32_t width,uint32_t height,QualityMode,bool hdr,bool autoExposure,float preExposure);
     bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept;
+    // Candidate only; host must identify scene samplers and preserve native fallback.
+    bool preparedSceneMipBias(float nativeBias,float& out) const noexcept;
     bool nativeResolutionMode() const noexcept {return cfg_.mode==QualityMode::dlaa;}
     Reply render(const Frame&,const FrameHooks&);
     Reply shutdown();

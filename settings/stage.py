@@ -33,7 +33,22 @@ def validate_settings(s):
         elif type(value) is not str or value not in spec['values']:
             raise ValueError(key)
     if result['hdr']!='off' and result['natural']=='on': raise ValueError('SDR FC4Natural incompatible with native HDR request')
+    # Conservative project coexistence policy, not SDK limitations.
+    if result['upscaler']!='native':
+        if result['natural']=='on':raise ValueError('FC4Natural must remain off with DLSS/DLAA until post-processing is validated')
+        if result['alpha_to_coverage'] in ('1','2'):raise ValueError('DLSS/DLAA cannot request forced AlphaToCoverage before foliage coverage is validated')
+    if result['reflex']!='off' and result['gpu_buffered_frames']!='preserve':
+        raise ValueError('Preserve GPU queue settings when requesting Reflex')
     return result
+
+def reconstruction_policy(s):
+    temporal=s['upscaler']!='native'
+    return {'requested':s['upscaler'],'effective':'native','activation_allowed':False,
+            'required_at_activation':(['exclusive_primary_antialiasing','verified_scene_color_before_postfx','verified_jitter_depth_motion_exposure','scene_only_mip_bias','native_output_postfx_and_hud','native_fallback_and_history_reset'] if temporal else []),
+            'native_aa_preserved_until_activation':True,'root_subresolution_quarantined':True,
+            'mip0_detail_warning':temporal and s['mip0']=='reduced',
+            'postfx_order_verified':False,'scene_sampler_binding_verified':False,
+            'asset_modules_temporal_compatibility_verified':False}
 
 def settings_text(s): return ''.join(f'{k}={v}\n' for k,v in s.items())
 
@@ -65,6 +80,7 @@ def plan(s):
         'diagnostic_launch_args':{'on':['--fps'],'fps':['--fps-only'],'fps_latency':['--fps-only']}.get(s['fps_overlay'],[]),
         'fps_latency_pending':s['fps_overlay']=='fps_latency',
         'pending_engine_binding': [k for k in ('upscaler','hdr','reflex') if s[k] not in ('off','native')]+(['action_fov'] if s['action_fov']=='requested' else [])+(['ads_mode'] if s['ads_mode']=='custom' else []),
+        'reconstruction_policy':reconstruction_policy(s),
         'performance_policy':{'queue_request':s['gpu_buffered_frames'],'mip0_request':s['mip0'],'motion_blur_request':s['motion_blur'],'tree_tessellation_request':s['tree_tessellation'],'engine_application_verified':False,'performance_gain_measured':False,'note':'Restart required; reduced mip0 may reduce texture detail. Queue depth trades latency against frame pacing; not Reflex.'},
         'camera':camera_plan(s),
         'input':{'ads_multiplier_request':s['ads_scale_pct']/100 if s['ads_mode']=='custom' else None,'engine_application_verified':False},

@@ -50,6 +50,25 @@ class Tests(unittest.TestCase):
     self.assertEqual(p['requested']['upscaler'],mode)
     self.assertEqual(p['runtime_effective']['upscaler'],'native')
     self.assertIn('upscaler',p['pending_engine_binding'])
+ def test_temporal_compatibility_policy(self):
+  from stage import transform_profile
+  raw=b'<GamerProfile><RenderProfile AntiAliasingMode="5" EnableSubResolution="0"><CustomQuality><quality/></CustomQuality></RenderProfile></GamerProfile>'
+  for mode in ('quality_k','quality_m','balanced_k','performance_m','dlaa_k'):
+   for extra in ('natural=on','alpha_to_coverage=1','alpha_to_coverage=2'):
+    with self.subTest(mode=mode,extra=extra),self.assertRaises(ValueError):parse('upscaler='+mode+'\n'+extra)
+   new,report=transform_profile(parse('upscaler='+mode+'\nmip0=preserve'),raw)
+   self.assertEqual(new,raw)
+   policy=report['reconstruction_policy']
+   self.assertEqual(policy['effective'],'native')
+   self.assertFalse(policy['activation_allowed'])
+   self.assertTrue(policy['native_aa_preserved_until_activation'])
+   self.assertIn('scene_only_mip_bias',policy['required_at_activation'])
+   self.assertTrue(plan(parse('upscaler='+mode+'\nmip0=reduced'))['reconstruction_policy']['mip0_detail_warning'])
+  self.assertEqual(parse('natural=on\nalpha_to_coverage=2')['natural'],'on')
+  for mode in ('on','on_boost'):
+   for queue in ('0','1','2','3'):
+    with self.assertRaises(ValueError):parse('reflex='+mode+'\ngpu_buffered_frames='+queue)
+  self.assertEqual(parse('reflex=on\nupscaler=quality_k')['gpu_buffered_frames'],'preserve')
  def test_ads_request_only(self):
   p=plan(parse('ads_mode=custom\nads_scale_pct=70'))
   self.assertEqual(p['input']['ads_multiplier_request'],0.7)

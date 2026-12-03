@@ -77,6 +77,9 @@ for _,spec in ipairs(specs) do
 end
 w:button("Enregistrer la configuration",function()
   if state.hdr~="off" and state.natural=="on" then status:set("Desactiver FC4 Natural SDR avant HDR."); return end
+  if state.upscaler~="native" and state.natural=="on" then status:set("Desactiver FC4 Natural avant DLSS/DLAA."); return end
+  if state.upscaler~="native" and (state.alpha_to_coverage=="1" or state.alpha_to_coverage=="2") then status:set("Conserver Alpha to Coverage ou choisir 0 avant DLSS/DLAA."); return end
+  if state.reflex~="off" and state.gpu_buffered_frames~="preserve" then status:set("Conserver la file GPU avant Reflex."); return end
   local rows={}
   for _,s in ipairs(specs) do if not valid(s,state[s.key]) then status:set("Valeur incorrecte: "..s.key);return end; rows[#rows+1]=s.key.."="..tostring(state[s.key]) end
   local ok,result=pcall(fc4.write_file,path,table.concat(rows,"\n").."\n")

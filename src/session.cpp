@@ -103,6 +103,12 @@ bool Session::preparedSettings(sl::DLSSOptimalSettings& out) const noexcept {
     out={};if(phase_!=Phase::prepared||!adapter_)return false;
     out=adapter_->settings();return true;
 }
+bool Session::preparedSceneMipBias(float nativeBias,float& out) const noexcept {
+    out=0;sl::DLSSOptimalSettings settings{};
+    if(!preparedSettings(settings))return false;
+    return sceneMipBiasCandidate(nativeBias,settings.optimalRenderWidth,settings.optimalRenderHeight,
+                                 cfg_.width,cfg_.height,cfg_.mode==QualityMode::dlaa,out);
+}
 Reply Session::prepare(bool hdr,bool autoExposure,float preExposure){
     if(phase_!=Phase::presentation_bound)return error(R::eErrorInvalidState,"prepare phase");
     void* ptr=nullptr; auto r=api_.feature(sl::kFeatureDLSS,"slDLSSGetOptimalSettings",ptr);

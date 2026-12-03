@@ -10,4 +10,9 @@ fc4={ui={window=function()return w end},read_file=function(p) assert(p=="Enhance
 dofile("menu/Enhanced.lua")
 assert(initial["DLSS (projet)"]=="quality_m");assert(initial["Pic lumineux (nits)"]==1200)
 callbacks["HDR natif (projet)"](2);callbacks["FC4 Natural SDR"](2);callbacks["Enregistrer la configuration"]();assert(status:find("Desactiver"));assert(data=="upscaler=quality_m\npeak_nits=1200\n")
-callbacks["FC4 Natural SDR"](1);callbacks["Enregistrer la configuration"]();assert(data:find("hdr=scrgb"));assert(status:find("Aucun effet applique"));print("Lua 5.4 menu mock PASS")
+callbacks["FC4 Natural SDR"](1);callbacks["Enregistrer la configuration"]();assert(data:find("hdr=scrgb"));assert(status:find("Aucun effet applique"))
+local saved=data
+callbacks["HDR natif (projet)"](1);callbacks["FC4 Natural SDR"](2);callbacks["Enregistrer la configuration"]();assert(status:find("DLSS/DLAA"));assert(data==saved)
+callbacks["FC4 Natural SDR"](1);callbacks["Alpha to Coverage (0/1/2)"](3);callbacks["Enregistrer la configuration"]();assert(status:find("Alpha to Coverage"));assert(data==saved)
+callbacks["Alpha to Coverage (0/1/2)"](1);callbacks["NVIDIA Reflex (projet, inactif)"](2);callbacks["File rendu GPU (0-3, essai)"](3);callbacks["Enregistrer la configuration"]();assert(status:find("file GPU"));assert(data==saved)
+print("Lua 5.4 menu mock PASS")

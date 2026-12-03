@@ -98,6 +98,7 @@ int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto
       assert(s.bindPresentation(p,true).outcome==Outcome::ready&&p.upgraded&&trace=="IDSU");
       assert(s.prepare(true,false,1).outcome==Outcome::ready&&trace=="IDSUFF");
       assert(s.preparedSettings(sz)&&sz.optimalRenderWidth==2560&&sz.optimalRenderHeight==1440);
+      float bias=0;assert(s.preparedSceneMipBias(0,bias)&&bias<-1.58f&&bias>-1.59f);
       assert(s.shutdown().outcome==Outcome::ready&&trace=="IDSUFFRX");trace.clear();}
     {Config oversized=cfg;oversized.width=16385;Session s(sessionApi(),oversized);
       assert(s.start(path,1,1,nullptr,true).outcome==Outcome::api_failure&&trace.empty());}
@@ -120,6 +121,7 @@ int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto
      assert(s.beginResize(false).outcome==Outcome::api_failure&&s.phase()==Phase::prepared&&trace.empty());
      assert(s.beginResize(true).outcome==Outcome::ready&&s.phase()==Phase::resize_pending&&trace=="R");trace.clear();
      sl::DLSSOptimalSettings size{};assert(!s.preparedSettings(size));
+     float bias=1;assert(!s.preparedSceneMipBias(0,bias)&&bias==0);
      assert(s.render(original,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();
      assert(s.finishResize(0,1080,true,false,1).outcome==Outcome::api_failure&&s.phase()==Phase::resize_pending);
      assert(s.finishResize(16385,1080,true,false,1).outcome==Outcome::api_failure&&s.phase()==Phase::resize_pending&&trace.empty());
@@ -164,6 +166,7 @@ int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto
      assert(s.beginResize(true).outcome==Outcome::ready&&trace=="R");trace.clear();
      assert(s.finishResizeMode(3840,2160,QualityMode::dlaa,true,false,1).outcome==Outcome::ready&&trace=="FF");trace.clear();
      sl::DLSSOptimalSettings size{};assert(s.nativeResolutionMode()&&s.preparedSettings(size)&&size.optimalRenderWidth==3840&&size.optimalRenderHeight==2160);
+     float bias=0;assert(s.preparedSceneMipBias(0,bias)&&bias==-1.f);
      assert(last.mode==sl::DLSSMode::eDLAA&&last.dlaaPreset==sl::DLSSPreset::ePresetK);
      assert(s.render(input,hooks).outcome==Outcome::invalid_resources&&trace=="N");trace.clear();
      input.color.width=input.depth.width=input.motion.width=3840;input.color.height=input.depth.height=input.motion.height=2160;
