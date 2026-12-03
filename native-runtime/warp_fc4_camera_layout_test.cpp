@@ -53,14 +53,14 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     td.Format=DXGI_FORMAT_R32G8X24_TYPELESS;td.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
     ComPtr<ID3D11Texture2D> depth,other,shadow;
     D3D11_DEPTH_STENCIL_VIEW_DESC vd{};vd.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT;vd.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
-    ComPtr<ID3D11DepthStencilView> ds,small;
+    ComPtr<ID3D11DepthStencilView> ds,shadowDsv;
     if(FAILED(d->CreateTexture2D(&td,nullptr,depth.GetAddressOf()))||
        FAILED(d->CreateTexture2D(&td,nullptr,other.GetAddressOf()))||
        FAILED(d->CreateDepthStencilView(depth.Get(),&vd,ds.GetAddressOf())))return 14;
     td.Width=td.Height=64;
     if(FAILED(d->CreateTexture2D(&td,nullptr,shadow.GetAddressOf()))||
-       FAILED(d->CreateDepthStencilView(shadow.Get(),&vd,small.GetAddressOf())))return 15;
-    c->RSSetViewports(5,vps);c->OMSetRenderTargets(0,nullptr,small.Get());focused.observe(c.Get(),10);
+       FAILED(d->CreateDepthStencilView(shadow.Get(),&vd,shadowDsv.GetAddressOf())))return 15;
+    c->RSSetViewports(5,vps);c->OMSetRenderTargets(0,nullptr,shadowDsv.Get());focused.observe(c.Get(),10);
     if(focused.count())return 16;
     c->OMSetRenderTargets(0,nullptr,ds.Get());focused.observe(c.Get(),11);
     FC4CameraSample candidate{};if(!focused.read(0,candidate)||candidate.depthWidth!=128||candidate.depthHeight!=72||candidate.depthFormat!=19)return 17;
