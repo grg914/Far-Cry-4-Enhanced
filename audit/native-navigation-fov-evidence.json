@@ -74,5 +74,38 @@
     "External SDK does not supply a verified GFx receiver; no addresses inferred.",
     "Native FOV call signature is independently corroborated by community source only, not validated on user's FC64.dll. No degree-axis, cutscene or ADS behavior asserted.",
     "No third-party implementation copied or dependency bundled."
-  ]
+  ],
+  "common_lua_ui_anchor_scan": {
+    "scope": "Original common archive only, ASCII identifier heuristic, no opcode analysis, no patch coverage",
+    "archive": "FC4-Development-Files.7z.001",
+    "identities": {
+      "common_dat": {
+        "bytes": 128095667,
+        "sha256": "53aac0426c57d3d1887f485b3e8f510753ae8eb536203294f14dbb973f9c944a"
+      },
+      "common_fat": {
+        "bytes": 65652,
+        "sha256": "d735442e3917dc81238bc5b697510c3001e787ff18d1918c2004fef0c04cbe8a"
+      }
+    },
+    "entries": 3281,
+    "decoded": 3281,
+    "lua_candidates": 13,
+    "candidate_rule": "Lua magic or trimmed text prefix --, local space, function space",
+    "identifier_regex": "[A-Za-z_][A-Za-z0-9_.]{2,100}",
+    "filter_regex": "^(CAPI_|UI|GFx|Scaleform)|(?:Movie|Flash|DataProvider|PageChange|Menu) (case insensitive)",
+    "matches": [
+      {
+        "key": "d2329431c5ad239c",
+        "bytes": 31456,
+        "sha256": "089afdf84a97718a20f1daf266114cec13683329af1079bdf7da48d4e43c7088",
+        "lua_header": "1b4c75615100010408040400",
+        "symbols": [
+          "CAPI_Entity"
+        ]
+      }
+    ],
+    "native_receiver_verified": false,
+    "assets_committed": false
+  }
 }

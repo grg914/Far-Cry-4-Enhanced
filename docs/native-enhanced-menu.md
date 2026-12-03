@@ -405,3 +405,16 @@ no auto-reassert, no guessed native addresses. Request success means no Lua
 exception or explicit false, not effective camera verification. No native
 binding, actual game call, ADS/cutscene behavior or installation validated.
 Fixture runs stock Lua 5.1, not Dunia's VM. See audit/native-navigation-fov-evidence.json.
+
+## Scoped original common Lua UI bridge search (CI172)
+The analysis container is operational again. The previously supplied
+FC4-Development-Files.7z.001 contained the matching common.dat and common.fat;
+both full SHA256 identities verified against the saved original manifest.
+All 3281 FAT2 v9 entries decoded with the existing LZO1X format; 13 met the
+narrow Lua candidate rule (Lua signature or text starting with --, local,
+function after whitespace). A bounded ASCII identifier heuristic for CAPI_,
+UI, GFx, Scaleform, Movie, Flash, DataProvider, PageChange or Menu found only
+CAPI_Entity in one Lua 5.1 resource. No native UI registration/dispatch
+candidate from that scope. This is a limited negative result, not an opcode
+analysis or a search of patch Lua, and does not exclude a binding elsewhere.
+Do not repeat the common scan. No original bytes committed or executed.

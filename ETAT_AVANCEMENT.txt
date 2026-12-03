@@ -1,5 +1,5 @@
 ETAT D'AVANCEMENT CENTRALISE — 2026-12-03
-Lire d'abord cet état prioritaire et le prompt. Les addenda historiques et annexes peuvent contenir des commandes obsolètes; l'état prioritaire les remplace. CI171 run47056115458 confirmée 5/5 (gate, AVM1, Windows et deux full-adapter), parent 7bacdfabde5d8f2dec8f775459610cbbfbd8b3af. Incident v0.55 réel : bandes persistantes; ZIP absent des fichiers accessibles de cette nouvelle conversation et recherche Library. Conteneur opérationnel (ancien ZIP d'audit accessible); pas de nouvelle capture. Correctif supplémentaire : spatial preview uniquement par paramètre explicite child process; CI suivante à vérifier. Pas de nouvelle capture demandée. Automatisation horaire désactivée. Tous les 96 documents textuels (docs/, README.md, audit/*.md et audit/*.txt) intégrés ci-dessous, y compris les deux documents actualisés. Les JSON d'audit et les sources restent dans le dépôt (pas du texte documentaire dupliqué). L'historique d'origine est conservé intégralement.
+Lire d'abord cet état prioritaire et le prompt. Les addenda historiques et annexes peuvent contenir des commandes obsolètes; l'état prioritaire les remplace. CI172 run47058610658 confirmée 5/5 (gate, AVM1, Windows et deux full-adapter), parent 0eed688b690ac31eca3aec4d7482277f6dbd1c18. CI171 également verte. Incident v0.55 réel : bandes persistantes; ZIP absent des fichiers accessibles de cette nouvelle conversation et recherche Library. Conteneur opérationnel (ancien ZIP d'audit accessible); pas de nouvelle capture. Correctif supplémentaire validé par CI172 : spatial preview uniquement par paramètre explicite child process. Nouveau scan Lua ciblé common (3281/3281, 13 candidates; aucune passerelle UI identifiée), voir audit/native-navigation-fov-evidence.json; ne pas répéter. Aucun raccordement moteur démontré. Le ZIP v0.55 manque toujours; le renvoyer tel quel, aucun nouveau lancement. Pas de nouvelle capture demandée. Automatisation horaire désactivée. Tous les 96 documents textuels (docs/, README.md, audit/*.md et audit/*.txt) intégrés ci-dessous, y compris les deux documents actualisés. Les JSON d'audit et les sources restent dans le dépôt (pas du texte documentaire dupliqué). L'historique d'origine est conservé intégralement.
 
 ## Incident réel 2026-12-03 — v0.55 (PRIORITÉ, suspend les commandes historiques)
 L'utilisateur a transmis fc4-validation-8b1a22155921405e8ff2f9872175ca41.zip
@@ -2782,6 +2782,19 @@ no auto-reassert, no guessed native addresses. Request success means no Lua
 exception or explicit false, not effective camera verification. No native
 binding, actual game call, ADS/cutscene behavior or installation validated.
 Fixture runs stock Lua 5.1, not Dunia's VM. See audit/native-navigation-fov-evidence.json.
+
+## Scoped original common Lua UI bridge search (CI172)
+The analysis container is operational again. The previously supplied
+FC4-Development-Files.7z.001 contained the matching common.dat and common.fat;
+both full SHA256 identities verified against the saved original manifest.
+All 3281 FAT2 v9 entries decoded with the existing LZO1X format; 13 met the
+narrow Lua candidate rule (Lua signature or text starting with --, local,
+function after whitespace). A bounded ASCII identifier heuristic for CAPI_,
+UI, GFx, Scaleform, Movie, Flash, DataProvider, PageChange or Menu found only
+CAPI_Entity in one Lua 5.1 resource. No native UI registration/dispatch
+candidate from that scope. This is a limited negative result, not an opcode
+analysis or a search of patch Lua, and does not exclude a binding elsewhere.
+Do not repeat the common scan. No original bytes committed or executed.
 
 
 ========================================================================
