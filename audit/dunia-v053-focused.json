@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "zip_sha256": "ee225fe859223a2cf0e308ffd9561eff0b4e910268be72407d61f120016b0be3",
+  "zip_name": "fc4-validation-1edbbf15aaee422ab58812e0f1b83058.zip",
+  "profile_restored": true,
+  "cleanup": "complete",
+  "extent": [
+    2560,
+    1440
+  ],
+  "output": [
+    3840,
+    2160
+  ],
+  "spatial": {
+    "drawn": 28,
+    "visual_confirmed": true,
+    "initial_bands_user_confirmed": true
+  },
+  "camera": {
+    "layout_kind": 1,
+    "state": 3,
+    "sha256": "79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586",
+    "depth_descriptor": [
+      2560,
+      1440,
+      19,
+      1
+    ],
+    "depth_consumer_ordinal": 17886737,
+    "projection_hex": "3fc8eb740000000000000000000000000000000040329868000000000000000000000000000000003751b7c43dcccd750000000000000000bf80000000000000",
+    "previous_hex": "bf455c6dbfaf04283b6b6324000000003e714a27be0093784031c6a500000000b735d20336cd23a635a07b2a3dcccd753f5df226befa6936bdc3e5b800000000",
+    "full_hex": "bef79d0a3dac62debf5f085dc53c391fbf6011ecbd3133ec3ef6a002c44e467d3b3b0bb03f7ed9d93dc1bc074389d4c50000000000000000000000003f800000bef79d0abf6011ec3b3b0bb0c50836e83dac62debd3133ec3f7ed9d9c2628334bf5f085d3ef6a0023dc1bc07c50cc60e0000000000000000000000003f800000bf42566dbfafdc163b92cd2ac555d05b3e7086bebdf73f324031cb32c31e0614b736b5ee36ca09ab359eb5933d9324163f5f085dbef6a002bdc1bc07450cc60e3f5f085dbef6a002bdc1bc0d42e100003dcccccd45fa000045f9ff33390312da3e99409f3e2c68b33eafd5733e4b7a5c38530000b78b8000359000003db851ecb8928000b7680000362800003db851ecc53c391fc44e467d4389d4c53f3638fcc53c39e9c44e44d54389da90000000003f7fff2f479c3f0000000000000000004520000044b4000039cccccd3a360b610000000080000000",
+    "full_present_mask": 8191,
+    "full_used_mask": 960
+  },
+  "motion": {
+    "state": 3,
+    "command_ordinal": 17886737,
+    "buffer_bytes": 128,
+    "matrix_hex": "8efd7f3f393d4bbaa32343bc30a1babbcba8213be7ff7f3fed93f1be48e9a63a1c302bb472d6443283ff7f3f0080c92f8ef7503c004770ba1cf0183f14fe7f3f"
+  },
+  "surface": {
+    "state": 3,
+    "width": 2560,
+    "height": 1440,
+    "attempts": 1,
+    "rejections": 0,
+    "ordinals": [
+      17886736,
+      17886737,
+      17886738,
+      17887230,
+      17887248
+    ],
+    "depth_hex": "1c283b370000000037636e3ca4f99b3935c68a3bda7fb93c154a153d6e2ec83cd8b6003d",
+    "motion_hex": "589ee6995d9af39264a08a1fce9d460cde99e60d2ca1c41b5f17341c8599df0304a2a89a",
+    "color_hex": "2c3b8b3b563c2f3c9b414c439f4500409d287d28be280040b431fd32ce340042a039a0385d3700407c28532867280040cf240324f1210042c42c012c912a0040172565243e220040"
+  },
+  "findings": {
+    "camera_samples": 8,
+    "all_fields_present": true,
+    "horizontal_fov_deg": 112.5,
+    "projection_vertical_fov_deg": 39.43049,
+    "matrix_error": 1.1143772349342385e-7,
+    "motion_max_abs_axis_error_px": 0.0194132,
+    "depth_sample_range": [
+      0,
+      0.03644760325551033
+    ],
+    "max_color_rgb": 5.62109375,
+    "alpha_not_opacity_proven": true,
+    "actual_raster_jitter_verified": false,
+    "activation_allowed": false
+  }
+}

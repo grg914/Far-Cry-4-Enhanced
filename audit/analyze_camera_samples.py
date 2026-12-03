@@ -37,6 +37,66 @@ def full_camera_leads(full,projection,orientation):
     return {"view_inverse_error":residual,"view_projection_relative_error":error/scale,
             "affine_inverse_error":affine,"matrix_chain_consistent":max(residual,error/scale,affine)<=1e-4,
             "inverse_view_position_candidate":inv[3][:3],"position_verified":False,"jitter_verified":False}
+def reprojection_from_horizontal_fov(sample,extent):
+    """Hypothesis derived from FC4's real v0.53 sample, not an engine setter.
+    Column-major fields are already decoded to row-vector mathematical form.
+    Use a camera-relative origin to avoid large world-coordinate cancellation."""
+    w,h=extent
+    if not (64<=w<=16384 and 64<=h<=16384):return None
+    if sample.get("layout_kind")!=1 or sample.get("state")!=3 or sample.get("depth_descriptor")!=[w,h,19,1]:return None
+    full=sample.get("full_camera_fields",{})
+    def field(name):return full.get(name,{}).get("values")
+    p=sample.get("projection_matrix_candidate");prev_vp=sample.get("previous_viewrot_matrix_candidate")
+    view=field("_ViewMatrix");iv=field("_InvViewMatrix");pos=field("_CameraPosition_DistanceScale");prevpos=field("_CameraPosition_DistanceScale_Previous");direction=field("_CameraDirection_FOVDeg");dist=field("_CameraDistances");vp=field("_ViewportSize")
+    if any(x is None for x in (p,prev_vp,view,iv,pos,prevpos,direction,dist,vp)):return None
+    vectors=[*pos[:3],*prevpos[:3],*direction,*dist[:2],*vp]
+    if any(x is None or not math.isfinite(x) or abs(x)>1e8 for x in vectors):return None
+    if not 1<direction[3]<179 or vp[:2]!=[w,h]:return None
+    if max(abs(pos[i]-iv[3][i]) for i in range(3))>1e-3:return None
+    if max(abs(direction[i]+view[i][2]) for i in range(3))>1e-4:return None
+    proj=candidate(p,[0,0,w,h,0,1])
+    if not proj or not proj["reversed_z_candidate"] or proj["view_z_sign_candidate"]!=-1 or not proj["viewport_aspect_matches"] or max(map(abs,proj["center_offset_pixels_candidate"]))>1e-4:return None
+    if not all(math.isclose(x,y,rel_tol=1e-5) for x,y in zip(dist[:2],[proj["near_candidate"],proj["far_candidate"]])):return None
+    # Finite, centered projection with w=-z: analytical inverse.
+    def inverse_projection(m):
+        sx,sy,A,B=m[0][0],m[1][1],m[2][2],m[3][2]
+        return [[1/sx,0,0,0],[0,1/sy,0,0],[0,0,0,1/B],[0,0,-1,A/B]]
+    old=product(prev_vp,inverse_projection(p))
+    current=[row[:] for row in view];current[3]=[0.,0.,0.,1.]
+    def rigid(m):
+        return max([abs(sum(m[i][k]*m[j][k] for k in range(3))-(i==j)) for i in range(3) for j in range(3)]+[abs(m[i][3]) for i in range(3)]+[abs(m[3][3]-1)]+[abs(m[3][i]) for i in range(3)])<=1e-4
+    if not rigid(current) or not rigid(old):return None
+    old[3]=[sum((pos[k]-prevpos[k])*old[k][j] for k in range(3)) for j in range(3)]+[1.]
+    q=[row[:] for row in p];q[0][0]=1/math.tan(math.radians(direction[3])/2);q[1][1]=q[0][0]*w/h
+    matrix=product(product(product(inverse_projection(q),transpose(current)),old),q)
+    return {"matrix":matrix,"horizontal_fov_deg_candidate":direction[3],"vertical_fov_deg_candidate":math.degrees(2*math.atan(1/q[1][1])),"camera_relative_translation":old[3][:3],"actual_raster_projection_verified":False}
+def compare_reprojection_samples(camera,motion,surface):
+    if not camera or not motion or not surface or motion.get("state")!=3 or surface.get("state")!=3:return None
+    if motion["command_ordinal"]!=surface["ordinals"][1]:return None
+    # The raw constant buffer stores the four dot-product vectors. Transpose
+    # them into the row-vector transform used by the CPU audit.
+    raw=motion["matrix_words"]
+    if raw is None or len(raw)!=16 or any(v is None for v in raw):return None
+    observed=transpose([raw[i:i+4] for i in range(0,16,4)])
+    w,h=surface["extent"];leads=[]
+    for row in camera["samples"]:
+        if row.get("depth_consumer_ordinal")!=motion["command_ordinal"]:continue
+        hypothesis=reprojection_from_horizontal_fov(row,[w,h])
+        if hypothesis is None:continue
+        error=max(abs(x-y) for a,b in zip(hypothesis["matrix"],observed) for x,y in zip(a,b))
+        leads.append({"sha256":row["sha256"],"max_matrix_error":error,**hypothesis})
+    if not leads:return None
+    points=[]
+    for row in surface["samples"]:
+        if row["depth"] is None or not 0<=row["depth"]<=1 or any(v is None for v in row["motion"]):continue
+        clip=[2*(row["x"]+.5)/w-1,1-2*(row["y"]+.5)/h,row["depth"],1]
+        prev=[sum(clip[k]*observed[k][j] for k in range(4)) for j in range(4)]
+        if not all(math.isfinite(v) for v in prev) or abs(prev[3])<1e-8:continue
+        uv=[(prev[0]/prev[3]-clip[0])*.5,(clip[1]-prev[1]/prev[3])*.5]
+        err=[(uv[0]-row["motion"][0])*w,(uv[1]-row["motion"][1])*h]
+        points.append({"x":row["x"],"y":row["y"],"predicted_uv":uv,"error_render_pixels":err})
+    return {"camera_candidates":leads,"samples":points,"sample_count":len(points),"max_abs_error_render_pixels":max((abs(v) for p in points for v in p["error_render_pixels"]),default=None),"dense_motion_verified":False,"jitter_verified":False,"activation_allowed":False}
+
 def decode_full(ready,layout,mask,raw,present=None):
     if present is None:present=8191 if layout else 0
     if layout not in (0,1) or not 0<=mask<8192 or not 0<=present<8192 or bool(present)!=bool(layout) or mask&~present or (not layout and raw):raise ValueError("invalid full camera layout")
@@ -213,6 +273,8 @@ def analyze_camera_inventory(path,analysis):
             if residual is not None and residual<=1e-4 and 'view_rotation_projection' in decoded:
                 h['rotation_lead']=rotation_lead(decoded['inverse_projection'],decoded['view_rotation_projection'],h['orientation'])
         matrices.append(decoded)
+        # Preserve finite observed matrices for the same-ordinal reprojection audit.
+        finite_matrix=lambda m: m if m is not None and all(math.isfinite(x) for row in m for x in row) else None
         rows.append({"sha256":sha,"command_ordinal":ordinal,"interval":interval,
                      "slot":slot,"offset":offset,"storage":storage,"buffer_bytes":size,
                      "first_constant":first,"constant_count":count,"state":state,"viewport":vp,
@@ -221,7 +283,7 @@ def analyze_camera_inventory(path,analysis):
                      "inverse_identity_max_error":residual,"inverse_consistent_candidate":residual is not None and residual<=1e-4,
                      "nearby_temporal_observations":[i for i,f in enumerate(analysis["frames"])
                          if f.get("presentation_interval")==interval and f.get("command_ordinal") is not None
-                         and ordinal<=f["command_ordinal"]],"full_camera_fields":full,"full_camera_layout":bool(full_layout),"full_camera_used_mask":full_mask,"full_camera_present_mask":present,"main_camera_verified":False})
+                         and ordinal<=f["command_ordinal"]],"projection_matrix_candidate":finite_matrix(matrix),"previous_viewrot_matrix_candidate":finite_matrix(decoded.get("previous_view_rotation_projection")),"full_camera_fields":full,"full_camera_layout":bool(full_layout),"full_camera_used_mask":full_mask,"full_camera_present_mask":present,"main_camera_verified":False})
     leads=[]
     for j,b in enumerate(rows):
         for i,a in enumerate(rows[:j]):

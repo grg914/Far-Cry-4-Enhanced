@@ -639,6 +639,8 @@ def analyze_files(report_path, registry_folder):
     result["motion_matrix_sample"]=analyze_motion_matrix_sample(report_path.with_name(report_path.name+".active.json"))
     result["frame_route_candidates"]=analyze_frame_routes(report_path.with_name(report_path.name+".active.json"),result["pass_trace"],result["late_trace"])
     result["surface_probe"]=analyze_surface_probe(report_path.with_name(report_path.name+".active.json"))
+    from analyze_camera_samples import compare_reprojection_samples
+    result["reprojection_evidence"]=compare_reprojection_samples(result["camera_inventory"],result["motion_matrix_sample"],result["surface_probe"])
     return result
 
 def main():

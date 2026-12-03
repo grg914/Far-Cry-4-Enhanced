@@ -26,6 +26,7 @@ public:
     static constexpr std::string_view producer="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5";
     static constexpr std::string_view blit="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d";
     std::string stats()const;
+    UINT64 drawnCount()const noexcept{return stats_[11];}
     void boundary() noexcept {source_.Reset();producerOrdinal_=0;used_=false;}
     // Call just before the audited producer's original draw, which must run.
     bool observeProducer(ID3D11DeviceContext*,IDXGISwapChain*,UINT64) noexcept;

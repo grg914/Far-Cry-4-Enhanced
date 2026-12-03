@@ -172,6 +172,26 @@ class CameraSamplesTests(unittest.TestCase):
         self.assertIsNone(full_camera_leads(values,[[0.]*4]*4,"row_vector"))
         with self.assertRaises(ValueError):decode_full(True,1,1<<12,raw,1<<11)
         with self.assertRaises(ValueError):decode_full(True,1,0,raw[:-1]+"1",1<<11)
+    def test_real_v053_reprojection(self):
+        import json,struct
+        from analyze_camera_samples import decode_matrix,decode_full,compare_reprojection_samples
+        from analyze_runtime_report import analyze_surface_probe
+        source=json.loads(Path(__file__).with_name("dunia-v053-focused.json").read_text())
+        c=dict(source["camera"])
+        c["projection_matrix_candidate"]=decode_matrix(c["projection_hex"],3)
+        c["previous_viewrot_matrix_candidate"]=decode_matrix(c["previous_hex"],3)
+        c["full_camera_fields"]=decode_full(True,1,c["full_used_mask"],c["full_hex"],c["full_present_mask"])
+        motion=dict(source["motion"]);motion["matrix_words"]=list(struct.unpack("<16f",bytes.fromhex(motion["matrix_hex"])))
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"active.json";p.write_text(json.dumps({"surface_probe":source["surface"]}))
+            surface=analyze_surface_probe(p)
+            result=compare_reprojection_samples({"samples":[c]},motion,surface)
+            self.assertLess(result["camera_candidates"][0]["max_matrix_error"],2e-6)
+            self.assertEqual(result["sample_count"],9)
+            self.assertLess(result["max_abs_error_render_pixels"],.025)
+            self.assertFalse(result["activation_allowed"])
+            motion["command_ordinal"]+=1
+            self.assertIsNone(compare_reprojection_samples({"samples":[c]},motion,surface))
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))

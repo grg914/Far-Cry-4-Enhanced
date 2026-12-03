@@ -87,6 +87,7 @@ fc4native::FrameSurfaceProbe surfaceProbe;
 fc4native::FpsOverlay fpsOverlay;
 fc4native::SpatialPreview spatialPreview;
 bool spatialEnabled{},spatialArmed{};
+UINT64 spatialDrawsBeforeCapture{};
 bool fpsEnabled{};
 thread_local bool overlayInternal=false;
 // Separate bounded registry: TXAA diagnostic shaders do not consume temporal
@@ -864,7 +865,11 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     if(!captureThread()||contextConflict.load())return hr;
     if(chain==selectedChain.load()){
-        clearProducers();cameraCapture.present();pendingChain.Reset();pendingPresents=0;presentSink();return hr;
+        clearProducers();cameraCapture.present();pendingChain.Reset();pendingPresents=0;
+        // Spatial preview is independent of the diagnostic marker. Only the
+        // selected presenting chain can arm it; all exact draw gates remain.
+        if(spatialEnabled)spatialArmed=true;
+        presentSink();return hr;
     }
     // During the manual-marker wait no temporal samples or constant readback
     // are armed. Follow a persistent replacement on the same render thread
@@ -878,7 +883,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(++pendingPresents>=30){
             renderChain=pendingChain;
             fpsOverlay.resetTiming();
-            selectedChain.store(renderChain.Get());
+            clearProducers();selectedChain.store(renderChain.Get());
+            if(spatialEnabled)spatialArmed=true;
             pendingChain.Reset();pendingPresents=0;++chainChanges;
             note(18,"present_chain_followed");
             presentSink();
@@ -923,7 +929,7 @@ bool cleanup() noexcept {
     for(unsigned i=0;i<installed;++i){auto s=MH_DisableHook(targets[i]);if(s!=MH_OK&&s!=MH_ERROR_DISABLED&&s!=MH_ERROR_NOT_CREATED)return false;}
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
-    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();surfaceProbe={};fpsOverlay={};fpsEnabled=false;spatialPreview={};spatialEnabled=false;spatialArmed=false;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();surfaceProbe={};fpsOverlay={};fpsEnabled=false;spatialPreview={};spatialEnabled=false;spatialArmed=false;spatialDrawsBeforeCapture=0;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
@@ -1078,7 +1084,7 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
             for(unsigned j=0;j<8;++j){if(j)data+=',';target(row.inputs[j]);}
             data+="]}";
         }
-        {std::lock_guard<std::mutex> lock(mutex);data+="],\"camera_stats\":"+cameraCapture.diagnosticStats()+",\"spatial_preview_enabled\":"+(spatialEnabled?std::string("true"):std::string("false"))+",\"spatial_preview_armed\":"+(spatialArmed?std::string("true"):std::string("false"))+",\"spatial_preview_stats\":"+spatialPreview.stats()+",\"pass_trace\":"+passTrace.json();if(discoveryTraceEnabled)data+=",\"discovery_trace\":"+discoveryTrace.json()+",\"late_trace\":"+lateTrace.json();data+="}";
+        {std::lock_guard<std::mutex> lock(mutex);data+="],\"camera_stats\":"+cameraCapture.diagnosticStats()+",\"spatial_preview_enabled\":"+(spatialEnabled?std::string("true"):std::string("false"))+",\"spatial_preview_armed\":"+(spatialArmed?std::string("true"):std::string("false"))+",\"spatial_preview_drawn_before_capture\":"+std::to_string(spatialDrawsBeforeCapture)+",\"spatial_preview_stats\":"+spatialPreview.stats()+",\"pass_trace\":"+passTrace.json();if(discoveryTraceEnabled)data+=",\"discovery_trace\":"+discoveryTrace.json()+",\"late_trace\":"+lateTrace.json();data+="}";
             // Append a separate root object, keeping the primary report's
             // one-observation provenance contract intact.
             data.pop_back();const auto state=prepassConstants.poll();
@@ -1208,7 +1214,7 @@ extern "C" HRESULT WINAPI FC4WriteCameraInventory(const wchar_t* path) noexcept 
 extern "C" HRESULT WINAPI FC4ArmConstants() noexcept {
     if(!active.load()||!captureThread()||!gate.remaining())return E_INVALIDARG;
     const auto hr=constantCapture.arm(context.Get());
-    if(SUCCEEDED(hr)&&discoverRender.load()){prepassConstants.arm(context.Get());spatialArmed=spatialEnabled;}
+    if(SUCCEEDED(hr)&&discoverRender.load()){prepassConstants.arm(context.Get());spatialDrawsBeforeCapture=spatialPreview.drawnCount();}
     return hr;
 }
 extern "C" UINT WINAPI FC4PollConstants() noexcept {
