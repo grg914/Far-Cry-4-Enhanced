@@ -46,6 +46,10 @@ def reconstruction_policy(s):
     return {'requested':s['upscaler'],'effective':'native','activation_allowed':False,
             'required_at_activation':(['exclusive_primary_antialiasing','verified_scene_color_before_postfx','verified_jitter_depth_motion_exposure','scene_only_mip_bias','native_output_postfx_and_hud','native_fallback_and_history_reset'] if temporal else []),
             'native_aa_preserved_until_activation':True,'root_subresolution_quarantined':True,
+            'target_primary_sample_count':1 if temporal else None,
+            'target_primary_aa':'DLAA' if s['upscaler']=='dlaa_k' else ('DLSS' if temporal else 'native'),
+            'secondary_msaa_preserved_until_verified':True,
+            'native_msaa_publication_replacement_verified':False,
             'mip0_detail_warning':temporal and s['mip0']=='reduced',
             'postfx_order_verified':False,'scene_sampler_binding_verified':False,
             'asset_modules_temporal_compatibility_verified':False}

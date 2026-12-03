@@ -76,6 +76,22 @@ class CameraAuditTests(unittest.TestCase):
             self.assertEqual(result["matches"][0]["assembly"],"synthetic assembly")
             with self.assertRaises(ValueError):publication_disassembly([("a",b"prefixac")],dis,keys)
             with self.assertRaises(ValueError):publication_disassembly([],dis,keys)
+    def test_native_msaa_disassembly(self):
+        import hashlib
+        from unittest.mock import patch,Mock
+        from camera_shader_audit import native_msaa_disassembly,migoto_hash
+        raw=b"prefixab";sha=hashlib.sha256(b"ab").hexdigest()
+        row=dict(sha256=sha,stage="pixel",file_offset="0x6",size=2,bindings=[])
+        dis=Mock(return_value="synthetic assembly")
+        with patch("camera_shader_audit.inspector.inspect",return_value=[row]):
+            result=native_msaa_disassembly([("a",raw),("b",raw)],dis,target=sha,expected_size=2)
+            dis.assert_called_once_with(b"ab")
+            self.assertEqual(result["matching_occurrences"],2)
+            self.assertEqual(result["matches"][0]["fnv64"],migoto_hash(b"ab"))
+            self.assertFalse(result["activation_allowed"])
+            for invalid in (b"prefixac",b"prefixa"):
+                with self.assertRaises(ValueError):native_msaa_disassembly([("a",invalid)],dis,target=sha,expected_size=2)
+            with self.assertRaises(ValueError):native_msaa_disassembly([],dis,target=sha,expected_size=2)
     def test_duplicate(self):
         self.assertEqual(len(inventory([("fixture",fixture()),("fixture",fixture())])["candidate_buffers"]),1)
 

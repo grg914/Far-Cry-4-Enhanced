@@ -124,7 +124,8 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         trace->capture(c,nativeDigest,5,false,false,chain.Get());
         if(trace->count()!=2||!trace->event(1).raster.present||trace->event(1).backbufferMask!=1||
            trace->event(1).inputs[0].id!=trace->event(0).outputs[0].id)return 49;
-        sourcePtr=nullptr;c->PSSetShaderResources(0,1,&sourcePtr);
+        // Restore the original single-sample input needed by the next spatial test.
+        c->PSSetShaderResources(0,1,&in);
         trace->boundary();trace->resolve(back.Get(),0,source.Get(),0,ms.Format,6,chain.Get());
         if(trace->publicationTail(c,chain.Get(),7))return 47;
         if(trace->resolveCount()!=1)return 42;

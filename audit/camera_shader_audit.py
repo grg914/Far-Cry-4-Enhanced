@@ -347,6 +347,37 @@ def publication_disassembly(resources, disassemble=disassemble_windows, keys=Non
     return {"schema":1,"private_original_disassembly":True,"matches":sorted(rows.values(),key=lambda row:row["role"]),
             "runtime_binding_verified":False,"activation_allowed":False}
 
+# Exact runtime identity from CI208, resource key/FNV not yet known.
+NATIVE_MSAA_SHA256="e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2"
+NATIVE_MSAA_BYTES=788
+
+def native_msaa_disassembly(resources, disassemble=disassemble_windows, *, target=NATIVE_MSAA_SHA256, expected_size=NATIVE_MSAA_BYTES):
+    """Scan the original archive once, disassemble only the exact new PS.
+    No original bytecode written; repeated identical containers counted.
+    The caller must keep the returned assembly private.
+    """
+    import hashlib
+    first=None;matches=0;scanned=0
+    for key,data in resources:
+        scanned+=1
+        for sh in inspector.inspect(data):
+            if sh["stage"]!="pixel" or sh["sha256"]!=target:continue
+            off=int(sh["file_offset"],16);size=sh["size"]
+            if size!=expected_size or not 0<=off<=len(data)-size:
+                raise ValueError("native MSAA shader bounds mismatch")
+            blob=data[off:off+size]
+            if hashlib.sha256(blob).hexdigest()!=target:
+                raise ValueError("native MSAA SHA256 mismatch")
+            matches+=1
+            if first is None:
+                first={"role":"native_msaa_publication","resource":key,
+                       "sha256":target,"fnv64":migoto_hash(blob),"bytes":size,
+                       "bindings":sh["bindings"],"assembly":disassemble(blob)}
+    if first is None:raise ValueError("exact native MSAA publication shader not found")
+    return {"schema":1,"private_original_disassembly":True,"resources_scanned":scanned,
+            "matching_occurrences":matches,"matches":[first],
+            "runtime_binding_verified":False,"activation_allowed":False}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     group=p.add_mutually_exclusive_group(required=True)
@@ -354,10 +385,15 @@ def main():
     group.add_argument("--dxbc",type=Path,nargs="+")
     modes=p.add_mutually_exclusive_group()
     modes.add_argument("--publication-disassembly",action="store_true",help="Windows: private assembly of only the two confirmed publication PS")
+    modes.add_argument("--native-msaa-disassembly",action="store_true",help="Windows: private assembly of the exact CI208 MSAA publication PS only")
     modes.add_argument("--publication-map",action="store_true",help="reverse map exact v0.55 publication shaders; metadata only")
     modes.add_argument("--3dmigoto-map",dest="migoto_map",action="store_true",help="map historical FC4 depth/HUD shader identifiers; metadata only")
     args=p.parse_args()
     try:
+        if args.native_msaa_disassembly:
+            if not args.fat:raise ValueError('native MSAA disassembly requires --fat')
+            print(json.dumps(native_msaa_disassembly(archive_resources(args.fat)),indent=2))
+            return
         if args.publication_disassembly:
             if not args.fat:raise ValueError('publication disassembly requires --fat')
             print(json.dumps(publication_disassembly(archive_resources(args.fat,PUBLICATION_KEYS)),indent=2))

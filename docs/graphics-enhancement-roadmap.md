@@ -60,3 +60,7 @@ CI205 full-adapter Windows passed at consultation (sampler regression fixed); ot
 ### Performance regression gate — CI208 actual native capture
 
 User observed 60-70 FPS versus 90+ on previous run at stated same settings. Actual measured instrumented 74.516 FPS, P95 15.3561 ms, P99 16.073 ms, max295.1305 ms, 1% low24.1786. No matched uninstrumented baseline. Prioritize removal of diagnostic overhead from production path, keep expensive trace strictly opt-in, avoid further redundant captures. Tail index/release optimization only, no measured recovery. Do not call this a production benchmark or claim performance improvement. Native MSAA producer->consumer binding found in 3/3 segments; exact shader identification and static semantics next, no activation.
+
+### Primary MSAA replacement policy
+
+DLSS/DLAA target a single-sample primary scene and exclusive primary reconstruction/AA. Anisotropic 16x is orthogonal and limited to verified material samplers. Native MSAA/TXAA/SMAA remains untouched until actual temporal path, publication, HUD and fallback are verified. Secondary multisampled resources remain intact until proven safe. The native 2x publication variant observed in CI208 requires exact bytecode semantics, not a global SampleDesc override. New explicit plan fields record target primary samples=1 and primary AA DLSS/DLAA; activation false. No automatic removal of native AA or claim of recovered FPS. Offline new shader-only disassembly prepared.
