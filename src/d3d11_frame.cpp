@@ -265,6 +265,7 @@ Reply D3DFrameExecutor::assembleDunia(Session& session,D3DFrame& f,const DuniaTe
     if(!session.preparedSettings(optimal))return reject(Outcome::disabled,"session not prepared");
     if(!f.semanticsVerified||!f.safeBoundary||!f.resolutionSeparated||!f.hudSeparate)return reject(Outcome::missing_evidence,"host evidence");
     if(f.index!=evidence.frame)return reject(Outcome::missing_evidence,"Dunia frame index");
+    if(evidence.nativeResolution!=session.nativeResolutionMode())return reject(Outcome::invalid_resources,"Dunia mode geometry");
     TextureInfo output;
     if(!describe(f.output,device_.Get(),Role::output,output)||
        evidence.renderWidth!=optimal.optimalRenderWidth||evidence.renderHeight!=optimal.optimalRenderHeight||

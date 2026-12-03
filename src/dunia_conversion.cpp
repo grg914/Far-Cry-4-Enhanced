@@ -55,33 +55,36 @@ bool rigidView(const sl::float4x4& m) noexcept {
 bool cameraContract(const CameraTransforms& camera,const DuniaFrameEvidence& e) noexcept {
     const auto& v=camera.worldToView;
     if(!rigidView(v)||!rigidView(camera.previousWorldToView))return false;
+    if(e.viewZ!=ViewZDirection::positive&&e.viewZ!=ViewZDirection::negative)return false;
+    const double sign=e.viewZ==ViewZDirection::positive?1.:-1.;
     const auto r=v[0],u=v[1],f=v[2],t=v[3];
     if(!close(r.x,e.right.x)||!close(u.x,e.right.y)||!close(f.x,e.right.z)||
        !close(r.y,e.up.x)||!close(u.y,e.up.y)||!close(f.y,e.up.z)||
-       !close(r.z,e.forward.x)||!close(u.z,e.forward.y)||!close(f.z,e.forward.z)||
+       !close(r.z,sign*e.forward.x)||!close(u.z,sign*e.forward.y)||!close(f.z,sign*e.forward.z)||
        !close(t.x,-dot(e.position,e.right),1e-3)||!close(t.y,-dot(e.position,e.up),1e-3)||
-       !close(t.z,-dot(e.position,e.forward),1e-3))return false;
+       !close(t.z,-sign*dot(e.position,e.forward),1e-3))return false;
     const auto& m=camera.viewToClip;
     const double n=e.nearPlane,far=e.farPlane;
     const double sy=1/std::tan(double(e.verticalFov)/2),sx=sy/e.aspect;
     const bool reverse=e.depthInverted==sl::Boolean::eTrue;
     const double A=reverse?-n/(far-n):far/(far-n),B=reverse?n*far/(far-n):-n*far/(far-n);
-    return relative(m[0].x,sx)&&relative(m[1].y,sy)&&relative(m[2].z,A)&&relative(m[3].z,B)&&
+    return relative(m[0].x,sx)&&relative(m[1].y,sy)&&relative(m[2].z,sign*A)&&relative(m[3].z,B)&&
         close(m[0].y,0)&&close(m[0].z,0)&&close(m[0].w,0)&&
         close(m[1].x,0)&&close(m[1].z,0)&&close(m[1].w,0)&&
-        close(m[2].x,0)&&close(m[2].y,0)&&close(m[2].w,1)&&
+        close(m[2].x,0)&&close(m[2].y,0)&&close(m[2].w,sign)&&close(camera.previousViewToClip[2].w,sign)&&
         close(m[3].x,0)&&close(m[3].y,0)&&close(m[3].w,0);
 }
 bool rasterJitterMatches(const sl::float4x4& baseline,const sl::float4x4& raster,
-    uint32_t w,uint32_t h,sl::float2 jitter) noexcept {
-    // For clip.w = view Z, adding a shift to row 2 X/Y shifts NDC
+    uint32_t w,uint32_t h,sl::float2 jitter,ViewZDirection direction) noexcept {
+    const double sign=direction==ViewZDirection::negative?-1.:1.;
+    // For clip.w = +/- view Z, a signed shift to row 2 X/Y shifts NDC
     // by a constant. D3D screen Y is down. Compare all other entries
     // as well, so an altered FOV or depth projection is not jitter.
     for(unsigned i=0;i<4;++i){
         auto a=baseline[i],b=raster[i];
         if(i==2){
-            if(!close((double(b.x)-a.x)*w*.5,jitter.x,1e-3)||
-               !close((double(a.y)-b.y)*h*.5,jitter.y,1e-3))return false;
+            if(!close(sign*(double(b.x)-a.x)*w*.5,jitter.x,1e-3)||
+               !close(sign*(double(a.y)-b.y)*h*.5,jitter.y,1e-3))return false;
         }else if(!close(a.x,b.x)||!close(a.y,b.y))return false;
         if(!close(a.z,b.z,1e-7)||!close(a.w,b.w,1e-7))return false;
     }
@@ -98,7 +101,7 @@ TemporalAssembly assembleDuniaFrameConstants(const DuniaTemporalRaw& raw,const D
     using A=TemporalAssembly;
     if(!c.verified||!e.sceneVerified||!e.cameraVerified||!e.depthVerified||!e.motionVerified||!e.sameFrameVerified||!e.rasterProjectionVerified)return A::missingEvidence;
     if(e.frame!=e.temporalFrame||e.frame!=e.cameraFrame||e.frame!=e.colorFrame||e.frame!=e.depthFrame||e.frame!=e.motionFrame||e.frame!=e.rasterProjectionFrame)return A::frameMismatch;
-    if(!compatibleRenderGeometry(e.renderWidth,e.renderHeight,e.outputWidth,e.outputHeight)||
+    if(!compatibleModeGeometry(e.renderWidth,e.renderHeight,e.outputWidth,e.outputHeight,e.nativeResolution)||
        (e.sceneUnits!=SceneSizeUnits::pixels&&e.sceneUnits!=SceneSizeUnits::reciprocalPixels)||
        e.sceneX>=4||e.sceneY>=4||e.sceneX==e.sceneY||
        !sceneComponent(raw.sceneSize[e.sceneX],e.renderWidth,e.sceneUnits)||
@@ -113,7 +116,7 @@ TemporalAssembly assembleDuniaFrameConstants(const DuniaTemporalRaw& raw,const D
     sl::Constants proposed{};
     if(!motionScale(e.motionUnits,e.renderWidth,e.renderHeight,e.outputWidth,e.outputHeight,e.previousMinusCurrent,e.motionYDown,proposed.mvecScale))return A::invalidMotionDepth;
     if(!convertDuniaTemporal(raw,c,camera,e.renderWidth,e.renderHeight,proposed)||
-       !rasterJitterMatches(camera.viewToClip,e.rasterProjection,e.renderWidth,e.renderHeight,proposed.jitterOffset))return A::invalidTemporal;
+       !rasterJitterMatches(camera.viewToClip,e.rasterProjection,e.renderWidth,e.renderHeight,proposed.jitterOffset,e.viewZ))return A::invalidTemporal;
     proposed.cameraPinholeOffset={0,0};
     proposed.cameraPos=e.position;proposed.cameraUp=e.up;proposed.cameraRight=e.right;proposed.cameraFwd=e.forward;
     proposed.cameraNear=e.nearPlane;proposed.cameraFar=e.farPlane;proposed.cameraFOV=e.verticalFov;proposed.cameraAspectRatio=e.aspect;

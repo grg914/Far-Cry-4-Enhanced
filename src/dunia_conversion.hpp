@@ -18,6 +18,7 @@ bool convertDuniaTemporal(const DuniaTemporalRaw&,const DuniaConvention&,const C
 
 // Scene size components are not established by reflection alone.
 enum class SceneSizeUnits { unknown, pixels, reciprocalPixels };
+enum class ViewZDirection { positive, negative };
 struct DuniaFrameEvidence {
     uint32_t frame{}, temporalFrame{}, cameraFrame{}, colorFrame{}, depthFrame{}, motionFrame{};
     uint32_t renderWidth{},renderHeight{},outputWidth{},outputHeight{};
@@ -31,11 +32,13 @@ struct DuniaFrameEvidence {
         motionDilated{sl::Boolean::eInvalid},motionJittered{sl::Boolean::eInvalid},reset{sl::Boolean::eInvalid};
     float motionInvalidValue{sl::INVALID_FLOAT};
     // Independent actual raster projection, before removal of temporal jitter.
-    // Supported contract: centered finite positive-Z D3D perspective,
+    // Supported contract: centered finite D3D perspective, explicit view-Z sign,
     // row vectors; jitter shifts clip X/Y in pixel coordinates (+Y down).
     sl::float4x4 rasterProjection{};
     uint32_t rasterProjectionFrame{};
     bool rasterProjectionVerified{};
+    ViewZDirection viewZ{ViewZDirection::positive};
+    bool nativeResolution{}; // explicit DLAA only; checked against active session mode
 };
 enum class TemporalAssembly { ready, missingEvidence, frameMismatch, geometryMismatch, invalidCamera, invalidMotionDepth, invalidTemporal };
 // Transactional, explicit perspective/2D-motion path. No inferred conventions,

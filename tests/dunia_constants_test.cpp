@@ -73,4 +73,26 @@ int main(){
     e.sceneUnits=SceneSizeUnits::reciprocalPixels;raw.sceneSize[0]=1.f/64;raw.sceneSize[1]=1.f/36;
     e.motionUnits=MotionUnits::ndc;e.motionYDown=false;e.previousMinusCurrent=false;
     assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::ready&&out.mvecScale.x==-.5f&&out.mvecScale.y==.5f);
+    // FC4-style RH reverse-Z. Explicit convention, not automatic activation.
+    e.viewZ=ViewZDirection::negative;e.forward={0,0,-1};e.depthInverted=sl::Boolean::eTrue;
+    e.nearPlane=.1f;e.farPlane=8000.f;e.verticalFov=2.f*std::atan(1.f/2.790552f);
+    const float rhsY=1.f/std::tan(e.verticalFov/2),rhsX=rhsY/e.aspect;
+    sl::float4x4 rh{};rh[0]={rhsX,0,0,0};rh[1]={0,rhsY,0,0};
+    rh[2]={0,0,e.nearPlane/(e.farPlane-e.nearPlane),-1};rh[3]={0,0,e.nearPlane*e.farPlane/(e.farPlane-e.nearPlane),0};
+    camera={rh,id,rh,id};e.rasterProjection=rh;
+    e.rasterProjection[2].x=-2*.25f/64;e.rasterProjection[2].y=2*(-.125f)/36;
+    assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::ready);
+    assert(out.cameraFwd.z==-1&&out.depthInverted==sl::Boolean::eTrue&&out.cameraViewToClip[2].w==-1);
+    bad=e;bad.viewZ=ViewZDirection::positive;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidCamera);
+    bad=e;bad.forward={0,0,1};assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidCamera);
+    bad=e;bad.rasterProjection[2].x*=-1;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::invalidTemporal);
+    // A translated RH camera must preserve physical forward and position.
+    auto rhTranslated=camera;rhTranslated.worldToView[3].z=-3;rhTranslated.previousWorldToView=rhTranslated.worldToView;
+    bad=e;bad.position.z=3;assert(assembleDuniaFrameConstants(raw,c,rhTranslated,bad,out)==A::ready);
+    // Native geometry is explicit, still requires all same-frame/raster proof.
+    e.outputWidth=64;e.outputHeight=36;
+    assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::geometryMismatch);
+    e.nativeResolution=true;assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::ready);
+    bad=e;bad.outputWidth=96;bad.outputHeight=54;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::geometryMismatch);
+    bad=e;bad.rasterProjectionVerified=false;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::missingEvidence);
 }
