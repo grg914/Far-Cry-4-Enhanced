@@ -1,3 +1,6 @@
+ADDENDUM PRIORITAIRE — audit CI134 état vérifié
+CI134 run47031812101 commit cec229a62e310ea80d5878c6634b3201bf4d8ff9 : full-adapter (ubuntu-latest)=in_progress, gate=success, full-adapter (windows-2022)=in_progress, windows=in_progress. Gate 8/8 C++, 108/108 audit Python, 18/18 settings Python, git diff OK. CI131 native Windows et adaptateurs 3/3 réussis; gate erreur inspect shadowing corrigée, références caméra/corrélation corrigées puis fixture XML valide. Vérifier jobs CI134 non terminés avant toute utilisation. Rapport docs/repository-audit-2026-12-03.md. Aucun nouveau test matériel, gains FPS non quantifiés, conteneur toujours inaccessible. Priorité reprise: chemin runtime minimal, lifecycle Streamline et FEU réels, pas de nouvelle campagne diagnostique. Ne pas affaiblir les garde-fous.
+ 
 ADDENDUM — CI133 fixture XML, garde conservée
 CI133 gate : 8/8 C++ et 108/108 audit Python OK. Settings 16/17: fixture no-op contenait <!--comment--> que garde b'<!' rejette intentionnellement. Remplacer fixture par XML déclaration/espaces valide et ajouter test rejet DTD/commentaire. Aucun changement du filtre XML. Vérifier CI suivante.
 
