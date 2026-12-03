@@ -23,3 +23,16 @@ CI tests verify configuration and staging, not engine acceptance. Keep the next 
 Exact SDK 2.14.16 sl_reflex.h/sl_pcl.h and guide consulted at pinned commit. FC4SlOpenWithReflex verifies sl.reflex and sl.pcl against private runtime inventory, requests Reflex at slInit (PCL default-loaded by Streamline), checks feature support independently and lowLatencyAvailable, resolves SDK exports. The serial owner calls explicit begin at the verified sleep location, then six real simulation/render/present markers and optional genuine PCL ping for its consuming frame. Same frame token is reused in DLSS during render-submit; no fabricated markers, no Present-only sleep, no automatic frame limiter. Off still sends markers and calls sleep. Invalid frame/order/boundary invalidates report history. Driver report reader exposes explicitly simulation-to-GPU-end duration only, restricted to completed marker frames and bounded freshness by frame index; not PC latency, not display scanout, not a substitute for PCL. Game integration needs real simulation and render boundaries, ping routing, thread synchronization and independent full PC latency measurement. Serial host constraint may need extension for overlapping engine frames. No FPS+latency display enabled yet. WARP/CPU mock tests only, actual RTX validation grouped later. No new test request.
 
 Cross-feature regression: actual Session::bindDevice resolves optional Reflex/PCL exports through mocked SDK, starts one token, reuses it for DLSS evaluation (no second token acquisition), rejects a mismatched active frame and checks unsupported Reflex leaves ordinary DLSS functional. Startup ownership transfer is blocked during active Reflex tracking. CI for this extension pending. Render timing remains only a component of PC latency.
+
+## Shared strict native profile transformation and replacement
+CI173 passed all five jobs. The offline staging and closed-game Apply path
+now share a strict unique RenderProfile/CustomQuality/quality parser and
+reject absent TextureQuality/DisableLoadingMip0 on explicit requests, rather
+than creating fields in staging only. The report lists exact before/after
+attribute edits, including texture, mip0, custom selector and FOV factor;
+requested values and actual engine acceptance remain separate. Apply and
+Restore recheck the expected profile bytes after temp-file preparation, just
+before replacement; the original receipt survives a refused replacement.
+Caller must still exclude concurrent writers (including cloud sync); this
+is not a filesystem CAS or a live game callback. No game changes or new
+hardware test requested. CI of the new commit must be checked.

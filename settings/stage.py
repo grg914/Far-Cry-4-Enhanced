@@ -63,26 +63,42 @@ def quality_overrides(s):
     r={'AlphaToCoverage':s['alpha_to_coverage']} if s['alpha_to_coverage']!='preserve' else {}
     return r,q
 
-def transform_profile(s,raw):
+def profile_nodes(raw):
     if len(raw)>2_000_000 or b'<!' in raw or b'\x00' in raw: raise ValueError('unsupported profile')
-    tree=ET.fromstring(raw); r=tree.find('RenderProfile'); q=tree.find('RenderProfile/CustomQuality/quality')
-    if tree.tag!='GamerProfile' or r is None or q is None: raise ValueError('unknown profile structure')
+    tree=ET.fromstring(raw)
+    renders=tree.findall('RenderProfile')
+    if tree.tag!='GamerProfile' or len(renders)!=1: raise ValueError('ambiguous or unknown profile structure')
+    r=renders[0]; customs=r.findall('CustomQuality')
+    if len(customs)!=1: raise ValueError('ambiguous or unknown CustomQuality')
+    qualities=customs[0].findall('quality')
+    if len(qualities)!=1: raise ValueError('ambiguous or unknown quality')
+    return tree,r,qualities[0]
+
+def transform_profile(s,raw):
+    tree,r,q=profile_nodes(raw)
     # A preserve/no-op operation must not reserialize or change original XML formatting.
     before_render=dict(r.attrib);before_quality=dict(q.attrib)
     render_changes,quality_changes=quality_overrides(s)
+    if s['texture']=='ultrahigh':quality_changes['TextureQuality']='ultrahigh'
+    if s['mip0']=='full':render_changes['DisableLoadingMip0']='0'
+    # Verify every explicit native field before editing any of them.
     for node,changes in ((r,render_changes),(q,quality_changes)):
         for key in changes:
             if key not in node.attrib:raise ValueError('profile does not expose '+key)
+    camera=camera_plan(s)
+    if camera['profile_scale'] is not None and 'FOVScaleFactor' not in r.attrib:
+        raise ValueError('profile does not expose FOVScaleFactor')
+    for node,changes in ((r,render_changes),(q,quality_changes)):
         for key,value in changes.items():node.set(key,value)
     if quality_changes:r.set('Quality','custom')
-    if s['texture']=='ultrahigh': r.set('Quality','custom'); q.set('TextureQuality','ultrahigh')
-    if s['mip0']=='full': r.set('DisableLoadingMip0','0')
-    camera=camera_plan(s)
-    if camera['profile_scale'] is not None:
-        if 'FOVScaleFactor' not in r.attrib:raise ValueError('profile does not expose FOVScaleFactor')
-        r.set('FOVScaleFactor',camera['profile_scale'])
+    if camera['profile_scale'] is not None:r.set('FOVScaleFactor',camera['profile_scale'])
     report=plan(s);report['profile_geometry']=profile_geometry(r,q)
     report['quality_staging']={'render_profile':render_changes,'custom_quality':quality_changes,'engine_application_verified':False}
+    # Exact changed attributes, not merely requested values or engine acceptance.
+    report['profile_edits']={
+        'render_profile':{k:{'before':before_render.get(k),'after':v} for k,v in r.attrib.items() if before_render.get(k)!=v},
+        'custom_quality':{k:{'before':before_quality.get(k),'after':v} for k,v in q.attrib.items() if before_quality.get(k)!=v},
+        'engine_application_verified':False}
     changed=r.attrib!=before_render or q.attrib!=before_quality
     report['profile_bytes_changed']=changed
     return (ET.tostring(tree,encoding='utf-8') if changed else raw),report

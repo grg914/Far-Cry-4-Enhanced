@@ -22,12 +22,7 @@ def prepare(settings,raw):
     # Refuse to claim pending runtime, ADS, archive or overlay settings apply.
     unsupported=[k for k,v in settings.items() if k not in FIELDS and v!=defaults()[k]]
     if unsupported:raise ValueError("not applicable by native profile backend: "+", ".join(unsupported))
-    root=ET.fromstring(raw) if b'<!' not in raw and b'\x00' not in raw and len(raw)<=2_000_000 else None
-    if root is None:raise ValueError("unsupported XML")
-    r=root.find("RenderProfile");q=root.find("RenderProfile/CustomQuality/quality")
-    if r is None or q is None:raise ValueError("unsupported XML structure")
-    if settings["texture"]!="preserve" and "TextureQuality" not in q.attrib:raise ValueError("TextureQuality missing")
-    if settings["mip0"]!="preserve" and "DisableLoadingMip0" not in r.attrib:raise ValueError("DisableLoadingMip0 missing")
+    # The shared transformer validates unique structure and existing fields.
     transformed,report=transform_profile(settings,raw)
     report["native_profile_fields_only"]=True
     return transformed,report
@@ -44,7 +39,7 @@ def apply(profile,settings,receipt,ask=input):
     exclusive_write(receipt/"original.GamerProfile.xml",raw)
     exclusive_write(receipt/"receipt.json",json.dumps({"schema":1,"profile":str(profile),"original_sha256":sha(raw),"applied_sha256":sha(new)},indent=2).encode())
     try:
-        replace_profile(profile,new)
+        replace_profile(profile,new,expected_raw=raw)
         if sha(bounded(profile))!=sha(new):raise ValueError("profile write mismatch")
     except BaseException:
         print("Backup retained:",receipt,file=sys.stderr)
@@ -63,7 +58,7 @@ def restore(profile,receipt,ask=input):
     if sha(now)!=meta["applied_sha256"]:raise ValueError("profile changed since apply; refusing to overwrite newer settings. Original backup retained.")
     if ask("Restore original profile bytes? [y/N] ").strip().lower()!="y":return False
     if bounded(profile)!=now:raise ValueError("profile changed before restore")
-    replace_profile(profile,old)
+    replace_profile(profile,old,expected_raw=now)
     if bounded(profile)!=old:raise ValueError("restore verification failed")
     return True
 

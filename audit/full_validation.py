@@ -96,13 +96,20 @@ def check_profile(p):
         raise ValueError("select an existing non-symlink GamerProfile.xml")
     return p.resolve(strict=True)
 
-def replace_profile(path,raw):
+def replace_profile(path,raw,*,expected_raw=None):
     ds.require_closed()
     check_profile(path)
     fd,tmp=tempfile.mkstemp(prefix=".fc4-validation-",suffix=".tmp",dir=path.parent)
     try:
         with os.fdopen(fd,"wb") as f:
             f.write(raw);f.flush();os.fsync(f.fileno())
+        # For profile Apply/Restore, refuse later changes even after receipt
+        # and temp-file preparation. Caller must exclude concurrent writers;
+        # this is not a filesystem CAS and cannot close the final race.
+        if expected_raw is not None:
+            ds.require_closed()
+            check_profile(path)
+            if bounded(path)!=expected_raw:raise ValueError("profile changed before replacement")
         os.replace(tmp,path)
     finally:
         if os.path.exists(tmp):os.unlink(tmp)

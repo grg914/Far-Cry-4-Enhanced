@@ -84,6 +84,27 @@ class Tests(unittest.TestCase):
    p=pathlib.Path(t);f=p/'original.xml';f.write_text('<GamerProfile><RenderProfile><CustomQuality><quality/></CustomQuality></RenderProfile></GamerProfile>')
    with self.assertRaises(ValueError):stage(parse('fov_mode=custom'),f,p/'output')
    self.assertFalse((p/'output').exists())
+ def test_profile_structure_and_existing_fields(self):
+  from stage import transform_profile
+  raw=b'<GamerProfile><RenderProfile><CustomQuality><quality/></CustomQuality></RenderProfile></GamerProfile>'
+  for bad in (raw.replace(b'</GamerProfile>',b'<RenderProfile/></GamerProfile>'),
+              raw.replace(b'</RenderProfile>',b'<CustomQuality/></RenderProfile>'),
+              raw.replace(b'<quality/>',b'<quality/><quality/>')):
+   with self.assertRaisesRegex(ValueError,'ambiguous'):transform_profile(defaults(),bad)
+  for setting,key in (('texture=ultrahigh','TextureQuality'),('mip0=full','DisableLoadingMip0')):
+   with self.assertRaisesRegex(ValueError,key):transform_profile(parse(setting),raw)
+ def test_profile_edit_report(self):
+  from stage import transform_profile
+  raw=b'<GamerProfile><RenderProfile Quality="high" DisableLoadingMip0="1" FOVScaleFactor="1.5"><CustomQuality><quality TextureQuality="high"/></CustomQuality></RenderProfile></GamerProfile>'
+  s=parse('texture=ultrahigh\nmip0=full\nfov_mode=custom\nfov_scale_pct=175')
+  new,report=transform_profile(s,raw)
+  self.assertEqual(report['profile_edits'],{
+   'render_profile':{'Quality':{'before':'high','after':'custom'},'DisableLoadingMip0':{'before':'1','after':'0'},'FOVScaleFactor':{'before':'1.5','after':'1.75'}},
+   'custom_quality':{'TextureQuality':{'before':'high','after':'ultrahigh'}},'engine_application_verified':False})
+  same,report=transform_profile(s,new)
+  self.assertEqual(same,new)
+  self.assertEqual(report['profile_edits']['render_profile'],{})
+  self.assertEqual(report['profile_edits']['custom_quality'],{})
  def test_menu_generator(self):
   p=ROOT/'menu/Enhanced.lua';original=p.read_bytes();subprocess.run([sys.executable,str(ROOT/'settings/generate_menu.py')],check=True);self.assertEqual(original,p.read_bytes())
 if __name__=='__main__':unittest.main(verbosity=2)

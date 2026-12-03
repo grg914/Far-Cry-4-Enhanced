@@ -38,6 +38,45 @@ class ApplyTests(unittest.TestCase):
             self.assertIsNone(a.apply(p,parse(""),r,ask=lambda _:self.fail("no-op prompted")))
             self.assertFalse(r.exists())
             self.assertEqual(p.read_bytes(),raw)
+    @patch("apply_profile.require_closed")
+    @patch("full_validation.ds.require_closed")
+    def test_late_profile_change_preserved(self,closed,closed2):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"GamerProfile.xml";p.write_bytes(PROFILE);r=Path(tmp)/"backup"
+            newer=PROFILE.replace(b'AntiAliasingMode="5"',b'AntiAliasingMode="6"')
+            # A change after receipt and temp-file preparation, before replace.
+            import full_validation as v
+            original_fsync=v.os.fsync
+            original_replace=v.replace_profile
+            def change(fd):
+                original_fsync(fd)
+                p.write_bytes(newer)
+            def replace(*args,**kwargs):
+                with patch("full_validation.os.fsync",side_effect=change):
+                    return original_replace(*args,**kwargs)
+            with patch("apply_profile.replace_profile",side_effect=replace):
+                with self.assertRaisesRegex(ValueError,"profile changed before replacement"):
+                    a.apply(p,parse("lighting_quality=ultrahigh"),r,ask=lambda _:"y")
+            self.assertEqual(p.read_bytes(),newer)
+            self.assertEqual((r/"original.GamerProfile.xml").read_bytes(),PROFILE)
+            self.assertEqual(list(p.parent.glob(".fc4-validation-*.tmp")),[])
+    @patch("apply_profile.require_closed")
+    @patch("full_validation.ds.require_closed")
+    def test_late_restore_change_preserved(self,closed,closed2):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"GamerProfile.xml";p.write_bytes(PROFILE);r=Path(tmp)/"backup"
+            a.apply(p,parse("lighting_quality=ultrahigh"),r,ask=lambda _:"y")
+            newer=p.read_bytes().replace(b'AntiAliasingMode="5"',b'AntiAliasingMode="6"')
+            import full_validation as v
+            original_fsync=v.os.fsync
+            def change(fd):
+                original_fsync(fd)
+                p.write_bytes(newer)
+            with patch("full_validation.os.fsync",side_effect=change):
+                with self.assertRaisesRegex(ValueError,"profile changed before replacement"):
+                    a.restore(p,r,ask=lambda _:"y")
+            self.assertEqual(p.read_bytes(),newer)
+            self.assertEqual((r/"original.GamerProfile.xml").read_bytes(),PROFILE)
     def test_unsupported_xml_still_rejected(self):
         for raw in (b'<!DOCTYPE GamerProfile>'+PROFILE,b'<!--comment-->'+PROFILE):
             with self.assertRaises(ValueError):
