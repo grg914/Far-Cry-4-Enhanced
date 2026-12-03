@@ -39,3 +39,23 @@ installation, upload, or distribution. Authenticode, license, actual
 dependency closure and game runtime remain unverified; deployable=false.
 Tests use original synthetic fixtures and compare pins with runtime source.
 This prepares one prerequisite of the future private EXE, not the installer.
+
+## Exact private runtime import audit (CI174 green)
+The original Library ZIP (248720284 bytes) matches the audited SHA256.
+All six pinned SR/DLAA and Reflex/PCL DLLs were read privately, rehashed
+and inspected as AMD64 PE32+ without execution. Ordinary imports were
+cross-checked with GNU objdump and delay-load descriptors read separately
+using bounded section-backed RVA mapping. See static_dependency_audit in
+ audit/nvidia-private-runtime-2026-12-03.json. The five Streamline DLLs
+import MSVCP140.dll, VCRUNTIME140.dll, VCRUNTIME140_1.dll and UCRT API sets;
+these are external Microsoft x64 runtime prerequisites, not present in the
+six-file selection. sl.common also has ordinary D3D12/DXGI imports despite
+the target game using D3D11. Its delay-import table names NvLowLatencyVk.dll,
+which exists in the private ZIP but is excluded by the current selection.
+Do not assume it is needed for the D3D11 path, and do not add it blindly.
+No ordinary imports between the selected six DLLs were observed; Streamline
+can dynamically load plugins/NGX and therefore this does not prove closure.
+The final offline EXE needs a verified, legally redistributable Microsoft
+runtime strategy and actual target-Windows/dynamic-load checks before release.
+No Authenticode trust, licensing, dependency closure or game runtime is
+asserted. No DLLs copied into Git. No new hardware test requested.

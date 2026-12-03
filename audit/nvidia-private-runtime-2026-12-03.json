@@ -159,5 +159,175 @@
   "authenticode_verified": false,
   "headers_present": false,
   "licenses_present": false,
-  "executed": false
+  "executed": false,
+  "static_dependency_audit": {
+    "scope": "Six pinned SR/DLAA and Reflex/PCL runtime files, AMD64 PE32+, ordinary and delay-load import module names. Independent bounded section-backed RVA mapping, ordinary imports cross-checked with GNU objdump -p. No DLL execution.",
+    "source_zip_sha256_verified": "df8b190d8639e8e6166e1085bdf613c21a57b134f006c4ac3bd868fcc1d012a9",
+    "all_six_file_sha256_verified": true,
+    "files": {
+      "nvngx_dlss.dll": {
+        "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+        "imports": [
+          "advapi32.dll",
+          "kernel32.dll",
+          "user32.dll",
+          "version.dll"
+        ],
+        "delay_imports": []
+      },
+      "sl.common.dll": {
+        "sha256": "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75",
+        "imports": [
+          "advapi32.dll",
+          "api-ms-win-crt-convert-l1-1-0.dll",
+          "api-ms-win-crt-environment-l1-1-0.dll",
+          "api-ms-win-crt-filesystem-l1-1-0.dll",
+          "api-ms-win-crt-heap-l1-1-0.dll",
+          "api-ms-win-crt-locale-l1-1-0.dll",
+          "api-ms-win-crt-math-l1-1-0.dll",
+          "api-ms-win-crt-runtime-l1-1-0.dll",
+          "api-ms-win-crt-stdio-l1-1-0.dll",
+          "api-ms-win-crt-string-l1-1-0.dll",
+          "api-ms-win-crt-time-l1-1-0.dll",
+          "api-ms-win-crt-utility-l1-1-0.dll",
+          "d3d12.dll",
+          "dxgi.dll",
+          "kernel32.dll",
+          "msvcp140.dll",
+          "ole32.dll",
+          "shell32.dll",
+          "user32.dll",
+          "vcruntime140.dll",
+          "vcruntime140_1.dll",
+          "version.dll"
+        ],
+        "delay_imports": [
+          "nvlowlatencyvk.dll"
+        ]
+      },
+      "sl.dlss.dll": {
+        "sha256": "18871eea87c90345da97d8109faa81ea7d5840e8d99b51b55b0e46cfa177f84e",
+        "imports": [
+          "advapi32.dll",
+          "api-ms-win-crt-convert-l1-1-0.dll",
+          "api-ms-win-crt-filesystem-l1-1-0.dll",
+          "api-ms-win-crt-heap-l1-1-0.dll",
+          "api-ms-win-crt-locale-l1-1-0.dll",
+          "api-ms-win-crt-math-l1-1-0.dll",
+          "api-ms-win-crt-runtime-l1-1-0.dll",
+          "api-ms-win-crt-stdio-l1-1-0.dll",
+          "api-ms-win-crt-string-l1-1-0.dll",
+          "kernel32.dll",
+          "msvcp140.dll",
+          "ole32.dll",
+          "shell32.dll",
+          "vcruntime140.dll",
+          "vcruntime140_1.dll"
+        ],
+        "delay_imports": []
+      },
+      "sl.interposer.dll": {
+        "sha256": "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf",
+        "imports": [
+          "advapi32.dll",
+          "api-ms-win-crt-convert-l1-1-0.dll",
+          "api-ms-win-crt-filesystem-l1-1-0.dll",
+          "api-ms-win-crt-heap-l1-1-0.dll",
+          "api-ms-win-crt-locale-l1-1-0.dll",
+          "api-ms-win-crt-math-l1-1-0.dll",
+          "api-ms-win-crt-runtime-l1-1-0.dll",
+          "api-ms-win-crt-stdio-l1-1-0.dll",
+          "api-ms-win-crt-string-l1-1-0.dll",
+          "api-ms-win-crt-time-l1-1-0.dll",
+          "dbghelp.dll",
+          "kernel32.dll",
+          "msvcp140.dll",
+          "ole32.dll",
+          "shell32.dll",
+          "user32.dll",
+          "vcruntime140.dll",
+          "vcruntime140_1.dll"
+        ],
+        "delay_imports": []
+      },
+      "sl.pcl.dll": {
+        "sha256": "5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770",
+        "imports": [
+          "advapi32.dll",
+          "api-ms-win-crt-convert-l1-1-0.dll",
+          "api-ms-win-crt-filesystem-l1-1-0.dll",
+          "api-ms-win-crt-heap-l1-1-0.dll",
+          "api-ms-win-crt-locale-l1-1-0.dll",
+          "api-ms-win-crt-math-l1-1-0.dll",
+          "api-ms-win-crt-runtime-l1-1-0.dll",
+          "api-ms-win-crt-stdio-l1-1-0.dll",
+          "api-ms-win-crt-string-l1-1-0.dll",
+          "api-ms-win-crt-utility-l1-1-0.dll",
+          "kernel32.dll",
+          "msvcp140.dll",
+          "ole32.dll",
+          "shell32.dll",
+          "user32.dll",
+          "vcruntime140.dll",
+          "vcruntime140_1.dll"
+        ],
+        "delay_imports": []
+      },
+      "sl.reflex.dll": {
+        "sha256": "443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122",
+        "imports": [
+          "advapi32.dll",
+          "api-ms-win-crt-convert-l1-1-0.dll",
+          "api-ms-win-crt-filesystem-l1-1-0.dll",
+          "api-ms-win-crt-heap-l1-1-0.dll",
+          "api-ms-win-crt-locale-l1-1-0.dll",
+          "api-ms-win-crt-math-l1-1-0.dll",
+          "api-ms-win-crt-runtime-l1-1-0.dll",
+          "api-ms-win-crt-stdio-l1-1-0.dll",
+          "api-ms-win-crt-string-l1-1-0.dll",
+          "kernel32.dll",
+          "msvcp140.dll",
+          "ole32.dll",
+          "shell32.dll",
+          "vcruntime140.dll",
+          "vcruntime140_1.dll"
+        ],
+        "delay_imports": []
+      }
+    },
+    "msvc_x64_runtime_imports": [
+      "msvcp140.dll",
+      "vcruntime140.dll",
+      "vcruntime140_1.dll"
+    ],
+    "windows_api_set_ucrt_imports": [
+      "api-ms-win-crt-convert-l1-1-0.dll",
+      "api-ms-win-crt-environment-l1-1-0.dll",
+      "api-ms-win-crt-filesystem-l1-1-0.dll",
+      "api-ms-win-crt-heap-l1-1-0.dll",
+      "api-ms-win-crt-locale-l1-1-0.dll",
+      "api-ms-win-crt-math-l1-1-0.dll",
+      "api-ms-win-crt-runtime-l1-1-0.dll",
+      "api-ms-win-crt-stdio-l1-1-0.dll",
+      "api-ms-win-crt-string-l1-1-0.dll",
+      "api-ms-win-crt-time-l1-1-0.dll",
+      "api-ms-win-crt-utility-l1-1-0.dll"
+    ],
+    "external_delay_load_candidates": [
+      {
+        "importer": "sl.common.dll",
+        "name": "nvlowlatencyvk.dll",
+        "present_in_original_archive": true,
+        "selected_for_staging": false,
+        "required_in_d3d11_verified": false
+      }
+    ],
+    "normal_imports_between_selected_dlls": [],
+    "dynamic_loads_verified": false,
+    "transitive_dependencies_verified": false,
+    "target_windows_availability_verified": false,
+    "authenticode_verified": false,
+    "dependency_closure_verified": false,
+    "deployable": false
+  }
 }
