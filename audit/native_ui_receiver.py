@@ -18,6 +18,8 @@ ANCHORS=("DataOptions","SetSaveAction","SetResetAction","OnReceiveCurrentValues"
          "OnRequestGraphicsOptions","OnRequestAdvancedSettings","OnRequestColorSettings",
          "onValueChanged","SaveOptionData","ApplyAndSaveOptions","RequestPageChange",
          "DisplaySidePanel","DataOptionsUpdate","CSidePanel","PauseFacade",
+         "DataRows","DataProvider","DataProviderAS","DataProviderCreator","DataRowsUpdate",
+         "CreateList","OnHideSidePanel","OnListFocused","OnShowSelectButtonLegend",
          "Send","FSCommand2","FSCommand","Scaleform","GFx")
 MAX_HITS=128
 MAX_XREFS=128
@@ -90,7 +92,18 @@ def inventory(data):
                     if count>=MAX_HITS:
                         truncated.append({"term":term,"encoding":enc});break
                     rva=s["rva"]+off-start
-                    row={"term":term,"encoding":enc,"rva":rva,"section":s["name"],"references":[]}
+                    # Exact string-like boundaries are a stronger lead than
+                    # a substring, but not a native registration proof.
+                    width=1 if enc=="ascii" else 2
+                    left=off-width;right=off+len(needle)
+                    def identifier_at(index):
+                        if index<start or index+width>end:return False
+                        c=data[index]
+                        return (width==1 or data[index+1]==0) and (65<=c<=90 or 97<=c<=122 or 48<=c<=57 or c==95)
+                    terminated=right+width<=end and data[right:right+width]==bytes(width)
+                    row={"term":term,"encoding":enc,"rva":rva,"section":s["name"],
+                         "nul_terminated":terminated,"identifier_boundary":not identifier_at(left) and not identifier_at(right),
+                         "references":[]}
                     hits.append(row);targets.setdefault(rva,[]).append(row);count+=1
                 if count>=MAX_HITS:break
     if targets:
@@ -111,7 +124,21 @@ def inventory(data):
                         row["references_truncated"]=True;continue
                     row["references"].append({"rva":rva,"pattern":"lea" if data[off+1]==0x8d else "mov",
                         "section":s["name"],"exception_range":list(fn) if fn else None})
-    return {"schema":1,"binary_sha256":digest,"matches_known_fc64":digest==REQUIRED["fc64.dll"],
+    # Group pattern references by PE exception range to help prioritize
+    # disassembly. Do not rank generic Send/GFx alone as a verified receiver.
+    groups={}
+    for row in hits:
+        if not row["identifier_boundary"] or not row["nul_terminated"]:continue
+        for ref in row["references"]:
+            if ref["exception_range"] is None:continue
+            key=tuple(ref["exception_range"])
+            group=groups.setdefault(key,{"exception_range":list(key),"terms":set(),"reference_rvas":set()})
+            group["terms"].add(row["term"]);group["reference_rvas"].add(ref["rva"])
+    grouped=[{"exception_range":g["exception_range"],"terms":sorted(g["terms"]),"reference_rvas":sorted(g["reference_rvas"])}
+             for g in groups.values() if len(g["terms"])>=2]
+    grouped.sort(key=lambda g:(-len(g["terms"]),g["exception_range"][0]))
+    return {"schema":2,"binary_sha256":digest,"matches_known_fc64":digest==REQUIRED["fc64.dll"],
+            "co_reference_candidates":grouped,
             "sections":sections,"exception_ranges":len(functions),"exception_ranges_nonoverlap":nonoverlap,
             "anchors":list(ANCHORS),"hits":hits,"hit_limits_reached":truncated,
             "native_binding_verified":False,"deployment_allowed":False,

@@ -211,3 +211,20 @@ Synthetic fixtures test ASCII/wide references, malformed PE and false positives.
 The saved original DLL cannot currently be read by the analysis container;
 no result from the actual FC64 binary is claimed. Do not hook any candidate
 without further disassembly and validation.
+
+## Local ActionScript provider alternative (CI149 validated)
+Original patch systemic/mainroot contain identical DataProviderAS,
+DataProviderCreator, CThumbnailMenuPage, IDataProvider, IEventsProxy and
+DataBinderUtils action payloads (see offset metadata in evidence JSON).
+DataProviderCreator.__set__dataId chooses fire.utils.DataProvider for a
+nonempty id and DataProviderAS for an empty id. DataProviderAS stores an
+array, implements getLength/insertAt/SetAt/remove/replace/request, and returns
+DataResult without a FSCommand2 in indexed methods. CThumbnailMenuPage's
+DataRowsUpdate already constructs DataProviderAS, inserts aItems and calls
+facade.components.CreateList. This is a credible local-list reuse path,
+not proof of native Enhanced registration or arbitrary side-panel compatibility.
+No implementation export for fire.utils.DataProvider and no import-assets tags
+in four inspected patch code movies. Native receiver still needs evidence.
+The PE inventory now includes additional provider/navigation anchors,
+string-boundary/termination evidence and co-reference candidates in exception
+ranges; schema 2. Grouping remains heuristic, not disassembly or a hook address.

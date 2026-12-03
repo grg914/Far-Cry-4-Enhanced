@@ -412,5 +412,157 @@
     "No proprietary code or original payload committed",
     "Anonymous function member assignment names are static candidates; no VM stack/control-flow reconstruction or native ABI verification",
     "No verification of archive precedence, full DAT hashes or actual menu invocation"
-  ]
+  ],
+  "local_provider_analysis": {
+    "scope": "original patch systemic and mainroot FEU, exported DoInitAction blocks; metadata only",
+    "binding_verified": false,
+    "classes": [
+      {
+        "export": "__Packages.fire.interfaces.IDataProvider",
+        "systemic": {
+          "id": 10,
+          "offset": 7372
+        },
+        "mainroot": {
+          "id": 7,
+          "offset": 7135
+        },
+        "action_bytes": 215,
+        "identical": true
+      },
+      {
+        "export": "__Packages.interfaces.IEventsProxy",
+        "systemic": {
+          "id": 13,
+          "offset": 8245
+        },
+        "mainroot": {
+          "id": 10,
+          "offset": 8008
+        },
+        "action_bytes": 141,
+        "identical": true
+      },
+      {
+        "export": "__Packages.CThumbnailMenuPage",
+        "systemic": {
+          "id": 31,
+          "offset": 32960
+        },
+        "mainroot": {
+          "id": 32,
+          "offset": 38024
+        },
+        "action_bytes": 12925,
+        "identical": true
+      },
+      {
+        "export": "__Packages.fire.ui.DataProviderCreator",
+        "systemic": {
+          "id": 43,
+          "offset": 96108
+        },
+        "mainroot": {
+          "id": 44,
+          "offset": 101172
+        },
+        "action_bytes": 640,
+        "identical": true
+      },
+      {
+        "export": "__Packages.fire.utils.DataProviderAS",
+        "systemic": {
+          "id": 44,
+          "offset": 96807
+        },
+        "mainroot": {
+          "id": 45,
+          "offset": 101871
+        },
+        "action_bytes": 1604,
+        "identical": true
+      },
+      {
+        "export": "__Packages.fire.utils.DataBinderUtils",
+        "systemic": {
+          "id": 46,
+          "offset": 98923
+        },
+        "mainroot": {
+          "id": 47,
+          "offset": 103987
+        },
+        "action_bytes": 1850,
+        "identical": true
+      }
+    ],
+    "creator": {
+      "method": "__set__dataId",
+      "offset": 96540,
+      "nonempty_id_constructor": "fire.utils.DataProvider",
+      "empty_id_constructor": "fire.utils.DataProviderAS",
+      "branch_offset": 96568,
+      "local_constructor_offset": 96654,
+      "native_constructor_offset": 96617
+    },
+    "local_provider": {
+      "constructor_offset": 97180,
+      "storage": "m_data",
+      "storage_type": "Array",
+      "methods": [
+        {
+          "name": "getLength",
+          "offset": 97288
+        },
+        {
+          "name": "insertAt",
+          "offset": 97322
+        },
+        {
+          "name": "SetAt",
+          "offset": 97493
+        },
+        {
+          "name": "remove",
+          "offset": 97660
+        },
+        {
+          "name": "replace",
+          "offset": 97772
+        },
+        {
+          "name": "onDataReceived",
+          "offset": 97902
+        },
+        {
+          "name": "request",
+          "offset": 97931
+        }
+      ],
+      "request_result": "fire.utils.DataResult",
+      "request_status": "SUCCESS/FAILED",
+      "no_fscommand2_in_indexed_methods": true
+    },
+    "thumbnail": {
+      "method": "DataRowsUpdate",
+      "offset": 36703,
+      "provider_constructor_offset": 36998,
+      "item_field": "aItems",
+      "insert_call_offset": 37093,
+      "list_factory_call_offset": 37913,
+      "activation_method": "onListActivate",
+      "activation_offset": 41055,
+      "dispatch_offset": 41364,
+      "dispatch_operands": [
+        "sID",
+        "sAction",
+        "Send",
+        3
+      ]
+    },
+    "limits": [
+      "DataProviderAS supports local row storage and existing thumbnail CreateList usage; no proof that an arbitrary Enhanced side panel can be installed, that local provider is equivalent to native DataOptions, or that callback registration is possible.",
+      "No export named fire.utils.DataProvider implementation in the four inspected patch code movies; no ImportAssets/ImportAssets2 tags observed. Engine or another bootstrap source remains possible."
+    ]
+  }
 }
