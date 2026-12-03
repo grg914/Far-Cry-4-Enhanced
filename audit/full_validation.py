@@ -19,6 +19,7 @@ from analyze_runtime_report import analyze_files
 KIT=Path(__file__).resolve().parent
 ULTRA=("GeometryQuality","TerrainQuality","VegetationQuality","WaterQuality","EnvironmentQuality","PostFxQuality","LightingQuality")
 PHASES=("main_baseline","yetis_baseline","durgesh_baseline","hurk_deluxe","syringe","main_aa_off","main_quality_resolution","main_root_subresolution","main_fov_175","main_ultra")
+FOCUSED="main_aa_off_subresolution"
 OPTIONAL={"hurk_deluxe","syringe"}
 LABELS={
     "main_baseline":"Kyrat / campagne principale",
@@ -31,6 +32,7 @@ LABELS={
     "main_root_subresolution":"Kyrat / experimental root subresolution",
     "main_fov_175":"Kyrat / FOV factor 1.75",
     "main_ultra":"Kyrat / Ultra quality",
+    FOCUSED:"Kyrat / AA off + root subresolution",
 }
 
 def digest(raw):
@@ -62,6 +64,15 @@ def build_phases(raw):
                    "baseline_aa":r.get("AntiAliasingMode"),"baseline_fov":r.get("FOVScaleFactor"),
                    "ultra_fields_present":[k for k in ULTRA if k in q.attrib],
                    "ultra_fields_missing":[k for k in ULTRA if k not in q.attrib]}
+
+def build_focused(raw):
+    _,r,q=parse_profile(raw)
+    display=dims(r);w,h=display[0]*2//3,display[1]*2//3
+    if not (64<=w<display[0] and 64<=h<display[1] and w*display[1]==h*display[0]):raise ValueError("unsupported 2/3 extent")
+    if r.get("Quality")!="custom" or q.get("id")!="custom" or "AntiAliasingMode" not in r.attrib or any(k in r.attrib for k in ("EnableSubResolution","SubResolutionX","SubResolutionY")):raise ValueError("unsupported original profile for focused trial")
+    root,rr,_=parse_profile(raw)
+    for k,val in {"AntiAliasingMode":"0","EnableSubResolution":"1","SubResolutionX":str(w),"SubResolutionY":str(h)}.items():rr.set(k,val)
+    return {FOCUSED:ET.tostring(root,encoding="utf-8")},{"display_request":list(display),"internal_request":[w,h],"baseline_aa":r.get("AntiAliasingMode"),"baseline_fov":r.get("FOVScaleFactor"),"focused":True}
 
 def find_profile():
     roots=[Path.home()/"Documents",Path.home()/"OneDrive"/"Documents"]
@@ -121,7 +132,7 @@ def package(folder,summary):
     dest=folder.with_name(folder.name+".zip")
     with zipfile.ZipFile(dest,"x",compression=zipfile.ZIP_DEFLATED) as z:
         z.write(folder/"summary.json","summary.json")
-        for name in PHASES:
+        for name in (*PHASES,FOCUSED):
             report=folder/name/"report.json"
             for p in (report,ds.marker_for(report),*ds.trace_paths(report)):
                 if p.is_file() and not p.is_symlink() and p.stat().st_size<=4_000_000:
@@ -159,19 +170,21 @@ def run_phase(folder,report,frames,name,ask=input):
             result["trace_event_count"]=(analysis.get("pass_trace") or {}).get("event_count",0)
             result["discovery_event_count"]=(analysis.get("discovery_trace") or {}).get("event_count",0)
             result["camera_inventory_present"]=analysis.get("camera_inventory") is not None
+            result["late_event_count"]=(analysis.get("late_trace") or {}).get("event_count",0)
+            result["backbuffer_draw_count"]=len((analysis.get("late_trace") or {}).get("backbuffer_draws",[]))
         except (ValueError,KeyError,TypeError,OSError) as e:result["analysis_error"]=type(e).__name__
     if name in ("main_fov_175","main_ultra"):
         result["visual_observation"]=ask("Visual observation (changed / unchanged / uncertain): ").strip().lower()[:30]
     return result
 
-def campaign(folder,profile,out,frames,ask=input):
+def campaign(folder,profile,out,frames,ask=input,*,focused=False):
     ds.require_closed()
     profile=check_profile(profile)
     raw=bounded(profile)
-    phases,meta=build_phases(raw)
+    phases,meta=build_focused(raw) if focused else build_phases(raw)
     if not 1<=frames<=36000:raise ValueError("frames must be 1..36000")
     print("Profile:",profile,"\nPhases:",", ".join(phases),"\nInternal resolution request:",meta["internal_request"],flush=True)
-    print("Backup and restore original profile. The game may autosave; use suitable single-player saves. No save files touched by tool. Up to ten launches, one ZIP. No multiplayer.",flush=True)
+    print("Backup and restore original profile. The game may autosave; use suitable single-player saves. No save files touched by tool. One launch in focused mode; otherwise up to ten. One ZIP. No multiplayer.",flush=True)
     if ask("Authorize temporary profile changes and three diagnostic DLLs? [y/N] ").strip().lower()!="y":return None
     out.mkdir(parents=True,exist_ok=False)
     backup=out/"original.GamerProfile.xml"
@@ -226,6 +239,7 @@ def main():
     p.add_argument("--output",type=Path)
     p.add_argument("--frames",type=int,default=1200)
     p.add_argument("--confirm-experimental",action="store_true")
+    p.add_argument("--focused",action="store_true",help="only AA off + root subresolution in Kyrat")
     p.add_argument("--recover",type=Path,help="campaign directory, restore original profile and remove matching DLLs")
     a=p.parse_args()
     if os.name!="nt" or not a.confirm_experimental:p.error("Windows only; --confirm-experimental required")
@@ -243,7 +257,7 @@ def main():
     else:
         profile=a.profile or find_profile()
         output=(a.output or Path.cwd()/("fc4-validation-"+uuid.uuid4().hex)).resolve()
-        campaign(folder,profile,output,a.frames)
+        campaign(folder,profile,output,a.frames,focused=a.focused)
 
 if __name__=="__main__":
     try:main()

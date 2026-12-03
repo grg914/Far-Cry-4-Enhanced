@@ -48,6 +48,9 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     // Same digest, different viewport: keep a separate camera observation.
     c->PSSetShader(nullptr,nullptr,0);vp.Width=96;c->RSSetViewports(1,&vp);c->Draw(3,0);
     if(FC4CameraSampleCount()!=2)return 19;
+    // The two-sample interval limit remains enforced with multiple viewports.
+    D3D11_VIEWPORT vps[]{vp,{0,0,128,72,0,1}};c->RSSetViewports(2,vps);c->Draw(3,0);
+    if(FC4CameraSampleCount()!=2)return 20;
     c->Flush();FC4CameraSample sample{};
     const auto start=GetTickCount64();
     do{

@@ -6,6 +6,12 @@ from subresolution_experiment import parse_profile
 from test_subresolution_experiment import PROFILE
 
 class ValidationTests(unittest.TestCase):
+    def test_focused(self):
+        phases,meta=v.build_focused(PROFILE)
+        self.assertEqual(tuple(phases),(v.FOCUSED,));self.assertEqual(meta["internal_request"],[2560,1440])
+        _,r,q=parse_profile(phases[v.FOCUSED]);self.assertEqual(r.get("AntiAliasingMode"),"0")
+        self.assertEqual(r.get("EnableSubResolution"),"1");self.assertEqual(r.get("SubResolutionX"),"2560")
+        self.assertEqual(r.get("FOVScaleFactor"),"1.5");self.assertEqual(q.get("ResolutionX"),"1280")
     def test_phases(self):
         phases,meta=v.build_phases(PROFILE)
         self.assertEqual(tuple(phases),v.PHASES)

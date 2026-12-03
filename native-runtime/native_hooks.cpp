@@ -1038,7 +1038,7 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
             for(unsigned j=0;j<8;++j){if(j)data+=',';target(row.inputs[j]);}
             data+="]}";
         }
-        {std::lock_guard<std::mutex> lock(mutex);data+="],\"pass_trace\":"+passTrace.json();if(discoveryTraceEnabled)data+=",\"discovery_trace\":"+discoveryTrace.json()+",\"late_trace\":"+lateTrace.json();data+="}\n";}if(data.size()>2000000)return E_FAIL;
+        {std::lock_guard<std::mutex> lock(mutex);data+="],\"camera_stats\":"+cameraCapture.diagnosticStats()+",\"pass_trace\":"+passTrace.json();if(discoveryTraceEnabled)data+=",\"discovery_trace\":"+discoveryTrace.json()+",\"late_trace\":"+lateTrace.json();data+="}\n";}if(data.size()>2000000)return E_FAIL;
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
         DWORD written=0;BOOL ok=WriteFile(f,data.data(),static_cast<DWORD>(data.size()),&written,nullptr);

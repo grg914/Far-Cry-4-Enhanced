@@ -4,6 +4,7 @@
 #include <wrl/client.h>
 #include <array>
 #include <mutex>
+#include <string>
 namespace fc4native {
 struct CameraLayout {
     UINT slot{},offset{},storage{},bytes{};
@@ -25,6 +26,7 @@ class CameraCapture {
     std::array<Sample,8> samples_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     UINT count_{},inspected_{},interval_{},inInterval_{};
+    UINT registered_{},registryDropped_{},matched_{},viewportRejected_{},bufferRejected_{};
     bool armed_{},everArmed_{};
 public:
     void registerShader(ID3D11VertexShader*,CameraLayout,const Digest&) noexcept;
@@ -38,6 +40,7 @@ public:
     UINT count() const noexcept{return count_;}
     bool read(UINT,FC4CameraSample&) const noexcept;
     HRESULT write(const wchar_t*) noexcept;
+    std::string diagnosticStats(); // owner thread; registry lock protects creation counts
     void reset() noexcept;
 };
 }
