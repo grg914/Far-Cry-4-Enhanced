@@ -1,7 +1,7 @@
 import copy
 import struct
 import unittest
-from analyze_runtime_report import final_blit_state,FRAME_ROUTE_SHADERS
+from analyze_runtime_report import final_blit_state,FRAME_ROUTE_SHADERS,publication_resolve_leads
 
 def fixture():
     def words(*v):return list(struct.unpack("<6I",struct.pack("<6f",*v)))
@@ -33,4 +33,20 @@ class FinalBlitTests(unittest.TestCase):
         for field,value in (("viewport_words",[[0]*6,[0x7fc00000]*6]),("scissors",[[0,0,0,2**31]]),("sampler0",[21,0,3,3]),("geometry_shader_bound",1)):
             e=fixture();e["final_blit_state"][field]=value
             with self.assertRaises(ValueError):final_blit_state(e)
+class ResolveTests(unittest.TestCase):
+    def test_resolve_provenance(self):
+        sha="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"
+        src=[3840,2160,2,87];dst=[3840,2160,1,87]
+        event={"segment":1,"ordinal":100,"stage":"pixel","sha256":sha,"outputs":[[0,5,*src]]}
+        row={"segment":1,"source_id":5,"producer_ordinal":100,"ordinal":101,"source":src,"destination":dst,"format":87,"destination_backbuffer":True}
+        self.assertIsNone(publication_resolve_leads({},[event]))
+        self.assertEqual(publication_resolve_leads({"resolve_leads":[]},[event]),[])
+        valid=publication_resolve_leads({"resolve_leads":[row]},[event])[0]
+        self.assertFalse(valid["gpu_completion_verified"])
+        self.assertTrue(valid["destination_backbuffer"])
+        for field,value in (("segment",2),("source_id",6),("ordinal",100),("destination",[2560,1440,1,87]),("source",[3840,2160,1,87]),("format",10),("destination_backbuffer",1)):
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                publication_resolve_leads({"resolve_leads":[{**row,field:value}]},[event])
+        with self.assertRaises(ValueError):publication_resolve_leads({"resolve_leads":[row,row]},[event])
+        with self.assertRaises(ValueError):publication_resolve_leads({"resolve_leads":[{**row,"ordinal":103}]},[event,{**event,"ordinal":102}])
 if __name__=="__main__":unittest.main()

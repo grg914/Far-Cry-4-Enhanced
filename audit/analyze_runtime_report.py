@@ -497,6 +497,42 @@ def final_blit_state(event):
             "vertex_sha256":vertex,
             "uv_verified":False,"viewport_selection_verified":False,"raster_coverage_verified":False,"activation_allowed":False}
 
+def publication_resolve_leads(trace, events):
+    """Validate optional resolve submissions against the exact producer RT0."""
+    if "resolve_leads" not in trace:return None # older reports: not instrumented
+    rows=trace["resolve_leads"]
+    if not isinstance(rows,list) or len(rows)>12:raise ValueError("invalid resolve lead count")
+    by_order={e["ordinal"]:e for e in events}
+    producer="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"
+    result=[];previous=0;previous_segment=0
+    def uint(x):return type(x) is int and 0<x<=0xffffffff
+    for r in rows:
+        if not isinstance(r,dict) or set(r)!={"segment","source_id","producer_ordinal","ordinal","source","destination","format","destination_backbuffer"}:
+            raise ValueError("invalid resolve fields")
+        seg,rid,origin,order=(r[k] for k in ("segment","source_id","producer_ordinal","ordinal"))
+        if (not uint(seg) or not previous_segment<=seg<=3 or not uint(rid) or rid>128
+            or type(origin) is not int or type(order) is not int or not 0<origin<order<=0xffffffffffffffff
+            or order<=previous or order in by_order or type(r["destination_backbuffer"]) is not bool
+            or type(r["format"]) is not int or r["format"]!=87):
+            raise ValueError("invalid resolve identity")
+        src,dst=r["source"],r["destination"]
+        if (any(not isinstance(v,list) or len(v)!=4 or not all(uint(x) for x in v) for v in (src,dst))
+            or src[:2]!=dst[:2] or src[2]<=1 or dst[2]!=1 or src[3]!=87 or dst[3]!=87):
+            raise ValueError("invalid resolve geometry")
+        event=by_order.get(origin)
+        if (event is None or event["segment"]!=seg or event["stage"]!="pixel" or event["sha256"]!=producer
+            or [0,rid,*src] not in event["outputs"]):
+            raise ValueError("invalid resolve producer provenance")
+        # The native recorder chooses the latest matching producer in this segment.
+        if any(e["segment"]==seg and origin<e["ordinal"]<order and e["stage"]=="pixel"
+               and e["sha256"]==producer and [0,rid,*src] in e["outputs"] for e in events):
+            raise ValueError("stale resolve producer")
+        if any(e["segment"]>seg and e["ordinal"]<order for e in events):
+            raise ValueError("resolve crosses segment boundary")
+        result.append({**r,"gpu_completion_verified":False,"last_writer_verified":False,"activation_allowed":False})
+        previous=order;previous_segment=seg
+    return result
+
 def analyze_pass_trace(path,key='pass_trace'):
     """Only same-segment view identity; selected submissions, not actual reads/writes."""
     if not path.is_file():return None
@@ -549,7 +585,8 @@ def analyze_pass_trace(path,key='pass_trace'):
         e=next(e for e in events if e["ordinal"]==row["ordinal"])
         state=final_blit_state(e)
         if state is not None:row["final_blit_state"]=state
-    return {"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
+    resolves=publication_resolve_leads(trace,events)
+    return {"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
 
 MOTION_MATRIX_DIGEST="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7"
 def analyze_motion_matrix_sample(path):

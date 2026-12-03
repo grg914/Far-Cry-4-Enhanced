@@ -188,7 +188,7 @@ public:
         if(prior.width!=x.Width||prior.height!=x.Height||prior.samples!=x.SampleDesc.Count||prior.format!=format)return;
         bool back=false;Texture buf;Unknown bid;
         if(chain&&SUCCEEDED(chain->GetBuffer(0,IID_PPV_ARGS(buf.GetAddressOf())))&&SUCCEEDED(buf.As(&bid)))back=bid.Get()==did.Get();
-        resolves_[resolveCount_++]={segment_,id,producer->ordinal,ordinal,{x.Width,x.Height,x.SampleDesc.Count,x.Format},{y.Width,y.Height,y.SampleDesc.Count,y.Format},format,back};
+        resolves_[resolveCount_++]={segment_,id,producer->ordinal,ordinal,{x.Width,x.Height,x.SampleDesc.Count,static_cast<UINT>(x.Format)},{y.Width,y.Height,y.SampleDesc.Count,static_cast<UINT>(y.Format)},static_cast<UINT>(format),back};
     }
     std::string json()const {
         std::string s="{\"schema\":1,\"identity_dropped\":"+std::to_string(dropped_)+",\"events\":[";
