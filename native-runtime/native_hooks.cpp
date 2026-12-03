@@ -87,6 +87,7 @@ std::array<Entry,128> entries{}; std::mutex mutex;
 fc4native::CameraCapture cameraCapture;
 fc4native::FrameSurfaceProbe surfaceProbe;
 fc4native::FpsOverlay fpsOverlay;
+fc4native::PresentIntervals presentIntervals;
 fc4native::SpatialPreview spatialPreview;
 bool spatialEnabled{},spatialArmed{};
 UINT64 spatialDrawsBeforeCapture{};
@@ -896,6 +897,17 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         // S_OK describes a draw plus successful Present, not visual confirmation.
         fpsLast.store(fpsStatus(fpsApplied,hr==S_OK?overlayResult:hr));
     }
+    // Selected render owner only, after original Present. No timing of UI
+    // threads, other chains, TEST/nonzero flags or failed Present calls.
+    // The diagnostic instrumentation itself contributes to these intervals.
+    if(!presentationOnly&&active.load()&&captureThread()&&observationEnabled){
+        if(eligible&&hr==S_OK){
+            static const LONGLONG frequency=[]() noexcept {LARGE_INTEGER f{};return QueryPerformanceFrequency(&f)?f.QuadPart:0ll;}();
+            LARGE_INTEGER now{};
+            if(frequency>0&&QueryPerformanceCounter(&now))presentIntervals.tick(now.QuadPart,frequency);
+            else presentIntervals.discontinuity();
+        }else presentIntervals.discontinuity();
+    }
     inside=false;
     if(presentationOnly)return hr;
     // Only log once per condition. Avoid per-frame locking after first event.
@@ -1004,6 +1016,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     if(BCryptOpenAlgorithmProvider(&shaProvider,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0){
         shaProvider=nullptr;MH_Uninitialize();return FALSE;
     }
+    presentIntervals.reset();
     initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();blitVertices.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';wchar_t publicationFlag[2]{};publicationTraceOnly=GetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publicationFlag,2)==1&&publicationFlag[0]==L'1';if(publicationTraceOnly)discoveryTraceEnabled=false;wchar_t spatialFlag[2]{};spatialEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_SPATIAL_PREVIEW",spatialFlag,2)==1&&spatialFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
@@ -1233,7 +1246,13 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
                 for(unsigned i=0;i<64;++i){data+=digits[words[i]>>4];data+=digits[words[i]&15];}
                 data+='\"';
             }
-            surfaceProbe.poll();data+="},\"surface_probe\":"+surfaceProbe.json()+"}\n";
+            surfaceProbe.poll();data+="},\"surface_probe\":"+surfaceProbe.json()+
+                ",\"present_intervals\":{\"frequency\":"+std::to_string(presentIntervals.frequency())+
+                ",\"dropped\":"+std::to_string(presentIntervals.dropped())+
+                ",\"discontinuities\":"+std::to_string(presentIntervals.breaks())+
+                ",\"ticks\":[";
+            for(std::size_t i=0;i<presentIntervals.count();++i){if(i)data+=',';data+=std::to_string(presentIntervals.at(i));}
+            data+="]}}\n";
         }if(data.size()>2000000)return E_FAIL;
         HANDLE f=CreateFileW(dest.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(f==INVALID_HANDLE_VALUE)return HRESULT_FROM_WIN32(GetLastError());
@@ -1382,6 +1401,7 @@ extern "C" BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept {
     if(!observationEnabled)cameraCapture.pause();
     bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;candidateUsage.cancel();candidateBound=nullptr;
     if(observationEnabled){
+        presentIntervals.reset();
         ComPtr<ID3D11PixelShader> ps;context->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
         selectTxaa(ps.Get());selectCandidate(ps.Get());selectPrepass(ps.Get());
         if(ps){std::lock_guard<std::mutex> lock(mutex);for(const auto& e:entries)if(e.shader.Get()==ps.Get()){bound=e;break;}}

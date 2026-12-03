@@ -767,6 +767,37 @@ def analyze_position_dependencies(path,camera):
                       "actual_raster_projection_verified":False,"jitter_verified":False})
     return {"samples":result,"activation_allowed":False}
 
+def summarize_present_intervals(raw):
+    """CPU-side successful Present return intervals, not GPU or displayed frames."""
+    if raw is None:return None
+    if not isinstance(raw,dict) or set(raw)!={"frequency","dropped","discontinuities","ticks"}:
+        raise ValueError("invalid present timing fields")
+    f,d,b,t=(raw[k] for k in ("frequency","dropped","discontinuities","ticks"))
+    if (type(f) is not int or not 0<=f<=2**63-1 or
+        any(type(x) is not int or not 0<=x<=0xffffffff for x in (d,b)) or
+        not isinstance(t,list) or len(t)>4096 or (t and not f) or (d and len(t)!=4096) or
+        any(type(x) is not int or not 0<x<=2**63-1 for x in t)):
+        raise ValueError("invalid present timing values")
+    result={"sample_count":len(t),"dropped":d,"discontinuities":b,
+            "instrumented_capture":True,"displayed_frames_verified":False,
+            "gpu_execution_time_verified":False,"benchmark_comparability_verified":False}
+    if not t:return result
+    ordered=sorted(t);n=len(t)
+    def percentile(p):return 1000*ordered[(n*p+99)//100-1]/f
+    slow_count=(n+99)//100
+    result.update(average_fps=n*f/sum(t),mean_ms=1000*sum(t)/(n*f),
+                  p50_ms=percentile(50),p95_ms=percentile(95),p99_ms=percentile(99),
+                  max_ms=1000*ordered[-1]/f,
+                  one_percent_low_fps=(slow_count*f/sum(ordered[-slow_count:]) if n>=100 else None),
+                  one_percent_low_definition="inverse mean interval of slowest ceil(N/100) samples; minimum N=100")
+    return result
+
+def analyze_present_intervals(path):
+    if not path.is_file():return None
+    if path.stat().st_size>2_000_000:raise ValueError("active inventory too large")
+    raw=json.loads(path.read_text(encoding="utf-8"))
+    return summarize_present_intervals(raw.get("present_intervals"))
+
 def analyze_files(report_path, registry_folder):
     if report_path.stat().st_size>65536:
         raise ValueError("report too large")
@@ -783,6 +814,7 @@ def analyze_files(report_path, registry_folder):
     result["motion_matrix_sample"]=analyze_motion_matrix_sample(report_path.with_name(report_path.name+".active.json"))
     result["frame_route_candidates"]=analyze_frame_routes(report_path.with_name(report_path.name+".active.json"),result["pass_trace"],result["late_trace"])
     result["surface_probe"]=analyze_surface_probe(report_path.with_name(report_path.name+".active.json"))
+    result["present_intervals"]=analyze_present_intervals(report_path.with_name(report_path.name+".active.json"))
     from analyze_camera_samples import compare_reprojection_samples
     result["reprojection_evidence"]=compare_reprojection_samples(result["camera_inventory"],result["motion_matrix_sample"],result["surface_probe"])
     return result

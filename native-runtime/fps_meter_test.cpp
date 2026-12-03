@@ -8,4 +8,14 @@ int main(){
     if(m.tick(5000,1000)||m.fps()!=0)return 4;
     if(m.tick(4999,1000)||m.fps()!=0)return 5;
     m.reset();if(m.fps()!=0||m.ms()!=0)return 6;
+    fc4native::PresentIntervals p;
+    p.tick(100,1000);p.tick(116,1000);p.tick(4116,1000);
+    if(p.count()!=2||p.at(0)!=16||p.at(1)!=4000||p.frequency()!=1000)return 7;
+    p.discontinuity();p.tick(5000,1000);p.tick(5010,1000);
+    if(p.breaks()!=1||p.count()!=3||p.at(2)!=10)return 8;
+    p.tick(5000,1000);p.tick(5010,2000);
+    if(p.breaks()!=3||p.count()!=3||p.frequency()!=1000)return 9;
+    p.reset();for(int i=1;i<=4100;++i)p.tick(i,1000);
+    if(p.count()!=4096||p.dropped()!=3||p.at(4095)!=1||p.at(4096)!=0)return 10;
+    p.reset();if(p.count()||p.dropped()||p.breaks()||p.frequency())return 11;
 }
