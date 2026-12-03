@@ -55,3 +55,13 @@ Microsoft documents `ID3D11DeviceContext::ResolveSubresource` as a same-size con
 ## Resolve trace validation
 
 CI199 failed both MSVC builds (C2397 narrowing conversions); CI200 contains explicit casts and offline provenance validation. A new separate WARP test invocation uses the existing render-discovery fixture with the publication opt-in, checks that an actual 2x MSAA resolve produces the expected 256 BGRA pixels through the detour, exercises factory and Present hook coexistence, then checks the API again after FC4Stop. This is a synthetic forwarding test, not confirmation of the original game's resolve path. The test has not yet run at commit time. For a later authorized game capture include `--fps-only` (the prior user explicitly noted the missing counter). Do not request a duplicate capture while builds are pending.
+
+## CI201 validated — one decisive native reference
+
+CI200 and CI201 passed all five jobs each, including WARP forwarding. Use the exact [CI201 artifact](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/47210335406/artifacts/15776668066), not the CI196 kit of the same name. Keep the native 3840x2160 configuration from the prior reference. One offline single-player session, with FPS explicitly enabled as requested:
+
+```powershell
+python diagnostic_session.py guided "C:\Game\Far Cry 4\bin" --confirm-experimental --frames 1200 --publication-trace --fps-only
+```
+
+Confirm temporary DLL cleanup after closing the game. Return the primary JSON and `.active.json` only. The prior CI196 capture could not observe ResolveSubresource; this one has a different decisive measurement. If resolve_leads is empty, do not repeat this same capture. No root subresolution or replacement. No native menu or DLSS activation claimed.
