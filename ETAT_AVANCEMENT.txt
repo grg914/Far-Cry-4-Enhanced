@@ -1,3 +1,6 @@
+ADDENDUM — premier retour compilateur AVM1
+CI155 gate success; avm1-compile package vérifié SHA et extrait, MTASC exécuté, parse error ligne23 Unexpected validValue (déclaration fonction locale nommée). Convertit les six fonctions locales du même source en expressions de fonction ES3 (var ... = function ... ;), sans modifier comportement attendu. Nouvelle CI à vérifier. Pas encore de SWF compilé validé.
+
 ADDENDUM PRIORITAIRE — compilation AVM1 isolée
 CI154 run47042465672 4/4 success confirmée. Recherche publique MTASC 1.14-3 (Debian upload 2013-06-11) SHA256 86210e92dd51790c910b36d52f5075e35624833963a91f82deb9d83d3be4d782, source https://tracker.debian.org/news/403232/accepted-mtasc-114-3-source-amd64/ (digest publié, signature PGP non vérifiée indépendamment). Nouveau job avm1-compile séparé: archive HTTPS + hash + dpkg-deb -x, pas installation, classpaths std/std8, menu/compile_avm1.py wrapper classe statique depuis source originale, compile twice SWF8, normalize CWS, checks tags/strings/no imports/no AVM2, compare bytes et rapport hashes. Tests structure synthétiques; CI suivante à vérifier (outil ancien, compatibilité non démontrée). Aucun asset jeu ni hook. Container ClientError confirmé. Pas de test matériel, aucune demande fichier. Raccordement Dunia encore absent.
 

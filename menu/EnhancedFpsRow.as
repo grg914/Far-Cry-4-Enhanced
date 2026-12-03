@@ -19,10 +19,10 @@ function FC4CreateFpsRowController(host, rowId) {
     var busy = false;
     var binding = null;
     var snapshot = null;
-    function validValue(value) {
+    var validValue = function(value) {
         return typeof value == "number" && (value === 0 || value === 1);
-    }
-    function read() {
+    };
+    var read = function() {
         var state = host.read();
         if (!state || state.index !== rowId || !validValue(state.value) ||
             typeof state.dirty != "boolean") {
@@ -31,8 +31,8 @@ function FC4CreateFpsRowController(host, rowId) {
         }
         snapshot = {index: rowId, value: state.value, dirty: state.dirty};
         return true;
-    }
-    function row() {
+    };
+    var row = function() {
         if (!alive || faulted || !snapshot) return null;
         // Fresh object/arrays: never reuse or mutate the game's DataOptions.
         return {sName: "Compteur FPS", sWidgetType: "Selection",
@@ -40,13 +40,13 @@ function FC4CreateFpsRowController(host, rowId) {
             sDescription: ["Ne pas afficher le compteur.", "Afficher les images par seconde."],
             iCurrentValue: snapshot.value, iIndex: rowId,
             bIsNvidia: false, bIsLocked: "0", bEnabled: true};
-    }
-    function detach() {
+    };
+    var detach = function() {
         var previous = binding;
         binding = null; // invalidate before invoking the widget
         if (previous) previous.widget.setValueChangeFunction(null);
-    }
-    function bind(widget) {
+    };
+    var bind = function(widget) {
         if (!alive || faulted || busy || !widget ||
             typeof widget.setValueChangeFunction != "function") return false;
         detach();
@@ -69,8 +69,8 @@ function FC4CreateFpsRowController(host, rowId) {
             return ok;
         });
         return true;
-    }
-    function transact(reset) {
+    };
+    var transact = function(reset) {
         if (!alive || faulted || busy || !snapshot) return false;
         busy = true;
         var ok = false;
@@ -89,7 +89,7 @@ function FC4CreateFpsRowController(host, rowId) {
         // caller must rebuild from rowData and rebind after setData.
         if (ok && reset) detach();
         return ok;
-    }
+    };
     if (!read()) {
         host.close();
         return null;
