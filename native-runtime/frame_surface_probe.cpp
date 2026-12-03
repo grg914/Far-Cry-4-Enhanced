@@ -1,5 +1,6 @@
 #include "frame_surface_probe.hpp"
 #include <cstring>
+#include <cmath>
 using Microsoft::WRL::ComPtr;
 namespace fc4native {
 namespace {
@@ -17,7 +18,7 @@ bool baseFormat(DXGI_FORMAT f,DXGI_FORMAT view) noexcept {
     }
 }
 }
-HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h) noexcept {
+HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense) noexcept {
     if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||w<64||h<64||w>16384||h>16384)return E_INVALIDARG;
     context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();state_=4;
     ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
@@ -25,7 +26,20 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h) noexcept {
     td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     for(unsigned i=0;i<3;++i){td.Format=formats[i];auto hr=d->CreateTexture2D(&td,nullptr,staging_[i].GetAddressOf());if(FAILED(hr))return hr;}
     D3D11_QUERY_DESC q{D3D11_QUERY_EVENT,0};auto hr=d->CreateQuery(&q,event_.GetAddressOf());
-    if(FAILED(hr))return hr;state_=1;return S_OK;
+    if(FAILED(hr))return hr;
+    if(dense){
+        denseState_=4;
+        // Two four-byte surfaces, at most 64 MiB of logical staging data.
+        // Optional allocation failure must not disable the nine-pixel probe.
+        if(UINT64(w)*h<=8388608){
+            td.Width=w;td.Height=h;
+            td.Format=formats[0];auto first=d->CreateTexture2D(&td,nullptr,denseStaging_[0].GetAddressOf());
+            td.Format=formats[1];auto second=SUCCEEDED(first)?d->CreateTexture2D(&td,nullptr,denseStaging_[1].GetAddressOf()):first;
+            if(SUCCEEDED(first)&&SUCCEEDED(second))denseState_=1;
+            else denseStaging_={};
+        }
+    }
+    state_=1;return S_OK;
 }
 FrameSurfaceProbe::Surface FrameSurfaceProbe::resource(ID3D11View* view,DXGI_FORMAT fmt)const noexcept {
     Surface s{};if(!view)return s;
@@ -119,22 +133,63 @@ void FrameSurfaceProbe::submit(UINT64 ordinal) noexcept {
         D3D11_BOX box{px,py,0,px+1,py+1,1};
         context_->CopySubresourceRegion(staging_[i].Get(),0,x,y,0,source[i],0,&box);
     }
+    if(denseState_==1){
+        // Exact same command boundary and source identities as the samples.
+        // CopySubresourceRegion supports the matching typeless format family.
+        for(unsigned i=0;i<2;++i)context_->CopySubresourceRegion(denseStaging_[i].Get(),0,0,0,0,source[i],0,nullptr);
+        denseState_=2;
+    }
     context_->End(event_.Get());route_[4]=ordinal;state_=2;boundary();
 }
 void FrameSurfaceProbe::poll() noexcept {
-    if(state_!=2||GetCurrentThreadId()!=owner_)return;
+    if(GetCurrentThreadId()!=owner_)return;
+    if(state_==3){pollDense();return;}
+    if(state_!=2)return;
     BOOL complete=FALSE;auto hr=context_->GetData(event_.Get(),&complete,sizeof(complete),D3D11_ASYNC_GETDATA_DONOTFLUSH);
     if(hr==S_FALSE||(hr==S_OK&&!complete))return;
-    if(FAILED(hr)){state_=4;return;}
+    if(FAILED(hr)){state_=4;if(denseState_==2){denseState_=4;denseStaging_={};}return;}
     for(unsigned i=0;i<3;++i){
         D3D11_MAPPED_SUBRESOURCE m{};
         hr=context_->Map(staging_[i].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
         if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
-        if(FAILED(hr)){state_=4;return;}
+        if(FAILED(hr)){state_=4;if(denseState_==2){denseState_=4;denseStaging_={};}return;}
         for(unsigned y=0;y<3;++y)std::memcpy(pixels_[i].data()+y*3*bytes[i],static_cast<const unsigned char*>(m.pData)+y*m.RowPitch,3*bytes[i]);
         context_->Unmap(staging_[i].Get(),0);
     }
-    state_=3;
+    state_=3;pollDense();
+}
+void FrameSurfaceProbe::pollDense() noexcept {
+    if(denseState_!=2||state_!=3)return;
+    D3D11_MAPPED_SUBRESOURCE d{},m{};
+    auto hr=context_->Map(denseStaging_[0].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&d);
+    if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
+    if(FAILED(hr)){denseState_=4;denseStaging_={};return;}
+    hr=context_->Map(denseStaging_[1].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    if(FAILED(hr)){
+        context_->Unmap(denseStaging_[0].Get(),0);
+        if(hr!=DXGI_ERROR_WAS_STILL_DRAWING){denseState_=4;denseStaging_={};}
+        return;
+    }
+    DenseStats next{};next.pixels=UINT64(width_)*height_;
+    // Read raw float and IEEE binary16 classification without conversion.
+    // Zero and largest finite half are observations, NOT invalid sentinels.
+    for(UINT y=0;y<height_;++y){
+        const auto* dp=static_cast<const unsigned char*>(d.pData)+size_t(y)*d.RowPitch;
+        const auto* mp=static_cast<const unsigned char*>(m.pData)+size_t(y)*m.RowPitch;
+        for(UINT x=0;x<width_;++x){
+            float z;UINT16 xy[2];std::memcpy(&z,dp+size_t(x)*4,4);std::memcpy(xy,mp+size_t(x)*4,4);
+            if(!std::isfinite(z))++next.depthNonfinite;
+            else {if(z<0||z>1)++next.depthOutOfRange;if(z==0)++next.depthZero;}
+            const UINT ax=xy[0]&0x7fff,ay=xy[1]&0x7fff;
+            if(ax>=0x7c00||ay>=0x7c00)++next.motionNonfinite;
+            else {
+                if(!ax&&!ay)++next.motionZero;
+                if(ax==0x7bff||ay==0x7bff)++next.motionHalfMax;
+            }
+        }
+    }
+    context_->Unmap(denseStaging_[1].Get(),0);context_->Unmap(denseStaging_[0].Get(),0);
+    denseStats_=next;denseState_=3;denseStaging_={};
 }
 std::string FrameSurfaceProbe::json()const {
     std::string s="{\"state\":"+std::to_string(state_)+",\"width\":"+std::to_string(width_)+",\"height\":"+std::to_string(height_)+
@@ -145,6 +200,19 @@ std::string FrameSurfaceProbe::json()const {
         constexpr const char* keys[]{"depth_hex","motion_hex","color_hex"};constexpr char hex[]="0123456789abcdef";
         for(unsigned i=0;i<3;++i){s+=",\"";s+=keys[i];s+="\":\"";
             for(unsigned j=0;j<9*bytes[i];++j){auto v=pixels_[i][j];s+=hex[v>>4];s+=hex[v&15];}s+='"';}
+    }
+    if(denseState_){
+        s+=",\"dense\":{\"state\":"+std::to_string(denseState_);
+        if(denseState_==3){
+            s+=",\"pixels\":"+std::to_string(denseStats_.pixels)+
+               ",\"depth_nonfinite\":"+std::to_string(denseStats_.depthNonfinite)+
+               ",\"depth_out_of_range\":"+std::to_string(denseStats_.depthOutOfRange)+
+               ",\"depth_zero\":"+std::to_string(denseStats_.depthZero)+
+               ",\"motion_nonfinite\":"+std::to_string(denseStats_.motionNonfinite)+
+               ",\"motion_zero\":"+std::to_string(denseStats_.motionZero)+
+               ",\"motion_half_max\":"+std::to_string(denseStats_.motionHalfMax);
+        }
+        s+='}';
     }
     return s+"}";
 }

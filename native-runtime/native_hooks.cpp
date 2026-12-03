@@ -1301,7 +1301,11 @@ extern "C" HRESULT WINAPI FC4ArmCamera() noexcept {
     if(discoverRender.load()&&GetEnvironmentVariableW(L"FC4_ENHANCED_FOCUSED_CAMERA",flag,2)==1&&flag[0]==L'1'){
         FC4TargetInfo b{};if(!FC4ReadBackBuffer(&b)||b.width%3||b.height%3)return E_INVALIDARG;
         const auto hr=cameraCapture.arm(b.width/3*2,b.height/3*2);
-        if(SUCCEEDED(hr))surfaceProbe.arm(context.Get(),b.width/3*2,b.height/3*2);
+        if(SUCCEEDED(hr)){
+            wchar_t dense[2]{};
+            const bool full=GetEnvironmentVariableW(L"FC4_ENHANCED_DENSE_SURFACE",dense,2)==1&&dense[0]==L'1';
+            surfaceProbe.arm(context.Get(),b.width/3*2,b.height/3*2,full);
+        }
         return hr;
     }
     return cameraCapture.arm();

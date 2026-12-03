@@ -605,6 +605,29 @@ def analyze_surface_probe(path):
     elif state in (2,3):raise ValueError("missing surface route")
     result={"state":state,"extent":[w,h],"ordinals":orders,"attempts":attempts,"rejections":rejections,"samples":None,
             "sampled_values_only":True,"dense_valid_verified":False,"hdr_encoding_verified":False,"activation_allowed":False}
+    dense=s.get("dense")
+    if dense is not None:
+        if not isinstance(dense,dict) or type(dense.get("state")) is not int or not 1<=dense["state"]<=4:
+            raise ValueError("invalid dense probe state")
+        ds=dense["state"]
+        fields=("pixels","depth_nonfinite","depth_out_of_range","depth_zero",
+                "motion_nonfinite","motion_zero","motion_half_max")
+        if ds==3:
+            if state!=3 or set(dense)!={"state",*fields} or any(type(dense.get(k)) is not int for k in fields):
+                raise ValueError("invalid dense probe counts")
+            n=w*h
+            if not 0<n<=8388608 or dense["pixels"]!=n or any(not 0<=dense[k]<=n for k in fields[1:]):
+                raise ValueError("invalid dense probe coverage")
+            if sum(dense[k] for k in fields[1:4])>n or sum(dense[k] for k in fields[4:])>n:
+                raise ValueError("inconsistent dense probe counts")
+            result["dense_statistics"]={**dense,"depth_all_finite_and_in_range":
+                dense["depth_nonfinite"]==0 and dense["depth_out_of_range"]==0,
+                "motion_all_finite":dense["motion_nonfinite"]==0,
+                "encoding_verified":False,"last_writer_verified":False}
+        else:
+            if set(dense)!={"state"} or state==0 or (ds==1 and state!=1) or (ds==2 and state not in (2,3)):
+                raise ValueError("inconsistent dense probe state")
+            result["dense_statistics"]={"state":ds}
     keys=("depth_hex","motion_hex","color_hex")
     if state!=3:
         if any(k in s for k in keys):raise ValueError("unready surface bytes")

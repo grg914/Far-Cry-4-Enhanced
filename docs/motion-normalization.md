@@ -7,3 +7,21 @@ FC4SlCreateNormalizedMotion allocates a caller-owned RG32_FLOAT SRV/UAV texture 
 Only use when independent evidence establishes the affine encoding, dense finite valid values including camera motion, matching frame identity, jitter convention and a safe command boundary. Scale and bias are supplied by the host and are not inferred from DXGI formats. No clamping or per-pixel semantic checks. The shader is cached; output can be reused across frames after prior use is ordered on the same immediate context. Reallocate after size changes. State isolation restores bindings; writes to the destination are not rolled back if the device fails. S_OK means GPU submission, not completion. Failed validation invalidates SDK temporal history in the DLL wrapper; do not consume the destination on failure. Do not normalize again through non-unit mvecScale; the Dunia evidence path must describe the normalized texture, not the original encoded values.
 
 The WARP test checks a synthetic RG8_UNORM source, non-square non-multiple-of-eight dispatch extent, negative scales, bias, readback, alias/size/invalid evidence rejection, cached reuse and state restoration. These are controlled-host tests, not proof of real game encoding. This module is not wired to game hooks. The actual depth convention still needs independent measurement; no depth conversion is enabled.
+
+## Optional full-surface diagnostic (CI164 green)
+Existing real v0.53 capture corroborates nine reprojected motion samples,
+not dense validity. The focused probe now accepts an opt-in environment
+FC4_ENHANCED_DENSE_SURFACE=1 alongside its existing focused camera mode.
+At the same matched route boundary copy full typed R32 depth and RG16_FLOAT
+motion into private staging (maximum 8,388,608 pixels / 64 MiB logical data).
+Read once after the same event, DO_NOT_WAIT, on the owning thread. Report
+only pixel counts: depth nonfinite/out-of-range/zero and motion nonfinite/
+zero/half-max. No full pixel data exported, no GPU shader or game resource
+writes, no per-frame production cost. Allocation or readback failure is
+reported separately, preserving the existing nine-pixel diagnostic.
+Zero depth/motion and max finite half are observations, not invalid values
+by definition. Finiteness does not prove dense correct object motion,
+encoding, writer identity, actual raster jitter, or permission to activate.
+WARP synthetic fixture injects anomalies outside the sample grid, checks
+counts and cap; analyzer validates counts and never upgrades semantic gates.
+No new game capture requested until other diagnostic gaps are consolidated.

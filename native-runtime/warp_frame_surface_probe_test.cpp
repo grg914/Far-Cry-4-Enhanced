@@ -27,7 +27,13 @@ int run(){
        !make(d.Get(),color,DXGI_FORMAT_R16G16B16A16_TYPELESS,DXGI_FORMAT_R16G16B16A16_FLOAT,srv,8,0x3c00400038003400ull)||
        !make(d.Get(),wrong,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,srv,8,0)||
        !make(d.Get(),sdr,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,rt,4,0))return 2;
-    P p;if(FAILED(p.arm(c.Get(),128,72)))return 3;
+    // Inject anomalies away from the 3x3 sample coordinates.
+    D3D11_BOX box{0,0,0,3,1,1};
+    const UINT z[]{0x7fc00000,0x40000000,0x80000000};
+    const UINT mv[]{0x3c007c00,0x80000000,0x3c007bff};
+    c->UpdateSubresource(depth.t.Get(),0,&box,z,sizeof(z),0);
+    c->UpdateSubresource(motion.t.Get(),0,&box,mv,sizeof(mv),0);
+    P p;if(FAILED(p.arm(c.Get(),128,72,true)))return 3;
     auto cs=[&](UINT64 ordinal){
         c->ClearState();auto* in=input.srv.Get();auto* u=depth.uav.Get();c->CSSetShaderResources(0,1,&in);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
         p.depth(c.Get(),P::depthShader,ordinal,8,5,1);
@@ -46,11 +52,18 @@ int run(){
     cs(10);pixels(10,true);if(p.json().find("\"rejections\":1")==std::string::npos)return 4;
     cs(100);p.boundary();pixels(100,false);if(p.json().find("\"state\":1")==std::string::npos)return 5;
     cs(200);pixels(200,false);c->Flush();
-    for(unsigned i=0;i<2000;++i){p.poll();if(p.json().find("\"state\":3")!=std::string::npos)break;Sleep(1);}
+    for(unsigned i=0;i<2000;++i){p.poll();if(p.json().find("\"dense\":{\"state\":3")!=std::string::npos)break;Sleep(1);}
     auto json=p.json();std::string depthHex,motionHex,colorHex;
     for(unsigned i=0;i<9;++i){depthHex+="0000003f";motionHex+="00b40038";colorHex+="003400380040003c";}
     if(json.find("\"state\":3")==std::string::npos||json.find("\"ordinals\":[200,201,202,220,230]")==std::string::npos||
        json.find(depthHex)==std::string::npos||json.find(motionHex)==std::string::npos||json.find(colorHex)==std::string::npos)return 6;
+    if(json.find("\"dense\":{\"state\":3,\"pixels\":9216,\"depth_nonfinite\":1,\"depth_out_of_range\":1,\"depth_zero\":1,\"motion_nonfinite\":1,\"motion_zero\":1,\"motion_half_max\":1}")==std::string::npos)return 7;
+    P bounded;
+    if(FAILED(bounded.arm(c.Get(),4096,4096,true))||
+       bounded.json().find("\"dense\":{\"state\":4}")==std::string::npos)return 8;
+    P defaultProbe;
+    if(FAILED(defaultProbe.arm(c.Get(),128,72))||
+       defaultProbe.json().find("\"dense\"")!=std::string::npos)return 9;
     return 0;
 }
 int main(){int r=run();if(r)std::fprintf(stderr,"frame surface probe check %d\n",r);return r;}

@@ -16,6 +16,14 @@ class FrameSurfaceProbe {
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<ID3D11Query> event_;
     std::array<Texture,3> staging_{};
+    // Optional one-shot full depth/motion copy. Never export raw full images.
+    std::array<Texture,2> denseStaging_{};
+    struct DenseStats {
+        UINT64 pixels{},depthNonfinite{},depthOutOfRange{},depthZero{},
+            motionNonfinite{},motionZero{},motionHalfMax{};
+    } denseStats_{};
+    UINT denseState_{}; // 0 disabled, 1 armed, 2 pending, 3 ready, 4 failed/unsupported
+    void pollDense() noexcept;
     std::array<std::array<unsigned char,72>,3> pixels_{};
     std::array<UINT64,5> route_{};
     UINT width_{},height_{},state_{},step_{},owner_{};
@@ -32,7 +40,7 @@ public:
     static constexpr std::string_view copyShader="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d";
     static constexpr std::string_view anchorShader="e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d";
     static constexpr std::string_view composeShader="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5";
-    HRESULT arm(ID3D11DeviceContext*,UINT,UINT) noexcept;
+    HRESULT arm(ID3D11DeviceContext*,UINT,UINT,bool dense=false) noexcept;
     bool wantsDepth()const noexcept{return state_==1&&attempts_<8;}
     bool wantsPixel()const noexcept{return state_==1&&step_!=0;}
     void depth(ID3D11DeviceContext*,std::string_view,UINT64,UINT,UINT,UINT) noexcept;

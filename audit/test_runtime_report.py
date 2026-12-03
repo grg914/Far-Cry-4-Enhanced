@@ -380,6 +380,20 @@ class TestReport(unittest.TestCase):
             self.assertEqual(a["samples"][4],dict(x=1280,y=720,depth=.25,motion=[-.125,.25],color=[.5,1,2,1]))
             self.assertTrue(a["sampled_depth_in_unit_interval"]);self.assertFalse(a["dense_valid_verified"])
             self.assertFalse(a["activation_allowed"])
+            n=s["width"]*s["height"]
+            s["dense"]=dict(state=3,pixels=n,depth_nonfinite=1,depth_out_of_range=0,
+                depth_zero=2,motion_nonfinite=3,motion_zero=4,motion_half_max=5)
+            write();a=analyze_surface_probe(p)
+            self.assertFalse(a["dense_statistics"]["motion_all_finite"])
+            self.assertFalse(a["dense_statistics"]["depth_all_finite_and_in_range"])
+            self.assertFalse(a["dense_valid_verified"]);self.assertFalse(a["activation_allowed"])
+            s["dense"]["pixels"]=n-1;write()
+            with self.assertRaises(ValueError):analyze_surface_probe(p)
+            s["dense"]["pixels"]=n;s["dense"]["motion_zero"]=n;write()
+            with self.assertRaises(ValueError):analyze_surface_probe(p)
+            s["dense"]={"state":4};write()
+            self.assertEqual(analyze_surface_probe(p)["dense_statistics"],{"state":4})
+            del s["dense"]
             s["depth_hex"]=struct.pack("<9f",*[float("nan")]*9).hex();write()
             self.assertFalse(analyze_surface_probe(p)["sampled_depth_in_unit_interval"])
             s["ordinals"]=[10,11,13,20,30];write()
