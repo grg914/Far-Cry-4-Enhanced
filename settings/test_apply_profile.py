@@ -1,0 +1,30 @@
+import tempfile,unittest
+from pathlib import Path
+from unittest.mock import patch
+from stage import parse
+import apply_profile as a
+PROFILE=b'<GamerProfile><RenderProfile FOVScaleFactor="1.5" AntiAliasingMode="5"><CustomQuality><quality LightingQuality="high" TextureQuality="high"/></CustomQuality></RenderProfile></GamerProfile>'
+class ApplyTests(unittest.TestCase):
+    @patch("apply_profile.require_closed")
+    @patch("full_validation.ds.require_closed")
+    def test_apply_restore(self,closed,closed2):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"GamerProfile.xml";p.write_bytes(PROFILE);r=Path(tmp)/"backup"
+            result=a.apply(p,parse("fov_mode=custom\nfov_scale_pct=175\nlighting_quality=ultrahigh"),r,ask=lambda _:"y")
+            self.assertIn(b'FOVScaleFactor="1.75"',p.read_bytes());self.assertIn(b'LightingQuality="ultrahigh"',p.read_bytes())
+            self.assertIn(b'AntiAliasingMode="5"',p.read_bytes());self.assertFalse(result["quality_staging"]["engine_application_verified"])
+            self.assertTrue(a.restore(p,r,ask=lambda _:"y"));self.assertEqual(p.read_bytes(),PROFILE)
+            self.assertFalse(a.restore(p,r,ask=lambda _:"y"))
+    def test_pending_and_missing_fields(self):
+        for request in ("upscaler=dlaa_k","ads_mode=custom","reflex=on","fps_overlay=on","mip0=full"):
+            with self.subTest(request=request),self.assertRaises(ValueError):a.prepare(parse(request),PROFILE)
+    @patch("apply_profile.require_closed")
+    @patch("full_validation.ds.require_closed")
+    def test_no_clobber(self,closed,closed2):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"GamerProfile.xml";p.write_bytes(PROFILE);r=Path(tmp)/"backup"
+            a.apply(p,parse("lighting_quality=ultrahigh"),r,ask=lambda _:"y")
+            p.write_bytes(b"<newer/>")
+            with self.assertRaises(ValueError):a.restore(p,r,ask=lambda _:"y")
+            self.assertEqual(p.read_bytes(),b"<newer/>")
+if __name__=="__main__":unittest.main()

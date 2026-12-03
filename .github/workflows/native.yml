@@ -35,6 +35,8 @@ jobs:
       - run: python -m unittest discover -s audit -p test_game_preflight.py
       - run: python -m unittest discover -s audit -p test_diagnostic_session.py
       - run: python -m unittest discover -s audit -p test_full_validation.py
+      - run: python -m unittest discover -s audit -p test_native_source_inventory.py
+      - run: python -m unittest discover -s settings -p test_apply_profile.py
   windows:
     runs-on: windows-2022
     steps:

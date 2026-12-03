@@ -62,10 +62,7 @@ def quality_overrides(s):
     r={'AlphaToCoverage':s['alpha_to_coverage']} if s['alpha_to_coverage']!='preserve' else {}
     return r,q
 
-def stage(s,profile,out):
-    out=pathlib.Path(out).resolve()
-    if out.exists(): raise FileExistsError(out)
-    raw=pathlib.Path(profile).read_bytes()
+def transform_profile(s,raw):
     if len(raw)>2_000_000 or b'<!' in raw or b'\x00' in raw: raise ValueError('unsupported profile')
     tree=ET.fromstring(raw); r=tree.find('RenderProfile'); q=tree.find('RenderProfile/CustomQuality/quality')
     if tree.tag!='GamerProfile' or r is None or q is None: raise ValueError('unknown profile structure')
@@ -81,12 +78,18 @@ def stage(s,profile,out):
     if camera['profile_scale'] is not None:
         if 'FOVScaleFactor' not in r.attrib:raise ValueError('profile does not expose FOVScaleFactor')
         r.set('FOVScaleFactor',camera['profile_scale'])
+    report=plan(s);report['profile_geometry']=profile_geometry(r,q)
+    report['quality_staging']={'render_profile':render_changes,'custom_quality':quality_changes,'engine_application_verified':False}
+    return ET.tostring(tree,encoding='utf-8'),report
+
+def stage(s,profile,out):
+    out=pathlib.Path(out).resolve()
+    if out.exists(): raise FileExistsError(out)
+    transformed,report=transform_profile(s,pathlib.Path(profile).read_bytes())
     out.parent.mkdir(parents=True,exist_ok=True); tmp=pathlib.Path(tempfile.mkdtemp(prefix='.fc4-stage-',dir=out.parent))
     try:
-        (tmp/'GamerProfile.xml').write_bytes(ET.tostring(tree,encoding='utf-8'))
+        (tmp/'GamerProfile.xml').write_bytes(transformed)
         (tmp/'Enhanced.cfg').write_text(settings_text(s),encoding='ascii')
-        report=plan(s);report['profile_geometry']=profile_geometry(r,q)
-        report['quality_staging']={'render_profile':render_changes,'custom_quality':quality_changes,'engine_application_verified':False}
         (tmp/'plan.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
         if s['natural']=='on':
             (tmp/'reshade').mkdir(); shutil.copyfile(ROOT/'native-builder/reshade/FC4Natural.fx',tmp/'reshade/FC4Natural.fx')
