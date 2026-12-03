@@ -50,7 +50,7 @@ public:
     // Exact one-row serialization, based on the observed AVM1 delimiter
     // convention. Do not feed stock DataOptions or a mixed panel to this API.
     // Successful request means accepted preference, NOT visibility/persistence.
-    Result apply(std::string_view payload) noexcept {
+    Result apply(std::string_view payload,Snapshot* accepted=nullptr) noexcept {
         if(!open_)return Result::closed;
         if(payload.size()>22||payload.empty()||payload.back()!=',')return Result::invalid;
         payload.remove_suffix(1);
@@ -67,7 +67,9 @@ public:
         if(result!=Result::ok)return result==Result::stale?result:Result::backendFailure;
         if(applied.mode!=mode||applied.revision<revision_||
            (mode!=baseline_&&applied.revision==revision_))return Result::backendFailure;
-        revision_=applied.revision;baseline_=mode;return Result::ok;
+        revision_=applied.revision;baseline_=mode;
+        if(accepted)*accepted=applied;
+        return Result::ok;
     }
     void close() noexcept {
         open_=false;backend_={};map_={};baseline_=pending_=0;revision_=0;

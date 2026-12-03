@@ -27,7 +27,31 @@ static bool configRoundtrip(){
     FC4FpsPreference p{},q{};
     if(FC4ReadFpsPreference(&p)!=S_OK||p.mode!=FC4FpsOnly)return false;
     if(FC4SaveFpsConfig(path.c_str(),p.revision,FC4FpsOnly)!=HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)||bytes()!=original)return false;
-    if(FC4SaveFpsConfig(path.c_str(),p.revision,FC4FpsOff)!=S_OK||bytes()!=edited)return false;
+    // Combined UI operation uses the exact accepted snapshot and separate
+    // persistence status. The original file has off, runtime currently fps.
+    UINT64 token{};
+    if(FC4FpsMenuOpen(731,0,1,&token)!=S_OK)return false;
+    FC4FpsMenuCommitResult commit{{999,99},E_ABORT};
+    bool ok=FC4FpsMenuApplyAndSave(token,"731;0,",6,path.c_str(),FC4FpsOff,&commit)==E_INVALIDARG&&
+        commit.accepted.revision==999&&commit.persistence==E_ABORT&&bytes()==original&&
+        FC4FpsMenuApplyAndSave(token,"731;1,",6,path.c_str(),FC4FpsOnly,&commit)==S_FALSE&&
+        commit.accepted.revision==p.revision&&commit.accepted.mode==FC4FpsOnly&&
+        commit.persistence==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)&&bytes()==original&&
+        FC4FpsMenuApplyAndSave(token,"731;1,",6,path.c_str(),FC4FpsOff,&commit)==S_OK&&
+        commit.persistence==S_OK&&bytes()==edited;
+    // A genuine change applies even if disk expectation is stale; retry
+    // same payload, with the correct disk mode, does not change revision.
+    ok=ok&&FC4FpsMenuChange(token,731,0)==S_OK&&
+        FC4FpsMenuApplyAndSave(token,"731;0,",6,path.c_str(),FC4FpsOff,&commit)==S_FALSE&&
+        commit.accepted.mode==FC4FpsOff&&commit.persistence==HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH)&&bytes()==edited;
+    const UINT64 acceptedOff=commit.accepted.revision;
+    ok=ok&&FC4FpsMenuApplyAndSave(token,"731;0,",6,path.c_str(),FC4FpsOnly,&commit)==S_OK&&
+        commit.accepted.revision==acceptedOff&&bytes()==original&&
+        FC4FpsMenuChange(token,731,1)==S_OK&&
+        FC4FpsMenuApplyAndSave(token,"731;1,",6,path.c_str(),FC4FpsOff,&commit)==S_OK&&
+        commit.accepted.mode==FC4FpsOnly&&bytes()==edited;
+    if(FC4FpsMenuClose(token)!=S_OK||!ok)return false;
+    if(FC4ReadFpsPreference(&p)!=S_OK||p.revision!=commit.accepted.revision)return false;
     if(FC4RequestFpsOverlayMode(FC4FpsOff)!=S_OK||FC4ReadFpsPreference(&q)!=S_OK||
        FC4LoadFpsConfig(path.c_str(),p.revision,&p)!=HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH))return false;
     if(FC4LoadFpsConfig(path.c_str(),q.revision,&p)!=S_OK||p.mode!=FC4FpsOnly)return false;

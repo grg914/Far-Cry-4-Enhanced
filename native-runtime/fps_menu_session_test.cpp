@@ -45,7 +45,10 @@ int main(){
     if(s.apply("4294967295;4294967295,")!=R::backendFailure||f.writes||s.view(view)!=R::ok||!view.dirty)return 12;
     f.failWrite=false;
     if(s.apply("4294967295;4294967295,")!=R::ok||f.writes!=1||f.mode!=1||s.view(view)!=R::ok||view.dirty)return 13;
-    if(s.apply("4294967295;4294967295,")!=R::ok||f.writes!=1)return 14;
+    Session::Snapshot accepted{777,88};
+    if(s.apply("4294967295;17,",&accepted)!=R::invalid||accepted.revision!=777||accepted.mode!=88)return 18;
+    if(s.apply("4294967295;4294967295,",&accepted)!=R::ok||f.writes!=1||
+       accepted.revision!=f.revision||accepted.mode!=1)return 14;
     ++f.revision; // same mode, new runtime lifetime
     if(s.apply("4294967295;4294967295,")!=R::stale||f.writes!=1)return 15;
     if(s.change(map.index,17)!=R::ok)return 16;

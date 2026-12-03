@@ -325,3 +325,18 @@ and a unique pass marker. No real C++ callback or Scaleform engine in this
 fixture. The compile-only movie is unchanged, the execution fixture is not
 published as a game asset. CI must confirm emulator compatibility. Tool
 source: https://github.com/ruffle-rs/ruffle/releases/tag/v0.7.1 .
+
+## Explicit combined Apply and persistence
+FC4FpsMenuApplyAndSave joins the existing runtime transaction and config
+save at the host API boundary. It uses the exact revision returned from
+Apply, not a subsequent uncorrelated read. S_OK means both accepted and
+saved; S_FALSE means accepted but save failed, with exact persistence
+HRESULT and accepted snapshot. Failed Apply leaves output untouched and
+never calls disk Save. Retry the same payload with the expected disk mode;
+no-op acceptance does not advance the revision. No atomic cross-resource
+transaction, rollback, or implicit write. The existing volatile Apply and
+boolean AS2 adapter remain unchanged until a host can handle the richer
+result. Host still must verify widget provenance, exclude other writers,
+provide a trusted absolute Enhanced.cfg path and keep ownership valid.
+WARP tests exact snapshot, stale disk, accepted real change with failed
+save, retry, no-op and byte preservation. No new game deployment.

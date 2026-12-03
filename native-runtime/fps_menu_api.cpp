@@ -1,5 +1,6 @@
 #include "fps_menu_api.hpp"
 #include "fps_menu_session.hpp"
+#include "fps_config_api.hpp"
 #include <mutex>
 namespace {
 using Session=fc4native::FpsMenuSession;
@@ -69,6 +70,24 @@ extern "C" HRESULT WINAPI FC4FpsMenuApply(UINT64 token,const char* payload,UINT 
     if(!length||length>22)return E_INVALIDARG;
     std::lock_guard<std::mutex> lock(menuMutex);
     const auto hr=authorize(token);return hr==S_OK?result(menu.apply({payload,length})):hr;
+}
+extern "C" HRESULT WINAPI FC4FpsMenuApplyAndSave(UINT64 token,const char* payload,UINT length,
+    const wchar_t* path,UINT expectedDiskMode,FC4FpsMenuCommitResult* out) noexcept {
+    if(!payload||!path||!out)return E_POINTER;
+    if(!length||length>22||expectedDiskMode>1)return E_INVALIDARG;
+    Session::Snapshot accepted{};
+    {
+        std::lock_guard<std::mutex> lock(menuMutex);
+        const auto hr=authorize(token);if(hr!=S_OK)return hr;
+        const auto applied=result(menu.apply({payload,length},&accepted));
+        if(applied!=S_OK)return applied;
+    }
+    // No menu mutex held across disk I/O; UI-thread ownership and the host
+    // exclusion contract still apply. A stale revision fails Save rather
+    // than selecting whichever unrelated preference happens to be current.
+    const auto saved=FC4SaveFpsConfig(path,accepted.revision,expectedDiskMode);
+    *out={{accepted.revision,accepted.mode},saved};
+    return saved==S_OK?S_OK:S_FALSE;
 }
 extern "C" HRESULT WINAPI FC4FpsMenuClose(UINT64 token) noexcept {
     std::lock_guard<std::mutex> lock(menuMutex);

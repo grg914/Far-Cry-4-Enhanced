@@ -1,3 +1,6 @@
+ADDENDUM PRIORITAIRE — application FPS + sauvegarde explicite
+CI157 terminée 4/5 (Ruffle dépendance X11), correctif e078bf7 CI158 run47044266873 en cours. FC4FpsMenuApplyAndSave ajouté: snapshot exact produit par compare révision, retourne S_OK (runtime+disque), S_FALSE (runtime accepté, échec save HRESULT explicite), FAILED (pas de réussite Apply, output intact). Save jamais appelé si Apply échoue, pas de mutex menu pendant I/O, hôte exclut writers et fournit chemin fiable. Retry même payload et mode disque attendu; pas rollback/atomicité runtime+disque, ancien Apply et adaptateur bool AS2 inchangés tant que host non raccordé. Tests portables output et WARP stale disk/retry/no-op/changement réel + bytes conservés. CI suivante à vérifier. Aucun test matériel ni patch jeu, récepteur natif absent.
+
 ADDENDUM — CI157 Ruffle
 Compilation contrôleur reproductible confirmée, fixture MTASC compilée. CI157 job avm1-compile échoue avant exécution ActionScript: panic xkbcommon-dl Library libxkbcommon-x11.so could not be loaded, aucune trace de cas. Ajout dépendances système X11/GL via apt sur runner Ubuntu éphémère, vérification ctypes, désactivation core dumps. Nouvelle CI à vérifier; pas de modification contrôleur ni jeu. CI157 gate et full-adapter Linux/Windows success, windows en cours lors du relevé.
 
