@@ -87,3 +87,29 @@ must still be excluded (not filesystem CAS). No current user profile or
 backup inspected, no new game launch. This is a recovery safeguard, not
 a fix for the v0.55 rendering incident. The older downloaded kit does not
 contain it. CI of the new commit must be checked.
+
+## Actual v0.55 reports recovered (post CI178)
+The user provided extracted JSON/CSV/log sidecars; Python remains unavailable,
+but text reads and independent JS calculations succeeded. See
+ audit/dunia-v055-focused.json (archive hash not verified). Report says
+profile_restored=true, cleanup=complete, process_exit=0. Baseline AA5,
+trial AA0 and root 2560x1440 -> 3840x2160, persistent bands user-reported.
+Spatial preview enabled=false, armed=false, drawn=0, all counters zero.
+Therefore the spatial replacement did not draw in this trial; do not blame
+it as a direct cause, and do not conclude root fields alone prove causality.
+The native 130fccec -> 1f572a8b route reaches the backbuffer on three
+consecutive segments, same resource identity within each late trace;
+viewport_count=5, exact final viewport/UV/sampler/raster coverage unobserved.
+Dense probe 3686400 pixels, all depth finite/in-range, 272797 zero (7.4001%),
+all motion finite, no zero pairs or half-max. Zero depth is not invalid by
+itself; no spatial mask or object-motion verification. Write-binding leads
+198 draws/2 dispatches, expected copy 1, zero unexpected tracked bindings;
+not last-writer proof. 8/8 camera samples ready, all full fields present,
+position dependency unavailable for all. Independent row-vector reconstruction
+of motion matrix max error 7.1047275e-8, nine same-coordinate
+sample max absolute axis error 0.0090594156 render pixels, using
+sample coordinates floor((2*i+1)*extent/6). H-FOV motion candidate 112.5 deg,
+projection identical to v0.53 (vertical 39.43 deg); no absolute jitter or
+raster proof. No DLSS activation. Keep root quarantine; do not repeat v0.55.
+Next investigate final native blit viewport/UV and sampler on original code
+or offline capture evidence; exact cause remains unknown. No new test requested.
