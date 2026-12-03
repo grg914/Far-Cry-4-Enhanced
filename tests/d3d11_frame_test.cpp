@@ -289,13 +289,22 @@ int main(){
     D3DFrame isolatedFrame{};isolatedFrame.output=expected[1];isolatedFrame.index=0;
     isolatedFrame.semanticsVerified=isolatedFrame.resolutionSeparated=isolatedFrame.safeBoundary=isolatedFrame.hudSeparate=isolatedFrame.hdr=isolatedFrame.autoExposure=true;
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
-    auto staleEvidence=e;staleEvidence.depthFrame=1;
-    assert(exec.renderDuniaSnapshot(isolated,isolatedFrame,actualViews,raw,convention,camera,staleEvidence).outcome==Outcome::missing_evidence&&evaluated==13);
+    // Restore a self-contained fixture after the previous resize scenario.
+    auto isolatedEvidence=e;auto isolatedRaw=raw;
+    isolatedEvidence.frame=isolatedEvidence.cameraFrame=isolatedEvidence.colorFrame=isolatedEvidence.depthFrame=
+        isolatedEvidence.motionFrame=isolatedEvidence.temporalFrame=isolatedEvidence.rasterProjectionFrame=0;
+    isolatedEvidence.renderWidth=64;isolatedEvidence.renderHeight=36;
+    isolatedEvidence.outputWidth=96;isolatedEvidence.outputHeight=54;
+    isolatedRaw.sceneSize[0]=64;isolatedRaw.sceneSize[1]=36;
+    isolatedEvidence.rasterProjection=camera.viewToClip;
+    assert(applyProjectionJitter(camera.viewToClip,64,36,{isolatedRaw.jitter[0],isolatedRaw.jitter[1]},isolatedEvidence.rasterProjection));
+    auto staleEvidence=isolatedEvidence;staleEvidence.depthFrame=1;
+    assert(exec.renderDuniaSnapshot(isolated,isolatedFrame,actualViews,isolatedRaw,convention,camera,staleEvidence).outcome==Outcome::missing_evidence&&evaluated==13);
     auto aliased=isolatedFrame;aliased.color=inputTargets.color.Get();
-    assert(exec.renderDuniaSnapshot(isolated,aliased,actualViews,raw,convention,camera,e).outcome==Outcome::invalid_resources&&evaluated==13);
+    assert(exec.renderDuniaSnapshot(isolated,aliased,actualViews,isolatedRaw,convention,camera,isolatedEvidence).outcome==Outcome::invalid_resources&&evaluated==13);
     auto noDepth=actualViews;noDepth.depth=nullptr;
-    assert(exec.renderDuniaSnapshot(isolated,isolatedFrame,noDepth,raw,convention,camera,e).outcome==Outcome::invalid_resources&&evaluated==13);
-    assert(exec.renderDuniaSnapshot(isolated,isolatedFrame,actualViews,raw,convention,camera,e).outcome==Outcome::rendered&&evaluated==14&&tagged==14);
+    assert(exec.renderDuniaSnapshot(isolated,isolatedFrame,noDepth,isolatedRaw,convention,camera,isolatedEvidence).outcome==Outcome::invalid_resources&&evaluated==13);
+    assert(exec.renderDuniaSnapshot(isolated,isolatedFrame,actualViews,isolatedRaw,convention,camera,isolatedEvidence).outcome==Outcome::rendered&&evaluated==14&&tagged==14);
     checkState();checkPixel(d.Get(),c.Get(),inputTargets.output.Get(),0x3c00);
     checkPixel(d.Get(),c.Get(),inputTargets.color.Get(),0);checkPixel(d.Get(),c.Get(),final2.Get(),0x3c00);
     assert(isolated.shutdown().outcome==Outcome::ready);

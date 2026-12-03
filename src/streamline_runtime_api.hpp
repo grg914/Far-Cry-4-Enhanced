@@ -29,6 +29,10 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlStartMode(FC4SlHandle*,UINT width,UINT
 // No numeric application ID, borrowed game identity or automatic OTA.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlStartProject(FC4SlHandle*,UINT width,UINT height,
     UINT mode,BOOL experimentalM,const char* projectId,const char* engineVersion,BOOL beforeGraphics) noexcept;
+// Initialize the SDK before graphics creation, without guessing output size.
+// The first owning swapchain supplies its real extent during BindPresentation.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlStartProjectDeferred(FC4SlHandle*,UINT mode,BOOL experimentalM,
+    const char* projectId,const char* engineVersion,BOOL beforeGraphics) noexcept;
 struct FC4SlRenderSize {
     UINT optimalWidth,optimalHeight,minWidth,minHeight,maxWidth,maxHeight;
 };
@@ -36,7 +40,7 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlQueryOptimal(FC4SlHandle*,BOOL hdr,BOO
 // Upgrade the caller's owning swapchain reference in place immediately after creation.
 // Caller must use the returned pointer, even on error, and never keep an obsolete copy.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlBindPresentation(FC4SlHandle*,IDXGISwapChain**,BOOL beforeFirstUse) noexcept;
-// Requires the actual single-sample backbuffer to match FC4SlStart output dimensions.
+// Requires the actual single-sample backbuffer to match the configured output dimensions.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlPrepare(FC4SlHandle*,BOOL hdr,BOOL autoExposure,float preExposure,FC4SlRenderSize*) noexcept;
 // Explicit two-stage resize of the existing upgraded swapchain, not a new chain.
 // Caller stops frame submissions and completes outstanding GPU work first.

@@ -76,8 +76,8 @@ extern "C" HRESULT WINAPI FC4SlOpen(const wchar_t* directory,FC4SlHandle** out) 
 extern "C" HRESULT WINAPI FC4SlStart(FC4SlHandle* h,UINT w,UINT height,BOOL m,UINT appId,const char* projectId,BOOL beforeGraphics) noexcept {
     return FC4SlStartMode(h,w,height,0,m,appId,projectId,beforeGraphics);
 }
-static HRESULT startIdentity(FC4SlHandle* h,UINT w,UINT height,UINT mode,BOOL m,UINT appId,const char* projectId,const char* version,BOOL beforeGraphics) noexcept {
-    if(!owner(h)||h->session||!w||!height||!beforeGraphics||
+static HRESULT startIdentity(FC4SlHandle* h,UINT w,UINT height,UINT mode,BOOL m,UINT appId,const char* projectId,const char* version,BOOL beforeGraphics,bool deferred=false) noexcept {
+    if(!owner(h)||h->session||(!deferred&&(!w||!height))||(deferred&&(w||height))||!beforeGraphics||
        !fc4::validMode(static_cast<fc4::QualityMode>(mode)))return E_INVALIDARG;
     try{
         h->width=w;h->height=height;
@@ -94,6 +94,10 @@ extern "C" HRESULT WINAPI FC4SlStartMode(FC4SlHandle* h,UINT w,UINT height,UINT 
 extern "C" HRESULT WINAPI FC4SlStartProject(FC4SlHandle* h,UINT w,UINT height,UINT mode,BOOL m,const char* projectId,const char* version,BOOL beforeGraphics) noexcept {
     if(!projectId||!*projectId||!version||!*version)return E_INVALIDARG;
     return startIdentity(h,w,height,mode,m,0,projectId,version,beforeGraphics);
+}
+extern "C" HRESULT WINAPI FC4SlStartProjectDeferred(FC4SlHandle* h,UINT mode,BOOL m,const char* projectId,const char* version,BOOL beforeGraphics) noexcept {
+    if(!projectId||!*projectId||!version||!*version)return E_INVALIDARG;
+    return startIdentity(h,0,0,mode,m,0,projectId,version,beforeGraphics,true);
 }
 extern "C" HRESULT WINAPI FC4SlBindDevice(FC4SlHandle* h,ID3D11Device* device) noexcept {
     if(!owner(h)||!h->session||!device||h->session->phase()!=fc4::Phase::initialized)return E_INVALIDARG;
@@ -114,6 +118,15 @@ extern "C" HRESULT WINAPI FC4SlBindPresentation(FC4SlHandle* h,IDXGISwapChain** 
     if(!owner(h)||!h->session||h->session->phase()!=fc4::Phase::device_bound||!chain||!*chain||!beforeFirstUse)return E_INVALIDARG;
     ComPtr<ID3D11Device> d;ComPtr<IUnknown> expected,actual;
     if(FAILED((*chain)->GetDevice(IID_PPV_ARGS(d.GetAddressOf())))||FAILED(d.As(&actual))||FAILED(h->device.As(&expected))||actual.Get()!=expected.Get())return E_INVALIDARG;
+    // Read actual extent before changing the owning interface. A wrong size
+    // is rejected without upgrade. A deferred session locks the first extent.
+    UINT w=0,height=0;auto extent=presentationExtent(*chain,h->device.Get(),w,height);
+    if(FAILED(extent))return extent;
+    if(!h->width&&!h->height){
+        const auto configured=h->session->setInitialOutput(w,height);
+        if(configured.outcome!=fc4::Outcome::ready)return result(h,configured);
+        h->width=w;h->height=height;
+    }else if(w!=h->width||height!=h->height)return E_INVALIDARG;
     fc4::Presentation p{*chain,false};
     h->presentationAttempted=true;
     try{

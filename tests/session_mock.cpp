@@ -43,6 +43,24 @@ static void setup(Session& s){assert(trace.empty());assert(s.start(path,1,1,null
 int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto f=frame();
     {Session s(sessionApi(),cfg);assert(s.start(path,1,1,nullptr,true).outcome==Outcome::disabled);assert(s.render(f,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();}
     cfg.enabled=true;
+    {Config deferred=cfg;deferred.width=deferred.height=0;Session s(sessionApi(),deferred);
+      assert(s.setInitialOutput(3840,2160).outcome==Outcome::api_failure&&trace.empty());
+      assert(s.start(path,1,1,nullptr,true).outcome==Outcome::ready&&trace=="I");
+      assert(s.bindDevice(&handles[0],info()).outcome==Outcome::ready&&trace=="IDS");
+      Presentation p{&handles[0]};sl::DLSSOptimalSettings sz{};
+      assert(s.queryOptimal(true,false,1,sz).outcome==Outcome::api_failure&&trace=="IDS");
+      assert(s.bindPresentation(p,true).outcome==Outcome::api_failure&&!p.upgraded&&trace=="IDS");
+      assert(s.setInitialOutput(0,2160).outcome==Outcome::api_failure);
+      assert(s.setInitialOutput(20000,2160).outcome==Outcome::api_failure);
+      assert(s.setInitialOutput(3840,2160).outcome==Outcome::ready&&trace=="IDS");
+      assert(s.setInitialOutput(1920,1080).outcome==Outcome::api_failure&&trace=="IDS");
+      assert(s.bindPresentation(p,true).outcome==Outcome::ready&&p.upgraded&&trace=="IDSU");
+      assert(s.prepare(true,false,1).outcome==Outcome::ready&&trace=="IDSUFF");
+      assert(s.preparedSettings(sz)&&sz.optimalRenderWidth==2560&&sz.optimalRenderHeight==1440);
+      assert(s.shutdown().outcome==Outcome::ready&&trace=="IDSUFFRX");trace.clear();}
+    {Config partial=cfg;partial.width=0;Session s(sessionApi(),partial);
+      assert(s.start(path,1,1,nullptr,true).outcome==Outcome::api_failure&&trace.empty());}
+
     {Session s(sessionApi(),cfg);assert(s.start(path,1,0,nullptr,true).outcome==Outcome::api_failure&&trace.empty());}
     {Session s(sessionApi(),cfg);assert(s.start(path,1,0,"not-a-guid",true,"test").outcome==Outcome::api_failure&&trace.empty());}
     {Session s(sessionApi(),cfg);assert(s.start(path,1,0,project,true).outcome==Outcome::api_failure&&trace.empty());}

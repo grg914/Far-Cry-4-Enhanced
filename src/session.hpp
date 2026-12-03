@@ -25,6 +25,9 @@ public:
     // Explicit shutdown is required on owning thread before unloading SDK or releasing device.
     Reply start(const wchar_t** paths,uint32_t count,uint32_t appId,const char* projectId,bool beforeGraphics,const char* engineVersion=nullptr);
     Reply bindDevice(void* device,const sl::AdapterInfo& info);
+    // Early SDK init can use a zero/zero output extent. Set actual dimensions
+    // once after device bind and before presentation upgrade. No SDK call here.
+    Reply setInitialOutput(uint32_t width,uint32_t height) noexcept;
     Reply bindPresentation(Presentation& swapchain,bool beforeFirstUse);
     // Query without setting viewport options or evaluating any frame.
     Reply queryOptimal(bool hdr,bool autoExposure,float preExposure,sl::DLSSOptimalSettings&);

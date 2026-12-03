@@ -26,7 +26,7 @@ Reply Session::start(const wchar_t** paths,uint32_t count,uint32_t appId,const c
     // Explicit mutually exclusive identity modes. Never use the SDK's temporary
     // numeric ID as an application identity or borrow another title's ID.
     const bool identity=appId?(!projectId&&!engineVersion):projectIdentity(projectId,engineVersion);
-    if(!validMode(cfg_.mode)||!beforeGraphics||!identity||!count||!paths||!api_.core.init||!api_.core.shutdown||!api_.core.device||!api_.core.supported||!api_.core.upgrade||!api_.feature)return reject(R::eErrorInvalidParameter,"init prerequisites");
+    if((!cfg_.width!=!cfg_.height)||!validMode(cfg_.mode)||!beforeGraphics||!identity||!count||!paths||!api_.core.init||!api_.core.shutdown||!api_.core.device||!api_.core.supported||!api_.core.upgrade||!api_.feature)return reject(R::eErrorInvalidParameter,"init prerequisites");
     for(uint32_t i=0;i<count;++i)if(!paths[i]||!*paths[i])return reject(R::eErrorInvalidParameter,"plugin path");
     auto p=preferences(paths,count,appId,projectId,engineVersion);
     auto r=api_.core.init(p,sl::kSDKVersion);
@@ -40,8 +40,14 @@ Reply Session::bindDevice(void* device,const sl::AdapterInfo& info){
     r=api_.core.supported(sl::kFeatureDLSS,info);if(r!=R::eOk)return reject(r,"slIsFeatureSupported");
     phase_=Phase::device_bound;return {Outcome::ready};
 }
+Reply Session::setInitialOutput(uint32_t w,uint32_t h) noexcept {
+    if(phase_!=Phase::device_bound||cfg_.width||cfg_.height||!w||!h||w>16384||h>16384)
+        return error(R::eErrorInvalidParameter,"initial output extent");
+    cfg_.width=w;cfg_.height=h;return {Outcome::ready};
+}
 Reply Session::bindPresentation(Presentation& p,bool beforeFirstUse){
     if(phase_!=Phase::device_bound)return error(R::eErrorInvalidState,"presentation phase");
+    if(!cfg_.width||!cfg_.height)return error(R::eErrorInvalidState,"initial output not configured");
     if(!p.nativeInterface||p.upgraded||!beforeFirstUse)return reject(R::eErrorInvalidParameter,"swapchain prerequisites");
     // In/out pointer must be returned to caller; SDK defines COM ownership. Never substitute guessed proxy.
     auto r=api_.core.upgrade(&p.nativeInterface);if(r!=R::eOk)return reject(r,"slUpgradeInterface");
