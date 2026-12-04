@@ -125,7 +125,7 @@ def read_blood_resource(path):
         raise ValueError('Blood resource source hash mismatch')
     return raw
 
-def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_resource=None,viewmodel_targets=None):
+def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_resource=None,viewmodel_targets=None,vehicle_levels=None):
     sources={'base':pair(base,'base')}
     if graphics:sources['graphics']=pair(graphics,'graphics')
     if weapons:sources['weapons']=pair(weapons,'weapons')
@@ -187,6 +187,16 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_reso
                           'fixed_targets':sum(near!=drive for near,drive in viewmodel_targets.values()),
                           'output_payload_aggregate_sha256':view['aggregate_payloads'](edited),
                           'staged':True,'game_effect_verified':False,'archive_precedence_verified':False}
+    vehicle_report=None
+    if vehicle_levels:
+        vehicle=runpy.run_path(str(HERE/'vehicle_fov.py'))
+        view=runpy.run_path(str(HERE/'viewmodel.py'))
+        wanted=set().union(*(vehicle['KEYS'][kind] for kind in vehicle_levels))
+        if wanted & chosen.keys():raise ValueError('Unresolved vehicle FOV native overlap')
+        edits,vehicle_report=vehicle['read_and_edit'](base,vehicle_levels,view)
+        if set(edits)!=wanted:raise ValueError('Vehicle FOV edit coverage')
+        for h,raw in edits.items():
+            chosen[h]='vehicle_fov';overrides[h]=raw
     out.mkdir(); entries=[]
     with contextlib.ExitStack() as stack:
         files={k:stack.enter_context(p[1].open('rb')) for k,p in sources.items()}
@@ -227,6 +237,7 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_reso
     if blood_resource is not None:
         report['blood_resource']={'key':BLOOD_KEY,'sha256':BLOOD_RESOURCE_SHA,'bytes':BLOOD_RESOURCE_SIZE,'source_package':BLOOD_PACKAGE,'game_effect_verified':False,'scale_verified':False,'archive_precedence_verified':False}
     if viewmodel_report is not None:report['viewmodel']=viewmodel_report
+    if vehicle_report is not None:report['vehicle_fov']=vehicle_report
     return report
 
 def golden(src,out):

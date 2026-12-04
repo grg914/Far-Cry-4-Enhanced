@@ -91,6 +91,9 @@ def selected_golden(src,names,out,*,consume=(),consumed=None,inspected=None):
             count+=1
     return count
 def rebuild(s,a):
+    import runpy
+    vehicle=runpy.run_path(str(ROOT/'native-builder/vehicle_fov.py'))
+    vehicle_levels=vehicle['selected'](getattr(a,'vehicle_fov',None),getattr(a,'mount_fov',None))
     p=plan(s);out=pathlib.Path(a.output).resolve()
     if out.exists():raise FileExistsError(out)
     for key in ('graphics','weapons','blood'):
@@ -99,6 +102,10 @@ def rebuild(s,a):
     if p['golden_packages'] and not a.golden:raise ValueError('Missing Golden Path container')
     names=list(p['golden_packages'])
     if s['viewmodel_fov']!='preserve' and a.golden:names.append(view.PACKAGE)
+    if vehicle_levels and (names or s['improved_graphics']=='on' or s['weapons']=='on' or s['blood']=='on'):
+        raise ValueError('Vehicle FOV currently supports stock or stock + Viewmodel only; other modules unverified')
+    if vehicle_levels and out.is_relative_to(pathlib.Path(a.base).resolve().parent):
+        raise ValueError('Vehicle FOV requires new staging outside the game folder')
     overlap=cross_archive_overlap(s,names)
     dof=p['dof_profile_merge']['requested'];merge=dof and s['improved_graphics']=='on';stock=dof and not merge
     blockers=overlap['blocking_candidates']
@@ -156,6 +163,7 @@ def rebuild(s,a):
             report['viewmodel']={'package':view.PACKAGE,'option_id':'WpnFOV','requested_value':s['viewmodel_fov'],'applied':False,'targets':len(target_map),'native_overlaps':conflicts,'package_consumed':view.PACKAGE in consumed,'target_map_sha256':view.TARGET_MAP_SHA,'golden_required_for_viewmodel':False,'game_effect_verified':False}
         native_opts={'merge_dof':True} if merge else ({'stock_dof':b.restore_stock_dof_profile(consumed[b.DOF_PACKAGE])} if stock else {})
         if target_map is not None:native_opts['viewmodel_targets']=target_map
+        if vehicle_levels:native_opts['vehicle_levels']=vehicle_levels
         if s['blood']=='on':
             native_opts['blood_resource']=b.read_blood_resource(a.blood)
             report['blood_package_consumed']=b.BLOOD_PACKAGE
@@ -167,4 +175,6 @@ def rebuild(s,a):
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--settings',required=True);p.add_argument('--base',required=True);p.add_argument('--output',required=True)
     for k in ('graphics','weapons','blood','golden'):p.add_argument('--'+k)
+    p.add_argument('--vehicle-fov',type=int,choices=range(75,121,5))
+    p.add_argument('--mount-fov',type=int,choices=range(75,121,5))
     a=p.parse_args();print(json.dumps(rebuild(parse(pathlib.Path(a.settings).read_text()),a),indent=2))

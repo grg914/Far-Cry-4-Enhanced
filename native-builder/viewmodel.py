@@ -135,7 +135,12 @@ def fcb_layout(raw):
 def edit_fcb(raw,near,drive):
     if type(near) is not int or type(drive) is not int or near not in LEVELS or drive not in LEVELS:
         raise ValueError('Viewmodel FOV outside pinned choices')
-    nodes,fields,links=fcb_layout(raw);desired=dict(zip(PAIRS,(near,drive)));found={};out=bytearray(raw)
+    return edit_fields(raw,dict(zip(PAIRS,(near,drive))))
+
+def edit_fields(raw,desired):
+    if not desired or any(type(v) is not int or v not in LEVELS for v in desired.values()):
+        raise ValueError('FOV outside pinned choices')
+    nodes,fields,links=fcb_layout(raw);found={};out=bytearray(raw)
     referenced_objects={dest for _,dest in links}
     for ix,a,b,start,length,ref in fields:
         if (a,b) not in desired:continue
