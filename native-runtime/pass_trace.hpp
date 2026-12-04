@@ -125,6 +125,24 @@ public:
         for(auto k:keys)if(sha==k)return true;
         return false;
     }
+    // Opt-in native HDR leads: once per exact shader per segment, before compose.
+    // Reuse the existing 32-event discovery budget; no new resource copies.
+    bool preComposeLead(std::string_view sha) const noexcept {
+        if(tailProducer_||!discoveryEnabled())return false;
+        constexpr std::string_view keys[]{"91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20",
+            "df5f15eb5c9363d32b3dc1a259f147ad1988d9f9e8de821d670accd1c4a3adc8",
+            "214023b74e078a53ea34d6de737962203ef17fcca3985178c8210db957d3351a",
+            "127568d4e06916810b5e9825433de072a5143abc34afad2282910948414889e7",
+            "ea2a798dbc7da2221bfe7adb11cff4b3361511e4bf4d84ac51a674a8433395e7",
+            "e4873d55fb234c937cd19331ed8b5d7b321cb05bfde0ca721db7d1fa8f5e8359"};
+        bool known=false;for(auto k:keys)if(k==sha){known=true;break;}
+        if(!known)return false;
+        for(unsigned i=count_;i>0;--i){
+            const auto& e=events_[i-1];if(e.segment!=segment_)break;
+            if(std::string_view(e.sha.data(),64)==sha)return false;
+        }
+        return true;
+    }
     bool enabled() const noexcept {return segment_<=maxSegments&&count_<maxEvents;}
     bool discoveryEnabled() const noexcept {return enabled()&&segmentEvents_<32;}
     unsigned count()const noexcept{return count_;}

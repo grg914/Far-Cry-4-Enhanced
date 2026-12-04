@@ -61,6 +61,15 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     // Inspect the real pipeline state with a synthetic exact identity, not
     // the game shader. No draw, no state mutation, no retained backbuffer.
     {
+        auto leadTrace=std::make_unique<fc4native::PassTrace>();
+        constexpr std::string_view lead="127568d4e06916810b5e9825433de072a5143abc34afad2282910948414889e7";
+        std::array<char,65> leadDigest{};std::memcpy(leadDigest.data(),lead.data(),64);
+        if(!leadTrace->preComposeLead(lead)||leadTrace->preComposeLead(fc4native::SpatialPreview::blit))return 90;
+        leadTrace->capture(c,leadDigest,1,false,true);
+        if(leadTrace->count()!=1||leadTrace->preComposeLead(lead))return 91;
+        leadTrace->boundary();if(!leadTrace->preComposeLead(lead))return 92;
+    }
+    {
         auto trace=std::make_unique<fc4native::PassTrace>();
         std::array<char,65> digest{};std::memcpy(digest.data(),fc4native::SpatialPreview::blit.data(),64);
         D3D11_VIEWPORT vps[]{vp,{0,0,192,108,0,1}};c->RSSetViewports(2,vps);

@@ -716,6 +716,35 @@ def publication_present_links(trace, events, identity, startup_rows):
     result["scope"]="same_report_sidecars_not_authenticated"
     return result
 
+PRECOMPOSE_LEADS={"91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20":"scalar_temporal_history",
+    "df5f15eb5c9363d32b3dc1a259f147ad1988d9f9e8de821d670accd1c4a3adc8":"scene_rgb_and_auxiliary_mask",
+    "214023b74e078a53ea34d6de737962203ef17fcca3985178c8210db957d3351a":"postfx_mask_blur",
+    "127568d4e06916810b5e9825433de072a5143abc34afad2282910948414889e7":"bloom_history_and_log_luminance",
+    "ea2a798dbc7da2221bfe7adb11cff4b3361511e4bf4d84ac51a674a8433395e7":"luminance_threshold_mask",
+    "e4873d55fb234c937cd19331ed8b5d7b321cb05bfde0ca721db7d1fa8f5e8359":"bloom_combination"}
+def precompose_color_leads(events):
+    """Observed bindings only. A scalar luminance output is not SDK exposure."""
+    rows=[];joins=[];latest={};segment=None
+    for e in events:
+        if e["segment"]!=segment:
+            latest={};segment=e["segment"]
+        if e["stage"]=="pixel" and e["sha256"] in PRECOMPOSE_LEADS:
+            rows.append({"segment":segment,"ordinal":e["ordinal"],"sha256":e["sha256"],
+                         "role":PRECOMPOSE_LEADS[e["sha256"]],"inputs":e["inputs"],"outputs":e["outputs"]})
+        if e["stage"]=="pixel" and e["sha256"]=="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5":
+            for v in e["inputs"]:
+                if v[0]>3:continue
+                hit=latest.get(v[1])
+                if hit is None:continue
+                prior,out=hit
+                if out[1:]!=v[1:] or prior["sha256"] not in PRECOMPOSE_LEADS or prior["stage"]!="pixel":continue
+                joins.append({"segment":segment,"producer_ordinal":prior["ordinal"],"producer_sha256":prior["sha256"],
+                              "output_slot":out[0],"compose_ordinal":e["ordinal"],"compose_input_slot":v[0],
+                              "descriptor":v[2:],"last_writer_verified":False})
+        for out in e["outputs"]:latest[out[1]]=(e,out)
+    return {"observations":rows,"compose_input_binding_leads":joins,"scene_encoding_verified":False,
+            "pre_exposure_verified":False,"sdk_exposure_verified":False,"activation_allowed":False}
+
 def analyze_pass_trace(path,key='pass_trace', *, startup_rows=None):
     """Only same-segment view identity; selected submissions, not actual reads/writes."""
     if not path.is_file():return None
@@ -785,7 +814,7 @@ def analyze_pass_trace(path,key='pass_trace', *, startup_rows=None):
     if key!="pass_trace" and any("startup_present_seq" in e for e in events):
         raise ValueError("publication Present outside exact trace")
     present_links=publication_present_links(trace,events,identity,startup_rows)
-    return {"publication_present_links":present_links,"pre_tonemap_resolve_leads":pre_tonemap_resolve_leads(events),"producer_raster_states":producer_states,"publication_tail":tail,"publication_binding_paths":publication_binding_paths(events),"shader_resolve_candidates":shader_resolve_candidates(events),"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"complete_graph":False,"activation_allowed":False}
+    return {"publication_present_links":present_links,"pre_tonemap_resolve_leads":pre_tonemap_resolve_leads(events),"producer_raster_states":producer_states,"publication_tail":tail,"publication_binding_paths":publication_binding_paths(events),"shader_resolve_candidates":shader_resolve_candidates(events),"resolve_leads":resolves,"direct_backbuffer_resolve_submissions":None if resolves is None else sum(r["destination_backbuffer"] for r in resolves),"backbuffer_draws":backbuffer_draws,"event_count":len(events),"segments":segment,"identity_dropped":dropped,"links":links,"link_count":link_count,"links_truncated":link_count>len(links),"layouts":layouts,"precompose_color_leads":precompose_color_leads(events),"complete_graph":False,"activation_allowed":False}
 
 MOTION_MATRIX_DIGEST="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7"
 def analyze_motion_matrix_sample(path):

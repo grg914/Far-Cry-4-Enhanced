@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "scope": "derived_private_static_semantics_and_ci291_active_inventory_only",
+  "source_archive_sha256": "ef909455dd6177120bac1d19dda1c329dfb2152aece0f6d80c58876b61cd4536",
+  "ci": 291,
+  "leads": [
+    {
+      "sha256": "91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20",
+      "role": "scalar_temporal_history",
+      "first_ordinal": 2200831,
+      "draws": 63,
+      "resource": "bc2fe2af8d2a1d24"
+    },
+    {
+      "sha256": "df5f15eb5c9363d32b3dc1a259f147ad1988d9f9e8de821d670accd1c4a3adc8",
+      "role": "scene_rgb_and_auxiliary_mask",
+      "first_ordinal": 2200978,
+      "draws": 63,
+      "resource": "965fe2af894d64d9"
+    },
+    {
+      "sha256": "214023b74e078a53ea34d6de737962203ef17fcca3985178c8210db957d3351a",
+      "role": "postfx_mask_blur",
+      "first_ordinal": 2200979,
+      "draws": 63
+    },
+    {
+      "sha256": "127568d4e06916810b5e9825433de072a5143abc34afad2282910948414889e7",
+      "role": "bloom_history_and_log_luminance",
+      "first_ordinal": 2200980,
+      "draws": 63,
+      "resource": "efbfe2af888d668c"
+    },
+    {
+      "sha256": "ea2a798dbc7da2221bfe7adb11cff4b3361511e4bf4d84ac51a674a8433395e7",
+      "role": "luminance_threshold_mask",
+      "first_ordinal": 2200981,
+      "draws": 63,
+      "resource": "efbfe2af893d67c9"
+    },
+    {
+      "sha256": "e4873d55fb234c937cd19331ed8b5d7b321cb05bfde0ca721db7d1fa8f5e8359",
+      "role": "bloom_combination",
+      "first_ordinal": 2200995,
+      "draws": 63
+    }
+  ],
+  "bloom": {
+    "luminance_parameters_offset": 256,
+    "exposure_zoom_offset": 320,
+    "history_reprojection": true,
+    "scene_pre_exposure_verified": false
+  },
+  "luminance_threshold": {
+    "threshold": 0.5,
+    "discard_below": true,
+    "output_white": true,
+    "sdk_exposure_texture": false
+  },
+  "scene_copy": {
+    "ordinal": 2200942,
+    "source_id": 7,
+    "destination_id": 8,
+    "compose_ordinal": 2200996,
+    "compose_t0_id": 7,
+    "source_is_compose_input": true
+  },
+  "scene_encoding_verified": false,
+  "pre_exposure_verified": false,
+  "actual_bindings_verified": false,
+  "activation_allowed": false
+}

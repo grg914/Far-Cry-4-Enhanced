@@ -62,6 +62,7 @@ public:
     static constexpr std::string_view anchorShader="e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d";
     static constexpr std::string_view composeShader="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5";
     HRESULT arm(ID3D11DeviceContext*,UINT,UINT,bool dense=false,bool nativeSplit=false) noexcept;
+    bool nativeSplitEnabled()const noexcept{return nativeSplit_;}
     bool wantsDepth()const noexcept{return state_==1&&attempts_<8;}
     bool wantsPixel()const noexcept{return (state_==1&&step_!=0)||(nativeSplit_&&colorState_==1&&colorAttempts_<8);}
     bool wantsWrites()const noexcept{return trackWrites_&&wantsPixel();}

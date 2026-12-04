@@ -697,6 +697,8 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
                     if(!publicationTraceOnly||publication||matrixDraw)
                         passTrace.capture(c,sha,commandOrdinal,false,false,publication?captureChain():nullptr,
                                           publication&&(discoveryTraceEnabled||publicationTraceOnly)?&blitVertices:nullptr,draw);
+                    else if(surfaceProbe.nativeSplitEnabled()&&passTrace.preComposeLead(key))
+                        passTrace.capture(c,sha,commandOrdinal,false,true,nullptr,nullptr,draw);
                 }
                 if(general)discoveryTrace.capture(c,sha,commandOrdinal,false,true);
                 if(late){

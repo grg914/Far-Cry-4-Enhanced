@@ -95,6 +95,21 @@ class TestReport(unittest.TestCase):
             a=analyze_pass_trace(p,"late_trace");self.assertEqual(a["backbuffer_draws"][0]["viewport_count"],5);self.assertFalse(a["activation_allowed"])
             event["backbuffer_rtv_mask"]=256;p.write_text(json.dumps(dict(late_trace=trace)))
             with self.assertRaises(ValueError):analyze_pass_trace(p,"late_trace")
+    def test_precompose_color_leads(self):
+        from analyze_runtime_report import precompose_color_leads
+        key="127568d4e06916810b5e9825433de072a5143abc34afad2282910948414889e7"
+        compose="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"
+        def event(seg,n,sha,inputs,outputs):
+            return dict(segment=seg,ordinal=n,stage="pixel",sha256=sha,inputs=inputs,outputs=outputs)
+        v=[0,1,128,72,1,10];w=[2,1,128,72,1,10]
+        a=event(1,10,key,[],[v]);b=event(1,12,compose,[w],[])
+        r=precompose_color_leads([a,b])
+        self.assertEqual(r["observations"][0]["role"],"bloom_history_and_log_luminance")
+        self.assertEqual(r["compose_input_binding_leads"][0]["compose_input_slot"],2)
+        self.assertFalse(r["sdk_exposure_verified"])
+        self.assertFalse(r["activation_allowed"])
+        self.assertEqual(precompose_color_leads([a,event(1,11,"a"*64,[],[v]),b])["compose_input_binding_leads"],[])
+        self.assertEqual(precompose_color_leads([a,event(2,12,compose,[w],[])])["compose_input_binding_leads"],[])
     def test_pass_trace_identity_scope(self):
         from analyze_runtime_report import analyze_pass_trace
         import json,tempfile
