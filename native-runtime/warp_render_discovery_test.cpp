@@ -81,6 +81,9 @@ int main(int argc,char**){
             // This is the real immediate context, on the worker. No draw
             // resources are needed to identify a PSSetShader call.
             c->PSSetShader(nullptr,nullptr,0);
+            // A successful special Present must not select the render owner
+            // or consume an ordinary observation boundary.
+            if(chain->Present(0,DXGI_PRESENT_DO_NOT_SEQUENCE)!=S_OK||callbacks.load()!=0)workerResult=32;
             if(chain->Present(0,0)!=S_OK||callbacks.load()!=1)workerResult=7;
             if(chain->Present(0,0)!=S_OK||callbacks.load()!=2)workerResult=11;
             HWND w2=CreateWindowExW(0,L"STATIC",L"Replacement chain",WS_OVERLAPPEDWINDOW|WS_VISIBLE,180,0,128,128,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -90,8 +93,10 @@ int main(int argc,char**){
                 ComPtr<IDXGISwapChain> second;
                 if(FAILED(f->CreateSwapChain(d.Get(),&desc,second.GetAddressOf()))||!second)workerResult=13;
                 else {
+                    if(second->Present(0,DXGI_PRESENT_DO_NOT_SEQUENCE)!=S_OK||callbacks.load()!=2)workerResult=33;
                     for(unsigned i=0;i<29;++i)
                         if(second->Present(0,0)!=S_OK||callbacks.load()!=2)workerResult=14;
+                    if(second->Present(0,DXGI_PRESENT_DO_NOT_SEQUENCE)!=S_OK||callbacks.load()!=2)workerResult=34;
                     if(second->Present(0,0)!=S_OK||callbacks.load()!=3)workerResult=15;
                     FC4TargetInfo info{};
                     if(!FC4ReadBackBuffer(&info)||info.width!=96||info.height!=80)workerResult=16;
@@ -116,7 +121,7 @@ int main(int argc,char**){
     std::string line;std::getline(log,line);
     if(line.find(",caller_module,return_rva")==std::string::npos)return 28;
     bool creation=false,first=false,second=false,selected=false,followed=false,testEntry=false,realEntry=false;
-    unsigned expectedDevice=0,firstChain=0;
+    unsigned expectedDevice=0,firstChain=0,specialEntries=0,specialSuccess=0;
     DWORD creator=0;
     while(std::getline(log,line)){
         unsigned seq=0,pid=0,tid=0,dev=0,chain=0;char event[40]{};
@@ -130,9 +135,11 @@ int main(int argc,char**){
         const auto module=line.substr(previous+1,last-previous-1);
         unsigned rva=0;
         if(std::sscanf(line.c_str()+last+1,"%u",&rva)!=1)return 29;
-        if(name=="factory_create"||name=="present_enter"||name=="present_test_enter"||name=="present_success"){
+        if(name=="factory_create"||name=="present_enter"||name=="present_test_enter"||name=="present_success"||name=="present_special_enter"||name=="present_special_success"){
             if(module!="process_exe"||!rva)return 30;
         }
+        if(name=="present_special_enter")++specialEntries;
+        if(name=="present_special_success")++specialSuccess;
         if(name=="present_test_enter"&&chain==firstChain)testEntry=true;
         if(name=="present_enter"&&chain==firstChain)realEntry=true;
         if(name=="device_create"){creation=true;expectedDevice=dev;creator=tid;}
@@ -145,6 +152,7 @@ int main(int argc,char**){
         if(name=="capture_followed"&&chain!=firstChain&&chain)followed=true;
     }
     if(!creation||!first||!second||!selected||!followed||!testEntry||!realEntry)return 27;
+    if(specialEntries!=2||specialSuccess!=2)return 35;
     // Files live in the temporary directory; logger owns the open handle
     // until process exit (same behavior as original startup logs).
     return result;

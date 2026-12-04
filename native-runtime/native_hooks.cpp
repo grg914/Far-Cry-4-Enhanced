@@ -897,10 +897,12 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     static thread_local fc4native::StartupPresentSeen identitySeen;
     const bool traceIdentity=active.load()&&!presentationOnly&&fc4native::StartupIdentityTrace::enabled()&&
         (GetCurrentThreadId()==owner||multithreadedDevice);
-    // TEST calls have their own bounded slot: they must not hide the first
-    // observed ordinary Present entry on the same thread and chain.
-    if(traceIdentity&&identitySeen.first(chain,(flags&DXGI_PRESENT_TEST)?4u:1u))
-        startupIdentity.record((flags&DXGI_PRESENT_TEST)?"present_test_enter":"present_enter",nullptr,chain,flags,_ReturnAddress());
+    // Only flags==0 can advance the ordinary diagnostic boundary. TEST
+    // and other special calls have independent bounded identity slots.
+    const bool ordinary=flags==0;
+    const bool test=(flags&DXGI_PRESENT_TEST)!=0;
+    if(traceIdentity&&identitySeen.first(chain,test?4u:ordinary?1u:8u))
+        startupIdentity.record(test?"present_test_enter":ordinary?"present_enter":"present_special_enter",nullptr,chain,flags,_ReturnAddress());
     // A different presenting thread invalidates the explicit owner contract.
     // No attempt to migrate D3D context state or discover an owner in this mode.
     if(presentationOnly&&active.load()&&chain==captureChain()&&!captureThread())
@@ -927,8 +929,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         }
     }
     const auto hr=origPresent(chain,interval,flags);
-    if(traceIdentity&&hr==S_OK&&!(flags&DXGI_PRESENT_TEST)&&identitySeen.first(chain,2))
-        startupIdentity.record("present_success",nullptr,chain,flags,_ReturnAddress());
+    if(traceIdentity&&hr==S_OK&&!test&&identitySeen.first(chain,ordinary?2u:16u))
+        startupIdentity.record(ordinary?"present_success":"present_special_success",nullptr,chain,flags,_ReturnAddress());
     if(eligible){
         if(fpsApplied!=FC4FpsOff){
             if(hr==S_OK&&overlayResult==S_OK)fpsOverlay.presented();
@@ -953,7 +955,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // Only log once per condition. Avoid per-frame locking after first event.
     static std::atomic<unsigned> flagsSeen{0};
     unsigned bits=1;
-    if(hr==S_OK&&!(flags&DXGI_PRESENT_TEST))bits|=2;
+    if(hr==S_OK&&ordinary)bits|=2;
     if(GetCurrentThreadId()!=owner)bits|=4;
     if(chain!=publishedChain.load())bits|=8;
     const unsigned fresh=bits&~flagsSeen.fetch_or(bits,std::memory_order_relaxed);
@@ -961,7 +963,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(fresh&2)note(3,"present_success");
     if(fresh&4)note(4,"present_thread_mismatch",E_FAIL);
     if(fresh&8)note(5,"present_chain_mismatch",E_FAIL);
-    if(hr!=S_OK||(flags&DXGI_PRESENT_TEST)||!active.load()||!presentWatching||!presentSink)return hr;
+    if(hr!=S_OK||!ordinary||!active.load()||!presentWatching||!presentSink)return hr;
     if(!discoverRender.load()){
         if(GetCurrentThreadId()==owner&&chain==publishedChain.load()){clearProducers();cameraCapture.present();presentSink();}
         return hr;
