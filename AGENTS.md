@@ -11,3 +11,5 @@ Le registre canonique de travail est [docs/project-state.json](docs/project-stat
 - Maintenir le texte du prompt de reprise identique dans `docs/project-state.json` (`resume_prompt`), `docs/graphics-enhancement-roadmap.md` et `ETAT_AVANCEMENT.txt` à chaque avancée significative. Le test settings vérifie leur égalité. Le registre et les critères restent prioritaires sur les anciennes annexes.
 
 - Depuis le 2026-12-04, quota Actions épuisé confirmé par le propriétaire: workflow natif en déclenchement manuel uniquement. Ne pas relancer les runners hébergés sans accord. Utiliser audit/local_validate.py sur le dépôt local et distinguer tests exécutés/ignorés; ne pas prétendre à une CI verte. Les commits continuent sur main, avec [skip ci] tant que nécessaire.
+
+- Instruction propriétaire 2026-12-04 : développement et validations exclusivement locaux. GitHub uniquement documentation (y compris registre canonique et prompts de reprise), jamais de push de code ou binaires ni de workflows Actions. Livrer changements de code comme fichiers/patchs locaux. Cette règle remplace l'ancienne instruction de publication systématique des commits de code.
