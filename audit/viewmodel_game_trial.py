@@ -54,6 +54,28 @@ def check_receipt(data,receipt):
     if {n:digest(backup_path(receipt,n)) for n in NAMES}!=ORIGINAL:
         raise ValueError('Original backup mismatch')
 
+def inspect_trial(data,receipt):
+    """Read-only inspection; never repair, install or delete automatically."""
+    current=state(data)
+    if current==ORIGINAL:
+        archives='original'
+    elif current==TRIAL:
+        archives='trial'
+    elif all(current[n] in (ORIGINAL[n],TRIAL[n]) for n in NAMES):
+        archives='partial'
+    else:
+        archives='foreign'
+    backup='absent'
+    if receipt.exists() or receipt.is_symlink():
+        try:
+            check_receipt(data,receipt)
+            backup='verified'
+        except (OSError,ValueError) as exc:
+            backup='invalid'
+    return {'archives':archives,'sha256':current,'backup':backup,
+            'restore_possible':backup=='verified' and archives in ('trial','partial'),
+            'game_effect_verified':False,'writes_performed':False}
+
 def restore_pair(data,receipt):
     check_receipt(data,receipt)
     before=state(data)
@@ -98,14 +120,17 @@ def install(data,receipt,ask=input):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action',choices=('install','restore'));p.add_argument('--data-dir',required=True,type=pathlib.Path)
+    p.add_argument('action',choices=('status','install','restore'));p.add_argument('--data-dir',required=True,type=pathlib.Path)
     p.add_argument('--confirm-experimental',action='store_true')
     a=p.parse_args()
-    if sys.platform!='win32' or not a.confirm_experimental:p.error('Windows and --confirm-experimental required')
+    if sys.platform!='win32' or (a.action!='status' and not a.confirm_experimental):p.error('Windows required; install/restore require --confirm-experimental')
     data=a.data_dir.resolve()
     if data.name.casefold()!='data_win32' or not (data.parent/'bin'/'FarCry4.exe').is_file() or not (data.parent/'bin'/'FC64.dll').is_file():
         p.error('Invalid Far Cry 4 installation')
     receipt=data.parent/RECEIPT
+    if a.action=='status':
+        print(json.dumps(inspect_trial(data,receipt),indent=2))
+        return
     require_closed()
     if a.action=='install':result=install(data,receipt)
     else:

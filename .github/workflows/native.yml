@@ -1,7 +1,14 @@
 name: Native runtime validation
 on:
-  # Temporary local-only validation: hosted quota exhausted (2026-12-04).
+  # Public repository: hosted standard runners; only trusted main pushes.
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - 'ETAT_AVANCEMENT.txt'
+      - 'AGENTS.md'
+      - '**/*.md'
 permissions:
   contents: read
 jobs:
