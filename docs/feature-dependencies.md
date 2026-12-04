@@ -221,3 +221,8 @@ Stock rebuild user 1a53c6b PASS 406 resources, 166 unchanged (153 LZO/13 raw), 2
 ## Exact-build startup safety gate
 
 2026-12-04 — Runtime startup build gate: packaged diagnostic proxy checks SHA256 of process FarCry4.exe and adjacent FC64.dll once at first opted-in D3D11 call, outside DllMain and before FC4BridgeArm. Bounded CNG streaming, reject reparse file, missing/oversized/mismatched file and other loaded FC64 path if mapped. INIT_ONCE caches rejection, pass-through native D3D result; guard trace/debug reason. Separate fixture-only proxy for existing active WARP/static-import tests; diagnostic kit path unchanged. Added CNG known digest/negative tests, actual packaged proxy unknown-process passive test, Python pin synchronization. This authenticates disk files, not memory, loader race or future FC64 path if not mapped. No release crash classification, selected engine chain or actual gameplay proof; no new hardware test. CI pending. CI247 gate/windows/full-adapter 4/5 success, AVM1 pending at inspection.
+
+
+## Startup guard trace and CI247 confirmation
+
+2026-12-04 — CI247 (47260511386) completed success, all five jobs, combined FOV synthetic rollback regression validated by gate. Native exact-build guard commit 66659f7 CI248 (47260871512) pending. Include .guard.log in trace reservation and final inventory, extend late-log test; no existing logs overwritten. Actual game authentication and archive rollback still unverified. Keep CI fixture proxy separate from packaged diagnostic DLL. No game capture, runtime activation or hardware requested.

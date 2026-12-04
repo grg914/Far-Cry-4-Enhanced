@@ -68,7 +68,7 @@ class TestSession(unittest.TestCase):
         start.return_value.wait.return_value=0
         remove.return_value={"removed":list(NAMES),"retained":[]}
         output=self.bin/"startup.json"
-        late=[output.with_name(output.name+s) for s in (".bridge.log",".hooks.log",".startup.csv")]
+        late=[output.with_name(output.name+s) for s in (".guard.log",".bridge.log",".hooks.log",".startup.csv")]
         answers=iter(["y","y"])
         def ask(prompt):
             answer=next(answers)

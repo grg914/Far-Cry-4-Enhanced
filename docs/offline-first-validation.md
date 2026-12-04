@@ -39,3 +39,8 @@ Capture local JSON metadata and hashes only. End with cleanup, original archive/
 ## Google architecture review and combined trial
 
 2026-12-04 — CI246 (47260062241) 5/5 success on 32837e2. Google review: retain verified TXAA boundary, native jitter when attested, SDK mvecScale before considering conversion shader, selective MSAA only; no broad CreateTexture2D/viewport scaling or root subresolution. Exact game resources and temporal submission remain unknown. Added opt-in --combined pinned 511-resource 95/120/120 trial with distinct receipt, exact known hashes, same backup/recovery path, and synthetic second replacement failure plus interrupted-pair recovery regression. No game run or hardware request; actual archive rollback/effects and native menu still unverified. New CI pending.
+
+
+## Startup guard trace and CI247 confirmation
+
+2026-12-04 — CI247 (47260511386) completed success, all five jobs, combined FOV synthetic rollback regression validated by gate. Native exact-build guard commit 66659f7 CI248 (47260871512) pending. Include .guard.log in trace reservation and final inventory, extend late-log test; no existing logs overwritten. Actual game authentication and archive rollback still unverified. Keep CI fixture proxy separate from packaged diagnostic DLL. No game capture, runtime activation or hardware requested.
