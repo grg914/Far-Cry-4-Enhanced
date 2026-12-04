@@ -162,5 +162,30 @@
       "Original patch DAT full SHA not independently established in this session; selected record verified.",
       "Archive precedence and runtime effect remain unverified; no installation."
     ]
+  },
+  "local_native_rebuild": {
+    "source_commit": "a2706eb32377883dcedd950ed30039925bd7119a",
+    "scope": "Transcribed published builder functions executed in Python against actual hash-pinned base/graphics FAT/DAT and cached exact DOF package; reduced manifest reconstructed from local archive key sets and compared to Git manifest cardinalities/subset. Not full repo import or end-to-end selected_golden verification.",
+    "input_verified": {
+      "base_fat": "b8ac46fa7c96683475a5ec44505b2a4e99ead113dc1db2a892d0994fe657ec25",
+      "base_dat": "82ad7b4befae8bebb6a340d089e13bfbfc9abff070b9985aed7ecdfbe5d6800d",
+      "graphics_fat": "68f329f2343c2e8d710cb9fc77580e71456f84318fcfca6c06803e9ffa30b963",
+      "graphics_dat": "2de794cadf51747a11010f9a4844c823481a9ed345d85e9f0a0af37f9a906118",
+      "dof_package": "bc84e0db7387d73eaaa1d19c700b08102f3aedc615b9e7e780ffc3d7dcf0c39f"
+    },
+    "graphics_delta_keys": 154,
+    "all_output_record_hashes_matched": true,
+    "stock": {
+      "resources": 167,
+      "fat": "c9aa1f9240c0dbac39d0f3720ffb2f2a4711cfe83bdf34973eb8ea03ee559d44",
+      "dat": "91fd22d4f53b8e6dba91e5a8d66e51efa28f9017281f2aa72dc1ef4039de9107"
+    },
+    "graphics": {
+      "resources": 320,
+      "fat": "80d15a1ca75ece29ac6856a033ca19355322039d15555dee9c38fa2534711ae4",
+      "dat": "149426862fe2c16554015de7231dc61bc0189ff9f707f6167399ae1c9a28ea2c"
+    },
+    "game_effect_verified": false,
+    "temporary_outputs_removed": true
   }
 }
