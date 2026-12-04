@@ -95,4 +95,52 @@ class TrialRecoveryTests(unittest.TestCase):
                 self.assertTrue(t.restore_pair(data,receipt,True)['original_restored'])
                 self.assertEqual(t.state(data),old)
 
+    def test_combined_rollback_rehearsal_before_final_install(self):
+        sha=lambda x:hashlib.sha256(x).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);data=root/'data_win32';data.mkdir()
+            receipt=root/t.COMBINED_RECEIPT
+            old={n:sha(('old'+n).encode()) for n in t.NAMES}
+            new={n:sha(('new'+n).encode()) for n in t.NAMES}
+            for n in t.NAMES:(data/n).write_bytes(('old'+n).encode())
+            def build(settings,args):
+                pair=args.output/'native';pair.mkdir(parents=True)
+                for n in t.NAMES:(pair/n).write_bytes(('new'+n).encode())
+                return {'native':{'resources':511}}
+            real_replace=t.replace_one
+            transitions=[]
+            def track(data_dir,n,src,old_hash,new_hash):
+                real_replace(data_dir,n,src,old_hash,new_hash)
+                transitions.append((n,t.state(data_dir)))
+            with patch.object(t,'ORIGINAL',old),patch.object(t,'COMBINED',new),patch.object(t.rebuild,'rebuild',side_effect=build),patch.object(t,'require_closed'),patch.object(t,'replace_one',side_effect=track):
+                result=t.install(data,receipt,ask=lambda _: 'y',combined=True,rehearse_rollback=True)
+                self.assertEqual([n for n,_ in transitions],[t.NAMES[0],t.NAMES[0],*t.NAMES])
+                self.assertEqual(transitions[1][1],old)
+                self.assertEqual(t.state(data),new)
+                self.assertTrue(result['rollback_rehearsal_verified'])
+                self.assertFalse(result['game_effect_verified'])
+                self.assertTrue(t.restore_pair(data,receipt,True)['original_restored'])
+                self.assertEqual(t.state(data),old)
+
+    def test_rehearsal_recovery_failure_stops_install(self):
+        sha=lambda x:hashlib.sha256(x).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);data=root/'data_win32';data.mkdir()
+            receipt=root/t.COMBINED_RECEIPT
+            old={n:sha(('old'+n).encode()) for n in t.NAMES}
+            new={n:sha(('new'+n).encode()) for n in t.NAMES}
+            for n in t.NAMES:(data/n).write_bytes(('old'+n).encode())
+            def build(settings,args):
+                pair=args.output/'native';pair.mkdir(parents=True)
+                for n in t.NAMES:(pair/n).write_bytes(('new'+n).encode())
+                return {'native':{'resources':511}}
+            with patch.object(t,'ORIGINAL',old),patch.object(t,'COMBINED',new),patch.object(t.rebuild,'rebuild',side_effect=build),patch.object(t,'require_closed'),patch.object(t,'restore_pair',side_effect=OSError('recovery failure')):
+                with self.assertRaisesRegex(RuntimeError,'recovery incomplete'):
+                    t.install(data,receipt,ask=lambda _: 'y',combined=True,rehearse_rollback=True)
+                self.assertEqual(t.state(data),{t.NAMES[0]:new[t.NAMES[0]],t.NAMES[1]:old[t.NAMES[1]]})
+                self.assertEqual(t.inspect_trial(data,receipt,True)['backup'],'verified')
+            with patch.object(t,'ORIGINAL',old),patch.object(t,'COMBINED',new):
+                self.assertTrue(t.restore_pair(data,receipt,True)['original_restored'])
+                self.assertEqual(t.state(data),old)
+
 if __name__=='__main__':unittest.main()

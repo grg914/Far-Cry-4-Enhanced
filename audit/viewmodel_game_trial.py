@@ -96,8 +96,33 @@ def restore_pair(data,receipt,combined=False):
     if state(data)!=ORIGINAL:raise ValueError('Restore verification failed')
     return {'original_restored':True,'backup_retained':True}
 
-def install(data,receipt,ask=input,combined=False):
+class _RehearsalInterruption(Exception):
+    """Deliberate interruption between the two archive replacements."""
+
+
+def apply_pair(data,receipt,pair,combined=False,*,rehearse=False):
     trial=trial_hashes(combined)
+    try:
+        for index,n in enumerate(NAMES):
+            replace_one(data,n,pair/n,ORIGINAL[n],trial[n])
+            if rehearse and index==0:
+                raise _RehearsalInterruption()
+        if state(data)!=trial:raise ValueError('Trial pair verification failed')
+    except BaseException as failure:
+        try:
+            restore_pair(data,receipt,combined)
+        except Exception as exc:
+            print('Automatic recovery incomplete; retain receipt:',receipt,exc,file=sys.stderr)
+            raise RuntimeError('Archive recovery incomplete') from exc
+        if isinstance(failure,_RehearsalInterruption):
+            if state(data)!=ORIGINAL:raise ValueError('Rehearsal restoration verification failed')
+            return
+        raise
+
+
+def install(data,receipt,ask=input,combined=False,*,rehearse_rollback=False):
+    trial=trial_hashes(combined)
+    if rehearse_rollback and not combined:raise ValueError('Rollback rehearsal requires combined trial')
     resources=511 if combined else 406
     if receipt.exists() or receipt.is_symlink():raise ValueError('Existing trial receipt; restore or inspect it first')
     if state(data)!=ORIGINAL:raise ValueError('Original archive pair required')
@@ -111,7 +136,9 @@ def install(data,receipt,ask=input,combined=False):
         if state(pair)!=trial or report['native']['resources']!=resources:
             raise ValueError('Rebuild differs from independently validated trial pair')
         print(f'Verified {resources}-resource FOV trial; no DLSS or menu integration.')
-        if ask('Install experimental archive pair for offline single-player? [y/N] ').strip().lower()!='y':
+        question=('Rehearse interrupted replacement, verify original restoration, then install experimental pair? [y/N] '
+                  if rehearse_rollback else 'Install experimental archive pair for offline single-player? [y/N] ')
+        if ask(question).strip().lower()!='y':
             return {'cancelled':True}
         require_closed()
         if state(data)!=ORIGINAL:raise ValueError('Original changed before backup')
@@ -121,22 +148,25 @@ def install(data,receipt,ask=input,combined=False):
         with (receipt/'receipt.json').open('x',encoding='utf-8') as f:
             json.dump(meta,f,indent=2);f.flush();os.fsync(f.fileno())
         check_receipt(data,receipt,combined)
-        try:
-            for n in NAMES:replace_one(data,n,pair/n,ORIGINAL[n],trial[n])
-            if state(data)!=trial:raise ValueError('Trial pair verification failed')
-        except BaseException:
-            try:restore_pair(data,receipt,combined)
-            except Exception as exc:print('Automatic recovery incomplete; retain receipt:',receipt,exc,file=sys.stderr)
-            raise
+        if rehearse_rollback:
+            apply_pair(data,receipt,pair,combined,rehearse=True)
+            print('Rollback rehearsal: both original archive SHA256 values verified.',flush=True)
+            require_closed()
+            check_receipt(data,receipt,combined)
+            if state(data)!=ORIGINAL:raise ValueError('Original changed after rehearsal')
+        apply_pair(data,receipt,pair,combined)
     return {'installed':True,'requested_degrees':95,'vehicle_degrees':120 if combined else None,
-            'mount_degrees':120 if combined else None,'game_effect_verified':False,'backup':str(receipt)}
+            'mount_degrees':120 if combined else None,'rollback_rehearsal_verified':rehearse_rollback,
+            'game_effect_verified':False,'backup':str(receipt)}
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('action',choices=('status','install','restore'));p.add_argument('--data-dir',required=True,type=pathlib.Path)
     p.add_argument('--confirm-experimental',action='store_true')
     p.add_argument('--combined',action='store_true',help='Select pinned 95/120/120 trial for all actions')
+    p.add_argument('--rehearse-rollback',action='store_true',help='Combined install: interrupt after first archive replacement, restore and verify both originals before final installation')
     a=p.parse_args()
+    if a.rehearse_rollback and (a.action!='install' or not a.combined):p.error('--rehearse-rollback requires install --combined')
     if sys.platform!='win32' or (a.action!='status' and not a.confirm_experimental):p.error('Windows required; install/restore require --confirm-experimental')
     data=a.data_dir.resolve()
     if data.name.casefold()!='data_win32' or not (data.parent/'bin'/'FarCry4.exe').is_file() or not (data.parent/'bin'/'FC64.dll').is_file():
@@ -146,7 +176,7 @@ def main():
         print(json.dumps(inspect_trial(data,receipt,a.combined),indent=2))
         return
     require_closed()
-    if a.action=='install':result=install(data,receipt,combined=a.combined)
+    if a.action=='install':result=install(data,receipt,combined=a.combined,rehearse_rollback=a.rehearse_rollback)
     else:
         check_receipt(data,receipt,a.combined)
         if input('Restore exact original archive pair? [y/N] ').strip().lower()!='y':return
