@@ -1,0 +1,267 @@
+{
+  "schema": 1,
+  "source": "FC4-Publication-281-20261204-222223.json and nine sidecars; directly read and SHA256 hashed in container",
+  "files": {
+    "report": {
+      "bytes": 6895,
+      "sha256": "21542533126cceeb821d0515d678433feea577aa90839175f8202db6cf273828"
+    },
+    "active": {
+      "bytes": 89674,
+      "sha256": "f26c3ad85d147618d1693b35a28bfc7d5279abba16d267160abd624feb8ff082"
+    },
+    "startup": {
+      "bytes": 2679,
+      "sha256": "0b78d643b9dede47a4ecc78984da0f6d745ae06c07277673f67f6c88c5d06cfe"
+    },
+    "guard": {
+      "bytes": 83,
+      "sha256": "f7aa1ceaebab7b1e9c6712b2bf9be0ecb9d740831ff572d5deff893ef3c23dca"
+    },
+    "bridge": {
+      "bytes": 969,
+      "sha256": "f213310cb7535ab0b34bee2a1a28634726b2d80027ace44b3e2bc8edd0fbf8f7"
+    },
+    "hooks": {
+      "bytes": 732,
+      "sha256": "f3e5de0fd1f3180bd6b00d7f875ed1e503bb211ccbcc04cd0e3f7aa9b23d33de"
+    },
+    "marker": {
+      "bytes": 21,
+      "sha256": "bfd8974087bc217eabd3945a31f877b5b75776da57cf1dcb066166bc8c92c10c"
+    },
+    "camera": {
+      "bytes": 11486,
+      "sha256": "a356e9149892e256b36f1b744676911ab5553ad94337e4f7ac331be7006e3b6b"
+    },
+    "compute": {
+      "bytes": 7825,
+      "sha256": "49b0ac5fddcd5cef8a0bd703afe0eaaa54d611717533731cb8b537e58589491a"
+    },
+    "shaders": {
+      "bytes": 106393,
+      "sha256": "aa93d54a00ac1f9b228ce30777fe7b3f3973afbfd7b5099edb2f3c22d4355a27"
+    }
+  },
+  "ci": {
+    "number": 281,
+    "run": 47426007552,
+    "commit": "013512ccde460849ac5b1687297f4bb200465a45",
+    "jobs_passed": 5,
+    "requested_artifact": 15890751543,
+    "installed_artifact_hash_independently_verified": false
+  },
+  "verification": "Independent local Python cross-file assertions on actual input; repository full analyze_files not executed here; not authenticated process lifetime",
+  "identity": {
+    "pid": 13608,
+    "startup_tid": 8540,
+    "capture_tid": 9584,
+    "guard_creation_filetime": "01dd84359fcb90ca",
+    "guard_label": "game_build_verified",
+    "guard_result": 0,
+    "bridge_report_write": 0
+  },
+  "startup": {
+    "rows": 41,
+    "device_ids_observed": 10,
+    "device_id": 1,
+    "window_id": 1,
+    "chain_ids": [
+      1,
+      2,
+      3
+    ],
+    "selected_seq": 17,
+    "followed_seq": 36,
+    "selected_chain": 1,
+    "followed_chain": 3,
+    "shared_factory_return_rva": 1651848,
+    "shared_ordinary_present_return_rva": 1665935,
+    "descriptor_windowed_values_not_stable": true,
+    "other_thread_test_present_seq": 38,
+    "ordinary_success_chains": [
+      1,
+      2,
+      3
+    ]
+  },
+  "trace": {
+    "events": 96,
+    "segments": 3,
+    "events_per_segment": 32,
+    "identity_dropped": 0,
+    "tail_inspected": 81,
+    "tail_limited_segments": 2,
+    "api_resolve_leads": [],
+    "post_resolve_backbuffer_draw_bindings_per_segment": [
+      27,
+      27,
+      27
+    ],
+    "later_mrt1_sample_binding_matches": 0
+  },
+  "producer_sha256": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+  "resolve_sha256": "e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2",
+  "links": [
+    {
+      "segment": 1,
+      "fp16_resolve": 1936303,
+      "producer_ordinal": 1936370,
+      "resolve_ordinal": 1936371,
+      "startup_present_seq": 39,
+      "chain_id": 3
+    },
+    {
+      "segment": 2,
+      "fp16_resolve": 1937860,
+      "producer_ordinal": 1937927,
+      "resolve_ordinal": 1937928,
+      "startup_present_seq": 40,
+      "chain_id": 3
+    },
+    {
+      "segment": 3,
+      "fp16_resolve": 1939418,
+      "producer_ordinal": 1939485,
+      "resolve_ordinal": 1939486,
+      "startup_present_seq": 41,
+      "chain_id": 3
+    }
+  ],
+  "producer_inputs": [
+    [
+      0,
+      7,
+      3840,
+      2160,
+      1,
+      10
+    ],
+    [
+      1,
+      8,
+      1920,
+      1080,
+      1,
+      10
+    ],
+    [
+      2,
+      9,
+      1920,
+      1080,
+      1,
+      26
+    ],
+    [
+      3,
+      10,
+      3840,
+      2160,
+      1,
+      54
+    ]
+  ],
+  "producer_outputs": [
+    [
+      0,
+      11,
+      3840,
+      2160,
+      2,
+      87
+    ],
+    [
+      1,
+      12,
+      3840,
+      2160,
+      2,
+      61
+    ]
+  ],
+  "earlier_fp16_resolve": {
+    "source": [
+      0,
+      6,
+      3840,
+      2160,
+      2,
+      10
+    ],
+    "destination": [
+      0,
+      7,
+      3840,
+      2160,
+      1,
+      10
+    ],
+    "commands_before_compose": 67,
+    "latest_observed_writer_only": true
+  },
+  "final_resolve": {
+    "input": [
+      0,
+      11,
+      3840,
+      2160,
+      2,
+      87
+    ],
+    "destination_mask": 1,
+    "backbuffer": [
+      3840,
+      2160,
+      1,
+      87
+    ]
+  },
+  "camera": {
+    "samples": 8,
+    "viewport": [
+      512,
+      512
+    ],
+    "scene_consumer_links": 0,
+    "depth_consumer_links": 0,
+    "motion_matrix_state": 1,
+    "constant_sample": null
+  },
+  "txaa": {
+    "mode0_draw_episodes": 214,
+    "other_modes_draw_episodes": 0,
+    "binding_budget_exhausted": true,
+    "mode_not_game_setting_proof": true
+  },
+  "stats": {
+    "created_shaders": 1475,
+    "observed_draws": 100000,
+    "draw_budget_exhausted": true,
+    "unknown_draws": 0,
+    "spatial_preview_enabled": false,
+    "fps_overlay_drawn_log": true
+  },
+  "performance": {
+    "scope": "instrumented selected-chain Present return intervals, no matched baseline",
+    "samples": 1199,
+    "frequency": 10000000,
+    "dropped": 0,
+    "discontinuities": 0,
+    "average_fps": 63.549892320829244,
+    "p50_ms": 15.5002,
+    "p95_ms": 17.1353,
+    "p99_ms": 17.6014,
+    "max_ms": 278.7657,
+    "one_percent_low_fps": 23.309507132126445
+  },
+  "cleanup_receipt_received": false,
+  "actual_game_exit_classified": false,
+  "actual_access_verified": false,
+  "last_writer_verified": false,
+  "pixel_coverage_verified": false,
+  "primary_chain_pre_first_use_verified": false,
+  "primary_chain_lifetime_verified": false,
+  "temporal_abi_verified": false,
+  "activation_allowed": false
+}
