@@ -9,9 +9,10 @@ import json
 import math
 import pathlib
 import struct
+from game_preflight import resolve_linkage, REQUIRED, TXAA_NAME, TXAA_SHA
 
 AUDIT=pathlib.Path(__file__).resolve().parent
-SOURCES=('dunia-publication-ci220.json','dunia-startup-ci231.json',
+SOURCES=('dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
          'dunia-v055-focused.json','dunia-v053-focused.json',
          'dunia-v051-focused.json','dunia-v051-route-evidence.json',
          'dunia-v046-campaign.json','dunia-v044-capture.json',
@@ -169,7 +170,17 @@ def review(root=AUDIT):
         residual=max(abs(v) for p in points for v in p['error_render_pixels'])
     pairs=get('dunia-publication-ci220.json','ordinal_triplets')
     separation=[p[2]-p[1] for p in pairs] if isinstance(pairs,list) and all(isinstance(p,list) and len(p)==4 and all(type(x) is int for x in p) for p in pairs) else []
-    txaa={'public_resolve_call':status(None,'historical API call coverage',missing='Exact-build export/ABI and observed call with caller and frame identity'),
+    linkage=None
+    try:
+        report=data['dunia-engine-linkage-2026-12-04.json']
+        if report['hashes']=={**REQUIRED,TXAA_NAME:TXAA_SHA}:
+            linkage=resolve_linkage(report)
+    except (KeyError,ValueError,TypeError):
+        pass
+    txaa={'static_linkage':status(None if linkage is None else linkage['resolve_static_linkage_candidate'],
+                 'user exact-build static report only',symbol='TxaaResolveDX',
+                 report='dunia-engine-linkage-2026-12-04.json'),
+          'public_resolve_call':status(None,'historical API call coverage',missing='Exact-build ABI and observed TxaaResolveDX call with caller and frame identity'),
           'dll_sha256':get('txaa-modes.json','source_sha256'),'static_variants':get('txaa-modes.json','dxbc_table_count'),
           'mode0_draw_episodes_v044':get('dunia-v044-capture.json','txaa_mode0_draw_episodes'),
           'aa_off_draw_episodes_v046':get('dunia-v046-campaign.json','aa_off','txaa_draw_episodes'),

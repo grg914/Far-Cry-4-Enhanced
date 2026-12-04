@@ -49,6 +49,21 @@ def exported_fixture(forward=False):
     return bytes(d)
 
 class Tests(unittest.TestCase):
+    def test_txaa_iat_candidates(self):
+        d=bytearray(fixture(RESOLVE.encode(),library=TXAA_NAME.encode()))
+        struct.pack_into('<I',d,0x98+240+36,0x60000020)
+        # One indirect call and one possible tail jump into the same IAT.
+        for raw,op in ((0x600,0x15),(0x610,0x25),(0x620,0x15)):
+            rva=0x1000+raw-0x200
+            target=0x10a0 if raw!=0x620 else 0x10a8
+            d[raw:raw+2]=bytes((0xff,op))
+            struct.pack_into('<i',d,raw+2,target-rva-6)
+        _,_,m=inspect_pe(bytes(d),details=True,txaa_callsites=True)
+        self.assertEqual(m["txaa_iat_slots"],[0x10a0])
+        self.assertEqual([(c["encoding_rva"],c["kind"]) for c in m["txaa_iat_reference_candidates"]],[(0x1400,"call"),(0x1410,"jmp")])
+        self.assertTrue(all(not c["instruction_boundary_verified"] for c in m["txaa_iat_reference_candidates"]))
+        struct.pack_into('<I',d,0x98+240+36,0x40000040)
+        self.assertEqual(inspect_pe(bytes(d),details=True,txaa_callsites=True)[2]["txaa_iat_reference_candidates"],[])
     def test_export_and_return_location(self):
         arch,_,meta=inspect_pe(exported_fixture(),details=True,return_rvas=[0x1401,0x1450,0x1451])
         self.assertEqual(arch,"x64")

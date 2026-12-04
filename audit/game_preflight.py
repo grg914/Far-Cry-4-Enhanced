@@ -4,6 +4,7 @@ import csv
 import hashlib
 import json
 import struct
+import re
 from pathlib import Path
 
 MAX_FILE = 256 * 1024 * 1024
@@ -14,7 +15,7 @@ REQUIRED = {
 SUPPORTED = {"D3D11CreateDevice", "D3D11CreateDeviceAndSwapChain"}
 CONFLICT = {"d3d11.dll", "dxgi.dll", "fc4enhanced.dll", "fc4d3d11bridge.dll"}
 
-def inspect_pe(data, *, details=False, return_rvas=()):
+def inspect_pe(data, *, details=False, return_rvas=(), txaa_callsites=False):
     def unpack(fmt, off):
         if off < 0 or off + struct.calcsize(fmt) > len(data):
             raise ValueError("truncated PE")
@@ -80,6 +81,7 @@ def inspect_pe(data, *, details=False, return_rvas=()):
             raise ValueError("invalid directory table")
         return unpack("<II",opt+dir_start+8*index)
     result = []
+    txaa_slots=set()
     for index, stride in ((1,20),(13,32)):
         base, size = directory(index)
         if not base and not size:
@@ -99,7 +101,16 @@ def inspect_pe(data, *, details=False, return_rvas=()):
                     raise ValueError("unsupported delay VA mode")
             if not name or not lookup:
                 raise ValueError("missing import table")
-            result.append({"library":string(name).lower(),"delayed":index==13,"symbols":thunks(lookup)})
+            library=string(name).lower()
+            symbols=thunks(lookup)
+            result.append({"library":library,"delayed":index==13,"symbols":symbols})
+            if txaa_callsites and arch=="x64" and index==1 and library==TXAA_NAME:
+                for j,symbol in enumerate(symbols):
+                    if symbol==RESOLVE:
+                        slot=first+j*width
+                        if not first or slot+width>2**32:raise ValueError("invalid resolve IAT")
+                        offset(slot,width)
+                        txaa_slots.add(slot)
         else:
             raise ValueError("unterminated directory")
     if not details:
@@ -143,7 +154,25 @@ def inspect_pe(data, *, details=False, return_rvas=()):
     # x64 exception table entries identify unwind-covered function fragments.
     # Probe return_rva-1 (last byte of caller instruction), not a guessed
     # call instruction start. No disassembly or function ownership claim.
-    queries=sorted(set(return_rvas))
+    # Exact IAT slot references, not a general instruction decoder. Search
+    # executable file-backed sections for FF /2 or /4 RIP-relative encodings.
+    # Embedded bytes can match; register-indirect calls, prefixes and thunks
+    # can be missed. Never treat these candidates as actual instruction starts.
+    candidates=[]
+    if txaa_slots:
+        for (va,n,raw),(_,_,characteristics) in zip(table,section_meta):
+            if not characteristics&0x20000000:continue
+            for match in re.finditer(rb'\xff[\x15\x25]',memoryview(data)[raw:raw+n]):
+                i=match.start()
+                if i+6>n:continue
+                next_rva=va+i+6
+                target=next_rva+unpack('<i',raw+i+2)[0]
+                if target not in txaa_slots:continue
+                if len(candidates)>=64:raise ValueError("too many resolve IAT references")
+                candidates.append({"encoding_rva":va+i,"next_rva":next_rva,
+                    "iat_rva":target,"kind":"call" if data[raw+i+1]==0x15 else "jmp",
+                    "instruction_boundary_verified":False})
+    queries=sorted(set(return_rvas)|{c["next_rva"] for c in candidates})
     if len(queries)>64 or any(type(q) is not int or not 0<q<2**32 for q in queries):
         raise ValueError("invalid return RVA")
     locations={q:{"return_rva":q,"executable":executable(q-1),"runtime_functions":[]} for q in queries}
@@ -162,7 +191,10 @@ def inspect_pe(data, *, details=False, return_rvas=()):
                     candidates=locations[q]["runtime_functions"]
                     if len(candidates)>=16:raise ValueError("ambiguous runtime functions")
                     candidates.append({"begin_rva":begin,"end_rva":end,"unwind_rva":unwind})
-    return arch,result,{"exports":exports,"locations":list(locations.values())}
+    for candidate in candidates:
+        candidate["runtime_functions"]=locations[candidate["next_rva"]]["runtime_functions"]
+    return arch,result,{"exports":exports,"locations":[locations[q] for q in sorted(set(return_rvas))],
+        "txaa_iat_slots":sorted(txaa_slots),"txaa_iat_reference_candidates":candidates}
 
 def imports(data):
     return inspect_pe(data)[1]
@@ -206,7 +238,7 @@ def inventory(folder):
 
 TXAA_NAME="gfsdk_txaa.win64.dll"
 TXAA_SHA="6294d6526860737890b1688eeadb428af0660e256ea76978f0e26a6bed2b83ee"
-RESOLVE="GFSDK_TXAA_DX11_ResolveFromMotionVectors"
+RESOLVE="TxaaResolveDX"
 
 def read_startup_rvas(path):
     """Consume only bounded current startup CSV; legacy logs yield no RVA."""
@@ -233,7 +265,7 @@ def read_startup_rvas(path):
         rows.append({"seq":seq,"event":row["event"],"chain_id":chain,"flags":flags,"module":module,"return_rva":rva})
     return rows
 
-def engine_linkage(folder,startup_csv=None):
+def engine_linkage(folder,startup_csv=None, *, txaa_callsites=False):
     """Authenticate all three files; static linkage evidence, never activation."""
     folder=Path(folder)
     observations=read_startup_rvas(startup_csv) if startup_csv is not None else []
@@ -251,7 +283,10 @@ def engine_linkage(folder,startup_csv=None):
         if len(data)>MAX_FILE or actual!=expected:raise ValueError("SHA256 mismatch: "+name)
         result["hashes"][name]=actual
         queries=[r["return_rva"] for r in observations if name in modules and r["module"]==modules[name]]
-        arch,entries,metadata=inspect_pe(data,details=True,return_rvas=queries)
+        arch,entries,metadata=inspect_pe(data,details=True,return_rvas=queries,txaa_callsites=txaa_callsites and name=="fc64.dll")
+        if txaa_callsites and name=="fc64.dll":
+            result["txaa_iat_slots"]=metadata["txaa_iat_slots"]
+            result["txaa_iat_reference_candidates"]=metadata["txaa_iat_reference_candidates"]
         if arch!="x64":raise ValueError("expected AMD64 "+name)
         result["imports"][name]=[e for e in entries if e["library"] in (TXAA_NAME,"d3d11.dll","dxgi.dll")]
         if name==TXAA_NAME:result["txaa_exports"]=metadata["exports"]
@@ -259,22 +294,28 @@ def engine_linkage(folder,startup_csv=None):
             for loc in metadata["locations"]:
                 result["caller_locations"].append({"module":modules[name],**loc,
                   "events":[r for r in observations if r["module"]==modules[name] and r["return_rva"]==loc["return_rva"]]})
+    result.update(resolve_linkage(result))
+    return result
+
+def resolve_linkage(result):
+    """Recompute static name/ordinal matches from exact-build report fields."""
+    modules=("farcry4.exe","fc64.dll")
     named=[e for e in result["txaa_exports"] if RESOLVE in e["names"]]
     imported=[{"module":name,"delayed":e["delayed"]} for name in modules for e in result["imports"][name] if e["library"]==TXAA_NAME and RESOLVE in e["symbols"]]
     ordinal_links=[{"module":name,"delayed":e["delayed"],"ordinal":x["ordinal"]} for name in modules for e in result["imports"][name] for x in named if e["library"]==TXAA_NAME and "#"+str(x["ordinal"]) in e["symbols"]]
-    result.update(resolve_named_exports=named,resolve_named_imports=imported,resolve_ordinal_imports=ordinal_links,
+    return dict(resolve_symbol=RESOLVE,resolve_named_exports=named,resolve_named_imports=imported,resolve_ordinal_imports=ordinal_links,
         resolve_static_linkage_candidate=any(e["kind"]=="code" for e in named) and bool(imported or ordinal_links),
         actual_call_verified=False,abi_verified=False,primary_chain_verified=False,activation_allowed=False,
         limitations=["static exact disk images only","RVA and unwind range are not instruction or ownership proof","dynamic loads and actual TXAA ABI/calls not verified"])
-    return result
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("bin",type=Path)
     p.add_argument("--engine-linkage",action="store_true",help="authenticate three exact binaries, inspect TXAA linkage")
     p.add_argument("--startup-csv",type=Path,help="optional current caller-provenance log")
+    p.add_argument("--txaa-callsites",action="store_true",help="locate candidate RIP-relative FC64 references to normal TXAA IAT")
     args=p.parse_args()
-    if args.startup_csv and not args.engine_linkage:p.error("--startup-csv requires --engine-linkage")
-    print(json.dumps(engine_linkage(args.bin,args.startup_csv) if args.engine_linkage else inventory(args.bin),indent=2))
+    if (args.startup_csv or args.txaa_callsites) and not args.engine_linkage:p.error("options require --engine-linkage")
+    print(json.dumps(engine_linkage(args.bin,args.startup_csv,txaa_callsites=args.txaa_callsites) if args.engine_linkage else inventory(args.bin),indent=2))
 if __name__=="__main__":
     main()

@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "source_report_sha256": "df564be4605c503bbc908162e3ce2fdf271871f0935c41ef426fd9e65b3ac4cd",
+  "source_report_bytes": 2308,
+  "source": "user FC4-engine-linkage.json 2026-12-04; report read and hashed, binaries not independently read",
+  "hashes": {
+    "farcry4.exe": "e98d3077382b42a22f80d477e454b4f757e474ca56304b2c2e3d88fe7309fa2d",
+    "fc64.dll": "0c5ddf37657cd82afbb46f418616d38fea5a8014fc61c40ee18cc8c9677d44c2",
+    "gfsdk_txaa.win64.dll": "6294d6526860737890b1688eeadb428af0660e256ea76978f0e26a6bed2b83ee"
+  },
+  "imports": {
+    "farcry4.exe": [],
+    "fc64.dll": [
+      {
+        "library": "d3d11.dll",
+        "delayed": false,
+        "symbols": [
+          "D3D11CreateDevice"
+        ]
+      },
+      {
+        "library": "dxgi.dll",
+        "delayed": false,
+        "symbols": [
+          "CreateDXGIFactory"
+        ]
+      },
+      {
+        "library": "gfsdk_txaa.win64.dll",
+        "delayed": false,
+        "symbols": [
+          "TxaaResolveDX"
+        ]
+      }
+    ],
+    "gfsdk_txaa.win64.dll": []
+  },
+  "txaa_exports": [
+    {
+      "ordinal": 1,
+      "names": [
+        "TxaaCloseDX"
+      ],
+      "rva": 14208,
+      "kind": "code",
+      "forwarder": null
+    },
+    {
+      "ordinal": 2,
+      "names": [
+        "TxaaCloseGL"
+      ],
+      "rva": 11504,
+      "kind": "code",
+      "forwarder": null
+    },
+    {
+      "ordinal": 3,
+      "names": [
+        "TxaaOpenDX"
+      ],
+      "rva": 17296,
+      "kind": "code",
+      "forwarder": null
+    },
+    {
+      "ordinal": 4,
+      "names": [
+        "TxaaOpenGL"
+      ],
+      "rva": 14192,
+      "kind": "code",
+      "forwarder": null
+    },
+    {
+      "ordinal": 5,
+      "names": [
+        "TxaaResolveDX"
+      ],
+      "rva": 14368,
+      "kind": "code",
+      "forwarder": null
+    },
+    {
+      "ordinal": 6,
+      "names": [
+        "TxaaResolveGL"
+      ],
+      "rva": 11648,
+      "kind": "code",
+      "forwarder": null
+    }
+  ],
+  "caller_locations": [],
+  "original_resolve_static_linkage_candidate": false,
+  "original_filter": "GFSDK_TXAA_DX11_ResolveFromMotionVectors",
+  "actual_call_verified": false,
+  "abi_verified": false,
+  "primary_chain_verified": false,
+  "activation_allowed": false
+}

@@ -16,12 +16,14 @@ class ContractTests(unittest.TestCase):
         self.assertAlmostEqual(r['leads']['recorded_motion_residual_max_px'],.009059415642356239)
         self.assertEqual(r['leads']['ci220_resolve_to_compose_ordinals'],[71,71,71])
         self.assertEqual(r['txaa']['mode0_draw_episodes_v044'],237)
+        self.assertEqual(r['txaa']['static_linkage']['status'],'proven')
+        self.assertEqual(r['txaa']['static_linkage']['symbol'],'TxaaResolveDX')
         self.assertEqual(r['txaa']['public_resolve_call']['status'],'unknown')
         self.assertFalse(r['activation_allowed'])
     def test_missing_sources(self):
         with tempfile.TemporaryDirectory() as d:
             r=review(pathlib.Path(d))
-            self.assertEqual(len(r['source_errors']),10)
+            self.assertEqual(len(r['source_errors']),11)
             self.assertTrue(all(v['status']=='unknown' for v in r['rules'].values()))
             self.assertFalse(r['activation_allowed'])
     def test_all_three_statuses_for_each_rule(self):
