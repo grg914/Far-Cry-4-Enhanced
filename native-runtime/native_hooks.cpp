@@ -1297,7 +1297,8 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
         if(dest.size()<4||dest.size()>1000||dest[1]!=L':'||dest[2]!=L'\\')return E_INVALIDARG;
         dest+=L".active.json";
         FC4ActivePixelStats stats{};if(!FC4ReadActivePixelStats(&stats))return E_FAIL;
-        std::string data="{\"schema\":1,\"draw_budget\":"+std::to_string(stats.budget)+
+        std::string data="{\"schema\":1,\"capture_pid\":"+std::to_string(GetCurrentProcessId())+
+            ",\"capture_tid\":"+std::to_string(GetCurrentThreadId())+",\"draw_budget\":"+std::to_string(stats.budget)+
             ",\"observed_draws\":"+std::to_string(stats.draws)+",\"unknown_draws\":"+std::to_string(stats.unknown)+
             ",\"null_shader_draws\":"+std::to_string(stats.nullShader)+",\"rows\":[";
         bool first=true;

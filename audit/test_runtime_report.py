@@ -114,6 +114,46 @@ class TestReport(unittest.TestCase):
             trace["events"][1]["inputs"]=[[0,1,64,72,1,41]]
             p.write_text(json.dumps(dict(pass_trace=trace)))
             with self.assertRaises(ValueError):analyze_pass_trace(p)
+    def test_publication_present_join(self):
+        from analyze_runtime_report import analyze_pass_trace,FRAME_ROUTE_SHADERS
+        from game_preflight import read_startup_rvas
+        import copy,json,tempfile
+        from pathlib import Path
+        v=[0,5,3840,2160,2,87]
+        producer=dict(segment=1,ordinal=10,stage="pixel",sha256=FRAME_ROUTE_SHADERS["compose"],
+                      inputs=[],outputs=[v],backbuffer_rtv_mask=0,draw=[1,4,1,0,0,0])
+        resolve=dict(segment=1,ordinal=11,stage="pixel",
+                     sha256="e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2",
+                     inputs=[v],outputs=[],backbuffer_rtv_mask=1,draw=[1,4,1,0,0,0],startup_present_seq=38)
+        raw=dict(capture_pid=42,capture_tid=9,pass_trace=dict(schema=1,identity_dropped=0,events=[producer,resolve]))
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"report.active.json";startup=Path(tmp)/"report.startup.csv"
+            startup.write_text("seq,event,pid,tid,chain_id,flags,caller_module,return_rva\n"
+                               "37,capture_followed,42,9,3,0,unknown,0\n"
+                               "38,publication_present,42,9,3,0,fc64,1665935\n")
+            rows=read_startup_rvas(startup)
+            def run(data=raw,records=rows):
+                p.write_text(json.dumps(data))
+                return analyze_pass_trace(p,startup_rows=records)["publication_present_links"]
+            valid=run()
+            self.assertEqual(valid["status"],"consistent_selected_chain_binding")
+            self.assertEqual(valid["links"][0]["chain_id"],3)
+            self.assertFalse(valid["primary_chain_verified"])
+            self.assertFalse(valid["activation_allowed"])
+            self.assertEqual(run(records=None)["status"],"sidecar_or_identity_missing")
+            old=copy.deepcopy(raw);old.pop("capture_pid");old.pop("capture_tid")
+            self.assertEqual(run(old)["status"],"sidecar_or_identity_missing")
+            for field,value in (("event","present_success"),("flags",1),("chain_id",2),("pid",43),("tid",8)):
+                bad=copy.deepcopy(rows);bad[1][field]=value
+                with self.subTest(field=field),self.assertRaises(ValueError):run(records=bad)
+            for field,value in (("startup_present_seq",True),("ordinal",12),("backbuffer_rtv_mask",0),
+                                ("inputs",[[0,6,3840,2160,2,87]]),("draw",[1,3,1,0,0,0])):
+                bad=copy.deepcopy(raw);bad["pass_trace"]["events"][1][field]=value
+                with self.subTest(field=field),self.assertRaises(ValueError):run(bad)
+            bad=copy.deepcopy(raw);bad["pass_trace"]["identity_dropped"]=1
+            with self.assertRaises(ValueError):run(bad)
+            old=copy.deepcopy(raw);old["pass_trace"]["events"][1].pop("startup_present_seq")
+            self.assertEqual(run(old)["status"],"not_observed")
     def test_consumer_links(self):
         x=report();f=x["frames"][0]
         f.update(draw_ordinal=10,command_ordinal=15,draw=dict(kind=1,elements=3,instances=1))
