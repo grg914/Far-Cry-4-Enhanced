@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "scope": "User console output and subjective observation; no independent screenshots or camera telemetry",
+  "source_commit": "fd072db9d937bee728e24a07b1f5c0de35838292",
+  "ci": 269,
+  "requested": {
+    "viewmodel": 95,
+    "vehicle": 120,
+    "mount": 120
+  },
+  "resources": 511,
+  "installed": true,
+  "rollback_rehearsal_verified": true,
+  "original_restored": true,
+  "backup_retained": true,
+  "final_status": {
+    "archives": "original",
+    "backup": "verified",
+    "restore_possible": false,
+    "sha256": {
+      "patch_hd.fat": "b8ac46fa7c96683475a5ec44505b2a4e99ead113dc1db2a892d0994fe657ec25",
+      "patch_hd.dat": "82ad7b4befae8bebb6a340d089e13bfbfc9abff070b9985aed7ecdfbe5d6800d"
+    }
+  },
+  "observation": "User reports impression of no change; no controlled A/B measurement",
+  "game_effect_verified": false,
+  "archive_precedence_verified": false,
+  "actual_world_fov_trial": false,
+  "activation_allowed": false
+}

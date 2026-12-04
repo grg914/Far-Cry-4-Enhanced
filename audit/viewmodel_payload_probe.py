@@ -1,5 +1,6 @@
 """Read-only stock FCB validation. Report hashes/field values, never payloads."""
-import argparse,hashlib,importlib.util,json,pathlib,struct
+import argparse,hashlib,importlib.util,json,math,pathlib,runpy,struct
+from collections import Counter
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 spec=importlib.util.spec_from_file_location('fc4_viewmodel',ROOT/'native-builder/viewmodel.py')
 view=importlib.util.module_from_spec(spec);spec.loader.exec_module(view)
@@ -58,11 +59,58 @@ def probe(data_dir):
             except (ValueError,struct.error,OSError) as e:errors[key]=str(e)
     return {'schema':1,'source_fat_sha256':digest(raw),'targets':len(records),'verified':len(rows),'edit_trials':sum(len(x['edited_sha256']) for x in rows.values()),'resources':rows,'errors':errors,'all_verified':len(rows)==len(records) and not errors,'game_writes':False,'game_effect_verified':False,'archive_precedence_verified':False}
 
+def baseline_group(payloads,desired,pairs):
+    """Aggregate original values versus the exact requested trial, not camera output."""
+    if not desired or set(payloads)!=set(desired):raise ValueError('Baseline target coverage mismatch')
+    rows=[];changed_resources=set()
+    for pair in pairs:
+        originals=Counter();deltas=Counter();same=up=down=0
+        for key,raw in payloads.items():
+            found=[x for x in view.fcb_layout(raw)[1] if (x[1],x[2])==pair]
+            if len(found)!=1 or found[0][4]!=4 or found[0][5]:
+                raise ValueError('Ambiguous baseline FOV field')
+            old=struct.unpack_from('<f',raw,found[0][3])[0]
+            if not math.isfinite(old) or not 0<old<180:raise ValueError('Invalid baseline FOV')
+            requested=desired[key][pair]
+            delta=requested-old
+            originals[old]+=1;deltas[delta]+=1
+            if delta==0:same+=1
+            else:
+                changed_resources.add(key)
+                up+=int(delta>0);down+=int(delta<0)
+        rows.append({'object_hash':f'{pair[0]:08x}','field_hash':f'{pair[1]:08x}',
+                     'unchanged':same,'increased':up,'decreased':down,
+                     'original_histogram':dict(sorted(originals.items())),
+                     'requested_minus_original_histogram':dict(sorted(deltas.items()))})
+    return {'resources':len(payloads),'resources_with_any_change':len(changed_resources),'fields':rows}
+
+def combined_baseline(data_dir):
+    """Authenticate all original targets using existing readers; no rebuild or writes."""
+    root=pathlib.Path(data_dir).resolve()
+    vehicle=runpy.run_path(str(ROOT/'native-builder/vehicle_fov.py'))
+    targets=view.pinned_targets(95)
+    stock,_=view.read_stock_targets(root,targets)
+    levels=vehicle['selected'](120,120)
+    vehicle_stock=vehicle['read_sources'](root,levels,vars(view))
+    groups={'viewmodel':baseline_group(stock,{k:dict(zip(view.PAIRS,v)) for k,v in targets.items()},view.PAIRS)}
+    for kind,level in levels.items():
+        keys=vehicle['KEYS'][kind]
+        groups[kind]=baseline_group({k:vehicle_stock[k] for k in keys},
+                                   {k:dict.fromkeys(vehicle['PAIRS'],level) for k in keys},vehicle['PAIRS'])
+    return {'schema':1,'scope':'Original field values versus pinned 95/120/120 trial; not effective camera angles',
+            'groups':groups,'game_writes':False,'rebuild_performed':False,
+            'archive_precedence_verified':False,'game_effect_verified':False,'all_verified':True}
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--data-dir',required=True);p.add_argument('--output',required=True)
+    p.add_argument('--combined-baseline',action='store_true',help='Compare all 345 authenticated stock FOV targets to pinned trial; no rebuild')
     a=p.parse_args();out=pathlib.Path(a.output).resolve()
-    if out.is_relative_to(pathlib.Path(a.data_dir).resolve()):raise ValueError('output must be outside game data')
-    report=probe(a.data_dir)
+    if out.exists() or out.is_relative_to(pathlib.Path(a.data_dir).resolve().parent):raise ValueError('output must be new and outside game folder')
+    report=combined_baseline(a.data_dir) if a.combined_baseline else probe(a.data_dir)
     with out.open('x',encoding='utf-8') as f:json.dump(report,f,indent=2,allow_nan=False);f.write('\n')
-    print(f"Verified {report['verified']}/{report['targets']}, {report['edit_trials']} edits. {out}")
+    if a.combined_baseline:
+        for kind,group in report['groups'].items():
+            print(f"{kind}: {group['resources_with_any_change']}/{group['resources']} resources differ from stock")
+        print(out)
+    else:print(f"Verified {report['verified']}/{report['targets']}, {report['edit_trials']} edits. {out}")
     raise SystemExit(0 if report['all_verified'] else 1)
