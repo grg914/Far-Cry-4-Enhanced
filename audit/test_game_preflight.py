@@ -78,6 +78,32 @@ class Tests(unittest.TestCase):
         self.assertEqual(inspect_pe(exported_fixture(True),details=True)[2]["exports"][0]["kind"],"forwarder")
         malformed=bytearray(exported_fixture());struct.pack_into('<H',malformed,0x448,1)
         with self.assertRaises(ValueError):inspect_pe(malformed,details=True)
+    def test_return_section_extent_classification(self):
+        d=bytearray(exported_fixture())
+        section=0x98+240
+        # First 0x600 bytes physically backed, with an extra virtual tail.
+        struct.pack_into('<I',d,section+8,0x900)
+        _,_,m=inspect_pe(bytes(d),details=True,return_rvas=[0x1401,0x1601,0x1901])
+        locations=m['locations']
+        self.assertEqual([x['section_classification'] for x in locations],
+                         ['file_backed_executable','virtual_only','no_section'])
+        self.assertEqual([x['executable'] for x in locations],[True,False,False])
+        self.assertTrue(locations[1]['section_candidates'][0]['in_virtual_extent'])
+        self.assertFalse(locations[1]['section_candidates'][0]['file_backed'])
+        self.assertTrue(m['exception_directory']['parsed'])
+        # Unwind coverage without executable bytes is only a separate lead.
+        struct.pack_into('<I',d,section+36,0x40000040)
+        m=inspect_pe(bytes(d),details=True,return_rvas=[0x1401])[2]
+        row=m['locations'][0]
+        self.assertEqual(row['section_classification'],'no_execute_flag')
+        self.assertFalse(row['executable'])
+        self.assertEqual(row['runtime_functions'],[])
+        self.assertEqual(len(row['unwind_range_candidates_without_code_mapping']),1)
+        # Raw padding is distinct from the nominal virtual extent.
+        struct.pack_into('<I',d,section+8,0x400)
+        row=inspect_pe(bytes(d),details=True,return_rvas=[0x1401])[2]['locations'][0]
+        self.assertFalse(row['section_candidates'][0]['in_virtual_extent'])
+        self.assertTrue(row['section_candidates'][0]['file_backed'])
     def test_engine_linkage_exact_pins(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)

@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "source": "User FC4-engine-functions.json read locally; report generated from prior CI255 logs and pinned local disk files, not independent binary read",
+  "source_report_sha256": "d619834cb2e3cac86a9db22cb575b705b24f589d35a29e9aa29368cc8d4b682a",
+  "source_report_bytes": 5858,
+  "hashes": {
+    "farcry4.exe": "e98d3077382b42a22f80d477e454b4f757e474ca56304b2c2e3d88fe7309fa2d",
+    "fc64.dll": "0c5ddf37657cd82afbb46f418616d38fea5a8014fc61c40ee18cc8c9677d44c2",
+    "gfsdk_txaa.win64.dll": "6294d6526860737890b1688eeadb428af0660e256ea76978f0e26a6bed2b83ee"
+  },
+  "caller_locations": [
+    {
+      "module": "fc64",
+      "return_rva": 1597381,
+      "event_sequences": [
+        34
+      ],
+      "executable": false,
+      "runtime_functions": []
+    },
+    {
+      "module": "fc64",
+      "return_rva": 1651147,
+      "event_sequences": [
+        14
+      ],
+      "executable": false,
+      "runtime_functions": []
+    },
+    {
+      "module": "fc64",
+      "return_rva": 1651848,
+      "event_sequences": [
+        31,
+        33
+      ],
+      "executable": false,
+      "runtime_functions": []
+    },
+    {
+      "module": "fc64",
+      "return_rva": 1665935,
+      "event_sequences": [
+        16,
+        17,
+        32,
+        35,
+        36
+      ],
+      "executable": false,
+      "runtime_functions": []
+    }
+  ],
+  "resolve_static_linkage_candidate": true,
+  "txaa_stack_sample_count": 0,
+  "actual_call_verified": false,
+  "abi_verified": false,
+  "primary_chain_verified": false,
+  "activation_allowed": false,
+  "limitations": [
+    "executable false means no file-backed executable range under the previous parser, not a claim about runtime page protection",
+    "No section extents or exception-directory coverage exported in this report; cause undetermined",
+    "No new live capture, no code bytes, no proof of loaded function or ABI"
+  ]
+}

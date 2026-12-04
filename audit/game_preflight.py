@@ -42,6 +42,7 @@ def inspect_pe(data, *, details=False, return_rvas=(), txaa_callsites=False):
     header_size, = unpack("<I", opt+60)
     table = []
     section_meta = []
+    section_extents = []
     for i in range(sections):
         virtual, va, raw_size, raw = unpack("<IIII", opt+opt_size+40*i+8)
         if raw_size and raw+raw_size > len(data):
@@ -49,6 +50,12 @@ def inspect_pe(data, *, details=False, return_rvas=(), txaa_callsites=False):
         table.append((va, raw_size, raw))
         characteristics, = unpack('<I',opt+opt_size+40*i+36)
         section_meta.append((va,raw_size,characteristics))
+        # PE VirtualSize describes the virtual extent; SizeOfRawData may be
+        # smaller (zero-filled tail) or larger (file alignment padding).
+        # Report both independently; do not infer the loaded page protection.
+        if va+max(virtual,raw_size)>2**32:raise ValueError("invalid section extent")
+        section_extents.append({"index":i,"rva":va,"virtual_size":virtual,
+                                "raw_size":raw_size,"execute_flag":bool(characteristics&0x20000000)})
     def offset(rva, size=1):
         if rva < header_size and rva+size <= min(header_size,len(data)):
             return rva
@@ -175,25 +182,47 @@ def inspect_pe(data, *, details=False, return_rvas=(), txaa_callsites=False):
     queries=sorted(set(return_rvas)|{c["next_rva"] for c in candidates})
     if len(queries)>320 or any(type(q) is not int or not 0<q<2**32 for q in queries):
         raise ValueError("invalid return RVA")
-    locations={q:{"return_rva":q,"executable":executable(q-1),"runtime_functions":[]} for q in queries}
+    def describe_return(q):
+        pc=q-1
+        matched=[]
+        for section in section_extents:
+            rel=pc-section["rva"]
+            if 0<=rel<max(section["virtual_size"],section["raw_size"]):
+                matched.append({**section,"in_virtual_extent":rel<section["virtual_size"],
+                                "file_backed":rel<section["raw_size"]})
+        # Keep the original conservative executable test for compatibility.
+        # A single virtual-only or non-executable section is not a code
+        # mapping. A raw overlap is ambiguous even if one has execute set.
+        if not matched:reason="no_section"
+        elif len(matched)!=1:reason="ambiguous_sections"
+        elif not matched[0]["file_backed"]:reason="virtual_only"
+        elif not matched[0]["execute_flag"]:reason="no_execute_flag"
+        else:reason="file_backed_executable"
+        return {"return_rva":q,"executable":executable(pc) and reason=="file_backed_executable",
+                "section_classification":reason,"section_candidates":matched,
+                "runtime_functions":[],"unwind_range_candidates_without_code_mapping":[]}
+    locations={q:describe_return(q) for q in queries}
     base,size=directory(3)
+    exception_directory={"rva":base,"size":size,"parsed":False}
     if arch=="x64" and queries and (base or size):
         if not base or not size or size%12 or size>12*1000000:
             raise ValueError("invalid exception directory")
         start=offset(base,size)
+        exception_directory['parsed']=True
         from bisect import bisect_left
         for begin,end,unwind in struct.iter_unpack('<III',memoryview(data)[start:start+size]):
             if not begin or begin>=end or not unwind:
                 raise ValueError("invalid runtime function")
             # Return PCs q belong to a candidate range if begin <= q-1 < end.
             for q in queries[bisect_left(queries,begin+1):bisect_left(queries,end+1)]:
-                if locations[q]["executable"]:
-                    ranges=locations[q]["runtime_functions"]
-                    if len(ranges)>=16:raise ValueError("ambiguous runtime functions")
-                    ranges.append({"begin_rva":begin,"end_rva":end,"unwind_rva":unwind})
+                key="runtime_functions" if locations[q]["executable"] else "unwind_range_candidates_without_code_mapping"
+                ranges=locations[q][key]
+                if len(ranges)>=16:raise ValueError("ambiguous runtime functions")
+                ranges.append({"begin_rva":begin,"end_rva":end,"unwind_rva":unwind})
     for candidate in candidates:
         candidate["runtime_functions"]=locations[candidate["next_rva"]]["runtime_functions"]
     return arch,result,{"exports":exports,"locations":[locations[q] for q in sorted(set(return_rvas))],
+        "exception_directory":exception_directory,
         "txaa_iat_slots":sorted(txaa_slots),"txaa_iat_reference_candidates":candidates}
 
 def imports(data):
@@ -311,7 +340,11 @@ def summarize_stack(rows,locations,observations,exports):
         contains=(row["module"]=="txaa" and loc.get("executable") is True and
                   len(ranges)==1 and len(resolve)==1 and
                   ranges[0]["begin_rva"]<=resolve[0]<ranges[0]["end_rva"])
-        frame={**row,"runtime_functions":ranges,"resolve_entry_in_same_unwind_range":contains}
+        frame={**row,"runtime_functions":ranges,
+               "section_classification":loc.get("section_classification"),
+               "section_candidates":loc.get("section_candidates",[]),
+               "unwind_range_candidates_without_code_mapping":loc.get("unwind_range_candidates_without_code_mapping",[]),
+               "resolve_entry_in_same_unwind_range":contains}
         samples.setdefault(row["sample"],[]).append(frame)
     out=[]
     for sample,frames in samples.items():
@@ -357,7 +390,8 @@ def engine_linkage(folder,startup_csv=None, *, txaa_callsites=False, txaa_stack_
         if name==TXAA_NAME:result["txaa_exports"]=metadata["exports"]
         for loc in metadata["locations"]:
             events=[r for r in observations if r["module"]==modules[name] and r["return_rva"]==loc["return_rva"]]
-            if events:result["caller_locations"].append({"module":modules[name],**loc,"events":events})
+            if events:result["caller_locations"].append({"module":modules[name],**loc,
+                "exception_directory":metadata["exception_directory"],"events":events})
             if any(r["module"]==modules[name] and r["return_rva"]==loc["return_rva"] for r in stack):
                 stack_locations.append({"module":modules[name],**loc})
     if txaa_stack_csv is not None:

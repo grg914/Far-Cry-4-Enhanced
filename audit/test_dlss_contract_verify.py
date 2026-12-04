@@ -26,11 +26,14 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(r['scoped_findings']['present_caller_unique_selector']['status'],'violated')
         self.assertEqual(r['scoped_findings']['present_caller_unique_selector']['chains'],3)
         self.assertEqual(r['scoped_findings']['present_caller_unique_selector']['distinct_return_rvas'],1)
+        self.assertEqual(r['scoped_findings']['disk_unwind_mapping_complete']['status'],'violated')
+        self.assertEqual(r['scoped_findings']['disk_unwind_mapping_complete']['mapped'],0)
+        self.assertEqual(r['scoped_findings']['disk_unwind_mapping_complete']['observed'],4)
         self.assertFalse(r['activation_allowed'])
     def test_missing_sources(self):
         with tempfile.TemporaryDirectory() as d:
             r=review(pathlib.Path(d))
-            self.assertEqual(len(r['source_errors']),13)
+            self.assertEqual(len(r['source_errors']),14)
             self.assertTrue(all(v['status']=='unknown' for v in r['rules'].values()))
             self.assertFalse(r['activation_allowed'])
     def test_all_three_statuses_for_each_rule(self):

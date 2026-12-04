@@ -12,7 +12,7 @@ import struct
 from game_preflight import resolve_linkage, REQUIRED, TXAA_NAME, TXAA_SHA
 
 AUDIT=pathlib.Path(__file__).resolve().parent
-SOURCES=('dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
+SOURCES=('dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
          'dunia-v055-focused.json','dunia-v053-focused.json',
          'dunia-v051-focused.json','dunia-v051-route-evidence.json',
          'dunia-v046-campaign.json','dunia-v044-capture.json',
@@ -174,6 +174,16 @@ def review(root=AUDIT):
             source='dunia-provenance-ci255.json')
     except (KeyError,TypeError,ValueError):
         scoped['present_caller_unique_selector']=status(None,'CI255 observed normal Present entries only')
+    try:
+        functions=data['dunia-engine-functions-2026-12-04.json']
+        locations=functions['caller_locations']
+        if functions['hashes']!={**REQUIRED,TXAA_NAME:TXAA_SHA} or {r['return_rva'] for r in locations}!={0x185fc5,0x1931cb,0x193488,0x196b8f} or len(locations)!=4:
+            raise ValueError('unmatched report')
+        mapped=sum(r['executable'] is True and bool(r['runtime_functions']) for r in locations)
+        scoped['disk_unwind_mapping_complete']=status(mapped==len(locations),'prior parser and reported pinned disk images only',
+            mapped=mapped,observed=len(locations),source='dunia-engine-functions-2026-12-04.json')
+    except (KeyError,TypeError,ValueError):
+        scoped['disk_unwind_mapping_complete']=status(None,'prior parser and reported pinned disk images only')
     bands=get('dunia-v055-focused.json','spatial','visual_persistent_bands_user_reported')
     root_on=get('dunia-v055-focused.json','phase','requested','render','EnableSubResolution')
     scoped['root_subresolution_no_bands']=status(False if bands is True and root_on=='1' else None,'v0.55 user observation, not DLSS',source='dunia-v055-focused.json')
