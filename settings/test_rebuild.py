@@ -121,8 +121,57 @@ class GoldenSelectionTests(unittest.TestCase):
         self.assertFalse(report['blocking_candidates'])
         self.assertTrue(any(m['path'].endswith('.managers.fcb') for m in report['unmapped_resources']))
         self.assertTrue(any(m['path']=='info_replace.xml' for m in report['indirect_metadata']))
-        self.assertTrue(report['blood_not_inspected'])
+        self.assertFalse(report['blood_not_inspected'])
+        self.assertEqual(report['blood_resource']['key'],'0c897afb2f2f549b')
+        self.assertFalse(report['blood_resource']['native_manifest_collision'])
         self.assertFalse(report['engine_precedence_verified'])
+    def test_blood_pinned_resource_and_native_output(self):
+        import io,zipfile,struct
+        b=rebuild.b;raw=b'new-decal';digest=lambda x:hashlib.sha256(x).hexdigest()
+        archive=io.BytesIO()
+        with zipfile.ZipFile(archive,'w') as z:
+            for name in ('generated/','generated/databases/','generated/databases/generic/','info.xml','1.jpg'):
+                z.writestr(name,b'')
+            z.writestr(b.BLOOD_PATH,raw)
+        package=archive.getvalue()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);src=root/'blood.a3';src.write_bytes(package);base=root/'base';base.mkdir()
+            fat=struct.pack('<6I',0x46415432,9,0,0,0,1)+struct.pack('<5I',1,2,0,0,3)+bytes(8)
+            payload=b'abc'+bytes(13)
+            (base/'patch_hd.fat').write_bytes(fat);(base/'patch_hd.dat').write_bytes(payload)
+            manifest={'blood':digest(package),'sources':{'base':{'fat':digest(fat),'dat':digest(payload)}}}
+            with patch.multiple(b,M=manifest,BLOOD_PACKAGE_SIZE=len(package),BLOOD_RESOURCE_SIZE=len(raw),BLOOD_RESOURCE_SHA=digest(raw)):
+                self.assertEqual(b.read_blood_resource(src),raw)
+                report=b.native(base,None,None,root/'out',blood_resource=raw)
+                self.assertEqual(report['resources'],2)
+                self.assertFalse(report['blood_resource']['scale_verified'])
+                _,index=b.index(root/'out'/'patch_hd.fat',root/'out'/'patch_hd.dat')
+                with (root/'out'/'patch_hd.dat').open('rb') as f:
+                    for key,value in [('0000000100000002',b'abc'),(b.BLOOD_KEY,raw)]:
+                        flags,offset,length=index[key];f.seek(offset)
+                        self.assertEqual((flags,length,f.read(length)),(0,len(value),value))
+                with self.assertRaisesRegex(ValueError,'Blood resource output hash mismatch'):
+                    b.native(base,None,None,root/'bad',blood_resource=raw+b'x')
+                self.assertFalse((root/'bad').exists())
+                src.write_bytes(package+b'x')
+                with self.assertRaisesRegex(ValueError,'Blood package source hash mismatch'):b.read_blood_resource(src)
+    def test_blood_overlap_and_consumed_rebuild(self):
+        b=rebuild.b;s=parse('blood=on')
+        self.assertFalse(rebuild.cross_archive_overlap(s,[])['blood_resource']['native_manifest_collision'])
+        manifest={**b.M,'entries':{**b.M['entries'],'base':{**b.M['entries']['base'],b.BLOOD_KEY:'unknown'}}}
+        with patch.object(b,'M',manifest):
+            with self.assertRaisesRegex(ValueError,'Unexpected native overlap for Blood'):rebuild.cross_archive_overlap(s,[])
+        pkg={'name':'other.a3','eligible':True,'files':[{'path':b.BLOOD_PATH,'sha256':'unknown'}]}
+        with patch.object(b,'G',{'packages':[pkg]}):
+            with self.assertRaisesRegex(ValueError,'Additional package may override selected Blood'):rebuild.cross_archive_overlap(s,['other.a3'])
+        with tempfile.TemporaryDirectory() as tmp:
+            args=SimpleNamespace(base='unused',graphics=None,weapons=None,blood='unused.a3',golden=None,output=Path(tmp)/'out')
+            with patch.object(b,'read_blood_resource',return_value=b'raw') as read,patch.object(b,'native',return_value={}) as build:
+                result=rebuild.rebuild(s,args)
+                read.assert_called_once_with('unused.a3')
+                self.assertEqual(build.call_args.kwargs,{'blood_resource':b'raw'})
+                self.assertEqual(result['blood_package_consumed'],b.BLOOD_PACKAGE)
+                self.assertFalse((args.output/'packages').exists())
     def test_shared_conflict_domain_and_single_verification(self):
         def pkg(name,offset,data,digest):
             return dict(name=name,eligible=True,offset=offset,size=len(data),

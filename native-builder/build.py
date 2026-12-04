@@ -104,7 +104,28 @@ def restore_stock_dof_profile(package):
     # and the same semantic verifier checks all ten final DOF edits.
     return merge_dof_profile(b''.join(lines),stock=True)
 
-def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None):
+# Blood source: one exact local .a3; keep only its verified resource.
+BLOOD_PACKAGE='FC4 Blood Size Splatter.a3'
+BLOOD_PACKAGE_SIZE=486593
+BLOOD_PATH='generated/databases/generic/decal.ndb'
+BLOOD_KEY='0c897afb2f2f549b'
+BLOOD_RESOURCE_SIZE=16515
+BLOOD_RESOURCE_SHA='72033dad876c2ff29cfe980b0747ffbb7038cee3fe1929d8e39437df917c0a1f'
+
+def read_blood_resource(path):
+    with pathlib.Path(path).open('rb') as f:package=f.read(BLOOD_PACKAGE_SIZE+1)
+    if len(package)!=BLOOD_PACKAGE_SIZE or hashlib.sha256(package).hexdigest()!=M['blood']:
+        raise ValueError('Blood package source hash mismatch')
+    with zipfile.ZipFile(io.BytesIO(package)) as archive:
+        expected=['generated/','generated/databases/','generated/databases/generic/',BLOOD_PATH,'info.xml','1.jpg']
+        if sorted(archive.namelist())!=sorted(expected) or archive.getinfo(BLOOD_PATH).file_size!=BLOOD_RESOURCE_SIZE:
+            raise ValueError('Blood package layout mismatch')
+        raw=archive.read(BLOOD_PATH)
+    if hashlib.sha256(raw).hexdigest()!=BLOOD_RESOURCE_SHA:
+        raise ValueError('Blood resource source hash mismatch')
+    return raw
+
+def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_resource=None):
     sources={'base':pair(base,'base')}
     if graphics:sources['graphics']=pair(graphics,'graphics')
     if weapons:sources['weapons']=pair(weapons,'weapons')
@@ -128,14 +149,20 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None):
         if x!=0 or length!=38270:raise ValueError('DOF profile record metadata mismatch')
         with sources['graphics'][1].open('rb') as f:
             f.seek(offset);override=merge_dof_profile(f.read(length))
+    overrides={DOF_PROFILE_KEY:override} if override is not None else {}
+    if blood_resource is not None:
+        if BLOOD_KEY in chosen:raise ValueError('Unexpected native overlap for Blood')
+        if len(blood_resource)!=BLOOD_RESOURCE_SIZE or hashlib.sha256(blood_resource).hexdigest()!=BLOOD_RESOURCE_SHA:
+            raise ValueError('Blood resource output hash mismatch')
+        chosen[BLOOD_KEY]='blood';overrides[BLOOD_KEY]=blood_resource
     out.mkdir(); entries=[]
     with contextlib.ExitStack() as stack:
         files={k:stack.enter_context(p[1].open('rb')) for k,p in sources.items()}
         dest=stack.enter_context((out/'patch_hd.dat').open('xb'))
         for h,k in sorted(chosen.items()):
             new=dest.tell()
-            if override is not None and h==DOF_PROFILE_KEY:
-                x=0;length=len(override);dest.write(override)
+            if h in overrides:
+                raw=overrides[h];x=0;length=len(raw);dest.write(raw)
             else:
                 x,offset,length=indexes[k][1][h];f=files[k];f.seek(offset);remaining=length
                 while remaining:
@@ -151,8 +178,9 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None):
         fs={k:st.enter_context(p[1].open('rb')) for k,p in sources.items()}; dest=st.enter_context((out/'patch_hd.dat').open('rb'))
         for h,k in chosen.items():
             xx,oo,nn=check[h];dest.seek(oo)
-            if override is not None and h==DOF_PROFILE_KEY:
-                if (xx,nn)!=(0,len(override)) or dest.read(nn)!=override:raise ValueError('DOF merged output mismatch')
+            if h in overrides:
+                raw=overrides[h]
+                if (xx,nn)!=(0,len(raw)) or dest.read(nn)!=raw:raise ValueError('Override output mismatch '+h)
                 continue
             x,o,n=indexes[k][1][h]
             if (x,n)!=(xx,nn):raise ValueError('Metadata mismatch '+h)
@@ -164,6 +192,8 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None):
     report={'resources':len(chosen),'sha256':{x:sha(out/('patch_hd.'+x)) for x in ('fat','dat')},'modules':list(sources)}
     if override is not None:
         report['dof_merge']={'key':DOF_PROFILE_KEY,'source':'stock_patch' if stock_dof is not None else 'graphics','sha256':hashlib.sha256(override).hexdigest(),'changed_bytes':len(DOF_OFFSETS),'levels':list(DOF_LEVELS),'fields':list(DOF_FIELDS),'game_effect_verified':False}
+    if blood_resource is not None:
+        report['blood_resource']={'key':BLOOD_KEY,'sha256':BLOOD_RESOURCE_SHA,'bytes':BLOOD_RESOURCE_SIZE,'source_package':BLOOD_PACKAGE,'game_effect_verified':False,'scale_verified':False,'archive_precedence_verified':False}
     return report
 
 def golden(src,out):

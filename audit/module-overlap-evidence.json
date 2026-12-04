@@ -187,5 +187,46 @@
     },
     "game_effect_verified": false,
     "temporary_outputs_removed": true
+  },
+  "blood_source_validation": {
+    "source_commit": "d5f63b1f0aeb77fb767e57f70276a10df4c1fd5a",
+    "source": "Private original Blood RAR and original common FAT/DAT; saved native manifests",
+    "package": {
+      "name": "FC4 Blood Size Splatter.a3",
+      "bytes": 486593,
+      "sha256": "889087bd334b730f15e4c5a38cf1b7e07ff14850fadc5db89b817335949c9f61",
+      "matches_pinned_manifest": true,
+      "resource_count": 1,
+      "info_sha256": "2dada0a21e4ec1583ccf7d39cba929c151e4cc0345244a8528a57d6e0eb60ef9"
+    },
+    "resource": {
+      "path": "generated/databases/generic/decal.ndb",
+      "key": "0c897afb2f2f549b",
+      "key_algorithm": "CRC-64/ISO existing path algorithm",
+      "bytes": 16515,
+      "sha256": "72033dad876c2ff29cfe980b0747ffbb7038cee3fe1929d8e39437df917c0a1f"
+    },
+    "original_common": {
+      "flags": 66129,
+      "offset": 1460510,
+      "stored_bytes": 4533,
+      "stored_sha256": "602ee786b9149193155a724279654d3fb6e5abca4d157f4b80a191bcccdfbe88",
+      "decoded_bytes": 16532,
+      "decoded_sha256": "8a1dc0bb8873c3d12c42f32920b491584345e4856f14859ef3f178e4332a217e",
+      "lzo_decode_verified": true
+    },
+    "key_present": {
+      "common": true,
+      "patch": false,
+      "patch_hd_base": false,
+      "patch_hd_graphics": false,
+      "patch_hd_weapons": false
+    },
+    "weapons_manifest_only": true,
+    "claim_x3_verified": false,
+    "ndb_semantics_verified": false,
+    "archive_precedence_verified": false,
+    "game_effect_verified": false,
+    "decision": "Selected rebuild stages only the exact NDB into native FAT/DAT; no separate Blood package. Reject unexpected overlap, verify source and result; legacy bulk builder unchanged. Engine use unverified."
   }
 }

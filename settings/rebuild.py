@@ -12,6 +12,12 @@ def cross_archive_overlap(s,names):
     lookup={p['name']:p for p in b.G['packages']}
     selected_native=[name for name,option in (('graphics','improved_graphics'),('weapons','weapons')) if s[option]=='on']
     matches=[];unmapped=[];indirect=[]
+    blood=None
+    if s['blood']=='on':
+        if key_module.name_key(b.BLOOD_PATH)!=b.BLOOD_KEY:raise ValueError('Blood path key mismatch')
+        for module in ['base',*selected_native]:
+            if b.BLOOD_KEY in b.M['entries'][module]:raise ValueError('Unexpected native overlap for Blood: '+module)
+        blood={'key':b.BLOOD_KEY,'path':b.BLOOD_PATH,'package':b.BLOOD_PACKAGE,'package_sha256':b.M['blood'],'resource_sha256':b.BLOOD_RESOURCE_SHA,'original_archive':'common','native_manifest_collision':False,'game_effect_verified':False}
     for name in names:
         if name not in lookup or not lookup[name]['eligible']:
             raise ValueError('unapproved package: '+name)
@@ -31,6 +37,8 @@ def cross_archive_overlap(s,names):
             if match:keys[match.group(1).lower()]='hex_filename_candidate'
             if s['dof_remover']=='on' and name!=b.DOF_PACKAGE and b.DOF_PROFILE_KEY in keys:
                 raise ValueError('Additional package may override selected DOF profile: '+name)
+            if blood is not None and b.BLOOD_KEY in keys:
+                raise ValueError('Additional package may override selected Blood resource: '+name)
             found=False
             for key,mapping in keys.items():
                 for module in ['base',*selected_native]:
@@ -45,7 +53,7 @@ def cross_archive_overlap(s,names):
                                     'unresolved_selected_overlap':changed and item['sha256']!=digest})
             if not found:unmapped.append({'package':name,'path':path})
     return {'matches':matches,'unmapped_resources':unmapped,'indirect_metadata':indirect,
-            'blood_not_inspected':s['blood']=='on','engine_precedence_verified':False,
+            'blood_not_inspected':False,'blood_resource':blood,'engine_precedence_verified':False,
             'semantic_compatibility_verified':False,
             'blocking_candidates':[m for m in matches if m['unresolved_selected_overlap']]}
 def selected_golden(src,names,out,*,consume=(),consumed=None):
@@ -105,7 +113,7 @@ def rebuild(s,a):
     try:
         report={'cross_archive_overlap':overlap,'warning':'Manifest correlation only; unmapped/indirect resources, engine precedence and functional conflicts remain unverified. No installation performed.'}
         consumed={}
-        if p['golden_packages'] or s['blood']=='on' or s['viewmodel_fov']!='preserve':
+        if p['golden_packages'] or s['viewmodel_fov']!='preserve':
             dest=tmp/'packages';dest.mkdir()
             if names:
                 opts={'consume':(b.DOF_PACKAGE,)} if dof else {}
@@ -119,9 +127,10 @@ def rebuild(s,a):
                 report['dof_merge_note']='Only both DOF fields across five levels; veryhigh corrected beyond the original package. Other source profile bytes preserved. Game effect and archive precedence unverified.'
             if s['viewmodel_fov']!='preserve':
                 report['viewmodel']={'package':'Selectable Viewmodel FOV.a3','option_id':'WpnFOV','requested_value':s['viewmodel_fov'],'applied':False,'instruction':'Select this option in a compatible Mod Installer. Check conflicts with weapon archive modifications first.'}
-            if s['blood']=='on':
-                blood=pathlib.Path(a.blood);b.require(blood,b.M['blood']);shutil.copyfile(blood,dest/'FC4 Blood Size Splatter.a3')
         native_opts={'merge_dof':True} if merge else ({'stock_dof':b.restore_stock_dof_profile(consumed[b.DOF_PACKAGE])} if stock else {})
+        if s['blood']=='on':
+            native_opts['blood_resource']=b.read_blood_resource(a.blood)
+            report['blood_package_consumed']=b.BLOOD_PACKAGE
         report['native']=b.native(a.base,a.graphics if s['improved_graphics']=='on' else None,a.weapons if s['weapons']=='on' else None,tmp/'native',**native_opts)
         (tmp/'report.json').write_text(json.dumps(report,indent=2));tmp.rename(out);return report
     except BaseException:shutil.rmtree(tmp,ignore_errors=True);raise
