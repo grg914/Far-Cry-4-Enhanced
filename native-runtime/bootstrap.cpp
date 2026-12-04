@@ -328,7 +328,9 @@ extern "C" HRESULT WINAPI FC4BridgeWriteReport(const wchar_t* path) noexcept {
 extern "C" HRESULT WINAPI FC4BridgeScheduleReport(const wchar_t* path,UINT deadline,BOOL capture) noexcept {
     if(!sameThread()||state.load()!=FC4Armed||!path)return E_INVALIDARG;
     const auto len=std::wcslen(path);
-    if(len<4||len>=std::size(reportPath)||path[1]!=L':'||path[2]!=L'\\'||!schedule.arm(deadline))return E_INVALIDARG;
+    wchar_t publicationFlag[2]{};
+    const bool publication=GetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publicationFlag,2)==1&&publicationFlag[0]==L'1';
+    if(len<4||len>=std::size(reportPath)||path[1]!=L':'||path[2]!=L'\\'||!schedule.arm(deadline,publication))return E_INVALIDARG;
     std::wmemcpy(reportPath,path,len+1);captureRequested=capture!=FALSE;note(15,"report_scheduled");return S_OK;
 }
 extern "C" HRESULT WINAPI FC4BridgeReportResult() noexcept {
