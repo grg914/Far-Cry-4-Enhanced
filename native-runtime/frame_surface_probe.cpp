@@ -20,7 +20,7 @@ bool baseFormat(DXGI_FORMAT f,DXGI_FORMAT view) noexcept {
 }
 HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,bool nativeSplit) noexcept {
     if(state_||(dense&&nativeSplit)||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||w<64||h<64||w>16384||h>16384)return E_INVALIDARG;
-    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();state_=4;nativeSplit_=nativeSplit;
+    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();state_=4;nativeSplit_=nativeSplit;if(nativeSplit_)colorState_=4;
     ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
     D3D11_TEXTURE2D_DESC td{};td.Width=td.Height=3;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
     td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;

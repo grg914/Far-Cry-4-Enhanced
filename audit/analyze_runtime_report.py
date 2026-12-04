@@ -1026,7 +1026,7 @@ def analyze_position_dependencies(path,camera):
             "_ViewRotProjectionMatrix":range(44,48),"_ViewRotProjectionMatrix_Previous":range(48,52),
             "_MotionVectorOffsets":range(53,54)}
     for e,row in zip(entries,rows):
-        if (not isinstance(e,dict) or set(e) not in ({"sha256","command_ordinal","available","cb0_rows"},{"sha256","command_ordinal","available","cb0_rows","failure"}) or
+        if (not isinstance(e,dict) or set(e) not in ({"sha256","command_ordinal","available","cb0_rows"},{"sha256","command_ordinal","available","cb0_rows","failure"},{"sha256","command_ordinal","available","cb0_rows","failure","reflected_major","reflected_minor","header_class"}) or
             e["sha256"]!=row["sha256"] or type(e["command_ordinal"]) is not int or
             e["command_ordinal"]!=row["command_ordinal"] or type(e["available"]) is not bool or
             not isinstance(e["cb0_rows"],list) or len(e["cb0_rows"])>58 or
@@ -1037,6 +1037,10 @@ def analyze_position_dependencies(path,camera):
         failure=e.get("failure")
         if "failure" in e and (type(failure) is not int or not 0<=failure<=11 or (failure==0)!=e["available"]):
             raise ValueError("invalid position dependency failure")
+        if "header_class" in e and (any(type(e[k]) is not int or not 0<=e[k]<=15 for k in
+            ("reflected_major","reflected_minor")) or type(e["header_class"]) is not int or
+            not 0<=e["header_class"]<=4):
+            raise ValueError("invalid shader version metadata")
         result.append({**e,"matrix_dependency_candidates":{k:sorted(set(v)&set(e["cb0_rows"]))
                       for k,v in fields.items() if set(v)&set(e["cb0_rows"])},
                       "scope":"conservative straight-line VS5.0 register dependency union",

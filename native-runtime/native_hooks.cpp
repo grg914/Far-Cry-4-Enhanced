@@ -1438,11 +1438,11 @@ extern "C" HRESULT WINAPI FC4ArmCamera() noexcept {
     // actual output extent as a candidate, never infer internal geometry.
     if(discoverRender.load()&&publicationTraceOnly){
         FC4TargetInfo b{};if(!FC4ReadBackBuffer(&b))return E_INVALIDARG;
-        const auto hr=cameraCapture.arm(b.width,b.height,true);
-        // Explicit native-resolution diagnostic only. Reuse the already
-        // audited depth/motion/copy/anchor/compose route, not root scaling.
         wchar_t nativeSamples[2]{};
-        if(SUCCEEDED(hr)&&GetEnvironmentVariableW(L"FC4_ENHANCED_NATIVE_TEMPORAL_SAMPLES",nativeSamples,2)==1&&nativeSamples[0]==L'1')
+        const bool split=GetEnvironmentVariableW(L"FC4_ENHANCED_NATIVE_TEMPORAL_SAMPLES",nativeSamples,2)==1&&nativeSamples[0]==L'1';
+        // Spread the eight bounded camera slots over the observation window only for the native split mode.
+        const auto hr=cameraCapture.arm(b.width,b.height,true,split?15u:1u);
+        if(SUCCEEDED(hr)&&split)
             surfaceProbe.arm(context.Get(),b.width,b.height,false,true);
         return hr;
     }

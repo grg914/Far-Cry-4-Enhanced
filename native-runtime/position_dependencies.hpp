@@ -15,6 +15,7 @@ struct PositionDependencies {
     bool available{};
     std::uint64_t cb0Rows{};
     PositionFailure failure{PositionFailure::notAnalyzed};
+    unsigned reflectedMajor{},reflectedMinor{},headerClass{}; // 0 unavailable, 1 VS5.0, 2 VS4.0, 3 VS4.1, 4 other
 };
 namespace position_detail {
 using S=std::string_view;
@@ -22,6 +23,16 @@ inline S trim(S s) noexcept {
     while(!s.empty()&&(s.front()==' '||s.front()=='\t'||s.front()=='\r'))s.remove_prefix(1);
     while(!s.empty()&&(s.back()==' '||s.back()=='\t'||s.back()=='\r'))s.remove_suffix(1);
     return s;
+}
+inline unsigned headerClass(S text) noexcept {
+    while(!text.empty()){
+        auto nl=text.find('\n');auto line=trim(text.substr(0,nl));
+        if(nl==S::npos)text={};else text.remove_prefix(nl+1);
+        auto comment=line.find("//");if(comment!=S::npos)line=trim(line.substr(0,comment));
+        if(line.empty())continue;
+        return line=="vs_5_0"?1u:line=="vs_4_0"?2u:line=="vs_4_1"?3u:4u;
+    }
+    return 0;
 }
 inline bool starts(S s,S p) noexcept{return s.substr(0,p.size())==p;}
 inline bool number(S& s,unsigned& n,unsigned max) noexcept {

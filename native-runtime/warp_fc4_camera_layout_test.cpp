@@ -41,7 +41,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     // Actual compiler/disassembler integration. Projection and inverse
     // are declared but not in the synthetic position dependency chain.
     const auto rotRows=(std::uint64_t(15)<<44);
-    if(!layout.positionDependencies.available||
+    if(!layout.positionDependencies.available||layout.positionDependencies.reflectedMajor!=5||layout.positionDependencies.reflectedMinor!=0||layout.positionDependencies.headerClass!=1||
        (layout.positionDependencies.cb0Rows&rotRows)!=rotRows||
        (layout.positionDependencies.cb0Rows&(std::uint64_t(15)<<30))||
        !(layout.positionDependencies.cb0Rows&(std::uint64_t(1)<<52)))return 23;
@@ -56,6 +56,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
         "dp4 o0.y, r0.xyzw, cb0[45].xyzw\n"
         "dp4 o0.z, r0.xyzw, cb0[46].xyzw\n"
         "dp4 o0.w, r0.xyzw, cb0[47].xyzw\nret\n";
+    if(position_detail::headerClass("// comment\nvs_4_0\nret\n")!=2||position_detail::headerClass("vs_4_1\n")!=3||position_detail::headerClass("unknown\n")!=4)return 41;
     const auto direct=analyzePositionDependencies(lines,0);
     if(!direct.available||direct.cb0Rows!=rotRows||direct.failure!=PositionFailure::none)return 24;
     if(analyzePositionDependencies("vs_5_0\nif_nz v0.x\nret\n",0).failure!=PositionFailure::opcode||
@@ -137,6 +138,13 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
        native.diagnosticStats().find("\"native_viewport_mixed\":1")==std::string::npos||
        native.diagnosticStats().find("\"native_viewport_no_match\":1")==std::string::npos)return 39;
     c->RSSetViewports(1,&vp);
+    auto spaced=std::make_unique<CameraCapture>();spaced->registerShader(vs.Get(),layout,digest);
+    if(FAILED(spaced->arm(128,72,true,15)))return 42;
+    spaced->observe(c.Get(),100);spaced->observe(c.Get(),101);if(spaced->count()!=1)return 43;
+    for(unsigned i=0;i<14;++i){spaced->present();spaced->observe(c.Get(),102+i);}
+    if(spaced->count()!=1)return 44;
+    spaced->present();spaced->observe(c.Get(),120);
+    if(spaced->count()!=2||!spaced->read(1,candidate)||candidate.interval!=16)return 45;
     // Use the actual WARP device to create a 2x depth view, not a mocked descriptor.
     td.Width=128;td.Height=72;td.SampleDesc.Count=2;td.SampleDesc.Quality=0;
     vd.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DMS;

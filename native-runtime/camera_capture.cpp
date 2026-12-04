@@ -77,8 +77,11 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
                 std::string_view code(static_cast<const char*>(assembly->GetBufferPointer()),assembly->GetBufferSize());
                 if(!code.empty()&&code.back()=='\0')code.remove_suffix(1);
                 proposed.positionDependencies=analyzePositionDependencies(code,position);
+                proposed.positionDependencies.headerClass=position_detail::headerClass(code);
             }
         }
+        proposed.positionDependencies.reflectedMajor=D3D11_SHVER_GET_MAJOR(sd.Version);
+        proposed.positionDependencies.reflectedMinor=D3D11_SHVER_GET_MINOR(sd.Version);
         proposed.layoutKind=1;out=proposed;return true;
     }
     if(!field("ProjectionMatrix",proposed.offset,proposed.storage))return false;
@@ -101,14 +104,14 @@ void CameraCapture::registerShader(ID3D11VertexShader* shader,CameraLayout layou
     }
     ++registryDropped_;
 }
-HRESULT CameraCapture::arm(UINT width,UINT height,bool nativeExtent) noexcept {
+HRESULT CameraCapture::arm(UINT width,UINT height,bool nativeExtent,UINT sampleStride) noexcept {
     if(everArmed_)return E_UNEXPECTED;
-    if((width==0)!=(height==0)||width>16384||height>16384||(nativeExtent&&(!width||width<64||height<64)))return E_INVALIDARG;
-    expectedWidth_=width;expectedHeight_=height;nativeExtent_=nativeExtent;
+    if(!sampleStride||sampleStride>120||(!nativeExtent&&sampleStride!=1)||(width==0)!=(height==0)||width>16384||height>16384||(nativeExtent&&(!width||width<64||height<64)))return E_INVALIDARG;
+    expectedWidth_=width;expectedHeight_=height;nativeExtent_=nativeExtent;sampleStride_=sampleStride;nextSampleInterval_=1;
     armed_=everArmed_=true;interval_=1;return S_OK;
 }
 void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
-    if(!armed_||count_>=samples_.size()||inInterval_>=2||inspected_>=100000)return;
+    if(!armed_||count_>=samples_.size()||inInterval_>=2||interval_<nextSampleInterval_||inspected_>=100000)return;
     ++inspected_;
     ComPtr<ID3D11VertexShader> shader;c->VSGetShader(shader.GetAddressOf(),nullptr,nullptr);
     if(!shader)return;
@@ -210,6 +213,7 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     // Bounded whole-buffer copy avoids partial constant buffer copy limitations.
     // Only the reflected projection bytes are ever read into CPU storage.
     auto& sample=samples_[count_++];++inInterval_;
+    if(sampleStride_>1)nextSampleInterval_=interval_+sampleStride_;
     sample.positionDependencies=layout.positionDependencies;
     auto& row=sample.row;std::memcpy(row.sha256,digest.data(),65);
     row.commandOrdinal=ordinal;row.interval=interval_;row.slot=layout.slot;row.offset=layout.offset;row.storage=layout.storage;
@@ -341,7 +345,7 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
 }
 std::string CameraCapture::diagnosticStats(){
     std::lock_guard<std::mutex> lock(mutex_);
-    std::string stats="{\"registered\":"+std::to_string(registered_)+",\"registry_dropped\":"+std::to_string(registryDropped_)+",\"inspected\":"+std::to_string(inspected_)+",\"matched\":"+std::to_string(matched_)+",\"viewport_rejected\":"+std::to_string(viewportRejected_)+",\"buffer_rejected\":"+std::to_string(bufferRejected_)+",\"samples\":"+std::to_string(count_)+",\"expected_depth_width\":"+std::to_string(expectedWidth_)+",\"expected_depth_height\":"+std::to_string(expectedHeight_)+",\"depth_rejected\":"+std::to_string(depthRejected_)+",\"native_extent_focus\":"+(nativeExtent_?"true":"false")+",\"native_viewport_no_match\":"+std::to_string(nativeViewportNoMatch_)+",\"native_viewport_mixed\":"+std::to_string(nativeViewportMixed_)+",\"native_viewport_duplicate\":"+std::to_string(nativeViewportDuplicate_)+",\"position_dependencies\":[";
+    std::string stats="{\"registered\":"+std::to_string(registered_)+",\"registry_dropped\":"+std::to_string(registryDropped_)+",\"inspected\":"+std::to_string(inspected_)+",\"matched\":"+std::to_string(matched_)+",\"viewport_rejected\":"+std::to_string(viewportRejected_)+",\"buffer_rejected\":"+std::to_string(bufferRejected_)+",\"samples\":"+std::to_string(count_)+",\"expected_depth_width\":"+std::to_string(expectedWidth_)+",\"expected_depth_height\":"+std::to_string(expectedHeight_)+",\"depth_rejected\":"+std::to_string(depthRejected_)+",\"native_extent_focus\":"+(nativeExtent_?"true":"false")+",\"native_viewport_no_match\":"+std::to_string(nativeViewportNoMatch_)+",\"native_viewport_mixed\":"+std::to_string(nativeViewportMixed_)+",\"native_viewport_duplicate\":"+std::to_string(nativeViewportDuplicate_)+",\"sample_stride\":"+std::to_string(sampleStride_)+",\"position_dependencies\":[";
     for(UINT i=0;i<count_;++i){
         if(i)stats+=',';
         const auto& s=samples_[i];const auto& d=s.positionDependencies;
@@ -351,7 +355,8 @@ std::string CameraCapture::diagnosticStats(){
         for(unsigned j=0;j<58;++j)if(d.cb0Rows&(std::uint64_t(1)<<j)){
             if(comma)stats+=',';comma=true;stats+=std::to_string(j);
         }
-        stats+="],\"failure\":"+std::to_string(static_cast<unsigned>(d.failure))+"}";
+        stats+="],\"failure\":"+std::to_string(static_cast<unsigned>(d.failure))+
+            ",\"reflected_major\":"+std::to_string(d.reflectedMajor)+",\"reflected_minor\":"+std::to_string(d.reflectedMinor)+",\"header_class\":"+std::to_string(d.headerClass)+"}";
     }
     return stats+"]}";
 }
@@ -359,6 +364,6 @@ void CameraCapture::reset() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     for(auto& e:registry_)e={};for(auto& s:samples_)s={};
     context_.Reset();expectedWidth_=expectedHeight_=depthRejected_=0;
-    nativeViewportNoMatch_=nativeViewportMixed_=nativeViewportDuplicate_=0;registered_=registryDropped_=matched_=viewportRejected_=bufferRejected_=0;count_=inspected_=interval_=inInterval_=0;armed_=everArmed_=nativeExtent_=false;
+    nativeViewportNoMatch_=nativeViewportMixed_=nativeViewportDuplicate_=0;registered_=registryDropped_=matched_=viewportRejected_=bufferRejected_=0;count_=inspected_=interval_=inInterval_=0;armed_=everArmed_=nativeExtent_=false;sampleStride_=nextSampleInterval_=1;
 }
 }

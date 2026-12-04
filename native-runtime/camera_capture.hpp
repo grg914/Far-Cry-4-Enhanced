@@ -31,14 +31,14 @@ class CameraCapture {
     std::array<Entry,1024> registry_{};
     std::array<Sample,8> samples_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
-    UINT count_{},inspected_{},interval_{},inInterval_{};
+    UINT count_{},inspected_{},interval_{},inInterval_{},sampleStride_{1},nextSampleInterval_{1};
     UINT registered_{},registryDropped_{},matched_{},viewportRejected_{},bufferRejected_{};
     UINT expectedWidth_{},expectedHeight_{},depthRejected_{};
     UINT nativeViewportNoMatch_{},nativeViewportMixed_{},nativeViewportDuplicate_{};
     bool armed_{},everArmed_{},nativeExtent_{};
 public:
     void registerShader(ID3D11VertexShader*,CameraLayout,const Digest&) noexcept;
-    HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0,bool nativeExtent=false) noexcept;
+    HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0,bool nativeExtent=false,UINT sampleStride=1) noexcept;
     void observe(ID3D11DeviceContext*,UINT64) noexcept;
     void present() noexcept;
     void poll() noexcept;
