@@ -184,6 +184,8 @@ def write_startup_summary(folder,output,result):
     remaining=[n for n in (*NAMES,RECEIPT) if n.casefold() in names]
     summary={"schema":1,"diagnostic_only":True,"cleanup":result["cleanup"],
              "log_inventory_final":result.get("log_inventory_final",False),
+             "observation_mode":result.get("observation_mode","startup_identity"),
+             "report_exists":result.get("report_exists",False),
              "temporary_names_remaining":remaining,
              "temporary_files_absent":not remaining,
              "initial_process_exit":result.get("process_exit"),
@@ -360,7 +362,8 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
     require_closed()
     install(folder,kit)
     print("Diagnostic installed. Recovery: diagnostic_session.py uninstall with --confirm-experimental.",flush=True)
-    result={"report":str(output),"cleanup":"not_attempted"}
+    result={"report":str(output),"cleanup":"not_attempted",
+            "observation_mode":"startup_identity" if startup_identity else ("publication_trace" if publication_trace else "guided")}
     try:
         if startup_identity:
             print("Startup identity only: load a single-player save, then close the game normally. Do not trigger a frame capture.",flush=True)
@@ -408,7 +411,7 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
     finally:
         if result["cleanup"]!="complete":
             print("Temporary files may remain. Close the game and run the explicit uninstall command.",file=sys.stderr,flush=True)
-    if startup_identity:
+    if startup_identity or publication_trace:
         try:
             summary=write_startup_summary(folder,output,result)
             result["session_summary"]=str(summary_for(output))
