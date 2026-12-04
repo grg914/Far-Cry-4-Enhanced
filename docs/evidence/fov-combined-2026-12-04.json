@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "requested_degrees": 95,
+  "weapons": false,
+  "expected_resources": 511,
+  "expected_viewmodel_targets": 240,
+  "game_writes": false,
+  "game_effect_verified": false,
+  "archive_precedence_verified": false,
+  "all_verified": true,
+  "vehicle_levels": {
+    "vehicle": 120,
+    "mount": 120
+  },
+  "expected_vehicle_mount_targets": 105,
+  "commit": "d9818128209d618bba6a864b24873213dd64fb46",
+  "build": {
+    "resources": 511,
+    "sha256": {
+      "fat": "5e1200e5c3401f741853f66b5a5d620ef1d816e3d66ae7e8156ef3c2142ac8ae",
+      "dat": "4606a93756e4ac70a43251931bb500d6c7d509b496ffc4caf4f9f53b68c9aad1"
+    },
+    "modules": [
+      "base"
+    ],
+    "viewmodel": {
+      "targets": 240,
+      "stock_sources": {
+        "patch.fat": 194,
+        "worlds/multicommon/multicommon.fat": 46
+      },
+      "weapon_sources": 0,
+      "stock_selected": 240,
+      "fixed_targets": 3,
+      "output_payload_aggregate_sha256": "b40f776ba37e9e9ef3dbb0c367924963bc7f17a126969c172cd5ded2cf8731bf",
+      "staged": true,
+      "game_effect_verified": false,
+      "archive_precedence_verified": false
+    },
+    "vehicle_fov": {
+      "targets": {
+        "vehicle": 95,
+        "mount": 10
+      },
+      "requested_degrees": {
+        "vehicle": 120,
+        "mount": 120
+      },
+      "fov_fields": 210,
+      "output_payload_aggregate_sha256": "d62390bda37e33706896f3d9462e97606c148d35ed5e49c64abdc241c5bc4904",
+      "staged": true,
+      "game_effect_verified": false,
+      "archive_precedence_verified": false
+    }
+  },
+  "verified_vehicle_mount_targets": 105,
+  "verified_vehicle_targets": 95,
+  "verified_mount_targets": 10,
+  "vehicle_output_payload_aggregate_sha256": "d62390bda37e33706896f3d9462e97606c148d35ed5e49c64abdc241c5bc4904",
+  "unrelated_fcb_bytes_verified": true,
+  "verified_resources": 511,
+  "unchanged_non_fov_resources": 166,
+  "unchanged_compressed_resources": 153,
+  "unchanged_raw_resources": 13,
+  "manifest_digest_domain": "decoded",
+  "stored_payloads_and_metadata_verified": true,
+  "verified_viewmodel_targets": 240,
+  "verified_fov_fields": 690,
+  "output_payload_aggregate_sha256": "b40f776ba37e9e9ef3dbb0c367924963bc7f17a126969c172cd5ded2cf8731bf",
+  "archive_sha256": {
+    "fat": "5e1200e5c3401f741853f66b5a5d620ef1d816e3d66ae7e8156ef3c2142ac8ae",
+    "dat": "4606a93756e4ac70a43251931bb500d6c7d509b496ffc4caf4f9f53b68c9aad1"
+  },
+  "temporary_output_removed": true
+}

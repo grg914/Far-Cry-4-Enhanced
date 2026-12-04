@@ -15,3 +15,5 @@ Le registre canonique de travail est [docs/project-state.json](docs/project-stat
 - Instruction propriétaire 2026-12-04 : développement et validations exclusivement locaux. GitHub uniquement documentation (y compris registre canonique et prompts de reprise), jamais de push de code ou binaires ni de workflows Actions. Livrer changements de code comme fichiers/patchs locaux. Cette règle remplace l'ancienne instruction de publication systématique des commits de code.
 
 - Instruction propriétaire ultérieure 2026-12-04 : dépôt désormais public, reprise des commits de code original et CI hébergée autorisée. Cette règle remplace le mode local exclusif et la suspension pour quota. Aucun asset propriétaire, secret ou SDK privé; aucun workflow de PR externe, permissions minimales. Vérifier les résultats réels, ne pas annoncer une CI verte avant terminaison.
+
+- Appliquer les critères propriétaire du 2026-12-04 dans docs/owner-acceptance-criteria.md : ils précisent l'ordre de travail, les états de disponibilité et les preuves obligatoires. Aucun nouveau statut fonctionnel sans effet observable en jeu.
