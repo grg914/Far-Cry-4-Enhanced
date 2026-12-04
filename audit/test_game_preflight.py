@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import hashlib
-from game_preflight import imports, inventory, inspect_pe, REQUIRED, engine_linkage, RESOLVE, TXAA_NAME, read_startup_rvas, read_txaa_stack, read_txaa_coverage, summarize_txaa_coverage, TXAA_COVERAGE_COLUMNS
+from game_preflight import imports, inventory, inspect_pe, REQUIRED, engine_linkage, RESOLVE, TXAA_NAME, read_startup_rvas, read_txaa_stack, read_txaa_coverage, summarize_txaa_coverage, TXAA_COVERAGE_COLUMNS, TXAA_VIEW_COLUMNS, read_txaa_views, summarize_txaa_views
 
 def fixture(symbol=b"D3D11CreateDevice", delay=False, x86=False, library=b"d3d11.dll"):
     opt_size, dir_start = (224, 96) if x86 else (240, 112)
@@ -201,6 +201,26 @@ class Tests(unittest.TestCase):
                 summarize_txaa_coverage(rows[:1],observations=[{"pid":10,"event":"capture_followed"}])["findings"])
             p.write_text(header+first+second.replace("1,10,20,1,","30,10,20,1,"))
             with self.assertRaises(ValueError):read_txaa_coverage(p)
+    def test_txaa_views_correlate_only_descriptors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"views.csv"
+            header=",".join(TXAA_VIEW_COLUMNS)+"\n"
+            row="1,10,100,20,30,1,3840,2160,2,10,3840,2160,1,34,3840,2160,1,10,3840,2160,1,10\n"
+            stack=[{"sample":1,"mode":10,"ordinal":100,"pid":20,"tid":30}]
+            p.write_text(header+row)
+            result=summarize_txaa_views(read_txaa_views(p),stack)
+            self.assertEqual(result["samples"][0]["finding"],"three_input_equal_extent_candidate")
+            self.assertFalse(result["activation_allowed"])
+            self.assertFalse(result["resource_identity_verified"])
+            with self.assertRaises(ValueError):summarize_txaa_views(read_txaa_views(p),[{**stack[0],"ordinal":101}])
+            p.write_text(header+row.replace(",3840,2160,2,10,",",3840,2160,1,10,"))
+            self.assertEqual(summarize_txaa_views(read_txaa_views(p),stack)["samples"][0]["finding"],"three_input_descriptor_contract_not_met")
+            p.write_text(header+row.replace(",3840,2160,2,10,",",0,2160,2,10,"))
+            with self.assertRaises(ValueError):read_txaa_views(p)
+            p.write_text(header+row+row)
+            with self.assertRaises(ValueError):read_txaa_views(p)
+            p.write_text(header)
+            self.assertEqual(summarize_txaa_views(read_txaa_views(p),stack)["stack_samples_without_snapshot"],[1])
     def test_txaa_user_marker_baseline(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"coverage.csv"

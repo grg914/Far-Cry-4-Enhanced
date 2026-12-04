@@ -1,6 +1,7 @@
 #pragma once
 #include "game_build_guard.hpp"
 #include "txaa_usage.hpp"
+#include "sampled_view.hpp"
 #include <cstdint>
 #include <cstdio>
 
@@ -20,7 +21,7 @@ inline std::uint32_t traceImageRva(HMODULE module,const void* address) noexcept 
 // confined to the existing selected diagnostic render owner. No new detours,
 // function-pointer calls, stack argument reads, shader bytes or GPU operations.
 class TxaaCallTrace {
-    HANDLE file_=INVALID_HANDLE_VALUE,coverage_=INVALID_HANDLE_VALUE;
+    HANDLE file_=INVALID_HANDLE_VALUE,coverage_=INVALID_HANDLE_VALUE,views_=INVALID_HANDLE_VALUE;
     HMODULE engine_{},txaa_{};
     unsigned samples_{},binds_{},matched_{},checked_{},mismatches_{};
     TxaaCoverageSchedule schedule_{};
@@ -40,6 +41,49 @@ class TxaaCallTrace {
         DWORD written=0;
         if(!WriteFile(file_,row,length,&written,nullptr)||written!=length){closeStack();return false;}
         return true;
+    }
+    static FC4TargetInfo describeTarget(ID3D11RenderTargetView* view) noexcept {
+        if(!view)return {};
+        D3D11_RENDER_TARGET_VIEW_DESC v{};view->GetDesc(&v);
+        if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2DMS&&
+           (v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||v.Texture2D.MipSlice!=0))return {};
+        Microsoft::WRL::ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+        if(!resource||FAILED(resource.As(&texture)))return {};
+        D3D11_TEXTURE2D_DESC d{};texture->GetDesc(&d);
+        if(d.ArraySize!=1||!d.SampleDesc.Count||
+           (v.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS?d.SampleDesc.Count<=1:d.SampleDesc.Count!=1))return {};
+        return {d.Width,d.Height,d.SampleDesc.Count,static_cast<UINT>(v.Format)};
+    }
+    // Called only after a bounded stack sample is successfully serialized.
+    // Descriptor metadata, no resource retention, GPU readback or pipeline mutation.
+    void recordViews(ID3D11DeviceContext* c,unsigned mode,std::uint64_t ordinal,unsigned epoch) noexcept {
+        if(views_==INVALID_HANDLE_VALUE||!c)return;
+        ID3D11ShaderResourceView* raw[3]{};
+        c->PSGetShaderResources(0,3,raw);
+        std::array<FC4TargetInfo,4> desc{};
+        for(unsigned i=0;i<3;++i){
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;view.Attach(raw[i]);
+            desc[i]=describeSampledView(view.Get());
+        }
+        Microsoft::WRL::ComPtr<ID3D11RenderTargetView> target;
+        c->OMGetRenderTargets(1,target.GetAddressOf(),nullptr);
+        desc[3]=describeTarget(target.Get());
+        char row[512]{};
+        int bytes=std::snprintf(row,sizeof(row),"%u,%u,%llu,%lu,%lu,%u",samples_,mode,
+            static_cast<unsigned long long>(ordinal),GetCurrentProcessId(),GetCurrentThreadId(),epoch);
+        for(const auto& q:desc){
+            if(bytes<=0||bytes>=static_cast<int>(sizeof(row)))break;
+            const int n=std::snprintf(row+bytes,sizeof(row)-bytes,",%u,%u,%u,%u",q.width,q.height,q.samples,q.format);
+            if(n<=0){bytes=-1;break;}
+            bytes+=n;
+        }
+        DWORD written=0;
+        if(bytes>0&&bytes<static_cast<int>(sizeof(row))-1){
+            row[bytes++]='\n';
+            if(WriteFile(views_,row,static_cast<DWORD>(bytes),&written,nullptr)&&written==static_cast<DWORD>(bytes))return;
+        }
+        CloseHandle(views_);views_=INVALID_HANDLE_VALUE;
     }
 public:
     static constexpr unsigned maxSamples=TxaaStackBudget::maxSamples,maxBinds=1000000;
@@ -72,6 +116,13 @@ public:
         constexpr char columns[]="gameplay_chain_present,pid,tid,chain_changes,shader_creations,known_txaa_creations,registry_dropped,selected_binds,other_binds,selected_draws,other_draws,examined_binds,matched_binds,checked_draws,mismatched_draws,stack_attempts,bind_budget_exhausted,context_conflict\n";
         DWORD written=0;
         if(!WriteFile(coverage_,columns,sizeof(columns)-1,&written,nullptr)||written!=sizeof(columns)-1){stop();return false;}
+        constexpr wchar_t viewsSuffix[]=L".txaa-views.csv";
+        if(n+std::size(viewsSuffix)>1024){stop();return false;}
+        std::wmemcpy(path+n,viewsSuffix,std::size(viewsSuffix));
+        views_=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(views_==INVALID_HANDLE_VALUE){stop();return false;}
+        constexpr char viewColumns[]="sample,mode,ordinal,pid,tid,chain_changes,t0_width,t0_height,t0_samples,t0_format,t1_width,t1_height,t1_samples,t1_format,t2_width,t2_height,t2_samples,t2_format,rtv0_width,rtv0_height,rtv0_samples,rtv0_format\n";
+        if(!WriteFile(views_,viewColumns,sizeof(viewColumns)-1,&written,nullptr)||written!=sizeof(viewColumns)-1){stop();return false;}
         return true;
     }
     bool coverageDue(unsigned epoch) noexcept {
@@ -106,10 +157,10 @@ public:
         if(!gameplay_.armed()||file_==INVALID_HANDLE_VALUE||samples_>=maxSamples||binds_>=maxBinds)return false;
         ++binds_;return true;
     }
-    void record(unsigned mode,std::uint64_t ordinal) noexcept {
+    void record(unsigned mode,std::uint64_t ordinal,ID3D11DeviceContext* c,unsigned epoch) noexcept {
         if(!gameplay_.armed()||file_==INVALID_HANDLE_VALUE||samples_>=maxSamples||mode>=12)return;
-        if(GetModuleHandleW(L"FC64.dll")!=engine_||GetModuleHandleW(L"GFSDK_TXAA.win64.dll")!=txaa_){closeStack();return;}
         if(!stackBudget_.take(mode))return;
+        if(GetModuleHandleW(L"FC64.dll")!=engine_||GetModuleHandleW(L"GFSDK_TXAA.win64.dll")!=txaa_){closeStack();return;}
         void* frames[24]{};
         const auto n=CaptureStackBackTrace(0,static_cast<DWORD>(std::size(frames)),frames,nullptr);
         ++samples_;
@@ -127,11 +178,13 @@ public:
             char row[160]{};
             const int bytes=std::snprintf(row,sizeof(row),"%u,%u,%llu,%lu,%lu,0,unknown,0\n",
                 samples_,mode,static_cast<unsigned long long>(ordinal),GetCurrentProcessId(),GetCurrentThreadId());
-            if(bytes>0&&bytes<static_cast<int>(sizeof(row)))write(row,static_cast<DWORD>(bytes));
+            if(bytes<=0||bytes>=static_cast<int>(sizeof(row))||!write(row,static_cast<DWORD>(bytes)))return;
         }
+        recordViews(c,mode,ordinal,epoch);
     }
     void stop() noexcept {
         closeStack();
+        if(views_!=INVALID_HANDLE_VALUE){CloseHandle(views_);views_=INVALID_HANDLE_VALUE;}
         if(coverage_!=INVALID_HANDLE_VALUE){CloseHandle(coverage_);coverage_=INVALID_HANDLE_VALUE;}
         engine_=txaa_=nullptr;gameplay_={};gameplayPath_[0]=L'\0';
     }

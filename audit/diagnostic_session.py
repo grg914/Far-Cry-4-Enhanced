@@ -8,7 +8,7 @@ import subprocess
 import sys
 import uuid
 import time
-from game_preflight import inventory, read_txaa_coverage, read_txaa_stack, read_startup_rvas, summarize_txaa_coverage
+from game_preflight import inventory, read_txaa_coverage, read_txaa_stack, read_startup_rvas, summarize_txaa_coverage, read_txaa_views, summarize_txaa_views
 
 NAMES = ("FC4Enhanced.dll", "FC4D3D11Bridge.dll", "d3d11.dll")
 RECEIPT = "FC4Enhanced-diagnostic-receipt.json"
@@ -101,7 +101,7 @@ def uninstall(folder):
     return {"removed":removed,"retained":retained}
 
 def trace_paths(output):
-    return [output.with_name(output.name+s) for s in (".guard.log",".bridge.log",".hooks.log",".shaders.csv",".compute.csv",".camera.csv",".active.json",".startup.csv",".txaa-stack.csv",".txaa-coverage.csv")]
+    return [output.with_name(output.name+s) for s in (".guard.log",".bridge.log",".hooks.log",".shaders.csv",".compute.csv",".camera.csv",".active.json",".startup.csv",".txaa-stack.csv",".txaa-coverage.csv",".txaa-views.csv")]
 
 def summary_for(output):
     return output.with_name(output.name+".session-summary.json")
@@ -131,6 +131,12 @@ def write_startup_summary(folder,output,result):
                 read_startup_rvas(startup) if startup.exists() else [])
         except (OSError,ValueError,UnicodeError) as exc:
             summary["coverage_error"]=str(exc)
+    views=output.with_name(output.name+".txaa-views.csv")
+    if views.exists():
+        try:
+            summary["txaa_views"]=summarize_txaa_views(read_txaa_views(views),read_txaa_stack(stack) if stack.exists() else [])
+        except (OSError,ValueError,UnicodeError) as exc:
+            summary["views_error"]=str(exc)
     exclusive_write(summary_for(output),(json.dumps(summary,indent=2)+"\n").encode("utf-8"))
     return summary
 

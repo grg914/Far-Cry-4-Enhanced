@@ -657,7 +657,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
         ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
         const bool matches=ps.Get()==txaaTraceBound;
         txaaCallTrace.checkedDraw(matches);
-        if(matches)txaaCallTrace.record(static_cast<unsigned>(txaaTraceMode),commandOrdinal);
+        if(matches)txaaCallTrace.record(static_cast<unsigned>(txaaTraceMode),commandOrdinal,c,chainChanges);
         txaaTraceBound=nullptr;txaaTraceMode=-1;
     }
     if(!observationEnabled)return;

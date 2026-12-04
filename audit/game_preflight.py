@@ -327,6 +327,65 @@ def read_txaa_stack(path):
         rows.append({"sample":sample,"mode":mode,"ordinal":ordinal,"pid":process,"tid":tid,"depth":depth,"module":module,"return_rva":rva})
     return rows
 
+TXAA_VIEW_SLOTS=("t0","t1","t2","rtv0")
+TXAA_VIEW_COLUMNS=("sample","mode","ordinal","pid","tid","chain_changes")+tuple(
+    slot+"_"+field for slot in TXAA_VIEW_SLOTS for field in ("width","height","samples","format"))
+
+def read_txaa_views(path):
+    """At most eight descriptor snapshots; absent and unsupported views are zeros."""
+    path=Path(path)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>8192:
+        raise ValueError("invalid TXAA views CSV")
+    with path.open(encoding="ascii",newline="") as file:raw=file.read(8193)
+    if len(raw)>8192:raise ValueError("oversized TXAA views CSV")
+    reader=csv.DictReader(raw.splitlines())
+    if reader.fieldnames!=list(TXAA_VIEW_COLUMNS):raise ValueError("invalid TXAA views header")
+    rows=[]
+    for row in reader:
+        if len(rows)>=8 or None in row or any(row[k] is None for k in TXAA_VIEW_COLUMNS):
+            raise ValueError("invalid TXAA view row")
+        r={k:int(row[k]) for k in TXAA_VIEW_COLUMNS}
+        if not (1<=r["sample"]<=8 and 0<=r["mode"]<12 and 0<r["ordinal"]<2**64
+                and 0<r["pid"]<2**32 and 0<r["tid"]<2**32 and 0<=r["chain_changes"]<=4):
+            raise ValueError("invalid TXAA view identity")
+        if rows and (r["sample"]<=rows[-1]["sample"] or r["ordinal"]<=rows[-1]["ordinal"] or
+                     r["chain_changes"]<rows[-1]["chain_changes"] or
+                     any(r[k]!=rows[-1][k] for k in ("pid","tid"))):
+            raise ValueError("inconsistent TXAA view order")
+        views={}
+        for slot in TXAA_VIEW_SLOTS:
+            q=[r.pop(slot+"_"+k) for k in ("width","height","samples","format")]
+            if q!=[0,0,0,0] and not (0<q[0]<=16384 and 0<q[1]<=16384 and 0<q[2]<=32 and 0<q[3]<2**32):
+                raise ValueError("invalid TXAA view descriptor")
+            views[slot]=q
+        r["views"]=views;rows.append(r)
+    return rows
+
+def summarize_txaa_views(rows,stack):
+    """Correlate snapshots with captured draw stacks, not texture provenance."""
+    by_sample={r["sample"]:r for r in stack}
+    candidates=[]
+    for row in rows:
+        prior=by_sample.get(row["sample"])
+        if prior is None or any(row[k]!=prior[k] for k in ("sample","mode","ordinal","pid","tid")):
+            raise ValueError("TXAA view/stack identity mismatch")
+        m=row["mode"];a,b,c,d=(row["views"][k] for k in TXAA_VIEW_SLOTS)
+        if m<4:finding="resource_free_shader"
+        elif m<8: finding="partial_input_shader"
+        elif (d[2]==1 and d[0]>0 and a[2]==(4 if m%2 else 2) and
+              all(q[:2]==d[:2] for q in (a,b,c)) and b[2]==c[2]==1):
+            finding="three_input_equal_extent_candidate"
+        else: finding="three_input_descriptor_contract_not_met"
+        candidates.append({"sample":row["sample"],"mode":m,"ordinal":row["ordinal"],
+                           "chain_changes":row["chain_changes"],"views":row["views"],"finding":finding})
+    return {"snapshot_count":len(rows),"stack_samples_without_snapshot":sorted(set(by_sample)-{r["sample"] for r in rows}),
+            "samples":candidates,"actual_access_verified":False,"resource_identity_verified":False,
+            "last_writer_verified":False,"primary_chain_verified":False,"abi_verified":False,
+            "activation_allowed":False,"limitations":["only PS SRV0-2 and RTV0 base 2D descriptors",
+                "zero means absent or unsupported","matching descriptors do not establish texture identity or content",
+                "mode roles inferred from static shader inventory, not actual access or final output",
+                "no GPU completion, temporal encoding or same-frame ownership proof"]}
+
 TXAA_COVERAGE_POINTS=(1,30,120,600,1800,3600,7200,14400)
 TXAA_COVERAGE_COLUMNS=("present","pid","tid","chain_changes","shader_creations","known_txaa_creations",
     "registry_dropped","selected_binds","other_binds","selected_draws","other_draws","examined_binds",
