@@ -12,7 +12,7 @@ import struct
 from game_preflight import resolve_linkage, REQUIRED, TXAA_NAME, TXAA_SHA
 
 AUDIT=pathlib.Path(__file__).resolve().parent
-SOURCES=('dunia-engine-sections-2026-12-04.json','dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
+SOURCES=('dunia-provenance-ci260.json','dunia-engine-sections-2026-12-04.json','dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
          'dunia-v055-focused.json','dunia-v053-focused.json',
          'dunia-v051-focused.json','dunia-v051-route-evidence.json',
          'dunia-v046-campaign.json','dunia-v044-capture.json',
@@ -202,6 +202,19 @@ def review(root=AUDIT):
     except (KeyError,TypeError,ValueError):
         scoped['caller_virtual_only']=status(None,'reported pinned disk section metadata only')
         scoped['unwind_candidates_without_code']=status(None,'reported unwind coverage only, no instruction mapping')
+    try:
+        capture=data['dunia-provenance-ci260.json']
+        rows=capture['coverage'];last=rows[-1]
+        if not rows or last['present']!=14400:raise ValueError('unexpected coverage prefix')
+        scoped['ci260_follow_coverage_complete']=status(last['chain_changes']>=capture['observed_chain_follow_events'],
+            'CI260 recorded diagnostic checkpoints only',recorded_changes=last['chain_changes'],
+            observed_follow_events=capture['observed_chain_follow_events'])
+        scoped['ci260_matching_bind_observed']=status(last['matched_binds']>0,
+            'CI260 recorded bind prefix only',known_creations=last['known_txaa_creations'],
+            examined_binds=last['examined_binds'],matched_binds=last['matched_binds'])
+    except (KeyError,TypeError,ValueError,IndexError):
+        scoped['ci260_follow_coverage_complete']=status(None,'CI260 recorded diagnostic checkpoints only')
+        scoped['ci260_matching_bind_observed']=status(None,'CI260 recorded bind prefix only')
     bands=get('dunia-v055-focused.json','spatial','visual_persistent_bands_user_reported')
     root_on=get('dunia-v055-focused.json','phase','requested','render','EnableSubResolution')
     scoped['root_subresolution_no_bands']=status(False if bands is True and root_on=='1' else None,'v0.55 user observation, not DLSS',source='dunia-v055-focused.json')

@@ -980,7 +980,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // A context conflict invalidates rendering work, not the observation of
     // an already-successful original Present. Retain bounded CPU-only
     // coverage on this thread so the conflict can actually be diagnosed.
-    if(chain==selectedChain.load()&&flags==0&&txaaCallTrace.coverageDue()){
+    if(chain==selectedChain.load()&&flags==0&&txaaCallTrace.coverageDue(chainChanges)){
         std::uint64_t known=0;unsigned dropped=0;
         {std::lock_guard<std::mutex> lock(mutex);for(auto n:txaaCreated)known+=n;dropped=txaaDropped;}
         txaaCallTrace.coverage(chainChanges,created.load(),known,dropped,

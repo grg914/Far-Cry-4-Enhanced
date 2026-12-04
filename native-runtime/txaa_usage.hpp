@@ -47,13 +47,15 @@ public:
     uint32_t draws(unsigned mode) const noexcept{return mode<N?draws_[mode]:0;}
 };
 using TxaaUsage=BindingUsage<12,100000>;
-// Eight snapshots at successful diagnostic-chain Presents, independent of
-// stack success. Counts are cumulative across diagnostic chain changes.
+// Eight snapshots per diagnostic chain epoch (at most five epochs).
+// Shader/bind/draw counters remain cumulative, not frame-local evidence.
 class TxaaCoverageSchedule {
     static constexpr std::array<unsigned,8> points{1,30,120,600,1800,3600,7200,14400};
-    unsigned presents_{},next_{};
+    unsigned presents_{},next_{},epoch_{};
 public:
-    bool tick() noexcept {
+    bool tick(unsigned epoch=0) noexcept {
+        if(epoch>4||epoch<epoch_)return false;
+        if(epoch!=epoch_){epoch_=epoch;presents_=next_=0;}
         if(next_==points.size())return false;
         ++presents_;
         if(presents_!=points[next_])return false;

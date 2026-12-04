@@ -60,12 +60,12 @@ public:
         std::wmemcpy(path+n,coverageSuffix,std::size(coverageSuffix));
         coverage_=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(coverage_==INVALID_HANDLE_VALUE){stop();return false;}
-        constexpr char columns[]="present,pid,tid,chain_changes,shader_creations,known_txaa_creations,registry_dropped,selected_binds,other_binds,selected_draws,other_draws,examined_binds,matched_binds,checked_draws,mismatched_draws,stack_attempts,bind_budget_exhausted,context_conflict\n";
+        constexpr char columns[]="chain_present,pid,tid,chain_changes,shader_creations,known_txaa_creations,registry_dropped,selected_binds,other_binds,selected_draws,other_draws,examined_binds,matched_binds,checked_draws,mismatched_draws,stack_attempts,bind_budget_exhausted,context_conflict\n";
         DWORD written=0;
         if(!WriteFile(coverage_,columns,sizeof(columns)-1,&written,nullptr)||written!=sizeof(columns)-1){stop();return false;}
         return true;
     }
-    bool coverageDue() noexcept {return coverage_!=INVALID_HANDLE_VALUE&&schedule_.tick();}
+    bool coverageDue(unsigned epoch) noexcept {return coverage_!=INVALID_HANDLE_VALUE&&schedule_.tick(epoch);}
     void matchedBind() noexcept {++matched_;}
     void checkedDraw(bool matches) noexcept {++checked_;if(!matches)++mismatches_;}
     void coverage(unsigned chainChanges,unsigned created,std::uint64_t txaaCreated,unsigned dropped,

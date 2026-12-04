@@ -20,5 +20,13 @@ int main(){
         if(expected)++snapshots;
     }
     if(snapshots!=8||coverage.presents()!=14400)return 9;
+    // Even after all eight startup checkpoints, following a replacement
+    // chain starts its own schedule; never revive an earlier epoch.
+    for(unsigned epoch=1;epoch<=4;++epoch){
+        if(!coverage.tick(epoch)||coverage.presents()!=1)return 10;
+        for(unsigned i=2;i<=30;++i)if(coverage.tick(epoch)!=(i==30))return 11;
+        if(coverage.tick(epoch-1))return 12;
+    }
+    if(coverage.tick(5))return 13;
     return 0;
 }

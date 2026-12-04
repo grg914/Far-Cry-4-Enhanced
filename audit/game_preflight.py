@@ -341,13 +341,20 @@ def read_txaa_coverage(path):
         raw=file.read(16385)
     if len(raw)>16384:raise ValueError("oversized TXAA coverage CSV")
     reader=csv.DictReader(raw.splitlines())
-    if reader.fieldnames!=list(TXAA_COVERAGE_COLUMNS):raise ValueError("invalid TXAA coverage header")
-    rows=[]
+    legacy=list(TXAA_COVERAGE_COLUMNS)
+    current=["chain_present",*legacy[1:]]
+    if reader.fieldnames not in (legacy,current):raise ValueError("invalid TXAA coverage header")
+    per_epoch=reader.fieldnames==current
+    columns=current if per_epoch else legacy
+    rows=[];next_point=0
     for row in reader:
-        if len(rows)>=len(TXAA_COVERAGE_POINTS) or None in row or any(row[k] is None for k in TXAA_COVERAGE_COLUMNS):
+        if len(rows)>=len(TXAA_COVERAGE_POINTS)*(5 if per_epoch else 1) or None in row or any(row[k] is None for k in columns):
             raise ValueError("invalid TXAA coverage row")
-        r={k:int(row[k]) for k in TXAA_COVERAGE_COLUMNS}
-        if (r["present"]!=TXAA_COVERAGE_POINTS[len(rows)] or
+        r={k:int(row[k]) for k in columns}
+        if per_epoch:
+            r["present"]=r.pop("chain_present")
+            if rows and r["chain_changes"]!=rows[-1]["chain_changes"]:next_point=0
+        if (next_point>=len(TXAA_COVERAGE_POINTS) or r["present"]!=TXAA_COVERAGE_POINTS[next_point] or
             not 0<r["pid"]<2**32 or not 0<r["tid"]<2**32 or
             any(not 0<=r[k]<2**32 for k in TXAA_COVERAGE_COLUMNS[3:]) or
             r["chain_changes"]>4 or r["bind_budget_exhausted"] not in (0,1) or r["context_conflict"] not in (0,1) or
@@ -360,7 +367,8 @@ def read_txaa_coverage(path):
         if rows and (any(r[k]!=rows[-1][k] for k in ("pid","tid")) or
                      any(r[k]<rows[-1][k] for k in TXAA_COVERAGE_COLUMNS[3:])):
             raise ValueError("inconsistent TXAA coverage counters")
-        rows.append(r)
+        r["present_scope"]="chain_epoch" if per_epoch else "session_prefix"
+        rows.append(r);next_point+=1
     return rows
 
 def summarize_txaa_coverage(rows,stack=None,observations=None):
@@ -381,6 +389,10 @@ def summarize_txaa_coverage(rows,stack=None,observations=None):
         raise ValueError("TXAA coverage log process mismatch")
     if any(x["tid"]!=r["tid"] for x in stack):
         raise ValueError("TXAA stack/coverage owner mismatch")
+    followed=sum(x.get("event")=="capture_followed" for x in observations)
+    result["observed_chain_follow_events"]=followed
+    if followed>r["chain_changes"]:
+        findings.append("chain_follow_not_covered_by_last_checkpoint")
     if r["context_conflict"]:findings.append("context_conflict_observed")
     if not r["shader_creations"]:findings.append("no_selected_device_shader_creation_observed")
     elif not r["known_txaa_creations"]:findings.append("no_exact_txaa_creation_observed")
