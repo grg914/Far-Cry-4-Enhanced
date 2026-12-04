@@ -86,6 +86,32 @@ class CameraAuditTests(unittest.TestCase):
         self.assertTrue(result["matches"][0]["leads"]["perspective_divide_instruction"])
         self.assertFalse(result["writer_identity_verified"])
         self.assertFalse(result["activation_allowed"])
+    def test_active_motion_partial_budgets(self):
+        import hashlib
+        from unittest.mock import Mock,patch
+        from camera_shader_audit import active_motion_audit
+        p=b"p"*32;v=b"v"*32;w=b"w"*32
+        ps,vs,ws=(hashlib.sha256(x).hexdigest() for x in (p,v,w))
+        def shader(raw):
+            sha=hashlib.sha256(raw).hexdigest()
+            return [{"sha256":sha,"stage":"pixel" if raw==p else "vertex",
+                     "file_offset":"0x0","size":32,"bindings":[] if raw==p else [
+                     {"name":"CViewportShaderParameterProvider","type":0,"slot":0,"count":1}]}]
+        def reflect(raw,key):
+            if raw==w:raise ValueError("bad reflection")
+            return [{"buffer":"CViewportShaderParameterProvider","slot":0,"buffer_bytes":928,
+                     "matrices":[{"name":"_ViewRotProjectionMatrix","offset":704,"storage":"columns","used":True}]}]
+        with patch("camera_shader_audit.inspector.inspect",side_effect=shader),patch("camera_shader_audit.inspect_resource",side_effect=reflect):
+            result=active_motion_audit([("bad",w),("vertex",v),("pixel",p)],{ps:{"draws":1}},
+                Mock(return_value="ps_4_0\ndcl_output o0.xy\nret\n"),vertex_limit=0,assembly_limit=0)
+        self.assertEqual(result["vertex_reflection_error_count"],1)
+        self.assertEqual(result["vertex_candidates_omitted"],1)
+        self.assertFalse(result["vertex_inventory_complete"])
+        self.assertFalse(result["pixel_assembly_complete"])
+        self.assertEqual(result["matches"][0]["status"],"assembly_budget_exceeded")
+        self.assertEqual(result["matches"][0]["leads"]["two_channel_targets"],[0])
+        self.assertIsNone(result["matches"][0]["assembly"])
+        self.assertFalse(result["activation_allowed"])
     def test_active_report_zip_and_duplicate(self):
         import json,tempfile,zipfile
         from pathlib import Path

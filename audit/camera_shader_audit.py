@@ -486,11 +486,14 @@ def pixel_assembly_leads(assembly):
             "position_input":position,"wide_interpolants":sorted(set(interpolants)),
             "perspective_divide_instruction":any(re.match(r"(?:rcp|div)(?:_sat)?\s",s) for s in lines)}
 
-def active_motion_audit(resources, active, disassemble=disassemble_windows):
+def active_motion_audit(resources, active, disassemble=disassemble_windows, *, vertex_limit=4096, assembly_limit=24*1024*1024):
     """One archive pass, private PS assembly for every exact active match.
     Record static camera layout candidates separately; no inferred active VS.
     """
+    if not 0<=vertex_limit<=4096 or not 0<=assembly_limit<=24*1024*1024:
+        raise ValueError("invalid audit budgets")
     matches={};vertices={};scanned=0;assembly_bytes=0
+    vertex_seen=set();vertex_errors=[];vertex_error_count=0;vertex_omitted=0
     for key,data in resources:
         scanned+=1
         for sh in inspector.inspect(data):
@@ -516,32 +519,49 @@ def active_motion_audit(resources, active, disassemble=disassemble_windows):
                     status="ready"
                 except (OSError,ValueError):
                     asm=None;status="disassembly_failed"
+                leads=pixel_assembly_leads(asm) if asm else None
                 if asm is not None:
-                    assembly_bytes+=len(asm.encode("utf-8"))
-                    if assembly_bytes>24*1024*1024:raise ValueError("private assembly output limit")
+                    length=len(asm.encode("utf-8"))
+                    if assembly_bytes+length>assembly_limit:
+                        asm=None;status="assembly_budget_exceeded"
+                    else:assembly_bytes+=length
                 matches[sha]={"sha256":sha,"resource":key,"bytes":size,**active[sha],
                               "matching_occurrences":1,"bindings":sh["bindings"],
-                              "status":status,"leads":pixel_assembly_leads(asm) if asm else None,
+                              "status":status,"leads":leads,
                               "assembly":asm}
-            if vertex and sha not in vertices:
-                for row in inspect_resource(blob,key):
+            if vertex and sha not in vertex_seen:
+                if len(vertex_seen)>=MAX_ROWS:raise ValueError("vertex inspection identity limit")
+                vertex_seen.add(sha)
+                try:
+                    rows=list(inspect_resource(blob,key))
+                except (ValueError,struct.error) as exc:
+                    vertex_error_count+=1
+                    if len(vertex_errors)<64:vertex_errors.append({"sha256":sha,"resource":key,"error":type(exc).__name__})
+                    continue
+                for row in rows:
                     if row["buffer"]!="CViewportShaderParameterProvider" or row["slot"]!=0 or row["buffer_bytes"]!=928:continue
                     matrices={m["name"]:m for m in row["matrices"]}
                     curr=matrices.get("_ViewRotProjectionMatrix")
                     prev=matrices.get("_ViewRotProjectionMatrix_Previous")
                     if not curr or curr["offset"]!=704 or curr["storage"]!="columns" or not curr["used"]:continue
+                    if len(vertices)>=vertex_limit:
+                        vertex_omitted+=1;break
                     vertices[sha]={"sha256":sha,"resource":key,"bytes":size,
                                    "current_offset":704,"current_used":True,
                                    "previous_exact_layout_used":bool(prev and prev["offset"]==768 and
                                        prev["storage"]=="columns" and prev["used"]),
                                    "runtime_usage_verified":False}
-                    if len(vertices)>4096:raise ValueError("static vertex candidate limit")
+                    break
     return {"schema":1,"scope":"private_active_pixel_and_static_vertex_candidates",
             "private_original_disassembly":True,"resources_scanned":scanned,
             "active_pixel_count":len(active),"matched_active_pixels":len(matches),
             "unmatched_active_pixels":sorted(set(active)-set(matches)),
             "matches":sorted(matches.values(),key=lambda x:(-x["draws"],x["sha256"])),
             "static_vertex_layout_candidates":sorted(vertices.values(),key=lambda x:x["sha256"]),
+            "vertex_identities_inspected":len(vertex_seen),"vertex_reflection_error_count":vertex_error_count,
+            "vertex_reflection_error_examples":vertex_errors,"vertex_candidates_omitted":vertex_omitted,
+            "vertex_inventory_complete":vertex_error_count==0 and vertex_omitted==0,
+            "pixel_assembly_complete":len(matches)==len(active) and all(x["status"]=="ready" for x in matches.values()),
             "writer_identity_verified":False,"all_geometry_verified":False,"activation_allowed":False}
 
 def main():
