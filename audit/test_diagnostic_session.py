@@ -1,10 +1,11 @@
 import hashlib
 import json
 import tempfile
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
-from diagnostic_session import NAMES, RECEIPT, install, uninstall, trigger, marker_for, guided, read_fps_setting, read_fps_mode, focused_environment, txaa_marker_for
+from diagnostic_session import NAMES, RECEIPT, install, uninstall, trigger, marker_for, guided, read_fps_setting, read_fps_mode, focused_environment, txaa_marker_for, require_closed
 
 class TestSession(unittest.TestCase):
     def setUp(self):
@@ -174,7 +175,7 @@ class TestSession(unittest.TestCase):
         self.assertEqual(result["cleanup"],"complete")
         self.assertTrue(marker_for(output).is_file())
         start.assert_called_once_with(self.bin,output,10,True,True)
-        self.assertEqual(closed.call_count,2)
+        self.assertEqual(closed.call_count,3)
         remove.assert_called_once_with(self.bin)
     @patch("diagnostic_session.require_closed")
     @patch("diagnostic_session.uninstall")
@@ -187,6 +188,40 @@ class TestSession(unittest.TestCase):
         self.assertEqual(result["cleanup"],"not_attempted")
         self.assertFalse(result["log_inventory_final"])
         remove.assert_not_called()
+    @patch("diagnostic_session.subprocess.run")
+    def test_require_closed_valid_inventory(self, run):
+        run.return_value=subprocess.CompletedProcess([],0,
+            '"System Idle Process","0","Services","0","8 K"\n"explorer.exe","123","Console","1","100 K"\n',"")
+        require_closed()
+        self.assertEqual(run.call_args.kwargs["timeout"],20)
+        for name in ("FarCry4.EXE","farcry4_d3d11.exe","ige_wpf64.exe"):
+            run.return_value.stdout=f'"{name}","124","Console","1","100 K"\n'
+            with self.subTest(name=name),self.assertRaisesRegex(ValueError,"close Far Cry 4"):
+                require_closed()
+
+    @patch("diagnostic_session.subprocess.run")
+    def test_require_closed_rejects_unreliable_inventory(self, run):
+        for stdout,stderr in (("", ""),("INFO: no tasks",""),
+                             ('"unterminated',""),('"explorer.exe","123"',""),
+                             ('"explorer.exe","?","Console","1","100 K"',""),
+                             ('"explorer.exe","123","Console","1","100 K"',"error")):
+            run.return_value=subprocess.CompletedProcess([],0,stdout,stderr)
+            with self.subTest(stdout=stdout,stderr=stderr),self.assertRaisesRegex(ValueError,"cannot verify"):
+                require_closed()
+        for exc in (OSError("missing tasklist"),subprocess.TimeoutExpired("tasklist",20),
+                    subprocess.CalledProcessError(1,"tasklist")):
+            run.side_effect=exc
+            with self.assertRaisesRegex(ValueError,"cannot verify"):
+                require_closed()
+
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.install")
+    def test_guided_rechecks_after_consent(self, setup, closed):
+        closed.side_effect=[None,ValueError("cannot verify")]
+        with self.assertRaisesRegex(ValueError,"cannot verify"):
+            guided(self.bin,self.kit,self.bin/"out.json",10,ask=lambda _: "y")
+        setup.assert_not_called()
+
     def test_preflight(self):
         with self.assertRaises(ValueError): install(self.bin,self.kit,lambda _:{"static_checks_pass":False})
         self.assertFalse((self.bin/RECEIPT).exists())

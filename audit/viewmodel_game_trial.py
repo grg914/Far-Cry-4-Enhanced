@@ -47,6 +47,9 @@ def replace_one(data,n,src,old,new):
         dest=pathlib.Path(tmp)/'resource.tmp'
         copy_verified(src,dest,new)
         if digest(data/n)!=old:raise ValueError('Archive changed before replace: '+n)
+        # The copy and hashes may take a long time on real archives.
+        # Recheck immediately before each replacement, including recovery.
+        require_closed()
         os.replace(dest,data/n)
     if digest(data/n)!=new:raise ValueError('Replacement verification failed: '+n)
 

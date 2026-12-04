@@ -246,12 +246,24 @@ def launch(folder, output, frames, constants, manual=False, delay=0):
             "note":"Initial process exit is not necessarily game exit. Close all game/launcher processes before uninstall."}
 
 def require_closed():
-    # Read-only process inventory. Fail closed if tasklist cannot be queried.
+    # A successful exit alone is not a valid process inventory. Tasklist
+    # can also return informational text, malformed output or no rows.
     import csv
-    result=subprocess.run(["tasklist","/FO","CSV","/NH"],capture_output=True,text=True,check=True)
-    for row in csv.reader(result.stdout.splitlines()):
-        if row and row[0].casefold() in {"farcry4.exe","farcry4_d3d11.exe","ige_wpf64.exe"}:
-            raise ValueError("close Far Cry 4 and its editor first")
+    try:
+        result=subprocess.run(["tasklist","/FO","CSV","/NH"],capture_output=True,text=True,
+                              check=True,timeout=20)
+        if result.stderr.strip():
+            raise ValueError("process inventory reported an error")
+        rows=list(csv.reader(result.stdout.splitlines(),strict=True))
+        if not rows or any(len(row)!=5 or not row[0].strip() or
+                           not row[1].isascii() or not row[1].isdigit() or
+                           not row[3].isascii() or not row[3].isdigit()
+                           for row in rows):
+            raise ValueError("invalid process inventory")
+    except (OSError,subprocess.SubprocessError,UnicodeError,csv.Error,ValueError) as exc:
+        raise ValueError("cannot verify that Far Cry 4 is closed; no file modification allowed") from exc
+    if any(row[0].strip().casefold() in {"farcry4.exe","farcry4_d3d11.exe","ige_wpf64.exe"} for row in rows):
+        raise ValueError("close Far Cry 4 and its editor first")
 
 def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, startup_identity=False, txaa_provenance=False):
     """One interactive session. Never remove DLLs without explicit confirmation."""
@@ -267,6 +279,7 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
     require_closed()
     if ask("Experimental offline single-player diagnostic only. Install three temporary DLLs? [y/N] ").strip().lower()!="y":
         return {"cancelled":True}
+    require_closed()
     install(folder,kit)
     print("Diagnostic installed. Recovery: diagnostic_session.py uninstall with --confirm-experimental.",flush=True)
     result={"report":str(output),"cleanup":"not_attempted"}

@@ -4,6 +4,23 @@ from unittest.mock import patch
 import viewmodel_game_trial as t
 
 class TrialRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        # These fixtures use synthetic files on both Linux and Windows.
+        self.closed=patch.object(t,'require_closed')
+        self.check_closed=self.closed.start()
+        self.addCleanup(self.closed.stop)
+
+    def test_replace_refuses_if_game_started_during_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);data=root/'data_win32';data.mkdir()
+            n=t.NAMES[0];target=data/n;target.write_bytes(b'original')
+            source=root/'trial';source.write_bytes(b'trial')
+            self.check_closed.side_effect=ValueError('close Far Cry 4')
+            with self.assertRaisesRegex(ValueError,'close Far Cry 4'):
+                t.replace_one(data,n,source,t.digest(target),t.digest(source))
+            self.assertEqual(target.read_bytes(),b'original')
+            self.assertEqual(list(data.iterdir()),[target])
+
     def test_recover_partial_and_refuse_foreign(self):
         sha=lambda x:hashlib.sha256(x).hexdigest()
         with tempfile.TemporaryDirectory() as tmp:
