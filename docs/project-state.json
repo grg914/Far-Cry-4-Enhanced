@@ -1,0 +1,447 @@
+{
+  "schema": 1,
+  "as_of": "2026-12-04",
+  "source_commit": "9f743e09f1f7700e43f6af8911c1d180bcf3335c",
+  "verified_ci": {
+    "number": 229,
+    "run": 47233600690,
+    "jobs": "5/5"
+  },
+  "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
+  "closed_campaigns": [
+    {
+      "id": "RTX_GENERIC",
+      "evidence": "audit/rtx-hardware-validation.json",
+      "result": "4 modes Quality K/Balanced K/Performance M/DLAA K; 64 évaluations, 56 publications, 8 fallbacks sur builds différents; pas jeu ni preset attesté indépendamment.",
+      "status": "closed_with_scope"
+    },
+    {
+      "id": "NATIVE_4K_PUBLICATION",
+      "evidence": "audit/dunia-publication-ci220.json",
+      "result": "3 triplets, VS exacts, viewport 0 par défaut, resolve FP16 amont 71 ordres avant compose, resolve BGRA8 distinct. Pas couverture ni dernier écrivain réel.",
+      "status": "closed_with_scope"
+    },
+    {
+      "id": "BANDS_V055",
+      "evidence": "audit/dunia-v055-focused.json",
+      "result": "Bandes persistantes; root subresolution quarantined. Pas de répétition identique.",
+      "status": "closed_with_scope"
+    },
+    {
+      "id": "TEMPORAL_ROUTE",
+      "evidence": "audit/dunia-v051-route-evidence.json",
+      "result": "Bindings observés, pas sémantique temporelle; pas nouveau relevé identique de formats.",
+      "status": "closed_with_scope"
+    },
+    {
+      "id": "SHADER_ASSEMBLY",
+      "evidence": "audit/dunia-publication-semantics.json",
+      "result": "Sémantique producteur/post-FX et blit.",
+      "status": "closed_with_scope"
+    },
+    {
+      "id": "MSAA_ASSEMBLY",
+      "evidence": "audit/dunia-native-msaa-semantics.json",
+      "result": "Moyenne de deux samples; digest seul insuffisant.",
+      "status": "closed_with_scope"
+    },
+    {
+      "id": "FEU_SOURCE",
+      "evidence": "audit/feu-original-menu-evidence.json",
+      "result": "20 records vérifiés; classes, dispatch script et append exact. Pas ABI.",
+      "status": "closed_with_scope"
+    },
+    {
+      "id": "FEU_WIDGETS",
+      "evidence": "audit/feu-widget-library-evidence.json",
+      "result": "8 records originaux, widget/selector.",
+      "status": "closed_with_scope"
+    },
+    {
+      "id": "RECEIVER_SCAN",
+      "evidence": "audit/native-ui-receiver-original-evidence.json",
+      "result": "Scan complet file-backed fermé, pas de receiver vérifié.",
+      "status": "closed_with_scope"
+    },
+    {
+      "id": "NAVIGATION_LUA",
+      "evidence": "audit/native-navigation-fov-evidence.json",
+      "result": "Navigation et scan common Lua clos; CAPI candidat.",
+      "status": "closed_with_scope"
+    },
+    {
+      "id": "AVM1_FIXTURE",
+      "evidence": "audit/avm1-compile-evidence.json",
+      "result": "Compilation et VM isolée; pas Scaleform réel.",
+      "status": "closed_with_scope"
+    }
+  ],
+  "dependency_nodes": [
+    {
+      "id": "primary_chain",
+      "requires": [],
+      "status": "blocked",
+      "criterion": "Sélection effective du périphérique et de la chaîne principale avant premier usage; transfert thread quiescent. CI225/226 ne prouvent que le cycle contrôlé."
+    },
+    {
+      "id": "native_menu",
+      "requires": [],
+      "status": "blocked",
+      "criterion": "Récepteur/enregistrement Scaleform, navigation DataOptions et propriété des callbacks dans menu principal ET pause. Pas de nouveau scan de chaînes."
+    },
+    {
+      "id": "profile_transaction",
+      "requires": [],
+      "status": "backend_verified",
+      "criterion": "Édition XML ciblée, sauvegarde, restauration et CI227. Acceptation moteur à prouver."
+    },
+    {
+      "id": "temporal_contract",
+      "requires": [
+        "primary_chain"
+      ],
+      "status": "blocked",
+      "criterion": "Source FP16 pré-tone mapping, vrai dernier écrivain, jitter/raster, mouvement, profondeur, exposition, même image; aucune inférence sur format/hash seul."
+    },
+    {
+      "id": "resolution_geometry",
+      "requires": [
+        "primary_chain",
+        "temporal_contract"
+      ],
+      "status": "blocked",
+      "criterion": "Taille native HUD/post-FX, dimensions internes; DLAA d'abord, SR après explication des bandes et preuve de contrôle interne."
+    },
+    {
+      "id": "postfx_route",
+      "requires": [
+        "primary_chain",
+        "temporal_contract"
+      ],
+      "status": "blocked",
+      "criterion": "CI220 distingue resolve FP16 amont et BGRA8 final; couverture, auxiliaires, provenance t0 et submission à vérifier. Préserver MRT MSAA."
+    },
+    {
+      "id": "reflex_timing",
+      "requires": [
+        "primary_chain"
+      ],
+      "status": "blocked",
+      "criterion": "Vrais marqueurs simulation/input/rendu/Present, token, métrique valide."
+    },
+    {
+      "id": "hdr_contract",
+      "requires": [
+        "primary_chain",
+        "postfx_route"
+      ],
+      "status": "blocked",
+      "criterion": "Contrat colorimétrie, exposition et espace d'affichage indépendants."
+    },
+    {
+      "id": "camera_contract",
+      "requires": [],
+      "status": "blocked",
+      "criterion": "Setters réellement appelables, script-thread, unités, ADS/vehicle; facteur XML indépendant."
+    },
+    {
+      "id": "asset_conflicts",
+      "requires": [],
+      "status": "partial",
+      "criterion": "Provenance locale, collisions, précédence et rebuild réversible."
+    },
+    {
+      "id": "scene_sampler",
+      "requires": [
+        "primary_chain",
+        "temporal_contract"
+      ],
+      "status": "blocked",
+      "criterion": "Matériau opaque, SRV/sampler/LOD implicite exacts, exclure HUD/post-FX. AF16x et biais mip SDK conditionnels."
+    },
+    {
+      "id": "msaa_removal",
+      "requires": [
+        "postfx_route",
+        "resolution_geometry"
+      ],
+      "status": "blocked",
+      "criterion": "Après reconstruction réelle, rôles et lecteurs vérifiés; suppression primaire sélective, secondaire préservé."
+    },
+    {
+      "id": "release",
+      "requires": [
+        "native_menu",
+        "primary_chain",
+        "temporal_contract",
+        "resolution_geometry",
+        "postfx_route",
+        "reflex_timing",
+        "hdr_contract",
+        "camera_contract",
+        "asset_conflicts",
+        "scene_sampler",
+        "msaa_removal",
+        "profile_transaction"
+      ],
+      "status": "blocked",
+      "criterion": "Validation en jeu, menu principal/pause, persistance, installation privée réversible, aucun contrôle inerte."
+    }
+  ],
+  "settings_groups": [
+    {
+      "name": "Affichage et FPS",
+      "keys": [
+        "fps_overlay"
+      ],
+      "status": "FPS observé en jeu; liaison menu absente",
+      "depends": [
+        "primary_chain",
+        "native_menu"
+      ],
+      "rules": "Off/FPS uniquement opérationnels côté backend. on = frametime diagnostic, jamais latence. FPS + latence nécessite Reflex et mesure PC réelle.",
+      "acceptance": "Vérifier menu principal/pause, persistance, coin supérieur gauche, sans hooks de diagnostic."
+    },
+    {
+      "name": "Reconstruction",
+      "keys": [
+        "upscaler"
+      ],
+      "status": "4 modes RTX synthétiques validés, pas Dunia",
+      "depends": [
+        "primary_chain",
+        "temporal_contract",
+        "resolution_geometry",
+        "postfx_route",
+        "native_menu"
+      ],
+      "rules": "Exclusivité AA primaire; DLAA à résolution native; SR à taille SDK optimale. quality_m expérimental non validé matériellement. Conserver MSAA secondaire au début; root subresolution quarantined.",
+      "acceptance": "DLAA réel d'abord, puis SR sans bandes, HUD natif, mouvements, reset, repli natif et FPS comparables."
+    },
+    {
+      "name": "Latence",
+      "keys": [
+        "reflex"
+      ],
+      "status": "Backend contrôlé",
+      "depends": [
+        "primary_chain",
+        "reflex_timing",
+        "native_menu"
+      ],
+      "rules": "Off/On/Boost; conserver file GPU; vrais marqueurs et frame token. Pas de sommeil injecté au Present ni latence fabriquée.",
+      "acceptance": "Vérification marqueurs, support réel, HUD de validation, mesure de latence distincte."
+    },
+    {
+      "name": "HDR",
+      "keys": [
+        "hdr",
+        "peak_nits",
+        "paper_white",
+        "ui_white"
+      ],
+      "status": "Backend contrôlé",
+      "depends": [
+        "primary_chain",
+        "hdr_contract",
+        "native_menu"
+      ],
+      "rules": "Paramètres de luminance actifs uniquement HDR on; Natural SDR incompatible; vérifier espace colorimétrique et exposition.",
+      "acceptance": "Sortie HDR effective, niveaux blancs, retour SDR et HUD sans double transfert."
+    },
+    {
+      "name": "Qualité graphique",
+      "keys": [
+        "quality_preset",
+        "lighting_quality",
+        "geometry_quality",
+        "terrain_quality",
+        "vegetation_quality",
+        "water_quality",
+        "environment_quality",
+        "postfx_quality",
+        "texture",
+        "alpha_to_coverage",
+        "mip0"
+      ],
+      "status": "Backend profil hors jeu",
+      "depends": [
+        "profile_transaction",
+        "native_menu"
+      ],
+      "rules": "Choix individuel prioritaire sur preset. Preserve = ne pas écrire. Ultra actuel = valeurs stock, pas LOD supérieur prouvé. AlphaToCoverage 1/2 incompatible avec demande temporelle sous politique actuelle. Mip0 reduced peut réduire le détail.",
+      "acceptance": "Lecture par moteur, effet visuel, préservation profil, redémarrage explicite."
+    },
+    {
+      "name": "Performance",
+      "keys": [
+        "gpu_buffered_frames",
+        "motion_blur",
+        "tree_tessellation"
+      ],
+      "status": "Backend profil hors jeu",
+      "depends": [
+        "profile_transaction",
+        "native_menu"
+      ],
+      "rules": "File 0..3 incompatible avec demande Reflex. Aucun abaissement automatique de qualité. Flou et tessellation indépendants.",
+      "acceptance": "Lecture moteur et mesure comparative isolée."
+    },
+    {
+      "name": "Caméra",
+      "keys": [
+        "fov_mode",
+        "fov_scale_pct",
+        "viewmodel_fov",
+        "action_fov"
+      ],
+      "status": "Mixte: profil, candidat Lua, package; action pending",
+      "depends": [
+        "profile_transaction",
+        "camera_contract",
+        "native_menu"
+      ],
+      "rules": "Facteur FOV actif uniquement en mode custom, 100..175% ≠ degrés. Arme indépendante; véhicule/actions non implémentés. Pas de patch binaire spéculatif.",
+      "acceptance": "FOV monde/arme/actions et comportement ADS/cutscene, persistance et restauration."
+    },
+    {
+      "name": "Commandes",
+      "keys": [
+        "ads_mode",
+        "ads_scale_pct"
+      ],
+      "status": "Demande seule",
+      "depends": [
+        "camera_contract",
+        "native_menu"
+      ],
+      "rules": "Multiplicateur ADS actif uniquement custom. Ne pas coupler FOV et sensibilité sans convention vérifiée.",
+      "acceptance": "Effet ADS réel et restauration sans changer hip-fire."
+    },
+    {
+      "name": "Post-traitement SDR",
+      "keys": [
+        "natural",
+        "sharpness_pct",
+        "saturation_pct"
+      ],
+      "status": "Staging hors jeu",
+      "depends": [
+        "postfx_route",
+        "native_menu"
+      ],
+      "rules": "Netteté et saturation actives uniquement Natural on; Natural incompatible HDR et DLSS/DLAA selon politique actuelle.",
+      "acceptance": "Ordre post-FX, HUD, effets réels et intégration réversible si retenu."
+    },
+    {
+      "name": "Modules",
+      "keys": [
+        "improved_graphics",
+        "weapons",
+        "blood",
+        "e3_lighting",
+        "vibrant_water",
+        "dof_remover"
+      ],
+      "status": "Rebuild hors jeu",
+      "depends": [
+        "asset_conflicts",
+        "native_menu"
+      ],
+      "rules": "Pas de changement d'archive à chaud; conflits de clés et précédence, sauvegarde. DOF distinct du motion blur; compatibilité temporelle à vérifier.",
+      "acceptance": "Rebuild privé réversible, redémarrage, effets réels sans collision."
+    }
+  ],
+  "unmapped_features": [
+    {
+      "id": "anisotropy_16x",
+      "requires": [
+        "scene_sampler",
+        "native_menu"
+      ],
+      "status": "backend contrôlé, pas clé schema"
+    },
+    {
+      "id": "primary_msaa_removal",
+      "requires": [
+        "msaa_removal"
+      ],
+      "status": "pas de toggle avant preuve"
+    },
+    {
+      "id": "beyond_stock_lod",
+      "requires": [
+        "asset_conflicts"
+      ],
+      "status": "non prouvé par preset Ultra"
+    },
+    {
+      "id": "private_installer",
+      "requires": [
+        "release"
+      ],
+      "status": "pending"
+    }
+  ],
+  "existing_conflicts": [
+    {
+      "when": {
+        "hdr": [
+          "scrgb"
+        ]
+      },
+      "reject": {
+        "natural": [
+          "on"
+        ]
+      }
+    },
+    {
+      "when": {
+        "upscaler": [
+          "quality_k",
+          "quality_m",
+          "balanced_k",
+          "performance_m",
+          "dlaa_k"
+        ]
+      },
+      "reject": {
+        "natural": [
+          "on"
+        ],
+        "alpha_to_coverage": [
+          "1",
+          "2"
+        ]
+      }
+    },
+    {
+      "when": {
+        "reflex": [
+          "on",
+          "on_boost"
+        ]
+      },
+      "reject": {
+        "gpu_buffered_frames": [
+          "0",
+          "1",
+          "2",
+          "3"
+        ]
+      }
+    }
+  ],
+  "work_order": [
+    "A: deux axes indépendants: récepteur natif + sélection réelle device/chain. FPS menu dès preuve de ces deux prérequis.",
+    "B: provenance et contrat temporel réel, post-FX et géométrie. Utiliser CI220 et preuves précédentes; préciser la donnée discriminante manquante.",
+    "C: DLAA à taille native en jeu, puis SR après explication des bandes et maîtrise de la taille interne; conserver AA natif jusqu'au raccordement vérifié et préserver MSAA secondaire.",
+    "D: suppression MSAA sélective, AF16x et biais mip seulement après route démontrée.",
+    "E: en parallèle, profils/caméra/Reflex/HDR/modules selon leurs propres dépendances. Vérifier effets réels.",
+    "F: tests d'interactions et persistance native, performance comparable, installateur privé réversible."
+  ],
+  "reopen_policy": "Réouvrir uniquement si régression concrète, contrat affecté modifié ou preuve nouvelle discriminante. Expliquer différence avec campagne close et critère de réussite. CI automatique normale autorisée; pas de répétition manuelle équivalente.",
+  "user_test_policy": "Nouveau test utilisateur seulement si preuve de jeu réellement indispensable et non disponible; regrouper observations compatibles, indiquer ce qui est nouveau, comparer à la référence, prévoir restauration. Ne jamais demander un nouveau smoke générique RTX.",
+  "safety": "Offline solo, aucune activation non prouvée, aucune modification propriétaire distribuée, aucune auto-installation. Cleanup diagnostic non confirmé. Ne pas promettre du travail en arrière-plan."
+}

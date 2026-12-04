@@ -1,0 +1,136 @@
+# Dépendances et validation — 2026-12-04
+
+Le registre machine-readable [project-state.json](project-state.json) couvre les 36 clés de settings/schema.json exactement une fois. Il documente également quatre exigences non couvertes par une clé. Il ne change ni le schéma ni le comportement du jeu. Les conflits existants sont imposés par stage.py; les dépendances d'affichage conditionnel sont des règles du futur menu, pas encore implémentées.
+
+## Ordre logique
+
+- A: deux axes indépendants: récepteur natif + sélection réelle device/chain. FPS menu dès preuve de ces deux prérequis.
+- B: provenance et contrat temporel réel, post-FX et géométrie. Utiliser CI220 et preuves précédentes; préciser la donnée discriminante manquante.
+- C: DLAA à taille native en jeu, puis SR après explication des bandes et maîtrise de la taille interne; conserver AA natif jusqu'au raccordement vérifié et préserver MSAA secondaire.
+- D: suppression MSAA sélective, AF16x et biais mip seulement après route démontrée.
+- E: en parallèle, profils/caméra/Reflex/HDR/modules selon leurs propres dépendances. Vérifier effets réels.
+- F: tests d'interactions et persistance native, performance comparable, installateur privé réversible.
+
+## Options
+
+### Affichage et FPS
+
+Clés : `fps_overlay`.
+
+État : FPS observé en jeu; liaison menu absente. Dépendances : primary_chain, native_menu.
+
+Règles : Off/FPS uniquement opérationnels côté backend. on = frametime diagnostic, jamais latence. FPS + latence nécessite Reflex et mesure PC réelle.
+
+Acceptation : Vérifier menu principal/pause, persistance, coin supérieur gauche, sans hooks de diagnostic.
+
+### Reconstruction
+
+Clés : `upscaler`.
+
+État : 4 modes RTX synthétiques validés, pas Dunia. Dépendances : primary_chain, temporal_contract, resolution_geometry, postfx_route, native_menu.
+
+Règles : Exclusivité AA primaire; DLAA à résolution native; SR à taille SDK optimale. quality_m expérimental non validé matériellement. Conserver MSAA secondaire au début; root subresolution quarantined.
+
+Acceptation : DLAA réel d'abord, puis SR sans bandes, HUD natif, mouvements, reset, repli natif et FPS comparables.
+
+### Latence
+
+Clés : `reflex`.
+
+État : Backend contrôlé. Dépendances : primary_chain, reflex_timing, native_menu.
+
+Règles : Off/On/Boost; conserver file GPU; vrais marqueurs et frame token. Pas de sommeil injecté au Present ni latence fabriquée.
+
+Acceptation : Vérification marqueurs, support réel, HUD de validation, mesure de latence distincte.
+
+### HDR
+
+Clés : `hdr`, `peak_nits`, `paper_white`, `ui_white`.
+
+État : Backend contrôlé. Dépendances : primary_chain, hdr_contract, native_menu.
+
+Règles : Paramètres de luminance actifs uniquement HDR on; Natural SDR incompatible; vérifier espace colorimétrique et exposition.
+
+Acceptation : Sortie HDR effective, niveaux blancs, retour SDR et HUD sans double transfert.
+
+### Qualité graphique
+
+Clés : `quality_preset`, `lighting_quality`, `geometry_quality`, `terrain_quality`, `vegetation_quality`, `water_quality`, `environment_quality`, `postfx_quality`, `texture`, `alpha_to_coverage`, `mip0`.
+
+État : Backend profil hors jeu. Dépendances : profile_transaction, native_menu.
+
+Règles : Choix individuel prioritaire sur preset. Preserve = ne pas écrire. Ultra actuel = valeurs stock, pas LOD supérieur prouvé. AlphaToCoverage 1/2 incompatible avec demande temporelle sous politique actuelle. Mip0 reduced peut réduire le détail.
+
+Acceptation : Lecture par moteur, effet visuel, préservation profil, redémarrage explicite.
+
+### Performance
+
+Clés : `gpu_buffered_frames`, `motion_blur`, `tree_tessellation`.
+
+État : Backend profil hors jeu. Dépendances : profile_transaction, native_menu.
+
+Règles : File 0..3 incompatible avec demande Reflex. Aucun abaissement automatique de qualité. Flou et tessellation indépendants.
+
+Acceptation : Lecture moteur et mesure comparative isolée.
+
+### Caméra
+
+Clés : `fov_mode`, `fov_scale_pct`, `viewmodel_fov`, `action_fov`.
+
+État : Mixte: profil, candidat Lua, package; action pending. Dépendances : profile_transaction, camera_contract, native_menu.
+
+Règles : Facteur FOV actif uniquement en mode custom, 100..175% ≠ degrés. Arme indépendante; véhicule/actions non implémentés. Pas de patch binaire spéculatif.
+
+Acceptation : FOV monde/arme/actions et comportement ADS/cutscene, persistance et restauration.
+
+### Commandes
+
+Clés : `ads_mode`, `ads_scale_pct`.
+
+État : Demande seule. Dépendances : camera_contract, native_menu.
+
+Règles : Multiplicateur ADS actif uniquement custom. Ne pas coupler FOV et sensibilité sans convention vérifiée.
+
+Acceptation : Effet ADS réel et restauration sans changer hip-fire.
+
+### Post-traitement SDR
+
+Clés : `natural`, `sharpness_pct`, `saturation_pct`.
+
+État : Staging hors jeu. Dépendances : postfx_route, native_menu.
+
+Règles : Netteté et saturation actives uniquement Natural on; Natural incompatible HDR et DLSS/DLAA selon politique actuelle.
+
+Acceptation : Ordre post-FX, HUD, effets réels et intégration réversible si retenu.
+
+### Modules
+
+Clés : `improved_graphics`, `weapons`, `blood`, `e3_lighting`, `vibrant_water`, `dof_remover`.
+
+État : Rebuild hors jeu. Dépendances : asset_conflicts, native_menu.
+
+Règles : Pas de changement d'archive à chaud; conflits de clés et précédence, sauvegarde. DOF distinct du motion blur; compatibilité temporelle à vérifier.
+
+Acceptation : Rebuild privé réversible, redémarrage, effets réels sans collision.
+
+## Campagnes clôturées (portée limitée)
+
+- RTX_GENERIC: [preuve](../audit/rtx-hardware-validation.json) — 4 modes Quality K/Balanced K/Performance M/DLAA K; 64 évaluations, 56 publications, 8 fallbacks sur builds différents; pas jeu ni preset attesté indépendamment.
+- NATIVE_4K_PUBLICATION: [preuve](../audit/dunia-publication-ci220.json) — 3 triplets, VS exacts, viewport 0 par défaut, resolve FP16 amont 71 ordres avant compose, resolve BGRA8 distinct. Pas couverture ni dernier écrivain réel.
+- BANDS_V055: [preuve](../audit/dunia-v055-focused.json) — Bandes persistantes; root subresolution quarantined. Pas de répétition identique.
+- TEMPORAL_ROUTE: [preuve](../audit/dunia-v051-route-evidence.json) — Bindings observés, pas sémantique temporelle; pas nouveau relevé identique de formats.
+- SHADER_ASSEMBLY: [preuve](../audit/dunia-publication-semantics.json) — Sémantique producteur/post-FX et blit.
+- MSAA_ASSEMBLY: [preuve](../audit/dunia-native-msaa-semantics.json) — Moyenne de deux samples; digest seul insuffisant.
+- FEU_SOURCE: [preuve](../audit/feu-original-menu-evidence.json) — 20 records vérifiés; classes, dispatch script et append exact. Pas ABI.
+- FEU_WIDGETS: [preuve](../audit/feu-widget-library-evidence.json) — 8 records originaux, widget/selector.
+- RECEIVER_SCAN: [preuve](../audit/native-ui-receiver-original-evidence.json) — Scan complet file-backed fermé, pas de receiver vérifié.
+- NAVIGATION_LUA: [preuve](../audit/native-navigation-fov-evidence.json) — Navigation et scan common Lua clos; CAPI candidat.
+- AVM1_FIXTURE: [preuve](../audit/avm1-compile-evidence.json) — Compilation et VM isolée; pas Scaleform réel.
+
+## Critères de reprise
+
+Réouvrir uniquement si régression concrète, contrat affecté modifié ou preuve nouvelle discriminante. Expliquer différence avec campagne close et critère de réussite. CI automatique normale autorisée; pas de répétition manuelle équivalente.
+
+Nouveau test utilisateur seulement si preuve de jeu réellement indispensable et non disponible; regrouper observations compatibles, indiquer ce qui est nouveau, comparer à la référence, prévoir restauration. Ne jamais demander un nouveau smoke générique RTX.
+
+CI229 : 5/5, [run 47233600690](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/47233600690). Le dernier état est à vérifier à chaque reprise.
