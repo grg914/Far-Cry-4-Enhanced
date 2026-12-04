@@ -1,0 +1,145 @@
+{
+  "schema": 1,
+  "source": "FC4-Temporal-287-20261204-234254.zip",
+  "source_sha256": "dfbbf01ee506df076ca1048fc0155f5522c69fa510ed7148899bb36a0727e823",
+  "source_size": 80340,
+  "ci": {
+    "number": 287,
+    "run": 47439927263,
+    "source_commit": "af5dce3f7520dd91b9f8f89374d2f98258f336a2"
+  },
+  "file_hashes": {
+    "report": "9409056bf26d1210c89e29c567d76dad4c557e4f963e92f575881e20218a8beb",
+    "active": "394a15f01cc8d9b9b6b872b1ec6194a9a31dfa35fe2483180c24d01c9f3834f3",
+    "camera": "5c775353c4f3fe5402bf0cfb047786610689e0f7e3468a76f0e9d132c85ebb2c",
+    "session_summary": "b473e3a251f2a1c385f4c55c8536b7452ee5f7c855e5b397934842de893bb557"
+  },
+  "scope": "Normalized diagnostic observations and derived numeric summaries only; no raw shader/matrix bytes, process identifiers or original logs.",
+  "output_extent": [
+    3840,
+    2160
+  ],
+  "requested_present_window": 120,
+  "observed_present_intervals": 119,
+  "temporal_observations": 32,
+  "trace": {
+    "events": 96,
+    "identity_dropped": 0,
+    "present_sequences": [
+      39,
+      40,
+      41
+    ]
+  },
+  "camera": {
+    "registered": 412,
+    "registry_dropped": 0,
+    "inspected": 2348,
+    "matched": 2212,
+    "depth_rejected": 2204,
+    "viewport_rejected": 0,
+    "buffer_rejected": 0,
+    "native_viewport_duplicate": 8,
+    "samples": 8,
+    "ready": 8,
+    "intervals": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "depth_links": 8,
+    "scene_links": 0,
+    "depth_descriptor": [
+      3840,
+      2160,
+      19,
+      1
+    ],
+    "viewport_count": 5,
+    "viewport_selection": 1,
+    "shader_digests": [
+      "79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586",
+      "196845743eaf42c213bb7811b97f8a67c6ac9438b6b3d68ed35807792804ebe0"
+    ],
+    "position_dependency_available": 0,
+    "projection_distinct_count": 1,
+    "viewrot_distinct_count": 1,
+    "previous_viewrot_distinct_count": 1,
+    "projection_near_candidate": 0.10000000317191407,
+    "projection_far_candidate": 7999.999757859173,
+    "reversed_z_candidate": true,
+    "declared_projection_center_pixels": [
+      0,
+      0
+    ],
+    "rotation_derived_center_pixels_candidate": [
+      0.0000083547321298727,
+      2.5934422109852306e-7
+    ],
+    "projection_inverse_max_error": 3.867802433887846e-8,
+    "projection_horizontal_fov_candidate": 65.00000390297737,
+    "projection_vertical_fov_candidate": 39.43048683228793,
+    "declared_camera_direction_fov": 112.5,
+    "motion_offsets_declared_unused": true
+  },
+  "motion": {
+    "state": 3,
+    "command": 4537928,
+    "buffer_bytes": 128,
+    "shader": "886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7",
+    "input_depth": [
+      0,
+      1,
+      3840,
+      2160,
+      1,
+      21
+    ],
+    "input_motion": [
+      1,
+      2,
+      3840,
+      2160,
+      1,
+      34
+    ],
+    "output": [
+      0,
+      3,
+      3840,
+      2160,
+      1,
+      34
+    ],
+    "next_copy": {
+      "command": 4537929,
+      "source_id": 3,
+      "destination_id": 2,
+      "format": 34
+    },
+    "camera_links_to_sampled_command": 2,
+    "matrix_max_abs_difference_from_identity": 3.122170255664969e-8,
+    "stationary_reprojection_hypothesis_max_error": 9.660389754806431e-8,
+    "semantics_verified": false
+  },
+  "txaa_observed_draw_episodes": 0,
+  "cleanup": {
+    "status": "complete",
+    "temporary_files_absent": true,
+    "log_inventory_final": true,
+    "report_exists": true,
+    "actual_game_exit_classified": false,
+    "guarded_process_crash_confirmed": false
+  },
+  "limitations": {
+    "actual_raster_projection_verified": false,
+    "jitter_verified": false,
+    "moving_object_vectors_verified": false,
+    "actual_access_last_writer_verified": false,
+    "primary_chain_pre_first_use_verified": false,
+    "profile_restored_verified": false,
+    "performance_comparison_valid": false,
+    "activation_allowed": false
+  }
+}
