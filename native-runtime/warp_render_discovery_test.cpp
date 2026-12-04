@@ -6,6 +6,7 @@
 #include <fstream>
 #include <string>
 #include <cstdio>
+#include "startup_identity.hpp"
 using Microsoft::WRL::ComPtr;
 void WINAPI discard(const FC4Observation*) noexcept {}
 std::atomic<unsigned> callbacks{0};
@@ -42,6 +43,8 @@ bool verifyResolve(ID3D11Device* d,ID3D11DeviceContext* c){
 }
 int main(int argc,char**){
     const bool publication=argc==2;
+    int stackValue=0;
+    if(fc4native::startupCaller(nullptr).rva||fc4native::startupCaller(&stackValue).rva)return 28;
     // Reuse the real cross-thread/alternate-chain fixture. Only this run
     // opts into identity logging; no extra game test or GPU readback.
     wchar_t directory[MAX_PATH]{},base[MAX_PATH]{};
@@ -67,6 +70,7 @@ int main(int argc,char**){
         ComPtr<IDXGISwapChain> chain;
         if(FAILED(f->CreateSwapChain(d.Get(),&desc,chain.GetAddressOf()))||!chain)workerResult=5;
         else {
+            if(chain->Present(0,DXGI_PRESENT_TEST)!=S_OK||callbacks.load()!=0)workerResult=28;
             if(chain->Present(0,0)!=S_OK||callbacks.load()!=0)workerResult=6;
             // This is the real immediate context, on the worker. No draw
             // resources are needed to identify a PSSetShader call.
@@ -104,13 +108,27 @@ int main(int argc,char**){
     if(publication&&!verifyResolve(d.Get(),c.Get()))return 22;
     std::ifstream log(std::filesystem::path(std::wstring(base)+L".startup.csv"));
     std::string line;std::getline(log,line);
-    bool creation=false,first=false,second=false,selected=false,followed=false;
+    if(line.find(",caller_module,return_rva")==std::string::npos)return 28;
+    bool creation=false,first=false,second=false,selected=false,followed=false,testEntry=false,realEntry=false;
     unsigned expectedDevice=0,firstChain=0;
     DWORD creator=0;
     while(std::getline(log,line)){
         unsigned seq=0,pid=0,tid=0,dev=0,chain=0;char event[40]{};
         if(std::sscanf(line.c_str(),"%u,%39[^,],%u,%u,%u,%u",&seq,event,&pid,&tid,&dev,&chain)!=6)return 24;
         std::string name(event);
+        // Caller fields are appended to the legacy CSV, not raw pointers.
+        const auto last=line.rfind(',');
+        if(last==std::string::npos||last==0)return 29;
+        const auto previous=line.rfind(',',last-1);
+        if(previous==std::string::npos)return 29;
+        const auto module=line.substr(previous+1,last-previous-1);
+        unsigned rva=0;
+        if(std::sscanf(line.c_str()+last+1,"%u",&rva)!=1)return 29;
+        if(name=="factory_create"||name=="present_enter"||name=="present_test_enter"||name=="present_success"){
+            if(module!="process_exe"||!rva)return 30;
+        }
+        if(name=="present_test_enter"&&chain==firstChain)testEntry=true;
+        if(name=="present_enter"&&chain==firstChain)realEntry=true;
         if(name=="device_create"){creation=true;expectedDevice=dev;creator=tid;}
         if(!expectedDevice||dev!=expectedDevice)return 25;
         if(name=="factory_create"){
@@ -120,7 +138,7 @@ int main(int argc,char**){
         if(name=="capture_selected"&&chain==firstChain)selected=true;
         if(name=="capture_followed"&&chain!=firstChain&&chain)followed=true;
     }
-    if(!creation||!first||!second||!selected||!followed)return 27;
+    if(!creation||!first||!second||!selected||!followed||!testEntry||!realEntry)return 27;
     // Files live in the temporary directory; logger owns the open handle
     // until process exit (same behavior as original startup logs).
     return result;

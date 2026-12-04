@@ -7,6 +7,25 @@
 #include <cstdio>
 #include <cwchar>
 namespace fc4native {
+// Return-address provenance, not a function entry, stack trace, or owner proof.
+// Only the main executable and FC64 are disclosed; never export ASLR addresses.
+struct StartupCaller {const char* module="unknown";std::uint32_t rva{};};
+inline StartupCaller startupCaller(const void* address) noexcept {
+    if(!address)return {};
+    MEMORY_BASIC_INFORMATION memory{};
+    if(VirtualQuery(address,&memory,sizeof(memory))!=sizeof(memory)||memory.Type!=MEM_IMAGE||
+       memory.State!=MEM_COMMIT||(memory.Protect&PAGE_GUARD))return {};
+    const auto protection=memory.Protect&0xff;
+    if(protection!=PAGE_EXECUTE&&protection!=PAGE_EXECUTE_READ&&
+       protection!=PAGE_EXECUTE_READWRITE&&protection!=PAGE_EXECUTE_WRITECOPY)return {};
+    const auto base=reinterpret_cast<std::uintptr_t>(memory.AllocationBase);
+    const auto pc=reinterpret_cast<std::uintptr_t>(address);
+    if(!base||pc<=base||pc-base>0xffffffffull)return {};
+    const auto module=static_cast<HMODULE>(memory.AllocationBase);
+    if(module==GetModuleHandleW(nullptr))return {"process_exe",static_cast<std::uint32_t>(pc-base)};
+    if(module==GetModuleHandleW(L"FC64.dll"))return {"fc64",static_cast<std::uint32_t>(pc-base)};
+    return {};
+}
 // Opt-in bounded observation only. IDs correlate observed COM addresses
 // during this process, not ownership/lifetime: an address can be reused.
 // No persistent COM references, raw addresses, titles, or HWNDs in output.
@@ -32,7 +51,7 @@ public:
         }();
         return value;
     }
-    void record(const char* event,ID3D11Device* d,IDXGISwapChain* chain,UINT flags=0) noexcept {
+    void record(const char* event,ID3D11Device* d,IDXGISwapChain* chain,UINT flags=0,const void* returnAddress=nullptr) noexcept {
         if(!enabled())return;
         AcquireSRWLockExclusive(&lock_);
         struct Unlock {SRWLOCK* lock;~Unlock(){ReleaseSRWLockExclusive(lock);}} unlock{&lock_};
@@ -47,7 +66,7 @@ public:
                 file_=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
             }
             if(file_!=INVALID_HANDLE_VALUE){
-                constexpr char headings[]="seq,event,pid,tid,device_id,chain_id,window_id,width,height,format,buffers,swap_effect,windowed,flags\n";
+                constexpr char headings[]="seq,event,pid,tid,device_id,chain_id,window_id,width,height,format,buffers,swap_effect,windowed,flags,caller_module,return_rva\n";
                 DWORD written=0;
                 if(!WriteFile(file_,headings,sizeof(headings)-1,&written,nullptr)||written!=sizeof(headings)-1){
                     CloseHandle(file_);file_=INVALID_HANDLE_VALUE;
@@ -68,11 +87,12 @@ public:
         }
         if(d)d->QueryInterface(IID_PPV_ARGS(deviceId.GetAddressOf()));
         const auto di=id(devices_,deviceId.Get()),ci=id(chains_,chainId.Get()),wi=id(windows_,desc.OutputWindow);
-        char line[256]{};
-        const int n=std::snprintf(line,sizeof(line),"%u,%s,%lu,%lu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        const auto caller=startupCaller(returnAddress);
+        char line[320]{};
+        const int n=std::snprintf(line,sizeof(line),"%u,%s,%lu,%lu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%s,%u\n",
             ++count_,event,GetCurrentProcessId(),GetCurrentThreadId(),di,ci,wi,
             desc.BufferDesc.Width,desc.BufferDesc.Height,static_cast<unsigned>(desc.BufferDesc.Format),
-            desc.BufferCount,static_cast<unsigned>(desc.SwapEffect),desc.Windowed?1u:0u,flags);
+            desc.BufferCount,static_cast<unsigned>(desc.SwapEffect),desc.Windowed?1u:0u,flags,caller.module,caller.rva);
         if(n>0&&n<static_cast<int>(sizeof(line))){
             DWORD written=0;
             if(!WriteFile(file_,line,static_cast<DWORD>(n),&written,nullptr)||written!=static_cast<DWORD>(n)){

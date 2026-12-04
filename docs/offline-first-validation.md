@@ -44,3 +44,8 @@ Capture local JSON metadata and hashes only. End with cleanup, original archive/
 ## Startup guard trace and CI247 confirmation
 
 2026-12-04 — CI247 (47260511386) completed success, all five jobs, combined FOV synthetic rollback regression validated by gate. Native exact-build guard commit 66659f7 CI248 (47260871512) pending. Include .guard.log in trace reservation and final inventory, extend late-log test; no existing logs overwritten. Actual game authentication and archive rollback still unverified. Keep CI fixture proxy separate from packaged diagnostic DLL. No game capture, runtime activation or hardware requested.
+
+
+## Primary-chain callsite provenance
+
+2026-12-04 — CI250 4/5 success at inspection. Primary-chain discriminating evidence: extend existing opt-in startup CSV with caller_module and return_rva for factory_create and first observed Present entry/success (only executable image addresses in process EXE or FC64; other/null/stack unknown, no raw pointer/path/stack). Split TEST entry from non-TEST entry to avoid masking first ordinary Present on the same chain/thread. No new hook or selection heuristic, no SDK activation, bounded 64-event trace unchanged. Existing WARP alternate-chain fixture now checks caller provenance and TEST/non-TEST separation. Need exact private binary to resolve observed return RVA to a real callsite and analyze owning-pointer decisions; Library title search for FC64.dll, FarCry4.exe and GFSDK_TXAA.win64.dll returned no results, not proof of absence elsewhere. Caller is a lead, not lifetime/quiescence or selection proof. No new user session requested before grouped prerequisites. New CI pending.

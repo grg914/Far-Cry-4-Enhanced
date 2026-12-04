@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 #include <cstdio>
+#include <intrin.h>
 #include <cmath>
 using Microsoft::WRL::ComPtr;
 namespace {
@@ -845,7 +846,7 @@ HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_S
     note(0,"factory_create_called",hr);
     if(active.load()&&hr==S_OK&&out&&*out&&
        (GetCurrentThreadId()==owner||multithreadedDevice))
-        startupIdentity.record("factory_create",nullptr,*out);
+        startupIdentity.record("factory_create",nullptr,*out,0,_ReturnAddress());
     if(active.load()&&GetCurrentThreadId()!=owner)note(1,"factory_thread_mismatch",E_FAIL);
     if(active.load()&&!publishedChain.load()&&SUCCEEDED(hr)&&out&&*out&&d){
         // DXGI creation may run on a different thread. Do not access the
@@ -880,8 +881,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     static thread_local fc4native::StartupPresentSeen identitySeen;
     const bool traceIdentity=active.load()&&!presentationOnly&&fc4native::StartupIdentityTrace::enabled()&&
         (GetCurrentThreadId()==owner||multithreadedDevice);
-    if(traceIdentity&&identitySeen.first(chain,1))
-        startupIdentity.record("present_enter",nullptr,chain,flags);
+    // TEST calls have their own bounded slot: they must not hide the first
+    // observed ordinary Present entry on the same thread and chain.
+    if(traceIdentity&&identitySeen.first(chain,(flags&DXGI_PRESENT_TEST)?4u:1u))
+        startupIdentity.record((flags&DXGI_PRESENT_TEST)?"present_test_enter":"present_enter",nullptr,chain,flags,_ReturnAddress());
     // A different presenting thread invalidates the explicit owner contract.
     // No attempt to migrate D3D context state or discover an owner in this mode.
     if(presentationOnly&&active.load()&&chain==captureChain()&&!captureThread())
@@ -906,7 +909,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     const auto hr=origPresent(chain,interval,flags);
     if(traceIdentity&&hr==S_OK&&!(flags&DXGI_PRESENT_TEST)&&identitySeen.first(chain,2))
-        startupIdentity.record("present_success",nullptr,chain,flags);
+        startupIdentity.record("present_success",nullptr,chain,flags,_ReturnAddress());
     if(eligible){
         if(fpsApplied!=FC4FpsOff){
             if(hr==S_OK&&overlayResult==S_OK)fpsOverlay.presented();
