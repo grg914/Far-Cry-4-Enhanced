@@ -1,6 +1,7 @@
 #include "native_hooks.hpp"
 #include "gate.hpp"
 #include "txaa_usage.hpp"
+#include "txaa_call_trace.hpp"
 #include "candidate_usage.hpp"
 #include "startup_trace.hpp"
 #include "startup_identity.hpp"
@@ -118,6 +119,9 @@ std::array<UINT,12> txaaCreated{};
 UINT txaaDropped{};
 fc4native::TxaaUsage txaaUsage;
 ID3D11PixelShader* txaaBound{};
+fc4native::TxaaCallTrace txaaCallTrace;
+ID3D11PixelShader* txaaTraceBound{};
+int txaaTraceMode=-1;
 int txaaModeFor(ID3D11PixelShader* shader) noexcept {
     if(!shader)return -1;
     std::lock_guard<std::mutex> lock(mutex);
@@ -422,6 +426,11 @@ void STDMETHODCALLTYPE hookPSSetShader(ID3D11DeviceContext* c,ID3D11PixelShader*
     if(active.load())incrementCounter(c==context.Get()?bindsImmediate:bindsOther);
     if(!onOwner(c))return;
     incrementCounter(bindsSelected);
+    txaaTraceBound=nullptr;txaaTraceMode=-1;
+    if(txaaCallTrace.nextBind()){
+        txaaTraceMode=txaaModeFor(s);
+        if(txaaTraceMode>=0)txaaTraceBound=s;
+    }
     if(!observationEnabled)return;
     selectTxaa(s);selectCandidate(s);selectPrepass(s);
     if(!gate.remaining())return;
@@ -644,6 +653,11 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
     incrementCounter(drawsSelected);++selectedDrawOrdinal;++commandOrdinal;
     if(kind==FC4DrawInstanced)incrementCounter(drawInstancedSelected);
     if(kind==FC4DrawIndexedInstanced)incrementCounter(drawIndexedInstancedSelected);
+    if(txaaTraceBound&&count&&instances){
+        ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+        if(ps.Get()==txaaTraceBound)txaaCallTrace.record(static_cast<unsigned>(txaaTraceMode),commandOrdinal);
+        txaaTraceBound=nullptr;txaaTraceMode=-1;
+    }
     if(!observationEnabled)return;
     const bool nonempty=count!=0&&instances!=0;
     const fc4native::TraceDraw draw{kind,count,instances,start,base,firstInstance};
@@ -1029,6 +1043,7 @@ bool cleanup() noexcept {
     while(installed){auto s=MH_RemoveHook(targets[installed-1]);if(s!=MH_OK&&s!=MH_ERROR_NOT_CREATED)return false;--installed;}
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
     if(shaProvider){BCryptCloseAlgorithmProvider(shaProvider,0);shaProvider=nullptr;}
+    txaaCallTrace.stop();txaaTraceBound=nullptr;txaaTraceMode=-1;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
@@ -1048,6 +1063,12 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         shaProvider=nullptr;MH_Uninitialize();return FALSE;
     }
     presentIntervals.reset();
+    txaaTraceBound=nullptr;txaaTraceMode=-1;
+    wchar_t txaaFlag[2]{};
+    if(GetEnvironmentVariableW(L"FC4_ENHANCED_TXAA_PROVENANCE",txaaFlag,2)==1&&txaaFlag[0]==L'1'){
+        const bool ready=txaaCallTrace.prepare();
+        note(29,ready?"txaa_provenance_ready":"txaa_provenance_unavailable",ready?S_OK:E_FAIL);
+    }
     initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();blitVertices.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';wchar_t publicationFlag[2]{};publicationTraceOnly=GetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publicationFlag,2)==1&&publicationFlag[0]==L'1';if(publicationTraceOnly)discoveryTraceEnabled=false;wchar_t spatialFlag[2]{};spatialEnabled=!publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_SPATIAL_PREVIEW",spatialFlag,2)==1&&spatialFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.

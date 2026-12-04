@@ -101,7 +101,7 @@ def uninstall(folder):
     return {"removed":removed,"retained":retained}
 
 def trace_paths(output):
-    return [output.with_name(output.name+s) for s in (".guard.log",".bridge.log",".hooks.log",".shaders.csv",".compute.csv",".camera.csv",".active.json",".startup.csv")]
+    return [output.with_name(output.name+s) for s in (".guard.log",".bridge.log",".hooks.log",".shaders.csv",".compute.csv",".camera.csv",".active.json",".startup.csv",".txaa-stack.csv")]
 
 def marker_for(output):
     return output.with_name(output.name+".start")
@@ -113,7 +113,7 @@ def trigger(output):
     exclusive_write(marker,b"FC4 diagnostic start\n")
     return {"trigger":str(marker)}
 
-def focused_environment(env, *, focused_camera=False, dense_surface=False, spatial_preview=False, publication_trace=False, startup_identity=False):
+def focused_environment(env, *, focused_camera=False, dense_surface=False, spatial_preview=False, publication_trace=False, startup_identity=False, txaa_provenance=False):
     # Only explicitly requested child-process flags. Do not inherit a stale
     # focused/dense opt-in from an earlier PowerShell or campaign.
     if dense_surface and not focused_camera:
@@ -124,6 +124,9 @@ def focused_environment(env, *, focused_camera=False, dense_surface=False, spati
         raise ValueError("publication trace must be separate from focused trials")
     if startup_identity and (focused_camera or dense_surface or spatial_preview or publication_trace):
         raise ValueError("startup identity must be separate from frame capture")
+    if txaa_provenance and not startup_identity:raise ValueError("TXAA provenance requires startup identity")
+    env.pop("FC4_ENHANCED_TXAA_PROVENANCE",None)
+    if txaa_provenance:env["FC4_ENHANCED_TXAA_PROVENANCE"]="1"
     env.pop("FC4_ENHANCED_STARTUP_IDENTITY",None)
     if startup_identity:
         env["FC4_ENHANCED_STARTUP_IDENTITY"]="1"
@@ -141,7 +144,7 @@ def focused_environment(env, *, focused_camera=False, dense_surface=False, spati
     if dense_surface:env["FC4_ENHANCED_DENSE_SURFACE"]="1"
     return env
 
-def start_game(folder, output, frames, constants, manual=False, *, focused_camera=False, dense_surface=False, spatial_preview=False, publication_trace=False, startup_identity=False):
+def start_game(folder, output, frames, constants, manual=False, *, focused_camera=False, dense_surface=False, spatial_preview=False, publication_trace=False, startup_identity=False, txaa_provenance=False):
     hashes=read_receipt(folder)
     for name in NAMES:
         if hash_file(folder/name)!=hashes[name]:
@@ -160,7 +163,7 @@ def start_game(folder, output, frames, constants, manual=False, *, focused_camer
             raise ValueError("game binary changed; refusing launch")
     if startup_identity and (constants or not manual):
         raise ValueError("startup identity requires an untriggered manual session without constants")
-    env=focused_environment(os.environ.copy(),focused_camera=focused_camera,dense_surface=dense_surface,spatial_preview=spatial_preview,publication_trace=publication_trace,startup_identity=startup_identity)
+    env=focused_environment(os.environ.copy(),focused_camera=focused_camera,dense_surface=dense_surface,spatial_preview=spatial_preview,publication_trace=publication_trace,startup_identity=startup_identity,txaa_provenance=txaa_provenance)
     env.update(FC4_ENHANCED_DIAGNOSTICS="1",FC4_ENHANCED_REPORT=str(output),
                FC4_ENHANCED_REPORT_FRAMES=str(frames),FC4_ENHANCED_CONSTANTS="1" if constants else "0")
     if any(t.exists() or t.is_symlink() or len(str(t))>=1024 for t in trace_paths(output)):
@@ -203,9 +206,10 @@ def require_closed():
         if row and row[0].casefold() in {"farcry4.exe","farcry4_d3d11.exe","ige_wpf64.exe"}:
             raise ValueError("close Far Cry 4 and its editor first")
 
-def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, startup_identity=False):
+def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, startup_identity=False, txaa_provenance=False):
     """One interactive session. Never remove DLLs without explicit confirmation."""
     if startup_identity and publication_trace:raise ValueError("select one observation mode")
+    if txaa_provenance and not startup_identity:raise ValueError("TXAA provenance requires startup identity")
     if not 1<=frames<=36000:
         raise ValueError("frames must be 1..36000")
     if not output.parent.is_dir() or len(str(marker_for(output)))>=1024:
@@ -221,7 +225,10 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
     try:
         if startup_identity:
             print("Startup identity only: load a single-player save, then close the game normally. Do not trigger a frame capture.",flush=True)
-            process=start_game(folder,output,frames,False,True,startup_identity=True)
+            if txaa_provenance:
+                print("TXAA provenance: keep native TXAA enabled; no frame capture, no activation.",flush=True)
+                process=start_game(folder,output,frames,False,True,startup_identity=True,txaa_provenance=True)
+            else:process=start_game(folder,output,frames,False,True,startup_identity=True)
         elif publication_trace:
             print('Publication observation only: keep original render resolution and graphics settings.',flush=True)
             process=start_game(folder,output,frames,True,True,publication_trace=True)
@@ -294,8 +301,10 @@ def main():
     p.add_argument("--fps-only",action="store_true",help="opt-in FPS without milliseconds")
     p.add_argument("--publication-trace",action="store_true",help="guided read-only observation of two exact publication shaders; no profile changes")
     p.add_argument("--startup-identity",action="store_true",help="guided bounded creation/Present identities; no frame capture or profile changes")
+    p.add_argument("--txaa-provenance",action="store_true",help="with startup identity: bounded TXAA shader call stack metadata")
     p.add_argument("--settings",type=Path,help="read fps_overlay opt-in from Enhanced.cfg; other settings are not applied")
     args=p.parse_args()
+    if args.txaa_provenance and not args.startup_identity:p.error("--txaa-provenance requires --startup-identity")
     if args.publication_trace and args.action!='guided':p.error('--publication-trace requires guided')
     if args.startup_identity and (args.action!='guided' or args.publication_trace or args.fps or args.fps_only or args.settings is not None):
         p.error('--startup-identity requires guided without other observation modes or FPS')
@@ -324,7 +333,7 @@ def main():
     else:
         output=(args.report or (Path.cwd()/("fc4-report-"+uuid.uuid4().hex+".json"))).resolve()
         if args.action=="guided":
-            result=guided(folder,Path(__file__).resolve().parent,output,args.frames,publication_trace=args.publication_trace,startup_identity=args.startup_identity)
+            result=guided(folder,Path(__file__).resolve().parent,output,args.frames,publication_trace=args.publication_trace,startup_identity=args.startup_identity,txaa_provenance=args.txaa_provenance)
         else:
             result=launch(folder,output,args.frames,args.constants,args.manual,args.delay_seconds)
     print(json.dumps(result,indent=2))

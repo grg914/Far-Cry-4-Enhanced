@@ -7,6 +7,7 @@
 #include <string>
 #include <cstdio>
 #include "startup_identity.hpp"
+#include "txaa_call_trace.hpp"
 using Microsoft::WRL::ComPtr;
 void WINAPI discard(const FC4Observation*) noexcept {}
 std::atomic<unsigned> callbacks{0};
@@ -45,6 +46,11 @@ int main(int argc,char**){
     const bool publication=argc==2;
     int stackValue=0;
     if(fc4native::startupCaller(nullptr).rva||fc4native::startupCaller(&stackValue).rva)return 28;
+    if(fc4native::traceImageRva(GetModuleHandleW(nullptr),&stackValue))return 31;
+    void* stackFrames[24]{};bool exeFrame=false;
+    const auto stackCount=CaptureStackBackTrace(0,24,stackFrames,nullptr);
+    for(unsigned i=0;i<stackCount;++i)if(fc4native::traceImageRva(GetModuleHandleW(nullptr),stackFrames[i]))exeFrame=true;
+    if(!exeFrame)return 31;
     // Reuse the real cross-thread/alternate-chain fixture. Only this run
     // opts into identity logging; no extra game test or GPU readback.
     wchar_t directory[MAX_PATH]{},base[MAX_PATH]{};

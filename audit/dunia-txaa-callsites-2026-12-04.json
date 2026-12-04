@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "source_report_sha256": "557380d99f658530aced76996bc409863ba14a00ff7583511cd3f62548b5bc13",
+  "source_report_bytes": 2660,
+  "source": "user FC4-txaa-callsites.json 2026-12-04; original report bytes read and hashed",
+  "hashes": {
+    "farcry4.exe": "e98d3077382b42a22f80d477e454b4f757e474ca56304b2c2e3d88fe7309fa2d",
+    "fc64.dll": "0c5ddf37657cd82afbb46f418616d38fea5a8014fc61c40ee18cc8c9677d44c2",
+    "gfsdk_txaa.win64.dll": "6294d6526860737890b1688eeadb428af0660e256ea76978f0e26a6bed2b83ee"
+  },
+  "resolve_symbol": "TxaaResolveDX",
+  "resolve_static_linkage_candidate": true,
+  "txaa_iat_slots": [
+    74506352
+  ],
+  "txaa_iat_reference_candidates": [],
+  "caller_locations": [],
+  "actual_call_verified": false,
+  "abi_verified": false,
+  "primary_chain_verified": false,
+  "activation_allowed": false,
+  "limitations": [
+    "No matching FF15/FF25 RIP-relative references to the reported normal import slot; not absence of actual invocation",
+    "No original code or memory read independently; register-indirect, data table, runtime generated code and other routes not excluded"
+  ]
+}

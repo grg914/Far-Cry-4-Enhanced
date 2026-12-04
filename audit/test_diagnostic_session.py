@@ -25,6 +25,11 @@ class TestSession(unittest.TestCase):
         self.assertNotIn("FC4_ENHANCED_STARTUP_IDENTITY",focused_environment(env.copy()))
         self.assertEqual(focused_environment(env.copy(),startup_identity=True),{"FC4_ENHANCED_STARTUP_IDENTITY":"1"})
         with self.assertRaises(ValueError):focused_environment({},startup_identity=True,publication_trace=True)
+    def test_txaa_provenance_environment(self):
+        key="FC4_ENHANCED_TXAA_PROVENANCE"
+        self.assertNotIn(key,focused_environment({key:"1"}))
+        self.assertEqual(focused_environment({},startup_identity=True,txaa_provenance=True),{key:"1","FC4_ENHANCED_STARTUP_IDENTITY":"1"})
+        with self.assertRaises(ValueError):focused_environment({},txaa_provenance=True)
     def test_focused_environment(self):
         original={"FC4_ENHANCED_FOCUSED_CAMERA":"1","FC4_ENHANCED_DENSE_SURFACE":"1","PATH":"safe"}
         self.assertEqual(focused_environment(original.copy()),{"PATH":"safe"})

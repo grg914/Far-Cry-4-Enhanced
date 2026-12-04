@@ -188,9 +188,9 @@ def inspect_pe(data, *, details=False, return_rvas=(), txaa_callsites=False):
             # Return PCs q belong to a candidate range if begin <= q-1 < end.
             for q in queries[bisect_left(queries,begin+1):bisect_left(queries,end+1)]:
                 if locations[q]["executable"]:
-                    candidates=locations[q]["runtime_functions"]
-                    if len(candidates)>=16:raise ValueError("ambiguous runtime functions")
-                    candidates.append({"begin_rva":begin,"end_rva":end,"unwind_rva":unwind})
+                    ranges=locations[q]["runtime_functions"]
+                    if len(ranges)>=16:raise ValueError("ambiguous runtime functions")
+                    ranges.append({"begin_rva":begin,"end_rva":end,"unwind_rva":unwind})
     for candidate in candidates:
         candidate["runtime_functions"]=locations[candidate["next_rva"]]["runtime_functions"]
     return arch,result,{"exports":exports,"locations":[locations[q] for q in sorted(set(return_rvas))],

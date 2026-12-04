@@ -12,7 +12,7 @@ import struct
 from game_preflight import resolve_linkage, REQUIRED, TXAA_NAME, TXAA_SHA
 
 AUDIT=pathlib.Path(__file__).resolve().parent
-SOURCES=('dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
+SOURCES=('dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
          'dunia-v055-focused.json','dunia-v053-focused.json',
          'dunia-v051-focused.json','dunia-v051-route-evidence.json',
          'dunia-v046-campaign.json','dunia-v044-capture.json',
@@ -177,7 +177,11 @@ def review(root=AUDIT):
             linkage=resolve_linkage(report)
     except (KeyError,ValueError,TypeError):
         pass
-    txaa={'static_linkage':status(None if linkage is None else linkage['resolve_static_linkage_candidate'],
+    callsites=data.get('dunia-txaa-callsites-2026-12-04.json',{})
+    valid_sites=(callsites.get('hashes')=={**REQUIRED,TXAA_NAME:TXAA_SHA} and callsites.get('resolve_symbol')=='TxaaResolveDX' and callsites.get('txaa_iat_slots')==[0x470e070] and isinstance(callsites.get('txaa_iat_reference_candidates'),list))
+    txaa={'iat_slot_rva':0x470e070 if valid_sites else None,
+          'direct_iat_encoding_candidates':len(callsites['txaa_iat_reference_candidates']) if valid_sites else None,
+          'static_linkage':status(None if linkage is None else linkage['resolve_static_linkage_candidate'],
                  'user exact-build static report only',symbol='TxaaResolveDX',
                  report='dunia-engine-linkage-2026-12-04.json'),
           'public_resolve_call':status(None,'historical API call coverage',missing='Exact-build ABI and observed TxaaResolveDX call with caller and frame identity'),

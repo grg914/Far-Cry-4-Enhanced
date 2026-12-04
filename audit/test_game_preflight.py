@@ -58,10 +58,14 @@ class Tests(unittest.TestCase):
             target=0x10a0 if raw!=0x620 else 0x10a8
             d[raw:raw+2]=bytes((0xff,op))
             struct.pack_into('<i',d,raw+2,target-rva-6)
-        _,_,m=inspect_pe(bytes(d),details=True,txaa_callsites=True)
+        struct.pack_into("<II",d,0x98+112+8*3,0x1300,12)
+        struct.pack_into("<III",d,0x500,0x1400,0x1450,0x1500)
+        _,_,m=inspect_pe(bytes(d),details=True,txaa_callsites=True,return_rvas=[0x1401])
         self.assertEqual(m["txaa_iat_slots"],[0x10a0])
         self.assertEqual([(c["encoding_rva"],c["kind"]) for c in m["txaa_iat_reference_candidates"]],[(0x1400,"call"),(0x1410,"jmp")])
         self.assertTrue(all(not c["instruction_boundary_verified"] for c in m["txaa_iat_reference_candidates"]))
+        self.assertTrue(all(len(c["runtime_functions"])==1 for c in m["txaa_iat_reference_candidates"]))
+        self.assertEqual(len(m["locations"][0]["runtime_functions"]),1)
         struct.pack_into('<I',d,0x98+240+36,0x40000040)
         self.assertEqual(inspect_pe(bytes(d),details=True,txaa_callsites=True)[2]["txaa_iat_reference_candidates"],[])
     def test_export_and_return_location(self):
