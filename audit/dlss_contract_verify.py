@@ -12,7 +12,7 @@ import struct
 from game_preflight import resolve_linkage, REQUIRED, TXAA_NAME, TXAA_SHA
 
 AUDIT=pathlib.Path(__file__).resolve().parent
-SOURCES=('dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
+SOURCES=('dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
          'dunia-v055-focused.json','dunia-v053-focused.json',
          'dunia-v051-focused.json','dunia-v051-route-evidence.json',
          'dunia-v046-campaign.json','dunia-v044-capture.json',
@@ -160,6 +160,20 @@ def review(root=AUDIT):
         scoped['device_window_unique_selector']=status(len(ids)==chains_count,'CI231 observed chains only',chains=chains_count,device_window_pairs=len(ids),source='dunia-startup-ci231.json')
     except (KeyError,TypeError):
         scoped['device_window_unique_selector']=status(None,'CI231 observed chains only')
+    try:
+        current=data['dunia-provenance-ci255.json']
+        created={c['id'] for c in current['factory_chains']}
+        presents=[p for p in current['present_calls'] if p['event']=='present_enter' and p['flags']==0]
+        by_chain={p['chain']:p['return_rva'] for p in presents}
+        # Evaluate only complete observed normal-entry coverage; no inference
+        # from absent successes or diagnostic selection.
+        unique=(len(set(by_chain.values()))==len(created)
+                if created and created==set(by_chain) else None)
+        scoped['present_caller_unique_selector']=status(unique,'CI255 observed normal Present entries only',
+            chains=len(created),distinct_return_rvas=len(set(by_chain.values())),
+            source='dunia-provenance-ci255.json')
+    except (KeyError,TypeError,ValueError):
+        scoped['present_caller_unique_selector']=status(None,'CI255 observed normal Present entries only')
     bands=get('dunia-v055-focused.json','spatial','visual_persistent_bands_user_reported')
     root_on=get('dunia-v055-focused.json','phase','requested','render','EnableSubResolution')
     scoped['root_subresolution_no_bands']=status(False if bands is True and root_on=='1' else None,'v0.55 user observation, not DLSS',source='dunia-v055-focused.json')
@@ -188,6 +202,8 @@ def review(root=AUDIT):
           'dll_sha256':get('txaa-modes.json','source_sha256'),'static_variants':get('txaa-modes.json','dxbc_table_count'),
           'mode0_draw_episodes_v044':get('dunia-v044-capture.json','txaa_mode0_draw_episodes'),
           'aa_off_draw_episodes_v046':get('dunia-v046-campaign.json','aa_off','txaa_draw_episodes'),
+          'ci255_stack_rows':get('dunia-provenance-ci255.json','txaa_stack_rows'),
+          'ci255_stack_ready_reported':get('dunia-provenance-ci255.json','txaa_provenance_ready_reported'),
           'arguments_observed':[]}
     return {'schema':1,'source_sha256':hashes,'source_errors':errors,'rules':rules,'scoped_findings':scoped,
             'leads':{'motion_descriptor':route,'recorded_motion_residual_max_px':residual,

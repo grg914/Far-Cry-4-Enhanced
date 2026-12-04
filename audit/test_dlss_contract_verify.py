@@ -21,11 +21,16 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(r['txaa']['iat_slot_rva'],0x470e070)
         self.assertEqual(r['txaa']['direct_iat_encoding_candidates'],0)
         self.assertEqual(r['txaa']['public_resolve_call']['status'],'unknown')
+        self.assertEqual(r['txaa']['ci255_stack_rows'],0)
+        self.assertTrue(r['txaa']['ci255_stack_ready_reported'])
+        self.assertEqual(r['scoped_findings']['present_caller_unique_selector']['status'],'violated')
+        self.assertEqual(r['scoped_findings']['present_caller_unique_selector']['chains'],3)
+        self.assertEqual(r['scoped_findings']['present_caller_unique_selector']['distinct_return_rvas'],1)
         self.assertFalse(r['activation_allowed'])
     def test_missing_sources(self):
         with tempfile.TemporaryDirectory() as d:
             r=review(pathlib.Path(d))
-            self.assertEqual(len(r['source_errors']),12)
+            self.assertEqual(len(r['source_errors']),13)
             self.assertTrue(all(v['status']=='unknown' for v in r['rules'].values()))
             self.assertFalse(r['activation_allowed'])
     def test_all_three_statuses_for_each_rule(self):

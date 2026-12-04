@@ -1,0 +1,161 @@
+{
+  "schema": 1,
+  "source": "User supplied FC4-Provenance-255.zip; actual archive inspected, original game images not independently read",
+  "archive_sha256": "d6d98643d4f766557011f38eacd86f1577b220a4e3ff28d6e52261dd3bab1a11",
+  "archive_bytes": 1489,
+  "source_commit": "6d6f64d111df45927dd6fb5b60915918f9c4314f",
+  "ci": 255,
+  "files": [
+    {
+      "name": "capture.json.bridge.log",
+      "bytes": 540,
+      "sha256": "b039aee5a64e183f2e384c694ab3c35b79dee3f9e6e810aa36c3b35b9c309d2f"
+    },
+    {
+      "name": "capture.json.guard.log",
+      "bytes": 57,
+      "sha256": "c2a755b8f7b75b0c01d684e05df3092dd3ab2c7f535f3f85ac7dca81703dac22"
+    },
+    {
+      "name": "capture.json.hooks.log",
+      "bytes": 738,
+      "sha256": "8ff104337533c7c7cc5039ef97e812507eb1871e09030c8aa2836b9a0ed80c3b"
+    },
+    {
+      "name": "capture.json.startup.csv",
+      "bytes": 2488,
+      "sha256": "6c12cf415ad7ebc3ad485d183290774a1bee63d48db842d958bbe608bee9e308"
+    },
+    {
+      "name": "capture.json.txaa-stack.csv",
+      "bytes": 52,
+      "sha256": "4befac22d0a677399067289d571c27413503318e3cec1862cd579f2153e0ec6c"
+    }
+  ],
+  "guard_verified_reported": true,
+  "txaa_provenance_ready_reported": true,
+  "draw_hooks_ready_reported": true,
+  "startup_events": 38,
+  "device_ids_observed": 11,
+  "process_count": 1,
+  "thread_roles": [
+    "startup",
+    "diagnostic_render"
+  ],
+  "factory_chains": [
+    {
+      "id": 1,
+      "device_id": 1,
+      "window_id": 1,
+      "create_seq": 14,
+      "create_return_rva": 1651147,
+      "windowed": false,
+      "present_enter_seq": 16,
+      "present_success_seq": 17,
+      "diagnostic_selected_seq": 18,
+      "width": 3840,
+      "height": 2160,
+      "format": 87,
+      "buffers": 1,
+      "swap_effect": 0
+    },
+    {
+      "id": 2,
+      "device_id": 1,
+      "window_id": 1,
+      "create_seq": 31,
+      "create_return_rva": 1651848,
+      "windowed": false,
+      "present_enter_seq": 32,
+      "present_success_seq": null,
+      "width": 3840,
+      "height": 2160,
+      "format": 87,
+      "buffers": 1,
+      "swap_effect": 0
+    },
+    {
+      "id": 3,
+      "device_id": 1,
+      "window_id": 1,
+      "create_seq": 33,
+      "create_return_rva": 1651848,
+      "windowed": true,
+      "present_test_seq": 34,
+      "present_enter_seq": 35,
+      "present_success_seq": 36,
+      "diagnostic_followed_seq": 37,
+      "width": 3840,
+      "height": 2160,
+      "format": 87,
+      "buffers": 1,
+      "swap_effect": 0
+    }
+  ],
+  "present_calls": [
+    {
+      "seq": 16,
+      "chain": 1,
+      "thread": "diagnostic_render",
+      "event": "present_enter",
+      "return_rva": 1665935,
+      "flags": 0
+    },
+    {
+      "seq": 17,
+      "chain": 1,
+      "thread": "diagnostic_render",
+      "event": "present_success",
+      "return_rva": 1665935,
+      "flags": 0
+    },
+    {
+      "seq": 32,
+      "chain": 2,
+      "thread": "diagnostic_render",
+      "event": "present_enter",
+      "return_rva": 1665935,
+      "flags": 0
+    },
+    {
+      "seq": 34,
+      "chain": 3,
+      "thread": "startup",
+      "event": "present_test_enter",
+      "return_rva": 1597381,
+      "flags": 1
+    },
+    {
+      "seq": 35,
+      "chain": 3,
+      "thread": "diagnostic_render",
+      "event": "present_enter",
+      "return_rva": 1665935,
+      "flags": 0
+    },
+    {
+      "seq": 36,
+      "chain": 3,
+      "thread": "diagnostic_render",
+      "event": "present_success",
+      "return_rva": 1665935,
+      "flags": 0
+    }
+  ],
+  "txaa_stack_rows": 0,
+  "txaa_stack_header_only": true,
+  "txaa_profile_actual_verified": false,
+  "cleanup_verified": false,
+  "actual_call_verified": false,
+  "abi_verified": false,
+  "primary_chain_verified": false,
+  "activation_allowed": false,
+  "limitations": [
+    "RVA is a return address, not a function start or decoded instruction",
+    "All three normal Present entry sites match; cannot distinguish chains by caller RVA alone",
+    "Observed identity numbers do not establish object ownership or lifetime",
+    "No successful Present record for chain 2 does not prove no successful Present",
+    "Header-only TXAA log does not distinguish no matching shader creation, selected context/bind/draw gating, budget or absent active TXAA; no profile or cleanup receipt supplied",
+    "Diagnostic chain following is not engine selection"
+  ]
+}
