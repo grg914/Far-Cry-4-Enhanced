@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "date": "2026-12-04",
+  "source": "owner PowerShell console transcript; not independently executed",
+  "source_commit": "c84b1e4490da9f89d6a977e74f6df53955df4281",
+  "transcript": {
+    "bytes": 13556,
+    "sha256": "d694d7d19196e91a4e807fcf61d958494ca4cdf9438ad591c4d53d6441572b9c"
+  },
+  "sdk": {
+    "ref": "9981c6350dc58c0ce21f024fd65e31e851c31689",
+    "version": "310.9.16",
+    "staged_dll_git_blob": "23c4672e4a31ef303e8f98ff4f0d146bd1718ccf"
+  },
+  "build": {
+    "release": true,
+    "rebuild_succeeded": true,
+    "warnings_printed": 0,
+    "compiler": "MSVC 19.52.37029.0",
+    "cmake": "4.3.1-msvc1"
+  },
+  "adapter": {
+    "vendor": "0x10de",
+    "device": "0x2d04"
+  },
+  "mode": "DLAA",
+  "extent": [
+    1920,
+    1080
+  ],
+  "extent_source": "pinned probe source, not separately printed",
+  "swapchain": false,
+  "submissions": 2,
+  "results": {
+    "init_after_device_no_swapchain": "0x00000001",
+    "capability_parameters": "0x00000001",
+    "availability": "0x00000001",
+    "native_dlaa_extent": "0x00000001",
+    "feature_parameters": "0x00000001",
+    "create_native_dlaa": "0x00000001",
+    "evaluate_frame_0": "0x00000001",
+    "evaluate_frame_1": "0x00000001",
+    "release_feature": "0x00000001",
+    "destroy_parameters": "0x00000001",
+    "destroy_capabilities": "0x00000001",
+    "shutdown": "0x00000001"
+  },
+  "terminal_pass": "PASS: two isolated DLAA submissions/readbacks, no swapchain, cleanup succeeded",
+  "exit_code": 0,
+  "scope": "isolated lifecycle only",
+  "limitations": [
+    "no actual game or previously-used game device",
+    "no independently measured quality, speed, latency, model or complete pipeline-state equivalence",
+    "no actual game temporal contract, ownership or activation",
+    "no independently inspected executable or loaded module hash",
+    "no proof of previous diagnostic uninstall"
+  ]
+}
