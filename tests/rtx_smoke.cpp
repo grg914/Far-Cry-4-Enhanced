@@ -23,9 +23,9 @@ bool parse(const wchar_t* text,UINT& value) noexcept {
     value=static_cast<UINT>(v);return true;
 }
 void usage(){
-    std::puts("fc4_rtx_smoke.exe <absolute trusted runtime folder> <project | authorized NVIDIA app ID> <mode 0/1/2>");
+    std::puts("fc4_rtx_smoke.exe <absolute trusted runtime folder> <project | authorized NVIDIA app ID> <mode 0/1/2/3>");
     std::puts("Standalone Windows D3D11 hardware test; requires RTX driver and the four pinned NVIDIA DLLs.");
-    std::puts("Mode 0 Quality K, 1 Balanced K, 2 Performance M. No game installation.");
+    std::puts("Mode 0 Quality K, 1 Balanced K, 2 Performance M, 3 DLAA K. No game installation.");
     std::puts("project selects the standalone test's own GUID and custom engine version.");
 }
 bool step(const char* name,HRESULT hr,FC4SlHandle* h=nullptr){
@@ -313,6 +313,7 @@ int sequence(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChai
 int run(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT mode){
     FC4SlRenderSize size{};
     if(!step("prepare",FC4SlPrepare(h,TRUE,TRUE,1,&size),h))return 7;
+    if(mode==3&&(size.optimalWidth!=width||size.optimalHeight!=height))return 38;
     auto rc=sequence(h,d,c,chain,size,width,height,0,false);if(rc)return rc;
     c->ClearState();if(!waitGpu(d,c))return 16;
     if(!step("begin resize",FC4SlBeginResize(h,TRUE),h))return 19;
@@ -320,12 +321,14 @@ int run(FC4SlHandle* h,ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* ch
     if(!step("resize buffers",chain->ResizeBuffers(0,newWidth,newHeight,DXGI_FORMAT_UNKNOWN,0),h))return 20;
     if(!step("finish resize",FC4SlFinishResizeMode(h,chain,mode,TRUE,TRUE,1,&size),h))return 21;
     // Frame token indices remain globally monotonic across resize.
+    if(mode==3&&(size.optimalWidth!=newWidth||size.optimalHeight!=newHeight))return 38;
     rc=sequence(h,d,c,chain,size,newWidth,newHeight,8,true);if(rc)return rc;
     // Simulate explicit retirement of the selected primary chain, after GPU
     // quiescence. The original native chain is still valid and host-owned.
     if(SUCCEEDED(FC4SlCheckPresentation(h,nullptr,FALSE))||
        SUCCEEDED(FC4SlCheckPresentation(h,chain,FALSE))||
        SUCCEEDED(FC4SlBeginResize(h,TRUE)))return 37;
+    std::puts("selected_chain_retirement=verified");
     return 0;
 }
 }
@@ -342,7 +345,7 @@ int wmain(int argc,wchar_t** argv){
     if(argc==2&&std::wcscmp(argv[1],L"--help")==0){usage();return 0;}
     UINT app=0,mode=0;
     const bool projectMode=argc==4&&std::wcscmp(argv[2],L"project")==0;
-    if(argc!=4||(!projectMode&&(!parse(argv[2],app)||!app))||!parse(argv[3],mode)||mode>2){usage();return 2;}
+    if(argc!=4||(!projectMode&&(!parse(argv[2],app)||!app))||!parse(argv[3],mode)||mode>3){usage();return 2;}
     FC4SlHandle* h=nullptr;
     if(!step("open pinned runtime",FC4SlOpen(argv[1],&h)))return 3;
     ComPtr<IDXGIFactory1> factory;ComPtr<IDXGIAdapter1> adapter;
