@@ -18,4 +18,11 @@ int main(){
     p.reset();for(int i=1;i<=4100;++i)p.tick(i,1000);
     if(p.count()!=4096||p.dropped()!=3||p.at(4095)!=1||p.at(4096)!=0)return 10;
     p.reset();if(p.count()||p.dropped()||p.breaks()||p.frequency())return 11;
+    m.tick(100,1000);
+    if(!m.tick(600,1000)||m.fps()!=2)return 12;
+    if(m.tick(700,2000)||m.fps()!=0)return 13;
+    if(!m.tick(1700,2000)||m.fps()!=2)return 14;
+    if(m.tick(1800,0)||m.fps()!=0)return 15;
+    constexpr std::int64_t large=0x7fffffffffffffffll;
+    if(m.tick(1,large)||m.tick(2,large)||m.fps()!=0)return 16;
 }

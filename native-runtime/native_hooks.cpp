@@ -919,8 +919,11 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             overlayInternal=true;
             overlayResult=fpsOverlay.draw(device.Get(),context.Get(),chain);
             overlayInternal=false;
-            if(FAILED(overlayResult))note(25,"fps_overlay_unavailable",overlayResult);
-            else if(overlayResult==S_OK)note(26,"fps_overlay_drawn");
+            // Minimal presentation retains atomic status, not draw traces.
+            if(!presentationOnly){
+                if(FAILED(overlayResult))note(25,"fps_overlay_unavailable",overlayResult);
+                else if(overlayResult==S_OK)note(26,"fps_overlay_drawn");
+            }
         }
     }
     const auto hr=origPresent(chain,interval,flags);

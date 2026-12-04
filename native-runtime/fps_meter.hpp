@@ -34,14 +34,19 @@ public:
 };
 // Counts successful presents, not simulation frames or GPU execution.
 class FpsMeter {
-    std::int64_t start_{},last_{};
+    std::int64_t start_{},last_{},frequency_{};
     unsigned frames_{};
     double fps_{};
 public:
     void reset() noexcept {*this={};}
     bool tick(std::int64_t now,std::int64_t frequency) noexcept {
         if(frequency<=0||now<=0){reset();return false;}
-        if(!last_||now<=last_||now-last_>frequency*2){reset();start_=last_=now;return false;}
+        const auto delta=last_&&now>last_?now-last_:0;
+        // Avoid overflowing 2*frequency and never mix clock timebases.
+        if(!last_||now<=last_||frequency_!=frequency||
+           (delta>frequency&&delta-frequency>frequency)){
+            reset();start_=last_=now;frequency_=frequency;return false;
+        }
         last_=now;++frames_;
         const auto elapsed=now-start_;
         if(elapsed<frequency/2)return false;

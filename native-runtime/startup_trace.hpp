@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <cstdio>
 #include <cwchar>
+#include <atomic>
 namespace fc4native {
 // One process-lifetime file per instrumented DLL. No loader-lock work, no
 // existing file opened for writing, at most 32 distinct event lines.
@@ -9,14 +10,16 @@ class StartupTrace {
     SRWLOCK lock_=SRWLOCK_INIT;
     HANDLE file_=INVALID_HANDLE_VALUE;
     bool tried_{};
-    unsigned long seen_{};
+    std::atomic<unsigned long> seen_{0};
 public:
     void event(const wchar_t* suffix,unsigned id,const char* label,HRESULT value=S_OK) noexcept {
         if(id>=32)return;
-        AcquireSRWLockExclusive(&lock_);
         const unsigned long bit=1ul<<id;
-        if(!(seen_&bit)){
-            seen_|=bit;
+        // Once reserved, no subsequent caller takes the file lock.
+        if(seen_.load(std::memory_order_relaxed)&bit)return;
+        AcquireSRWLockExclusive(&lock_);
+        if(!(seen_.load(std::memory_order_relaxed)&bit)){
+            seen_.fetch_or(bit,std::memory_order_relaxed);
             if(!tried_){
                 tried_=true;
                 wchar_t base[1024]{};

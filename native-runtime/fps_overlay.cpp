@@ -45,7 +45,7 @@ void FpsOverlay::presented() noexcept {
         const auto previous=meter_.fps();
         meter_.tick(t.QuadPart,frequency);
         if(meter_.fps()!=previous)labelDirty_=true;
-    }
+    }else resetTiming(); // no stale measurement after a failed clock query
 }
 HRESULT FpsOverlay::initialize(ID3D11Device* d) noexcept {
     if(attempted_)return failed_?E_FAIL:S_OK;
