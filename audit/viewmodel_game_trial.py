@@ -129,8 +129,15 @@ def install(data,receipt,ask=input,combined=False,*,rehearse_rollback=False):
     resources=511 if combined else 406
     if receipt.exists() or receipt.is_symlink():raise ValueError('Existing trial receipt; restore or inspect it first')
     if state(data)!=ORIGINAL:raise ValueError('Original archive pair required')
-    # Build privately and compare with the exact independent Windows proof.
-    with tempfile.TemporaryDirectory(prefix='fc4-viewmodel-stage-',dir=data.parent) as tmp:
+    # Stage beside the game directory, not inside it: the real rebuild
+    # rejects vehicle/mount staging under the installation root. Keep the
+    # same volume when possible; replace_one still stages atomic swaps
+    # beside the destination only after backup and consent.
+    game_root=data.resolve().parent
+    stage_parent=game_root.parent
+    if stage_parent.is_relative_to(game_root):
+        raise ValueError('No sibling staging location outside the game folder')
+    with tempfile.TemporaryDirectory(prefix='fc4-viewmodel-stage-',dir=stage_parent) as tmp:
         stage=pathlib.Path(tmp)/'staged'
         args=SimpleNamespace(base=data,graphics=None,weapons=None,blood=None,golden=None,output=stage,
                              vehicle_fov=120 if combined else None,mount_fov=120 if combined else None)

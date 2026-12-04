@@ -79,6 +79,32 @@ class TrialRecoveryTests(unittest.TestCase):
                 self.assertEqual((data/first).read_bytes(),b'foreign')
 
 
+    def test_combined_staging_passes_real_rebuild_path_guard(self):
+        # Exercise the actual settings.rebuild.rebuild entrypoint. Mock only
+        # native resource generation: the real archives are private.
+        sha=lambda x:hashlib.sha256(x).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();game=root/'Far Cry 4';data=game/'data_win32'
+            data.mkdir(parents=True);receipt=game/t.COMBINED_RECEIPT
+            old={n:sha(('old'+n).encode()) for n in t.NAMES}
+            new={n:sha(('new'+n).encode()) for n in t.NAMES}
+            for n in t.NAMES:(data/n).write_bytes(('old'+n).encode())
+            def native(base,graphics,weapons,out,**opts):
+                self.assertEqual(base,data)
+                self.assertFalse(out.resolve().is_relative_to(game))
+                self.assertEqual(opts['vehicle_levels'],{'vehicle':120,'mount':120})
+                self.assertEqual(len(opts['viewmodel_targets']),240)
+                out.mkdir()
+                for n in t.NAMES:(out/n).write_bytes(('new'+n).encode())
+                return {'resources':511,'viewmodel':{'staged':True}}
+            with patch.object(t,'ORIGINAL',old),patch.object(t,'COMBINED',new),patch.object(t.rebuild.b,'native',side_effect=native) as build:
+                result=t.install(data,receipt,ask=lambda _: 'n',combined=True,rehearse_rollback=True)
+                self.assertEqual(result,{'cancelled':True})
+                build.assert_called_once()
+                self.assertEqual(t.state(data),old)
+                self.assertFalse(receipt.exists())
+                self.assertEqual(list(root.iterdir()),[game])
+
     def test_combined_install_failure_after_first_replace(self):
         sha=lambda x:hashlib.sha256(x).hexdigest()
         with tempfile.TemporaryDirectory() as tmp:
