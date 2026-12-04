@@ -1,8 +1,51 @@
 """Build selected native resources into a NEW staging folder; never install."""
-import argparse, hashlib, importlib.util, json, pathlib, shutil, tempfile, sys
+import argparse, hashlib, importlib.util, json, pathlib, shutil, tempfile, sys, re
 from stage import parse,plan,ROOT
 spec=importlib.util.spec_from_file_location('native_builder',ROOT/'native-builder/build.py')
 b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
+# Reuse the already verified ASCII FAT path-key algorithm; no second CRC implementation.
+key_spec=importlib.util.spec_from_file_location('fc4_resource_key',ROOT/'audit/feu_menu_sources.py')
+key_module=importlib.util.module_from_spec(key_spec);key_spec.loader.exec_module(key_module)
+def cross_archive_overlap(s,names):
+    """Manifest-only correlation. A hexadecimal filename is a candidate key,
+    not a proven installer mapping. Equal digests cover only audited bytes."""
+    lookup={p['name']:p for p in b.G['packages']}
+    selected_native=[name for name,option in (('graphics','improved_graphics'),('weapons','weapons')) if s[option]=='on']
+    matches=[];unmapped=[];indirect=[]
+    for name in names:
+        if name not in lookup or not lookup[name]['eligible']:
+            raise ValueError('unapproved package: '+name)
+        for item in lookup[name]['files']:
+            path=item['path'].replace('\\','/')
+            lower=path.casefold()
+            if lower.startswith('info'):
+                if lower!='info.xml':indirect.append({'package':name,'path':path})
+                continue
+            if lower.endswith(('.jpg','.jpeg','.png')):continue
+            keys={}
+            try:keys[key_module.name_key(path)]='ascii_path_crc'
+            except UnicodeEncodeError:pass
+            # Installer may translate a raw resource filename; never infer
+            # precedence or decoded semantics from a candidate key alone.
+            match=re.match(r'^([0-9a-fA-F]{16})\.',path.rsplit('/',1)[-1])
+            if match:keys[match.group(1).lower()]='hex_filename_candidate'
+            found=False
+            for key,mapping in keys.items():
+                for module in ['base',*selected_native]:
+                    digest=b.M['entries'][module].get(key)
+                    if digest is None:continue
+                    found=True
+                    changed=module!='base' and key in b.M['delta'][module]
+                    matches.append({'package':name,'path':path,'key':key,'mapping':mapping,
+                                    'native_source':module,'native_delta':changed,
+                                    'package_sha256':item['sha256'],'native_sha256':digest,
+                                    'same_audited_digest':item['sha256']==digest,
+                                    'unresolved_selected_overlap':changed and item['sha256']!=digest})
+            if not found:unmapped.append({'package':name,'path':path})
+    return {'matches':matches,'unmapped_resources':unmapped,'indirect_metadata':indirect,
+            'blood_not_inspected':s['blood']=='on','engine_precedence_verified':False,
+            'semantic_compatibility_verified':False,
+            'blocking_candidates':[m for m in matches if m['unresolved_selected_overlap']]}
 def selected_golden(src,names,out):
     # One shared conflict domain and one source verification for all selections.
     b.require(src,b.M['golden']); lookup={p['name']:p for p in b.G['packages']}; paths={}; count=0
@@ -32,13 +75,19 @@ def rebuild(s,a):
         enabled='--'+key in p['native_builder_flags']
         if enabled and not getattr(a,key):raise ValueError('Missing input: '+key)
     if (p['golden_packages'] or s['viewmodel_fov']!='preserve') and not a.golden:raise ValueError('Missing Golden Path container')
+    names=list(p['golden_packages'])
+    if s['viewmodel_fov']!='preserve':names.append('Selectable Viewmodel FOV.a3')
+    overlap=cross_archive_overlap(s,names)
+    if overlap['blocking_candidates']:
+        details='; '.join(f"{m['package']} / {m['native_source']} / {m['key']}" for m in overlap['blocking_candidates'])
+        raise ValueError('Unresolved cross-archive resource overlap: '+details+
+                         '; resolve the resource merge before combining these options')
     out.parent.mkdir(parents=True,exist_ok=True);tmp=pathlib.Path(tempfile.mkdtemp(prefix='.fc4-native-',dir=out.parent))
     try:
-        report={'native':b.native(a.base,a.graphics if s['improved_graphics']=='on' else None,a.weapons if s['weapons']=='on' else None,tmp/'native'),'warning':'Cross-archive compatibility and functional conflicts not validated; no installation performed.'}
+        report={'native':b.native(a.base,a.graphics if s['improved_graphics']=='on' else None,a.weapons if s['weapons']=='on' else None,tmp/'native'),
+                'cross_archive_overlap':overlap,'warning':'Manifest correlation only; unmapped/indirect resources, engine precedence and functional conflicts remain unverified. No installation performed.'}
         if p['golden_packages'] or s['blood']=='on' or s['viewmodel_fov']!='preserve':
             dest=tmp/'packages';dest.mkdir()
-            names=list(p['golden_packages'])
-            if s['viewmodel_fov']!='preserve':names.append('Selectable Viewmodel FOV.a3')
             if names:report['golden_count']=selected_golden(pathlib.Path(a.golden),names,dest)
             if s['viewmodel_fov']!='preserve':
                 report['viewmodel']={'package':'Selectable Viewmodel FOV.a3','option_id':'WpnFOV','requested_value':s['viewmodel_fov'],'applied':False,'instruction':'Select this option in a compatible Mod Installer. Check conflicts with weapon archive modifications first.'}

@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "as_of": "2026-12-04",
-  "source_commit": "f8d561159221771829e5b464de202fe308dd6781",
+  "source_commit": "117715af3ca328e28748f5e4e727a0d9929562d8",
   "verified_ci": {
-    "number": 231,
-    "run": 47235270595,
+    "number": 232,
+    "run": 47236359677,
     "jobs": "5/5"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
@@ -154,7 +154,7 @@
       "id": "asset_conflicts",
       "requires": [],
       "status": "partial",
-      "criterion": "Provenance locale, collisions, précédence et rebuild réversible."
+      "criterion": "Manifest overlap guard in settings/rebuild.py: DOF Remover vs Improved Graphics unresolved candidate 5c8ccadf9d542a47, E3 3 shared equal audited digests. Need real installer key/precedence and decoded XML merge, remaining indirect targets/Blood, effects and rollback."
     },
     {
       "id": "scene_sampler",
@@ -473,19 +473,21 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends le développement de Far Cry 4 Enhanced depuis https://github.com/grg914/Far-Cry-4-Enhanced. Lis AGENTS.md, docs/project-state.json, le prompt actuel de docs/graphics-enhancement-roadmap.md et l'état prioritaire de ETAT_AVANCEMENT.txt; les annexes sont historiques. Vérifie HEAD et CI. Acquis: CI231 5/5, 4 modes RTX synthétiques/64 évaluations, CI220/v0.55/FEU/receiver et autres campagnes closes selon registre. Ne redemande aucun smoke RTX ni capture équivalente. Priorité aux preuves réelles primary_chain et native_menu, puis contrat temporel et post-FX/géométrie: DLAA natif en jeu avant SR, bandes corrigées avant sous-résolution, MSAA secondaire préservé jusqu'à preuve. Traite AF16x, Reflex, HDR, FOV, ADS, qualité et modules selon dépendances et critères d'acceptation; les 7 paramètres enfants conditionnels ont désormais un état d'applicabilité explicite dans le plan, pas une activation en jeu. Startup-identity CI231 clôturé: audit/dunia-startup-ci231.json, 38 événements, 3 chaînes même device1/fenêtre1; chaîne3 fenêtrée suivie, Present TEST sur thread initial, cleanup complet. Ne pas redemander ce relevé. Reste décision hôte avant usage, durée de vie et transfert quiescent; pas de sélection automatique par ordre/descripteur. Correction inventaire logs tardifs publiée, CI à vérifier. Ne pas multiplier les wrappers/fixtures sans déblocage réel. Si preuve indispensable indisponible, identifier la donnée discriminante, vérifier les sources existantes et ne demander qu'une intervention non redondante avec restauration. Aucun F8 de substitution, réglage inerte, activation prématurée, gain FPS non mesuré, publication propriétaire ou force-push. À chaque avancée significative, actualise dans le même commit le registre, le prompt de la feuille de route et celui de ETAT_AVANCEMENT.txt (texte identique, test CI), puis vérifie la CI; ne pas confondre état en attente et validé. Pas de travail en arrière-plan ni automatisation horaire.",
+  "resume_prompt": "Reprends le développement de Far Cry 4 Enhanced depuis https://github.com/grg914/Far-Cry-4-Enhanced. Lis AGENTS.md, docs/project-state.json, le prompt actuel de docs/graphics-enhancement-roadmap.md et l'état prioritaire de ETAT_AVANCEMENT.txt; les annexes sont historiques. Vérifie HEAD et CI. Acquis: CI232 5/5, 4 modes RTX synthétiques/64 évaluations, CI220/v0.55/FEU/receiver et autres campagnes closes selon registre. Ne redemande aucun smoke RTX ni capture équivalente. Priorité aux preuves réelles primary_chain et native_menu, puis contrat temporel et post-FX/géométrie: DLAA natif en jeu avant SR, bandes corrigées avant sous-résolution, MSAA secondaire préservé jusqu'à preuve. Traite AF16x, Reflex, HDR, FOV, ADS, qualité et modules selon dépendances et critères d'acceptation; les 7 paramètres enfants conditionnels ont désormais un état d'applicabilité explicite dans le plan, pas une activation en jeu. Startup-identity CI231 clôturé: audit/dunia-startup-ci231.json, 38 événements, 3 chaînes même device1/fenêtre1; chaîne3 fenêtrée suivie, Present TEST sur thread initial, cleanup complet. Ne pas redemander ce relevé. Reste décision hôte avant usage, durée de vie et transfert quiescent; pas de sélection automatique par ordre/descripteur. Correction inventaire logs tardifs validée CI232. Nouvelle preuve audit/module-overlap-evidence.json: DOF Remover et Improved Graphics se chevauchent sur clé candidate 5c8ccadf9d542a47, empreintes différentes; rebuild refuse combinaison non résolue. E3 trois textures partagées à hashes identiques; pas preuve de compatibilité globale. CI suivante à vérifier; résoudre XML et précédence uniquement avec originaux privés si nécessaires. Ne pas multiplier les wrappers/fixtures sans déblocage réel. Si preuve indispensable indisponible, identifier la donnée discriminante, vérifier les sources existantes et ne demander qu'une intervention non redondante avec restauration. Aucun F8 de substitution, réglage inerte, activation prématurée, gain FPS non mesuré, publication propriétaire ou force-push. À chaque avancée significative, actualise dans le même commit le registre, le prompt de la feuille de route et celui de ETAT_AVANCEMENT.txt (texte identique, test CI), puis vérifie la CI; ne pas confondre état en attente et validé. Pas de travail en arrière-plan ni automatisation horaire.",
   "last_work": {
-    "scope": "CI231 real startup evidence and late log inventory correction",
-    "validation": "CI231 5/5; actual three logs inspected; next CI pending for launcher fix",
+    "scope": "Cross-archive resource dependency guard in actual selected-module rebuild",
+    "validation": "CI232 5/5; new Python regression tests pending",
     "actual_game_activation": false,
-    "cleanup": "complete (user console)",
     "next_blockers": [
       "primary_chain",
-      "native_menu"
+      "native_menu",
+      "asset_conflicts"
     ],
+    "evidence": "audit/module-overlap-evidence.json",
     "discriminating_evidence": {
-      "primary_chain": "Actual host decision and owning chain before first use; retirement before replacement and safe synchronized handoff. Same device/window, three different chains already observed. Do not repeat startup-identity.",
-      "native_menu": "Verified native callback/registration and navigation, not another FEU/string scan."
+      "primary_chain": "Existing CI231 startup proof closed; need actual engine decision before owning chain use and quiescent handoff.",
+      "native_menu": "Actual native receiver/registration; original private patch Lua not available here, no repeat common or binary scan.",
+      "asset_conflicts": "Resolve actual mapping and decoded DOF/graphics XML differences; compare complete affected settings, no blind precedence."
     }
   }
 }

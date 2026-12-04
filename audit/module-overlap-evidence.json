@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "source": "Existing saved manifest and package file hashes, no proprietary archive re-read",
+  "source_commit": "117715af3ca328e28748f5e4e727a0d9929562d8",
+  "source_files": [
+    "native-builder/native-manifest.json",
+    "native-builder/golden-audit.json"
+  ],
+  "scope": "Cross-archive candidate keys in the requested graphical modules; manifest correlation, not decoded payload equivalence or verified installer mapping",
+  "dof_graphics_candidate": {
+    "key": "5c8ccadf9d542a47",
+    "package": "DOF Remover FC4.a3",
+    "path": "5C8CCADF9D542A47.Profile.xml",
+    "package_sha256": "bf1efc3d69d77a893039371fcb1a2ec7600f330612e5e4cc8b2e8239cd210ae6",
+    "graphics_sha256": "0310aa1b04483e884c1695db885f0e9d8d66d68a33d7512ac2b52927fca7b88f",
+    "graphics_delta": true,
+    "base_present": false,
+    "weapons_delta": false,
+    "mapping": "hex_filename_candidate",
+    "decision": "block selected combination in settings/rebuild.py until resolved; no automatic override"
+  },
+  "e3_shared_texture_hashes": [
+    {
+      "key": "a8074e77f1e16ec4",
+      "path": "__Unknown/XBT/A8074E77F1E16EC4.xbt",
+      "digest": "d614d3f89c72ad497af2e3045c6d6060707651074ad24396309744b6f76d3bf7",
+      "same_in": [
+        "base",
+        "graphics",
+        "weapons"
+      ],
+      "selected_delta": false
+    },
+    {
+      "key": "b46f1a7ba9e9eb89",
+      "path": "__Unknown/XBT/B46F1A7BA9E9EB89.xbt",
+      "digest": "dec996eb29f66b091d31dcd9e9a55fe108938165b93d4c68241d1c030918b843",
+      "same_in": [
+        "base",
+        "graphics",
+        "weapons"
+      ],
+      "selected_delta": false
+    },
+    {
+      "key": "c93cb65ae6fc2cee",
+      "path": "__Unknown/XBT/C93CB65AE6FC2CEE.xbt",
+      "digest": "1460c69a74c4b63406b12cce415a2db966e024a0a29629a52275a89da4b33b00",
+      "same_in": [
+        "base",
+        "graphics",
+        "weapons"
+      ],
+      "selected_delta": false
+    }
+  ],
+  "graphics_weapons_delta_overlap": [],
+  "limitations": [
+    "E3 world managers and Vibrant Water paths unmatched in these patch_hd manifests; not proof of no conflicts elsewhere",
+    "Selectable Viewmodel FOV info_replace.xml target mapping unresolved",
+    "Blood not inventoried by this cross-archive check",
+    "No installer precedence, decoded XML merge, runtime effect, or game performance verified"
+  ]
+}

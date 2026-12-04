@@ -1,9 +1,41 @@
 import hashlib,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
+from types import SimpleNamespace
+from stage import parse
 import rebuild
 
 class GoldenSelectionTests(unittest.TestCase):
+    def test_saved_manifest_dof_overlap(self):
+        # Actual archived manifest evidence, not invented fixture IDs.
+        names=['DOF Remover FC4.a3']
+        self.assertFalse(rebuild.cross_archive_overlap(parse('dof_remover=on'),names)['blocking_candidates'])
+        s=parse('dof_remover=on\nimproved_graphics=on')
+        report=rebuild.cross_archive_overlap(s,names)
+        self.assertFalse(report['semantic_compatibility_verified'])
+        self.assertEqual(len(report['blocking_candidates']),1)
+        match=report['blocking_candidates'][0]
+        self.assertEqual((match['key'],match['native_source'],match['mapping']),
+                         ('5c8ccadf9d542a47','graphics','hex_filename_candidate'))
+        self.assertFalse(match['same_audited_digest'])
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)/'output'
+            args=SimpleNamespace(base='unused',graphics='unused',weapons=None,blood=None,golden='unused',output=out)
+            with patch.object(rebuild.b,'native') as build:
+                with self.assertRaisesRegex(ValueError,'Unresolved cross-archive resource overlap'):
+                    rebuild.rebuild(s,args)
+                build.assert_not_called()
+            self.assertFalse(out.exists())
+    def test_saved_manifest_e3_and_indirect(self):
+        s=parse('improved_graphics=on\nweapons=on\ne3_lighting=on\nviewmodel_fov=90\nblood=on')
+        report=rebuild.cross_archive_overlap(s,['E3 2014 Lighting.a3','Selectable Viewmodel FOV.a3'])
+        self.assertEqual(len(report['matches']),9)
+        self.assertTrue(all(m['same_audited_digest'] for m in report['matches']))
+        self.assertFalse(report['blocking_candidates'])
+        self.assertTrue(any(m['path'].endswith('.managers.fcb') for m in report['unmapped_resources']))
+        self.assertTrue(any(m['path']=='info_replace.xml' for m in report['indirect_metadata']))
+        self.assertTrue(report['blood_not_inspected'])
+        self.assertFalse(report['engine_precedence_verified'])
     def test_shared_conflict_domain_and_single_verification(self):
         def pkg(name,offset,data,digest):
             return dict(name=name,eligible=True,offset=offset,size=len(data),
