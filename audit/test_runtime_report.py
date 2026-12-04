@@ -515,6 +515,14 @@ class TestReport(unittest.TestCase):
             write();a=analyze_surface_probe(p)
             self.assertEqual(a["incoming_motion_samples"][4]["motion"],[.25,0])
             self.assertFalse(a["geometry_motion_binding_lead"]["actual_write_verified"])
+            s.update(geometry_constant_state=3,geometry_constant_copies=1,
+                geometry_constants_hex=struct.pack("<6f",3840,2160,1/3840,1/2160,.25,-.125).hex())
+            write();g=analyze_surface_probe(p)["geometry_pixel_constants"]
+            self.assertTrue(g["matches_extent"]);self.assertEqual(g["motion_offsets"],[.25,-.125])
+            self.assertEqual(g["ordinal"],9);self.assertFalse(g["jitter_verified"])
+            s["geometry_constant_copies"]=0;write()
+            with self.assertRaises(ValueError):analyze_surface_probe(p)
+            s["geometry_constant_copies"]=1;write()
             s["geometry_match_ordinal"]=10;write()
             with self.assertRaises(ValueError):analyze_surface_probe(p)
             s["geometry_match_ordinal"]=9;write()

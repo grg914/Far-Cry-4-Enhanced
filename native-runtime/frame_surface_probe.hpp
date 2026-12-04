@@ -30,6 +30,12 @@ class FrameSurfaceProbe {
     UINT64 geometryOrdinal_{},matchedGeometryOrdinal_{};
     unsigned geometryShader_{},matchedGeometryShader_{},geometryInspections_{};
     bool geometryMatched_{};
+    Microsoft::WRL::ComPtr<ID3D11Buffer> geometryConstantsStaging_;
+    bool geometryConstantsCopied_{},matchedGeometryConstants_{};
+    UINT geometryConstantCopies_{},geometryConstantState_{};
+    std::array<unsigned char,24> geometryConstantBytes_{};
+    bool copyGeometryConstants() noexcept;
+    void pollGeometryConstants() noexcept;
     void copySamples(unsigned,ID3D11Texture2D*) noexcept;
     void pollColor() noexcept;
     void observeColor(std::string_view,UINT64) noexcept;

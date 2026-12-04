@@ -932,6 +932,20 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
             raise ValueError("invalid geometry motion binding lead")
         geometry={"inspections":n,"matched_ordinal":g or None,"sha256":sha,"resource_identity_reported":bool(g),
                   "actual_write_verified":False,"last_writer_verified":False}
+    constants=None
+    if any(k in s for k in ("geometry_constant_state","geometry_constant_copies","geometry_constants_hex")):
+        cs_g,n_g=s.get("geometry_constant_state"),s.get("geometry_constant_copies")
+        if (geometry is None or type(cs_g) is not int or cs_g not in (2,3,4) or
+            type(n_g) is not int or not 0<=n_g<=min(8,geometry["inspections"]) or
+            (cs_g in (2,3) and (not geometry["matched_ordinal"] or not n_g)) or
+            (cs_g==3 and state!=3)):
+            raise ValueError("invalid geometry constant provenance")
+        v=decode("geometry_constants_hex",48,"<6f",cs_g==3)
+        constants={"state":cs_g,"copies":n_g,"ordinal":geometry["matched_ordinal"] if v is not None else None,
+                   "viewport_size":v[:4] if v is not None else None,"motion_offsets":v[4:] if v is not None else None,
+                   "matches_extent":v is not None and all(x is not None for x in v[:4]) and
+                     v[:2]==[w,h] and math.isclose(v[2],1/w,rel_tol=1e-6) and math.isclose(v[3],1/h,rel_tol=1e-6),
+                   "jitter_verified":False,"actual_shader_access_verified":False}
     coords=[[(2*x+1)*w//6,(2*y+1)*h//6] for y in range(3) for x in range(3)]
     return {"state":state,"extent":[w,h],"ordinals":orders,"attempts":attempts,"rejections":rejections,
             "samples":None,"native_split":True,"sampled_values_only":True,
@@ -940,7 +954,7 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
                 {"x":x,"y":y,"depth":depth[i],"motion":motion[2*i:2*i+2]} for i,(x,y) in enumerate(coords)],
             "incoming_motion_samples":None if incoming is None else [
                 {"x":x,"y":y,"motion":incoming[2*i:2*i+2]} for i,(x,y) in enumerate(coords)],
-            "geometry_motion_binding_lead":geometry,
+            "geometry_motion_binding_lead":geometry,"geometry_pixel_constants":constants,
             "color_state":cs,"color_attempts":ct,"color_ordinal":co,
             "independent_color_samples":None if color is None else [
                 {"x":x,"y":y,"color":color[4*i:4*i+4]} for i,(x,y) in enumerate(coords)],
