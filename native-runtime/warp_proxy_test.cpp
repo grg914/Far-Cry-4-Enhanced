@@ -8,9 +8,10 @@ int wmain(int argc,wchar_t** argv){
     if(argc!=3)return 1;
     const bool armed=std::wcscmp(argv[2],L"armed")==0;
     const bool swap=std::wcscmp(argv[2],L"swap")==0;
-    if(!armed&&!swap&&std::wcscmp(argv[2],L"passive")!=0)return 2;
+    const bool blocked=std::wcscmp(argv[2],L"blocked")==0;
+    if(!armed&&!swap&&!blocked&&std::wcscmp(argv[2],L"passive")!=0)return 2;
     // Opt-in is scoped to this test process, before the first call.
-    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",armed?L"1":L"0"))return 3;
+    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",(armed||blocked)?L"1":L"0"))return 3;
     HMODULE proxy=LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
     if(!proxy)return 4;
     auto create=reinterpret_cast<decltype(&D3D11CreateDevice)>(GetProcAddress(proxy,"D3D11CreateDevice"));

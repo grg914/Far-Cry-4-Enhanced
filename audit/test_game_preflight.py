@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import hashlib
-from game_preflight import imports, inventory, inspect_pe
+from game_preflight import imports, inventory, inspect_pe, REQUIRED
 
 def fixture(symbol=b"D3D11CreateDevice", delay=False, x86=False, library=b"d3d11.dll"):
     opt_size, dir_start = (224, 96) if x86 else (240, 112)
@@ -33,6 +33,10 @@ def fixture(symbol=b"D3D11CreateDevice", delay=False, x86=False, library=b"d3d11
     return bytes(d)
 
 class Tests(unittest.TestCase):
+    def test_native_build_pins_match(self):
+        source=(Path(__file__).resolve().parent.parent/'native-runtime'/'game_build_guard.hpp').read_text(encoding='utf-8')
+        self.assertIn('gameExeSha="'+REQUIRED['farcry4.exe']+'"',source)
+        self.assertIn('gameDllSha="'+REQUIRED['fc64.dll']+'"',source)
     def test_normal(self):
         self.assertEqual(imports(fixture())[0]["symbols"],["D3D11CreateDevice"])
     def test_delay(self):

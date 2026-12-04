@@ -492,5 +492,11 @@
       "camera_contract": "Real combined offline reconstruction passed. Reversible 511-resource installation and game effect pending; old 406-resource installer cannot be used as combined proof.",
       "temporal_contract": "Six actual SDK rules unknown; CPU comparator and scoped existing evidence review. Need actual geometry raster, motion/depth/exposure, primary chain and last writer before DLAA. No new duplicate campaign."
     }
+  },
+  "startup_build_gate": {
+    "status": "implemented_ci_pending",
+    "scope": "packaged diagnostic proxy only; not release or in-memory attestation",
+    "remaining": "real startup behavior; persistent confirmed crash recovery; verified primary chain; release logging",
+    "evidence": "native-runtime/game_build_guard.hpp"
   }
 }

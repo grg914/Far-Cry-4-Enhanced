@@ -1,4 +1,6 @@
 #include "bootstrap.hpp"
+#include "game_build_guard.hpp"
+#include "startup_trace.hpp"
 // Test-only, deliberately incomplete D3D11 export surface.
 // No DllMain, no injection, no alteration of any original DLL.
 namespace {
@@ -17,8 +19,17 @@ UINT reportDeadline() noexcept {
 INIT_ONCE once=INIT_ONCE_STATIC_INIT;
 BOOL CALLBACK configure(PINIT_ONCE,PVOID,PVOID*) noexcept {
     wchar_t v[2]{};
-    if(GetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",v,2)==1&&v[0]==L'1')
-        if(FC4BridgeArm()){
+    if(GetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",v,2)!=1||v[0]!=L'1')return TRUE;
+#ifndef FC4_ISOLATED_TEST_PROXY
+    const auto result=fc4native::checkGameBuild();
+    const auto label=fc4native::buildCheckLabel(result);
+    static fc4native::StartupTrace guardTrace;
+    guardTrace.event(L".guard.log",0,label,result==fc4native::BuildCheck::verified?S_OK:E_ACCESSDENIED);
+    OutputDebugStringA(label);
+    // INIT_ONCE caches the decision even on rejection. Never arm later.
+    if(result!=fc4native::BuildCheck::verified)return TRUE;
+#endif
+    if(FC4BridgeArm()){
             wchar_t path[1024]{},capture[2]{};
             const auto n=GetEnvironmentVariableW(L"FC4_ENHANCED_REPORT",path,1024);
             if(n&&n<1024){

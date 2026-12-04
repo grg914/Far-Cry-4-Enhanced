@@ -250,3 +250,8 @@ Stock rebuild user 1a53c6b PASS 406 resources, 166 unchanged (153 LZO/13 raw), 2
 ## Combined FOV trial and DLSS review — 2026-12-04
 
 2026-12-04 — CI246 (47260062241) 5/5 success on 32837e2. Google review: retain verified TXAA boundary, native jitter when attested, SDK mvecScale before considering conversion shader, selective MSAA only; no broad CreateTexture2D/viewport scaling or root subresolution. Exact game resources and temporal submission remain unknown. Added opt-in --combined pinned 511-resource 95/120/120 trial with distinct receipt, exact known hashes, same backup/recovery path, and synthetic second replacement failure plus interrupted-pair recovery regression. No game run or hardware request; actual archive rollback/effects and native menu still unverified. New CI pending.
+
+
+## Exact-build startup safety gate
+
+2026-12-04 — Runtime startup build gate: packaged diagnostic proxy checks SHA256 of process FarCry4.exe and adjacent FC64.dll once at first opted-in D3D11 call, outside DllMain and before FC4BridgeArm. Bounded CNG streaming, reject reparse file, missing/oversized/mismatched file and other loaded FC64 path if mapped. INIT_ONCE caches rejection, pass-through native D3D result; guard trace/debug reason. Separate fixture-only proxy for existing active WARP/static-import tests; diagnostic kit path unchanged. Added CNG known digest/negative tests, actual packaged proxy unknown-process passive test, Python pin synchronization. This authenticates disk files, not memory, loader race or future FC64 path if not mapped. No release crash classification, selected engine chain or actual gameplay proof; no new hardware test. CI pending. CI247 gate/windows/full-adapter 4/5 success, AVM1 pending at inspection.

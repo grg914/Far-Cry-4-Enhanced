@@ -78,12 +78,22 @@ if(WIN32 AND MSVC)
   # Isolated test proxy; NEVER copy this into a game directory without further audit.
   add_library(FC4D3D11Proxy SHARED proxy.cpp proxy.def)
   set_target_properties(FC4D3D11Proxy PROPERTIES OUTPUT_NAME d3d11 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/proxy" ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/proxy")
-  target_link_libraries(FC4D3D11Proxy PRIVATE FC4D3D11Bridge)
+  target_link_libraries(FC4D3D11Proxy PRIVATE FC4D3D11Bridge bcrypt)
+  # A separate fixture proxy keeps the game-build gate in every packaged DLL.
+  # The diagnostic kit only copies proxy/Release, never proxy-fixture.
+  add_library(FC4D3D11ProxyFixture SHARED proxy.cpp proxy.def)
+  target_compile_definitions(FC4D3D11ProxyFixture PRIVATE FC4_ISOLATED_TEST_PROXY)
+  set_target_properties(FC4D3D11ProxyFixture PROPERTIES OUTPUT_NAME d3d11 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/proxy-fixture" ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/proxy-fixture")
+  target_link_libraries(FC4D3D11ProxyFixture PRIVATE FC4D3D11Bridge bcrypt)
+  add_executable(game_build_guard_test game_build_guard_test.cpp)
+  target_link_libraries(game_build_guard_test PRIVATE bcrypt)
+  add_test(NAME native_game_build_guard COMMAND game_build_guard_test)
   add_executable(warp_proxy_test warp_proxy_test.cpp)
   target_link_libraries(warp_proxy_test PRIVATE user32)
-  add_dependencies(warp_proxy_test FC4D3D11Proxy)
+  add_dependencies(warp_proxy_test FC4D3D11Proxy FC4D3D11ProxyFixture)
   add_test(NAME native_warp_proxy_passive COMMAND warp_proxy_test "$<TARGET_FILE:FC4D3D11Proxy>" passive)
-  add_test(NAME native_warp_proxy_armed COMMAND warp_proxy_test "$<TARGET_FILE:FC4D3D11Proxy>" armed)
+  add_test(NAME native_warp_proxy_armed COMMAND warp_proxy_test "$<TARGET_FILE:FC4D3D11ProxyFixture>" armed)
+  add_test(NAME native_warp_proxy_unknown_build COMMAND warp_proxy_test "$<TARGET_FILE:FC4D3D11Proxy>" blocked)
   add_test(NAME native_warp_proxy_swap COMMAND warp_proxy_test "$<TARGET_FILE:FC4D3D11Proxy>" swap)
   add_executable(warp_dxgi_test warp_dxgi_test.cpp)
   target_link_libraries(warp_dxgi_test PRIVATE FC4Enhanced d3d11 dxgi user32 d3dcompiler)
@@ -124,8 +134,8 @@ if(WIN32 AND MSVC)
   add_test(NAME native_warp_manual_report COMMAND warp_present_report_test manual)
   # Ordinary PE imports, no LoadLibrary: isolated executable directory.
   add_executable(static_import_host_test static_import_host_test.cpp)
-  target_link_libraries(static_import_host_test PRIVATE FC4D3D11Proxy dxgi user32)
-  set_target_properties(static_import_host_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/proxy")
+  target_link_libraries(static_import_host_test PRIVATE FC4D3D11ProxyFixture dxgi user32)
+  set_target_properties(static_import_host_test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/proxy-fixture")
   add_custom_target(static_import_stage ALL
     DEPENDS static_import_host_test FC4Enhanced FC4D3D11Bridge
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:FC4Enhanced>" "$<TARGET_FILE_DIR:static_import_host_test>"
