@@ -226,3 +226,8 @@ Stock rebuild user 1a53c6b PASS 406 resources, 166 unchanged (153 LZO/13 raw), 2
 ## Startup guard trace and CI247 confirmation
 
 2026-12-04 — CI247 (47260511386) completed success, all five jobs, combined FOV synthetic rollback regression validated by gate. Native exact-build guard commit 66659f7 CI248 (47260871512) pending. Include .guard.log in trace reservation and final inventory, extend late-log test; no existing logs overwritten. Actual game authentication and archive rollback still unverified. Keep CI fixture proxy separate from packaged diagnostic DLL. No game capture, runtime activation or hardware requested.
+
+
+## Native build gate CI regression correction
+
+2026-12-04 — CI248 four jobs success, gate failed only test_native_build_pins_match (200 audit tests, 1 fail, 1 skip): assertion omitted [] in C++ declaration, not a hash mismatch. Windows log confirms 41/41 tests, including new CNG SHA test, packaged proxy unknown-build passive and fixture active/static imports. CI249 gate repeats failure before this fix; other jobs pending at inspection. Fixed assertion to include [] and independently compared both 64-digit pins from Python and C++ sources. CI250 pending; no game or hardware proof.
