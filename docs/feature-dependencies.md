@@ -171,3 +171,8 @@ Validation locale complémentaire du commit a2706eb: fonctions de native-builder
 ## Blood resource integration — 2026-12-04
 
 Blood: RAR privé lu via libarchive, .a3 486593 octets SHA identique au pin; un seul payload generated/databases/generic/decal.ndb 16515 octets, CRC64/ISO 0c897afb2f2f549b. common FAT record flags66129 offset1460510 longueur4533, LZO décodé 16532 octets, SHA différent; clé absente patch.fat et patch_hd base/graphics réels et manifest weapons. Pas de preuve de sémantique NDB ni x3. Constructeur sélectionné lit package borné, vérifie SHA/layout/ressource, ajoute payload brut à patch_hd via chemin partagé des overrides, refuse toute collision native ou autre package identifié et relit bytes; plus de .a3 Blood séparé. Constructeur historique bulk inchangé. Tests ajoutés non exécutés à ce stade; CI235 reste échec sans étapes/runner en attempt2, CI234 dernière verte; aucun run ultérieur visible au contrôle. Effet/précédence moteur, rollback et récepteur/hôte restent à valider. Aucun test utilisateur.
+
+
+## Combined local archive check
+
+Validation locale supplémentaire d1ea36e: lecteur package Blood retranscrit en Python, payload exact accepté et package modifié rejeté. Reconstruction combinée Improved Graphics + DOF + Blood (321 entrées, 166 base préservées, 154 ajouts graphics, dont DOF fusionné, 1 ajout Blood), vérification SHA de chaque payload stocké, deux overrides flags0, SHA FAT/DAT enregistrés dans audit, sortie temporaire supprimée. Pas exécution intégrale dépôt ni CI. CI236 run47242154812 pour a2706eb apparaît queued; CI234 dernière verte, CI235 échec non attribué. Aucun effet moteur/précédence ni x3 vérifié, aucun test utilisateur.

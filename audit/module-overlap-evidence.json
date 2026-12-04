@@ -227,6 +227,19 @@
     "ndb_semantics_verified": false,
     "archive_precedence_verified": false,
     "game_effect_verified": false,
-    "decision": "Selected rebuild stages only the exact NDB into native FAT/DAT; no separate Blood package. Reject unexpected overlap, verify source and result; legacy bulk builder unchanged. Engine use unverified."
+    "decision": "Selected rebuild stages only the exact NDB into native FAT/DAT; no separate Blood package. Reject unexpected overlap, verify source and result; legacy bulk builder unchanged. Engine use unverified.",
+    "local_validation": {
+      "source_commit": "d1ea36ea42b53eb49eac7ba3ed9abab68a8911ea",
+      "reader": "Published logic transcribed into Python using original package; exact resource returned, modified package refused.",
+      "combined_archive": "Transcribed shared-override write path, actual original base/graphics FAT/DAT, previously verified DOF payload and newly extracted Blood payload; 154 graphics added keys from original set difference, 166 base keys retained; not full repo execution.",
+      "resources": 321,
+      "all_stored_payload_sha256_match": true,
+      "both_override_flags": 0,
+      "fat_sha256": "338a652edf3184078e4d0ebf13a9bcf028f0aa037a7f3711b83118b772eea95a",
+      "dat_sha256": "5de30dfcaafed29a4a5c9b24348c8b594af8d49a267da347bccef2b3d3a0b364",
+      "temporary_output_removed": true,
+      "full_ci_verified": false,
+      "game_effect_verified": false
+    }
   }
 }
