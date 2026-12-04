@@ -1,5 +1,6 @@
 #pragma once
 #include "game_build_guard.hpp"
+#include "txaa_usage.hpp"
 #include <cstdint>
 #include <cstdio>
 
@@ -19,9 +20,10 @@ inline std::uint32_t traceImageRva(HMODULE module,const void* address) noexcept 
 // confined to the existing selected diagnostic render owner. No new detours,
 // function-pointer calls, stack argument reads, shader bytes or GPU operations.
 class TxaaCallTrace {
-    HANDLE file_=INVALID_HANDLE_VALUE;
+    HANDLE file_=INVALID_HANDLE_VALUE,coverage_=INVALID_HANDLE_VALUE;
     HMODULE engine_{},txaa_{};
-    unsigned samples_{},binds_{};
+    unsigned samples_{},binds_{},matched_{},checked_{},mismatches_{};
+    TxaaCoverageSchedule schedule_{};
     static bool exactModule(HMODULE module,const char* sha) noexcept {
         if(!module)return false;
         wchar_t path[32768]{};
@@ -36,7 +38,7 @@ class TxaaCallTrace {
 public:
     static constexpr unsigned maxSamples=8,maxBinds=1000000;
     bool prepare() noexcept {
-        stop();samples_=binds_=0;
+        stop();samples_=binds_=matched_=checked_=mismatches_=0;schedule_={};
         wchar_t flag[2]{};
         if(GetEnvironmentVariableW(L"FC4_ENHANCED_TXAA_PROVENANCE",flag,2)!=1||flag[0]!=L'1')return false;
         engine_=GetModuleHandleW(L"FC64.dll");txaa_=GetModuleHandleW(L"GFSDK_TXAA.win64.dll");
@@ -49,7 +51,33 @@ public:
         file_=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(file_==INVALID_HANDLE_VALUE)return false;
         constexpr char header[]="sample,mode,ordinal,pid,tid,depth,module,return_rva\n";
-        return write(header,sizeof(header)-1);
+        if(!write(header,sizeof(header)-1))return false;
+        constexpr wchar_t coverageSuffix[]=L".txaa-coverage.csv";
+        if(n+std::size(coverageSuffix)>1024){stop();return false;}
+        std::wmemcpy(path+n,coverageSuffix,std::size(coverageSuffix));
+        coverage_=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(coverage_==INVALID_HANDLE_VALUE){stop();return false;}
+        constexpr char columns[]="present,pid,tid,chain_changes,shader_creations,known_txaa_creations,registry_dropped,selected_binds,other_binds,selected_draws,other_draws,examined_binds,matched_binds,checked_draws,mismatched_draws,stack_attempts,bind_budget_exhausted,context_conflict\n";
+        DWORD written=0;
+        if(!WriteFile(coverage_,columns,sizeof(columns)-1,&written,nullptr)||written!=sizeof(columns)-1){stop();return false;}
+        return true;
+    }
+    bool coverageDue() noexcept {return coverage_!=INVALID_HANDLE_VALUE&&schedule_.tick();}
+    void matchedBind() noexcept {++matched_;}
+    void checkedDraw(bool matches) noexcept {++checked_;if(!matches)++mismatches_;}
+    void coverage(unsigned chainChanges,unsigned created,std::uint64_t txaaCreated,unsigned dropped,
+                  unsigned selectedBinds,unsigned otherBinds,unsigned selectedDraws,unsigned otherDraws,bool conflict) noexcept {
+        if(coverage_==INVALID_HANDLE_VALUE)return;
+        char row[384]{};
+        const int bytes=std::snprintf(row,sizeof(row),"%u,%lu,%lu,%u,%u,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+            schedule_.presents(),GetCurrentProcessId(),GetCurrentThreadId(),chainChanges,created,
+            static_cast<unsigned long long>(txaaCreated),dropped,selectedBinds,otherBinds,selectedDraws,otherDraws,
+            binds_,matched_,checked_,mismatches_,samples_,binds_>=maxBinds?1u:0u,conflict?1u:0u);
+        DWORD written=0;
+        if(bytes<=0||bytes>=static_cast<int>(sizeof(row))||
+           !WriteFile(coverage_,row,static_cast<DWORD>(bytes),&written,nullptr)||written!=static_cast<DWORD>(bytes)){
+            CloseHandle(coverage_);coverage_=INVALID_HANDLE_VALUE;
+        }
     }
     bool nextBind() noexcept {
         if(file_==INVALID_HANDLE_VALUE||samples_>=maxSamples||binds_>=maxBinds)return false;
@@ -80,6 +108,7 @@ public:
     }
     void stop() noexcept {
         if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
+        if(coverage_!=INVALID_HANDLE_VALUE){CloseHandle(coverage_);coverage_=INVALID_HANDLE_VALUE;}
         engine_=txaa_=nullptr;
     }
 };

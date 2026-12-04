@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "source": "User FC4-engine-sections.json; report inspected and hashed; original game binaries not independently read",
+  "source_report_sha256": "dd52ea9232fae943ffadf384cde77643677a3801e2c4deef4aacc62c9622953a",
+  "source_report_bytes": 7923,
+  "hashes": {
+    "farcry4.exe": "e98d3077382b42a22f80d477e454b4f757e474ca56304b2c2e3d88fe7309fa2d",
+    "fc64.dll": "0c5ddf37657cd82afbb46f418616d38fea5a8014fc61c40ee18cc8c9677d44c2",
+    "gfsdk_txaa.win64.dll": "6294d6526860737890b1688eeadb428af0660e256ea76978f0e26a6bed2b83ee"
+  },
+  "section": {
+    "index": 0,
+    "rva": 4096,
+    "virtual_size": 39724948,
+    "raw_size": 0,
+    "execute_flag": true
+  },
+  "exception_directory": {
+    "rva": 114930784,
+    "size": 2857872,
+    "parsed": true,
+    "entry_count": 238156
+  },
+  "caller_locations": [
+    {
+      "module": "fc64",
+      "return_rva": 1597381,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "executable": false,
+      "event_sequences": [
+        34
+      ],
+      "runtime_functions": [],
+      "unwind_range_candidates_without_code_mapping": [
+        {
+          "begin_rva": 1597347,
+          "end_rva": 1597448,
+          "unwind_rva": 44608872
+        }
+      ]
+    },
+    {
+      "module": "fc64",
+      "return_rva": 1651147,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "executable": false,
+      "event_sequences": [
+        14
+      ],
+      "runtime_functions": [],
+      "unwind_range_candidates_without_code_mapping": [
+        {
+          "begin_rva": 1650944,
+          "end_rva": 1651476,
+          "unwind_rva": 44612040
+        }
+      ]
+    },
+    {
+      "module": "fc64",
+      "return_rva": 1651848,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "executable": false,
+      "event_sequences": [
+        31,
+        33
+      ],
+      "runtime_functions": [],
+      "unwind_range_candidates_without_code_mapping": [
+        {
+          "begin_rva": 1651528,
+          "end_rva": 1652296,
+          "unwind_rva": 44612076
+        }
+      ]
+    },
+    {
+      "module": "fc64",
+      "return_rva": 1665935,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "executable": false,
+      "event_sequences": [
+        16,
+        17,
+        32,
+        35,
+        36
+      ],
+      "runtime_functions": [],
+      "unwind_range_candidates_without_code_mapping": [
+        {
+          "begin_rva": 1665712,
+          "end_rva": 1667005,
+          "unwind_rva": 44612884
+        }
+      ]
+    }
+  ],
+  "resolve_static_linkage_candidate": true,
+  "actual_call_verified": false,
+  "abi_verified": false,
+  "primary_chain_verified": false,
+  "activation_allowed": false,
+  "limitations": [
+    "No file-backed bytes for the four observed caller sites; virtual section execute flag is not loaded page attestation",
+    "Four unwind ranges are metadata leads, not decoded code, function ownership or ABI proof",
+    "No inference about protection mechanism; no memory dump or attempt to reconstruct absent code",
+    "Static instruction scan closed for these sites; prior IAT zero result limited to scanned file-backed sections"
+  ]
+}

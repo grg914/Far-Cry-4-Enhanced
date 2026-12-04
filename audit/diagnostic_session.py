@@ -101,7 +101,7 @@ def uninstall(folder):
     return {"removed":removed,"retained":retained}
 
 def trace_paths(output):
-    return [output.with_name(output.name+s) for s in (".guard.log",".bridge.log",".hooks.log",".shaders.csv",".compute.csv",".camera.csv",".active.json",".startup.csv",".txaa-stack.csv")]
+    return [output.with_name(output.name+s) for s in (".guard.log",".bridge.log",".hooks.log",".shaders.csv",".compute.csv",".camera.csv",".active.json",".startup.csv",".txaa-stack.csv",".txaa-coverage.csv")]
 
 def marker_for(output):
     return output.with_name(output.name+".start")

@@ -429,7 +429,7 @@ void STDMETHODCALLTYPE hookPSSetShader(ID3D11DeviceContext* c,ID3D11PixelShader*
     txaaTraceBound=nullptr;txaaTraceMode=-1;
     if(txaaCallTrace.nextBind()){
         txaaTraceMode=txaaModeFor(s);
-        if(txaaTraceMode>=0)txaaTraceBound=s;
+        if(txaaTraceMode>=0){txaaTraceBound=s;txaaCallTrace.matchedBind();}
     }
     if(!observationEnabled)return;
     selectTxaa(s);selectCandidate(s);selectPrepass(s);
@@ -655,7 +655,9 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
     if(kind==FC4DrawIndexedInstanced)incrementCounter(drawIndexedInstancedSelected);
     if(txaaTraceBound&&count&&instances){
         ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-        if(ps.Get()==txaaTraceBound)txaaCallTrace.record(static_cast<unsigned>(txaaTraceMode),commandOrdinal);
+        const bool matches=ps.Get()==txaaTraceBound;
+        txaaCallTrace.checkedDraw(matches);
+        if(matches)txaaCallTrace.record(static_cast<unsigned>(txaaTraceMode),commandOrdinal);
         txaaTraceBound=nullptr;txaaTraceMode=-1;
     }
     if(!observationEnabled)return;
@@ -976,6 +978,13 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     if(!captureThread()||contextConflict.load())return hr;
     if(chain==selectedChain.load()){
+        if(flags==0&&txaaCallTrace.coverageDue()){
+            std::uint64_t known=0;unsigned dropped=0;
+            {std::lock_guard<std::mutex> lock(mutex);for(auto n:txaaCreated)known+=n;dropped=txaaDropped;}
+            txaaCallTrace.coverage(chainChanges,created.load(),known,dropped,
+                counters[bindsSelected].load(),counters[bindsOther].load(),
+                counters[drawsSelected].load(),counters[drawsOther].load(),contextConflict.load());
+        }
         clearProducers();cameraCapture.present();pendingChain.Reset();pendingPresents=0;
         // Spatial preview is independent of the diagnostic marker. Only the
         // selected presenting chain can arm it; all exact draw gates remain.

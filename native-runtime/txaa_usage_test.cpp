@@ -12,5 +12,13 @@ int main(){
     while(u.canBind())u.bind(-1);
     u.bind(8);u.draw(true);
     if(u.episodes()!=TxaaUsage::budget||u.binds(8)||u.draws(8))return 7;
+    TxaaCoverageSchedule coverage;
+    unsigned snapshots=0;
+    for(unsigned i=1;i<=15000;++i){
+        const bool expected=i==1||i==30||i==120||i==600||i==1800||i==3600||i==7200||i==14400;
+        if(coverage.tick()!=expected)return 8;
+        if(expected)++snapshots;
+    }
+    if(snapshots!=8||coverage.presents()!=14400)return 9;
     return 0;
 }

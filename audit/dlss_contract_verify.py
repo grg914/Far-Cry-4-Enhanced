@@ -12,7 +12,7 @@ import struct
 from game_preflight import resolve_linkage, REQUIRED, TXAA_NAME, TXAA_SHA
 
 AUDIT=pathlib.Path(__file__).resolve().parent
-SOURCES=('dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
+SOURCES=('dunia-engine-sections-2026-12-04.json','dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
          'dunia-v055-focused.json','dunia-v053-focused.json',
          'dunia-v051-focused.json','dunia-v051-route-evidence.json',
          'dunia-v046-campaign.json','dunia-v044-capture.json',
@@ -184,6 +184,24 @@ def review(root=AUDIT):
             mapped=mapped,observed=len(locations),source='dunia-engine-functions-2026-12-04.json')
     except (KeyError,TypeError,ValueError):
         scoped['disk_unwind_mapping_complete']=status(None,'prior parser and reported pinned disk images only')
+    try:
+        sections=data['dunia-engine-sections-2026-12-04.json']
+        section=sections['section']; locations=sections['caller_locations']
+        if sections['hashes']!={**REQUIRED,TXAA_NAME:TXAA_SHA} or len(locations)!=4 or {r['return_rva'] for r in locations}!={0x185fc5,0x1931cb,0x193488,0x196b8f}:
+            raise ValueError('unmatched section report')
+        covered=sum(r['section_classification']=='virtual_only' and r['file_backed'] is False and
+                    section['rva']<=r['return_rva']-1<section['rva']+section['virtual_size'] and
+                    section['raw_size']==0 and section['execute_flag'] is True for r in locations)
+        ranges=sum(len(r['unwind_range_candidates_without_code_mapping'])==1 and
+                   r['unwind_range_candidates_without_code_mapping'][0]['begin_rva']<=r['return_rva']-1<
+                   r['unwind_range_candidates_without_code_mapping'][0]['end_rva'] for r in locations)
+        scoped['caller_virtual_only']=status(covered==4,'reported pinned disk section metadata only',
+            covered=covered,observed=4,raw_size=section['raw_size'])
+        scoped['unwind_candidates_without_code']=status(ranges==4,'reported unwind coverage only, no instruction mapping',
+            mapped=ranges,observed=4)
+    except (KeyError,TypeError,ValueError):
+        scoped['caller_virtual_only']=status(None,'reported pinned disk section metadata only')
+        scoped['unwind_candidates_without_code']=status(None,'reported unwind coverage only, no instruction mapping')
     bands=get('dunia-v055-focused.json','spatial','visual_persistent_bands_user_reported')
     root_on=get('dunia-v055-focused.json','phase','requested','render','EnableSubResolution')
     scoped['root_subresolution_no_bands']=status(False if bands is True and root_on=='1' else None,'v0.55 user observation, not DLSS',source='dunia-v055-focused.json')
