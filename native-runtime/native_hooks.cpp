@@ -1443,7 +1443,7 @@ extern "C" HRESULT WINAPI FC4ArmCamera() noexcept {
         // audited depth/motion/copy/anchor/compose route, not root scaling.
         wchar_t nativeSamples[2]{};
         if(SUCCEEDED(hr)&&GetEnvironmentVariableW(L"FC4_ENHANCED_NATIVE_TEMPORAL_SAMPLES",nativeSamples,2)==1&&nativeSamples[0]==L'1')
-            surfaceProbe.arm(context.Get(),b.width,b.height,false);
+            surfaceProbe.arm(context.Get(),b.width,b.height,false,true);
         return hr;
     }
     wchar_t flag[2]{};

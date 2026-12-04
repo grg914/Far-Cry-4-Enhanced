@@ -893,6 +893,47 @@ def analyze_frame_routes(path, exact_summary, late_summary):
             "activation_allowed":False})
     return result
 
+def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
+    # Never expose separate captures as the legacy co-sampled triplet.
+    if state==0 or "dense" in s or "write_leads" in s:
+        raise ValueError("invalid native split mode")
+    da,ma,ca,expired,cs,ct,co=(s.get(k) for k in
+        ("depth_accepted","motion_accepted","copy_accepted","expired","color_state","color_attempts","color_ordinal"))
+    if any(type(v) is not int for v in (da,ma,ca,expired,cs,ct,co)) or not (
+        0<=ca<=ma<=da<=attempts and ca<=1 and 0<=expired<=da and
+        1<=cs<=4 and 0<=ct<=8 and 0<=co<=2**64-1):
+        raise ValueError("invalid native split progress")
+    a,b,c,d,e=orders
+    if any(orders):
+        if state<2 or ca!=1 or not (0<a and b==a+1 and c==b+1 and d==e==0):
+            raise ValueError("invalid native pair route")
+    elif state in (2,3) or ca:
+        raise ValueError("missing native pair route")
+    if (cs in (2,3) and not co) or (co and (cs==1 or not ct)):
+        raise ValueError("invalid native color ordinal")
+    def decode(key,n,fmt,ready):
+        if not ready:
+            if key in s:raise ValueError("unready native sample")
+            return None
+        raw=s.get(key)
+        if not isinstance(raw,str) or len(raw)!=n or not re.fullmatch(r"[0-9a-f]+",raw):
+            raise ValueError("invalid native sample")
+        return [v if math.isfinite(v) else None for v in struct.unpack(fmt,bytes.fromhex(raw))]
+    depth=decode("depth_hex",72,"<9f",state==3)
+    motion=decode("motion_hex",72,"<18e",state==3)
+    color=decode("color_hex",144,"<36e",cs==3)
+    coords=[[(2*x+1)*w//6,(2*y+1)*h//6] for y in range(3) for x in range(3)]
+    return {"state":state,"extent":[w,h],"ordinals":orders,"attempts":attempts,"rejections":rejections,
+            "samples":None,"native_split":True,"sampled_values_only":True,
+            "depth_accepted":da,"motion_accepted":ma,"copy_accepted":ca,"expired":expired,
+            "pair_samples":None if depth is None else [
+                {"x":x,"y":y,"depth":depth[i],"motion":motion[2*i:2*i+2]} for i,(x,y) in enumerate(coords)],
+            "color_state":cs,"color_attempts":ct,"color_ordinal":co,
+            "independent_color_samples":None if color is None else [
+                {"x":x,"y":y,"color":color[4*i:4*i+4]} for i,(x,y) in enumerate(coords)],
+            "same_frame_verified":False,"dense_valid_verified":False,"hdr_encoding_verified":False,
+            "activation_allowed":False}
+
 def analyze_surface_probe(path):
     if not path.is_file():return None
     if path.stat().st_size>2_000_000:raise ValueError("active inventory too large")
@@ -906,6 +947,8 @@ def analyze_surface_probe(path):
     elif not (64<=w<=16384 and 64<=h<=16384):raise ValueError("invalid surface extent")
     orders=s.get("ordinals")
     if not isinstance(orders,list) or len(orders)!=5 or any(type(x) is not int or not 0<=x<=2**64-1 for x in orders):raise ValueError("invalid surface ordinals")
+    if s.get("native_split") is True:
+        return analyze_native_split_surface(s,state,w,h,attempts,rejections,orders)
     if any(orders):
         a,b,c,d,e=orders
         if state<2 or not (0<a and b==a+1 and c==b+1 and c<d<e and e-c<=10000 and e-d<=256):raise ValueError("invalid surface route")

@@ -493,6 +493,29 @@ class TestReport(unittest.TestCase):
             with self.assertRaises(ValueError):analyze_surface_probe(p)
             s["ordinals"]=[10,11,12,20,30];s["state"]=2;write()
             with self.assertRaises(ValueError):analyze_surface_probe(p)
+    def test_native_split_surface(self):
+        from analyze_runtime_report import analyze_surface_probe
+        import tempfile,json,struct
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"active.json"
+            s=dict(state=3,width=3840,height=2160,attempts=2,rejections=0,ordinals=[10,11,12,0,0],
+                native_split=True,depth_accepted=2,motion_accepted=1,copy_accepted=1,expired=1,
+                color_state=3,color_attempts=1,color_ordinal=90,
+                depth_hex=struct.pack("<9f",*[.25]*9).hex(),
+                motion_hex=struct.pack("<18e",*([-.125,.25]*9)).hex(),
+                color_hex=struct.pack("<36e",*([.5,1,2,1]*9)).hex())
+            def write():p.write_text(json.dumps(dict(surface_probe=s)))
+            write();a=analyze_surface_probe(p)
+            self.assertIsNone(a["samples"]);self.assertFalse(a["same_frame_verified"])
+            self.assertEqual(a["pair_samples"][4]["motion"],[-.125,.25])
+            self.assertEqual(a["independent_color_samples"][4]["color"],[.5,1,2,1])
+            self.assertFalse(a["activation_allowed"])
+            s["ordinals"]=[10,11,13,0,0];write()
+            with self.assertRaises(ValueError):analyze_surface_probe(p)
+            s["ordinals"]=[10,11,12,0,0];s["color_state"]=2;write()
+            with self.assertRaises(ValueError):analyze_surface_probe(p)
+            del s["color_hex"];write();self.assertIsNone(analyze_surface_probe(p)["independent_color_samples"])
     def test_no_capture(self):
         x = report(); x["constant_state"] = 0; x["constant_sample"] = None
         self.assertIsNone(analyze(x, {SHA})["constant_words"])

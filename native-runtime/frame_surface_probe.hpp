@@ -22,7 +22,13 @@ class FrameSurfaceProbe {
         UINT64 pixels{},depthNonfinite{},depthOutOfRange{},depthZero{},
             motionNonfinite{},motionZero{},motionHalfMax{};
     } denseStats_{};
-    bool trackWrites_{};
+    bool trackWrites_{},nativeSplit_{};
+    Microsoft::WRL::ComPtr<ID3D11Query> colorEvent_;
+    UINT colorState_{},colorAttempts_{},expired_{},depthAccepted_{},motionAccepted_{},copyAccepted_{};
+    UINT64 colorOrdinal_{};
+    void copySamples(unsigned,ID3D11Texture2D*) noexcept;
+    void pollColor() noexcept;
+    void observeColor(std::string_view,UINT64) noexcept;
     struct WriteLeads {
         UINT draws{},dispatches{},depth{},motion{},color{},expectedCopy{};
         bool truncated{};
@@ -38,16 +44,16 @@ class FrameSurfaceProbe {
     Surface rtv(UINT slot,DXGI_FORMAT)const noexcept;
     bool unpredicated()const noexcept;
     void submit(UINT64) noexcept;
-    void reject() noexcept {++rejections_;boundary();}
+    void reject() noexcept {++rejections_;step_=0;boundary();}
 public:
     static constexpr std::string_view depthShader="9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b";
     static constexpr std::string_view motionShader="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7";
     static constexpr std::string_view copyShader="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d";
     static constexpr std::string_view anchorShader="e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d";
     static constexpr std::string_view composeShader="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5";
-    HRESULT arm(ID3D11DeviceContext*,UINT,UINT,bool dense=false) noexcept;
+    HRESULT arm(ID3D11DeviceContext*,UINT,UINT,bool dense=false,bool nativeSplit=false) noexcept;
     bool wantsDepth()const noexcept{return state_==1&&attempts_<8;}
-    bool wantsPixel()const noexcept{return state_==1&&step_!=0;}
+    bool wantsPixel()const noexcept{return (state_==1&&step_!=0)||(nativeSplit_&&colorState_==1&&colorAttempts_<8);}
     bool wantsWrites()const noexcept{return trackWrites_&&wantsPixel();}
     // Before selected direct nonempty Draw/Dispatch, before pixel()/depth().
     // RTV 0..7 and CS UAV 0..7 only, conservative bound-output leads.

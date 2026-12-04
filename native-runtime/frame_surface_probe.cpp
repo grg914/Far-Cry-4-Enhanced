@@ -18,15 +18,16 @@ bool baseFormat(DXGI_FORMAT f,DXGI_FORMAT view) noexcept {
     }
 }
 }
-HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense) noexcept {
-    if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||w<64||h<64||w>16384||h>16384)return E_INVALIDARG;
-    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();state_=4;
+HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,bool nativeSplit) noexcept {
+    if(state_||(dense&&nativeSplit)||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||w<64||h<64||w>16384||h>16384)return E_INVALIDARG;
+    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();state_=4;nativeSplit_=nativeSplit;
     ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
     D3D11_TEXTURE2D_DESC td{};td.Width=td.Height=3;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
     td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     for(unsigned i=0;i<3;++i){td.Format=formats[i];auto hr=d->CreateTexture2D(&td,nullptr,staging_[i].GetAddressOf());if(FAILED(hr))return hr;}
     D3D11_QUERY_DESC q{D3D11_QUERY_EVENT,0};auto hr=d->CreateQuery(&q,event_.GetAddressOf());
     if(FAILED(hr))return hr;
+    if(nativeSplit_){colorState_=4;hr=d->CreateQuery(&q,colorEvent_.GetAddressOf());if(SUCCEEDED(hr))colorState_=1;}
     if(dense){
         trackWrites_=true;denseState_=4;
         // Two four-byte surfaces, at most 64 MiB of logical staging data.
@@ -72,6 +73,7 @@ bool FrameSurfaceProbe::unpredicated()const noexcept {
     ComPtr<ID3D11Predicate> p;BOOL value{};context_->GetPredication(p.GetAddressOf(),&value);return !p;
 }
 void FrameSurfaceProbe::boundary() noexcept {
+    if(nativeSplit_&&state_==1&&step_)++expired_;
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
     if(state_==1){route_={};writes_={};}
 }
@@ -86,7 +88,7 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     if(d.ViewDimension!=D3D11_UAV_DIMENSION_TEXTURE2D||d.Texture2D.MipSlice||d.Format!=DXGI_FORMAT_R32_FLOAT){reject();return;}
     auto out=resource(u.Get(),DXGI_FORMAT_R32_FLOAT);
     if(!out.identity||out.identity.Get()==in.identity.Get()){reject();return;}
-    depthIn_=in;depth_=out;route_[0]=ordinal;step_=1;
+    depthIn_=in;depth_=out;route_[0]=ordinal;step_=1;++depthAccepted_;
 }
 void FrameSurfaceProbe::observeWrites(ID3D11DeviceContext* c,UINT64 ordinal,bool compute) noexcept {
     if(!wantsWrites()||GetCurrentThreadId()!=owner_||c!=context_.Get())return;
@@ -123,6 +125,8 @@ void FrameSurfaceProbe::observeWrites(ID3D11DeviceContext* c,UINT64 ordinal,bool
 }
 void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal) noexcept {
     if(!wantsPixel()||GetCurrentThreadId()!=owner_||c!=context_.Get())return;
+    if(nativeSplit_)observeColor(sha,ordinal);
+    if(state_!=1||!step_)return;
     if(step_==1){
         if(ordinal!=route_[0]+1||sha!=motionShader||!unpredicated()){reject();return;}
         auto d=srv(false,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
@@ -130,14 +134,20 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
         auto out=rtv(0,DXGI_FORMAT_R16G16_FLOAT);
         if(!d.identity||d.identity.Get()!=depthIn_.identity.Get()||!m.identity||!out.identity||m.identity.Get()==out.identity.Get()||
            m.identity.Get()==depth_.identity.Get()||out.identity.Get()==depth_.identity.Get()){reject();return;}
-        motion_=m;corrected_=out;route_[1]=ordinal;step_=2;return;
+        motion_=m;corrected_=out;route_[1]=ordinal;step_=2;++motionAccepted_;return;
     }
     if(step_==2){
         if(ordinal!=route_[1]+1||sha!=copyShader||!unpredicated()){reject();return;}
         auto in=srv(false,0,DXGI_FORMAT_R16G16_FLOAT);
         auto out=rtv(0,DXGI_FORMAT_R16G16_FLOAT);
         if(in.identity.Get()!=corrected_.identity.Get()||out.identity.Get()!=motion_.identity.Get()){reject();return;}
-        corrected_={};depthIn_={};route_[2]=ordinal;step_=3;return;
+        route_[2]=ordinal;++copyAccepted_;
+        if(nativeSplit_){
+            // Read corrected SRV BEFORE the copy draw, not the still-bound destination.
+            copySamples(0,depth_.texture.Get());copySamples(1,corrected_.texture.Get());
+            context_->End(event_.Get());state_=2;boundary();return;
+        }
+        corrected_={};depthIn_={};step_=3;return;
     }
     // Bounded same-interval window; other draws may occur. This is not
     // last-writer tracking, and sampled data is never treated as dense proof.
@@ -156,6 +166,34 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
         if(color.identity.Get()!=color_.identity.Get()||!out.identity){reject();return;}
         submit(ordinal);
     }
+}
+void FrameSurfaceProbe::copySamples(unsigned i,ID3D11Texture2D* source) noexcept {
+    for(UINT y=0;y<3;++y)for(UINT x=0;x<3;++x){
+        const UINT px=(2*x+1)*width_/6,py=(2*y+1)*height_/6;
+        D3D11_BOX box{px,py,0,px+1,py+1,1};
+        context_->CopySubresourceRegion(staging_[i].Get(),0,x,y,0,source,0,&box);
+    }
+}
+void FrameSurfaceProbe::observeColor(std::string_view sha,UINT64 ordinal) noexcept {
+    if(colorState_!=1||colorAttempts_>=8||sha!=composeShader)return;
+    ++colorAttempts_;
+    if(!ordinal||!unpredicated())return;
+    auto color=srv(false,0,DXGI_FORMAT_R16G16B16A16_FLOAT);
+    auto out=rtv(0,DXGI_FORMAT_B8G8R8A8_UNORM);
+    if(!color.identity||!out.identity||color.identity.Get()==out.identity.Get())return;
+    // Independent compose observation; no claim of common frame or last writer.
+    copySamples(2,color.texture.Get());context_->End(colorEvent_.Get());colorOrdinal_=ordinal;colorState_=2;
+}
+void FrameSurfaceProbe::pollColor() noexcept {
+    if(colorState_!=2)return;
+    BOOL complete=FALSE;auto hr=context_->GetData(colorEvent_.Get(),&complete,sizeof(complete),D3D11_ASYNC_GETDATA_DONOTFLUSH);
+    if(hr==S_FALSE||(hr==S_OK&&!complete))return;
+    if(FAILED(hr)){colorState_=4;return;}
+    D3D11_MAPPED_SUBRESOURCE m{};hr=context_->Map(staging_[2].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
+    if(FAILED(hr)){colorState_=4;return;}
+    for(unsigned y=0;y<3;++y)std::memcpy(pixels_[2].data()+y*24,static_cast<const unsigned char*>(m.pData)+y*m.RowPitch,24);
+    context_->Unmap(staging_[2].Get(),0);colorState_=3;
 }
 void FrameSurfaceProbe::submit(UINT64 ordinal) noexcept {
     // The three typed sources were independently checked against the same
@@ -176,12 +214,13 @@ void FrameSurfaceProbe::submit(UINT64 ordinal) noexcept {
 }
 void FrameSurfaceProbe::poll() noexcept {
     if(GetCurrentThreadId()!=owner_)return;
+    if(nativeSplit_)pollColor();
     if(state_==3){pollDense();return;}
     if(state_!=2)return;
     BOOL complete=FALSE;auto hr=context_->GetData(event_.Get(),&complete,sizeof(complete),D3D11_ASYNC_GETDATA_DONOTFLUSH);
     if(hr==S_FALSE||(hr==S_OK&&!complete))return;
     if(FAILED(hr)){state_=4;if(denseState_==2){denseState_=4;denseStaging_={};}return;}
-    for(unsigned i=0;i<3;++i){
+    for(unsigned i=0;i<(nativeSplit_?2u:3u);++i){
         D3D11_MAPPED_SUBRESOURCE m{};
         hr=context_->Map(staging_[i].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
         if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
@@ -229,9 +268,12 @@ std::string FrameSurfaceProbe::json()const {
         ",\"attempts\":"+std::to_string(attempts_)+",\"rejections\":"+std::to_string(rejections_)+",\"ordinals\":[";
     // Never export an incomplete route.
     for(unsigned i=0;i<5;++i){if(i)s+=',';s+=std::to_string(state_>=2?route_[i]:0);}s+=']';
-    if(state_==3){
+    if(nativeSplit_){
+        s+=",\"native_split\":true,\"depth_accepted\":"+std::to_string(depthAccepted_)+",\"motion_accepted\":"+std::to_string(motionAccepted_)+",\"copy_accepted\":"+std::to_string(copyAccepted_)+",\"expired\":"+std::to_string(expired_)+",\"color_state\":"+std::to_string(colorState_)+",\"color_attempts\":"+std::to_string(colorAttempts_)+",\"color_ordinal\":"+std::to_string(colorOrdinal_);
+    }
+    if(state_==3||(nativeSplit_&&colorState_==3)){
         constexpr const char* keys[]{"depth_hex","motion_hex","color_hex"};constexpr char hex[]="0123456789abcdef";
-        for(unsigned i=0;i<3;++i){s+=",\"";s+=keys[i];s+="\":\"";
+        for(unsigned i=0;i<3;++i){if(nativeSplit_&&((i<2&&state_!=3)||(i==2&&colorState_!=3)))continue;s+=",\"";s+=keys[i];s+="\":\"";
             for(unsigned j=0;j<9*bytes[i];++j){auto v=pixels_[i][j];s+=hex[v>>4];s+=hex[v&15];}s+='"';}
     }
     // Only a completed route is exported. These are binding observations,

@@ -74,6 +74,17 @@ int run(){
     P defaultProbe;
     if(FAILED(defaultProbe.arm(c.Get(),128,72))||
        defaultProbe.json().find("\"dense\"")!=std::string::npos)return 9;
+    P split;
+    if(FAILED(split.arm(c.Get(),128,72,false,true)))return 11;
+    c->ClearState();auto* dep=input.srv.Get();auto* u=depth.uav.Get();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+    split.depth(c.Get(),P::depthShader,400,8,5,1);c->ClearState();split.boundary();
+    c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);split.depth(c.Get(),P::depthShader,500,8,5,1);c->ClearState();
+    auto* r=corrected.rtv.Get();ID3D11ShaderResourceView* srcs[]{input.srv.Get(),motion.srv.Get()};c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);split.pixel(c.Get(),P::motionShader,501);c->ClearState();
+    r=motion.rtv.Get();auto* in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);split.pixel(c.Get(),P::copyShader,502);c->ClearState();split.boundary();
+    // No anchor, and deliberately a different observed interval for color.
+    in=color.srv.Get();r=sdr.rtv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(1,&r,nullptr);split.pixel(c.Get(),P::composeShader,900);c->ClearState();c->Flush();
+    for(unsigned i=0;i<2000;++i){split.poll();auto j=split.json();if(j.find("\"state\":3")!=std::string::npos&&j.find("\"color_state\":3")!=std::string::npos)break;Sleep(1);}
+    auto j=split.json();if(j.find("\"ordinals\":[500,501,502,0,0]")==std::string::npos||j.find("\"expired\":1")==std::string::npos||j.find("\"color_ordinal\":900")==std::string::npos||j.find(depthHex)==std::string::npos||j.find(motionHex)==std::string::npos||j.find(colorHex)==std::string::npos)return 12;
     return 0;
 }
 int main(){int r=run();if(r)std::fprintf(stderr,"frame surface probe check %d\n",r);return r;}
