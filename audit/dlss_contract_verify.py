@@ -55,6 +55,22 @@ def expected_motion_scale(units,extent,previous_minus_current,y_down):
     if not y_down:y=-y
     return x,y
 
+def object_motion_uv(previous_clip_xyw,current_pixel_xy,viewport_reciprocal,motion_offset_pixels):
+    """Independent CPU reference of observed object-motion coordinate semantics.
+    Inputs are supplied, not authenticated GPU values. No jitter policy inferred.
+    """
+    if (not isinstance(previous_clip_xyw,(tuple,list)) or len(previous_clip_xyw)!=3 or
+        not all(finite(v) for v in previous_clip_xyw) or not previous_clip_xyw[2] or
+        not all(pair(v) for v in (current_pixel_xy,viewport_reciprocal,motion_offset_pixels)) or
+        not all(0<v<=1 for v in viewport_reciprocal)):
+        raise ValueError("Invalid object motion coordinates")
+    x,y,w=previous_clip_xyw
+    previous=(.5+x/(2*w),.5-y/(2*w))
+    current=tuple((p-o)*s for p,o,s in zip(current_pixel_xy,motion_offset_pixels,viewport_reciprocal))
+    result=tuple(a-b for a,b in zip(previous,current))
+    if not pair(result):raise ValueError("Nonfinite motion")
+    return result
+
 def mip_reference(native_bias,render,output,epsilon):
     """Reference recommendation, not a blanket material or DLAA override."""
     if not dims(render) or not dims(output) or not finite(native_bias) or not finite(epsilon):

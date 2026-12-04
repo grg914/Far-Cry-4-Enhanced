@@ -1,5 +1,5 @@
 import copy,math,pathlib,tempfile,unittest
-from dlss_contract_verify import check_frame,expected_motion_scale,mip_reference,review,RULES
+from dlss_contract_verify import check_frame,expected_motion_scale,mip_reference,review,RULES,object_motion_uv
 class ContractTests(unittest.TestCase):
     def test_historical_scope(self):
         r=review()
@@ -75,6 +75,20 @@ class ContractTests(unittest.TestCase):
                 self.assertEqual(check_frame({name:row})[name]['status'],'proven')
                 self.assertEqual(check_frame({name:{**row,key:bad}})[name]['status'],'violated')
                 self.assertEqual(check_frame({name:{**row,'same_frame':False}})[name]['status'],'unknown')
+    def test_object_motion_uv_reference(self):
+        for w,h in ((1920,1080),(3840,2160),(3440,1440)):
+            recip=(1/w,1/h);center=(w/2,h/2)
+            self.assertEqual(object_motion_uv((0,0,1),center,recip,(0,0)),(0.,0.))
+            for a,b in zip(object_motion_uv((.2,-.4,2),center,recip,(0,0)),(.05,.1)):
+                self.assertAlmostEqual(a,b)
+            # Current pixel displaced by a supplied offset: subtracting it
+            # recovers the stationary reference. This is not proof of live jitter.
+            self.assertEqual(object_motion_uv((0,0,1),(center[0]+.25,center[1]-.125),recip,(.25,-.125)),(0.,0.))
+            for a,b in zip(object_motion_uv((0,0,1),center,recip,(.25,-.125)),(.25/w,-.125/h)):
+                self.assertAlmostEqual(a,b)
+        for bad in ((0,0,0),(0,float("nan"),1),(0,0)):
+            with self.assertRaises(ValueError):object_motion_uv(bad,(1,1),(.01,.01),(0,0))
+        with self.assertRaises(ValueError):object_motion_uv((0,0,1),(1,1),(0,.01),(0,0))
     def test_motion_conventions_and_bias_reference(self):
         for extent in ((1920,1080),(2560,1440),(3840,2160),(3440,1440)):
             self.assertEqual(expected_motion_scale('pixels',extent,True,True),(1/extent[0],1/extent[1]))
