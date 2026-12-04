@@ -12,7 +12,7 @@ import struct
 from game_preflight import resolve_linkage, REQUIRED, TXAA_NAME, TXAA_SHA
 
 AUDIT=pathlib.Path(__file__).resolve().parent
-SOURCES=('dunia-provenance-ci262.json','dunia-provenance-ci260.json','dunia-engine-sections-2026-12-04.json','dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
+SOURCES=('dunia-txaa-functions-ci262.json','dunia-provenance-ci262.json','dunia-provenance-ci260.json','dunia-engine-sections-2026-12-04.json','dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
          'dunia-v055-focused.json','dunia-v053-focused.json',
          'dunia-v051-focused.json','dunia-v051-route-evidence.json',
          'dunia-v046-campaign.json','dunia-v044-capture.json',
@@ -239,6 +239,40 @@ def review(root=AUDIT):
     except (KeyError,TypeError,ValueError,IndexError):
         scoped['ci262_marker_coverage']=status(None,'CI262 user-marker diagnostic window only')
         scoped['ci262_txaa_draw_stack']=status(None,'CI262 matched direct draw hook and module return PCs only')
+    try:
+        mapped=data['dunia-txaa-functions-ci262.json']
+        capture=data['dunia-provenance-ci262.json']
+        if mapped['hashes']!={**REQUIRED,TXAA_NAME:TXAA_SHA}:raise ValueError('unmatched build')
+        frames=mapped['frames']
+        samples=capture['stack_samples']
+        signature=lambda fs:tuple((r['depth'],r['module'],r['return_rva']) for r in fs)
+        consistent=(mapped['sample_count']==mapped['identical_mapping_count']==mapped['resolve_range_candidate_count']==len(samples)==8
+                    and mapped['same_process_logs'] is True
+                    and mapped['sample_ordinals']==[s['ordinal'] for s in samples]
+                    and all(s['mode']==mapped['mode']==0 and signature(s['frames'])==signature(frames) for s in samples)
+                    and len(frames)==11)
+        tx=[r for r in frames if r['module']=='txaa']
+        resolve=(consistent and len(tx)==1 and tx[0]['section_classification']=='file_backed_executable'
+                 and tx[0]['file_backed'] is True and tx[0]['range']['begin_rva']==mapped['resolve_export_rva']==0x3820
+                 and tx[0]['range']['begin_rva']<=tx[0]['return_rva']-1<tx[0]['range']['end_rva'])
+        scoped['ci262_resolve_unwind_membership']=status(resolve,'CI262 reported exact-build unwind membership, not ABI or decoded call',
+            samples=mapped['resolve_range_candidate_count'],return_rva=tx[0]['return_rva'] if len(tx)==1 else None)
+        fc=[r for r in frames if r['module']=='fc64']
+        scoped['ci262_engine_virtual_only']=status(consistent and len(fc)==10 and all(
+            r['section_classification']=='virtual_only' and r['file_backed'] is False
+            and r['range']['begin_rva']<=r['return_rva']-1<r['range']['end_rva'] for r in fc),
+            'CI262 reported engine unwind leads, no file-backed code',ranges=len(fc))
+        variants=data['txaa-modes.json']
+        if variants['source_sha256']!=TXAA_SHA:raise ValueError('unmatched shader inventory')
+        modes={m['mode']:m for m in variants['shader_variants']}
+        dx=modes[mapped['mode']]['dxbc']
+        no_inputs=(dx['constant_buffers']==0 and dx['bindings']==[])
+        scoped['ci262_observed_mode_resource_free']=status(consistent and no_inputs,
+            'CI262 mode identity and exact-build static DXBC declarations only',mode=mapped['mode'],
+            declared_bindings=len(dx['bindings']),constant_buffers=dx['constant_buffers'])
+    except (KeyError,TypeError,ValueError,IndexError):
+        for key in ('ci262_resolve_unwind_membership','ci262_engine_virtual_only','ci262_observed_mode_resource_free'):
+            scoped.setdefault(key,status(None,'CI262 report and static shader metadata'))
     bands=get('dunia-v055-focused.json','spatial','visual_persistent_bands_user_reported')
     root_on=get('dunia-v055-focused.json','phase','requested','render','EnableSubResolution')
     scoped['root_subresolution_no_bands']=status(False if bands is True and root_on=='1' else None,'v0.55 user observation, not DLSS',source='dunia-v055-focused.json')

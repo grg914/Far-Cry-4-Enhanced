@@ -47,6 +47,22 @@ public:
     uint32_t draws(unsigned mode) const noexcept{return mode<N?draws_[mode]:0;}
 };
 using TxaaUsage=BindingUsage<12,100000>;
+// Exact-build DXBC declarations: 0-3 resource-free; 4-7 partial inputs;
+// 8-11 three texture inputs (temporal candidates, not verified semantics).
+// Keep the existing total eight-stack cap, reserve four for the latter
+// class. A repeated resource-free draw must not starve resource candidates.
+class TxaaStackBudget {
+    std::array<unsigned,3> used_{};
+public:
+    static constexpr unsigned maxSamples=8;
+    bool take(unsigned mode) noexcept {
+        if(mode>=12)return false;
+        const unsigned group=mode/4;
+        const unsigned limit=group==2?4:2;
+        if(used_[group]>=limit)return false;
+        ++used_[group];return true;
+    }
+};
 // One-shot user marker, polled only on successful selected-chain Presents.
 // No budget consumed before the marker, no coupling to frame capture.
 class TxaaGameplayGate {

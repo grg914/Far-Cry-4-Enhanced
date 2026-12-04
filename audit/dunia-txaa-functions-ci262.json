@@ -1,0 +1,172 @@
+{
+  "schema": 1,
+  "source": "User FC4-txaa-functions-262.json read directly; exact-build local report, not independent binary inspection",
+  "report_bytes": 99353,
+  "report_sha256": "2ade411cfeaecb73cd026761e95e44d7b7b5b1aec8bdb66fa81173ac18ae9153",
+  "hashes": {
+    "farcry4.exe": "e98d3077382b42a22f80d477e454b4f757e474ca56304b2c2e3d88fe7309fa2d",
+    "fc64.dll": "0c5ddf37657cd82afbb46f418616d38fea5a8014fc61c40ee18cc8c9677d44c2",
+    "gfsdk_txaa.win64.dll": "6294d6526860737890b1688eeadb428af0660e256ea76978f0e26a6bed2b83ee"
+  },
+  "resolve_export_rva": 14368,
+  "resolve_static_linkage_candidate": true,
+  "sample_ordinals": [
+    1616507,
+    1618181,
+    1619858,
+    1621529,
+    1623201,
+    1624876,
+    1626530,
+    1628174
+  ],
+  "sample_count": 8,
+  "identical_mapping_count": 8,
+  "resolve_range_candidate_count": 8,
+  "mode": 0,
+  "frames": [
+    {
+      "depth": 3,
+      "module": "txaa",
+      "return_rva": 15023,
+      "section_classification": "file_backed_executable",
+      "file_backed": true,
+      "range": {
+        "begin_rva": 14368,
+        "end_rva": 15073,
+        "unwind_rva": 86452
+      }
+    },
+    {
+      "depth": 4,
+      "module": "fc64",
+      "return_rva": 3176587,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "range": {
+        "begin_rva": 3176302,
+        "end_rva": 3176630,
+        "unwind_rva": 44707700
+      }
+    },
+    {
+      "depth": 5,
+      "module": "fc64",
+      "return_rva": 2903398,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "range": {
+        "begin_rva": 2902740,
+        "end_rva": 2903649,
+        "unwind_rva": 44693436
+      }
+    },
+    {
+      "depth": 6,
+      "module": "fc64",
+      "return_rva": 2903994,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "range": {
+        "begin_rva": 2903829,
+        "end_rva": 2904807,
+        "unwind_rva": 44693596
+      }
+    },
+    {
+      "depth": 7,
+      "module": "fc64",
+      "return_rva": 2905389,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "range": {
+        "begin_rva": 2904985,
+        "end_rva": 2905695,
+        "unwind_rva": 44693664
+      }
+    },
+    {
+      "depth": 8,
+      "module": "fc64",
+      "return_rva": 3180300,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "range": {
+        "begin_rva": 3180148,
+        "end_rva": 3180480,
+        "unwind_rva": 44707924
+      }
+    },
+    {
+      "depth": 9,
+      "module": "fc64",
+      "return_rva": 3228534,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "range": {
+        "begin_rva": 3228352,
+        "end_rva": 3228773,
+        "unwind_rva": 44709624
+      }
+    },
+    {
+      "depth": 10,
+      "module": "fc64",
+      "return_rva": 31174251,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "range": {
+        "begin_rva": 31174187,
+        "end_rva": 31174272,
+        "unwind_rva": 46791352
+      }
+    },
+    {
+      "depth": 11,
+      "module": "fc64",
+      "return_rva": 31194574,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "range": {
+        "begin_rva": 31194544,
+        "end_rva": 31194703,
+        "unwind_rva": 46795152
+      }
+    },
+    {
+      "depth": 12,
+      "module": "fc64",
+      "return_rva": 31248627,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "range": {
+        "begin_rva": 31248336,
+        "end_rva": 31248728,
+        "unwind_rva": 46805092
+      }
+    },
+    {
+      "depth": 13,
+      "module": "fc64",
+      "return_rva": 31249297,
+      "section_classification": "virtual_only",
+      "file_backed": false,
+      "range": {
+        "begin_rva": 31249264,
+        "end_rva": 31249305,
+        "unwind_rva": 44842152
+      }
+    }
+  ],
+  "same_process_logs": true,
+  "actual_call_verified": false,
+  "abi_verified": false,
+  "primary_chain_verified": false,
+  "activation_allowed": false,
+  "limitations": [
+    "Report maps return PCs to unwind metadata, not decoded control flow, ABI, actual arguments or GPU completion",
+    "All ten FC64 ranges virtual-only, no raw code mapping",
+    "Mode 0 has no declared resources or constant buffers in separately archived DXBC metadata; resolve function membership does not prove temporal resource consumption",
+    "No game binaries, raw instructions, process IDs or profile contents archived"
+  ]
+}

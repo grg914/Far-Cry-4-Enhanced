@@ -12,6 +12,12 @@ int main(){
     while(u.canBind())u.bind(-1);
     u.bind(8);u.draw(true);
     if(u.episodes()!=TxaaUsage::budget||u.binds(8)||u.draws(8))return 7;
+    TxaaStackBudget stackBudget;
+    for(unsigned i=0;i<100;++i)if(stackBudget.take(0)!=(i<2))return 18;
+    if(stackBudget.take(3)||stackBudget.take(12))return 19;
+    if(!stackBudget.take(4)||!stackBudget.take(7)||stackBudget.take(6))return 20;
+    for(unsigned mode=8;mode<12;++mode)if(!stackBudget.take(mode))return 21;
+    if(stackBudget.take(10))return 22;
     TxaaGameplayGate marker;
     if(marker.armed()||!marker.pollDue())return 14;
     for(unsigned i=0;i<29;++i)if(marker.pollDue())return 15;

@@ -42,11 +42,15 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(r['scoped_findings']['ci262_txaa_draw_stack']['samples'],8)
         self.assertEqual(r['scoped_findings']['ci262_txaa_draw_stack']['distinct_stacks'],1)
         self.assertEqual(r['scoped_findings']['ci262_txaa_draw_stack']['txaa_return_rva'],0x3aaf)
+        self.assertEqual(r['scoped_findings']['ci262_resolve_unwind_membership']['status'],'proven')
+        self.assertEqual(r['scoped_findings']['ci262_engine_virtual_only']['ranges'],10)
+        self.assertEqual(r['scoped_findings']['ci262_engine_virtual_only']['status'],'proven')
+        self.assertEqual(r['scoped_findings']['ci262_observed_mode_resource_free']['status'],'proven')
         self.assertFalse(r['activation_allowed'])
     def test_missing_sources(self):
         with tempfile.TemporaryDirectory() as d:
             r=review(pathlib.Path(d))
-            self.assertEqual(len(r['source_errors']),17)
+            self.assertEqual(len(r['source_errors']),18)
             self.assertTrue(all(v['status']=='unknown' for v in r['rules'].values()))
             self.assertFalse(r['activation_allowed'])
     def test_all_three_statuses_for_each_rule(self):

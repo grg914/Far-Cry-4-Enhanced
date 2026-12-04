@@ -24,6 +24,7 @@ class TxaaCallTrace {
     HMODULE engine_{},txaa_{};
     unsigned samples_{},binds_{},matched_{},checked_{},mismatches_{};
     TxaaCoverageSchedule schedule_{};
+    TxaaStackBudget stackBudget_{};
     TxaaGameplayGate gameplay_{};
     wchar_t gameplayPath_[1024]{};
     static bool exactModule(HMODULE module,const char* sha) noexcept {
@@ -41,9 +42,9 @@ class TxaaCallTrace {
         return true;
     }
 public:
-    static constexpr unsigned maxSamples=8,maxBinds=1000000;
+    static constexpr unsigned maxSamples=TxaaStackBudget::maxSamples,maxBinds=1000000;
     bool prepare() noexcept {
-        stop();samples_=binds_=matched_=checked_=mismatches_=0;schedule_={};gameplay_={};
+        stop();samples_=binds_=matched_=checked_=mismatches_=0;schedule_={};gameplay_={};stackBudget_={};
         wchar_t flag[2]{};
         if(GetEnvironmentVariableW(L"FC4_ENHANCED_TXAA_PROVENANCE",flag,2)!=1||flag[0]!=L'1')return false;
         engine_=GetModuleHandleW(L"FC64.dll");txaa_=GetModuleHandleW(L"GFSDK_TXAA.win64.dll");
@@ -108,6 +109,7 @@ public:
     void record(unsigned mode,std::uint64_t ordinal) noexcept {
         if(!gameplay_.armed()||file_==INVALID_HANDLE_VALUE||samples_>=maxSamples||mode>=12)return;
         if(GetModuleHandleW(L"FC64.dll")!=engine_||GetModuleHandleW(L"GFSDK_TXAA.win64.dll")!=txaa_){closeStack();return;}
+        if(!stackBudget_.take(mode))return;
         void* frames[24]{};
         const auto n=CaptureStackBackTrace(0,static_cast<DWORD>(std::size(frames)),frames,nullptr);
         ++samples_;
