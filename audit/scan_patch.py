@@ -1,15 +1,10 @@
 """Read-only FAT v9 / LZO shader inventory. No execution or extraction of game code."""
 import argparse, collections, json, pathlib, struct, runpy
-import ctypes as c
-from ctypes.util import find_library
-lzo=c.CDLL(find_library("lzo2") or "liblzo2.so.2")
-decode=lzo.lzo1x_decompress_safe
-decode.argtypes=[c.c_void_p,c.c_size_t,c.c_void_p,c.POINTER(c.c_size_t),c.c_void_p]
-decode.restype=c.c_int
+# Share the dependency-free, bounded decoder already validated on Windows.
+# Keep this scanner's original 128 MiB per-record limit.
+_decoder=runpy.run_path(str(pathlib.Path(__file__).resolve().parent.parent/'native-builder/viewmodel.py'))['lzo1x_decode']
 def decompress(data,size):
-    out=c.create_string_buffer(size); n=c.c_size_t(size)
-    if decode(data,len(data),out,c.byref(n),None)!=0 or n.value!=size: raise ValueError("LZO decode failed")
-    return out.raw
+    return _decoder(data,size,limit=128*1024**2)
 shader_inspect = runpy.run_path(str(pathlib.Path(__file__).with_name('fc4_shader_inspect.py')))['inspect']
 def scan(fat):
     b=fat.read_bytes(); dat=fat.with_suffix('.dat'); size=dat.stat().st_size

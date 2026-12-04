@@ -2,7 +2,7 @@
 """Offline, hash-pinned builder. No network, no subprocess, no game writes."""
 import argparse, hashlib, json, pathlib, struct, shutil, tempfile, contextlib, os
 import xml.etree.ElementTree as ET
-import io, zipfile
+import io, zipfile, runpy
 HERE=pathlib.Path(__file__).resolve().parent
 M=json.loads((HERE/'native-manifest.json').read_text()); G=json.loads((HERE/'golden-audit.json').read_text())
 def sha(p):
@@ -125,7 +125,7 @@ def read_blood_resource(path):
         raise ValueError('Blood resource source hash mismatch')
     return raw
 
-def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_resource=None):
+def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_resource=None,viewmodel_targets=None):
     sources={'base':pair(base,'base')}
     if graphics:sources['graphics']=pair(graphics,'graphics')
     if weapons:sources['weapons']=pair(weapons,'weapons')
@@ -155,6 +155,38 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_reso
         if len(blood_resource)!=BLOOD_RESOURCE_SIZE or hashlib.sha256(blood_resource).hexdigest()!=BLOOD_RESOURCE_SHA:
             raise ValueError('Blood resource output hash mismatch')
         chosen[BLOOD_KEY]='blood';overrides[BLOOD_KEY]=blood_resource
+    viewmodel_report=None
+    if viewmodel_targets is not None:
+        # Full 240-target transaction, with verified stock sources and selected
+        # weapon deltas. No replacement of unrelated weapon fields.
+        view=runpy.run_path(str(HERE/'viewmodel.py'))
+        if len(viewmodel_targets)!=240:raise ValueError('Viewmodel target coverage mismatch')
+        if any(h in chosen and chosen[h]!='weapons' for h in viewmodel_targets):
+            raise ValueError('Unexpected Viewmodel native overlap')
+        weapon_keys={h for h in viewmodel_targets if chosen.get(h)=='weapons'}
+        if len(weapon_keys)!=(60 if weapons else 0):
+            raise ValueError('Viewmodel weapon overlap coverage mismatch')
+        stock,stock_counts=view['read_stock_targets'](base,viewmodel_targets)
+        if set(stock)!=set(viewmodel_targets):raise ValueError('Viewmodel stock coverage mismatch')
+        if weapon_keys:
+            with sources['weapons'][1].open('rb') as f:
+                for h in sorted(weapon_keys):
+                    flags,offset,length=indexes['weapons'][1][h]
+                    if flags!=0 or not 0<length<=16*1024**2:raise ValueError('Viewmodel weapon record metadata '+h)
+                    f.seek(offset);raw=f.read(length)
+                    if len(raw)!=length or hashlib.sha256(raw).hexdigest()!=M['entries']['weapons'][h]:
+                        raise ValueError('Viewmodel weapon payload mismatch '+h)
+                    stock[h]=raw
+        edited={}
+        for h,(near,drive) in sorted(viewmodel_targets.items()):
+            edited[h]=view['edit_fcb'](stock[h],near,drive)
+        for h,raw in edited.items():
+            chosen[h]='viewmodel';overrides[h]=raw
+        viewmodel_report={'targets':len(edited),'stock_sources':stock_counts,'weapon_sources':len(weapon_keys),
+                          'stock_selected':len(edited)-len(weapon_keys),
+                          'fixed_targets':sum(near!=drive for near,drive in viewmodel_targets.values()),
+                          'output_payload_aggregate_sha256':view['aggregate_payloads'](edited),
+                          'staged':True,'game_effect_verified':False,'archive_precedence_verified':False}
     out.mkdir(); entries=[]
     with contextlib.ExitStack() as stack:
         files={k:stack.enter_context(p[1].open('rb')) for k,p in sources.items()}
@@ -194,6 +226,7 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_reso
         report['dof_merge']={'key':DOF_PROFILE_KEY,'source':'stock_patch' if stock_dof is not None else 'graphics','sha256':hashlib.sha256(override).hexdigest(),'changed_bytes':len(DOF_OFFSETS),'levels':list(DOF_LEVELS),'fields':list(DOF_FIELDS),'game_effect_verified':False}
     if blood_resource is not None:
         report['blood_resource']={'key':BLOOD_KEY,'sha256':BLOOD_RESOURCE_SHA,'bytes':BLOOD_RESOURCE_SIZE,'source_package':BLOOD_PACKAGE,'game_effect_verified':False,'scale_verified':False,'archive_precedence_verified':False}
+    if viewmodel_report is not None:report['viewmodel']=viewmodel_report
     return report
 
 def golden(src,out):

@@ -175,9 +175,10 @@ class GoldenSelectionTests(unittest.TestCase):
     def test_viewmodel_overlap_blocks_atomic_output(self):
         b=rebuild.b;v=rebuild.view;s=parse('viewmodel_fov=95\nweapons=on')
         overlap_key=next(iter(b.M['delta']['weapons']))
-        def inspect(src,names,out,*,inspected):
-            inspected[v.PACKAGE]=b'package'
-            return 1
+        def inspect(src,names,out,*,consume,consumed):
+            self.assertIn(v.PACKAGE,consume)
+            consumed[v.PACKAGE]=b'package'
+            return 0
         with tempfile.TemporaryDirectory() as tmp:
             args=SimpleNamespace(base='unused',graphics=None,weapons='unused',blood=None,golden='unused',output=Path(tmp)/'out')
             with patch.object(rebuild,'selected_golden',side_effect=inspect),patch.object(v,'targets',return_value={overlap_key:(95,95)}),patch.object(b,'native') as build:
@@ -251,6 +252,28 @@ class GoldenSelectionTests(unittest.TestCase):
         aliased=pref[:pos]+ref(pos-at)
         with self.assertRaisesRegex(ValueError,'shared FOV value'):v.edit_fcb(aliased,95,100)
         with self.assertRaises(ValueError):v.edit_fcb(raw[:-4]+u(999),95,100)
+    def test_full_viewmodel_selected_rebuild(self):
+        v=rebuild.view;b=rebuild.b;s=parse('viewmodel_fov=95\nweapons=on')
+        weapon_keys=set(b.M['delta']['weapons'][:60])
+        targets={h:(95,95) for h in weapon_keys}
+        for i in range(240):
+            h=f'{i:016x}'
+            if len(targets)==240:break
+            if all(h not in b.M['entries'][k] for k in ('base','weapons','graphics')):targets[h]=(95,95)
+        self.assertEqual(len(targets),240)
+        def consume(src,names,out,*,consume,consumed):
+            self.assertEqual(consume,(v.PACKAGE,))
+            consumed[v.PACKAGE]=b'package'
+            return 0
+        with tempfile.TemporaryDirectory() as tmp:
+            args=SimpleNamespace(base='unused',graphics=None,weapons='unused',blood=None,golden='unused',output=Path(tmp)/'out')
+            with patch.object(rebuild,'selected_golden',side_effect=consume),patch.object(v,'targets',return_value=targets),patch.object(b,'native',return_value={'viewmodel':{'staged':True}}) as native:
+                report=rebuild.rebuild(s,args)
+                self.assertEqual(native.call_args.kwargs['viewmodel_targets'],targets)
+                self.assertTrue(report['viewmodel']['staged'])
+                self.assertFalse(report['viewmodel']['applied'])
+                self.assertEqual(report['golden_count'],0)
+                self.assertFalse((args.output/'packages'/v.PACKAGE).exists())
     def test_shared_conflict_domain_and_single_verification(self):
         def pkg(name,offset,data,digest):
             return dict(name=name,eligible=True,offset=offset,size=len(data),

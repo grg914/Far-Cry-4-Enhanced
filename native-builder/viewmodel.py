@@ -5,7 +5,7 @@ https://github.com/gibbed/Gibbed.Dunia2/tree/master/Gibbed.Dunia2.FileFormats
 This restricted editor preserves backward references and rejects shared FOV
 values or objects. It is not a general FCB converter.
 """
-import hashlib, io, math, re, struct, zipfile
+import hashlib, io, json, math, pathlib, re, struct, zipfile
 import xml.etree.ElementTree as ET
 
 PACKAGE='Selectable Viewmodel FOV.a3'
@@ -143,12 +143,12 @@ def edit_fcb(raw,near,drive):
 def native_overlaps(target_map,manifest,selected):
     return {source:sorted(set(target_map)&manifest['entries'][source].keys()) for source in selected}
 
-def lzo1x_decode(raw, expected):
+def lzo1x_decode(raw, expected, *, limit=16*1024*1024):
     """Bounded raw LZO1X reader for original Dunia stored records.
     No external DLL. Reject incomplete, oversized and trailing streams.
     Only classic LZO1X, not versioned LZO-RLE.
     """
-    if type(expected) is not int or not 0<expected<=16*1024*1024 or len(raw)>16*1024*1024 or len(raw)<3:
+    if type(limit) is not int or not 0<limit<=128*1024**2 or type(expected) is not int or not 0<expected<=limit or len(raw)>limit or len(raw)<3:
         raise ValueError('LZO size')
     p=0;out=bytearray();state=0
     def byte():
@@ -197,3 +197,57 @@ def lzo1x_decode(raw, expected):
                 return bytes(out)
             distance+=16384
         copy(distance,n);literals(tail);state=tail
+
+def payload_digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+def aggregate_payloads(payloads):
+    return payload_digest(''.join(k+payload_digest(raw) for k,raw in sorted(payloads.items())).encode('ascii'))
+
+def read_stock_targets(base,targets):
+    """Load exactly the stock target set, pinned to two independently audited
+    indexes and aggregate decoded-payload digests. Never modify sources.
+    A whole DAT hash is not required: every decoded target is authenticated.
+    """
+    root=pathlib.Path(base).resolve()
+    evidence=json.loads((pathlib.Path(__file__).resolve().parent.parent/'audit/module-overlap-evidence.json').read_text(encoding='utf-8'))['viewmodel_source_validation']
+    multi=evidence['installed_archive_location']['multicommon']
+    multi_keys=set(multi['records'])
+    keys=set(targets)
+    if len(keys)!=240 or len(multi_keys)!=46 or not multi_keys<=keys:
+        raise ValueError('Viewmodel stock target coverage mismatch')
+    specs=(('patch.fat',evidence['stock_source_validation']['patch_fat_sha256'],keys-multi_keys,194,
+            evidence['stock_source_validation']['input_aggregate_sha256'],None),
+           (multi['archive'],multi['sha256'],multi_keys,46,
+            evidence['multicommon_payload_validation']['decoded_aggregate_sha256'],multi['records']))
+    output={};counts={}
+    for relative,expected_fat,wanted,expected_count,expected_payloads,expected_records in specs:
+        fat=root/relative;dat=fat.with_suffix('.dat')
+        for path in (fat,dat):
+            if not path.is_file() or not path.resolve().is_relative_to(root):raise ValueError('Missing or external Viewmodel source '+relative)
+        with fat.open('rb') as f:index=f.read(128*1024**2+1)
+        if len(index)<32 or len(index)>128*1024**2 or payload_digest(index)!=expected_fat:
+            raise ValueError('Viewmodel stock FAT hash mismatch '+relative)
+        sig,version,platform,subentries,subs,n=struct.unpack_from('<6I',index)
+        if (sig,version,platform,subentries,subs)!=(0x46415432,9,769,0,0) or len(index)!=32+20*n or index[-8:]!=bytes(8):
+            raise ValueError('Viewmodel stock FAT structure '+relative)
+        records={}
+        for a,b,flags,o,z in struct.iter_unpack('<5I',index[24:-8]):
+            key=f'{a:08x}{b:08x}'
+            if key not in wanted:continue
+            row=[flags,(o<<2)|(z>>30),z&0x3fffffff]
+            if key in records:raise ValueError('Viewmodel duplicate stock key '+key)
+            if expected_records is not None and row!=expected_records[key]:raise ValueError('Viewmodel stock record mismatch '+key)
+            records[key]=row
+        if set(records)!=wanted or len(records)!=expected_count:raise ValueError('Viewmodel incomplete stock index '+relative)
+        payloads={}
+        with dat.open('rb') as f:
+            for key,(flags,offset,size) in sorted(records.items()):
+                if flags&3!=1 or not 0<size<=16*1024**2:raise ValueError('Viewmodel stock compression '+key)
+                f.seek(offset);stored=f.read(size)
+                if len(stored)!=size:raise ValueError('Viewmodel truncated stock payload '+key)
+                payloads[key]=lzo1x_decode(stored,flags>>2)
+        if aggregate_payloads(payloads)!=expected_payloads:raise ValueError('Viewmodel stock payload digest mismatch '+relative)
+        output.update(payloads);counts[relative]=len(payloads)
+    if set(output)!=keys:raise ValueError('Viewmodel incomplete stock payloads')
+    return output,counts

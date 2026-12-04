@@ -295,7 +295,7 @@
       "fixed_targets_in_overlap": 0
     },
     "local_method": "Actual private original bytes; Python prototype with structural reader based on documented FCbn v2 format, equivalent restricted editor committed. Full repo tests not executed.",
-    "decision": "All 240 stock keys located (194 patch, 46 multicommon). Validate 46 compressed payloads and FCB edit safety; no repeat of locator or 194 proof. Rebuild still blocks native overlap; no partial activation.",
+    "decision": "All 240 stock targets decoded/field-edited in local prototype or user Windows probe. Selected rebuild now consumes exact Viewmodel package and verifies both stock aggregate hashes, replaces only 240 FOV target payloads, prefers 60 selected Weapons resources, rejects all other known overlaps. New integrated staging path not yet executed. No game install or verified precedence.",
     "game_effect_verified": false,
     "stock_source_validation": {
       "patch_fat_sha256": "64f00103c2c0f449c695f9201ab43788bffcd01b47b95ac15be2d97092599cc1",
@@ -647,6 +647,60 @@
       "decoded_aggregate_sha256": "56183080a410dab5820799d157b73730921149c55442ebe87f26919cff25ee88",
       "multicommon_records_validated": 0,
       "full_repo_ci_verified": false
+    },
+    "multicommon_payload_validation": {
+      "source": "User Windows local validation archive FC4-validation-locale.zip",
+      "source_commit": "4aeb5f0d40faa0cf4d1ab05058dfe042403b3500",
+      "zip_sha256": "19014297e76f9e4bb9b9b283e92b6942f02e8198c39f22412cbfa49fb322e8e3",
+      "payload_report_sha256": "b0197fd86a3d70c802d583784e34f334f6dfc47f85621a3911ceb238e8f2616e",
+      "source_fat_sha256": "edeff50838ceca055880d62b85b0be8b3e77e646b1f575fbf5291cc0863fda99",
+      "verified": 46,
+      "edit_trials": 460,
+      "decoded_bytes": 546940,
+      "stored_aggregate_sha256": "e5d5155b2b239244e4219d01e120eb29c8d4943fbf907e319c326aefb45174f3",
+      "decoded_aggregate_sha256": "a2e787bac71ddd239041f7f6f023b11af948f8d3e7203da25c40398b842002a5",
+      "edited_aggregate_sha256": {
+        "75": "4c5d9c973d55d1552837b62c7805af79d14fa243b73e59abafe87ee382f631a6",
+        "80": "e95fcf85b56b53a14fff037f9fd93a88b6cc6a758e225d0c6efe2290645b9c6e",
+        "85": "a45013c6d2083149e40c5a287d0d927dfb206950417e0105603fcd9c53b9c3e4",
+        "90": "2a38fb9799b39a97f6b122f15b271d586b5bae8e30cdfe04a09fb8fdaa76df59",
+        "95": "a3dd98c03e030732731ceecf387ac5df8b920df004f2df7f45172bb22429f77f",
+        "100": "d4d454723213dafba54df3f428668223163c85f6e7344dbf4c76b52fba45ac88",
+        "105": "ea5c7dfe270a54c8d9c49c70e0fb61cf2ada26b6c26870e76f27a244d5e368a4",
+        "110": "bb518f10b23d4c1a6785d36b7f85d29c56464c88c5192ab9b6a41ed1de21204f",
+        "115": "90b71ec49a3e9458b1ae9fc61db9394fd4c87ffb30c6ac4dd37dcac57066d3be",
+        "120": "9b233cb6ce60bfdb5fb96ecc3109bc38f9e84908e047ec11caa845e2c23cb97d"
+      },
+      "errors": 0,
+      "game_writes": false,
+      "game_effect_verified": false,
+      "archive_precedence_verified": false
     }
+  },
+  "windows_local_validation": {
+    "commit": "4aeb5f0d40faa0cf4d1ab05058dfe042403b3500",
+    "source_zip_sha256": "19014297e76f9e4bb9b9b283e92b6942f02e8198c39f22412cbfa49fb322e8e3",
+    "audit": {
+      "total": 178,
+      "passed": 174,
+      "errors": 4,
+      "root_cause": "scan_patch.py imports Linux liblzo2.so.2 on Windows"
+    },
+    "settings": {
+      "total": 44,
+      "passed": 44
+    },
+    "viewmodel_payload": {
+      "verified": 46,
+      "edits": 460
+    },
+    "skipped": [
+      "Node.js fixture",
+      "Lua 5.1 fixture",
+      "native C++",
+      "Streamline adapter",
+      "AVM1 emulator"
+    ],
+    "corrective_action": "Reuse bounded Python LZO decoder in scan_patch.py, preserve 128 MiB limit; add regression test. Local revalidation pending."
   }
 }
