@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "scope": "native_split_diagnostic_only",
+  "archive": {
+    "bytes": 81547,
+    "sha256": "53bc162d9a6fd56d53a92acb91df0bd6a6fac7c67aa771e1b45b902c11e2331e",
+    "files": 11
+  },
+  "ci": {
+    "number": 291,
+    "run": 47445168603,
+    "source_commit": "17392777941bc45c182d676a670d0d8ae1a7be85",
+    "jobs": "5/5"
+  },
+  "swapchain": {
+    "id": 3,
+    "extent": [
+      3840,
+      2160
+    ],
+    "samples": 1,
+    "format": 87,
+    "windowed": true,
+    "publication_present_seq": 40
+  },
+  "surface": {
+    "native_split": true,
+    "state": 3,
+    "attempts": 1,
+    "rejections": 0,
+    "expired": 0,
+    "ordinals": [
+      2200827,
+      2200828,
+      2200829,
+      0,
+      0
+    ],
+    "depth_accepted": 1,
+    "motion_accepted": 1,
+    "copy_accepted": 1,
+    "depth_finite": 9,
+    "depth_min": 0.000005304182195686735,
+    "depth_max": 0.08859316259622574,
+    "motion_finite": 9,
+    "motion_max_abs": 5.960464477539063e-8,
+    "motion_exact_zero_pairs": 6,
+    "color_state": 3,
+    "color_attempts": 1,
+    "color_ordinal": 2200996,
+    "color_finite": 9,
+    "same_frame_verified": false,
+    "last_writer_verified": false
+  },
+  "camera": {
+    "samples": 8,
+    "ready": 8,
+    "intervals": [
+      1,
+      16,
+      31,
+      46,
+      61,
+      76,
+      91,
+      106
+    ],
+    "depth_links": 8,
+    "scene_links": 0,
+    "unique_projection": 1,
+    "unique_inverse_projection": 1,
+    "unique_rotation": 5,
+    "unique_previous_rotation": 5,
+    "unique_full": 8,
+    "sha256": "79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586",
+    "reflected_major": 4,
+    "reflected_minor": 0,
+    "header_class": 2,
+    "position_failure": 5
+  },
+  "trace": {
+    "present_intervals": 119,
+    "total_seconds": 1.590286,
+    "active_draws": 100000,
+    "events": 96,
+    "matrix_ordinal": 2200828,
+    "compose_ordinal": 2200996,
+    "compose_color_id": 7,
+    "blit_ordinal": 2200997
+  },
+  "cleanup": {
+    "complete": true,
+    "guard_verified": true,
+    "temporary_names_remaining": [],
+    "actual_game_exit_classified": false,
+    "guarded_process_crash_confirmed": false,
+    "profile_restoration_verified": false,
+    "proxy_restoration_verified": false
+  },
+  "activation_allowed": false
+}
