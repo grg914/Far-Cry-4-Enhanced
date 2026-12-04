@@ -119,6 +119,7 @@ def write_startup_summary(folder,output,result):
              "logs":[p.name for p in trace_paths(output) if p.is_file() and not p.is_symlink()]}
     if remaining and summary["cleanup"]=="complete":summary["cleanup"]="partial"
     if result.get("interrupted"):summary["interrupted"]=True
+    summary["txaa_marker_requested"]=result.get("txaa_marker_requested",False)
     coverage=output.with_name(output.name+".txaa-coverage.csv")
     stack=output.with_name(output.name+".txaa-stack.csv")
     startup=output.with_name(output.name+".startup.csv")
@@ -135,6 +136,16 @@ def write_startup_summary(folder,output,result):
 
 def marker_for(output):
     return output.with_name(output.name+".start")
+
+def txaa_marker_for(output):
+    return output.with_name(output.name+".txaa-gameplay.start")
+
+def trigger_txaa(output):
+    marker=txaa_marker_for(output)
+    if output.exists() or output.is_symlink() or not output.parent.is_dir():
+        raise ValueError("report already exists or parent missing")
+    exclusive_write(marker,b"FC4 TXAA gameplay observation\n")
+    return {"txaa_marker_requested":True}
 
 def trigger(output):
     marker=marker_for(output)
@@ -245,7 +256,7 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
     if not output.parent.is_dir() or len(str(marker_for(output)))>=1024:
         raise ValueError("invalid report path")
     if any(p.exists() or p.is_symlink() or len(str(p))>=1024
-           for p in (output,marker_for(output),summary_for(output),*trace_paths(output))):
+           for p in (output,marker_for(output),txaa_marker_for(output),summary_for(output),*trace_paths(output))):
         raise ValueError("report/marker/trace already exists or too long; choose a new path")
     require_closed()
     if ask("Experimental offline single-player diagnostic only. Install three temporary DLLs? [y/N] ").strip().lower()!="y":
@@ -257,13 +268,17 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
         if startup_identity:
             print("Startup identity only: load a single-player save, then close the game normally. Do not trigger a frame capture.",flush=True)
             if txaa_provenance:
-                print("TXAA provenance: keep native TXAA enabled; no frame capture, no activation.",flush=True)
+                print("TXAA provenance: keep native TXAA enabled. A separate gameplay marker arms only lightweight TXAA observation.",flush=True)
                 process=start_game(folder,output,frames,False,True,startup_identity=True,txaa_provenance=True)
             else:process=start_game(folder,output,frames,False,True,startup_identity=True)
         elif publication_trace:
             print('Publication observation only: keep original render resolution and graphics settings.',flush=True)
             process=start_game(folder,output,frames,True,True,publication_trace=True)
         else:process=start_game(folder,output,frames,True,True)
+        if txaa_provenance:
+            if ask("Load your single-player save, then return here and press Enter to mark gameplay (q to skip): ").strip().lower()!="q":
+                result.update(trigger_txaa(output))
+                print("TXAA marker requested. Return to active gameplay, then close normally. No full frame capture.",flush=True)
         if not startup_identity and ask("Load your single-player save, then return here and press Enter to capture (q to skip): ").strip().lower()!="q":
             result.update(trigger(output))
             print("Capture requested. Return to the game until the report is created, then close the game.",flush=True)

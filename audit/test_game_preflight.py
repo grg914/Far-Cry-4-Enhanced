@@ -201,6 +201,22 @@ class Tests(unittest.TestCase):
                 summarize_txaa_coverage(rows[:1],observations=[{"pid":10,"event":"capture_followed"}])["findings"])
             p.write_text(header+first+second.replace("1,10,20,1,","30,10,20,1,"))
             with self.assertRaises(ValueError):read_txaa_coverage(p)
+    def test_txaa_user_marker_baseline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"coverage.csv"
+            header=",".join(("gameplay_chain_present",*TXAA_COVERAGE_COLUMNS[1:]))+"\n"
+            first="1,10,20,1,12,1,0,100,2,100,3,0,0,0,0,0,0,0\n"
+            second="30,10,20,1,20,2,0,200,4,300,6,100,2,1,0,1,0,0\n"
+            p.write_text(header+first+second)
+            rows=read_txaa_coverage(p)
+            result=summarize_txaa_coverage(rows)
+            self.assertTrue(result["user_marker_observed"])
+            self.assertEqual(result["since_marker_observed"]["selected_draws"],200)
+            self.assertEqual(result["since_marker_observed"]["examined_binds"],100)
+            self.assertIn("no_post_marker_checkpoint",summarize_txaa_coverage(rows[:1])["findings"])
+            self.assertFalse(result["activation_allowed"])
+            p.write_text(header+first.replace(",100,3,0,0,0,",",100,3,1,0,0,"))
+            with self.assertRaises(ValueError):read_txaa_coverage(p)
     def test_startup_csv_bounds(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"trace.csv"

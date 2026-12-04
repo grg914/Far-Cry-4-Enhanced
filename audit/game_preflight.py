@@ -343,16 +343,18 @@ def read_txaa_coverage(path):
     reader=csv.DictReader(raw.splitlines())
     legacy=list(TXAA_COVERAGE_COLUMNS)
     current=["chain_present",*legacy[1:]]
-    if reader.fieldnames not in (legacy,current):raise ValueError("invalid TXAA coverage header")
-    per_epoch=reader.fieldnames==current
-    columns=current if per_epoch else legacy
+    marked=["gameplay_chain_present",*legacy[1:]]
+    if reader.fieldnames not in (legacy,current,marked):raise ValueError("invalid TXAA coverage header")
+    per_epoch=reader.fieldnames!=legacy
+    marker_scoped=reader.fieldnames==marked
+    columns=reader.fieldnames
     rows=[];next_point=0
     for row in reader:
         if len(rows)>=len(TXAA_COVERAGE_POINTS)*(5 if per_epoch else 1) or None in row or any(row[k] is None for k in columns):
             raise ValueError("invalid TXAA coverage row")
         r={k:int(row[k]) for k in columns}
         if per_epoch:
-            r["present"]=r.pop("chain_present")
+            r["present"]=r.pop(columns[0])
             if rows and r["chain_changes"]!=rows[-1]["chain_changes"]:next_point=0
         if (next_point>=len(TXAA_COVERAGE_POINTS) or r["present"]!=TXAA_COVERAGE_POINTS[next_point] or
             not 0<r["pid"]<2**32 or not 0<r["tid"]<2**32 or
@@ -367,7 +369,9 @@ def read_txaa_coverage(path):
         if rows and (any(r[k]!=rows[-1][k] for k in ("pid","tid")) or
                      any(r[k]<rows[-1][k] for k in TXAA_COVERAGE_COLUMNS[3:])):
             raise ValueError("inconsistent TXAA coverage counters")
-        r["present_scope"]="chain_epoch" if per_epoch else "session_prefix"
+        if marker_scoped and not rows and any(r[k] for k in ("examined_binds","matched_binds","checked_draws","mismatched_draws","stack_attempts")):
+            raise ValueError("nonzero TXAA gameplay baseline")
+        r["present_scope"]="user_marker_chain_epoch" if marker_scoped else "chain_epoch" if per_epoch else "session_prefix"
         rows.append(r);next_point+=1
     return rows
 
@@ -382,9 +386,21 @@ def summarize_txaa_coverage(rows,stack=None,observations=None):
                 "counts stop at last checkpoint, and missing logs or samples are not negative proof",
                 "other context counters do not identify another device or shader"]}
     if not rows:
+        result["user_marker_observed"]=False
         result["findings"].append("no_coverage_checkpoint")
         return result
     r=rows[-1]; findings=result["findings"]
+    marked=r.get("present_scope")=="user_marker_chain_epoch"
+    result["user_marker_observed"]=marked
+    if marked:
+        result["marker_baseline"]=rows[0]
+        result["since_marker_observed"]={k:r[k]-rows[0][k] for k in (
+            "shader_creations","known_txaa_creations","selected_binds","other_binds","selected_draws","other_draws",
+            "examined_binds","matched_binds","checked_draws","mismatched_draws","stack_attempts")}
+        findings.append("user_marker_observed_not_gameplay_attestation")
+        if len(rows)==1:findings.append("no_post_marker_checkpoint")
+    else:
+        findings.append("no_user_marker_scope")
     if any(x["pid"]!=r["pid"] for x in observations+stack):
         raise ValueError("TXAA coverage log process mismatch")
     if any(x["tid"]!=r["tid"] for x in stack):
@@ -398,6 +414,7 @@ def summarize_txaa_coverage(rows,stack=None,observations=None):
     elif not r["known_txaa_creations"]:findings.append("no_exact_txaa_creation_observed")
     if r["registry_dropped"]:findings.append("txaa_registry_drops_observed")
     if not r["selected_binds"]:findings.append("no_selected_context_bind_observed")
+    if not r["examined_binds"]:findings.append("no_examined_bind_in_capture_scope")
     elif not r["matched_binds"]:findings.append("no_matching_bind_within_examined_budget")
     if r["matched_binds"] and not r["checked_draws"]:findings.append("no_eligible_draw_after_matching_bind")
     if r["mismatched_draws"]:findings.append("bound_shader_mismatch_observed")

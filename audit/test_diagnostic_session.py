@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
-from diagnostic_session import NAMES, RECEIPT, install, uninstall, trigger, marker_for, guided, read_fps_setting, read_fps_mode, focused_environment
+from diagnostic_session import NAMES, RECEIPT, install, uninstall, trigger, marker_for, guided, read_fps_setting, read_fps_mode, focused_environment, txaa_marker_for
 
 class TestSession(unittest.TestCase):
     def setUp(self):
@@ -93,6 +93,23 @@ class TestSession(unittest.TestCase):
         self.assertFalse(result["report_exists"])
         self.assertFalse(marker_for(output).exists())
         self.assertEqual(result["cleanup"],"complete")
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.uninstall")
+    @patch("diagnostic_session.start_game")
+    @patch("diagnostic_session.install")
+    def test_txaa_marker_is_separate(self, setup, start, remove, closed):
+        start.return_value.wait.return_value=0
+        remove.return_value={"removed":list(NAMES),"retained":[]}
+        output=self.bin/"txaa.json"
+        answers=iter(["y","","y"])
+        result=guided(self.bin,self.kit,output,10,ask=lambda _:next(answers),startup_identity=True,txaa_provenance=True)
+        self.assertTrue(txaa_marker_for(output).is_file())
+        self.assertFalse(marker_for(output).exists())
+        self.assertTrue(result["txaa_marker_requested"])
+        summary=json.loads((output.with_name(output.name+".session-summary.json")).read_text())
+        self.assertTrue(summary["txaa_marker_requested"])
+        self.assertFalse(summary["activation_allowed"])
+        start.assert_called_once_with(self.bin,output,10,False,True,startup_identity=True,txaa_provenance=True)
     def test_fps_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'Enhanced.cfg'

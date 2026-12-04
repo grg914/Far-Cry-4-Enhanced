@@ -12,6 +12,12 @@ int main(){
     while(u.canBind())u.bind(-1);
     u.bind(8);u.draw(true);
     if(u.episodes()!=TxaaUsage::budget||u.binds(8)||u.draws(8))return 7;
+    TxaaGameplayGate marker;
+    if(marker.armed()||!marker.pollDue())return 14;
+    for(unsigned i=0;i<29;++i)if(marker.pollDue())return 15;
+    if(!marker.pollDue())return 16;
+    marker.arm();
+    if(!marker.armed()||marker.pollDue())return 17;
     TxaaCoverageSchedule coverage;
     unsigned snapshots=0;
     for(unsigned i=1;i<=15000;++i){

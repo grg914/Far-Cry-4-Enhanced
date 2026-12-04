@@ -24,6 +24,8 @@ class TxaaCallTrace {
     HMODULE engine_{},txaa_{};
     unsigned samples_{},binds_{},matched_{},checked_{},mismatches_{};
     TxaaCoverageSchedule schedule_{};
+    TxaaGameplayGate gameplay_{};
+    wchar_t gameplayPath_[1024]{};
     static bool exactModule(HMODULE module,const char* sha) noexcept {
         if(!module)return false;
         wchar_t path[32768]{};
@@ -41,7 +43,7 @@ class TxaaCallTrace {
 public:
     static constexpr unsigned maxSamples=8,maxBinds=1000000;
     bool prepare() noexcept {
-        stop();samples_=binds_=matched_=checked_=mismatches_=0;schedule_={};
+        stop();samples_=binds_=matched_=checked_=mismatches_=0;schedule_={};gameplay_={};
         wchar_t flag[2]{};
         if(GetEnvironmentVariableW(L"FC4_ENHANCED_TXAA_PROVENANCE",flag,2)!=1||flag[0]!=L'1')return false;
         engine_=GetModuleHandleW(L"FC64.dll");txaa_=GetModuleHandleW(L"GFSDK_TXAA.win64.dll");
@@ -50,6 +52,12 @@ public:
         const auto n=GetEnvironmentVariableW(L"FC4_ENHANCED_TRACE",path,1024);
         constexpr wchar_t suffix[]=L".txaa-stack.csv";
         if(n<4||n>=1024||n+std::size(suffix)>1024||path[1]!=L':'||path[2]!=L'\\')return false;
+        constexpr wchar_t markerSuffix[]=L".txaa-gameplay.start";
+        if(n+std::size(markerSuffix)>1024)return false;
+        std::wmemcpy(gameplayPath_,path,n);
+        std::wmemcpy(gameplayPath_+n,markerSuffix,std::size(markerSuffix));
+        // A pre-existing marker is not a fresh user gameplay request.
+        if(GetFileAttributesW(gameplayPath_)!=INVALID_FILE_ATTRIBUTES)return false;
         std::wmemcpy(path+n,suffix,std::size(suffix));
         file_=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(file_==INVALID_HANDLE_VALUE)return false;
@@ -60,12 +68,23 @@ public:
         std::wmemcpy(path+n,coverageSuffix,std::size(coverageSuffix));
         coverage_=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(coverage_==INVALID_HANDLE_VALUE){stop();return false;}
-        constexpr char columns[]="chain_present,pid,tid,chain_changes,shader_creations,known_txaa_creations,registry_dropped,selected_binds,other_binds,selected_draws,other_draws,examined_binds,matched_binds,checked_draws,mismatched_draws,stack_attempts,bind_budget_exhausted,context_conflict\n";
+        constexpr char columns[]="gameplay_chain_present,pid,tid,chain_changes,shader_creations,known_txaa_creations,registry_dropped,selected_binds,other_binds,selected_draws,other_draws,examined_binds,matched_binds,checked_draws,mismatched_draws,stack_attempts,bind_budget_exhausted,context_conflict\n";
         DWORD written=0;
         if(!WriteFile(coverage_,columns,sizeof(columns)-1,&written,nullptr)||written!=sizeof(columns)-1){stop();return false;}
         return true;
     }
-    bool coverageDue(unsigned epoch) noexcept {return coverage_!=INVALID_HANDLE_VALUE&&schedule_.tick(epoch);}
+    bool coverageDue(unsigned epoch) noexcept {
+        if(coverage_==INVALID_HANDLE_VALUE)return false;
+        if(!gameplay_.armed()){
+            if(!gameplay_.pollDue())return false;
+            const DWORD attributes=GetFileAttributesW(gameplayPath_);
+            if(attributes==INVALID_FILE_ATTRIBUTES||
+               (attributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
+            gameplay_.arm();
+            // First row is the baseline at the marker-observing Present.
+        }
+        return schedule_.tick(epoch);
+    }
     void matchedBind() noexcept {++matched_;}
     void checkedDraw(bool matches) noexcept {++checked_;if(!matches)++mismatches_;}
     void coverage(unsigned chainChanges,unsigned created,std::uint64_t txaaCreated,unsigned dropped,
@@ -83,11 +102,11 @@ public:
         }
     }
     bool nextBind() noexcept {
-        if(file_==INVALID_HANDLE_VALUE||samples_>=maxSamples||binds_>=maxBinds)return false;
+        if(!gameplay_.armed()||file_==INVALID_HANDLE_VALUE||samples_>=maxSamples||binds_>=maxBinds)return false;
         ++binds_;return true;
     }
     void record(unsigned mode,std::uint64_t ordinal) noexcept {
-        if(file_==INVALID_HANDLE_VALUE||samples_>=maxSamples||mode>=12)return;
+        if(!gameplay_.armed()||file_==INVALID_HANDLE_VALUE||samples_>=maxSamples||mode>=12)return;
         if(GetModuleHandleW(L"FC64.dll")!=engine_||GetModuleHandleW(L"GFSDK_TXAA.win64.dll")!=txaa_){closeStack();return;}
         void* frames[24]{};
         const auto n=CaptureStackBackTrace(0,static_cast<DWORD>(std::size(frames)),frames,nullptr);
@@ -112,7 +131,7 @@ public:
     void stop() noexcept {
         closeStack();
         if(coverage_!=INVALID_HANDLE_VALUE){CloseHandle(coverage_);coverage_=INVALID_HANDLE_VALUE;}
-        engine_=txaa_=nullptr;
+        engine_=txaa_=nullptr;gameplay_={};gameplayPath_[0]=L'\0';
     }
 };
 }

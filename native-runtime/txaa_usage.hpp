@@ -47,6 +47,20 @@ public:
     uint32_t draws(unsigned mode) const noexcept{return mode<N?draws_[mode]:0;}
 };
 using TxaaUsage=BindingUsage<12,100000>;
+// One-shot user marker, polled only on successful selected-chain Presents.
+// No budget consumed before the marker, no coupling to frame capture.
+class TxaaGameplayGate {
+    unsigned countdown_{};
+    bool armed_{};
+public:
+    bool pollDue() noexcept {
+        if(armed_)return false;
+        if(countdown_){--countdown_;return false;}
+        countdown_=29;return true;
+    }
+    void arm() noexcept {armed_=true;}
+    bool armed() const noexcept{return armed_;}
+};
 // Eight snapshots per diagnostic chain epoch (at most five epochs).
 // Shader/bind/draw counters remain cumulative, not frame-local evidence.
 class TxaaCoverageSchedule {
