@@ -1,0 +1,48 @@
+import copy,math,pathlib,tempfile,unittest
+from dlss_contract_verify import check_frame,expected_motion_scale,mip_reference,review,RULES
+class ContractTests(unittest.TestCase):
+    def test_historical_scope(self):
+        r=review()
+        self.assertEqual(r['source_errors'],{})
+        self.assertEqual(set(r['rules']),set(RULES))
+        self.assertTrue(all(v['status']=='unknown' for v in r['rules'].values()))
+        self.assertEqual(r['scoped_findings']['projection_candidate_reversed_z']['status'],'proven')
+        self.assertEqual(r['scoped_findings']['device_window_unique_selector']['status'],'violated')
+        self.assertEqual(r['scoped_findings']['root_subresolution_no_bands']['status'],'violated')
+        self.assertEqual(r['leads']['recorded_motion_points'],9)
+        self.assertAlmostEqual(r['leads']['recorded_motion_residual_max_px'],.009059415642356239)
+        self.assertEqual(r['leads']['ci220_resolve_to_compose_ordinals'],[71,71,71])
+        self.assertEqual(r['txaa']['mode0_draw_episodes_v044'],237)
+        self.assertEqual(r['txaa']['public_resolve_call']['status'],'unknown')
+        self.assertFalse(r['activation_allowed'])
+    def test_missing_sources(self):
+        with tempfile.TemporaryDirectory() as d:
+            r=review(pathlib.Path(d))
+            self.assertEqual(len(r['source_errors']),10)
+            self.assertTrue(all(v['status']=='unknown' for v in r['rules'].values()))
+            self.assertFalse(r['activation_allowed'])
+    def test_all_three_statuses_for_each_rule(self):
+        matrices={k:[float(i%5==0) for i in range(16)] for k in ('cameraViewToClip','clipToCameraView','clipToPrevClip','prevClipToClip')}
+        cases={
+            'jitter_pixels':({'units':'render_pixels','raster':[.25,-.125],'sdk':[.25,-.125]},'sdk',[.1,0]),
+            'unjittered_matrices':({'sdk':copy.deepcopy(matrices),'reference_matrices':matrices},'sdk',{}),
+            'motion_scale':({'units':'pixels','extent':[2560,1440],'previous_minus_current':True,'y_down':True,'scale':[1/2560,1/1440],'vectors_jittered':False,'sdk_jittered':False},'scale',[1,1]),
+            'depth_inverted':({'near':1.,'far':0.,'flag':True},'flag',False),
+            'exposure':({'encoding_verified':True,'pre_exposure_verified':True,'pre_exposure':1.,'mode':'texture','sdk_auto':False,'extent':[1,1],'value':.8},'value',0),
+            'mip_bias':({'policy_target':-1.5,'effective_bias':-1.5},'effective_bias',0)}
+        for name,(data,key,bad) in cases.items():
+            with self.subTest(rule=name):
+                self.assertEqual(check_frame({name:data})[name]['status'],'unknown')
+                row={**data,'independently_verified':True,'same_frame':True}
+                self.assertEqual(check_frame({name:row})[name]['status'],'proven')
+                self.assertEqual(check_frame({name:{**row,key:bad}})[name]['status'],'violated')
+                self.assertEqual(check_frame({name:{**row,'same_frame':False}})[name]['status'],'unknown')
+    def test_motion_conventions_and_bias_reference(self):
+        for extent in ((1920,1080),(2560,1440),(3840,2160),(3440,1440)):
+            self.assertEqual(expected_motion_scale('pixels',extent,True,True),(1/extent[0],1/extent[1]))
+            self.assertEqual(expected_motion_scale('normalized',extent,False,False),(-1,1))
+            self.assertEqual(expected_motion_scale('ndc',extent,True,False),(.5,-.5))
+        self.assertAlmostEqual(mip_reference(0,(2560,1440),(3840,2160),0),math.log2(2/3)-1)
+        self.assertEqual(mip_reference(0,(1920,1080),(3840,2160),0),-2)
+        with self.assertRaises(ValueError):mip_reference(0,(2560,1440),(3440,1440),0)
+if __name__=='__main__':unittest.main()

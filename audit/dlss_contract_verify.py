@@ -1,0 +1,191 @@
+"""CPU-only evidence review. No GPU, DLL, game, or activation.
+Historical summaries do not authenticate a real SDK submission. The optional
+frame comparator tests numerical consistency of independently supplied inputs;
+its result cannot establish that their attestation is true.
+"""
+import argparse
+import hashlib
+import json
+import math
+import pathlib
+import struct
+
+AUDIT=pathlib.Path(__file__).resolve().parent
+SOURCES=('dunia-publication-ci220.json','dunia-startup-ci231.json',
+         'dunia-v055-focused.json','dunia-v053-focused.json',
+         'dunia-v051-focused.json','dunia-v051-route-evidence.json',
+         'dunia-v046-campaign.json','dunia-v044-capture.json',
+         'dunia-original-source-audit.json','txaa-modes.json')
+RULES=('jitter_pixels','unjittered_matrices','motion_scale','depth_inverted','exposure','mip_bias')
+MISSING={
+    'jitter_pixels':'Actual geometry raster projection and same-frame SDK jitter in render pixels',
+    'unjittered_matrices':'Independent unjittered reference and all matrices submitted to SDK',
+    'motion_scale':'Motion producer units, sign, extent, jitter flag and actual SDK mvecScale',
+    'depth_inverted':'Same-frame bound depth near/far correspondence and actual depthInverted',
+    'exposure':'Actual scene encoding, pre-exposure, exposure mode/value and same-frame resource',
+    'mip_bias':'Native and effective per-material sampler LOD bias and selected policy'}
+def status(value,scope,**details):
+    return {'status':'unknown' if value is None else ('proven' if value else 'violated'),
+            'scope':scope,**details}
+
+def finite(v):
+    return type(v) in (int,float) and math.isfinite(v)
+
+def pair(v):
+    return isinstance(v,(tuple,list)) and len(v)==2 and all(finite(x) for x in v)
+
+def dims(v):
+    return pair(v) and all(type(x) is int and 0<x<=16384 for x in v)
+
+def close(x,y):
+    return finite(x) and finite(y) and math.isclose(x,y,rel_tol=1e-6,abs_tol=1e-7)
+
+def same_pair(x,y):
+    return pair(x) and pair(y) and all(close(a,b) for a,b in zip(x,y))
+
+def expected_motion_scale(units,extent,previous_minus_current,y_down):
+    if not dims(extent) or type(previous_minus_current) is not bool or type(y_down) is not bool:
+        raise ValueError('Invalid motion convention')
+    w,h=extent
+    scale={'normalized':(1.,1.),'pixels':(1./w,1./h),'ndc':(.5,.5)}
+    if units not in scale:raise ValueError('Unknown motion units')
+    x,y=scale[units]
+    if not previous_minus_current:x,y=-x,-y
+    if not y_down:y=-y
+    return x,y
+
+def mip_reference(native_bias,render,output,epsilon):
+    """Reference recommendation, not a blanket material or DLAA override."""
+    if not dims(render) or not dims(output) or not finite(native_bias) or not finite(epsilon):
+        raise ValueError('Invalid LOD bias inputs')
+    if render[0]>output[0] or render[1]>output[1] or render[0]*output[1]!=render[1]*output[0]:
+        raise ValueError('Reference requires matching aspect and no supersampling')
+    return native_bias+math.log2(render[0]/output[0])-1.+epsilon
+
+def matrix_set_equal(actual,reference):
+    names=('cameraViewToClip','clipToCameraView','clipToPrevClip','prevClipToClip')
+    if not isinstance(actual,dict) or not isinstance(reference,dict):return False
+    for name in names:
+        a,b=actual.get(name),reference.get(name)
+        if not isinstance(a,list) or not isinstance(b,list) or len(a)!=16 or len(b)!=16:return False
+        if not all(close(x,y) for x,y in zip(a,b)):return False
+    return True
+
+def check_frame(observations):
+    """Three-valued checks for explicit, independently attested observations.
+    All results have input-record scope; not a real-game/SDK attestation.
+    Missing evidence is unknown, not success or violation.
+    """
+    def check(name,required,fn):
+        row=observations.get(name)
+        if not isinstance(row,dict) or row.get('independently_verified') is not True or row.get('same_frame') is not True or any(k not in row for k in required):
+            return status(None,'supplied_record',missing=MISSING[name])
+        try:ok=bool(fn(row))
+        except (ValueError,TypeError,KeyError,OverflowError):ok=False
+        return status(ok,'supplied_record',reference=row.get('reference'),game_effect_verified=False)
+    def jitter(r):
+        return (r['units']=='render_pixels' and pair(r['raster']) and
+                all(abs(v)<=.5 for v in r['raster']) and same_pair(r['raster'],r['sdk']))
+    def motion(r):
+        return (type(r['vectors_jittered']) is bool and type(r['sdk_jittered']) is bool and
+                r['vectors_jittered']==r['sdk_jittered'] and
+                same_pair(r['scale'],expected_motion_scale(r['units'],r['extent'],r['previous_minus_current'],r['y_down'])))
+    def depth(r):
+        n,z,flag=r['near'],r['far'],r['flag']
+        return finite(n) and finite(z) and 0<=n<=1 and 0<=z<=1 and n!=z and type(flag) is bool and flag==(n>z)
+    def exposure(r):
+        if r['encoding_verified'] is not True or r['pre_exposure_verified'] is not True or not finite(r['pre_exposure']) or r['pre_exposure']<=0:return False
+        if r['mode']=='auto':return r['sdk_auto'] is True
+        return (r['mode']=='texture' and r['sdk_auto'] is False and r['extent']==[1,1] and
+                finite(r['value']) and r['value']>0)
+    def mip(r):
+        # A separately approved material policy can choose a different target.
+        target=r['policy_target']
+        return finite(target) and close(r['effective_bias'],target)
+    return {
+        'jitter_pixels':check('jitter_pixels',('units','raster','sdk'),jitter),
+        'unjittered_matrices':check('unjittered_matrices',('sdk','reference_matrices'),lambda r:matrix_set_equal(r['sdk'],r['reference_matrices'])),
+        'motion_scale':check('motion_scale',('units','extent','previous_minus_current','y_down','scale','vectors_jittered','sdk_jittered'),motion),
+        'depth_inverted':check('depth_inverted',('near','far','flag'),depth),
+        'exposure':check('exposure',('encoding_verified','pre_exposure_verified','pre_exposure','mode','sdk_auto'),exposure),
+        'mip_bias':check('mip_bias',('policy_target','effective_bias'),mip)}
+
+def read_sources(root):
+    data={};hashes={};errors={}
+    for name in SOURCES:
+        try:
+            with (root/name).open('rb') as file:raw=file.read(4*1024*1024+1)
+            if len(raw)>4*1024*1024:raise ValueError('Evidence too large')
+            value=json.loads(raw)
+            if not isinstance(value,dict):raise ValueError('Expected evidence object')
+            data[name]=value;hashes[name]=hashlib.sha256(raw).hexdigest()
+        except (OSError,ValueError,UnicodeError) as exc:errors[name]=str(exc)
+    return data,hashes,errors
+
+def review(root=AUDIT):
+    data,hashes,errors=read_sources(pathlib.Path(root))
+    def get(name,*keys):
+        v=data.get(name,{})
+        for key in keys:
+            if not isinstance(v,dict):return None
+            v=v.get(key)
+        return v
+    rules=check_frame({})
+    for name in RULES:rules[name]['scope']='actual_game_sdk_contract'
+    scoped={}
+    # Recompute near/far depth from the recorded projection words. This is
+    # proof about that matrix only, not the bound texture or geometry shader.
+    try:
+        c=data['dunia-v051-focused.json']['camera']
+        m=struct.unpack('>16f',bytes.fromhex(c['projection_words']))
+        n,f=c['near_candidate'],c['far_candidate']
+        sign=c['view_z_sign_candidate']
+        if not all(finite(x) for x in (*m,n,f)) or not 0<n<f or sign not in (-1,1):
+            raise ValueError('Invalid projection candidate')
+        def z_at(d):
+            z=sign*d
+            return (m[10]*z+m[14])/(m[11]*z+m[15])
+        near,far=z_at(n),z_at(f)
+        scoped['projection_candidate_reversed_z']=status(abs(near-1)<1e-5 and abs(far)<1e-5,'recorded_matrix_only',source='dunia-v051-focused.json camera',near_depth=near,far_depth=far)
+    except (KeyError,ValueError,TypeError,struct.error,ZeroDivisionError):
+        scoped['projection_candidate_reversed_z']=status(None,'recorded_matrix_only')
+    try:
+        chains=data['dunia-startup-ci231.json']['observed_factory_chains']
+        ids={(c['device'],c['window']) for c in chains}
+        chains_count=len({c['chain'] for c in chains})
+        scoped['device_window_unique_selector']=status(len(ids)==chains_count,'CI231 observed chains only',chains=chains_count,device_window_pairs=len(ids),source='dunia-startup-ci231.json')
+    except (KeyError,TypeError):
+        scoped['device_window_unique_selector']=status(None,'CI231 observed chains only')
+    bands=get('dunia-v055-focused.json','spatial','visual_persistent_bands_user_reported')
+    root_on=get('dunia-v055-focused.json','phase','requested','render','EnableSubResolution')
+    scoped['root_subresolution_no_bands']=status(False if bands is True and root_on=='1' else None,'v0.55 user observation, not DLSS',source='dunia-v055-focused.json')
+    route=get('dunia-v051-route-evidence.json','motion_descriptor')
+    points=get('dunia-v055-focused.json','findings','points')
+    residual=None
+    if isinstance(points,list) and points and all(isinstance(p,dict) and pair(p.get('error_render_pixels')) for p in points):
+        residual=max(abs(v) for p in points for v in p['error_render_pixels'])
+    pairs=get('dunia-publication-ci220.json','ordinal_triplets')
+    separation=[p[2]-p[1] for p in pairs] if isinstance(pairs,list) and all(isinstance(p,list) and len(p)==4 and all(type(x) is int for x in p) for p in pairs) else []
+    txaa={'public_resolve_call':status(None,'historical API call coverage',missing='Exact-build export/ABI and observed call with caller and frame identity'),
+          'dll_sha256':get('txaa-modes.json','source_sha256'),'static_variants':get('txaa-modes.json','dxbc_table_count'),
+          'mode0_draw_episodes_v044':get('dunia-v044-capture.json','txaa_mode0_draw_episodes'),
+          'aa_off_draw_episodes_v046':get('dunia-v046-campaign.json','aa_off','txaa_draw_episodes'),
+          'arguments_observed':[]}
+    return {'schema':1,'source_sha256':hashes,'source_errors':errors,'rules':rules,'scoped_findings':scoped,
+            'leads':{'motion_descriptor':route,'recorded_motion_residual_max_px':residual,
+                     'recorded_motion_points':len(points) if isinstance(points,list) else 0,
+                     'ci220_resolve_to_compose_ordinals':separation,
+                     'ci220_last_writer_verified':get('dunia-publication-ci220.json','last_writer_verified'),
+                     'v055_actual_raster_jitter_verified':get('dunia-v055-focused.json','findings','actual_raster_jitter_verified'),
+                     'v055_aa_profile_request':get('dunia-v055-focused.json','phase','requested','render','AntiAliasingMode')},
+            'txaa':txaa,'actual_sdk_submission_verified':False,'game_effect_verified':False,'activation_allowed':False}
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--audit-dir',type=pathlib.Path,default=AUDIT)
+    p.add_argument('--output',type=pathlib.Path)
+    a=p.parse_args();r=review(a.audit_dir);payload=json.dumps(r,indent=2,allow_nan=False)+'\n'
+    if a.output:
+        with a.output.open('x',encoding='utf-8') as f:f.write(payload)
+    else:print(payload,end='')
+    raise SystemExit(1 if r['source_errors'] else 0)

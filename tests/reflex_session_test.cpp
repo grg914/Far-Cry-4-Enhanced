@@ -5,14 +5,14 @@
 using namespace fc4;
 using R=sl::Result;
 static std::string trace;
-static bool supported=true,reportReady=true,failSleep=false;
+static bool supported=true,reportReady=true,failSleep=false,failMarker=false;
 static sl::ReflexMode mode=sl::ReflexMode::eOff;
 struct Token:sl::FrameToken{uint32_t index{};operator uint32_t()const override{return index;}};
 static Token tok;
 static R token(sl::FrameToken*& out,const uint32_t* i){trace+='T';tok.index=*i;out=&tok;return R::eOk;}
 static R options(const sl::ReflexOptions& o){trace+='O';mode=o.mode;assert(!o.frameLimitUs&&!o.useMarkersToOptimize);return R::eOk;}
 static R sleep(const sl::FrameToken& f){trace+='S';assert(uint32_t(f)==tok.index);return failSleep?R::eErrorInvalidState:R::eOk;}
-static R marker(sl::PCLMarker m,const sl::FrameToken& f){trace+=char('0'+uint32_t(m));assert(uint32_t(f)==tok.index);return R::eOk;}
+static R marker(sl::PCLMarker m,const sl::FrameToken& f){trace+=char('0'+uint32_t(m));assert(uint32_t(f)==tok.index);return failMarker?R::eErrorInvalidState:R::eOk;}
 static R state(sl::ReflexState& s){s.lowLatencyAvailable=supported;s.latencyReportAvailable=reportReady;
     auto& r=s.frameReport[0];r.frameID=100;r.simStartTime=100000;r.simEndTime=102000;r.renderSubmitStartTime=102001;r.renderSubmitEndTime=104000;
     r.presentStartTime=104001;r.presentEndTime=105000;r.gpuRenderStartTime=103000;r.gpuRenderEndTime=112500;return R::eOk;}
@@ -33,5 +33,13 @@ int main(){
     assert(r.configure(sl::ReflexMode::eLowLatencyWithBoost)&&mode==sl::ReflexMode::eLowLatencyWithBoost&&!r.readTiming(sample));
     assert(r.begin(101,true));assert(!r.marker(101,sl::PCLMarker::ePresentStart,true)&&!r.active());
     assert(!r.begin(101,true));assert(r.begin(102,true));assert(!r.marker(103,sl::PCLMarker::eSimulationStart,true));
-    assert(r.configure(sl::ReflexMode::eOff));failSleep=true;assert(!r.begin(103,true)&&!r.available());assert(r.stop()&&mode==sl::ReflexMode::eOff);
+    assert(r.configure(sl::ReflexMode::eOff));assert(r.begin(103,true));
+    assert(!r.marker(103,sl::PCLMarker::eSimulationStart,false)&&!r.active());
+    assert(r.begin(104,true));assert(r.marker(104,sl::PCLMarker::eSimulationStart,true));
+    assert(!r.marker(104,sl::PCLMarker::eSimulationStart,true)&&!r.active());
+    assert(r.begin(105,true));failMarker=true;
+    assert(!r.marker(105,sl::PCLMarker::eSimulationStart,true)&&!r.available());assert(!r.readTiming(sample));
+    assert(r.stop()&&mode==sl::ReflexMode::eOff);failMarker=false;
+    ReflexSession sleepFailure;assert(sleepFailure.initialize(a));failSleep=true;
+    assert(!sleepFailure.begin(106,true)&&!sleepFailure.available());assert(sleepFailure.stop());
 }

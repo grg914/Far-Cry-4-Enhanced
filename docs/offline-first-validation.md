@@ -1,0 +1,33 @@
+# Offline-first validation — owner-approved constraints
+
+No game activation or new hardware capture in this batch. Reuse archived evidence; do not repeat CI220/CI231/v0.55. The owner acceptance criteria remain authoritative.
+
+## Contract review
+
+Run `python audit/dlss_contract_verify.py` from the repository. The validator reads ten named JSON summaries, records their SHA256, fails on missing/malformed input and emits three-valued statuses. It does not authenticate a new frame attestation, load DLLs or allow activation. The CPU comparator tests supplied numeric values separately from historical evidence. All six actual game/SDK rules remain unknown: no captured real game SDK submission. The matrix-only reversed-Z finding, CI231 selector counterexample and v0.55 root-subresolution visual failure have separate scopes.
+
+SDK references: [pinned Streamline DLSS guide](https://github.com/NVIDIA-RTX/Streamline/blob/625db07d4bca5abc67d781c42af7e7fb0761f1b6/docs/ProgrammingGuideDLSS.md), [constants](https://github.com/NVIDIA-RTX/Streamline/blob/625db07d4bca5abc67d781c42af7e7fb0761f1b6/include/sl_consts.h), [Reflex guide](https://github.com/NVIDIA-RTX/Streamline/blob/625db07d4bca5abc67d781c42af7e7fb0761f1b6/docs/ProgrammingGuideReflex.md). Mip reference from NVIDIA DLSS Programming Guide, 31 March 2026: native bias + log2(render width/display width) - 1 + epsilon; reference only, material tuning/validity must be established. Do not conflate DisableLoadingMip0 with sampler bias or globally override UI, depth or post-processing samplers.
+
+## TXAA
+
+The pinned original DLL hash and twelve static variants are known. v0.43/v0.44 mode 0 draw episodes (232/237) and v0.46 AA-off zero do not prove a public resolve call. The saved normal-import inventory only records D3D11/DXGI/D3DReflect and its limited scope; no proof of export linkage or actual argument ABI. NVIDIA's public GDC 2016 TXAA 3.0 integration presentation describes GFSDK_TXAA_DX11_ResolveFromMotionVectors, but that does not establish the exact shipped version. First obtain read-only export and normal/delay import evidence from the exact pinned DLL and FC64.dll, or a verified dynamic linkage, plus matching public SDK header. If absent, no hook. If verified, trace only the public resolve call; record bounded frame-correlated jitter, motion scale, depth convention, motion resource descriptor/identity and actual parameter availability, no payload capture or global draw tracing. Do not guess offsets or copy a third-party ABI. xJitter/yJitter/mvScale/isZFlipped are candidate names, not confirmed shipped arguments. Verify TXAA on/off at identical extent without root-subresolution.
+
+## Reflex and profile
+
+Existing ReflexSession serial SDK state machine and full mock suite extended for invalid, duplicate and failing markers. Submission-only fallback is a separate local telemetry state machine, no fabricated simulation, no SDK sleep, no PCL metric or claim of Reflex activation. No pinned guide proof that submission-only is sufficient for full SDK Reflex. Profile tests check exact bytes for FOVScaleFactor, UseWidescreenFOV, DisableLoadingMip0, AlphaToCoverage, 4:3, 16:9, 16:10, 21:9-ish, 32:9 and mismatched nested extent. Widescreen flag remains unchanged; no inference of its engine meaning. HDR invariants test schema limits only.
+
+## One grouped future hardware session — prerelease gate, not requested now
+
+Prepare CPU/CI and verified exact-build startup guard, native camera/renderer boundary, recoverable installer and all needed capture paths first. Only then request one guided session with sequential phases; use same offline single-player save, fixed native output, stock root subresolution disabled, restore between incompatible changes. No RTX generic smoke repetition. No test until the prerequisites are satisfied; skip dependent phases when earlier evidence fails, record unknown instead of guessing.
+
+| Phase | Acceptance | Stop or fallback |
+|---|---|---|
+| A Stock native startup | explicit selected chain before Streamline use, real successful Present and quiescent handoff | native passive |
+| B TXAA on/off | same scene and geometry extent, actual raster projection/jitter, actual public resolve args only if ABI proved | no double jitter, no DLAA |
+| C Temporal contract | same-frame color/depth/motion, actual last writer and pre-HUD, scale/direction camera + moving objects, depth near/far, exposure, sampler policy | native fallback |
+| D Native DLAA | correct temporal inputs, no persistent bands, no double AA, secondary MSAA preserved, no new geometry scaling | no SR |
+| E SR | only if independent internal render geometry and D passed; full viewport and HUD correct, stable history, compare texture detail | native DLAA or native |
+| F Reflex/HDR | real marker boundaries/tokens and Reflex verification; HDR output/display, linear pre-tonemap and exposure attested | features off |
+| G FOV + rollback | combined pinned 511-resource trial, observed weapon/vehicle/mount effects, restored original pair hashes; native menu main/pause only if actual receiver ready | restore exact original |
+
+Capture local JSON metadata and hashes only. End with cleanup, original archive/profile restoration and result per criterion. Unavailable prerequisites mean skip, not a claim of passed hardware. No code from RenoDX/Gibbed or other third-party repositories reused in this batch; future reuse requires verified license, compatible distribution and attribution. No new redistribution of SDK or game assets.
