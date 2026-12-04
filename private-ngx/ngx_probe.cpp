@@ -28,7 +28,9 @@ bool guid(std::wstring_view v,std::string& out) {
         if(i==8||i==13||i==18||i==23){if(c!=L'-')return false;}
         else if(!((c>=L'0'&&c<=L'9')||(c>=L'a'&&c<=L'f')||(c>=L'A'&&c<=L'F')))return false;
     }
-    out.assign(v.begin(),v.end());
+    // All code points have been checked against the ASCII GUID alphabet.
+    out.clear();out.reserve(v.size());
+    for(wchar_t c:v)out.push_back(static_cast<char>(c));
     return out!="00000000-0000-0000-0000-000000000000";
 }
 struct StateScope {
