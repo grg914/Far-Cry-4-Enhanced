@@ -1,0 +1,97 @@
+{
+  "schema": 1,
+  "source_report": {
+    "name": "FC4-Lua-Natives-20261204-213053.json",
+    "sha256": "e8878a3a48af62de08104a593354933de2bb706fff1dc5dd38aea8713a09cca9",
+    "bytes": 2747
+  },
+  "source_commit": "98f07ee729fe23e7ef28cc44d8388e5e09045547",
+  "scope": "Named original common/patch Lua resource token references only; user report inspected, original archives not independently available",
+  "archives": {
+    "common": {
+      "fat_sha256": "d735442e3917dc81238bc5b697510c3001e787ff18d1918c2004fef0c04cbe8a",
+      "dat_sha256": "53aac0426c57d3d1887f485b3e8f510753ae8eb536203294f14dbb973f9c944a",
+      "named_targets": 12,
+      "found": 12,
+      "decoded": 12,
+      "decoded_bytes": 70075,
+      "kinds": {
+        "compiled_lua": 12
+      },
+      "missing_keys": [],
+      "omitted": [],
+      "references": []
+    },
+    "patch": {
+      "fat_sha256": "64f00103c2c0f449c695f9201ab43788bffcd01b47b95ac15be2d97092599cc1",
+      "dat_sha256": "26bf2fa473d5104cddc3789e496ac38dc27b253657e41d27fdc89901dda732c0",
+      "named_targets": 657,
+      "found": 657,
+      "decoded": 657,
+      "decoded_bytes": 29434151,
+      "kinds": {
+        "compiled_lua": 333,
+        "lua_text_candidate": 324
+      },
+      "missing_keys": [],
+      "omitted": [],
+      "references": [
+        {
+          "key": "36d3c77a63be0410",
+          "kind": "compiled_lua",
+          "bytes": 10701,
+          "sha256": "0776fd704ddb8eac838a4a3d5e5964b65654a160b6e57634642f347d0c6406c2",
+          "symbols": [
+            "CAPI_Player",
+            "GetLocalPlayerId"
+          ]
+        },
+        {
+          "key": "5600fb6a61a87ad2",
+          "kind": "compiled_lua",
+          "bytes": 1824,
+          "sha256": "c08663fdb48580360bab08cc61b35ce41c31b5cacaef2c5af3a14a82f4ccddf2",
+          "symbols": [
+            "CAPI_Player",
+            "GetLocalPlayerId"
+          ]
+        },
+        {
+          "key": "c43a3ad9895cffc7",
+          "kind": "compiled_lua",
+          "bytes": 2274,
+          "sha256": "d43c6dc0d4cab1c14ab40822ac05948021a7eaaf3835ff0c2cc70cafb7fedcb6",
+          "symbols": [
+            "CAPI_Player",
+            "GetLocalPlayerId"
+          ]
+        },
+        {
+          "key": "df4ace19b1c18102",
+          "kind": "compiled_lua",
+          "bytes": 682,
+          "sha256": "b577b8115537dd796477fbca2365fad4b1fe0b9199b50b3698d13c1f30e62d68",
+          "symbols": [
+            "CAPI_Player",
+            "GetLocalPlayerId"
+          ]
+        },
+        {
+          "key": "ea2a56aa0edb3234",
+          "kind": "compiled_lua",
+          "bytes": 4729,
+          "sha256": "a065aa52678ada9740449a350bfd9e0625bfad879ff3dcb063834dd39eb15bfd",
+          "symbols": [
+            "CAPI_Player",
+            "GetLocalPlayerId"
+          ]
+        }
+      ]
+    }
+  },
+  "call_signatures_verified": false,
+  "script_host_verified": false,
+  "native_menu_binding_verified": false,
+  "game_writes": false,
+  "activation_allowed": false
+}
