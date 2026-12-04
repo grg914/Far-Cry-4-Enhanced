@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "scope": "actual_native_temporal_diagnostic_only",
+  "archive": {
+    "bytes": 80170,
+    "sha256": "c3068c80e886251d773c2a1b4ffedcc13e9b090ac5070820eb541cb9cfec7f5d",
+    "files": 11
+  },
+  "ci": {
+    "number": 289,
+    "run": 47443008906,
+    "jobs": "5/5",
+    "source_commit": "8c214324d932a9cb516369f7b9ccce42b2a5d26a",
+    "artifact_id": 15897688978,
+    "artifact_sha256": "8dabfb6c1cb14b511707b0131ee507a45cf2c7dac500555c0e38ff33d0a53d23"
+  },
+  "cleanup": {
+    "complete": true,
+    "temporary_names_remaining": [],
+    "guard_verified": true,
+    "actual_game_exit_classified": false,
+    "profile_restoration_verified": false,
+    "dxgi_restoration_verified": false
+  },
+  "camera": {
+    "rows": 8,
+    "intervals": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "extent": [
+      3840,
+      2160
+    ],
+    "depth_samples": 1,
+    "depth_format": 19,
+    "depth_links": 8,
+    "scene_links": 0,
+    "matched": 2250,
+    "depth_rejected": 2242,
+    "viewport_rejected": 0,
+    "buffer_rejected": 0,
+    "duplicate_viewports": 8,
+    "unique_projection": 1,
+    "unique_inverse_projection": 1,
+    "unique_viewrot": 1,
+    "unique_previous_viewrot": 1,
+    "position_failure_code": 5,
+    "position_failure_name": "version",
+    "actual_shader_model": null
+  },
+  "surface": {
+    "state": 1,
+    "extent": [
+      3840,
+      2160
+    ],
+    "attempts": 8,
+    "rejections": 0,
+    "ordinals": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "payload_present": false
+  },
+  "compute": {
+    "sha256": "9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b",
+    "dispatches": 120,
+    "groups": [
+      240,
+      135,
+      1
+    ],
+    "threads": [
+      16,
+      16,
+      1
+    ]
+  },
+  "trace": {
+    "present_intervals": 119,
+    "observations": 32,
+    "active_draws": 100000,
+    "draw_budget": 100000,
+    "events": 96,
+    "identity_dropped": 0,
+    "matrix_ordinal": 3749318,
+    "copy_ordinal": 3749319,
+    "matrix_binding_ids": [
+      1,
+      2,
+      3
+    ],
+    "copy_binding_ids": [
+      3,
+      2
+    ],
+    "compose_ordinal": 3749518,
+    "compose_color_id": 7,
+    "prior_color_copy_ordinal": 3749487,
+    "prior_color_copy_ids": [
+      7,
+      8
+    ],
+    "blit_ordinal": 3749519,
+    "blit_source_id": 12,
+    "anchor_observed_in_bounded_active_inventory": false,
+    "anchor_variant_observed_in_bounded_active_inventory": false
+  },
+  "activation_allowed": false
+}
