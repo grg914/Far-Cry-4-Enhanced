@@ -42,6 +42,25 @@ def validate_settings(s):
         raise ValueError('Preserve GPU queue settings when requesting Reflex')
     return result
 
+# Parent conditions affect the requested configuration only. They do not
+# attest that a feature is supported or active in the actual game.
+DEPENDENT_SETTINGS={
+    'peak_nits':('hdr','scrgb'),'paper_white':('hdr','scrgb'),'ui_white':('hdr','scrgb'),
+    'fov_scale_pct':('fov_mode','custom'),'ads_scale_pct':('ads_mode','custom'),
+    'sharpness_pct':('natural','on'),'saturation_pct':('natural','on'),
+}
+def setting_activity(s):
+    s=validate_settings(s)
+    result={}
+    for key,value in s.items():
+        requirement=DEPENDENT_SETTINGS.get(key)
+        active=requirement is None or s[requirement[0]]==requirement[1]
+        result[key]={'requested':value,'applicable_to_request':active,
+                     'applicable_value':value if active else None,
+                     'requires':dict([requirement]) if requirement else {},
+                     'game_effect_verified':False}
+    return result
+
 def reconstruction_policy(s):
     temporal=s['upscaler']!='native'
     return {'requested':s['upscaler'],'effective':'native','activation_allowed':False,
@@ -81,7 +100,7 @@ def profile_geometry(r,q):
 
 def plan(s):
     s=validate_settings(s)
-    return {'requested':s,'runtime_effective':{'upscaler':'native','hdr':'off','reflex':'off','fps_overlay':'off'},
+    return {'requested':s,'setting_activity':setting_activity(s),'runtime_effective':{'upscaler':'native','hdr':'off','reflex':'off','fps_overlay':'off'},
         'diagnostic_launch_args':{'on':['--fps'],'fps':['--fps-only'],'fps_latency':['--fps-only']}.get(s['fps_overlay'],[]),
         'fps_latency_pending':s['fps_overlay']=='fps_latency',
         'pending_engine_binding': [k for k in ('upscaler','hdr','reflex') if s[k] not in ('off','native')]+(['action_fov'] if s['action_fov']=='requested' else [])+(['ads_mode'] if s['ads_mode']=='custom' else []),

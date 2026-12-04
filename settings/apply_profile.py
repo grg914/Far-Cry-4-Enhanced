@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import xml.etree.ElementTree as ET
 
-from stage import defaults,parse,transform_profile,validate_settings,PROFILE_FIELDS
+from stage import defaults,parse,transform_profile,validate_settings,setting_activity,PROFILE_FIELDS
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/"audit"))
 from full_validation import check_profile,replace_profile
 from diagnostic_session import exclusive_write,require_closed
@@ -21,11 +21,17 @@ def bounded(path,limit=2_000_000):
 def prepare(settings,raw):
     settings=validate_settings(settings)
     # Refuse to claim pending runtime, ADS, archive or overlay settings apply.
-    unsupported=[k for k,v in settings.items() if k not in FIELDS and v!=defaults()[k]]
+    activity=setting_activity(settings)
+    baseline=defaults()
+    # Dormant child values are preferences only, not a request to apply the
+    # parent's unavailable feature. Still reject all active unsupported requests.
+    unsupported=[k for k,v in settings.items() if k not in FIELDS and v!=baseline[k] and activity[k]['applicable_to_request']]
     if unsupported:raise ValueError("not applicable by native profile backend: "+", ".join(unsupported))
     # The shared transformer validates unique structure and existing fields.
     transformed,report=transform_profile(settings,raw)
     report["native_profile_fields_only"]=True
+    report["inactive_preferences_not_applied"]=[k for k,v in settings.items()
+        if v!=baseline[k] and not activity[k]['applicable_to_request']]
     return transformed,report
 
 def apply(profile,settings,receipt,ask=input):

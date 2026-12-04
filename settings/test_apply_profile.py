@@ -27,6 +27,16 @@ class ApplyTests(unittest.TestCase):
                 self.assertIn(field,p.read_bytes())
             self.assertTrue(a.restore(p,r,ask=lambda _:"y"))
             self.assertEqual(p.read_bytes(),raw)
+    def test_inactive_preferences_do_not_apply(self):
+        request=parse("fov_scale_pct=175\nads_scale_pct=70\npeak_nits=1500\nsharpness_pct=30")
+        raw,report=a.prepare(request,PROFILE)
+        self.assertEqual(raw,PROFILE)
+        self.assertEqual(set(report["inactive_preferences_not_applied"]),{"fov_scale_pct","ads_scale_pct","peak_nits","sharpness_pct"})
+        for parent in ("ads_mode=custom","hdr=scrgb","natural=on"):
+            with self.assertRaises(ValueError):a.prepare(parse(parent),PROFILE)
+        active,report=a.prepare(parse("fov_mode=custom\nfov_scale_pct=175\npeak_nits=1500"),PROFILE)
+        self.assertIn(b'FOVScaleFactor="1.75"',active)
+        self.assertEqual(report["inactive_preferences_not_applied"],["peak_nits"])
     def test_pending_and_missing_fields(self):
         for request in ("upscaler=dlaa_k","ads_mode=custom","reflex=on","fps_overlay=on","mip0=full"):
             with self.subTest(request=request),self.assertRaises(ValueError):a.prepare(parse(request),PROFILE)

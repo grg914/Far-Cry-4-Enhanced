@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "as_of": "2026-12-04",
-  "source_commit": "9f743e09f1f7700e43f6af8911c1d180bcf3335c",
+  "source_commit": "e343a3b0d0ab7c673b232d37f43ce84fe3954218",
   "verified_ci": {
     "number": 229,
     "run": 47233600690,
@@ -443,5 +443,44 @@
   ],
   "reopen_policy": "Réouvrir uniquement si régression concrète, contrat affecté modifié ou preuve nouvelle discriminante. Expliquer différence avec campagne close et critère de réussite. CI automatique normale autorisée; pas de répétition manuelle équivalente.",
   "user_test_policy": "Nouveau test utilisateur seulement si preuve de jeu réellement indispensable et non disponible; regrouper observations compatibles, indiquer ce qui est nouveau, comparer à la référence, prévoir restauration. Ne jamais demander un nouveau smoke générique RTX.",
-  "safety": "Offline solo, aucune activation non prouvée, aucune modification propriétaire distribuée, aucune auto-installation. Cleanup diagnostic non confirmé. Ne pas promettre du travail en arrière-plan."
+  "safety": "Offline solo, aucune activation non prouvée, aucune modification propriétaire distribuée, aucune auto-installation. Cleanup diagnostic non confirmé. Ne pas promettre du travail en arrière-plan.",
+  "conditional_settings": {
+    "peak_nits": {
+      "hdr": "scrgb"
+    },
+    "paper_white": {
+      "hdr": "scrgb"
+    },
+    "ui_white": {
+      "hdr": "scrgb"
+    },
+    "fov_scale_pct": {
+      "fov_mode": "custom"
+    },
+    "ads_scale_pct": {
+      "ads_mode": "custom"
+    },
+    "sharpness_pct": {
+      "natural": "on"
+    },
+    "saturation_pct": {
+      "natural": "on"
+    }
+  },
+  "resume_prompt": "Reprends le développement de Far Cry 4 Enhanced depuis https://github.com/grg914/Far-Cry-4-Enhanced. Lis AGENTS.md, docs/project-state.json, le prompt actuel de docs/graphics-enhancement-roadmap.md et l'état prioritaire de ETAT_AVANCEMENT.txt; les annexes sont historiques. Vérifie HEAD et CI. Acquis: CI229 5/5, 4 modes RTX synthétiques/64 évaluations, CI220/v0.55/FEU/receiver et autres campagnes closes selon registre. Ne redemande aucun smoke RTX ni capture équivalente. Priorité aux preuves réelles primary_chain et native_menu, puis contrat temporel et post-FX/géométrie: DLAA natif en jeu avant SR, bandes corrigées avant sous-résolution, MSAA secondaire préservé jusqu'à preuve. Traite AF16x, Reflex, HDR, FOV, ADS, qualité et modules selon dépendances et critères d'acceptation; les 7 paramètres enfants conditionnels ont désormais un état d'applicabilité explicite dans le plan, pas une activation en jeu. Ne pas multiplier les wrappers/fixtures sans déblocage réel. Si preuve indispensable indisponible, identifier la donnée discriminante, vérifier les sources existantes et ne demander qu'une intervention non redondante avec restauration. Aucun F8 de substitution, réglage inerte, activation prématurée, gain FPS non mesuré, publication propriétaire ou force-push. À chaque avancée significative, actualise dans le même commit le registre, le prompt de la feuille de route et celui de ETAT_AVANCEMENT.txt (texte identique, test CI), puis vérifie la CI; ne pas confondre état en attente et validé. Pas de travail en arrière-plan ni automatisation horaire.",
+  "last_work": {
+    "scope": "Offline settings dependency plan and synchronized handoff",
+    "conditional_settings_count": 7,
+    "requested_values_preserved": true,
+    "actual_game_activation": false,
+    "validation": "new regression tests added; CI pending",
+    "next_blockers": [
+      "primary_chain",
+      "native_menu"
+    ],
+    "discriminating_evidence": {
+      "primary_chain": "Actual device/swapchain identity at creation and first use plus safe thread ownership transfer; existing CI220 chain switch does not prove identity before use.",
+      "native_menu": "Verified original native callback/registration and navigation route; existing FEU class append and full on-disk string scan do not establish receiver ABI."
+    }
+  }
 }

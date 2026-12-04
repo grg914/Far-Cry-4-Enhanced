@@ -134,3 +134,7 @@ Réouvrir uniquement si régression concrète, contrat affecté modifié ou preu
 Nouveau test utilisateur seulement si preuve de jeu réellement indispensable et non disponible; regrouper observations compatibles, indiquer ce qui est nouveau, comparer à la référence, prévoir restauration. Ne jamais demander un nouveau smoke générique RTX.
 
 CI229 : 5/5, [run 47233600690](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/47233600690). Le dernier état est à vérifier à chaque reprise.
+
+## Applicabilité conditionnelle et continuité
+
+Le plan de configuration expose désormais pour les 36 clés la valeur demandée, l'applicabilité à la demande, la valeur applicable (nulle si parent désactivé), les prérequis directs et l'absence de preuve d'effet en jeu. Sept enfants conditionnels: trois luminances HDR, facteur FOV, facteur ADS, netteté et saturation Natural. Les valeurs dormantes restent dans Enhanced.cfg; Apply profil ne les traite pas comme une demande active de fonctionnalité indisponible, les signale et n'en écrit aucune. Les conflits existants et les refus de demandes actives non supportées restent inchangés. Ce n'est pas la visibilité native du widget ni une activation moteur. Les tests couvrent l'activation par parent, la conservation des valeurs et la cohérence des trois prompts. CI suivante à vérifier; aucun test matériel supplémentaire.

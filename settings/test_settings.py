@@ -190,6 +190,36 @@ class Tests(unittest.TestCase):
   missing=raw.replace(b" Quality = 'high'",b"")
   result,_=transform_profile(s,missing)
   self.assertEqual(result,expected.replace(b" Quality = 'custom'",b"").replace(b'Note="a&gt;b">',b'Note="a&gt;b" Quality="custom">'))
+ def test_option_dependencies(self):
+  from stage import SCHEMA,DEPENDENT_SETTINGS
+  import json
+  register=json.loads((ROOT/'docs/project-state.json').read_text(encoding='utf-8'))
+  self.assertEqual(register['conditional_settings'],{k:{p:v} for k,(p,v) in DEPENDENT_SETTINGS.items()})
+  inactive=plan(defaults())['setting_activity']
+  self.assertEqual(set(inactive),set(SCHEMA))
+  for child,(parent,value) in DEPENDENT_SETTINGS.items():
+   self.assertFalse(inactive[child]['applicable_to_request'])
+   self.assertIsNone(inactive[child]['applicable_value'])
+   self.assertEqual(inactive[child]['requested'],defaults()[child])
+   active=plan({**defaults(),parent:value})['setting_activity'][child]
+   self.assertTrue(active['applicable_to_request'])
+   self.assertEqual(active['applicable_value'],defaults()[child])
+   self.assertFalse(active['game_effect_verified'])
+  s=parse('fov_scale_pct=175\nads_scale_pct=70\npeak_nits=1500')
+  self.assertEqual(parse(settings_text(s)),s)
+  self.assertEqual(plan(s)['setting_activity']['fov_scale_pct']['requested'],175)
+ def test_resume_prompt_consistency(self):
+  import json
+  register=json.loads((ROOT/'docs/project-state.json').read_text(encoding='utf-8'))
+  prompt=register['resume_prompt']
+  self.assertTrue(prompt.strip())
+  start='PROMPT DE REPRISE — À COPIER DANS LA PROCHAINE CONVERSATION'
+  end='FIN DU PROMPT DE REPRISE'
+  for path in ('ETAT_AVANCEMENT.txt','docs/graphics-enhancement-roadmap.md'):
+   raw=(ROOT/path).read_text(encoding='utf-8')
+   self.assertEqual(raw.count(start),1)
+   self.assertEqual(raw.count(end),1)
+   self.assertEqual(raw.split(start,1)[1].split(end,1)[0].strip(),prompt)
  def test_menu_generator(self):
   p=ROOT/'menu/Enhanced.lua';original=p.read_bytes();subprocess.run([sys.executable,str(ROOT/'settings/generate_menu.py')],check=True);self.assertEqual(original,p.read_bytes())
 if __name__=='__main__':unittest.main(verbosity=2)
