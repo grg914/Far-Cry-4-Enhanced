@@ -173,7 +173,7 @@ def inspect_pe(data, *, details=False, return_rvas=(), txaa_callsites=False):
                     "iat_rva":target,"kind":"call" if data[raw+i+1]==0x15 else "jmp",
                     "instruction_boundary_verified":False})
     queries=sorted(set(return_rvas)|{c["next_rva"] for c in candidates})
-    if len(queries)>64 or any(type(q) is not int or not 0<q<2**32 for q in queries):
+    if len(queries)>320 or any(type(q) is not int or not 0<q<2**32 for q in queries):
         raise ValueError("invalid return RVA")
     locations={q:{"return_rva":q,"executable":executable(q-1),"runtime_functions":[]} for q in queries}
     base,size=directory(3)
@@ -262,15 +262,80 @@ def read_startup_rvas(path):
         module=row["caller_module"]
         if module not in ("unknown","process_exe","fc64") or (module=="unknown")!=(rva==0):
             raise ValueError("invalid caller provenance")
-        rows.append({"seq":seq,"event":row["event"],"chain_id":chain,"flags":flags,"module":module,"return_rva":rva})
+        rows.append({"seq":seq,"event":row["event"],"pid":process,"tid":tid,"chain_id":chain,"flags":flags,"module":module,"return_rva":rva})
     return rows
 
-def engine_linkage(folder,startup_csv=None, *, txaa_callsites=False):
+def read_txaa_stack(path):
+    """Bounded provenance CSV, not an authenticated execution attestation."""
+    path=Path(path)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>128*1024:
+        raise ValueError("invalid TXAA stack CSV")
+    with path.open(encoding="ascii",newline="") as file:
+        raw=file.read(128*1024+1)
+    if len(raw)>128*1024:raise ValueError("oversized TXAA stack CSV")
+    reader=csv.DictReader(raw.splitlines())
+    columns=["sample","mode","ordinal","pid","tid","depth","module","return_rva"]
+    if reader.fieldnames!=columns:raise ValueError("invalid TXAA stack header")
+    rows=[];groups={};pid=None;last_sample=0;last_ordinal=0
+    for row in reader:
+        if len(rows)>=8*24 or None in row or any(row[k] is None for k in columns):
+            raise ValueError("invalid TXAA stack row")
+        sample,mode,ordinal,process,tid,depth,rva=(int(row[k]) for k in ("sample","mode","ordinal","pid","tid","depth","return_rva"))
+        module=row["module"]
+        if not (1<=sample<=8 and 0<=mode<12 and 0<ordinal<2**64 and 0<process<2**32 and 0<tid<2**32 and 0<=depth<24 and 0<=rva<2**32):
+            raise ValueError("invalid TXAA stack fields")
+        if module not in ("fc64","txaa","unknown") or (module=="unknown")!=(rva==0) or (module=="unknown" and depth!=0):
+            raise ValueError("invalid TXAA stack module")
+        if pid is not None and process!=pid:raise ValueError("mixed TXAA processes")
+        pid=process
+        if sample!=last_sample:
+            if sample!=last_sample+1 or ordinal<=last_ordinal:
+                raise ValueError("invalid TXAA sample order")
+            groups[sample]=(mode,ordinal,tid)
+            last_sample=sample;last_ordinal=ordinal
+        elif groups[sample]!=(mode,ordinal,tid) or depth<=rows[-1]["depth"] or "unknown" in (module,rows[-1]["module"]):
+            raise ValueError("inconsistent TXAA sample")
+        rows.append({"sample":sample,"mode":mode,"ordinal":ordinal,"pid":process,"tid":tid,"depth":depth,"module":module,"return_rva":rva})
+    return rows
+
+def summarize_stack(rows,locations,observations,exports):
+    """Scope a return PC to one unwind range; never infer ABI/primary chain."""
+    mapped={(r["module"],r["return_rva"]):r for r in locations}
+    resolve=[e["rva"] for e in exports if RESOLVE in e["names"] and e["kind"]=="code"]
+    samples={}
+    for row in rows:
+        loc=mapped.get((row["module"],row["return_rva"]),{})
+        ranges=loc.get("runtime_functions",[])
+        # The runtime-function range must uniquely cover the observed return
+        # PC and include the export entry; this is not decoded control flow.
+        contains=(row["module"]=="txaa" and loc.get("executable") is True and
+                  len(ranges)==1 and len(resolve)==1 and
+                  ranges[0]["begin_rva"]<=resolve[0]<ranges[0]["end_rva"])
+        frame={**row,"runtime_functions":ranges,"resolve_entry_in_same_unwind_range":contains}
+        samples.setdefault(row["sample"],[]).append(frame)
+    out=[]
+    for sample,frames in samples.items():
+        first=frames[0]
+        # TID/PID correlation only, not proof of chain used by this draw.
+        matches=[r["seq"] for r in observations if r["pid"]==first["pid"] and r["tid"]==first["tid"] and r["event"] in ("present_success","capture_selected","capture_followed")]
+        out.append({"sample":sample,"mode":first["mode"],"ordinal":first["ordinal"],"pid":first["pid"],"tid":first["tid"],
+                    "frames":frames,"fc64_frame_observed":any(r["module"]=="fc64" for r in frames),
+                    "txaa_frame_observed":any(r["module"]=="txaa" for r in frames),
+                    "resolve_range_candidate":any(r["resolve_entry_in_same_unwind_range"] for r in frames),
+                    "same_thread_startup_event_sequences":matches})
+    return {"samples":out,"sample_count":len(out),"same_process_logs":bool(rows and observations and rows[0]["pid"]==observations[0]["pid"]),
+            "actual_call_verified":False,"abi_verified":False,"primary_chain_verified":False,"activation_allowed":False,
+            "limitations":["return PCs and unwind ranges only; no decoded call or ABI","matching PID/TID is not frame, chain or ownership proof","empty or truncated trace is not proof of absence"]}
+
+def engine_linkage(folder,startup_csv=None, *, txaa_callsites=False, txaa_stack_csv=None):
     """Authenticate all three files; static linkage evidence, never activation."""
     folder=Path(folder)
     observations=read_startup_rvas(startup_csv) if startup_csv is not None else []
+    stack=read_txaa_stack(txaa_stack_csv) if txaa_stack_csv is not None else []
+    if observations and stack and observations[0]["pid"]!=stack[0]["pid"]:raise ValueError("startup/TXAA log process mismatch")
     pinned={**REQUIRED,TXAA_NAME:TXAA_SHA}
-    modules={"farcry4.exe":"process_exe","fc64.dll":"fc64"}
+    modules={"farcry4.exe":"process_exe","fc64.dll":"fc64",TXAA_NAME:"txaa"}
+    stack_locations=[]
     result={"schema":1,"hashes":{},"imports":{},"txaa_exports":[],"caller_locations":[]}
     for name,expected in pinned.items():
         matches=[p for p in folder.iterdir() if p.name.lower()==name]
@@ -282,7 +347,7 @@ def engine_linkage(folder,startup_csv=None, *, txaa_callsites=False):
         actual=hashlib.sha256(data).hexdigest()
         if len(data)>MAX_FILE or actual!=expected:raise ValueError("SHA256 mismatch: "+name)
         result["hashes"][name]=actual
-        queries=[r["return_rva"] for r in observations if name in modules and r["module"]==modules[name]]
+        queries=[r["return_rva"] for r in observations+stack if r["module"]==modules[name]]
         arch,entries,metadata=inspect_pe(data,details=True,return_rvas=queries,txaa_callsites=txaa_callsites and name=="fc64.dll")
         if txaa_callsites and name=="fc64.dll":
             result["txaa_iat_slots"]=metadata["txaa_iat_slots"]
@@ -290,10 +355,13 @@ def engine_linkage(folder,startup_csv=None, *, txaa_callsites=False):
         if arch!="x64":raise ValueError("expected AMD64 "+name)
         result["imports"][name]=[e for e in entries if e["library"] in (TXAA_NAME,"d3d11.dll","dxgi.dll")]
         if name==TXAA_NAME:result["txaa_exports"]=metadata["exports"]
-        else:
-            for loc in metadata["locations"]:
-                result["caller_locations"].append({"module":modules[name],**loc,
-                  "events":[r for r in observations if r["module"]==modules[name] and r["return_rva"]==loc["return_rva"]]})
+        for loc in metadata["locations"]:
+            events=[r for r in observations if r["module"]==modules[name] and r["return_rva"]==loc["return_rva"]]
+            if events:result["caller_locations"].append({"module":modules[name],**loc,"events":events})
+            if any(r["module"]==modules[name] and r["return_rva"]==loc["return_rva"] for r in stack):
+                stack_locations.append({"module":modules[name],**loc})
+    if txaa_stack_csv is not None:
+        result["txaa_stack"]=summarize_stack(stack,stack_locations,observations,result["txaa_exports"])
     result.update(resolve_linkage(result))
     return result
 
@@ -314,8 +382,9 @@ def main():
     p.add_argument("--engine-linkage",action="store_true",help="authenticate three exact binaries, inspect TXAA linkage")
     p.add_argument("--startup-csv",type=Path,help="optional current caller-provenance log")
     p.add_argument("--txaa-callsites",action="store_true",help="locate candidate RIP-relative FC64 references to normal TXAA IAT")
+    p.add_argument("--txaa-stack-csv",type=Path,help="optional bounded TXAA call-stack provenance log")
     args=p.parse_args()
-    if (args.startup_csv or args.txaa_callsites) and not args.engine_linkage:p.error("options require --engine-linkage")
-    print(json.dumps(engine_linkage(args.bin,args.startup_csv,txaa_callsites=args.txaa_callsites) if args.engine_linkage else inventory(args.bin),indent=2))
+    if (args.startup_csv or args.txaa_callsites or args.txaa_stack_csv) and not args.engine_linkage:p.error("options require --engine-linkage")
+    print(json.dumps(engine_linkage(args.bin,args.startup_csv,txaa_callsites=args.txaa_callsites,txaa_stack_csv=args.txaa_stack_csv) if args.engine_linkage else inventory(args.bin),indent=2))
 if __name__=="__main__":
     main()

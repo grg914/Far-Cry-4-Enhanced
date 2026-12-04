@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import hashlib
-from game_preflight import imports, inventory, inspect_pe, REQUIRED, engine_linkage, RESOLVE, TXAA_NAME, read_startup_rvas
+from game_preflight import imports, inventory, inspect_pe, REQUIRED, engine_linkage, RESOLVE, TXAA_NAME, read_startup_rvas, read_txaa_stack
 
 def fixture(symbol=b"D3D11CreateDevice", delay=False, x86=False, library=b"d3d11.dll"):
     opt_size, dir_start = (224, 96) if x86 else (240, 112)
@@ -95,6 +95,46 @@ class Tests(unittest.TestCase):
                 self.assertFalse(r["activation_allowed"])
                 (folder/"FC64.dll").write_bytes(dll+b"changed")
                 with self.assertRaises(ValueError):engine_linkage(folder)
+    def test_txaa_stack_and_startup_correlation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            exe=fixture()
+            dll=fixture(RESOLVE.encode(),library=TXAA_NAME.encode())
+            txaa=exported_fixture()
+            for name,data in (("FarCry4.exe",exe),("FC64.dll",dll),(TXAA_NAME,txaa)):
+                (folder/name).write_bytes(data)
+            pins={k:hashlib.sha256(v).hexdigest() for k,v in (("farcry4.exe",exe),("fc64.dll",dll))}
+            startup=folder/"startup.csv"
+            startup.write_text("seq,event,pid,tid,chain_id,flags,caller_module,return_rva\n1,present_success,10,20,1,0,fc64,5121\n")
+            stack=folder/"stack.csv"
+            header="sample,mode,ordinal,pid,tid,depth,module,return_rva\n"
+            stack.write_text(header+"1,0,500,10,20,5,txaa,5121\n1,0,500,10,20,9,fc64,5121\n")
+            with patch("game_preflight.REQUIRED",pins),patch("game_preflight.TXAA_SHA",hashlib.sha256(txaa).hexdigest()):
+                r=engine_linkage(folder,startup,txaa_stack_csv=stack)
+                self.assertTrue(r["txaa_stack"]["same_process_logs"])
+                a=r["txaa_stack"]["samples"][0]
+                self.assertTrue(a["resolve_range_candidate"])
+                self.assertTrue(a["fc64_frame_observed"])
+                self.assertEqual(a["same_thread_startup_event_sequences"],[1])
+                self.assertFalse(r["txaa_stack"]["actual_call_verified"])
+                self.assertFalse(r["activation_allowed"])
+                stack.write_text(header+"1,0,500,11,20,5,txaa,5121\n")
+                with self.assertRaisesRegex(ValueError,"process mismatch"):engine_linkage(folder,startup,txaa_stack_csv=stack)
+                stack.write_text(header)
+                self.assertEqual(engine_linkage(folder,txaa_stack_csv=stack)["txaa_stack"]["sample_count"],0)
+    def test_txaa_stack_rejects_inconsistent_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"stack.csv"
+            header="sample,mode,ordinal,pid,tid,depth,module,return_rva\n"
+            for rows in ("1,12,100,10,20,1,txaa,500\n",
+                         "1,0,100,10,20,24,txaa,500\n",
+                         "1,0,100,10,20,0,unknown,500\n",
+                         "1,0,100,10,20,2,txaa,500\n1,0,100,10,21,3,fc64,600\n",
+                         "1,0,100,10,20,2,txaa,500\n2,0,100,10,20,3,fc64,600\n",
+                         "1,0,100,10,20,2,txaa,500\n1,0,100,10,20,2,fc64,600\n"):
+                with self.subTest(rows=rows):
+                    p.write_text(header+rows)
+                    with self.assertRaises(ValueError):read_txaa_stack(p)
     def test_startup_csv_bounds(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"trace.csv"

@@ -112,3 +112,10 @@ or offline capture evidence; exact cause remains unknown. No new test requested.
 
 CI179 validée 5/5. Nouvelle observation read-only final_blit_state, voir
  docs/subresolution-experiment.md; pas de nouvelle capture demandée.
+
+
+## TXAA stack provenance post-processing
+
+2026-12-04 — CI255 (47264639494) all five jobs success on 6d6f64d, including fixed PE regression and Windows diagnostic stack helper; no actual game stack capture. Extend existing game_preflight --engine-linkage with --txaa-stack-csv: strict 8x24 bounded CSV parser, per-sample identity/order/depth checks, reject mixed process logs, map both FC64 and TXAA return RVAs on SHA-pinned disk images to unwind ranges, flag candidate range containing TxaaResolveDX export, correlate startup event sequences by PID/TID only. No direct call, ABI, frame, chain, or activation attestation. Empty header yields zero samples, no absence claim. Tests for exact mocked linkage, resolve range, thread correlation, process mismatch, malformed CSV. No runtime change. Prior zero FF15/FF25 result archived, not rerun. Next discriminating real evidence is grouped phase-A native startup + TXAA shader stack with unchanged native rendering; no SDK activation, no repeated static campaign. Other phases remain blocked and must be skipped until their prerequisites; actual native selection, raster jitter, ABI, crash classification, menu receiver unresolved. New CI pending.
+
+Phase-A opt-in only: `diagnostic_session.py guided <bin> --confirm-experimental --startup-identity --txaa-provenance` (native TXAA, no root subresolution, no frame trigger, no FPS). Collect `.startup.csv`, `.txaa-stack.csv`, `.guard.log`, `.bridge.log`, `.hooks.log` after normal exit and verified temporary DLL cleanup. If files exist: `game_preflight.py <bin> --engine-linkage --startup-csv <startup.csv> --txaa-stack-csv <txaa-stack.csv>`; omit a missing optional log, record missing explicitly. No repeat `--txaa-callsites`. Do not proceed to DLAA/SR based on this report. Phase-A only once CI and exact-build preflight pass, no other changes.
