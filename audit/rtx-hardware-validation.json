@@ -96,5 +96,65 @@
     "Edge error calculated from rounded logged midpoint coordinates, not general image quality",
     "Exact source CI for uploaded binary hashes not established",
     "No game observations, no performance benchmark, no engine activation"
-  ]
+  ],
+  "incremental_dlaa_validation": {
+    "source": "User supplied dlaa_k.log and summary.json, both read in full from mounted files on 2026-12-04",
+    "source_sha256": {
+      "log": "f0baa4d233f9989e55d628df3a1873e22c8adc7b8aef1909ad0256524447922f",
+      "summary": "6824a74d0fa4b1a115c60648ab100290c6206eaf96481be38e0711fdc120beee"
+    },
+    "ci228": {
+      "run": 47232733972,
+      "jobs_passed": 5,
+      "kit_artifact": 15787336404,
+      "artifact_binary_hashes_independently_compared": false
+    },
+    "adapter": {
+      "vendor_id": "0x10de",
+      "device_id": "0x2d04"
+    },
+    "runtime_sha256_matches_previous": true,
+    "kit_sha256": {
+      "fc4_rtx_smoke.exe": "1ece425cf1475fc452871df4b18f6cb7052dba1bbabc62e085c95654f646de51",
+      "FC4Streamline.dll": "66a82770c9ea3a7760a225453ddb81d2484575421261a8981e4c45657d0bb076"
+    },
+    "mode": "dlaa_k",
+    "exit_code": 0,
+    "complete_log": true,
+    "all_passed": true,
+    "render_1080p": [
+      1920,
+      1080
+    ],
+    "render_720p": [
+      1280,
+      720
+    ],
+    "evaluations": 16,
+    "finite_rgb_frames": 16,
+    "publications": 14,
+    "native_fallbacks": 2,
+    "motion_readbacks": 8,
+    "depth_readbacks": 8,
+    "resize": true,
+    "selected_chain_retirement": true,
+    "shutdown": true,
+    "close": true,
+    "max_logged_edge_error_output_pixels": 0,
+    "limitations": [
+      "Standalone synthetic test, not actual game, not post-FX publication ABI",
+      "Preset network not independently attested",
+      "No performance benchmark",
+      "Binary hashes reported by user runner, not independently compared to CI228 artifact"
+    ]
+  },
+  "aggregate_across_separate_builds": {
+    "modes": 4,
+    "evaluations": 64,
+    "publications": 56,
+    "native_fallbacks": 8,
+    "motion_readbacks": 32,
+    "depth_readbacks": 32,
+    "scope": "Historical cumulative evidence, not four modes tested on identical binaries"
+  }
 }
