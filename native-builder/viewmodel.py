@@ -17,6 +17,22 @@ LEVELS=tuple(range(75,121,5))
 PAIRS=((0xFC33DE57,0xDCD2897C),(0xA677A77D,0x7F67FE98))
 NAMES=(('CommonProperties','fNearFovDegrees'),('DriveAndShoot','fDriveAndShootNearFOVDegrees'))
 
+TARGET_MAP_SHA='fd6f9bdb1d6f6c0a63c19459701ad9d67311a0c8dca2013e72c0fce04b6e8269'
+
+def pinned_targets(requested):
+    if type(requested) is not int or requested not in LEVELS:
+        raise ValueError('Viewmodel FOV outside pinned choices')
+    manifest=json.loads(pathlib.Path(__file__).with_name('viewmodel-targets.json').read_text(encoding='utf-8'))
+    keys=manifest['keys'];fixed=set(manifest['fixed_keys'])
+    if manifest['schema']!=1 or manifest['source_package_sha256']!=PACKAGE_SHA or manifest['map_sha256']!=TARGET_MAP_SHA:
+        raise ValueError('Viewmodel target manifest identity')
+    if len(keys)!=240 or len(set(keys))!=240 or len(manifest['fixed_keys'])!=3 or len(fixed)!=3 or not fixed<=set(keys) or any(not re.fullmatch(r'[0-9a-f]{16}',k) for k in keys):
+        raise ValueError('Viewmodel target manifest coverage')
+    canonical=''.join(k+('fixed90/100' if k in fixed else 'requested')+'\n' for k in sorted(keys))
+    if hashlib.sha256(canonical.encode('ascii')).hexdigest()!=TARGET_MAP_SHA:
+        raise ValueError('Viewmodel target manifest digest')
+    return {k:((90,100) if k in fixed else (requested,requested)) for k in keys}
+
 def targets(package,requested,key):
     if type(requested) is not int or requested not in LEVELS:
         raise ValueError('Viewmodel FOV outside pinned choices')
@@ -31,7 +47,9 @@ def targets(package,requested,key):
         info=z.read('info.xml');replace=z.read('info_replace.xml')
     if digest(info)!=INFO_SHA or digest(replace)!=REPLACE_SHA:
         raise ValueError('Viewmodel metadata hash mismatch')
-    return parse_metadata(info,replace,requested,key)
+    parsed=parse_metadata(info,replace,requested,key)
+    if parsed!=pinned_targets(requested):raise ValueError('Viewmodel package target map mismatch')
+    return parsed
 
 def parse_metadata(info,replace,requested,key):
     # Package authentication is performed by targets(), the rebuild entrypoint.

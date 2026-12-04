@@ -196,3 +196,8 @@ Rapport locator utilisateur FC4-viewmodel-archives.json: 46/46 clés multicommon
 ## Windows local validation and Viewmodel staging — 2026-12-04
 
 Validation locale Windows utilisateur 4aeb5f0: audit 174/178, quatre erreurs import scan_patch charge liblzo2.so.2 Linux, settings 44/44, probe 46/46 et 460/460 edits; 546940 octets décodés, agrégats SHA dans audit. Node/Lua/native/adapter/AVM1 non exécutés. Campagne multicommon clôturée. Correction scan_patch réutilise décodeur Python et conserve limite 128 MiB. Rebuild sélectionné Viewmodel consomme package épinglé, vérifie 194 patch/46 multicommon via SHA FAT et agrégats payloads, édite exactement 240 ressources et préfère 60 payloads Weapons vérifiés si sélectionnés; garde conflits externes, vérification sortie commune. Pas d'installation ni preuve précédence/effet. Nouveaux tests ajoutés, exécution intégrée pas encore validée. Quota Actions épuisé, [skip ci].
+
+
+## Windows regression 02 and standalone Viewmodel map
+
+Validation utilisateur locale Windows 02 commit 9bedf0d : 179/179 audit, 45/45 settings, 224/224 Python, zéro erreur; LZO Windows corrigé. Node/Lua/C++/AVM1 non exécutés; fichier audit MSAA non suivi conservé. Package Viewmodel privé SHA et deux metadata SHA conformes, carte 240 CRC64 dérivée et canonique SHA fd6f9bdb..., 3 exceptions fixes. Carte épinglée sans payload permet Viewmodel seul sans Golden Path; si package fourni, comparaison exacte. Constructeur source FAT/agrégats inchangé. Nouveau outil audit/viewmodel_rebuild_verify.py effectue vraie reconstruction temporaire et relit chaque ressource, 480 valeurs FOV et agrégat, nettoyage; option Weapons. Pas encore exécuté sur installation, aucun effet moteur/précédence ni CI hébergée.

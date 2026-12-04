@@ -274,6 +274,23 @@ class GoldenSelectionTests(unittest.TestCase):
                 self.assertFalse(report['viewmodel']['applied'])
                 self.assertEqual(report['golden_count'],0)
                 self.assertFalse((args.output/'packages'/v.PACKAGE).exists())
+    def test_viewmodel_pinned_map_and_no_golden(self):
+        v=rebuild.view;b=rebuild.b
+        targets=v.pinned_targets(95)
+        self.assertEqual(len(targets),240)
+        self.assertEqual(sum(x==(90,100) for x in targets.values()),3)
+        self.assertEqual(sum(x==(95,95) for x in targets.values()),237)
+        overlaps=v.native_overlaps(targets,b.M,['base','graphics','weapons'])
+        self.assertEqual({k:len(x) for k,x in overlaps.items()},{'base':0,'graphics':0,'weapons':60})
+        with tempfile.TemporaryDirectory() as tmp:
+            args=SimpleNamespace(base='unused',graphics=None,weapons=None,blood=None,golden=None,output=Path(tmp)/'out')
+            with patch.object(rebuild,'selected_golden') as golden,patch.object(b,'native',return_value={'viewmodel':{'staged':True}}) as native:
+                report=rebuild.rebuild(parse('viewmodel_fov=95'),args)
+                golden.assert_not_called()
+                self.assertEqual(native.call_args.kwargs['viewmodel_targets'],targets)
+                self.assertTrue(report['viewmodel']['staged'])
+                self.assertFalse(report['viewmodel']['package_consumed'])
+                self.assertFalse((args.output/'packages').exists())
     def test_shared_conflict_domain_and_single_verification(self):
         def pkg(name,offset,data,digest):
             return dict(name=name,eligible=True,offset=offset,size=len(data),

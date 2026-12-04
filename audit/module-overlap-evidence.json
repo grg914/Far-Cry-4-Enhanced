@@ -675,6 +675,21 @@
       "game_writes": false,
       "game_effect_verified": false,
       "archive_precedence_verified": false
+    },
+    "pinned_map": {
+      "package_sha256": "af028159790514a431dd52a7a920c53007b8f6506311430a39438e206a7039c7",
+      "metadata_hashes_verified": true,
+      "target_map_sha256": "fd6f9bdb1d6f6c0a63c19459701ad9d67311a0c8dca2013e72c0fce04b6e8269",
+      "keys": 240,
+      "parameterized": 237,
+      "fixed": 3,
+      "manifest": "native-builder/viewmodel-targets.json",
+      "native_manifest_overlap_counts": {
+        "base": 0,
+        "graphics": 0,
+        "weapons": 60
+      },
+      "decision": "Viewmodel-only staging no longer needs Golden Path container; optional supplied package parsed and checked against pinned map. Stock data authentication unchanged. End-to-end verify script added; no actual integrated archive verification yet."
     }
   },
   "windows_local_validation": {
@@ -702,5 +717,32 @@
       "AVM1 emulator"
     ],
     "corrective_action": "Reuse bounded Python LZO decoder in scan_patch.py, preserve 128 MiB limit; add regression test. Local revalidation pending."
+  },
+  "windows_local_validation_02": {
+    "commit": "9bedf0de202d347b85e19fe40212365dd66fa73a",
+    "zip_sha256": "63c22ff118810562a63f4063054d69dc29b08c6625d69451e9bddb49f6b3c859",
+    "platform": "win32",
+    "audit": {
+      "total": 179,
+      "passed": 179,
+      "errors": 0
+    },
+    "settings": {
+      "total": 45,
+      "passed": 45,
+      "errors": 0
+    },
+    "requested_checks_passed": true,
+    "skipped": [
+      "as2-fixture",
+      "lua51-fixture",
+      "viewmodel-payload (closed earlier)",
+      "native",
+      "adapter",
+      "avm1-emulator"
+    ],
+    "untracked_file": "FC4-native-msaa-assembly.json",
+    "game_effect_verified": false,
+    "all_ci_jobs_reproduced": false
   }
 }

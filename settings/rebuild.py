@@ -96,9 +96,9 @@ def rebuild(s,a):
     for key in ('graphics','weapons','blood'):
         enabled='--'+key in p['native_builder_flags']
         if enabled and not getattr(a,key):raise ValueError('Missing input: '+key)
-    if (p['golden_packages'] or s['viewmodel_fov']!='preserve') and not a.golden:raise ValueError('Missing Golden Path container')
+    if p['golden_packages'] and not a.golden:raise ValueError('Missing Golden Path container')
     names=list(p['golden_packages'])
-    if s['viewmodel_fov']!='preserve':names.append(view.PACKAGE)
+    if s['viewmodel_fov']!='preserve' and a.golden:names.append(view.PACKAGE)
     overlap=cross_archive_overlap(s,names)
     dof=p['dof_profile_merge']['requested'];merge=dof and s['improved_graphics']=='on';stock=dof and not merge
     blockers=overlap['blocking_candidates']
@@ -117,7 +117,7 @@ def rebuild(s,a):
     try:
         report={'cross_archive_overlap':overlap,'warning':'Manifest correlation only; unmapped/indirect resources, engine precedence and functional conflicts remain unverified. No installation performed.'}
         consumed={};target_map=None
-        if p['golden_packages'] or s['viewmodel_fov']!='preserve':
+        if names:
             dest=tmp/'packages';dest.mkdir()
             if names:
                 consume=tuple(name for name in (b.DOF_PACKAGE,view.PACKAGE) if name in names)
@@ -130,29 +130,30 @@ def rebuild(s,a):
                     report['cross_archive_overlap']['blocking_candidates']=blockers
                 report['dof_package_consumed']=b.DOF_PACKAGE
                 report['dof_merge_note']='Only both DOF fields across five levels; veryhigh corrected beyond the original package. Other source profile bytes preserved. Game effect and archive precedence unverified.'
-            if s['viewmodel_fov']!='preserve':
-                target_map=view.targets(consumed[view.PACKAGE],int(s['viewmodel_fov']),key_module.name_key)
-                selected=['base']+[name for name,option in (('graphics','improved_graphics'),('weapons','weapons')) if s[option]=='on']
-                conflicts=view.native_overlaps(target_map,b.M,selected)
-                if len(target_map)!=240 or conflicts['base'] or conflicts.get('graphics') or len(conflicts.get('weapons',[]))!=(60 if s['weapons']=='on' else 0):
-                    raise ValueError('Unresolved Viewmodel FOV archive overlap or target coverage')
-                # Reject indirect edits by other packages and any direct target
-                # paths, even when not present in a selected native manifest.
-                if any(x['package']!=view.PACKAGE for x in overlap['indirect_metadata']):
-                    raise ValueError('Additional package has unresolved indirect edits with Viewmodel')
-                for name in names:
-                    if name==view.PACKAGE:continue
-                    pkg=next(x for x in b.G['packages'] if x['name']==name)
-                    for item in pkg['files']:
-                        path=item['path'].replace('\\','/')
-                        if path.casefold().startswith('info') or path.casefold().endswith(('.jpg','.jpeg','.png')):continue
-                        keys=set()
-                        try:keys.add(key_module.name_key(path))
-                        except UnicodeEncodeError:pass
-                        match=re.match(r'^([0-9a-fA-F]{16})\.',path.rsplit('/',1)[-1])
-                        if match:keys.add(match.group(1).lower())
-                        if keys&target_map.keys():raise ValueError('Additional package overlaps Viewmodel: '+name)
-                report['viewmodel']={'package':view.PACKAGE,'option_id':'WpnFOV','requested_value':s['viewmodel_fov'],'applied':False,'targets':len(target_map),'native_overlaps':conflicts,'package_consumed':True,'game_effect_verified':False}
+        if s['viewmodel_fov']!='preserve':
+            target_map=(view.targets(consumed[view.PACKAGE],int(s['viewmodel_fov']),key_module.name_key)
+                        if view.PACKAGE in consumed else view.pinned_targets(int(s['viewmodel_fov'])))
+            selected=['base']+[name for name,option in (('graphics','improved_graphics'),('weapons','weapons')) if s[option]=='on']
+            conflicts=view.native_overlaps(target_map,b.M,selected)
+            if len(target_map)!=240 or conflicts['base'] or conflicts.get('graphics') or len(conflicts.get('weapons',[]))!=(60 if s['weapons']=='on' else 0):
+                raise ValueError('Unresolved Viewmodel FOV archive overlap or target coverage')
+            # Reject indirect edits by other packages and any direct target
+            # paths, even when not present in a selected native manifest.
+            if any(x['package']!=view.PACKAGE for x in overlap['indirect_metadata']):
+                raise ValueError('Additional package has unresolved indirect edits with Viewmodel')
+            for name in names:
+                if name==view.PACKAGE:continue
+                pkg=next(x for x in b.G['packages'] if x['name']==name)
+                for item in pkg['files']:
+                    path=item['path'].replace('\\','/')
+                    if path.casefold().startswith('info') or path.casefold().endswith(('.jpg','.jpeg','.png')):continue
+                    keys=set()
+                    try:keys.add(key_module.name_key(path))
+                    except UnicodeEncodeError:pass
+                    match=re.match(r'^([0-9a-fA-F]{16})\.',path.rsplit('/',1)[-1])
+                    if match:keys.add(match.group(1).lower())
+                    if keys&target_map.keys():raise ValueError('Additional package overlaps Viewmodel: '+name)
+            report['viewmodel']={'package':view.PACKAGE,'option_id':'WpnFOV','requested_value':s['viewmodel_fov'],'applied':False,'targets':len(target_map),'native_overlaps':conflicts,'package_consumed':view.PACKAGE in consumed,'target_map_sha256':view.TARGET_MAP_SHA,'golden_required_for_viewmodel':False,'game_effect_verified':False}
         native_opts={'merge_dof':True} if merge else ({'stock_dof':b.restore_stock_dof_profile(consumed[b.DOF_PACKAGE])} if stock else {})
         if target_map is not None:native_opts['viewmodel_targets']=target_map
         if s['blood']=='on':
