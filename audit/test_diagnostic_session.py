@@ -1,4 +1,6 @@
 import hashlib
+import os
+import xml.etree.ElementTree as ET
 import json
 import tempfile
 import subprocess
@@ -48,6 +50,34 @@ class TestSession(unittest.TestCase):
         self.assertIsNone(match(event.replace("<Level>2</Level>","<Level>4</Level>")))
         self.assertIsNone(match(event+event))
         self.assertIsNone(match(""))
+        xml='<?xml version="1.0" encoding="UTF-16"?>'+ "<Events>"+event+"</Events>"
+        self.assertEqual(match_application_error(xml.encode("utf-16"),(42,0x1234),exe),match(event))
+        self.assertIsNone(match_application_error(b"",(42,0x1234),exe))
+    @unittest.skipUnless(os.name=="nt","real Windows event query only")
+    def test_read_only_windows_event_query(self):
+        from diagnostic_session import query_application_errors
+        raw=query_application_errors()
+        self.assertIsInstance(raw,bytes)
+        if raw:
+            self.assertEqual(ET.fromstring(raw).tag,"Events")
+
+    @patch("diagnostic_session.collect_crash_evidence")
+    def test_guard_crash_does_not_classify_game_exit(self, collect):
+        from diagnostic_session import write_startup_summary
+        collect.return_value={"status":"matched_application_error","scope":"guarded_process_only",
+                              "event_id":1000,"startup_failure_count_allowed":False}
+        result={"cleanup":"complete","log_inventory_final":True,"process_exit":0}
+        summary=write_startup_summary(self.bin,self.bin/"crash.json",result)
+        self.assertTrue(summary["guarded_process_crash_confirmed"])
+        self.assertFalse(summary["actual_game_exit_classified"])
+        self.assertFalse(summary["crash_evidence"]["startup_failure_count_allowed"])
+        collect.assert_called_once()
+        collect.reset_mock()
+        summary=write_startup_summary(self.bin,self.bin/"incomplete.json",
+                                      dict(result,cleanup="partial"))
+        self.assertFalse(summary["guarded_process_crash_confirmed"])
+        collect.assert_not_called()
+
     def test_startup_identity_environment(self):
         env={"FC4_ENHANCED_STARTUP_IDENTITY":"1","FC4_ENHANCED_FPS":"2","FC4_ENHANCED_DISCOVERY_TRACE":"1"}
         self.assertNotIn("FC4_ENHANCED_STARTUP_IDENTITY",focused_environment(env.copy()))

@@ -122,7 +122,8 @@ def guard_identity(path):
     return (pid,ticks) if 0<pid<=0xffffffff and ticks else None
 
 def match_application_error(raw,identity,exe):
-    if not identity or len(raw)>4*1024*1024:return None
+    if not identity or not raw or len(raw)>4*1024*1024:return None
+    # Preserve original XML bytes, BOM and encoding declaration together.
     root=ET.fromstring(raw)
     if root.tag!="Events":return None
     expected=ntpath.normcase(ntpath.normpath(str(exe)))
@@ -151,32 +152,34 @@ def match_application_error(raw,identity,exe):
             matches.append({"event_id":1000,"event_record_id":int(record),"exception_code":"0x"+code.removeprefix("0x")})
     return matches[0] if len(matches)==1 else None
 
+def query_application_errors():
+    # Read-only recent events; no dumps, raw XML export or event-log changes.
+    root=os.environ.get("SystemRoot","")
+    if os.name!="nt" or not ntpath.isabs(root):
+        raise ValueError("Windows event log unavailable")
+    command=Path(root)/"System32"/"wevtutil.exe"
+    query="*[System[Provider[@Name='Application Error'] and EventID=1000 and TimeCreated[timediff(@SystemTime) <= 86400000]]]"
+    result=subprocess.run([str(command),"qe","Application","/q:"+query,
+                           "/rd:true","/c:256","/f:xml","/e:Events","/uni:true"],
+                          capture_output=True,check=True,timeout=15)
+    if result.stderr or len(result.stdout)>4*1024*1024:
+        raise ValueError("event query failed or exceeded output budget")
+    return result.stdout
+
 def collect_crash_evidence(folder,output):
-    evidence={"status":"unclassified","startup_failure_count_allowed":False}
+    evidence={"status":"unclassified","scope":"guarded_process_only",
+              "startup_failure_count_allowed":False}
     try:
         identity=guard_identity(output.with_name(output.name+".guard.log"))
         if identity is None or os.name!="nt":return evidence
-        # Read only, bounded recent events. No dumps, no event log changes,
-        # no raw XML or paths in the exported session summary.
-        root=os.environ.get("SystemRoot","")
-        if not ntpath.isabs(root):return evidence
-        command=Path(root)/"System32"/"wevtutil.exe"
-        query="*[System[Provider[@Name='Application Error'] and EventID=1000 and TimeCreated[timediff(@SystemTime) <= 86400000]]]"
-        result=subprocess.run([str(command),"qe","Application","/q:"+query,
-                               "/rd:true","/c:256","/f:xml","/e:Events","/uni:true"],
-                              capture_output=True,check=True,timeout=15)
-        if result.stderr:return evidence
-        raw=result.stdout
-        if raw.startswith((b"\xff\xfe",b"\xfe\xff")):raw=raw.decode("utf-16").encode("utf-8")
-        elif raw.startswith(b"<\x00"):raw=raw.decode("utf-16-le").encode("utf-8")
-        hit=match_application_error(raw,identity,folder/"FarCry4.exe")
+        hit=match_application_error(query_application_errors(),identity,folder/"FarCry4.exe")
         if hit:evidence.update(status="matched_application_error",**hit)
     except (OSError,ValueError,UnicodeError,ET.ParseError,subprocess.SubprocessError):
         pass
     return evidence
 
 def write_startup_summary(folder,output,result):
-    """Metadata only; no profile contents, absolute paths or crash inference."""
+    """Metadata only; positive guarded-process evidence, never game-exit inference."""
     names=matching_names(folder)
     remaining=[n for n in (*NAMES,RECEIPT) if n.casefold() in names]
     summary={"schema":1,"diagnostic_only":True,"cleanup":result["cleanup"],
@@ -184,14 +187,14 @@ def write_startup_summary(folder,output,result):
              "temporary_names_remaining":remaining,
              "temporary_files_absent":not remaining,
              "initial_process_exit":result.get("process_exit"),
-             "actual_game_exit_classified":False,"activation_allowed":False,
+             "actual_game_exit_classified":False,"guarded_process_crash_confirmed":False,"activation_allowed":False,
              "logs":[p.name for p in trace_paths(output) if p.is_file() and not p.is_symlink()]}
     if remaining and summary["cleanup"]=="complete":summary["cleanup"]="partial"
     if result.get("interrupted"):summary["interrupted"]=True
     if summary["log_inventory_final"] and summary["cleanup"]=="complete":
         evidence=collect_crash_evidence(folder,output)
         summary["crash_evidence"]=evidence
-        summary["actual_game_exit_classified"]=evidence["status"]=="matched_application_error"
+        summary["guarded_process_crash_confirmed"]=evidence["status"]=="matched_application_error"
     summary["txaa_marker_requested"]=result.get("txaa_marker_requested",False)
     coverage=output.with_name(output.name+".txaa-coverage.csv")
     stack=output.with_name(output.name+".txaa-stack.csv")
