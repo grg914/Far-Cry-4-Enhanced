@@ -1,6 +1,6 @@
 """Regression for decoded manifest digests vs stored FAT payloads."""
-import hashlib,io,unittest
-from viewmodel_rebuild_verify import verify_non_fov
+import hashlib,io,struct,unittest
+from viewmodel_rebuild_verify import verify_non_fov,verify_fov_payload,vehicle,rebuild
 
 class NonFovDigestTests(unittest.TestCase):
     def setUp(self):
@@ -30,5 +30,26 @@ class NonFovDigestTests(unittest.TestCase):
         invalid=self.stored[:-1]
         with self.assertRaises(ValueError):
             verify_non_fov(self.key,invalid,self.flags,self.source(invalid),(self.flags,3,len(invalid)),self.digest)
+
+class FovPayloadVerificationTests(unittest.TestCase):
+    def setUp(self):
+        self.pairs=vehicle['PAIRS'];self.desired=dict.fromkeys(self.pairs,120)
+        self.raw=b'nbCF\x02\x00\x00\x00'+struct.pack('<II',0,3)
+        self.raw+=b'\x00'+struct.pack('<I',self.pairs[0][0])+b'\x03'
+        for field,val in ((self.pairs[0][1],85),(self.pairs[1][1],115),(123,42)):
+            self.raw+=struct.pack('<IBf',field,4,val)
+        self.edited=rebuild.view.edit_fields(self.raw,self.desired)
+    def test_valid(self):
+        verify_fov_payload('fixture',self.edited,self.raw,self.desired)
+    def test_non_fov_edit_rejected(self):
+        foreign=bytearray(self.edited);struct.pack_into('<f',foreign,len(foreign)-4,43)
+        with self.assertRaisesRegex(ValueError,'Unrelated FCB bytes'):
+            verify_fov_payload('fixture',bytes(foreign),self.raw,self.desired)
+    def test_wrong_value_rejected(self):
+        with self.assertRaisesRegex(ValueError,'output value mismatch'):
+            verify_fov_payload('fixture',self.raw,self.raw,self.desired)
+    def test_structure_rejected(self):
+        with self.assertRaises(ValueError):
+            verify_fov_payload('fixture',self.edited+b'x',self.raw,self.desired)
 
 if __name__=='__main__':unittest.main()

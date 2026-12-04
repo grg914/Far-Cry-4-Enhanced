@@ -20,7 +20,7 @@ def selected(vehicle,mount):
             raise ValueError('Vehicle FOV outside pinned choices')
     return {kind:levels[kind] for kind in KEYS if levels[kind] is not None}
 
-def read_and_edit(base,levels,view):
+def read_sources(base,levels,view):
     if levels!=selected(levels.get('vehicle'),levels.get('mount')) or not levels:
         raise ValueError('Invalid vehicle selection')
     root=pathlib.Path(base).resolve()
@@ -53,8 +53,13 @@ def read_and_edit(base,levels,view):
                 payloads[key]=view['lzo1x_decode'](stored,flags>>2)
             if aggregate(stored_hashes)!=STORED[kind] or aggregate({k:sha(v) for k,v in payloads.items()})!=DECODED[kind]:
                 raise ValueError('Vehicle source payload digest mismatch '+kind)
-            for key,raw in payloads.items():
-                result[key]=view['edit_fields'](raw,dict.fromkeys(PAIRS,value))
+            result.update(payloads)
+    return result
+
+def read_and_edit(base,levels,view):
+    original=read_sources(base,levels,view)
+    result={key:view['edit_fields'](original[key],dict.fromkeys(PAIRS,level))
+            for kind,level in levels.items() for key in KEYS[kind]}
     return result,{'targets':{k:len(KEYS[k]) for k in levels},'requested_degrees':levels,
                    'fov_fields':2*len(result),'output_payload_aggregate_sha256':aggregate({k:sha(v) for k,v in result.items()}),
                    'staged':True,'game_effect_verified':False,'archive_precedence_verified':False}
