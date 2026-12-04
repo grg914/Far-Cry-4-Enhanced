@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "scope": "derived_static_shader_semantics_only",
+  "source": {
+    "sha256": "d8243dacf015d9ab2555049060ae4638b180d7aadbcb8d505f5826ce1a208ed4",
+    "bytes": 74426,
+    "resources_scanned": 34925,
+    "matched": 5,
+    "unmatched": 0
+  },
+  "ci": {
+    "number": 292,
+    "run": 47446487022,
+    "jobs": "5/5",
+    "source_commit": "c7547788602aab4972aad72909b9521f5cfd59d0"
+  },
+  "camera": {
+    "sha256": "79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586",
+    "resource": "01bfe70f8cee75f2",
+    "model": "vs_4_0",
+    "buffer_slot": 0,
+    "buffer_bytes": 928,
+    "current_projection_offset": 704,
+    "current_projection_rows": [
+      44,
+      45,
+      46,
+      47
+    ],
+    "previous_projection_offset": 768,
+    "previous_varying_rows": [
+      48,
+      49,
+      51
+    ],
+    "current_world_slot": 2,
+    "current_bones_slot": 4,
+    "previous_world_slot": 5,
+    "previous_bones_slot": 6,
+    "dynamic_bone_indexing": true,
+    "all_geometry_verified": false,
+    "live_jitter_verified": false
+  },
+  "depth": {
+    "sha256": "9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b",
+    "resource": "a1effb7f888cd73f",
+    "raw_output_uav": 0,
+    "linear_output_uav": 1,
+    "raw_depth_passthrough": true,
+    "linearization": "reciprocal_of_affine_depth",
+    "actual_near_far_verified": false
+  },
+  "motion": {
+    "sha256": "886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7",
+    "resource": "bc2fe2aff4ca2ba6",
+    "camera_fallback_units": "normalized_uv",
+    "direction": "previous_minus_current",
+    "y_down": true,
+    "fallback_when_both_input_components_zero": true,
+    "incoming_nonzero_preserved": true,
+    "explicit_jitter_parameters_used": false,
+    "object_vector_units_verified": false,
+    "sdk_scale_verified": false
+  },
+  "copy": {
+    "sha256": "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d",
+    "resource": "d75fe2af8b9d11a1",
+    "channel_transform": false,
+    "sampler_verified": false
+  },
+  "compose": {
+    "sha256": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+    "resource": "84cfe2affb993546",
+    "scene_slot": 0,
+    "mask_slot": 1,
+    "bloom_slot": 2,
+    "depth_slot": 3,
+    "lut_slot": 4,
+    "tone_mapping": true,
+    "gamma_encoding": true,
+    "scene_encoding_verified": false,
+    "exposure_verified": false
+  },
+  "activation_allowed": false
+}
