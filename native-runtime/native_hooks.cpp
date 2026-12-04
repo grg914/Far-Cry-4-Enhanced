@@ -1428,6 +1428,13 @@ extern "C" BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo* out) noexcept {
 
 extern "C" HRESULT WINAPI FC4ArmCamera() noexcept {
     if(presentationOnly||!active.load()||!captureThread())return E_INVALIDARG;
+    // CI281's unrestricted camera budget filled with 512x512 draws.
+    // Publication mode is native-resolution observation only: target the
+    // actual output extent as a candidate, never infer internal geometry.
+    if(discoverRender.load()&&publicationTraceOnly){
+        FC4TargetInfo b{};if(!FC4ReadBackBuffer(&b))return E_INVALIDARG;
+        return cameraCapture.arm(b.width,b.height,true);
+    }
     wchar_t flag[2]{};
     if(discoverRender.load()&&GetEnvironmentVariableW(L"FC4_ENHANCED_FOCUSED_CAMERA",flag,2)==1&&flag[0]==L'1'){
         FC4TargetInfo b{};if(!FC4ReadBackBuffer(&b)||b.width%3||b.height%3)return E_INVALIDARG;

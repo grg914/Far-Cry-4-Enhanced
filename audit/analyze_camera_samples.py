@@ -287,7 +287,7 @@ def analyze_camera_inventory(path,analysis):
             raise ValueError("inconsistent camera readback")
         depth=[number(x,0,65536) for x in r[32:36]] if header in (DEPTH_COLUMNS,FULL_COLUMNS,PARTIAL_COLUMNS) else [0]*4
         depth_consumer=number(r[36],0,2**64-1) if header in (DEPTH_COLUMNS,FULL_COLUMNS,PARTIAL_COLUMNS) else 0
-        if depth!=[0]*4 and not (64<=depth[0]<=16384 and 64<=depth[1]<=16384 and depth[2:]==[19,1]):raise ValueError('invalid focused depth descriptor')
+        if depth!=[0]*4 and not (64<=depth[0]<=16384 and 64<=depth[1]<=16384 and depth[2]==19 and depth[3] in (1,2,4)):raise ValueError('invalid focused depth descriptor')
         if depth_consumer and (depth==[0]*4 or depth_consumer<=ordinal):raise ValueError('invalid depth identity order')
         hypotheses=[];extra={};decoded={};ranges=[(offset,offset+64)]
         matrix=decode_matrix(r[16],storage) if state==3 else None

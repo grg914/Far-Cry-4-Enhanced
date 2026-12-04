@@ -121,6 +121,14 @@ class CameraSamplesTests(unittest.TestCase):
             write();result=analyze_camera_inventory(p,{"frames":[]})
             self.assertEqual(result["depth_identity_links"][0]["consumer_ordinal"],20)
             self.assertFalse(result["main_camera_verified"])
+            for samples in ("2","4"):
+                fields[-2]=samples;write()
+                ms=analyze_camera_inventory(p,{"frames":[]})
+                self.assertEqual(ms["depth_identity_links"][0]["depth_descriptor"],[2560,1440,19,int(samples)])
+                self.assertFalse(ms["activation_allowed"])
+            fields[-2]="3";write()
+            with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
+            fields[-2]="1"
             fields[-1]="10";write()
             with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
     def test_real_fc4_reverse_z_projection(self):

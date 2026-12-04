@@ -108,6 +108,33 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     ComPtr<IUnknown> wrong,correct;other.As(&wrong);depth.As(&correct);
     focused.linkDepth(wrong.Get(),12);if(!focused.read(0,candidate)||candidate.depthConsumerOrdinal)return 18;
     focused.linkDepth(correct.Get(),13);if(!focused.read(0,candidate)||candidate.depthConsumerOrdinal!=13)return 19;
+    // Native publication focus: reject shadow and ambiguous/off-size
+    // viewports, accept the exact single-sample or 2x depth descriptor.
+    CameraCapture native;native.registerShader(vs.Get(),layout,digest);
+    if(SUCCEEDED(native.arm(0,0,true))||FAILED(native.arm(128,72,true)))return 27;
+    c->RSSetViewports(1,&vp);c->OMSetRenderTargets(0,nullptr,shadowDsv.Get());
+    native.observe(c.Get(),30);if(native.count())return 28;
+    c->OMSetRenderTargets(0,nullptr,ds.Get());c->RSSetViewports(5,vps);
+    native.observe(c.Get(),31);if(native.count())return 29;
+    D3D11_VIEWPORT off{0,0,64,64,0,1};c->RSSetViewports(1,&off);
+    native.observe(c.Get(),32);if(native.count())return 30;
+    c->RSSetViewports(1,&vp);native.observe(c.Get(),33);
+    if(!native.read(0,candidate)||candidate.depthSamples!=1||candidate.viewportSelection!=0)return 31;
+    // Use the actual WARP device to create a 2x depth view, not a mocked descriptor.
+    td.Width=128;td.Height=72;td.SampleDesc.Count=2;td.SampleDesc.Quality=0;
+    vd.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DMS;
+    ComPtr<ID3D11Texture2D> msDepth;ComPtr<ID3D11DepthStencilView> msDsv;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,msDepth.GetAddressOf()))||
+       FAILED(d->CreateDepthStencilView(msDepth.Get(),&vd,msDsv.GetAddressOf())))return 32;
+    CameraCapture ms;ms.registerShader(vs.Get(),layout,digest);
+    CameraCapture legacy;legacy.registerShader(vs.Get(),layout,digest);
+    if(FAILED(ms.arm(128,72,true))||FAILED(legacy.arm(128,72)))return 33;
+    c->OMSetRenderTargets(0,nullptr,msDsv.Get());
+    legacy.observe(c.Get(),34);ms.observe(c.Get(),34);
+    if(legacy.count()||!ms.read(0,candidate)||candidate.depthSamples!=2||candidate.depthWidth!=128)return 34;
+    ComPtr<IUnknown> msIdentity;msDepth.As(&msIdentity);
+    ms.linkDepth(correct.Get(),35);if(!ms.read(0,candidate)||candidate.depthConsumerOrdinal)return 35;
+    ms.linkDepth(msIdentity.Get(),36);if(!ms.read(0,candidate)||candidate.depthConsumerOrdinal!=36)return 36;
     c->OMSetRenderTargets(0,nullptr,nullptr);c->Flush();
     for(const auto& edit:{std::pair<const char*,const char*>{"register(b0)","register(b1)"},{"packoffset(c30)","packoffset(c31)"},{"column_major float4x4 _ProjectionMatrix","row_major float4x4 _ProjectionMatrix"}}){
         auto bad=source;bad.replace(bad.find(edit.first),std::strlen(edit.first),edit.second);

@@ -99,10 +99,10 @@ void CameraCapture::registerShader(ID3D11VertexShader* shader,CameraLayout layou
     }
     ++registryDropped_;
 }
-HRESULT CameraCapture::arm(UINT width,UINT height) noexcept {
+HRESULT CameraCapture::arm(UINT width,UINT height,bool nativeExtent) noexcept {
     if(everArmed_)return E_UNEXPECTED;
-    if((width==0)!=(height==0)||width>16384||height>16384)return E_INVALIDARG;
-    expectedWidth_=width;expectedHeight_=height;
+    if((width==0)!=(height==0)||width>16384||height>16384||(nativeExtent&&(!width||width<64||height<64)))return E_INVALIDARG;
+    expectedWidth_=width;expectedHeight_=height;nativeExtent_=nativeExtent;
     armed_=everArmed_=true;interval_=1;return S_OK;
 }
 void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
@@ -127,12 +127,16 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
         D3D11_DEPTH_STENCIL_VIEW_DESC view{};dsv->GetDesc(&view);
         ComPtr<ID3D11Resource> res;dsv->GetResource(res.GetAddressOf());
         ComPtr<ID3D11Texture2D> tex;
-        if(view.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||view.Texture2D.MipSlice||
-           view.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||!res||FAILED(res.As(&tex))||FAILED(res.As(&depthIdentity))){++depthRejected_;return;}
+        const bool singleView=view.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2D&&view.Texture2D.MipSlice==0;
+        const bool multiView=nativeExtent_&&view.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DMS;
+        if((!singleView&&!multiView)||view.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||
+           !res||FAILED(res.As(&tex))||FAILED(res.As(&depthIdentity))){++depthRejected_;return;}
         tex->GetDesc(&depthDesc);
+        const bool single=singleView&&depthDesc.SampleDesc.Count==1&&!depthDesc.SampleDesc.Quality;
+        const bool multi=multiView&&(depthDesc.SampleDesc.Count==2||depthDesc.SampleDesc.Count==4);
         if(depthDesc.Width!=expectedWidth_||depthDesc.Height!=expectedHeight_||
            depthDesc.Format!=DXGI_FORMAT_R32G8X24_TYPELESS||depthDesc.ArraySize!=1||
-           depthDesc.MipLevels!=1||depthDesc.SampleDesc.Count!=1||depthDesc.SampleDesc.Quality){++depthRejected_;return;}
+           depthDesc.MipLevels!=1||(!single&&!multi)){++depthRejected_;return;}
     }
     UINT n=16;D3D11_VIEWPORT viewports[16]{};c->RSGetViewports(&n,viewports);
     if(n>16){++viewportRejected_;return;}
@@ -166,6 +170,9 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     if(expectedWidth_){
         UINT found=0,match=0;
         for(UINT i=0;i<n;++i){const auto& p=viewports[i];if(valid(p)&&p.TopLeftX==0&&p.TopLeftY==0&&p.Width==expectedWidth_&&p.Height==expectedHeight_&&p.MinDepth==0&&p.MaxDepth==1){match=i;++found;}}
+        // Native publication research: do not spend the small sample budget
+        // on unrelated or ambiguous viewports, even with a full-size DSV.
+        if(nativeExtent_&&found!=1){++viewportRejected_;return;}
         if(found){index=match;selection=found==1?0:1;}
     }
     // The all-zero sentinel denotes no usable viewport, not zero-sized rendering.
@@ -320,7 +327,7 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
 }
 std::string CameraCapture::diagnosticStats(){
     std::lock_guard<std::mutex> lock(mutex_);
-    std::string stats="{\"registered\":"+std::to_string(registered_)+",\"registry_dropped\":"+std::to_string(registryDropped_)+",\"inspected\":"+std::to_string(inspected_)+",\"matched\":"+std::to_string(matched_)+",\"viewport_rejected\":"+std::to_string(viewportRejected_)+",\"buffer_rejected\":"+std::to_string(bufferRejected_)+",\"samples\":"+std::to_string(count_)+",\"expected_depth_width\":"+std::to_string(expectedWidth_)+",\"expected_depth_height\":"+std::to_string(expectedHeight_)+",\"depth_rejected\":"+std::to_string(depthRejected_)+",\"position_dependencies\":[";
+    std::string stats="{\"registered\":"+std::to_string(registered_)+",\"registry_dropped\":"+std::to_string(registryDropped_)+",\"inspected\":"+std::to_string(inspected_)+",\"matched\":"+std::to_string(matched_)+",\"viewport_rejected\":"+std::to_string(viewportRejected_)+",\"buffer_rejected\":"+std::to_string(bufferRejected_)+",\"samples\":"+std::to_string(count_)+",\"expected_depth_width\":"+std::to_string(expectedWidth_)+",\"expected_depth_height\":"+std::to_string(expectedHeight_)+",\"depth_rejected\":"+std::to_string(depthRejected_)+",\"native_extent_focus\":"+(nativeExtent_?"true":"false")+",\"position_dependencies\":[";
     for(UINT i=0;i<count_;++i){
         if(i)stats+=',';
         const auto& s=samples_[i];const auto& d=s.positionDependencies;
@@ -337,6 +344,6 @@ std::string CameraCapture::diagnosticStats(){
 void CameraCapture::reset() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     for(auto& e:registry_)e={};for(auto& s:samples_)s={};
-    context_.Reset();expectedWidth_=expectedHeight_=depthRejected_=0;registered_=registryDropped_=matched_=viewportRejected_=bufferRejected_=0;count_=inspected_=interval_=inInterval_=0;armed_=everArmed_=false;
+    context_.Reset();expectedWidth_=expectedHeight_=depthRejected_=0;registered_=registryDropped_=matched_=viewportRejected_=bufferRejected_=0;count_=inspected_=interval_=inInterval_=0;armed_=everArmed_=nativeExtent_=false;
 }
 }

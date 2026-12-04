@@ -34,10 +34,10 @@ class CameraCapture {
     UINT count_{},inspected_{},interval_{},inInterval_{};
     UINT registered_{},registryDropped_{},matched_{},viewportRejected_{},bufferRejected_{};
     UINT expectedWidth_{},expectedHeight_{},depthRejected_{};
-    bool armed_{},everArmed_{};
+    bool armed_{},everArmed_{},nativeExtent_{};
 public:
     void registerShader(ID3D11VertexShader*,CameraLayout,const Digest&) noexcept;
-    HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0) noexcept;
+    HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0,bool nativeExtent=false) noexcept;
     void observe(ID3D11DeviceContext*,UINT64) noexcept;
     void present() noexcept;
     void poll() noexcept;
