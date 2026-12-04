@@ -274,6 +274,8 @@ extern "C" HRESULT WINAPI FC4BridgeCreateDevice(IDXGIAdapter* a,D3D_DRIVER_TYPE 
     if(!fn){note(2,"system_export_missing",HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND));return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);}
     const bool started=startEarly();
     const auto hr=fn(a,t,sw,flags,levels,count,sdk,d,level,c);
+    if(hr==S_OK&&(state.load()==FC4Armed||state.load()==FC4Attached))
+        FC4RecordStartupCreation(d?*d:nullptr,c?*c:nullptr,nullptr,FALSE);
     bindEarlyDevice(started,hr,d,c);tryAttach(hr,d,c);return hr;
 }
 extern "C" HRESULT WINAPI FC4BridgeCreateDeviceAndSwapChain(IDXGIAdapter* a,D3D_DRIVER_TYPE t,HMODULE sw,UINT flags,
@@ -284,6 +286,8 @@ extern "C" HRESULT WINAPI FC4BridgeCreateDeviceAndSwapChain(IDXGIAdapter* a,D3D_
     if(!fn){note(2,"system_export_missing",HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND));return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);}
     const bool started=startEarly();
     const auto hr=fn(a,t,sw,flags,levels,count,sdk,desc,chain,d,level,c);
+    if(hr==S_OK&&(state.load()==FC4Armed||state.load()==FC4Attached))
+        FC4RecordStartupCreation(d?*d:nullptr,c?*c:nullptr,chain?*chain:nullptr,TRUE);
     bindEarlyDevice(started,hr,d,c);
     if(started&&early.phase==FC4EarlyDeviceBound){
         if(!chain||!*chain)earlyFail(E_POINTER);

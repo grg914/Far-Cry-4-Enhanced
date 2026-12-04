@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "as_of": "2026-12-04",
-  "source_commit": "e343a3b0d0ab7c673b232d37f43ce84fe3954218",
+  "source_commit": "0e2c4afc276d960a5b5402c5623582eda1d937dd",
   "verified_ci": {
-    "number": 229,
-    "run": 47233600690,
+    "number": 230,
+    "run": 47234580939,
     "jobs": "5/5"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
@@ -467,20 +467,18 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends le développement de Far Cry 4 Enhanced depuis https://github.com/grg914/Far-Cry-4-Enhanced. Lis AGENTS.md, docs/project-state.json, le prompt actuel de docs/graphics-enhancement-roadmap.md et l'état prioritaire de ETAT_AVANCEMENT.txt; les annexes sont historiques. Vérifie HEAD et CI. Acquis: CI229 5/5, 4 modes RTX synthétiques/64 évaluations, CI220/v0.55/FEU/receiver et autres campagnes closes selon registre. Ne redemande aucun smoke RTX ni capture équivalente. Priorité aux preuves réelles primary_chain et native_menu, puis contrat temporel et post-FX/géométrie: DLAA natif en jeu avant SR, bandes corrigées avant sous-résolution, MSAA secondaire préservé jusqu'à preuve. Traite AF16x, Reflex, HDR, FOV, ADS, qualité et modules selon dépendances et critères d'acceptation; les 7 paramètres enfants conditionnels ont désormais un état d'applicabilité explicite dans le plan, pas une activation en jeu. Ne pas multiplier les wrappers/fixtures sans déblocage réel. Si preuve indispensable indisponible, identifier la donnée discriminante, vérifier les sources existantes et ne demander qu'une intervention non redondante avec restauration. Aucun F8 de substitution, réglage inerte, activation prématurée, gain FPS non mesuré, publication propriétaire ou force-push. À chaque avancée significative, actualise dans le même commit le registre, le prompt de la feuille de route et celui de ETAT_AVANCEMENT.txt (texte identique, test CI), puis vérifie la CI; ne pas confondre état en attente et validé. Pas de travail en arrière-plan ni automatisation horaire.",
+  "resume_prompt": "Reprends le développement de Far Cry 4 Enhanced depuis https://github.com/grg914/Far-Cry-4-Enhanced. Lis AGENTS.md, docs/project-state.json, le prompt actuel de docs/graphics-enhancement-roadmap.md et l'état prioritaire de ETAT_AVANCEMENT.txt; les annexes sont historiques. Vérifie HEAD et CI. Acquis: CI230 5/5, 4 modes RTX synthétiques/64 évaluations, CI220/v0.55/FEU/receiver et autres campagnes closes selon registre. Ne redemande aucun smoke RTX ni capture équivalente. Priorité aux preuves réelles primary_chain et native_menu, puis contrat temporel et post-FX/géométrie: DLAA natif en jeu avant SR, bandes corrigées avant sous-résolution, MSAA secondaire préservé jusqu'à preuve. Traite AF16x, Reflex, HDR, FOV, ADS, qualité et modules selon dépendances et critères d'acceptation; les 7 paramètres enfants conditionnels ont désormais un état d'applicabilité explicite dans le plan, pas une activation en jeu. Nouveau relevé startup-identity distinct, borné, sans déclenchement capture temporelle: vérifier CI puis obtenir startup.csv seulement si nécessaire au blocage primary_chain; aucune preuve de quiescence ou première utilisation réelle par absence d'événement. Ne pas multiplier les wrappers/fixtures sans déblocage réel. Si preuve indispensable indisponible, identifier la donnée discriminante, vérifier les sources existantes et ne demander qu'une intervention non redondante avec restauration. Aucun F8 de substitution, réglage inerte, activation prématurée, gain FPS non mesuré, publication propriétaire ou force-push. À chaque avancée significative, actualise dans le même commit le registre, le prompt de la feuille de route et celui de ETAT_AVANCEMENT.txt (texte identique, test CI), puis vérifie la CI; ne pas confondre état en attente et validé. Pas de travail en arrière-plan ni automatisation horaire.",
   "last_work": {
-    "scope": "Offline settings dependency plan and synchronized handoff",
-    "conditional_settings_count": 7,
-    "requested_values_preserved": true,
+    "scope": "Distinct bounded startup identity evidence on existing observed API paths",
+    "validation": "CI pending; WARP existing cross-thread fixture extended",
     "actual_game_activation": false,
-    "validation": "new regression tests added; CI pending",
     "next_blockers": [
       "primary_chain",
       "native_menu"
     ],
     "discriminating_evidence": {
-      "primary_chain": "Actual device/swapchain identity at creation and first use plus safe thread ownership transfer; existing CI220 chain switch does not prove identity before use.",
-      "native_menu": "Verified original native callback/registration and navigation route; existing FEU class append and full on-disk string scan do not establish receiver ABI."
+      "primary_chain": "New opt-in startup.csv: process-local IDs for observed creation, adopt, Present entry/success, capture selection/follow. Need real game startup log; cannot prove unobserved API use, object lifetime, pre-use selection or quiescence.",
+      "native_menu": "Verified native callback/registration and navigation route, not repeat closed FEU scans."
     }
   }
 }

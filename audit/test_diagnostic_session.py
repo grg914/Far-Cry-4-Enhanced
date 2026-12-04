@@ -20,6 +20,11 @@ class TestSession(unittest.TestCase):
         (self.kit/"manifest.json").write_text(json.dumps({"schema":1,"diagnostic_only":True,"files":hashes}))
     def install(self):
         return install(self.bin,self.kit,lambda _:{"static_checks_pass":True})
+    def test_startup_identity_environment(self):
+        env={"FC4_ENHANCED_STARTUP_IDENTITY":"1","FC4_ENHANCED_FPS":"2","FC4_ENHANCED_DISCOVERY_TRACE":"1"}
+        self.assertNotIn("FC4_ENHANCED_STARTUP_IDENTITY",focused_environment(env.copy()))
+        self.assertEqual(focused_environment(env.copy(),startup_identity=True),{"FC4_ENHANCED_STARTUP_IDENTITY":"1"})
+        with self.assertRaises(ValueError):focused_environment({},startup_identity=True,publication_trace=True)
     def test_focused_environment(self):
         original={"FC4_ENHANCED_FOCUSED_CAMERA":"1","FC4_ENHANCED_DENSE_SURFACE":"1","PATH":"safe"}
         self.assertEqual(focused_environment(original.copy()),{"PATH":"safe"})

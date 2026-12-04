@@ -2,6 +2,10 @@
 #include <wrl/client.h>
 #include <thread>
 #include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <cstdio>
 using Microsoft::WRL::ComPtr;
 void WINAPI discard(const FC4Observation*) noexcept {}
 std::atomic<unsigned> callbacks{0};
@@ -38,11 +42,19 @@ bool verifyResolve(ID3D11Device* d,ID3D11DeviceContext* c){
 }
 int main(int argc,char**){
     const bool publication=argc==2;
+    // Reuse the real cross-thread/alternate-chain fixture. Only this run
+    // opts into identity logging; no extra game test or GPU readback.
+    wchar_t directory[MAX_PATH]{},base[MAX_PATH]{};
+    if(!GetTempPathW(MAX_PATH,directory)||!GetTempFileNameW(directory,L"fc4",0,base))return 23;
+    DeleteFileW(base);
+    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_TRACE",base)||
+       !SetEnvironmentVariableW(L"FC4_ENHANCED_STARTUP_IDENTITY",L"1"))return 23;
     if(!SetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publication?L"1":nullptr))return 20;
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
     ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory> f;
     if(FAILED(d.As(&dx))||FAILED(dx->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(f.GetAddressOf()))))return 2;
+    FC4RecordStartupCreation(d.Get(),c.Get(),nullptr,FALSE);
     if(!FC4Start(d.Get(),c.Get(),discard)||!FC4EnableRenderDiscovery()||!FC4EnablePresentObserver(presented)||!FC4WatchFactory(f.Get()))return 3;
     int workerResult=0;
     std::thread worker([&]{
@@ -90,5 +102,26 @@ int main(int argc,char**){
     c->ClearState();if(!FC4Stop())return 10;
     // The original API must also work after detour removal.
     if(publication&&!verifyResolve(d.Get(),c.Get()))return 22;
+    std::ifstream log(std::filesystem::path(std::wstring(base)+L".startup.csv"));
+    std::string line;std::getline(log,line);
+    bool creation=false,first=false,second=false,selected=false,followed=false;
+    unsigned expectedDevice=0,firstChain=0;
+    DWORD creator=0;
+    while(std::getline(log,line)){
+        unsigned seq=0,pid=0,tid=0,dev=0,chain=0;char event[40]{};
+        if(std::sscanf(line.c_str(),"%u,%39[^,],%u,%u,%u,%u",&seq,event,&pid,&tid,&dev,&chain)!=6)return 24;
+        std::string name(event);
+        if(name=="device_create"){creation=true;expectedDevice=dev;creator=tid;}
+        if(!expectedDevice||dev!=expectedDevice)return 25;
+        if(name=="factory_create"){
+            if(tid==creator||!chain)return 26;
+            if(!firstChain){firstChain=chain;first=true;}else if(chain!=firstChain)second=true;
+        }
+        if(name=="capture_selected"&&chain==firstChain)selected=true;
+        if(name=="capture_followed"&&chain!=firstChain&&chain)followed=true;
+    }
+    if(!creation||!first||!second||!selected||!followed)return 27;
+    // Files live in the temporary directory; logger owns the open handle
+    // until process exit (same behavior as original startup logs).
     return result;
 }

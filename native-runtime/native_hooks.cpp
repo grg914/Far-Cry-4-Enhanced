@@ -3,6 +3,7 @@
 #include "txaa_usage.hpp"
 #include "candidate_usage.hpp"
 #include "startup_trace.hpp"
+#include "startup_identity.hpp"
 #include "temporal_registry.hpp"
 #include "reflection.hpp"
 #include "sampled_view.hpp"
@@ -27,6 +28,7 @@
 using Microsoft::WRL::ComPtr;
 namespace {
 fc4native::StartupTrace trace;
+fc4native::StartupIdentityTrace startupIdentity;
 void note(unsigned id,const char* label,HRESULT hr=S_OK) noexcept {trace.event(L".hooks.log",id,label,hr);}
 using Create = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3D11ClassLinkage*,ID3D11PixelShader**);
 using Bind = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11PixelShader*,ID3D11ClassInstance* const*,UINT);
@@ -841,6 +843,9 @@ void STDMETHODCALLTYPE hookDrawIndexedInstanced(ID3D11DeviceContext* c,UINT n,UI
 HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** out) noexcept {
     const auto hr=origChain(f,d,desc,out);
     note(0,"factory_create_called",hr);
+    if(active.load()&&hr==S_OK&&out&&*out&&
+       (GetCurrentThreadId()==owner||multithreadedDevice))
+        startupIdentity.record("factory_create",nullptr,*out);
     if(active.load()&&GetCurrentThreadId()!=owner)note(1,"factory_thread_mismatch",E_FAIL);
     if(active.load()&&!publishedChain.load()&&SUCCEEDED(hr)&&out&&*out&&d){
         // DXGI creation may run on a different thread. Do not access the
@@ -872,6 +877,11 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     static thread_local bool inside=false;
     if(inside)return origPresent(chain,interval,flags);
     inside=true;
+    static thread_local fc4native::StartupPresentSeen identitySeen;
+    const bool traceIdentity=active.load()&&!presentationOnly&&fc4native::StartupIdentityTrace::enabled()&&
+        (GetCurrentThreadId()==owner||multithreadedDevice);
+    if(traceIdentity&&identitySeen.first(chain,1))
+        startupIdentity.record("present_enter",nullptr,chain,flags);
     // A different presenting thread invalidates the explicit owner contract.
     // No attempt to migrate D3D context state or discover an owner in this mode.
     if(presentationOnly&&active.load()&&chain==captureChain()&&!captureThread())
@@ -895,6 +905,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         }
     }
     const auto hr=origPresent(chain,interval,flags);
+    if(traceIdentity&&hr==S_OK&&!(flags&DXGI_PRESENT_TEST)&&identitySeen.first(chain,2))
+        startupIdentity.record("present_success",nullptr,chain,flags);
     if(eligible){
         if(fpsApplied!=FC4FpsOff){
             if(hr==S_OK&&overlayResult==S_OK)fpsOverlay.presented();
@@ -942,6 +954,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             renderChain=chain;selectedChain.store(chain);
             renderOwner.store(GetCurrentThreadId());
             note(16,"render_thread_selected");
+            startupIdentity.record("capture_selected",device.Get(),chain);
         }
     }
     if(!captureThread()||contextConflict.load())return hr;
@@ -968,6 +981,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             if(spatialEnabled)spatialArmed=true;
             pendingChain.Reset();pendingPresents=0;++chainChanges;
             note(18,"present_chain_followed");
+            startupIdentity.record("capture_followed",device.Get(),chain);
             presentSink();
         }
     }else if(observationEnabled){clearProducers();cameraCapture.pause();note(19,"alternate_present_during_capture",E_FAIL);}
@@ -1000,6 +1014,7 @@ BOOL adoptChain(IDXGISwapChain* chain) noexcept {
     watchedChain=chain;
     publishedChain.store(chain);
     note(6,"swapchain_adopted");
+    if(!presentationOnly)startupIdentity.record("adopted",device.Get(),chain);
     if(presentSink||presentationOnly)note(7,"present_hook",installPresent()?S_OK:E_FAIL);
     return TRUE;
 }
@@ -1013,6 +1028,13 @@ bool cleanup() noexcept {
     if(shaProvider){BCryptCloseAlgorithmProvider(shaProvider,0);shaProvider=nullptr;}
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
+}
+extern "C" void WINAPI FC4RecordStartupCreation(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,BOOL combined) noexcept {
+    if(!fc4native::StartupIdentityTrace::enabled())return;
+    ComPtr<ID3D11Device> actual;
+    if(!d&&c){c->GetDevice(actual.GetAddressOf());d=actual.Get();}
+    startupIdentity.record(combined?"combined_device":"device_create",d,nullptr);
+    if(combined&&chain)startupIdentity.record("combined_chain",d,chain);
 }
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
     if(initialized||!d||!c||!out||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return FALSE;

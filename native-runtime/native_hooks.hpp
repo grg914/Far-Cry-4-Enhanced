@@ -47,6 +47,9 @@ struct FC4SwapInfo {
 enum FC4ConstantState:UINT {FC4ConstantsIdle,FC4ConstantsArmed,FC4ConstantsPending,FC4ConstantsReady,FC4ConstantsFailed};
 struct FC4ConstantSample {unsigned char bytes[112];char sha256[65];};
 using FC4Sink = void (WINAPI*)(const FC4Observation*) noexcept;
+// Diagnostic bridge calls after a successful forwarded creation, before
+// attachment or returning owning outputs. No effect without explicit opt-in.
+extern "C" FC4_API void WINAPI FC4RecordStartupCreation(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*,BOOL combined) noexcept;
 // Explicit host only: call on the render thread, before creating shaders, while
 // all D3D calls are quiescent. No automatic injection or loader-lock work.
 extern "C" FC4_API BOOL WINAPI FC4Start(ID3D11Device*, ID3D11DeviceContext*, FC4Sink) noexcept;
