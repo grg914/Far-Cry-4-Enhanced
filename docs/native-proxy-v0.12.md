@@ -11,3 +11,8 @@ Microsoft references:
 - https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw
 - https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-d3d11createdevice
 - https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11device-getimmediatecontext
+
+
+## Fail-closed diagnostic configuration
+
+2026-12-04 — Fix actual packaged diagnostic proxy configuration fail-open: previously FC4BridgeArm preceded required report validation and missing path or failed ScheduleReport left bridge Armed. Require new absolute report destination with existing parent (GetFileAttributes reports FILE_NOT_FOUND) before arm; on schedule/discovery/marker failure stop on the same owner before forwarding first graphics creation. INIT_ONCE retains rejection, no late activation. WARP fixture armed test now supplies new temporary report; four new existing-fixture cases missing/relative/existing report and invalid marker verify passive forwarding and no rearm after correcting environment. Unknown-build gate remains unchanged; no game DLL or archive writes, no new hook/SDK path. This closes a concrete configuration safety defect, not real startup crash classification or release readiness. CI pending; no Windows execution claimed locally. Native menu, primary chain, FOV, actual temporal contract and confirmed crash recovery remain blocked. FOV cap 120, no new user test.

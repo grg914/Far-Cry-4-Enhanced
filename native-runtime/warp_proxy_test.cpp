@@ -9,9 +9,27 @@ int wmain(int argc,wchar_t** argv){
     const bool armed=std::wcscmp(argv[2],L"armed")==0;
     const bool swap=std::wcscmp(argv[2],L"swap")==0;
     const bool blocked=std::wcscmp(argv[2],L"blocked")==0;
-    if(!armed&&!swap&&!blocked&&std::wcscmp(argv[2],L"passive")!=0)return 2;
-    // Opt-in is scoped to this test process, before the first call.
-    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",(armed||blocked)?L"1":L"0"))return 3;
+    const bool missing=std::wcscmp(argv[2],L"missing-report")==0;
+    const bool invalid=std::wcscmp(argv[2],L"invalid-report")==0;
+    const bool existing=std::wcscmp(argv[2],L"existing-report")==0;
+    const bool badMarker=std::wcscmp(argv[2],L"invalid-marker")==0;
+    const bool rejected=missing||invalid||existing||badMarker;
+    if(!armed&&!swap&&!blocked&&!rejected&&std::wcscmp(argv[2],L"passive")!=0)return 2;
+    // Isolate environment and use a unique temporary destination. No game files.
+    wchar_t folder[MAX_PATH]{},report[MAX_PATH]{};
+    const auto count=GetTempPathW(MAX_PATH,folder);
+    if(!count||count>=MAX_PATH||!GetTempFileNameW(folder,L"fc4",0,report))return 13;
+    struct Cleanup {const wchar_t* p;~Cleanup(){DeleteFileW(p);}} cleanup{report};
+    if(!existing&&!DeleteFileW(report))return 14;
+    SetEnvironmentVariableW(L"FC4_ENHANCED_START_MARKER",nullptr);
+    SetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVER_RENDER",nullptr);
+    SetEnvironmentVariableW(L"FC4_ENHANCED_CONSTANTS",L"0");
+    SetEnvironmentVariableW(L"FC4_ENHANCED_REPORT_FRAMES",L"1800");
+    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",(armed||blocked||rejected)?L"1":L"0"))return 3;
+    if(missing){
+        SetEnvironmentVariableW(L"FC4_ENHANCED_REPORT",nullptr);
+    }else if(!SetEnvironmentVariableW(L"FC4_ENHANCED_REPORT",invalid?L"relative.json":report))return 15;
+    if(badMarker&&!SetEnvironmentVariableW(L"FC4_ENHANCED_START_MARKER",report))return 16;
     HMODULE proxy=LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
     if(!proxy)return 4;
     auto create=reinterpret_cast<decltype(&D3D11CreateDevice)>(GetProcAddress(proxy,"D3D11CreateDevice"));
@@ -35,6 +53,12 @@ int wmain(int argc,wchar_t** argv){
     }else{
         auto bad=create(nullptr,D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,nullptr,0,D3D11_SDK_VERSION,nullptr,nullptr,nullptr);
         if(SUCCEEDED(bad)||status()!=(armed?FC4Armed:FC4Idle))result=8;
+        if(rejected){
+            // Correcting the environment after first creation must not arm late.
+            if(existing&&!DeleteFileW(report))return 17;
+            if(!SetEnvironmentVariableW(L"FC4_ENHANCED_REPORT",report))return 18;
+            SetEnvironmentVariableW(L"FC4_ENHANCED_START_MARKER",nullptr);
+        }
         // No immediate context output: bootstrap must obtain it from the device.
         auto hr=create(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,device.GetAddressOf(),nullptr,nullptr);
         if(FAILED(hr)||!device||status()!=(armed?FC4Attached:FC4Idle))result=9;

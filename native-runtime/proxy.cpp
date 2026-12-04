@@ -29,22 +29,31 @@ BOOL CALLBACK configure(PINIT_ONCE,PVOID,PVOID*) noexcept {
     // INIT_ONCE caches the decision even on rejection. Never arm later.
     if(result!=fc4native::BuildCheck::verified)return TRUE;
 #endif
-    if(FC4BridgeArm()){
-            wchar_t path[1024]{},capture[2]{};
-            const auto n=GetEnvironmentVariableW(L"FC4_ENHANCED_REPORT",path,1024);
-            if(n&&n<1024){
-                const bool constants=GetEnvironmentVariableW(L"FC4_ENHANCED_CONSTANTS",capture,2)==1&&capture[0]==L'1';
-                if(SUCCEEDED(FC4BridgeScheduleReport(path,reportDeadline(),constants?TRUE:FALSE))){
-                    wchar_t discovery[2]{};
-                    if(GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVER_RENDER",discovery,2)==1&&discovery[0]==L'1')
-                        if(!FC4BridgeEnableRenderDiscovery()){FC4BridgeStop();return TRUE;}
-                    wchar_t marker[1024]{};
-                    const auto m=GetEnvironmentVariableW(L"FC4_ENHANCED_START_MARKER",marker,1024);
-                    // Invalid manual configuration fails closed: no automatic capture.
-                    if(m&&(m>=1024||FAILED(FC4BridgeWaitForMarker(marker))))FC4BridgeStop();
-                }
-            }
-        }
+    // Validate the required diagnostic destination before arming. A missing,
+    // malformed or existing output cannot silently become an armed session.
+    wchar_t path[1024]{},capture[2]{};
+    const auto n=GetEnvironmentVariableW(L"FC4_ENHANCED_REPORT",path,1024);
+    if(n<4||n>=1024||path[1]!=L':'||path[2]!=L'\\'||
+       GetFileAttributesW(path)!=INVALID_FILE_ATTRIBUTES||GetLastError()!=ERROR_FILE_NOT_FOUND){
+        OutputDebugStringA("fc4_diagnostic_report_path_rejected");
+        return TRUE;
+    }
+    if(!FC4BridgeArm())return TRUE;
+    const bool constants=GetEnvironmentVariableW(L"FC4_ENHANCED_CONSTANTS",capture,2)==1&&capture[0]==L'1';
+    bool configured=SUCCEEDED(FC4BridgeScheduleReport(path,reportDeadline(),constants?TRUE:FALSE));
+    wchar_t discovery[2]{};
+    if(configured&&GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVER_RENDER",discovery,2)==1&&discovery[0]==L'1')
+        configured=FC4BridgeEnableRenderDiscovery()!=FALSE;
+    wchar_t marker[1024]{};
+    const auto m=GetEnvironmentVariableW(L"FC4_ENHANCED_START_MARKER",marker,1024);
+    if(configured&&m)
+        configured=m<1024&&SUCCEEDED(FC4BridgeWaitForMarker(marker));
+    if(!configured){
+        // Still on the arm owner, before either forwarded creation. No
+        // diagnostic hooks have been installed. INIT_ONCE prevents retry.
+        FC4BridgeStop();
+        OutputDebugStringA("fc4_diagnostic_configuration_rejected");
+    }
     return TRUE;
 }
 void configureOnce() noexcept {
