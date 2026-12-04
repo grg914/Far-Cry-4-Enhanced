@@ -144,7 +144,10 @@ def review(root=AUDIT):
             raise ValueError('Invalid projection candidate')
         def z_at(d):
             z=sign*d
-            return (m[10]*z+m[14])/(m[11]*z+m[15])
+            # Captured column-major storage of the row-vector transform:
+            # clip_z = column 2 dot (0,0,z,1), clip_w = column 3 dot it.
+            # The capture groups the words by output component.
+            return (m[10]*z+m[11])/(m[14]*z+m[15])
         near,far=z_at(n),z_at(f)
         scoped['projection_candidate_reversed_z']=status(abs(near-1)<1e-5 and abs(far)<1e-5,'recorded_matrix_only',source='dunia-v051-focused.json camera',near_depth=near,far_depth=far)
     except (KeyError,ValueError,TypeError,struct.error,ZeroDivisionError):

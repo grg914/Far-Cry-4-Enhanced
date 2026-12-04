@@ -31,3 +31,7 @@ Prepare CPU/CI and verified exact-build startup guard, native camera/renderer bo
 | G FOV + rollback | combined pinned 511-resource trial, observed weapon/vehicle/mount effects, restored original pair hashes; native menu main/pause only if actual receiver ready | restore exact original |
 
 Capture local JSON metadata and hashes only. End with cleanup, original archive/profile restoration and result per criterion. Unavailable prerequisites mean skip, not a claim of passed hardware. No code from RenoDX/Gibbed or other third-party repositories reused in this batch; future reuse requires verified license, compatible distribution and attribution. No new redistribution of SDK or game assets.
+
+## CI245 correction
+
+2026-12-04 — CI245 (47259654620) gate failed test_historical_scope on reversed-Z due to transposed coefficients in CPU review; 198 audit tests ran, one failure and one skip; settings tests skipped after gate failure. Windows and both full-adapter jobs success at last inspection, AVM1 still running. Corrected depth transform to (m[10]*z+m[11])/(m[14]*z+m[15]) for captured words; independent CPU calculation from actual v051 Float32 projection gives near=1 and far=0. Regression checks both endpoints. Matrix-only evidence, not actual bound depth or DLSS submission. New CI pending, no game test or runtime changes. NVIDIA Streamline supports D3D11 DLSS SR/DLAA; lack of generic upscaler replacement is not proof of impossibility. No claim of finished integration.

@@ -6,7 +6,10 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(r['source_errors'],{})
         self.assertEqual(set(r['rules']),set(RULES))
         self.assertTrue(all(v['status']=='unknown' for v in r['rules'].values()))
-        self.assertEqual(r['scoped_findings']['projection_candidate_reversed_z']['status'],'proven')
+        projection=r['scoped_findings']['projection_candidate_reversed_z']
+        self.assertEqual(projection['status'],'proven')
+        self.assertAlmostEqual(projection['near_depth'],1.,places=6)
+        self.assertAlmostEqual(projection['far_depth'],0.,places=6)
         self.assertEqual(r['scoped_findings']['device_window_unique_selector']['status'],'violated')
         self.assertEqual(r['scoped_findings']['root_subresolution_no_bands']['status'],'violated')
         self.assertEqual(r['leads']['recorded_motion_points'],9)
