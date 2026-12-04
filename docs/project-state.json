@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "as_of": "2026-12-04",
-  "source_commit": "0e2c4afc276d960a5b5402c5623582eda1d937dd",
+  "source_commit": "f8d561159221771829e5b464de202fe308dd6781",
   "verified_ci": {
-    "number": 230,
-    "run": 47234580939,
+    "number": 231,
+    "run": 47235270595,
     "jobs": "5/5"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
@@ -74,6 +74,12 @@
       "evidence": "audit/avm1-compile-evidence.json",
       "result": "Compilation et VM isolée; pas Scaleform réel.",
       "status": "closed_with_scope"
+    },
+    {
+      "id": "STARTUP_IDENTITY_CI231",
+      "evidence": "audit/dunia-startup-ci231.json",
+      "result": "38 événements, 26 créations/12 IDs observés, 3 chaînes même device1/fenêtre1; chaîne3 fenêtrée suivie, Present TEST sur thread initial. Cleanup complet. Pas de répétition équivalente; identité avant usage et quiescence non prouvées.",
+      "status": "closed_with_scope"
     }
   ],
   "dependency_nodes": [
@@ -81,7 +87,7 @@
       "id": "primary_chain",
       "requires": [],
       "status": "blocked",
-      "criterion": "Sélection effective du périphérique et de la chaîne principale avant premier usage; transfert thread quiescent. CI225/226 ne prouvent que le cycle contrôlé."
+      "criterion": "CI231 établit corrélation device1 et trois chaînes même fenêtre, remplacement fullscreen→windowed observé. Reste sélection explicite par moteur avant premier usage de la chaîne réellement retenue, et transfert quiescent; pas de sélection par ordre ou descripteur."
     },
     {
       "id": "native_menu",
@@ -467,18 +473,19 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends le développement de Far Cry 4 Enhanced depuis https://github.com/grg914/Far-Cry-4-Enhanced. Lis AGENTS.md, docs/project-state.json, le prompt actuel de docs/graphics-enhancement-roadmap.md et l'état prioritaire de ETAT_AVANCEMENT.txt; les annexes sont historiques. Vérifie HEAD et CI. Acquis: CI230 5/5, 4 modes RTX synthétiques/64 évaluations, CI220/v0.55/FEU/receiver et autres campagnes closes selon registre. Ne redemande aucun smoke RTX ni capture équivalente. Priorité aux preuves réelles primary_chain et native_menu, puis contrat temporel et post-FX/géométrie: DLAA natif en jeu avant SR, bandes corrigées avant sous-résolution, MSAA secondaire préservé jusqu'à preuve. Traite AF16x, Reflex, HDR, FOV, ADS, qualité et modules selon dépendances et critères d'acceptation; les 7 paramètres enfants conditionnels ont désormais un état d'applicabilité explicite dans le plan, pas une activation en jeu. Nouveau relevé startup-identity distinct, borné, sans déclenchement capture temporelle: vérifier CI puis obtenir startup.csv seulement si nécessaire au blocage primary_chain; aucune preuve de quiescence ou première utilisation réelle par absence d'événement. Ne pas multiplier les wrappers/fixtures sans déblocage réel. Si preuve indispensable indisponible, identifier la donnée discriminante, vérifier les sources existantes et ne demander qu'une intervention non redondante avec restauration. Aucun F8 de substitution, réglage inerte, activation prématurée, gain FPS non mesuré, publication propriétaire ou force-push. À chaque avancée significative, actualise dans le même commit le registre, le prompt de la feuille de route et celui de ETAT_AVANCEMENT.txt (texte identique, test CI), puis vérifie la CI; ne pas confondre état en attente et validé. Pas de travail en arrière-plan ni automatisation horaire.",
+  "resume_prompt": "Reprends le développement de Far Cry 4 Enhanced depuis https://github.com/grg914/Far-Cry-4-Enhanced. Lis AGENTS.md, docs/project-state.json, le prompt actuel de docs/graphics-enhancement-roadmap.md et l'état prioritaire de ETAT_AVANCEMENT.txt; les annexes sont historiques. Vérifie HEAD et CI. Acquis: CI231 5/5, 4 modes RTX synthétiques/64 évaluations, CI220/v0.55/FEU/receiver et autres campagnes closes selon registre. Ne redemande aucun smoke RTX ni capture équivalente. Priorité aux preuves réelles primary_chain et native_menu, puis contrat temporel et post-FX/géométrie: DLAA natif en jeu avant SR, bandes corrigées avant sous-résolution, MSAA secondaire préservé jusqu'à preuve. Traite AF16x, Reflex, HDR, FOV, ADS, qualité et modules selon dépendances et critères d'acceptation; les 7 paramètres enfants conditionnels ont désormais un état d'applicabilité explicite dans le plan, pas une activation en jeu. Startup-identity CI231 clôturé: audit/dunia-startup-ci231.json, 38 événements, 3 chaînes même device1/fenêtre1; chaîne3 fenêtrée suivie, Present TEST sur thread initial, cleanup complet. Ne pas redemander ce relevé. Reste décision hôte avant usage, durée de vie et transfert quiescent; pas de sélection automatique par ordre/descripteur. Correction inventaire logs tardifs publiée, CI à vérifier. Ne pas multiplier les wrappers/fixtures sans déblocage réel. Si preuve indispensable indisponible, identifier la donnée discriminante, vérifier les sources existantes et ne demander qu'une intervention non redondante avec restauration. Aucun F8 de substitution, réglage inerte, activation prématurée, gain FPS non mesuré, publication propriétaire ou force-push. À chaque avancée significative, actualise dans le même commit le registre, le prompt de la feuille de route et celui de ETAT_AVANCEMENT.txt (texte identique, test CI), puis vérifie la CI; ne pas confondre état en attente et validé. Pas de travail en arrière-plan ni automatisation horaire.",
   "last_work": {
-    "scope": "Distinct bounded startup identity evidence on existing observed API paths",
-    "validation": "CI pending; WARP existing cross-thread fixture extended",
+    "scope": "CI231 real startup evidence and late log inventory correction",
+    "validation": "CI231 5/5; actual three logs inspected; next CI pending for launcher fix",
     "actual_game_activation": false,
+    "cleanup": "complete (user console)",
     "next_blockers": [
       "primary_chain",
       "native_menu"
     ],
     "discriminating_evidence": {
-      "primary_chain": "New opt-in startup.csv: process-local IDs for observed creation, adopt, Present entry/success, capture selection/follow. Need real game startup log; cannot prove unobserved API use, object lifetime, pre-use selection or quiescence.",
-      "native_menu": "Verified native callback/registration and navigation route, not repeat closed FEU scans."
+      "primary_chain": "Actual host decision and owning chain before first use; retirement before replacement and safe synchronized handoff. Same device/window, three different chains already observed. Do not repeat startup-identity.",
+      "native_menu": "Verified native callback/registration and navigation, not another FEU/string scan."
     }
   }
 }

@@ -60,6 +60,29 @@ class TestSession(unittest.TestCase):
         result=guided(self.bin,self.kit,output,10,ask=lambda _:next(answers),publication_trace=True)
         start.assert_called_once_with(self.bin,output,10,True,True,publication_trace=True)
         self.assertEqual(result["cleanup"],"complete")
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.uninstall")
+    @patch("diagnostic_session.start_game")
+    @patch("diagnostic_session.install")
+    def test_guided_startup_logs_after_launcher_exit(self, setup, start, remove, closed):
+        start.return_value.wait.return_value=0
+        remove.return_value={"removed":list(NAMES),"retained":[]}
+        output=self.bin/"startup.json"
+        late=[output.with_name(output.name+s) for s in (".bridge.log",".hooks.log",".startup.csv")]
+        answers=iter(["y","y"])
+        def ask(prompt):
+            answer=next(answers)
+            if prompt.startswith("Close ALL"):
+                # Model the real game having run after the initial process exit.
+                for p in late:p.write_text("late fixture",encoding="utf-8")
+            return answer
+        result=guided(self.bin,self.kit,output,10,ask=ask,startup_identity=True)
+        start.assert_called_once_with(self.bin,output,10,False,True,startup_identity=True)
+        self.assertEqual(result["startup_logs"],list(map(str,late)))
+        self.assertTrue(result["log_inventory_final"])
+        self.assertFalse(result["report_exists"])
+        self.assertFalse(marker_for(output).exists())
+        self.assertEqual(result["cleanup"],"complete")
     def test_fps_modes(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'Enhanced.cfg'
@@ -135,6 +158,7 @@ class TestSession(unittest.TestCase):
         answers=iter(["y","q","n"])
         result=guided(self.bin,self.kit,self.bin/"out.json",10,ask=lambda _:next(answers))
         self.assertEqual(result["cleanup"],"not_attempted")
+        self.assertFalse(result["log_inventory_final"])
         remove.assert_not_called()
     def test_preflight(self):
         with self.assertRaises(ValueError): install(self.bin,self.kit,lambda _:{"static_checks_pass":False})

@@ -1,0 +1,140 @@
+{
+  "schema": 1,
+  "source": "Three original user-uploaded CI231 startup identity sidecars, read in full; console cleanup summary supplied separately",
+  "date": "2026-12-04",
+  "ci": {
+    "number": 231,
+    "run": 47235270595,
+    "commit": "f8d561159221771829e5b464de202fe308dd6781",
+    "jobs_passed": 5
+  },
+  "files": [
+    {
+      "suffix": ".bridge.log",
+      "bytes": 540,
+      "sha256": "100fe957807adb3db0a6c5e4544e94f49ba04f1ec4d0ee39eef1f65a8dffeb66"
+    },
+    {
+      "suffix": ".hooks.log",
+      "bytes": 679,
+      "sha256": "ab55813bc88e10f2ae1b4f190a916e0754444669dd054a74683f00d3e68e1fe2"
+    },
+    {
+      "suffix": ".startup.csv",
+      "bytes": 2051,
+      "sha256": "e8a6275ffa69ae5283b08b244538a104f22005511bf60539c7e0fbc9416a7c51"
+    }
+  ],
+  "pid": 13816,
+  "creation_tid": 15408,
+  "render_tid": 4328,
+  "events": 38,
+  "event_counts": {
+    "device_create": 21,
+    "combined_device": 5,
+    "factory_create": 3,
+    "adopted": 1,
+    "present_enter": 4,
+    "present_success": 2,
+    "capture_selected": 1,
+    "capture_followed": 1
+  },
+  "creation_identity_counts": {
+    "1": 1,
+    "2": 1,
+    "3": 1,
+    "4": 5,
+    "5": 1,
+    "6": 4,
+    "7": 1,
+    "8": 1,
+    "9": 5,
+    "10": 1,
+    "11": 4,
+    "12": 1
+  },
+  "observed_device_ids": 12,
+  "observed_combined_chain_events": 0,
+  "observed_factory_chains": [
+    {
+      "chain": 1,
+      "device": 1,
+      "window": 1,
+      "extent": [
+        3840,
+        2160
+      ],
+      "format": 87,
+      "buffers": 1,
+      "swap_effect": 0,
+      "windowed": false,
+      "creation_seq": 14,
+      "adopt_seq": 15,
+      "present_enter_seq": 16,
+      "present_success_seq": 17,
+      "capture_selected_seq": 18
+    },
+    {
+      "chain": 2,
+      "device": 1,
+      "window": 1,
+      "extent": [
+        3840,
+        2160
+      ],
+      "format": 87,
+      "buffers": 1,
+      "swap_effect": 0,
+      "windowed": false,
+      "creation_seq": 31,
+      "present_enter_seq": 32
+    },
+    {
+      "chain": 3,
+      "device": 1,
+      "window": 1,
+      "extent": [
+        3840,
+        2160
+      ],
+      "format": 87,
+      "buffers": 1,
+      "swap_effect": 0,
+      "windowed": true,
+      "creation_seq": 33,
+      "test_present": {
+        "seq": 34,
+        "tid": 15408,
+        "flags": 1
+      },
+      "present_enter_seq": 35,
+      "present_success_seq": 36,
+      "capture_followed_seq": 37
+    }
+  ],
+  "interpretation": [
+    "The first observed device creation is associated with all three observed factory chains. There are 26 creation records with 12 process-local device IDs; reused IDs can reflect address reuse, not 12 simultaneously live devices.",
+    "All three chains have same observed device/window IDs and BGRA8_UNORM (87), one buffer and DISCARD swap effect (0). First two descriptors fullscreen, third windowed. Descriptor evidence only, not a proof of reason or actual display mode.",
+    "The third chain is followed by diagnostic selection on render thread, after successful ordinary Present. The old chain was not stable across startup. A test Present on initial thread is not a rendered frame.",
+    "Existing bridge sees same device and new chain, but must not auto-upgrade first chain or infer stable primary from descriptors, order, window identity or this single startup. Need actual engine-selected boundary/lifetime and quiescent thread transfer. No combined_chain entries do not establish no chains existed.",
+    "Initial process exit may precede actual game launch; user summary startup_logs empty is compatible with late log generation. The exact cause is not independently proven."
+  ],
+  "cleanup": {
+    "source": "user console summary",
+    "complete": true,
+    "process_exit": 0,
+    "report_exists": false,
+    "reported_startup_logs": [],
+    "removed": [
+      "d3d11.dll",
+      "FC4D3D11Bridge.dll",
+      "FC4Enhanced.dll"
+    ],
+    "retained": []
+  },
+  "limitations": [
+    "Bounded observed paths only; no full API coverage, object lifetime proof, pre-use selection, safe owner transfer, actual temporal semantics or activation.",
+    "No SDK evaluation in game, no performance measurement. No repeat of this startup capture requested."
+  ],
+  "activation_allowed": false
+}

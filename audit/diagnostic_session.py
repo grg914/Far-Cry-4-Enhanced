@@ -232,6 +232,15 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
         result["process_exit"]=process.wait()
         # The original process may have restarted via the official launcher.
         # Never infer that all game processes stopped from wait() alone.
+        result["log_inventory_final"]=False
+        if ask("Close ALL Far Cry 4 and launcher processes. Remove temporary DLLs now? [y/N] ").strip().lower()=="y":
+            require_closed()
+            result["log_inventory_final"]=True
+            result.update(uninstall(folder))
+            result["cleanup"]="partial" if result["retained"] else "complete"
+        # The launched process can exit before the official launcher starts
+        # the actual game. Enumerate after the closure confirmation, not
+        # immediately after wait(). Without confirmation this is provisional.
         result["report_exists"]=output.is_file()
         result["startup_logs"]=[str(t) for t in trace_paths(output) if t.is_file()]
         if result["report_exists"]:
@@ -241,12 +250,11 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
                 result["analysis"]=analyze_files(output,kit)
             except (OSError,ValueError,KeyError,TypeError,csv.Error) as e:
                 result["analysis_error"]=str(e)
-        if ask("Close ALL Far Cry 4 and launcher processes. Remove temporary DLLs now? [y/N] ").strip().lower()=="y":
-            require_closed()
-            result.update(uninstall(folder))
-            result["cleanup"]="partial" if result["retained"] else "complete"
     except (KeyboardInterrupt,EOFError):
         result["interrupted"]=True
+        result["log_inventory_final"]=False
+        result["report_exists"]=output.is_file()
+        result["startup_logs"]=[str(t) for t in trace_paths(output) if t.is_file()]
     finally:
         if result["cleanup"]!="complete":
             print("Temporary files may remain. Close the game and run the explicit uninstall command.",file=sys.stderr,flush=True)
