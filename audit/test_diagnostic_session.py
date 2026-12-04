@@ -105,6 +105,13 @@ class TestSession(unittest.TestCase):
                          {"PATH":"safe","FC4_ENHANCED_FOCUSED_CAMERA":"1",key:"1"})
         with self.assertRaisesRegex(ValueError,"requires focused"):focused_environment({},spatial_preview=True)
         self.assertEqual(original,{key:"1","PATH":"safe"})
+    def test_native_temporal_environment(self):
+        key="FC4_ENHANCED_NATIVE_TEMPORAL_SAMPLES"
+        self.assertNotIn(key,focused_environment({key:"1"},publication_trace=True))
+        self.assertEqual(focused_environment({},publication_trace=True,native_temporal_samples=True),
+                         {key:"1","FC4_ENHANCED_PUBLICATION_TRACE":"1","FC4_ENHANCED_STARTUP_IDENTITY":"1"})
+        with self.assertRaises(ValueError):focused_environment({},native_temporal_samples=True)
+        with self.assertRaises(ValueError):focused_environment({},publication_trace=True,native_temporal_samples=True,focused_camera=True)
     def test_publication_environment_explicit(self):
         key="FC4_ENHANCED_PUBLICATION_TRACE"
         stale={key:"1","FC4_ENHANCED_SPATIAL_PREVIEW":"1","FC4_ENHANCED_DISCOVERY_TRACE":"1"}
