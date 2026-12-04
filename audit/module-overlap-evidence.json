@@ -295,7 +295,7 @@
       "fixed_targets_in_overlap": 0
     },
     "local_method": "Actual private original bytes; Python prototype with structural reader based on documented FCbn v2 format, equivalent restricted editor committed. Full repo tests not executed.",
-    "decision": "Correct fixed metadata and support compact stock references without editing shared target values or objects. Still reject selected rebuild overlap until full coverage/optional-target semantics resolved; no partial activation. Stock payloads for 194 keys verified in prototype; 46 absent from examined stock indexes. Locate remaining keys in actual installed FAT indexes without payload export.",
+    "decision": "All 240 stock keys located (194 patch, 46 multicommon). Validate 46 compressed payloads and FCB edit safety; no repeat of locator or 194 proof. Rebuild still blocks native overlap; no partial activation.",
     "game_effect_verified": false,
     "stock_source_validation": {
       "patch_fat_sha256": "64f00103c2c0f449c695f9201ab43788bffcd01b47b95ac15be2d97092599cc1",
@@ -376,6 +376,277 @@
       "8863afe4911ed9e4",
       "ba56449ffce713fa",
       "c66e5e33fc1b43bb"
-    ]
+    ],
+    "installed_archive_location": {
+      "report_sha256": "0ce9e5024b955468f2ed80aa0af5f18acbd944083d76559df8c4d2f19d057eec",
+      "report_source": "User supplied FC4-viewmodel-archives.json; installed index scan",
+      "targets": 46,
+      "matched": 46,
+      "not_found": 0,
+      "accepted_indexes": 97,
+      "accepted_index_entries": 893249,
+      "unsupported_indexes": [
+        {
+          "archive": "worlds/fcc_main/fcc_main.fat",
+          "error": "unsupported FAT layout"
+        }
+      ],
+      "stock_patch_fat_sha256": "64f00103c2c0f449c695f9201ab43788bffcd01b47b95ac15be2d97092599cc1",
+      "stock_patch_hd_fat_sha256": "b8ac46fa7c96683475a5ec44505b2a4e99ead113dc1db2a892d0994fe657ec25",
+      "multicommon": {
+        "archive": "worlds/multicommon/multicommon.fat",
+        "sha256": "edeff50838ceca055880d62b85b0be8b3e77e646b1f575fbf5291cc0863fda99",
+        "entries": 149000,
+        "platform": 769,
+        "records": {
+          "005006679fc84bb9": [
+            52317,
+            9796155,
+            7189
+          ],
+          "0543acef93920436": [
+            28961,
+            11491237,
+            4153
+          ],
+          "06530bca09f0370a": [
+            55909,
+            10297965,
+            7491
+          ],
+          "07174eca08b5370a": [
+            55069,
+            10290479,
+            7486
+          ],
+          "0a76f98eb165d9ed": [
+            28305,
+            15473856,
+            4082
+          ],
+          "0b7697881a1cde73": [
+            51581,
+            16588230,
+            7144
+          ],
+          "0d2a70d3f5f816ed": [
+            54333,
+            14771420,
+            7347
+          ],
+          "11d3a44a90beddb9": [
+            48993,
+            14254185,
+            7087
+          ],
+          "16608d0205eb8b27": [
+            53969,
+            15604899,
+            7301
+          ],
+          "1818cc5241ad4427": [
+            56241,
+            15577392,
+            7518
+          ],
+          "1d0d8f8d1d1cda27": [
+            55929,
+            15542484,
+            7509
+          ],
+          "679eaab674a852a9": [
+            53357,
+            16095577,
+            7482
+          ],
+          "69f2b33b27194137": [
+            53729,
+            11359668,
+            7321
+          ],
+          "71a82a709c7098b8": [
+            41621,
+            15383882,
+            6030
+          ],
+          "7b72465ff6ca0b0e": [
+            53309,
+            13372393,
+            7507
+          ],
+          "7cf146cf9415cde9": [
+            55845,
+            10128614,
+            7485
+          ],
+          "7e0a4f6fbe59d14b": [
+            55721,
+            15310156,
+            7483
+          ],
+          "8863afe4911ed9e4": [
+            51037,
+            11401790,
+            7279
+          ],
+          "886a4e3f911ed9e4": [
+            48905,
+            11409069,
+            7102
+          ],
+          "8d1c38a806e1cca1": [
+            48829,
+            12781273,
+            7074
+          ],
+          "8df9d797e334d9e4": [
+            48901,
+            16652218,
+            7083
+          ],
+          "9d7919786291f82e": [
+            52061,
+            9806915,
+            7140
+          ],
+          "a9bb80c970fd0124": [
+            28509,
+            16010071,
+            4107
+          ],
+          "adfc31a4a8334561": [
+            28077,
+            16185894,
+            4066
+          ],
+          "b5cc11f8803c1521": [
+            38757,
+            11803518,
+            5686
+          ],
+          "b77c54e4fbbed9ee": [
+            48973,
+            15914128,
+            7088
+          ],
+          "b8485bc68bb80064": [
+            49121,
+            15707964,
+            7060
+          ],
+          "ba56449ffce713fa": [
+            53249,
+            13021198,
+            7493
+          ],
+          "c19bca187e5c4131": [
+            53905,
+            10955001,
+            7326
+          ],
+          "c1f4079d06ff8cbb": [
+            48861,
+            14647425,
+            7068
+          ],
+          "c2a2984cc62316ea": [
+            53429,
+            14121595,
+            7516
+          ],
+          "c66e5e33fc1b43bb": [
+            48801,
+            14640368,
+            7057
+          ],
+          "c680549b389203af": [
+            55885,
+            11131689,
+            7488
+          ],
+          "c73b509d7534df31": [
+            52165,
+            14054935,
+            7192
+          ],
+          "c93a0cfcb7874131": [
+            55077,
+            10962327,
+            7467
+          ],
+          "cf161c03ae2d07fe": [
+            28033,
+            13396058,
+            4063
+          ],
+          "d0b8f6554ee4d14d": [
+            51097,
+            12345257,
+            7292
+          ],
+          "d94b0277183717aa": [
+            49345,
+            13920016,
+            7083
+          ],
+          "ddd162ca9cd97fbe": [
+            54737,
+            10368179,
+            7402
+          ],
+          "e116094faca4cf6f": [
+            53381,
+            13328638,
+            7528
+          ],
+          "e16cdc366731c547": [
+            49141,
+            15932423,
+            7105
+          ],
+          "e4713ca928188047": [
+            49153,
+            15925318,
+            7105
+          ],
+          "e4778925e6618102": [
+            48737,
+            14759829,
+            7058
+          ],
+          "e4ee902459b18e3e": [
+            28405,
+            11787173,
+            4151
+          ],
+          "e5cbf2d4c9e1cde5": [
+            27973,
+            12891099,
+            4050
+          ],
+          "ea7b067067f5cf6f": [
+            28073,
+            13350608,
+            4070
+          ]
+        },
+        "stored_bytes": 306814,
+        "decoded_bytes": 546940
+      },
+      "stock_located": 240,
+      "unlocated": 0,
+      "all_46_parameterized": true,
+      "complete_supported_index_scan": false,
+      "engine_precedence_verified": false,
+      "payload_read": false
+    },
+    "lzo_decoder_validation": {
+      "source": "Actual private patch DAT prefix; independently decoded 194 records with liblzo2 and bounded Python LZO1X reader",
+      "records": 194,
+      "all_exact_matches": true,
+      "decoded_aggregate_sha256": "56183080a410dab5820799d157b73730921149c55442ebe87f26919cff25ee88",
+      "multicommon_records_validated": 0,
+      "full_repo_ci_verified": false
+    }
   }
 }

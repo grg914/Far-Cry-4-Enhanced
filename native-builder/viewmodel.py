@@ -142,3 +142,58 @@ def edit_fcb(raw,near,drive):
 
 def native_overlaps(target_map,manifest,selected):
     return {source:sorted(set(target_map)&manifest['entries'][source].keys()) for source in selected}
+
+def lzo1x_decode(raw, expected):
+    """Bounded raw LZO1X reader for original Dunia stored records.
+    No external DLL. Reject incomplete, oversized and trailing streams.
+    Only classic LZO1X, not versioned LZO-RLE.
+    """
+    if type(expected) is not int or not 0<expected<=16*1024*1024 or len(raw)>16*1024*1024 or len(raw)<3:
+        raise ValueError('LZO size')
+    p=0;out=bytearray();state=0
+    def byte():
+        nonlocal p
+        if p>=len(raw):raise ValueError('LZO input exhausted')
+        x=raw[p];p+=1;return x
+    def word():return byte() | (byte()<<8)
+    def extended(base):
+        n=0
+        while True:
+            x=byte()
+            if x:return base+n+x
+            n+=255
+            if n>expected:raise ValueError('LZO length overflow')
+    def literals(n):
+        nonlocal p
+        if n>expected-len(out) or p+n>len(raw):raise ValueError('LZO literal bounds')
+        out.extend(raw[p:p+n]);p+=n
+    def copy(distance,n):
+        if distance<=0 or distance>len(out) or n>expected-len(out):raise ValueError('LZO match bounds')
+        for _ in range(n):out.append(out[-distance])
+    if raw[0]>17:
+        n=byte()-17;literals(n);state=4 if n>=4 else n
+    while True:
+        t=byte()
+        if t<16:
+            if state==0:
+                n=t if t else extended(15)
+                literals(n+3);state=4;continue
+            distance=1+(t>>2)+(byte()<<2)
+            n=2
+            if state==4:distance+=2048;n=3
+            tail=t&3
+        elif t>=64:
+            distance=1+((t>>2)&7)+(byte()<<3);n=(t>>5)+1;tail=t&3
+        elif t>=32:
+            n=t&31
+            if not n:n=extended(31)
+            n+=2;w=word();distance=1+(w>>2);tail=w&3
+        else:
+            n=t&7
+            if not n:n=extended(7)
+            n+=2;w=word();distance=((t&8)<<11)+(w>>2);tail=w&3
+            if distance==0:
+                if t!=17 or w!=0 or p!=len(raw) or len(out)!=expected:raise ValueError('LZO invalid end')
+                return bytes(out)
+            distance+=16384
+        copy(distance,n);literals(tail);state=tail
