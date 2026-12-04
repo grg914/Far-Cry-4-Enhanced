@@ -14,7 +14,8 @@ int wmain(int argc,wchar_t** argv){
     const bool existing=std::wcscmp(argv[2],L"existing-report")==0;
     const bool badMarker=std::wcscmp(argv[2],L"invalid-marker")==0;
     const bool rejected=missing||invalid||existing||badMarker;
-    if(!armed&&!swap&&!blocked&&!rejected&&std::wcscmp(argv[2],L"passive")!=0)return 2;
+    const bool discoveryRejected=std::wcscmp(argv[2],L"discovery-singlethreaded")==0;
+    if(!armed&&!swap&&!blocked&&!rejected&&!discoveryRejected&&std::wcscmp(argv[2],L"passive")!=0)return 2;
     // Isolate environment and use a unique temporary destination. No game files.
     wchar_t folder[MAX_PATH]{},report[MAX_PATH]{};
     const auto count=GetTempPathW(MAX_PATH,folder);
@@ -25,11 +26,12 @@ int wmain(int argc,wchar_t** argv){
     SetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVER_RENDER",nullptr);
     SetEnvironmentVariableW(L"FC4_ENHANCED_CONSTANTS",L"0");
     SetEnvironmentVariableW(L"FC4_ENHANCED_REPORT_FRAMES",L"1800");
-    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",(armed||blocked||rejected)?L"1":L"0"))return 3;
+    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",(armed||blocked||rejected||discoveryRejected)?L"1":L"0"))return 3;
     if(missing){
         SetEnvironmentVariableW(L"FC4_ENHANCED_REPORT",nullptr);
     }else if(!SetEnvironmentVariableW(L"FC4_ENHANCED_REPORT",invalid?L"relative.json":report))return 15;
     if(badMarker&&!SetEnvironmentVariableW(L"FC4_ENHANCED_START_MARKER",report))return 16;
+    if(discoveryRejected&&!SetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVER_RENDER",L"1"))return 19;
     HMODULE proxy=LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_APPLICATION_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
     if(!proxy)return 4;
     auto create=reinterpret_cast<decltype(&D3D11CreateDevice)>(GetProcAddress(proxy,"D3D11CreateDevice"));
@@ -52,7 +54,7 @@ int wmain(int argc,wchar_t** argv){
         if(FAILED(hr)||!device||!context||!chain||status()!=FC4Idle)result=7;
     }else{
         auto bad=create(nullptr,D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,nullptr,0,D3D11_SDK_VERSION,nullptr,nullptr,nullptr);
-        if(SUCCEEDED(bad)||status()!=(armed?FC4Armed:FC4Idle))result=8;
+        if(SUCCEEDED(bad)||status()!=((armed||discoveryRejected)?FC4Armed:FC4Idle))result=8;
         if(rejected){
             // Correcting the environment after first creation must not arm late.
             if(existing&&!DeleteFileW(report))return 17;
@@ -60,9 +62,16 @@ int wmain(int argc,wchar_t** argv){
             SetEnvironmentVariableW(L"FC4_ENHANCED_START_MARKER",nullptr);
         }
         // No immediate context output: bootstrap must obtain it from the device.
-        auto hr=create(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,device.GetAddressOf(),nullptr,nullptr);
+        auto hr=create(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,discoveryRejected?D3D11_CREATE_DEVICE_SINGLETHREADED:0,nullptr,0,D3D11_SDK_VERSION,device.GetAddressOf(),nullptr,nullptr);
         if(FAILED(hr)||!device||status()!=(armed?FC4Attached:FC4Idle))result=9;
         if(device){device->GetImmediateContext(context.GetAddressOf());if(!context)result=10;}
+        if(discoveryRejected){
+            if(!device||!(device->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED))return 20;
+            if(!SetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVER_RENDER",nullptr))return 21;
+            ComPtr<ID3D11Device> second;
+            const auto next=create(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,second.GetAddressOf(),nullptr,nullptr);
+            if(FAILED(next)||!second||status()!=FC4Idle)result=22;
+        }
     }
     if(context)context->ClearState();
     // On failure retain the loaded DLL until process exit; never unload live hooks.

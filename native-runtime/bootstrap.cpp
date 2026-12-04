@@ -143,6 +143,16 @@ void WINAPI afterPresent() noexcept {
         FC4SetObservationEnabled(FALSE);
     }
 }
+// Initialization is still on the startup owner before returning the native
+// device. Stop removes the installed diagnostic hooks. If removal fails,
+// retain explicit failed ownership for a later owner-thread stop; never
+// pretend the runtime is safe to unload or allow another automatic attach.
+void rollbackAttach() noexcept {
+    reportResult=E_FAIL;
+    state=FC4AttachFailed;
+    const bool stopped=FC4BridgeStop()!=FALSE;
+    note(26,"attach_rollback",stopped?S_OK:E_FAIL);
+}
 void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
     if(FAILED(hr)){note(3,"device_create_failed",hr);return;}
     note(4,"device_create_success",hr);
@@ -160,12 +170,14 @@ void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
     if(state.load()==FC4Attached){
         if(schedule.pending()){
             if(discoverRender){
-                if(!FC4EnableRenderDiscovery()){note(18,"discovery_rejected",E_FAIL);return;}
+                if(!FC4EnableRenderDiscovery()){note(18,"discovery_rejected",E_FAIL);rollbackAttach();return;}
             }else{
-                if(waitingForMarker)FC4SetObservationEnabled(FALSE);
+                if(waitingForMarker){
+                    if(!FC4SetObservationEnabled(FALSE)){note(27,"observation_pause_failed",E_FAIL);rollbackAttach();return;}
+                }
                 else if(captureRequested){note(17,"constants_arm",FC4ArmConstants());note(23,"camera_arm",FC4ArmCamera());}
             }
-            if(!FC4EnablePresentObserver(afterPresent)){reportResult=E_FAIL;note(13,"observer_failed",E_FAIL);}
+            if(!FC4EnablePresentObserver(afterPresent)){note(13,"observer_failed",E_FAIL);rollbackAttach();return;}
         }
         Microsoft::WRL::ComPtr<IDXGIDevice> dx;
         Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
