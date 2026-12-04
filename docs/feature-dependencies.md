@@ -206,3 +206,8 @@ Validation utilisateur locale Windows 02 commit 9bedf0d : 179/179 audit, 45/45 s
 ## Viewmodel verifier decoded digest correction
 
 Rebuild utilisateur 78d0ea0 : FAIL Non-FOV resource mismatch 008a61e1bbc971c6 après retour du constructeur; le vérificateur comparait SHA stocké compressé et SHA décodé du manifeste. Source privée FAT/DAT hash épinglés: flags25313 offset68833988, 1575 octets SHA 420de690503dadd749e754c8d7c0a6b6bf29abb68ecd1fcb3f6ff663afb7e23a; LZO décodé 6328 SHA bf0a7e94e882fb59e9787ff9a7cf5be9820e65621af80f774add880dccf59221 identique manifeste. 166 ressources originales relues avec prototype Python (153 LZO/13 raw), empreinte FNV64 canonique identique manifeste, SHA détaillé dans audit. Correctif indépendant vérifie identité stockée/flags/longueur source authentifiée puis SHA décodé; nettoyage enregistré même en échec. Régression synthétique ajoutée; nouvelle exécution Windows nécessaire, pas de preuve complète ni moteur. Pas de CI hébergée.
+
+
+## Playable trial priority — 2026-12-04
+
+Stock rebuild user 1a53c6b PASS 406 resources, 166 unchanged (153 LZO/13 raw), 240 targets/480 fields, 3 fixed, cleanup, exact FAT/DAT SHA in audit. User prioritizes playable FOV/DLSS in original Options > Enhanced; stop secondary work. Experimental 95-degree stock archive trial with exact pinned output, closed game, backup receipt, per-file atomic replacement and recovery, no DLL/no DLSS/no menu, fixture added not executed. Actual menu receiver, camera safe live context, primary chain/temporal contract remain blockers. FC4Hook trusted native dump if available separate session as name lead, no F8 substitute or co-loaded diagnostics. No hosted CI.

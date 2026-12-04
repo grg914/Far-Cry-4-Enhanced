@@ -1,0 +1,118 @@
+"""Experimental offline single-player Viewmodel 95-degree trial only.
+No DLLs, no DLSS, no menu binding. Restore original archive pair afterwards.
+Requires exclusive access to the closed game and original stock pair.
+"""
+import argparse, hashlib, json, os, pathlib, shutil, sys, tempfile
+from types import SimpleNamespace
+ROOT=pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0,str(ROOT/'settings'))
+import rebuild
+from diagnostic_session import require_closed
+
+NAMES=('patch_hd.fat','patch_hd.dat')
+ORIGINAL={'patch_hd.fat':'b8ac46fa7c96683475a5ec44505b2a4e99ead113dc1db2a892d0994fe657ec25',
+          'patch_hd.dat':'82ad7b4befae8bebb6a340d089e13bfbfc9abff070b9985aed7ecdfbe5d6800d'}
+TRIAL={'patch_hd.fat':'ed015ba96b1f4aa5641e3deb959aa1988ceecd654a1f89e514221894d57890db',
+       'patch_hd.dat':'ef4412ff0b5ee833fc5fcd3611030d4afc2890371f5c2a78f7f5bc93d54214b3'}
+RECEIPT='.fc4-viewmodel-trial-95'
+
+def digest(path):
+    if path.is_symlink() or not path.is_file():raise ValueError('Missing or linked file: '+str(path))
+    return rebuild.b.sha(path)
+
+def state(data):
+    return {n:digest(data/n) for n in NAMES}
+
+def backup_path(receipt,n):
+    return receipt/(n+'.original')
+
+def copy_verified(src,dest,wanted):
+    if digest(src)!=wanted:raise ValueError('Unexpected source: '+str(src))
+    with src.open('rb') as f,dest.open('xb') as out:
+        shutil.copyfileobj(f,out,1024*1024)
+        out.flush();os.fsync(out.fileno())
+    if digest(dest)!=wanted:raise ValueError('Copy verification failed: '+str(dest))
+
+def replace_one(data,n,src,old,new):
+    # Same-directory temporary file and single-file atomic replace. The pair
+    # is not atomic; the verified receipt permits recovery after interruption.
+    if digest(data/n)!=old:raise ValueError('Archive changed: '+n)
+    with tempfile.TemporaryDirectory(prefix='.fc4-swap-',dir=data) as tmp:
+        dest=pathlib.Path(tmp)/'resource.tmp'
+        copy_verified(src,dest,new)
+        if digest(data/n)!=old:raise ValueError('Archive changed before replace: '+n)
+        os.replace(dest,data/n)
+    if digest(data/n)!=new:raise ValueError('Replacement verification failed: '+n)
+
+def check_receipt(data,receipt):
+    p=receipt/'receipt.json'
+    if receipt.is_symlink() or p.is_symlink() or not p.is_file() or p.stat().st_size>16384:
+        raise ValueError('Missing or invalid trial receipt')
+    meta=json.loads(p.read_text(encoding='utf-8'))
+    if meta!={'schema':1,'data_dir':str(data),'original':ORIGINAL,'trial':TRIAL}:
+        raise ValueError('Trial receipt identity mismatch')
+    if {n:digest(backup_path(receipt,n)) for n in NAMES}!=ORIGINAL:
+        raise ValueError('Original backup mismatch')
+
+def restore_pair(data,receipt):
+    check_receipt(data,receipt)
+    before=state(data)
+    if any(before[n] not in (ORIGINAL[n],TRIAL[n]) for n in NAMES):
+        raise ValueError('Unknown archive contents; refusing to overwrite newer or foreign files')
+    for n in NAMES:
+        if before[n]!=ORIGINAL[n]:
+            replace_one(data,n,backup_path(receipt,n),before[n],ORIGINAL[n])
+    if state(data)!=ORIGINAL:raise ValueError('Restore verification failed')
+    return {'original_restored':True,'backup_retained':True}
+
+def install(data,receipt,ask=input):
+    if receipt.exists() or receipt.is_symlink():raise ValueError('Existing trial receipt; restore or inspect it first')
+    if state(data)!=ORIGINAL:raise ValueError('Original archive pair required')
+    # Build privately and compare with the exact independent Windows proof.
+    with tempfile.TemporaryDirectory(prefix='fc4-viewmodel-stage-',dir=data.parent) as tmp:
+        stage=pathlib.Path(tmp)/'staged'
+        args=SimpleNamespace(base=data,graphics=None,weapons=None,blood=None,golden=None,output=stage)
+        report=rebuild.rebuild(rebuild.parse('viewmodel_fov=95'),args)
+        pair=stage/'native'
+        if state(pair)!=TRIAL or report['native']['resources']!=406:
+            raise ValueError('Rebuild differs from independently validated trial pair')
+        print('Verified 406-resource FOV 95-degree trial; no DLSS or menu integration.')
+        if ask('Install experimental archive pair for offline single-player? [y/N] ').strip().lower()!='y':
+            return {'cancelled':True}
+        require_closed()
+        if state(data)!=ORIGINAL:raise ValueError('Original changed before backup')
+        receipt.mkdir(exist_ok=False)
+        for n in NAMES:copy_verified(data/n,backup_path(receipt,n),ORIGINAL[n])
+        meta={'schema':1,'data_dir':str(data),'original':ORIGINAL,'trial':TRIAL}
+        with (receipt/'receipt.json').open('x',encoding='utf-8') as f:
+            json.dump(meta,f,indent=2);f.flush();os.fsync(f.fileno())
+        check_receipt(data,receipt)
+        try:
+            for n in NAMES:replace_one(data,n,pair/n,ORIGINAL[n],TRIAL[n])
+            if state(data)!=TRIAL:raise ValueError('Trial pair verification failed')
+        except BaseException:
+            try:restore_pair(data,receipt)
+            except Exception as exc:print('Automatic recovery incomplete; retain receipt:',receipt,exc,file=sys.stderr)
+            raise
+    return {'installed':True,'requested_degrees':95,'game_effect_verified':False,'backup':str(receipt)}
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('action',choices=('install','restore'));p.add_argument('--data-dir',required=True,type=pathlib.Path)
+    p.add_argument('--confirm-experimental',action='store_true')
+    a=p.parse_args()
+    if sys.platform!='win32' or not a.confirm_experimental:p.error('Windows and --confirm-experimental required')
+    data=a.data_dir.resolve()
+    if data.name.casefold()!='data_win32' or not (data.parent/'bin'/'FarCry4.exe').is_file() or not (data.parent/'bin'/'FC64.dll').is_file():
+        p.error('Invalid Far Cry 4 installation')
+    receipt=data.parent/RECEIPT
+    require_closed()
+    if a.action=='install':result=install(data,receipt)
+    else:
+        check_receipt(data,receipt)
+        if input('Restore exact original archive pair? [y/N] ').strip().lower()!='y':return
+        require_closed()
+        result=restore_pair(data,receipt)
+    print(json.dumps(result,indent=2))
+
+if __name__=='__main__':main()

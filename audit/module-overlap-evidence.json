@@ -772,5 +772,27 @@
     "correction": "Authenticate source archives; verify stored flags/length and exact original bytes, then compare decoded SHA256 with manifest; raw entries hashed without decoding. Regression fixture added. Record cleanup on failure.",
     "end_to_end_passed": false,
     "game_effect_verified": false
+  },
+  "viewmodel_stock_rebuild_game_trial": {
+    "source_commit": "1a53c6b6c89b8d5830580678d6d2c89c13ffe54f",
+    "report": "FC4-viewmodel-rebuild-02.json",
+    "all_verified": true,
+    "requested_degrees": 95,
+    "resources": 406,
+    "unchanged": 166,
+    "compressed": 153,
+    "raw": 13,
+    "targets": 240,
+    "fields": 480,
+    "fixed_targets": 3,
+    "output_aggregate_sha256": "b40f776ba37e9e9ef3dbb0c367924963bc7f17a126969c172cd5ded2cf8731bf",
+    "output_sha256": {
+      "fat": "ed015ba96b1f4aa5641e3deb959aa1988ceecd654a1f89e514221894d57890db",
+      "dat": "ef4412ff0b5ee833fc5fcd3611030d4afc2890371f5c2a78f7f5bc93d54214b3"
+    },
+    "temporary_output_removed": true,
+    "engine_precedence_verified": false,
+    "game_effect_verified": false,
+    "weapon_merge_verified": false
   }
 }

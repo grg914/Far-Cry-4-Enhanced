@@ -15,6 +15,7 @@ PATTERNS = {
     "camera_projection": re.compile(r"camera|projection|pinhole|jitter|fieldofview|fov|viewmatrix|viewangle", re.I),
     "temporal_resources": re.compile(r"motionvector|velocitybuffer|depthbuffer|scenecolor|temporal|antialias|upscal|dlss", re.I),
     "aim_input": re.compile(r"sensitiv|ironsight|aimdown|aiming|zoom|mouse|lookinput|look_input|lookscale|look_scale|inputaxis", re.I),
+    "native_menu_receiver": re.compile(r"scaleform|gfx|flash|movie|dataprovider|dataoptions|pagechange|register.*(menu|ui)|menu|fscommand", re.I),
     "hud_composition": re.compile(r"hud|overlay|uiscale|screenui", re.I),
 }
 def analyze(raw):

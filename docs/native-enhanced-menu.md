@@ -435,3 +435,8 @@ for the output plus the existing inputs. Synthetic tests cover preservation,
 identity mismatch, duplicate records, bounds, corruption and refusal to replace.
 Actual original patch pair could not be read this turn (container ClientError);
 no real archive output or Dunia loading is claimed. Do not install the preview.
+
+
+## Playable trial priority — 2026-12-04
+
+Stock rebuild user 1a53c6b PASS 406 resources, 166 unchanged (153 LZO/13 raw), 240 targets/480 fields, 3 fixed, cleanup, exact FAT/DAT SHA in audit. User prioritizes playable FOV/DLSS in original Options > Enhanced; stop secondary work. Experimental 95-degree stock archive trial with exact pinned output, closed game, backup receipt, per-file atomic replacement and recovery, no DLL/no DLSS/no menu, fixture added not executed. Actual menu receiver, camera safe live context, primary chain/temporal contract remain blockers. FC4Hook trusted native dump if available separate session as name lead, no F8 substitute or co-loaded diagnostics. No hosted CI.
