@@ -205,6 +205,52 @@ class GoldenSelectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):v.edit_fcb(invalid,95,100)
         with self.assertRaises(ValueError):v.edit_fcb(raw,74,100)
         with self.assertRaisesRegex(ValueError,'source hash mismatch'):v.targets(b'wrong',95,lambda p:p)
+    def test_viewmodel_fixed_metadata_contract(self):
+        import xml.etree.ElementTree as ET
+        v=rebuild.view
+        info=ET.Element('Package');options=ET.SubElement(info,'Options')
+        option=ET.SubElement(options,'Option',ID='WpnFOV')
+        for value in v.LEVELS:ET.SubElement(option,'option',value=str(value))
+        replace=ET.Element('PackageReplace');group=ET.SubElement(replace,'Replaces')
+        for n in range(240):
+            r=ET.SubElement(group,'Replace',RequiredFile='entityarchetypeslibrary\\'+str(n)+'.ark.fcb')
+            for i,(a,b) in enumerate(v.PAIRS):
+                o=ET.SubElement(r,'object',hash=f'{a:08X}',name=v.NAMES[i][0])
+                f=ET.SubElement(o,'field',hash=f'{b:08X}',name=v.NAMES[i][1],type='BinHex' if n<3 else 'Float32')
+                f.text=('0000B442','0000C842')[i] if n<3 else '{WpnFOV}'
+                if n<3:f.set('value-Float32',str((90,100)[i]))
+        parse=lambda: v.parse_metadata(ET.tostring(info),ET.tostring(replace),95,lambda p:p)
+        targets=parse()
+        self.assertEqual(sum(x==(90,100) for x in targets.values()),3)
+        self.assertEqual(sum(x==(95,95) for x in targets.values()),237)
+        group[0][0][0].set('value-Float32','95')
+        with self.assertRaisesRegex(ValueError,'Viewmodel value mismatch'):parse()
+    def test_viewmodel_compact_reference_safety(self):
+        import struct
+        v=rebuild.view;u=lambda x:struct.pack('<I',x);f=lambda x:struct.pack('<f',x)
+        a,b=v.PAIRS
+        def obj(name,fields,children=()):
+            return bytes([len(children)])+u(name)+bytes([len(fields)])+b''.join(u(k)+payload for k,payload in fields)+b''.join(children)
+        field=lambda x:bytes([len(x)])+x
+        header=lambda count,fields:b'nbCF\x02\x00\x00\x00'+u(count)+u(fields)
+        near=obj(a[0],[(a[1],field(f(65)))])
+        drive=obj(b[0],[(b[1],field(f(70)))])
+        foreign=obj(5,[(6,field(b'unchanged'))])
+        ref=lambda n:b'\xfe'+u(n)
+        # Object reference to unrelated leaf is safe, exact header retained.
+        raw=header(4,3)+obj(1,[],[near,drive,foreign,ref(3)])
+        out=v.edit_fcb(raw,95,100)
+        self.assertEqual(out,raw.replace(f(65),f(95)).replace(f(70),f(100)))
+        self.assertEqual(v.fcb_layout(out),v.fcb_layout(raw))
+        shared=header(4,3)+obj(1,[],[near,drive,foreign,ref(1)])
+        with self.assertRaisesRegex(ValueError,'shared FOV object'):v.edit_fcb(shared,95,100)
+        # A backward field reference points to the target field length token.
+        # Compute distance from layout of prefix; do not duplicate the target.
+        pref=header(4,3)+obj(1,[],[near,drive,obj(5,[(6,ref(0))])])
+        at=pref.index(f(65))-1;pos=len(pref)-5
+        aliased=pref[:pos]+ref(pos-at)
+        with self.assertRaisesRegex(ValueError,'shared FOV value'):v.edit_fcb(aliased,95,100)
+        with self.assertRaises(ValueError):v.edit_fcb(raw[:-4]+u(999),95,100)
     def test_shared_conflict_domain_and_single_verification(self):
         def pkg(name,offset,data,digest):
             return dict(name=name,eligible=True,offset=offset,size=len(data),
