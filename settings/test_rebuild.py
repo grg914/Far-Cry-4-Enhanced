@@ -10,8 +10,7 @@ class GoldenSelectionTests(unittest.TestCase):
         # Actual archived manifest evidence, not invented fixture IDs.
         names=['DOF Remover FC4.a3']
         self.assertFalse(rebuild.cross_archive_overlap(parse('dof_remover=on'),names)['blocking_candidates'])
-        # Bypass the parser only to inspect raw manifest evidence independently.
-        s={**defaults(),'dof_remover':'on','improved_graphics':'on'}
+        s=parse('dof_remover=on\nimproved_graphics=on')
         report=rebuild.cross_archive_overlap(s,names)
         self.assertFalse(report['semantic_compatibility_verified'])
         self.assertEqual(len(report['blocking_candidates']),1)
@@ -22,11 +21,45 @@ class GoldenSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)/'output'
             args=SimpleNamespace(base='unused',graphics='unused',weapons=None,blood=None,golden='unused',output=out)
-            with patch.object(rebuild.b,'native') as build:
-                with self.assertRaisesRegex(ValueError,'Unresolved cross-archive resource overlap'):
+            with patch.object(rebuild.b,'native',return_value={'dof_merge':{'game_effect_verified':False}}) as build,patch.object(rebuild,'selected_golden',return_value=0) as golden:
+                result=rebuild.rebuild(s,args)
+                self.assertTrue(build.call_args.kwargs['merge_dof'])
+                self.assertEqual(golden.call_args.kwargs['consume'],(rebuild.b.DOF_PACKAGE,))
+                self.assertEqual(result['golden_count'],0)
+                self.assertFalse(result['cross_archive_overlap']['blocking_candidates'])
+                self.assertEqual(len(result['cross_archive_overlap']['resolved_in_staging_only']),1)
+                self.assertFalse(result['cross_archive_overlap']['semantic_compatibility_verified'])
+            self.assertTrue(out.exists())
+            # Any change to the pinned manifest evidence must fail before output.
+            args.output=Path(tmp)/'changed'
+            match['native_sha256']='changed'
+            with patch.object(rebuild,'cross_archive_overlap',return_value=report),patch.object(rebuild.b,'native') as build:
+                with self.assertRaisesRegex(ValueError,'DOF merge evidence mismatch'):
                     rebuild.rebuild(s,args)
                 build.assert_not_called()
-            self.assertFalse(out.exists())
+            self.assertFalse(args.output.exists())
+    def test_pinned_dof_edit_and_consumed_package(self):
+        import re
+        b=rebuild.b
+        raw=('<Profile><Post>'+''.join('<quality id="'+level+'" CinematicDepthOfField="1" GameDepthOfField="1" Other="1"/>' for level in b.DOF_LEVELS)+'</Post></Profile>').encode()
+        expected=raw.replace(b'DepthOfField="1"',b'DepthOfField="0"')
+        offsets=tuple(m.end()-2 for m in re.finditer(rb'DepthOfField="1"',raw))
+        digest=lambda x:hashlib.sha256(x).hexdigest()
+        with patch.object(b,'DOF_GRAPHICS_SHA',digest(raw)),patch.object(b,'DOF_MERGED_SHA',digest(expected)),patch.object(b,'DOF_OFFSETS',offsets):
+            self.assertEqual(b.merge_dof_profile(raw),expected)
+            self.assertEqual(sum(x!=y for x,y in zip(raw,expected)),10)
+            with self.assertRaisesRegex(ValueError,'source hash mismatch'):b.merge_dof_profile(raw+b' ')
+            with patch.object(b,'DOF_MERGED_SHA','wrong'):
+                with self.assertRaisesRegex(ValueError,'verification failed'):b.merge_dof_profile(raw)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);src=root/'golden.bin';src.write_bytes(b'ab');out=root/'out';out.mkdir()
+            packages=[dict(name=b.DOF_PACKAGE,eligible=True,offset=0,size=1,sha256=digest(b'a'),files=[]),
+                      dict(name='other.a3',eligible=True,offset=1,size=1,sha256=digest(b'b'),files=[])]
+            with patch.object(b,'G',{'packages':packages}),patch.object(b,'require') as verify,patch.object(b,'DOF_PACKAGE_SHA',digest(b'a')):
+                self.assertEqual(rebuild.selected_golden(src,[b.DOF_PACKAGE,'other.a3'],out,consume=(b.DOF_PACKAGE,)),1)
+                verify.assert_called_once()
+                self.assertFalse((out/b.DOF_PACKAGE).exists())
+                self.assertEqual((out/'other.a3').read_bytes(),b'b')
     def test_saved_manifest_e3_and_indirect(self):
         s=parse('improved_graphics=on\nweapons=on\ne3_lighting=on\nviewmodel_fov=90\nblood=on')
         report=rebuild.cross_archive_overlap(s,['E3 2014 Lighting.a3','Selectable Viewmodel FOV.a3'])

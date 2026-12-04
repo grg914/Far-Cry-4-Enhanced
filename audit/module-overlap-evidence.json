@@ -17,7 +17,7 @@
     "base_present": false,
     "weapons_delta": false,
     "mapping": "hex_filename_candidate",
-    "decision": "block selected combination in settings/rebuild.py until resolved; no automatic override"
+    "decision": "Exact pinned original evidence now permits one deterministic private staged profile, no separate DOF package. Do not infer in-game archive precedence or effects."
   },
   "e3_shared_texture_hashes": [
     {
@@ -60,5 +60,70 @@
     "Selectable Viewmodel FOV info_replace.xml target mapping unresolved",
     "Blood not inventoried by this cross-archive check",
     "No installer precedence, decoded XML merge, runtime effect, or game performance verified"
-  ]
+  ],
+  "original_source_validation": {
+    "source_commit": "bb13bf9a0dc9916a084e3e67505bbf007c8ebbbb",
+    "archives": {
+      "golden_container_sha256": "09e3d2b527dd42a3c2faf5c7ea50f0be463e215d162b6827b449d2c1b1800d44",
+      "graphics_fat_sha256": "68f329f2343c2e8d710cb9fc77580e71456f84318fcfca6c06803e9ffa30b963",
+      "graphics_dat_sha256": "2de794cadf51747a11010f9a4844c823481a9ed345d85e9f0a0af37f9a906118"
+    },
+    "all_three_full_hashes_match": true,
+    "dof_package": {
+      "offset": 86181071,
+      "size": 4198,
+      "sha256": "bc84e0db7387d73eaaa1d19c700b08102f3aedc615b9e7e780ffc3d7dcf0c39f",
+      "metadata_sha256": "8a83dabbc1f962ec7c27f96e7eec7df13b86fa721cdad9aa4548a3abb35905cf",
+      "declared_target": "__UNKNOWN\\misc\\5C8CCADF9D542A47.Profile.xml",
+      "from_dat_file_empty": true
+    },
+    "graphics_record": {
+      "offset": 41600,
+      "size": 38270,
+      "flags": 0
+    },
+    "xml_comparison": {
+      "nodes_each": 136,
+      "matched_indexed_node_paths": 136,
+      "differing_attributes": 59,
+      "dof_attribute_differences": 8,
+      "other_attribute_differences": 51,
+      "nonwhitespace_element_text_differences": 0,
+      "original_dof_veryhigh_both_fields": "1",
+      "graphics_all_five_levels_both_fields": "1",
+      "original_dof_other_four_levels_both_fields": "0"
+    },
+    "staging_merge": {
+      "sha256": "2e6c7b6440305e0352cf8bf22efc48dd2da2d9540cb25cc603813c97cb13f985",
+      "bytes": 38270,
+      "changed_byte_offsets": [
+        7138,
+        7175,
+        7421,
+        7458,
+        7681,
+        7718,
+        7945,
+        7982,
+        8210,
+        8247
+      ],
+      "changed_byte_count": 10,
+      "fields": [
+        "CinematicDepthOfField",
+        "GameDepthOfField"
+      ],
+      "levels": [
+        "low",
+        "medium",
+        "high",
+        "veryhigh",
+        "ultrahigh"
+      ],
+      "all_other_bytes_identical": true,
+      "independent_xml_semantic_comparison": true,
+      "veryhigh_intentional_correction_beyond_original_package": true,
+      "game_effect_verified": false
+    }
+  }
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline, hash-pinned builder. No network, no subprocess, no game writes."""
 import argparse, hashlib, json, pathlib, struct, shutil, tempfile, contextlib, os
+import xml.etree.ElementTree as ET
 HERE=pathlib.Path(__file__).resolve().parent
 M=json.loads((HERE/'native-manifest.json').read_text()); G=json.loads((HERE/'golden-audit.json').read_text())
 def sha(p):
@@ -21,7 +22,45 @@ def index(p,d):
         result[k]=(x,offset,length)
     return platform,result
 
-def native(base,graphics,weapons,out):
+# Pinned metadata only; the original XML is never distributed. See
+# audit/module-overlap-evidence.json for actual-source verification.
+DOF_PROFILE_KEY='5c8ccadf9d542a47'
+DOF_PACKAGE='DOF Remover FC4.a3'
+DOF_PACKAGE_SHA='bc84e0db7387d73eaaa1d19c700b08102f3aedc615b9e7e780ffc3d7dcf0c39f'
+DOF_RESOURCE_SHA='bf1efc3d69d77a893039371fcb1a2ec7600f330612e5e4cc8b2e8239cd210ae6'
+DOF_GRAPHICS_SHA='0310aa1b04483e884c1695db885f0e9d8d66d68a33d7512ac2b52927fca7b88f'
+DOF_MERGED_SHA='2e6c7b6440305e0352cf8bf22efc48dd2da2d9540cb25cc603813c97cb13f985'
+DOF_OFFSETS=(7138,7175,7421,7458,7681,7718,7945,7982,8210,8247)
+DOF_LEVELS=('low','medium','high','veryhigh','ultrahigh')
+DOF_FIELDS=('CinematicDepthOfField','GameDepthOfField')
+
+def merge_dof_profile(raw):
+    # Exact-version byte patch, never apply guessed offsets to another input.
+    if hashlib.sha256(raw).hexdigest()!=DOF_GRAPHICS_SHA:
+        raise ValueError('DOF profile source hash mismatch')
+    expected=ET.fromstring(raw);post=expected.findall('Post')
+    if expected.tag!='Profile' or len(post)!=1:
+        raise ValueError('DOF profile structure mismatch')
+    qualities=post[0].findall('quality')
+    if tuple(q.get('id') for q in qualities)!=DOF_LEVELS:
+        raise ValueError('DOF quality levels mismatch')
+    for q in qualities:
+        for key in DOF_FIELDS:
+            if q.get(key)!='1':raise ValueError('DOF source field mismatch')
+            q.set(key,'0')
+    if len(DOF_OFFSETS)!=len(DOF_LEVELS)*len(DOF_FIELDS) or len(set(DOF_OFFSETS))!=len(DOF_OFFSETS):
+        raise ValueError('DOF edit map mismatch')
+    result=bytearray(raw)
+    for offset in DOF_OFFSETS:
+        if not 0<=offset<len(raw) or raw[offset]!=ord('1'):
+            raise ValueError('DOF source byte mismatch')
+        result[offset]=ord('0')
+    result=bytes(result)
+    if hashlib.sha256(result).hexdigest()!=DOF_MERGED_SHA or ET.tostring(ET.fromstring(result))!=ET.tostring(expected):
+        raise ValueError('DOF merged profile verification failed')
+    return result
+
+def native(base,graphics,weapons,out,*,merge_dof=False):
     sources={'base':pair(base,'base')}
     if graphics:sources['graphics']=pair(graphics,'graphics')
     if weapons:sources['weapons']=pair(weapons,'weapons')
@@ -32,12 +71,21 @@ def native(base,graphics,weapons,out):
         for h in M['delta'][k]:
             if h in chosen and chosen[h]!='base' and M['entries'][chosen[h]][h]!=M['entries'][k][h]:raise ValueError('Conflit '+h)
             chosen[h]=k
+    override=None
+    if merge_dof:
+        if chosen.get(DOF_PROFILE_KEY)!='graphics':raise ValueError('DOF merge requires pinned graphics profile')
+        x,offset,length=indexes['graphics'][1][DOF_PROFILE_KEY]
+        if x!=0 or length!=38270:raise ValueError('DOF profile record metadata mismatch')
+        with sources['graphics'][1].open('rb') as f:
+            f.seek(offset);override=merge_dof_profile(f.read(length))
     out.mkdir(); entries=[]
     with contextlib.ExitStack() as stack:
         files={k:stack.enter_context(p[1].open('rb')) for k,p in sources.items()}
         dest=stack.enter_context((out/'patch_hd.dat').open('xb'))
         for h,k in sorted(chosen.items()):
             x,offset,length=indexes[k][1][h]; f=files[k];f.seek(offset);new=dest.tell();remaining=length
+            if override is not None and h==DOF_PROFILE_KEY:
+                dest.write(override);remaining=0
             while remaining:
                 b=f.read(min(remaining,1024*1024))
                 if not b:raise EOFError(h)
@@ -53,11 +101,17 @@ def native(base,graphics,weapons,out):
             x,o,n=indexes[k][1][h];xx,oo,nn=check[h]
             if (x,n)!=(xx,nn):raise ValueError('Metadata mismatch '+h)
             fs[k].seek(o);dest.seek(oo)
+            if override is not None and h==DOF_PROFILE_KEY:
+                if dest.read(n)!=override:raise ValueError('DOF merged output mismatch')
+                continue
             while n:
                 c=min(n,1024*1024)
                 if fs[k].read(c)!=dest.read(c):raise ValueError('Payload mismatch '+h)
                 n-=c
-    return {'resources':len(chosen),'sha256':{x:sha(out/('patch_hd.'+x)) for x in ('fat','dat')},'modules':list(sources)}
+    report={'resources':len(chosen),'sha256':{x:sha(out/('patch_hd.'+x)) for x in ('fat','dat')},'modules':list(sources)}
+    if override is not None:
+        report['dof_merge']={'key':DOF_PROFILE_KEY,'sha256':hashlib.sha256(override).hexdigest(),'changed_bytes':len(DOF_OFFSETS),'levels':list(DOF_LEVELS),'fields':list(DOF_FIELDS),'game_effect_verified':False}
+    return report
 
 def golden(src,out):
     require(src,M['golden']); items=[x for x in G['packages'] if x['eligible']]

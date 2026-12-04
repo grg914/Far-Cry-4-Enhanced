@@ -46,10 +46,13 @@ def cross_archive_overlap(s,names):
             'blood_not_inspected':s['blood']=='on','engine_precedence_verified':False,
             'semantic_compatibility_verified':False,
             'blocking_candidates':[m for m in matches if m['unresolved_selected_overlap']]}
-def selected_golden(src,names,out):
+def selected_golden(src,names,out,*,consume=()):
     # One shared conflict domain and one source verification for all selections.
     b.require(src,b.M['golden']); lookup={p['name']:p for p in b.G['packages']}; paths={}; count=0
     selected=[]
+    consume=set(consume)
+    if consume not in (set(),{b.DOF_PACKAGE}) or not consume.issubset(names):
+        raise ValueError('invalid consumed package selection')
     for name in names:
         p=lookup[name]
         if not p['eligible'] or pathlib.Path(name).name!=name: raise ValueError('unapproved package')
@@ -64,7 +67,11 @@ def selected_golden(src,names,out):
         for name in selected:
             p=lookup[name]
             f.seek(p['offset']);data=f.read(p['size'])
-            if hashlib.sha256(data).hexdigest()!=p['sha256']:raise ValueError('package hash mismatch')
+            digest=hashlib.sha256(data).hexdigest()
+            if digest!=p['sha256']:raise ValueError('package hash mismatch')
+            if name in consume:
+                if digest!=b.DOF_PACKAGE_SHA:raise ValueError('DOF package source hash mismatch')
+                continue # Its intended DOF fields are merged into the single native profile.
             with (out/name).open('xb') as dest:dest.write(data)
             count+=1
     return count
@@ -78,17 +85,31 @@ def rebuild(s,a):
     names=list(p['golden_packages'])
     if s['viewmodel_fov']!='preserve':names.append('Selectable Viewmodel FOV.a3')
     overlap=cross_archive_overlap(s,names)
-    if overlap['blocking_candidates']:
-        details='; '.join(f"{m['package']} / {m['native_source']} / {m['key']}" for m in overlap['blocking_candidates'])
+    merge=p['dof_profile_merge']['requested']
+    blockers=overlap['blocking_candidates']
+    if merge:
+        # Consume exactly one source-pinned collision; all other collisions fail.
+        expected={'package':b.DOF_PACKAGE,'key':b.DOF_PROFILE_KEY,'mapping':'hex_filename_candidate',
+                  'native_source':'graphics','package_sha256':b.DOF_RESOURCE_SHA,'native_sha256':b.DOF_GRAPHICS_SHA}
+        matches=[m for m in blockers if all(m.get(k)==v for k,v in expected.items())]
+        if len(matches)!=1:raise ValueError('DOF merge evidence mismatch')
+        blockers=[m for m in blockers if m is not matches[0]]
+    if blockers:
+        details='; '.join(f"{m['package']} / {m['native_source']} / {m['key']}" for m in blockers)
         raise ValueError('Unresolved cross-archive resource overlap: '+details+
                          '; resolve the resource merge before combining these options')
     out.parent.mkdir(parents=True,exist_ok=True);tmp=pathlib.Path(tempfile.mkdtemp(prefix='.fc4-native-',dir=out.parent))
     try:
-        report={'native':b.native(a.base,a.graphics if s['improved_graphics']=='on' else None,a.weapons if s['weapons']=='on' else None,tmp/'native'),
+        report={'native':b.native(a.base,a.graphics if s['improved_graphics']=='on' else None,a.weapons if s['weapons']=='on' else None,tmp/'native',**({'merge_dof':True} if merge else {})),
                 'cross_archive_overlap':overlap,'warning':'Manifest correlation only; unmapped/indirect resources, engine precedence and functional conflicts remain unverified. No installation performed.'}
         if p['golden_packages'] or s['blood']=='on' or s['viewmodel_fov']!='preserve':
             dest=tmp/'packages';dest.mkdir()
-            if names:report['golden_count']=selected_golden(pathlib.Path(a.golden),names,dest)
+            if names:report['golden_count']=selected_golden(pathlib.Path(a.golden),names,dest,**({'consume':(b.DOF_PACKAGE,)} if merge else {}))
+            if merge:
+                report['cross_archive_overlap']['resolved_in_staging_only']=matches
+                report['cross_archive_overlap']['blocking_candidates']=blockers
+                report['dof_package_consumed']=b.DOF_PACKAGE
+                report['dof_merge_note']='Only both DOF fields across five levels; veryhigh corrected beyond the original package. Other graphics bytes preserved. Game effect and archive precedence unverified.'
             if s['viewmodel_fov']!='preserve':
                 report['viewmodel']={'package':'Selectable Viewmodel FOV.a3','option_id':'WpnFOV','requested_value':s['viewmodel_fov'],'applied':False,'instruction':'Select this option in a compatible Mod Installer. Check conflicts with weapon archive modifications first.'}
             if s['blood']=='on':

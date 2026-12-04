@@ -40,11 +40,6 @@ def validate_settings(s):
         if result['alpha_to_coverage'] in ('1','2'):raise ValueError('DLSS/DLAA cannot request forced AlphaToCoverage before foliage coverage is validated')
     if result['reflex']!='off' and result['gpu_buffered_frames']!='preserve':
         raise ValueError('Preserve GPU queue settings when requesting Reflex')
-    # Quarantine the saved cross-archive candidate before any staging or profile
-    # transaction. This is a project safety policy, not a proven engine conflict.
-    # Rebuild retains its independent manifest-based guard for other candidates.
-    if result['dof_remover']=='on' and result['improved_graphics']=='on':
-        raise ValueError('Unresolved cross-archive resource overlap: DOF Remover / Improved Graphics / 5c8ccadf9d542a47')
     return result
 
 # Parent conditions affect the requested configuration only. They do not
@@ -115,6 +110,7 @@ def plan(s):
         'input':{'ads_multiplier_request':s['ads_scale_pct']/100 if s['ads_mode']=='custom' else None,'engine_application_verified':False},
         'native_builder_flags': [v for k,v in [('improved_graphics','--graphics'),('weapons','--weapons'),('blood','--blood')] if s[k]=='on'],
         'golden_packages':[v for k,v in [('e3_lighting','E3 2014 Lighting.a3'),('vibrant_water','vibrantwater.a3'),('dof_remover','DOF Remover FC4.a3')] if s[k]=='on'],
+        'dof_profile_merge':{'requested':s['dof_remover']=='on' and s['improved_graphics']=='on','strategy':'pinned_graphics_profile_two_dof_fields_all_five_levels','game_effect_verified':False},
         'notes':'Archive modules require rebuild, conflict validation and restart. No automatic installation. DLSS/HDR/Reflex remain disabled; FPS is opt-in at diagnostic launch only.'}
 
 ULTRA_FIELDS=('GeometryQuality','TerrainQuality','VegetationQuality','WaterQuality','EnvironmentQuality','PostFxQuality')

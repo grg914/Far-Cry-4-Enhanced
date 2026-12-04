@@ -32,21 +32,15 @@ class Tests(unittest.TestCase):
   self.assertEqual(transform_profile(s,raw)[0],raw)
   with self.assertRaisesRegex(ValueError,'dof_remover'):prepare(parse('dof_remover=on'),raw)
   with self.assertRaises(ValueError):parse('dof_remover=custom')
- def test_cross_archive_quarantine(self):
-  from stage import transform_profile
+ def test_dof_profile_merge_plan(self):
   from apply_profile import prepare
   raw=b'<GamerProfile><RenderProfile><CustomQuality><quality/></CustomQuality></RenderProfile></GamerProfile>'
-  self.assertEqual(parse('dof_remover=on')['dof_remover'],'on')
-  self.assertEqual(parse('improved_graphics=on')['improved_graphics'],'on')
-  for text in ('dof_remover=on\nimproved_graphics=on','improved_graphics=on\ndof_remover=on'):
-   with self.assertRaisesRegex(ValueError,'5c8ccadf9d542a47'):parse(text)
-  s={**defaults(),'dof_remover':'on','improved_graphics':'on'}
-  with tempfile.TemporaryDirectory() as t:
-   root=pathlib.Path(t);profile=root/'original.xml';profile.write_bytes(raw)
-   for call in (lambda:plan(s),lambda:transform_profile(s,raw),lambda:prepare(s,raw),lambda:stage(s,profile,root/'out')):
-    with self.assertRaisesRegex(ValueError,'5c8ccadf9d542a47'):call()
-   self.assertFalse((root/'out').exists())
-   self.assertEqual(profile.read_bytes(),raw)
+  self.assertFalse(plan(parse('dof_remover=on'))['dof_profile_merge']['requested'])
+  self.assertFalse(plan(parse('improved_graphics=on'))['dof_profile_merge']['requested'])
+  s=parse('dof_remover=on\nimproved_graphics=on')
+  self.assertTrue(plan(s)['dof_profile_merge']['requested'])
+  self.assertFalse(plan(s)['dof_profile_merge']['game_effect_verified'])
+  with self.assertRaisesRegex(ValueError,'dof_remover'):prepare(s,raw)
  def test_overlay_reflex(self):
   p=plan(parse('fps_overlay=on\nreflex=on_boost'))
   self.assertEqual(p['diagnostic_launch_args'],['--fps'])
