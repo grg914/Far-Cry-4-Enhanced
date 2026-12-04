@@ -12,7 +12,7 @@ class StartupTrace {
     bool tried_{};
     std::atomic<unsigned long> seen_{0};
 public:
-    void event(const wchar_t* suffix,unsigned id,const char* label,HRESULT value=S_OK) noexcept {
+    void event(const wchar_t* suffix,unsigned id,const char* label,HRESULT value=S_OK,bool withProcessIdentity=false) noexcept {
         if(id>=32)return;
         const unsigned long bit=1ul<<id;
         // Once reserved, no subsequent caller takes the file lock.
@@ -32,8 +32,14 @@ public:
             }
             if(file_!=INVALID_HANDLE_VALUE){
                 char line[192]{};
-                const int n=std::snprintf(line,sizeof(line),"%s pid=%lu tid=%lu value=0x%08lx\n",
-                    label,GetCurrentProcessId(),GetCurrentThreadId(),static_cast<unsigned long>(value));
+                FILETIME created{},exited{},kernel{},user{};
+                const bool identified=withProcessIdentity&&GetProcessTimes(GetCurrentProcess(),&created,&exited,&kernel,&user);
+                const auto ticks=(static_cast<unsigned long long>(created.dwHighDateTime)<<32)|created.dwLowDateTime;
+                const int n=identified?
+                    std::snprintf(line,sizeof(line),"%s pid=%lu tid=%lu value=0x%08lx created=0x%016llx\n",
+                        label,GetCurrentProcessId(),GetCurrentThreadId(),static_cast<unsigned long>(value),ticks):
+                    std::snprintf(line,sizeof(line),"%s pid=%lu tid=%lu value=0x%08lx\n",
+                        label,GetCurrentProcessId(),GetCurrentThreadId(),static_cast<unsigned long>(value));
                 if(n>0&&n<static_cast<int>(sizeof(line))){
                     DWORD written=0;WriteFile(file_,line,static_cast<DWORD>(n),&written,nullptr);
                 }

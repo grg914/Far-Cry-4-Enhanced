@@ -21,6 +21,33 @@ class TestSession(unittest.TestCase):
         (self.kit/"manifest.json").write_text(json.dumps({"schema":1,"diagnostic_only":True,"files":hashes}))
     def install(self):
         return install(self.bin,self.kit,lambda _:{"static_checks_pass":True})
+    def test_guard_crash_identity(self):
+        from diagnostic_session import guard_identity
+        p=self.bin/"capture.guard.log"
+        p.write_text("game_build_verified pid=42 tid=12 value=0x00000000\n")
+        self.assertIsNone(guard_identity(p))
+        p.write_text("game_build_verified pid=42 tid=12 value=0x00000000 created=0x0000000000001234\n")
+        self.assertEqual(guard_identity(p),(42,0x1234))
+        p.write_text(p.read_text().replace("game_build_verified","game_build_dll_rejected"))
+        self.assertIsNone(guard_identity(p))
+    def test_application_error_exact_process_lifetime(self):
+        from diagnostic_session import match_application_error
+        exe=r"C:\Game\Far Cry 4\bin\FarCry4.exe"
+        event=f"""<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+        <System><Provider Name="Application Error"/><EventID>1000</EventID><Level>2</Level><EventRecordID>123</EventRecordID></System>
+        <EventData><Data Name="AppName">FarCry4.exe</Data><Data Name="AppPath">{exe}</Data>
+        <Data Name="ProcessId">0x2a</Data><Data Name="ProcessCreationTime">0x1234</Data>
+        <Data Name="ExceptionCode">c0000005</Data></EventData></Event>"""
+        def match(s,identity=(42,0x1234),path=exe):
+            return match_application_error(("<Events>"+s+"</Events>").encode(),identity,path)
+        self.assertEqual(match(event),{"event_id":1000,"event_record_id":123,"exception_code":"0xc0000005"})
+        self.assertIsNone(match(event,(42,0x1235)))
+        self.assertIsNone(match(event,(43,0x1234)))
+        self.assertIsNone(match(event,path=r"D:\Other\FarCry4.exe"))
+        self.assertIsNone(match(event.replace("Application Error","Windows Error Reporting")))
+        self.assertIsNone(match(event.replace("<Level>2</Level>","<Level>4</Level>")))
+        self.assertIsNone(match(event+event))
+        self.assertIsNone(match(""))
     def test_startup_identity_environment(self):
         env={"FC4_ENHANCED_STARTUP_IDENTITY":"1","FC4_ENHANCED_FPS":"2","FC4_ENHANCED_DISCOVERY_TRACE":"1"}
         self.assertNotIn("FC4_ENHANCED_STARTUP_IDENTITY",focused_environment(env.copy()))

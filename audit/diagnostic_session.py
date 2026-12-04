@@ -8,6 +8,9 @@ import subprocess
 import sys
 import uuid
 import time
+import ntpath
+import re
+import xml.etree.ElementTree as ET
 from game_preflight import inventory, read_txaa_coverage, read_txaa_stack, read_startup_rvas, summarize_txaa_coverage, read_txaa_views, summarize_txaa_views
 
 NAMES = ("FC4Enhanced.dll", "FC4D3D11Bridge.dll", "d3d11.dll")
@@ -106,6 +109,72 @@ def trace_paths(output):
 def summary_for(output):
     return output.with_name(output.name+".session-summary.json")
 
+# Windows Application Error 1000: positive evidence only. Do not infer
+# normal exit, pre-stable failure, crash cause or a consecutive crash count.
+_EVENT_NS="{http://schemas.microsoft.com/win/2004/08/events/event}"
+def guard_identity(path):
+    if not path.is_file() or path.is_symlink() or path.stat().st_size>1024:
+        return None
+    line=path.read_text(encoding="ascii").strip()
+    m=re.fullmatch(r"game_build_verified pid=([0-9]{1,10}) tid=[0-9]{1,10} value=0x00000000 created=0x([0-9a-fA-F]{16})",line)
+    if not m:return None
+    pid,ticks=int(m[1]),int(m[2],16)
+    return (pid,ticks) if 0<pid<=0xffffffff and ticks else None
+
+def match_application_error(raw,identity,exe):
+    if not identity or len(raw)>4*1024*1024:return None
+    root=ET.fromstring(raw)
+    if root.tag!="Events":return None
+    expected=ntpath.normcase(ntpath.normpath(str(exe)))
+    matches=[]
+    ns=_EVENT_NS
+    for event in root.findall(ns+"Event"):
+        system=event.find(ns+"System")
+        data=event.find(ns+"EventData")
+        if system is None or data is None:continue
+        provider=system.find(ns+"Provider")
+        if provider is None or provider.get("Name")!="Application Error" or system.findtext(ns+"EventID")!="1000" or system.findtext(ns+"Level")!="2":continue
+        fields={}
+        for item in data.findall(ns+"Data"):
+            name=item.get("Name")
+            if name in fields:break
+            fields[name]=item.text or ""
+        else:
+            pid=fields.get("ProcessId","");created=fields.get("ProcessCreationTime","")
+            code=fields.get("ExceptionCode","").lower()
+            if not re.fullmatch(r"0[xX][0-9a-fA-F]{1,8}",pid) or not re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}",created):continue
+            if (int(pid,16),int(created,16))!=identity:continue
+            if fields.get("AppName","").casefold()!="farcry4.exe" or ntpath.normcase(ntpath.normpath(fields.get("AppPath","")))!=expected:continue
+            if not re.fullmatch(r"(?:0x)?[0-9a-f]{8}",code):continue
+            record=system.findtext(ns+"EventRecordID","")
+            if not re.fullmatch(r"[1-9][0-9]{0,19}",record):continue
+            matches.append({"event_id":1000,"event_record_id":int(record),"exception_code":"0x"+code.removeprefix("0x")})
+    return matches[0] if len(matches)==1 else None
+
+def collect_crash_evidence(folder,output):
+    evidence={"status":"unclassified","startup_failure_count_allowed":False}
+    try:
+        identity=guard_identity(output.with_name(output.name+".guard.log"))
+        if identity is None or os.name!="nt":return evidence
+        # Read only, bounded recent events. No dumps, no event log changes,
+        # no raw XML or paths in the exported session summary.
+        root=os.environ.get("SystemRoot","")
+        if not ntpath.isabs(root):return evidence
+        command=Path(root)/"System32"/"wevtutil.exe"
+        query="*[System[Provider[@Name='Application Error'] and EventID=1000 and TimeCreated[timediff(@SystemTime) <= 86400000]]]"
+        result=subprocess.run([str(command),"qe","Application","/q:"+query,
+                               "/rd:true","/c:256","/f:xml","/e:Events","/uni:true"],
+                              capture_output=True,check=True,timeout=15)
+        if result.stderr:return evidence
+        raw=result.stdout
+        if raw.startswith((b"\xff\xfe",b"\xfe\xff")):raw=raw.decode("utf-16").encode("utf-8")
+        elif raw.startswith(b"<\x00"):raw=raw.decode("utf-16-le").encode("utf-8")
+        hit=match_application_error(raw,identity,folder/"FarCry4.exe")
+        if hit:evidence.update(status="matched_application_error",**hit)
+    except (OSError,ValueError,UnicodeError,ET.ParseError,subprocess.SubprocessError):
+        pass
+    return evidence
+
 def write_startup_summary(folder,output,result):
     """Metadata only; no profile contents, absolute paths or crash inference."""
     names=matching_names(folder)
@@ -119,6 +188,10 @@ def write_startup_summary(folder,output,result):
              "logs":[p.name for p in trace_paths(output) if p.is_file() and not p.is_symlink()]}
     if remaining and summary["cleanup"]=="complete":summary["cleanup"]="partial"
     if result.get("interrupted"):summary["interrupted"]=True
+    if summary["log_inventory_final"] and summary["cleanup"]=="complete":
+        evidence=collect_crash_evidence(folder,output)
+        summary["crash_evidence"]=evidence
+        summary["actual_game_exit_classified"]=evidence["status"]=="matched_application_error"
     summary["txaa_marker_requested"]=result.get("txaa_marker_requested",False)
     coverage=output.with_name(output.name+".txaa-coverage.csv")
     stack=output.with_name(output.name+".txaa-stack.csv")

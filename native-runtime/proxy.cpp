@@ -24,7 +24,7 @@ BOOL CALLBACK configure(PINIT_ONCE,PVOID,PVOID*) noexcept {
     const auto result=fc4native::checkGameBuild();
     const auto label=fc4native::buildCheckLabel(result);
     static fc4native::StartupTrace guardTrace;
-    guardTrace.event(L".guard.log",0,label,result==fc4native::BuildCheck::verified?S_OK:E_ACCESSDENIED);
+    guardTrace.event(L".guard.log",0,label,result==fc4native::BuildCheck::verified?S_OK:E_ACCESSDENIED,true);
     OutputDebugStringA(label);
     // INIT_ONCE caches the decision even on rejection. Never arm later.
     if(result!=fc4native::BuildCheck::verified)return TRUE;
