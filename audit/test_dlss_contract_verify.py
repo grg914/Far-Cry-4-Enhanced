@@ -36,11 +36,17 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(r['scoped_findings']['ci260_follow_coverage_complete']['status'],'violated')
         self.assertEqual(r['scoped_findings']['ci260_matching_bind_observed']['status'],'violated')
         self.assertEqual(r['scoped_findings']['ci260_matching_bind_observed']['examined_binds'],122640)
+        self.assertEqual(r['scoped_findings']['ci262_marker_coverage']['status'],'proven')
+        self.assertEqual(r['scoped_findings']['ci262_marker_coverage']['examined_binds'],4402)
+        self.assertEqual(r['scoped_findings']['ci262_txaa_draw_stack']['status'],'proven')
+        self.assertEqual(r['scoped_findings']['ci262_txaa_draw_stack']['samples'],8)
+        self.assertEqual(r['scoped_findings']['ci262_txaa_draw_stack']['distinct_stacks'],1)
+        self.assertEqual(r['scoped_findings']['ci262_txaa_draw_stack']['txaa_return_rva'],0x3aaf)
         self.assertFalse(r['activation_allowed'])
     def test_missing_sources(self):
         with tempfile.TemporaryDirectory() as d:
             r=review(pathlib.Path(d))
-            self.assertEqual(len(r['source_errors']),16)
+            self.assertEqual(len(r['source_errors']),17)
             self.assertTrue(all(v['status']=='unknown' for v in r['rules'].values()))
             self.assertFalse(r['activation_allowed'])
     def test_all_three_statuses_for_each_rule(self):

@@ -1,0 +1,737 @@
+{
+  "schema": 1,
+  "source": "User supplied FC4-Provenance-262-20261204-064558.zip; all eight files inspected directly; original game binaries not independently inspected",
+  "archive_bytes": 3460,
+  "archive_sha256": "643eca9795b3362d10f7ac611c1cc6bcf5b9af2ddeb7ea7c7a9def5dbbcca076",
+  "source_commit": "9db25221caed1925250000cf4d1d7151f58ad5e1",
+  "ci": 262,
+  "files": [
+    {
+      "name": "capture.json.bridge.log",
+      "bytes": 524,
+      "sha256": "467a18a36c527cf5a9833d64268535bcba78aa555627ed870209f42c88d36693"
+    },
+    {
+      "name": "capture.json.guard.log",
+      "bytes": 55,
+      "sha256": "45678177bbdfe1053ed06d46b375147457e595dbff70e5e9c54a730b6ee0a9e8"
+    },
+    {
+      "name": "capture.json.hooks.log",
+      "bytes": 734,
+      "sha256": "cfb66b8c7430fea5c16ede6573d95cdc938c49f13fdda3e72a02ae38e5b430a8"
+    },
+    {
+      "name": "capture.json.session-summary.json",
+      "bytes": 2818,
+      "sha256": "d8a0b677fca2933235878d9e938b3e25ce28e74e82e97ddac975d2d7f460dc62"
+    },
+    {
+      "name": "capture.json.startup.csv",
+      "bytes": 2438,
+      "sha256": "8a71ed687d4b6efeb20c9ec365d0bcb795921fc986c0177246290bc036643545"
+    },
+    {
+      "name": "capture.json.txaa-coverage.csv",
+      "bytes": 711,
+      "sha256": "b9a680775c425c3460ac27ac7bb8ecbf1626d746554c27d387e0787b9e69313a"
+    },
+    {
+      "name": "capture.json.txaa-gameplay.start",
+      "bytes": 30,
+      "sha256": "8036533f56ae7c8ee501d45165a7ed19431798fe8e3574c2030a2792af8a48e1"
+    },
+    {
+      "name": "capture.json.txaa-stack.csv",
+      "bytes": 3444,
+      "sha256": "fbb37ab6dedba1338ce7434089185225bfb0591b98e76f7b5f126f2259b2f776"
+    }
+  ],
+  "requested_aa": "TXAA x2 (requested protocol)",
+  "actual_aa_mode_verified": false,
+  "guard_verified_reported": true,
+  "txaa_provenance_ready_reported": true,
+  "draw_hooks_ready_reported": true,
+  "cleanup": "complete",
+  "temporary_files_absent": true,
+  "log_inventory_final": true,
+  "initial_process_exit": 0,
+  "actual_game_exit_classified": false,
+  "txaa_marker_requested": true,
+  "user_marker_observed": true,
+  "all_logs_same_process": true,
+  "stack_and_coverage_same_render_thread": true,
+  "startup_events": 38,
+  "device_ids_observed": 12,
+  "selected_chain": 1,
+  "selected_seq": 17,
+  "followed_chain": 3,
+  "followed_seq": 36,
+  "observed_chain_follow_events": 1,
+  "chain_present_success": [
+    {
+      "chain": 1,
+      "seq": 16
+    },
+    {
+      "chain": 2,
+      "seq": 32
+    },
+    {
+      "chain": 3,
+      "seq": 35
+    }
+  ],
+  "chain_device_window_pairs": 1,
+  "normal_present_return_rva": 1665935,
+  "extent": [
+    3840,
+    2160
+  ],
+  "coverage": [
+    {
+      "present": 1,
+      "chain_changes": 1,
+      "shader_creations": 1467,
+      "known_txaa_creations": 12,
+      "registry_dropped": 0,
+      "selected_binds": 768219,
+      "other_binds": 0,
+      "selected_draws": 1502120,
+      "other_draws": 0,
+      "examined_binds": 0,
+      "matched_binds": 0,
+      "checked_draws": 0,
+      "mismatched_draws": 0,
+      "stack_attempts": 0,
+      "bind_budget_exhausted": 0,
+      "context_conflict": 0,
+      "present_scope": "user_marker_chain_epoch"
+    },
+    {
+      "present": 30,
+      "chain_changes": 1,
+      "shader_creations": 1467,
+      "known_txaa_creations": 12,
+      "registry_dropped": 0,
+      "selected_binds": 784071,
+      "other_binds": 0,
+      "selected_draws": 1549437,
+      "other_draws": 0,
+      "examined_binds": 4402,
+      "matched_binds": 8,
+      "checked_draws": 8,
+      "mismatched_draws": 0,
+      "stack_attempts": 8,
+      "bind_budget_exhausted": 0,
+      "context_conflict": 0,
+      "present_scope": "user_marker_chain_epoch"
+    },
+    {
+      "present": 120,
+      "chain_changes": 1,
+      "shader_creations": 1467,
+      "known_txaa_creations": 12,
+      "registry_dropped": 0,
+      "selected_binds": 832929,
+      "other_binds": 0,
+      "selected_draws": 1693533,
+      "other_draws": 0,
+      "examined_binds": 4402,
+      "matched_binds": 8,
+      "checked_draws": 8,
+      "mismatched_draws": 0,
+      "stack_attempts": 8,
+      "bind_budget_exhausted": 0,
+      "context_conflict": 0,
+      "present_scope": "user_marker_chain_epoch"
+    },
+    {
+      "present": 600,
+      "chain_changes": 1,
+      "shader_creations": 1469,
+      "known_txaa_creations": 12,
+      "registry_dropped": 0,
+      "selected_binds": 1151423,
+      "other_binds": 0,
+      "selected_draws": 2625862,
+      "other_draws": 0,
+      "examined_binds": 4402,
+      "matched_binds": 8,
+      "checked_draws": 8,
+      "mismatched_draws": 0,
+      "stack_attempts": 8,
+      "bind_budget_exhausted": 0,
+      "context_conflict": 0,
+      "present_scope": "user_marker_chain_epoch"
+    },
+    {
+      "present": 1800,
+      "chain_changes": 1,
+      "shader_creations": 1471,
+      "known_txaa_creations": 12,
+      "registry_dropped": 0,
+      "selected_binds": 1727820,
+      "other_binds": 0,
+      "selected_draws": 4503886,
+      "other_draws": 0,
+      "examined_binds": 4402,
+      "matched_binds": 8,
+      "checked_draws": 8,
+      "mismatched_draws": 0,
+      "stack_attempts": 8,
+      "bind_budget_exhausted": 0,
+      "context_conflict": 0,
+      "present_scope": "user_marker_chain_epoch"
+    },
+    {
+      "present": 3600,
+      "chain_changes": 1,
+      "shader_creations": 1481,
+      "known_txaa_creations": 12,
+      "registry_dropped": 0,
+      "selected_binds": 2520553,
+      "other_binds": 0,
+      "selected_draws": 7191640,
+      "other_draws": 0,
+      "examined_binds": 4402,
+      "matched_binds": 8,
+      "checked_draws": 8,
+      "mismatched_draws": 0,
+      "stack_attempts": 8,
+      "bind_budget_exhausted": 0,
+      "context_conflict": 0,
+      "present_scope": "user_marker_chain_epoch"
+    },
+    {
+      "present": 7200,
+      "chain_changes": 1,
+      "shader_creations": 1488,
+      "known_txaa_creations": 12,
+      "registry_dropped": 0,
+      "selected_binds": 3979490,
+      "other_binds": 0,
+      "selected_draws": 12350187,
+      "other_draws": 0,
+      "examined_binds": 4402,
+      "matched_binds": 8,
+      "checked_draws": 8,
+      "mismatched_draws": 0,
+      "stack_attempts": 8,
+      "bind_budget_exhausted": 0,
+      "context_conflict": 0,
+      "present_scope": "user_marker_chain_epoch"
+    }
+  ],
+  "txaa_stack_rows": 88,
+  "stack_samples": [
+    {
+      "sample": 1,
+      "mode": 0,
+      "ordinal": 1616507,
+      "frames": [
+        {
+          "depth": 3,
+          "module": "txaa",
+          "return_rva": 15023
+        },
+        {
+          "depth": 4,
+          "module": "fc64",
+          "return_rva": 3176587
+        },
+        {
+          "depth": 5,
+          "module": "fc64",
+          "return_rva": 2903398
+        },
+        {
+          "depth": 6,
+          "module": "fc64",
+          "return_rva": 2903994
+        },
+        {
+          "depth": 7,
+          "module": "fc64",
+          "return_rva": 2905389
+        },
+        {
+          "depth": 8,
+          "module": "fc64",
+          "return_rva": 3180300
+        },
+        {
+          "depth": 9,
+          "module": "fc64",
+          "return_rva": 3228534
+        },
+        {
+          "depth": 10,
+          "module": "fc64",
+          "return_rva": 31174251
+        },
+        {
+          "depth": 11,
+          "module": "fc64",
+          "return_rva": 31194574
+        },
+        {
+          "depth": 12,
+          "module": "fc64",
+          "return_rva": 31248627
+        },
+        {
+          "depth": 13,
+          "module": "fc64",
+          "return_rva": 31249297
+        }
+      ]
+    },
+    {
+      "sample": 2,
+      "mode": 0,
+      "ordinal": 1618181,
+      "frames": [
+        {
+          "depth": 3,
+          "module": "txaa",
+          "return_rva": 15023
+        },
+        {
+          "depth": 4,
+          "module": "fc64",
+          "return_rva": 3176587
+        },
+        {
+          "depth": 5,
+          "module": "fc64",
+          "return_rva": 2903398
+        },
+        {
+          "depth": 6,
+          "module": "fc64",
+          "return_rva": 2903994
+        },
+        {
+          "depth": 7,
+          "module": "fc64",
+          "return_rva": 2905389
+        },
+        {
+          "depth": 8,
+          "module": "fc64",
+          "return_rva": 3180300
+        },
+        {
+          "depth": 9,
+          "module": "fc64",
+          "return_rva": 3228534
+        },
+        {
+          "depth": 10,
+          "module": "fc64",
+          "return_rva": 31174251
+        },
+        {
+          "depth": 11,
+          "module": "fc64",
+          "return_rva": 31194574
+        },
+        {
+          "depth": 12,
+          "module": "fc64",
+          "return_rva": 31248627
+        },
+        {
+          "depth": 13,
+          "module": "fc64",
+          "return_rva": 31249297
+        }
+      ]
+    },
+    {
+      "sample": 3,
+      "mode": 0,
+      "ordinal": 1619858,
+      "frames": [
+        {
+          "depth": 3,
+          "module": "txaa",
+          "return_rva": 15023
+        },
+        {
+          "depth": 4,
+          "module": "fc64",
+          "return_rva": 3176587
+        },
+        {
+          "depth": 5,
+          "module": "fc64",
+          "return_rva": 2903398
+        },
+        {
+          "depth": 6,
+          "module": "fc64",
+          "return_rva": 2903994
+        },
+        {
+          "depth": 7,
+          "module": "fc64",
+          "return_rva": 2905389
+        },
+        {
+          "depth": 8,
+          "module": "fc64",
+          "return_rva": 3180300
+        },
+        {
+          "depth": 9,
+          "module": "fc64",
+          "return_rva": 3228534
+        },
+        {
+          "depth": 10,
+          "module": "fc64",
+          "return_rva": 31174251
+        },
+        {
+          "depth": 11,
+          "module": "fc64",
+          "return_rva": 31194574
+        },
+        {
+          "depth": 12,
+          "module": "fc64",
+          "return_rva": 31248627
+        },
+        {
+          "depth": 13,
+          "module": "fc64",
+          "return_rva": 31249297
+        }
+      ]
+    },
+    {
+      "sample": 4,
+      "mode": 0,
+      "ordinal": 1621529,
+      "frames": [
+        {
+          "depth": 3,
+          "module": "txaa",
+          "return_rva": 15023
+        },
+        {
+          "depth": 4,
+          "module": "fc64",
+          "return_rva": 3176587
+        },
+        {
+          "depth": 5,
+          "module": "fc64",
+          "return_rva": 2903398
+        },
+        {
+          "depth": 6,
+          "module": "fc64",
+          "return_rva": 2903994
+        },
+        {
+          "depth": 7,
+          "module": "fc64",
+          "return_rva": 2905389
+        },
+        {
+          "depth": 8,
+          "module": "fc64",
+          "return_rva": 3180300
+        },
+        {
+          "depth": 9,
+          "module": "fc64",
+          "return_rva": 3228534
+        },
+        {
+          "depth": 10,
+          "module": "fc64",
+          "return_rva": 31174251
+        },
+        {
+          "depth": 11,
+          "module": "fc64",
+          "return_rva": 31194574
+        },
+        {
+          "depth": 12,
+          "module": "fc64",
+          "return_rva": 31248627
+        },
+        {
+          "depth": 13,
+          "module": "fc64",
+          "return_rva": 31249297
+        }
+      ]
+    },
+    {
+      "sample": 5,
+      "mode": 0,
+      "ordinal": 1623201,
+      "frames": [
+        {
+          "depth": 3,
+          "module": "txaa",
+          "return_rva": 15023
+        },
+        {
+          "depth": 4,
+          "module": "fc64",
+          "return_rva": 3176587
+        },
+        {
+          "depth": 5,
+          "module": "fc64",
+          "return_rva": 2903398
+        },
+        {
+          "depth": 6,
+          "module": "fc64",
+          "return_rva": 2903994
+        },
+        {
+          "depth": 7,
+          "module": "fc64",
+          "return_rva": 2905389
+        },
+        {
+          "depth": 8,
+          "module": "fc64",
+          "return_rva": 3180300
+        },
+        {
+          "depth": 9,
+          "module": "fc64",
+          "return_rva": 3228534
+        },
+        {
+          "depth": 10,
+          "module": "fc64",
+          "return_rva": 31174251
+        },
+        {
+          "depth": 11,
+          "module": "fc64",
+          "return_rva": 31194574
+        },
+        {
+          "depth": 12,
+          "module": "fc64",
+          "return_rva": 31248627
+        },
+        {
+          "depth": 13,
+          "module": "fc64",
+          "return_rva": 31249297
+        }
+      ]
+    },
+    {
+      "sample": 6,
+      "mode": 0,
+      "ordinal": 1624876,
+      "frames": [
+        {
+          "depth": 3,
+          "module": "txaa",
+          "return_rva": 15023
+        },
+        {
+          "depth": 4,
+          "module": "fc64",
+          "return_rva": 3176587
+        },
+        {
+          "depth": 5,
+          "module": "fc64",
+          "return_rva": 2903398
+        },
+        {
+          "depth": 6,
+          "module": "fc64",
+          "return_rva": 2903994
+        },
+        {
+          "depth": 7,
+          "module": "fc64",
+          "return_rva": 2905389
+        },
+        {
+          "depth": 8,
+          "module": "fc64",
+          "return_rva": 3180300
+        },
+        {
+          "depth": 9,
+          "module": "fc64",
+          "return_rva": 3228534
+        },
+        {
+          "depth": 10,
+          "module": "fc64",
+          "return_rva": 31174251
+        },
+        {
+          "depth": 11,
+          "module": "fc64",
+          "return_rva": 31194574
+        },
+        {
+          "depth": 12,
+          "module": "fc64",
+          "return_rva": 31248627
+        },
+        {
+          "depth": 13,
+          "module": "fc64",
+          "return_rva": 31249297
+        }
+      ]
+    },
+    {
+      "sample": 7,
+      "mode": 0,
+      "ordinal": 1626530,
+      "frames": [
+        {
+          "depth": 3,
+          "module": "txaa",
+          "return_rva": 15023
+        },
+        {
+          "depth": 4,
+          "module": "fc64",
+          "return_rva": 3176587
+        },
+        {
+          "depth": 5,
+          "module": "fc64",
+          "return_rva": 2903398
+        },
+        {
+          "depth": 6,
+          "module": "fc64",
+          "return_rva": 2903994
+        },
+        {
+          "depth": 7,
+          "module": "fc64",
+          "return_rva": 2905389
+        },
+        {
+          "depth": 8,
+          "module": "fc64",
+          "return_rva": 3180300
+        },
+        {
+          "depth": 9,
+          "module": "fc64",
+          "return_rva": 3228534
+        },
+        {
+          "depth": 10,
+          "module": "fc64",
+          "return_rva": 31174251
+        },
+        {
+          "depth": 11,
+          "module": "fc64",
+          "return_rva": 31194574
+        },
+        {
+          "depth": 12,
+          "module": "fc64",
+          "return_rva": 31248627
+        },
+        {
+          "depth": 13,
+          "module": "fc64",
+          "return_rva": 31249297
+        }
+      ]
+    },
+    {
+      "sample": 8,
+      "mode": 0,
+      "ordinal": 1628174,
+      "frames": [
+        {
+          "depth": 3,
+          "module": "txaa",
+          "return_rva": 15023
+        },
+        {
+          "depth": 4,
+          "module": "fc64",
+          "return_rva": 3176587
+        },
+        {
+          "depth": 5,
+          "module": "fc64",
+          "return_rva": 2903398
+        },
+        {
+          "depth": 6,
+          "module": "fc64",
+          "return_rva": 2903994
+        },
+        {
+          "depth": 7,
+          "module": "fc64",
+          "return_rva": 2905389
+        },
+        {
+          "depth": 8,
+          "module": "fc64",
+          "return_rva": 3180300
+        },
+        {
+          "depth": 9,
+          "module": "fc64",
+          "return_rva": 3228534
+        },
+        {
+          "depth": 10,
+          "module": "fc64",
+          "return_rva": 31174251
+        },
+        {
+          "depth": 11,
+          "module": "fc64",
+          "return_rva": 31194574
+        },
+        {
+          "depth": 12,
+          "module": "fc64",
+          "return_rva": 31248627
+        },
+        {
+          "depth": 13,
+          "module": "fc64",
+          "return_rva": 31249297
+        }
+      ]
+    }
+  ],
+  "actual_call_verified": false,
+  "abi_verified": false,
+  "primary_chain_verified": false,
+  "activation_allowed": false,
+  "limitations": [
+    "Observed matching direct draw submissions and repeated TXAA module return PC, not GPU completion or public export invocation proof",
+    "All eight sampled stacks share the same 11 recorded return PCs; exact unwind mapping pending; mode identifier 0 is not MSAA sample count",
+    "All eight stack attempts reached by checkpoint 30; subsequent examined binds stop at 4402 by design, not disappearance of TXAA",
+    "Same process/thread and chain epoch correlation is not frame or backbuffer ownership proof",
+    "User marker not independent game-state attestation; initial process exit not actual game crash/termination classification",
+    "No raw pointers, shader bytes, process IDs, game images or profile contents archived"
+  ]
+}

@@ -12,7 +12,7 @@ import struct
 from game_preflight import resolve_linkage, REQUIRED, TXAA_NAME, TXAA_SHA
 
 AUDIT=pathlib.Path(__file__).resolve().parent
-SOURCES=('dunia-provenance-ci260.json','dunia-engine-sections-2026-12-04.json','dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
+SOURCES=('dunia-provenance-ci262.json','dunia-provenance-ci260.json','dunia-engine-sections-2026-12-04.json','dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
          'dunia-v055-focused.json','dunia-v053-focused.json',
          'dunia-v051-focused.json','dunia-v051-route-evidence.json',
          'dunia-v046-campaign.json','dunia-v044-capture.json',
@@ -215,6 +215,30 @@ def review(root=AUDIT):
     except (KeyError,TypeError,ValueError,IndexError):
         scoped['ci260_follow_coverage_complete']=status(None,'CI260 recorded diagnostic checkpoints only')
         scoped['ci260_matching_bind_observed']=status(None,'CI260 recorded bind prefix only')
+    try:
+        capture=data['dunia-provenance-ci262.json']
+        rows=capture['coverage']; baseline,last=rows[0],rows[-1]
+        samples=capture['stack_samples']
+        signatures=[tuple((f['depth'],f['module'],f['return_rva']) for f in s['frames']) for s in samples]
+        valid=(capture['user_marker_observed'] is True and capture['txaa_marker_requested'] is True and
+               len(rows)>1 and baseline['examined_binds']==0 and last['examined_binds']>0 and
+               last['chain_changes']>=capture['observed_chain_follow_events'] and
+               capture['all_logs_same_process'] is True and capture['stack_and_coverage_same_render_thread'] is True)
+        scoped['ci262_marker_coverage']=status(valid,'CI262 user-marker diagnostic window only',
+            checkpoints=len(rows),examined_binds=last['examined_binds'],chain_changes=last['chain_changes'])
+        consistent=(valid and len(samples)==last['stack_attempts']==8 and
+                    [s['sample'] for s in samples]==list(range(1,9)) and
+                    all(s['mode']==0 for s in samples) and
+                    all(a['ordinal']<b['ordinal'] for a,b in zip(samples,samples[1:])) and
+                    sum(len(s['frames']) for s in samples)==capture['txaa_stack_rows'] and
+                    len(set(signatures))==1 and
+                    last['matched_binds']==last['checked_draws']==8 and last['mismatched_draws']==0 and
+                    any(m=='txaa' and r==15023 for _,m,r in signatures[0]))
+        scoped['ci262_txaa_draw_stack']=status(consistent,'CI262 matched direct draw hook and module return PCs only',
+            samples=len(samples),distinct_stacks=len(set(signatures)),txaa_return_rva=15023 if consistent else None)
+    except (KeyError,TypeError,ValueError,IndexError):
+        scoped['ci262_marker_coverage']=status(None,'CI262 user-marker diagnostic window only')
+        scoped['ci262_txaa_draw_stack']=status(None,'CI262 matched direct draw hook and module return PCs only')
     bands=get('dunia-v055-focused.json','spatial','visual_persistent_bands_user_reported')
     root_on=get('dunia-v055-focused.json','phase','requested','render','EnableSubResolution')
     scoped['root_subresolution_no_bands']=status(False if bands is True and root_on=='1' else None,'v0.55 user observation, not DLSS',source='dunia-v055-focused.json')
