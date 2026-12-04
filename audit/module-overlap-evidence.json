@@ -744,5 +744,33 @@
     "untracked_file": "FC4-native-msaa-assembly.json",
     "game_effect_verified": false,
     "all_ci_jobs_reproduced": false
+  },
+  "viewmodel_rebuild_verify_digest_correction": {
+    "source_commit": "78d0ea0f6097fdd3e8c1e9eb7931da40bbf0875b",
+    "user_reported_failure": "FAIL: Non-FOV resource mismatch 008a61e1bbc971c6",
+    "root_cause": "Verifier compared SHA256 of stored compressed bytes with decoded resource SHA256 in native-manifest.json. Builder's original stored byte comparison already ran before the verifier loop.",
+    "local_original_evidence": {
+      "key": "008a61e1bbc971c6",
+      "flags": 25313,
+      "offset": 68833988,
+      "stored_bytes": 1575,
+      "decoded_bytes": 6328,
+      "stored_sha256": "420de690503dadd749e754c8d7c0a6b6bf29abb68ecd1fcb3f6ff663afb7e23a",
+      "decoded_sha256": "bf0a7e94e882fb59e9787ff9a7cf5be9820e65621af80f774add880dccf59221",
+      "manifest_decoded_digest_matches": true,
+      "fat_sha256": "b8ac46fa7c96683475a5ec44505b2a4e99ead113dc1db2a892d0994fe657ec25",
+      "dat_sha256": "82ad7b4befae8bebb6a340d089e13bfbfc9abff070b9985aed7ecdfbe5d6800d",
+      "base_resources": 166,
+      "lzo": 153,
+      "raw": 13,
+      "all_decoded_locally": true,
+      "canonical_decoded_digest_sha256": "1d5234135076444fe5a1922eaafdad726e87cbd301e14eba59a4beedf8fdeb5e",
+      "canonical_fnv64_local_and_manifest": "17b7541d324ee195",
+      "aggregate_definition": "sorted keys and lowercase decoded SHA256 concatenated in ASCII; FNV64 correlation is not the cryptographic verification gate",
+      "local_method": "Actual private original patch_hd FAT/DAT, independent native liblzo2 for reported key and Python LZO prototype for 166 entries."
+    },
+    "correction": "Authenticate source archives; verify stored flags/length and exact original bytes, then compare decoded SHA256 with manifest; raw entries hashed without decoding. Regression fixture added. Record cleanup on failure.",
+    "end_to_end_passed": false,
+    "game_effect_verified": false
   }
 }

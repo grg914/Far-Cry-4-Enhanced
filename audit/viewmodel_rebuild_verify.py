@@ -2,11 +2,30 @@
 Builds a temporary archive outside the game, independently verifies all keys,
 payload hashes and both FOV fields, then removes the temporary archive.
 """
-import argparse,hashlib,json,pathlib,struct,subprocess,sys,tempfile,traceback
+import argparse,contextlib,hashlib,json,pathlib,struct,subprocess,sys,tempfile,traceback
 from types import SimpleNamespace
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT/'settings'))
 import rebuild
+
+def verify_non_fov(key,raw,flags,source_file,source_record,expected_sha256):
+    """Check both stored identity and the manifest's decoded payload digest."""
+    source_flags,source_offset,source_size=source_record
+    if (flags,len(raw))!=(source_flags,source_size):
+        raise ValueError('Non-FOV record metadata mismatch '+key)
+    source_file.seek(source_offset)
+    if source_file.read(source_size)!=raw:
+        raise ValueError('Non-FOV stored payload mismatch '+key)
+    compression=flags&3
+    if compression==1:
+        decoded=rebuild.view.lzo1x_decode(raw,flags>>2,limit=128*1024**2)
+    elif compression==0:
+        decoded=raw
+    else:
+        raise ValueError('Non-FOV unsupported compression '+key)
+    if hashlib.sha256(decoded).hexdigest()!=expected_sha256:
+        raise ValueError('Non-FOV decoded manifest digest mismatch '+key)
+    return compression
 
 def verify(base,output,weapons=None,level=95):
     base=pathlib.Path(base).resolve();output=pathlib.Path(output).resolve()
@@ -25,6 +44,7 @@ def verify(base,output,weapons=None,level=95):
         git=subprocess.run(['git','rev-parse','HEAD'],cwd=ROOT,capture_output=True,text=True,check=False)
         report['commit']=git.stdout.strip() if git.returncode==0 else None
     except OSError:report['commit']=None
+    tmp=None
     try:
         with tempfile.TemporaryDirectory(prefix='fc4-viewmodel-',dir=output.parent) as tmp:
             staged=pathlib.Path(tmp)/'staged'
@@ -36,15 +56,20 @@ def verify(base,output,weapons=None,level=95):
             fat=staged/'native'/'patch_hd.fat';dat=fat.with_suffix('.dat')
             platform,index=b.index(fat,dat)
             if platform!=769 or set(index)!=set(expected):raise ValueError('Output index mismatch')
-            output_targets={};unchanged=0
-            with dat.open('rb') as f:
+            output_targets={};unchanged=0;compressed=0;uncompressed=0
+            sources={'base':b.pair(base,'base')}
+            if weapons:sources['weapons']=b.pair(weapons,'weapons')
+            source_indexes={name:b.index(*pair)[1] for name,pair in sources.items()}
+            with contextlib.ExitStack() as stack:
+                f=stack.enter_context(dat.open('rb'))
+                source_files={name:stack.enter_context(pair[1].open('rb')) for name,pair in sources.items()}
                 for h,(flags,offset,size) in sorted(index.items()):
                     f.seek(offset);raw=f.read(size)
                     if len(raw)!=size:raise ValueError('Output payload truncated '+h)
                     source=expected[h]
                     if source!='viewmodel':
-                        if hashlib.sha256(raw).hexdigest()!=b.M['entries'][source][h]:
-                            raise ValueError('Non-FOV resource mismatch '+h)
+                        kind=verify_non_fov(h,raw,flags,source_files[source],source_indexes[source][h],b.M['entries'][source][h])
+                        compressed+=int(kind==1);uncompressed+=int(kind==0)
                         unchanged+=1;continue
                     if flags!=0:raise ValueError('FOV resource not stored raw '+h)
                     nodes,fields,links=v.fcb_layout(raw)
@@ -56,10 +81,11 @@ def verify(base,output,weapons=None,level=95):
             agg=v.aggregate_payloads(output_targets)
             if agg!=result['native']['viewmodel']['output_payload_aggregate_sha256']:
                 raise ValueError('FOV output aggregate mismatch')
-            report.update({'verified_resources':len(index),'unchanged_non_fov_resources':unchanged,'verified_viewmodel_targets':len(output_targets),'verified_fov_fields':2*len(output_targets),'output_payload_aggregate_sha256':agg,'archive_sha256':{'fat':b.sha(fat),'dat':b.sha(dat)},'all_verified':True})
-        report['temporary_output_removed']=not pathlib.Path(tmp).exists()
+            report.update({'verified_resources':len(index),'unchanged_non_fov_resources':unchanged,'unchanged_compressed_resources':compressed,'unchanged_raw_resources':uncompressed,'manifest_digest_domain':'decoded','stored_payloads_and_metadata_verified':True,'verified_viewmodel_targets':len(output_targets),'verified_fov_fields':2*len(output_targets),'output_payload_aggregate_sha256':agg,'archive_sha256':{'fat':b.sha(fat),'dat':b.sha(dat)},'all_verified':True})
     except Exception as exc:
         report.update({'error':str(exc),'traceback':traceback.format_exc(),'all_verified':False})
+    finally:
+        if tmp is not None:report['temporary_output_removed']=not pathlib.Path(tmp).exists()
     with output.open('x',encoding='utf-8') as f:json.dump(report,f,indent=2);f.write('\n')
     return report
 
