@@ -256,6 +256,10 @@ class CameraSamplesTests(unittest.TestCase):
         r=compare_reprojection_samples(c,m,s)
         self.assertLess(r["max_abs_error_render_pixels"],1e-10)
         self.assertTrue(r["nontrivial_motion_candidate"])
+        s["incoming_motion_samples"]=[{"x":640,"y":360,"motion":[.01,0.]}]
+        r=compare_reprojection_samples(c,m,s)
+        self.assertEqual(r["incoming_branch_comparison"][0]["candidate_branch"],"object_passthrough")
+        self.assertEqual(r["incoming_branch_comparison"][0]["error_render_pixels"],[0.,0.])
         self.assertFalse(r["same_frame_verified"])
         m["command_ordinal"]=12
         self.assertIsNone(compare_reprojection_samples(c,m,s))

@@ -78,6 +78,9 @@ int run(){
     if(FAILED(split.arm(c.Get(),128,72,false,true)))return 11;
     c->ClearState();auto* dep=input.srv.Get();auto* u=depth.uav.Get();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
     split.depth(c.Get(),P::depthShader,400,8,5,1);c->ClearState();split.boundary();
+    const FLOAT incomingColor[]{.25f,.125f,0,0};c->ClearRenderTargetView(motion.rtv.Get(),incomingColor);
+    ID3D11RenderTargetView* mrt[5]{};mrt[4]=motion.rtv.Get();c->OMSetRenderTargets(5,mrt,nullptr);
+    split.observeGeometry(c,"3b202fdb2805d19301c6dacde9d8be1e772abc0c4a2711c7c383da5b49d7a449",499);c->ClearState();
     c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);split.depth(c.Get(),P::depthShader,500,8,5,1);c->ClearState();
     auto* r=corrected.rtv.Get();ID3D11ShaderResourceView* srcs[]{input.srv.Get(),motion.srv.Get()};c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);split.pixel(c.Get(),P::motionShader,501);c->ClearState();
     r=motion.rtv.Get();auto* in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);split.pixel(c.Get(),P::copyShader,502);c->ClearState();split.boundary();
@@ -85,6 +88,8 @@ int run(){
     in=color.srv.Get();r=sdr.rtv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(1,&r,nullptr);split.pixel(c.Get(),P::composeShader,900);c->ClearState();c->Flush();
     for(unsigned i=0;i<2000;++i){split.poll();auto j=split.json();if(j.find("\"state\":3")!=std::string::npos&&j.find("\"color_state\":3")!=std::string::npos)break;Sleep(1);}
     auto j=split.json();if(j.find("\"ordinals\":[500,501,502,0,0]")==std::string::npos||j.find("\"expired\":1")==std::string::npos||j.find("\"color_ordinal\":900")==std::string::npos||j.find(depthHex)==std::string::npos||j.find(motionHex)==std::string::npos||j.find(colorHex)==std::string::npos)return 12;
+    std::string incomingHex;for(unsigned i=0;i<9;++i)incomingHex+="00340030";
+    if(j.find("\"geometry_match_ordinal\":499")==std::string::npos||j.find("\"incoming_motion_hex\":\""+incomingHex+"\"")==std::string::npos)return 13;
     return 0;
 }
 int main(){int r=run();if(r)std::fprintf(stderr,"frame surface probe check %d\n",r);return r;}

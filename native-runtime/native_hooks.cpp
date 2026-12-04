@@ -471,6 +471,7 @@ void observeActivePixel(ID3D11DeviceContext* c,UINT count,UINT instances) noexce
     }
     if(!row){++activePixelUnknown;return;}
     if(!row->draws++)row->firstOrdinal=commandOrdinal;
+    if(surfaceProbe.wantsGeometry())surfaceProbe.observeGeometry(c,std::string_view(row->sha256,64),commandOrdinal);
     if(row->fullscreenOrdinal||count>6||instances!=1)return;
     // A small draw and full viewport are merely a possible postprocess pass.
     UINT n=0;c->RSGetViewports(&n,nullptr);if(n!=1)return;

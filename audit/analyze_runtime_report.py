@@ -922,12 +922,25 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
     depth=decode("depth_hex",72,"<9f",state==3)
     motion=decode("motion_hex",72,"<18e",state==3)
     color=decode("color_hex",144,"<36e",cs==3)
+    incoming=decode("incoming_motion_hex",72,"<18e",state==3) if "incoming_motion_hex" in s else None
+    geometry=None
+    if any(k in s for k in ("geometry_inspections","geometry_match_ordinal","geometry_match_sha256")):
+        n,g,sha=(s.get(k) for k in ("geometry_inspections","geometry_match_ordinal","geometry_match_sha256"))
+        known={"3b202fdb2805d19301c6dacde9d8be1e772abc0c4a2711c7c383da5b49d7a449","865199386217214a52004939e872254ff78f48168c9a62d8b94a5d7ed12589d8","1cf946ef4596b47ae3a63dabfde219554b01589b2b238cb29bcf79cbe23f7bff","14ffd8b67bac84e9280c90cb909c0f1cf4852f5e4a618796b17b6019fbd7687a","bf2fdec3e3fc5eec50762352efc327bc5013b1a0a98d38915ea238cc26266770","1cfffc42f2038c1578eb5705ea51c44ccdf87b47f3caab0d60efbcad28635f85","597b7def3cac0015e6c52b8cc4df17b00f9f04205114e68b15140fb4513cfb55","6d5cd9953c90fe12c27136c95a275ecd7edce115bc0e378961a841d81f4cb263","baf028b5fa6b33745e10c0280b9ad52641d73b91b1dbb3dc27c871768c72235e"}
+        if (state<2 or not a or type(n) is not int or not 0<=n<=4096 or type(g) is not int or
+            not 0<=g<a or (g and (not n or not isinstance(sha,str) or sha not in known)) or (not g and sha is not None)):
+            raise ValueError("invalid geometry motion binding lead")
+        geometry={"inspections":n,"matched_ordinal":g or None,"sha256":sha,"resource_identity_reported":bool(g),
+                  "actual_write_verified":False,"last_writer_verified":False}
     coords=[[(2*x+1)*w//6,(2*y+1)*h//6] for y in range(3) for x in range(3)]
     return {"state":state,"extent":[w,h],"ordinals":orders,"attempts":attempts,"rejections":rejections,
             "samples":None,"native_split":True,"sampled_values_only":True,
             "depth_accepted":da,"motion_accepted":ma,"copy_accepted":ca,"expired":expired,
             "pair_samples":None if depth is None else [
                 {"x":x,"y":y,"depth":depth[i],"motion":motion[2*i:2*i+2]} for i,(x,y) in enumerate(coords)],
+            "incoming_motion_samples":None if incoming is None else [
+                {"x":x,"y":y,"motion":incoming[2*i:2*i+2]} for i,(x,y) in enumerate(coords)],
+            "geometry_motion_binding_lead":geometry,
             "color_state":cs,"color_attempts":ct,"color_ordinal":co,
             "independent_color_samples":None if color is None else [
                 {"x":x,"y":y,"color":color[4*i:4*i+4]} for i,(x,y) in enumerate(coords)],

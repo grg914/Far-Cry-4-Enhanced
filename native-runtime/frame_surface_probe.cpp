@@ -4,8 +4,17 @@
 using Microsoft::WRL::ComPtr;
 namespace fc4native {
 namespace {
-constexpr DXGI_FORMAT formats[]{DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT};
-constexpr unsigned bytes[]{4,4,8};
+constexpr DXGI_FORMAT formats[]{DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16_FLOAT};
+constexpr unsigned bytes[]{4,4,8,4};
+constexpr std::string_view objectShaders[]{"3b202fdb2805d19301c6dacde9d8be1e772abc0c4a2711c7c383da5b49d7a449",
+"865199386217214a52004939e872254ff78f48168c9a62d8b94a5d7ed12589d8",
+"1cf946ef4596b47ae3a63dabfde219554b01589b2b238cb29bcf79cbe23f7bff",
+"14ffd8b67bac84e9280c90cb909c0f1cf4852f5e4a618796b17b6019fbd7687a",
+"bf2fdec3e3fc5eec50762352efc327bc5013b1a0a98d38915ea238cc26266770",
+"1cfffc42f2038c1578eb5705ea51c44ccdf87b47f3caab0d60efbcad28635f85",
+"597b7def3cac0015e6c52b8cc4df17b00f9f04205114e68b15140fb4513cfb55",
+"6d5cd9953c90fe12c27136c95a275ecd7edce115bc0e378961a841d81f4cb263",
+"baf028b5fa6b33745e10c0280b9ad52641d73b91b1dbb3dc27c871768c72235e"};
 bool baseFormat(DXGI_FORMAT f,DXGI_FORMAT view) noexcept {
     if(f==view)return true;
     switch(view){
@@ -24,7 +33,7 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
     D3D11_TEXTURE2D_DESC td{};td.Width=td.Height=3;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
     td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-    for(unsigned i=0;i<3;++i){td.Format=formats[i];auto hr=d->CreateTexture2D(&td,nullptr,staging_[i].GetAddressOf());if(FAILED(hr))return hr;}
+    for(unsigned i=0;i<(nativeSplit_?4u:3u);++i){td.Format=formats[i];auto hr=d->CreateTexture2D(&td,nullptr,staging_[i].GetAddressOf());if(FAILED(hr))return hr;}
     D3D11_QUERY_DESC q{D3D11_QUERY_EVENT,0};auto hr=d->CreateQuery(&q,event_.GetAddressOf());
     if(FAILED(hr))return hr;
     if(nativeSplit_){colorState_=4;hr=d->CreateQuery(&q,colorEvent_.GetAddressOf());if(SUCCEEDED(hr))colorState_=1;}
@@ -62,9 +71,11 @@ FrameSurfaceProbe::Surface FrameSurfaceProbe::srv(bool compute,UINT slot,DXGI_FO
     return resource(v.Get(),fmt);
 }
 FrameSurfaceProbe::Surface FrameSurfaceProbe::rtv(UINT slot,DXGI_FORMAT fmt)const noexcept {
-    // Only RTV0 is used by the audited route. Do not mistake a different slot.
-    if(slot!=0)return {};
-    ComPtr<ID3D11RenderTargetView> v;context_->OMGetRenderTargets(1,v.GetAddressOf(),nullptr);
+    if(slot>4)return {};
+    ID3D11RenderTargetView* raw[5]{};context_->OMGetRenderTargets(slot+1,raw,nullptr);
+    std::array<ComPtr<ID3D11RenderTargetView>,5> views;
+    for(unsigned i=0;i<=slot;++i)views[i].Attach(raw[i]);
+    auto& v=views[slot];
     if(!v)return {};D3D11_RENDER_TARGET_VIEW_DESC d{};v->GetDesc(&d);
     if(d.Format!=fmt||d.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||d.Texture2D.MipSlice)return {};
     return resource(v.Get(),fmt);
@@ -72,13 +83,25 @@ FrameSurfaceProbe::Surface FrameSurfaceProbe::rtv(UINT slot,DXGI_FORMAT fmt)cons
 bool FrameSurfaceProbe::unpredicated()const noexcept {
     ComPtr<ID3D11Predicate> p;BOOL value{};context_->GetPredication(p.GetAddressOf(),&value);return !p;
 }
+void FrameSurfaceProbe::observeGeometry(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal) noexcept {
+    if(!wantsGeometry()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!ordinal)return;
+    unsigned i=0;for(;i<sizeof(objectShaders)/sizeof(objectShaders[0]);++i)if(sha==objectShaders[i])break;
+    if(i==sizeof(objectShaders)/sizeof(objectShaders[0]))return;
+    ++geometryInspections_;
+    if(!unpredicated())return;
+    auto target=rtv(4,DXGI_FORMAT_R16G16_FLOAT);
+    if(!target.identity)return;
+    geometryMotion_=target.identity;geometryOrdinal_=ordinal;geometryShader_=i;
+}
 void FrameSurfaceProbe::boundary() noexcept {
+    geometryMotion_.Reset();geometryOrdinal_=0;
     if(nativeSplit_&&state_==1&&step_)++expired_;
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
     if(state_==1){route_={};writes_={};}
 }
 void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT x,UINT y,UINT z) noexcept {
     if(!wantsDepth()||GetCurrentThreadId()!=owner_||c!=context_.Get()||sha!=depthShader)return;
+    auto geometry=geometryMotion_;const auto geometryOrdinal=geometryOrdinal_;const auto geometryShader=geometryShader_;
     boundary();++attempts_;
     if(!ordinal||x!=(width_+15)/16||y!=(height_+15)/16||z!=1||!unpredicated()){reject();return;}
     auto in=srv(true,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
@@ -89,6 +112,7 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     auto out=resource(u.Get(),DXGI_FORMAT_R32_FLOAT);
     if(!out.identity||out.identity.Get()==in.identity.Get()){reject();return;}
     depthIn_=in;depth_=out;route_[0]=ordinal;step_=1;++depthAccepted_;
+    if(nativeSplit_&&geometry&&geometryOrdinal<ordinal){geometryMotion_=geometry;geometryOrdinal_=geometryOrdinal;geometryShader_=geometryShader;}
 }
 void FrameSurfaceProbe::observeWrites(ID3D11DeviceContext* c,UINT64 ordinal,bool compute) noexcept {
     if(!wantsWrites()||GetCurrentThreadId()!=owner_||c!=context_.Get())return;
@@ -134,7 +158,13 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
         auto out=rtv(0,DXGI_FORMAT_R16G16_FLOAT);
         if(!d.identity||d.identity.Get()!=depthIn_.identity.Get()||!m.identity||!out.identity||m.identity.Get()==out.identity.Get()||
            m.identity.Get()==depth_.identity.Get()||out.identity.Get()==depth_.identity.Get()){reject();return;}
-        motion_=m;corrected_=out;route_[1]=ordinal;step_=2;++motionAccepted_;return;
+        motion_=m;corrected_=out;route_[1]=ordinal;step_=2;++motionAccepted_;
+        if(nativeSplit_){
+            copySamples(3,m.texture.Get()); // incoming SRV, before original matrix draw
+            geometryMatched_=geometryMotion_&&geometryMotion_.Get()==m.identity.Get()&&geometryOrdinal_<route_[0];
+            matchedGeometryOrdinal_=geometryMatched_?geometryOrdinal_:0;matchedGeometryShader_=geometryShader_;
+        }
+        return;
     }
     if(step_==2){
         if(ordinal!=route_[1]+1||sha!=copyShader||!unpredicated()){reject();return;}
@@ -220,7 +250,8 @@ void FrameSurfaceProbe::poll() noexcept {
     BOOL complete=FALSE;auto hr=context_->GetData(event_.Get(),&complete,sizeof(complete),D3D11_ASYNC_GETDATA_DONOTFLUSH);
     if(hr==S_FALSE||(hr==S_OK&&!complete))return;
     if(FAILED(hr)){state_=4;if(denseState_==2){denseState_=4;denseStaging_={};}return;}
-    for(unsigned i=0;i<(nativeSplit_?2u:3u);++i){
+    for(unsigned i=0;i<(nativeSplit_?4u:3u);++i){
+        if(nativeSplit_&&i==2)continue;
         D3D11_MAPPED_SUBRESOURCE m{};
         hr=context_->Map(staging_[i].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
         if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
@@ -271,9 +302,13 @@ std::string FrameSurfaceProbe::json()const {
     if(nativeSplit_){
         s+=",\"native_split\":true,\"depth_accepted\":"+std::to_string(depthAccepted_)+",\"motion_accepted\":"+std::to_string(motionAccepted_)+",\"copy_accepted\":"+std::to_string(copyAccepted_)+",\"expired\":"+std::to_string(expired_)+",\"color_state\":"+std::to_string(colorState_)+",\"color_attempts\":"+std::to_string(colorAttempts_)+",\"color_ordinal\":"+std::to_string(colorOrdinal_);
     }
+    if(nativeSplit_&&state_>=2&&route_[2]){
+        s+=",\"geometry_inspections\":"+std::to_string(geometryInspections_)+",\"geometry_match_ordinal\":"+std::to_string(matchedGeometryOrdinal_);
+        if(geometryMatched_)s+=",\"geometry_match_sha256\":\""+std::string(objectShaders[matchedGeometryShader_])+"\"";
+    }
     if(state_==3||(nativeSplit_&&colorState_==3)){
-        constexpr const char* keys[]{"depth_hex","motion_hex","color_hex"};constexpr char hex[]="0123456789abcdef";
-        for(unsigned i=0;i<3;++i){if(nativeSplit_&&((i<2&&state_!=3)||(i==2&&colorState_!=3)))continue;s+=",\"";s+=keys[i];s+="\":\"";
+        constexpr const char* keys[]{"depth_hex","motion_hex","color_hex","incoming_motion_hex"};constexpr char hex[]="0123456789abcdef";
+        for(unsigned i=0;i<(nativeSplit_?4u:3u);++i){if(nativeSplit_&&((i!=2&&state_!=3)||(i==2&&colorState_!=3)))continue;s+=",\"";s+=keys[i];s+="\":\"";
             for(unsigned j=0;j<9*bytes[i];++j){auto v=pixels_[i][j];s+=hex[v>>4];s+=hex[v&15];}s+='"';}
     }
     // Only a completed route is exported. These are binding observations,

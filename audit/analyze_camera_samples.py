@@ -138,6 +138,8 @@ def compare_native_pair(camera,motion,surface):
             and r.get("depth_descriptor")==[w,h,19,1]]
     if not linked:return None
     points=[]
+    incoming={(r["x"],r["y"]):r["motion"] for r in surface.get("incoming_motion_samples") or []}
+    branch_points=[]
     for row in surface.get("pair_samples") or []:
         d=row["depth"];mv=row["motion"]
         if d is None or not 0<=d<=1 or len(mv)!=2 or any(v is None or not math.isfinite(v) for v in mv):continue
@@ -148,6 +150,12 @@ def compare_native_pair(camera,motion,surface):
         uv=[.5*(prev[0]/prev[3]-clip[0]),.5*(clip[1]-prev[1]/prev[3])]
         err=[(uv[0]-mv[0])*w,(uv[1]-mv[1])*h]
         points.append({"x":x,"y":y,"predicted_uv":uv,"error_render_pixels":err})
+        src=incoming.get((x,y))
+        if src is not None and len(src)==2 and all(v is not None and math.isfinite(v) for v in src):
+            zero=src[0]==0 and src[1]==0
+            expected=uv if zero else src
+            branch_points.append({"x":x,"y":y,"candidate_branch":"camera" if zero else "object_passthrough",
+                "error_render_pixels":[(expected[0]-mv[0])*w,(expected[1]-mv[1])*h]})
     if not points:return None
     identity=max(abs(raw[4*i+j]-float(i==j)) for i in range(4) for j in range(4))
     predicted=max(abs(v)*size for p in points for v,size in zip(p["predicted_uv"],(w,h)))
@@ -157,6 +165,7 @@ def compare_native_pair(camera,motion,surface):
             "max_abs_error_render_pixels":max(abs(v) for p in points for v in p["error_render_pixels"]),
             "max_predicted_component_render_pixels":predicted,
             "nontrivial_motion_candidate":predicted>=.25,
+            "incoming_branch_comparison":branch_points,
             "fallback_branch_verified":False,"dense_motion_verified":False,
             "same_frame_verified":False,"jitter_verified":False,"activation_allowed":False}
 

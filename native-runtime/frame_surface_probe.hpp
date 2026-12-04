@@ -15,7 +15,7 @@ class FrameSurfaceProbe {
     Surface depthIn_,depth_,motion_,corrected_,color_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<ID3D11Query> event_;
-    std::array<Texture,3> staging_{};
+    std::array<Texture,4> staging_{};
     // Optional one-shot full depth/motion copy. Never export raw full images.
     std::array<Texture,2> denseStaging_{};
     struct DenseStats {
@@ -26,6 +26,10 @@ class FrameSurfaceProbe {
     Microsoft::WRL::ComPtr<ID3D11Query> colorEvent_;
     UINT colorState_{},colorAttempts_{},expired_{},depthAccepted_{},motionAccepted_{},copyAccepted_{};
     UINT64 colorOrdinal_{};
+    Identity geometryMotion_;
+    UINT64 geometryOrdinal_{},matchedGeometryOrdinal_{};
+    unsigned geometryShader_{},matchedGeometryShader_{},geometryInspections_{};
+    bool geometryMatched_{};
     void copySamples(unsigned,ID3D11Texture2D*) noexcept;
     void pollColor() noexcept;
     void observeColor(std::string_view,UINT64) noexcept;
@@ -35,7 +39,7 @@ class FrameSurfaceProbe {
     } writes_{};
     UINT denseState_{}; // 0 disabled, 1 armed, 2 pending, 3 ready, 4 failed/unsupported
     void pollDense() noexcept;
-    std::array<std::array<unsigned char,72>,3> pixels_{};
+    std::array<std::array<unsigned char,72>,4> pixels_{};
     std::array<UINT64,5> route_{};
     UINT width_{},height_{},state_{},step_{},owner_{};
     UINT attempts_{},rejections_{};
@@ -58,6 +62,8 @@ public:
     // Before selected direct nonempty Draw/Dispatch, before pixel()/depth().
     // RTV 0..7 and CS UAV 0..7 only, conservative bound-output leads.
     void observeWrites(ID3D11DeviceContext*,UINT64,bool compute) noexcept;
+    bool wantsGeometry()const noexcept{return nativeSplit_&&state_==1&&geometryInspections_<4096;}
+    void observeGeometry(ID3D11DeviceContext*,std::string_view,UINT64) noexcept;
     void depth(ID3D11DeviceContext*,std::string_view,UINT64,UINT,UINT,UINT) noexcept;
     void pixel(ID3D11DeviceContext*,std::string_view,UINT64) noexcept;
     void boundary() noexcept;
