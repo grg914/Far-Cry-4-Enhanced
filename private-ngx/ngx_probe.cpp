@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <d3d11_1.h>
 #include <d3d12.h>
+#include <dxgi.h>
 #include <wrl/client.h>
 #include <nvsdk_ngx_helpers.h>
 #include <filesystem>
@@ -56,12 +57,15 @@ bool viewportRestored(ID3D11DeviceContext* c,const D3D11_VIEWPORT& wanted) {
         actual.Width==wanted.Width&&actual.Height==wanted.Height&&
         actual.MinDepth==wanted.MinDepth&&actual.MaxDepth==wanted.MaxDepth;
 }
+bool quiesce(ID3D11Device* d,ID3D11DeviceContext* c);
 // Read back a private output only. Check all RGB half words are finite and
 // were written over the -4 sentinel (0xc400), not image-quality correctness.
-bool outputWritten(ID3D11DeviceContext* c,ID3D11Texture2D* src,ID3D11Texture2D* staging) {
+bool outputWritten(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* src,ID3D11Texture2D* staging) {
     c->CopyResource(staging,src);
+    if(!quiesce(d,c)){std::puts("readback_gpu_quiescence_unconfirmed");return false;}
     D3D11_MAPPED_SUBRESOURCE m{};
-    if(FAILED(c->Map(staging,0,D3D11_MAP_READ,0,&m)))return false;
+    const auto hr=c->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    if(hr!=S_OK){std::printf("readback_map: 0x%08lx\n",static_cast<unsigned long>(hr));return false;}
     bool valid=m.pData&&m.RowPitch>=width*8;
     for(UINT y=0;y<height&&valid;++y){
         auto* row=static_cast<const unsigned char*>(m.pData)+size_t(y)*m.RowPitch;
@@ -80,7 +84,7 @@ bool quiesce(ID3D11Device* d,ID3D11DeviceContext* c) {
     while(GetTickCount64()-start<15000){
         BOOL done=FALSE;
         HRESULT hr=c->GetData(q.Get(),&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH);
-        if(hr==S_OK&&done)return true;
+        if(hr==S_OK&&done)return d->GetDeviceRemovedReason()==S_OK;
         if(FAILED(hr))return false;
         Sleep(1);
     }
@@ -114,6 +118,12 @@ int wmain(int argc,wchar_t** argv) {
     D3D_FEATURE_LEVEL level=D3D_FEATURE_LEVEL_11_0,actual{};
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,0,&level,1,
        D3D11_SDK_VERSION,d.GetAddressOf(),&actual,c.GetAddressOf())))return 3;
+    ComPtr<IDXGIDevice> dxgiDevice;ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC adapterDesc{};
+    if(FAILED(d.As(&dxgiDevice))||FAILED(dxgiDevice->GetAdapter(adapter.GetAddressOf()))||
+       FAILED(adapter->GetDesc(&adapterDesc))){std::puts("adapter_identity_unavailable");return 3;}
+    std::printf("adapter_vendor: 0x%04x device: 0x%04x\n",adapterDesc.VendorId,adapterDesc.DeviceId);
+    if(adapterDesc.VendorId!=0x10de){std::puts("default_hardware_adapter_not_nvidia");return 3;}
     ComPtr<ID3D11Device1> d1;ComPtr<ID3D11DeviceContext1> c1;ComPtr<ID3DDeviceContextState> scratch;
     if(FAILED(d.As(&d1))||FAILED(c.As(&c1))||
        FAILED(d1->CreateDeviceContextState(0,&level,1,D3D11_SDK_VERSION,__uuidof(ID3D11Device),nullptr,scratch.GetAddressOf())))return 3;
@@ -183,7 +193,7 @@ int wmain(int argc,wchar_t** argv) {
                 evaluatedFrame=NGX_D3D11_EVALUATE_DLSS_EXT(c.Get(),feature,params,&eval);
             }
             if(!ok(evaluatedFrame,frame?"evaluate_frame_1":"evaluate_frame_0")||
-               !viewportRestored(c.Get(),marker)||!outputWritten(c.Get(),output.t.Get(),staging.Get())||
+               !viewportRestored(c.Get(),marker)||!outputWritten(d.Get(),c.Get(),output.t.Get(),staging.Get())||
                !exactModule(runtime))return false;
         }
         return true;
