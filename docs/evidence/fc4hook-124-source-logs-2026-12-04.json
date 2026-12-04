@@ -1,0 +1,125 @@
+{
+  "schema": 1,
+  "scope": "Direct static inspection of user-uploaded third-party release archive; included logs are from another installation; not user's live game evidence",
+  "archive": {
+    "version_label": "1.24.0",
+    "bytes": 5396206,
+    "sha256": "92f4535f35ddd343f07c722a53a350f1989ada163cc4eb007d7496b308a461c7"
+  },
+  "user_preflight": {
+    "two_expected_local_logs_absent": true,
+    "requested_top_level_loader_or_asi_names_not_listed": true,
+    "full_conflict_inventory_verified": false
+  },
+  "natives": {
+    "bytes": 273359,
+    "sha256": "8962051a5aa118f6dc91d3d4766edd208f7251aa809923f88d4d2a5905e919bc",
+    "rows": 7635,
+    "unique_rows": 7635,
+    "raw_kinds": {
+      "C": 1468,
+      "L": 6167
+    },
+    "accepted_identifier_rows": 1871,
+    "accepted_kinds": {
+      "C": 1468,
+      "L": 403
+    },
+    "nonidentifier_rows_ignored": 5764,
+    "selected_c_entries": [
+      "CAPI_Player.SetPlayerFOV",
+      "CAPI_Player.SetPlayerNearFOV",
+      "CAPI_Player.GetPlayerFOV",
+      "CAPI_Player.GetPlayerNearFOV",
+      "CAPI_Player.BlendAndRestoreFOV",
+      "Game.ChangeFOV",
+      "GetLocalPlayerId",
+      "Game.GetLocalPlayerId",
+      "SetHudVisible",
+      "CFCXDominoUiManager.RegisterDominoUiEventListener",
+      "RegisterGSFUiEventListener",
+      "UnregisterUiEventListener",
+      "UILoadMovie",
+      "UIGetMovieHeight",
+      "UIGetMovieWidth",
+      "UIMovieActivateController",
+      "UISendEventToPlayer",
+      "UIGetElementVariableFloat",
+      "UISetElementVariableFloat"
+    ],
+    "explicit_resolution_temporal_keyword_matches": 0
+  },
+  "file_activity": {
+    "bytes": 22544384,
+    "sha256": "ca0a101c69dd64e0886e845f6f744455964d1d24a366738f1803e0ad7d6a67d2",
+    "rows": 173687,
+    "headers": 1,
+    "invalid_rows": 0,
+    "path_request_rows": 41225,
+    "resource_create_rows": 47466,
+    "package_event_rows": 84996,
+    "viewmodel_map_sha256": "fd6f9bdb1d6f6c0a63c19459701ad9d67311a0c8dca2013e72c0fce04b6e8269",
+    "groups": {
+      "viewmodel": {
+        "targets": 240,
+        "path_requested": 240,
+        "resource_created": 75,
+        "package_events_unique_ids": 75
+      },
+      "vehicle": {
+        "targets": 95,
+        "path_requested": 95,
+        "resource_created": 28,
+        "package_events_unique_ids": 27
+      },
+      "mount": {
+        "targets": 10,
+        "path_requested": 10,
+        "resource_created": 1,
+        "package_events_unique_ids": 1
+      }
+    },
+    "all_matching_creation_type": "CEntityArchetypeRes",
+    "loose_mod_annotations_on_matched_ids": 0
+  },
+  "startup_log": {
+    "bytes": 13256,
+    "sha256": "53e67408066c15801847f7293050c7169bbb39e3ef42d09f20de22577ead715c",
+    "reported_version": "1.24.0",
+    "reported_lua_bridge_live": true,
+    "reported_archive_priorities": {
+      "patch_hd": 0,
+      "patch": 1,
+      "patch_chn": -1,
+      "fc4hook_loose": -3
+    },
+    "reported_loose_files": 135
+  },
+  "binary": {
+    "bytes": 3151872,
+    "sha256": "bf9113558b4c0cd9cd0a68e280caff37be0dd1445a1e8d486007487c97ff97a0",
+    "pe": "PE32+ x64 DLL",
+    "certificate_table_absent": true,
+    "executed": false,
+    "authenticity_verified": false,
+    "safety_verified": false
+  },
+  "package": {
+    "readme_version": "1.13.5",
+    "changelog_version": "1.24.0",
+    "asi_loader_not_in_archive": true,
+    "auto_scripts_and_weapon_mod_files_present": true,
+    "enabled_mod_entries_present": true,
+    "install_recommended": false
+  },
+  "limitations": [
+    "No proof three logs share session or exact FC64 SHA",
+    "Path request or creation does not prove winning archive, active player camera, or effective FOV",
+    "Names/types do not establish call ABI, thread ownership, native menu registration, or availability on user's build",
+    "No resolution keyword match is not absence proof",
+    "No raw logs, proprietary assets, addresses or third-party binary/source redistributed"
+  ],
+  "actual_game_effect_verified": false,
+  "native_binding_verified": false,
+  "activation_allowed": false
+}
