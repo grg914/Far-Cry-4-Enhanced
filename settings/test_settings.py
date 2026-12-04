@@ -219,6 +219,24 @@ class Tests(unittest.TestCase):
   s=parse('fov_scale_pct=175\nads_scale_pct=70\npeak_nits=1500')
   self.assertEqual(parse(settings_text(s)),s)
   self.assertEqual(plan(s)['setting_activity']['fov_scale_pct']['requested'],175)
+ def test_availability_does_not_promote_backend_or_dormant_settings(self):
+  from stage import SCHEMA
+  requested=parse('fps_overlay=fps\nupscaler=dlaa_k\nfov_scale_pct=175')
+  p=plan(requested);a=p['setting_availability']
+  self.assertEqual(set(a),set(SCHEMA))
+  self.assertEqual(a['fps_overlay']['status'],'experimental')
+  self.assertEqual(a['fps_overlay']['scope'],'game_diagnostic_only')
+  self.assertTrue(all(x['native_menu_status']=='unavailable' and not x['native_menu_selectable'] and not x['activation_allowed'] for x in a.values()))
+  self.assertFalse(a['fov_scale_pct']['applicable_to_request'])
+  self.assertEqual(a['fov_scale_pct']['requested'],175)
+  self.assertNotIn('resolution_geometry',a['upscaler']['requires'])
+  self.assertIn('temporal_contract',a['upscaler']['unverified_dependencies'])
+  sr=plan(parse('fps_overlay=fps_latency\nupscaler=quality_k'))['setting_availability']
+  self.assertEqual(sr['fps_overlay']['status'],'unavailable')
+  self.assertIn('resolution_geometry',sr['upscaler']['requires'])
+  self.assertEqual(sr['upscaler']['status'],'unavailable')
+  self.assertTrue(all(x['status']=='unavailable' for x in plan(defaults())['setting_availability'].values()))
+  self.assertEqual(parse(settings_text(requested)),requested)
  def test_resume_prompt_consistency(self):
   import json
   register=json.loads((ROOT/'docs/project-state.json').read_text(encoding='utf-8'))

@@ -49,6 +49,45 @@ DEPENDENT_SETTINGS={
     'fov_scale_pct':('fov_mode','custom'),'ads_scale_pct':('ads_mode','custom'),
     'sharpness_pct':('natural','on'),'saturation_pct':('natural','on'),
 }
+# This is an offline capability report, not a native UI receiver or permission
+# to activate a feature. The requested configuration remains round-trippable.
+# Keep diagnostic game observations separate from release/native-menu readiness.
+def setting_availability(s, activity):
+    register=json.loads((ROOT/'docs/project-state.json').read_text(encoding='utf-8'))
+    nodes={n['id']:n for n in register['dependency_nodes']}
+    groups={}
+    for group in register['settings_groups']:
+        for key in group['keys']:
+            if key in groups:raise ValueError('duplicate capability key: '+key)
+            groups[key]=group
+    if groups.keys()!=SCHEMA.keys():raise ValueError('incomplete capability register')
+    out={}
+    for key,value in s.items():
+        group=groups[key]
+        dependencies=list(group['depends'])
+        # The group describes the final feature family. A native-size DLAA
+        # trial does not depend on proving smaller render geometry; SR does.
+        if key=='upscaler' and value=='dlaa_k':
+            dependencies=[d for d in dependencies if d!='resolution_geometry']
+        blocked=[d for d in dependencies if nodes[d]['status']!='game_verified']
+        # Only the FPS counter has a real diagnostic observation. Never
+        # promote fps_latency or a backend/mock/staging result on that basis.
+        observed=key=='fps_overlay' and value=='fps'
+        out[key]={
+            'requested':value,
+            'status':'experimental' if observed else 'unavailable',
+            'scope':'game_diagnostic_only' if observed else 'no_verified_game_effect_for_request',
+            'native_menu_status':'unavailable',
+            'native_menu_selectable':False,
+            'applicable_to_request':activity[key]['applicable_to_request'],
+            'requires':dependencies,
+            'unverified_dependencies':blocked,
+            'activation_allowed':False,
+            'native_menu_bound':False,
+            'evidence':('CI220 observed FPS overlay; no native-menu binding' if observed else group['status']),
+        }
+    return out
+
 def setting_activity(s):
     s=validate_settings(s)
     result={}
@@ -100,7 +139,8 @@ def profile_geometry(r,q):
 
 def plan(s):
     s=validate_settings(s)
-    return {'requested':s,'setting_activity':setting_activity(s),'runtime_effective':{'upscaler':'native','hdr':'off','reflex':'off','fps_overlay':'off'},
+    activity=setting_activity(s)
+    return {'requested':s,'setting_activity':activity,'setting_availability':setting_availability(s,activity),'runtime_effective':{'upscaler':'native','hdr':'off','reflex':'off','fps_overlay':'off'},
         'diagnostic_launch_args':{'on':['--fps'],'fps':['--fps-only'],'fps_latency':['--fps-only']}.get(s['fps_overlay'],[]),
         'fps_latency_pending':s['fps_overlay']=='fps_latency',
         'pending_engine_binding': [k for k in ('upscaler','hdr','reflex') if s[k] not in ('off','native')]+(['action_fov'] if s['action_fov']=='requested' else [])+(['ads_mode'] if s['ads_mode']=='custom' else []),
