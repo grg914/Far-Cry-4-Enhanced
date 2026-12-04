@@ -238,6 +238,27 @@ class CameraSamplesTests(unittest.TestCase):
             self.assertFalse(result["activation_allowed"])
             motion["command_ordinal"]+=1
             self.assertIsNone(compare_reprojection_samples({"samples":[c]},motion,surface))
+    def test_native_split_pair_scoped_comparison(self):
+        from analyze_camera_samples import compare_reprojection_samples
+        c={"samples":[{"depth_consumer_ordinal":11,"command_ordinal":10,"state":3,"layout_kind":1,
+                       "viewport":[0,0,3840,2160,0,1],"depth_descriptor":[3840,2160,19,1]}]}
+        raw=[float(i%5==0) for i in range(16)]
+        m={"state":3,"command_ordinal":11,"matrix_words":raw}
+        s={"state":3,"native_split":True,"ordinals":[10,11,12,0,0],"extent":[3840,2160],
+           "pair_samples":[{"x":640,"y":360,"depth":.5,"motion":[0.,0.]}],"samples":None}
+        r=compare_reprojection_samples(c,m,s)
+        self.assertEqual(r["max_abs_error_render_pixels"],0.)
+        self.assertFalse(r["nontrivial_motion_candidate"])
+        self.assertFalse(r["fallback_branch_verified"])
+        self.assertFalse(r["activation_allowed"])
+        raw[3]=.02
+        s["pair_samples"][0]["motion"]=[.01,0.]
+        r=compare_reprojection_samples(c,m,s)
+        self.assertLess(r["max_abs_error_render_pixels"],1e-10)
+        self.assertTrue(r["nontrivial_motion_candidate"])
+        self.assertFalse(r["same_frame_verified"])
+        m["command_ordinal"]=12
+        self.assertIsNone(compare_reprojection_samples(c,m,s))
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))

@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "scope": "derived_cpu_check_of_ci291_native_split",
+  "source": {
+    "sha256": "53bc162d9a6fd56d53a92acb91df0bd6a6fac7c67aa771e1b45b902c11e2331e",
+    "ci": 291
+  },
+  "extent": [
+    3840,
+    2160
+  ],
+  "camera": {
+    "intervals": [
+      1,
+      16,
+      31,
+      46,
+      61,
+      76,
+      91,
+      106
+    ],
+    "offsets_zero": 8,
+    "offset_used_in_sampled_vs": false,
+    "viewport_size": [
+      3840,
+      2160,
+      0.0002604166802484542,
+      0.00046296295477077365
+    ],
+    "near_candidate": 0.10000000317191407,
+    "far_candidate": 7999.999757859173,
+    "reversed_z_candidate": true,
+    "rotation_projection_max_coefficient_error": 1.0711130471463548e-7,
+    "recovered_center_offset_max_abs_pixels": 0.00009819899133844956,
+    "rotation_orthonormal_max_error": 1.8258774336921135e-7,
+    "current_previous_different_samples": 4,
+    "actual_ps_offset_verified": false
+  },
+  "motion": {
+    "camera_ordinal": 2199909,
+    "matrix_ordinal": 2200828,
+    "sample_count": 9,
+    "matrix_identity_max_error": 1.1920928955078125e-7,
+    "max_component_residual_pixels": 0.00009614178146932773,
+    "nontrivial_motion_candidate": false,
+    "fallback_branch_verified": false
+  },
+  "same_frame_verified": false,
+  "activation_allowed": false
+}

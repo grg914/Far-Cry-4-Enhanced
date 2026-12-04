@@ -121,7 +121,48 @@ def reprojection_from_horizontal_fov(sample,extent):
     q=[row[:] for row in p];q[0][0]=1/math.tan(math.radians(direction[3])/2);q[1][1]=q[0][0]*w/h
     matrix=product(product(product(inverse_projection(q),transpose(current)),old),q)
     return {"matrix":matrix,"horizontal_fov_deg_candidate":direction[3],"vertical_fov_deg_candidate":math.degrees(2*math.atan(1/q[1][1])),"camera_relative_translation":old[3][:3],"actual_raster_projection_verified":False}
+def compare_native_pair(camera,motion,surface):
+    """Numerical agreement with the exact static camera-fallback equation.
+    Native split color is independent and is deliberately not used here.
+    Incoming object vectors were not sampled; equality is not branch proof.
+    """
+    if not camera or not motion or not surface or surface.get("native_split") is not True:return None
+    if motion.get("state")!=3 or surface.get("state")!=3:return None
+    ordinal=motion.get("command_ordinal")
+    if not ordinal or ordinal!=surface["ordinals"][1]:return None
+    raw=motion.get("matrix_words")
+    if raw is None or len(raw)!=16 or any(v is None or not math.isfinite(v) for v in raw):return None
+    w,h=surface["extent"]
+    linked=[r for r in camera["samples"] if r.get("depth_consumer_ordinal")==ordinal and
+            r.get("state")==3 and r.get("layout_kind")==1 and r.get("viewport")==[0,0,w,h,0,1]
+            and r.get("depth_descriptor")==[w,h,19,1]]
+    if not linked:return None
+    points=[]
+    for row in surface.get("pair_samples") or []:
+        d=row["depth"];mv=row["motion"]
+        if d is None or not 0<=d<=1 or len(mv)!=2 or any(v is None or not math.isfinite(v) for v in mv):continue
+        x,y=row["x"],row["y"]
+        clip=[2*(x+.5)/w-1,1-2*(y+.5)/h,d,1]
+        prev=[sum(raw[4*i+k]*clip[k] for k in range(4)) for i in range(4)]
+        if not all(math.isfinite(v) for v in prev) or abs(prev[3])<1e-8:continue
+        uv=[.5*(prev[0]/prev[3]-clip[0]),.5*(clip[1]-prev[1]/prev[3])]
+        err=[(uv[0]-mv[0])*w,(uv[1]-mv[1])*h]
+        points.append({"x":x,"y":y,"predicted_uv":uv,"error_render_pixels":err})
+    if not points:return None
+    identity=max(abs(raw[4*i+j]-float(i==j)) for i in range(4) for j in range(4))
+    predicted=max(abs(v)*size for p in points for v,size in zip(p["predicted_uv"],(w,h)))
+    return {"scope":"native_split_camera_fallback_numerical_agreement",
+            "linked_camera_ordinals":[r["command_ordinal"] for r in linked],
+            "matrix_identity_max_error":identity,"samples":points,"sample_count":len(points),
+            "max_abs_error_render_pixels":max(abs(v) for p in points for v in p["error_render_pixels"]),
+            "max_predicted_component_render_pixels":predicted,
+            "nontrivial_motion_candidate":predicted>=.25,
+            "fallback_branch_verified":False,"dense_motion_verified":False,
+            "same_frame_verified":False,"jitter_verified":False,"activation_allowed":False}
+
 def compare_reprojection_samples(camera,motion,surface):
+    if surface and surface.get("native_split") is True:
+        return compare_native_pair(camera,motion,surface)
     if not camera or not motion or not surface or motion.get("state")!=3 or surface.get("state")!=3:return None
     if motion["command_ordinal"]!=surface["ordinals"][1]:return None
     # The raw constant buffer stores the four dot-product vectors. Transpose
