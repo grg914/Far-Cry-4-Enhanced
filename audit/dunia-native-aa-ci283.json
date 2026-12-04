@@ -1,0 +1,153 @@
+{
+  "schema": 1,
+  "source": "FC4-AA-283-20261204-232030.zip",
+  "source_sha256": "7002bde05b665e2c30018459f8a4c4ddab327f953b07166941c5553c94ecac7f",
+  "ci": {
+    "number": 283,
+    "run": 47435877148,
+    "source_commit": "a74fb0d572415afcdee242a686e06e6f1c30137f",
+    "jobs_passed": 5
+  },
+  "scope": "Normalized observations only; original logs, shader bytes, camera/motion matrix payloads and local process identifiers omitted.",
+  "output_extent": [
+    3840,
+    2160
+  ],
+  "phases": {
+    "txaa2": {
+      "report_sha256": "d2a988648e8078ef6d34a3c048a465cb224a90b9fc8923456abc191982a8dedf",
+      "active_sha256": "54ba96890ce4b67de01df05e54a4484b51c1adb2d57611dd93098f28027fde5c",
+      "event_count": 96,
+      "identity_dropped": 0,
+      "selected_chain": 3,
+      "present_sequences": [
+        40,
+        41,
+        42
+      ],
+      "publication_kind": "msaa_2x_resolve",
+      "color_luminance_samples": [
+        2,
+        2
+      ],
+      "fp16_upstream_resolves": 3,
+      "fp16_resolve_to_compose_ordinal_delta": 69,
+      "mode0_episodes": 191,
+      "txaa_binding_budget_exhausted": true,
+      "motion_matrix_state": 1,
+      "camera": {
+        "inspected": 100000,
+        "matched": 88030,
+        "depth_rejected": 42435,
+        "viewport_rejected": 45595,
+        "samples": 0
+      },
+      "present_interval_count": 1199
+    },
+    "aa_off": {
+      "report_sha256": "8adee5897a903e74a60851d6db1ec0f60a9d46b479fa001b774d516c22cd142b",
+      "active_sha256": "0a7e4acd620ac8e14ac898ab4a7a41de50dd4a9a5d6b07cdfd35d87808bd0153",
+      "event_count": 96,
+      "identity_dropped": 0,
+      "selected_chain": 1,
+      "present_sequences": [
+        32,
+        33,
+        34
+      ],
+      "publication_kind": "single_sample_blit",
+      "color_luminance_samples": [
+        1,
+        1
+      ],
+      "fp16_upstream_resolves": 0,
+      "fp16_copy_candidates": 3,
+      "fp16_copy_to_compose_ordinal_delta": 35,
+      "fp16_copy_source_is_compose_t0": true,
+      "mode0_episodes": 0,
+      "txaa_binding_budget_exhausted": false,
+      "motion_matrix_state": 3,
+      "motion_matrix_semantics_verified": false,
+      "camera": {
+        "inspected": 40671,
+        "matched": 35905,
+        "depth_rejected": 13299,
+        "viewport_rejected": 22606,
+        "samples": 0
+      },
+      "present_interval_count": 27
+    }
+  },
+  "both": {
+    "compose_t0": [
+      3840,
+      2160,
+      1,
+      10
+    ],
+    "compose_t3": [
+      3840,
+      2160,
+      1,
+      54
+    ],
+    "compose_viewports": [
+      [
+        0,
+        0,
+        3840,
+        2160,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        3840,
+        2160,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    ],
+    "compose_viewport_index_output": false,
+    "compose_hs_ds_gs_bound": false,
+    "observed_r8_readers": 0,
+    "spatial_preview_disabled": true
+  },
+  "limitations": {
+    "same_save_settings_independently_verified": false,
+    "actual_camera_viewport_layout_verified": false,
+    "actual_access_last_writer_verified": false,
+    "actual_primary_chain_pre_use_verified": false,
+    "complete_mrt_consumers_verified": false,
+    "jitter_verified": false,
+    "secondary_msaa_absence_verified": false,
+    "performance_comparison_valid": false,
+    "cleanup_receipts_received": false,
+    "activation_allowed": false
+  }
+}

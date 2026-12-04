@@ -170,9 +170,21 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     if(expectedWidth_){
         UINT found=0,match=0;
         for(UINT i=0;i<n;++i){const auto& p=viewports[i];if(valid(p)&&p.TopLeftX==0&&p.TopLeftY==0&&p.Width==expectedWidth_&&p.Height==expectedHeight_&&p.MinDepth==0&&p.MaxDepth==1){match=i;++found;}}
-        // Native publication research: do not spend the small sample budget
-        // on unrelated or ambiguous viewports, even with a full-size DSV.
-        if(nativeExtent_&&found!=1){++viewportRejected_;return;}
+        if(nativeExtent_){
+            if(!found){++nativeViewportNoMatch_;++viewportRejected_;return;}
+            if(found>1){
+                // CI283 compose has two identical full-size viewports and
+                // three zero slots. Preserve geometry as a candidate only,
+                // never assert which index the geometry shader actually uses.
+                // Refuse any other nonempty slot, even if it fails valid().
+                for(UINT i=0;i<n;++i){const auto& p=viewports[i];
+                    const bool same=valid(p)&&p.TopLeftX==0&&p.TopLeftY==0&&p.Width==expectedWidth_&&p.Height==expectedHeight_&&p.MinDepth==0&&p.MaxDepth==1;
+                    const bool empty=p.TopLeftX==0&&p.TopLeftY==0&&p.Width==0&&p.Height==0&&p.MinDepth==0&&p.MaxDepth==0;
+                    if(!same&&!empty){++nativeViewportMixed_;++viewportRejected_;return;}
+                }
+                ++nativeViewportDuplicate_;
+            }
+        }
         if(found){index=match;selection=found==1?0:1;}
     }
     // The all-zero sentinel denotes no usable viewport, not zero-sized rendering.
@@ -327,7 +339,7 @@ HRESULT CameraCapture::write(const wchar_t* path) noexcept {
 }
 std::string CameraCapture::diagnosticStats(){
     std::lock_guard<std::mutex> lock(mutex_);
-    std::string stats="{\"registered\":"+std::to_string(registered_)+",\"registry_dropped\":"+std::to_string(registryDropped_)+",\"inspected\":"+std::to_string(inspected_)+",\"matched\":"+std::to_string(matched_)+",\"viewport_rejected\":"+std::to_string(viewportRejected_)+",\"buffer_rejected\":"+std::to_string(bufferRejected_)+",\"samples\":"+std::to_string(count_)+",\"expected_depth_width\":"+std::to_string(expectedWidth_)+",\"expected_depth_height\":"+std::to_string(expectedHeight_)+",\"depth_rejected\":"+std::to_string(depthRejected_)+",\"native_extent_focus\":"+(nativeExtent_?"true":"false")+",\"position_dependencies\":[";
+    std::string stats="{\"registered\":"+std::to_string(registered_)+",\"registry_dropped\":"+std::to_string(registryDropped_)+",\"inspected\":"+std::to_string(inspected_)+",\"matched\":"+std::to_string(matched_)+",\"viewport_rejected\":"+std::to_string(viewportRejected_)+",\"buffer_rejected\":"+std::to_string(bufferRejected_)+",\"samples\":"+std::to_string(count_)+",\"expected_depth_width\":"+std::to_string(expectedWidth_)+",\"expected_depth_height\":"+std::to_string(expectedHeight_)+",\"depth_rejected\":"+std::to_string(depthRejected_)+",\"native_extent_focus\":"+(nativeExtent_?"true":"false")+",\"native_viewport_no_match\":"+std::to_string(nativeViewportNoMatch_)+",\"native_viewport_mixed\":"+std::to_string(nativeViewportMixed_)+",\"native_viewport_duplicate\":"+std::to_string(nativeViewportDuplicate_)+",\"position_dependencies\":[";
     for(UINT i=0;i<count_;++i){
         if(i)stats+=',';
         const auto& s=samples_[i];const auto& d=s.positionDependencies;
@@ -344,6 +356,7 @@ std::string CameraCapture::diagnosticStats(){
 void CameraCapture::reset() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     for(auto& e:registry_)e={};for(auto& s:samples_)s={};
-    context_.Reset();expectedWidth_=expectedHeight_=depthRejected_=0;registered_=registryDropped_=matched_=viewportRejected_=bufferRejected_=0;count_=inspected_=interval_=inInterval_=0;armed_=everArmed_=nativeExtent_=false;
+    context_.Reset();expectedWidth_=expectedHeight_=depthRejected_=0;
+    nativeViewportNoMatch_=nativeViewportMixed_=nativeViewportDuplicate_=0;registered_=registryDropped_=matched_=viewportRejected_=bufferRejected_=0;count_=inspected_=interval_=inInterval_=0;armed_=everArmed_=nativeExtent_=false;
 }
 }

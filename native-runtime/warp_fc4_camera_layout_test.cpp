@@ -108,8 +108,8 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     ComPtr<IUnknown> wrong,correct;other.As(&wrong);depth.As(&correct);
     focused.linkDepth(wrong.Get(),12);if(!focused.read(0,candidate)||candidate.depthConsumerOrdinal)return 18;
     focused.linkDepth(correct.Get(),13);if(!focused.read(0,candidate)||candidate.depthConsumerOrdinal!=13)return 19;
-    // Native publication focus: reject shadow and ambiguous/off-size
-    // viewports, accept the exact single-sample or 2x depth descriptor.
+    // Native publication focus: reject shadow and mixed/off-size
+    // viewports, admit identical geometry only as an ambiguous candidate.
     CameraCapture native;native.registerShader(vs.Get(),layout,digest);
     if(SUCCEEDED(native.arm(0,0,true))||FAILED(native.arm(128,72,true)))return 27;
     c->RSSetViewports(1,&vp);c->OMSetRenderTargets(0,nullptr,shadowDsv.Get());
@@ -120,6 +120,18 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     native.observe(c.Get(),32);if(native.count())return 30;
     c->RSSetViewports(1,&vp);native.observe(c.Get(),33);
     if(!native.read(0,candidate)||candidate.depthSamples!=1||candidate.viewportSelection!=0)return 31;
+    // Real CI283 post-FX layout: two identical viewports and empty slots.
+    // The selected index is still ambiguous; no raster attestation follows.
+    CameraCapture duplicate;duplicate.registerShader(vs.Get(),layout,digest);
+    if(FAILED(duplicate.arm(128,72,true)))return 37;
+    D3D11_VIEWPORT sameVps[]{vp,vp,{},{},{}};
+    c->RSSetViewports(5,sameVps);duplicate.observe(c.Get(),34);
+    if(!duplicate.read(0,candidate)||candidate.viewportSelection!=1||
+       candidate.viewportCount!=5||candidate.depthWidth!=128)return 38;
+    if(duplicate.diagnosticStats().find("\"native_viewport_duplicate\":1")==std::string::npos||
+       native.diagnosticStats().find("\"native_viewport_mixed\":1")==std::string::npos||
+       native.diagnosticStats().find("\"native_viewport_no_match\":1")==std::string::npos)return 39;
+    c->RSSetViewports(1,&vp);
     // Use the actual WARP device to create a 2x depth view, not a mocked descriptor.
     td.Width=128;td.Height=72;td.SampleDesc.Count=2;td.SampleDesc.Quality=0;
     vd.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DMS;

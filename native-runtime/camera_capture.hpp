@@ -34,6 +34,7 @@ class CameraCapture {
     UINT count_{},inspected_{},interval_{},inInterval_{};
     UINT registered_{},registryDropped_{},matched_{},viewportRejected_{},bufferRejected_{};
     UINT expectedWidth_{},expectedHeight_{},depthRejected_{};
+    UINT nativeViewportNoMatch_{},nativeViewportMixed_{},nativeViewportDuplicate_{};
     bool armed_{},everArmed_{},nativeExtent_{};
 public:
     void registerShader(ID3D11VertexShader*,CameraLayout,const Digest&) noexcept;
