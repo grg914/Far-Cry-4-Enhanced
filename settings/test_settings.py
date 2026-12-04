@@ -35,10 +35,12 @@ class Tests(unittest.TestCase):
  def test_dof_profile_merge_plan(self):
   from apply_profile import prepare
   raw=b'<GamerProfile><RenderProfile><CustomQuality><quality/></CustomQuality></RenderProfile></GamerProfile>'
-  self.assertFalse(plan(parse('dof_remover=on'))['dof_profile_merge']['requested'])
+  self.assertTrue(plan(parse('dof_remover=on'))['dof_profile_merge']['requested'])
+  self.assertEqual(plan(parse('dof_remover=on'))['dof_profile_merge']['source'],'stock_patch')
   self.assertFalse(plan(parse('improved_graphics=on'))['dof_profile_merge']['requested'])
   s=parse('dof_remover=on\nimproved_graphics=on')
   self.assertTrue(plan(s)['dof_profile_merge']['requested'])
+  self.assertEqual(plan(s)['dof_profile_merge']['source'],'graphics')
   self.assertFalse(plan(s)['dof_profile_merge']['game_effect_verified'])
   with self.assertRaisesRegex(ValueError,'dof_remover'):prepare(s,raw)
  def test_overlay_reflex(self):

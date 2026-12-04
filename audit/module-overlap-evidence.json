@@ -125,5 +125,42 @@
       "veryhigh_intentional_correction_beyond_original_package": true,
       "game_effect_verified": false
     }
+  },
+  "stock_source_validation": {
+    "source": "Actual private original common and patch FAT2 v9 resources and existing pinned DOF package; no raw asset in repository",
+    "key": "5c8ccadf9d542a47",
+    "common": {
+      "fat_sha256": "d735442e3917dc81238bc5b697510c3001e787ff18d1918c2004fef0c04cbe8a",
+      "decoded_sha256": "e4f4a55d5b66b64c2cb7563f0380b8c78e894a0f6c63875001f93bc84d74a9fc",
+      "decoded_bytes": 40216,
+      "nodes": 150
+    },
+    "patch": {
+      "fat_sha256": "64f00103c2c0f449c695f9201ab43788bffcd01b47b95ac15be2d97092599cc1",
+      "stored_sha256": "8b5dfdf74c408363ef20f430d6e0ef4b0d5b0d86bd3707eba0557ede5c1f0a1c",
+      "stored_bytes": 4125,
+      "flags": 153005,
+      "offset": 1826915095,
+      "decoded_sha256": "7be5a91cfac6bfa2262fb7ca1d7de293331918a1a9be237cc0ed8bb7d4cac413",
+      "decoded_bytes": 38251,
+      "nodes": 136
+    },
+    "patch_vs_dof": {
+      "differing_attributes": 25,
+      "dof_differences": 8,
+      "unrelated_differences": 17
+    },
+    "restoration": {
+      "line_edit_ranges": 15,
+      "restored_bytes_equal_original_patch": true,
+      "merged_sha256": "deab932f2203a79eaadc3b69b90d91b37a648cbd279a6616dbbf4da53d236244",
+      "changed_bytes": 10,
+      "all_five_levels": true
+    },
+    "limitations": [
+      "Source and byte-level semantic comparison performed in Python; integrated build CI still pending.",
+      "Original patch DAT full SHA not independently established in this session; selected record verified.",
+      "Archive precedence and runtime effect remain unverified; no installation."
+    ]
   }
 }

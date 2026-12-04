@@ -60,6 +60,59 @@ class GoldenSelectionTests(unittest.TestCase):
                 verify.assert_called_once()
                 self.assertFalse((out/b.DOF_PACKAGE).exists())
                 self.assertEqual((out/'other.a3').read_bytes(),b'b')
+    def test_stock_dof_reconstruction_and_native_archive(self):
+        import io,zipfile,re,struct
+        b=rebuild.b
+        raw=('<Profile><Post>'+''.join('<quality id="'+level+'" CinematicDepthOfField="1" GameDepthOfField="1" Other="1"/>' for level in b.DOF_LEVELS)+'</Post></Profile>').encode()
+        expected=raw.replace(b'DepthOfField="1"',b'DepthOfField="0"')
+        mod=b'<!--modified-->\r\n'+raw
+        archive=io.BytesIO()
+        with zipfile.ZipFile(archive,'w') as z:
+            z.writestr('5C8CCADF9D542A47.Profile.xml',mod)
+            z.writestr('info.xml','<info/>')
+        package=archive.getvalue()
+        digest=lambda x:hashlib.sha256(x).hexdigest()
+        offsets=tuple(m.end()-2 for m in re.finditer(rb'DepthOfField="1"',raw))
+        with patch.multiple(b,DOF_PACKAGE_SHA=digest(package),DOF_RESOURCE_SHA=digest(mod),DOF_RESOURCE_SIZE=len(mod),
+                            DOF_STOCK_SHA=digest(raw),DOF_STOCK_MERGED_SHA=digest(expected),
+                            DOF_STOCK_RESTORE=((0,1,0,()),),DOF_OFFSETS=offsets):
+            self.assertEqual(b.restore_stock_dof_profile(package),expected)
+            with self.assertRaisesRegex(ValueError,'package source hash mismatch'):b.restore_stock_dof_profile(package+b'x')
+            with patch.object(b,'DOF_STOCK_SHA','wrong'):
+                with self.assertRaisesRegex(ValueError,'source hash mismatch'):b.restore_stock_dof_profile(package)
+            with tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp);base=root/'base';base.mkdir()
+                fat=struct.pack('<6I',0x46415432,9,0,0,0,1)+struct.pack('<5I',1,2,0,0,3)+bytes(8)
+                payload=b'abc'+bytes(13)
+                (base/'patch_hd.fat').write_bytes(fat);(base/'patch_hd.dat').write_bytes(payload)
+                manifest={'sources':{'base':{'fat':digest(fat),'dat':digest(payload)}}}
+                with patch.object(b,'M',manifest):
+                    result=b.native(base,None,None,root/'out',stock_dof=expected)
+                    self.assertEqual(result['resources'],2)
+                    self.assertEqual(result['dof_merge']['source'],'stock_patch')
+                    _,index=b.index(root/'out'/'patch_hd.fat',root/'out'/'patch_hd.dat')
+                    with (root/'out'/'patch_hd.dat').open('rb') as f:
+                        for key,value in [('0000000100000002',b'abc'),(b.DOF_PROFILE_KEY,expected)]:
+                            flags,offset,length=index[key];f.seek(offset)
+                            self.assertEqual((flags,length,f.read(length)),(0,len(value),value))
+                    with self.assertRaisesRegex(ValueError,'output hash mismatch'):
+                        b.native(base,None,None,root/'bad',stock_dof=expected+b'x')
+                    self.assertFalse((root/'bad').exists())
+    def test_stock_dof_rebuild_consumes_package(self):
+        b=rebuild.b
+        s=parse('dof_remover=on')
+        def consume(src,names,out,*,consume,consumed):
+            self.assertEqual(consume,(b.DOF_PACKAGE,))
+            consumed[b.DOF_PACKAGE]=b'package'
+            return 0
+        with tempfile.TemporaryDirectory() as tmp:
+            args=SimpleNamespace(base='unused',graphics=None,weapons=None,blood=None,golden='unused',output=Path(tmp)/'out')
+            with patch.object(rebuild,'selected_golden',side_effect=consume),patch.object(b,'restore_stock_dof_profile',return_value=b'profile') as restore,patch.object(b,'native',return_value={}) as build:
+                result=rebuild.rebuild(s,args)
+                restore.assert_called_once_with(b'package')
+                self.assertEqual(build.call_args.kwargs,{'stock_dof':b'profile'})
+                self.assertEqual(result['dof_package_consumed'],b.DOF_PACKAGE)
+                self.assertEqual(result['golden_count'],0)
     def test_saved_manifest_e3_and_indirect(self):
         s=parse('improved_graphics=on\nweapons=on\ne3_lighting=on\nviewmodel_fov=90\nblood=on')
         report=rebuild.cross_archive_overlap(s,['E3 2014 Lighting.a3','Selectable Viewmodel FOV.a3'])

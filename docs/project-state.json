@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "as_of": "2026-12-04",
-  "source_commit": "bb13bf9a0dc9916a084e3e67505bbf007c8ebbbb",
+  "source_commit": "6e7c53670a98e63e0517bea68532f3ecaeea537b",
   "verified_ci": {
-    "number": 233,
-    "run": 47236888997,
+    "number": 234,
+    "run": 47237432003,
     "jobs": "5/5"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
@@ -154,7 +154,7 @@
       "id": "asset_conflicts",
       "requires": [],
       "status": "partial",
-      "criterion": "Pinned actual DOF/graphics XML collision resolved in private staged rebuild by one profile (ten byte changes, all five DOF tiers; no extra package). Engine precedence/effects and standalone veryhigh DOF, indirect targets, Blood and rollback remain unverified."
+      "criterion": "Pinned DOF/graphics and standalone DOF staged into a single profile; exact stock restoration from the private package independently verified against original patch resource, ten DOF bytes in each mode. Engine archive precedence/effects, remaining indirect targets/Blood and rollback not verified."
     },
     {
       "id": "scene_sampler",
@@ -354,7 +354,7 @@
         "asset_conflicts",
         "native_menu"
       ],
-      "rules": "Pas de changement d'archive à chaud; conflits de clés et précédence, sauvegarde. DOF distinct du motion blur; compatibilité temporelle à vérifier. DOF Remover + Improved Graphics: fusion locale épinglée du seul profil, dix octets, les deux champs DOF à zéro sur cinq niveaux, sans package DOF séparé; effet moteur non vérifié. Standalone veryhigh reste une limite.",
+      "rules": "Pas de changement d'archive à chaud; conflits de clés et précédence, sauvegarde. DOF distinct du motion blur; compatibilité temporelle à vérifier. DOF Remover + Improved Graphics: fusion locale épinglée du seul profil, dix octets, les deux champs DOF à zéro sur cinq niveaux, sans package DOF séparé; effet moteur non vérifié. DOF autonome restaure le profil patch original exact et désactive les deux champs DOF sur cinq niveaux; aucun autre réglage stock modifié. Pas de preuve moteur.",
       "acceptance": "Rebuild privé réversible, redémarrage, effets réels sans collision."
     }
   ],
@@ -473,10 +473,10 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends le développement de Far Cry 4 Enhanced depuis https://github.com/grg914/Far-Cry-4-Enhanced. Lis AGENTS.md, docs/project-state.json, le prompt actuel de docs/graphics-enhancement-roadmap.md et l'état prioritaire de ETAT_AVANCEMENT.txt; les annexes sont historiques. Vérifie HEAD et CI. Acquis: CI232 5/5, 4 modes RTX synthétiques/64 évaluations, CI220/v0.55/FEU/receiver et autres campagnes closes selon registre. Ne redemande aucun smoke RTX ni capture équivalente. Priorité aux preuves réelles primary_chain et native_menu, puis contrat temporel et post-FX/géométrie: DLAA natif en jeu avant SR, bandes corrigées avant sous-résolution, MSAA secondaire préservé jusqu'à preuve. Traite AF16x, Reflex, HDR, FOV, ADS, qualité et modules selon dépendances et critères d'acceptation; les 7 paramètres enfants conditionnels ont désormais un état d'applicabilité explicite dans le plan, pas une activation en jeu. Startup-identity CI231 clôturé: audit/dunia-startup-ci231.json, 38 événements, 3 chaînes même device1/fenêtre1; chaîne3 fenêtrée suivie, Present TEST sur thread initial, cleanup complet. Ne pas redemander ce relevé. Reste décision hôte avant usage, durée de vie et transfert quiescent; pas de sélection automatique par ordre/descripteur. Correction inventaire logs tardifs validée CI232. Nouvelle preuve audit/module-overlap-evidence.json: DOF Remover et Improved Graphics se chevauchent sur clé candidate 5c8ccadf9d542a47, empreintes différentes; rebuild refuse combinaison non résolue. E3 trois textures partagées à hashes identiques; pas preuve de compatibilité globale. CI suivante à vérifier; résoudre XML et précédence uniquement avec originaux privés si nécessaires. Ne pas multiplier les wrappers/fixtures sans déblocage réel. Si preuve indispensable indisponible, identifier la donnée discriminante, vérifier les sources existantes et ne demander qu'une intervention non redondante avec restauration. Aucun F8 de substitution, réglage inerte, activation prématurée, gain FPS non mesuré, publication propriétaire ou force-push. À chaque avancée significative, actualise dans le même commit le registre, le prompt de la feuille de route et celui de ETAT_AVANCEMENT.txt (texte identique, test CI), puis vérifie la CI; ne pas confondre état en attente et validé. Pas de travail en arrière-plan ni automatisation horaire.\nConserver la fusion privée épinglée DOF/Improved Graphics 5c8ccadf9d542a47 et les refus de toute autre collision. Les dix octets et cinq niveaux sont vérifiés hors jeu; ne pas confondre reconstruction avec effet moteur.",
+  "resume_prompt": "Reprends le développement de Far Cry 4 Enhanced depuis https://github.com/grg914/Far-Cry-4-Enhanced. Lis AGENTS.md, docs/project-state.json, le prompt actuel de docs/graphics-enhancement-roadmap.md et l'état prioritaire de ETAT_AVANCEMENT.txt; les annexes sont historiques. Vérifie HEAD et CI. Acquis: CI232 5/5, 4 modes RTX synthétiques/64 évaluations, CI220/v0.55/FEU/receiver et autres campagnes closes selon registre. Ne redemande aucun smoke RTX ni capture équivalente. Priorité aux preuves réelles primary_chain et native_menu, puis contrat temporel et post-FX/géométrie: DLAA natif en jeu avant SR, bandes corrigées avant sous-résolution, MSAA secondaire préservé jusqu'à preuve. Traite AF16x, Reflex, HDR, FOV, ADS, qualité et modules selon dépendances et critères d'acceptation; les 7 paramètres enfants conditionnels ont désormais un état d'applicabilité explicite dans le plan, pas une activation en jeu. Startup-identity CI231 clôturé: audit/dunia-startup-ci231.json, 38 événements, 3 chaînes même device1/fenêtre1; chaîne3 fenêtrée suivie, Present TEST sur thread initial, cleanup complet. Ne pas redemander ce relevé. Reste décision hôte avant usage, durée de vie et transfert quiescent; pas de sélection automatique par ordre/descripteur. Correction inventaire logs tardifs validée CI232. Nouvelle preuve audit/module-overlap-evidence.json: DOF Remover et Improved Graphics se chevauchent sur clé candidate 5c8ccadf9d542a47, empreintes différentes; rebuild refuse combinaison non résolue. E3 trois textures partagées à hashes identiques; pas preuve de compatibilité globale. CI suivante à vérifier; résoudre XML et précédence uniquement avec originaux privés si nécessaires. Ne pas multiplier les wrappers/fixtures sans déblocage réel. Si preuve indispensable indisponible, identifier la donnée discriminante, vérifier les sources existantes et ne demander qu'une intervention non redondante avec restauration. Aucun F8 de substitution, réglage inerte, activation prématurée, gain FPS non mesuré, publication propriétaire ou force-push. À chaque avancée significative, actualise dans le même commit le registre, le prompt de la feuille de route et celui de ETAT_AVANCEMENT.txt (texte identique, test CI), puis vérifie la CI; ne pas confondre état en attente et validé. Pas de travail en arrière-plan ni automatisation horaire.\nConserver la fusion privée épinglée DOF/Improved Graphics 5c8ccadf9d542a47 et les refus de toute autre collision. Les dix octets et cinq niveaux sont vérifiés hors jeu; ne pas confondre reconstruction avec effet moteur.\nDOF autonome: reconstruire le profil stock épinglé à partir du package local, puis dix octets DOF; préserver les autres champs et ne pas confondre preuve hors jeu et effet moteur. Vérifier CI235/CI suivante; les jobs CI235 sans runner ni étapes ne démontrent pas une régression de code.",
   "last_work": {
-    "scope": "Actual original pinned XML analysis and deterministic private staged DOF profile merge",
-    "validation": "CI233 5/5; CI234 in progress; original archive full hashes and candidate output ten-byte semantic merge verified locally; integrated rebuild CI pending",
+    "scope": "Selective standalone DOF reconstruction from exact pinned local package; preserve original patch profile",
+    "validation": "CI234 5/5; CI235 attempts 1/2 failure, second attempt all five jobs empty steps and no runner, logs unavailable; cause unconfirmed; local source comparison and exact stock restoration verified; new integrated CI pending",
     "actual_game_activation": false,
     "next_blockers": [
       "primary_chain",
@@ -487,7 +487,7 @@
     "discriminating_evidence": {
       "primary_chain": "Existing CI231 startup proof closed; need actual engine decision before owning chain use and quiescent handoff.",
       "native_menu": "Actual native receiver/registration; original private patch Lua not available here, no repeat common or binary scan.",
-      "asset_conflicts": "Actual source XML resolved one staging collision. Need game acceptance of native profile and standalone veryhigh policy, indirect metadata/Blood and rollback."
+      "asset_conflicts": "Both DOF staging variants now target only two fields across five quality levels. Need in-game precedence/effect, indirect metadata/Blood and rollback."
     }
   }
 }
