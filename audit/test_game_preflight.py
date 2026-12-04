@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import hashlib
-from game_preflight import imports, inventory, inspect_pe, REQUIRED
+from game_preflight import imports, inventory, inspect_pe, REQUIRED, engine_linkage, RESOLVE, TXAA_NAME, read_startup_rvas
 
 def fixture(symbol=b"D3D11CreateDevice", delay=False, x86=False, library=b"d3d11.dll"):
     opt_size, dir_start = (224, 96) if x86 else (240, 112)
@@ -32,7 +32,60 @@ def fixture(symbol=b"D3D11CreateDevice", delay=False, x86=False, library=b"d3d11
     d[0x2c2:0x2c2+len(symbol)]=symbol
     return bytes(d)
 
+def exported_fixture(forward=False):
+    d=bytearray(fixture())
+    opt=0x98
+    struct.pack_into('<I',d,opt+240+36,0x60000020)
+    # Export directory at RVA 0x1200, raw 0x400.
+    struct.pack_into('<II',d,opt+112,0x1200,0x100)
+    struct.pack_into('<IIHHIIIIIII',d,0x400,0,0,0,0,0,7,1,1,0x1240,0x1244,0x1248)
+    struct.pack_into('<IIH',d,0x440,0x1280 if forward else 0x1400,0x1250,0)
+    name=RESOLVE.encode()+b'\0'
+    d[0x450:0x450+len(name)]=name
+    if forward:d[0x480:0x48c]=b'other.Func\0\0'
+    # RUNTIME_FUNCTION covers the executable return location.
+    struct.pack_into('<II',d,opt+112+8*3,0x1300,12)
+    struct.pack_into('<III',d,0x500,0x1400,0x1450,0x1500)
+    return bytes(d)
+
 class Tests(unittest.TestCase):
+    def test_export_and_return_location(self):
+        arch,_,meta=inspect_pe(exported_fixture(),details=True,return_rvas=[0x1401,0x1450,0x1451])
+        self.assertEqual(arch,"x64")
+        self.assertEqual(meta["exports"][0]["names"],[RESOLVE])
+        self.assertEqual(meta["exports"][0]["kind"],"code")
+        self.assertEqual(meta["exports"][0]["ordinal"],7)
+        self.assertEqual([len(x["runtime_functions"]) for x in meta["locations"]],[1,1,0])
+        self.assertEqual(inspect_pe(exported_fixture(True),details=True)[2]["exports"][0]["kind"],"forwarder")
+        malformed=bytearray(exported_fixture());struct.pack_into('<H',malformed,0x448,1)
+        with self.assertRaises(ValueError):inspect_pe(malformed,details=True)
+    def test_engine_linkage_exact_pins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            exe=fixture()
+            dll=fixture(RESOLVE.encode(),delay=True,library=TXAA_NAME.encode())
+            txaa=exported_fixture()
+            for name,data in (("FarCry4.exe",exe),("FC64.dll",dll),(TXAA_NAME,txaa)):
+                (folder/name).write_bytes(data)
+            pins={k:hashlib.sha256(v).hexdigest() for k,v in (("farcry4.exe",exe),("fc64.dll",dll))}
+            with patch("game_preflight.REQUIRED",pins),patch("game_preflight.TXAA_SHA",hashlib.sha256(txaa).hexdigest()):
+                r=engine_linkage(folder)
+                self.assertTrue(r["resolve_static_linkage_candidate"])
+                self.assertTrue(r["resolve_named_imports"][0]["delayed"])
+                self.assertFalse(r["abi_verified"])
+                self.assertFalse(r["activation_allowed"])
+                (folder/"FC64.dll").write_bytes(dll+b"changed")
+                with self.assertRaises(ValueError):engine_linkage(folder)
+    def test_startup_csv_bounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"trace.csv"
+            header="seq,event,pid,tid,chain_id,flags,caller_module,return_rva\n"
+            p.write_text(header+"1,present_enter,1,2,1,0,fc64,5121\n")
+            self.assertEqual(read_startup_rvas(p)[0]["return_rva"],5121)
+            p.write_text(header+"1,present_enter,1,2,1,0,unknown,5121\n")
+            with self.assertRaises(ValueError):read_startup_rvas(p)
+            p.write_text("seq,event\n1,present_enter\n")
+            with self.assertRaises(ValueError):read_startup_rvas(p)
     def test_native_build_pins_match(self):
         source=(Path(__file__).resolve().parent.parent/'native-runtime'/'game_build_guard.hpp').read_text(encoding='utf-8')
         self.assertIn('gameExeSha[]="'+REQUIRED['farcry4.exe']+'"',source)

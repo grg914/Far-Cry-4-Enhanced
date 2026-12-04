@@ -1,5 +1,6 @@
 """Read-only PE32 and PE32+ compatibility inventory. Does not load or modify any DLL."""
 import argparse
+import csv
 import hashlib
 import json
 import struct
@@ -13,7 +14,7 @@ REQUIRED = {
 SUPPORTED = {"D3D11CreateDevice", "D3D11CreateDeviceAndSwapChain"}
 CONFLICT = {"d3d11.dll", "dxgi.dll", "fc4enhanced.dll", "fc4d3d11bridge.dll"}
 
-def inspect_pe(data):
+def inspect_pe(data, *, details=False, return_rvas=()):
     def unpack(fmt, off):
         if off < 0 or off + struct.calcsize(fmt) > len(data):
             raise ValueError("truncated PE")
@@ -39,11 +40,14 @@ def inspect_pe(data):
         raise ValueError("invalid directory count")
     header_size, = unpack("<I", opt+60)
     table = []
+    section_meta = []
     for i in range(sections):
         virtual, va, raw_size, raw = unpack("<IIII", opt+opt_size+40*i+8)
         if raw_size and raw+raw_size > len(data):
             raise ValueError("truncated section")
         table.append((va, raw_size, raw))
+        characteristics, = unpack('<I',opt+opt_size+40*i+36)
+        section_meta.append((va,raw_size,characteristics))
     def offset(rva, size=1):
         if rva < header_size and rva+size <= min(header_size,len(data)):
             return rva
@@ -98,7 +102,67 @@ def inspect_pe(data):
             result.append({"library":string(name).lower(),"delayed":index==13,"symbols":thunks(lookup)})
         else:
             raise ValueError("unterminated directory")
-    return arch, result
+    if not details:
+        return arch, result
+    def executable(rva):
+        return sum(1 for va,n,c in section_meta if va<=rva<va+n and c&0x20000000)==1
+    # Named exports plus ordinal-only entries. Distinguish forwarders from code.
+    exports=[]
+    base,size=directory(0)
+    if base or size:
+        if not base or size<40 or base+size>2**32:
+            raise ValueError("invalid export directory")
+        offset(base,size)
+        _,_,_,_,_,ordinal_base,nfunc,nnames,functions,names,ordinals=unpack('<IIHHIIIIIII',offset(base,40))
+        if nfunc>65536 or nnames>65536 or (nnames and not nfunc):
+            raise ValueError("oversized exports")
+        if nfunc:
+            offset(functions,4*nfunc)
+        if nnames:
+            offset(names,4*nnames);offset(ordinals,2*nnames)
+        by_index={}
+        seen=set()
+        for i in range(nnames):
+            name=string(unpack('<I',offset(names+4*i,4))[0])
+            index,=unpack('<H',offset(ordinals+2*i,2))
+            if index>=nfunc or name in seen:
+                raise ValueError("invalid export name/ordinal")
+            seen.add(name);by_index.setdefault(index,[]).append(name)
+        for i in range(nfunc):
+            rva,=unpack('<I',offset(functions+4*i,4))
+            if not rva:
+                if i in by_index:raise ValueError("named export has null RVA")
+                continue
+            forwarder=base<=rva<base+size
+            target=string(rva) if forwarder else None
+            if forwarder and rva+len(target)+1>base+size:
+                raise ValueError("forwarder outside directory")
+            exports.append({"ordinal":ordinal_base+i,"names":by_index.get(i,[]),
+                            "rva":rva,"kind":"forwarder" if forwarder else "code" if executable(rva) else "other",
+                            "forwarder":target})
+    # x64 exception table entries identify unwind-covered function fragments.
+    # Probe return_rva-1 (last byte of caller instruction), not a guessed
+    # call instruction start. No disassembly or function ownership claim.
+    queries=sorted(set(return_rvas))
+    if len(queries)>64 or any(type(q) is not int or not 0<q<2**32 for q in queries):
+        raise ValueError("invalid return RVA")
+    locations={q:{"return_rva":q,"executable":executable(q-1),"runtime_functions":[]} for q in queries}
+    base,size=directory(3)
+    if arch=="x64" and queries and (base or size):
+        if not base or not size or size%12 or size>12*1000000:
+            raise ValueError("invalid exception directory")
+        start=offset(base,size)
+        from bisect import bisect_left
+        for begin,end,unwind in struct.iter_unpack('<III',memoryview(data)[start:start+size]):
+            if not begin or begin>=end or not unwind:
+                raise ValueError("invalid runtime function")
+            # Return PCs q belong to a candidate range if begin <= q-1 < end.
+            for q in queries[bisect_left(queries,begin+1):bisect_left(queries,end+1)]:
+                if locations[q]["executable"]:
+                    candidates=locations[q]["runtime_functions"]
+                    if len(candidates)>=16:raise ValueError("ambiguous runtime functions")
+                    candidates.append({"begin_rva":begin,"end_rva":end,"unwind_rva":unwind})
+    return arch,result,{"exports":exports,"locations":list(locations.values())}
 
 def imports(data):
     return inspect_pe(data)[1]
@@ -140,10 +204,77 @@ def inventory(folder):
             "parse_errors":errors,"static_checks_pass":all(x["matches"] for x in hashes.values()) and bool(observed) and not (errors or unsupported or conflicts),
             "deployment_allowed":False,"limitations":["static local imports only","dynamic loads, managed P/Invoke and loader behavior unverified","no game execution"]}
 
+TXAA_NAME="gfsdk_txaa.win64.dll"
+TXAA_SHA="6294d6526860737890b1688eeadb428af0660e256ea76978f0e26a6bed2b83ee"
+RESOLVE="GFSDK_TXAA_DX11_ResolveFromMotionVectors"
+
+def read_startup_rvas(path):
+    """Consume only bounded current startup CSV; legacy logs yield no RVA."""
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>128*1024:
+        raise ValueError("invalid startup CSV")
+    with path.open(encoding="ascii",newline="") as file:
+        raw=file.read(128*1024+1)
+    if len(raw)>128*1024:raise ValueError("oversized startup CSV")
+    reader=csv.DictReader(raw.splitlines())
+    required={"seq","event","pid","tid","chain_id","flags","caller_module","return_rva"}
+    if not required.issubset(reader.fieldnames or []):
+        raise ValueError("startup CSV has no current caller provenance")
+    rows=[];last=0;pid=None
+    for row in reader:
+        if len(rows)>=64 or None in row or any(row[k] is None for k in required):
+            raise ValueError("invalid startup CSV row")
+        seq,process,tid,chain,flags,rva=(int(row[k]) for k in ("seq","pid","tid","chain_id","flags","return_rva"))
+        if not last<seq<=64 or not 0<process<2**32 or not 0<tid<2**32 or not 0<=chain<=16 or not 0<=flags<2**32 or not 0<=rva<2**32 or (pid is not None and process!=pid):
+            raise ValueError("invalid startup identity")
+        last=seq;pid=process
+        module=row["caller_module"]
+        if module not in ("unknown","process_exe","fc64") or (module=="unknown")!=(rva==0):
+            raise ValueError("invalid caller provenance")
+        rows.append({"seq":seq,"event":row["event"],"chain_id":chain,"flags":flags,"module":module,"return_rva":rva})
+    return rows
+
+def engine_linkage(folder,startup_csv=None):
+    """Authenticate all three files; static linkage evidence, never activation."""
+    folder=Path(folder)
+    observations=read_startup_rvas(startup_csv) if startup_csv is not None else []
+    pinned={**REQUIRED,TXAA_NAME:TXAA_SHA}
+    modules={"farcry4.exe":"process_exe","fc64.dll":"fc64"}
+    result={"schema":1,"hashes":{},"imports":{},"txaa_exports":[],"caller_locations":[]}
+    for name,expected in pinned.items():
+        matches=[p for p in folder.iterdir() if p.name.lower()==name]
+        if len(matches)!=1:raise ValueError("missing or ambiguous "+name)
+        path=matches[0]
+        if path.is_symlink() or not path.is_file() or not 0<path.stat().st_size<=MAX_FILE:
+            raise ValueError("invalid "+name)
+        with path.open("rb") as file:data=file.read(MAX_FILE+1)
+        actual=hashlib.sha256(data).hexdigest()
+        if len(data)>MAX_FILE or actual!=expected:raise ValueError("SHA256 mismatch: "+name)
+        result["hashes"][name]=actual
+        queries=[r["return_rva"] for r in observations if name in modules and r["module"]==modules[name]]
+        arch,entries,metadata=inspect_pe(data,details=True,return_rvas=queries)
+        if arch!="x64":raise ValueError("expected AMD64 "+name)
+        result["imports"][name]=[e for e in entries if e["library"] in (TXAA_NAME,"d3d11.dll","dxgi.dll")]
+        if name==TXAA_NAME:result["txaa_exports"]=metadata["exports"]
+        else:
+            for loc in metadata["locations"]:
+                result["caller_locations"].append({"module":modules[name],**loc,
+                  "events":[r for r in observations if r["module"]==modules[name] and r["return_rva"]==loc["return_rva"]]})
+    named=[e for e in result["txaa_exports"] if RESOLVE in e["names"]]
+    imported=[{"module":name,"delayed":e["delayed"]} for name in modules for e in result["imports"][name] if e["library"]==TXAA_NAME and RESOLVE in e["symbols"]]
+    ordinal_links=[{"module":name,"delayed":e["delayed"],"ordinal":x["ordinal"]} for name in modules for e in result["imports"][name] for x in named if e["library"]==TXAA_NAME and "#"+str(x["ordinal"]) in e["symbols"]]
+    result.update(resolve_named_exports=named,resolve_named_imports=imported,resolve_ordinal_imports=ordinal_links,
+        resolve_static_linkage_candidate=any(e["kind"]=="code" for e in named) and bool(imported or ordinal_links),
+        actual_call_verified=False,abi_verified=False,primary_chain_verified=False,activation_allowed=False,
+        limitations=["static exact disk images only","RVA and unwind range are not instruction or ownership proof","dynamic loads and actual TXAA ABI/calls not verified"])
+    return result
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("bin",type=Path)
+    p.add_argument("--engine-linkage",action="store_true",help="authenticate three exact binaries, inspect TXAA linkage")
+    p.add_argument("--startup-csv",type=Path,help="optional current caller-provenance log")
     args=p.parse_args()
-    print(json.dumps(inventory(args.bin),indent=2))
+    if args.startup_csv and not args.engine_linkage:p.error("--startup-csv requires --engine-linkage")
+    print(json.dumps(engine_linkage(args.bin,args.startup_csv) if args.engine_linkage else inventory(args.bin),indent=2))
 if __name__=="__main__":
     main()
