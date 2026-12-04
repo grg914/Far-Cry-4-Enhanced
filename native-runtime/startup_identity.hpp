@@ -51,11 +51,11 @@ public:
         }();
         return value;
     }
-    void record(const char* event,ID3D11Device* d,IDXGISwapChain* chain,UINT flags=0,const void* returnAddress=nullptr) noexcept {
-        if(!enabled())return;
+    unsigned record(const char* event,ID3D11Device* d,IDXGISwapChain* chain,UINT flags=0,const void* returnAddress=nullptr) noexcept {
+        if(!enabled())return 0;
         AcquireSRWLockExclusive(&lock_);
         struct Unlock {SRWLOCK* lock;~Unlock(){ReleaseSRWLockExclusive(lock);}} unlock{&lock_};
-        if(count_>=64)return;
+        if(count_>=64)return 0;
         if(!tried_){
             tried_=true;
             wchar_t path[1024]{};
@@ -73,7 +73,7 @@ public:
                 }
             }
         }
-        if(file_==INVALID_HANDLE_VALUE)return;
+        if(file_==INVALID_HANDLE_VALUE)return 0;
         using Microsoft::WRL::ComPtr;
         ComPtr<ID3D11Device> actual;
         ComPtr<IUnknown> deviceId,chainId;
@@ -97,8 +97,9 @@ public:
             DWORD written=0;
             if(!WriteFile(file_,line,static_cast<DWORD>(n),&written,nullptr)||written!=static_cast<DWORD>(n)){
                 CloseHandle(file_);file_=INVALID_HANDLE_VALUE;
-            }
+            }else if(di&&ci)return count_;
         }
+        return 0;
     }
 };
 // Avoid COM queries/locking on ordinary Presents. At most eight observed

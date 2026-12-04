@@ -109,7 +109,7 @@ class TestSession(unittest.TestCase):
         key="FC4_ENHANCED_PUBLICATION_TRACE"
         stale={key:"1","FC4_ENHANCED_SPATIAL_PREVIEW":"1","FC4_ENHANCED_DISCOVERY_TRACE":"1"}
         self.assertEqual(focused_environment(stale.copy()),{"FC4_ENHANCED_DISCOVERY_TRACE":"1"})
-        self.assertEqual(focused_environment(stale.copy(),publication_trace=True),{key:"1"})
+        self.assertEqual(focused_environment(stale.copy(),publication_trace=True),{key:"1","FC4_ENHANCED_STARTUP_IDENTITY":"1"})
         with self.assertRaises(ValueError):focused_environment({},publication_trace=True,focused_camera=True)
     @patch("diagnostic_session.require_closed")
     @patch("diagnostic_session.uninstall")

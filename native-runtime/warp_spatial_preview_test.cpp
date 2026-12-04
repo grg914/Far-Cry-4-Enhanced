@@ -140,10 +140,24 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         trace->capture(c,nativeDigest,5,false,false,chain.Get());
         if(trace->count()!=2||!trace->event(1).raster.present||trace->event(1).backbufferMask!=1||
            trace->event(1).inputs[0].id!=trace->event(0).outputs[0].id)return 49;
+        if(trace->publicationPair())return 68; // non-adjacent ordinals, no draw metadata
+        // Separate exact adjacent synthetic pair, matching the observed 4-vertex
+        // native MSAA route. Never use a shader digest alone as evidence.
+        trace->boundary();
+        c->PSSetShaderResources(0,1,&in);
+        c->OMSetRenderTargets(2,pair,nullptr);
+        trace->capture(c,digest,10,false,false,chain.Get(),nullptr,{FC4DrawDirect,4,1,0,0,0});
+        c->OMSetRenderTargets(1,&rt,nullptr);
+        sourcePtr=sourceSrv.Get();c->PSSetShaderResources(0,1,&sourcePtr);
+        trace->capture(c,nativeDigest,11,false,false,chain.Get(),nullptr,{FC4DrawDirect,4,1,0,0,0});
+        auto* linked=trace->publicationPair();
+        if(!linked||linked->ordinal!=11)return 69;
+        linked->startupPresentSeq=38;
+        if(trace->publicationPair()||trace->json().find("\"startup_present_seq\":38")==std::string::npos)return 70;
         // Restore the original single-sample input needed by the next spatial test.
         c->PSSetShaderResources(0,1,&in);
-        trace->boundary();trace->resolve(back.Get(),0,source.Get(),0,ms.Format,6,chain.Get());
-        if(trace->publicationTail(c,chain.Get(),7))return 47;
+        trace->boundary();trace->resolve(back.Get(),0,source.Get(),0,ms.Format,12,chain.Get());
+        if(trace->publicationTail(c,chain.Get(),13)||trace->publicationPair())return 47;
         if(trace->resolveCount()!=1)return 42;
         c->OMSetRenderTargets(1,&rt,dsv.Get());
     }

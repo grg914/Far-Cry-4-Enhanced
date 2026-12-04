@@ -255,7 +255,9 @@ fc4native::VertexIdentityRegistry blitVertices;
 bool lateAnchor{};UINT lateInspections{};
 UINT discoveryPixelInspections{};
 bool discoveryTraceEnabled{},publicationTraceOnly{};
+bool publicationBoundaryValid=true; // capture owner only
 void clearProducers() noexcept {
+    publicationBoundaryValid=true;
     passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();lateAnchor=false;spatialPreview.boundary();surfaceProbe.boundary();
     for(auto& p:producers)p={};
     producerCursor=0;for(auto& p:pixelProducers)p={};pixelProducerCursor=0;pendingOutput={};
@@ -952,6 +954,16 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     inside=false;
     if(presentationOnly)return hr;
+    // Join the already captured exact destination to a later ordinary
+    // Present on the same selected chain and owner. Any intervening observed
+    // Present (including failure or special flags) invalidates the segment.
+    if(active.load()&&publicationTraceOnly&&captureThread()&&observationEnabled){
+        if(eligible&&hr==S_OK&&!contextConflict.load()&&publicationBoundaryValid){
+            if(auto* pair=passTrace.publicationPair())
+                pair->startupPresentSeq=startupIdentity.record("publication_present",device.Get(),chain,0,_ReturnAddress());
+        }
+        publicationBoundaryValid=false;
+    }
     // Only log once per condition. Avoid per-frame locking after first event.
     static std::atomic<unsigned> flagsSeen{0};
     unsigned bits=1;

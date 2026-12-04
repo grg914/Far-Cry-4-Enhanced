@@ -258,6 +258,8 @@ def focused_environment(env, *, focused_camera=False, dense_surface=False, spati
     env.pop("FC4_ENHANCED_PUBLICATION_TRACE",None)
     if publication_trace:
         env["FC4_ENHANCED_PUBLICATION_TRACE"]="1"
+        # Same-session chain provenance; this is not the startup-only mode.
+        env["FC4_ENHANCED_STARTUP_IDENTITY"]="1"
         env.pop("FC4_ENHANCED_DISCOVERY_TRACE",None)
     env.pop("FC4_ENHANCED_SPATIAL_PREVIEW",None)
     if spatial_preview:env["FC4_ENHANCED_SPATIAL_PREVIEW"]="1"

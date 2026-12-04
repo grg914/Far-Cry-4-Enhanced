@@ -82,7 +82,7 @@ public:
         std::array<std::array<UINT,6>,16> viewports{};
         std::array<D3D11_RECT,16> scissors{};
     };
-    struct Event {RasterSnapshot raster{};TraceDraw draw{};UINT segment{};UINT64 ordinal{};bool compute{};UINT backbufferMask{},viewportCount{};std::array<char,65> sha{};std::array<Binding,16> inputs{};std::array<Binding,8> outputs{};};
+    struct Event {RasterSnapshot raster{};TraceDraw draw{};UINT segment{};UINT64 ordinal{};bool compute{};UINT backbufferMask{},viewportCount{},startupPresentSeq{};std::array<char,65> sha{};std::array<Binding,16> inputs{};std::array<Binding,8> outputs{};};
     static constexpr unsigned maxEvents=96,maxIds=128,maxSegments=3;
     struct ResolveLead {UINT segment{},sourceId{};UINT64 producerOrdinal{},ordinal{};FC4TargetInfo source{},destination{};UINT format{};bool backbuffer{};};
     unsigned resolveCount()const noexcept{return resolveCount_;}
@@ -128,6 +128,30 @@ public:
     bool discoveryEnabled() const noexcept {return enabled()&&segmentEvents_<32;}
     unsigned count()const noexcept{return count_;}
     const Event& event(unsigned i)const noexcept{return events_[i];}
+    // Find the exact adjacent compose/resolve pair in the current segment.
+    // Binding identity is not actual pixel coverage, last writer or ownership.
+    Event* publicationPair() noexcept {
+        if(dropped_)return nullptr;
+        for(unsigned i=count_;i>=2;--i){
+            auto& blit=events_[i-1];const auto& producer=events_[i-2];
+            if(blit.segment!=segment_)break;
+            if(producer.segment!=segment_||producer.ordinal+1!=blit.ordinal||
+               producer.compute||blit.compute||producer.backbufferMask||blit.backbufferMask!=1||
+               std::string_view(producer.sha.data(),64)!="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"||
+               std::string_view(blit.sha.data(),64)!=nativeMsaaBlit||
+               !producer.outputs[0].id||producer.outputs[0].id!=blit.inputs[0].id||
+               producer.outputs[0].desc.format!=87||producer.outputs[0].desc.samples!=2||
+               blit.inputs[0].desc.format!=87||blit.inputs[0].desc.samples!=2||
+               producer.outputs[0].desc.width!=blit.inputs[0].desc.width||
+               producer.outputs[0].desc.height!=blit.inputs[0].desc.height||
+               producer.draw.kind!=FC4DrawDirect||blit.draw.kind!=FC4DrawDirect||
+               producer.draw.elements!=4||blit.draw.elements!=4||
+               producer.draw.instances!=1||blit.draw.instances!=1||
+               producer.draw.start||blit.draw.start)continue;
+            return blit.startupPresentSeq?nullptr:&blit;
+        }
+        return nullptr;
+    }
     void boundary() noexcept {
         // Release only occupied identity slots; no 128-slot walk every Present.
         for(unsigned i=0;i<idCount_;++i)ids_[i].Reset();
@@ -291,6 +315,7 @@ public:
         for(unsigned i=0;i<count_;++i){const auto& e=events_[i];if(i)s+=',';
             s+="{\"segment\":"+std::to_string(e.segment)+",\"ordinal\":"+std::to_string(e.ordinal)+",\"stage\":\""+(e.compute?"compute":"pixel")+"\",\"sha256\":\""+std::string(e.sha.data())+"\",\"inputs\":";
             views(e.inputs);s+=",\"outputs\":";views(e.outputs);s+=",\"backbuffer_rtv_mask\":"+std::to_string(e.backbufferMask)+",\"viewport_count\":"+std::to_string(e.viewportCount);
+            if(e.startupPresentSeq)s+=",\"startup_present_seq\":"+std::to_string(e.startupPresentSeq);
             if(e.draw.kind!=FC4DrawUnknown){
                 const auto& d=e.draw;
                 s+=",\"draw\":["+std::to_string(d.kind)+","+std::to_string(d.elements)+","+std::to_string(d.instances)+","+
