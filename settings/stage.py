@@ -40,6 +40,11 @@ def validate_settings(s):
         if result['alpha_to_coverage'] in ('1','2'):raise ValueError('DLSS/DLAA cannot request forced AlphaToCoverage before foliage coverage is validated')
     if result['reflex']!='off' and result['gpu_buffered_frames']!='preserve':
         raise ValueError('Preserve GPU queue settings when requesting Reflex')
+    # Quarantine the saved cross-archive candidate before any staging or profile
+    # transaction. This is a project safety policy, not a proven engine conflict.
+    # Rebuild retains its independent manifest-based guard for other candidates.
+    if result['dof_remover']=='on' and result['improved_graphics']=='on':
+        raise ValueError('Unresolved cross-archive resource overlap: DOF Remover / Improved Graphics / 5c8ccadf9d542a47')
     return result
 
 # Parent conditions affect the requested configuration only. They do not

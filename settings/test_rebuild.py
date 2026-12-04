@@ -2,7 +2,7 @@ import hashlib,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
-from stage import parse
+from stage import parse,defaults
 import rebuild
 
 class GoldenSelectionTests(unittest.TestCase):
@@ -10,7 +10,8 @@ class GoldenSelectionTests(unittest.TestCase):
         # Actual archived manifest evidence, not invented fixture IDs.
         names=['DOF Remover FC4.a3']
         self.assertFalse(rebuild.cross_archive_overlap(parse('dof_remover=on'),names)['blocking_candidates'])
-        s=parse('dof_remover=on\nimproved_graphics=on')
+        # Bypass the parser only to inspect raw manifest evidence independently.
+        s={**defaults(),'dof_remover':'on','improved_graphics':'on'}
         report=rebuild.cross_archive_overlap(s,names)
         self.assertFalse(report['semantic_compatibility_verified'])
         self.assertEqual(len(report['blocking_candidates']),1)

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "as_of": "2026-12-04",
-  "source_commit": "117715af3ca328e28748f5e4e727a0d9929562d8",
+  "source_commit": "7f532656eb583fc8ace504d71a1694f49538eb90",
   "verified_ci": {
     "number": 232,
     "run": 47236359677,
@@ -154,7 +154,7 @@
       "id": "asset_conflicts",
       "requires": [],
       "status": "partial",
-      "criterion": "Manifest overlap guard in settings/rebuild.py: DOF Remover vs Improved Graphics unresolved candidate 5c8ccadf9d542a47, E3 3 shared equal audited digests. Need real installer key/precedence and decoded XML merge, remaining indirect targets/Blood, effects and rollback."
+      "criterion": "Manifest overlap guard in settings/rebuild.py: DOF Remover vs Improved Graphics unresolved candidate 5c8ccadf9d542a47, E3 3 shared equal audited digests. Need real installer key/precedence and decoded XML merge, remaining indirect targets/Blood, effects and rollback. Known pair also quarantined in shared settings validation before any staging."
     },
     {
       "id": "scene_sampler",
@@ -354,7 +354,7 @@
         "asset_conflicts",
         "native_menu"
       ],
-      "rules": "Pas de changement d'archive à chaud; conflits de clés et précédence, sauvegarde. DOF distinct du motion blur; compatibilité temporelle à vérifier.",
+      "rules": "Pas de changement d'archive à chaud; conflits de clés et précédence, sauvegarde. DOF distinct du motion blur; compatibilité temporelle à vérifier. DOF Remover + Improved Graphics refusés tant que le candidat 5c8ccadf9d542a47 n'est pas résolu.",
       "acceptance": "Rebuild privé réversible, redémarrage, effets réels sans collision."
     }
   ],
@@ -437,6 +437,18 @@
           "3"
         ]
       }
+    },
+    {
+      "when": {
+        "dof_remover": [
+          "on"
+        ]
+      },
+      "reject": {
+        "improved_graphics": [
+          "on"
+        ]
+      }
     }
   ],
   "work_order": [
@@ -449,7 +461,7 @@
   ],
   "reopen_policy": "Réouvrir uniquement si régression concrète, contrat affecté modifié ou preuve nouvelle discriminante. Expliquer différence avec campagne close et critère de réussite. CI automatique normale autorisée; pas de répétition manuelle équivalente.",
   "user_test_policy": "Nouveau test utilisateur seulement si preuve de jeu réellement indispensable et non disponible; regrouper observations compatibles, indiquer ce qui est nouveau, comparer à la référence, prévoir restauration. Ne jamais demander un nouveau smoke générique RTX.",
-  "safety": "Offline solo, aucune activation non prouvée, aucune modification propriétaire distribuée, aucune auto-installation. Cleanup diagnostic non confirmé. Ne pas promettre du travail en arrière-plan.",
+  "safety": "Offline solo, aucune activation non prouvée, aucune modification propriétaire distribuée, aucune auto-installation. Cleanup complet de la campagne CI231 confirmé par console utilisateur; aucune nouvelle installation dans cette reprise. Ne pas promettre du travail en arrière-plan.",
   "conditional_settings": {
     "peak_nits": {
       "hdr": "scrgb"
@@ -473,10 +485,10 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends le développement de Far Cry 4 Enhanced depuis https://github.com/grg914/Far-Cry-4-Enhanced. Lis AGENTS.md, docs/project-state.json, le prompt actuel de docs/graphics-enhancement-roadmap.md et l'état prioritaire de ETAT_AVANCEMENT.txt; les annexes sont historiques. Vérifie HEAD et CI. Acquis: CI232 5/5, 4 modes RTX synthétiques/64 évaluations, CI220/v0.55/FEU/receiver et autres campagnes closes selon registre. Ne redemande aucun smoke RTX ni capture équivalente. Priorité aux preuves réelles primary_chain et native_menu, puis contrat temporel et post-FX/géométrie: DLAA natif en jeu avant SR, bandes corrigées avant sous-résolution, MSAA secondaire préservé jusqu'à preuve. Traite AF16x, Reflex, HDR, FOV, ADS, qualité et modules selon dépendances et critères d'acceptation; les 7 paramètres enfants conditionnels ont désormais un état d'applicabilité explicite dans le plan, pas une activation en jeu. Startup-identity CI231 clôturé: audit/dunia-startup-ci231.json, 38 événements, 3 chaînes même device1/fenêtre1; chaîne3 fenêtrée suivie, Present TEST sur thread initial, cleanup complet. Ne pas redemander ce relevé. Reste décision hôte avant usage, durée de vie et transfert quiescent; pas de sélection automatique par ordre/descripteur. Correction inventaire logs tardifs validée CI232. Nouvelle preuve audit/module-overlap-evidence.json: DOF Remover et Improved Graphics se chevauchent sur clé candidate 5c8ccadf9d542a47, empreintes différentes; rebuild refuse combinaison non résolue. E3 trois textures partagées à hashes identiques; pas preuve de compatibilité globale. CI suivante à vérifier; résoudre XML et précédence uniquement avec originaux privés si nécessaires. Ne pas multiplier les wrappers/fixtures sans déblocage réel. Si preuve indispensable indisponible, identifier la donnée discriminante, vérifier les sources existantes et ne demander qu'une intervention non redondante avec restauration. Aucun F8 de substitution, réglage inerte, activation prématurée, gain FPS non mesuré, publication propriétaire ou force-push. À chaque avancée significative, actualise dans le même commit le registre, le prompt de la feuille de route et celui de ETAT_AVANCEMENT.txt (texte identique, test CI), puis vérifie la CI; ne pas confondre état en attente et validé. Pas de travail en arrière-plan ni automatisation horaire.",
+  "resume_prompt": "Reprends le développement de Far Cry 4 Enhanced depuis https://github.com/grg914/Far-Cry-4-Enhanced. Lis AGENTS.md, docs/project-state.json, le prompt actuel de docs/graphics-enhancement-roadmap.md et l'état prioritaire de ETAT_AVANCEMENT.txt; les annexes sont historiques. Vérifie HEAD et CI. Acquis: CI232 5/5, 4 modes RTX synthétiques/64 évaluations, CI220/v0.55/FEU/receiver et autres campagnes closes selon registre. Ne redemande aucun smoke RTX ni capture équivalente. Priorité aux preuves réelles primary_chain et native_menu, puis contrat temporel et post-FX/géométrie: DLAA natif en jeu avant SR, bandes corrigées avant sous-résolution, MSAA secondaire préservé jusqu'à preuve. Traite AF16x, Reflex, HDR, FOV, ADS, qualité et modules selon dépendances et critères d'acceptation; les 7 paramètres enfants conditionnels ont désormais un état d'applicabilité explicite dans le plan, pas une activation en jeu. Startup-identity CI231 clôturé: audit/dunia-startup-ci231.json, 38 événements, 3 chaînes même device1/fenêtre1; chaîne3 fenêtrée suivie, Present TEST sur thread initial, cleanup complet. Ne pas redemander ce relevé. Reste décision hôte avant usage, durée de vie et transfert quiescent; pas de sélection automatique par ordre/descripteur. Correction inventaire logs tardifs validée CI232. Nouvelle preuve audit/module-overlap-evidence.json: DOF Remover et Improved Graphics se chevauchent sur clé candidate 5c8ccadf9d542a47, empreintes différentes; rebuild refuse combinaison non résolue. E3 trois textures partagées à hashes identiques; pas preuve de compatibilité globale. CI suivante à vérifier; résoudre XML et précédence uniquement avec originaux privés si nécessaires. Ne pas multiplier les wrappers/fixtures sans déblocage réel. Si preuve indispensable indisponible, identifier la donnée discriminante, vérifier les sources existantes et ne demander qu'une intervention non redondante avec restauration. Aucun F8 de substitution, réglage inerte, activation prématurée, gain FPS non mesuré, publication propriétaire ou force-push. À chaque avancée significative, actualise dans le même commit le registre, le prompt de la feuille de route et celui de ETAT_AVANCEMENT.txt (texte identique, test CI), puis vérifie la CI; ne pas confondre état en attente et validé. Pas de travail en arrière-plan ni automatisation horaire.\nConserver la quarantaine DOF Remover + Improved Graphics dans la validation commune et le garde de manifestes jusqu'à résolution prouvée de 5c8ccadf9d542a47.",
   "last_work": {
-    "scope": "Cross-archive resource dependency guard in actual selected-module rebuild",
-    "validation": "CI232 5/5; new Python regression tests pending",
+    "scope": "Promote known unresolved DOF/Improved Graphics candidate to common settings validation; preserve manifest guard",
+    "validation": "CI232 5/5; CI233 in progress at inspection (gate, AVM1, Ubuntu passed); new regression tests pending",
     "actual_game_activation": false,
     "next_blockers": [
       "primary_chain",
