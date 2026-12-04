@@ -1,4 +1,4 @@
-"""Local, read-only SM5 camera reflection inventory; emits metadata, never shader bytes."""
+"""Local, read-only SM4.0/SM5.0 camera reflection inventory; emits metadata, never shader bytes."""
 import argparse
 import hashlib
 import importlib.util
@@ -36,9 +36,11 @@ def name(data, offset):
 
 def reflection(chunk, bindings):
     cb_count, table, _, _, version = unpack("<5I",chunk,0)
-    # SM5 vertex or pixel RDEF target identifiers.
-    if version not in (0xfffe0500,0xffff0500) or cb_count>64:
+    # SM4.0 and SM5.0 vertex/pixel RDEF target identifiers. Earlier variable
+    # records have six DWORDs; SM5.0 adds four DWORDs. Never guess SM5.1.
+    if version not in (0xfffe0400,0xffff0400,0xfffe0500,0xffff0500) or cb_count>64:
         return []
+    stride=24 if (version & 0xffff)==0x0400 else 40
     unpack(f"<{cb_count*6}I",chunk,table)
     rows=[]
     for j in range(cb_count):
@@ -49,10 +51,10 @@ def reflection(chunk, bindings):
         slots=[b["slot"] for b in bindings if b["name"]==provider and b["type"]==0 and b["count"]==1 and 0<=b["slot"]<14]
         if len(slots)!=1:
             continue
-        unpack(f"<{count*10}I",chunk,vt)
+        unpack(f"<{count*stride//4}I",chunk,vt)
         variables=[]
         for i in range(count):
-            vn,offset,size,used,to=unpack("<5I",chunk,vt+40*i)
+            vn,offset,size,used,to=unpack("<5I",chunk,vt+stride*i)
             var=name(chunk,vn)
             if not MATRIX_NAME.search(var) and var not in EXACT:
                 continue
@@ -205,7 +207,7 @@ def inventory(resources):
     return {"schema":1,"resources_scanned":scanned,"candidate_buffers":result,
             "runtime_usage_verified":False,"camera_semantics_verified":False,
             "activation_allowed":False,
-            "limitations":"Names and reflection layout only. Stripped/non-SM5 shaders and other names may be absent."}
+            "limitations":"Names and reflection layout only. Stripped/unsupported shader models and other names may be absent."}
 
 def loose_resources(paths):
     for p in paths:
@@ -378,6 +380,57 @@ def native_msaa_disassembly(resources, disassemble=disassemble_windows, *, targe
             "matching_occurrences":matches,"matches":[first],
             "runtime_binding_verified":False,"activation_allowed":False}
 
+# Exact runtime identities, not name or filename guesses. CI291 sampled camera
+# and the previously audited depth/motion/copy/compose route.
+NATIVE_TEMPORAL_TARGETS = {
+    "79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586": ("camera", "vertex"),
+    "9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b": ("depth", "compute"),
+    "886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7": ("motion_matrix", "pixel"),
+    "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d": ("motion_copy", "pixel"),
+    "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5": ("compose", "pixel"),
+}
+
+def native_temporal_disassembly(resources, disassemble=disassemble_windows, targets=None):
+    """One archive traversal; disassemble only exact SHA and stage matches.
+    Private report contains original assembly, not DXBC binaries. Missing
+    hashes are explicit, never substituted with a similar shader.
+    """
+    targets=NATIVE_TEMPORAL_TARGETS if targets is None else targets
+    matches={};scanned=0
+    for key,data in resources:
+        scanned+=1
+        for sh in inspector.inspect(data):
+            sha=sh["sha256"]
+            if sha not in targets:continue
+            role,stage=targets[sha]
+            off=int(sh["file_offset"],16);size=sh["size"]
+            if sh["stage"]!=stage or not 32<=size<=2*1024*1024 or not 0<=off<=len(data)-size:
+                raise ValueError("exact temporal shader bounds/stage mismatch: "+role)
+            blob=data[off:off+size]
+            if hashlib.sha256(blob).hexdigest()!=sha:
+                raise ValueError("exact temporal shader identity mismatch: "+role)
+            if sha in matches:
+                matches[sha]["matching_occurrences"]+=1
+                continue
+            # Limit reflection to the already authenticated container.
+            matrices=list(inspect_resource(blob,key)) if stage=="vertex" else []
+            try:
+                assembly=disassemble(blob)
+                if not isinstance(assembly,str) or not 0<len(assembly)<=2*1024*1024:
+                    raise ValueError("invalid disassembly length")
+                status="ready"
+            except (OSError,ValueError):
+                assembly=None;status="disassembly_failed"
+            matches[sha]={"role":role,"stage":stage,"resource":key,"sha256":sha,
+                          "bytes":size,"matching_occurrences":1,"bindings":sh["bindings"],
+                          "matrix_candidates":matrices,"status":status,"assembly":assembly}
+    return {"schema":1,"scope":"private_exact_temporal_disassembly",
+            "private_original_disassembly":True,"resources_scanned":scanned,
+            "matches":sorted(matches.values(),key=lambda row:row["role"]),
+            "unmatched":sorted(targets[sha][0] for sha in set(targets)-set(matches)),
+            "runtime_binding_verified":False,"actual_raster_projection_verified":False,
+            "activation_allowed":False}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     group=p.add_mutually_exclusive_group(required=True)
@@ -388,8 +441,13 @@ def main():
     modes.add_argument("--native-msaa-disassembly",action="store_true",help="Windows: private assembly of the exact CI208 MSAA publication PS only")
     modes.add_argument("--publication-map",action="store_true",help="reverse map exact v0.55 publication shaders; metadata only")
     modes.add_argument("--3dmigoto-map",dest="migoto_map",action="store_true",help="map historical FC4 depth/HUD shader identifiers; metadata only")
+    modes.add_argument("--native-temporal-disassembly",action="store_true",help="Windows: PRIVATE assembly of exact CI291 temporal shaders; never publish report")
     args=p.parse_args()
     try:
+        if args.native_temporal_disassembly:
+            resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)
+            print(json.dumps(native_temporal_disassembly(resources),indent=2))
+            return
         if args.native_msaa_disassembly:
             if not args.fat:raise ValueError('native MSAA disassembly requires --fat')
             print(json.dumps(native_msaa_disassembly(archive_resources(args.fat)),indent=2))

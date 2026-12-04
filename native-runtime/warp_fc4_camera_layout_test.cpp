@@ -57,6 +57,15 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
         "dp4 o0.z, r0.xyzw, cb0[46].xyzw\n"
         "dp4 o0.w, r0.xyzw, cb0[47].xyzw\nret\n";
     if(position_detail::headerClass("// comment\nvs_4_0\nret\n")!=2||position_detail::headerClass("vs_4_1\n")!=3||position_detail::headerClass("unknown\n")!=4)return 41;
+    std::string sm4lines=lines;sm4lines.replace(0,6,"vs_4_0");
+    const auto sm4=analyzePositionDependencies(sm4lines,0);
+    if(!sm4.available||sm4.cb0Rows!=rotRows||analyzePositionDependencies("vs_4_1\nret\n",0).failure!=PositionFailure::version)return 46;
+    // Exercise the real compiler/disassembler and D3DReflect for SM4.0 too.
+    ComPtr<ID3DBlob> sm4blob;CameraLayout sm4layout{};
+    if(FAILED(D3DCompile(source.data(),source.size(),nullptr,nullptr,nullptr,"main","vs_4_0",0,0,sm4blob.GetAddressOf(),nullptr))||
+       !reflectCameraProjection(sm4blob->GetBufferPointer(),sm4blob->GetBufferSize(),sm4layout)||
+       !sm4layout.positionDependencies.available||sm4layout.positionDependencies.reflectedMajor!=4||sm4layout.positionDependencies.headerClass!=2||
+       (sm4layout.positionDependencies.cb0Rows&rotRows)!=rotRows)return 47;
     const auto direct=analyzePositionDependencies(lines,0);
     if(!direct.available||direct.cb0Rows!=rotRows||direct.failure!=PositionFailure::none)return 24;
     if(analyzePositionDependencies("vs_5_0\nif_nz v0.x\nret\n",0).failure!=PositionFailure::opcode||

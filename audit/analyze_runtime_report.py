@@ -1043,7 +1043,7 @@ def analyze_position_dependencies(path,camera):
             raise ValueError("invalid shader version metadata")
         result.append({**e,"matrix_dependency_candidates":{k:sorted(set(v)&set(e["cb0_rows"]))
                       for k,v in fields.items() if set(v)&set(e["cb0_rows"])},
-                      "scope":"conservative straight-line VS5.0 register dependency union",
+                      "scope":"conservative straight-line VS4.0/VS5.0 register dependency union",
                       "actual_raster_projection_verified":False,"jitter_verified":False})
     return {"samples":result,"activation_allowed":False}
 

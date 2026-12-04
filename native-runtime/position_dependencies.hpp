@@ -1,5 +1,5 @@
 #pragma once
-// Bounded conservative dependency analysis of D3DDisassemble VS 5.0 text.
+// Bounded conservative dependency analysis of D3DDisassemble VS 4.0/5.0 text.
 // Not a general DXBC interpreter. Unknown syntax/control flow refuses the
 // whole analysis. No shader text or bytecode is retained in the registry.
 #include <array>
@@ -108,7 +108,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         auto comment=line.find("//");if(comment!=S::npos)line=trim(line.substr(0,comment));
         if(line.empty())continue;
         if(returned)return fail(PositionFailure::incomplete);
-        if(!version){if(line!="vs_5_0")return fail(PositionFailure::version);version=true;continue;}
+        if(!version){if(line!="vs_5_0"&&line!="vs_4_0")return fail(PositionFailure::version);version=true;continue;}
         auto space=line.find_first_of(" \t");S op=line.substr(0,space);
         S args=space==S::npos?S{}:trim(line.substr(space+1));
         if(starts(op,"dcl_")){

@@ -2,19 +2,22 @@ import struct
 import unittest
 from camera_shader_audit import inventory, reflection, portable_lzo1x
 
-def fixture(version=0xfffe0500, cls=2, used=2, variable=b"ProjectionMatrix", size=64):
+def fixture(version=0xfffe0500, cls=2, used=2, variable=b"ProjectionMatrix", size=64, second=False):
     # Minimal synthetic RDEF table; no original shader bytecode or offsets.
-    r=bytearray(256)
+    r=bytearray(384)
     struct.pack_into("<5I",r,0,1,32,1,56,version)
-    struct.pack_into("<6I",r,32,160,1,88,96,0,0)
-    struct.pack_into("<8I",r,56,160,0,0,0,0,3,1,0)
-    struct.pack_into("<5I",r,88,200,16,size,used,128)
-    struct.pack_into("<6H",r,128,cls,3,4,4,0,0)
+    struct.pack_into("<6I",r,32,240,2 if second else 1,88,160 if second else 96,0,0)
+    struct.pack_into("<8I",r,56,240,0,0,0,0,3,1,0)
+    struct.pack_into("<5I",r,88,280,16,size,used,200)
+    stride=24 if version&0xffff==0x0400 else 40
+    if second:struct.pack_into("<5I",r,88+stride,320,80,64,2,200)
+    struct.pack_into("<6H",r,200,cls,3,4,4,0,0)
     provider=b"CViewportShaderParameterProvider\0"
-    r[160:160+len(provider)]=provider
-    r[200:200+len(variable)+1]=variable+b"\0"
+    r[240:240+len(provider)]=provider
+    r[280:280+len(variable)+1]=variable+b"\0"
+    r[320:320+len(b"ViewMatrix\0")]=b"ViewMatrix\0"
     # Minimal SHDR tag identifies stage, no executable payload.
-    shdr=b"SHDR"+struct.pack("<2I",4,(1<<16)|0x50)
+    shdr=b"SHDR"+struct.pack("<2I",4,(1<<16)|(0x40 if version&0xffff==0x0400 else 0x50))
     rdef=b"RDEF"+struct.pack("<I",len(r))+r
     header=bytearray(40);header[:4]=b"DXBC"
     struct.pack_into("<4I",header,24,40+len(shdr)+len(rdef),2,40,40+len(shdr))
@@ -38,8 +41,32 @@ class CameraAuditTests(unittest.TestCase):
         m=inventory([('fixture',fixture(variable=b'_ProjectionMatrix',used=0))])['candidate_buffers'][0]['matrices'][0]
         self.assertTrue(m['reference_name']);self.assertFalse(m['used'])
     def test_reject_wrong_types(self):
-        for raw in (fixture(cls=1),fixture(size=48),fixture(version=0xfffe0400)):
+        for raw in (fixture(cls=1),fixture(size=48),fixture(version=0xfffe0501)):
             self.assertEqual(inventory([("fixture",raw)])["candidate_buffers"],[])
+    def test_sm4_and_sm5_distinct_variable_strides(self):
+        for version in (0xfffe0400,0xfffe0500):
+            row=inventory([("fixture",fixture(version=version,second=True))])["candidate_buffers"][0]
+            self.assertEqual([(x["name"],x["offset"]) for x in row["matrices"]],
+                             [("ProjectionMatrix",16),("ViewMatrix",80)])
+    def test_native_temporal_exact_lookup(self):
+        import hashlib
+        from unittest.mock import Mock
+        from camera_shader_audit import native_temporal_disassembly
+        raw=fixture(version=0xfffe0400,second=True)
+        sha=hashlib.sha256(raw).hexdigest()
+        dis=Mock(return_value="vs_4_0\nret\n")
+        targets={sha:("camera","vertex"),"0"*64:("depth","compute")}
+        result=native_temporal_disassembly([("a",raw),("b",raw)],dis,targets)
+        dis.assert_called_once_with(raw)
+        self.assertEqual(result["unmatched"],["depth"])
+        self.assertEqual(result["matches"][0]["matching_occurrences"],2)
+        self.assertEqual(len(result["matches"][0]["matrix_candidates"][0]["matrices"]),2)
+        self.assertFalse(result["activation_allowed"])
+        with self.assertRaises(ValueError):
+            native_temporal_disassembly([("a",raw)],dis,{sha:("wrong","pixel")})
+        result=native_temporal_disassembly([("a",raw)],Mock(side_effect=ValueError("failed")),targets)
+        self.assertEqual(result["matches"][0]["status"],"disassembly_failed")
+        self.assertIsNone(result["matches"][0]["assembly"])
     def test_bad_table(self):
         with self.assertRaises(ValueError):reflection(b"\0"*4,[])
     def test_portable_lzo(self):
