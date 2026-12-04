@@ -7,7 +7,9 @@
 -- Names and argument shape corroborated by public FC4Hook source, NOT
 -- validated against this user's binary. Successful pcall is only a request.
 local M = {}
-local limits = {world={50,150,"SetPlayerFOV"}, weapon={75,120,"SetPlayerNearFOV"}}
+-- Owner policy: independent degree choices, maximum 120, step five.
+-- Original is an explicit release of an owned override, not 0-degree FOV.
+local limits = {world={50,120,"SetPlayerFOV"}, weapon={75,120,"SetPlayerNearFOV"}}
 local function player_ok(p)
     if type(p)=="number" then
         return p>0 and p<=16777215 and p==math.floor(p)
@@ -57,7 +59,7 @@ function M.new(engine, context)
         local range=limits[kind]
         if not range then return "invalid-channel" end
         if type(degrees)~="number" or degrees~=math.floor(degrees) or
-           degrees<range[1] or degrees>range[2] then return "invalid-value" end
+           degrees<range[1] or degrees>range[2] or degrees%5~=0 then return "invalid-value" end
         local c,why=current(kind)
         if not c then return why end
         local state=channels[kind]
