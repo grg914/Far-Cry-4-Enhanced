@@ -67,6 +67,40 @@ class CameraAuditTests(unittest.TestCase):
         result=native_temporal_disassembly([("a",raw)],Mock(side_effect=ValueError("failed")),targets)
         self.assertEqual(result["matches"][0]["status"],"disassembly_failed")
         self.assertIsNone(result["matches"][0]["assembly"])
+    def test_active_motion_archive_join(self):
+        import hashlib
+        from unittest.mock import Mock,patch
+        from camera_shader_audit import active_motion_audit,pixel_assembly_leads
+        raw=b"x"*32;sha=hashlib.sha256(raw).hexdigest()
+        active={sha:{"draws":3,"first_ordinal":10,"fullscreen_ordinal":0},"0"*64:{"draws":1}}
+        row={"sha256":sha,"stage":"pixel","file_offset":"0x0","size":32,"bindings":[]}
+        asm="ps_4_0\ndcl_input_ps_siv linear noperspective v0.xy, position\ndcl_input_ps linear v5.xyz\ndcl_output o0.xyzw\ndcl_output o1.xy\ndiv r0.xy, v5.xyxx, v5.zzzz\nret\n"
+        dis=Mock(return_value=asm)
+        with patch("camera_shader_audit.inspector.inspect",return_value=[row]):
+            result=active_motion_audit([("a",raw),("b",raw)],active,dis)
+        dis.assert_called_once_with(raw)
+        self.assertEqual(result["unmatched_active_pixels"],["0"*64])
+        self.assertEqual(result["matches"][0]["matching_occurrences"],2)
+        self.assertEqual(result["matches"][0]["leads"]["two_channel_targets"],[1])
+        self.assertTrue(result["matches"][0]["leads"]["position_input"])
+        self.assertTrue(result["matches"][0]["leads"]["perspective_divide_instruction"])
+        self.assertFalse(result["writer_identity_verified"])
+        self.assertFalse(result["activation_allowed"])
+    def test_active_report_zip_and_duplicate(self):
+        import json,tempfile,zipfile
+        from pathlib import Path
+        from camera_shader_audit import read_active_pixels
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"capture.zip"
+            row={"sha256":"a"*64,"draws":4,"first_ordinal":10,"fullscreen_ordinal":0}
+            report={"schema":1,"observed_draws":4,"rows":[row]}
+            with zipfile.ZipFile(p,"w") as z:z.writestr("capture.json.active.json",json.dumps(report))
+            active,digest=read_active_pixels(p)
+            self.assertEqual(active["a"*64]["draws"],4)
+            self.assertEqual(len(digest),64)
+            report["rows"].append(row)
+            with zipfile.ZipFile(p,"w") as z:z.writestr("capture.json.active.json",json.dumps(report))
+            with self.assertRaises(ValueError):read_active_pixels(p)
     def test_bad_table(self):
         with self.assertRaises(ValueError):reflection(b"\0"*4,[])
     def test_portable_lzo(self):

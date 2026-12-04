@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import runpy
 import struct
+import zipfile
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("fc4_dxbc_inspector", HERE/"fc4_shader_inspect.py")
@@ -431,6 +432,118 @@ def native_temporal_disassembly(resources, disassemble=disassemble_windows, targ
             "runtime_binding_verified":False,"actual_raster_projection_verified":False,
             "activation_allowed":False}
 
+# Reuse the bounded active-pixel inventory, not creation-only shader lists.
+# ZIP input reads only the exact active JSON member in memory, never extracts.
+def read_active_pixels(path):
+    limit=2_000_000
+    if path.suffix.lower()==".zip":
+        with zipfile.ZipFile(path) as z:
+            members=[i for i in z.infolist() if i.filename=="capture.json.active.json"]
+            if len(members)!=1 or members[0].file_size>limit:
+                raise ValueError("missing, duplicate or oversized active report")
+            with z.open(members[0]) as f:raw=f.read(limit+1)
+    else:
+        with path.open("rb") as f:raw=f.read(limit+1)
+    if len(raw)>limit:raise ValueError("active report size limit")
+    report=json.loads(raw)
+    if not isinstance(report,dict) or report.get("schema")!=1:
+        raise ValueError("invalid active report schema")
+    rows=report.get("rows")
+    if not isinstance(rows,list) or not 0<len(rows)<=256:
+        raise ValueError("active pixel limit (256)")
+    observed=report.get("observed_draws")
+    if type(observed) is not int or not 0<observed<=100000:
+        raise ValueError("invalid draw count")
+    result={}
+    for row in rows:
+        if not isinstance(row,dict):raise ValueError("invalid active pixel")
+        sha=row.get("sha256");draws=row.get("draws");first=row.get("first_ordinal");full=row.get("fullscreen_ordinal")
+        if (not isinstance(sha,str) or not re.fullmatch(r"[0-9a-f]{64}",sha) or sha in result or
+            any(type(x) is not int for x in (draws,first,full)) or
+            not 0<draws<=observed or not 0<first<2**64 or not 0<=full<2**64):
+            raise ValueError("invalid or duplicate active pixel")
+        result[sha]={"draws":draws,"first_ordinal":first,"fullscreen_ordinal":full}
+    if sum(x["draws"] for x in result.values())>observed:
+        raise ValueError("inconsistent active draw counts")
+    return result,hashlib.sha256(raw).hexdigest()
+
+def pixel_assembly_leads(assembly):
+    # Declaration/operation leads only: not dataflow or RTV identity proof.
+    lines=[s.split("//",1)[0].strip() for s in assembly.splitlines()]
+    outputs={}
+    position=False;interpolants=[]
+    for line in lines:
+        m=re.fullmatch(r"dcl_output o(\d+)\.([xyzw]+)",line)
+        if m:outputs[int(m[1])]=m[2]
+        if line.startswith("dcl_input_ps") and re.search(r",\s*position$",line):position=True
+        m=re.match(r"dcl_input_ps\s+.*\bv(\d+)\.([xyzw]+)$",line)
+        if m and len(m[2])>=3:interpolants.append(int(m[1]))
+    # Multi-render-target and two-channel outputs prioritize manual review;
+    # never discard other active matches on the basis of this heuristic.
+    return {"target_masks":{str(k):v for k,v in sorted(outputs.items())},
+            "multiple_targets":len(outputs)>1,
+            "two_channel_targets":[k for k,v in sorted(outputs.items()) if v=="xy"],
+            "position_input":position,"wide_interpolants":sorted(set(interpolants)),
+            "perspective_divide_instruction":any(re.match(r"(?:rcp|div)(?:_sat)?\s",s) for s in lines)}
+
+def active_motion_audit(resources, active, disassemble=disassemble_windows):
+    """One archive pass, private PS assembly for every exact active match.
+    Record static camera layout candidates separately; no inferred active VS.
+    """
+    matches={};vertices={};scanned=0;assembly_bytes=0
+    for key,data in resources:
+        scanned+=1
+        for sh in inspector.inspect(data):
+            sha=sh["sha256"];stage=sh["stage"]
+            pixel=sha in active
+            vertex=stage=="vertex" and any(b["name"]=="CViewportShaderParameterProvider" and
+                b["type"]==0 and b["slot"]==0 and b["count"]==1 for b in sh["bindings"])
+            if not pixel and not vertex:continue
+            off=int(sh["file_offset"],16);size=sh["size"]
+            if not 32<=size<=2*1024*1024 or not 0<=off<=len(data)-size:
+                raise ValueError("active motion shader bounds")
+            blob=data[off:off+size]
+            if hashlib.sha256(blob).hexdigest()!=sha:raise ValueError("shader identity mismatch")
+            if pixel:
+                if stage!="pixel":raise ValueError("active pixel stage mismatch")
+                if sha in matches:
+                    matches[sha]["matching_occurrences"]+=1
+                    continue
+                try:
+                    asm=disassemble(blob)
+                    if not isinstance(asm,str) or not 0<len(asm)<=2*1024*1024:
+                        raise ValueError("invalid disassembly length")
+                    status="ready"
+                except (OSError,ValueError):
+                    asm=None;status="disassembly_failed"
+                if asm is not None:
+                    assembly_bytes+=len(asm.encode("utf-8"))
+                    if assembly_bytes>24*1024*1024:raise ValueError("private assembly output limit")
+                matches[sha]={"sha256":sha,"resource":key,"bytes":size,**active[sha],
+                              "matching_occurrences":1,"bindings":sh["bindings"],
+                              "status":status,"leads":pixel_assembly_leads(asm) if asm else None,
+                              "assembly":asm}
+            if vertex and sha not in vertices:
+                for row in inspect_resource(blob,key):
+                    if row["buffer"]!="CViewportShaderParameterProvider" or row["slot"]!=0 or row["buffer_bytes"]!=928:continue
+                    matrices={m["name"]:m for m in row["matrices"]}
+                    curr=matrices.get("_ViewRotProjectionMatrix")
+                    prev=matrices.get("_ViewRotProjectionMatrix_Previous")
+                    if not curr or curr["offset"]!=704 or curr["storage"]!="columns" or not curr["used"]:continue
+                    vertices[sha]={"sha256":sha,"resource":key,"bytes":size,
+                                   "current_offset":704,"current_used":True,
+                                   "previous_exact_layout_used":bool(prev and prev["offset"]==768 and
+                                       prev["storage"]=="columns" and prev["used"]),
+                                   "runtime_usage_verified":False}
+                    if len(vertices)>4096:raise ValueError("static vertex candidate limit")
+    return {"schema":1,"scope":"private_active_pixel_and_static_vertex_candidates",
+            "private_original_disassembly":True,"resources_scanned":scanned,
+            "active_pixel_count":len(active),"matched_active_pixels":len(matches),
+            "unmatched_active_pixels":sorted(set(active)-set(matches)),
+            "matches":sorted(matches.values(),key=lambda x:(-x["draws"],x["sha256"])),
+            "static_vertex_layout_candidates":sorted(vertices.values(),key=lambda x:x["sha256"]),
+            "writer_identity_verified":False,"all_geometry_verified":False,"activation_allowed":False}
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     group=p.add_mutually_exclusive_group(required=True)
@@ -442,8 +555,17 @@ def main():
     modes.add_argument("--publication-map",action="store_true",help="reverse map exact v0.55 publication shaders; metadata only")
     modes.add_argument("--3dmigoto-map",dest="migoto_map",action="store_true",help="map historical FC4 depth/HUD shader identifiers; metadata only")
     modes.add_argument("--native-temporal-disassembly",action="store_true",help="Windows: PRIVATE assembly of exact CI291 temporal shaders; never publish report")
+    modes.add_argument("--active-motion-audit",type=Path,metavar="REPORT_OR_ZIP",
+                       help="Windows: PRIVATE disassembly of exact active pixel shaders and static camera-layout candidates")
     args=p.parse_args()
     try:
+        if args.active_motion_audit:
+            active,source_sha=read_active_pixels(args.active_motion_audit)
+            resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)
+            result=active_motion_audit(resources,active)
+            result["active_report_sha256"]=source_sha
+            print(json.dumps(result,indent=2))
+            return
         if args.native_temporal_disassembly:
             resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)
             print(json.dumps(native_temporal_disassembly(resources),indent=2))
