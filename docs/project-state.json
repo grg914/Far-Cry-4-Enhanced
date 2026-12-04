@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "as_of": "2026-12-04",
-  "source_commit": "d9818128209d618bba6a864b24873213dd64fb46",
+  "source_commit": "32837e22637a762627e3d822473b58bcf759c9da",
   "verified_ci": {
-    "number": 244,
-    "run": 47256452147,
+    "number": 246,
+    "run": 47260062241,
     "jobs": "5/5"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
@@ -148,7 +148,7 @@
       "id": "camera_contract",
       "requires": [],
       "status": "blocked",
-      "criterion": "Setters réellement appelables, script-thread, unités, ADS/vehicle; facteur XML indépendant. Viewmodel package 240 FCB targets, 60 weapon overlaps have two uniquely decoded Float32 fields; selective edit prototype 600 trials verified. Full archive coverage, setters and actual effects pending. Corrected fixed value-Float32 metadata; 194 stock LZO FCB payloads decode and edit without shared target objects/values. Compact header second count meaning unknown; full game and CI remain open. Bounded LZO1X decoder reproduced 194 stock payloads, remaining 46 located and pending payload proof. User Windows 46/46 payload validation completes stock resource coverage. Full 240-target staging path implemented; no observed camera effect. Stock 95-degree rebuild verified 406 resources/480 fields; experimental exact pair trial with backup and restore added. Live setter and menu remain blocked. Local-only 95 vehicles +10 mounts, 1050 edits and 271-resource reconstruction verified; no in-game proof. Shared builder now supports combined offline staging; actual combined validation and native camera/menu remain open. Combined verifier checks original FCB layout and all unrelated bytes, plus 690 values; real execution pending. Combined actual Windows report verified 511 resources/690 fields/166 unchanged; close offline campaign. Combined rollback and live effect pending."
+      "criterion": "Setters réellement appelables, script-thread, unités, ADS/vehicle; facteur XML indépendant. Viewmodel package 240 FCB targets, 60 weapon overlaps have two uniquely decoded Float32 fields; selective edit prototype 600 trials verified. Full archive coverage, setters and actual effects pending. Corrected fixed value-Float32 metadata; 194 stock LZO FCB payloads decode and edit without shared target objects/values. Compact header second count meaning unknown; full game and CI remain open. Bounded LZO1X decoder reproduced 194 stock payloads, remaining 46 located and pending payload proof. User Windows 46/46 payload validation completes stock resource coverage. Full 240-target staging path implemented; no observed camera effect. Stock 95-degree rebuild verified 406 resources/480 fields; experimental exact pair trial with backup and restore added. Live setter and menu remain blocked. Local-only 95 vehicles +10 mounts, 1050 edits and 271-resource reconstruction verified; no in-game proof. Shared builder now supports combined offline staging; actual combined validation and native camera/menu remain open. Combined verifier checks original FCB layout and all unrelated bytes, plus 690 values; real execution pending. Combined actual Windows report verified 511 resources/690 fields/166 unchanged; close offline campaign. Combined rollback and live effect pending. Combined opt-in trial and synthetic interruption regression added; actual rollback and in-game effects still pending."
     },
     {
       "id": "asset_conflicts",

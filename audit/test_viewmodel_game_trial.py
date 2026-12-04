@@ -61,4 +61,38 @@ class TrialRecoveryTests(unittest.TestCase):
                 self.assertEqual(t.inspect_trial(data,receipt)['backup'],'invalid')
                 self.assertEqual((data/first).read_bytes(),b'foreign')
 
+
+    def test_combined_install_failure_after_first_replace(self):
+        sha=lambda x:hashlib.sha256(x).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);data=root/'data_win32';data.mkdir()
+            receipt=root/t.COMBINED_RECEIPT
+            old={n:sha(('old'+n).encode()) for n in t.NAMES}
+            new={n:sha(('new'+n).encode()) for n in t.NAMES}
+            for n in t.NAMES:
+                (data/n).write_bytes(('old'+n).encode())
+            def build(settings,args):
+                self.assertEqual((args.vehicle_fov,args.mount_fov),(120,120))
+                pair=args.output/'native';pair.mkdir(parents=True)
+                for n in t.NAMES:(pair/n).write_bytes(('new'+n).encode())
+                return {'native':{'resources':511}}
+            real_replace=t.replace_one
+            def fail_second(data_dir,n,src,old_hash,new_hash):
+                if n==t.NAMES[1] and new_hash==new[n]:
+                    self.assertEqual(t.digest(data_dir/t.NAMES[0]),new[t.NAMES[0]])
+                    raise OSError('simulated second replacement failure')
+                return real_replace(data_dir,n,src,old_hash,new_hash)
+            with patch.object(t,'ORIGINAL',old),patch.object(t,'COMBINED',new),patch.object(t.rebuild,'rebuild',side_effect=build),patch.object(t,'require_closed'),patch.object(t,'replace_one',side_effect=fail_second):
+                with self.assertRaisesRegex(OSError,'simulated second'):
+                    t.install(data,receipt,ask=lambda _: 'y',combined=True)
+                self.assertEqual(t.state(data),old)
+                self.assertEqual(t.inspect_trial(data,receipt,True)['backup'],'verified')
+                self.assertEqual(t.inspect_trial(data,receipt)['backup'],'invalid')
+                self.assertFalse(t.inspect_trial(data,receipt,True)['game_effect_verified'])
+                # Simulate a hard interruption without Python recovery.
+                (data/t.NAMES[0]).write_bytes(('new'+t.NAMES[0]).encode())
+                self.assertTrue(t.inspect_trial(data,receipt,True)['restore_possible'])
+                self.assertTrue(t.restore_pair(data,receipt,True)['original_restored'])
+                self.assertEqual(t.state(data),old)
+
 if __name__=='__main__':unittest.main()
