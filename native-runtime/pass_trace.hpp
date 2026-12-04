@@ -91,6 +91,7 @@ public:
     struct Layout {std::array<char,65> sha{};bool compute{},available{},truncated{};UINT count{};std::array<Declaration,64> bindings{};};
     // Additional native-resolution candidates already in the exact registry.
     // Descriptors alone do not establish producer/consumer identity.
+    static constexpr std::string_view singleSampleBlit="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d";
     static constexpr std::string_view nativeMsaaBlit="e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2";
     static bool msaaPublicationCandidate(std::string_view sha) noexcept {
         if(sha==nativeMsaaBlit)return true;
@@ -128,20 +129,22 @@ public:
     bool discoveryEnabled() const noexcept {return enabled()&&segmentEvents_<32;}
     unsigned count()const noexcept{return count_;}
     const Event& event(unsigned i)const noexcept{return events_[i];}
-    // Find the exact adjacent compose/resolve pair in the current segment.
+    // Find the exact adjacent compose/publication pair in the current segment.
     // Binding identity is not actual pixel coverage, last writer or ownership.
     Event* publicationPair() noexcept {
         if(dropped_)return nullptr;
         for(unsigned i=count_;i>=2;--i){
             auto& blit=events_[i-1];const auto& producer=events_[i-2];
             if(blit.segment!=segment_)break;
+            const std::string_view blitKey(blit.sha.data(),64);
+            const UINT samples=blitKey==nativeMsaaBlit?2u:(blitKey==singleSampleBlit?1u:0u);
+            if(!samples)continue;
             if(producer.segment!=segment_||producer.ordinal+1!=blit.ordinal||
                producer.compute||blit.compute||producer.backbufferMask||blit.backbufferMask!=1||
                std::string_view(producer.sha.data(),64)!="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"||
-               std::string_view(blit.sha.data(),64)!=nativeMsaaBlit||
                !producer.outputs[0].id||producer.outputs[0].id!=blit.inputs[0].id||
-               producer.outputs[0].desc.format!=87||producer.outputs[0].desc.samples!=2||
-               blit.inputs[0].desc.format!=87||blit.inputs[0].desc.samples!=2||
+               producer.outputs[0].desc.format!=87||producer.outputs[0].desc.samples!=samples||
+               blit.inputs[0].desc.format!=87||blit.inputs[0].desc.samples!=samples||
                producer.outputs[0].desc.width!=blit.inputs[0].desc.width||
                producer.outputs[0].desc.height!=blit.inputs[0].desc.height||
                producer.draw.kind!=FC4DrawDirect||blit.draw.kind!=FC4DrawDirect||

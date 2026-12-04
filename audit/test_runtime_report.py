@@ -138,6 +138,21 @@ class TestReport(unittest.TestCase):
             valid=run()
             self.assertEqual(valid["status"],"consistent_selected_chain_binding")
             self.assertEqual(valid["links"][0]["chain_id"],3)
+            self.assertEqual(valid["links"][0]["publication_kind"],"msaa_2x_resolve")
+            self.assertEqual(valid["links"][0]["source_samples"],2)
+            mono=copy.deepcopy(raw)
+            mp,mc=mono["pass_trace"]["events"]
+            mp["outputs"]=[[0,5,3840,2160,1,87]];mc["inputs"]=[[0,5,3840,2160,1,87]]
+            mc["sha256"]=FRAME_ROUTE_SHADERS["copy"]
+            single=run(mono)
+            self.assertEqual(single["links"][0]["publication_kind"],"single_sample_blit")
+            self.assertEqual(single["links"][0]["source_samples"],1)
+            self.assertFalse(single["activation_allowed"])
+            for invalid_sha in (resolve["sha256"],SHA):
+                bad=copy.deepcopy(mono);bad["pass_trace"]["events"][1]["sha256"]=invalid_sha
+                with self.assertRaises(ValueError):run(bad)
+            bad=copy.deepcopy(raw);bad["pass_trace"]["events"][1]["sha256"]=FRAME_ROUTE_SHADERS["copy"]
+            with self.assertRaises(ValueError):run(bad)
             self.assertFalse(valid["primary_chain_verified"])
             self.assertFalse(valid["activation_allowed"])
             self.assertEqual(run(records=None)["status"],"sidecar_or_identity_missing")

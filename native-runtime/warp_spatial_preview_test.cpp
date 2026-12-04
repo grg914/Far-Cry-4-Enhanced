@@ -154,6 +154,34 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
         if(!linked||linked->ordinal!=11)return 69;
         linked->startupPresentSeq=38;
         if(trace->publicationPair()||trace->json().find("\"startup_present_seq\":38")==std::string::npos)return 70;
+        // Same exact identity and draw requirements for the single-sample
+        // publication shader; reject a shader/sample-count mismatch.
+        D3D11_TEXTURE2D_DESC mono=ms;mono.SampleDesc.Count=1;
+        ComPtr<ID3D11Texture2D> monoSource;
+        ComPtr<ID3D11RenderTargetView> monoRtv;
+        ComPtr<ID3D11ShaderResourceView> monoSrv;
+        if(FAILED(d->CreateTexture2D(&mono,nullptr,monoSource.GetAddressOf()))||
+           FAILED(d->CreateRenderTargetView(monoSource.Get(),nullptr,monoRtv.GetAddressOf()))||
+           FAILED(d->CreateShaderResourceView(monoSource.Get(),nullptr,monoSrv.GetAddressOf())))return 71;
+        std::array<char,65> singleDigest{};
+        std::memcpy(singleDigest.data(),fc4native::PassTrace::singleSampleBlit.data(),64);
+        auto previousTrace=std::move(trace);
+        trace=std::make_unique<fc4native::PassTrace>();
+        auto monoPair=[&](const std::array<char,65>& key,ID3D11ShaderResourceView* input){
+            trace->reset();
+            c->PSSetShaderResources(0,1,&in);
+            auto* target=monoRtv.Get();c->OMSetRenderTargets(1,&target,nullptr);
+            trace->capture(c,digest,20,false,false,chain.Get(),nullptr,{FC4DrawDirect,4,1,0,0,0});
+            c->OMSetRenderTargets(1,&rt,nullptr);c->PSSetShaderResources(0,1,&input);
+            trace->capture(c,key,21,false,false,chain.Get(),nullptr,{FC4DrawDirect,4,1,0,0,0});
+            return trace->publicationPair();
+        };
+        if(monoPair(nativeDigest,monoSrv.Get())||monoPair(singleDigest,srv.Get()))return 72;
+        auto* monoLinked=monoPair(singleDigest,monoSrv.Get());
+        if(!monoLinked||monoLinked->ordinal!=21)return 73;
+        monoLinked->startupPresentSeq=39;
+        if(trace->publicationPair()||trace->json().find("\"startup_present_seq\":39")==std::string::npos)return 74;
+        trace=std::move(previousTrace);
         // Restore the original single-sample input needed by the next spatial test.
         c->PSSetShaderResources(0,1,&in);
         trace->boundary();trace->resolve(back.Get(),0,source.Get(),0,ms.Format,12,chain.Get());

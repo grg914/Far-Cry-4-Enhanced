@@ -679,15 +679,15 @@ def publication_present_links(trace, events, identity, startup_rows):
         p=events[i-1]
         source=next((v for v in p["outputs"] if v[0]==0),None)
         consumer=next((v for v in e["inputs"] if v[0]==0),None)
-        if (trace["identity_dropped"] or p["segment"]!=e["segment"] or p["ordinal"]+1!=e["ordinal"]
+        sample_count={"e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2":2,FRAME_ROUTE_SHADERS["copy"]:1}.get(e["sha256"])
+        if (not sample_count or trace["identity_dropped"] or p["segment"]!=e["segment"] or p["ordinal"]+1!=e["ordinal"]
             or p["stage"]!="pixel" or e["stage"]!="pixel"
             or p["sha256"]!=FRAME_ROUTE_SHADERS["compose"]
-            or e["sha256"]!="e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2"
             or p.get("backbuffer_rtv_mask",0)!=0 or e.get("backbuffer_rtv_mask")!=1
-            or not source or source[4:]!=[2,87] or source!=consumer
+            or not source or source[4:]!=[sample_count,87] or source!=consumer
             or p.get("draw")!=[1,4,1,0,0,0] or e.get("draw")!=[1,4,1,0,0,0]):
             raise ValueError("invalid publication Present pair")
-        candidates.append((p,e,seq))
+        candidates.append((p,e,seq,sample_count))
         previous_seq=seq;segments.add(e["segment"])
     if identity is None or startup_rows is None:
         result["status"]="sidecar_or_identity_missing"
@@ -698,7 +698,7 @@ def publication_present_links(trace, events, identity, startup_rows):
     by_seq={r["seq"]:r for r in startup_rows}
     # Existing diagnostic selection/follow is only a candidate. A matching
     # Present row must refer to that exact selected chain and render thread.
-    for p,e,seq in candidates:
+    for p,e,seq,sample_count in candidates:
         row=by_seq.get(seq)
         selection=next((r for r in reversed(startup_rows) if r["seq"]<seq and
                         r["event"] in ("capture_selected","capture_followed")),None)
@@ -708,7 +708,9 @@ def publication_present_links(trace, events, identity, startup_rows):
             or (selection["pid"],selection["tid"],selection["chain_id"])!=(pid,tid,row["chain_id"])):
             raise ValueError("publication Present sidecar mismatch")
         result["links"].append({"segment":e["segment"],"producer_ordinal":p["ordinal"],
-            "resolve_ordinal":e["ordinal"],"startup_present_seq":seq,"chain_id":row["chain_id"],
+            "resolve_ordinal":e["ordinal"],"publication_ordinal":e["ordinal"],
+            "source_samples":sample_count,"publication_kind":"msaa_2x_resolve" if sample_count==2 else "single_sample_blit",
+            "startup_present_seq":seq,"chain_id":row["chain_id"],
             "caller_module":row["module"],"return_rva":row["return_rva"]})
     result["status"]="consistent_selected_chain_binding"
     result["scope"]="same_report_sidecars_not_authenticated"
