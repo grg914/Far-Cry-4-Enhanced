@@ -172,6 +172,39 @@ class GoldenSelectionTests(unittest.TestCase):
                 self.assertEqual(build.call_args.kwargs,{'blood_resource':b'raw'})
                 self.assertEqual(result['blood_package_consumed'],b.BLOOD_PACKAGE)
                 self.assertFalse((args.output/'packages').exists())
+    def test_viewmodel_overlap_blocks_atomic_output(self):
+        b=rebuild.b;v=rebuild.view;s=parse('viewmodel_fov=95\nweapons=on')
+        overlap_key=next(iter(b.M['delta']['weapons']))
+        def inspect(src,names,out,*,inspected):
+            inspected[v.PACKAGE]=b'package'
+            return 1
+        with tempfile.TemporaryDirectory() as tmp:
+            args=SimpleNamespace(base='unused',graphics=None,weapons='unused',blood=None,golden='unused',output=Path(tmp)/'out')
+            with patch.object(rebuild,'selected_golden',side_effect=inspect),patch.object(v,'targets',return_value={overlap_key:(95,95)}),patch.object(b,'native') as build:
+                with self.assertRaisesRegex(ValueError,'Unresolved Viewmodel FOV archive overlap'):
+                    rebuild.rebuild(s,args)
+                build.assert_not_called()
+            self.assertFalse(args.output.exists())
+            self.assertEqual(list(Path(tmp).iterdir()),[])
+    def test_viewmodel_fcb_selective_edit(self):
+        import struct
+        v=rebuild.view
+        u=lambda x:struct.pack('<I',x)
+        f=lambda x:struct.pack('<f',x)
+        def obj(name,fields,children=()):
+            return bytes([len(children)])+u(name)+bytes([len(fields)])+b''.join(u(k)+bytes([len(raw)])+raw for k,raw in fields)+b''.join(children)
+        a,b=v.PAIRS
+        raw=b'nbCF\x02\x00\x00\x00'+u(2)+u(3)+obj(1,[(7,b'unchanged')],[
+            obj(a[0],[(a[1],f(65))]),obj(b[0],[(b[1],f(70))])])
+        layout=v.fcb_layout(raw)
+        expected=raw.replace(f(65),f(95)).replace(f(70),f(100))
+        self.assertEqual(v.edit_fcb(raw,95,100),expected)
+        self.assertEqual(v.fcb_layout(expected),layout)
+        self.assertEqual(v.edit_fcb(expected,95,100),expected)
+        for invalid in (raw+b'x',raw[:-1],raw[:16]+b'\xfe'+raw[17:]):
+            with self.assertRaises(ValueError):v.edit_fcb(invalid,95,100)
+        with self.assertRaises(ValueError):v.edit_fcb(raw,74,100)
+        with self.assertRaisesRegex(ValueError,'source hash mismatch'):v.targets(b'wrong',95,lambda p:p)
     def test_shared_conflict_domain_and_single_verification(self):
         def pkg(name,offset,data,digest):
             return dict(name=name,eligible=True,offset=offset,size=len(data),

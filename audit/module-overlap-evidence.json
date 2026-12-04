@@ -241,5 +241,61 @@
       "full_ci_verified": false,
       "game_effect_verified": false
     }
+  },
+  "viewmodel_source_validation": {
+    "source_commit": "e65d6cf66615b5f8974b1d49c9a4a0dc97bf0686",
+    "package": {
+      "name": "Selectable Viewmodel FOV.a3",
+      "sha256": "af028159790514a431dd52a7a920c53007b8f6506311430a39438e206a7039c7",
+      "bytes": 922823,
+      "info_sha256": "5ff97252867e653a4c410b044371d4a1bcdbff212dc52b51fe5a7427256dfc90",
+      "replace_sha256": "b77ce031b9e9a9e2e657f90595defd1a6986ff5840802e8eba29edf499d6ae1c"
+    },
+    "targets": 240,
+    "fields": 480,
+    "parameterized_targets": 237,
+    "fixed_targets": 3,
+    "fixed_values_degrees": [
+      90,
+      100
+    ],
+    "parameter_choices": [
+      75,
+      80,
+      85,
+      90,
+      95,
+      100,
+      105,
+      110,
+      115,
+      120
+    ],
+    "archive_matches": {
+      "common": 0,
+      "patch": 194,
+      "base": 0,
+      "graphics": 0,
+      "weapons": 60,
+      "patch_only": 138,
+      "patch_and_weapons": 56,
+      "weapons_only": 4,
+      "unlocated": 42
+    },
+    "weapons_original": {
+      "fat_sha256": "e9dc20a3806237119c78c683dc7e261d08b037f1bb29d12f0f36cc0d66976977",
+      "dat_sha256": "78931989eb9e24ddecc6863f8a8e25f97ab3d95c92a024919e59538f00fca2dd",
+      "all_60_raw_flags_zero": true,
+      "all_unique_pair": true,
+      "all_header_counts_verified": true,
+      "all_no_object_or_value_references": true,
+      "fields": 120,
+      "edit_trials": 600,
+      "all_preserve_structure_and_other_bytes": true,
+      "fixed_targets_in_overlap": 0
+    },
+    "local_method": "Actual private original bytes; Python prototype with structural reader based on documented FCbn v2 format, equivalent restricted editor committed. Full repo tests not executed.",
+    "decision": "Reject selected rebuild with native target overlaps until full selective merge; standalone external package remains unapplied candidate. No partial native activation. Need source coverage for 42 unresolved targets, stock FCB payload validation, archive precedence and runtime camera behavior.",
+    "game_effect_verified": false
   }
 }

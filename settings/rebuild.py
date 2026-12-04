@@ -6,6 +6,8 @@ b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
 # Reuse the already verified ASCII FAT path-key algorithm; no second CRC implementation.
 key_spec=importlib.util.spec_from_file_location('fc4_resource_key',ROOT/'audit/feu_menu_sources.py')
 key_module=importlib.util.module_from_spec(key_spec);key_spec.loader.exec_module(key_module)
+view_spec=importlib.util.spec_from_file_location('fc4_viewmodel',ROOT/'native-builder/viewmodel.py')
+view=importlib.util.module_from_spec(view_spec);view_spec.loader.exec_module(view)
 def cross_archive_overlap(s,names):
     """Manifest-only correlation. A hexadecimal filename is a candidate key,
     not a proven installer mapping. Equal digests cover only audited bytes."""
@@ -56,7 +58,7 @@ def cross_archive_overlap(s,names):
             'blood_not_inspected':False,'blood_resource':blood,'engine_precedence_verified':False,
             'semantic_compatibility_verified':False,
             'blocking_candidates':[m for m in matches if m['unresolved_selected_overlap']]}
-def selected_golden(src,names,out,*,consume=(),consumed=None):
+def selected_golden(src,names,out,*,consume=(),consumed=None,inspected=None):
     # One shared conflict domain and one source verification for all selections.
     b.require(src,b.M['golden']); lookup={p['name']:p for p in b.G['packages']}; paths={}; count=0
     selected=[]
@@ -79,6 +81,7 @@ def selected_golden(src,names,out,*,consume=(),consumed=None):
             f.seek(p['offset']);data=f.read(p['size'])
             digest=hashlib.sha256(data).hexdigest()
             if digest!=p['sha256']:raise ValueError('package hash mismatch')
+            if inspected is not None and name==view.PACKAGE:inspected[name]=data
             if name in consume:
                 if digest!=b.DOF_PACKAGE_SHA:raise ValueError('DOF package source hash mismatch')
                 if consumed is not None:consumed[name]=data
@@ -94,7 +97,7 @@ def rebuild(s,a):
         if enabled and not getattr(a,key):raise ValueError('Missing input: '+key)
     if (p['golden_packages'] or s['viewmodel_fov']!='preserve') and not a.golden:raise ValueError('Missing Golden Path container')
     names=list(p['golden_packages'])
-    if s['viewmodel_fov']!='preserve':names.append('Selectable Viewmodel FOV.a3')
+    if s['viewmodel_fov']!='preserve':names.append(view.PACKAGE)
     overlap=cross_archive_overlap(s,names)
     dof=p['dof_profile_merge']['requested'];merge=dof and s['improved_graphics']=='on';stock=dof and not merge
     blockers=overlap['blocking_candidates']
@@ -112,12 +115,13 @@ def rebuild(s,a):
     out.parent.mkdir(parents=True,exist_ok=True);tmp=pathlib.Path(tempfile.mkdtemp(prefix='.fc4-native-',dir=out.parent))
     try:
         report={'cross_archive_overlap':overlap,'warning':'Manifest correlation only; unmapped/indirect resources, engine precedence and functional conflicts remain unverified. No installation performed.'}
-        consumed={}
+        consumed={};inspected={}
         if p['golden_packages'] or s['viewmodel_fov']!='preserve':
             dest=tmp/'packages';dest.mkdir()
             if names:
                 opts={'consume':(b.DOF_PACKAGE,)} if dof else {}
                 if stock:opts['consumed']=consumed
+                if s['viewmodel_fov']!='preserve':opts['inspected']=inspected
                 report['golden_count']=selected_golden(pathlib.Path(a.golden),names,dest,**opts)
             if dof:
                 if merge:
@@ -126,7 +130,13 @@ def rebuild(s,a):
                 report['dof_package_consumed']=b.DOF_PACKAGE
                 report['dof_merge_note']='Only both DOF fields across five levels; veryhigh corrected beyond the original package. Other source profile bytes preserved. Game effect and archive precedence unverified.'
             if s['viewmodel_fov']!='preserve':
-                report['viewmodel']={'package':'Selectable Viewmodel FOV.a3','option_id':'WpnFOV','requested_value':s['viewmodel_fov'],'applied':False,'instruction':'Select this option in a compatible Mod Installer. Check conflicts with weapon archive modifications first.'}
+                target_map=view.targets(inspected[view.PACKAGE],int(s['viewmodel_fov']),key_module.name_key)
+                selected=['base']+[name for name,option in (('graphics','improved_graphics'),('weapons','weapons')) if s[option]=='on']
+                conflicts=view.native_overlaps(target_map,b.M,selected)
+                if any(conflicts.values()):
+                    counts=', '.join(f'{name}: {len(keys)}' for name,keys in conflicts.items() if keys)
+                    raise ValueError('Unresolved Viewmodel FOV archive overlap ('+counts+'); full selective FCB merge required')
+                report['viewmodel']={'package':view.PACKAGE,'option_id':'WpnFOV','requested_value':s['viewmodel_fov'],'applied':False,'targets':len(target_map),'native_overlaps':conflicts,'instruction':'External Mod Installer candidate only; full resource coverage and engine effect not verified.'}
         native_opts={'merge_dof':True} if merge else ({'stock_dof':b.restore_stock_dof_profile(consumed[b.DOF_PACKAGE])} if stock else {})
         if s['blood']=='on':
             native_opts['blood_resource']=b.read_blood_resource(a.blood)

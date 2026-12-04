@@ -159,7 +159,8 @@ Conserver la fusion privée épinglée DOF/Improved Graphics 5c8ccadf9d542a47 et
 DOF autonome: reconstruire le profil stock épinglé à partir du package local, puis dix octets DOF; préserver les autres champs et ne pas confondre preuve hors jeu et effet moteur. Vérifier CI235/CI suivante; les jobs CI235 sans runner ni étapes ne démontrent pas une régression de code.
 Les deux reconstructions locales FAT/DAT DOF (167/320 ressources) ont été vérifiées octet par octet/empreintes sur sources originales via fonctions retranscrites; ne pas répéter à l'identique, mais vérifier CI complète et preuve moteur.
 Blood: package original épinglé, NDB 0c897afb2f2f549b dans common, absent des manifestes patch_hd base/graphics/weapons. Constructeur sélectionné produit un seul NDB natif sans package Blood séparé; aucune preuve x3, sémantique NDB ni effet moteur. Ne pas répéter l'extraction équivalente.
-Blood + DOF + Improved Graphics: 321 ressources, toutes les empreintes de payloads stockés concordent sur reconstruction locale par chemin retranscrit. CI236 (a2706eb) en file au dernier contrôle; vérifier les runs, pas de preuve jeu ni CI Blood.
+Blood + DOF + Improved Graphics: 321 ressources, toutes les empreintes de payloads stockés concordent sur reconstruction locale par chemin retranscrit. CI236/237/238 en échec, chacun cinq jobs sans runner ni étape au dernier contrôle; vérifier les runs, pas de preuve jeu ni CI Blood.
+Viewmodel: 240 cibles FCB, 237 paramétrées/3 fixes 90/100, 60 chevauchements Weapons vérifiés sur FAT/DAT originaux, 600 modifications Float32 locales préservent les autres octets. Rebuild refuse chevauchement tant que fusion complète non démontrée; 42 cibles non localisées. Ne pas réitérer les 600 essais, obtenir couverture stock et preuves moteur. Pas de réglage natif appliqué.
 FIN DU PROMPT DE REPRISE
 
 
@@ -191,3 +192,8 @@ Blood: RAR privé lu via libarchive, .a3 486593 octets SHA identique au pin; un 
 ## Combined local archive check
 
 Validation locale supplémentaire d1ea36e: lecteur package Blood retranscrit en Python, payload exact accepté et package modifié rejeté. Reconstruction combinée Improved Graphics + DOF + Blood (321 entrées, 166 base préservées, 154 ajouts graphics, dont DOF fusionné, 1 ajout Blood), vérification SHA de chaque payload stocké, deux overrides flags0, SHA FAT/DAT enregistrés dans audit, sortie temporaire supprimée. Pas exécution intégrale dépôt ni CI. CI236 run47242154812 pour a2706eb apparaît queued; CI234 dernière verte, CI235 échec non attribué. Aucun effet moteur/précédence ni x3 vérifié, aucun test utilisateur.
+
+
+## Viewmodel FOV resource proof — 2026-12-04
+
+Viewmodel: package original privé SHA épinglé 922823 octets; info et info_replace hash conformes. 240 RequiredFile distincts, 480 champs Float32/BinHex; 237 cibles paramétrées, 3 fixes 90/100. CRC64 comparé aux FAT: common 0, patch 194, base/graphics 0, weapons 60, union patch/weapons 198, 42 non localisées. Weapons FAT et DAT SHA vérifiés intégralement. Les 60 entrées flags0 FCbn v2, counts exacts, pas de référence, deux champs uniques; prototype Python local 600 modifications (10 valeurs chacune) structure/bytes étrangers préservés. Nouveau lecteur restreint indépendant selon format Gibbed, rejette références/ambiguïtés, parse package épinglé et bloque atomiquement rebuild sur conflits natifs. Pas de fusion partielle ni activation; standalone reste candidat externe. Tests dépôt ajoutés non exécutés ici. CI236/237/238 toutes échecs avec cinq jobs sans runner/étapes, cause non prouvée; CI234 dernière verte. Restent couverture complète, sources stock, précédence/effet caméra, récepteur/hôte. Aucun test utilisateur.
