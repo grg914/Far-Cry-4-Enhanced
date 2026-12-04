@@ -392,6 +392,34 @@ class TestReport(unittest.TestCase):
             for key,value in (("sha256","a"*64),("command_ordinal",0),("buffer_bytes",144),("state",2)):
                 bad=dict(s);bad[key]=value;p.write_text(json.dumps(dict(motion_matrix_sample=bad)))
                 with self.assertRaises(ValueError):analyze_motion_matrix_sample(p)
+    def test_motion_binding_join(self):
+        from analyze_runtime_report import analyze_motion_binding_join,MOTION_MATRIX_DIGEST
+        import tempfile,json,copy
+        from pathlib import Path
+        sample=dict(state=3,command_ordinal=12)
+        e=dict(segment=1,ordinal=12,stage="pixel",sha256=MOTION_MATRIX_DIGEST,
+               inputs=[[0,1,3840,2160,1,41],[1,2,3840,2160,1,34]],
+               outputs=[[0,3,3840,2160,1,34]])
+        raw=dict(pass_trace=dict(schema=1,identity_dropped=0,events=[e]))
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"active.json"
+            def run(r=raw,s=sample):
+                p.write_text(json.dumps(r))
+                return analyze_motion_binding_join(p,s)
+            a=run()
+            self.assertEqual(a["status"],"same_command_binding_candidates")
+            self.assertTrue(a["binding"]["same_extent"])
+            self.assertTrue(a["binding"]["single_sample"])
+            self.assertFalse(a["activation_allowed"])
+            self.assertFalse(a["actual_access_verified"])
+            self.assertEqual(run(s=dict(state=1))["status"],"not_observed")
+            self.assertEqual(run(s=dict(state=3,command_ordinal=13))["status"],"not_observed")
+            bad=copy.deepcopy(raw);bad["pass_trace"]["events"][0]["outputs"][0][1]=2
+            self.assertEqual(run(bad)["status"],"incomplete_or_aliased_bindings")
+            bad=copy.deepcopy(raw);bad["pass_trace"]["events"][0]["sha256"]="a"*64
+            with self.assertRaises(ValueError):run(bad)
+            bad=copy.deepcopy(raw);bad["pass_trace"]["identity_dropped"]=1
+            self.assertEqual(run(bad)["status"],"not_observed")
     def test_full_binding_route_cross_trace(self):
         from analyze_runtime_report import analyze_frame_routes,analyze_pass_trace,FRAME_ROUTE_SHADERS
         import tempfile,json,copy

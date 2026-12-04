@@ -75,7 +75,20 @@
         "viewport_rejected": 22606,
         "samples": 0
       },
-      "present_interval_count": 27
+      "present_interval_count": 27,
+      "motion_matrix_binding_review": {
+        "matrix_command": 4258791,
+        "buffer_bytes": 128,
+        "next_observed_copy_command": 4258792,
+        "next_copy_format": 34,
+        "exact_matrix_draw_in_publication_trace": false,
+        "declared_slots": {
+          "depth": 0,
+          "motion": 1,
+          "temporal_cb": 0
+        },
+        "identity_link_verified": false
+      }
     }
   },
   "both": {

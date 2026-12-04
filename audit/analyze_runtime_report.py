@@ -807,6 +807,37 @@ def analyze_motion_matrix_sample(path):
     elif "matrix_hex" in s or "sha256" in s:raise ValueError("unready motion matrix bytes")
     return result
 
+def analyze_motion_binding_join(path, sample):
+    """Join the already sampled matrix to exact observed draw bindings only.
+    No proof of actual reads, temporal semantics, or frame ownership."""
+    if sample is None:return None
+    result={"status":"not_observed","binding":None,"actual_access_verified":False,
+            "matrix_semantics_verified":False,"activation_allowed":False}
+    if sample["state"]!=3:return result
+    if not path.is_file():return result
+    if path.stat().st_size>2_000_000:raise ValueError("active inventory too large")
+    raw=json.loads(path.read_text(encoding="utf-8"))
+    trace=raw.get("pass_trace")
+    if not trace or trace["identity_dropped"]:return result
+    # Called after analyze_pass_trace validates the complete trace schema.
+    rows=[e for e in trace["events"] if e["ordinal"]==sample["command_ordinal"]]
+    if not rows:return result
+    if len(rows)!=1 or rows[0]["sha256"]!=MOTION_MATRIX_DIGEST or rows[0]["stage"]!="pixel":
+        raise ValueError("motion matrix trace ordinal mismatch")
+    e=rows[0]
+    def binding(side,slot):
+        return next((v for v in e[side] if v[0]==slot),None)
+    depth,motion,out=binding("inputs",0),binding("inputs",1),binding("outputs",0)
+    if not depth or not motion or not out or len({depth[1],motion[1],out[1]})!=3:
+        result["status"]="incomplete_or_aliased_bindings"
+        return result
+    result["status"]="same_command_binding_candidates"
+    result["binding"]={"segment":e["segment"],"ordinal":e["ordinal"],
+        "depth":depth,"motion":motion,"output":out,
+        "same_extent":depth[2:4]==motion[2:4]==out[2:4],
+        "single_sample":depth[4]==motion[4]==out[4]==1}
+    return result
+
 FRAME_ROUTE_SHADERS={"depth":"9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b","motion":"886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7","copy":"1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d","anchor":"e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d","compose":"130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"}
 def analyze_frame_routes(path, exact_summary, late_summary):
     """Strict observed binding route. Independent trace-local IDs never compare
@@ -1021,7 +1052,8 @@ def analyze_files(report_path, registry_folder):
     result["pass_trace"]=analyze_pass_trace(active,startup_rows=startup_rows)
     result["discovery_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"discovery_trace")
     result["late_trace"]=analyze_pass_trace(report_path.with_name(report_path.name+".active.json"),"late_trace")
-    result["motion_matrix_sample"]=analyze_motion_matrix_sample(report_path.with_name(report_path.name+".active.json"))
+    result["motion_matrix_sample"]=analyze_motion_matrix_sample(active)
+    result["motion_binding_join"]=analyze_motion_binding_join(active,result["motion_matrix_sample"])
     result["frame_route_candidates"]=analyze_frame_routes(report_path.with_name(report_path.name+".active.json"),result["pass_trace"],result["late_trace"])
     result["surface_probe"]=analyze_surface_probe(report_path.with_name(report_path.name+".active.json"))
     result["present_intervals"]=analyze_present_intervals(report_path.with_name(report_path.name+".active.json"))

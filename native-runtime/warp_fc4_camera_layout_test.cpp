@@ -3,6 +3,7 @@
 #include <cstring>
 #include <cstdio>
 #include <string>
+#include <memory>
 using Microsoft::WRL::ComPtr;
 using namespace fc4native;
 int runTest(){
@@ -69,7 +70,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     if(FAILED(d->CreateBuffer(&bd,&init,cb.GetAddressOf())))return 4;
     auto* b=cb.Get();c->VSSetConstantBuffers(0,1,&b);c->VSSetShader(vs.Get(),nullptr,0);
     D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);
-    CameraCapture camera;std::array<char,65> digest{};digest.fill('a');digest[64]=0;
+    auto cameraStorage=std::make_unique<CameraCapture>();auto& camera=*cameraStorage;std::array<char,65> digest{};digest.fill('a');digest[64]=0;
     camera.registerShader(vs.Get(),layout,digest);if(FAILED(camera.arm()))return 5;
     // Five bound viewports without an RTV: raw constants remain useful.
     D3D11_VIEWPORT vps[]{vp,vp,{0,0,64,64,0,1},{0,0,256,144,.2f,.8f},vp};c->RSSetViewports(5,vps);
@@ -88,7 +89,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     if(stats.find("\"position_dependencies\":[{\"sha256\":\""+std::string(digest.data())+
        "\",\"command_ordinal\":1,\"available\":true,\"cb0_rows\":[") == std::string::npos)return 26;
     FC4CameraSample absent{};if(!camera.read(1,absent)||absent.viewportSelection!=2||absent.viewportCount!=0)return 12;
-    CameraCapture focused;focused.registerShader(vs.Get(),layout,digest);
+    auto focusedStorage=std::make_unique<CameraCapture>();auto& focused=*focusedStorage;focused.registerShader(vs.Get(),layout,digest);
     if(FAILED(focused.arm(128,72)))return 13;
     D3D11_TEXTURE2D_DESC td{};td.Width=128;td.Height=72;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
     td.Format=DXGI_FORMAT_R32G8X24_TYPELESS;td.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
@@ -110,7 +111,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     focused.linkDepth(correct.Get(),13);if(!focused.read(0,candidate)||candidate.depthConsumerOrdinal!=13)return 19;
     // Native publication focus: reject shadow and mixed/off-size
     // viewports, admit identical geometry only as an ambiguous candidate.
-    CameraCapture native;native.registerShader(vs.Get(),layout,digest);
+    auto nativeStorage=std::make_unique<CameraCapture>();auto& native=*nativeStorage;native.registerShader(vs.Get(),layout,digest);
     if(SUCCEEDED(native.arm(0,0,true))||FAILED(native.arm(128,72,true)))return 27;
     c->RSSetViewports(1,&vp);c->OMSetRenderTargets(0,nullptr,shadowDsv.Get());
     native.observe(c.Get(),30);if(native.count())return 28;
@@ -122,7 +123,7 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     if(!native.read(0,candidate)||candidate.depthSamples!=1||candidate.viewportSelection!=0)return 31;
     // Real CI283 post-FX layout: two identical viewports and empty slots.
     // The selected index is still ambiguous; no raster attestation follows.
-    CameraCapture duplicate;duplicate.registerShader(vs.Get(),layout,digest);
+    auto duplicateStorage=std::make_unique<CameraCapture>();auto& duplicate=*duplicateStorage;duplicate.registerShader(vs.Get(),layout,digest);
     if(FAILED(duplicate.arm(128,72,true)))return 37;
     D3D11_VIEWPORT sameVps[]{vp,vp,{},{},{}};
     c->RSSetViewports(5,sameVps);duplicate.observe(c.Get(),34);
@@ -138,8 +139,8 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     ComPtr<ID3D11Texture2D> msDepth;ComPtr<ID3D11DepthStencilView> msDsv;
     if(FAILED(d->CreateTexture2D(&td,nullptr,msDepth.GetAddressOf()))||
        FAILED(d->CreateDepthStencilView(msDepth.Get(),&vd,msDsv.GetAddressOf())))return 32;
-    CameraCapture ms;ms.registerShader(vs.Get(),layout,digest);
-    CameraCapture legacy;legacy.registerShader(vs.Get(),layout,digest);
+    auto msStorage=std::make_unique<CameraCapture>();auto& ms=*msStorage;ms.registerShader(vs.Get(),layout,digest);
+    auto legacyStorage=std::make_unique<CameraCapture>();auto& legacy=*legacyStorage;legacy.registerShader(vs.Get(),layout,digest);
     if(FAILED(ms.arm(128,72,true))||FAILED(legacy.arm(128,72)))return 33;
     c->OMSetRenderTargets(0,nullptr,msDsv.Get());
     legacy.observe(c.Get(),34);ms.observe(c.Get(),34);

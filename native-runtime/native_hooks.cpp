@@ -688,7 +688,12 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
                     // discovery's anchor or remaining per-segment budget.
                     const std::string_view key(sha.data(),64);
                     const bool publication=key==fc4native::SpatialPreview::producer||key==fc4native::SpatialPreview::blit||fc4native::PassTrace::msaaPublicationCandidate(key);
-                    if(!publicationTraceOnly||publication)
+                    // CI283 captured the matrix immediately before a 4K
+                    // motion-format copy, but omitted the exact matrix draw
+                    // from this trace. Include only the already submitted
+                    // one-shot matrix ordinal, not all motion draws.
+                    const bool matrixDraw=prepassConstantOrdinal==commandOrdinal&&key==motionMatrixDigest;
+                    if(!publicationTraceOnly||publication||matrixDraw)
                         passTrace.capture(c,sha,commandOrdinal,false,false,publication?captureChain():nullptr,
                                           publication&&(discoveryTraceEnabled||publicationTraceOnly)?&blitVertices:nullptr,draw);
                 }
