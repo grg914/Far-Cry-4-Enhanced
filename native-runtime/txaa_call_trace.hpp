@@ -30,9 +30,12 @@ class TxaaCallTrace {
         const DWORD n=GetModuleFileNameW(module,path,static_cast<DWORD>(std::size(path)));
         return n&&n<std::size(path)&&fileMatchesSha256(path,sha);
     }
+    void closeStack() noexcept {
+        if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
+    }
     bool write(const char* row,DWORD length) noexcept {
         DWORD written=0;
-        if(!WriteFile(file_,row,length,&written,nullptr)||written!=length){stop();return false;}
+        if(!WriteFile(file_,row,length,&written,nullptr)||written!=length){closeStack();return false;}
         return true;
     }
 public:
@@ -85,7 +88,7 @@ public:
     }
     void record(unsigned mode,std::uint64_t ordinal) noexcept {
         if(file_==INVALID_HANDLE_VALUE||samples_>=maxSamples||mode>=12)return;
-        if(GetModuleHandleW(L"FC64.dll")!=engine_||GetModuleHandleW(L"GFSDK_TXAA.win64.dll")!=txaa_){stop();return;}
+        if(GetModuleHandleW(L"FC64.dll")!=engine_||GetModuleHandleW(L"GFSDK_TXAA.win64.dll")!=txaa_){closeStack();return;}
         void* frames[24]{};
         const auto n=CaptureStackBackTrace(0,static_cast<DWORD>(std::size(frames)),frames,nullptr);
         ++samples_;
@@ -107,7 +110,7 @@ public:
         }
     }
     void stop() noexcept {
-        if(file_!=INVALID_HANDLE_VALUE){CloseHandle(file_);file_=INVALID_HANDLE_VALUE;}
+        closeStack();
         if(coverage_!=INVALID_HANDLE_VALUE){CloseHandle(coverage_);coverage_=INVALID_HANDLE_VALUE;}
         engine_=txaa_=nullptr;
     }

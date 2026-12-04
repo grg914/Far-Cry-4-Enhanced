@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import hashlib
-from game_preflight import imports, inventory, inspect_pe, REQUIRED, engine_linkage, RESOLVE, TXAA_NAME, read_startup_rvas, read_txaa_stack
+from game_preflight import imports, inventory, inspect_pe, REQUIRED, engine_linkage, RESOLVE, TXAA_NAME, read_startup_rvas, read_txaa_stack, read_txaa_coverage, summarize_txaa_coverage, TXAA_COVERAGE_COLUMNS
 
 def fixture(symbol=b"D3D11CreateDevice", delay=False, x86=False, library=b"d3d11.dll"):
     opt_size, dir_start = (224, 96) if x86 else (240, 112)
@@ -161,6 +161,31 @@ class Tests(unittest.TestCase):
                 with self.subTest(rows=rows):
                     p.write_text(header+rows)
                     with self.assertRaises(ValueError):read_txaa_stack(p)
+    def test_txaa_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"coverage.csv"
+            header=",".join(TXAA_COVERAGE_COLUMNS)+"\n"
+            p.write_text(header)
+            self.assertEqual(summarize_txaa_coverage(read_txaa_coverage(p))["findings"],["no_coverage_checkpoint"])
+            first="1,10,20,0,12,1,0,100,2,100,3,100,0,0,0,0,0,0\n"
+            second="30,10,20,1,20,2,0,200,4,300,6,200,2,1,0,1,0,1\n"
+            p.write_text(header+first+second)
+            rows=read_txaa_coverage(p)
+            result=summarize_txaa_coverage(rows)
+            self.assertEqual(result["checkpoint_count"],2)
+            self.assertIn("context_conflict_observed",result["findings"])
+            self.assertIn("matching_direct_draw_observed",result["findings"])
+            self.assertIn("stack_rows_missing_or_not_supplied",result["findings"])
+            self.assertFalse(result["activation_allowed"])
+            self.assertIn("no_matching_bind_within_examined_budget",summarize_txaa_coverage(rows[:1])["findings"])
+            with self.assertRaisesRegex(ValueError,"process mismatch"):
+                summarize_txaa_coverage(rows,observations=[{"pid":11}])
+            for bad in (second.replace("30,10,20","120,10,20"),
+                        second.replace("30,10,20","30,11,20"),
+                        second.replace(",200,2,1,0,1,",",200,2,1,1,1,"),
+                        second.replace(",200,2,1,0,1,",",200,201,1,0,1,")):
+                p.write_text(header+first+bad)
+                with self.assertRaises(ValueError):read_txaa_coverage(p)
     def test_startup_csv_bounds(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"trace.csv"

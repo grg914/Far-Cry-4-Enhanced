@@ -327,6 +327,77 @@ def read_txaa_stack(path):
         rows.append({"sample":sample,"mode":mode,"ordinal":ordinal,"pid":process,"tid":tid,"depth":depth,"module":module,"return_rva":rva})
     return rows
 
+TXAA_COVERAGE_POINTS=(1,30,120,600,1800,3600,7200,14400)
+TXAA_COVERAGE_COLUMNS=("present","pid","tid","chain_changes","shader_creations","known_txaa_creations",
+    "registry_dropped","selected_binds","other_binds","selected_draws","other_draws","examined_binds",
+    "matched_binds","checked_draws","mismatched_draws","stack_attempts","bind_budget_exhausted","context_conflict")
+
+def read_txaa_coverage(path):
+    """Read bounded cumulative counters, never an execution attestation."""
+    path=Path(path)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>16384:
+        raise ValueError("invalid TXAA coverage CSV")
+    with path.open(encoding="ascii",newline="") as file:
+        raw=file.read(16385)
+    if len(raw)>16384:raise ValueError("oversized TXAA coverage CSV")
+    reader=csv.DictReader(raw.splitlines())
+    if reader.fieldnames!=list(TXAA_COVERAGE_COLUMNS):raise ValueError("invalid TXAA coverage header")
+    rows=[]
+    for row in reader:
+        if len(rows)>=len(TXAA_COVERAGE_POINTS) or None in row or any(row[k] is None for k in TXAA_COVERAGE_COLUMNS):
+            raise ValueError("invalid TXAA coverage row")
+        r={k:int(row[k]) for k in TXAA_COVERAGE_COLUMNS}
+        if (r["present"]!=TXAA_COVERAGE_POINTS[len(rows)] or
+            not 0<r["pid"]<2**32 or not 0<r["tid"]<2**32 or
+            any(not 0<=r[k]<2**32 for k in TXAA_COVERAGE_COLUMNS[3:]) or
+            r["chain_changes"]>4 or r["bind_budget_exhausted"] not in (0,1) or r["context_conflict"] not in (0,1) or
+            not 0<=r["registry_dropped"]<=r["known_txaa_creations"]<=r["shader_creations"] or
+            not 0<=r["matched_binds"]<=r["examined_binds"]<=min(r["selected_binds"],1000000) or
+            not 0<=r["mismatched_draws"]<=r["checked_draws"]<=min(r["matched_binds"],r["selected_draws"]) or
+            not 0<=r["stack_attempts"]<=min(8,r["checked_draws"]-r["mismatched_draws"]) or
+            r["bind_budget_exhausted"]!=int(r["examined_binds"]==1000000)):
+            raise ValueError("invalid TXAA coverage fields")
+        if rows and (any(r[k]!=rows[-1][k] for k in ("pid","tid")) or
+                     any(r[k]<rows[-1][k] for k in TXAA_COVERAGE_COLUMNS[3:])):
+            raise ValueError("inconsistent TXAA coverage counters")
+        rows.append(r)
+    return rows
+
+def summarize_txaa_coverage(rows,stack=None,observations=None):
+    """Scope each discriminator to the last recorded diagnostic checkpoint."""
+    stack=stack or [];observations=observations or []
+    result={"checkpoint_count":len(rows),"last_checkpoint":rows[-1] if rows else None,
+            "findings":[],"actual_call_verified":False,"abi_verified":False,
+            "primary_chain_verified":False,"activation_allowed":False,
+            "limitations":["cumulative observed hooks only; not complete renderer coverage",
+                "diagnostic selected chain is not engine ownership proof",
+                "counts stop at last checkpoint, and missing logs or samples are not negative proof",
+                "other context counters do not identify another device or shader"]}
+    if not rows:
+        result["findings"].append("no_coverage_checkpoint")
+        return result
+    r=rows[-1]; findings=result["findings"]
+    if any(x["pid"]!=r["pid"] for x in observations+stack):
+        raise ValueError("TXAA coverage log process mismatch")
+    if any(x["tid"]!=r["tid"] for x in stack):
+        raise ValueError("TXAA stack/coverage owner mismatch")
+    if r["context_conflict"]:findings.append("context_conflict_observed")
+    if not r["shader_creations"]:findings.append("no_selected_device_shader_creation_observed")
+    elif not r["known_txaa_creations"]:findings.append("no_exact_txaa_creation_observed")
+    if r["registry_dropped"]:findings.append("txaa_registry_drops_observed")
+    if not r["selected_binds"]:findings.append("no_selected_context_bind_observed")
+    elif not r["matched_binds"]:findings.append("no_matching_bind_within_examined_budget")
+    if r["matched_binds"] and not r["checked_draws"]:findings.append("no_eligible_draw_after_matching_bind")
+    if r["mismatched_draws"]:findings.append("bound_shader_mismatch_observed")
+    if r["checked_draws"]>r["mismatched_draws"]:findings.append("matching_direct_draw_observed")
+    if r["bind_budget_exhausted"]:findings.append("bind_budget_exhausted")
+    if r["stack_attempts"]:findings.append("stack_attempt_observed")
+    if r["stack_attempts"]==8:findings.append("stack_budget_exhausted")
+    if stack:findings.append("stack_rows_available")
+    elif r["stack_attempts"]:findings.append("stack_rows_missing_or_not_supplied")
+    if r["other_binds"] or r["other_draws"]:findings.append("other_context_activity_observed")
+    return result
+
 def summarize_stack(rows,locations,observations,exports):
     """Scope a return PC to one unwind range; never infer ABI/primary chain."""
     mapped={(r["module"],r["return_rva"]):r for r in locations}
@@ -360,7 +431,7 @@ def summarize_stack(rows,locations,observations,exports):
             "actual_call_verified":False,"abi_verified":False,"primary_chain_verified":False,"activation_allowed":False,
             "limitations":["return PCs and unwind ranges only; no decoded call or ABI","matching PID/TID is not frame, chain or ownership proof","empty or truncated trace is not proof of absence"]}
 
-def engine_linkage(folder,startup_csv=None, *, txaa_callsites=False, txaa_stack_csv=None):
+def engine_linkage(folder,startup_csv=None, *, txaa_callsites=False, txaa_stack_csv=None, txaa_coverage_csv=None):
     """Authenticate all three files; static linkage evidence, never activation."""
     folder=Path(folder)
     observations=read_startup_rvas(startup_csv) if startup_csv is not None else []
@@ -396,6 +467,8 @@ def engine_linkage(folder,startup_csv=None, *, txaa_callsites=False, txaa_stack_
                 stack_locations.append({"module":modules[name],**loc})
     if txaa_stack_csv is not None:
         result["txaa_stack"]=summarize_stack(stack,stack_locations,observations,result["txaa_exports"])
+    if txaa_coverage_csv is not None:
+        result["txaa_coverage"]=summarize_txaa_coverage(read_txaa_coverage(txaa_coverage_csv),stack,observations)
     result.update(resolve_linkage(result))
     return result
 
@@ -417,8 +490,9 @@ def main():
     p.add_argument("--startup-csv",type=Path,help="optional current caller-provenance log")
     p.add_argument("--txaa-callsites",action="store_true",help="locate candidate RIP-relative FC64 references to normal TXAA IAT")
     p.add_argument("--txaa-stack-csv",type=Path,help="optional bounded TXAA call-stack provenance log")
+    p.add_argument("--txaa-coverage-csv",type=Path,help="optional bounded TXAA coverage checkpoints")
     args=p.parse_args()
-    if (args.startup_csv or args.txaa_callsites or args.txaa_stack_csv) and not args.engine_linkage:p.error("options require --engine-linkage")
-    print(json.dumps(engine_linkage(args.bin,args.startup_csv,txaa_callsites=args.txaa_callsites,txaa_stack_csv=args.txaa_stack_csv) if args.engine_linkage else inventory(args.bin),indent=2))
+    if (args.startup_csv or args.txaa_callsites or args.txaa_stack_csv or args.txaa_coverage_csv) and not args.engine_linkage:p.error("options require --engine-linkage")
+    print(json.dumps(engine_linkage(args.bin,args.startup_csv,txaa_callsites=args.txaa_callsites,txaa_stack_csv=args.txaa_stack_csv,txaa_coverage_csv=args.txaa_coverage_csv) if args.engine_linkage else inventory(args.bin),indent=2))
 if __name__=="__main__":
     main()

@@ -976,15 +976,19 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             startupIdentity.record("capture_selected",device.Get(),chain);
         }
     }
-    if(!captureThread()||contextConflict.load())return hr;
+    if(!captureThread())return hr;
+    // A context conflict invalidates rendering work, not the observation of
+    // an already-successful original Present. Retain bounded CPU-only
+    // coverage on this thread so the conflict can actually be diagnosed.
+    if(chain==selectedChain.load()&&flags==0&&txaaCallTrace.coverageDue()){
+        std::uint64_t known=0;unsigned dropped=0;
+        {std::lock_guard<std::mutex> lock(mutex);for(auto n:txaaCreated)known+=n;dropped=txaaDropped;}
+        txaaCallTrace.coverage(chainChanges,created.load(),known,dropped,
+            counters[bindsSelected].load(),counters[bindsOther].load(),
+            counters[drawsSelected].load(),counters[drawsOther].load(),contextConflict.load());
+    }
+    if(contextConflict.load())return hr;
     if(chain==selectedChain.load()){
-        if(flags==0&&txaaCallTrace.coverageDue()){
-            std::uint64_t known=0;unsigned dropped=0;
-            {std::lock_guard<std::mutex> lock(mutex);for(auto n:txaaCreated)known+=n;dropped=txaaDropped;}
-            txaaCallTrace.coverage(chainChanges,created.load(),known,dropped,
-                counters[bindsSelected].load(),counters[bindsOther].load(),
-                counters[drawsSelected].load(),counters[drawsOther].load(),contextConflict.load());
-        }
         clearProducers();cameraCapture.present();pendingChain.Reset();pendingPresents=0;
         // Spatial preview is independent of the diagnostic marker. Only the
         // selected presenting chain can arm it; all exact draw gates remain.

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import uuid
 import time
-from game_preflight import inventory
+from game_preflight import inventory, read_txaa_coverage, read_txaa_stack, read_startup_rvas, summarize_txaa_coverage
 
 NAMES = ("FC4Enhanced.dll", "FC4D3D11Bridge.dll", "d3d11.dll")
 RECEIPT = "FC4Enhanced-diagnostic-receipt.json"
@@ -102,6 +102,36 @@ def uninstall(folder):
 
 def trace_paths(output):
     return [output.with_name(output.name+s) for s in (".guard.log",".bridge.log",".hooks.log",".shaders.csv",".compute.csv",".camera.csv",".active.json",".startup.csv",".txaa-stack.csv",".txaa-coverage.csv")]
+
+def summary_for(output):
+    return output.with_name(output.name+".session-summary.json")
+
+def write_startup_summary(folder,output,result):
+    """Metadata only; no profile contents, absolute paths or crash inference."""
+    names=matching_names(folder)
+    remaining=[n for n in (*NAMES,RECEIPT) if n.casefold() in names]
+    summary={"schema":1,"diagnostic_only":True,"cleanup":result["cleanup"],
+             "log_inventory_final":result.get("log_inventory_final",False),
+             "temporary_names_remaining":remaining,
+             "temporary_files_absent":not remaining,
+             "initial_process_exit":result.get("process_exit"),
+             "actual_game_exit_classified":False,"activation_allowed":False,
+             "logs":[p.name for p in trace_paths(output) if p.is_file() and not p.is_symlink()]}
+    if remaining and summary["cleanup"]=="complete":summary["cleanup"]="partial"
+    if result.get("interrupted"):summary["interrupted"]=True
+    coverage=output.with_name(output.name+".txaa-coverage.csv")
+    stack=output.with_name(output.name+".txaa-stack.csv")
+    startup=output.with_name(output.name+".startup.csv")
+    if coverage.exists():
+        try:
+            summary["txaa_coverage"]=summarize_txaa_coverage(
+                read_txaa_coverage(coverage),
+                read_txaa_stack(stack) if stack.exists() else [],
+                read_startup_rvas(startup) if startup.exists() else [])
+        except (OSError,ValueError,UnicodeError) as exc:
+            summary["coverage_error"]=str(exc)
+    exclusive_write(summary_for(output),(json.dumps(summary,indent=2)+"\n").encode("utf-8"))
+    return summary
 
 def marker_for(output):
     return output.with_name(output.name+".start")
@@ -214,8 +244,9 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
         raise ValueError("frames must be 1..36000")
     if not output.parent.is_dir() or len(str(marker_for(output)))>=1024:
         raise ValueError("invalid report path")
-    if any(p.exists() or p.is_symlink() for p in (output,marker_for(output))):
-        raise ValueError("report/marker already exists; choose a new path")
+    if any(p.exists() or p.is_symlink() or len(str(p))>=1024
+           for p in (output,marker_for(output),summary_for(output),*trace_paths(output))):
+        raise ValueError("report/marker/trace already exists or too long; choose a new path")
     require_closed()
     if ask("Experimental offline single-player diagnostic only. Install three temporary DLLs? [y/N] ").strip().lower()!="y":
         return {"cancelled":True}
@@ -265,6 +296,15 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
     finally:
         if result["cleanup"]!="complete":
             print("Temporary files may remain. Close the game and run the explicit uninstall command.",file=sys.stderr,flush=True)
+    if startup_identity:
+        try:
+            summary=write_startup_summary(folder,output,result)
+            result["session_summary"]=str(summary_for(output))
+            if summary["temporary_names_remaining"] and result["cleanup"]=="complete":
+                result["cleanup"]="partial"
+                result["retained"]=summary["temporary_names_remaining"]
+        except (OSError,ValueError) as exc:
+            result["session_summary_error"]=str(exc)
     return result
 
 def read_fps_mode(path):
