@@ -237,6 +237,28 @@ class Tests(unittest.TestCase):
             self.assertFalse(result["activation_allowed"])
             p.write_text(header+first.replace(",100,3,0,0,0,",",100,3,1,0,0,"))
             with self.assertRaises(ValueError):read_txaa_coverage(p)
+    def test_txaa_coverage_mode_counts(self):
+        from game_preflight import TXAA_MODE_DRAW_COLUMNS
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"coverage.csv"
+            header=",".join(("gameplay_chain_present",*TXAA_COVERAGE_COLUMNS[1:],*TXAA_MODE_DRAW_COLUMNS))+"\n"
+            first="1,10,20,1,12,1,0,100,2,100,3,0,0,0,0,0,0,0"
+            second="30,10,20,1,20,2,0,200,4,300,6,100,3,3,1,1,0,0"
+            def row(base,counts):return base+","+",".join(map(str,counts))+"\n"
+            counts=[1]+[0]*9+[1,0]
+            p.write_text(header+row(first,[0]*12)+row(second,counts))
+            result=summarize_txaa_coverage(read_txaa_coverage(p))
+            self.assertEqual(result["matched_draws_by_mode"],counts)
+            self.assertEqual(result["matched_draws_by_input_class"]["three_input_candidates"],1)
+            self.assertIn("three_input_mode_draw_observed",result["findings"])
+            self.assertFalse(result["activation_allowed"])
+            p.write_text(header+row(first,[0]*12)+row(second,[2]+[0]*11))
+            self.assertIn("no_three_input_mode_in_recorded_matched_draws",summarize_txaa_coverage(read_txaa_coverage(p))["findings"])
+            p.write_text(header+row(first,[0]*12)+row(second,[3]+[0]*11))
+            with self.assertRaisesRegex(ValueError,"per-mode"):read_txaa_coverage(p)
+            third=second.replace("30,10,20","120,10,20")
+            p.write_text(header+row(first,[0]*12)+row(second,counts)+row(third,[2]+[0]*11))
+            with self.assertRaisesRegex(ValueError,"per-mode"):read_txaa_coverage(p)
     def test_startup_csv_bounds(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"trace.csv"

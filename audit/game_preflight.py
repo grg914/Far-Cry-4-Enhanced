@@ -391,21 +391,25 @@ TXAA_COVERAGE_COLUMNS=("present","pid","tid","chain_changes","shader_creations",
     "registry_dropped","selected_binds","other_binds","selected_draws","other_draws","examined_binds",
     "matched_binds","checked_draws","mismatched_draws","stack_attempts","bind_budget_exhausted","context_conflict")
 
+TXAA_MODE_DRAW_COLUMNS=tuple(f"mode{i}_matched_draws" for i in range(12))
+
 def read_txaa_coverage(path):
     """Read bounded cumulative counters, never an execution attestation."""
     path=Path(path)
-    if path.is_symlink() or not path.is_file() or path.stat().st_size>16384:
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>32768:
         raise ValueError("invalid TXAA coverage CSV")
     with path.open(encoding="ascii",newline="") as file:
-        raw=file.read(16385)
-    if len(raw)>16384:raise ValueError("oversized TXAA coverage CSV")
+        raw=file.read(32769)
+    if len(raw)>32768:raise ValueError("oversized TXAA coverage CSV")
     reader=csv.DictReader(raw.splitlines())
     legacy=list(TXAA_COVERAGE_COLUMNS)
     current=["chain_present",*legacy[1:]]
     marked=["gameplay_chain_present",*legacy[1:]]
-    if reader.fieldnames not in (legacy,current,marked):raise ValueError("invalid TXAA coverage header")
+    with_modes=[*marked,*TXAA_MODE_DRAW_COLUMNS]
+    if reader.fieldnames not in (legacy,current,marked,with_modes):raise ValueError("invalid TXAA coverage header")
     per_epoch=reader.fieldnames!=legacy
-    marker_scoped=reader.fieldnames==marked
+    marker_scoped=reader.fieldnames in (marked,with_modes)
+    mode_counts=reader.fieldnames==with_modes
     columns=reader.fieldnames
     rows=[];next_point=0
     for row in reader:
@@ -428,6 +432,11 @@ def read_txaa_coverage(path):
         if rows and (any(r[k]!=rows[-1][k] for k in ("pid","tid")) or
                      any(r[k]<rows[-1][k] for k in TXAA_COVERAGE_COLUMNS[3:])):
             raise ValueError("inconsistent TXAA coverage counters")
+        if mode_counts:
+            if (any(not 0<=r[k]<=1000000 for k in TXAA_MODE_DRAW_COLUMNS) or
+                sum(r[k] for k in TXAA_MODE_DRAW_COLUMNS)!=r["checked_draws"]-r["mismatched_draws"] or
+                (rows and any(r[k]<rows[-1][k] for k in TXAA_MODE_DRAW_COLUMNS))):
+                raise ValueError("inconsistent TXAA per-mode draw counters")
         if marker_scoped and not rows and any(r[k] for k in ("examined_binds","matched_binds","checked_draws","mismatched_draws","stack_attempts")):
             raise ValueError("nonzero TXAA gameplay baseline")
         r["present_scope"]="user_marker_chain_epoch" if marker_scoped else "chain_epoch" if per_epoch else "session_prefix"
@@ -476,6 +485,15 @@ def summarize_txaa_coverage(rows,stack=None,observations=None):
     if not r["examined_binds"]:findings.append("no_examined_bind_in_capture_scope")
     elif not r["matched_binds"]:findings.append("no_matching_bind_within_examined_budget")
     if r["matched_binds"] and not r["checked_draws"]:findings.append("no_eligible_draw_after_matching_bind")
+    result["mode_counts_available"]=all(k in r for k in TXAA_MODE_DRAW_COLUMNS)
+    if result["mode_counts_available"]:
+        counts=[r[k] for k in TXAA_MODE_DRAW_COLUMNS]
+        result["matched_draws_by_mode"]=counts
+        result["matched_draws_by_input_class"]={
+            "resource_free":sum(counts[:4]),"partial_inputs":sum(counts[4:8]),
+            "three_input_candidates":sum(counts[8:])}
+        if sum(counts[8:]):findings.append("three_input_mode_draw_observed")
+        else:findings.append("no_three_input_mode_in_recorded_matched_draws")
     if r["mismatched_draws"]:findings.append("bound_shader_mismatch_observed")
     if r["checked_draws"]>r["mismatched_draws"]:findings.append("matching_direct_draw_observed")
     if r["bind_budget_exhausted"]:findings.append("bind_budget_exhausted")

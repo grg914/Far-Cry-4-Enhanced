@@ -12,7 +12,7 @@ import struct
 from game_preflight import resolve_linkage, REQUIRED, TXAA_NAME, TXAA_SHA
 
 AUDIT=pathlib.Path(__file__).resolve().parent
-SOURCES=('dunia-txaa-functions-ci262.json','dunia-provenance-ci262.json','dunia-provenance-ci260.json','dunia-engine-sections-2026-12-04.json','dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
+SOURCES=('dunia-provenance-ci268.json','dunia-txaa-functions-ci262.json','dunia-provenance-ci262.json','dunia-provenance-ci260.json','dunia-engine-sections-2026-12-04.json','dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
          'dunia-v055-focused.json','dunia-v053-focused.json',
          'dunia-v051-focused.json','dunia-v051-route-evidence.json',
          'dunia-v046-campaign.json','dunia-v044-capture.json',
@@ -273,6 +273,25 @@ def review(root=AUDIT):
     except (KeyError,TypeError,ValueError,IndexError):
         for key in ('ci262_resolve_unwind_membership','ci262_engine_virtual_only','ci262_observed_mode_resource_free'):
             scoped.setdefault(key,status(None,'CI262 report and static shader metadata'))
+    try:
+        capture=data['dunia-provenance-ci268.json']
+        samples=capture['stack_samples']
+        binds=capture['examined_binds'];matches=capture['matched_binds'];draws=capture['checked_draws']
+        consistent=(capture['user_marker_observed'] is True and capture['all_logs_same_process'] is True and
+                    capture['stack_and_coverage_same_render_thread'] is True and
+                    len(binds)==len(matches)==len(draws)==len(capture['coverage_checkpoints'])>1 and
+                    binds[0]==matches[0]==draws[0]==0 and
+                    all(0<=d<=m<=b for b,m,d in zip(binds,matches,draws)) and
+                    all(a<=b for series in (binds,matches,draws) for a,b in zip(series,series[1:])) and
+                    capture['mismatched_draws']==capture['context_conflict']==0 and
+                    capture['exact_stack_view_join'] is True and
+                    len(samples)==capture['stack_attempts']==capture['view_rows']==2 and
+                    all(s['mode']==0 for s in samples))
+        scoped['ci268_mode0_bound_views']=status(consistent,'CI268 archived descriptor samples only; no declared mode0 inputs',
+            examined_binds=binds[-1],matched_draws=draws[-1],sample_modes=[s['mode'] for s in samples],
+            views=capture['views'],mode_histogram_available=False,resource_consumption_verified=False)
+    except (KeyError,TypeError,ValueError,IndexError):
+        scoped['ci268_mode0_bound_views']=status(None,'CI268 archived descriptor samples only')
     bands=get('dunia-v055-focused.json','spatial','visual_persistent_bands_user_reported')
     root_on=get('dunia-v055-focused.json','phase','requested','render','EnableSubResolution')
     scoped['root_subresolution_no_bands']=status(False if bands is True and root_on=='1' else None,'v0.55 user observation, not DLSS',source='dunia-v055-focused.json')

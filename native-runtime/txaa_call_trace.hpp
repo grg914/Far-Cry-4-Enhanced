@@ -24,6 +24,7 @@ class TxaaCallTrace {
     HANDLE file_=INVALID_HANDLE_VALUE,coverage_=INVALID_HANDLE_VALUE,views_=INVALID_HANDLE_VALUE;
     HMODULE engine_{},txaa_{};
     unsigned samples_{},binds_{},matched_{},checked_{},mismatches_{};
+    std::array<unsigned,12> modeDraws_{};
     TxaaCoverageSchedule schedule_{};
     TxaaStackBudget stackBudget_{};
     TxaaGameplayGate gameplay_{};
@@ -88,7 +89,7 @@ class TxaaCallTrace {
 public:
     static constexpr unsigned maxSamples=TxaaStackBudget::maxSamples,maxBinds=1000000;
     bool prepare() noexcept {
-        stop();samples_=binds_=matched_=checked_=mismatches_=0;schedule_={};gameplay_={};stackBudget_={};
+        stop();samples_=binds_=matched_=checked_=mismatches_=0;modeDraws_={};schedule_={};gameplay_={};stackBudget_={};
         wchar_t flag[2]{};
         if(GetEnvironmentVariableW(L"FC4_ENHANCED_TXAA_PROVENANCE",flag,2)!=1||flag[0]!=L'1')return false;
         engine_=GetModuleHandleW(L"FC64.dll");txaa_=GetModuleHandleW(L"GFSDK_TXAA.win64.dll");
@@ -113,7 +114,7 @@ public:
         std::wmemcpy(path+n,coverageSuffix,std::size(coverageSuffix));
         coverage_=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(coverage_==INVALID_HANDLE_VALUE){stop();return false;}
-        constexpr char columns[]="gameplay_chain_present,pid,tid,chain_changes,shader_creations,known_txaa_creations,registry_dropped,selected_binds,other_binds,selected_draws,other_draws,examined_binds,matched_binds,checked_draws,mismatched_draws,stack_attempts,bind_budget_exhausted,context_conflict\n";
+        constexpr char columns[]="gameplay_chain_present,pid,tid,chain_changes,shader_creations,known_txaa_creations,registry_dropped,selected_binds,other_binds,selected_draws,other_draws,examined_binds,matched_binds,checked_draws,mismatched_draws,stack_attempts,bind_budget_exhausted,context_conflict,mode0_matched_draws,mode1_matched_draws,mode2_matched_draws,mode3_matched_draws,mode4_matched_draws,mode5_matched_draws,mode6_matched_draws,mode7_matched_draws,mode8_matched_draws,mode9_matched_draws,mode10_matched_draws,mode11_matched_draws\n";
         DWORD written=0;
         if(!WriteFile(coverage_,columns,sizeof(columns)-1,&written,nullptr)||written!=sizeof(columns)-1){stop();return false;}
         constexpr wchar_t viewsSuffix[]=L".txaa-views.csv";
@@ -138,15 +139,28 @@ public:
         return schedule_.tick(epoch);
     }
     void matchedBind() noexcept {++matched_;}
-    void checkedDraw(bool matches) noexcept {++checked_;if(!matches)++mismatches_;}
+    void checkedDraw(unsigned mode,bool matches) noexcept {
+        ++checked_;
+        if(!matches||mode>=modeDraws_.size())++mismatches_;
+        else ++modeDraws_[mode];
+    }
     void coverage(unsigned chainChanges,unsigned created,std::uint64_t txaaCreated,unsigned dropped,
                   unsigned selectedBinds,unsigned otherBinds,unsigned selectedDraws,unsigned otherDraws,bool conflict) noexcept {
         if(coverage_==INVALID_HANDLE_VALUE)return;
-        char row[384]{};
-        const int bytes=std::snprintf(row,sizeof(row),"%u,%lu,%lu,%u,%u,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+        char row[640]{};
+        int bytes=std::snprintf(row,sizeof(row),"%u,%lu,%lu,%u,%u,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",
             schedule_.presents(),GetCurrentProcessId(),GetCurrentThreadId(),chainChanges,created,
             static_cast<unsigned long long>(txaaCreated),dropped,selectedBinds,otherBinds,selectedDraws,otherDraws,
             binds_,matched_,checked_,mismatches_,samples_,binds_>=maxBinds?1u:0u,conflict?1u:0u);
+        // Same bounded checkpoint schedule; no additional GPU query or stack capture.
+        for(const auto n:modeDraws_){
+            if(bytes<=0||bytes>=static_cast<int>(sizeof(row))-1){bytes=-1;break;}
+            const int added=std::snprintf(row+bytes,sizeof(row)-bytes,",%u",n);
+            if(added<=0||added>=static_cast<int>(sizeof(row))-bytes){bytes=-1;break;}
+            bytes+=added;
+        }
+        if(bytes>0&&bytes<static_cast<int>(sizeof(row))-1)row[bytes++]='\n';
+        else bytes=-1;
         DWORD written=0;
         if(bytes<=0||bytes>=static_cast<int>(sizeof(row))||
            !WriteFile(coverage_,row,static_cast<DWORD>(bytes),&written,nullptr)||written!=static_cast<DWORD>(bytes)){
