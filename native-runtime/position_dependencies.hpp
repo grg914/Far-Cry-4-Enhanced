@@ -6,9 +6,15 @@
 #include <cstdint>
 #include <string_view>
 namespace fc4native {
+// Fixed metadata only; never export shader text, operands or bytecode.
+enum class PositionFailure : unsigned {
+    none=0,notAnalyzed=1,signature=2,disassembly=3,limit=4,version=5,
+    declaration=6,dynamicIndex=7,opcode=8,operand=9,uninitialized=10,incomplete=11
+};
 struct PositionDependencies {
     bool available{};
     std::uint64_t cb0Rows{};
+    PositionFailure failure{PositionFailure::notAnalyzed};
 };
 namespace position_detail {
 using S=std::string_view;
@@ -80,7 +86,9 @@ inline unsigned arity(S op) noexcept {
 }
 inline PositionDependencies analyzePositionDependencies(std::string_view text,unsigned positionReg) noexcept {
     using namespace position_detail;
-    if(positionReg>=32||text.empty()||text.size()>1024*1024)return {};
+    auto fail=[](PositionFailure why) noexcept {return PositionDependencies{false,0,why};};
+    if(positionReg>=32)return fail(PositionFailure::signature);
+    if(text.empty()||text.size()>1024*1024)return fail(PositionFailure::limit);
     std::array<Lanes,256> temp{};std::array<Lanes,32> output{};
     bool version=false,started=false,returned=false;unsigned instructions=0;
     while(!text.empty()){
@@ -88,44 +96,44 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         if(nl==S::npos)text={};else text.remove_prefix(nl+1);
         auto comment=line.find("//");if(comment!=S::npos)line=trim(line.substr(0,comment));
         if(line.empty())continue;
-        if(returned)return {};
-        if(!version){if(line!="vs_5_0")return {};version=true;continue;}
+        if(returned)return fail(PositionFailure::incomplete);
+        if(!version){if(line!="vs_5_0")return fail(PositionFailure::version);version=true;continue;}
         auto space=line.find_first_of(" \t");S op=line.substr(0,space);
         S args=space==S::npos?S{}:trim(line.substr(space+1));
         if(starts(op,"dcl_")){
-            if(started)return {};
+            if(started)return fail(PositionFailure::declaration);
             // Only non-indexed, ordinary shader declarations.
             if(op!="dcl_globalFlags"&&op!="dcl_globalflags"&&op!="dcl_constantbuffer"&&
                op!="dcl_input"&&op!="dcl_input_sgv"&&op!="dcl_input_siv"&&
-               op!="dcl_output"&&op!="dcl_output_siv"&&op!="dcl_output_sgv"&&op!="dcl_temps")return {};
-            if(op=="dcl_constantbuffer"&&args.find("dynamicIndexed")!=S::npos)return {};
+               op!="dcl_output"&&op!="dcl_output_siv"&&op!="dcl_output_sgv"&&op!="dcl_temps")return fail(PositionFailure::declaration);
+            if(op=="dcl_constantbuffer"&&args.find("dynamicIndexed")!=S::npos)return fail(PositionFailure::dynamicIndex);
             continue;
         }
         started=true;
-        if(++instructions>4096)return {};
-        if(op=="ret"){if(!args.empty())return {};returned=true;continue;}
-        const unsigned count=arity(op);if(!count)return {};
+        if(++instructions>4096)return fail(PositionFailure::limit);
+        if(op=="ret"){if(!args.empty())return fail(PositionFailure::operand);returned=true;continue;}
+        const unsigned count=arity(op);if(!count)return fail(PositionFailure::opcode);
         std::array<S,4> operands{};unsigned n=0,depth=0;std::size_t begin=0;
         for(std::size_t i=0;i<=args.size();++i){
             if(i==args.size()||(args[i]==','&&!depth)){
-                if(n>=operands.size()||depth)return {};
+                if(n>=operands.size()||depth)return fail(PositionFailure::operand);
                 operands[n++]=trim(args.substr(begin,i-begin));begin=i+1;
-            }else if(args[i]=='('){if(++depth>1)return {};}
-            else if(args[i]==')'){if(!depth)return {};--depth;}
+            }else if(args[i]=='('){if(++depth>1)return fail(PositionFailure::operand);}
+            else if(args[i]==')'){if(!depth)return fail(PositionFailure::operand);--depth;}
         }
-        if(n!=count+1)return {};
-        Reg dst{};if(!parseReg(operands[0],dst,true))return {};
+        if(n!=count+1)return fail(PositionFailure::operand);
+        Reg dst{};if(!parseReg(operands[0],dst,true))return fail(PositionFailure::operand);
         std::uint64_t deps=0;
         for(unsigned i=1;i<n;++i){
             if(literal(operands[i]))continue;
-            Reg src{};if(!parseReg(operands[i],src,false))return {};
+            Reg src{};if(!parseReg(operands[i],src,false))return fail(PositionFailure::operand);
             if(src.kind=='v')continue;
             if(src.kind=='c'){
-                if(src.slot==0){if(src.index>=58)return {};deps|=std::uint64_t(1)<<src.index;}
+                if(src.slot==0){if(src.index>=58)return fail(PositionFailure::limit);deps|=std::uint64_t(1)<<src.index;}
                 continue;
             }
             const auto& value=src.kind=='r'?temp[src.index]:output[src.index];
-            if((value.initialized&src.mask)!=src.mask)return {};
+            if((value.initialized&src.mask)!=src.mask)return fail(PositionFailure::uninitialized);
             for(unsigned lane=0;lane<4;++lane)if(src.mask&(1u<<lane))deps|=value.deps[lane];
         }
         // Union all source lanes for every written lane. This deliberately
@@ -135,8 +143,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))out.deps[lane]=deps;
         out.initialized|=dst.mask;
     }
-    if(!returned||output[positionReg].initialized!=15)return {};
+    if(!returned||output[positionReg].initialized!=15)return fail(PositionFailure::incomplete);
     std::uint64_t rows=0;for(auto d:output[positionReg].deps)rows|=d;
-    return {true,rows};
+    return {true,rows,PositionFailure::none};
 }
 }

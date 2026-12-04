@@ -62,6 +62,7 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
         proposed.fullLayout=proposed.fullPresentMask!=0;
         // Reflect the exact position output; never assume o0. Disassemble
         // only matching FC4-layout vertex shaders, retaining a small bitset.
+        proposed.positionDependencies.failure=PositionFailure::limit;
         if(bytes<=1024*1024){
             unsigned position=32,found=0;
             for(UINT i=0;i<sd.OutputParameters;++i){
@@ -70,6 +71,7 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
                     position=sig.Register;++found;
                 }
             }
+            proposed.positionDependencies.failure=(found==1&&position<32)?PositionFailure::disassembly:PositionFailure::signature;
             ComPtr<ID3DBlob> assembly;
             if(found==1&&position<32&&SUCCEEDED(D3DDisassemble(data,bytes,0,nullptr,assembly.GetAddressOf()))&&assembly&&assembly->GetBufferSize()<=1024*1024){
                 std::string_view code(static_cast<const char*>(assembly->GetBufferPointer()),assembly->GetBufferSize());
@@ -349,7 +351,7 @@ std::string CameraCapture::diagnosticStats(){
         for(unsigned j=0;j<58;++j)if(d.cb0Rows&(std::uint64_t(1)<<j)){
             if(comma)stats+=',';comma=true;stats+=std::to_string(j);
         }
-        stats+="]}";
+        stats+="],\"failure\":"+std::to_string(static_cast<unsigned>(d.failure))+"}";
     }
     return stats+"]}";
 }

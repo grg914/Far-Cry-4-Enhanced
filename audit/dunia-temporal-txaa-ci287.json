@@ -1,0 +1,98 @@
+{
+  "schema": 1,
+  "source": "FC4-Temporal-TXAA-287-20261204-235117.zip",
+  "source_sha256": "e922f77566682d3305ef5ea1e3d6b761c0f60c6314a6c4c90286338bc9f2f030",
+  "source_size": 80760,
+  "comparison_source_sha256": "dfbbf01ee506df076ca1048fc0155f5522c69fa510ed7148899bb36a0727e823",
+  "ci": 287,
+  "file_hashes": {
+    "report": "0042511245cff44fd7454ef85534cdf38efb330275f613f9aed293d92a1c38e6",
+    "active": "127bc0cbe815c39c1aa9705e4b10623ffc25269147d68bf48be06d87ac345146",
+    "camera": "06a3ea5cd29267ecd98a32ad1cfb0520a9b52f6acc1ffc44647a3177e5c37279",
+    "session_summary": "6f14baeb5423d37a20fea8855d3e1b633f21d160e14ce95873017ba7d9fecb89"
+  },
+  "scope": "Normalized descriptors and derived comparison only; no raw matrices, shaders, logs or process identifiers.",
+  "output_extent": [
+    3840,
+    2160
+  ],
+  "present_intervals": 119,
+  "observations": 4,
+  "txaa_mode0_draw_episodes": 120,
+  "txaa_binding_episodes": 59559,
+  "trace": {
+    "events": 96,
+    "identity_dropped": 0,
+    "present_sequences": [
+      39,
+      40,
+      41
+    ]
+  },
+  "camera": {
+    "registered": 418,
+    "inspected": 2369,
+    "matched": 2229,
+    "depth_rejected": 2221,
+    "viewport_rejected": 0,
+    "buffer_rejected": 0,
+    "native_viewport_duplicate": 8,
+    "ready": 8,
+    "depth_descriptor": [
+      3840,
+      2160,
+      19,
+      2
+    ],
+    "depth_links": 0,
+    "scene_links": 0,
+    "intervals": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "position_dependency_available": 0
+  },
+  "comparison": {
+    "matched_pairs": 8,
+    "exact_equal_fields": [
+      "sha256",
+      "words_hex",
+      "inv_words_hex",
+      "viewrot_words_hex",
+      "previous_words_hex"
+    ],
+    "declared_center_pixels": [
+      0,
+      0
+    ],
+    "rotation_derived_center_pixels": [
+      0.0000083547321298727,
+      2.5934422109852306e-7
+    ],
+    "motion_offsets_declared_unused": true,
+    "depth_samples_aa_off": 1,
+    "depth_samples_txaa": 2
+  },
+  "motion": {
+    "state": 1,
+    "command": 0,
+    "buffer_bytes": 0
+  },
+  "cleanup": {
+    "status": "complete",
+    "temporary_files_absent": true,
+    "log_inventory_final": true,
+    "report_exists": true,
+    "actual_game_exit_classified": false,
+    "guarded_process_crash_confirmed": false
+  },
+  "limitations": {
+    "actual_raster_projection_verified": false,
+    "jitter_verified": false,
+    "motion_semantics_verified": false,
+    "profile_restored_verified": false,
+    "activation_allowed": false
+  }
+}

@@ -983,7 +983,7 @@ def analyze_position_dependencies(path,camera):
             "_ViewRotProjectionMatrix":range(44,48),"_ViewRotProjectionMatrix_Previous":range(48,52),
             "_MotionVectorOffsets":range(53,54)}
     for e,row in zip(entries,rows):
-        if (not isinstance(e,dict) or set(e)!={"sha256","command_ordinal","available","cb0_rows"} or
+        if (not isinstance(e,dict) or set(e) not in ({"sha256","command_ordinal","available","cb0_rows"},{"sha256","command_ordinal","available","cb0_rows","failure"}) or
             e["sha256"]!=row["sha256"] or type(e["command_ordinal"]) is not int or
             e["command_ordinal"]!=row["command_ordinal"] or type(e["available"]) is not bool or
             not isinstance(e["cb0_rows"],list) or len(e["cb0_rows"])>58 or
@@ -991,6 +991,9 @@ def analyze_position_dependencies(path,camera):
             e["cb0_rows"]!=sorted(set(e["cb0_rows"])) or
             (not e["available"] and e["cb0_rows"]) or (e["available"] and row.get("layout_kind")!=1)):
             raise ValueError("invalid position dependency record")
+        failure=e.get("failure")
+        if "failure" in e and (type(failure) is not int or not 0<=failure<=11 or (failure==0)!=e["available"]):
+            raise ValueError("invalid position dependency failure")
         result.append({**e,"matrix_dependency_candidates":{k:sorted(set(v)&set(e["cb0_rows"]))
                       for k,v in fields.items() if set(v)&set(e["cb0_rows"])},
                       "scope":"conservative straight-line VS5.0 register dependency union",

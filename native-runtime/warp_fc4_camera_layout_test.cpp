@@ -57,7 +57,11 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
         "dp4 o0.z, r0.xyzw, cb0[46].xyzw\n"
         "dp4 o0.w, r0.xyzw, cb0[47].xyzw\nret\n";
     const auto direct=analyzePositionDependencies(lines,0);
-    if(!direct.available||direct.cb0Rows!=rotRows)return 24;
+    if(!direct.available||direct.cb0Rows!=rotRows||direct.failure!=PositionFailure::none)return 24;
+    if(analyzePositionDependencies("vs_5_0\nif_nz v0.x\nret\n",0).failure!=PositionFailure::opcode||
+       analyzePositionDependencies("vs_5_0\nmov o0.xyzw, r0.xyzw\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies("vs_5_0\nmov o0.x, cb0[44].x\nret\n",0).failure!=PositionFailure::incomplete||
+       analyzePositionDependencies("vs_5_0\ndcl_constantbuffer CB0[58], dynamicIndexed\nret\n",0).failure!=PositionFailure::dynamicIndex)return 40;
     if(analyzePositionDependencies("vs_5_0\nmov o0.xyzw, cb0[r0.x+44].xyzw\nret\n",0).available||
        analyzePositionDependencies("vs_5_0\nif_nz v0.x\nmov o0.xyzw, cb0[44].xyzw\nendif\nret\n",0).available||
        analyzePositionDependencies("vs_5_0\nmov o0.x, cb0[44].x\nret\n",0).available)return 25;

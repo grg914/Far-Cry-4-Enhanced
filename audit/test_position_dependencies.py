@@ -22,5 +22,12 @@ class PositionDependencyTests(unittest.TestCase):
                 e[k]=old
             e["available"]=False;e["cb0_rows"]=[];write()
             self.assertFalse(analyze_position_dependencies(p,camera)["samples"][0]["available"])
+            e["failure"]=8;write()
+            self.assertEqual(analyze_position_dependencies(p,camera)["samples"][0]["failure"],8)
+            for invalid in (0,12,True,"opcode"):
+                e["failure"]=invalid;write()
+                with self.assertRaises(ValueError):analyze_position_dependencies(p,camera)
+            e.update(available=True,cb0_rows=[44],failure=0);write()
+            self.assertEqual(analyze_position_dependencies(p,camera)["samples"][0]["failure"],0)
             p.write_text("{}");self.assertIsNone(analyze_position_dependencies(p,camera))
 if __name__=="__main__":unittest.main()
