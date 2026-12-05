@@ -9,13 +9,14 @@
 #include <new>
 using Microsoft::WRL::ComPtr;
 namespace fc4native {
-bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) noexcept {
+namespace {
+bool reflectCameraProjectionStage(const void* data,SIZE_T bytes,CameraLayout& out,bool geometry) noexcept {
     if(!data||bytes<32||bytes>16*1024*1024)return false;
     ComPtr<ID3D11ShaderReflection> r;
     if(FAILED(D3DReflect(data,bytes,IID_PPV_ARGS(r.GetAddressOf()))))return false;
     D3D11_SHADER_DESC sd{};D3D11_SHADER_INPUT_BIND_DESC bd{};
     constexpr char provider[]="CViewportShaderParameterProvider";
-    if(FAILED(r->GetDesc(&sd))||D3D11_SHVER_GET_TYPE(sd.Version)!=D3D11_SHVER_VERTEX_SHADER||
+    if(FAILED(r->GetDesc(&sd))||D3D11_SHVER_GET_TYPE(sd.Version)!=(geometry?D3D11_SHVER_GEOMETRY_SHADER:D3D11_SHVER_VERTEX_SHADER)||
        FAILED(r->GetResourceBindingDescByName(provider,&bd))||bd.Type!=D3D_SIT_CBUFFER||
        bd.BindCount!=1||bd.BindPoint>=D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT)return false;
     auto* cb=r->GetConstantBufferByName(provider);D3D11_SHADER_BUFFER_DESC desc{};
@@ -37,7 +38,7 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
         UINT vpOff=0,vpStorage=0;
         bool currentUsed=field("_ViewRotProjectionMatrix",vpOff,vpStorage)&&vpOff==704&&vpStorage==3;
         bool viewProjUsed=field("_ViewProjectionMatrix",vpOff,vpStorage)&&vpOff==640&&vpStorage==3;
-        if(!currentUsed&&!viewProjUsed)return false;
+        if(geometry?!currentUsed:(!currentUsed&&!viewProjUsed))return false;
         if(!field("_ProjectionMatrix",proposed.offset,proposed.storage,false)||proposed.offset!=480||proposed.storage!=3)return false;
         const char* exactNames[]{"_InvProjectionMatrix","_ViewRotProjectionMatrix","_ViewRotProjectionMatrix_Previous"};
         constexpr UINT expected[]{352,704,768};
@@ -68,7 +69,13 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
             unsigned position=32,found=0,previous=32,previousFound=0;
             for(UINT i=0;i<sd.OutputParameters;++i){
                 D3D11_SIGNATURE_PARAMETER_DESC sig{};
-                if(FAILED(r->GetOutputParameterDesc(i,&sig)))continue;
+                if(FAILED(r->GetOutputParameterDesc(i,&sig))){if(geometry)return false;continue;}
+                // The narrow GS route must not emit to another stream,
+                // select a viewport/array slice or alter clipping outputs.
+                if(geometry&&(sig.Stream!=0||
+                   (sig.SystemValueType!=D3D_NAME_POSITION&&sig.SystemValueType!=D3D_NAME_UNDEFINED)||
+                   (sig.SystemValueType==D3D_NAME_POSITION&&
+                    (sig.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||sig.Mask!=15))))return false;
                 if(sig.SystemValueType==D3D_NAME_POSITION&&sig.Mask==15){
                     position=sig.Register;++found;
                 }
@@ -81,16 +88,26 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
             if(found==1&&position<32&&SUCCEEDED(D3DDisassemble(data,bytes,0,nullptr,assembly.GetAddressOf()))&&assembly&&assembly->GetBufferSize()<=1024*1024){
                 std::string_view code(static_cast<const char*>(assembly->GetBufferPointer()),assembly->GetBufferSize());
                 if(!code.empty()&&code.back()=='\0')code.remove_suffix(1);
-                proposed.positionDependencies=analyzePositionDependencies(code,position,previousFound==1?previous:32);
-                proposed.motionVaryingCandidate=previousMotionVaryingCandidate(proposed.positionDependencies);
+                proposed.positionDependencies=analyzePositionDependencies(code,position,geometry?32u:previousFound==1?previous:32,geometry);
+                proposed.motionVaryingCandidate=!geometry&&previousMotionVaryingCandidate(proposed.positionDependencies);
                 proposed.positionDependencies.headerClass=position_detail::headerClass(code);
             }
         }
         proposed.positionDependencies.reflectedMajor=D3D11_SHVER_GET_MAJOR(sd.Version);
         proposed.positionDependencies.reflectedMinor=D3D11_SHVER_GET_MINOR(sd.Version);
+        if(geometry){
+            constexpr auto rows=std::uint64_t(15)<<44;
+            constexpr auto allowed=rows|(std::uint64_t(1)<<6)|(std::uint64_t(1)<<8);
+            constexpr auto changed=rows|(std::uint64_t(1)<<53);
+            constexpr unsigned fields=(1u<<0)|(1u<<1)|(1u<<8)|(1u<<9)|(1u<<11);
+            const auto& deps=proposed.positionDependencies;
+            if((proposed.fullPresentMask&fields)!=fields||!deps.available||!deps.emittedVertices||
+               (deps.commonEmittedRows&rows)!=rows||(deps.cb0Rows&~allowed)||
+               (deps.otherOutputRows&changed))return false;
+        }
         proposed.layoutKind=1;out=proposed;return true;
     }
-    if(!field("ProjectionMatrix",proposed.offset,proposed.storage))return false;
+    if(geometry||!field("ProjectionMatrix",proposed.offset,proposed.storage))return false;
     proposed.usedMask=1;
     const char* names[]{"InvProjectionMatrix","ViewRotProjectionMatrix","ViewRotProjectionMatrix_Previous"};
     for(unsigned i=0;i<3;++i){
@@ -101,6 +118,15 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
         proposed.extraOffset[i]=off;proposed.extraStorage[i]=storage;proposed.usedMask|=1u<<(i+1);
     }
     out=proposed;return true;
+}
+}
+bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) noexcept {
+    return reflectCameraProjectionStage(data,bytes,out,false);
+}
+bool reflectGeometryCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) noexcept {
+    // Never leave stale positive metadata on a failed stage analysis.
+    out={};
+    return reflectCameraProjectionStage(data,bytes,out,true);
 }
 size_t CameraCapture::bucket(ID3D11VertexShader* shader) noexcept {
     auto x=reinterpret_cast<std::uintptr_t>(shader)>>4;

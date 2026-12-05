@@ -19,6 +19,9 @@ struct CameraLayout {
     PositionDependencies positionDependencies{};
 };
 bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
+// Strict GS candidate only. No runtime binding/VS-GS pairing proof,
+// no motion varying attestation and no permission to modify a draw.
+bool reflectGeometryCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
 // Classification reason is independent of the caller's eventual admission.
 enum class GeometryRefusal {none, missingShader, unregistered, layout, dependencyAnalysis, missingProjectionRows, additionalRows};
 // Registry is populated at shader creation; capture methods are owner-thread only.

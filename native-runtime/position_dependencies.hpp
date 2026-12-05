@@ -355,7 +355,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 if(op=="dcl_inputprimitive"||op=="dcl_inputPrimitive"){
                     if(primitiveVertices)return fail(PositionFailure::declaration);
                     primitiveVertices=args=="point"?1u:args=="line"?2u:args=="triangle"?3u:
-                        args=="lineadj"?4u:args=="triangleadj"?6u:0u;
+                        (args=="lineadj"||args=="line_adj")?4u:
+                        (args=="triangleadj"||args=="triangle_adj")?6u:0u;
                     if(!primitiveVertices)return fail(PositionFailure::declaration);
                     continue;
                 }

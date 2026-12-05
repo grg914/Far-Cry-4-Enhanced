@@ -67,6 +67,39 @@ void main(triangle In input[3],inout TriangleStream<Out> output) {
     const auto gsDeps=analyzePositionDependencies(gsCode,0,32,true);
     if(!gsDeps.available||gsDeps.emittedVertices!=3||gsDeps.commonEmittedRows!=rotRows||
        gsDeps.cb0Rows!=rotRows||gsDeps.otherOutputRows)return 77;
+    // Real reflected FC4-shaped camera in a geometry stage; the same
+    // bytes cannot be registered as a vertex-stage camera.
+    const auto cameraEnd=source.find("};");
+    const auto gsBody=gsSource.find("struct In");
+    if(cameraEnd==std::string::npos||gsBody==std::string::npos)return 178;
+    std::string gsCamera=source.substr(0,cameraEnd+2)+"\n"+gsSource.substr(gsBody);
+    const std::string oldProjection=",projection)",newProjection=",_ViewRotProjectionMatrix)";
+    for(std::size_t pos=0;(pos=gsCamera.find(oldProjection,pos))!=std::string::npos;pos+=newProjection.size())
+        gsCamera.replace(pos,oldProjection.size(),newProjection);
+    ComPtr<ID3DBlob> gsCameraBlob;
+    if(FAILED(D3DCompile(gsCamera.data(),gsCamera.size(),nullptr,nullptr,nullptr,"main","gs_5_0",0,0,
+       gsCameraBlob.GetAddressOf(),nullptr)))return 179;
+    CameraLayout gsLayout{};
+    if(!reflectGeometryCameraProjection(gsCameraBlob->GetBufferPointer(),gsCameraBlob->GetBufferSize(),gsLayout)||
+       gsLayout.layoutKind!=1||gsLayout.bytes!=928||gsLayout.slot||
+       gsLayout.motionVaryingCandidate||gsLayout.positionDependencies.emittedVertices!=3||
+       gsLayout.positionDependencies.commonEmittedRows!=rotRows)return 180;
+    CameraLayout wrongStage{};
+    if(reflectCameraProjection(gsCameraBlob->GetBufferPointer(),gsCameraBlob->GetBufferSize(),wrongStage)||
+       reflectGeometryCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),gsLayout)||
+       gsLayout.layoutKind||gsLayout.positionDependencies.available)return 181;
+    if(reflectGeometryCameraProjection(gsBlob->GetBufferPointer(),gsBlob->GetBufferSize(),gsLayout)||
+       gsLayout.layoutKind)return 182; // unrelated cbuffer layout
+    // One emitted vertex uses a different transform. A union-only
+    // dependency classifier would incorrectly accept this shader.
+    const std::string projected="mul(input[2].position,_ViewRotProjectionMatrix)";
+    const auto projectedPos=gsCamera.find(projected);
+    if(projectedPos==std::string::npos)return 183;
+    gsCamera.replace(projectedPos,projected.size(),"mul(input[2].position,_ViewProjectionMatrix)");
+    if(FAILED(D3DCompile(gsCamera.data(),gsCamera.size(),nullptr,nullptr,nullptr,"main","gs_5_0",0,0,
+       gsCameraBlob.ReleaseAndGetAddressOf(),nullptr)))return 184;
+    if(reflectGeometryCameraProjection(gsCameraBlob->GetBufferPointer(),gsCameraBlob->GetBufferSize(),gsLayout)||
+       gsLayout.layoutKind)return 185;
     // Exact synthetic assembly checks: unrelated output and overwritten temp
     // must not leak into the position; unsupported flow must refuse.
     const char* lines="vs_5_0\n"
