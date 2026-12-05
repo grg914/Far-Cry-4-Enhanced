@@ -102,6 +102,21 @@ int main(){
         static HRESULT WINAPI seal(void*,UINT64,ID3D11Resource*,UINT64 n,const float*) noexcept {return n?S_OK:E_FAIL;}
     };
     policy.begin=Callbacks::begin;policy.seal=Callbacks::seal;
+    // Selection learns canonical main-depth identity before any jitter.
+    // Failed publication, ambiguous candidates and missed adjacency clear trust.
+    fc4native::NativeMainDepthSelection selection;
+    ComPtr<IUnknown> mainId,auxId;CHECK(SUCCEEDED(mainDepth.As(&mainId))&&SUCCEEDED(aux.As(&auxId)));
+    auto pair=[&](IUnknown* id,UINT64 ordinal){selection.depth(id,ordinal);selection.motion(id,ordinal+1);};
+    CHECK(!selection.ready()&&!selection.matches(mainView.Get()));
+    pair(mainId.Get(),1);selection.present(true);CHECK(!selection.ready());
+    pair(mainId.Get(),3);selection.present(true);CHECK(selection.ready()&&selection.matches(mainView.Get())&&!selection.matches(auxView.Get()));
+    pair(mainId.Get(),5);pair(auxId.Get(),7);selection.present(true);CHECK(!selection.ready());
+    pair(mainId.Get(),9);selection.present(true);CHECK(!selection.ready());
+    selection.depth(mainId.Get(),11);selection.motion(mainId.Get(),13);selection.present(true);CHECK(!selection.ready());
+    pair(mainId.Get(),14);selection.present(true);pair(mainId.Get(),16);selection.present(true);CHECK(selection.ready());
+    pair(mainId.Get(),18);selection.present(false);CHECK(!selection.ready());
+    pair(auxId.Get(),20);selection.present(true);pair(auxId.Get(),22);selection.present(true);CHECK(selection.matches(auxView.Get())&&!selection.matches(mainView.Get()));
+    selection.reset();CHECK(!selection.ready());
     fc4native::NativeGeometryFrame frame;
     CHECK(frame.canAttempt(auxView.Get()));frame.uncovered(auxView.Get());
     CHECK(!frame.canAttempt(auxView.Get())&&!frame.rejected());

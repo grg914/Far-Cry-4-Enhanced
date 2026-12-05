@@ -310,6 +310,7 @@ bool geometryReady{},geometryFault{}; // render owner only
 bool combinedGeometry{};
 FC4NativeCombinedGeometry combinedCallbacks{};
 fc4native::NativeGeometryFrame geometryFrame;
+fc4native::NativeMainDepthSelection mainDepthSelection;
 fc4native::NativeSceneWriterLedger sceneWriters;
 fc4native::ComposeFrameClock composeClock;
 fc4native::PassTrace passTrace,discoveryTrace,lateTrace;
@@ -623,6 +624,10 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
         const std::string_view key(digest.data(),64);
         bool allow=true;
         if(combinedGeometry&&key==fc4native::FrameSurfaceProbe::depthShader){
+            if(publicationActivationSink){
+                auto candidate=liveDlaaRoute.nativeDepthCandidate(c,x,y,z);
+                mainDepthSelection.depth(candidate.Get(),commandOrdinal);
+            }
             ComPtr<ID3D11ShaderResourceView> depth;c->CSGetShaderResources(0,1,depth.GetAddressOf());
             ComPtr<ID3D11Resource> resource;if(depth)depth->GetResource(resource.GetAddressOf());
             allow=geometryReady&&!geometryFault&&geometryFrame.matchesDepth(resource.Get())&&
@@ -1181,6 +1186,10 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     const auto digest=pixelDigest(ps.Get());const std::string_view key(digest.data(),64);
     if(combinedGeometry&&key==fc4native::FrameSurfaceProbe::motionShader){
+        if(publicationActivationSink){
+            auto candidate=liveDlaaRoute.nativeMotionDepthCandidate(c);
+            mainDepthSelection.motion(candidate.Get(),commandOrdinal);
+        }
         // Learn only b0 at the exact audited matrix shader. First occurrence
         // may be too late for this interval; later complete uploads qualify.
         ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(0,1,cb.GetAddressOf());
@@ -1239,6 +1248,9 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
        contextConflict.load()||c!=context.Get()||captureChain()!=geometryChain||
        !geometryReady||geometryFault||!elements||!instances||
        (combinedGeometry&&(!livePublication.ready()||geometryFrame.rejected())))return false;
+    // Private discovery intervals remain entirely native. Once learned,
+    // never jitter auxiliary depth or ignore an unknown main-depth draw.
+    if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.ready())return false;
     // An unknown VS must not silently count as coverage. Track the actual
     // candidate depth identity even before the first approved camera draw.
     char vertexSha[65]{};
@@ -1246,6 +1258,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(!vertexClass&&!combinedGeometry)return false;
     ComPtr<ID3D11DepthStencilView> depth;
     if(!sceneGeometryDepth(c,depth))return false;
+    if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.matches(depth.Get()))return false;
     if(!vertexClass){geometryFrame.uncovered(depth.Get());return false;}
     if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))return false;
     auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.uncovered(depth.Get());return false;};
@@ -1314,7 +1327,7 @@ void opaqueGeometryDraw(ID3D11DeviceContext* c) noexcept {
     recordSceneDraw(c,0,0,FC4DrawDirect,0,true);
     if(!geometryReady||geometryFault||!livePublication.ready()||geometryFrame.rejected())return;
     ComPtr<ID3D11DepthStencilView> depth;
-    if(sceneGeometryDepth(c,depth))geometryFrame.uncovered(depth.Get());
+    if(sceneGeometryDepth(c,depth)&&(!publicationActivationSink||mainDepthSelection.matches(depth.Get())))geometryFrame.uncovered(depth.Get());
 }
 void STDMETHODCALLTYPE hookDrawAuto(ID3D11DeviceContext* c) noexcept {
     DrawScope scope;if(scope.outer)opaqueGeometryDraw(c);origDrawAuto(c);
@@ -1362,7 +1375,7 @@ HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT co
         // ResizeBuffers. On another thread only the atomic latch is touched.
         if(captureThread()&&!insideDraw&&!overlayInternal){
             if(liveDlaaActive.load())liveDlaaRoute.boundary();
-            geometryReady=false;geometryFrame.reset();sceneWriters.reset();composeClock.reset();
+            geometryReady=false;geometryFrame.reset();mainDepthSelection.reset();sceneWriters.reset();composeClock.reset();
             livePublication={};
         }
         OutputDebugStringA("fc4_ngx_trial_suspended_resize");
@@ -1450,6 +1463,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     if(!independent&&liveDlaaActive.load()&&captureThread()){
         livePublication.present(eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
+        if(combinedGeometry&&publicationActivationSink)
+            mainDepthSelection.present(geometryReady&&livePublication.ready());
         if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink)
             privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");
         if(privateTrialComposed&&livePublication.ready()&&eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended())
@@ -1645,7 +1660,7 @@ bool cleanup() noexcept {
     txaaCallTrace.stop();txaaTraceBound=nullptr;txaaTraceMode=-1;
     nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();nativeUploadEnabled=false;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
-    combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();sceneWriters.reset();composeClock.reset();
+    combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();sceneWriters.reset();composeClock.reset();
     publicationActivation={};publicationActivationSink=nullptr;privateResizeGuard.reset();origResizeBuffers=nullptr;privateTrialComposed=false;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
@@ -2115,7 +2130,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(!cb){
         if(!combinedGeometry)return S_FALSE;
         combinedGeometry=false;combinedCallbacks={};geometryActive=false;geometryCallbacks={};geometryChain=nullptr;
-        geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;geometryFrame.reset();sceneWriters.reset();composeClock.reset();
+        geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;geometryFrame.reset();mainDepthSelection.reset();sceneWriters.reset();composeClock.reset();
         return setNativeDlaaRoute(nullptr,nullptr,nullptr);
     }
     if(!geometry||!geometry->draw.apply||!geometry->begin||!geometry->seal||!matrix||!camera||
@@ -2126,7 +2141,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(hr!=S_OK)return hr;
     combinedCallbacks=*geometry;geometryCallbacks=geometry->draw;geometryChain=primary;
     geometryWidth=extent.width;geometryHeight=extent.height;geometryInterval=1;
-    geometryFrame.reset();sceneWriters.reset();composeClock.reset();geometryReady=geometryFault=false;combinedGeometry=true;geometryActive=true;
+    geometryFrame.reset();mainDepthSelection.reset();sceneWriters.reset();composeClock.reset();geometryReady=geometryFault=false;combinedGeometry=true;geometryActive=true;
     return S_OK;
 }
 extern "C" HRESULT WINAPI FC4ReadNativeSceneWriter(ID3D11DeviceContext* c,FC4NativeSceneWriter* out) noexcept {

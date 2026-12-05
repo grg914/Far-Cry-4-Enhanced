@@ -216,6 +216,43 @@ public:
         return read(resource.Get(),interval,before,out);
     }
 };
+// Private trial: a prior-frame candidate, not evidence of all raster writers.
+// Learn only an exact depth-conversion -> adjacent motion input pair and
+// require two consecutive successful selected-chain native publications.
+// Retain canonical identities; never guess a replacement by dimensions.
+class NativeMainDepthSelection {
+    using Identity=Microsoft::WRL::ComPtr<IUnknown>;
+    Identity pending_,current_,previous_,selected_;
+    UINT64 ordinal_{};
+    bool ambiguous_{};
+public:
+    void reset() noexcept {pending_.Reset();current_.Reset();previous_.Reset();selected_.Reset();ordinal_=0;ambiguous_=false;}
+    void depth(IUnknown* id,UINT64 ordinal) noexcept {
+        pending_.Reset();ordinal_=0;
+        if(id&&ordinal){pending_=id;ordinal_=ordinal;}
+    }
+    void motion(IUnknown* id,UINT64 ordinal) noexcept {
+        if(pending_&&id&&id==pending_.Get()&&ordinal>ordinal_&&ordinal-ordinal_==1){
+            if(current_&&current_.Get()!=id)ambiguous_=true;
+            else current_=id;
+        }
+        pending_.Reset();ordinal_=0;
+    }
+    void present(bool verifiedPublication) noexcept {
+        selected_.Reset();
+        if(verifiedPublication&&!ambiguous_&&current_){
+            if(previous_.Get()==current_.Get())selected_=current_;
+            previous_=current_;
+        }else previous_.Reset();
+        pending_.Reset();current_.Reset();ordinal_=0;ambiguous_=false;
+    }
+    bool ready() const noexcept {return bool(selected_);}
+    bool matches(ID3D11DepthStencilView* v) const noexcept {
+        if(!selected_||!v)return false;
+        Microsoft::WRL::ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());
+        Identity id;return r&&SUCCEEDED(r.As(&id))&&id.Get()==selected_.Get();
+    }
+};
 class NativeGeometryFrame {
     Microsoft::WRL::ComPtr<IUnknown> depth_;
     // Only unhandled draws on candidate-sized depth surfaces are recorded.

@@ -385,6 +385,26 @@ void FrameSurfaceProbe::clearRoute() noexcept {
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
     if(state_==1){route_={};writes_={};}
 }
+ComPtr<IUnknown> FrameSurfaceProbe::nativeDepthCandidate(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) const noexcept {
+    if(!liveEnabled()||GetCurrentThreadId()!=owner_||c!=context_.Get()||
+       x!=(width_+15)/16||y!=(height_+15)/16||z!=1||!unpredicated())return {};
+    auto in=srv(true,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
+    ComPtr<ID3D11UnorderedAccessView> u;c->CSGetUnorderedAccessViews(0,1,u.GetAddressOf());
+    if(!u||!in.identity)return {};
+    D3D11_UNORDERED_ACCESS_VIEW_DESC d{};u->GetDesc(&d);
+    if(d.ViewDimension!=D3D11_UAV_DIMENSION_TEXTURE2D||d.Texture2D.MipSlice||d.Format!=DXGI_FORMAT_R32_FLOAT)return {};
+    auto out=resource(u.Get(),DXGI_FORMAT_R32_FLOAT);
+    if(!out.identity||out.identity.Get()==in.identity.Get())return {};
+    return in.identity;
+}
+ComPtr<IUnknown> FrameSurfaceProbe::nativeMotionDepthCandidate(ID3D11DeviceContext* c) const noexcept {
+    if(!liveEnabled()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!unpredicated())return {};
+    auto d=srv(false,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
+    auto m=srv(false,1,DXGI_FORMAT_R16G16_FLOAT);
+    auto out=rtv(0,DXGI_FORMAT_R16G16_FLOAT);
+    if(!d.identity||!m.identity||!out.identity||m.identity.Get()==out.identity.Get())return {};
+    return d.identity;
+}
 void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT x,UINT y,UINT z) noexcept {
     if(!wantsDepth()||GetCurrentThreadId()!=owner_||c!=context_.Get()||sha!=depthShader)return;
     auto geometry=geometryMotion_;const auto geometryOrdinal=geometryOrdinal_;const auto geometryShader=geometryShader_;const bool geometryConstants=geometryConstantsCopied_;const auto geometryBinding=geometryBinding_;const auto geometrySampling=geometrySampling_;

@@ -144,6 +144,10 @@ public:
     void observeWrites(ID3D11DeviceContext*,UINT64,bool compute) noexcept;
     bool wantsGeometry()const noexcept{return nativeSplit_&&state_==1&&geometryInspections_<4096;}
     void observeGeometry(ID3D11DeviceContext*,std::string_view,UINT64) noexcept;
+    // Private prior-frame discovery only: actual typed native surfaces,
+    // no camera capture, GPU work, route advancement or SDK invocation.
+    Microsoft::WRL::ComPtr<IUnknown> nativeDepthCandidate(ID3D11DeviceContext*,UINT,UINT,UINT) const noexcept;
+    Microsoft::WRL::ComPtr<IUnknown> nativeMotionDepthCandidate(ID3D11DeviceContext*) const noexcept;
     void depth(ID3D11DeviceContext*,std::string_view,UINT64,UINT,UINT,UINT) noexcept;
     void pixel(ID3D11DeviceContext*,std::string_view,UINT64) noexcept;
     void boundary() noexcept;
