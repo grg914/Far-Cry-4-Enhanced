@@ -280,6 +280,10 @@ def read_startup_rvas(path):
     required={"seq","event","pid","tid","chain_id","flags","caller_module","return_rva"}
     if not required.issubset(reader.fieldnames or []):
         raise ValueError("startup CSV has no current caller provenance")
+    optional={"live_begin_rva","live_end_rva"}
+    present=optional.intersection(reader.fieldnames or [])
+    if present and present!=optional:raise ValueError("partial live caller range columns")
+    if len(set(reader.fieldnames))!=len(reader.fieldnames):raise ValueError("duplicate startup columns")
     rows=[];last=0;pid=None
     for row in reader:
         if len(rows)>=64 or None in row or any(row[k] is None for k in required):
@@ -291,7 +295,14 @@ def read_startup_rvas(path):
         module=row["caller_module"]
         if module not in ("unknown","process_exe","fc64") or (module=="unknown")!=(rva==0):
             raise ValueError("invalid caller provenance")
-        rows.append({"seq":seq,"event":row["event"],"pid":process,"tid":tid,"chain_id":chain,"flags":flags,"module":module,"return_rva":rva})
+        record={"seq":seq,"event":row["event"],"pid":process,"tid":tid,"chain_id":chain,"flags":flags,"module":module,"return_rva":rva}
+        if present:
+            if any(row[k] is None for k in optional):raise ValueError("missing live caller range")
+            begin,end=(int(row[k]) for k in ("live_begin_rva","live_end_rva"))
+            if (begin or end) and not (module!="unknown" and 0<begin<=rva-1<end<2**32):
+                raise ValueError("invalid live caller range")
+            record["live_runtime_function"]={"begin_rva":begin,"end_rva":end} if begin else None
+        rows.append(record)
     return rows
 
 def read_txaa_stack(path):

@@ -269,6 +269,20 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):read_startup_rvas(p)
             p.write_text("seq,event\n1,present_enter\n")
             with self.assertRaises(ValueError):read_startup_rvas(p)
+    def test_live_startup_ranges(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"trace.csv"
+            header="seq,event,pid,tid,chain_id,flags,caller_module,return_rva,live_begin_rva,live_end_rva\n"
+            base="1,present_enter,1,2,1,0,fc64,5121,"
+            p.write_text(header+base+"5000,5121\n")
+            self.assertEqual(read_startup_rvas(p)[0]["live_runtime_function"],{"begin_rva":5000,"end_rva":5121})
+            p.write_text(header+base+"0,0\n")
+            self.assertIsNone(read_startup_rvas(p)[0]["live_runtime_function"])
+            for invalid in ("5121,5200","5000,5120","0,5200","5000,4294967296"):
+                p.write_text(header+base+invalid+"\n")
+                with self.assertRaises(ValueError):read_startup_rvas(p)
+            p.write_text(header.replace(",live_end_rva","")+base+"5000\n")
+            with self.assertRaises(ValueError):read_startup_rvas(p)
     def test_native_build_pins_match(self):
         source=(Path(__file__).resolve().parent.parent/'native-runtime'/'game_build_guard.hpp').read_text(encoding='utf-8')
         self.assertIn('gameExeSha[]="'+REQUIRED['farcry4.exe']+'"',source)

@@ -121,6 +121,12 @@ class TestSession(unittest.TestCase):
         self.assertFalse(result["activation_allowed"])
         self.assertFalse(result["process_lifetime_verified"])
         linkage.assert_called_once_with(self.bin,startup)
+        self.assertEqual(result["live_caller_ranges"],[])
+        startup.write_text(startup.read_text().replace("return_rva\n","return_rva,live_begin_rva,live_end_rva\n").replace("fc64,4096\n","fc64,4096,4000,4200\n"))
+        row["live_runtime_function"]={"begin_rva":4000,"end_rva":4200}
+        result=campaign_caller_provenance(self.bin,output,a)
+        self.assertTrue(result["publication_caller_joins"][0]["live_disk_range_agreement"])
+        self.assertEqual(result["live_caller_ranges"][0]["begin_rva"],4000)
         link["chain_id"]=2
         self.assertEqual(campaign_caller_provenance(self.bin,output,a)["publication_caller_joins"],[])
         linkage.reset_mock()

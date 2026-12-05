@@ -1,5 +1,8 @@
 #include "native_hooks.hpp"
 #include "resolution.hpp"
+#include "startup_identity.hpp"
+#include <intrin.h>
+#include <cstring>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 using Microsoft::WRL::ComPtr;
@@ -45,7 +48,14 @@ int run(ID3D11Device* dev,ID3D11DeviceContext* ctx,IDXGIFactory* factory,HWND wi
     // Optional HDR query can be unsupported on WARP/headless CI, never blocks descriptor retrieval.
     return 0;
 }
+__declspec(noinline) static fc4native::StartupCaller captureCaller(){
+    return fc4native::startupCaller(_ReturnAddress());
+}
 int main(){
+    const auto caller=captureCaller();
+    if(std::strcmp(caller.module,"process_exe")!=0||!caller.rva||
+       !caller.beginRva||caller.beginRva>=caller.rva||caller.rva>caller.endRva||
+       fc4native::startupCaller(nullptr).rva)return 17;
     ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,dev.GetAddressOf(),nullptr,ctx.GetAddressOf())))return 1;
     ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory> factory;

@@ -9,7 +9,7 @@
 namespace fc4native {
 // Return-address provenance, not a function entry, stack trace, or owner proof.
 // Only the main executable and FC64 are disclosed; never export ASLR addresses.
-struct StartupCaller {const char* module="unknown";std::uint32_t rva{};};
+struct StartupCaller {const char* module="unknown";std::uint32_t rva{},beginRva{},endRva{};};
 inline StartupCaller startupCaller(const void* address) noexcept {
     if(!address)return {};
     MEMORY_BASIC_INFORMATION memory{};
@@ -22,9 +22,26 @@ inline StartupCaller startupCaller(const void* address) noexcept {
     const auto pc=reinterpret_cast<std::uintptr_t>(address);
     if(!base||pc<=base||pc-base>0xffffffffull)return {};
     const auto module=static_cast<HMODULE>(memory.AllocationBase);
-    if(module==GetModuleHandleW(nullptr))return {"process_exe",static_cast<std::uint32_t>(pc-base)};
-    if(module==GetModuleHandleW(L"FC64.dll"))return {"fc64",static_cast<std::uint32_t>(pc-base)};
-    return {};
+    const char* name=nullptr;
+    if(module==GetModuleHandleW(nullptr))name="process_exe";
+    else if(module==GetModuleHandleW(L"FC64.dll"))name="fc64";
+    if(!name)return {};
+    StartupCaller result{name,static_cast<std::uint32_t>(pc-base)};
+#if defined(_M_X64)
+    // Return PC minus one, within the checked executable region.
+    // No stack walk, code extraction, guessed call or retained pointer.
+    if(pc>reinterpret_cast<std::uintptr_t>(memory.BaseAddress)){
+        DWORD64 imageBase=0;
+        const auto* entry=RtlLookupFunctionEntry(static_cast<DWORD64>(pc-1),&imageBase,nullptr);
+        RUNTIME_FUNCTION copy{};SIZE_T read=0;
+        if(entry&&imageBase==base&&
+           ReadProcessMemory(GetCurrentProcess(),entry,&copy,sizeof(copy),&read)&&read==sizeof(copy)&&
+           copy.BeginAddress&&copy.BeginAddress<=result.rva-1&&result.rva-1<copy.EndAddress){
+            result.beginRva=copy.BeginAddress;result.endRva=copy.EndAddress;
+        }
+    }
+#endif
+    return result;
 }
 // Opt-in bounded observation only. IDs correlate observed COM addresses
 // during this process, not ownership/lifetime: an address can be reused.
@@ -66,7 +83,7 @@ public:
                 file_=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
             }
             if(file_!=INVALID_HANDLE_VALUE){
-                constexpr char headings[]="seq,event,pid,tid,device_id,chain_id,window_id,width,height,format,buffers,swap_effect,windowed,flags,caller_module,return_rva\n";
+                constexpr char headings[]="seq,event,pid,tid,device_id,chain_id,window_id,width,height,format,buffers,swap_effect,windowed,flags,caller_module,return_rva,live_begin_rva,live_end_rva\n";
                 DWORD written=0;
                 if(!WriteFile(file_,headings,sizeof(headings)-1,&written,nullptr)||written!=sizeof(headings)-1){
                     CloseHandle(file_);file_=INVALID_HANDLE_VALUE;
@@ -89,10 +106,10 @@ public:
         const auto di=id(devices_,deviceId.Get()),ci=id(chains_,chainId.Get()),wi=id(windows_,desc.OutputWindow);
         const auto caller=startupCaller(returnAddress);
         char line[320]{};
-        const int n=std::snprintf(line,sizeof(line),"%u,%s,%lu,%lu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%s,%u\n",
+        const int n=std::snprintf(line,sizeof(line),"%u,%s,%lu,%lu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%s,%u,%u,%u\n",
             ++count_,event,GetCurrentProcessId(),GetCurrentThreadId(),di,ci,wi,
             desc.BufferDesc.Width,desc.BufferDesc.Height,static_cast<unsigned>(desc.BufferDesc.Format),
-            desc.BufferCount,static_cast<unsigned>(desc.SwapEffect),desc.Windowed?1u:0u,flags,caller.module,caller.rva);
+            desc.BufferCount,static_cast<unsigned>(desc.SwapEffect),desc.Windowed?1u:0u,flags,caller.module,caller.rva,caller.beginRva,caller.endRva);
         if(n>0&&n<static_cast<int>(sizeof(line))){
             DWORD written=0;
             if(!WriteFile(file_,line,static_cast<DWORD>(n),&written,nullptr)||written!=static_cast<DWORD>(n)){

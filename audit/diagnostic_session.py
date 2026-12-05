@@ -669,6 +669,9 @@ def campaign_caller_provenance(folder,output,analysis):
         if not rows or any(r["pid"]!=guard[0] for r in rows):
             result["status"]="guard_startup_pid_mismatch_or_empty"
             return result
+        result["live_caller_ranges"]=[{"seq":r["seq"],"module":r["module"],
+            "return_rva":r["return_rva"],**r["live_runtime_function"]}
+            for r in rows if r.get("live_runtime_function")]
         # Reuse exact SHA pins and bounded PE/unwind parser. No code bytes
         # or callsite pattern scan, and no additional game launch.
         linkage=engine_linkage(folder,startup)
@@ -692,7 +695,10 @@ def campaign_caller_provenance(folder,output,analysis):
             joins.append({"startup_present_seq":seq,"chain_id":row["chain_id"],
                           "segment":link["segment"],"module":row["module"],
                           "return_rva":row["return_rva"],"runtime_functions":ranges,
-                          "unique_executable_range_candidate":loc.get("executable") is True and len(ranges)==1})
+                          "unique_executable_range_candidate":loc.get("executable") is True and len(ranges)==1,
+                          "live_runtime_function":row.get("live_runtime_function"),
+                          "live_disk_range_agreement":None if not row.get("live_runtime_function") or not ranges
+                              else any(all(r.get(k)==v for k,v in row["live_runtime_function"].items()) for r in ranges)})
         # PID correlation is not a per-row creation timestamp or attestation.
         result.update(status="exact_disk_metadata_available",hashes=linkage["hashes"],
                       guard_pid_matches=True,process_lifetime_verified=False,
