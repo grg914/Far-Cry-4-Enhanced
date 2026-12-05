@@ -217,7 +217,17 @@ int main(){
     ctx->OMSetDepthStencilState(writeState.Get(),0);
     if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 76;
     noWrite.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
-    noWrite.StencilEnable=TRUE;noWrite.FrontFace.StencilPassOp=D3D11_STENCIL_OP_REPLACE;
+    noWrite.StencilEnable=TRUE;
+    ComPtr<ID3D11DepthStencilState> keepState,backWriteState;
+    if(FAILED(device->CreateDepthStencilState(&noWrite,keepState.GetAddressOf())))return 82;
+    ctx->OMSetDepthStencilState(keepState.Get(),0);
+    if(!fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 83;
+    noWrite.BackFace.StencilDepthFailOp=D3D11_STENCIL_OP_INCR;
+    if(FAILED(device->CreateDepthStencilState(&noWrite,backWriteState.GetAddressOf())))return 84;
+    ctx->OMSetDepthStencilState(backWriteState.Get(),0);
+    if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 85;
+    noWrite.BackFace.StencilDepthFailOp=D3D11_STENCIL_OP_KEEP;
+    noWrite.FrontFace.StencilPassOp=D3D11_STENCIL_OP_REPLACE;
     if(FAILED(device->CreateDepthStencilState(&noWrite,stencilState.GetAddressOf())))return 77;
     ctx->OMSetDepthStencilState(stencilState.Get(),0);
     if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 78;

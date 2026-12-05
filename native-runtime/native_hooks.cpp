@@ -1312,7 +1312,15 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         // writer ledger has already observed its outputs.
         if(publicationActivationSink&&combinedGeometry&&refusal==fc4native::GeometryRefusal::unregistered){
             const auto identity=blitVertices.lookup(vs.Get());
-            if(!identity.sha[64]&&fc4native::nonCameraColorPass(c,depth.Get(),std::string_view(identity.sha.data(),64)))return false;
+            if(!identity.sha[64]){
+                const std::string_view sha(identity.sha.data(),64);
+                if(fc4native::archivedNonCameraVertex(sha)){
+                    if(fc4native::nonCameraColorPass(c,depth.Get(),sha)){
+                        trialHit(TS::non_camera_exempt);return false;
+                    }
+                    trialHit(TS::non_camera_state_rejected);
+                }
+            }
         }
         trialHit(TS::vertex_rejected);
         if(publicationActivationSink){
@@ -1345,6 +1353,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         }
         geometryFrame.uncovered(depth.Get());return false;
     }
+    trialHit(TS::camera_candidate);
     if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))return false;
     auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.uncovered(depth.Get());return false;};
     ComPtr<ID3D11PixelShader> ps;

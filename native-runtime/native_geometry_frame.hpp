@@ -127,8 +127,16 @@ inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* ex
     D3D11_DEPTH_STENCIL_VIEW_DESC dv{};expected->GetDesc(&dv);
     if(ds.DepthEnable&&ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO&&
        !(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH))return false;
+    const auto keeps=[](const D3D11_DEPTH_STENCILOP_DESC& face) noexcept {
+        return face.StencilFailOp==D3D11_STENCIL_OP_KEEP&&
+            face.StencilDepthFailOp==D3D11_STENCIL_OP_KEEP&&
+            face.StencilPassOp==D3D11_STENCIL_OP_KEEP;
+    };
+    // Lighting often tests stencil with a nonzero write mask but all
+    // outcomes KEEP. Require both faces; never infer the culled face.
     if(ds.StencilEnable&&ds.StencilWriteMask&&
-       !(dv.Flags&D3D11_DSV_READ_ONLY_STENCIL))return false;
+       !(dv.Flags&D3D11_DSV_READ_ONLY_STENCIL)&&
+       !(keeps(ds.FrontFace)&&keeps(ds.BackFace)))return false;
     ID3D11RenderTargetView* raw[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
     ComPtr<ID3D11DepthStencilView> depth;
     c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,raw,depth.GetAddressOf());
