@@ -1,0 +1,54 @@
+// Controlled WARP validation of vendored HenDGS/Luma components, not a game hook.
+#include "../third_party/fc5-dlss/upload_snapshot.h"
+#include "../third_party/fc5-dlss/gpu_probe.h"
+#include <cstdio>
+using Microsoft::WRL::ComPtr;
+#define CHECK(expr) do { if(!(expr)){std::fprintf(stderr,"Failed at %d: %s\n",__LINE__,#expr);return 1;} } while(0)
+int main(){
+    ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> ctx;
+    CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&ctx)));
+    // Exercise real D3D11 dynamic upload, including nonzero CB binding offset.
+    using Snapshot=FC5::UploadSnapshot<928>;
+    constexpr UINT offset=256,bytes=1280;
+    D3D11_BUFFER_DESC d{};d.ByteWidth=bytes;d.Usage=D3D11_USAGE_DYNAMIC;
+    d.BindFlags=D3D11_BIND_CONSTANT_BUFFER;d.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    ComPtr<ID3D11Buffer> cb,staging;CHECK(SUCCEEDED(device->CreateBuffer(&d,nullptr,&cb)));
+    d.Usage=D3D11_USAGE_STAGING;d.BindFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    CHECK(SUCCEEDED(device->CreateBuffer(&d,nullptr,&staging)));
+    Snapshot s;s.offset=offset;
+    D3D11_MAPPED_SUBRESOURCE m{};
+    CHECK(SUCCEEDED(ctx->Map(cb.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)));
+    auto* raw=static_cast<unsigned char*>(m.pData);
+    for(UINT i=0;i<bytes;++i)raw[i]=static_cast<unsigned char>(i*37+5);
+    s.Begin(raw,0,bytes,bytes,true,7,1,true);
+    CHECK(!s.Fresh(1,7));CHECK(s.End(7,1));
+    // Withhold publication until original Unmap returns.
+    s.valid=false;ctx->Unmap(cb.Get(),0);s.valid=true;
+    CHECK(s.Fresh(1,7)&&!s.Fresh(2,7)&&!s.Fresh(1,8));
+    ctx->CopyResource(staging.Get(),cb.Get());
+    CHECK(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&m)));
+    bool match=std::memcmp(s.rows.data(),static_cast<unsigned char*>(m.pData)+offset,Snapshot::Bytes)==0;
+    ctx->Unmap(staging.Get(),0);CHECK(match);
+    s.Invalidate();CHECK(!s.Fresh(1,7));
+    unsigned char fake[bytes]{};
+    s.Begin(fake,0,offset+927,bytes,true,7,2,true);CHECK(!s.End(7,2));
+    s.Begin(fake,0,bytes,bytes,true,7,2,false);CHECK(s.End(7,2)&&!s.Fresh(2,7));
+    s.Begin(fake,0,bytes,bytes,true,7,2,true);CHECK(!s.End(8,2));
+    FC5::UploadTrust trust;
+    for(unsigned i=1;i<=4;++i)trust.Confirm(i,2560,1440);
+    CHECK(trust.Ready(4,2560,1440)&&!trust.Ready(124,2560,1440));
+    CHECK(!trust.Ready(4,3840,2160));trust.Invalidate();CHECK(!trust.Ready(4,2560,1440));
+    FC5::UploadDeviceGate gate;CHECK(!gate.Safe());
+    gate.device_seen=gate.immediate_seen=true;CHECK(gate.Safe());
+    gate.deferred_seen=true;CHECK(!gate.Safe());gate.native_capture=true;CHECK(gate.Safe());
+    gate.audit_failed=true;CHECK(!gate.Safe());
+    // WARP timestamp queries can be unsupported; the upstream probe must fail closed.
+    FC5::GPUProbe probe;
+    {FC5::GPUProbe::Scope disabled(probe,device.Get(),ctx.Get(),false);CHECK(!disabled.slot);}
+    {FC5::GPUProbe::Scope enabled(probe,device.Get(),ctx.Get(),true);
+     if(enabled.slot){enabled.Mark(1);enabled.Mark(2);}
+     else CHECK(probe.failed);}
+    probe.Poll(ctx.Get()); // No Flush, no wait, no timing claim on WARP.
+    CHECK(probe.samples<=1&&probe.invalid<=1);
+    std::puts("PASS: FC5 upload snapshot (928 bytes, real WARP copy), freshness, trust, timing query guard.");
+}
