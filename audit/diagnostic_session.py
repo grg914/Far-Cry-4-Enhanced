@@ -13,7 +13,7 @@ import ntpath
 import re
 import math
 import xml.etree.ElementTree as ET
-from game_preflight import inventory, read_txaa_coverage, read_txaa_stack, read_startup_rvas, summarize_txaa_coverage, read_txaa_views, summarize_txaa_views
+from game_preflight import engine_linkage, inventory, read_txaa_coverage, read_txaa_stack, read_startup_rvas, summarize_txaa_coverage, read_txaa_views, summarize_txaa_views
 
 NAMES = ("FC4Enhanced.dll", "FC4D3D11Bridge.dll", "d3d11.dll")
 RECEIPT = "FC4Enhanced-diagnostic-receipt.json"
@@ -596,6 +596,55 @@ def compare_campaign_temporal(off,txaa):
             "matched_layouts":joins,"aa_modes_verified":False,"same_scene_verified":False,
             "actual_raster_projection_verified":False,"effective_fov_verified":False,"activation_allowed":False}
 
+def campaign_caller_provenance(folder,output,analysis):
+    """Resolve existing guarded-process caller PCs against exact disk images."""
+    result={"scope":"post_cleanup_exact_disk_caller_ranges",
+            "status":"not_observed","primary_chain_verified":False,
+            "pre_first_use_verified":False,"activation_allowed":False}
+    startup=output.with_name(output.name+".startup.csv")
+    try:
+        guard=guard_identity(output.with_name(output.name+".guard.log"))
+        if guard is None or not startup.is_file():
+            result["status"]="guard_or_startup_missing"
+            return result
+        rows=read_startup_rvas(startup)
+        if not rows or any(r["pid"]!=guard[0] for r in rows):
+            result["status"]="guard_startup_pid_mismatch_or_empty"
+            return result
+        # Reuse exact SHA pins and bounded PE/unwind parser. No code bytes
+        # or callsite pattern scan, and no additional game launch.
+        linkage=engine_linkage(folder,startup)
+        locations=linkage["caller_locations"]
+        by_seq={e["seq"]:(e,loc) for loc in locations for e in loc["events"]}
+        observed={r["seq"]:r for r in rows}
+        trace=(analysis.get("pass_trace") or {}).get("publication_present_links") or {}
+        joins=[]
+        for link in trace.get("links",[]):
+            seq=link["startup_present_seq"]
+            row=observed.get(seq)
+            hit=by_seq.get(seq)
+            if (trace.get("status")!="consistent_selected_chain_binding" or not row
+                or row["event"]!="publication_present" or row["flags"]!=0
+                or not row["chain_id"] or row["chain_id"]!=link["chain_id"]
+                or row["module"]!=link["caller_module"] or row["return_rva"]!=link["return_rva"]
+                or not hit or hit[0]!=row):
+                continue
+            loc=hit[1]
+            ranges=loc.get("runtime_functions",[])
+            joins.append({"startup_present_seq":seq,"chain_id":row["chain_id"],
+                          "segment":link["segment"],"module":row["module"],
+                          "return_rva":row["return_rva"],"runtime_functions":ranges,
+                          "unique_executable_range_candidate":loc.get("executable") is True and len(ranges)==1})
+        # PID correlation is not a per-row creation timestamp or attestation.
+        result.update(status="exact_disk_metadata_available",hashes=linkage["hashes"],
+                      guard_pid_matches=True,process_lifetime_verified=False,
+                      caller_locations=locations,publication_caller_joins=joins,
+                      trace_row_count=len(rows),trace_may_be_truncated=len(rows)==64)
+    except (OSError,ValueError,UnicodeError,KeyError,TypeError,OverflowError) as exc:
+        result["status"]="unavailable_or_invalid"
+        result["error_type"]=type(exc).__name__
+    return result
+
 def integration_campaign(folder,kit,output,frames,*,ask=input,delay=5):
     if not 1<=frames<=36000 or not 0<=delay<=60:
         raise ValueError("invalid campaign capture parameters")
@@ -636,6 +685,7 @@ def integration_campaign(folder,kit,output,frames,*,ask=input,delay=5):
                 row["status"]="missing_or_invalid_report";break
             analyzed[key]=run["analysis"]
             require_closed()
+            row["engine_caller_provenance"]=campaign_caller_provenance(folder,p,run["analysis"])
         except (KeyboardInterrupt,EOFError):
             row["status"]="interrupted";result["interrupted"]=True;break
         except (OSError,ValueError,subprocess.SubprocessError) as exc:

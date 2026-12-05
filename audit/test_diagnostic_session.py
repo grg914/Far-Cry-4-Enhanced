@@ -68,6 +68,7 @@ class TestSession(unittest.TestCase):
             meta=json.loads(z.read("integration-coverage.json"))
             self.assertFalse(meta["activation_allowed"])
             self.assertEqual(len(meta["files"]),2)
+            self.assertTrue(all(r["engine_caller_provenance"]["status"]=="guard_or_startup_missing" for r in meta["phases"]))
     @patch("diagnostic_session.require_closed")
     @patch("diagnostic_session.guided")
     def test_campaign_stops_on_incomplete_cleanup(self, run, closed):
@@ -96,6 +97,40 @@ class TestSession(unittest.TestCase):
         campaign_paths(output)[1][2].write_text("existing")
         with self.assertRaises(ValueError):integration_campaign(self.bin,self.kit,output,10)
         run.assert_not_called()
+    @patch("diagnostic_session.engine_linkage")
+    def test_campaign_caller_provenance(self, linkage):
+        from diagnostic_session import campaign_caller_provenance
+        output=self.bin/"caller.json"
+        guard=output.with_name(output.name+".guard.log")
+        startup=output.with_name(output.name+".startup.csv")
+        guard.write_text("game_build_verified pid=42 tid=12 value=0x00000000 created=0x0000000000001234\n")
+        startup.write_text("seq,event,pid,tid,chain_id,flags,caller_module,return_rva\n"
+                           "1,publication_present,42,12,3,0,fc64,4096\n")
+        row={"seq":1,"event":"publication_present","pid":42,"tid":12,"chain_id":3,
+             "flags":0,"module":"fc64","return_rva":4096}
+        ranges=[{"begin_rva":4000,"end_rva":4200}]
+        linkage.return_value={"hashes":{"fc64.dll":"a"*64},"caller_locations":[
+            {"module":"fc64","return_rva":4096,"executable":True,"runtime_functions":ranges,"events":[row]}]}
+        link={"startup_present_seq":1,"chain_id":3,"caller_module":"fc64","return_rva":4096,"segment":1}
+        a={"pass_trace":{"publication_present_links":{"status":"consistent_selected_chain_binding","links":[link]}}}
+        result=campaign_caller_provenance(self.bin,output,a)
+        self.assertEqual(result["status"],"exact_disk_metadata_available")
+        self.assertTrue(result["publication_caller_joins"][0]["unique_executable_range_candidate"])
+        self.assertFalse(result["primary_chain_verified"])
+        self.assertFalse(result["activation_allowed"])
+        self.assertFalse(result["process_lifetime_verified"])
+        linkage.assert_called_once_with(self.bin,startup)
+        link["chain_id"]=2
+        self.assertEqual(campaign_caller_provenance(self.bin,output,a)["publication_caller_joins"],[])
+        linkage.reset_mock()
+        guard.write_text(guard.read_text().replace("pid=42","pid=43"))
+        self.assertEqual(campaign_caller_provenance(self.bin,output,a)["status"],"guard_startup_pid_mismatch_or_empty")
+        linkage.assert_not_called()
+        guard.write_text(guard.read_text().replace("pid=43","pid=42"))
+        linkage.side_effect=ValueError("SHA mismatch")
+        result=campaign_caller_provenance(self.bin,output,a)
+        self.assertEqual(result["status"],"unavailable_or_invalid")
+        self.assertFalse(result["activation_allowed"])
     def test_cross_mode_camera_comparison(self):
         import copy
         from diagnostic_session import compare_campaign_temporal
