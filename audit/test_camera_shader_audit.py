@@ -67,6 +67,36 @@ class CameraAuditTests(unittest.TestCase):
         result=native_temporal_disassembly([("a",raw)],Mock(side_effect=ValueError("failed")),targets)
         self.assertEqual(result["matches"][0]["status"],"disassembly_failed")
         self.assertIsNone(result["matches"][0]["assembly"])
+    def test_sampling_operand_association_and_exact_runtime_join(self):
+        from camera_shader_audit import sampling_instruction_leads,replay_sampling
+        asm=("ps_5_0\n"
+             "sample_indexable(texture2d)(float,float,float,float) r0.xyzw, v0.xyxx, t7.xyzw, s3\n"
+             "12: sample r1.xyzw, l(0,1,0,0), t7.xyzw, s3\n"
+             "sample_l r2.xyzw, v1.xyxx, t8.xyzw, s3, l(0)\n"
+             "sample r3.xyzw, v1.xyxx, t[r0.x].xyzw, s3\n"
+             "// sample r0, v0, t2, s2\n"
+             "ret\n")
+        leads=sampling_instruction_leads(asm)
+        self.assertEqual(leads["unresolved_sampling_instructions"],1)
+        self.assertEqual(leads["pairs"],[
+            {"sampler_slot":3,"texture_slot":7,"operation":"sample","instructions":2},
+            {"sampler_slot":3,"texture_slot":8,"operation":"sample_l","instructions":1}])
+        sha="a"*64
+        report={"schema":1,"scope":"private_active_pixel_and_static_vertex_candidates",
+                "private_original_disassembly":True,"matches":[{"sha256":sha,"status":"ready","assembly":asm}]}
+        sampling={"sha256":sha,"ordinal":42,"samplers":[{"slot":3},{"slot":7}],
+                  "textures":[{"slot":7},{"slot":3}]}
+        out=replay_sampling(report,sampling,"b"*64)
+        self.assertTrue(out["pairs"][0]["both_descriptors_observed"])
+        self.assertFalse(out["pairs"][1]["both_descriptors_observed"])
+        self.assertFalse(out["exclusive_sampler_use_verified"])
+        self.assertFalse(out["activation_allowed"])
+        self.assertNotIn("assembly",out)
+        with self.assertRaises(ValueError):replay_sampling(report,{**sampling,"sha256":"c"*64},"b"*64)
+        report["matches"]*=2
+        with self.assertRaises(ValueError):replay_sampling(report,sampling,"b"*64)
+        with self.assertRaises(ValueError):sampling_instruction_leads("vs_5_0\nret\n")
+
     def test_active_motion_archive_join(self):
         import hashlib
         from unittest.mock import Mock,patch

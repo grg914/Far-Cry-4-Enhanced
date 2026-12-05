@@ -467,6 +467,100 @@ def read_active_pixels(path):
         raise ValueError("inconsistent active draw counts")
     return result,hashlib.sha256(raw).hexdigest()
 
+
+def sampling_instruction_leads(assembly):
+    """Static operand leads, not actual access or permission to override."""
+    if not isinstance(assembly,str) or not 0<len(assembly.encode("utf-8"))<=2*1024*1024 or "\0" in assembly:
+        raise ValueError("invalid sampling assembly")
+    lines=[line.split("//",1)[0].strip() for line in assembly.splitlines()]
+    if not any(re.fullmatch(r"ps_[45]_0",line) for line in lines):
+        raise ValueError("expected SM4/5 pixel assembly")
+    pairs={};unresolved=0
+    for line in lines:
+        line=re.sub(r"^\d+:\s*","",line)
+        if not re.match(r"(?:sample|gather4|lod)(?:[_\s(]|$)",line):
+            continue
+        m=re.fullmatch(r"([a-z][a-z0-9_]*)(?:\([^()]*\))*\s+(.+)",line)
+        if not m:
+            unresolved+=1;continue
+        op=m[1].removesuffix("_indexable")
+        if op not in {"sample","sample_b","sample_d","sample_l","sample_c","sample_c_lz",
+                      "gather4","gather4_c","lod"}:
+            unresolved+=1;continue
+        args=[];start=0;stack=[];valid=True
+        for i,ch in enumerate(m[2]):
+            if ch in "([":
+                stack.append(ch)
+            elif ch in ")]":
+                if not stack or stack.pop()!=("(" if ch==")" else "["):
+                    valid=False;break
+            elif ch=="," and not stack:
+                args.append(m[2][start:i].strip());start=i+1
+        args.append(m[2][start:].strip())
+        if not valid or stack or len(args)<4:
+            unresolved+=1;continue
+        t=re.fullmatch(r"t(\d{1,3})(?:\.[xyzw]{1,4})?",args[2])
+        s=re.fullmatch(r"s(\d{1,2})",args[3])
+        if not t or not s or int(t[1])>=128 or int(s[1])>=16:
+            unresolved+=1;continue
+        key=(int(s[1]),int(t[1]),op)
+        pairs[key]=pairs.get(key,0)+1
+    return {"pairs":[{"sampler_slot":s,"texture_slot":t,"operation":op,"instructions":n}
+                     for (s,t,op),n in sorted(pairs.items())],
+            "unresolved_sampling_instructions":unresolved,
+            "actual_access_verified":False,"activation_allowed":False}
+
+def replay_sampling(report, sampling, source_sha):
+    if (not isinstance(report,dict) or report.get("schema")!=1 or
+        report.get("scope")!="private_active_pixel_and_static_vertex_candidates" or
+        report.get("private_original_disassembly") is not True or
+        not isinstance(report.get("matches"),list) or len(report["matches"])>256):
+        raise ValueError("invalid private active shader report")
+    if not isinstance(sampling,dict) or not re.fullmatch(r"[0-9a-f]{64}",str(sampling.get("sha256",""))) or not sampling.get("ordinal"):
+        raise ValueError("missing matched runtime geometry sampling")
+    sha=sampling["sha256"]
+    matches=[m for m in report["matches"] if isinstance(m,dict) and m.get("sha256")==sha]
+    if len(matches)!=1 or matches[0].get("status")!="ready":
+        raise ValueError("exact ready pixel shader absent or ambiguous")
+    assembly=matches[0].get("assembly")
+    leads=sampling_instruction_leads(assembly)
+    samplers={r["slot"]:r for r in sampling["samplers"]}
+    textures={r["slot"]:r for r in sampling["textures"]}
+    rows=[]
+    for pair in leads["pairs"]:
+        s=samplers.get(pair["sampler_slot"]);t=textures.get(pair["texture_slot"])
+        rows.append({**pair,"sampler":s,"texture":t,"both_descriptors_observed":s is not None and t is not None})
+    return {"schema":1,"scope":"archived_static_sampling_and_matched_geometry_binding_leads",
+            "source_report_sha256":source_sha,"shader_sha256_reported":sha,
+            "assembly_sha256":hashlib.sha256(assembly.encode("utf-8")).hexdigest(),
+            "geometry_ordinal":sampling["ordinal"],"pairs":rows,
+            "unresolved_sampling_instructions":leads["unresolved_sampling_instructions"],
+            "actual_access_verified":False,"material_identity_verified":False,
+            "exclusive_sampler_use_verified":False,"activation_allowed":False}
+
+def read_sampling_archive(path):
+    limit=32*1024*1024
+    with path.open("rb") as f:raw=f.read(limit+1)
+    if len(raw)>limit:raise ValueError("sampling report size limit")
+    if path.suffix.lower()!=".zip":
+        return json.loads(raw),hashlib.sha256(raw).hexdigest()
+    import io
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        files=[i for i in z.infolist() if not i.is_dir()]
+        if len(files)>32 or sum(i.file_size for i in files)>limit:
+            raise ValueError("sampling archive limits")
+        candidates=[]
+        for i in files:
+            if not i.filename.lower().endswith(".json"):continue
+            with z.open(i) as f:data=f.read(limit+1)
+            if len(data)>limit:raise ValueError("sampling member size limit")
+            obj=json.loads(data)
+            if isinstance(obj,dict) and obj.get("scope")=="private_active_pixel_and_static_vertex_candidates":
+                candidates.append((obj,hashlib.sha256(data).hexdigest()))
+    if len(candidates)!=1:raise ValueError("expected one private active shader report")
+    return candidates[0]
+
+
 def pixel_assembly_leads(assembly):
     # Declaration/operation leads only: not dataflow or RTV identity proof.
     lines=[s.split("//",1)[0].strip() for s in assembly.splitlines()]
@@ -569,6 +663,8 @@ def main():
     group=p.add_mutually_exclusive_group(required=True)
     group.add_argument("--fat",type=Path)
     group.add_argument("--dxbc",type=Path,nargs="+")
+    group.add_argument("--sampling-replay",type=Path,help="Existing private active shader JSON or ZIP; no game asset rescan")
+    p.add_argument("--sampling-runtime",type=Path,help="Matched runtime capture JSON for --sampling-replay")
     modes=p.add_mutually_exclusive_group()
     modes.add_argument("--publication-disassembly",action="store_true",help="Windows: private assembly of only the two confirmed publication PS")
     modes.add_argument("--native-msaa-disassembly",action="store_true",help="Windows: private assembly of the exact CI208 MSAA publication PS only")
@@ -579,6 +675,15 @@ def main():
                        help="Windows: PRIVATE disassembly of exact active pixel shaders and static camera-layout candidates")
     args=p.parse_args()
     try:
+        if args.sampling_replay:
+            if not args.sampling_runtime or any((args.publication_disassembly,args.native_msaa_disassembly,args.publication_map,args.migoto_map,args.native_temporal_disassembly,args.active_motion_audit)):
+                raise ValueError('sampling replay requires only --sampling-runtime')
+            from analyze_runtime_report import analyze_surface_probe
+            report,digest=read_sampling_archive(args.sampling_replay)
+            surface=analyze_surface_probe(args.sampling_runtime) or {}
+            print(json.dumps(replay_sampling(report,surface.get('geometry_sampling_lead'),digest),indent=2,allow_nan=False))
+            return
+        if args.sampling_runtime:raise ValueError('--sampling-runtime requires --sampling-replay')
         if args.active_motion_audit:
             active,source_sha=read_active_pixels(args.active_motion_audit)
             resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)
@@ -600,7 +705,8 @@ def main():
             return
         resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)
         print(json.dumps(publication_migoto_map(resources) if args.publication_map else correlate_migoto(resources) if args.migoto_map else inventory(resources),indent=2))
-    except (OSError,ValueError,struct.error) as e:
+    except (OSError,ValueError,struct.error,zipfile.BadZipFile) as e:
+        if args.sampling_replay:p.error('sampling replay failed: '+type(e).__name__)
         p.error(str(e))
 
 if __name__=="__main__":
