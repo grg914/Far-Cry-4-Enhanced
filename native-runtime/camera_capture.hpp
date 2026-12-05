@@ -56,6 +56,9 @@ class CameraCapture {
 public:
     void registerShader(ID3D11VertexShader*,CameraLayout,const Digest&) noexcept;
     bool matchesLiveCamera(ID3D11DeviceContext*) noexcept;
+    // 1 exact archived shader, 2 structural candidate only, 0 refused.
+    // Does not attest affine raster math or complete shader field use.
+    unsigned geometryCandidate(ID3D11DeviceContext*,char (&sha)[65]) noexcept;
     HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0,bool nativeExtent=false,UINT sampleStride=1,bool compareUploads=false) noexcept;
     // Map/Unmap callbacks must bracket the original API calls; non-owner
     // access invalidates a matching watch. Nothing uses this data for rendering.

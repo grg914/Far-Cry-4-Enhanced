@@ -717,7 +717,8 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
         txaaTraceBound=nullptr;txaaTraceMode=-1;
     }
     const bool nonempty=count!=0&&instances!=0;
-    if(nonempty&&nativeUploadEnabled&&captureChain()&&!contextConflict.load()&&cameraCapture.matchesLiveCamera(c)){
+    char uploadCandidate[65]{};
+    if(nonempty&&nativeUploadEnabled&&captureChain()&&!contextConflict.load()&&cameraCapture.geometryCandidate(c,uploadCandidate)){
         ComPtr<ID3D11Buffer> vb,pb;c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
         if(vb&&vb.Get()==pb.Get())nativeUploadMirror.watch(vb.Get());
     }
@@ -997,26 +998,37 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
        contextConflict.load()||c!=context.Get()||captureChain()!=geometryChain||
        !geometryReady||geometryFault||!elements||!instances||
        (combinedGeometry&&(!livePublication.ready()||geometryFrame.rejected())))return false;
-    // Exact archived position shader only. The external policy must still
-    // verify the pixel shader, main depth identity and writer/scene coverage.
-    if(!cameraCapture.matchesLiveCamera(c))return false;
-    if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){
-        geometryFrame.reject();return false;
-    }
+    // The wider reflected class is only an admission candidate. The host
+    // must separately approve exact VS/PS identities and their field use.
+    char vertexSha[65]{};
+    const auto vertexClass=cameraCapture.geometryCandidate(c,vertexSha);
+    if(!vertexClass)return false;
     auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.reject();return false;};
     ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11Buffer> vb,pb;ComPtr<ID3D11DepthStencilView> depth;
     c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
     c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
-    if(!vs||!ps||!vb||vb.Get()!=pb.Get()||!depth)return miss();
+    // Ignore shadow/off-size depth passes before starting the scene epoch.
+    if(!depth)return false;
+    D3D11_DEPTH_STENCIL_VIEW_DESC dv{};depth->GetDesc(&dv);
+    if(dv.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||dv.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||dv.Texture2D.MipSlice)return false;
+    ComPtr<ID3D11Resource> dr;depth->GetResource(dr.GetAddressOf());ComPtr<ID3D11Texture2D> dt;
+    if(!dr||FAILED(dr.As(&dt)))return false;
+    D3D11_TEXTURE2D_DESC dd{};dt->GetDesc(&dd);
+    if(dd.Width!=geometryWidth||dd.Height!=geometryHeight||dd.SampleDesc.Count!=1||dd.SampleDesc.Quality||dd.ArraySize!=1||dd.MipLevels!=1)return false;
+    if(!vs||!ps||!vb||vb.Get()!=pb.Get())return miss();
+    const auto psSha=pixelDigest(ps.Get());
+    if(!psSha[0])return miss();
+    if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return miss();
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
     if(bd.ByteWidth!=960||bd.Usage!=D3D11_USAGE_DYNAMIC||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||
        bd.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||bd.MiscFlags)return miss();
     if(combinedGeometry&&!geometryFrame.admit(depth.Get()))return false;
     FC4NativeGeometryDraw info{c,vb.Get(),vs.Get(),ps.Get(),depth.Get(),geometryWidth,geometryHeight,
         geometryInterval,commandOrdinal,kind,elements,instances,combinedGeometry?TRUE:FALSE,
-        {geometryFrame.jitter()[0],geometryFrame.jitter()[1]}};
+        {geometryFrame.jitter()[0],geometryFrame.jitter()[1]},vertexClass,{},{}};
+    std::memcpy(info.vertexSha256,vertexSha,65);std::memcpy(info.pixelSha256,psSha.data(),65);
     fc4native::NativeDrawSubmission<Draw> submit{original};
     bool consistent=false;const bool issued=submit.apply(geometryCallbacks,info,consistent);
     if(!consistent)geometryFault=true;

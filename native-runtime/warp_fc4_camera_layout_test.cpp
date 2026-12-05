@@ -106,6 +106,16 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);
     auto cameraStorage=std::make_unique<CameraCapture>();auto& camera=*cameraStorage;std::array<char,65> digest{};digest.fill('a');digest[64]=0;
     camera.registerShader(vs.Get(),layout,digest);if(FAILED(camera.arm()))return 5;
+    char candidateSha[65]{};
+    // Synthetic shader uses viewport/tail in position: must be refused.
+    if(camera.geometryCandidate(c.Get(),candidateSha)||candidateSha[0])return 53;
+    // Exercise metadata classification independently of shader arithmetic:
+    // the fixture supplies the dependency mask, not a real game attestation.
+    auto candidateLayout=layout;candidateLayout.positionDependencies.cb0Rows=rotRows;
+    auto candidateRegistry=std::make_unique<CameraCapture>();
+    candidateRegistry->registerShader(vs.Get(),candidateLayout,digest);
+    if(candidateRegistry->geometryCandidate(c.Get(),candidateSha)!=2||
+       std::memcmp(candidateSha,digest.data(),65)||candidateRegistry->matchesLiveCamera(c.Get()))return 54;
     // Five bound viewports without an RTV: raw constants remain useful.
     D3D11_VIEWPORT vps[]{vp,vp,{0,0,64,64,0,1},{0,0,256,144,.2f,.8f},vp};c->RSSetViewports(5,vps);
     camera.observe(c.Get(),1);c->RSSetViewports(0,nullptr);camera.observe(c.Get(),2);c->Flush();

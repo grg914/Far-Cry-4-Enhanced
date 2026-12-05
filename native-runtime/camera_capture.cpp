@@ -119,6 +119,27 @@ bool CameraCapture::matchesLiveCamera(ID3D11DeviceContext* c) noexcept {
     }
     return false;
 }
+unsigned CameraCapture::geometryCandidate(ID3D11DeviceContext* c,char (&sha)[65]) noexcept {
+    std::memset(sha,0,sizeof(sha));
+    if(!c)return 0;
+    ComPtr<ID3D11VertexShader> shader;c->VSGetShader(shader.GetAddressOf(),nullptr,nullptr);
+    if(!shader)return 0;
+    std::lock_guard<std::mutex> lock(mutex_);
+    constexpr auto rotRows=std::uint64_t(15)<<44;
+    constexpr auto allowed=rotRows|(std::uint64_t(1)<<6)|(std::uint64_t(1)<<8);
+    constexpr unsigned fields=(1u<<0)|(1u<<1)|(1u<<8)|(1u<<9)|(1u<<11);
+    for(const auto& e:registry_){
+        if(!e.shader)break;
+        if(e.shader.Get()!=shader.Get())continue;
+        const auto& l=e.layout;const auto& p=l.positionDependencies;
+        if(l.layoutKind!=1||l.slot||l.bytes!=928||(l.fullPresentMask&fields)!=fields||
+           !p.available||(p.cb0Rows&rotRows)!=rotRows||(p.cb0Rows&~allowed))return 0;
+        const bool exact=std::string_view(e.digest.data(),64)=="79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586"&&p.cb0Rows==allowed;
+        std::memcpy(sha,e.digest.data(),65);
+        return exact?1u:2u;
+    }
+    return 0;
+}
 HRESULT CameraCapture::arm(UINT width,UINT height,bool nativeExtent,UINT sampleStride,bool compareUploads) noexcept {
     if(everArmed_)return E_UNEXPECTED;
     if(!sampleStride||sampleStride>120||(!nativeExtent&&sampleStride!=1)||(width==0)!=(height==0)||width>16384||height>16384||(nativeExtent&&(!width||width<64||height<64)))return E_INVALIDARG;

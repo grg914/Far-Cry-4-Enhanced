@@ -78,9 +78,12 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     std::array<float,240> words{};UINT64 epoch{};
     if(read(c,source,words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch){invalidate();return E_INVALIDARG;}
     if(epoch==epoch_){
-        // Only exact same route and offset may reuse the prepared scratch.
-        if(!ready_||source_.Get()!=source||vertex_.Get()!=vs||pixel_.Get()!=ps||
-           depth_.Get()!=depth||width_!=w||height_!=h||jitter_.x!=jitter.x||jitter_.y!=jitter.y)return E_INVALIDARG;
+        // The patched bytes depend on source generation and jitter, not the
+        // shader object. Every new pair is still independently approved by
+        // the caller and checked against the actual binding by draw().
+        if(!ready_||source_.Get()!=source||depth_.Get()!=depth||width_!=w||height_!=h||
+           jitter_.x!=jitter.x||jitter_.y!=jitter.y)return E_INVALIDARG;
+        vertex_=vs;pixel_=ps;
     }else{
         const auto hr=prepare(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true);
         if(hr!=S_OK)return hr;

@@ -161,6 +161,14 @@ float4 ps(float4 p:SV_Position):SV_Target {
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     assert(apply({.25f,0},true)==E_INVALIDARG);
+    // A second independently approved PS consumes the same patched bytes.
+    // Reuse the upload generation without requiring an extra Map.
+    ComPtr<ID3D11PixelShader> otherPs;
+    assert(SUCCEEDED(d->CreatePixelShader(pcode->GetBufferPointer(),pcode->GetBufferSize(),nullptr,otherPs.GetAddressOf())));
+    c->PSSetShader(otherPs.Get(),nullptr,0);
+    clear();assert(linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),otherPs.Get(),dsv.Get(),w,h,{.375f,0},true,draw,c)==S_OK);pixels(true);
+    c->PSSetShader(ps.Get(),nullptr,0);
+    clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     mirror.invalidate(cb.Get());assert(apply({.375f,0},true)==E_INVALIDARG);
     clear();c->Draw(3,0);pixels(false);activeMirror=nullptr;
     c->ClearState();

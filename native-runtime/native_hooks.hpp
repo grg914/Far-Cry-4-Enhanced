@@ -195,6 +195,9 @@ struct FC4NativeGeometryDraw {
     UINT elements,instances;
     BOOL fixedJitter;
     float jitter[2];
+    // 1 archived VS, 2 structural candidate requiring independent approval.
+    UINT vertexClass;
+    char vertexSha256[65],pixelSha256[65];
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
 using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;
