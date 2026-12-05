@@ -1,0 +1,112 @@
+# Private compilation only. No game installation, launch, SDK download or upload.
+[CmdletBinding()]
+param(
+    [string]$NgxSdkRoot,
+    [string]$MinHookRoot,
+    [string]$StreamlineRoot,
+    [switch]$ConfirmPrivateLicense
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+if (-not $ConfirmPrivateLicense) { throw 'Review the NVIDIA/DLSS license and confirm authorized private use with -ConfirmPrivateLicense.' }
+if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Native Windows x64 PowerShell required.' }
+Get-Command git,cmake -ErrorAction Stop | Out-Null
+function Invoke-Checked {
+    param([string]$Exe, [string[]]$ArgList)
+    & $Exe @ArgList
+    if ($LASTEXITCODE -ne 0) { throw "$Exe failed ($LASTEXITCODE)." }
+}
+function Read-Git {
+    param([string]$Dir, [string[]]$ArgList)
+    $result = & git -C $Dir @ArgList
+    if ($LASTEXITCODE -ne 0) { throw "Git failed in $Dir." }
+    return ($result -join [Environment]::NewLine)
+}
+function Ordinary-Directory {
+    param([string]$Path)
+    $item = Get-Item -LiteralPath $Path
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Expected ordinary directory: $Path" }
+    return $item.FullName
+}
+function Ensure-Directory {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { New-Item -ItemType Directory -Path $Path | Out-Null }
+    return (Ordinary-Directory $Path)
+}
+function Check-Checkout {
+    param([string]$Dir, [string]$Pin)
+    if ((Read-Git $Dir @('rev-parse','HEAD')) -ne $Pin) { throw "Unexpected dependency revision: $Dir" }
+    if (Read-Git $Dir @('status','--porcelain','--untracked-files=all')) { throw "Dependency checkout has modifications: $Dir" }
+}
+function Pinned-PublicSource {
+    param([string]$Dir, [string]$Url, [string]$Pin, [switch]$HeadersOnly)
+    if (-not (Test-Path -LiteralPath $Dir)) {
+        New-Item -ItemType Directory -Path $Dir | Out-Null
+        Invoke-Checked git @('init',$Dir) | Out-Host
+        Invoke-Checked git @('-C',$Dir,'remote','add','origin',$Url) | Out-Host
+        if ($HeadersOnly) {
+            Invoke-Checked git @('-C',$Dir,'sparse-checkout','init','--cone') | Out-Host
+            Invoke-Checked git @('-C',$Dir,'sparse-checkout','set','include') | Out-Host
+            Invoke-Checked git @('-C',$Dir,'fetch','--depth','1','--filter=blob:none','origin',$Pin) | Out-Host
+        } else {
+            Invoke-Checked git @('-C',$Dir,'fetch','--depth','1','origin',$Pin) | Out-Host
+        }
+        Invoke-Checked git @('-C',$Dir,'checkout','--detach','FETCH_HEAD') | Out-Host
+    }
+    $Dir = Ordinary-Directory $Dir
+    Check-Checkout $Dir $Pin
+    return $Dir
+}
+$repo = Ordinary-Directory (Join-Path $PSScriptRoot '..')
+$commit = Read-Git $repo @('rev-parse','HEAD')
+if (Read-Git $repo @('status','--porcelain','--untracked-files=no')) { throw 'Tracked repository modifications: use a clean checkout.' }
+if (-not $NgxSdkRoot) {
+    $NgxSdkRoot = $env:FC4_NGX_SDK_ROOT
+    if (-not $NgxSdkRoot) {
+        $cache = Join-Path $env:LOCALAPPDATA 'FC4NgxProbe\build\CMakeCache.txt'
+        if (Test-Path -LiteralPath $cache -PathType Leaf) {
+            $match = Get-Content -LiteralPath $cache | Where-Object { $_ -match '^FC4_NGX_SDK_ROOT:PATH=' } | Select-Object -First 1
+            if ($match) { $NgxSdkRoot = $match.Substring('FC4_NGX_SDK_ROOT:PATH='.Length) }
+        }
+    }
+}
+if (-not $NgxSdkRoot) { throw 'Specify -NgxSdkRoot pointing to your existing authorized pinned SDK checkout.' }
+$NgxSdkRoot = Ordinary-Directory $NgxSdkRoot
+# Standalone CMake checks all eight actual SDK blob hashes. No SDK fetch.
+$work = Ensure-Directory (Join-Path $env:LOCALAPPDATA 'FC4NgxProxy')
+$deps = Ensure-Directory (Join-Path $work 'dependencies')
+$minPin = 'c3fcafdc10146beb5919319d0683e44e3c30d537'
+$slPin = '625db07d4bca5abc67d781c42af7e7fb0761f1b6'
+if ($MinHookRoot) {
+    $MinHookRoot = Ordinary-Directory $MinHookRoot
+    Check-Checkout $MinHookRoot $minPin
+} else {
+    $MinHookRoot = Pinned-PublicSource (Join-Path $deps 'minhook') 'https://github.com/TsudaKageyu/minhook.git' $minPin
+}
+if ($StreamlineRoot) {
+    $StreamlineRoot = Ordinary-Directory $StreamlineRoot
+    Check-Checkout $StreamlineRoot $slPin
+} else {
+    $StreamlineRoot = Pinned-PublicSource (Join-Path $deps 'streamline') 'https://github.com/NVIDIA-RTX/Streamline.git' $slPin -HeadersOnly
+}
+$build = Join-Path $work ('build-' + $commit.Substring(0,12) + '-' + [Guid]::NewGuid().ToString('N'))
+if (Test-Path -LiteralPath $build) { throw 'Build directory already exists.' }
+Invoke-Checked cmake @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
+    '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON','-DFC4_NGX_FRAME_BACKEND=ON','-DFC4_NGX_PRIVATE_PROXY=ON',
+    "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
+    "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
+Invoke-Checked cmake @('--build',$build,'--config','Release','--target','FC4PrivateNgxProxy','--parallel','4')
+$payload = Ordinary-Directory (Join-Path $build 'proxy\Release')
+$files = @()
+foreach ($name in @('d3d11.dll','FC4Enhanced.dll','FC4D3D11Bridge.dll')) {
+    $file = Get-Item -LiteralPath (Join-Path $payload $name)
+    if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -le 0) { throw "Invalid output: $name" }
+    $files += [ordered]@{ name=$name; bytes=$file.Length; sha256=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
+}
+$receipt = [ordered]@{ schema=1; scope='private compilation only'; source_commit=$commit;
+    minhook_commit=$minPin; streamline_headers_commit=$slPin; configuration='Release x64';
+    files=$files; compiled=$true; game_verified=$false; deployable=$false }
+$receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
+Write-Host "PRIVATE BUILD SUCCEEDED: $payload"
+Write-Host "Receipt: $(Join-Path $build 'private-build-receipt.json')"
+Write-Host 'No game installed or launched. Do not distribute these private binaries.'

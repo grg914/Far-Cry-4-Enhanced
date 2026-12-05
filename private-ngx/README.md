@@ -56,3 +56,13 @@ The real private proxy (not hosted WARP fixture) can freeze automatic trial conf
 ## Private resize fail-safe
 
 2026-12-05 — CI385 run 47495040513 completed 5/5 on fba41a6. Guard opt-in automatic private activation with the actual selected chain's legacy ResizeBuffers hook; refuse attachment if installation fails. Before any selected resize attempt (including failed/same-size), atomically suspend trial for the remainder of discovery; preserve original arguments/HRESULT, no SDK wait/stop/unload, no automatic restart. Owner may cancel pending frame and clear transient geometry/writer state; unexpected thread only latches, no resource manipulation. Also suspend on selected Present device removed/reset or mismatched/unreadable geometry extent. WARP policy fixture covers exact chain, unrelated resize, sticky latch and quiescent reset; not a live hook/game test. Legacy ResizeBuffers1/other implementation paths not intercepted, extent detection is post-Present; cannot undo earlier jitter or prove serialized ownership. Explicit owner detach remains required; private compilation/staging/game test, SR Quality and Reflex remain. No user diagnostic. New CI pending.
+
+## Build the private proxy locally (no game launch)
+
+After reviewing the pinned SDK license, run from the repository in native Windows x64 PowerShell:
+
+```powershell
+& .\private-ngx\build_private_proxy.ps1 -ConfirmPrivateLicense
+```
+
+If the earlier isolated probe's cache is missing, add `-NgxSdkRoot "<existing authorized SDK checkout>"`. Optional `-MinHookRoot` and `-StreamlineRoot` reuse clean pinned local checkouts without a fetch. Otherwise only public pinned dependencies are fetched. The script builds the private target outside the repository/game, reports the three project DLL hashes and a private-build receipt. It never installs or launches the game. A successful build does not make the output deployable. The script has not yet been executed on Windows in this batch.
