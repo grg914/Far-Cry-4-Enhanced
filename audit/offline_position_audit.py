@@ -1,0 +1,118 @@
+"""Analyze the exact previously archived camera shader without game or GPU.
+
+Private original assembly stays local; stdout contains only derived metadata.
+The archived shader digest is reported provenance, not independently rehashed
+DXBC. Static dependencies cannot establish the actual runtime raster projection.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import zipfile
+
+TARGET = "79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586"
+MAX_REPORT = 16 * 1024 * 1024
+MAX_ASSEMBLY = 1024 * 1024
+
+
+def read_report(path):
+    with path.open("rb") as f:
+        data = f.read(MAX_REPORT + 1)
+    if len(data) > MAX_REPORT:
+        raise ValueError("report size limit")
+    digest = hashlib.sha256(data).hexdigest()
+    if path.suffix.lower() != ".zip":
+        return json.loads(data), digest
+    import io
+    candidates = []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        entries = [i for i in z.infolist() if not i.is_dir()]
+        if len(entries) > 32 or sum(i.file_size for i in entries) > MAX_REPORT:
+            raise ValueError("archive limits")
+        for i in entries:
+            if not i.filename.lower().endswith(".json"):
+                continue
+            with z.open(i) as f:
+                raw = f.read(MAX_REPORT + 1)
+            if len(raw) > MAX_REPORT:
+                raise ValueError("member size limit")
+            obj = json.loads(raw)
+            if isinstance(obj, dict) and obj.get("scope") == "private_exact_temporal_disassembly":
+                candidates.append(obj)
+    if len(candidates) != 1:
+        raise ValueError("expected exactly one private exact temporal report")
+    return candidates[0], digest
+
+
+def select_camera(report):
+    if (not isinstance(report, dict) or report.get("schema") != 1
+            or report.get("scope") != "private_exact_temporal_disassembly"
+            or report.get("private_original_disassembly") is not True
+            or not isinstance(report.get("matches"), list)):
+        raise ValueError("unexpected private report format")
+    matches = [m for m in report["matches"] if isinstance(m, dict)
+               and m.get("sha256") == TARGET]
+    if len(matches) != 1:
+        raise ValueError("exact camera identity missing or ambiguous")
+    m = matches[0]
+    if m.get("role") != "camera" or m.get("stage") != "vertex" or m.get("status") != "ready":
+        raise ValueError("camera role/stage/status mismatch")
+    a = m.get("assembly")
+    if not isinstance(a, str):
+        raise ValueError("missing assembly")
+    raw = a.encode("utf-8")
+    if not 0 < len(raw) <= MAX_ASSEMBLY or b"\0" in raw:
+        raise ValueError("assembly limits")
+    return raw
+
+
+def validate_result(result):
+    if not isinstance(result, dict) or set(result) != {"available", "failure", "header_class", "cb0_rows"}:
+        raise ValueError("invalid analyzer schema")
+    a, f, h, rows = (result[k] for k in ("available", "failure", "header_class", "cb0_rows"))
+    if (type(a) is not bool or type(f) is not int or not 0 <= f <= 11
+            or type(h) is not int or not 0 <= h <= 4 or not isinstance(rows, list)
+            or any(type(i) is not int or not 0 <= i < 58 for i in rows)
+            or rows != sorted(set(rows)) or a != (f == 0)
+            or (not a and rows) or (a and h not in (1, 2))):
+        raise ValueError("inconsistent analyzer metadata")
+    return result
+
+
+def analyze(report, digest, analyzer):
+    raw = select_camera(report)
+    run = subprocess.run([str(Path(analyzer).resolve())], input=raw,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         timeout=20, check=True)
+    if len(run.stdout) > 4096:
+        raise ValueError("analyzer output limit")
+    result = validate_result(json.loads(run.stdout))
+    return {"schema": 1, "scope": "archived_static_position_dependency_only",
+            "source_report_sha256": digest, "shader_sha256_reported": TARGET,
+            "assembly_sha256": hashlib.sha256(raw).hexdigest(),
+            "position_dependencies": result,
+            "current_projection_rows_all_observed": result["available"] and
+            all(i in result["cb0_rows"] for i in range(44, 48)),
+            "actual_raster_projection_verified": False, "live_jitter_verified": False,
+            "activation_allowed": False}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("report", type=Path)
+    p.add_argument("--analyzer", required=True, type=Path)
+    args = p.parse_args()
+    try:
+        report, digest = read_report(args.report)
+        print(json.dumps(analyze(report, digest, args.analyzer), indent=2))
+    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
+        # Never echo private assembly or arbitrary exception text.
+        print("offline position audit failed: " + type(exc).__name__, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

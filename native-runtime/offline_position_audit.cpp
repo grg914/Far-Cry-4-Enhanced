@@ -1,0 +1,69 @@
+// Offline-only adapter around the SAME bounded parser used by camera_capture.cpp.
+// Input: private D3DDisassemble text on stdin. Output: derived metadata only.
+#include "position_dependencies.hpp"
+#include <iostream>
+#include <string>
+
+namespace {
+using namespace fc4native;
+constexpr std::size_t limit=1024*1024;
+PositionDependencies offline(std::string_view code) {
+    using namespace position_detail;
+    if(code.empty()||code.size()>limit)return {false,0,PositionFailure::limit};
+    unsigned position=32,found=0;
+    auto rest=code;
+    while(!rest.empty()){
+        auto nl=rest.find('\n');auto line=trim(rest.substr(0,nl));
+        if(nl==S::npos)rest={};else rest.remove_prefix(nl+1);
+        auto comment=line.find("//");if(comment!=S::npos)line=trim(line.substr(0,comment));
+        auto space=line.find_first_of(" \t");
+        if(line.substr(0,space)!="dcl_output_siv"||space==S::npos)continue;
+        auto args=trim(line.substr(space+1));auto comma=args.find(',');
+        if(comma==S::npos||trim(args.substr(comma+1))!="position")continue;
+        Reg reg{};
+        if(!parseReg(trim(args.substr(0,comma)),reg,true)||reg.kind!='o'||reg.mask!=15)
+            return {false,0,PositionFailure::signature};
+        position=reg.index;++found;
+    }
+    if(found!=1)return {false,0,PositionFailure::signature};
+    auto result=analyzePositionDependencies(code,position);
+    result.headerClass=headerClass(code);
+    return result;
+}
+int selfTest(){
+    const std::string sample="vs_4_0\n"
+        "dcl_output_siv o3.xyzw, position\n"
+        "dcl_constantbuffer CB4[192], dynamicIndexed\n"
+        "mov r0.x, v0.x\nmov r1.xyzw, cb4[r0.x + 2].xyzw\n"
+        "add o3.xyzw, r1.xyzw, cb0[44].xyzw\nret\n";
+    auto r=offline(sample);
+    if(!r.available||r.cb0Rows!=(std::uint64_t(1)<<44)||r.headerClass!=2)return 1;
+    if(offline("vs_4_0\nmov o0.xyzw, cb0[44]\nret\n").failure!=PositionFailure::signature)return 2;
+    if(offline("dcl_output_siv o0.xyzw, position\n"+sample).failure!=PositionFailure::signature)return 3;
+    if(offline("vs_4_0\ndcl_output_siv o0.xyz, position\nret\n").failure!=PositionFailure::signature)return 4;
+    if(offline(std::string(limit+1,' ')).failure!=PositionFailure::limit)return 5;
+    if(offline("vs_4_0\ndcl_output_siv o2.xyzw, position\nif_nz v0.x\nret\n").failure!=PositionFailure::opcode)return 6;
+    return 0;
+}
+}
+int main(int argc,char** argv){
+    if(argc==2&&std::string_view(argv[1])=="--self-test")return selfTest();
+    if(argc!=1)return 2;
+    std::string input;char chunk[4096];
+    while(std::cin.read(chunk,sizeof chunk)||std::cin.gcount()){
+        const auto n=static_cast<std::size_t>(std::cin.gcount());
+        if(n>limit-input.size())return 2;
+        input.append(chunk,n);
+    }
+    if(std::cin.bad()||!std::cin.eof())return 2;
+    const auto r=offline(input);
+    std::cout<<"{\"available\":"<<(r.available?"true":"false")
+             <<",\"failure\":"<<static_cast<unsigned>(r.failure)
+             <<",\"header_class\":"<<r.headerClass<<",\"cb0_rows\":[";
+    bool first=true;
+    for(unsigned i=0;i<58;++i)if(r.cb0Rows&(std::uint64_t(1)<<i)){
+        if(!first)std::cout<<',';first=false;std::cout<<i;
+    }
+    std::cout<<"]}\n";
+    return std::cout?0:2;
+}

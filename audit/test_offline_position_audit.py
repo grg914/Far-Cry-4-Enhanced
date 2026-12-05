@@ -1,0 +1,64 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+import offline_position_audit as audit
+
+
+class OfflinePositionAuditTests(unittest.TestCase):
+    def report(self):
+        return {"schema": 1, "scope": "private_exact_temporal_disassembly",
+                "private_original_disassembly": True, "matches": [
+                    {"sha256": audit.TARGET, "role": "camera", "stage": "vertex",
+                     "status": "ready", "assembly": "synthetic private text"}]}
+
+    def test_exact_identity(self):
+        r = self.report()
+        self.assertEqual(audit.select_camera(r), b"synthetic private text")
+        for key, value in (("sha256", "a"*64), ("stage", "pixel"), ("status", "failed"),
+                           ("assembly", "\0"), ("role", "other")):
+            r = self.report()
+            r["matches"][0][key] = value
+            with self.assertRaises(ValueError):
+                audit.select_camera(r)
+        r = self.report()
+        r["matches"].append(dict(r["matches"][0]))
+        with self.assertRaises(ValueError):
+            audit.select_camera(r)
+
+    def test_private_zip(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "private.zip"
+            with zipfile.ZipFile(p, "w") as z:
+                z.writestr("nested/static.json", json.dumps(self.report()))
+            report, digest = audit.read_report(p)
+            self.assertEqual(report, self.report())
+            self.assertEqual(len(digest), 64)
+            with zipfile.ZipFile(p, "a") as z:
+                z.writestr("another.json", json.dumps(self.report()))
+            with self.assertRaises(ValueError):
+                audit.read_report(p)
+
+    def test_metadata_only(self):
+        result = {"available": True, "failure": 0, "header_class": 2,
+                  "cb0_rows": [44, 45, 46, 47]}
+        with patch("offline_position_audit.subprocess.run") as run:
+            run.return_value.stdout = json.dumps(result).encode()
+            derived = audit.analyze(self.report(), "a"*64, "analyzer")
+        self.assertTrue(derived["current_projection_rows_all_observed"])
+        self.assertFalse(derived["actual_raster_projection_verified"])
+        self.assertFalse(derived["activation_allowed"])
+        self.assertNotIn("synthetic private text", json.dumps(derived))
+        for key, value in (("failure", 7), ("cb0_rows", [44, 44]), ("header_class", 0),
+                           ("available", 1), ("cb0_rows", [58])):
+            bad = dict(result, **{key: value})
+            with self.assertRaises(ValueError):
+                audit.validate_result(bad)
+        self.assertEqual(audit.validate_result({"available": False, "failure": 7,
+                         "header_class": 2, "cb0_rows": []})["failure"], 7)
+
+
+if __name__ == "__main__":
+    unittest.main()
