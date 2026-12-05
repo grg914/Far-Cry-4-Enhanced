@@ -1,6 +1,8 @@
 #include "d3d11_frame.hpp"
 #include "dunia_jitter_draw.hpp"
 #include "../native-runtime/native_upload_mirror.hpp"
+#include "../native-runtime/native_geometry_frame.hpp"
+#include "../native-runtime/pass_trace.hpp"
 #include <d3dcompiler.h>
 #include <cassert>
 #include <cstring>
@@ -183,6 +185,24 @@ float4 ps(float4 p:SV_Position):SV_Target {
     std::swap(multiple[0],multiple[1]);c->RSSetViewports(5,multiple);
     assert(apply({.375f,0},true,true)==E_INVALIDARG);
     c->RSSetViewports(1,&vp);
+    // Null-PS depth-only route: reflect the actual synthetic VS signature,
+    // keep the PS buffer untouched, and require actual enabled depth writes.
+    bool positionOnly=false;
+    assert(fc4native::reflectViewportIndexOutput(vcode->GetBufferPointer(),vcode->GetBufferSize(),&positionOnly)==fc4native::ViewportIndexOutput::absent&&positionOnly);
+    c->PSSetShader(nullptr,nullptr,0);c->OMSetRenderTargets(0,nullptr,dsv.Get());
+    auto depthApply=[&](bool proof){return linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),nullptr,dsv.Get(),w,h,{.375f,0},true,draw,c,true,proof);};
+    assert(depthApply(false)==E_INVALIDARG);
+    assert(depthApply(true)==E_INVALIDARG); // depth disabled
+    c->OMSetDepthStencilState(nullptr,0);
+    assert(fc4native::depthOnlyRasterState(c,dsv.Get()));
+    c->OMSetRenderTargets(1,&out,dsv.Get());assert(depthApply(true)==E_INVALIDARG);
+    c->OMSetRenderTargets(0,nullptr,dsv.Get());
+    c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    assert(depthApply(true)==S_OK);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+    c->OMSetDepthStencilState(depthState.Get(),0);c->OMSetRenderTargets(1,&out,dsv.Get());c->PSSetShader(ps.Get(),nullptr,0);
+    clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     // Two live buffer generations may be drawn in reverse upload order.
     ComPtr<ID3D11Buffer> second;
     assert(SUCCEEDED(d->CreateBuffer(&bd,&init,second.GetAddressOf())));

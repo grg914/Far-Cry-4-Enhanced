@@ -202,6 +202,9 @@ struct FC4NativeGeometryDraw {
     // Bound VS identity reflected with no viewport-array-index output.
     // Only usable while HS/DS/GS are absent; rebuild all private DLLs together.
     BOOL viewportZeroVerified{};
+    // Private trial only: exact reflected position-only VS and actual
+    // null-PS depth-only state. No motion producer is implied.
+    BOOL depthOnlyVerified{};
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
 using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;

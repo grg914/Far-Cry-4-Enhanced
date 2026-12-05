@@ -1,6 +1,7 @@
 #include "dunia_jitter_draw.hpp"
 #ifdef _WIN32
 #include <cstring>
+#include "../native-runtime/native_geometry_frame.hpp"
 namespace fc4 {
 HRESULT DuniaJitterDraw::initialize(ID3D11DeviceContext* c,UINT bytes) noexcept {
     if(context_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||bytes<928||bytes>65536||bytes%16)return E_INVALIDARG;
@@ -19,7 +20,7 @@ void DuniaJitterDraw::invalidate() noexcept {
 HRESULT DuniaJitterDraw::prepare(ID3D11Buffer* source,const float* words,UINT bytes,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,
     UINT w,UINT h,UINT64 epoch,sl::float2 jitter,bool verified) noexcept {
-    if(!context_||owner_!=GetCurrentThreadId())return E_INVALIDARG;
+    if(!context_||owner_!=GetCurrentThreadId()||!ps)return E_INVALIDARG;
     if(!epoch||epoch<=explicitHighWater_||epoch<=epoch_){invalidate();return E_INVALIDARG;}
     const auto hr=prepareCurrent(source,words,bytes,vs,ps,depth,w,h,epoch,jitter,verified);
     if(hr==S_OK)explicitHighWater_=epoch;
@@ -30,7 +31,7 @@ HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,
     UINT w,UINT h,UINT64 epoch,sl::float2 jitter,bool verified) noexcept {
     if(!context_||owner_!=GetCurrentThreadId())return E_INVALIDARG;
     invalidate();
-    if(!verified||!source||!words||!vs||!ps||!depth||bytes!=bytes_||!epoch||
+    if(!verified||!source||!words||!vs||!depth||bytes!=bytes_||!epoch||
        source==scratch_.Get())return E_INVALIDARG;
     D3D11_BUFFER_DESC bd{};source->GetDesc(&bd);
     ComPtr<ID3D11Device> sourceDevice,device;source->GetDevice(sourceDevice.GetAddressOf());context_->GetDevice(device.GetAddressOf());
@@ -54,7 +55,7 @@ HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,
     source_=source;vertex_=vs;pixel_=ps;depth_=depth;width_=w;height_=h;epoch_=epoch;jitter_=jitter;ready_=true;
     return S_OK;
 }
-HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified) noexcept {
+HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified) noexcept {
     if(!ready_||owner_!=GetCurrentThreadId()||epoch!=epoch_||!submit)return E_INVALIDARG;
     auto* c=context_.Get();
     ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
@@ -64,6 +65,8 @@ HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* 
     ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
     ComPtr<ID3D11Predicate> pred;BOOL predValue{};c->GetPredication(pred.GetAddressOf(),&predValue);
     if(vs.Get()!=vertex_.Get()||ps.Get()!=pixel_.Get()||depth.Get()!=depth_.Get()||hs||ds||gs||pred)return E_INVALIDARG;
+    if(!ps&&(!depthOnlyVerified||!viewportZeroVerified||!fc4native::depthOnlyRasterState(c,depth.Get())))return E_INVALIDARG;
+    if(ps&&depthOnlyVerified)return E_INVALIDARG;
     UINT n=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     c->RSGetViewports(&n,vp);
@@ -79,18 +82,22 @@ HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* 
         if(!full&&(!i||!empty))return E_INVALIDARG;
     }
     ComPtr<ID3D11Buffer> vb,pb;UINT vf{},vc{},pf{},pc{};
-    c->VSGetConstantBuffers1(0,1,vb.GetAddressOf(),&vf,&vc);c->PSGetConstantBuffers1(0,1,pb.GetAddressOf(),&pf,&pc);
-    if(vb.Get()!=source_.Get()||pb.Get()!=source_.Get()||vf||pf||vc<bytes_/16||pc<bytes_/16)return E_INVALIDARG;
-    auto* scratch=scratch_.Get();c->VSSetConstantBuffers(0,1,&scratch);c->PSSetConstantBuffers(0,1,&scratch);
+    c->VSGetConstantBuffers1(0,1,vb.GetAddressOf(),&vf,&vc);
+    if(ps)c->PSGetConstantBuffers1(0,1,pb.GetAddressOf(),&pf,&pc);
+    if(vb.Get()!=source_.Get()||vf||vc<bytes_/16||(ps&&(pb.Get()!=source_.Get()||pf||pc<bytes_/16)))return E_INVALIDARG;
+    auto* scratch=scratch_.Get();c->VSSetConstantBuffers(0,1,&scratch);
+    if(ps)c->PSSetConstantBuffers(0,1,&scratch);
     submit(user);
     auto* original=source_.Get();
-    c->VSSetConstantBuffers1(0,1,&original,&vf,&vc);c->PSSetConstantBuffers1(0,1,&original,&pf,&pc);
+    c->VSSetConstantBuffers1(0,1,&original,&vf,&vc);
+    if(ps)c->PSSetConstantBuffers1(0,1,&original,&pf,&pc);
     return S_OK;
 }
 HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,ID3D11Buffer* source,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,UINT w,UINT h,
-    sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified) noexcept {
-    if(!context_||owner_!=GetCurrentThreadId()||!c||!read||!source||!vs||!ps||!depth||
+    sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified) noexcept {
+    if(!context_||owner_!=GetCurrentThreadId()||!c||!read||!source||!vs||!depth||
+       (!ps&&(!depthOnlyVerified||!viewportZeroVerified))||(ps&&depthOnlyVerified)||
        !verified||bytes_!=960||!submit)return E_INVALIDARG;
     ComPtr<IUnknown> actual,expected;
     if(FAILED(c->QueryInterface(IID_PPV_ARGS(actual.GetAddressOf())))||
@@ -110,7 +117,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
         const auto hr=prepareCurrent(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true);
         if(hr!=S_OK)return hr;
     }
-    return draw(epoch,submit,user,viewportZeroVerified);
+    return draw(epoch,submit,user,viewportZeroVerified,depthOnlyVerified);
 }
 HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDraw* info,
     FC4NativeGeometrySubmit submit,void* submitUser) noexcept {
@@ -121,7 +128,7 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
     if(binding->policy(binding->user,info,&offset)!=S_OK)return S_FALSE;
     if(info->fixedJitter&&(offset.x!=info->jitter[0]||offset.y!=info->jitter[1]))return E_INVALIDARG;
     return binding->draw->drawFromUpload(info->context,binding->read,info->source,info->vertex,
-        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE);
+        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE);
 }
 }
 #endif

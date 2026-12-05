@@ -1235,9 +1235,15 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     ComPtr<ID3D11Buffer> vb,pb;
     c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
-    if(!vs||!ps||!vb||vb.Get()!=pb.Get())return miss();
+    if(!vs||!vb)return miss();
+    const auto reflected=blitVertices.lookup(vs.Get());
+    const bool exactReflection=std::memcmp(reflected.sha.data(),vertexSha,65)==0;
+    const bool viewportZero=exactReflection&&reflected.viewportIndex==fc4native::ViewportIndexOutput::absent;
+    const bool depthOnly=!ps&&combinedGeometry&&publicationActivationSink&&viewportZero&&
+        reflected.positionOnly&&fc4native::depthOnlyRasterState(c,depth.Get());
+    if(!depthOnly&&(!ps||vb.Get()!=pb.Get()))return miss();
     const auto psSha=pixelDigest(ps.Get());
-    if(!psSha[0])return miss();
+    if(!depthOnly&&!psSha[0])return miss();
     if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return false;
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
     if(bd.ByteWidth!=960||bd.Usage!=D3D11_USAGE_DYNAMIC||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||
@@ -1246,9 +1252,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         geometryInterval,commandOrdinal,kind,elements,instances,combinedGeometry?TRUE:FALSE,
         {geometryFrame.jitter()[0],geometryFrame.jitter()[1]},vertexClass,{},{}};
     std::memcpy(info.vertexSha256,vertexSha,65);std::memcpy(info.pixelSha256,psSha.data(),65);
-    const auto reflected=blitVertices.lookup(vs.Get());
-    info.viewportZeroVerified=reflected.viewportIndex==fc4native::ViewportIndexOutput::absent&&
-        std::memcmp(reflected.sha.data(),vertexSha,65)==0;
+    info.viewportZeroVerified=viewportZero;
+    info.depthOnlyVerified=depthOnly;
     fc4native::NativeDrawSubmission<Draw> submit{original};
     bool consistent=false;const bool issued=submit.apply(geometryCallbacks,info,consistent);
     if(!consistent)geometryFault=true;
@@ -1263,8 +1268,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 // shader layout and synchronous jitter submission. Acquire
                 // unmodified CPU camera bytes after the draw restored b0,
                 // on the same committed depth, not an earlier auxiliary pass.
-                if(!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCamera())
-                    liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal);
+                if(!depthOnly&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCamera())
+                    liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,viewportZero);
             }
         }else geometryFrame.uncovered(depth.Get());
     }

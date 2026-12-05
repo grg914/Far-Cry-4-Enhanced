@@ -81,7 +81,7 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
     context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;liveUploadRead_=uploadRead;liveMotionRead_=motionRead;state_=1;
     return S_OK;
 }
-void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal) noexcept {
+void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal,bool viewportZeroVerified) noexcept {
     if(!wantsLiveCamera()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!ordinal)return;
     ++liveCameraInspections_;
     if(!exactShader||!unpredicated())return;
@@ -92,7 +92,7 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     UINT count=16;D3D11_VIEWPORT vp[16]{};c->RSGetViewports(&count,vp);
     if(!count||count>16)return;
     bool full=false;
-    for(UINT i=0;i<count;++i){
+    for(UINT i=0;i<(viewportZeroVerified?1u:count);++i){
         const auto& v=vp[i];
         const bool same=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==width_&&v.Height==height_&&v.MinDepth==0&&v.MaxDepth==1;
         const bool empty=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==0&&v.Height==0&&v.MinDepth==0&&v.MaxDepth==0;

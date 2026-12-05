@@ -66,6 +66,36 @@ inline Microsoft::WRL::ComPtr<IUnknown> archivedMotionTarget(const FC4NativeGeom
     if(FAILED(tex.As(&dx))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)||FAILED(tex.As(&id)))return {};
     return id;
 }
+// Narrow private depth-only candidate: a separately reflected position-only
+// VS, no PS/RTV/UAV/stream-output, and actual enabled depth writes. This is
+// not a whole-scene or object-motion attestation. Never change OM state.
+inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||!expected)return false;
+    ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    if(ps)return false;
+    ComPtr<ID3D11DepthStencilView> depth;
+    ID3D11RenderTargetView* rt[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+    c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,rt,depth.GetAddressOf());
+    bool clean=depth.Get()==expected;
+    for(auto* v:rt)if(v){clean=false;v->Release();}
+    if(!clean)return false;
+    D3D11_DEPTH_STENCIL_VIEW_DESC vd{};depth->GetDesc(&vd);
+    if(vd.Flags&D3D11_DSV_READ_ONLY_DEPTH)return false;
+    ComPtr<ID3D11DepthStencilState> ds;UINT ref{};c->OMGetDepthStencilState(ds.GetAddressOf(),&ref);
+    if(ds){D3D11_DEPTH_STENCIL_DESC d{};ds->GetDesc(&d);
+        if(!d.DepthEnable||d.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ALL||d.StencilEnable)return false;}
+    ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+    for(auto* b:so)if(b){clean=false;b->Release();}
+    if(!clean)return false;
+    ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
+    if(!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return false;
+    const UINT n=device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
+    ID3D11UnorderedAccessView* uav[D3D11_1_UAV_SLOT_COUNT]{};
+    c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,n,uav);
+    for(UINT i=0;i<n;++i)if(uav[i]){clean=false;uav[i]->Release();}
+    return clean;
+}
 // Archived descriptor-only color lead, not established shader semantics.
 inline constexpr std::string_view archivedFp16Writer="d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c";
 inline bool archivedSceneWriterCandidate(const FC4NativeSceneWriter& writer) noexcept {

@@ -31,13 +31,13 @@ public:
     // Exact source binding/viewport/shaders/depth checked again. Callback
     // submits exactly one geometry draw, no state changes or reentrancy.
     // S_OK means draw submitted with scratch constants; failure means no draw.
-    HRESULT draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified=false) noexcept;
+    HRESULT draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified=false,bool depthOnlyVerified=false) noexcept;
     // Direct adapter for FC4ReadNativeUploadCandidate. The caller must
     // independently establish complete writer, shader and geometry coverage.
     using UploadRead=HRESULT (WINAPI*)(ID3D11DeviceContext*,ID3D11Buffer*,float*,UINT,UINT64*) noexcept;
     HRESULT drawFromUpload(ID3D11DeviceContext*,UploadRead,ID3D11Buffer*,
         ID3D11VertexShader*,ID3D11PixelShader*,ID3D11DepthStencilView*,UINT,UINT,
-        sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*,bool viewportZeroVerified=false) noexcept;
+        sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*,bool viewportZeroVerified=false,bool depthOnlyVerified=false) noexcept;
     void invalidate() noexcept;
 };
 // Host-owned policy must independently certify the exact draw and its
