@@ -469,6 +469,71 @@ extern "C" HRESULT WINAPI FC4SlCancelHandoff(FC4SlHandle* h) noexcept {
     return h->executor->cancelHandoff(*h->session)?S_OK:E_FAIL;
 }
 namespace {
+bool validNativeDlaaBinding(const FC4SlNativeDlaaBinding* b) noexcept {
+    return b&&owner(b->handle)&&b->handle->session&&
+        b->handle->session->phase()==fc4::Phase::prepared&&
+        b->handle->session->nativeResolutionMode()&&b->primary&&
+        b->primary==b->handle->presentationIdentity.Get()&&
+        b->output&&b->reconstructed&&b->frameEvidence;
+}
+}
+extern "C" void WINAPI FC4SlNativeDlaaCancel(void* user) noexcept {
+    auto* b=static_cast<FC4SlNativeDlaaBinding*>(user);
+    if(!b||!owner(b->handle)||!b->pendingInterval)return;
+    b->pendingInterval=0;
+    FC4SlCancelHandoff(b->handle);
+}
+extern "C" HRESULT WINAPI FC4SlNativeDlaaCapture(void* user,ID3D11DeviceContext* ctx,UINT64 interval,
+    ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion) noexcept {
+    auto* b=static_cast<FC4SlNativeDlaaBinding*>(user);
+    if(!validNativeDlaaBinding(b)||!ctx||!depth||!motion||!interval||
+       interval<=b->lastInterval||interval>UINT64(UINT(-1))-b->frameBase||b->pendingInterval)
+        return E_INVALIDARG;
+    b->lastInterval=interval;
+    // Avoid evaluating an output that cannot be published.
+    ComPtr<ID3D11Resource> resource;ComPtr<IUnknown> actual,expected;
+    b->reconstructed->GetResource(resource.GetAddressOf());
+    if(!resource||FAILED(resource.As(&actual))||
+       FAILED(b->output->QueryInterface(IID_PPV_ARGS(expected.GetAddressOf())))||actual.Get()!=expected.Get())
+        return E_INVALIDARG;
+    const auto hr=FC4SlCaptureDuniaDepthMotion(b->handle,ctx,b->frameBase+static_cast<UINT>(interval),depth,motion,TRUE,TRUE);
+    if(hr==S_OK)b->pendingInterval=interval;
+    return hr;
+}
+extern "C" HRESULT WINAPI FC4SlNativeDlaaCompose(void* user,ID3D11DeviceContext* ctx,UINT64 interval,
+    ID3D11ShaderResourceView* scene,ID3D11RenderTargetView* color,ID3D11RenderTargetView* luma) noexcept {
+    auto* b=static_cast<FC4SlNativeDlaaBinding*>(user);
+    if(!b||!owner(b->handle))return E_INVALIDARG;
+    auto reject=[&](HRESULT hr){FC4SlNativeDlaaCancel(b);return hr;};
+    if(!validNativeDlaaBinding(b)||!ctx||!scene||!color||!luma||!interval||
+       b->pendingInterval!=interval||interval!=b->lastInterval||
+       interval>UINT64(UINT(-1))-b->frameBase)return reject(E_INVALIDARG);
+    const UINT index=b->frameBase+static_cast<UINT>(interval);
+    FC4SlNativeDlaaFrame f{};
+    if(b->frameEvidence(b->user,ctx,index,&f)!=S_OK)return reject(E_FAIL);
+    if(f.input.index!=index||!f.evidence.frame||f.evidence.frame->frame!=index||
+       !f.evidence.frame->nativeResolution||!f.input.semanticsVerified||
+       !f.input.resolutionSeparated||!f.input.hudSeparate||!f.input.safeBoundary||
+       !f.route.routeVerified||!f.route.geometryVerified||!f.route.sameColorEncoding||
+       !f.route.auxiliaryInputsVerified||f.route.preserveNativeMsaaVerified)
+        return reject(E_INVALIDARG);
+    ComPtr<ID3D11PixelShader> producer;
+    ctx->PSGetShader(producer.GetAddressOf(),nullptr,nullptr);
+    if(!producer)return reject(E_INVALIDARG);
+    f.input.output=b->output;
+    f.route.producer=producer.Get();f.route.reconstructed=b->reconstructed;
+    f.route.colorRtv=color;f.route.luminanceRtv=luma;
+    f.route.vertexCount=4;f.route.startVertex=0;
+    auto hr=FC4SlStageDuniaSplitPostFx(b->handle,ctx,&f.input,scene,&f.evidence,producer.Get(),TRUE);
+    if(hr!=S_OK)return reject(hr);
+    // Same synchronous callback, no intervening game draw. Publisher rechecks
+    // actual source, viewport, output state, shader and attachments.
+    hr=FC4SlPublishPostFx(b->handle,ctx,index,&f.route,TRUE,TRUE);
+    if(hr!=S_OK)return reject(hr);
+    b->pendingInterval=0;
+    return S_OK;
+}
+namespace {
 bool reflexOwner(FC4SlHandle* h) noexcept {
     return owner(h)&&h->session&&(h->session->phase()==fc4::Phase::presentation_bound||h->session->phase()==fc4::Phase::prepared);
 }

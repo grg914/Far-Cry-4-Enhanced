@@ -183,6 +183,35 @@ struct FC4SlPostFxRoute {
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlPublishPostFx(FC4SlHandle*,ID3D11DeviceContext*,UINT frame,
     const FC4SlPostFxRoute*,BOOL nativeSceneUnchanged,BOOL beforeHud) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlCancelHandoff(FC4SlHandle*) noexcept;
+// Render-owner binding for FC4NativeDlaaCallbacks (same callback ABI).
+// Host owns this storage, prepared handle, selected chain, private output
+// and its SRV until detachment. Initialize counters to zero; choose frameBase
+// so the resulting SDK frame indices never repeat in this session.
+// Provider fills per-frame evidence without rendering or changing state;
+// pointed-to data stays valid until compose returns. No inferred semantics.
+struct FC4SlNativeDlaaFrame {
+    FC4SlFrameInput input{};
+    FC4SlDuniaEvidence evidence{};
+    FC4SlPostFxRoute route{};
+};
+struct FC4SlNativeDlaaBinding {
+    FC4SlHandle* handle{};
+    IDXGISwapChain* primary{};
+    ID3D11Texture2D* output{};
+    ID3D11ShaderResourceView* reconstructed{};
+    void* user{};
+    HRESULT (WINAPI* frameEvidence)(void*,ID3D11DeviceContext*,UINT,FC4SlNativeDlaaFrame*) noexcept{};
+    UINT frameBase{};
+    UINT64 lastInterval{},pendingInterval{};
+};
+// Install together using FC4SetNativeDlaaRoute. Detach before resize, mode
+// transition, shutdown, releasing resources or binding. Host still supplies
+// the real temporal contract and prepared session.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlNativeDlaaCapture(void*,ID3D11DeviceContext*,UINT64,
+    ID3D11UnorderedAccessView*,ID3D11ShaderResourceView*) noexcept;
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlNativeDlaaCompose(void*,ID3D11DeviceContext*,UINT64,
+    ID3D11ShaderResourceView*,ID3D11RenderTargetView*,ID3D11RenderTargetView*) noexcept;
+extern "C" FC4_SL_API void WINAPI FC4SlNativeDlaaCancel(void*) noexcept;
 // Explicit main-chain lifecycle notification. Call on the owner before frame
 // evaluation and before the selected chain's Present (frameEnding=TRUE).
 // Pass only the verified primary chain, never secondary/probe Presents.

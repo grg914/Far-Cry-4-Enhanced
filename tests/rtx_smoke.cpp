@@ -338,7 +338,13 @@ int wmain(int argc,wchar_t** argv){
     if(argc==2&&std::wcscmp(argv[1],L"--check-postfx-api")==0){
         if(FC4SlStageDuniaPostFx(nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,FALSE)!=E_INVALIDARG||
            FC4SlPublishPostFx(nullptr,nullptr,0,nullptr,FALSE,FALSE)!=E_INVALIDARG||
-           FC4SlCheckPresentation(nullptr,nullptr,FALSE)!=E_INVALIDARG)return 35;
+           FC4SlCheckPresentation(nullptr,nullptr,FALSE)!=E_INVALIDARG||
+           FC4SlNativeDlaaCapture(nullptr,nullptr,1,nullptr,nullptr)!=E_INVALIDARG||
+           FC4SlNativeDlaaCompose(nullptr,nullptr,1,nullptr,nullptr,nullptr)!=E_INVALIDARG)return 35;
+        FC4SlNativeDlaaBinding empty{};
+        if(FC4SlNativeDlaaCapture(&empty,nullptr,1,nullptr,nullptr)!=E_INVALIDARG||
+           FC4SlNativeDlaaCompose(&empty,nullptr,1,nullptr,nullptr,nullptr)!=E_INVALIDARG)return 35;
+        FC4SlNativeDlaaCancel(nullptr);FC4SlNativeDlaaCancel(&empty);
         std::puts("PASS: deferred post-FX ABI exports and null-handle rejection");
         return 0;
     }
