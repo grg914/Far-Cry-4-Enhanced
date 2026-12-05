@@ -62,6 +62,12 @@ extern "C" FC4_API BOOL WINAPI FC4Start(ID3D11Device*, ID3D11DeviceContext*, FC4
 extern "C" FC4_API BOOL WINAPI FC4StartPresentationOnly(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*) noexcept;
 // Same quiescent render thread; on failure retain module and retry. Do not unload.
 extern "C" FC4_API BOOL WINAPI FC4Stop() noexcept;
+// Host-synchronized one-time pre-presentation transfer, retaining shader
+// registries. The callback transfers SDK ownership; failure changes neither
+// native owner nor the bridge owner. No graphics calls during this operation.
+using FC4NativeOwnerTransfer=HRESULT (WINAPI*)(void*,DWORD,BOOL) noexcept;
+extern "C" FC4_API HRESULT WINAPI FC4TransferPrePresentationOwner(
+    DWORD target,BOOL quiescent,FC4NativeOwnerTransfer,void* user) noexcept;
 // Live preference on an already attached, Present-observed host. Either UI
 // or render thread may request; only the selected render thread applies it.
 // No game menu injection, persistence, HDR support or latency measurement.

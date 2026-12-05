@@ -1,6 +1,8 @@
 #include "bootstrap.hpp"
 #include <wrl/client.h>
 #include <cstring>
+#include <thread>
+#include <future>
 using Microsoft::WRL::ComPtr;
 struct FC4SlHandle {unsigned calls{},fail{};ID3D11Device* device{};FC4EarlyDlaaInstaller installer{};bool attached{};};
 static HRESULT WINAPI start(FC4SlHandle* h,UINT mode,BOOL,const char* id,const char* version,BOOL before) noexcept {
@@ -137,6 +139,57 @@ static int selectedDlaa(HWND w,bool fail){
     chain.Reset();c.Reset();d.Reset();probe.Reset();factory.Reset();adapter.Reset();dx.Reset();
     return FC4BridgeClearEarlyStartup(TRUE)==S_OK?0:42;
 }
+static HRESULT WINAPI transferReject(FC4SlHandle*,DWORD,BOOL) noexcept {return E_FAIL;}
+static HRESULT WINAPI transferAccept(FC4SlHandle* h,DWORD target,BOOL quiet) noexcept {
+    return h&&h->calls==2&&target!=GetCurrentThreadId()&&quiet?S_OK:E_INVALIDARG;
+}
+static int selectedTransfer(){
+    FC4SlHandle h{};
+    FC4EarlyStartupApi api{start,device,presentation};
+    FC4EarlyDlaaApi dlaa{attachDlaa,detachDlaa,nullptr,provide,TRUE,10};
+    if(FC4BridgeStartSelectedDlaa(&h,&api,&dlaa,"e86ff07d-5c71-4016-9195-54c21d097336","fixture")!=S_OK)return 51;
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
+    if(FC4BridgeCreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,
+        d.GetAddressOf(),nullptr,c.GetAddressOf())!=S_OK||FC4BridgeBindSelectedDevice(d.Get(),TRUE)!=S_OK)return 52;
+    std::promise<DWORD> id;auto target=id.get_future();
+    std::promise<bool> go;auto ready=go.get_future();
+    int workerResult=0;
+    std::thread worker([&]{
+        id.set_value(GetCurrentThreadId());
+        if(!ready.get())return;
+        if(!status(FC4EarlyDeviceBound,S_OK)||FC4BridgeTransferEarlyOwner(transferAccept,GetCurrentThreadId(),TRUE)!=E_INVALIDARG){
+            workerResult=53;return;
+        }
+        // A real WARP swapchain is created on the new owner; do not use a
+        // window owned by the waiting startup thread.
+        HWND w=CreateWindowExW(0,L"STATIC",L"FC4 transferred owner",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
+            0,0,160,160,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(!w){workerResult=54;return;}
+        auto finish=[&]()->int{
+            ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory> factory;
+            if(FAILED(d.As(&dx))||FAILED(dx->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf()))))return 55;
+            DXGI_SWAP_CHAIN_DESC desc{};desc.BufferDesc.Width=128;desc.BufferDesc.Height=72;
+            desc.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;
+            desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=1;desc.OutputWindow=w;desc.Windowed=TRUE;
+            ComPtr<IDXGISwapChain> chain;
+            if(FAILED(factory->CreateSwapChain(d.Get(),&desc,chain.GetAddressOf())))return 56;
+            if(FC4BridgeBindEarlyPresentation(chain.GetAddressOf(),TRUE)!=S_OK||!h.attached||h.calls!=4)return 57;
+            // No GPU submissions in this fixture after creation. Detach on
+            // the new owner before releasing the owning chain.
+            if(FC4BridgeStopSelectedDlaa(TRUE)!=S_OK||h.attached||h.calls!=5)return 58;
+            return FC4BridgeClearEarlyStartup(TRUE)==S_OK?0:59;
+        };
+        workerResult=finish();DestroyWindow(w);
+    });
+    const DWORD tid=target.get();
+    bool valid=FC4BridgeTransferEarlyOwner(transferAccept,tid,FALSE)==E_INVALIDARG&&
+        FC4BridgeTransferEarlyOwner(transferReject,tid,TRUE)==E_FAIL&&status(FC4EarlyDeviceBound,S_OK);
+    bool transferred=valid&&FC4BridgeTransferEarlyOwner(transferAccept,tid,TRUE)==S_OK;
+    if(transferred){FC4EarlyStatus s{};valid=FC4BridgeReadEarlyStatus(&s)==E_INVALIDARG&&FC4BridgeStopSelectedDlaa(TRUE)==E_INVALIDARG;}
+    go.set_value(transferred);worker.join();
+    if(!transferred){FC4BridgeStopSelectedDlaa(TRUE);FC4BridgeClearEarlyStartup(TRUE);return 60;}
+    return valid?workerResult:61;
+}
 int main(){
     HWND w=CreateWindowExW(0,L"STATIC",L"FC4 early startup",WS_OVERLAPPEDWINDOW|WS_VISIBLE,
         0,0,160,160,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -145,6 +198,7 @@ int main(){
     auto rc=split(w);
     if(!rc)rc=selectedDlaa(w,false);
     if(!rc)rc=selectedDlaa(w,true);
+    if(!rc)rc=selectedTransfer();
     DestroyWindow(w);
     if(rc)return rc;
     if(const auto failed=nativeFailure())return failed;

@@ -83,6 +83,7 @@ ComPtr<IDXGISwapChain> pendingChain;
 UINT pendingPresents{},chainChanges{};
 std::atomic<IDXGISwapChain*> selectedChain{nullptr};
 DWORD owner{};
+bool prePresentationTransferred{};
 bool captureThread() noexcept {
     return GetCurrentThreadId()==(discoverRender.load()?renderOwner.load():owner);
 }
@@ -972,7 +973,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         startupIdentity.record(test?"present_test_enter":ordinary?"present_enter":"present_special_enter",nullptr,chain,flags,_ReturnAddress());
     // A different presenting thread invalidates the explicit owner contract.
     // No attempt to migrate D3D context state or discover an owner in this mode.
-    if(presentationOnly&&active.load()&&chain==captureChain()&&!captureThread())
+    if((presentationOnly||(liveDlaaActive.load()&&!test))&&active.load()&&chain==captureChain()&&!captureThread())
         contextConflict.store(true);
     const bool eligible=active.load()&&captureThread()&&!contextConflict.load()&&chain==captureChain()&&flags==0;
     HRESULT overlayResult=S_FALSE;
@@ -1174,7 +1175,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         const bool ready=txaaCallTrace.prepare();
         note(29,ready?"txaa_provenance_ready":"txaa_provenance_unavailable",ready?S_OK:E_FAIL);
     }
-    initialized=true;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();blitVertices.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';wchar_t publicationFlag[2]{};publicationTraceOnly=GetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publicationFlag,2)==1&&publicationFlag[0]==L'1';if(publicationTraceOnly)discoveryTraceEnabled=false;wchar_t spatialFlag[2]{};spatialEnabled=!publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_SPATIAL_PREVIEW",spatialFlag,2)==1&&spatialFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
+    initialized=true;prePresentationTransferred=false;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();blitVertices.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';wchar_t publicationFlag[2]{};publicationTraceOnly=GetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publicationFlag,2)==1&&publicationFlag[0]==L'1';if(publicationTraceOnly)discoveryTraceEnabled=false;wchar_t spatialFlag[2]{};spatialEnabled=!publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_SPATIAL_PREVIEW",spatialFlag,2)==1&&spatialFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],dv[12],nullptr,nullptr};
@@ -1229,6 +1230,28 @@ extern "C" BOOL WINAPI FC4StartPresentationOnly(ID3D11Device* d,ID3D11DeviceCont
     return TRUE;
 }
 extern "C" BOOL WINAPI FC4Stop() noexcept {if(!initialized)return TRUE;if(GetCurrentThreadId()!=owner||liveDlaaActive.load())return FALSE;return cleanup()?TRUE:FALSE;}
+extern "C" HRESULT WINAPI FC4TransferPrePresentationOwner(DWORD target,BOOL quiescent,
+    FC4NativeOwnerTransfer transfer,void* user) noexcept {
+    // External host serializes all graphics and lifecycle operations. Only
+    // the pre-chain selected startup path may retain installed shader hooks.
+    if(!active.load()||GetCurrentThreadId()!=owner||!quiescent||!transfer||!target||target==owner||
+       prePresentationTransferred||!multithreadedDevice||presentationOnly||observationEnabled||
+       discoverRender.load()||publicationTraceOnly||discoveryTraceEnabled||spatialEnabled||uploadCompareEnabled||
+       liveDlaaActive.load()||contextConflict.load()||watchedFactory||watchedChain||
+       !presentSink||presentWatching.load()||presentAttempted||overlayInternal)
+        return E_INVALIDARG;
+    HANDLE thread=OpenThread(THREAD_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,target);
+    if(!thread)return HRESULT_FROM_WIN32(GetLastError());
+    const bool valid=GetProcessIdOfThread(thread)==GetCurrentProcessId()&&WaitForSingleObject(thread,0)==WAIT_TIMEOUT;
+    CloseHandle(thread);
+    if(!valid)return E_INVALIDARG;
+    // SDK callback owns no native hooks. After success, assignment is the
+    // only remaining operation, so a rejected SDK transfer cannot split owners.
+    const auto hr=transfer(user,target,TRUE);
+    if(hr!=S_OK)return hr;
+    owner=target;prePresentationTransferred=true;
+    return S_OK;
+}
 extern "C" HRESULT WINAPI FC4RequestFpsOverlayMode(UINT mode) noexcept {
     if(mode>FC4FpsDiagnosticFrameTime)return E_INVALIDARG;
     std::lock_guard<std::mutex> lock(adoptionMutex);

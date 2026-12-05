@@ -35,8 +35,9 @@ extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeStartSelectedStartup(
 // Real selected DLAA lifecycle, using the existing SDK ABI without loading
 // vendor DLLs in this module. Caller supplies the actual FC4SlAttachNativeDlaa
 // and FC4SlDetachNativeDlaa exports and the per-frame evidence provider.
-// Start before graphics, transfer to the final render owner BEFORE device bind,
-// bind the explicit device before it creates scene shaders, then upgrade the
+// Start before graphics, bind the explicit device before scene shaders and
+// transfer to the final render owner before the owning chain is bound. The
+// pre-chain native hook transfer retains registered shaders. Then upgrade the
 // actual owning swapchain before first use. Never select probe devices/chains.
 struct FC4SlNativeDlaaFrame;
 using FC4EarlyDlaaInstaller=decltype(&FC4SetNativeDlaaRouteWithInputs);
@@ -57,7 +58,9 @@ extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeBindSelectedDevice(ID3D11Devic
 using FC4EarlyTransferOwner=HRESULT (WINAPI *)(FC4SlHandle*,DWORD,BOOL) noexcept;
 // Optional one-time host-synchronized transfer BEFORE the presentation bind.
 // The target must wait for this call to complete; no concurrent graphics/SDK
-// operations. The callback is the exact FC4SlTransferStartupOwner export.
+// operations. After selected device bind, only a multithreaded device with
+// paused observations and no adopted chain may transfer its native hooks.
+// The callback is the exact FC4SlTransferStartupOwner export.
 extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeTransferEarlyOwner(FC4EarlyTransferOwner,DWORD,BOOL quiescent) noexcept;
 // For split creation only: call immediately on the factory's owning result,
 // before its first use. Use the returned pointer even if upgrade fails.

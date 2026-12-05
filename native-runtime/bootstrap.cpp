@@ -301,14 +301,22 @@ extern "C" HRESULT WINAPI FC4BridgeBindSelectedDevice(ID3D11Device* device,BOOL 
     early.phase=FC4EarlyDeviceBound;early.result=S_OK;
     return S_OK;
 }
+namespace {
+HRESULT WINAPI transferSelectedSdk(void* user,DWORD target,BOOL quiescent) noexcept {
+    const auto* transfer=static_cast<const FC4EarlyTransferOwner*>(user);
+    return (*transfer)(early.handle,target,quiescent);
+}
+}
 extern "C" HRESULT WINAPI FC4BridgeTransferEarlyOwner(FC4EarlyTransferOwner transfer,DWORD target,BOOL quiescent) noexcept {
-    if(!earlyOwner()||!early.selected||early.transferred||early.nativeHooks||!transfer||!target||
+    if(!earlyOwner()||!early.selected||early.transferred||!transfer||!target||
        target==GetCurrentThreadId()||!quiescent||
        (early.phase!=FC4EarlyInitialized&&early.phase!=FC4EarlyDeviceBound))
         return E_INVALIDARG;
     // Caller serializes both sides and releases the waiting thread only
     // after this returns. Do not guess the render thread from Present.
-    const auto hr=transfer(early.handle,target,TRUE);
+    const auto hr=early.nativeHooks?
+        FC4TransferPrePresentationOwner(target,TRUE,transferSelectedSdk,&transfer):
+        transfer(early.handle,target,TRUE);
     if(hr!=S_OK)return hr;
     early.transferred=true;early.owner=target;
     return S_OK;
