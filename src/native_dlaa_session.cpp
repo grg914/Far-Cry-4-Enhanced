@@ -77,8 +77,9 @@ struct NativeDlaaSession::Binding {
                !e.frame.nativeResolution||e.frame.frame!=index||
                e.frame.renderWidth!=b->width||e.frame.renderHeight!=b->height||
                e.frame.outputWidth!=b->width||e.frame.outputHeight!=b->height||
-               e.convention.storage!=MatrixStorage::columnMajor||e.convention.jitterUnits!=JitterUnits::verifiedRaster||
-               (!b->geometryFrame&&(!e.frame.rasterProjectionVerified||!e.frame.jitterAppliedVerified)))return reject(E_INVALIDARG);
+               (!b->geometryFrame&&(e.convention.storage!=MatrixStorage::columnMajor||
+                   e.convention.jitterUnits!=JitterUnits::verifiedRaster||
+                   !e.frame.rasterProjectionVerified||!e.frame.jitterAppliedVerified)))return reject(E_INVALIDARG);
             DuniaTemporalRaw temporal{};temporal.currentToPrev=b->matrixWords;
             CameraTransforms camera{};
             const auto verifiedRaster=e.frame.rasterProjection;
@@ -100,6 +101,7 @@ struct NativeDlaaSession::Binding {
                         return reject(E_INVALIDARG);
                     e.frame.rasterProjectionFrame=index;
                     e.frame.rasterProjectionVerified=e.frame.jitterAppliedVerified=true;
+                    if(!confirmDuniaNativeConvention(temporal,camera,e.frame,e.convention))return reject(E_INVALIDARG);
                 }else{
                     if(verifiedRasterFrame!=index||
                        !measureProjectionJitter(camera.viewToClip,verifiedRaster,b->width,b->height,offset))return reject(E_INVALIDARG);

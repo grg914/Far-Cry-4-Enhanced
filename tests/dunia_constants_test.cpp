@@ -132,6 +132,23 @@ int main(){
     assert(liveCamera.previousWorldToView[3].x==-2&&liveEvidence.nearPlane>0);
     assert(assembleDuniaFrameConstants(liveRaw,c,liveCamera,liveEvidence,out)==A::ready);
     assert(out.mvecScale.x==1&&out.mvecScale.y==1&&std::abs(out.jitterOffset.x+.375f)<1e-6f);
+    // Resolve the omitted convention only from independent matching data.
+    DuniaConvention automatic{};
+    assert(confirmDuniaNativeConvention(liveRaw,liveCamera,liveEvidence,automatic));
+    assert(automatic.verified&&automatic.unjitteredMatrix&&automatic.storage==MatrixStorage::columnMajor&&
+           automatic.jitterUnits==JitterUnits::verifiedRaster);
+    assert(assembleDuniaFrameConstants(liveRaw,automatic,liveCamera,liveEvidence,out)==A::ready);
+    auto wrongConvention=automatic;wrongConvention.storage=MatrixStorage::rowMajor;
+    assert(!confirmDuniaNativeConvention(liveRaw,liveCamera,liveEvidence,wrongConvention)&&wrongConvention.storage==MatrixStorage::rowMajor);
+    wrongConvention=automatic;wrongConvention.unjitteredMatrix=false;
+    assert(!confirmDuniaNativeConvention(liveRaw,liveCamera,liveEvidence,wrongConvention)&&!wrongConvention.unjitteredMatrix);
+    auto wrongFrame=liveEvidence;wrongFrame.rasterProjectionFrame--;
+    assert(!confirmDuniaNativeConvention(liveRaw,liveCamera,wrongFrame,automatic));
+    wrongFrame=liveEvidence;wrongFrame.jitterAppliedVerified=false;
+    assert(!confirmDuniaNativeConvention(liveRaw,liveCamera,wrongFrame,automatic));
+    auto wrongMotion=liveRaw;wrongMotion.currentToPrev[0]+=0.25f;
+    DuniaConvention unset{};
+    assert(!confirmDuniaNativeConvention(wrongMotion,liveCamera,liveEvidence,unset)&&!unset.verified&&unset.storage==MatrixStorage::unknown);
     // Previous focal scales may differ during aiming. Previous pose is
     // still translated, and the independent motion matrix must agree.
     auto priorProjection=rh;priorProjection[0].x*=1.25f;priorProjection[1].y*=1.25f;
@@ -141,12 +158,14 @@ int main(){
     assert(deriveDuniaNativeCamera(cameraWords,liveCamera,liveEvidence,liveRaw));
     assert(std::abs(liveCamera.previousViewToClip[0].x-priorProjection[0].x)<1e-5f);
     assert(assembleDuniaFrameConstants(liveRaw,c,liveCamera,liveEvidence,out)==A::invalidTemporal);
+    assert(!confirmDuniaNativeConvention(liveRaw,liveCamera,liveEvidence,automatic));
     expected.previousViewToClip=priorProjection;
     assert(cameraMatrices(expected,reference));
     for(unsigned i=0;i<4;++i){auto q=reference.clipToPrevClip[i];
         liveRaw.currentToPrev[i]=q.x;liveRaw.currentToPrev[4+i]=q.y;
         liveRaw.currentToPrev[8+i]=q.z;liveRaw.currentToPrev[12+i]=q.w;}
     assert(assembleDuniaFrameConstants(liveRaw,c,liveCamera,liveEvidence,out)==A::ready);
+    assert(confirmDuniaNativeConvention(liveRaw,liveCamera,liveEvidence,automatic));
     auto inconsistent=priorRaster;inconsistent[0].x*=2;put(768,inconsistent);
     assert(!deriveDuniaNativeCamera(cameraWords,liveCamera,liveEvidence,liveRaw));
     inconsistent=priorRaster;inconsistent[3].z*=2;put(768,inconsistent);

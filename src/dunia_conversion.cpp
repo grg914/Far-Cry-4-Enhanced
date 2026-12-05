@@ -174,6 +174,24 @@ bool deriveDuniaNativeCamera(const std::array<float,232>& words,CameraTransforms
     auto t=raw;t.sceneSize={words[208],words[209],0,0};
     camera=proposed;evidence=e;raw=t;return true;
 }
+bool confirmDuniaNativeConvention(const DuniaTemporalRaw& raw,const CameraTransforms& camera,
+    const DuniaFrameEvidence& e,DuniaConvention& out) noexcept {
+    if(!e.nativeResolution||!e.frame||e.temporalFrame!=e.frame||e.cameraFrame!=e.frame||
+       e.rasterProjectionFrame!=e.frame||!e.rasterProjectionVerified||!e.jitterAppliedVerified||
+       !e.renderWidth||!e.renderHeight||e.renderWidth!=e.outputWidth||e.renderHeight!=e.outputHeight||
+       (out.storage!=MatrixStorage::unknown&&out.storage!=MatrixStorage::columnMajor)||
+       (out.jitterUnits!=JitterUnits::unknown&&out.jitterUnits!=JitterUnits::verifiedRaster)||
+       (out.verified&&!out.unjitteredMatrix))return false;
+    sl::float2 jitter{};
+    if(!measureProjectionJitter(camera.viewToClip,e.rasterProjection,e.renderWidth,e.renderHeight,jitter))return false;
+    auto normalized=raw;normalized.jitter={jitter.x,jitter.y,0,0};
+    DuniaConvention candidate{};
+    candidate.storage=MatrixStorage::columnMajor;candidate.jitterUnits=JitterUnits::pixels;
+    candidate.verified=candidate.unjitteredMatrix=candidate.jitterYDown=candidate.jitterSignMatches=true;
+    sl::Constants checked{};
+    if(!convertDuniaTemporal(normalized,candidate,camera,e.renderWidth,e.renderHeight,checked))return false;
+    candidate.jitterUnits=JitterUnits::verifiedRaster;out=candidate;return true;
+}
 bool prepareDuniaRasterJitter(const std::array<float,232>& source,uint32_t w,uint32_t h,
     sl::float2 jitter,std::array<float,232>& out) noexcept {
     DuniaFrameEvidence evidence{};evidence.nativeResolution=true;
