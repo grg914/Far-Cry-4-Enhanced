@@ -597,7 +597,11 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
                 viewportZeroVerified=vs&&blitVertices.lookup(vs.Get()).viewportIndex==fc4native::ViewportIndexOutput::absent;
             }
         }
-        writer.fullscreenStateCandidate=direct&&!depth&&!outputUav&&index==0&&bound==1&&
+        // Built-in private host only accepts this archived FP16 producer.
+        // Avoid expensive raster-state checks for other writers; preserve
+        // identity/ordinal and opaque-write tracking for every output.
+        const bool relevant=!publicationActivationSink||std::string_view(writer.pixelSha256,64)==fc4native::archivedFp16Writer;
+        writer.fullscreenStateCandidate=relevant&&direct&&!depth&&!outputUav&&index==0&&bound==1&&
             fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified)?TRUE:FALSE;
         recordSceneView(rt.Get(),direct?&writer:nullptr);
     }

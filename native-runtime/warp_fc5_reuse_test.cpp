@@ -51,6 +51,8 @@ int main(){
     mirror.beforeUnmap(native.Get(),0,true);CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
     ctx->Unmap(native.Get(),0);mirror.afterUnmap(native.Get(),0,true);
     CHECK(mirror.read(native.Get(),copy.data(),240,&epoch)&&epoch==1);
+    CHECK(mirror.watch(native.Get()));
+    CHECK(mirror.read(native.Get(),copy.data(),240,&epoch)&&epoch==1);
     CHECK(reinterpret_cast<unsigned char*>(copy.data())[959]==0x35);
     CHECK(!mirror.read(native.Get(),copy.data(),232,&epoch));mirror.boundary();
     CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
@@ -87,6 +89,19 @@ int main(){
     mirror.beforeUnmap(ring[4].Get(),0,true);ctx->Unmap(ring[4].Get(),0);mirror.afterUnmap(ring[4].Get(),0,true);
     CHECK(mirror.read(ring[4].Get(),copy.data(),240,&epoch)&&epoch==5);
     CHECK(reinterpret_cast<unsigned char*>(copy.data())[959]==0x75);
+    // Repeated positive scene identities reuse immutable descriptors but
+    // must still publish the latest writer, including opaque overwrites.
+    D3D11_TEXTURE2D_DESC cd{};cd.Width=64;cd.Height=64;cd.MipLevels=cd.ArraySize=cd.SampleDesc.Count=1;
+    cd.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;cd.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> scene;CHECK(SUCCEEDED(device->CreateTexture2D(&cd,nullptr,scene.GetAddressOf())));
+    fc4native::NativeSceneWriterLedger ledger;FC4NativeSceneWriter writer{},latest{};
+    writer.interval=1;writer.ordinal=1;writer.pixelSha256[0]='a';
+    ledger.record(scene.Get(),64,64,&writer);CHECK(ledger.read(scene.Get(),1,2,latest)&&latest.ordinal==1);
+    writer.ordinal=2;ledger.record(scene.Get(),64,64,&writer);CHECK(ledger.read(scene.Get(),1,3,latest)&&latest.ordinal==2);
+    writer.ordinal=3;ledger.record(scene.Get(),128,64,&writer);CHECK(ledger.read(scene.Get(),1,4,latest)&&latest.ordinal==2);
+    ledger.record(scene.Get(),64,64,nullptr);CHECK(!ledger.read(scene.Get(),1,4,latest));
+    ledger.record(scene.Get(),64,64,&writer);CHECK(ledger.read(scene.Get(),1,4,latest)&&latest.ordinal==3);
+    ledger.reset();CHECK(!ledger.read(scene.Get(),1,4,latest));
     // Auxiliary depth rejection does not poison an independently joined main
     // depth; an uncovered draw on the actual main depth still blocks sealing.
     D3D11_TEXTURE2D_DESC dd{};dd.Width=64;dd.Height=64;dd.MipLevels=1;dd.ArraySize=1;

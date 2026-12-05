@@ -150,13 +150,25 @@ inline bool sceneWriterRasterState(ID3D11DeviceContext* c,UINT w,UINT h,UINT ver
 // silently forget an ambiguous writer. A candidate is not a full-write proof.
 class NativeSceneWriterLedger {
     using Identity=Microsoft::WRL::ComPtr<IUnknown>;
-    struct Row {Identity id;FC4NativeSceneWriter writer{};bool opaque{};};
+    struct Row {
+        Identity id;
+        Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+        UINT width{},height{};
+        FC4NativeSceneWriter writer{};bool opaque{};
+        void update(const FC4NativeSceneWriter* value) noexcept {
+            writer=value?*value:FC4NativeSceneWriter{};
+            opaque=!value||!value->pixelSha256[0];
+        }
+    };
     std::array<Row,16> rows_{};
     bool overflow_{};
 public:
     void reset() noexcept {for(auto& row:rows_)row={};overflow_=false;}
     void record(ID3D11Resource* resource,UINT w,UINT h,const FC4NativeSceneWriter* writer) noexcept {
         if(!resource||overflow_)return;
+        // Reuse only a positively classified retained interface at the exact
+        // extent. Never cache mutable bindings or reject by raw address alone.
+        for(auto& row:rows_)if(row.resource.Get()==resource&&row.width==w&&row.height==h){row.update(writer);return;}
         D3D11_RESOURCE_DIMENSION type{};resource->GetType(&type);
         if(type!=D3D11_RESOURCE_DIMENSION_TEXTURE2D)return;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> t;
@@ -171,9 +183,8 @@ public:
         Row* slot=nullptr;
         for(auto& row:rows_){if(row.id.Get()==id.Get()){slot=&row;break;}if(!row.id&&!slot)slot=&row;}
         if(!slot){overflow_=true;return;}
-        slot->id=id;
-        slot->writer=writer?*writer:FC4NativeSceneWriter{};
-        slot->opaque=!writer||!writer->pixelSha256[0];
+        slot->id=id;slot->resource=resource;slot->width=w;slot->height=h;
+        slot->update(writer);
     }
     // Pixel/OM UAV writes are opaque even when a known RTV producer is
     // bound. Inspect the actual bindings at submission, not at bind time.

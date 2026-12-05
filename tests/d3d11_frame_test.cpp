@@ -751,7 +751,7 @@ O main(float4 p:SV_Position){
     // Fresh split storage defers color allocation until the composition
     // boundary, even when the capture is canceled before use.
     {
-        D3DFrameExecutor split;assert(split.initialize(c,d)==S_OK);
+        D3DFrameExecutor split;assert(split.initialize(c.Get(),d.Get())==S_OK);
         c->ClearState();
         assert(split.captureDuniaDepthMotion(isolated,6,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true)==S_OK);
         assert(split.inputStorageBytes()==UINT64(64)*36*8);

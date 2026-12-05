@@ -24,12 +24,14 @@ template<UINT Bytes,bool DefaultUpdates=false,size_t Slots=4> class SizedNativeU
 public:
     bool watch(ID3D11Buffer* buffer) noexcept {
         if(!buffer)return false;
+        // A retained buffer has an immutable descriptor. Repeated watches
+        // of the same identity need no driver descriptor query.
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(find(buffer))return true;
         D3D11_BUFFER_DESC d{};buffer->GetDesc(&d);
         const bool dynamic=d.Usage==D3D11_USAGE_DYNAMIC&&d.CPUAccessFlags==D3D11_CPU_ACCESS_WRITE;
         const bool update=DefaultUpdates&&d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags;
         if(d.ByteWidth!=Bytes||(!dynamic&&!update)||d.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||d.MiscFlags)return false;
-        std::lock_guard<std::mutex> lock(mutex_);
-        if(find(buffer))return true;
         for(auto& s:slots_)if(!s.buffer){s.buffer=buffer;return true;}
         // The initial identities may belong to a loading/menu scene.
         // Reclaim only an invalid, unmapped slot. Never evict a current
