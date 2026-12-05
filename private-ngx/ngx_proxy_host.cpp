@@ -16,7 +16,7 @@ struct Host {
     FC4NativeGeometryBegin begin{};
     FC4NativeGeometrySeal seal{};
     DWORD owner{};
-    UINT frameBase{};
+    UINT frameBase{},width{},height{};
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
         if(!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
@@ -27,10 +27,22 @@ struct Host {
         return DuniaNativeJitterBinding::apply(&static_cast<Host*>(p)->binding,info,submit,u);
     }
     static HRESULT WINAPI beginFrame(void* p,UINT64 i,UINT w,UINT h,float* j) noexcept {
-        auto& host=*static_cast<Host*>(p);return host.begin(host.user,i,w,h,j);
+        auto& host=*static_cast<Host*>(p);
+        if(!j||host.owner!=GetCurrentThreadId()||w!=host.width||h!=host.height||
+           !i||i>UINT64(UINT(-1))-host.frameBase)return E_INVALIDARG;
+        if(host.begin)return host.begin(host.user,i,w,h,j);
+        sl::float2 offset{};
+        if(!nativeDlaaJitter(i,w,h,offset))return E_INVALIDARG;
+        j[0]=offset.x;j[1]=offset.y;return S_OK;
     }
     static HRESULT WINAPI sealFrame(void* p,UINT64 i,ID3D11Resource* depth,UINT64 draws,const float* j) noexcept {
-        auto& host=*static_cast<Host*>(p);return host.seal(host.user,i,depth,draws,j);
+        auto& host=*static_cast<Host*>(p);
+        if(!j||!depth||!draws||host.owner!=GetCurrentThreadId())return E_INVALIDARG;
+        if(!host.begin){
+            sl::float2 expected{};
+            if(!nativeDlaaJitter(i,host.width,host.height,expected)||j[0]!=expected.x||j[1]!=expected.y)return E_INVALIDARG;
+        }
+        return host.seal(host.user,i,depth,draws,j);
     }
     static HRESULT WINAPI provide(void* p,ID3D11DeviceContext* c,UINT index,NativeDlaaEvidence* e) noexcept {
         auto& host=*static_cast<Host*>(p);
@@ -42,6 +54,20 @@ struct Host {
         if(hr!=S_OK)return hr;
         // Use only the actual native compose cadence, never a fixed value
         // or FPS overlay estimate supplied by the host.
+        // The session owns these structural facts. Missing numeric fields
+        // can be filled; conflicting supplied values are never overwritten.
+        auto& f=e->frame;
+        auto match=[](UINT& field,UINT value) noexcept {
+            if(field&&field!=value)return false;
+            field=value;return true;
+        };
+        if(!match(f.frame,index)||!match(f.temporalFrame,index)||!match(f.cameraFrame,index)||
+           !match(f.colorFrame,index)||!match(f.depthFrame,index)||!match(f.motionFrame,index)||
+           !match(f.renderWidth,host.width)||!match(f.renderHeight,host.height)||
+           !match(f.outputWidth,host.width)||!match(f.outputHeight,host.height))return E_INVALIDARG;
+        f.nativeResolution=true;
+        // Do not set semantic verification or history flags: the external
+        // admission/evidence callbacks still own those decisions.
         e->frameDeltaMs=delta;return S_OK;
     }
 };
@@ -54,7 +80,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
     using namespace fc4;
     if(host||!cfg||cfg->size!=sizeof(*cfg)||!cfg->exclusiveSdk||!cfg->graphicsQuiescent||
        !cfg->runtimeDirectory||!cfg->dataDirectory||!cfg->projectGuid||!cfg->evidence||!cfg->admit||
-       !cfg->begin||!cfg->seal||cfg->frameBase==UINT(-1)||
+       !cfg->seal||cfg->frameBase==UINT(-1)||
        flag(L"FC4_ENHANCED_DIAGNOSTICS")||!flag(L"FC4_ENHANCED_NATIVE_UPLOAD_MIRROR")||
        fc4native::checkGameBuild()!=fc4native::BuildCheck::verified)return E_INVALIDARG;
     try {
@@ -66,6 +92,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         if(FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf()))))return E_INVALIDARG;
         d->GetImmediateContext(c.GetAddressOf());if(!c)return E_INVALIDARG;
         auto next=std::make_unique<Host>();next->owner=GetCurrentThreadId();next->frameBase=cfg->frameBase;
+        next->width=extent.width;next->height=extent.height;
         next->user=cfg->user;next->admit=cfg->admit;next->begin=cfg->begin;next->seal=cfg->seal;next->evidence=cfg->evidence;
         hr=next->jitter.initialize(c.Get(),960);if(hr!=S_OK)return hr;
         next->binding={&next->jitter,FC4ReadNativeUploadCandidate,next.get(),Host::policy};

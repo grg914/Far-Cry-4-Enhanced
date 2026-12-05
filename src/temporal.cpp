@@ -86,4 +86,9 @@ bool measureProjectionJitter(const M& base,const M& raster,uint32_t w,uint32_t h
     out=measured;return true;
 }
 sl::float2 referenceJitter(uint32_t frame,uint32_t phases) noexcept {if(!phases)return {sl::INVALID_FLOAT,sl::INVALID_FLOAT};uint64_t i=uint64_t(frame%phases)+1;return {float(radical(i,2)-.5),float(radical(i,3)-.5)};}
+bool nativeDlaaJitter(uint64_t interval,uint32_t w,uint32_t h,sl::float2& out) noexcept {
+    if(!interval||!w||!h||w>16384||h>16384)return false;
+    out=referenceJitter(static_cast<uint32_t>((interval-1)%8),8);
+    return true;
+}
 }

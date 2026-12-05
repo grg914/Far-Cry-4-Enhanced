@@ -14,6 +14,8 @@ struct PrivateNgxHostConfig {
     NativeDlaaProvider evidence;
     // S_OK only after exact shader field-use and whole-scene admission.
     HRESULT (WINAPI* admit)(void*,const FC4NativeGeometryDraw*) noexcept;
+    // Optional: null selects the native 8-phase Halton policy. This only
+    // chooses offsets; admit/seal and evidence remain mandatory.
     FC4NativeGeometryBegin begin;
     FC4NativeGeometrySeal seal;
     UINT frameBase;

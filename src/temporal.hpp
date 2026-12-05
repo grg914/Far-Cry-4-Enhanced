@@ -14,6 +14,10 @@ bool motionScale(MotionUnits,uint32_t rw,uint32_t rh,uint32_t ow,uint32_t oh,boo
 // Reference Halton (2,3) sequence, not Far Cry 4's observed jitter. Never feed this
 // to DLSS unless these exact offsets are applied to the engine's projection.
 sl::float2 referenceJitter(uint32_t frame,uint32_t phases) noexcept;
+// Native-resolution DLAA policy: deterministic 8-phase Halton sequence,
+// indexed by the actual nonzero 64-bit geometry interval. Not a proof of
+// raster application. Output is unchanged for invalid input.
+bool nativeDlaaJitter(uint64_t interval,uint32_t width,uint32_t height,sl::float2&) noexcept;
 // Build/measure centered perspective raster jitter, row-vector, pixel Y down.
 // Caller must independently verify baseline and actual raster producer.
 // Transactional: output unchanged on failure. No engine state changes.
