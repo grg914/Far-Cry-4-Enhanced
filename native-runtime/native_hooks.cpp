@@ -1364,6 +1364,13 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     info.interval=geometryInterval;info.ordinal=commandOrdinal;info.kind=kind;info.elements=elements;info.instances=instances;
     info.fixedJitter=TRUE;info.jitter[0]=geometryFrame.jitter()[0];info.jitter[1]=geometryFrame.jitter()[1];
     info.vertexClass=6;info.viewportMotionTarget=pass.motion.Get();info.viewportLateColorOnly=late?TRUE:FALSE;
+    // Reuse creation-time reflection, not a material/digest allowlist.
+    // The host rechecks exact bound VS and absent downstream stages only
+    // if mixed viewport extents require this optional per-draw proof.
+    ComPtr<ID3D11VertexShader> viewportVS;c->VSGetShader(viewportVS.GetAddressOf(),nullptr,nullptr);
+    if(viewportVS&&blitVertices.lookup(viewportVS.Get()).viewportIndex==fc4native::ViewportIndexOutput::absent){
+        info.vertex=viewportVS.Get();info.viewportZeroVerified=TRUE;
+    }
     if(!geometryWarmup.armed()){
         info.preflightOnly=TRUE;bool called=false;
         const auto forbidden=[](void* p) noexcept {*static_cast<bool*>(p)=true;};

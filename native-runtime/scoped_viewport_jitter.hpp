@@ -9,10 +9,13 @@ namespace fc4native {
 // contract. Caller must establish owner, exact scene/depth/color phase and
 // motion convention independently. Never shift post-FX/UI or shadow maps.
 // No shader reflection, constant-buffer edits, allocation or GPU readback.
-// All active viewports must cover the same full extent; empty slots stay empty.
+// All potentially used viewports must cover the same full extent; empty slots stay empty.
+// A borrowed, independently reflected bound VS with no viewport index can
+// prove slot zero only when no HS/DS/GS is bound. Never infer from extent alone.
 inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilView* expectedDepth,
     UINT width, UINT height, float x, float y, bool sceneVerified,
-    void (*submit)(void*) noexcept, void* user, bool preflight=false) noexcept {
+    void (*submit)(void*) noexcept, void* user, bool preflight=false,
+    ID3D11VertexShader* verifiedViewportZero=nullptr) noexcept {
     using Microsoft::WRL::ComPtr;
     if(!c||!expectedDepth||!sceneVerified||!submit||!width||!height||
        width>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||height>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||
@@ -41,13 +44,28 @@ inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilVi
     std::array<D3D11_VIEWPORT,capacity> original{};UINT count=capacity;
     c->RSGetViewports(&count,original.data());
     if(!count||count>capacity)return E_INVALIDARG;
+    const auto full=[&](const D3D11_VIEWPORT& v) noexcept {
+        return v.TopLeftX==0&&v.TopLeftY==0&&v.Width==float(width)&&v.Height==float(height)&&v.MinDepth==0&&v.MaxDepth==1;
+    };
+    const auto empty=[](const D3D11_VIEWPORT& v) noexcept {
+        return v.TopLeftX==0&&v.TopLeftY==0&&v.Width==0&&v.Height==0&&v.MinDepth==0&&v.MaxDepth==0;
+    };
+    if(!full(original[0]))return E_INVALIDARG;
+    bool mixed=false;
+    for(UINT i=1;i<count;++i)if(!full(original[i])&&!empty(original[i]))mixed=true;
+    if(mixed){
+        if(!verifiedViewportZero)return E_INVALIDARG;
+        ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11HullShader> hs;
+        ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
+        c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+        c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+        c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+        c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+        if(vs.Get()!=verifiedViewportZero||hs||ds||gs)return E_INVALIDARG;
+    }
     auto shifted=original;
-    for(UINT i=0;i<count;++i){
-        const auto& v=original[i];
-        const bool full=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==float(width)&&v.Height==float(height)&&v.MinDepth==0&&v.MaxDepth==1;
-        const bool empty=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==0&&v.Height==0&&v.MinDepth==0&&v.MaxDepth==0;
-        if(!full&&(!i||!empty))return E_INVALIDARG;
-        if(full){shifted[i].TopLeftX=x;shifted[i].TopLeftY=y;}
+    for(UINT i=0;i<(mixed?1u:count);++i)if(full(original[i])){
+        shifted[i].TopLeftX=x;shifted[i].TopLeftY=y;
     }
     if(preflight)return S_OK;
     // The synchronous callback submits exactly one original draw, without

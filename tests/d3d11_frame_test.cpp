@@ -174,6 +174,17 @@ float4 ps(float4 p:SV_Position):SV_Target {
     assert(vpCount==3&&!std::memcmp(restoredVp,vpList,sizeof(vpList)));
     vpList[1].Width=float(w)/2;c->RSSetViewports(3,vpList);
     assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted)==E_INVALIDARG&&!viewportSubmitted);
+    assert(fc4native::reflectViewportIndexOutput(vcode->GetBufferPointer(),vcode->GetBufferSize())==fc4native::ViewportIndexOutput::absent);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,true,vs.Get())==S_OK&&!viewportSubmitted);
+    clear();assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c,false,vs.Get())==S_OK);viewportPixels();
+    vpCount=3;c->RSGetViewports(&vpCount,restoredVp);
+    assert(vpCount==3&&!std::memcmp(restoredVp,vpList,sizeof(vpList)));
+    // A proof is specific to the currently bound VS, not the prior draw.
+    c->VSSetShader(nullptr,nullptr,0);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,false,vs.Get())==E_INVALIDARG&&!viewportSubmitted);
+    c->VSSetShader(vs.Get(),nullptr,0);
+    std::swap(vpList[0],vpList[1]);c->RSSetViewports(3,vpList);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,false,vs.Get())==E_INVALIDARG&&!viewportSubmitted);
     c->RSSetViewports(1,&vp);
     clear();c->Draw(3,0);pixels(false);
     assert(jitter.draw(2,draw,c)==E_INVALIDARG);
@@ -353,6 +364,10 @@ void project(triangle V v[3],inout TriangleStream<G> stream){
     restored();clear();assert(gsApply(projectGs.Get())==S_OK);pixels(true);restored();
     clear();c->Draw(3,0);pixels(false);
     clear();assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c)==S_OK);viewportPixels();restored();
+    D3D11_VIEWPORT gsMixed[]{vp,{0,0,float(w)/2,float(h),0,1}};
+    c->RSSetViewports(2,gsMixed);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,false,worldVs.Get())==E_INVALIDARG&&!viewportSubmitted);
+    c->RSSetViewports(1,&vp);
     clear();c->Draw(3,0);pixels(false);
     c->GSSetConstantBuffers(0,1,&secondRaw);assert(gsApply(projectGs.Get())==E_INVALIDARG);
     c->GSSetConstantBuffers(0,1,&original);c->GSSetShader(nullptr,nullptr,0);
