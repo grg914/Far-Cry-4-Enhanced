@@ -120,6 +120,12 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
         // These are requests, not proof of the model selected by the driver.
         NVSDK_NGX_Parameter_SetUI(p.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,NVSDK_NGX_DLSS_Hint_Render_Preset_M);
         NVSDK_NGX_Parameter_SetUI(p.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,NVSDK_NGX_DLSS_Hint_Render_Preset_M);
+        // Readback is only a parameter-container check, not active model
+        // attestation. Some runtimes may not expose this getter.
+        unsigned requestedPreset=0;
+        const char* presetKey=dlaa?NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA:NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality;
+        if(ok(NVSDK_NGX_Parameter_GetUI(p.params,presetKey,&requestedPreset))&&
+           requestedPreset!=NVSDK_NGX_DLSS_Hint_Render_Preset_M)return reject(E_FAIL);
         NVSDK_NGX_DLSS_Create_Params create{};
         create.Feature.InWidth=w;create.Feature.InHeight=h;
         create.Feature.InTargetWidth=opts.width;create.Feature.InTargetHeight=opts.height;
@@ -201,7 +207,10 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     eval.pInDepth=textures[2];eval.pInMotionVectors=textures[3];
     eval.InRenderSubrectDimensions.Width=rw;eval.InRenderSubrectDimensions.Height=rh;
     eval.InJitterOffsetX=k.jitterOffset.x;eval.InJitterOffsetY=k.jitterOffset.y;
-    eval.InMVScaleX=sx;eval.InMVScaleY=sy;eval.InReset=flag(k.reset,true)?1:0;
+    // Independently protect the SDK history against a skipped frame even
+    // when an external controlled host forgot to request reset.
+    const bool discontinuity=p.submitted&&f.index-p.last>1;
+    eval.InMVScaleX=sx;eval.InMVScaleY=sy;eval.InReset=(flag(k.reset,true)||discontinuity)?1:0;
     // validate() already requires a finite positive non-sentinel scalar.
     // Auto-exposure does not make an engine pre-exposure factor optional.
     eval.InPreExposure=f.preExposure;eval.InExposureScale=1.f;eval.InFrameTimeDeltaInMsec=p.delta;

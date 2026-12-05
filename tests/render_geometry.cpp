@@ -1,5 +1,6 @@
 #include "render_geometry.hpp"
 #include <limits>
+#include <initializer_list>
 using namespace fc4;
 int main(){
     if(!compatibleRenderGeometry(2560,1440,3840,2160))return 1;
@@ -22,6 +23,16 @@ int main(){
     if(sceneMipBiasCandidate(std::numeric_limits<float>::infinity(),2560,1440,3840,2160,false,bias))return 17;
     if(sceneMipBiasCandidate(-16.f,2560,1440,3840,2160,false,bias))return 18;
     if(sceneMipBiasCandidate(0,2560,1440,3840,2160,true,bias))return 19;
+    using D=TextureSamplingDomain;
+    if(!materialMipBiasCandidate(0,2560,1440,3840,2160,false,D::sceneMaterial,true,true,10,true,bias)||
+       std::abs(bias+1.5849625f)>0.00001f)return 38;
+    if(!materialMipBiasCandidate(0,3840,2160,3840,2160,true,D::sceneMaterial,true,true,10,true,bias)||bias!=-1.f)return 39;
+    for(auto domain:{D::unknown,D::alphaCoverage,D::postProcess,D::shadow,D::interface})
+        if(materialMipBiasCandidate(0.25f,3840,2160,3840,2160,true,domain,true,true,10,true,bias)||bias!=0.25f)return 40;
+    if(materialMipBiasCandidate(0.25f,3840,2160,3840,2160,true,D::sceneMaterial,false,true,10,true,bias)||bias!=0.25f)return 41;
+    if(materialMipBiasCandidate(0.25f,3840,2160,3840,2160,true,D::sceneMaterial,true,false,10,true,bias)||bias!=0.25f)return 42;
+    if(materialMipBiasCandidate(0.25f,3840,2160,3840,2160,true,D::sceneMaterial,true,true,1,true,bias)||bias!=0.25f)return 43;
+    if(materialMipBiasCandidate(0.25f,3840,2160,3840,2160,true,D::sceneMaterial,true,true,10,false,bias)||bias!=0.25f)return 44;
     uint64_t bytes=0;
     if(!renderTargetPayloadBytes(2560,1440,3840,2160,false,bytes)||bytes!=125337600ull)return 20;
     if(!renderTargetPayloadBytes(3840,2160,3840,2160,true,bytes)||bytes!=199065600ull)return 21;

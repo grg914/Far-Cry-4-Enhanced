@@ -331,6 +331,10 @@ int run(){
     in=color.srv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(2,targets,nullptr);
     if(!rawRoute.liveDraw(c.Get(),P::composeShader,10010,4,0)||rawCheck.cameras!=1||rawCheck.matrices!=1||rawCheck.compose!=1||!rawCheck.valid)return 89;
     c->ClearState();rawRoute.boundary();if(rawCheck.cancel!=2)return 90;
+    rawRoute.confirmLivePublication(false);if(rawCheck.cancel!=3)return 182;
+    rawRoute.confirmLivePublication(false);if(rawCheck.cancel!=3)return 183;
+    live.confirmLivePublication(true);if(x.cancel!=3)return 184;
+    live.confirmLivePublication(false);if(x.cancel!=3)return 185;
     // Actual WARP resource identities with a synthetic selected destination.
     // The fixture supplies the known shader boundary; the production caller
     // hashes actual shaders and gets the real selected chain backbuffer.

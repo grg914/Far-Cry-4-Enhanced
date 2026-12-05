@@ -196,8 +196,13 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
         }
     }
     const bool submitted=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get())==S_OK;
-    if(submitted)livePending_=false;
+    if(submitted){livePending_=false;livePublishedAwaiting_=true;}
     clearRoute();return submitted;
+}
+void FrameSurfaceProbe::confirmLivePublication(bool presented) noexcept {
+    if(!liveEnabled()||GetCurrentThreadId()!=owner_||!livePublishedAwaiting_)return;
+    livePublishedAwaiting_=false;
+    if(!presented)live_.cancel(live_.user);
 }
 FrameSurfaceProbe::Surface FrameSurfaceProbe::resource(ID3D11View* view,DXGI_FORMAT fmt)const noexcept {
     Surface s{};if(!view)return s;

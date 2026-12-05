@@ -33,6 +33,18 @@ inline bool sceneMipBiasCandidate(float nativeBias,uint32_t w,uint32_t h,uint32_
     if(!std::isfinite(bias)||bias<-16.0||bias>15.99)return false;
     out=static_cast<float>(bias);return true;
 }
+// Selective policy for independently identified material texture samplers.
+// A shader's name, anisotropy or mip count alone is not semantic proof.
+// On failure the caller keeps its original sampler unchanged.
+enum class TextureSamplingDomain { unknown, sceneMaterial, alphaCoverage, postProcess, shadow, interface };
+inline bool materialMipBiasCandidate(float nativeBias,uint32_t w,uint32_t h,uint32_t ow,uint32_t oh,bool dlaa,
+    TextureSamplingDomain domain,bool semanticSlotVerified,bool anisotropic,uint32_t mipLevels,bool reconstructionArmed,float& out) noexcept {
+    out=nativeBias;
+    if(domain!=TextureSamplingDomain::sceneMaterial||!semanticSlotVerified||!anisotropic||mipLevels<2||!reconstructionArmed)return false;
+    float adjusted=0;
+    if(!sceneMipBiasCandidate(nativeBias,w,h,ow,oh,dlaa,adjusted))return false;
+    out=adjusted;return true;
+}
 // Exact unpadded texel bytes of createRenderTargets' four allocations:
 // RGBA16F scene (8), R32 depth (4), RG16F motion (4), RGBA16F output (8).
 // Excludes driver padding, SDK working sets, snapshots and native resources.

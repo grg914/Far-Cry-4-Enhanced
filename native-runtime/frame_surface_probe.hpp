@@ -28,7 +28,7 @@ class FrameSurfaceProbe {
     UINT liveCameraBytes_{},liveCameraFirst_{},liveCameraInspections_{};
     UINT64 liveCameraOrdinal_{};bool liveCameraAllocationAttempted_{};
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> liveDepthView_;
-    bool livePending_{},liveAttempted_{},liveIncoming_{};
+    bool livePending_{},liveAttempted_{},liveIncoming_{},livePublishedAwaiting_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<ID3D11Query> event_;
     std::array<Texture,4> staging_{};
@@ -136,6 +136,9 @@ public:
     }
     // True only if callback submitted the exact original compose draw.
     bool liveDraw(ID3D11DeviceContext*,std::string_view,UINT64,UINT vertices,UINT start) noexcept;
+    // Private combined host only: a completed compose may still lose its
+    // selected Present. Consume its acknowledgement at most once.
+    void confirmLivePublication(bool presented) noexcept;
     bool wantsDepth()const noexcept{return state_==1&&attempts_<8&&!liveAttempted_;}
     bool wantsPixel()const noexcept{return (state_==1&&step_!=0)||(nativeSplit_&&colorState_==1&&colorAttempts_<8);}
     bool wantsWrites()const noexcept{return trackWrites_&&wantsPixel();}

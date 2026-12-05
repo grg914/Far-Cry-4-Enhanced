@@ -1507,8 +1507,13 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         }
         if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink)
             privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");
-        if(privateTrialComposed&&livePublication.ready()&&eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended())
-            privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");
+        if(privateTrialComposed){
+            const bool joined=livePublication.ready()&&eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended();
+            const bool retainHistory=joined&&coveredBeforePresent&&geometryReady;
+            liveDlaaRoute.confirmLivePublication(retainHistory);
+            if(joined)privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");
+            if(!retainHistory)privateTrialTrace.event(L".ngx-trial.log",13,"native_dlaa_history_discarded",S_FALSE);
+        }
         privateTrialComposed=false;
         if(combinedGeometry&&!livePublication.ready())composeClock.reset();
     }

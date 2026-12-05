@@ -37,7 +37,14 @@ struct NativeDlaaSession::Binding {
         executor.cancelHandoff(*session);session->invalidateHistory();
     }
     static void WINAPI cancel(void* u) noexcept {
-        auto* b=static_cast<Binding*>(u);if(b&&b->owns()&&b->pending)b->cancelPending();
+        auto* b=static_cast<Binding*>(u);
+        if(!b||!b->owns()||!b->session)return;
+        if(b->pending)b->cancelPending();
+        else {
+            // Private combined publication failed after successful compose.
+            // The SDK output is not a valid predecessor of the next frame.
+            b->published=0;b->session->invalidateHistory();
+        }
     }
     static HRESULT WINAPI capture(void* u,ID3D11DeviceContext* ctx,UINT64 interval,
         ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion) noexcept {
