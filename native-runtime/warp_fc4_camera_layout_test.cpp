@@ -59,13 +59,20 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     if(position_detail::headerClass("// comment\nvs_4_0\nret\n")!=2||position_detail::headerClass("vs_4_1\n")!=3||position_detail::headerClass("unknown\n")!=4)return 41;
     std::string sm4lines=lines;sm4lines.replace(0,6,"vs_4_0");
     const auto sm4=analyzePositionDependencies(sm4lines,0);
-    if(!sm4.available||sm4.cb0Rows!=rotRows||analyzePositionDependencies("vs_4_1\nret\n",0).failure!=PositionFailure::version)return 46;
+    if(!sm4.available||sm4.cb0Rows!=rotRows||analyzePositionDependencies("vs_4_1\nret\n",0).failure!=PositionFailure::incomplete)return 46;
     // Exercise the real compiler/disassembler and D3DReflect for SM4.0 too.
     ComPtr<ID3DBlob> sm4blob;CameraLayout sm4layout{};
     if(FAILED(D3DCompile(source.data(),source.size(),nullptr,nullptr,nullptr,"main","vs_4_0",0,0,sm4blob.GetAddressOf(),nullptr))||
        !reflectCameraProjection(sm4blob->GetBufferPointer(),sm4blob->GetBufferSize(),sm4layout)||
        !sm4layout.positionDependencies.available||sm4layout.positionDependencies.reflectedMajor!=4||sm4layout.positionDependencies.headerClass!=2||
        (sm4layout.positionDependencies.cb0Rows&rotRows)!=rotRows)return 47;
+    // Compile and reflect the supported SM4.1 profile using the same layout.
+    ComPtr<ID3DBlob> sm41blob;CameraLayout sm41layout{};
+    if(FAILED(D3DCompile(source.data(),source.size(),nullptr,nullptr,nullptr,"main","vs_4_1",0,0,sm41blob.GetAddressOf(),nullptr))||
+       !reflectCameraProjection(sm41blob->GetBufferPointer(),sm41blob->GetBufferSize(),sm41layout)||
+       !sm41layout.positionDependencies.available||sm41layout.positionDependencies.reflectedMajor!=4||
+       sm41layout.positionDependencies.reflectedMinor!=1||sm41layout.positionDependencies.headerClass!=3||
+       (sm41layout.positionDependencies.cb0Rows&rotRows)!=rotRows)return 72;
     // Synthetic skinned-position dependency: relative bone address is
     // derived from cb0 row 8, so it must remain in the conservative union.
     const char* skin="vs_4_0\n"

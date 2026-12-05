@@ -141,6 +141,40 @@ int selfTest(){
     std::string deep=prefix;
     for(unsigned i=0;i<5;++i)deep+="if_nz v0.x\n";
     if(analyzePositionDependencies(deep,0).failure!=PositionFailure::limit)return 28;
+    // SM4.1 uses the same supported instruction subset, not arbitrary new opcodes.
+    auto sm41=offline("vs_4_1\ndcl_output_siv o0.xyzw, position\nmov o0.xyzw, cb0[44].xyzw\nret\n");
+    if(!sm41.available||sm41.headerClass!=3||sm41.cb0Rows!=(1ull<<44))return 30;
+    if(analyzePositionDependencies("vs_4_1\nloop\nendloop\nret\n",0).failure!=PositionFailure::opcode)return 31;
+    // Partial write with complete post-swizzle: y reads x, w reads z.
+    auto partial=analyzePositionDependencies(prefix+
+        "mov r0.xyzw, cb0[52].xyzw\nmov r0.x, cb0[44].x\n"
+        "mov r1.yw, r0.yxwz\nmov o0.xyzw, r1.yyyy\n"
+        "mov o1.xyzw, r1.wwww\nret\n",0);
+    if(!partial.available||partial.cb0Rows!=(1ull<<44)||partial.otherOutputRows!=(1ull<<52))return 32;
+    // Unused source components need not be initialized, but used ones must be.
+    auto sparse=analyzePositionDependencies(prefix+
+        "mov r0.x, cb0[44].x\nmov r1.y, r0.yxwz\n"
+        "mov o0.xyzw, r1.yyyy\nret\n",0);
+    if(!sparse.available||sparse.cb0Rows!=(1ull<<44))return 33;
+    if(analyzePositionDependencies(prefix+
+        "mov r0.x, cb0[44].x\nmov r1.w, r0.yxwz\n"
+        "mov o0.xyzw, r1.wwww\nret\n",0).failure!=PositionFailure::uninitialized)return 34;
+    // Explicit full swizzle supports independent conversion lanes; ambiguous
+    // compact swizzles and cross-lane operations remain conservative.
+    auto conversions=analyzePositionDependencies(prefix+
+        "mov r0.xyzw, cb0[52].xyzw\nmov r0.x, cb0[44].x\n"
+        "ftoi r1.xyzw, r0.xyzw\nitof r2.xyzw, r1.xyzw\n"
+        "mov o0.xyzw, r2.xxxx\nret\n",0);
+    if(!conversions.available||conversions.cb0Rows!=(1ull<<44))return 35;
+    auto compact=analyzePositionDependencies(prefix+
+        "mov r0.xyzw, cb0[52].xyzw\nmov r0.x, cb0[44].x\n"
+        "mov r1.xy, r0.xy\nmov o0.xyzw, r1.xxxx\nret\n",0);
+    if(!compact.available||compact.cb0Rows!=((1ull<<44)|(1ull<<52)))return 36;
+    // Aliased partial destination must read the old lanes.
+    auto alias=analyzePositionDependencies(prefix+
+        "mov r0.xyzw, cb0[52].xyzw\nmov r0.x, cb0[44].x\n"
+        "mov r0.xy, r0.yxzw\nmov o0.xyzw, r0.yyyy\nret\n",0);
+    if(!alias.available||alias.cb0Rows!=(1ull<<44))return 37;
     return 0;
 }
 }

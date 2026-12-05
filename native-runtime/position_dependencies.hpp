@@ -1,5 +1,5 @@
 #pragma once
-// Bounded conservative dependency analysis of D3DDisassemble VS 4.0/5.0 text.
+// Bounded conservative dependency analysis of D3DDisassemble VS 4.0/4.1/5.0 text.
 // Not a general DXBC interpreter. Unknown syntax/control flow refuses the
 // whole analysis. Bounded structured IF/ELSE/ENDIF is joined
 // conservatively; loops and early returns remain unsupported.
@@ -148,7 +148,8 @@ inline bool componentwiseOpcode(S op) noexcept {
         op=="movc"||op=="lt"||op=="ge"||op=="eq"||op=="ne"||
         op=="iadd"||op=="imad"||op=="umad"||op=="and"||op=="or"||op=="xor"||op=="not"||
         op=="ieq"||op=="ine"||op=="ilt"||op=="ige"||op=="ult"||op=="uge"||
-        op=="imin"||op=="imax"||op=="umin"||op=="umax"||op=="ineg";
+        op=="imin"||op=="imax"||op=="umin"||op=="umax"||op=="ineg"||
+        op=="ftoi"||op=="ftou"||op=="itof"||op=="utof";
 }
 inline unsigned arity(S op) noexcept {
     op=baseOpcode(op);
@@ -183,7 +184,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         auto comment=line.find("//");if(comment!=S::npos)line=trim(line.substr(0,comment));
         if(line.empty())continue;
         if(returned)return fail(PositionFailure::incomplete);
-        if(!version){if(line!="vs_5_0"&&line!="vs_4_0")return fail(PositionFailure::version);version=true;continue;}
+        if(!version){if(line!="vs_5_0"&&line!="vs_4_0"&&line!="vs_4_1")return fail(PositionFailure::version);version=true;continue;}
         auto space=line.find_first_of(" \t");S op=line.substr(0,space);
         S args=space==S::npos?S{}:trim(line.substr(space+1));
         if(starts(op,"dcl_")){
@@ -279,10 +280,11 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         Reg dst{};if(!parseReg(operands[destIndex],dst,true))return fail(PositionFailure::operand);
         std::uint64_t deps=0;
         std::array<std::uint64_t,4> laneDeps{};
-        // Full-vector componentwise operations have no cross-lane dataflow.
-        // Partial destinations, dot products and all other operations retain
-        // the old conservative union; do not guess compact swizzle mapping.
-        const bool componentwise=dst.mask==15&&componentwiseOpcode(op);
+        // Componentwise operations with a complete source swizzle read
+        // only the lanes selected by the destination mask (post-swizzle).
+        // Compact source swizzles still use the conservative union;
+        // dot products and other operations keep their previous behavior.
+        const bool componentwise=componentwiseOpcode(op);
         auto uniform=[&](std::uint64_t d) noexcept {deps|=d;for(auto& lane:laneDeps)lane|=d;};
         for(unsigned i=destIndex+1;i<n;++i){
             if(literal(operands[i]))continue;
@@ -304,14 +306,22 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 continue;
             }
             const auto& value=src.kind=='r'?temp[src.index]:output[src.index];
-            if((value.initialized&src.mask)!=src.mask)return fail(PositionFailure::uninitialized);
+            const bool exactLanes=componentwise&&src.components==4;
+            unsigned required=src.mask;
+            if(exactLanes){
+                required=0;
+                for(unsigned lane=0;lane<4;++lane)
+                    if(dst.mask&(1u<<lane))required|=1u<<src.swizzle[lane];
+            }
+            if((value.initialized&required)!=required)return fail(PositionFailure::uninitialized);
             std::uint64_t sourceDeps=0;
-            for(unsigned lane=0;lane<4;++lane)if(src.mask&(1u<<lane))sourceDeps|=value.deps[lane];
+            for(unsigned lane=0;lane<4;++lane)if(required&(1u<<lane))sourceDeps|=value.deps[lane];
             deps|=sourceDeps;
             for(unsigned lane=0;lane<4;++lane)
-                laneDeps[lane]|=componentwise&&src.components==4?value.deps[src.swizzle[lane]]:sourceDeps;
+                if(dst.mask&(1u<<lane))
+                    laneDeps[lane]|=exactLanes?value.deps[src.swizzle[lane]]:sourceDeps;
         }
-        // Only the explicitly supported full-vector operations may separate
+        // Only the explicitly supported componentwise operations may separate
         // lanes. All other operations retain conservative dependencies.
         // Accumulate before writing, including when a source aliases dst.
         auto& out=dst.kind=='r'?temp[dst.index]:output[dst.index];
