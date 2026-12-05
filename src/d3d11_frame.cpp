@@ -266,10 +266,13 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotion(ID3D11ShaderResourceView*
        !e.depthVerified||!e.denseValid||!e.safeBoundary||e.frame!=e.depthFrame||e.frame!=e.motionFrame)return E_INVALIDARG;
     if(!std::isfinite(e.rasterJitter.x)||!std::isfinite(e.rasterJitter.y)||
        std::abs(e.rasterJitter.x)>.5f||std::abs(e.rasterJitter.y)>.5f)return E_INVALIDARG;
+    const bool viewportShifted=e.objectConvention==DuniaObjectMotionConvention::currentViewportShifted;
+    if((!viewportShifted&&e.objectConvention!=DuniaObjectMotionConvention::unjittered)||
+       (viewportShifted&&!e.zeroSentinelPreserved))return E_INVALIDARG;
     sl::Constants constants{};
     if(!cameraMatrices(e.camera,constants))return E_INVALIDARG;
-    struct alignas(16) Params {float matrix[16];float jitter[2];UINT width,height;};
-    static_assert(sizeof(Params)==80,"camera fallback constant layout");
+    struct alignas(16) Params {float matrix[16];float jitter[2];UINT width,height;UINT correctViewport,padding[3];};
+    static_assert(sizeof(Params)==96,"camera fallback constant layout");
     Params p{};
     for(unsigned i=0;i<4;++i){
         auto row=constants.clipToPrevClip[i];const float values[]{row.x,row.y,row.z,row.w};
@@ -307,6 +310,7 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotion(ID3D11ShaderResourceView*
     sl::float4x4 raster{};
     if(!applyProjectionJitter(e.camera.viewToClip,out.Width,out.Height,e.rasterJitter,raster))return E_INVALIDARG;
     p.jitter[0]=e.rasterJitter.x;p.jitter[1]=e.rasterJitter.y;p.width=out.Width;p.height=out.Height;
+    p.correctViewport=viewportShifted?1u:0u;
     auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
     ComPtr<ID3D11UnorderedAccessView> uav;
     if(destination==reconstructedMotion_.Get()&&reconstructedMotionUav_)uav=reconstructedMotionUav_;
@@ -316,11 +320,19 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotion(ID3D11ShaderResourceView*
 Texture2D<float> Depth:register(t0);
 Texture2D<float2> Incoming:register(t1);
 RWTexture2D<float2> Output:register(u0);
-cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Extent;};
+cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Extent;uint CorrectViewport;uint3 Padding;};
 [numthreads(8,8,1)] void main(uint3 id:SV_DispatchThreadID){
     if(any(id.xy>=Extent))return;
     float2 v=Incoming.Load(int3(id.xy,0));
-    if(any(v!=0)){Output[id.xy]=v;return;}
+    if(any(v!=0)){
+        // Classify the original sentinel BEFORE compensation. A genuine
+        // object vector may become exactly zero after removing the shift.
+        if(CorrectViewport){
+            v+=Jitter/float2(Extent);
+            if(!all(isfinite(v))||any(abs(v)>65504.0))v=0;
+        }
+        Output[id.xy]=v;return;
+    }
     float z=Depth.Load(int3(id.xy,0));
     float2 uv=(float2(id.xy)+0.5-Jitter)/float2(Extent);
     float4 clip=float4(2*uv.x-1,1-2*uv.y,z,1);
@@ -826,6 +838,7 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
         proof.routeVerified=routeVerified;proof.rasterVerified=evidence.rasterProjectionVerified&&evidence.jitterAppliedVerified;
         proof.objectMotionVerified=incoming->objectMotionVerified;proof.depthVerified=evidence.depthVerified;
         proof.denseValid=incoming->denseValid;proof.safeBoundary=f.safeBoundary;
+        proof.objectConvention=incoming->objectConvention;proof.zeroSentinelPreserved=incoming->zeroSentinelPreserved;
         if(reconstructDuniaCameraMotion(incomingDepthSrv_.Get(),incomingMotionSrv_.Get(),
              reconstructedMotion_.Get(),proof)!=S_OK)
             return reject(Outcome::api_failure,"incoming motion reconstruction");

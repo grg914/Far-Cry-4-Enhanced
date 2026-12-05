@@ -71,7 +71,36 @@ static int checkCameraFallback(ID3D11Device* d,ID3D11DeviceContext* c,D3DFrameEx
         if(x==1&&y==0)ok=ok&&bits[0]==0x3400&&bits[1]==0xb800;
         else ok=ok&&std::abs(fromHalf(bits[0])-.25f*(u-.5f))<.0001f&&std::abs(fromHalf(bits[1])-.25f*(t-.5f))<.0001f;
     }
-    c->Unmap(halfRead.Get(),0);return ok?0:35;
+    c->Unmap(halfRead.Get(),0);if(!ok)return 35;
+    // Current viewport shift affects only the nonzero incoming object branch.
+    // Pick exactly representable raw FP16 offsets on a non-square extent:
+    // (-1/32,+1/32) cancels (+w/32,-h/32) pixels, and vice versa.
+    // A resulting zero object vector must NOT enter the camera fallback.
+    auto shifted=proof;
+    shifted.objectConvention=DuniaObjectMotionConvention::currentViewportShifted;
+    if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),shifted)))return 36;
+    shifted.zeroSentinelPreserved=true;
+    auto unknown=shifted;unknown.objectConvention=static_cast<DuniaObjectMotionConvention>(99);
+    if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),unknown)))return 37;
+    for(int sign:{1,-1}){
+        shifted.rasterJitter={sign*float(w)/32.f,-sign*float(h)/32.f};
+        input[4]=sign==1?0xa800:0x2800;input[5]=sign==1?0x2800:0xa800;
+        c->UpdateSubresource(motion.Get(),0,nullptr,input,w*4,0);
+        if(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),shifted)!=S_OK)return 38;
+        c->CopyResource(read.Get(),out.Get());
+        if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&map)))return 39;
+        for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){
+            float v[2];std::memcpy(v,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch+x*8,8);
+            const float u=(x+.5f-shifted.rasterJitter.x)/w,t=(y+.5f-shifted.rasterJitter.y)/h;
+            float ex=.25f*(u-.5f),ey=.25f*(t-.5f);
+            if(x==1&&y==0){ex=.25f+sign/32.f;ey=-.5f-sign/32.f;}
+            if(x==2&&y==0){ex=ey=0;}
+            ok=ok&&std::abs(v[0]-ex)<1e-5f&&std::abs(v[1]-ey)<1e-5f;
+        }
+        c->Unmap(read.Get(),0);
+        if(!ok)return 40;
+    }
+    return 0;
 }
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;

@@ -44,7 +44,11 @@ struct MotionDecode {
 HRESULT createNormalizedMotion(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**) noexcept;
 // Exact audited zero-vector camera fallback contract, on private SDK inputs.
 // The supplied camera transform and independent engine matrix are unjittered.
-// Nonzero object vectors must already be unjittered normalized UV (+Y down).
+// Object vector convention must be supplied, not inferred from texture format.
+// currentViewportShifted assumes the previous varying is unjittered and
+// the current coordinate includes the viewport translation. A separately
+// established zero-sentinel contract is mandatory for that path.
+enum class DuniaObjectMotionConvention : unsigned { unjittered=0,currentViewportShifted=1 };
 // The input depth is projective [0,1], sampled at the jittered raster pixel.
 struct DuniaCameraMotion {
     CameraTransforms camera{};
@@ -52,10 +56,16 @@ struct DuniaCameraMotion {
     sl::float2 rasterJitter{};
     UINT frame{},depthFrame{},motionFrame{};
     bool routeVerified{},rasterVerified{},objectMotionVerified{},depthVerified{},denseValid{},safeBoundary{};
+    DuniaObjectMotionConvention objectConvention{};
+    bool zeroSentinelPreserved{};
 };
 // Explicit proof for the incoming-object branch; the remaining camera,
 // depth and frame checks are shared with the existing assembly.
-struct DuniaIncomingMotionEvidence {bool objectMotionVerified{},denseValid{};};
+struct DuniaIncomingMotionEvidence {
+    bool objectMotionVerified{},denseValid{};
+    DuniaObjectMotionConvention objectConvention{};
+    bool zeroSentinelPreserved{};
+};
 // Only finite perspective projection with positive view-axis Z, not radial
 // distance, log depth or an inferred engine convention.
 struct DepthDecode {
