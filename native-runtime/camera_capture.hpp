@@ -37,7 +37,7 @@ class GeometryCameraRegistry {
 public:
     bool registerShader(ID3D11GeometryShader*,const void*,SIZE_T,const Digest&) noexcept;
     bool lookup(ID3D11GeometryShader*,CameraLayout&,Digest&) noexcept;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> boundSource(ID3D11DeviceContext*,Digest&) noexcept;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> boundSource(ID3D11DeviceContext*,Digest&,Microsoft::WRL::ComPtr<ID3D11GeometryShader>* exactGeometry=nullptr) noexcept;
     void reset() noexcept;
 };
 // Classification reason is independent of the caller's eventual admission.

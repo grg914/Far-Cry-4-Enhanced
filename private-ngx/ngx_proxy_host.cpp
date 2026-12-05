@@ -29,7 +29,9 @@ struct Host {
         auto refuse=[&](unsigned id,const char* reason) noexcept {if(h.trialAssumptions)hostTrace.event(L".ngx-host.log",id,reason,S_FALSE);return S_FALSE;};
         if(!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
            (info->preflightOnly&&(!h.trialAssumptions||h.admit))||
-           (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3))return refuse(0,"policy_geometry_identity_or_owner");
+           (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3&&info->vertexClass!=4))return refuse(0,"policy_geometry_identity_or_owner");
+        if(info->vertexClass==4&&(!h.trialAssumptions||h.admit||!info->geometry||
+            info->depthOnlyVerified!=TRUE||info->viewportZeroVerified!=TRUE))return refuse(0,"policy_geometry_identity_or_owner");
         if(h.admit){
             if(h.admit(h.user,info)!=S_OK)return S_FALSE;
         }else if(info->depthOnlyVerified){

@@ -172,11 +172,19 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
     auto* binding=static_cast<DuniaNativeJitterBinding*>(u);
     if(!binding||!binding->draw||!binding->read||!binding->policy||!info||!submit||
        !info->interval||!info->ordinal||!info->elements||!info->instances)return E_INVALIDARG;
+    // The appended geometry pointer is read only for the private class 4.
+    // It must never turn into a motion-producing or legacy VS draw.
+    ID3D11GeometryShader* geometry=nullptr;
+    if(info->vertexClass==4){
+        if(!binding->allowEquivalentPixelSource||!info->geometry||
+           info->depthOnlyVerified!=TRUE||info->viewportZeroVerified!=TRUE)return E_INVALIDARG;
+        geometry=info->geometry;
+    }
     sl::float2 offset{};
     if(binding->policy(binding->user,info,&offset)!=S_OK)return S_FALSE;
     if(info->fixedJitter&&(offset.x!=info->jitter[0]||offset.y!=info->jitter[1]))return E_INVALIDARG;
     return binding->draw->drawFromUpload(info->context,binding->read,info->source,info->vertex,
-        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE,binding->allowEquivalentPixelSource);
+        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE,binding->allowEquivalentPixelSource,geometry);
 }
 }
 #endif

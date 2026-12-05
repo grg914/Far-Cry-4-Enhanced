@@ -318,6 +318,38 @@ void project(triangle V v[3],inout TriangleStream<G> stream){
     c->GSSetConstantBuffers(0,1,&secondRaw);assert(gsApply(projectGs.Get())==E_INVALIDARG);
     c->GSSetConstantBuffers(0,1,&original);c->GSSetShader(nullptr,nullptr,0);
     assert(gsApply(projectGs.Get())==E_INVALIDARG);
+    // Exercise the actual native callback bridge, not only the direct
+    // adapter. Private class 4 must remain depth-only, preserve VS and PS
+    // bindings, validate without submitting, and refuse missing GS proof.
+    c->GSSetShader(projectGs.Get(),nullptr,0);
+    c->PSSetShader(nullptr,nullptr,0);c->OMSetRenderTargets(0,nullptr,dsv.Get());
+    c->OMSetDepthStencilState(nullptr,0);
+    DuniaNativeJitterBinding nativeBinding{};
+    nativeBinding.draw=&gsJitter;nativeBinding.read=reader;
+    nativeBinding.allowEquivalentPixelSource=true;
+    nativeBinding.policy=[](void*,const FC4NativeGeometryDraw*,sl::float2* j) noexcept -> HRESULT {
+        *j={.375f,0};return S_OK;
+    };
+    FC4NativeGeometryDraw nativeInfo{};
+    nativeInfo.context=c;nativeInfo.source=cb.Get();nativeInfo.vertex=worldVs.Get();nativeInfo.depth=dsv.Get();
+    nativeInfo.width=w;nativeInfo.height=h;nativeInfo.interval=1;nativeInfo.ordinal=1;
+    nativeInfo.elements=3;nativeInfo.instances=1;nativeInfo.fixedJitter=TRUE;nativeInfo.jitter[0]=.375f;
+    nativeInfo.vertexClass=4;nativeInfo.viewportZeroVerified=TRUE;nativeInfo.depthOnlyVerified=TRUE;
+    nativeInfo.geometry=projectGs.Get();nativeInfo.preflightOnly=TRUE;
+    submitted=false;
+    assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,forbidden,&submitted)==S_OK&&!submitted);
+    nativeInfo.geometry=nullptr;
+    assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,forbidden,&submitted)==E_INVALIDARG&&!submitted);
+    nativeInfo.geometry=projectGs.Get();nativeInfo.depthOnlyVerified=FALSE;
+    assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,forbidden,&submitted)==E_INVALIDARG&&!submitted);
+    nativeInfo.depthOnlyVerified=TRUE;nativeBinding.allowEquivalentPixelSource=false;
+    assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,forbidden,&submitted)==E_INVALIDARG&&!submitted);
+    nativeBinding.allowEquivalentPixelSource=true;nativeInfo.preflightOnly=FALSE;
+    c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,draw,c)==S_OK);
+    restored();
+    c->GSSetShader(nullptr,nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);
+    auto* originalRt=rtv.Get();c->OMSetRenderTargets(1,&originalRt,dsv.Get());
     c->VSSetShader(vs.Get(),nullptr,0);c->VSSetConstantBuffers(0,1,&original);
     ID3D11Buffer* noGeometryBuffer=nullptr;c->GSSetConstantBuffers(0,1,&noGeometryBuffer);
     mirror.invalidate(cb.Get());assert(apply({.375f,0},true)==E_INVALIDARG);

@@ -163,8 +163,8 @@ bool GeometryCameraRegistry::lookup(ID3D11GeometryShader* shader,CameraLayout& l
     }
     return false;
 }
-ComPtr<ID3D11Buffer> GeometryCameraRegistry::boundSource(ID3D11DeviceContext* c,Digest& digest) noexcept {
-    digest={};
+ComPtr<ID3D11Buffer> GeometryCameraRegistry::boundSource(ID3D11DeviceContext* c,Digest& digest,ComPtr<ID3D11GeometryShader>* exactGeometry) noexcept {
+    digest={};if(exactGeometry)exactGeometry->Reset();
     if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return {};
     ComPtr<ID3D11GeometryShader> gs;
     c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
@@ -178,7 +178,7 @@ ComPtr<ID3D11Buffer> GeometryCameraRegistry::boundSource(ID3D11DeviceContext* c,
     D3D11_BUFFER_DESC d{};cb->GetDesc(&d);
     if(d.ByteWidth!=960||d.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||d.Usage!=D3D11_USAGE_DYNAMIC||
        d.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||d.MiscFlags)return {};
-    digest=identity;return cb;
+    digest=identity;if(exactGeometry)*exactGeometry=gs;return cb;
 }
 void GeometryCameraRegistry::reset() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);entries_.reset();

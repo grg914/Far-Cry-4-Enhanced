@@ -38,7 +38,8 @@ public:
     // A nonnull verifiedGeometry selects GS b0 rather than VS b0. Caller
     // must additionally certify the exact VS-GS linkage and emitted raster
     // projection; VS constants remain untouched. Never infer this from a
-    // bound GS alone. The native hook does not yet supply this attestation.
+    // bound GS alone. The native hook supplies the exact pointer only for
+    // the guarded private depth-only class.
     using UploadRead=HRESULT (WINAPI*)(ID3D11DeviceContext*,ID3D11Buffer*,float*,UINT,UINT64*) noexcept;
     HRESULT drawFromUpload(ID3D11DeviceContext*,UploadRead,ID3D11Buffer*,
         ID3D11VertexShader*,ID3D11PixelShader*,ID3D11DepthStencilView*,UINT,UINT,
