@@ -625,9 +625,17 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
         if(combinedGeometry&&key==fc4native::FrameSurfaceProbe::depthShader){
             ComPtr<ID3D11ShaderResourceView> depth;c->CSGetShaderResources(0,1,depth.GetAddressOf());
             ComPtr<ID3D11Resource> resource;if(depth)depth->GetResource(resource.GetAddressOf());
-            allow=geometryReady&&!geometryFault&&geometryFrame.seal(combinedCallbacks,geometryInterval,resource.Get());
+            allow=geometryReady&&!geometryFault&&geometryFrame.matchesDepth(resource.Get())&&
+                geometryFrame.seal(combinedCallbacks,geometryInterval,resource.Get());
+            if(allow&&publicationActivationSink)
+                privateTrialTrace.event(L".ngx-trial.log",5,"native_geometry_sealed");
         }
-        if(allow)liveDlaaRoute.depth(c,key,commandOrdinal,x,y,z);
+        if(allow){
+            liveDlaaRoute.depth(c,key,commandOrdinal,x,y,z);
+            if(combinedGeometry&&publicationActivationSink&&key==fc4native::FrameSurfaceProbe::depthShader&&
+               liveDlaaRoute.liveStage()==1)
+                privateTrialTrace.event(L".ngx-trial.log",6,"native_depth_route_matched");
+        }
     }
     if(selected&&observationEnabled&&x&&y&&z&&surfaceProbe.wantsWrites())
         surfaceProbe.observeWrites(c,commandOrdinal,true);
@@ -1178,9 +1186,19 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     }
     if(!livePublication.ready()||!liveDlaaRoute.wantsPixel()||
        (combinedGeometry&&(!geometryFrame.ready()||geometryFault)))return false;
+    const auto priorStage=liveDlaaRoute.liveStage();
     overlayInternal=true;
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start);
     overlayInternal=false;
+    if(combinedGeometry&&publicationActivationSink){
+        const auto stage=liveDlaaRoute.liveStage();
+        if(priorStage==1&&stage==2&&key==fc4native::FrameSurfaceProbe::motionShader)
+            privateTrialTrace.event(L".ngx-trial.log",7,"native_motion_captured");
+        if(priorStage==2&&stage==3&&key==fc4native::FrameSurfaceProbe::copyShader)
+            privateTrialTrace.event(L".ngx-trial.log",8,"native_motion_copy_joined");
+        if(priorStage==3&&key==fc4native::FrameSurfaceProbe::composeShader)
+            privateTrialTrace.event(L".ngx-trial.log",9,"native_compose_attempted",submitted?S_OK:S_FALSE);
+    }
     if(submitted&&publicationActivationSink){
         privateTrialComposed=true;
         privateTrialTrace.event(L".ngx-trial.log",1,"native_dlaa_compose_submitted");
@@ -1236,6 +1254,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         else if(issued){
             if(geometryFrame.admit(depth.Get())){
                 geometryFrame.submitted(true,true);
+                if(!geometryFrame.rejected()&&publicationActivationSink)
+                    privateTrialTrace.event(L".ngx-trial.log",4,"native_geometry_submitted");
                 // The combined route already verified this exact shared b0,
                 // shader layout and synchronous jitter submission. Acquire
                 // unmodified CPU camera bytes after the draw restored b0,
@@ -1401,6 +1421,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     if(liveDlaaActive.load()&&captureThread()){
         livePublication.present(eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
+        if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink)
+            privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");
         if(privateTrialComposed&&livePublication.ready()&&eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended())
             privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");
         privateTrialComposed=false;

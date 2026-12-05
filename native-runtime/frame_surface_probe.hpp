@@ -129,6 +129,7 @@ public:
     bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
     void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal) noexcept;
     bool liveEnabled()const noexcept{return live_.capture!=nullptr;}
+    UINT liveStage()const noexcept{return liveEnabled()?step_:0;} // owner-only trial milestone
     // Only the pending incoming-motion route, never the corrected output.
     bool matchesLiveIncomingMotion(IUnknown* identity) const noexcept {
         return liveEnabled()&&liveIncoming_&&livePending_&&step_==3&&identity&&motion_.identity.Get()==identity;

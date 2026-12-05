@@ -245,6 +245,12 @@ public:
         if(!issued||!consistent||!begun_||sealed_||!depth_||submitted_==UINT64(-1)){reject();return;}
         ++submitted_;
     }
+    // Exact canonical identity only. Auxiliary conversions must not consume
+    // or poison the already committed main-depth seal.
+    bool matchesDepth(ID3D11Resource* r) const noexcept {
+        Microsoft::WRL::ComPtr<IUnknown> id;
+        return depth_&&r&&SUCCEEDED(r->QueryInterface(IID_PPV_ARGS(id.GetAddressOf())))&&id.Get()==depth_.Get();
+    }
     bool seal(const FC4NativeCombinedGeometry& c,UINT64 interval,ID3D11Resource* r) noexcept {
         Microsoft::WRL::ComPtr<IUnknown> identity;
         if(rejected_||!begun_||sealed_||!submitted_||!r||FAILED(r->QueryInterface(IID_PPV_ARGS(identity.GetAddressOf())))||

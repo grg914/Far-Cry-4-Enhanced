@@ -107,7 +107,13 @@ int main(){
     CHECK(!frame.canAttempt(auxView.Get())&&!frame.rejected());
     CHECK(frame.canAttempt(mainView.Get())&&frame.begin(policy,1,64,64)&&frame.admit(mainView.Get()));
     frame.submitted(true,true);CHECK(!frame.canAttempt(auxView.Get())&&!frame.rejected());
+    CHECK(!frame.matchesDepth(nullptr)&&!frame.matchesDepth(aux.Get())&&frame.matchesDepth(mainDepth.Get()));
+    // An exact depth-conversion shader can be dispatched on an unrelated
+    // surface before the main one. The hook must not call seal for that SRV.
+    if(frame.matchesDepth(aux.Get()))CHECK(frame.seal(policy,1,aux.Get()));
+    CHECK(!frame.rejected()&&!frame.ready());
     CHECK(frame.seal(policy,1,mainDepth.Get())&&frame.ready());
+    CHECK(!frame.matchesDepth(aux.Get())&&frame.matchesDepth(mainDepth.Get()));
     CHECK(!frame.canAttempt(auxView.Get())&&frame.ready());
     CHECK(!frame.canAttempt(mainView.Get())&&frame.rejected()&&!frame.ready());
     fc4native::MotionUpload128 motionMirror;
