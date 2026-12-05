@@ -15,7 +15,7 @@ namespace fc4native {
 inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilView* expectedDepth,
     UINT width, UINT height, float x, float y, bool sceneVerified,
     void (*submit)(void*) noexcept, void* user, bool preflight=false,
-    ID3D11VertexShader* verifiedViewportZero=nullptr) noexcept {
+    ID3D11VertexShader* verifiedViewportZero=nullptr,bool separatePreflightCoverage=false) noexcept {
     using Microsoft::WRL::ComPtr;
     if(!c||!expectedDepth||!sceneVerified||!submit||!width||!height||
        width>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||height>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||
@@ -43,25 +43,29 @@ inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilVi
     constexpr UINT capacity=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     std::array<D3D11_VIEWPORT,capacity> original{};UINT count=capacity;
     c->RSGetViewports(&count,original.data());
-    if(!count||count>capacity)return E_INVALIDARG;
+    // A soft miss is only available for the explicitly nonpublishing
+    // private preflight. Context, resource and exact VS failures stay hard.
+    const HRESULT layoutMiss=preflight&&separatePreflightCoverage?S_FALSE:E_INVALIDARG;
+    if(!count||count>capacity)return layoutMiss;
     const auto full=[&](const D3D11_VIEWPORT& v) noexcept {
         return v.TopLeftX==0&&v.TopLeftY==0&&v.Width==float(width)&&v.Height==float(height)&&v.MinDepth==0&&v.MaxDepth==1;
     };
     const auto empty=[](const D3D11_VIEWPORT& v) noexcept {
         return v.TopLeftX==0&&v.TopLeftY==0&&v.Width==0&&v.Height==0&&v.MinDepth==0&&v.MaxDepth==0;
     };
-    if(!full(original[0]))return E_INVALIDARG;
+    if(!full(original[0]))return layoutMiss;
     bool mixed=false;
     for(UINT i=1;i<count;++i)if(!full(original[i])&&!empty(original[i]))mixed=true;
     if(mixed){
-        if(!verifiedViewportZero)return E_INVALIDARG;
+        if(!verifiedViewportZero)return layoutMiss;
         ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11HullShader> hs;
         ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
         c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
         c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
         c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
         c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
-        if(vs.Get()!=verifiedViewportZero||hs||ds||gs)return E_INVALIDARG;
+        if(vs.Get()!=verifiedViewportZero)return E_INVALIDARG;
+        if(hs||ds||gs)return layoutMiss;
     }
     auto shifted=original;
     for(UINT i=0;i<(mixed?1u:count);++i)if(full(original[i])){

@@ -600,6 +600,12 @@ public:
         if(nativePreflight&&!sealed_&&(!begun_||viewport_)){viewportCoverageMiss_=true;return;}
         uncovered(view);
     }
+    // S_FALSE is reserved by the built-in private preflight adapter for
+    // an incompatible viewport layout. No draw or state mutation occurred.
+    void viewportPreflightRefused(ID3D11DepthStencilView* view,HRESULT hr,bool nativePreflight) noexcept {
+        if(hr==S_FALSE)viewportClassificationMiss(view,nativePreflight);
+        else uncovered(view);
+    }
     bool coverageMiss()const noexcept{return viewportCoverageMiss_;}
     bool coverageReady()const noexcept{return ready()&&!viewportCoverageMiss_;}
     void uncovered(ID3D11DepthStencilView* view) noexcept {

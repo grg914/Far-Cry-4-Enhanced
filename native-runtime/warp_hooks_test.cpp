@@ -1,6 +1,7 @@
 #include "native_hooks.hpp"
 #include "native_draw_submission.hpp"
 #include "native_geometry_frame.hpp"
+#include "scoped_viewport_jitter.hpp"
 #include "pass_trace.hpp"
 #include <d3dcompiler.h>
 #include <memory>
@@ -92,6 +93,19 @@ int main(){
     if(!frame.rejected()||frame.ready()||frame.seal(viewportCombined,7,depth.Get()))return 131;
     frame.reset();frame.viewportClassificationMiss(view.Get(),true);
     if(frame.begin(combined,7,128,72)||!frame.rejected())return 132;
+    frame.reset();
+    if(!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get()))return 140;
+    frame.submitted(true,true);frame.viewportPreflightRefused(view.Get(),S_FALSE,true);
+    frame.submitted(true,true);
+    if(!frame.coverageMiss()||!frame.seal(viewportCombined,7,depth.Get())||frame.coverageReady())return 141;
+    automatic.reset();automatic.presentViewport(frame.coverageReady(),true,false);
+    if(automatic.armed())return 142;
+    frame.viewportPreflightRefused(view.Get(),S_FALSE,true);
+    if(!frame.rejected())return 143;
+    frame.reset();
+    if(!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get()))return 144;
+    frame.viewportPreflightRefused(view.Get(),E_INVALIDARG,true);
+    if(!frame.rejected()||frame.coverageMiss())return 145;
     frame.reset();
     viewportCombined.unjitteredEvaluationOnly=TRUE;
     if(frame.begin(viewportCombined,7,128,72)||!frame.rejected())return 101;
@@ -385,6 +399,24 @@ int main(){
     if(pass().role!=Role::scene||!pass().depthWrites||pass().colorCount)return 95;
     ctx->OMSetDepthStencilState(stencilState.Get(),0);
     if(pass().role!=Role::ambiguous)return 96;
+    ctx->ClearState();
+    ctx->OMSetRenderTargets(0,nullptr,stencilView.Get());
+    D3D11_VIEWPORT layout[2]{{0,0,127,72,0,1},{0,0,64,64,0,1}};
+    ctx->RSSetViewports(2,layout);
+    unsigned viewportSubmissions=0;
+    const auto viewportSubmit=[](void* p) noexcept {++*static_cast<unsigned*>(p);};
+    auto checkLayout=[&](bool preflight,bool separate,UINT w=128){
+        return fc4native::scopedViewportJitter(ctx.Get(),stencilView.Get(),w,72,.25f,-.375f,true,
+            viewportSubmit,&viewportSubmissions,preflight,nullptr,separate);
+    };
+    if(checkLayout(true,true)!=S_FALSE||checkLayout(true,false)!=E_INVALIDARG||
+       checkLayout(false,true)!=E_INVALIDARG||checkLayout(true,true,127)!=E_INVALIDARG||viewportSubmissions)return 146;
+    layout[0].Width=128;ctx->RSSetViewports(2,layout);
+    if(checkLayout(true,true)!=S_FALSE||viewportSubmissions)return 147;
+    UINT actualCount=2;D3D11_VIEWPORT actual[2]{};ctx->RSGetViewports(&actualCount,actual);
+    if(actualCount!=2||std::memcmp(actual,layout,sizeof(layout)))return 148;
+    ctx->RSSetViewports(1,layout);
+    if(checkLayout(true,true)!=S_OK||viewportSubmissions)return 149;
     ctx->ClearState();
     if(!FC4Start(device.Get(),ctx.Get(),report))return 2;
     if(FC4SetNativeGeometryRoute(nullptr,&cb)!=E_INVALIDARG)return 21;

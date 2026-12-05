@@ -1405,7 +1405,12 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbidden,&called);
         if(called){geometryFault=true;geometryFrame.reject();trialHit(TS::preflight_rejected);}
         else if(hr==S_OK&&(late||geometryFrame.admit(depth))){if(!late)geometryFrame.submitted(true,true);trialHit(TS::preflight_ok);}
-        else {trialHit(TS::preflight_rejected);geometryFrame.uncovered(depth);}
+        else {
+            trialHit(TS::preflight_rejected);
+            // Layout refusal before seal does not block isolated native
+            // evaluation, but does block arming. Other failures stay hard.
+            geometryFrame.viewportPreflightRefused(depth,hr,publicationActivationSink&&!late);
+        }
         return false;
     }
     fc4native::NativeDrawSubmission<Draw> submit{original};bool consistent=false;

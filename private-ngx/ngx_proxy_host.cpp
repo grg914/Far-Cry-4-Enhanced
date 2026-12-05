@@ -65,11 +65,11 @@ struct Host {
                (info->viewportLateColorOnly&&info->viewportMotionTarget))return E_INVALIDARG;
             const bool preflight=info->preflightOnly==TRUE;
             if(h.viewportPhaseKnown&&h.viewportPreflight!=preflight)return E_INVALIDARG;
-            if(info->viewportMotionTarget&&h.motionTarget&&h.motionTarget.Get()!=info->viewportMotionTarget)return S_FALSE;
+            if(info->viewportMotionTarget&&h.motionTarget&&h.motionTarget.Get()!=info->viewportMotionTarget)return preflight?E_INVALIDARG:S_FALSE;
             if((info->viewportZeroVerified!=FALSE&&info->viewportZeroVerified!=TRUE)||
                (info->viewportZeroVerified==TRUE)!=bool(info->vertex))return E_INVALIDARG;
             const auto hr=fc4native::scopedViewportJitter(info->context,info->depth,h.width,h.height,expected.x,expected.y,true,submit,u,info->preflightOnly==TRUE,
-                info->viewportZeroVerified==TRUE?info->vertex:nullptr);
+                info->viewportZeroVerified==TRUE?info->vertex:nullptr,true);
             if(hr==S_OK){h.viewportPhaseKnown=true;h.viewportPreflight=preflight;
                 if(info->viewportMotionTarget)h.motionTarget=info->viewportMotionTarget;}
             return hr;
