@@ -48,7 +48,7 @@ class NativePublicationGate {
     }
     static bool bindings(ID3D11DeviceContext* c,std::array<Ptr<ID3D11RenderTargetView>,8>& views,UINT wanted) noexcept {
         if(!c)return false;
-        Ptr<ID3D11Predicate> pred;c->GetPredication(pred.GetAddressOf(),nullptr);
+        Ptr<ID3D11Predicate> pred;BOOL value{};c->GetPredication(pred.GetAddressOf(),&value);
         if(pred)return false;
         ID3D11RenderTargetView* raw[8]{};Ptr<ID3D11DepthStencilView> depth;
         c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
@@ -78,6 +78,7 @@ public:
         source_=std::move(color);ordinal_=ordinal;return true;
     }
     bool blit(ID3D11DeviceContext* c,ID3D11Texture2D* back,UINT64 ordinal) noexcept {
+        if(matched_){ambiguous_=true;ready_=false;return false;}
         auto source=std::move(source_);const auto prior=ordinal_;ordinal_=0;
         if(!source||!prior||ordinal<=prior||ordinal-prior!=1||ambiguous_)return false;
         D3D11_TEXTURE2D_DESC d{};Identity backId;
@@ -92,6 +93,63 @@ public:
     void present(bool selectedOrdinarySuccess) noexcept {
         ready_=selectedOrdinarySuccess&&matched_&&!ambiguous_;
         source_.Reset();ordinal_=0;inspected_=0;seenCompose_=matched_=ambiguous_=false;
+    }
+};
+// Direct NGX can select AFTER creation. Candidate chains are learned from
+// ordinary successful Present on the exact immediate-context owner, never
+// selected by creation order. Require two consecutive exact publication
+// pairs to the same real backbuffer, each closed by that chain's Present.
+// Only chain references retained, never a backbuffer beyond a draw check.
+class LatePublicationSelection {
+    using Chain=Microsoft::WRL::ComPtr<IDXGISwapChain>;
+    struct Candidate {Chain chain;NativePublicationGate gate;};
+    std::array<Candidate,8> candidates_{};
+    Chain prior_,selected_;
+    UINT count_{},streak_{},inspections_{};
+    bool ambiguous_{},blocked_{};
+public:
+    IDXGISwapChain* selected() const noexcept{return selected_.Get();}
+    bool blocked() const noexcept{return blocked_;}
+    bool inspecting() const noexcept{return !blocked_&&!selected_&&count_!=0;}
+    // Called for bounded direct fullscreen draws on the candidate owner.
+    // Other observed draw/dispatch commands advance the caller's ordinal.
+    void draw(ID3D11DeviceContext* c,UINT64 ordinal,bool compose,bool blit) noexcept {
+        if(!inspecting())return;
+        if(++inspections_>16384){ambiguous_=true;return;}
+        if(!compose&&!blit)return;
+        unsigned matches=0;
+        for(UINT i=0;i<count_;++i){
+            auto& entry=candidates_[i];
+            if(!entry.gate.inspect()){ambiguous_=true;continue;}
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> back;
+            if(FAILED(entry.chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()))))continue;
+            if(compose)entry.gate.compose(c,back.Get(),ordinal);
+            else if(entry.gate.blit(c,back.Get(),ordinal))++matches;
+        }
+        if(matches>1)ambiguous_=true;
+    }
+    // Caller independently checks COM device, actual successful ordinary
+    // Present, same owner and context conflict. Other boundaries clear all
+    // provisional routes. No callback or SDK invocation here.
+    IDXGISwapChain* present(IDXGISwapChain* chain,bool ordinarySuccess) noexcept {
+        if(blocked_||selected_)return selected_.Get();
+        Candidate* candidate=nullptr;
+        for(UINT i=0;i<count_;++i)if(candidates_[i].chain.Get()==chain)candidate=&candidates_[i];
+        for(UINT i=0;i<count_;++i)candidates_[i].gate.present(ordinarySuccess&&!ambiguous_&& &candidates_[i]==candidate);
+        const bool matched=candidate&&candidate->gate.ready();
+        ambiguous_=false;inspections_=0;
+        if(matched){
+            if(prior_.Get()==chain)++streak_;else {prior_=chain;streak_=1;}
+            if(streak_>=2){
+                selected_=chain;prior_.Reset();
+                candidates_={};count_=0;return selected_.Get();
+            }
+        }else{prior_.Reset();streak_=0;}
+        if(ordinarySuccess&&chain&&!candidate){
+            if(count_==candidates_.size()){blocked_=true;candidates_={};count_=0;return nullptr;}
+            candidates_[count_++].chain=chain;
+        }
+        return nullptr;
     }
 };
 }

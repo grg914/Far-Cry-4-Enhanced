@@ -75,6 +75,7 @@ std::mutex adoptionMutex;
 std::atomic<IDXGISwapChain*> publishedChain{nullptr};
 bool multithreadedDevice{};
 std::atomic<bool> discoverRender{false};
+std::atomic<bool> discoverPublication{false};
 std::atomic<DWORD> renderOwner{0};
 std::atomic<bool> contextConflict{false};
 std::atomic<UINT> generation{0};
@@ -261,6 +262,7 @@ std::array<char,65> pixelDigest(ID3D11PixelShader* shader) noexcept {
 }
 fc4native::FrameSurfaceProbe liveDlaaRoute;
 fc4native::NativePublicationGate livePublication;
+fc4native::LatePublicationSelection latePublication;
 std::atomic<bool> liveDlaaActive{false};
 IDXGISwapChain* liveDlaaChain{}; // borrowed; selected chain retains ownership
 fc4native::PassTrace passTrace,discoveryTrace,lateTrace;
@@ -902,6 +904,14 @@ void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UI
         passTrace.resolve(dst,ds,src,ss,fmt,++commandOrdinal,captureChain());
     origResolve(c,dst,ds,src,ss,fmt);
 }
+void discoverNativePublication(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
+    if(!discoverPublication.load()||!active.load()||overlayInternal||!captureThread()||
+       contextConflict.load()||c!=context.Get()||selectedChain.load()||n!=4||start||!latePublication.inspecting())return;
+    ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    const auto digest=pixelDigest(ps.Get());const std::string_view key(digest.data(),64);
+    latePublication.draw(c,commandOrdinal,key==fc4native::FrameSurfaceProbe::composeShader,
+        key==fc4native::PassTrace::singleSampleBlit);
+}
 bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||
        c!=context.Get()||captureChain()!=liveDlaaChain)return false;
@@ -929,7 +939,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     return submitted;
 }
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
-    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawDirect,start);if(nativeDlaaDraw(c,n,start)||spatialDraw(c,n))return;}origDraw(c,n,start);
+    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawDirect,start);discoverNativePublication(c,n,start);if(nativeDlaaDraw(c,n,start)||spatialDraw(c,n))return;}origDraw(c,n,start);
 }
 void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {
     DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawIndexed,start,base);if(spatialDraw(c,n))return;}origIndexed(c,n,start,base);
@@ -988,7 +998,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         startupIdentity.record(test?"present_test_enter":ordinary?"present_enter":"present_special_enter",nullptr,chain,flags,_ReturnAddress());
     // A different presenting thread invalidates the explicit owner contract.
     // No attempt to migrate D3D context state or discover an owner in this mode.
-    if((presentationOnly||(liveDlaaActive.load()&&!test))&&active.load()&&chain==captureChain()&&!captureThread())
+    if((presentationOnly||((liveDlaaActive.load()||discoverPublication.load())&&!test))&&active.load()&&chain==captureChain()&&!captureThread())
         contextConflict.store(true);
     const bool eligible=active.load()&&captureThread()&&!contextConflict.load()&&chain==captureChain()&&flags==0;
     HRESULT overlayResult=S_FALSE;
@@ -1068,6 +1078,29 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(fresh&2)note(3,"present_success");
     if(fresh&4)note(4,"present_thread_mismatch",E_FAIL);
     if(fresh&8)note(5,"present_chain_mismatch",E_FAIL);
+    if(discoverPublication.load()&&active.load()&&presentWatching&&presentSink){
+        // The initial ordinary Present identifies only a candidate thread.
+        // Unlike diagnostic discovery, do not select its chain by order.
+        if(!renderOwner.load()&&hr==S_OK&&ordinary&&contextGeneration==generation.load()&&validPresentChain(chain)){
+            std::lock_guard<std::mutex> lock(adoptionMutex);
+            if(!renderOwner.load())renderOwner.store(GetCurrentThreadId());
+        }
+        if(!captureThread()||contextConflict.load())return hr;
+        if(!selectedChain.load()){
+            auto* chosen=latePublication.present(chain,hr==S_OK&&ordinary&&validPresentChain(chain));
+            if(chosen){
+                renderChain=chosen;selectedChain.store(chosen);
+                startupIdentity.record("capture_selected",device.Get(),chosen);
+                note(16,"native_publication_chain_selected");
+                presentSink();
+            }
+        }else if(hr==S_OK&&ordinary&&chain==selectedChain.load()){
+            clearProducers();presentSink();
+        }
+        // Freeze identity. No diagnostic 30-Present following or guessed
+        // migration. Replacement requires explicit lifecycle teardown.
+        return hr;
+    }
     if(hr!=S_OK||!ordinary||!active.load()||!presentWatching||!presentSink)return hr;
     if(!discoverRender.load()){
         if(GetCurrentThreadId()==owner&&chain==publishedChain.load()){clearProducers();cameraCapture.present();presentSink();}
@@ -1167,7 +1200,7 @@ bool cleanup() noexcept {
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
     if(shaProvider){BCryptCloseAlgorithmProvider(shaProvider,0);shaProvider=nullptr;}
     txaaCallTrace.stop();txaaTraceBound=nullptr;txaaTraceMode=-1;
-    initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" void WINAPI FC4RecordStartupCreation(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,BOOL combined) noexcept {
@@ -1506,6 +1539,18 @@ extern "C" BOOL WINAPI FC4EnableRenderDiscovery() noexcept {
     discoverRender=true;return TRUE;
 }
 
+extern "C" BOOL WINAPI FC4EnableNativePublicationDiscovery() noexcept {
+    // Exclusive startup owner, before observer/chain configuration.
+    if(publicationTraceOnly||discoveryTraceEnabled||spatialEnabled||uploadCompareEnabled||
+       !FC4EnableRenderDiscovery())return FALSE;
+    latePublication={};discoverPublication.store(true);return TRUE;
+}
+extern "C" HRESULT WINAPI FC4ReadSelectedPublicationChain(IDXGISwapChain** out) noexcept {
+    if(!out||*out||!active.load()||!discoverPublication.load()||!captureThread()||
+       contextConflict.load())return E_INVALIDARG;
+    auto* chain=selectedChain.load();if(!chain)return S_FALSE;
+    chain->AddRef();*out=chain;return S_OK;
+}
 extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
     // Native temporal mode adds Map/Unmap after the publication Resolve hook.
@@ -1660,7 +1705,7 @@ extern "C" BOOL WINAPI FC4PresentWatching() noexcept {
 }
 
 extern "C" BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept {
-    if(presentationOnly||!active.load()||!captureThread()||(enabled&&liveDlaaActive.load()))return FALSE;
+    if(presentationOnly||!active.load()||!captureThread()||(enabled&&(liveDlaaActive.load()||discoverPublication.load())))return FALSE;
     clearProducers();prepassBound={};prepassPending=false;observationEnabled=enabled!=FALSE;
     if(!observationEnabled)cameraCapture.pause();
     bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;candidateUsage.cancel();candidateBound=nullptr;

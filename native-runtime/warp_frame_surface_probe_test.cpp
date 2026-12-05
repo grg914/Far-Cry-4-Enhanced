@@ -300,6 +300,40 @@ int run(){
     if(!composedPair(8,back.rtv.Get(),9))return 58;
     publication.present(true);if(!publication.ready())return 59;
     publication.present(true);if(publication.ready())return 60;
+    // Two real DXGI swapchains on the same WARP device, equal extent.
+    // Exact shader boundaries are injected only in this unit fixture.
+    HWND windowA=CreateWindowExW(0,L"STATIC",L"FC4 late chain A",WS_OVERLAPPEDWINDOW,0,0,128,72,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    HWND windowB=CreateWindowExW(0,L"STATIC",L"FC4 late chain B",WS_OVERLAPPEDWINDOW,0,0,128,72,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if(!windowA||!windowB)return 61;
+    ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory> factory;
+    if(FAILED(d.As(&dx))||FAILED(dx->GetAdapter(adapter.GetAddressOf()))||FAILED(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf()))))return 62;
+    DXGI_SWAP_CHAIN_DESC desc{};desc.BufferDesc.Width=128;desc.BufferDesc.Height=72;desc.BufferDesc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=1;desc.Windowed=TRUE;desc.SwapEffect=DXGI_SWAP_EFFECT_DISCARD;
+    ComPtr<IDXGISwapChain> a,b;desc.OutputWindow=windowA;
+    if(FAILED(factory->CreateSwapChain(d.Get(),&desc,a.GetAddressOf())))return 63;
+    desc.OutputWindow=windowB;if(FAILED(factory->CreateSwapChain(d.Get(),&desc,b.GetAddressOf())))return 64;
+    ComPtr<ID3D11Texture2D> bb;ComPtr<ID3D11RenderTargetView> br;
+    if(FAILED(b->GetBuffer(0,IID_PPV_ARGS(bb.GetAddressOf())))||FAILED(d->CreateRenderTargetView(bb.Get(),nullptr,br.GetAddressOf())))return 65;
+    {
+        fc4native::LatePublicationSelection select;
+        if(select.present(a.Get(),true)||select.present(b.Get(),true))return 66;
+        auto pair=[&](UINT64 ordinal,UINT64 finalOrdinal){
+            c->ClearState();ID3D11RenderTargetView* mrt[]{composed.rtv.Get(),luma.rtv.Get()};
+            c->OMSetRenderTargets(2,mrt,nullptr);select.draw(c.Get(),ordinal,true,false);
+            c->ClearState();auto* input=composed.srv.Get();auto* dest=br.Get();
+            c->PSSetShaderResources(0,1,&input);c->OMSetRenderTargets(1,&dest,nullptr);
+            select.draw(c.Get(),finalOrdinal,false,true);c->ClearState();
+        };
+        pair(10,11);if(select.present(a.Get(),true))return 67; // wrong Present
+        pair(12,13);if(select.present(b.Get(),true))return 68; // one match
+        pair(14,16);if(select.present(b.Get(),true))return 69; // gap resets
+        pair(17,18);if(select.present(b.Get(),true))return 70;
+        pair(19,20);if(select.present(b.Get(),false))return 71; // special/fail
+        pair(21,22);if(select.present(b.Get(),true))return 72;
+        pair(23,24);if(select.present(b.Get(),true)!=b.Get())return 73;
+        if(select.present(a.Get(),true)!=b.Get()||select.selected()!=b.Get())return 74;
+    }
+    br.Reset();bb.Reset();b.Reset();a.Reset();DestroyWindow(windowB);DestroyWindow(windowA);
     return 0;
 }
 int main(){int r=run();if(r)std::fprintf(stderr,"frame surface probe check %d\n",r);return r;}

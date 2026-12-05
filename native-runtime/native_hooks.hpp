@@ -186,6 +186,14 @@ using FC4PresentSink = void (WINAPI*)() noexcept;
 // Experimental opt-in before factory/observer configuration. Select once on
 // successful Present from a thread observed using the exact immediate context.
 extern "C" FC4_API BOOL WINAPI FC4EnableRenderDiscovery() noexcept;
+// Direct NGX only: learn candidates on ordinary successful Present, select
+// after two consecutive audited compose/blit -> actual backbuffer -> Present
+// intervals. No upgrade, no diagnostic follow, no SDK initialization.
+// Same exclusive startup contract as FC4EnableRenderDiscovery.
+extern "C" FC4_API BOOL WINAPI FC4EnableNativePublicationDiscovery() noexcept;
+// Owning reference on selected render thread; S_FALSE before selection.
+// Do not initialize SDK/reenter rendering inside the Present sink.
+extern "C" FC4_API HRESULT WINAPI FC4ReadSelectedPublicationChain(IDXGISwapChain**) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4EnablePresentObserver(FC4PresentSink) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4PresentWatching() noexcept;
 // One explicit diagnostic capture, exact audited signature and 112-byte buffer only.
