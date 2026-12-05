@@ -129,6 +129,10 @@ public:
     bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
     void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal) noexcept;
     bool liveEnabled()const noexcept{return live_.capture!=nullptr;}
+    // Only the pending incoming-motion route, never the corrected output.
+    bool matchesLiveIncomingMotion(IUnknown* identity) const noexcept {
+        return liveEnabled()&&liveIncoming_&&livePending_&&step_==3&&identity&&motion_.identity.Get()==identity;
+    }
     // True only if callback submitted the exact original compose draw.
     bool liveDraw(ID3D11DeviceContext*,std::string_view,UINT64,UINT vertices,UINT start) noexcept;
     bool wantsDepth()const noexcept{return state_==1&&attempts_<8&&!liveAttempted_;}

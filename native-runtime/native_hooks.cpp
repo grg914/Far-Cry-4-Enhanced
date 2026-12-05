@@ -1939,6 +1939,12 @@ extern "C" HRESULT WINAPI FC4ReadNativeFrameDelta(ID3D11DeviceContext* c,UINT64 
        interval!=geometryInterval||!geometryFrame.ready())return E_INVALIDARG;
     return composeClock.read(interval,*out)?S_OK:S_FALSE;
 }
+extern "C" HRESULT WINAPI FC4MatchNativeIncomingMotion(ID3D11DeviceContext* c,UINT64 interval,IUnknown* identity) noexcept {
+    if(!identity||!active.load()||!captureThread()||!combinedGeometry||!geometryActive.load()||!liveDlaaActive.load()||
+       !overlayInternal||contextConflict.load()||c!=context.Get()||captureChain()!=geometryChain||
+       interval!=geometryInterval||!geometryFrame.ready())return E_INVALIDARG;
+    return liveDlaaRoute.matchesLiveIncomingMotion(identity)?S_OK:S_FALSE;
+}
 extern "C" HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext* c,UINT64 interval,float* jitter) noexcept {
     if(!jitter||!active.load()||!captureThread()||!combinedGeometry||!geometryActive.load()||!liveDlaaActive.load()||
        !overlayInternal||contextConflict.load()||c!=context.Get()||

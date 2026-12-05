@@ -12,7 +12,10 @@ struct PrivateNgxHostConfig {
     const char* projectGuid;
     void* user;
     NativeDlaaProvider evidence;
-    // S_OK only after exact shader field-use and whole-scene admission.
+    // Optional: null uses the narrow archived VS/PS candidate policy with
+    // a same-frame incoming-motion identity join. Seal/evidence still attest
+    // field-use and whole-scene coverage; no automatic semantic promotion.
+    // Custom S_OK only after exact shader field-use and whole-scene admission.
     HRESULT (WINAPI* admit)(void*,const FC4NativeGeometryDraw*) noexcept;
     // Optional: null selects the native 8-phase Halton policy. This only
     // chooses offsets; admit/seal and evidence remain mandatory.

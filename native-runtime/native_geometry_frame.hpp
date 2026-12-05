@@ -4,7 +4,66 @@
 #include <cmath>
 #include <array>
 #include <cstring>
+#include <string_view>
+#include <d3d11_1.h>
 namespace fc4native {
+// Exact archived static shader candidates; not a complete geometry allowlist.
+// Shared with the existing diagnostic to keep digest ordering identical.
+inline constexpr std::string_view objectShaders[]{"3b202fdb2805d19301c6dacde9d8be1e772abc0c4a2711c7c383da5b49d7a449",
+"865199386217214a52004939e872254ff78f48168c9a62d8b94a5d7ed12589d8",
+"1cf946ef4596b47ae3a63dabfde219554b01589b2b238cb29bcf79cbe23f7bff",
+"14ffd8b67bac84e9280c90cb909c0f1cf4852f5e4a618796b17b6019fbd7687a",
+"bf2fdec3e3fc5eec50762352efc327bc5013b1a0a98d38915ea238cc26266770",
+"1cfffc42f2038c1578eb5705ea51c44ccdf87b47f3caab0d60efbcad28635f85",
+"597b7def3cac0015e6c52b8cc4df17b00f9f04205114e68b15140fb4513cfb55",
+"6d5cd9953c90fe12c27136c95a275ecd7edce115bc0e378961a841d81f4cb263",
+"baf028b5fa6b33745e10c0280b9ad52641d73b91b1dbb3dc27c871768c72235e"};
+inline constexpr std::string_view archivedPositionShader="79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586";
+inline bool archivedMotionPair(const FC4NativeGeometryDraw& info) noexcept {
+    if(info.vertexClass!=1||info.vertexSha256[64]||info.pixelSha256[64]||
+       std::string_view(info.vertexSha256,64)!=archivedPositionShader)return false;
+    for(auto sha:objectShaders)if(std::string_view(info.pixelSha256,64)==sha)return true;
+    return false;
+}
+// Verify actual MRT4 binding and ordinary RG overwrite state. The caller
+// still owns exact shader field-use, whole-frame coverage and semantics.
+inline Microsoft::WRL::ComPtr<IUnknown> archivedMotionTarget(const FC4NativeGeometryDraw& info) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!archivedMotionPair(info)||!info.context||!info.width||!info.height||
+       !info.interval||!info.ordinal||!info.elements||!info.instances)return {};
+    ID3D11RenderTargetView* raw[5]{};
+    info.context->OMGetRenderTargets(5,raw,nullptr);
+    std::array<ComPtr<ID3D11RenderTargetView>,5> rt;
+    for(unsigned i=0;i<5;++i)rt[i].Attach(raw[i]);
+    if(!rt[4])return {};
+    D3D11_RENDER_TARGET_VIEW_DESC vd{};rt[4]->GetDesc(&vd);
+    if(vd.Format!=DXGI_FORMAT_R16G16_FLOAT||vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return {};
+    ComPtr<ID3D11BlendState> blend;FLOAT factors[4]{};UINT mask{};
+    info.context->OMGetBlendState(blend.GetAddressOf(),factors,&mask);
+    if(!(mask&1))return {};
+    if(blend){
+        D3D11_BLEND_DESC bd{};blend->GetDesc(&bd);
+        const auto& b=bd.RenderTarget[bd.IndependentBlendEnable?4:0];
+        constexpr UINT rg=D3D11_COLOR_WRITE_ENABLE_RED|D3D11_COLOR_WRITE_ENABLE_GREEN;
+        if(bd.AlphaToCoverageEnable||b.BlendEnable||(b.RenderTargetWriteMask&rg)!=rg)return {};
+        ComPtr<ID3D11BlendState1> extended;
+        if(SUCCEEDED(blend.As(&extended))){
+            D3D11_BLEND_DESC1 ex{};extended->GetDesc1(&ex);
+            if(ex.RenderTarget[ex.IndependentBlendEnable?4:0].LogicOpEnable)return {};
+        }
+    }
+    ComPtr<ID3D11Resource> r;rt[4]->GetResource(r.GetAddressOf());
+    ComPtr<ID3D11Texture2D> tex;
+    if(!r||FAILED(r.As(&tex)))return {};
+    D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
+    if(d.Width!=info.width||d.Height!=info.height||d.MipLevels!=1||d.ArraySize!=1||
+       d.SampleDesc.Count!=1||d.SampleDesc.Quality||d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags||
+       (d.Format!=DXGI_FORMAT_R16G16_FLOAT&&d.Format!=DXGI_FORMAT_R16G16_TYPELESS))return {};
+    ComPtr<IDXGIResource> dx;DXGI_USAGE usage{};
+    ComPtr<IUnknown> id;
+    if(FAILED(tex.As(&dx))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)||FAILED(tex.As(&id)))return {};
+    return id;
+}
 // Bounded same-interval output-binding provenance. Never evict a row and
 // silently forget an ambiguous writer. A candidate is not a full-write proof.
 class NativeSceneWriterLedger {

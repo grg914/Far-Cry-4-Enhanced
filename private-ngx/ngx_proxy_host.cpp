@@ -1,6 +1,7 @@
 #include "ngx_proxy_host.hpp"
 #include "ngx_frame_session.hpp"
 #include "../native-runtime/game_build_guard.hpp"
+#include "../native-runtime/native_geometry_frame.hpp"
 #include <memory>
 namespace {
 using namespace fc4;
@@ -17,10 +18,21 @@ struct Host {
     FC4NativeGeometrySeal seal{};
     DWORD owner{};
     UINT frameBase{},width{},height{};
+    UINT64 motionInterval{};
+    ComPtr<IUnknown> motionTarget;
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
         if(!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
-           (info->vertexClass!=1&&info->vertexClass!=2)||h.admit(h.user,info)!=S_OK)return S_FALSE;
+           (info->vertexClass!=1&&info->vertexClass!=2))return S_FALSE;
+        if(h.admit){
+            if(h.admit(h.user,info)!=S_OK)return S_FALSE;
+        }else{
+            auto target=fc4native::archivedMotionTarget(*info);
+            if(!target)return S_FALSE;
+            if(h.motionInterval!=info->interval){h.motionInterval=info->interval;h.motionTarget.Reset();}
+            if(h.motionTarget&&h.motionTarget.Get()!=target.Get())return S_FALSE;
+            h.motionTarget=target;
+        }
         *offset={info->jitter[0],info->jitter[1]};return S_OK;
     }
     static HRESULT WINAPI apply(void* p,const FC4NativeGeometryDraw* info,FC4NativeGeometrySubmit submit,void* u) noexcept {
@@ -30,6 +42,7 @@ struct Host {
         auto& host=*static_cast<Host*>(p);
         if(!j||host.owner!=GetCurrentThreadId()||w!=host.width||h!=host.height||
            !i||i>UINT64(UINT(-1))-host.frameBase)return E_INVALIDARG;
+        host.motionInterval=i;host.motionTarget.Reset();
         if(host.begin)return host.begin(host.user,i,w,h,j);
         sl::float2 offset{};
         if(!nativeDlaaJitter(i,w,h,offset))return E_INVALIDARG;
@@ -50,6 +63,8 @@ struct Host {
         const UINT64 interval=UINT64(index)-host.frameBase;
         float delta{};
         if(FC4ReadNativeFrameDelta(c,interval,&delta)!=S_OK)return S_FALSE;
+        if(!host.admit&&(host.motionInterval!=interval||!host.motionTarget||
+           FC4MatchNativeIncomingMotion(c,interval,host.motionTarget.Get())!=S_OK))return S_FALSE;
         const auto hr=host.evidence(host.user,c,index,e);
         if(hr!=S_OK)return hr;
         // Use only the actual native compose cadence, never a fixed value
@@ -79,7 +94,7 @@ bool flag(const wchar_t* name) noexcept {wchar_t v[2]{};return GetEnvironmentVar
 extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::PrivateNgxHostConfig* cfg) noexcept {
     using namespace fc4;
     if(host||!cfg||cfg->size!=sizeof(*cfg)||!cfg->exclusiveSdk||!cfg->graphicsQuiescent||
-       !cfg->runtimeDirectory||!cfg->dataDirectory||!cfg->projectGuid||!cfg->evidence||!cfg->admit||
+       !cfg->runtimeDirectory||!cfg->dataDirectory||!cfg->projectGuid||!cfg->evidence||
        !cfg->seal||cfg->frameBase==UINT(-1)||
        flag(L"FC4_ENHANCED_DIAGNOSTICS")||!flag(L"FC4_ENHANCED_NATIVE_UPLOAD_MIRROR")||
        fc4native::checkGameBuild()!=fc4native::BuildCheck::verified)return E_INVALIDARG;

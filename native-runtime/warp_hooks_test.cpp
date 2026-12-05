@@ -86,6 +86,40 @@ int main(){
     lead.ordinal=14;writers.record(scene.Get(),128,72,&lead);
     if(!writers.read(scene.Get(),7,15,found)||found.ordinal!=14)return 41;
     writers.reset();if(writers.read(scene.Get(),7,15,found))return 42;
+    // Exercise real MRT4 binding with synthetic digest inputs only.
+    FC4NativeGeometryDraw candidate{};
+    candidate.context=ctx.Get();candidate.width=128;candidate.height=72;
+    candidate.interval=7;candidate.ordinal=16;candidate.elements=3;candidate.instances=1;candidate.vertexClass=1;
+    std::memcpy(candidate.vertexSha256,fc4native::archivedPositionShader.data(),64);
+    for(auto sha:fc4native::objectShaders){
+        std::memcpy(candidate.pixelSha256,sha.data(),64);
+        if(!fc4native::archivedMotionPair(candidate))return 43;
+    }
+    candidate.vertexClass=2;if(fc4native::archivedMotionPair(candidate))return 44;
+    candidate.vertexClass=1;candidate.pixelSha256[0]='z';
+    if(fc4native::archivedMotionPair(candidate))return 45;
+    std::memcpy(candidate.pixelSha256,fc4native::objectShaders[0].data(),64);
+    if(fc4native::archivedMotionTarget(candidate))return 46;
+    auto motionDesc=colorDesc;motionDesc.Format=DXGI_FORMAT_R16G16_FLOAT;
+    ComPtr<ID3D11Texture2D> motion;ComPtr<ID3D11RenderTargetView> motionView;
+    if(FAILED(device->CreateTexture2D(&motionDesc,nullptr,motion.GetAddressOf()))||
+       FAILED(device->CreateRenderTargetView(motion.Get(),nullptr,motionView.GetAddressOf())))return 47;
+    ID3D11RenderTargetView* mrt[5]{nullptr,nullptr,nullptr,nullptr,motionView.Get()};
+    ctx->OMSetRenderTargets(5,mrt,nullptr);
+    ComPtr<IUnknown> expectedMotion;if(FAILED(motion.As(&expectedMotion)))return 48;
+    if(fc4native::archivedMotionTarget(candidate).Get()!=expectedMotion.Get())return 49;
+    D3D11_BLEND_DESC blendDesc{};blendDesc.IndependentBlendEnable=TRUE;
+    for(auto& b:blendDesc.RenderTarget){
+        b.SrcBlend=D3D11_BLEND_ONE;b.DestBlend=D3D11_BLEND_ZERO;b.BlendOp=D3D11_BLEND_OP_ADD;
+        b.SrcBlendAlpha=D3D11_BLEND_ONE;b.DestBlendAlpha=D3D11_BLEND_ZERO;b.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+        b.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+    }
+    blendDesc.RenderTarget[4].RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED;
+    ComPtr<ID3D11BlendState> blend;
+    if(FAILED(device->CreateBlendState(&blendDesc,blend.GetAddressOf())))return 50;
+    ctx->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
+    if(fc4native::archivedMotionTarget(candidate))return 51;
+    ctx->ClearState();
     if(!FC4Start(device.Get(),ctx.Get(),report))return 2;
     if(FC4SetNativeGeometryRoute(nullptr,&cb)!=E_INVALIDARG)return 21;
     ComPtr<ID3DBlob> code;ComPtr<ID3D11PixelShader> ps;

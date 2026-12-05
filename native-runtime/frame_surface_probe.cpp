@@ -1,4 +1,5 @@
 #include "frame_surface_probe.hpp"
+#include "native_geometry_frame.hpp"
 #include "constant_layout_policy.hpp"
 #include <d3d11_1.h>
 #include <cstring>
@@ -8,15 +9,7 @@ namespace fc4native {
 namespace {
 constexpr DXGI_FORMAT formats[]{DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16_FLOAT};
 constexpr unsigned bytes[]{4,4,8,4};
-constexpr std::string_view objectShaders[]{"3b202fdb2805d19301c6dacde9d8be1e772abc0c4a2711c7c383da5b49d7a449",
-"865199386217214a52004939e872254ff78f48168c9a62d8b94a5d7ed12589d8",
-"1cf946ef4596b47ae3a63dabfde219554b01589b2b238cb29bcf79cbe23f7bff",
-"14ffd8b67bac84e9280c90cb909c0f1cf4852f5e4a618796b17b6019fbd7687a",
-"bf2fdec3e3fc5eec50762352efc327bc5013b1a0a98d38915ea238cc26266770",
-"1cfffc42f2038c1578eb5705ea51c44ccdf87b47f3caab0d60efbcad28635f85",
-"597b7def3cac0015e6c52b8cc4df17b00f9f04205114e68b15140fb4513cfb55",
-"6d5cd9953c90fe12c27136c95a275ecd7edce115bc0e378961a841d81f4cb263",
-"baf028b5fa6b33745e10c0280b9ad52641d73b91b1dbb3dc27c871768c72235e"};
+
 bool baseFormat(DXGI_FORMAT f,DXGI_FORMAT view) noexcept {
     if(f==view)return true;
     switch(view){
