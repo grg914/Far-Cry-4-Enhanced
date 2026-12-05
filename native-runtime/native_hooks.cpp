@@ -1435,7 +1435,11 @@ extern "C" BOOL WINAPI FC4EnableRenderDiscovery() noexcept {
 
 extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
-    if(!active.load()||GetCurrentThreadId()!=owner||!factory||installed!=baseHookCount+(publicationTraceOnly?1u:0u)||watchedFactory)return FALSE;
+    // Native temporal mode adds Map/Unmap after the publication Resolve hook.
+    // Reserve two slots for factory and Present; reject any unexpected state.
+    const auto expected=baseHookCount+(publicationTraceOnly?1u:0u)+(uploadCompareEnabled?2u:0u);
+    if(!active.load()||GetCurrentThreadId()!=owner||!factory||installed!=expected||
+       installed>targets.size()-2||watchedFactory)return FALSE;
     auto v=*reinterpret_cast<void***>(factory);
     // IUnknown (3), IDXGIObject (4), IDXGIFactory methods: slot 10 = CreateSwapChain.
     const auto index=installed;targets[index]=v[10];

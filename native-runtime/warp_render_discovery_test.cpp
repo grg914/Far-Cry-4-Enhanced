@@ -43,8 +43,9 @@ bool verifyResolve(ID3D11Device* d,ID3D11DeviceContext* c){
     c->Unmap(staging.Get(),0);
     return valid;
 }
-int main(int argc,char**){
+int main(int argc,char** argv){
     const bool publication=argc==2;
+    const bool nativeTemporal=publication&&std::string(argv[1])=="native-temporal";
     int stackValue=0;
     if(fc4native::startupCaller(nullptr).rva||fc4native::startupCaller(&stackValue).rva)return 28;
     if(fc4native::traceImageRva(GetModuleHandleW(nullptr),&stackValue))return 31;
@@ -59,7 +60,8 @@ int main(int argc,char**){
     DeleteFileW(base);
     if(!SetEnvironmentVariableW(L"FC4_ENHANCED_TRACE",base)||
        !SetEnvironmentVariableW(L"FC4_ENHANCED_STARTUP_IDENTITY",L"1"))return 23;
-    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publication?L"1":nullptr))return 20;
+    if(!SetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publication?L"1":nullptr)||
+       !SetEnvironmentVariableW(L"FC4_ENHANCED_NATIVE_TEMPORAL_SAMPLES",nativeTemporal?L"1":nullptr))return 20;
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
     ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory> f;
