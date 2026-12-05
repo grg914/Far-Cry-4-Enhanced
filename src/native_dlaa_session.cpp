@@ -26,6 +26,7 @@ struct NativeDlaaSession::Binding {
     std::array<float,16> matrixWords{};
     std::array<float,232> cameraWords{};
     FC4NativeDlaaCallbacks callbacks{};
+    bool incomingMotion{};
     bool owns() const noexcept{return owner==GetCurrentThreadId();}
     void cancelPending() noexcept {
         if(!owns()||!session)return;
@@ -43,7 +44,7 @@ struct NativeDlaaSession::Binding {
         if(!b->published||interval!=b->published+1)b->session->invalidateHistory();
         b->last=interval;b->matrixInterval=b->cameraInterval=0;
         const UINT index=b->frameBase+static_cast<UINT>(interval);
-        const auto hr=b->executor.captureDuniaDepthMotion(*b->session,index,depth,motion,true,true);
+        const auto hr=b->executor.captureDuniaDepthMotion(*b->session,index,depth,motion,true,true,b->incomingMotion);
         if(hr==S_OK){b->pending=interval;b->lastIndex=index;}
         return hr;
     }
@@ -78,7 +79,19 @@ struct NativeDlaaSession::Binding {
                !e.frame.rasterProjectionVerified||!e.frame.jitterAppliedVerified)return reject(E_INVALIDARG);
             DuniaTemporalRaw temporal{};temporal.currentToPrev=b->matrixWords;
             CameraTransforms camera{};
+            const auto verifiedRaster=e.frame.rasterProjection;
+            const auto verifiedRasterFrame=e.frame.rasterProjectionFrame;
             if(!deriveDuniaNativeCamera(b->cameraWords,camera,e.frame,temporal))return reject(E_INVALIDARG);
+            if(b->incomingMotion){
+                // The original geometry CB is not mutated by the scoped
+                // scratch path. Use independently attested actual raster.
+                sl::float2 offset{};
+                if(verifiedRasterFrame!=index||!e.incomingMotion.objectMotionVerified||
+                   !e.incomingMotion.denseValid||
+                   !measureProjectionJitter(camera.viewToClip,verifiedRaster,b->width,b->height,offset))
+                    return reject(E_INVALIDARG);
+                e.frame.rasterProjection=verifiedRaster;e.frame.rasterProjectionFrame=verifiedRasterFrame;
+            }
             if(b->session->historyResetRequired())e.frame.reset=sl::Boolean::eTrue;
             ComPtr<ID3D11PixelShader> producer;ctx->PSGetShader(producer.GetAddressOf(),nullptr,nullptr);
             ComPtr<ID3D11VertexShader> vs;
@@ -92,7 +105,7 @@ struct NativeDlaaSession::Binding {
             D3DFrame frame{};frame.output=b->output.Get();frame.index=index;
             frame.semanticsVerified=frame.safeBoundary=frame.resolutionSeparated=frame.hudSeparate=true;
             frame.hdr=frame.autoExposure=true;frame.preExposure=1.f;
-            const auto stage=b->executor.stageDuniaSplitPostFx(*b->session,frame,scene,temporal,e.convention,camera,e.frame,producer.Get(),true);
+            const auto stage=b->executor.stageDuniaSplitPostFx(*b->session,frame,scene,temporal,e.convention,camera,e.frame,producer.Get(),true,b->incomingMotion?&e.incomingMotion:nullptr);
             if(stage.outcome!=Outcome::ready)return reject(E_FAIL);
             const auto result=b->executor.publishPostFx(*b->session,index,route,true,true);
             if(result.outcome!=Outcome::rendered)return reject(E_FAIL);
@@ -112,6 +125,16 @@ NativeDlaaSession::~NativeDlaaSession(){
 HRESULT NativeDlaaSession::attach(FrameSession& session,ID3D11DeviceContext* c,IDXGISwapChain* chain,
     NativeDlaaInstaller install,NativeDlaaVertex vertex,void* user,NativeDlaaProvider provider,
     UINT base,bool quiet) noexcept {
+    return attachImpl(session,c,chain,install,vertex,user,provider,base,quiet,false);
+}
+HRESULT NativeDlaaSession::attachIncoming(FrameSession& session,ID3D11DeviceContext* c,IDXGISwapChain* chain,
+    NativeDlaaInstaller install,NativeDlaaVertex vertex,void* user,NativeDlaaProvider provider,
+    UINT base,bool quiet) noexcept {
+    return attachImpl(session,c,chain,install,vertex,user,provider,base,quiet,true);
+}
+HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext* c,IDXGISwapChain* chain,
+    NativeDlaaInstaller install,NativeDlaaVertex vertex,void* user,NativeDlaaProvider provider,
+    UINT base,bool quiet,bool incomingMotion) noexcept {
     if(binding_||!quiet||!c||!chain||!install||!vertex||!provider||base==UINT(-1)||base<highWater_||
        c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!session.nativeResolutionMode())return E_INVALIDARG;
     try{
@@ -125,7 +148,7 @@ HRESULT NativeDlaaSession::attach(FrameSession& session,ID3D11DeviceContext* c,I
            desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||desc.SampleDesc.Count!=1||desc.SampleDesc.Quality)return E_INVALIDARG;
         auto next=std::make_unique<Binding>();next->session=&session;next->owner=GetCurrentThreadId();
         next->width=desc.Width;next->height=desc.Height;next->frameBase=base;next->chain=chain;
-        next->provider=provider;next->user=user;next->install=install;next->vertex=vertex;
+        next->provider=provider;next->user=user;next->install=install;next->vertex=vertex;next->incomingMotion=incomingMotion;
         auto hr=next->executor.initialize(c,d.Get());if(hr!=S_OK)return hr;
         hr=createDlssOutput(d.Get(),desc.Width,desc.Height,next->output.GetAddressOf());if(hr!=S_OK)return hr;
         hr=d->CreateShaderResourceView(next->output.Get(),nullptr,next->reconstructed.GetAddressOf());if(FAILED(hr))return hr;

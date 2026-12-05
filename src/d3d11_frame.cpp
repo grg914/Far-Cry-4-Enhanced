@@ -448,6 +448,7 @@ HRESULT D3DFrameExecutor::releaseInputStorage(bool graphicsQuiescent) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session||!graphicsQuiescent)
         return E_INVALIDARG;
     inputs_={};failedInputWidth_=failedInputHeight_=0;
+    reconstructedMotion_.Reset();incomingDepthSrv_.Reset();incomingMotionSrv_.Reset();failedMotionWidth_=failedMotionHeight_=0;
     return S_OK;
 }
 HRESULT D3DFrameExecutor::ensureInputStorage(UINT w,UINT h) noexcept {
@@ -469,6 +470,23 @@ HRESULT D3DFrameExecutor::ensureInputStorage(UINT w,UINT h) noexcept {
     hr=allocate(DXGI_FORMAT_R32_FLOAT,next.depth.GetAddressOf());if(FAILED(hr))return hr;
     hr=allocate(DXGI_FORMAT_R16G16_FLOAT,next.motion.GetAddressOf());if(FAILED(hr))return hr;
     inputs_=std::move(next);failedInputWidth_=failedInputHeight_=0;
+    reconstructedMotion_.Reset();incomingDepthSrv_.Reset();incomingMotionSrv_.Reset();failedMotionWidth_=failedMotionHeight_=0;
+    return S_OK;
+}
+HRESULT D3DFrameExecutor::ensureReconstructedMotion() noexcept {
+    if(reconstructedMotion_&&incomingDepthSrv_&&incomingMotionSrv_)return S_OK;
+    if(!inputs_.width||!inputs_.height||!inputs_.depth||!inputs_.motion)return E_INVALIDARG;
+    if(failedMotionWidth_==inputs_.width&&failedMotionHeight_==inputs_.height)return E_OUTOFMEMORY;
+    ComPtr<ID3D11Texture2D> motion;
+    ComPtr<ID3D11ShaderResourceView> depthSrv,motionSrv;
+    auto hr=createNormalizedMotion(device_.Get(),inputs_.width,inputs_.height,motion.GetAddressOf());
+    if(SUCCEEDED(hr))hr=device_->CreateShaderResourceView(inputs_.depth.Get(),nullptr,depthSrv.GetAddressOf());
+    if(SUCCEEDED(hr))hr=device_->CreateShaderResourceView(inputs_.motion.Get(),nullptr,motionSrv.GetAddressOf());
+    if(FAILED(hr)){
+        if(hr==E_OUTOFMEMORY){failedMotionWidth_=inputs_.width;failedMotionHeight_=inputs_.height;}
+        return hr;
+    }
+    reconstructedMotion_=std::move(motion);incomingDepthSrv_=std::move(depthSrv);incomingMotionSrv_=std::move(motionSrv);
     return S_OK;
 }
 HRESULT D3DFrameExecutor::snapshotInputs(const D3DFrameViews& views,UINT w,UINT h,D3DInputSnapshot& out) noexcept {
@@ -687,7 +705,7 @@ Reply D3DFrameExecutor::stageDuniaPostFx(FrameSession& session,D3DFrame f,const 
     return {Outcome::ready};
 }
 HRESULT D3DFrameExecutor::captureDuniaDepthMotion(FrameSession& session,uint32_t frame,
-    ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion,bool routeVerified,bool safeBoundary) noexcept {
+    ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion,bool routeVerified,bool safeBoundary,bool incomingMotion) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
     auto reject=[&](HRESULT hr){session.invalidateHistory();return hr;};
     sl::DLSSOptimalSettings optimal{};
@@ -712,17 +730,17 @@ HRESULT D3DFrameExecutor::captureDuniaDepthMotion(FrameSession& session,uint32_t
     context_->CopyResource(inputs_.depth.Get(),d.Get());context_->CopyResource(inputs_.motion.Get(),m.Get());
     restore();
     hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return reject(hr);
-    pending_.session=&session;pending_.index=frame;pending_.splitInputs=true;
+    pending_.session=&session;pending_.index=frame;pending_.splitInputs=true;pending_.incomingMotion=incomingMotion;
     pending_.originalDepth=d;pending_.originalMotion=m;return S_OK;
 }
 Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,ID3D11ShaderResourceView* color,
     const DuniaTemporalRaw& raw,const DuniaConvention& convention,const CameraTransforms& camera,
-    const DuniaFrameEvidence& evidence,ID3D11PixelShader* producer,bool routeVerified) {
+    const DuniaFrameEvidence& evidence,ID3D11PixelShader* producer,bool routeVerified,const DuniaIncomingMotionEvidence* incoming) {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||!pending_.splitInputs)
         return {Outcome::api_failure,sl::Result::eErrorInvalidState,"split snapshot ownership"};
     auto p=std::move(pending_);pending_={};
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
-    if(!routeVerified||p.index!=f.index||f.index!=evidence.frame||
+    if(!routeVerified||p.incomingMotion!=(incoming!=nullptr)||p.index!=f.index||f.index!=evidence.frame||
        inputs_.width!=evidence.renderWidth||inputs_.height!=evidence.renderHeight)
         return reject(Outcome::missing_evidence,"split snapshot frame or route");
     auto assembled=assembleDunia(session,f,raw,convention,camera,evidence);
@@ -752,6 +770,28 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
     context_->CopyResource(inputs_.color.Get(),scene.Get());restore();
     if(FAILED(device_->GetDeviceRemovedReason()))return reject(Outcome::api_failure,"split snapshot copy");
     f.color=inputs_.color.Get();f.depth=inputs_.depth.Get();f.motion=inputs_.motion.Get();
+    if(incoming){
+        // The raw snapshot must never be tagged as completed motion.
+        if(!incoming->objectMotionVerified||!incoming->denseValid||
+           convention.storage!=MatrixStorage::columnMajor||convention.jitterUnits!=JitterUnits::verifiedRaster||
+           evidence.motionUnits!=MotionUnits::normalized||!evidence.previousMinusCurrent||!evidence.motionYDown||
+           evidence.motionJittered!=sl::Boolean::eFalse||evidence.cameraMotionIncluded!=sl::Boolean::eTrue)
+            return reject(Outcome::missing_evidence,"incoming motion semantics");
+        if(FAILED(ensureReconstructedMotion()))return reject(Outcome::api_failure,"incoming motion allocation");
+        for(auto* other:resources)if(sameObject(reconstructedMotion_.Get(),other))
+            return reject(Outcome::invalid_resources,"reconstructed motion alias");
+        DuniaCameraMotion proof{};
+        proof.camera=camera;proof.nativeMatrixColumnMajor=raw.currentToPrev;
+        proof.rasterJitter=f.constants.jitterOffset;
+        proof.frame=evidence.frame;proof.depthFrame=evidence.depthFrame;proof.motionFrame=evidence.motionFrame;
+        proof.routeVerified=routeVerified;proof.rasterVerified=evidence.rasterProjectionVerified&&evidence.jitterAppliedVerified;
+        proof.objectMotionVerified=incoming->objectMotionVerified;proof.depthVerified=evidence.depthVerified;
+        proof.denseValid=incoming->denseValid;proof.safeBoundary=f.safeBoundary;
+        if(reconstructDuniaCameraMotion(incomingDepthSrv_.Get(),incomingMotionSrv_.Get(),
+             reconstructedMotion_.Get(),proof)!=S_OK)
+            return reject(Outcome::api_failure,"incoming motion reconstruction");
+        f.motion=reconstructedMotion_.Get();
+    }
     auto r=renderImpl(session,f,nullptr);
     if(r.outcome!=Outcome::rendered)return r;
     pending_.session=&session;pending_.index=f.index;pending_.postFx=true;

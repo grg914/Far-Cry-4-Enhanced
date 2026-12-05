@@ -53,6 +53,9 @@ struct DuniaCameraMotion {
     UINT frame{},depthFrame{},motionFrame{};
     bool routeVerified{},rasterVerified{},objectMotionVerified{},depthVerified{},denseValid{},safeBoundary{};
 };
+// Explicit proof for the incoming-object branch; the remaining camera,
+// depth and frame checks are shared with the existing assembly.
+struct DuniaIncomingMotionEvidence {bool objectMotionVerified{},denseValid{};};
 // Only finite perspective projection with positive view-axis Z, not radial
 // distance, log depth or an inferred engine convention.
 struct DepthDecode {
@@ -146,6 +149,9 @@ class D3DFrameExecutor {
     ComPtr<ID3D11ComputeShader> depthDecodeShader_;
     ComPtr<ID3D11Buffer> depthDecodeConstants_;
     D3DInputSnapshot inputs_;
+    ComPtr<ID3D11Texture2D> reconstructedMotion_;
+    ComPtr<ID3D11ShaderResourceView> incomingDepthSrv_,incomingMotionSrv_;
+    UINT failedMotionWidth_{},failedMotionHeight_{};
     UINT failedInputWidth_{},failedInputHeight_{};
     DWORD owner_{};
     bool active_{};
@@ -156,12 +162,13 @@ class D3DFrameExecutor {
         FrameSession* session{};
         uint32_t index{};
         UINT slot{};
-        bool postFx{},splitInputs{};
+        bool postFx{},splitInputs{},incomingMotion{};
         ComPtr<ID3D11Texture2D> originalDepth,originalMotion;
         ComPtr<ID3D11Texture2D> result,nativeOutput,destination;
         ComPtr<ID3D11PixelShader> shader;
     } pending_;
     HRESULT ensureInputStorage(UINT width,UINT height) noexcept;
+    HRESULT ensureReconstructedMotion() noexcept;
     bool save() noexcept;
     void restore() noexcept;
     Reply renderImpl(FrameSession&,const D3DFrame&,ID3D11Texture2D* destination);
@@ -199,7 +206,7 @@ public:
     HRESULT releaseInputStorage(bool graphicsQuiescent) noexcept;
     // Logical texture bytes only, excluding driver padding and SDK allocations.
     UINT64 inputStorageBytes() const noexcept {
-        return UINT64(inputs_.width)*inputs_.height*16;
+        return UINT64(inputs_.width)*inputs_.height*(16u+(reconstructedMotion_?8u:0u));
     }
     Reply render(FrameSession&,const D3DFrame&);
     // Evaluate then feed the reconstructed FP16 SRV directly to the original
@@ -223,10 +230,11 @@ public:
     // at their earlier boundary, then consume once when FP16 scene color
     // is ready in the same frame. No CPU readback or native writes.
     HRESULT captureDuniaDepthMotion(FrameSession&,uint32_t frame,ID3D11UnorderedAccessView*,
-        ID3D11ShaderResourceView*,bool routeVerified,bool safeBoundary) noexcept;
+        ID3D11ShaderResourceView*,bool routeVerified,bool safeBoundary,bool incomingMotion=false) noexcept;
     Reply stageDuniaSplitPostFx(FrameSession&,D3DFrame,ID3D11ShaderResourceView*,
         const DuniaTemporalRaw&,const DuniaConvention&,const CameraTransforms&,
-        const DuniaFrameEvidence&,ID3D11PixelShader*,bool routeVerified);
+        const DuniaFrameEvidence&,ID3D11PixelShader*,bool routeVerified,
+        const DuniaIncomingMotionEvidence* incoming=nullptr);
     bool splitInputsPending() const noexcept{return pending_.session&&pending_.splitInputs;}
     // Single-use, same-frame consumption. Host must prove original scene
     // provenance unchanged (no intervening conflicting writes) and safe

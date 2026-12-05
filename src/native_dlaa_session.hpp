@@ -10,6 +10,7 @@ struct NativeDlaaEvidence {
     bool linearNonPreExposedScene{},safeBoundary{},hudSeparate{},resolutionSeparated{};
     bool routeVerified{},geometryVerified{},sameColorEncoding{},auxiliaryInputsVerified{};
     float frameDeltaMs{};
+    DuniaIncomingMotionEvidence incomingMotion{};
 };
 using NativeDlaaProvider=HRESULT (WINAPI*)(void*,ID3D11DeviceContext*,UINT,NativeDlaaEvidence*) noexcept;
 using NativeDlaaInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink) noexcept;
@@ -20,12 +21,17 @@ class NativeDlaaSession {
     struct Binding;
     std::unique_ptr<Binding> binding_;
     UINT highWater_{};
+    HRESULT attachImpl(FrameSession&,ID3D11DeviceContext*,IDXGISwapChain*,NativeDlaaInstaller,
+        NativeDlaaVertex,void*,NativeDlaaProvider,UINT,bool,bool) noexcept;
 public:
     NativeDlaaSession();
     ~NativeDlaaSession();
     NativeDlaaSession(const NativeDlaaSession&)=delete;
     NativeDlaaSession& operator=(const NativeDlaaSession&)=delete;
     HRESULT attach(FrameSession&,ID3D11DeviceContext*,IDXGISwapChain*,NativeDlaaInstaller,
+        NativeDlaaVertex,void*,NativeDlaaProvider,UINT frameBase,bool graphicsQuiescent) noexcept;
+    // Installer must be FC4SetNativeDlaaRouteWithIncoming, not the corrected-motion ABI.
+    HRESULT attachIncoming(FrameSession&,ID3D11DeviceContext*,IDXGISwapChain*,NativeDlaaInstaller,
         NativeDlaaVertex,void*,NativeDlaaProvider,UINT frameBase,bool graphicsQuiescent) noexcept;
     HRESULT detach(bool graphicsQuiescent) noexcept;
     bool attached() const noexcept{return bool(binding_);}

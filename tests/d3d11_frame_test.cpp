@@ -10,7 +10,8 @@ using namespace fc4;
 using R=sl::Result;
 static ID3D11Texture2D* expected[4]{};
 static unsigned evaluated{},tagged{};
-static bool failEval{};
+static bool failEval{},expectReconstructedMotion{};
+static ComPtr<ID3D11Texture2D> observedMotion;
 struct Token:sl::FrameToken{uint32_t n{};operator uint32_t()const override{return n;}};
 static Token tok;
 static R init(const sl::Preferences&,uint64_t){return R::eOk;}
@@ -28,7 +29,13 @@ static R feature(sl::Feature,const char* name,void*& f){
 static R token(sl::FrameToken*& t,const uint32_t* i){tok.n=*i;t=&tok;return R::eOk;}
 static R constants(const sl::Constants&,const sl::FrameToken&,const sl::ViewportHandle&){return R::eOk;}
 static R tag(const sl::FrameToken&,const sl::ViewportHandle&,const sl::ResourceTag* tags,uint32_t n,sl::CommandBuffer* c){
-    assert(c&&n==4);for(unsigned i=0;i<4;++i)assert(tags[i].resource->native==expected[i]);
+    assert(c&&n==4);for(unsigned i=0;i<4;++i){
+        if(i==3&&expectReconstructedMotion){
+            auto* motion=static_cast<ID3D11Texture2D*>(tags[i].resource->native);assert(motion&&motion!=expected[i]);
+            D3D11_TEXTURE2D_DESC desc{};motion->GetDesc(&desc);assert(desc.Format==DXGI_FORMAT_R32G32_FLOAT);
+            if(observedMotion)assert(observedMotion.Get()==motion);else observedMotion=motion;
+        }else assert(tags[i].resource->native==expected[i]);
+    }
     ++tagged;return R::eOk;
 }
 static R evaluate(sl::Feature f,const sl::FrameToken&,const sl::BaseStructure**,uint32_t,sl::CommandBuffer* c){
@@ -691,6 +698,40 @@ O main(float4 p:SV_Position){
     expected[0]=postFrame.color;expected[1]=postFrame.output;expected[2]=postFrame.depth;expected[3]=postFrame.motion;
     assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==22);
     checkPost(0,0);failEval=false;c->ClearState();
+    // Incoming snapshot mode: never tag the raw object branch directly.
+    auto incomingConvention=convention;incomingConvention.storage=MatrixStorage::columnMajor;
+    incomingConvention.jitterUnits=JitterUnits::verifiedRaster;
+    isolatedEvidence.jitterAppliedVerified=true;
+    DuniaIncomingMotionEvidence incomingProof{true,true};
+    auto advance=[&](UINT index){
+        isolatedFrame.index=index;
+        isolatedEvidence.frame=isolatedEvidence.cameraFrame=isolatedEvidence.colorFrame=isolatedEvidence.depthFrame=
+            isolatedEvidence.motionFrame=isolatedEvidence.temporalFrame=isolatedEvidence.rasterProjectionFrame=index;
+    };
+    advance(9);
+    assert(exec.captureDuniaDepthMotion(isolated,9,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true,true)==S_OK);
+    assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,inputTargets.colorSrv.Get(),isolatedRaw,incomingConvention,camera,isolatedEvidence,postPs.Get(),true).outcome==Outcome::missing_evidence);
+    assert(!exec.handoffPending()&&evaluated==22);
+    expected[0]=cached.color.Get();expected[1]=inputTargets.output.Get();expected[2]=cached.depth.Get();expected[3]=cached.motion.Get();
+    expectReconstructedMotion=true;
+    for(UINT index=10;index<=11;++index){
+        advance(index);c->ClearState();
+        c->ClearRenderTargetView(inputTargets.motionRtv.Get(),motionValue);
+        assert(exec.captureDuniaDepthMotion(isolated,index,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true,true)==S_OK);
+        // Engine overwrite occurs after private incoming capture.
+        c->ClearRenderTargetView(inputTargets.motionRtv.Get(),black);
+        assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,inputTargets.colorSrv.Get(),isolatedRaw,incomingConvention,camera,isolatedEvidence,postPs.Get(),true,&incomingProof).outcome==Outcome::ready);
+        assert(exec.inputStorageBytes()==UINT64(64)*36*24&&observedMotion);
+        D3D11_TEXTURE2D_DESC md{};observedMotion->GetDesc(&md);
+        md.Usage=D3D11_USAGE_STAGING;md.BindFlags=0;md.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> read;assert(SUCCEEDED(d->CreateTexture2D(&md,nullptr,read.GetAddressOf())));
+        c->CopyResource(read.Get(),observedMotion.Get());D3D11_MAPPED_SUBRESOURCE mapped{};
+        assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)));
+        float pair[2]{};std::memcpy(pair,mapped.pData,sizeof(pair));c->Unmap(read.Get(),0);
+        assert(pair[0]==motionValue[0]&&pair[1]==motionValue[1]);
+        assert(exec.cancelHandoff(isolated));
+    }
+    assert(evaluated==24);expectReconstructedMotion=false;observedMotion.Reset();
     post=std::move(single);
     assert(isolated.shutdown().outcome==Outcome::ready);
 }

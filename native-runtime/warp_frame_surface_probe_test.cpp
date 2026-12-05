@@ -275,8 +275,8 @@ int run(){
     c->ClearState();withMatrix.boundary();
     if(y.cancel)return 45;
     // Distinct incoming-motion ABI captures t1 before native matrix draw.
-    LiveCheck z;z.depth=x.depth;z.motion=motion.srv.Get();z.color=x.color;z.sdr=x.sdr;z.luma=x.luma;
-    FC4NativeDlaaCallbacks rawCb{&z,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+    LiveCheck rawCheck;rawCheck.depth=x.depth;rawCheck.motion=motion.srv.Get();rawCheck.color=x.color;rawCheck.sdr=x.sdr;rawCheck.luma=x.luma;
+    FC4NativeDlaaCallbacks rawCb{&rawCheck,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
     P rawRoute;
     if(rawRoute.armLive(c.Get(),128,72,rawCb,nullptr,nullptr,true)!=E_INVALIDARG)return 75;
     if(rawRoute.armLive(c.Get(),128,72,rawCb,LiveCheck::matrix,LiveCheck::camera,true)!=S_OK)return 76;
@@ -292,16 +292,16 @@ int run(){
         const bool suppressed=rawRoute.liveDraw(c.Get(),P::motionShader,base+1,4,0);
         c->ClearState();return !suppressed;
     };
-    if(!rawEarly(8000)||z.capture!=1||!z.valid)return 77;
+    if(!rawEarly(8000)||rawCheck.capture!=1||!rawCheck.valid)return 77;
     rawRoute.liveDraw(c.Get(),P::copyShader,8003,4,0); // ordinal gap
-    if(z.cancel!=1||z.compose)return 78;
+    if(rawCheck.cancel!=1||rawCheck.compose)return 78;
     rawRoute.boundary();
-    if(!rawEarly(9000)||z.capture!=2||!z.valid)return 79;
+    if(!rawEarly(9000)||rawCheck.capture!=2||!rawCheck.valid)return 79;
     r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);
     c->PSSetShaderResources(0,1,&in);
-    if(rawRoute.liveDraw(c.Get(),P::copyShader,9002,4,0)||z.capture!=2||z.cancel!=1)return 80;
+    if(rawRoute.liveDraw(c.Get(),P::copyShader,9002,4,0)||rawCheck.capture!=2||rawCheck.cancel!=1)return 80;
     c->ClearState();rawRoute.boundary();
-    if(z.cancel!=2)return 81;
+    if(rawCheck.cancel!=2)return 81;
     // Actual WARP resource identities with a synthetic selected destination.
     // The fixture supplies the known shader boundary; the production caller
     // hashes actual shaders and gets the real selected chain backbuffer.
