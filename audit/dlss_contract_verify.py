@@ -10,9 +10,10 @@ import math
 import pathlib
 import struct
 from game_preflight import resolve_linkage, REQUIRED, TXAA_NAME, TXAA_SHA
+from analyze_camera_samples import compare_native_pair
 
 AUDIT=pathlib.Path(__file__).resolve().parent
-SOURCES=('dunia-provenance-ci268.json','dunia-txaa-functions-ci262.json','dunia-provenance-ci262.json','dunia-provenance-ci260.json','dunia-engine-sections-2026-12-04.json','dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
+SOURCES=('dunia-temporal-ci306.json','dunia-provenance-ci268.json','dunia-txaa-functions-ci262.json','dunia-provenance-ci262.json','dunia-provenance-ci260.json','dunia-engine-sections-2026-12-04.json','dunia-engine-functions-2026-12-04.json','dunia-provenance-ci255.json','dunia-txaa-callsites-2026-12-04.json','dunia-engine-linkage-2026-12-04.json','dunia-publication-ci220.json','dunia-startup-ci231.json',
          'dunia-v055-focused.json','dunia-v053-focused.json',
          'dunia-v051-focused.json','dunia-v051-route-evidence.json',
          'dunia-v046-campaign.json','dunia-v044-capture.json',
@@ -139,6 +140,43 @@ def read_sources(root):
         except (OSError,ValueError,UnicodeError) as exc:errors[name]=str(exc)
     return data,hashes,errors
 
+def ci306_numeric_finding(report):
+    """Recompute a bounded archived numerical comparison; no SDK proof."""
+    scope="CI306 nine sampled camera-fallback points only"
+    try:
+        if (report["schema"]!=1 or report["ci"]["number"]!=306 or
+            report["scope"]!="derived_ci306_actual_game_diagnostic_and_independent_cpu_numerical_comparison"):
+            raise ValueError("unmatched diagnostic scope")
+        w,h=report["extent"]
+        if not dims([w,h]):raise ValueError("invalid extent")
+        a,b,c=report["motion"]["ordinals"]
+        if any(type(x) is not int for x in (a,b,c)) or not 0<a==b-1==c-2:
+            raise ValueError("invalid route")
+        n=report["numeric_inputs"];m=n["matrix_words"];d=n["depth"];v=n["corrected_motion_uv"];u=n["incoming_motion_uv"]
+        for values,count in ((m,16),(d,9),(v,18),(u,18)):
+            if not isinstance(values,list) or len(values)!=count or not all(finite(x) for x in values):
+                raise ValueError("invalid numeric inputs")
+        if not all(0<=x<=1 for x in d):raise ValueError("invalid depth")
+        coords=[((2*x+1)*w//6,(2*y+1)*h//6) for y in range(3) for x in range(3)]
+        surface={"state":3,"native_split":True,"extent":[w,h],"ordinals":[a,b,c,0,0],
+            "pair_samples":[{"x":x,"y":y,"depth":d[i],"motion":v[2*i:2*i+2]} for i,(x,y) in enumerate(coords)],
+            "incoming_motion_samples":[{"x":x,"y":y,"motion":u[2*i:2*i+2]} for i,(x,y) in enumerate(coords)]}
+        comparison=compare_native_pair(None,{"state":3,"command_ordinal":b,"matrix_words":m},surface)
+        if comparison is None:raise ValueError("no numerical comparison")
+        camera=comparison["incoming_branch_summary"]["camera"]
+        quant=comparison["camera_fp16_quantization_candidates"]
+        # Scope: nonstationary camera points agree with the candidate
+        # quantization; not a general accuracy threshold for SDK activation.
+        agree=(camera["sample_count"]==9 and camera["nontrivial_motion_candidate"] and
+               quant["components"]==18 and quant["toward_zero_matches"]==18)
+        return status(agree,scope,source="dunia-temporal-ci306.json",samples=camera["sample_count"],
+            max_residual_px=camera["max_abs_error_render_pixels"],
+            peak_predicted_component_px=camera["max_predicted_component_render_pixels"],
+            quantization=quant,object_samples=comparison["incoming_branch_summary"]["object_passthrough"]["sample_count"],
+            actual_sdk_submission_verified=False,activation_allowed=False)
+    except (KeyError,TypeError,ValueError,OverflowError,IndexError,struct.error):
+        return status(None,scope,actual_sdk_submission_verified=False,activation_allowed=False)
+
 def review(root=AUDIT):
     data,hashes,errors=read_sources(pathlib.Path(root))
     def get(name,*keys):
@@ -149,7 +187,7 @@ def review(root=AUDIT):
         return v
     rules=check_frame({})
     for name in RULES:rules[name]['scope']='actual_game_sdk_contract'
-    scoped={}
+    scoped={'ci306_camera_motion_numeric':ci306_numeric_finding(data.get('dunia-temporal-ci306.json',{}))}
     # Recompute near/far depth from the recorded projection words. This is
     # proof about that matrix only, not the bound texture or geometry shader.
     try:

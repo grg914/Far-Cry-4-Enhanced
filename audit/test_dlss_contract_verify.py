@@ -1,5 +1,5 @@
-import copy,math,pathlib,tempfile,unittest
-from dlss_contract_verify import check_frame,expected_motion_scale,mip_reference,review,RULES,object_motion_uv
+import copy,json,math,pathlib,tempfile,unittest
+from dlss_contract_verify import check_frame,expected_motion_scale,mip_reference,review,RULES,object_motion_uv,ci306_numeric_finding
 class ContractTests(unittest.TestCase):
     def test_historical_scope(self):
         r=review()
@@ -53,10 +53,26 @@ class ContractTests(unittest.TestCase):
         self.assertFalse(ci268['mode_histogram_available'])
         self.assertFalse(ci268['resource_consumption_verified'])
         self.assertFalse(r['activation_allowed'])
+    def test_ci306_numeric_recomputed_scope(self):
+        report=json.loads((pathlib.Path(__file__).resolve().parent/"dunia-temporal-ci306.json").read_text())
+        result=review()["scoped_findings"]["ci306_camera_motion_numeric"]
+        self.assertEqual(result["status"],"proven")
+        self.assertEqual(result["samples"],9)
+        self.assertEqual(result["object_samples"],0)
+        self.assertAlmostEqual(result["max_residual_px"],.10137963753180657)
+        self.assertEqual(result["quantization"]["toward_zero_matches"],18)
+        self.assertEqual(result["quantization"]["nearest_matches"],8)
+        self.assertFalse(result["activation_allowed"])
+        report["motion"]["max_abs_error_px"]=0 # do not trust precomputed metric
+        self.assertAlmostEqual(ci306_numeric_finding(report)["max_residual_px"],result["max_residual_px"])
+        report["numeric_inputs"]["corrected_motion_uv"][0]=0
+        self.assertEqual(ci306_numeric_finding(report)["status"],"violated")
+        report["numeric_inputs"]["depth"].pop()
+        self.assertEqual(ci306_numeric_finding(report)["status"],"unknown")
     def test_missing_sources(self):
         with tempfile.TemporaryDirectory() as d:
             r=review(pathlib.Path(d))
-            self.assertEqual(len(r['source_errors']),19)
+            self.assertEqual(len(r['source_errors']),20)
             self.assertTrue(all(v['status']=='unknown' for v in r['rules'].values()))
             self.assertFalse(r['activation_allowed'])
     def test_all_three_statuses_for_each_rule(self):
