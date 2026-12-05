@@ -52,6 +52,27 @@ int main(){
     assert(FAILED(exec.snapshotInputs(views,128,72,first)));
     D3DInputSnapshot next;assert(SUCCEEDED(exec.snapshotInputs(views,128,72,next)));
     assert(next.color.Get()==first.color.Get()&&next.motion.Get()==first.motion.Get()&&next.depth.Get()==first.depth.Get());
+    assert(exec.inputStorageBytes()==UINT64(128)*72*16);
+    assert(exec.releaseInputStorage(false)==E_INVALIDARG);
+    assert(exec.inputStorageBytes()==UINT64(128)*72*16);
+    // Previous verify() used blocking test-only readback. The second
+    // snapshot submission must also be complete before releasing storage.
+    D3D11_QUERY_DESC eventDesc{D3D11_QUERY_EVENT,0};
+    ComPtr<ID3D11Query> complete;
+    assert(SUCCEEDED(d->CreateQuery(&eventDesc,complete.GetAddressOf())));
+    c->End(complete.Get());c->Flush();BOOL done=FALSE;
+    for(unsigned i=0;i<2000&&!done;++i){
+        assert(SUCCEEDED(c->GetData(complete.Get(),&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH)));
+        if(!done)Sleep(1);
+    }
+    assert(done);
+    assert(exec.releaseInputStorage(true)==S_OK&&exec.inputStorageBytes()==0);
+    // Caller-owned references stay valid; a subsequent snapshot creates a
+    // fresh private allocation, even at the same extent.
+    D3DInputSnapshot rebuilt;assert(SUCCEEDED(exec.snapshotInputs(views,128,72,rebuilt)));
+    assert(rebuilt.color.Get()!=first.color.Get()&&rebuilt.depth.Get()!=first.depth.Get()&&rebuilt.motion.Get()!=first.motion.Get());
+    assert(exec.inputStorageBytes()==UINT64(128)*72*16);
+    verify(d.Get(),c.Get(),rebuilt.color.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,8,rgba);
     // Predication must not silently skip the snapshot copy.
     D3D11_QUERY_DESC q{D3D11_QUERY_OCCLUSION_PREDICATE,0};ComPtr<ID3D11Predicate> pred;
     assert(SUCCEEDED(d->CreatePredicate(&q,pred.GetAddressOf())));c->SetPredication(pred.Get(),TRUE);

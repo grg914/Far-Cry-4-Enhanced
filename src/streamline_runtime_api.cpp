@@ -196,7 +196,16 @@ extern "C" HRESULT WINAPI FC4SlBeginResize(FC4SlHandle* h,BOOL quiescent) noexce
     if(h->managedDlaa)return HRESULT_FROM_WIN32(ERROR_BUSY);
     try{
         if(h->executor&&!h->executor->cancelHandoff(*h->session))return E_FAIL;
-        return result(h,h->session->beginResize(true));
+        const auto hr=result(h,h->session->beginResize(true));
+        if(hr!=S_OK)return hr;
+        // SDK feature resources have been released, and the host attests
+        // graphics quiescence. Do not keep the old 16 bytes/pixel input set
+        // resident while the next resolution allocates another one.
+        if(h->executor){
+            const auto released=h->executor->releaseInputStorage(true);
+            if(released!=S_OK)return released;
+        }
+        return S_OK;
     }catch(...){return E_FAIL;}
 }
 static HRESULT finishResize(FC4SlHandle* h,IDXGISwapChain* chain,const fc4::QualityMode* mode,BOOL hdr,BOOL automatic,float exposure,FC4SlRenderSize* out) noexcept {

@@ -354,20 +354,31 @@ bool typedSrv(ID3D11ShaderResourceView* v,DXGI_FORMAT fmt) noexcept {
     return d.Format==fmt&&d.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D&&!d.Texture2D.MostDetailedMip&&d.Texture2D.MipLevels==1;
 }
 }
+HRESULT D3DFrameExecutor::releaseInputStorage(bool graphicsQuiescent) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session||!graphicsQuiescent)
+        return E_INVALIDARG;
+    inputs_={};failedInputWidth_=failedInputHeight_=0;
+    return S_OK;
+}
 HRESULT D3DFrameExecutor::ensureInputStorage(UINT w,UINT h) noexcept {
-    HRESULT hr=S_OK;
-    if(inputs_.width!=w||inputs_.height!=h){
-        D3DInputSnapshot next;next.width=w;next.height=h;
-        D3D11_TEXTURE2D_DESC d{};d.Width=w;d.Height=h;d.MipLevels=d.ArraySize=d.SampleDesc.Count=1;
-        d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-        d.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
-        hr=device_->CreateTexture2D(&d,nullptr,next.color.GetAddressOf());if(FAILED(hr))return hr;
-        d.Format=DXGI_FORMAT_R32_FLOAT;
-        hr=device_->CreateTexture2D(&d,nullptr,next.depth.GetAddressOf());if(FAILED(hr))return hr;
-        d.Format=DXGI_FORMAT_R16G16_FLOAT;
-        hr=device_->CreateTexture2D(&d,nullptr,next.motion.GetAddressOf());if(FAILED(hr))return hr;
-        inputs_=std::move(next);
-    }
+    if(inputs_.width==w&&inputs_.height==h)return S_OK;
+    // Do not retry a large failed allocation on every subsequent frame.
+    // Only an explicit storage release or a different requested extent
+    // permits another attempt. Other HRESULTs retain their normal behavior.
+    if(failedInputWidth_==w&&failedInputHeight_==h)return E_OUTOFMEMORY;
+    D3DInputSnapshot next;next.width=w;next.height=h;
+    D3D11_TEXTURE2D_DESC d{};d.Width=w;d.Height=h;d.MipLevels=d.ArraySize=d.SampleDesc.Count=1;
+    d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    auto allocate=[&](DXGI_FORMAT format,ID3D11Texture2D** out) noexcept {
+        d.Format=format;
+        const auto hr=device_->CreateTexture2D(&d,nullptr,out);
+        if(hr==E_OUTOFMEMORY){failedInputWidth_=w;failedInputHeight_=h;}
+        return hr;
+    };
+    auto hr=allocate(DXGI_FORMAT_R16G16B16A16_FLOAT,next.color.GetAddressOf());if(FAILED(hr))return hr;
+    hr=allocate(DXGI_FORMAT_R32_FLOAT,next.depth.GetAddressOf());if(FAILED(hr))return hr;
+    hr=allocate(DXGI_FORMAT_R16G16_FLOAT,next.motion.GetAddressOf());if(FAILED(hr))return hr;
+    inputs_=std::move(next);failedInputWidth_=failedInputHeight_=0;
     return S_OK;
 }
 HRESULT D3DFrameExecutor::snapshotInputs(const D3DFrameViews& views,UINT w,UINT h,D3DInputSnapshot& out) noexcept {

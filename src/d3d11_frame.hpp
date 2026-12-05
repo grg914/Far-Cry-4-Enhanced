@@ -133,6 +133,7 @@ class D3DFrameExecutor {
     ComPtr<ID3D11ComputeShader> depthDecodeShader_;
     ComPtr<ID3D11Buffer> depthDecodeConstants_;
     D3DInputSnapshot inputs_;
+    UINT failedInputWidth_{},failedInputHeight_{};
     DWORD owner_{};
     bool active_{};
     bool timingEnabled_{};
@@ -174,6 +175,14 @@ public:
     // CPU readback or game writes. Out owns references and must initially be empty.
     // The executor retains a reusable allocation; contents are overwritten next call.
     HRESULT snapshotInputs(const D3DFrameViews&,UINT width,UINT height,D3DInputSnapshot& out) noexcept;
+    // Call only after GPU quiescence and SDK release of all tagged inputs.
+    // Drop executor-owned storage before a resize or mode change; external
+    // snapshot references remain owned by their callers. Clear OOM latch.
+    HRESULT releaseInputStorage(bool graphicsQuiescent) noexcept;
+    // Logical texture bytes only, excluding driver padding and SDK allocations.
+    UINT64 inputStorageBytes() const noexcept {
+        return UINT64(inputs_.width)*inputs_.height*16;
+    }
     Reply render(Session&,const D3DFrame&);
     // Evaluate then feed the reconstructed FP16 SRV directly to the original
     // post-FX draw, restoring t0. Other bindings remain unchanged. rendered
