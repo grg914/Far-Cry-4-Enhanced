@@ -1349,14 +1349,20 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             ComPtr<ID3D11PixelShader> pixel;c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
             bool coverage=false;const auto psIdentity=pixelDigest(pixel.Get(),&coverage);
             const auto vsIdentity=blitVertices.lookup(vs.Get());
-            // The strict GS reflection already rejects changes to other
-            // outputs and system outputs other than position. Only a
-            // non-writing coverage PS (or no PS) can use this path.
-            if(vsIdentity.sha[0]&&!vsIdentity.sha[64]&&
-               (!pixel||(psIdentity[0]&&coverage))&&
-               fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get())){
-                geometrySource=source;vertexClass=4;
-                std::memcpy(vertexSha,vsIdentity.sha.data(),65);
+            // Depth-only or an archived motion PS linked to a GS whose
+            // previous clip varying is proven stable at every emission.
+            if(vsIdentity.sha[0]&&!vsIdentity.sha[64]){
+                if((!pixel||(psIdentity[0]&&coverage))&&
+                   fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get()))vertexClass=4;
+                else if(pixel&&fc4native::archivedMotionPixel(std::string_view(psIdentity.data(),64))){
+                    fc4native::CameraLayout layout{};std::array<char,65> verifiedSha{};
+                    if(geometryCameraRegistry.lookup(exactGeometry.Get(),layout,verifiedSha)&&verifiedSha==geometrySha&&
+                       layout.motionVaryingCandidate){
+                        ComPtr<ID3D11Buffer> pixelSource;c->PSGetConstantBuffers(0,1,pixelSource.GetAddressOf());
+                        if(nativeUploadMirror.watch(pixelSource.Get()))vertexClass=5;
+                    }
+                }
+                if(vertexClass){geometrySource=source;std::memcpy(vertexSha,vsIdentity.sha.data(),65);}
             }
         }
         if(!geometrySource)exactGeometry.Reset();
@@ -1428,7 +1434,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         (exactGeometry?(!ps||(psSha[0]&&coverageOnly)):
         fc4native::depthOnlyShaderCandidate(viewportZero,reflected.positionOnly,stableVaryings,
             bool(ps),psSha[0]!=0,coverageOnly,reflected.onlyUserVaryings))&&fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
-    if(exactGeometry&&!depthOnly){trialHit(TS::binding_rejected);return miss();}
+    if(exactGeometry&&((vertexClass==4)!=depthOnly)){trialHit(TS::binding_rejected);return miss();}
     // Only the explicit private trial adapter may prove separate b0
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
@@ -1470,7 +1476,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 // unmodified CPU camera bytes after the draw restored b0,
                 // on the same committed depth, not an earlier auxiliary pass.
                 if(!depthOnly&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCamera())
-                    liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,viewportZero);
+                    liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,viewportZero,exactGeometry.Get());
             }
         }else geometryFrame.uncovered(depth.Get());
     }

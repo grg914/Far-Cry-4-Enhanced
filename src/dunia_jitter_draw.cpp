@@ -172,12 +172,12 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
     auto* binding=static_cast<DuniaNativeJitterBinding*>(u);
     if(!binding||!binding->draw||!binding->read||!binding->policy||!info||!submit||
        !info->interval||!info->ordinal||!info->elements||!info->instances)return E_INVALIDARG;
-    // The appended geometry pointer is read only for the private class 4.
-    // It must never turn into a motion-producing or legacy VS draw.
+    // The appended geometry pointer is read only for private GS classes.
+    // Depth-only and motion-producing policies must never be confused.
     ID3D11GeometryShader* geometry=nullptr;
-    if(info->vertexClass==4){
-        if(!binding->allowEquivalentPixelSource||!info->geometry||
-           info->depthOnlyVerified!=TRUE||info->viewportZeroVerified!=TRUE)return E_INVALIDARG;
+    if(info->vertexClass==4||info->vertexClass==5){
+        if(!binding->allowEquivalentPixelSource||!info->geometry||info->viewportZeroVerified!=TRUE||
+           (info->vertexClass==4?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE||!info->pixel))return E_INVALIDARG;
         geometry=info->geometry;
     }
     sl::float2 offset{};

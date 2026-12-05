@@ -196,12 +196,12 @@ struct FC4NativeGeometryDraw {
     BOOL fixedJitter;
     float jitter[2];
     // 1 archived VS, 2 position-only candidate, 3 previous-motion varying
-    // candidate, 4 private GS depth-only candidate. Every class still
+    // candidate, 4 private GS depth-only, 5 private GS motion candidate. Every class still
     // requires independent field-use approval.
     UINT vertexClass;
     char vertexSha256[65],pixelSha256[65];
     // Final raster stage reflected with no viewport-array-index output.
-    // For classes 1-3 HS/DS/GS must be absent. Class 4 has an exact GS.
+    // For classes 1-3 HS/DS/GS must be absent. Classes 4-5 have an exact GS.
     // Rebuild all private DLLs together.
     BOOL viewportZeroVerified{};
     // Private trial only: exact reflected position-only VS/null PS or
@@ -211,7 +211,7 @@ struct FC4NativeGeometryDraw {
     // Private built-in host only: validate the same draw without changing
     // GPU state or calling the submit callback. Caller forwards original.
     BOOL preflightOnly{};
-    // Class 4 only: exact retained final GS, borrowed during synchronous
+    // Classes 4-5 only: exact retained final GS, borrowed during synchronous
     // callback. Older class 1-3 callers never access this appended field.
     ID3D11GeometryShader* geometry{};
 };

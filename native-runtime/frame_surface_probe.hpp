@@ -127,7 +127,7 @@ public:
     std::string matrixJson() const;
     HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr) noexcept;
     bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
-    void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal,bool viewportZeroVerified=false) noexcept;
+    void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal,bool viewportZeroVerified=false,ID3D11GeometryShader* expectedGeometry=nullptr) noexcept;
     bool liveEnabled()const noexcept{return live_.capture!=nullptr;}
     UINT liveStage()const noexcept{return liveEnabled()?step_:0;} // owner-only trial milestone
     // Only the pending incoming-motion route, never the corrected output.

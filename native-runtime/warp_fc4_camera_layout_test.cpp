@@ -86,6 +86,25 @@ void main(triangle In input[3],inout TriangleStream<Out> output) {
        gsLayout.motionVaryingCandidate||gsLayout.positionDependencies.emittedVertices!=3||
        gsLayout.positionDependencies.commonEmittedRows!=rotRows)return 180;
     auto acceptedGsCode=gsCameraBlob;
+    // Each emitted vertex must carry the stable previous clip x,y,w.
+    auto motionGs=gsCamera;
+    const std::string outDecl="float4 position:SV_Position;";
+    motionGs.replace(motionGs.find(outDecl),outDecl.size(),outDecl+" float3 previous:TEXCOORD3;");
+    for(unsigned i=0;i<3;++i){
+        const auto append=motionGs.find("output.Append(v);",i?motionGs.find("mul(input["+std::to_string(i)+"].position,_ViewRotProjectionMatrix)"):0);
+        if(append==std::string::npos)return 203;
+        motionGs.insert(append,"v.previous=mul(input["+std::to_string(i)+"].position,_ViewRotProjectionMatrix_Previous).xyw;");
+    }
+    ComPtr<ID3DBlob> motionGsBlob;CameraLayout motionGsLayout{};
+    auto compileGs=[&](const std::string& code){return D3DCompile(code.data(),code.size(),nullptr,nullptr,nullptr,"main","gs_5_0",0,0,motionGsBlob.ReleaseAndGetAddressOf(),nullptr);};
+    if(FAILED(compileGs(motionGs))||!reflectGeometryCameraProjection(motionGsBlob->GetBufferPointer(),motionGsBlob->GetBufferSize(),motionGsLayout)||
+       !motionGsLayout.motionVaryingCandidate)return 204;
+    const std::string lastPrevious="mul(input[2].position,_ViewRotProjectionMatrix_Previous).xyw";
+    const auto lastPreviousPos=motionGs.find(lastPrevious);
+    if(lastPreviousPos==std::string::npos)return 205;
+    motionGs.replace(lastPreviousPos,lastPrevious.size(),"float3(0,0,1)");
+    if(FAILED(compileGs(motionGs))||!reflectGeometryCameraProjection(motionGsBlob->GetBufferPointer(),motionGsBlob->GetBufferSize(),motionGsLayout)||
+       motionGsLayout.motionVaryingCandidate)return 206;
     CameraLayout wrongStage{};
     if(reflectCameraProjection(gsCameraBlob->GetBufferPointer(),gsCameraBlob->GetBufferSize(),wrongStage)||
        reflectGeometryCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),gsLayout)||

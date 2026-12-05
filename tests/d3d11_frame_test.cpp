@@ -348,9 +348,19 @@ void project(triangle V v[3],inout TriangleStream<G> stream){
     c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
     assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,draw,c)==S_OK);
     restored();
-    c->GSSetShader(nullptr,nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);
+    c->PSSetShader(ps.Get(),nullptr,0);
     auto* originalRt=rtv.Get();c->OMSetRenderTargets(1,&originalRt,dsv.Get());
     c->OMSetDepthStencilState(depthState.Get(),0); // restore preceding color-test state
+    // Class 5 is explicitly motion-producing; synthetic policy verifies
+    // transport and compensation only, not the archived game PS identity.
+    nativeInfo.vertexClass=5;nativeInfo.pixel=ps.Get();nativeInfo.depthOnlyVerified=FALSE;
+    nativeInfo.preflightOnly=TRUE;submitted=false;
+    assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,forbidden,&submitted)==S_OK&&!submitted);
+    nativeInfo.preflightOnly=FALSE;clear();
+    assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,draw,c)==S_OK);pixels(true);restored();
+    nativeInfo.depthOnlyVerified=TRUE;
+    assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,draw,c)==E_INVALIDARG);
+    c->GSSetShader(nullptr,nullptr,0);
     c->VSSetShader(vs.Get(),nullptr,0);c->VSSetConstantBuffers(0,1,&original);
     ID3D11Buffer* noGeometryBuffer=nullptr;c->GSSetConstantBuffers(0,1,&noGeometryBuffer);
     mirror.invalidate(cb.Get());assert(apply({.375f,0},true)==E_INVALIDARG);

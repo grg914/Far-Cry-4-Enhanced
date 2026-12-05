@@ -88,8 +88,8 @@ bool reflectCameraProjectionStage(const void* data,SIZE_T bytes,CameraLayout& ou
             if(found==1&&position<32&&SUCCEEDED(D3DDisassemble(data,bytes,0,nullptr,assembly.GetAddressOf()))&&assembly&&assembly->GetBufferSize()<=1024*1024){
                 std::string_view code(static_cast<const char*>(assembly->GetBufferPointer()),assembly->GetBufferSize());
                 if(!code.empty()&&code.back()=='\0')code.remove_suffix(1);
-                proposed.positionDependencies=analyzePositionDependencies(code,position,geometry?32u:previousFound==1?previous:32,geometry);
-                proposed.motionVaryingCandidate=!geometry&&previousMotionVaryingCandidate(proposed.positionDependencies);
+                proposed.positionDependencies=analyzePositionDependencies(code,position,previousFound==1?previous:32,geometry);
+                proposed.motionVaryingCandidate=previousMotionVaryingCandidate(proposed.positionDependencies);
                 proposed.positionDependencies.headerClass=position_detail::headerClass(code);
             }
         }

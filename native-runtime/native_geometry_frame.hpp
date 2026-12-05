@@ -19,13 +19,18 @@ inline constexpr std::string_view objectShaders[]{"3b202fdb2805d19301c6dacde9d8b
 "6d5cd9953c90fe12c27136c95a275ecd7edce115bc0e378961a841d81f4cb263",
 "baf028b5fa6b33745e10c0280b9ad52641d73b91b1dbb3dc27c871768c72235e"};
 inline constexpr std::string_view archivedPositionShader="79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586";
+inline bool archivedMotionPixel(std::string_view digest) noexcept {
+    for(auto sha:objectShaders)if(digest==sha)return true;
+    return false;
+}
 inline bool archivedMotionPair(const FC4NativeGeometryDraw& info) noexcept {
     if(info.vertexSha256[64]||info.pixelSha256[64]||!info.vertexSha256[0])return false;
     if(info.vertexClass==1){
         if(std::string_view(info.vertexSha256,64)!=archivedPositionShader)return false;
+    }else if(info.vertexClass==5){
+        if(!info.geometry||info.depthOnlyVerified||info.viewportZeroVerified!=TRUE)return false;
     }else if(info.vertexClass!=3)return false;
-    for(auto sha:objectShaders)if(std::string_view(info.pixelSha256,64)==sha)return true;
-    return false;
+    return archivedMotionPixel(std::string_view(info.pixelSha256,64));
 }
 // Single-sample RG targets must receive both components without blending
 // or logic operations. Reuse the same contract for MRT4 and native copies.

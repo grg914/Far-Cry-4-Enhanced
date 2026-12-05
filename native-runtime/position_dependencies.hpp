@@ -25,6 +25,7 @@ struct PositionDependencies {
     unsigned previousVaryingMask{};
     std::uint64_t commonEmittedRows{}; // intersection of per-emission dependency unions
     unsigned emittedVertices{};
+    std::uint64_t commonPreviousEmittedRows{};
 };
 namespace position_detail {
 using S=std::string_view;
@@ -297,7 +298,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     unsigned primitiveVertices=0,declaredInputVertices=0,maxEmitted=0,emitted=0;
     bool streamZero=false,outputTopology=false,positionDeclared=false;
     std::array<unsigned,32> geometryInputs{},geometryOutputs{};
-    std::uint64_t emittedRows=0,commonRows=0,emittedOther=0;
+    std::uint64_t emittedRows=0,commonRows=0,emittedOther=0,previousUnion=0,previousCommon=0;
+    unsigned previousMask=15;
     auto geometryInputValid=[&](const Reg& src) noexcept {
         return primitiveVertices&&declaredInputVertices==primitiveVertices&&
             src.slot<primitiveVertices&&(geometryInputs[src.index]&src.mask)==src.mask;
@@ -502,6 +504,12 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 }
             }
             emittedRows|=rows;commonRows=emitted==1?rows:commonRows&rows;
+            if(previousReg<output.size()&&previousReg!=positionReg){
+                const auto& previous=output[previousReg];std::uint64_t used=0;
+                previousMask&=previous.initialized;
+                for(unsigned lane=0;lane<3;++lane)if(previous.initialized&(1u<<lane))used|=previous.deps[lane];
+                previousUnion|=used;previousCommon=emitted==1?used:previousCommon&used;
+            }else previousMask=0;
             // Output registers must be defined anew for the next vertex.
             output={};continue;
         }
@@ -744,7 +752,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         if(branchDepth||!returned||!emitted)return fail(PositionFailure::incomplete);
         PositionDependencies result{true,emittedRows,PositionFailure::none};
         result.otherOutputRows=emittedOther;result.commonEmittedRows=commonRows;
-        result.emittedVertices=emitted;return result;
+        result.emittedVertices=emitted;result.previousVaryingMask=previousMask;
+        result.previousVaryingRows=previousUnion;result.commonPreviousEmittedRows=previousCommon;return result;
     }
     if(branchDepth||!returned||output[positionReg].initialized!=15)return fail(PositionFailure::incomplete);
     std::uint64_t rows=0;for(auto d:output[positionReg].deps)rows|=d;
@@ -767,6 +776,7 @@ inline bool previousMotionVaryingCandidate(const PositionDependencies& p) noexce
     constexpr auto allowed=(std::uint64_t(15)<<48)|(std::uint64_t(15)<<6);
     return p.available&&(p.previousVaryingMask&7)==7&&
         (p.previousVaryingRows&previous)==previous&&!(p.previousVaryingRows&~allowed)&&
+        (!p.emittedVertices||(p.commonPreviousEmittedRows&previous)==previous)&&
         !(p.otherOutputRows&changed);
 }
 }
