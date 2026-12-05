@@ -3,12 +3,18 @@
 #include "startup_trace.hpp"
 #ifdef FC4_PRIVATE_NGX_PROXY
 #include <wrl/client.h>
+#ifndef FC4_ISOLATED_TEST_PROXY
+#include "../private-ngx/ngx_proxy_host.hpp"
+#endif
 #endif
 // Test-only, deliberately incomplete D3D11 export surface.
 // No DllMain, no injection, no alteration of any original DLL.
 namespace {
 #ifdef FC4_PRIVATE_NGX_PROXY
 bool privateAutoEnabled{};
+#ifndef FC4_ISOLATED_TEST_PROXY
+bool privateAutoTrial{};
+#endif
 bool privateFlag(const wchar_t* name) noexcept {
     wchar_t v[2]{};return GetEnvironmentVariableW(name,v,2)==1&&v[0]==L'1';
 }
@@ -37,8 +43,11 @@ UINT reportDeadline() noexcept {
 INIT_ONCE once=INIT_ONCE_STATIC_INIT;
 BOOL CALLBACK configure(PINIT_ONCE,PVOID,PVOID*) noexcept {
 #ifdef FC4_PRIVATE_NGX_PROXY
-    // Freeze the opt-in at the first forwarded creation. Discovery only.
+    // Freeze discovery and private trial options at first forwarded creation.
     privateAutoEnabled=privateFlag(L"FC4_ENHANCED_NGX_AUTO_DISCOVERY")&&privateEnvironment();
+#ifndef FC4_ISOLATED_TEST_PROXY
+    privateAutoTrial=privateAutoEnabled&&FC4PrivateNgxConfigureAutoTrial();
+#endif
 #endif
     wchar_t v[2]{};
     if(GetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",v,2)!=1||v[0]!=L'1')return TRUE;
@@ -126,7 +135,7 @@ bool privateBuildAllowed() noexcept {
 #endif
 }
 HRESULT privateArmLocked(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* initial,
-    FC4PresentSink sink,BOOL quiet) noexcept {
+    FC4PresentSink sink,BOOL quiet,bool autoTrial=false) noexcept {
     FC4EarlyStatus early{};
     if(privateAttempted||privateDiscoveryArmed||!d||!c||!sink||!quiet||
        FC4BridgeStatus()!=FC4Idle||FC4BridgeReadEarlyStatus(&early)!=S_OK||early.phase!=FC4EarlyIdle||
@@ -136,7 +145,13 @@ HRESULT privateArmLocked(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* 
     if(!FC4Start(d,c,privateObserve))return E_FAIL;
     privateDiscoveryArmed=true;
     auto rollback=[]() noexcept {if(FC4Stop())privateDiscoveryArmed=false;return E_FAIL;};
-    if(!FC4EnableNativePublicationDiscovery()||!FC4EnablePresentObserver(sink))return rollback();
+    if(!FC4EnableNativePublicationDiscovery())return rollback();
+#ifndef FC4_ISOLATED_TEST_PROXY
+    if(autoTrial&&!FC4EnableNativePublicationActivation(FC4PrivateNgxAutoActivate))return rollback();
+#else
+    if(autoTrial)return rollback();
+#endif
+    if(!FC4EnablePresentObserver(sink))return rollback();
     ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> a;ComPtr<IDXGIFactory> f;
     if(FAILED(d->QueryInterface(IID_PPV_ARGS(dx.GetAddressOf())))||
        FAILED(dx->GetAdapter(a.GetAddressOf()))||FAILED(a->GetParent(IID_PPV_ARGS(f.GetAddressOf())))||
@@ -174,7 +189,11 @@ void tryPrivateCandidate(HRESULT hr,D3D_DRIVER_TYPE driver,ID3D11Device** d,
     // First eligible device is only a candidate, before returning it to the
     // caller. Exact native compose/blit/Present discovery still selects the
     // chain later. No SDK calls, geometry changes or guessed owner transfer.
-    const auto armed=privateArmLocked(dev.Get(),ctx.Get(),initial,privatePresent,TRUE);
+    const auto armed=privateArmLocked(dev.Get(),ctx.Get(),initial,privatePresent,TRUE
+#ifndef FC4_ISOLATED_TEST_PROXY
+        ,privateAutoTrial
+#endif
+    );
     OutputDebugStringA(armed==S_OK?"fc4_ngx_candidate_discovery_armed":"fc4_ngx_candidate_discovery_rejected");
     // Never change the original creation HRESULT or its output pointers.
 }
@@ -189,6 +208,9 @@ extern "C" __declspec(dllexport) BOOL WINAPI FC4PrivateNgxDiscoveryArmed() noexc
 extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxStopDiscovery(BOOL quiet) noexcept {
     PrivateLock lock;
     if(!privateDiscoveryArmed)return S_FALSE;
+#ifndef FC4_ISOLATED_TEST_PROXY
+    if(FC4PrivateNgxHostRetained())return E_FAIL;
+#endif
     if(!quiet||!FC4Stop())return E_FAIL;
     privateDiscoveryArmed=false;return S_OK;
 }

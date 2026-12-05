@@ -36,6 +36,10 @@ struct PrivateNgxHostConfig {
 // Does not start/stop native hooks or choose a device on behalf of the host.
 extern "C" HRESULT WINAPI FC4PrivateNgxAttach(const fc4::PrivateNgxHostConfig*) noexcept;
 extern "C" HRESULT WINAPI FC4PrivateNgxDetach(BOOL graphicsQuiescent) noexcept;
+// Private proxy internal startup and one-shot selected-Present callbacks.
+bool FC4PrivateNgxConfigureAutoTrial() noexcept;
+bool FC4PrivateNgxHostRetained() noexcept;
+HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*) noexcept;
 #endif
 #ifdef _WIN32
 extern "C" HRESULT WINAPI FC4PrivateNgxArmDiscovery(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*,FC4PresentSink,BOOL) noexcept;

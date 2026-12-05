@@ -373,6 +373,10 @@ int run(){
     if(FAILED(b->GetBuffer(0,IID_PPV_ARGS(bb.GetAddressOf())))||FAILED(d->CreateRenderTargetView(bb.Get(),nullptr,br.GetAddressOf())))return 65;
     {
         fc4native::LatePublicationSelection select;
+        fc4native::NativePublicationActivationOnce activation;
+        if(activation.claim(true,true,true)||!activation.arm()||activation.arm()||
+           activation.claim(false,true,true)||activation.claim(true,false,true)||
+           activation.claim(true,true,false))return 75;
         if(select.present(a.Get(),true)||select.present(b.Get(),true))return 66;
         auto pair=[&](UINT64 ordinal,UINT64 finalOrdinal){
             c->ClearState();ID3D11RenderTargetView* mrt[]{composed.rtv.Get(),luma.rtv.Get()};
@@ -388,6 +392,8 @@ int run(){
         pair(19,20);if(select.present(b.Get(),false))return 71; // special/fail
         pair(21,22);if(select.present(b.Get(),true))return 72;
         pair(23,24);if(select.present(b.Get(),true)!=b.Get())return 73;
+        if(!activation.claim(select.selected()==b.Get(),true,true)||
+           activation.claim(true,true,true)||activation.arm())return 76;
         if(select.present(a.Get(),true)!=b.Get()||select.selected()!=b.Get())return 74;
     }
     br.Reset();bb.Reset();b.Reset();a.Reset();DestroyWindow(windowB);DestroyWindow(windowA);

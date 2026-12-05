@@ -5,6 +5,17 @@
 #include <array>
 #include <utility>
 namespace fc4native {
+// A private activation attempt is consumed before invoking SDK code, even
+// on failure. Selection/ownership and GPU quiescence are separate gates.
+class NativePublicationActivationOnce {
+    bool armed_{},attempted_{};
+public:
+    bool arm() noexcept {if(armed_||attempted_)return false;armed_=true;return true;}
+    bool claim(bool selected,bool ordinarySuccess,bool owner) noexcept {
+        if(!armed_||attempted_||!selected||!ordinarySuccess||!owner)return false;
+        attempted_=true;armed_=false;return true;
+    }
+};
 // Selected render-owner only. The prior successful native publication is a
 // necessary runtime corroboration of an explicitly pre-selected chain, NOT
 // selection before use, complete write provenance or actual raster proof.

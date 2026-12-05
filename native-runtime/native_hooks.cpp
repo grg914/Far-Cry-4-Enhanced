@@ -292,6 +292,8 @@ std::array<char,65> pixelDigest(ID3D11PixelShader* shader) noexcept {
 fc4native::FrameSurfaceProbe liveDlaaRoute;
 fc4native::NativePublicationGate livePublication;
 fc4native::LatePublicationSelection latePublication;
+fc4native::NativePublicationActivationOnce publicationActivation;
+FC4NativePublicationActivation publicationActivationSink{};
 std::atomic<bool> liveDlaaActive{false};
 IDXGISwapChain* liveDlaaChain{}; // borrowed; selected chain retains ownership
 std::atomic<bool> geometryActive{false};
@@ -1398,6 +1400,15 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 startupIdentity.record("capture_selected",device.Get(),chosen);
                 note(16,"native_publication_chain_selected");
                 presentSink();
+                // Keep the observer read-only; the separate opt-in activation
+                // has its own one-shot lifecycle, owner and quiescence contract.
+                if(publicationActivationSink&&publicationActivation.claim(
+                    chosen==chain,hr==S_OK&&ordinary,captureThread()&&!contextConflict.load()&&!insideDraw&&!overlayInternal)){
+                    inside=true; // suppress nested discovery/activation
+                    const auto activation=publicationActivationSink(device.Get(),context.Get(),chosen);
+                    inside=false;
+                    OutputDebugStringA(activation==S_OK?"fc4_ngx_auto_attach_ready":"fc4_ngx_auto_attach_rejected");
+                }
             }
         }else if(hr==S_OK&&ordinary&&chain==selectedChain.load()){
             clearProducers();presentSink();
@@ -1508,6 +1519,7 @@ bool cleanup() noexcept {
     nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();nativeUploadEnabled=false;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();sceneWriters.reset();composeClock.reset();
+    publicationActivation={};publicationActivationSink=nullptr;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
@@ -1892,6 +1904,13 @@ extern "C" BOOL WINAPI FC4EnableNativePublicationDiscovery() noexcept {
     if(publicationTraceOnly||discoveryTraceEnabled||spatialEnabled||uploadCompareEnabled||
        !FC4EnableRenderDiscovery())return FALSE;
     latePublication={};discoverPublication.store(true);return TRUE;
+}
+extern "C" BOOL WINAPI FC4EnableNativePublicationActivation(FC4NativePublicationActivation callback) noexcept {
+    std::lock_guard<std::mutex> lock(adoptionMutex);
+    if(!callback||!active.load()||!discoverPublication.load()||GetCurrentThreadId()!=owner||
+       presentSink||watchedChain||watchedFactory||publicationActivationSink||selectedChain.load()||
+       !publicationActivation.arm())return FALSE;
+    publicationActivationSink=callback;return TRUE;
 }
 extern "C" HRESULT WINAPI FC4ReadSelectedPublicationChain(IDXGISwapChain** out) noexcept {
     if(!out||*out||!active.load()||!discoverPublication.load()||!captureThread()||

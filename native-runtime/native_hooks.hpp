@@ -253,6 +253,12 @@ extern "C" FC4_API BOOL WINAPI FC4EnableRenderDiscovery() noexcept;
 // intervals. No upgrade, no diagnostic follow, no SDK initialization.
 // Same exclusive startup contract as FC4EnableRenderDiscovery.
 extern "C" FC4_API BOOL WINAPI FC4EnableNativePublicationDiscovery() noexcept;
+// Separate, one-shot private activation boundary, NOT the Present observer.
+// Configure on startup owner before observer/factory. Invoked only after
+// exact chain selection on successful ordinary Present, on render owner.
+// Callback must establish exclusive graphics access and its own GPU fence.
+using FC4NativePublicationActivation=HRESULT (WINAPI*)(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*) noexcept;
+extern "C" FC4_API BOOL WINAPI FC4EnableNativePublicationActivation(FC4NativePublicationActivation) noexcept;
 // Owning reference on selected render thread; S_FALSE before selection.
 // Do not initialize SDK/reenter rendering inside the Present sink.
 extern "C" FC4_API HRESULT WINAPI FC4ReadSelectedPublicationChain(IDXGISwapChain**) noexcept;

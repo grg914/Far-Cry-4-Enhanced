@@ -3,6 +3,7 @@
 #include "../native-runtime/game_build_guard.hpp"
 #include "../native-runtime/native_geometry_frame.hpp"
 #include <memory>
+#include <atomic>
 namespace {
 using namespace fc4;
 struct Host {
@@ -126,6 +127,13 @@ struct Host {
 // Intentionally retained on failed shutdown. No loader-lock SDK calls or
 // static destructor that destroys live GPU resources during DLL unload.
 Host* host{};
+std::atomic<bool> hostRetained{false};
+struct AutoTrialConfig {
+    wchar_t runtime[1024]{},data[1024]{};
+    char guid[37]{};
+    bool ready{};
+};
+AutoTrialConfig autoTrial{};
 bool flag(const wchar_t* name) noexcept {wchar_t v[2]{};return GetEnvironmentVariableW(name,v,2)==1&&v[0]==L'1';}
 }
 extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::PrivateNgxHostConfig* cfg) noexcept {
@@ -156,7 +164,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         next->geometry={{next.get(),Host::apply},Host::beginFrame,Host::sealFrame};
         // Retain the owner before start: even partial SDK initialization
         // may require an explicit stop on this same graphics owner.
-        host=next.release();
+        host=next.release();hostRetained.store(true);
         if(trial)OutputDebugStringA("FC4 NGX PRIVATE TRIAL: unverified archived-route semantic hypotheses enabled; not release evidence");
         NgxNativeOptions opts{};opts.width=extent.width;opts.height=extent.height;opts.depthInverted=true;
         opts.motionJittered=false;opts.motionDilated=false;opts.mode=QualityMode::dlaa;
@@ -172,5 +180,58 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxDetach(BOOL quiet) 
     if(!quiet||host->owner!=GetCurrentThreadId())return E_INVALIDARG;
     auto hr=host->session.detach(true);if(hr!=S_OK&&hr!=S_FALSE)return hr;
     hr=host->ngx.stop(true);if(hr!=S_OK&&hr!=S_FALSE)return hr;
-    delete host;host=nullptr;return S_OK;
+    delete host;host=nullptr;hostRetained.store(false);return S_OK;
+}
+bool FC4PrivateNgxHostRetained() noexcept {return hostRetained.load();}
+bool FC4PrivateNgxConfigureAutoTrial() noexcept {
+    // Called exactly once at first forwarded creation, outside loader lock.
+    // Explicit acknowledgement of the experimental serialized render-owner
+    // assumption; not inferred from multithreaded device creation flags.
+    if(!flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||
+       !flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL"))return false;
+    AutoTrialConfig next{};
+    const auto nr=GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_RUNTIME",next.runtime,1024);
+    const auto nd=GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_DATA",next.data,1024);
+    wchar_t guid[37]{};
+    const auto ng=GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_PROJECT_GUID",guid,37);
+    if(nr<3||nr>=1024||nd<3||nd>=1024||ng!=36||
+       next.runtime[1]!=L':'||next.runtime[2]!=L'\\'||
+       next.data[1]!=L':'||next.data[2]!=L'\\')return false;
+    for(unsigned i=0;i<36;++i){
+        const auto ch=guid[i];
+        const bool hyphen=i==8||i==13||i==18||i==23;
+        if(hyphen?ch!=L'-':!((ch>=L'0'&&ch<=L'9')||(ch>=L'a'&&ch<=L'f')||(ch>=L'A'&&ch<=L'F')))return false;
+        next.guid[i]=static_cast<char>(ch);
+    }
+    next.ready=true;autoTrial=next;return true;
+}
+HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain) noexcept {
+    if(!autoTrial.ready||!d||!c||!chain||hostRetained.load()||
+       !flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||
+       !flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return E_INVALIDARG;
+    autoTrial.ready=false; // one attempt even if initialization fails
+    ComPtr<IDXGISwapChain> selected;
+    if(FC4ReadSelectedPublicationChain(selected.GetAddressOf())!=S_OK||selected.Get()!=chain)return E_INVALIDARG;
+    // A bounded completion check for already submitted commands on the
+    // assumed serialized owner. Not proof that another thread cannot submit.
+    D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT,0};ComPtr<ID3D11Query> fence;
+    if(FAILED(d->CreateQuery(&desc,fence.GetAddressOf())))return E_FAIL;
+    c->End(fence.Get());c->Flush();
+    const auto start=GetTickCount64();
+    bool complete=false;
+    while(GetTickCount64()-start<250){
+        BOOL done=FALSE;
+        const auto hr=c->GetData(fence.Get(),&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH);
+        if(hr==S_OK&&done){complete=true;break;}
+        if(FAILED(hr))return hr;
+        Sleep(1);
+    }
+    if(!complete||d->GetDeviceRemovedReason()!=S_OK)return E_FAIL;
+    fc4::PrivateNgxHostConfig cfg{};cfg.size=sizeof(cfg);
+    cfg.runtimeDirectory=autoTrial.runtime;cfg.dataDirectory=autoTrial.data;cfg.projectGuid=autoTrial.guid;
+    cfg.exclusiveSdk=cfg.graphicsQuiescent=TRUE;cfg.archivedTrialAssumptions=fc4::archivedNativeTrialMask;
+    const auto hr=FC4PrivateNgxAttach(&cfg);
+    // On partial failure retain SDK state for explicit owner-thread stop;
+    // do not retry, unload, or destroy possibly live resources.
+    return hr;
 }
