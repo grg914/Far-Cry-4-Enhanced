@@ -940,6 +940,16 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
         raise ValueError("missing native pair route")
     if (cs in (2,3) and not co) or (co and (cs==1 or not ct)):
         raise ValueError("invalid native color ordinal")
+    interval_lead=None
+    if "pair_interval" in s or "color_interval" in s:
+        pi,ci=s.get("pair_interval"),s.get("color_interval")
+        if (any(type(v) is not int or not 0<=v<=2**64-1 for v in (pi,ci)) or
+            bool(pi)!=bool(c) or bool(ci)!=bool(co) or
+            (pi and ci and (a<=co<=c or (pi<ci and co<c) or (pi>ci and co>a)))):
+            raise ValueError("invalid native observation intervals")
+        interval_lead={"pair_interval":pi or None,"color_interval":ci or None,
+                       "same_observed_interval":bool(pi and ci and pi==ci),
+                       "actual_frame_verified":False}
     def decode(key,n,fmt,ready):
         if not ready:
             if key in s:raise ValueError("unready native sample")
@@ -985,6 +995,7 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
                 {"x":x,"y":y,"motion":incoming[2*i:2*i+2]} for i,(x,y) in enumerate(coords)],
             "geometry_motion_binding_lead":geometry,"geometry_pixel_constants":constants,
             "color_state":cs,"color_attempts":ct,"color_ordinal":co,
+            "observation_interval_lead":interval_lead,
             "independent_color_samples":None if color is None else [
                 {"x":x,"y":y,"color":color[4*i:4*i+4]} for i,(x,y) in enumerate(coords)],
             "same_frame_verified":False,"dense_valid_verified":False,"hdr_encoding_verified":False,

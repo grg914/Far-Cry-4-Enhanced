@@ -128,6 +128,10 @@ void FrameSurfaceProbe::pollGeometryConstants() noexcept {
     context_->Unmap(geometryConstantsStaging_.Get(),0);geometryConstantState_=3;
 }
 void FrameSurfaceProbe::boundary() noexcept {
+    clearRoute();
+    if(nativeSplit_)++interval_;
+}
+void FrameSurfaceProbe::clearRoute() noexcept {
     geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;
     if(nativeSplit_&&state_==1&&step_)++expired_;
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
@@ -136,7 +140,7 @@ void FrameSurfaceProbe::boundary() noexcept {
 void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT x,UINT y,UINT z) noexcept {
     if(!wantsDepth()||GetCurrentThreadId()!=owner_||c!=context_.Get()||sha!=depthShader)return;
     auto geometry=geometryMotion_;const auto geometryOrdinal=geometryOrdinal_;const auto geometryShader=geometryShader_;const bool geometryConstants=geometryConstantsCopied_;
-    boundary();++attempts_;
+    clearRoute();++attempts_;
     if(!ordinal||x!=(width_+15)/16||y!=(height_+15)/16||z!=1||!unpredicated()){reject();return;}
     auto in=srv(true,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
     ComPtr<ID3D11UnorderedAccessView> u;c->CSGetUnorderedAccessViews(0,1,u.GetAddressOf());
@@ -211,7 +215,7 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
             // Read corrected SRV BEFORE the copy draw, not the still-bound destination.
             copySamples(0,depth_.texture.Get());copySamples(1,corrected_.texture.Get());
             geometryConstantState_=matchedGeometryConstants_?2u:4u;
-            context_->End(event_.Get());state_=2;boundary();return;
+            context_->End(event_.Get());pairInterval_=interval_;state_=2;clearRoute();return;
         }
         corrected_={};depthIn_={};step_=3;return;
     }
@@ -248,7 +252,7 @@ void FrameSurfaceProbe::observeColor(std::string_view sha,UINT64 ordinal) noexce
     auto out=rtv(0,DXGI_FORMAT_B8G8R8A8_UNORM);
     if(!color.identity||!out.identity||color.identity.Get()==out.identity.Get())return;
     // Independent compose observation; no claim of common frame or last writer.
-    copySamples(2,color.texture.Get());context_->End(colorEvent_.Get());colorOrdinal_=ordinal;colorState_=2;
+    copySamples(2,color.texture.Get());context_->End(colorEvent_.Get());colorOrdinal_=ordinal;colorInterval_=interval_;colorState_=2;
 }
 void FrameSurfaceProbe::pollColor() noexcept {
     if(colorState_!=2)return;
@@ -276,7 +280,7 @@ void FrameSurfaceProbe::submit(UINT64 ordinal) noexcept {
         for(unsigned i=0;i<2;++i)context_->CopySubresourceRegion(denseStaging_[i].Get(),0,0,0,0,source[i],0,nullptr);
         denseState_=2;
     }
-    context_->End(event_.Get());route_[4]=ordinal;state_=2;boundary();
+    context_->End(event_.Get());route_[4]=ordinal;state_=2;clearRoute();
 }
 void FrameSurfaceProbe::poll() noexcept {
     if(GetCurrentThreadId()!=owner_)return;
@@ -336,7 +340,8 @@ std::string FrameSurfaceProbe::json()const {
     // Never export an incomplete route.
     for(unsigned i=0;i<5;++i){if(i)s+=',';s+=std::to_string(state_>=2?route_[i]:0);}s+=']';
     if(nativeSplit_){
-        s+=",\"native_split\":true,\"depth_accepted\":"+std::to_string(depthAccepted_)+",\"motion_accepted\":"+std::to_string(motionAccepted_)+",\"copy_accepted\":"+std::to_string(copyAccepted_)+",\"expired\":"+std::to_string(expired_)+",\"color_state\":"+std::to_string(colorState_)+",\"color_attempts\":"+std::to_string(colorAttempts_)+",\"color_ordinal\":"+std::to_string(colorOrdinal_);
+        s+=",\"native_split\":true,\"depth_accepted\":"+std::to_string(depthAccepted_)+",\"motion_accepted\":"+std::to_string(motionAccepted_)+",\"copy_accepted\":"+std::to_string(copyAccepted_)+",\"expired\":"+std::to_string(expired_)+",\"color_state\":"+std::to_string(colorState_)+",\"color_attempts\":"+std::to_string(colorAttempts_)+",\"color_ordinal\":"+std::to_string(colorOrdinal_)+
+            ",\"pair_interval\":"+std::to_string(pairInterval_)+",\"color_interval\":"+std::to_string(colorInterval_);
     }
     if(nativeSplit_&&state_>=2&&route_[2]){
         s+=",\"geometry_inspections\":"+std::to_string(geometryInspections_)+",\"geometry_match_ordinal\":"+std::to_string(matchedGeometryOrdinal_);

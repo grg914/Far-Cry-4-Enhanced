@@ -525,6 +525,17 @@ class TestReport(unittest.TestCase):
             self.assertIsNone(a["samples"]);self.assertFalse(a["same_frame_verified"])
             self.assertEqual(a["pair_samples"][4]["motion"],[-.125,.25])
             self.assertIsNone(a["incoming_motion_samples"])
+            self.assertIsNone(a["observation_interval_lead"])
+            s.update(pair_interval=2,color_interval=3);write()
+            self.assertFalse(analyze_surface_probe(p)["observation_interval_lead"]["same_observed_interval"])
+            s["color_interval"]=2;write();lead=analyze_surface_probe(p)["observation_interval_lead"]
+            self.assertTrue(lead["same_observed_interval"]);self.assertFalse(lead["actual_frame_verified"])
+            for invalid in (0,1,True,-1):
+                s["color_interval"]=invalid;write()
+                with self.assertRaises(ValueError):analyze_surface_probe(p)
+            del s["color_interval"];write()
+            with self.assertRaises(ValueError):analyze_surface_probe(p)
+            s["color_interval"]=2;write()
             s.update(incoming_motion_hex=struct.pack("<18e",*([.25,0]*9)).hex(),
                 geometry_inspections=1,geometry_match_ordinal=9,geometry_match_sha256="3b202fdb2805d19301c6dacde9d8be1e772abc0c4a2711c7c383da5b49d7a449")
             write();a=analyze_surface_probe(p)

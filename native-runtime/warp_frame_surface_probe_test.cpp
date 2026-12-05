@@ -93,11 +93,24 @@ int run(){
     in=color.srv.Get();r=sdr.rtv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(1,&r,nullptr);split.pixel(c.Get(),P::composeShader,900);c->ClearState();c->Flush();
     for(unsigned i=0;i<2000;++i){split.poll();auto j=split.json();if(j.find("\"state\":3")!=std::string::npos&&j.find("\"color_state\":3")!=std::string::npos&&j.find("\"geometry_constant_state\":3")!=std::string::npos)break;Sleep(1);}
     auto j=split.json();if(j.find("\"ordinals\":[500,501,502,0,0]")==std::string::npos||j.find("\"expired\":1")==std::string::npos||j.find("\"color_ordinal\":900")==std::string::npos||j.find(depthHex)==std::string::npos||j.find(motionHex)==std::string::npos||j.find(colorHex)==std::string::npos)return 12;
+    if(j.find("\"pair_interval\":2,\"color_interval\":3")==std::string::npos)return 16;
     std::string incomingHex;for(unsigned i=0;i<9;++i)incomingHex+="00340030";
     if(j.find("\"geometry_match_ordinal\":499")==std::string::npos||j.find("\"incoming_motion_hex\":\""+incomingHex+"\"")==std::string::npos)return 13;
     if(j.find("\"geometry_constant_state\":3")==std::string::npos||
        j.find("\"geometry_constant_copies\":1")==std::string::npos||
        j.find("\"geometry_constants_hex\":\"00000043000090420000003c398e633c0000803e000000be\"")==std::string::npos)return 15;
+    // Rejection and internal route cleanup must not create a new interval.
+    P together;if(FAILED(together.arm(c.Get(),128,72,false,true)))return 17;
+    c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+    together.depth(c.Get(),P::depthShader,1000,7,5,1);
+    together.depth(c.Get(),P::depthShader,1001,8,5,1);c->ClearState();
+    r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
+    together.pixel(c.Get(),P::motionShader,1002);c->ClearState();
+    r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
+    together.pixel(c.Get(),P::copyShader,1003);c->ClearState();
+    in=color.srv.Get();r=sdr.rtv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(1,&r,nullptr);
+    together.pixel(c.Get(),P::composeShader,1010);c->ClearState();
+    if(together.json().find("\"pair_interval\":1,\"color_interval\":1")==std::string::npos)return 18;
     return 0;
 }
 int main(){int r=run();if(r)std::fprintf(stderr,"frame surface probe check %d\n",r);return r;}

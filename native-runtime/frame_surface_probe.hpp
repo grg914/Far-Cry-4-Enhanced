@@ -26,6 +26,10 @@ class FrameSurfaceProbe {
     Microsoft::WRL::ComPtr<ID3D11Query> colorEvent_;
     UINT colorState_{},colorAttempts_{},expired_{},depthAccepted_{},motionAccepted_{},copyAccepted_{};
     UINT64 colorOrdinal_{};
+    // Observed lifecycle intervals, not GPU frame tokens. Only external
+    // boundaries advance the counter; internal route cleanup never does.
+    UINT64 interval_{1},pairInterval_{},colorInterval_{};
+    void clearRoute() noexcept;
     Identity geometryMotion_;
     UINT64 geometryOrdinal_{},matchedGeometryOrdinal_{};
     unsigned geometryShader_{},matchedGeometryShader_{},geometryInspections_{};
@@ -54,7 +58,7 @@ class FrameSurfaceProbe {
     Surface rtv(UINT slot,DXGI_FORMAT)const noexcept;
     bool unpredicated()const noexcept;
     void submit(UINT64) noexcept;
-    void reject() noexcept {++rejections_;step_=0;boundary();}
+    void reject() noexcept {++rejections_;step_=0;clearRoute();}
 public:
     static constexpr std::string_view depthShader="9de8d342dd2c3f07d6c9d8cf8c2437f74b238374334d54bc372c8c0d7335787b";
     static constexpr std::string_view motionShader="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7";
