@@ -44,6 +44,8 @@ struct EarlyStartup {
     UINT mode{};
     BOOL experimental{};
     bool selected{},transferred{};
+    FC4EarlyDlaaApi dlaa{};
+    bool nativeHooks{},liveAttached{};
     char project[37]{},version[128]{};
     FC4EarlyPhase phase{FC4EarlyIdle};
     HRESULT result{E_PENDING};
@@ -73,11 +75,48 @@ void bindEarlyDevice(bool started,HRESULT native,ID3D11Device** d,ID3D11DeviceCo
     if(hr!=S_OK){earlyFail(hr);return;}
     early.phase=FC4EarlyDeviceBound;early.result=S_OK;
 }
+void WINAPI discardObservation(const FC4Observation*) noexcept {}
+void WINAPI selectedPresent() noexcept {}
+bool diagnosticFlag(const wchar_t* name) noexcept {
+    wchar_t v[2]{};return GetEnvironmentVariableW(name,v,2)==1&&v[0]==L'1';
+}
+bool nativeDlaaEnvironment() noexcept {
+    return !diagnosticFlag(L"FC4_ENHANCED_DIAGNOSTICS")&&
+        !diagnosticFlag(L"FC4_ENHANCED_PUBLICATION_TRACE")&&
+        !diagnosticFlag(L"FC4_ENHANCED_SPATIAL_PREVIEW")&&
+        !diagnosticFlag(L"FC4_ENHANCED_DISCOVERY_TRACE")&&
+        !diagnosticFlag(L"FC4_ENHANCED_TXAA_PROVENANCE");
+}
+HRESULT stopSelectedHooks() noexcept {
+    // Caller is final owner and guarantees no outstanding GPU work.
+    // SDK detach first, then unhook and release native references.
+    if(early.liveAttached){
+        const auto hr=early.dlaa.detach(early.handle,TRUE);
+        if(hr!=S_OK&&hr!=S_FALSE)return hr;
+        early.liveAttached=false;
+    }
+    if(early.nativeHooks){
+        if(!FC4Stop())return E_FAIL;
+        early.nativeHooks=false;
+    }
+    return S_OK;
+}
 HRESULT bindEarlyChain(IDXGISwapChain** chain,BOOL beforeUse) noexcept {
     if(!earlyOwner()||early.phase!=FC4EarlyDeviceBound||!beforeUse||!chain||!*chain)return E_INVALIDARG;
     const auto hr=early.api.presentation(early.handle,chain,TRUE);
     // Never resurrect the obsolete owning pointer after a possible upgrade.
     if(hr!=S_OK||!*chain){earlyFail(hr);return early.result;}
+    if(early.dlaa.attach){
+        // Upgrade has already replaced the caller's owning pointer. Adopt
+        // exactly that interface, never a pre-upgrade or observed later one.
+        if(!early.nativeHooks||!FC4AdoptSwapChain(*chain)||!FC4PresentWatching()){
+            earlyFail(E_FAIL);return early.result;
+        }
+        const auto attached=early.dlaa.attach(early.handle,*chain,FC4SetNativeDlaaRouteWithInputs,
+            early.dlaa.user,early.dlaa.provider,early.dlaa.linearNonPreExposedScene,early.dlaa.frameBase);
+        if(attached!=S_OK){earlyFail(attached);return early.result;}
+        early.liveAttached=true;
+    }
     early.phase=FC4EarlyPresentationBound;early.result=S_OK;return S_OK;
 }
 bool discoverRender{};
@@ -229,17 +268,41 @@ extern "C" HRESULT WINAPI FC4BridgeStartSelectedStartup(FC4SlHandle* handle,cons
     early.phase=FC4EarlyInitialized;early.result=S_OK;
     return S_OK;
 }
+extern "C" HRESULT WINAPI FC4BridgeStartSelectedDlaa(FC4SlHandle* handle,const FC4EarlyStartupApi* api,
+    const FC4EarlyDlaaApi* dlaa,const char* project,const char* version) noexcept {
+    if(!dlaa||!dlaa->attach||!dlaa->detach||!dlaa->provider||!dlaa->linearNonPreExposedScene||
+       dlaa->frameBase==UINT(-1)||!nativeDlaaEnvironment())return E_INVALIDARG;
+    const auto hr=FC4BridgeStartSelectedStartup(handle,api,3,FALSE,project,version);
+    if(hr!=S_OK)return hr;
+    early.dlaa=*dlaa;return S_OK;
+}
+extern "C" HRESULT WINAPI FC4BridgeStopSelectedDlaa(BOOL graphicsQuiescent) noexcept {
+    if(!earlyOwner()||!early.dlaa.attach||!graphicsQuiescent||early.phase==FC4EarlyCreating)return E_INVALIDARG;
+    return stopSelectedHooks();
+}
 extern "C" HRESULT WINAPI FC4BridgeBindSelectedDevice(ID3D11Device* device,BOOL primaryVerified) noexcept {
     if(!earlyOwner()||!early.selected||early.phase!=FC4EarlyInitialized||!device||!primaryVerified)
         return E_INVALIDARG;
     // This is an explicit host attestation, not discovery by device order.
     const auto hr=early.api.device(early.handle,device);
     if(hr!=S_OK){earlyFail(hr);return early.result;}
+    if(early.dlaa.attach){
+        if(!nativeDlaaEnvironment()){earlyFail(E_INVALIDARG);return early.result;}
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+        device->GetImmediateContext(ctx.GetAddressOf());
+        if(!ctx||!FC4Start(device,ctx.Get(),discardObservation)){earlyFail(E_FAIL);return early.result;}
+        early.nativeHooks=true;
+        // Shader registration must start before scene creation, not after
+        // the first Present. No factory discovery or diagnostic report.
+        if(!FC4SetObservationEnabled(FALSE)||!FC4EnablePresentObserver(selectedPresent)){
+            earlyFail(E_FAIL);return early.result;
+        }
+    }
     early.phase=FC4EarlyDeviceBound;early.result=S_OK;
     return S_OK;
 }
 extern "C" HRESULT WINAPI FC4BridgeTransferEarlyOwner(FC4EarlyTransferOwner transfer,DWORD target,BOOL quiescent) noexcept {
-    if(!earlyOwner()||!early.selected||early.transferred||!transfer||!target||
+    if(!earlyOwner()||!early.selected||early.transferred||early.nativeHooks||!transfer||!target||
        target==GetCurrentThreadId()||!quiescent||
        (early.phase!=FC4EarlyInitialized&&early.phase!=FC4EarlyDeviceBound))
         return E_INVALIDARG;
@@ -260,7 +323,7 @@ extern "C" HRESULT WINAPI FC4BridgeReadEarlyStatus(FC4EarlyStatus* out) noexcept
 }
 extern "C" HRESULT WINAPI FC4BridgeClearEarlyStartup(BOOL complete) noexcept {
     if(early.phase==FC4EarlyIdle)return S_FALSE;
-    if(!earlyOwner()||!complete||early.phase==FC4EarlyCreating)return E_INVALIDARG;
+    if(!earlyOwner()||!complete||early.phase==FC4EarlyCreating||early.nativeHooks||early.liveAttached)return E_INVALIDARG;
     early={};return S_OK;
 }
 extern "C" UINT WINAPI FC4BridgeStatus() noexcept { return state.load(); }

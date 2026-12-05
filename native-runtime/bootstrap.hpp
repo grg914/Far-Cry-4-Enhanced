@@ -32,6 +32,27 @@ extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeArmEarlyStartup(
 // Existing enum values and old automatic-next-creation ABI remain unchanged.
 extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeStartSelectedStartup(
     FC4SlHandle*,const FC4EarlyStartupApi*,UINT,BOOL,const char*,const char*) noexcept;
+// Real selected DLAA lifecycle, using the existing SDK ABI without loading
+// vendor DLLs in this module. Caller supplies the actual FC4SlAttachNativeDlaa
+// and FC4SlDetachNativeDlaa exports and the per-frame evidence provider.
+// Start before graphics, transfer to the final render owner BEFORE device bind,
+// bind the explicit device before it creates scene shaders, then upgrade the
+// actual owning swapchain before first use. Never select probe devices/chains.
+struct FC4SlNativeDlaaFrame;
+using FC4EarlyDlaaInstaller=decltype(&FC4SetNativeDlaaRouteWithInputs);
+using FC4EarlyDlaaProvider=HRESULT (WINAPI*)(void*,ID3D11DeviceContext*,UINT,FC4SlNativeDlaaFrame*) noexcept;
+struct FC4EarlyDlaaApi {
+    HRESULT (WINAPI* attach)(FC4SlHandle*,IDXGISwapChain*,FC4EarlyDlaaInstaller,
+        void*,FC4EarlyDlaaProvider,BOOL,UINT) noexcept;
+    HRESULT (WINAPI* detach)(FC4SlHandle*,BOOL) noexcept;
+    void* user;
+    FC4EarlyDlaaProvider provider;
+    BOOL linearNonPreExposedScene;
+    UINT frameBase;
+};
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeStartSelectedDlaa(
+    FC4SlHandle*,const FC4EarlyStartupApi*,const FC4EarlyDlaaApi*,const char* project,const char* version) noexcept;
+extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeStopSelectedDlaa(BOOL graphicsQuiescent) noexcept;
 extern "C" FC4_BRIDGE_API HRESULT WINAPI FC4BridgeBindSelectedDevice(ID3D11Device*,BOOL primaryVerified) noexcept;
 using FC4EarlyTransferOwner=HRESULT (WINAPI *)(FC4SlHandle*,DWORD,BOOL) noexcept;
 // Optional one-time host-synchronized transfer BEFORE the presentation bind.
