@@ -2,6 +2,12 @@
 #ifdef _WIN32
 #include "../src/native_dlaa_session.hpp"
 #include "../src/dunia_jitter_draw.hpp"
+// Match the definitions in the private DLL; external clients import them.
+#ifdef FC4_PRIVATE_NGX_PROXY
+#define FC4_PRIVATE_NGX_API __declspec(dllexport)
+#else
+#define FC4_PRIVATE_NGX_API __declspec(dllimport)
+#endif
 namespace fc4 {
 // Source-only private proxy ABI. All pointers/callbacks are supplied by the
 // trusted engine host, not loaded from an arbitrary config or user script.
@@ -34,16 +40,17 @@ struct PrivateNgxHostConfig {
 // Attach only on the actual selected render owner, after native publication
 // discovery, while quiescent. Detach after GPU completion on same owner.
 // Does not start/stop native hooks or choose a device on behalf of the host.
-extern "C" HRESULT WINAPI FC4PrivateNgxAttach(const fc4::PrivateNgxHostConfig*) noexcept;
-extern "C" HRESULT WINAPI FC4PrivateNgxDetach(BOOL graphicsQuiescent) noexcept;
+extern "C" FC4_PRIVATE_NGX_API HRESULT WINAPI FC4PrivateNgxAttach(const fc4::PrivateNgxHostConfig*) noexcept;
+extern "C" FC4_PRIVATE_NGX_API HRESULT WINAPI FC4PrivateNgxDetach(BOOL graphicsQuiescent) noexcept;
 // Private proxy internal startup and one-shot selected-Present callbacks.
 bool FC4PrivateNgxConfigureAutoTrial() noexcept;
 bool FC4PrivateNgxHostRetained() noexcept;
 HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*) noexcept;
 #endif
 #ifdef _WIN32
-extern "C" HRESULT WINAPI FC4PrivateNgxArmDiscovery(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*,FC4PresentSink,BOOL) noexcept;
+extern "C" FC4_PRIVATE_NGX_API HRESULT WINAPI FC4PrivateNgxArmDiscovery(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*,FC4PresentSink,BOOL) noexcept;
 // Reports installed candidate discovery only, never selected chain or SDK state.
-extern "C" BOOL WINAPI FC4PrivateNgxDiscoveryArmed() noexcept;
-extern "C" HRESULT WINAPI FC4PrivateNgxStopDiscovery(BOOL graphicsQuiescent) noexcept;
+extern "C" FC4_PRIVATE_NGX_API BOOL WINAPI FC4PrivateNgxDiscoveryArmed() noexcept;
+extern "C" FC4_PRIVATE_NGX_API HRESULT WINAPI FC4PrivateNgxStopDiscovery(BOOL graphicsQuiescent) noexcept;
+#undef FC4_PRIVATE_NGX_API
 #endif

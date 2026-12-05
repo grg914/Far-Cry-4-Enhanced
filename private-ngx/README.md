@@ -66,3 +66,7 @@ After reviewing the pinned SDK license, run from the repository in native Window
 ```
 
 If the earlier isolated probe's cache is missing, add `-NgxSdkRoot "<existing authorized SDK checkout>"`. Optional `-MinHookRoot` and `-StreamlineRoot` reuse clean pinned local checkouts without a fetch. Otherwise only public pinned dependencies are fetched. The script builds the private target outside the repository/game, reports the three project DLL hashes and a private-build receipt. It never installs or launches the game. A successful build does not make the output deployable. The script has not yet been executed on Windows in this batch.
+
+## Private build correction (C2375)
+
+2026-12-05 — CI387 run 47495637282 completed 5/5 on 640c674. Owner private Windows build transcript (SHA256 fcb1a0d6dfa954c0f8d9d78b2a292195e71ba0a7a5a8151f2fec0c34b1eb5bad, 10838 bytes) confirms exact dependency fetch, SDK blob checks/configure, MSVC 19.52.37029.0 and Windows SDK 10.0.26100.0, successful compilation of fc4_ngx_frame.lib, FC4Enhanced.dll and FC4D3D11Bridge.dll. Final private proxy compilation fails C2375 for five exported functions: header lacked matching dllexport; C2264/C2737/C3536 cascade. Add matching private API export/import macro on all five declarations, no runtime behavior or ABI change. Hosted CI excludes private target; final private link and game not verified. Incremental build in existing local CMake directory is sufficient for this header fix; no reinstall or new diagnostic. New CI pending.
