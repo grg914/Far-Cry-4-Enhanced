@@ -356,6 +356,11 @@ public:
         Microsoft::WRL::ComPtr<IUnknown> id;
         return depth_&&r&&SUCCEEDED(r->QueryInterface(IID_PPV_ARGS(id.GetAddressOf())))&&id.Get()==depth_.Get();
     }
+    // Opaque writes after admission can invalidate the submitted jitter.
+    // Initial clears and unrelated depth surfaces remain native.
+    void opaqueDepthWrite(ID3D11Resource* r) noexcept {
+        if(!rejected_&&matchesDepth(r))reject();
+    }
     bool seal(const FC4NativeCombinedGeometry& c,UINT64 interval,ID3D11Resource* r) noexcept {
         Microsoft::WRL::ComPtr<IUnknown> identity;
         if(rejected_||!begun_||sealed_||!submitted_||!r||FAILED(r->QueryInterface(IID_PPV_ARGS(identity.GetAddressOf())))||

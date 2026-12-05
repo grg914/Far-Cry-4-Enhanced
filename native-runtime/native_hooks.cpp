@@ -70,6 +70,7 @@ using Update1Fn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11Resource*,
 using DiscardResourceFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11Resource*);
 CopyRegion1Fn origCopyRegion1{};Update1Fn origUpdate1{};DiscardResourceFn origDiscardResource{};
 using ClearRtvFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11RenderTargetView*,const FLOAT*);
+using ClearDsvFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11DepthStencilView*,UINT,FLOAT,UINT8);
 using ClearUavUintFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11UnorderedAccessView*,const UINT*);
 using ClearUavFloatFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11UnorderedAccessView*,const FLOAT*);
 using DispatchIndirectFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Buffer*,UINT);
@@ -78,7 +79,8 @@ using ClearViewFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11View*,co
 using DiscardView1Fn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11View*,const D3D11_RECT*,UINT);
 ClearRtvFn origClearRtv{};ClearUavUintFn origClearUavUint{};ClearUavFloatFn origClearUavFloat{};
 DispatchIndirectFn origDispatchIndirect{};DiscardViewFn origDiscardView{};ClearViewFn origClearView{};DiscardView1Fn origDiscardView1{};
-constexpr unsigned nativeWriterHookCount=18;
+ClearDsvFn origClearDsv{};
+constexpr unsigned nativeWriterHookCount=19;
 bool uploadCompareEnabled{},nativeUploadEnabled{};
 fc4native::NativeUploadMirror nativeUploadMirror;
 fc4native::MotionUpload112 motionUpload112;
@@ -124,7 +126,7 @@ bool captureThread() noexcept {
 IDXGISwapChain* captureChain() noexcept {
     return discoverRender.load()?selectedChain.load():publishedChain.load();
 }
-std::array<void*,baseHookCount+24> targets{}; unsigned installed{};
+std::array<void*,baseHookCount+25> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
@@ -572,6 +574,13 @@ bool sceneWriterActive() noexcept {
 }
 void recordSceneResource(ID3D11Resource* r,const FC4NativeSceneWriter* writer=nullptr) noexcept {
     sceneWriters.record(r,geometryWidth,geometryHeight,writer);
+}
+// Only opaque API writes, never ordinary tracked geometry draws.
+void recordOpaqueResourceWrite(ID3D11Resource* r) noexcept {
+    if(!r)return;
+    D3D11_RESOURCE_DIMENSION kind{};r->GetType(&kind);
+    if(kind==D3D11_RESOURCE_DIMENSION_TEXTURE2D)geometryFrame.opaqueDepthWrite(r);
+    recordSceneResource(r);
 }
 void recordSceneView(ID3D11View* v,const FC4NativeSceneWriter* writer=nullptr) noexcept {
     if(!v)return;
@@ -1041,7 +1050,7 @@ HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT 
     UploadScope scope;
     const auto hr=origMap(c,r,sub,type,flags,mapped);
     if(scope.outer&&active.load()){
-        if(hr==S_OK&&type!=D3D11_MAP_READ&&uploadOwner(c)&&sceneWriterActive())recordSceneResource(r);
+        if(hr==S_OK&&type!=D3D11_MAP_READ&&uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(r);
         if(SUCCEEDED(hr))cameraCapture.uploadMap(r,sub,type,mapped,uploadOwner(c));
         if(nativeUploadEnabled){
             const bool own=uploadOwner(c);
@@ -1081,20 +1090,20 @@ void publishNativeUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,con
 void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box) noexcept {
     checkNativeWriteOwner(c);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
     origCopyRegion(c,dst,sub,x,y,z,src,srcSub,box);
 }
 void STDMETHODCALLTYPE hookCopyResource(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Resource* src) noexcept {
     checkNativeWriteOwner(c);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
     origCopyResource(c,dst,src);
 }
 void STDMETHODCALLTYPE hookUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice) noexcept {
     checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
     origUpdate(c,dst,sub,box,data,row,slice);
     if(scope.outer&&active.load()&&nativeUploadEnabled)publishNativeUpdate(c,dst,sub,box,data);
 }
@@ -1102,7 +1111,7 @@ void STDMETHODCALLTYPE hookCopyRegion1(ID3D11DeviceContext1* c,ID3D11Resource* d
     checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
     origCopyRegion1(c,dst,sub,x,y,z,src,srcSub,box,flags);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
 }
@@ -1110,7 +1119,7 @@ void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,U
     checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
     origUpdate1(c,dst,sub,box,data,row,slice,flags);
     if(active.load()&&nativeUploadEnabled){
         invalidateNativeUpload(dst);
@@ -1123,7 +1132,7 @@ void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resourc
     checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
     origDiscardResource(c,dst);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
 }
@@ -1141,10 +1150,18 @@ void opaqueViewWrite(ID3D11DeviceContext* c,ID3D11View* view) noexcept {
     if(!view||!active.load()||!nativeUploadEnabled||overlayInternal)return;
     ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
     invalidateNativeUpload(r.Get());
-    if(onOwner(c)&&sceneWriterActive())recordSceneResource(r.Get());
+    if(onOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(r.Get());
 }
 void STDMETHODCALLTYPE hookClearRtv(ID3D11DeviceContext* c,ID3D11RenderTargetView* v,const FLOAT* color) noexcept {
     opaqueViewWrite(c,v);origClearRtv(c,v,color);
+}
+void STDMETHODCALLTYPE hookClearDsv(ID3D11DeviceContext* c,ID3D11DepthStencilView* v,UINT flags,FLOAT depth,UINT8 stencil) noexcept {
+    checkNativeWriteOwner(c);
+    if((flags&D3D11_CLEAR_DEPTH)&&v&&uploadOwner(c)&&sceneWriterActive()){
+        ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());
+        if(r)geometryFrame.opaqueDepthWrite(r.Get());
+    }
+    origClearDsv(c,v,flags,depth,stencil);
 }
 void STDMETHODCALLTYPE hookClearUavUint(ID3D11DeviceContext* c,ID3D11UnorderedAccessView* v,const UINT* values) noexcept {
     opaqueViewWrite(c,v);origClearUavUint(c,v,values);
@@ -1172,7 +1189,7 @@ void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UI
     checkNativeWriteOwner(c);
     if(active.load()&&nativeUploadEnabled&&!overlayInternal){
         invalidateNativeUpload(dst);
-        if(onOwner(c)&&sceneWriterActive())recordSceneResource(dst);
+        if(onOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
     }
     if(!overlayInternal&&publicationTraceOnly&&onOwner(c)&&observationEnabled)
         passTrace.resolve(dst,ds,src,ss,fmt,++commandOrdinal,captureChain());
@@ -1813,17 +1830,17 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookUnmap),reinterpret_cast<void**>(&origUnmap))!=MH_OK){cleanup();return FALSE;}++installed;
     }
     if(nativeUploadEnabled){
-        const UINT slots[]{46,47,48,58,38,39,40,42,50,51,52,57};
+        const UINT slots[]{46,47,48,58,38,39,40,42,50,51,52,57,53};
         const void* detours[]{reinterpret_cast<void*>(&hookCopyRegion),reinterpret_cast<void*>(&hookCopyResource),
             reinterpret_cast<void*>(&hookUpdate),reinterpret_cast<void*>(&hookExecute),
             reinterpret_cast<void*>(&hookDrawAuto),reinterpret_cast<void*>(&hookIndexedIndirect),reinterpret_cast<void*>(&hookIndirect),
             reinterpret_cast<void*>(&hookDispatchIndirect),reinterpret_cast<void*>(&hookClearRtv),reinterpret_cast<void*>(&hookClearUavUint),
-            reinterpret_cast<void*>(&hookClearUavFloat),reinterpret_cast<void*>(&hookResolve)};
+            reinterpret_cast<void*>(&hookClearUavFloat),reinterpret_cast<void*>(&hookResolve),reinterpret_cast<void*>(&hookClearDsv)};
         void** originals[]{reinterpret_cast<void**>(&origCopyRegion),reinterpret_cast<void**>(&origCopyResource),
             reinterpret_cast<void**>(&origUpdate),reinterpret_cast<void**>(&origExecute),
             reinterpret_cast<void**>(&origDrawAuto),reinterpret_cast<void**>(&origIndexedIndirect),reinterpret_cast<void**>(&origIndirect),
             reinterpret_cast<void**>(&origDispatchIndirect),reinterpret_cast<void**>(&origClearRtv),reinterpret_cast<void**>(&origClearUavUint),
-            reinterpret_cast<void**>(&origClearUavFloat),reinterpret_cast<void**>(&origResolve)};
+            reinterpret_cast<void**>(&origClearUavFloat),reinterpret_cast<void**>(&origResolve),reinterpret_cast<void**>(&origClearDsv)};
         static_assert(std::size(slots)==std::size(detours)&&std::size(slots)==std::size(originals));
         for(unsigned i=0;i<std::size(slots);++i){
             targets[installed]=cv[slots[i]];

@@ -174,6 +174,17 @@ int main(){
     CHECK(!frame.matchesDepth(aux.Get())&&frame.matchesDepth(mainDepth.Get()));
     CHECK(!frame.canAttempt(auxView.Get())&&frame.ready());
     CHECK(!frame.canAttempt(mainView.Get())&&frame.rejected()&&!frame.ready());
+    // Opaque writes must not revoke coverage on unrelated resources.
+    frame.reset();frame.opaqueDepthWrite(mainDepth.Get());CHECK(!frame.rejected());
+    CHECK(frame.begin(policy,2,64,64)&&frame.admit(mainView.Get()));
+    frame.submitted(true,true);
+    frame.opaqueDepthWrite(aux.Get());CHECK(!frame.rejected());
+    frame.opaqueDepthWrite(mainDepth.Get());CHECK(frame.rejected()&&!frame.seal(policy,2,mainDepth.Get()));
+    frame.reset();CHECK(frame.begin(policy,3,64,64)&&frame.admit(mainView.Get()));
+    frame.submitted(true,true);CHECK(frame.seal(policy,3,mainDepth.Get())&&frame.ready());
+    frame.opaqueDepthWrite(nullptr);frame.opaqueDepthWrite(aux.Get());CHECK(frame.ready());
+    frame.opaqueDepthWrite(mainDepth.Get());CHECK(frame.rejected()&&!frame.ready());
+    frame.reset();CHECK(!frame.rejected()&&!frame.ready());
     fc4native::MotionUpload128 motionMirror;
     D3D11_BUFFER_DESC md{};md.ByteWidth=128;md.Usage=D3D11_USAGE_DEFAULT;md.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     ComPtr<ID3D11Buffer> matrix;CHECK(SUCCEEDED(device->CreateBuffer(&md,nullptr,&matrix)));
