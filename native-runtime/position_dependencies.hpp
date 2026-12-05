@@ -263,11 +263,13 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             joinLanes(temp,alternate.temp);joinLanes(output,alternate.output);
             continue;
         }
-        // IMUL has two destinations (high, low). Support the observed
-        // low-product form only, with a discarded high half; never treat
-        // the extra destination as a source or silently accept other forms.
-        const bool lowProduct=op=="imul";
-        const unsigned count=lowProduct?2u:arity(op);if(!count)return fail(PositionFailure::opcode);
+        // IMUL/UMUL (high, low), UDIV (quotient, remainder) and
+        // SINCOS (sine, cosine) have componentwise dependencies shared
+        // by both results. Parse destinations separately and read all
+        // sources before writing either result.
+        const bool dual=op=="imul"||op=="umul"||op=="udiv"||baseOpcode(op)=="sincos";
+        const unsigned count=dual?(baseOpcode(op)=="sincos"?1u:2u):arity(op);
+        if(!count)return fail(PositionFailure::opcode);
         std::array<S,4> operands{};unsigned n=0,depth=0;std::size_t begin=0;
         for(std::size_t i=0;i<=args.size();++i){
             if(i==args.size()||(args[i]==','&&!depth)){
@@ -276,9 +278,21 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             }else if(args[i]=='('){if(++depth>1)return fail(PositionFailure::operand);}
             else if(args[i]==')'){if(!depth)return fail(PositionFailure::operand);--depth;}
         }
-        const unsigned destIndex=lowProduct?1u:0u;
-        if(n!=count+destIndex+1||(lowProduct&&operands[0]!="null"))return fail(PositionFailure::operand);
-        Reg dst{};if(!parseReg(operands[destIndex],dst,true))return fail(PositionFailure::operand);
+        const unsigned sourceBegin=dual?2u:1u;
+        if(n!=count+sourceBegin)return fail(PositionFailure::operand);
+        std::array<Reg,2> destinations{};
+        unsigned destinationCount=0,writeMask=0;
+        for(unsigned i=0;i<sourceBegin;++i){
+            if(dual&&operands[i]=="null")continue;
+            auto& dst=destinations[destinationCount++];
+            if(!parseReg(operands[i],dst,true))return fail(PositionFailure::operand);
+            writeMask|=dst.mask;
+        }
+        if(!destinationCount)return fail(PositionFailure::operand);
+        if(destinationCount==2&&destinations[0].kind==destinations[1].kind&&
+           destinations[0].index==destinations[1].index&&
+           (destinations[0].mask&destinations[1].mask))
+            return fail(PositionFailure::operand);
         std::uint64_t deps=0;
         std::array<std::uint64_t,4> laneDeps{};
         // Componentwise operations with a complete source swizzle read
@@ -286,11 +300,11 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         // Compact source swizzles still use the conservative union.
         // DP2/DP3 read the first 2/3 post-swizzle lanes independently
         // of the destination mask, then replicate the scalar result.
-        const bool componentwise=componentwiseOpcode(op);
+        const bool componentwise=dual||componentwiseOpcode(op);
         const auto base=baseOpcode(op);
         const unsigned dotWidth=base=="dp2"?2u:base=="dp3"?3u:0u;
         auto uniform=[&](std::uint64_t d) noexcept {deps|=d;for(auto& lane:laneDeps)lane|=d;};
-        for(unsigned i=destIndex+1;i<n;++i){
+        for(unsigned i=sourceBegin;i<n;++i){
             if(literal(operands[i]))continue;
             Reg src{};if(!parseReg(operands[i],src,false))return fail(PositionFailure::operand);
             if(src.kind=='v')continue;
@@ -315,7 +329,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             if(exactLanes){
                 required=0;
                 for(unsigned lane=0;lane<4;++lane)
-                    if(dst.mask&(1u<<lane))required|=1u<<src.swizzle[lane];
+                    if(writeMask&(1u<<lane))required|=1u<<src.swizzle[lane];
             }else if(dotWidth&&src.components==4){
                 required=0;
                 for(unsigned lane=0;lane<dotWidth;++lane)
@@ -326,17 +340,20 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             for(unsigned lane=0;lane<4;++lane)if(required&(1u<<lane))sourceDeps|=value.deps[lane];
             deps|=sourceDeps;
             for(unsigned lane=0;lane<4;++lane)
-                if(dst.mask&(1u<<lane))
+                if(writeMask&(1u<<lane))
                     laneDeps[lane]|=exactLanes?value.deps[src.swizzle[lane]]:sourceDeps;
         }
         // Only the explicitly supported componentwise operations may separate
         // lanes. All other operations retain conservative dependencies.
         // Accumulate before writing, including when a source aliases dst.
-        auto& out=dst.kind=='r'?temp[dst.index]:output[dst.index];
         const auto control=branchDepth?branches[branchDepth-1].control:0;
-        for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))
-            out.deps[lane]=(componentwise?laneDeps[lane]:deps)|control;
-        out.initialized|=dst.mask;
+        for(unsigned i=0;i<destinationCount;++i){
+            const auto& dst=destinations[i];
+            auto& out=dst.kind=='r'?temp[dst.index]:output[dst.index];
+            for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))
+                out.deps[lane]=(componentwise?laneDeps[lane]:deps)|control;
+            out.initialized|=dst.mask;
+        }
     }
     if(branchDepth||!returned||output[positionReg].initialized!=15)return fail(PositionFailure::incomplete);
     std::uint64_t rows=0;for(auto d:output[positionReg].deps)rows|=d;

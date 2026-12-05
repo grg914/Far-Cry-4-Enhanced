@@ -50,7 +50,7 @@ int selfTest(){
         "mov r1.xyzw, cb4[r0.x + 2].xyzw\n"
         "add o0.xyzw, r1.xyzw, cb0[44].xyzw\nret\n",0);
     if(!product.available||product.cb0Rows!=((1ull<<8)|(1ull<<44)))return 7;
-    if(analyzePositionDependencies(prefix+"imul r1.x, r0.x, v0.x, l(3)\nmov o0.xyzw, r0.xxxx\nret\n",0).failure!=PositionFailure::operand)return 8;
+    if(analyzePositionDependencies(prefix+"imul r0.x, r0.x, v0.x, l(3)\nmov o0.xyzw, r0.xxxx\nret\n",0).failure!=PositionFailure::operand)return 8;
     if(analyzePositionDependencies(prefix+"imul null, r0.x, r1.x, l(3)\nmov o0.xyzw, r0.xxxx\nret\n",0).failure!=PositionFailure::uninitialized)return 9;
     if(analyzePositionDependencies(prefix+"imul null, null, v0.x, l(3)\nret\n",0).failure!=PositionFailure::operand)return 10;
     const std::string varying=prefix+
@@ -210,6 +210,63 @@ int selfTest(){
         "mov o0.xyzw, r5.xxxx\nmov o1.xyzw, r5.wwww\nret\n",0);
     if(!scalarMath.available||scalarMath.cb0Rows!=(1ull<<44)||
        scalarMath.otherOutputRows!=(1ull<<52))return 45;
+    // Both results must use the original operands, even when a destination
+    // aliases a source. Each result retains its own destination mask.
+    auto two=analyzePositionDependencies(prefix+
+        "mov r0.xyzw, cb0[52].xyzw\nmov r0.x, cb0[44].x\n"
+        "imul r0.y, r1.x, r0.xyzw, v0.xyzw\n"
+        "mov o0.xyzw, r1.xxxx\nmov o1.xyzw, r0.yyyy\nret\n",0);
+    if(!two.available||two.cb0Rows!=(1ull<<44)||two.otherOutputRows!=(1ull<<52))return 46;
+    // Same register with disjoint write masks is unambiguous.
+    two=analyzePositionDependencies(prefix+
+        "mov r0.xyzw, cb0[52].xyzw\nmov r0.x, cb0[44].x\n"
+        "umul r0.y, r0.x, r0.yxzw, v0.xyzw\n"
+        "mov o0.xyzw, r0.yyyy\nmov o1.xyzw, r0.xxxx\nret\n",0);
+    if(!two.available||two.cb0Rows!=(1ull<<44)||two.otherOutputRows!=(1ull<<52))return 47;
+    // Unsigned index arithmetic must retain both operands and propagate
+    // their dependency through relative non-camera constant access.
+    two=analyzePositionDependencies(prefix+
+        "dcl_constantbuffer CB4[192], dynamicIndexed\n"
+        "umul null, r0.x, cb0[8].x, l(3)\n"
+        "udiv r1.x, null, r0.x, cb0[6].x\n"
+        "mov r2.xyzw, cb4[r1.x + 2].xyzw\n"
+        "add o0.xyzw, r2.xyzw, cb0[44].xyzw\nret\n",0);
+    if(!two.available||two.cb0Rows!=((1ull<<6)|(1ull<<8)|(1ull<<44)))return 48;
+    two=analyzePositionDependencies(prefix+
+        "udiv null, r0.x, cb0[8].x, cb0[6].x\n"
+        "mov o0.xyzw, r0.xxxx\nret\n",0);
+    if(!two.available||two.cb0Rows!=((1ull<<6)|(1ull<<8)))return 49;
+    two=analyzePositionDependencies(prefix+
+        "imul r0.x, null, cb0[8].x, cb0[6].x\n"
+        "mov o0.xyzw, r0.xxxx\nret\n",0);
+    if(!two.available||two.cb0Rows!=((1ull<<6)|(1ull<<8)))return 50;
+    two=analyzePositionDependencies(prefix+
+        "mov r0.xyzw, cb0[52].xyzw\nmov r0.x, cb0[44].x\n"
+        "sincos_sat r0.y, r1.x, r0.xyzw\n"
+        "mov o0.xyzw, r1.xxxx\nmov o1.xyzw, r0.yyyy\nret\n",0);
+    if(!two.available||two.cb0Rows!=(1ull<<44)||two.otherOutputRows!=(1ull<<52))return 51;
+    two=analyzePositionDependencies(prefix+
+        "sincos null, r0.x, cb0[44].x\n"
+        "mov o0.xyzw, r0.xxxx\nret\n",0);
+    if(!two.available||two.cb0Rows!=(1ull<<44))return 52;
+    if(analyzePositionDependencies(prefix+
+        "udiv r0.x, r0.xy, v0.xyzw, v1.xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(prefix+
+        "sincos null, null, v0.x\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(prefix+
+        "umul null, r0.x, v0.x\nret\n",0).failure!=PositionFailure::operand)return 53;
+    if(analyzePositionDependencies(prefix+
+        "mov r0.x, cb0[44].x\n"
+        "sincos r1.x, r2.y, r0.xyzw\n"
+        "mov o0.xyzw, r1.xxxx\nret\n",0).failure!=PositionFailure::uninitialized)return 54;
+    // A dependency in a controlling branch must remain attached to both.
+    two=analyzePositionDependencies(prefix+
+        "if_nz cb0[8].x\n"
+        "sincos r0.x, r1.x, cb0[44].x\n"
+        "else\nsincos r0.x, r1.x, cb0[45].x\nendif\n"
+        "mov o0.xyzw, r0.xxxx\nmov o1.xyzw, r1.xxxx\nret\n",0);
+    if(!two.available||two.cb0Rows!=((1ull<<8)|(1ull<<44)|(1ull<<45))||
+       two.otherOutputRows!=two.cb0Rows)return 55;
     return 0;
 }
 }
