@@ -1,5 +1,6 @@
 // Controlled WARP validation of vendored HenDGS/Luma components, not a game hook.
 #include "../third_party/fc5-dlss/upload_snapshot.h"
+#include "native_upload_mirror.hpp"
 #include "../third_party/fc5-dlss/gpu_probe.h"
 #include <cstdio>
 using Microsoft::WRL::ComPtr;
@@ -37,6 +38,26 @@ int main(){
     s.Begin(fake,0,bytes,bytes,true,7,3,true);CHECK(s.End(7,3)&&!s.Fresh(3,7));
     CHECK(!s.Publish(8,3));
     s.Begin(fake,0,bytes,bytes,true,7,4,true);s.Begin(fake,0,bytes,bytes,true,7,4,true);CHECK(!s.End(7,4));
+    fc4native::NativeUploadMirror mirror;
+    CHECK(!mirror.watch(cb.Get()));
+    D3D11_BUFFER_DESC nd{};nd.ByteWidth=960;nd.Usage=D3D11_USAGE_DYNAMIC;
+    nd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;nd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    ComPtr<ID3D11Buffer> native;CHECK(SUCCEEDED(device->CreateBuffer(&nd,nullptr,&native)));
+    CHECK(mirror.watch(native.Get()));std::array<float,240> copy{};UINT64 epoch=0;
+    CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
+    CHECK(SUCCEEDED(ctx->Map(native.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)));
+    std::memset(m.pData,0x35,960);mirror.map(native.Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);
+    mirror.beforeUnmap(native.Get(),0,true);CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
+    ctx->Unmap(native.Get(),0);mirror.afterUnmap(native.Get(),0,true);
+    CHECK(mirror.read(native.Get(),copy.data(),240,&epoch)&&epoch==1);
+    CHECK(reinterpret_cast<unsigned char*>(copy.data())[959]==0x35);
+    CHECK(!mirror.read(native.Get(),copy.data(),232,&epoch));mirror.boundary();
+    CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
+    CHECK(SUCCEEDED(ctx->Map(native.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)));
+    std::memset(m.pData,0x42,960);mirror.map(native.Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);
+    mirror.beforeUnmap(native.Get(),0,false);ctx->Unmap(native.Get(),0);mirror.afterUnmap(native.Get(),0,true);
+    CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
+    mirror.reset();CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
     FC5::UploadTrust trust;
     for(unsigned i=1;i<=4;++i)trust.Confirm(i,2560,1440);
     CHECK(trust.Ready(4,2560,1440)&&!trust.Ready(124,2560,1440));

@@ -176,6 +176,8 @@ extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaRouteWithInputs(IDXGISwapChain
 // During the exact native compose callback only: return an owning reference
 // to the audited bound VS with absent viewport-index output, no HS/DS/GS,
 // triangle strip and a full first viewport. No state changes.
+// Candidate only: no complete writer coverage or GPU trust attestation.
+extern "C" FC4_API HRESULT WINAPI FC4ReadNativeUploadCandidate(ID3D11DeviceContext*,ID3D11Buffer*,float*,UINT,UINT64*) noexcept;
 extern "C" FC4_API HRESULT WINAPI FC4ReadNativeDlaaComposeVertex(ID3D11DeviceContext*,ID3D11VertexShader**) noexcept;
 // Lightweight bounded-sample query, without display/HDR discovery.
 extern "C" FC4_API BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo*) noexcept;
