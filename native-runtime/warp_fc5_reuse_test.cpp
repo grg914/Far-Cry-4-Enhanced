@@ -2,6 +2,7 @@
 #include "../third_party/fc5-dlss/upload_snapshot.h"
 #include "native_upload_mirror.hpp"
 #include "native_geometry_frame.hpp"
+#include "private_trial_progress.hpp"
 #include "../third_party/fc5-dlss/gpu_probe.h"
 #include <cstdio>
 using Microsoft::WRL::ComPtr;
@@ -9,6 +10,12 @@ using Microsoft::WRL::ComPtr;
 int main(){
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> ctx;
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&ctx)));
+    fc4native::PrivateTrialProgress progress;
+    using Step=fc4native::TrialStep;
+    progress.hit(Step::main_draw);progress.hit(Step::main_draw);progress.hit(Step::vertex_rejected);
+    CHECK(progress.value(Step::main_draw)==2&&progress.value(Step::vertex_rejected)==1&&progress.value(Step::present)==0);
+    CHECK(progress.due(1)&&progress.due(8)&&!progress.due(9)&&progress.due(60));
+    CHECK(progress.slot(0)==0&&progress.slot(7)==7&&progress.slot(8)==8&&progress.slot(63)==63&&progress.slot(64)==8);
     // Exercise real D3D11 dynamic upload, including nonzero CB binding offset.
     using Snapshot=FC5::UploadSnapshot<928>;
     constexpr UINT offset=256,bytes=1280;

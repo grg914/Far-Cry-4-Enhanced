@@ -4,6 +4,7 @@
 #include "txaa_call_trace.hpp"
 #include "candidate_usage.hpp"
 #include "startup_trace.hpp"
+#include "private_trial_progress.hpp"
 #include "startup_identity.hpp"
 #include "temporal_registry.hpp"
 #include "reflection.hpp"
@@ -300,6 +301,9 @@ fc4native::NativePublicationActivationOnce publicationActivation;
 FC4NativePublicationActivation publicationActivationSink{};
 fc4native::NativePublicationResizeGuard privateResizeGuard;
 fc4native::StartupTrace privateTrialTrace;
+fc4native::PrivateTrialProgress trialProgress;
+using TS=fc4native::TrialStep;
+void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
 bool privateTrialComposed{}; // selected render owner only
 std::atomic<bool> liveDlaaActive{false};
 IDXGISwapChain* liveDlaaChain{}; // borrowed; selected chain retains ownership
@@ -636,6 +640,7 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
         const std::string_view key(digest.data(),64);
         if(learnDepth&&key==fc4native::FrameSurfaceProbe::depthShader){
             auto candidate=liveDlaaRoute.nativeDepthCandidate(c,x,y,z);
+            trialHit(TS::depth_shader);if(candidate)trialHit(TS::depth_candidate);
             mainDepthSelection.depth(candidate.Get(),commandOrdinal);
         }
         bool allow=wantsDepth;
@@ -644,6 +649,7 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
             ComPtr<ID3D11Resource> resource;if(depth)depth->GetResource(resource.GetAddressOf());
             allow=geometryReady&&!geometryFault&&geometryFrame.matchesDepth(resource.Get())&&
                 geometryFrame.seal(combinedCallbacks,geometryInterval,resource.Get());
+            if(publicationActivationSink)trialHit(allow?TS::seal_ok:TS::seal_rejected);
             if(allow&&publicationActivationSink){
                 if(geometryWarmup.armed())privateTrialTrace.event(L".ngx-trial.log",5,"native_geometry_sealed");
                 else allow=false; // preflight seals only; never capture/evaluate
@@ -652,8 +658,10 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
         if(allow){
             liveDlaaRoute.depth(c,key,commandOrdinal,x,y,z);
             if(combinedGeometry&&publicationActivationSink&&key==fc4native::FrameSurfaceProbe::depthShader&&
-               liveDlaaRoute.liveStage()==1)
+               liveDlaaRoute.liveStage()==1){
+                trialHit(TS::depth_route);
                 privateTrialTrace.event(L".ngx-trial.log",6,"native_depth_route_matched");
+            }
         }
     }
     if(selected&&observationEnabled&&x&&y&&z&&surfaceProbe.wantsWrites())
@@ -1122,7 +1130,7 @@ void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resourc
 void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* list,BOOL restore) noexcept {
     checkNativeWriteOwner(c);
     if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
-    if(geometryActive.load()&&captureThread()&&c==context.Get()&&combinedGeometry)geometryFrame.reject();
+    if(geometryActive.load()&&captureThread()&&c==context.Get()&&combinedGeometry){trialHit(TS::command_list);geometryFrame.reject();}
     origExecute(c,list,restore);
     if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
 }
@@ -1202,7 +1210,8 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(combinedGeometry&&key==fc4native::FrameSurfaceProbe::motionShader){
         if(publicationActivationSink){
             auto candidate=liveDlaaRoute.nativeMotionDepthCandidate(c);
-            mainDepthSelection.motion(candidate.Get(),commandOrdinal);
+            trialHit(TS::motion_shader);if(candidate)trialHit(TS::motion_candidate);
+            if(mainDepthSelection.motion(candidate.Get(),commandOrdinal))trialHit(TS::depth_pair);
         }
         // Learn only b0 at the exact audited matrix shader. First occurrence
         // may be too late for this interval; later complete uploads qualify.
@@ -1234,15 +1243,12 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     overlayInternal=false;
     if(combinedGeometry&&publicationActivationSink){
         const auto stage=liveDlaaRoute.liveStage();
-        if(priorStage==1&&stage==2&&key==fc4native::FrameSurfaceProbe::motionShader)
-            privateTrialTrace.event(L".ngx-trial.log",7,"native_motion_captured");
-        if(priorStage==2&&stage==3&&key==fc4native::FrameSurfaceProbe::copyShader)
-            privateTrialTrace.event(L".ngx-trial.log",8,"native_motion_copy_joined");
-        if(priorStage==3&&key==fc4native::FrameSurfaceProbe::composeShader)
-            privateTrialTrace.event(L".ngx-trial.log",9,"native_compose_attempted",submitted?S_OK:S_FALSE);
+        if(priorStage==1&&stage==2&&key==fc4native::FrameSurfaceProbe::motionShader){trialHit(TS::motion_captured);privateTrialTrace.event(L".ngx-trial.log",7,"native_motion_captured");}
+        if(priorStage==2&&stage==3&&key==fc4native::FrameSurfaceProbe::copyShader){trialHit(TS::copy_joined);privateTrialTrace.event(L".ngx-trial.log",8,"native_motion_copy_joined");}
+        if(priorStage==3&&key==fc4native::FrameSurfaceProbe::composeShader){trialHit(TS::compose_attempt);privateTrialTrace.event(L".ngx-trial.log",9,"native_compose_attempted",submitted?S_OK:S_FALSE);}
     }
     if(submitted&&publicationActivationSink){
-        privateTrialComposed=true;
+        privateTrialComposed=true;trialHit(TS::compose_ok);
         privateTrialTrace.event(L".ngx-trial.log",1,"native_dlaa_compose_submitted");
     }
     return submitted;
@@ -1271,19 +1277,20 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     ComPtr<ID3D11DepthStencilView> depth;
     if(!sceneGeometryDepth(c,depth))return false;
     if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.matches(depth.Get()))return false;
+    trialHit(TS::main_draw);
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     char vertexSha[65]{};
     bool stableVaryings=false;
     const auto vertexClass=cameraCapture.geometryCandidateForShader(vs.Get(),vertexSha,&stableVaryings);
     if(!vertexClass&&!combinedGeometry)return false;
-    if(!vertexClass){geometryFrame.uncovered(depth.Get());return false;}
+    if(!vertexClass){trialHit(TS::vertex_rejected);geometryFrame.uncovered(depth.Get());return false;}
     if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))return false;
     auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.uncovered(depth.Get());return false;};
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11Buffer> vb,pb;
     c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
-    if(!vs||!vb)return miss();
+    if(!vs||!vb){trialHit(TS::binding_rejected);return miss();}
     const auto reflected=blitVertices.lookup(vs.Get());
     const bool exactReflection=std::memcmp(reflected.sha.data(),vertexSha,65)==0;
     const bool viewportZero=exactReflection&&reflected.viewportIndex==fc4native::ViewportIndexOutput::absent;
@@ -1292,11 +1299,11 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const bool depthOnly=combinedGeometry&&publicationActivationSink&&
         fc4native::depthOnlyShaderCandidate(viewportZero,reflected.positionOnly,stableVaryings,
             bool(ps),psSha[0]!=0,coverageOnly)&&fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
-    if(!depthOnly&&(!ps||vb.Get()!=pb.Get()||!psSha[0]))return miss();
-    if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return false;
+    if(!depthOnly&&(!ps||vb.Get()!=pb.Get()||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
+    if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
     if(bd.ByteWidth!=960||bd.Usage!=D3D11_USAGE_DYNAMIC||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||
-       bd.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||bd.MiscFlags)return miss();
+       bd.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||bd.MiscFlags){trialHit(TS::buffer_rejected);return miss();}
     FC4NativeGeometryDraw info{c,vb.Get(),vs.Get(),ps.Get(),depth.Get(),geometryWidth,geometryHeight,
         geometryInterval,commandOrdinal,kind,elements,instances,combinedGeometry?TRUE:FALSE,
         {geometryFrame.jitter()[0],geometryFrame.jitter()[1]},vertexClass,{},{}};
@@ -1308,15 +1315,16 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         bool called=false;
         const auto forbiddenSubmit=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbiddenSubmit,&called);
-        if(called){geometryFault=true;geometryFrame.reject();}
-        else if(hr==S_OK){if(geometryFrame.admit(depth.Get()))geometryFrame.submitted(true,true);}
-        else geometryFrame.uncovered(depth.Get());
+        if(called){trialHit(TS::preflight_rejected);geometryFault=true;geometryFrame.reject();}
+        else if(hr==S_OK){if(geometryFrame.admit(depth.Get())){trialHit(TS::preflight_ok);geometryFrame.submitted(true,true);}else trialHit(TS::preflight_rejected);}
+        else {trialHit(TS::preflight_rejected);geometryFrame.uncovered(depth.Get());}
         return false; // hook submits original native draw exactly once
     }
     fc4native::NativeDrawSubmission<Draw> submit{original};
     bool consistent=false;const bool issued=submit.apply(geometryCallbacks,info,consistent);
     if(!consistent)geometryFault=true;
     if(combinedGeometry){
+        trialHit(issued&&consistent?TS::jitter_ok:TS::jitter_rejected);
         if(!consistent)geometryFrame.reject();
         else if(issued){
             if(geometryFrame.admit(depth.Get())){
@@ -1355,7 +1363,7 @@ void opaqueGeometryDraw(ID3D11DeviceContext* c) noexcept {
     recordSceneDraw(c,0,0,FC4DrawDirect,0,true);
     if(!geometryReady||geometryFault||!livePublication.ready()||geometryFrame.rejected())return;
     ComPtr<ID3D11DepthStencilView> depth;
-    if(sceneGeometryDepth(c,depth)&&(!publicationActivationSink||mainDepthSelection.matches(depth.Get())))geometryFrame.uncovered(depth.Get());
+    if(sceneGeometryDepth(c,depth)&&(!publicationActivationSink||mainDepthSelection.matches(depth.Get()))){trialHit(TS::opaque_draw);geometryFrame.uncovered(depth.Get());}
 }
 void STDMETHODCALLTYPE hookDrawAuto(ID3D11DeviceContext* c) noexcept {
     DrawScope scope;if(scope.outer)opaqueGeometryDraw(c);origDrawAuto(c);
@@ -1484,6 +1492,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const auto hr=origPresent(chain,interval,flags);
     const bool ignoreBoundary=independent||(alternate&&hr==S_OK);
     if(alternate&&hr!=S_OK)expireInputs();
+    if(publicationActivationSink&&captureThread()&&liveDlaaActive.load()){
+        if(alternate&&hr==S_OK)trialHit(TS::alternate_ignored);
+        if(hr!=S_OK)trialHit(TS::present_failed);
+    }
     if((hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_RESET)&&privateResizeGuard.suspend(alternate?captureChain():chain))
         OutputDebugStringA("fc4_ngx_trial_suspended_device_lost");
     if(!ignoreBoundary&&geometryActive.load()&&captureThread()){
@@ -1504,24 +1516,25 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         livePublication.present(eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
         if(combinedGeometry&&publicationActivationSink){
             mainDepthSelection.present(geometryReady&&livePublication.ready());
-            if(mainDepthSelection.ready())privateTrialTrace.event(L".ngx-trial.log",11,"native_main_depth_selected");
-            if(rejectedBeforePresent)privateTrialTrace.event(L".ngx-trial.log",12,"native_geometry_coverage_rejected",S_FALSE);
+            if(mainDepthSelection.ready()){trialHit(TS::depth_selected);privateTrialTrace.event(L".ngx-trial.log",11,"native_main_depth_selected");}
+            if(rejectedBeforePresent){trialHit(TS::geometry_rejected);privateTrialTrace.event(L".ngx-trial.log",12,"native_geometry_coverage_rejected",S_FALSE);}
             const bool prior=geometryWarmup.armed();
             geometryWarmup.present(coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready(),privateTrialComposed);
-            if(!prior&&geometryWarmup.armed())privateTrialTrace.event(L".ngx-trial.log",10,"native_geometry_preflight_ready");
+            if(!prior&&geometryWarmup.armed()){trialHit(TS::preflight_ready);privateTrialTrace.event(L".ngx-trial.log",10,"native_geometry_preflight_ready");}
         }
-        if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink)
-            privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");
+        if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink){
+            trialHit(TS::publication_ready);privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");}
         if(privateTrialComposed){
             const bool joined=livePublication.ready()&&eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended();
             const bool retainHistory=joined&&coveredBeforePresent&&geometryReady;
             liveDlaaRoute.confirmLivePublication(retainHistory);
-            if(joined)privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");
-            if(!retainHistory)privateTrialTrace.event(L".ngx-trial.log",13,"native_dlaa_history_discarded",S_FALSE);
+            if(joined){trialHit(TS::present_join);privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");}
+            if(!retainHistory){trialHit(TS::history_discard);privateTrialTrace.event(L".ngx-trial.log",13,"native_dlaa_history_discarded",S_FALSE);}
         }
         privateTrialComposed=false;
         if(combinedGeometry&&!livePublication.ready())composeClock.reset();
     }
+    if(combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&captureThread()&&chain==captureChain()&&ordinary){trialHit(TS::present);trialProgress.snapshot();}
     if(traceIdentity&&hr==S_OK&&!test&&identitySeen.first(chain,ordinary?2u:16u))
         startupIdentity.record(ordinary?"present_success":"present_special_success",nullptr,chain,flags,_ReturnAddress());
     if(eligible){

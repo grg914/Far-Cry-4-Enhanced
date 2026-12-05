@@ -256,12 +256,13 @@ public:
         pending_.Reset();ordinal_=0;
         if(id&&ordinal){pending_=id;ordinal_=ordinal;}
     }
-    void motion(IUnknown* id,UINT64 ordinal) noexcept {
-        if(pending_&&id&&id==pending_.Get()&&ordinal>ordinal_&&ordinal-ordinal_==1){
+    bool motion(IUnknown* id,UINT64 ordinal) noexcept {
+        const bool matched=pending_&&id&&id==pending_.Get()&&ordinal>ordinal_&&ordinal-ordinal_==1;
+        if(matched){
             if(current_&&current_.Get()!=id)ambiguous_=true;
             else current_=id;
         }
-        pending_.Reset();ordinal_=0;
+        pending_.Reset();ordinal_=0;return matched;
     }
     void present(bool verifiedPublication) noexcept {
         selected_.Reset();

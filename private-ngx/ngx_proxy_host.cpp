@@ -2,10 +2,12 @@
 #include "ngx_frame_session.hpp"
 #include "../native-runtime/game_build_guard.hpp"
 #include "../native-runtime/native_geometry_frame.hpp"
+#include "../native-runtime/startup_trace.hpp"
 #include <memory>
 #include <atomic>
 namespace {
 using namespace fc4;
+fc4native::StartupTrace hostTrace;
 struct Host {
     NgxFrameSession ngx;
     NativeDlaaSession session;
@@ -24,20 +26,22 @@ struct Host {
     ComPtr<IUnknown> motionTarget,pendingMotionTarget;
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
+        auto refuse=[&](unsigned id,const char* reason) noexcept {if(h.trialAssumptions)hostTrace.event(L".ngx-host.log",id,reason,S_FALSE);return S_FALSE;};
         if(!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
            (info->preflightOnly&&(!h.trialAssumptions||h.admit))||
-           (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3))return S_FALSE;
+           (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3))return refuse(0,"policy_geometry_identity_or_owner");
         if(h.admit){
             if(h.admit(h.user,info)!=S_OK)return S_FALSE;
         }else if(info->depthOnlyVerified){
             if(!h.trialAssumptions||!info->viewportZeroVerified||
-               h.motionInterval!=info->interval||!fc4native::depthOnlyRasterState(info->context,info->depth,info->pixel))return S_FALSE;
+               h.motionInterval!=info->interval||!fc4native::depthOnlyRasterState(info->context,info->depth,info->pixel))return refuse(1,"policy_depth_only");
             // Depth-only geometry never reserves or proves a motion target.
         }else{
+            if(!fc4native::archivedMotionPair(*info))return refuse(2,"policy_motion_shader_pair");
             auto target=fc4native::archivedMotionTarget(*info);
-            if(!target)return S_FALSE;
+            if(!target)return refuse(3,"policy_motion_mrt_or_raster");
             if(h.motionInterval!=info->interval){h.motionInterval=info->interval;h.motionTarget.Reset();}
-            if(h.motionTarget&&h.motionTarget.Get()!=target.Get())return S_FALSE;
+            if(h.motionTarget&&h.motionTarget.Get()!=target.Get())return refuse(4,"policy_motion_target_changed");
             h.pendingMotionTarget=target;
         }
         *offset={info->jitter[0],info->jitter[1]};return S_OK;
@@ -49,6 +53,7 @@ struct Host {
         h.pendingMotionTarget.Reset();
         const auto hr=DuniaNativeJitterBinding::apply(&h.binding,info,submit,u);
         if(hr==S_OK&&h.pendingMotionTarget)h.motionTarget=h.pendingMotionTarget;
+        if(h.trialAssumptions&&FAILED(hr))hostTrace.event(L".ngx-host.log",8,"jitter_adapter_failed",hr);
         h.pendingMotionTarget.Reset();return hr;
     }
     static HRESULT WINAPI beginFrame(void* p,UINT64 i,UINT w,UINT h,float* j) noexcept {
@@ -83,18 +88,19 @@ struct Host {
         if(!e||index<=host.frameBase||host.owner!=GetCurrentThreadId())return E_INVALIDARG;
         const UINT64 interval=UINT64(index)-host.frameBase;
         float delta{};
-        if(FC4ReadNativeFrameDelta(c,interval,&delta)!=S_OK)return S_FALSE;
+        auto refuse=[&](unsigned id,const char* reason) noexcept {if(host.trialAssumptions)hostTrace.event(L".ngx-host.log",id,reason,S_FALSE);return S_FALSE;};
+        if(FC4ReadNativeFrameDelta(c,interval,&delta)!=S_OK)return refuse(20,"compose_frame_delta");
         if(!host.admit&&(host.motionInterval!=interval||!host.motionTarget||
-           FC4MatchNativeIncomingMotion(c,interval,host.motionTarget.Get())!=S_OK))return S_FALSE;
+           FC4MatchNativeIncomingMotion(c,interval,host.motionTarget.Get())!=S_OK))return refuse(21,"compose_motion_identity");
         // The default candidate policy also joins the actual compose t0
         // scene to its observed last writer. This is only structural
         // provenance; the external provider still attests linear encoding,
         // pre-exposure, full overwrite and semantic correctness.
         FC4NativeSceneWriter writer{};
         if(!host.admit&&(FC4ReadNativeSceneWriter(c,&writer)!=S_OK||
-           writer.interval!=interval||!fc4native::archivedSceneWriterCandidate(writer)))return S_FALSE;
+           writer.interval!=interval||!fc4native::archivedSceneWriterCandidate(writer)))return refuse(22,"compose_scene_writer");
         if(host.trialAssumptions){
-            if(!acceptsArchivedNativeTrial(host.trialAssumptions)||host.trialSealedInterval!=interval)return S_FALSE;
+            if(!acceptsArchivedNativeTrial(host.trialAssumptions)||host.trialSealedInterval!=interval)return refuse(23,"compose_sealed_interval");
             // Explicit hypotheses, NOT observed semantic evidence. This
             // branch is unreachable for the ordinary private host or release.
             // All downstream resource, matrix, raster, publication and SDK
@@ -114,7 +120,7 @@ struct Host {
         if(!host.admit){
             FC4NativeSceneWriter after{};
             if(FC4ReadNativeSceneWriter(c,&after)!=S_OK||after.interval!=interval||
-               after.ordinal!=writer.ordinal||!fc4native::archivedSceneWriterCandidate(after))return S_FALSE;
+               after.ordinal!=writer.ordinal||!fc4native::archivedSceneWriterCandidate(after))return refuse(24,"compose_scene_writer_changed");
         }
         // Use only the actual native compose cadence, never a fixed value
         // or FPS overlay estimate supplied by the host.

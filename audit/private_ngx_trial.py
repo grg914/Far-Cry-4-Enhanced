@@ -151,10 +151,38 @@ def trial_env(runtime, data, guid, trace):
         FC4_ENHANCED_NGX_PROJECT_GUID=str(guid), FC4_ENHANCED_TRACE=str(trace))
     return env
 
+def collect_trial_report(session, source_commit, cleanup):
+    limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192,
+              "trial.ngx-progress.log":64*2048, "trial.bridge.log":8192, "trial.hooks.log":8192}
+    logs, unavailable = {}, []
+    for name, limit in limits.items():
+        path = session/name
+        try:
+            if path.is_symlink() or regular(path).st_size > limit:
+                raise ValueError("invalid log")
+            with path.open('rb') as f:
+                data = f.read(limit+1)
+            if len(data) > limit:
+                raise ValueError("oversize log")
+            lines = [line.rstrip() for line in data.decode('ascii',errors='replace').splitlines() if line.strip()]
+            if name == 'trial.ngx-progress.log':
+                lines = [line for line in lines if re.fullmatch(r'sample=\d+(?: [a-z_]+=\d+)+',line)]
+                lines.sort(key=lambda line:int(line.split(' ',1)[0].split('=')[1]))
+            logs[name] = lines
+        except (OSError,ValueError):
+            unavailable.append(name)
+    report = {"schema":1,"scope":"private functional trial status only","source_commit":source_commit,
+              "cleanup":cleanup,"logs":logs,"unavailable":unavailable,
+              "game_verified":False,"deployable":False}
+    output = session/'trial-report.json'
+    exclusive_write(output,(json.dumps(report,indent=2)+'\n').encode('utf-8'))
+    return output
+
 def run(folder, build, project):
     require_closed()
     payload = directory(build/"proxy/Release")
-    hashes = load_build_receipt(build,payload,current_source_commit())
+    source_commit = current_source_commit()
+    hashes = load_build_receipt(build,payload,source_commit)
     runtime = sdk_runtime(build)
     if folder == build or folder in build.parents or build in folder.parents:
         raise ValueError("private build must be outside game folder")
@@ -189,12 +217,16 @@ def run(folder, build, project):
     finally:
         # The launcher may outlive the initial process. Never infer closure.
         print("Close ALL Far Cry 4 and launcher processes.")
+        cleanup = None
         if input("Remove the three trial DLLs now? [y/N] ").strip().lower() == "y":
             require_closed()
-            print(json.dumps(uninstall(folder),indent=2))
+            cleanup = uninstall(folder)
+            print(json.dumps(cleanup,indent=2))
         else:
             print("Files may remain; use uninstall after closing the game.")
         print("Local trial logs:",session)
+        report = collect_trial_report(session,source_commit,cleanup)
+        print("Return only this diagnostic report:",report)
         log = trace.with_name(trace.name+".ngx-trial.log")
         if log.is_file() and not log.is_symlink() and log.stat().st_size <= 8192:
             print(log.read_text(encoding="ascii",errors="replace"))

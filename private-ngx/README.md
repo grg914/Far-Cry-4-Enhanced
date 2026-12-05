@@ -130,3 +130,8 @@ Use a fresh `build_private_proxy.ps1 -ConfirmPrivateLicense` build for a subsequ
 ## CI404 functional trial checkpoint
 
 2026-12-05 — CI404 run 47502038165 completed 5/5 on 073de0f, including full Windows adapter after C2664 repair, native runtime WARP, portable adapter, gate and AVM1. Source baseline validated; no new runtime changes in this checkpoint. Proceed to a single local authorized private NGX functional trial using a fresh scripted Release x64 build, all three DLLs and matching build receipt. AA Off, native-resolution DLAA preset M requested, offline solo, same save/resolution, no resize/AA changes. Acceptance: native_geometry_preflight_ready then geometry/motion/compose milestones and native_dlaa_compose_present_join, plus operator-observed stability, no bands/incorrect HUD, movement and visual quality. A single joined event is submission evidence, not sustained success or verified model identity. Close game/launcher and uninstall hash-matched trial files. If no successful composition, preserve the existing bounded trial status log only; no new diagnostic campaign. Private SDK build, actual model, performance and gameplay remain unverified; Quality native render extent and Reflex remain unavailable. Documentation-only checkpoint; skip CI for unchanged code.
+
+
+### Integrated functional trial report
+
+The usual private trial command now produces `trial-report.json` automatically after the cleanup prompt. Return only this JSON; it includes bounded status and progress snapshots, not SDK files or a new capture. Keep the game offline, AA Off and native resolution. Never infer visual success from counters alone.

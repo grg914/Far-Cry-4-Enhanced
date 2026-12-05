@@ -2,7 +2,7 @@ import tempfile
 import json
 import unittest
 from pathlib import Path
-from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall
+from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report
 
 class PrivateTrialTest(unittest.TestCase):
     def setUp(self):
@@ -37,6 +37,19 @@ class PrivateTrialTest(unittest.TestCase):
         r['files'][1]=r['files'][0]
         receipt.write_text(json.dumps(r),encoding='utf-8')
         with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head)
+
+    def test_bounded_trial_report(self):
+        (self.payload/'trial.ngx-trial.log').write_text('ready\n',encoding='ascii')
+        (self.payload/'trial.ngx-progress.log').write_text('sample=8 present=60\npartial\nsample=2 present=3\n',encoding='ascii')
+        (self.payload/'trial.ngx-host.log').write_bytes(b'x'*8193)
+        (self.payload/'secret-sdk-data.txt').write_text('not included')
+        output = collect_trial_report(self.payload,'a'*40,{'removed':list(NAMES),'retained':[]})
+        report = json.loads(output.read_text())
+        self.assertEqual(report['logs']['trial.ngx-progress.log'],['sample=2 present=3','sample=8 present=60'])
+        self.assertIn('trial.ngx-host.log',report['unavailable'])
+        self.assertNotIn('secret-sdk-data.txt',report['logs'])
+        self.assertFalse(report['game_verified'])
+        with self.assertRaises(FileExistsError):collect_trial_report(self.payload,'a'*40,None)
 
     def test_roundtrip(self):
         install(self.folder,self.payload,self.check)
