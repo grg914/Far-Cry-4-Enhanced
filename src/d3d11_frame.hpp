@@ -142,10 +142,12 @@ class D3DFrameExecutor {
         Session* session{};
         uint32_t index{};
         UINT slot{};
-        bool postFx{};
+        bool postFx{},splitInputs{};
+        ComPtr<ID3D11Texture2D> originalDepth,originalMotion;
         ComPtr<ID3D11Texture2D> result,nativeOutput,destination;
         ComPtr<ID3D11PixelShader> shader;
     } pending_;
+    HRESULT ensureInputStorage(UINT width,UINT height) noexcept;
     bool save() noexcept;
     void restore() noexcept;
     Reply renderImpl(Session&,const D3DFrame&,ID3D11Texture2D* destination);
@@ -185,6 +187,15 @@ public:
     // by the eventual post-FX t0; no inferred equivalence between textures.
     Reply stageDuniaPostFx(Session&,D3DFrame,const D3DFrameViews&,const DuniaTemporalRaw&,const DuniaConvention&,
         const CameraTransforms&,const DuniaFrameEvidence&,ID3D11PixelShader* producer,bool routeVerified);
+    // Capture the verified completed depth and corrected-motion resources
+    // at their earlier boundary, then consume once when FP16 scene color
+    // is ready in the same frame. No CPU readback or native writes.
+    HRESULT captureDuniaDepthMotion(Session&,uint32_t frame,ID3D11UnorderedAccessView*,
+        ID3D11ShaderResourceView*,bool routeVerified,bool safeBoundary) noexcept;
+    Reply stageDuniaSplitPostFx(Session&,D3DFrame,ID3D11ShaderResourceView*,
+        const DuniaTemporalRaw&,const DuniaConvention&,const CameraTransforms&,
+        const DuniaFrameEvidence&,ID3D11PixelShader*,bool routeVerified);
+    bool splitInputsPending() const noexcept{return pending_.session&&pending_.splitInputs;}
     // Single-use, same-frame consumption. Host must prove original scene
     // provenance unchanged (no intervening conflicting writes) and safe
     // pre-HUD boundary. Cancel at Present/resize/shutdown if not consumed.

@@ -549,7 +549,24 @@ O main(float4 p:SV_Position){
     assert(exec.cancelHandoff(isolated)&&!exec.handoffPending());
     assert(exec.publishPostFx(isolated,6,postRoute,true,true).outcome==Outcome::api_failure);
     checkPost(0,0);
-    assert(stage(7).outcome==Outcome::ready&&evaluated==21);
+    // Depth/motion arrive earlier than the color. A stale frame consumes
+    // the early snapshot without evaluation; cancel also invalidates it.
+    c->ClearState();
+    assert(SUCCEEDED(exec.captureDuniaDepthMotion(isolated,6,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true)));
+    assert(exec.splitInputsPending()&&exec.handoffPending()&&!exec.postFxPending());
+    assert(exec.publishHandoff(isolated,6,true,true).outcome==Outcome::api_failure&&exec.splitInputsPending());
+    assert(exec.cancelHandoff(isolated)&&!exec.handoffPending());
+    assert(SUCCEEDED(exec.captureDuniaDepthMotion(isolated,6,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true)));
+    isolatedFrame.index=7;
+    assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,inputTargets.colorSrv.Get(),isolatedRaw,convention,camera,isolatedEvidence,postPs.Get(),true).outcome==Outcome::missing_evidence);
+    assert(!exec.handoffPending()&&evaluated==20);
+    isolatedEvidence.frame=isolatedEvidence.cameraFrame=isolatedEvidence.colorFrame=isolatedEvidence.depthFrame=
+        isolatedEvidence.motionFrame=isolatedEvidence.temporalFrame=isolatedEvidence.rasterProjectionFrame=7;
+    expected[0]=cached.color.Get();expected[1]=inputTargets.output.Get();expected[2]=cached.depth.Get();expected[3]=cached.motion.Get();
+    assert(SUCCEEDED(exec.captureDuniaDepthMotion(isolated,7,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true)));
+    assert(FAILED(exec.captureDuniaDepthMotion(isolated,7,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true)));
+    assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,inputTargets.colorSrv.Get(),isolatedRaw,convention,camera,isolatedEvidence,postPs.Get(),true).outcome==Outcome::ready&&evaluated==21);
+    assert(!exec.splitInputsPending()&&exec.postFxPending());
     setupPost();
     assert(exec.publishPostFx(isolated,7,postRoute,true,true).outcome==Outcome::rendered&&!exec.handoffPending()&&evaluated==21);
     assert(exec.publishPostFx(isolated,7,postRoute,true,true).outcome==Outcome::api_failure&&evaluated==21);

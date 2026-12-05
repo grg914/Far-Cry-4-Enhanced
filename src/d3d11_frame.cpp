@@ -354,6 +354,22 @@ bool typedSrv(ID3D11ShaderResourceView* v,DXGI_FORMAT fmt) noexcept {
     return d.Format==fmt&&d.ViewDimension==D3D11_SRV_DIMENSION_TEXTURE2D&&!d.Texture2D.MostDetailedMip&&d.Texture2D.MipLevels==1;
 }
 }
+HRESULT D3DFrameExecutor::ensureInputStorage(UINT w,UINT h) noexcept {
+    HRESULT hr=S_OK;
+    if(inputs_.width!=w||inputs_.height!=h){
+        D3DInputSnapshot next;next.width=w;next.height=h;
+        D3D11_TEXTURE2D_DESC d{};d.Width=w;d.Height=h;d.MipLevels=d.ArraySize=d.SampleDesc.Count=1;
+        d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        d.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        hr=device_->CreateTexture2D(&d,nullptr,next.color.GetAddressOf());if(FAILED(hr))return hr;
+        d.Format=DXGI_FORMAT_R32_FLOAT;
+        hr=device_->CreateTexture2D(&d,nullptr,next.depth.GetAddressOf());if(FAILED(hr))return hr;
+        d.Format=DXGI_FORMAT_R16G16_FLOAT;
+        hr=device_->CreateTexture2D(&d,nullptr,next.motion.GetAddressOf());if(FAILED(hr))return hr;
+        inputs_=std::move(next);
+    }
+    return S_OK;
+}
 HRESULT D3DFrameExecutor::snapshotInputs(const D3DFrameViews& views,UINT w,UINT h,D3DInputSnapshot& out) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
     if(!out.empty()||out.width||out.height||w<64||h<36||w>16384||h>16384||!views.depth||
@@ -371,18 +387,7 @@ HRESULT D3DFrameExecutor::snapshotInputs(const D3DFrameViews& views,UINT w,UINT 
     ComPtr<ID3D11Predicate> predicate;BOOL value{};context_->GetPredication(predicate.GetAddressOf(),&value);
     if(predicate)return E_INVALIDARG;
     auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
-    if(inputs_.width!=w||inputs_.height!=h){
-        D3DInputSnapshot next;next.width=w;next.height=h;
-        D3D11_TEXTURE2D_DESC d{};d.Width=w;d.Height=h;d.MipLevels=d.ArraySize=d.SampleDesc.Count=1;
-        d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-        d.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
-        hr=device_->CreateTexture2D(&d,nullptr,next.color.GetAddressOf());if(FAILED(hr))return hr;
-        d.Format=DXGI_FORMAT_R32_FLOAT;
-        hr=device_->CreateTexture2D(&d,nullptr,next.depth.GetAddressOf());if(FAILED(hr))return hr;
-        d.Format=DXGI_FORMAT_R16G16_FLOAT;
-        hr=device_->CreateTexture2D(&d,nullptr,next.motion.GetAddressOf());if(FAILED(hr))return hr;
-        inputs_=std::move(next);
-    }
+    hr=ensureInputStorage(w,h);if(FAILED(hr))return hr;
     ID3D11Texture2D* targets[]{inputs_.color.Get(),inputs_.depth.Get(),inputs_.motion.Get()};
     for(auto* a:sources)for(auto* b:targets)if(sameObject(a,b))return E_INVALIDARG;
     if(!save())return E_UNEXPECTED;
@@ -480,7 +485,7 @@ Reply D3DFrameExecutor::stageHandoff(Session& session,const D3DFrame& f,const D3
     return {Outcome::ready};
 }
 Reply D3DFrameExecutor::publishHandoff(Session& session,uint32_t index,bool nativeSubmitted,bool beforeHud) {
-    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||pending_.postFx)
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||pending_.postFx||pending_.splitInputs)
         return {Outcome::api_failure,sl::Result::eErrorInvalidState,"handoff ownership or no pending route"};
     auto p=std::move(pending_);pending_={}; // consume once, even on rejection
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
@@ -575,6 +580,78 @@ Reply D3DFrameExecutor::stageDuniaPostFx(Session& session,D3DFrame f,const D3DFr
     // Use existing snapshot/temporal assembly and isolated evaluation. No
     // native target is touched, no producer is suppressed at this boundary.
     auto r=renderDuniaSnapshot(session,f,views,raw,convention,camera,evidence);
+    if(r.outcome!=Outcome::rendered)return r;
+    pending_.session=&session;pending_.index=f.index;pending_.postFx=true;
+    pending_.nativeOutput=scene;pending_.result=f.output;pending_.shader=producer;
+    return {Outcome::ready};
+}
+HRESULT D3DFrameExecutor::captureDuniaDepthMotion(Session& session,uint32_t frame,
+    ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion,bool routeVerified,bool safeBoundary) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
+    auto reject=[&](HRESULT hr){session.invalidateHistory();return hr;};
+    sl::DLSSOptimalSettings optimal{};
+    if(!routeVerified||!safeBoundary||!session.preparedSettings(optimal)||!depth||
+       !typedSrv(motion,DXGI_FORMAT_R16G16_FLOAT))return reject(E_INVALIDARG);
+    const UINT w=optimal.optimalRenderWidth,h=optimal.optimalRenderHeight;
+    if(w<64||h<36||w>16384||h>16384)return reject(E_INVALIDARG);
+    D3D11_UNORDERED_ACCESS_VIEW_DESC u{};depth->GetDesc(&u);
+    if(u.Format!=DXGI_FORMAT_R32_FLOAT||u.ViewDimension!=D3D11_UAV_DIMENSION_TEXTURE2D||u.Texture2D.MipSlice)
+        return reject(E_INVALIDARG);
+    ComPtr<ID3D11Texture2D> d,m;
+    if(!snapshotSource(depth,device_.Get(),w,h,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_TYPELESS,d)||
+       !snapshotSource(motion,device_.Get(),w,h,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16_TYPELESS,m)||
+       sameObject(d.Get(),m.Get()))return reject(E_INVALIDARG);
+    ComPtr<ID3D11Predicate> predicate;BOOL value{};context_->GetPredication(predicate.GetAddressOf(),&value);
+    if(predicate)return reject(E_INVALIDARG);
+    auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return reject(hr);
+    hr=ensureInputStorage(w,h);if(FAILED(hr))return reject(hr);
+    for(auto* source:{d.Get(),m.Get()})for(auto* target:{inputs_.color.Get(),inputs_.depth.Get(),inputs_.motion.Get()})
+        if(sameObject(source,target))return reject(E_INVALIDARG);
+    if(!save())return reject(E_UNEXPECTED);
+    context_->CopyResource(inputs_.depth.Get(),d.Get());context_->CopyResource(inputs_.motion.Get(),m.Get());
+    restore();
+    hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return reject(hr);
+    pending_.session=&session;pending_.index=frame;pending_.splitInputs=true;
+    pending_.originalDepth=d;pending_.originalMotion=m;return S_OK;
+}
+Reply D3DFrameExecutor::stageDuniaSplitPostFx(Session& session,D3DFrame f,ID3D11ShaderResourceView* color,
+    const DuniaTemporalRaw& raw,const DuniaConvention& convention,const CameraTransforms& camera,
+    const DuniaFrameEvidence& evidence,ID3D11PixelShader* producer,bool routeVerified) {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||!pending_.splitInputs)
+        return {Outcome::api_failure,sl::Result::eErrorInvalidState,"split snapshot ownership"};
+    auto p=std::move(pending_);pending_={};
+    auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
+    if(!routeVerified||p.index!=f.index||f.index!=evidence.frame||
+       inputs_.width!=evidence.renderWidth||inputs_.height!=evidence.renderHeight)
+        return reject(Outcome::missing_evidence,"split snapshot frame or route");
+    auto assembled=assembleDunia(session,f,raw,convention,camera,evidence);
+    if(assembled.outcome!=Outcome::ready)return assembled;
+    if(f.color||f.depth||f.motion||!producer||!typedSrv(color,DXGI_FORMAT_R16G16B16A16_FLOAT))
+        return reject(Outcome::invalid_resources,"split snapshot source");
+    ComPtr<ID3D11Texture2D> scene;ComPtr<ID3D11Device> shaderDevice;
+    producer->GetDevice(shaderDevice.GetAddressOf());
+    TextureInfo sceneInfo;
+    if(!sameObject(shaderDevice.Get(),device_.Get())||
+       !snapshotSource(color,device_.Get(),inputs_.width,inputs_.height,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_TYPELESS,scene)||
+       !describe(scene.Get(),device_.Get(),Role::destination,sceneInfo))
+        return reject(Outcome::invalid_resources,"split snapshot geometry");
+    // Retain original identities until evaluation. Reject aliases even if
+    // the private copies themselves would not alias the supplied output.
+    ID3D11Texture2D* resources[]{scene.Get(),p.originalDepth.Get(),p.originalMotion.Get(),
+        inputs_.color.Get(),inputs_.depth.Get(),inputs_.motion.Get(),f.output,f.exposure};
+    for(unsigned i=0;i<8;++i)for(unsigned j=i+1;j<8;++j)
+        if(sameObject(resources[i],resources[j]))return reject(Outcome::invalid_resources,"split snapshot alias");
+    ComPtr<IDXGIResource> outputResource;DXGI_USAGE usage=0;
+    if(FAILED(f.output->QueryInterface(IID_PPV_ARGS(outputResource.GetAddressOf())))||
+       FAILED(outputResource->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))
+        return reject(Outcome::invalid_resources,"split snapshot output");
+    ComPtr<ID3D11Predicate> predicate;BOOL value{};context_->GetPredication(predicate.GetAddressOf(),&value);
+    if(predicate||FAILED(device_->GetDeviceRemovedReason())||!save())
+        return reject(Outcome::api_failure,"split snapshot state");
+    context_->CopyResource(inputs_.color.Get(),scene.Get());restore();
+    if(FAILED(device_->GetDeviceRemovedReason()))return reject(Outcome::api_failure,"split snapshot copy");
+    f.color=inputs_.color.Get();f.depth=inputs_.depth.Get();f.motion=inputs_.motion.Get();
+    auto r=renderImpl(session,f,nullptr);
     if(r.outcome!=Outcome::rendered)return r;
     pending_.session=&session;pending_.index=f.index;pending_.postFx=true;
     pending_.nativeOutput=scene;pending_.result=f.output;pending_.shader=producer;

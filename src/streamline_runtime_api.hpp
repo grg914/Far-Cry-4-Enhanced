@@ -156,6 +156,14 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlPublishHandoff(FC4SlHandle*,ID3D11Devi
 // No route discovery, game interception, or implicit evidence is supplied.
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlStageDuniaPostFx(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*,
     const FC4SlDuniaViews*,const FC4SlDuniaEvidence*,ID3D11PixelShader* producer,BOOL routeVerified) noexcept;
+// Earlier verified completed depth/corrected-motion boundary. Capture
+// private GPU copies, never evaluate or publish here. Cancel at frame end.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlCaptureDuniaDepthMotion(FC4SlHandle*,ID3D11DeviceContext*,UINT frame,
+    ID3D11UnorderedAccessView*,ID3D11ShaderResourceView*,BOOL routeVerified,BOOL safeBoundary) noexcept;
+// Same-frame color boundary, consumes early copies exactly once. Input
+// resource pointers/constants remain null. S_OK means staged, not published.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlStageDuniaSplitPostFx(FC4SlHandle*,ID3D11DeviceContext*,const FC4SlFrameInput*,
+    ID3D11ShaderResourceView*,const FC4SlDuniaEvidence*,ID3D11PixelShader*,BOOL routeVerified) noexcept;
 // Exact caller-verified bound producer, geometry and output attachments.
 // All pointers are borrowed for this synchronous call. The reconstructed view
 // must address the staged isolated result. PreserveNativeMsaaVerified selects

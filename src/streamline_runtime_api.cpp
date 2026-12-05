@@ -325,10 +325,13 @@ extern "C" HRESULT WINAPI FC4SlEvaluateTo(FC4SlHandle* h,ID3D11DeviceContext* ct
 }
 static HRESULT evaluateDuniaViews(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,
     const FC4SlDuniaViews* views,const FC4SlDuniaEvidence* evidence,ID3D11PixelShader* producer=nullptr,
-    bool stagePostFx=false,bool routeVerified=false) noexcept {
+    bool stagePostFx=false,bool routeVerified=false,bool split=false) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
-    auto reject=[&](HRESULT hr){h->session->invalidateHistory();return hr;};
-    if(h->executor&&h->executor->handoffPending())return HRESULT_FROM_WIN32(ERROR_BUSY);
+    auto reject=[&](HRESULT hr){
+        if(split&&h->executor&&h->executor->splitInputsPending())h->executor->cancelHandoff(*h->session);
+        h->session->invalidateHistory();return hr;};
+    if(split){if(!h->executor||!h->executor->splitInputsPending())return E_INVALIDARG;}
+    else if(h->executor&&h->executor->handoffPending())return HRESULT_FROM_WIN32(ERROR_BUSY);
     if((stagePostFx&&(!producer||!routeVerified))||
        !ctx||!in||!views||!evidence||!evidence->temporal||!evidence->convention||!evidence->camera||!evidence->frame||
        in->constants||in->color||in->depth||in->motion||!in->safeBoundary||!in->semanticsVerified||
@@ -345,7 +348,8 @@ static HRESULT evaluateDuniaViews(FC4SlHandle* h,ID3D11DeviceContext* ctx,const 
         f.semanticsVerified=f.resolutionSeparated=f.hudSeparate=f.safeBoundary=true;
         f.hdr=in->hdr!=FALSE;f.autoExposure=in->autoExposure!=FALSE;f.preExposure=in->preExposure;
         fc4::D3DFrameViews source{views->color,views->depth,views->motion};
-        auto r=stagePostFx?h->executor->stageDuniaPostFx(*h->session,f,source,*evidence->temporal,*evidence->convention,*evidence->camera,*evidence->frame,producer,routeVerified):
+        auto r=split?h->executor->stageDuniaSplitPostFx(*h->session,f,source.color,*evidence->temporal,*evidence->convention,*evidence->camera,*evidence->frame,producer,routeVerified):
+            stagePostFx?h->executor->stageDuniaPostFx(*h->session,f,source,*evidence->temporal,*evidence->convention,*evidence->camera,*evidence->frame,producer,routeVerified):
             h->executor->renderDuniaSnapshot(*h->session,f,source,*evidence->temporal,*evidence->convention,*evidence->camera,*evidence->frame);
         h->last=r.result;return r.outcome==(stagePostFx?fc4::Outcome::ready:fc4::Outcome::rendered)?S_OK:E_FAIL;
     }catch(...){return reject(E_FAIL);}
@@ -357,6 +361,28 @@ extern "C" HRESULT WINAPI FC4SlEvaluateDuniaSnapshot(FC4SlHandle* h,ID3D11Device
 extern "C" HRESULT WINAPI FC4SlStageDuniaPostFx(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,
     const FC4SlDuniaViews* views,const FC4SlDuniaEvidence* evidence,ID3D11PixelShader* producer,BOOL routeVerified) noexcept {
     return evaluateDuniaViews(h,ctx,in,views,evidence,producer,true,routeVerified!=FALSE);
+}
+extern "C" HRESULT WINAPI FC4SlCaptureDuniaDepthMotion(FC4SlHandle* h,ID3D11DeviceContext* ctx,UINT frame,
+    ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion,BOOL routeVerified,BOOL safeBoundary) noexcept {
+    if(!owner(h)||!h->session)return E_INVALIDARG;
+    if(h->executor&&h->executor->handoffPending())return HRESULT_FROM_WIN32(ERROR_BUSY);
+    auto reject=[&](HRESULT hr){h->session->invalidateHistory();return hr;};
+    if(!ctx||!depth||!motion||!routeVerified||!safeBoundary||h->session->phase()!=fc4::Phase::prepared)return reject(E_INVALIDARG);
+    UINT w=0,height=0;auto hr=presentationExtent(h->presentationIdentity.Get(),h->device.Get(),w,height);
+    if(FAILED(hr)||w!=h->width||height!=h->height)return reject(FAILED(hr)?hr:E_INVALIDARG);
+    try{
+        if(!h->executor){
+            auto e=std::make_unique<fc4::D3DFrameExecutor>();
+            hr=e->initialize(ctx,h->device.Get());if(FAILED(hr))return reject(hr);h->executor=std::move(e);
+        }
+        if(!h->executor->matches(ctx))return reject(E_INVALIDARG);
+        return h->executor->captureDuniaDepthMotion(*h->session,frame,depth,motion,true,true);
+    }catch(...){return reject(E_FAIL);}
+}
+extern "C" HRESULT WINAPI FC4SlStageDuniaSplitPostFx(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,
+    ID3D11ShaderResourceView* color,const FC4SlDuniaEvidence* evidence,ID3D11PixelShader* producer,BOOL routeVerified) noexcept {
+    FC4SlDuniaViews views{color,nullptr,nullptr};
+    return evaluateDuniaViews(h,ctx,in,&views,evidence,producer,true,routeVerified!=FALSE,true);
 }
 extern "C" HRESULT WINAPI FC4SlEvaluateDuniaTo(FC4SlHandle* h,ID3D11DeviceContext* ctx,const FC4SlFrameInput* in,const FC4SlDuniaEvidence* evidence,ID3D11Texture2D* destination) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
@@ -374,7 +400,7 @@ extern "C" HRESULT WINAPI FC4SlStageDuniaHandoff(FC4SlHandle* h,ID3D11DeviceCont
     return evaluateFrame(h,ctx,in,nullptr,false,evidence,route);
 }
 extern "C" HRESULT WINAPI FC4SlPublishHandoff(FC4SlHandle* h,ID3D11DeviceContext* ctx,UINT index,BOOL nativeSubmitted,BOOL beforeHud) noexcept {
-    if(!owner(h)||!h->session||!h->executor||!h->executor->handoffPending()||h->executor->postFxPending())return E_INVALIDARG;
+    if(!owner(h)||!h->session||!h->executor||!h->executor->handoffPending()||h->executor->postFxPending()||h->executor->splitInputsPending())return E_INVALIDARG;
     auto reject=[&](HRESULT hr){
         h->executor->cancelHandoff(*h->session);
         h->session->invalidateHistory();
