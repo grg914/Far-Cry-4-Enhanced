@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (-not $ConfirmPrivateLicense) { throw 'Review the NVIDIA/DLSS license and confirm authorized private use with -ConfirmPrivateLicense.' }
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Native Windows x64 PowerShell required.' }
-Get-Command git,cmake -ErrorAction Stop | Out-Null
+Get-Command git,cmake,python -ErrorAction Stop | Out-Null
 function Invoke-Checked {
     param([string]$Exe, [string[]]$ArgList)
     & $Exe @ArgList
@@ -60,6 +60,8 @@ function Pinned-PublicSource {
 $repo = Ordinary-Directory (Join-Path $PSScriptRoot '..')
 $commit = Read-Git $repo @('rev-parse','HEAD')
 if (Read-Git $repo @('status','--porcelain','--untracked-files=no')) { throw 'Tracked repository modifications: use a clean checkout.' }
+# Fail before SDK compilation or receipt generation on a private-trial regression.
+Invoke-Checked python @('-m','unittest','discover','-s',(Join-Path $repo 'audit'),'-p','test_private_ngx_trial.py') | Out-Host
 if (-not $NgxSdkRoot) {
     $NgxSdkRoot = $env:FC4_NGX_SDK_ROOT
     if (-not $NgxSdkRoot) {

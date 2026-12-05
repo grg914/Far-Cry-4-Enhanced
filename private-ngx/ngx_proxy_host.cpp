@@ -174,20 +174,22 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
         if(FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf()))))return E_INVALIDARG;
         d->GetImmediateContext(c.GetAddressOf());if(!c)return E_INVALIDARG;
-        auto next=std::make_unique<Host>();next->owner=GetCurrentThreadId();next->frameBase=cfg->frameBase;
-        next->width=extent.width;next->height=extent.height;
-        next->trialAssumptions=cfg->archivedTrialAssumptions;
-        next->user=cfg->user;next->admit=cfg->admit;next->begin=cfg->begin;next->seal=cfg->seal;next->evidence=cfg->evidence;
-        hr=next->jitter.initialize(c.Get(),960);if(hr!=S_OK)return hr;
-        next->binding={&next->jitter,FC4ReadNativeUploadCandidate,next.get(),Host::policy};
-        next->geometry={{next.get(),Host::apply},Host::beginFrame,Host::sealFrame};
-        // Retain the owner before start: even partial SDK initialization
-        // may require an explicit stop on this same graphics owner.
-        host=next.release();hostRetained.store(true);
+        {
+            auto next=std::make_unique<Host>();next->owner=GetCurrentThreadId();next->frameBase=cfg->frameBase;
+            next->width=extent.width;next->height=extent.height;
+            next->trialAssumptions=cfg->archivedTrialAssumptions;
+            next->user=cfg->user;next->admit=cfg->admit;next->begin=cfg->begin;next->seal=cfg->seal;next->evidence=cfg->evidence;
+            hr=next->jitter.initialize(c.Get(),960);if(hr!=S_OK)return hr;
+            next->binding={&next->jitter,FC4ReadNativeUploadCandidate,next.get(),Host::policy};
+            next->geometry={{next.get(),Host::apply},Host::beginFrame,Host::sealFrame};
+            // Retain the owner before start: even partial SDK initialization
+            // may require an explicit stop on this same graphics owner.
+            host=next.release();hostRetained.store(true);
+        } // next cannot be referenced after transferring ownership.
         note(26,"host_ownership_transferred");
         if(trial)OutputDebugStringA("FC4 NGX PRIVATE TRIAL: unverified archived-route semantic hypotheses enabled; not release evidence");
         NgxNativeOptions opts{};opts.width=extent.width;opts.height=extent.height;opts.depthInverted=true;
-        opts.privateTrialStatus=trial; // next is empty after release; use validated value.
+        opts.privateTrialStatus=trial; // validated value; temporary owner is out of scope.
         opts.motionJittered=false;opts.motionDilated=false;opts.mode=QualityMode::dlaa;
         note(27,"host_ngx_start_enter");
         hr=host->ngx.start(c.Get(),cfg->runtimeDirectory,cfg->dataDirectory,cfg->projectGuid,opts,true,true);

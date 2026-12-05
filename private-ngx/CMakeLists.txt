@@ -55,6 +55,9 @@ if(FC4_NGX_FRAME_BACKEND)
   add_subdirectory(.. fc4-common EXCLUDE_FROM_ALL)
   add_library(fc4_ngx_frame STATIC ngx_frame_session.cpp)
   target_compile_features(fc4_ngx_frame PUBLIC cxx_std_17)
+  # Analyze the exact SDK-linked source locally. Critical null/uninitialized
+  # pointer diagnostics are errors, without suppressing other diagnostics.
+  target_compile_options(fc4_ngx_frame PRIVATE /analyze /we6011 /we6001)
   # SHA256 derived from the already checked exact Git blob, not an
   # unverified hard-coded digest. Runtime opens the staged copy by this hash.
   file(SHA256 "${FC4_NGX_SDK_ROOT}/${ngx_dll}" ngx_runtime_sha256)
@@ -67,6 +70,8 @@ if(FC4_NGX_FRAME_BACKEND)
     # Only the private opt-in proxy gets these exports and the SDK linkage.
     # The hosted diagnostic proxy remains unchanged and SDK-free.
     target_sources(FC4D3D11Proxy PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ngx_proxy_host.cpp")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/ngx_proxy_host.cpp"
+      TARGET_DIRECTORY FC4D3D11Proxy PROPERTIES COMPILE_OPTIONS "/analyze;/we6011;/we6001")
     target_compile_definitions(FC4D3D11Proxy PRIVATE FC4_PRIVATE_NGX_PROXY NOMINMAX WIN32_LEAN_AND_MEAN)
     target_link_libraries(FC4D3D11Proxy PRIVATE fc4_ngx_frame FC4Enhanced)
     add_custom_target(FC4PrivateNgxProxy

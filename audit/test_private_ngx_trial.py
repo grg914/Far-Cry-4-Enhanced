@@ -62,6 +62,18 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertNotIn('next->',tail)
         self.assertNotIn('next.get()',tail)
         self.assertIn('opts.privateTrialStatus=trial;',tail)
+        self.assertIn('} // next cannot be referenced after transferring ownership.',tail)
+
+    def test_private_validation_gates(self):
+        root = Path(__file__).resolve().parents[1]
+        public = (root/'CMakeLists.txt').read_text(encoding='utf-8')
+        private = (root/'private-ngx/CMakeLists.txt').read_text(encoding='utf-8')
+        build = (root/'private-ngx/build_private_proxy.ps1').read_text(encoding='utf-8')
+        self.assertIn('OBJECT private-ngx/ngx_proxy_host.cpp',public)
+        self.assertIn('/analyze /we6011 /we6001',public)
+        self.assertIn('/analyze /we6011 /we6001',private)
+        self.assertIn('TARGET_DIRECTORY FC4D3D11Proxy PROPERTIES COMPILE_OPTIONS',private)
+        self.assertLess(build.index("'test_private_ngx_trial.py'"),build.index('$receipt = [ordered]'))
 
     def test_roundtrip(self):
         install(self.folder,self.payload,self.check)

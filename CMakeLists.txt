@@ -46,6 +46,12 @@ add_test(NAME temporal_math COMMAND temporal_test)
 if(WIN32 AND MSVC)
   target_sources(fc4_adapter PRIVATE src/d3d11_bridge.cpp src/d3d11_frame.cpp src/native_dlaa_session.cpp src/dunia_jitter_draw.cpp)
   target_link_libraries(fc4_adapter PUBLIC d3d11 dxgi d3dcompiler)
+  # Compile the actual private host translation unit with public headers.
+  # No NGX SDK, linking, DLL generation or game execution in hosted CI.
+  add_library(fc4_private_host_compile_check OBJECT private-ngx/ngx_proxy_host.cpp)
+  target_link_libraries(fc4_private_host_compile_check PRIVATE fc4_adapter)
+  target_compile_definitions(fc4_private_host_compile_check PRIVATE FC4_PRIVATE_NGX_PROXY NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_compile_options(fc4_private_host_compile_check PRIVATE /analyze /we6011 /we6001)
 endif()
 target_sources(fc4_adapter PRIVATE src/txaa_evidence.cpp)
 add_executable(txaa_evidence_test tests/txaa_evidence.cpp)

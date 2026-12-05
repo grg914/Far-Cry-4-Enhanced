@@ -135,3 +135,6 @@ Use a fresh `build_private_proxy.ps1 -ConfirmPrivateLicense` build for a subsequ
 ### Integrated functional trial report
 
 The usual private trial command now produces `trial-report.json` automatically after the cleanup prompt. Return only this JSON; it includes bounded status and progress snapshots, not SDK files or a new capture. Keep the game offline, AA Off and native resolution. Never infer visual success from counters alone.
+
+
+Before a private functional trial, apply [mandatory validation gates](../docs/private-ngx-validation-gates.md). The build command now runs private-trial source/installer regressions and targeted MSVC static analysis before the build receipt. Public Windows CI compiles the actual host translation unit without linking NGX; the authorized SDK session remains local only.

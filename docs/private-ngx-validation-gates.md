@@ -1,0 +1,25 @@
+# Mandatory private NGX validation gates
+
+Owner requirement, 2026-12-05: prevent repeatable software regressions before game trials. Do not use the owner's play session as a compiler or basic code-review substitute.
+
+## Failure register
+
+| Incident | Root defect or observation | Enforced prevention |
+|---|---|---|
+| CI406 (801d9ce) | Windows COM macro collision with enum member interface | Full Windows adapter build and platform-safe names |
+| Private trial d8f93da | Null unique_ptr dereference after release in FC4PrivateNgxAttach; probable reported startup crash cause, not dump-proven | Temporary owner lexical scope ends at transfer; public compilation of exact host source; targeted static analysis; source regression |
+| Trial 97f7840 | Initialization reached, preflight not established | Preserve bounded stage counters and original native fallback; never report readiness as DLAA success |
+
+## Review before each change
+
+1. Read current AGENTS.md, ETAT_AVANCEMENT.txt, docs/project-state.json and affected source, including call sites and ownership transfer. Review exact pinned API headers and upstream documentation, not memory alone.
+2. Trace every new pointer, COM reference, callback, resource and thread across creation, move/release, use and teardown. Prefer scopes that make invalid states unrepresentable. Do not access moved/released objects.
+3. Check HRESULT/S_OK vs S_FALSE, SDK return enums, actual resource/view identity, descriptor/range, render interval, partial initialization, exception paths, failure fallback, and cleanup.
+4. Review complete diff and identify which changed translation units CI actually compiles. New private-only code must have an equivalent portable regression when feasible; a string test is not execution coverage.
+5. Require all public jobs for the exact tested commit. Windows builds the real ngx_proxy_host.cpp as an object target with public headers only; no NGX library, no linking or hardware execution. MSVC /analyze plus /we6011 and /we6001 target null dereference and uninitialized use. See https://learn.microsoft.com/en-us/cpp/build/reference/analyze-code-analysis and https://learn.microsoft.com/en-us/cpp/code-quality/c6011. Analysis is imperfect; do not claim these checks prove absence of defects.
+6. Authorized private compilation runs trial regressions first and analyzes the real SDK session and host source with the same targeted diagnostics; failure prevents a fresh build receipt. Compile/link, pins and receipt hashes are required, not evidence of actual SDK initialization.
+7. Only then schedule the single functional offline trial, AA Off, native extent, with rollback and bounded report. No extra diagnostic-only launch. If a regression occurs, preserve actual evidence, correct cause, add a test that would catch recurrence, update this register and retest relevant gates. Do not lower checks to obtain green CI.
+
+## Coverage limits
+
+Public object compilation does not link or execute private NGX. Static analysis cannot prove driver compatibility, render-thread serialization, completeness of Dunia shader coverage, model identity or image quality. The real private build must be performed locally using the authorized SDK. Keep experimental availability false until observed gameplay acceptance. Do not upload SDK headers/binaries, dumps, project GUID or private logs.
