@@ -21,7 +21,7 @@ struct Host {
     UINT frameBase{},width{},height{};
     UINT64 motionInterval{},trialSealedInterval{};
     UINT trialAssumptions{};
-    ComPtr<IUnknown> motionTarget;
+    ComPtr<IUnknown> motionTarget,pendingMotionTarget;
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
         if(!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
@@ -33,18 +33,24 @@ struct Host {
             if(!target)return S_FALSE;
             if(h.motionInterval!=info->interval){h.motionInterval=info->interval;h.motionTarget.Reset();}
             if(h.motionTarget&&h.motionTarget.Get()!=target.Get())return S_FALSE;
-            h.motionTarget=target;
+            h.pendingMotionTarget=target;
         }
         *offset={info->jitter[0],info->jitter[1]};return S_OK;
     }
     static HRESULT WINAPI apply(void* p,const FC4NativeGeometryDraw* info,FC4NativeGeometrySubmit submit,void* u) noexcept {
-        return DuniaNativeJitterBinding::apply(&static_cast<Host*>(p)->binding,info,submit,u);
+        auto& h=*static_cast<Host*>(p);
+        // A failed candidate must not reserve MRT4 for this entire interval.
+        // Commit the exact identity only after the synchronous draw succeeds.
+        h.pendingMotionTarget.Reset();
+        const auto hr=DuniaNativeJitterBinding::apply(&h.binding,info,submit,u);
+        if(hr==S_OK&&h.pendingMotionTarget)h.motionTarget=h.pendingMotionTarget;
+        h.pendingMotionTarget.Reset();return hr;
     }
     static HRESULT WINAPI beginFrame(void* p,UINT64 i,UINT w,UINT h,float* j) noexcept {
         auto& host=*static_cast<Host*>(p);
         if(!j||host.owner!=GetCurrentThreadId()||w!=host.width||h!=host.height||
            !i||i>UINT64(UINT(-1))-host.frameBase)return E_INVALIDARG;
-        host.motionInterval=i;host.motionTarget.Reset();host.trialSealedInterval=0;
+        host.motionInterval=i;host.motionTarget.Reset();host.pendingMotionTarget.Reset();host.trialSealedInterval=0;
         if(host.begin)return host.begin(host.user,i,w,h,j);
         sl::float2 offset{};
         if(!nativeDlaaJitter(i,w,h,offset))return E_INVALIDARG;

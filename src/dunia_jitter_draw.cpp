@@ -95,8 +95,10 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
        FAILED(context_.As(&expected))||actual.Get()!=expected.Get())return E_INVALIDARG;
     std::array<float,240> words{};UINT64 epoch{};
     if(read(c,source,words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch){invalidate();return E_INVALIDARG;}
-    if(ready_&&epoch==epoch_&&source_.Get()==source&&depth_.Get()==depth&&width_==w&&height_==h&&
-       jitter_.x==jitter.x&&jitter_.y==jitter.y){
+    if(epoch==epoch_){
+        // A reused generation cannot silently change its raster contract.
+        if(!ready_||source_.Get()!=source||depth_.Get()!=depth||width_!=w||height_!=h||
+           jitter_.x!=jitter.x||jitter_.y!=jitter.y)return E_INVALIDARG;
         // Freshness is checked above for this exact source on every call.
         // Upload serials order writes, not the subsequent draw order.
         vertex_=vs;pixel_=ps;

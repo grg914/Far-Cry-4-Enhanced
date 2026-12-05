@@ -797,7 +797,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
         ComPtr<ID3D11Buffer> vb,pb;c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
         if(vb&&vb.Get()==pb.Get())nativeUploadMirror.watch(vb.Get());
     }
-    if(nonempty&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&liveDlaaRoute.wantsLiveCamera())
+    if(nonempty&&!combinedGeometry&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&liveDlaaRoute.wantsLiveCamera())
         liveDlaaRoute.observeLiveCamera(c,cameraCapture.matchesLiveCamera(c),commandOrdinal);
     if(!observationEnabled)return;
     const fc4native::TraceDraw draw{kind,count,instances,start,base,firstInstance};
@@ -1230,7 +1230,15 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(combinedGeometry){
         if(!consistent)geometryFrame.reject();
         else if(issued){
-            if(geometryFrame.admit(depth.Get()))geometryFrame.submitted(true,true);
+            if(geometryFrame.admit(depth.Get())){
+                geometryFrame.submitted(true,true);
+                // The combined route already verified this exact shared b0,
+                // shader layout and synchronous jitter submission. Acquire
+                // unmodified CPU camera bytes after the draw restored b0,
+                // on the same committed depth, not an earlier auxiliary pass.
+                if(!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCamera())
+                    liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal);
+            }
         }else geometryFrame.uncovered(depth.Get());
     }
     return issued;

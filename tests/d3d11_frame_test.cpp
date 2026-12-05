@@ -174,6 +174,18 @@ float4 ps(float4 p:SV_Position):SV_Target {
     multiple[1].Width=32;c->RSSetViewports(5,multiple);
     assert(apply({.375f,0},true)==E_INVALIDARG);
     c->RSSetViewports(1,&vp);
+    // Two live buffer generations may be drawn in reverse upload order.
+    ComPtr<ID3D11Buffer> second;
+    assert(SUCCEEDED(d->CreateBuffer(&bd,&init,second.GetAddressOf())));
+    assert(mirror.watch(second.Get()));
+    assert(c->Map(second.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&map)==S_OK);
+    mirror.map(second.Get(),0,D3D11_MAP_WRITE_DISCARD,&map,true);std::memcpy(map.pData,words.data(),sizeof(words));
+    mirror.beforeUnmap(second.Get(),0,true);c->Unmap(second.Get(),0);mirror.afterUnmap(second.Get(),0,true);
+    auto* secondRaw=second.Get();c->VSSetConstantBuffers(0,1,&secondRaw);c->PSSetConstantBuffers(0,1,&secondRaw);
+    clear();assert(linked.drawFromUpload(c,reader,second.Get(),vs.Get(),ps.Get(),dsv.Get(),w,h,{.375f,0},true,draw,c)==S_OK);pixels(true);
+    c->VSSetConstantBuffers(0,1,&original);c->PSSetConstantBuffers(0,1,&original);
+    clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
+    assert(apply({.25f,0},true)==E_INVALIDARG);
     mirror.invalidate(cb.Get());assert(apply({.375f,0},true)==E_INVALIDARG);
     clear();c->Draw(3,0);pixels(false);activeMirror=nullptr;
     c->ClearState();
