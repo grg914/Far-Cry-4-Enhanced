@@ -15,7 +15,18 @@ struct FrameHooks {
     bool (*publish)(void*) noexcept{}; // only after success, output must be isolated until this point
     void (*native)(void*) noexcept{}; // original native path, including any required upscaling
 };
-class Session {
+// Shared frame contract for the existing Streamline and private NGX backends.
+// No runtime initialization, swapchain operations or game hooks here.
+class FrameSession {
+public:
+    virtual ~FrameSession()=default;
+    virtual bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept=0;
+    virtual bool nativeResolutionMode() const noexcept=0;
+    virtual Reply render(const Frame&,const FrameHooks&)=0;
+    virtual void invalidateHistory() noexcept=0;
+    virtual bool currentEvaluatedFrame(uint32_t) const noexcept=0;
+};
+class Session final : public FrameSession {
     SessionApi api_; Config cfg_; Phase phase_{Phase::idle}; bool initialized_{}; bool historyResetRequired_{true};
     std::unique_ptr<Adapter> adapter_;
     ReflexSession reflex_;
@@ -40,13 +51,13 @@ public:
     Reply finishResize(uint32_t width,uint32_t height,bool hdr,bool autoExposure,float preExposure);
     // Mode changes use the same quiescent two-stage lifecycle, including at identical output size.
     Reply finishResizeMode(uint32_t width,uint32_t height,QualityMode,bool hdr,bool autoExposure,float preExposure);
-    bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept;
+    bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept override;
     // Candidate only; host must identify scene samplers and preserve native fallback.
     bool preparedSceneMipBias(float nativeBias,float& out) const noexcept;
-    bool nativeResolutionMode() const noexcept {return cfg_.mode==QualityMode::dlaa;}
-    Reply render(const Frame&,const FrameHooks&);
+    bool nativeResolutionMode() const noexcept override {return cfg_.mode==QualityMode::dlaa;}
+    Reply render(const Frame&,const FrameHooks&) override;
     Reply shutdown();
-    void invalidateHistory() noexcept {historyResetRequired_=true;}
+    void invalidateHistory() noexcept override {historyResetRequired_=true;}
     bool historyResetRequired() const noexcept {return historyResetRequired_;}
     // The selected presentation is no longer usable. Fail closed without
     // SDK calls or early resource release. Only orderly shutdown remains.
@@ -56,7 +67,7 @@ public:
         }
     }
     // A deferred publication is valid only for the most recent successful evaluation.
-    bool currentEvaluatedFrame(uint32_t index) const noexcept {
+    bool currentEvaluatedFrame(uint32_t index) const noexcept override {
         return phase_==Phase::prepared&&submitted_&&lastSubmitted_==index&&!historyResetRequired_;
     }
     ReflexSession& reflex() noexcept{return reflex_;}

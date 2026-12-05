@@ -140,7 +140,7 @@ class D3DFrameExecutor {
     FC5::GPUProbe timing_;
     FC5::PerfCounter evaluationWall_;
     struct Pending {
-        Session* session{};
+        FrameSession* session{};
         uint32_t index{};
         UINT slot{};
         bool postFx{},splitInputs{};
@@ -151,10 +151,10 @@ class D3DFrameExecutor {
     HRESULT ensureInputStorage(UINT width,UINT height) noexcept;
     bool save() noexcept;
     void restore() noexcept;
-    Reply renderImpl(Session&,const D3DFrame&,ID3D11Texture2D* destination);
-    Reply validatePostFx(Session&,const D3DFrame&,const D3DPostFxRoute&) noexcept;
-    Reply renderPostFxImpl(Session&,const D3DFrame&,const D3DPostFxRoute&,bool alreadyEvaluated);
-    Reply assembleDunia(Session&,D3DFrame&,const DuniaTemporalRaw&,const DuniaConvention&,
+    Reply renderImpl(FrameSession&,const D3DFrame&,ID3D11Texture2D* destination);
+    Reply validatePostFx(FrameSession&,const D3DFrame&,const D3DPostFxRoute&) noexcept;
+    Reply renderPostFxImpl(FrameSession&,const D3DFrame&,const D3DPostFxRoute&,bool alreadyEvaluated);
+    Reply assembleDunia(FrameSession&,D3DFrame&,const DuniaTemporalRaw&,const DuniaConvention&,
         const CameraTransforms&,const DuniaFrameEvidence&);
 public:
     D3DFrameExecutor()=default;
@@ -184,30 +184,30 @@ public:
     UINT64 inputStorageBytes() const noexcept {
         return UINT64(inputs_.width)*inputs_.height*16;
     }
-    Reply render(Session&,const D3DFrame&);
+    Reply render(FrameSession&,const D3DFrame&);
     // Evaluate then feed the reconstructed FP16 SRV directly to the original
     // post-FX draw, restoring t0. Other bindings remain unchanged. rendered
     // means draw submitted, not GPU completion. On rejection before draw use
     // native path; never publish private MRTs after a failed evaluation.
-    Reply renderPostFx(Session&,const D3DFrame&,const D3DPostFxRoute&);
+    Reply renderPostFx(FrameSession&,const D3DFrame&,const D3DPostFxRoute&);
     // Read-only preflight of the exact late compose state while an early
     // depth/motion snapshot is pending. No evaluation or draw on success.
     // Publication independently revalidates the same state.
-    Reply preflightSplitPostFx(Session&,uint32_t frame,ID3D11ShaderResourceView* scene,
+    Reply preflightSplitPostFx(FrameSession&,uint32_t frame,ID3D11ShaderResourceView* scene,
         ID3D11Texture2D* output,const D3DPostFxRoute&) noexcept;
     // Evaluate at a verified temporal boundary using actual engine views.
     // Retain original scene identity and isolated output, not a copy of native
     // scene for later publication. The native passes must still run.
     // The host must prove that views.color is the same image/encoding consumed
     // by the eventual post-FX t0; no inferred equivalence between textures.
-    Reply stageDuniaPostFx(Session&,D3DFrame,const D3DFrameViews&,const DuniaTemporalRaw&,const DuniaConvention&,
+    Reply stageDuniaPostFx(FrameSession&,D3DFrame,const D3DFrameViews&,const DuniaTemporalRaw&,const DuniaConvention&,
         const CameraTransforms&,const DuniaFrameEvidence&,ID3D11PixelShader* producer,bool routeVerified);
     // Capture the verified completed depth and corrected-motion resources
     // at their earlier boundary, then consume once when FP16 scene color
     // is ready in the same frame. No CPU readback or native writes.
-    HRESULT captureDuniaDepthMotion(Session&,uint32_t frame,ID3D11UnorderedAccessView*,
+    HRESULT captureDuniaDepthMotion(FrameSession&,uint32_t frame,ID3D11UnorderedAccessView*,
         ID3D11ShaderResourceView*,bool routeVerified,bool safeBoundary) noexcept;
-    Reply stageDuniaSplitPostFx(Session&,D3DFrame,ID3D11ShaderResourceView*,
+    Reply stageDuniaSplitPostFx(FrameSession&,D3DFrame,ID3D11ShaderResourceView*,
         const DuniaTemporalRaw&,const DuniaConvention&,const CameraTransforms&,
         const DuniaFrameEvidence&,ID3D11PixelShader*,bool routeVerified);
     bool splitInputsPending() const noexcept{return pending_.session&&pending_.splitInputs;}
@@ -215,28 +215,28 @@ public:
     // provenance unchanged (no intervening conflicting writes) and safe
     // pre-HUD boundary. Cancel at Present/resize/shutdown if not consumed.
     // Only rendered means the original producer Draw was submitted.
-    Reply publishPostFx(Session&,uint32_t frame,const D3DPostFxRoute&,bool nativeSceneUnchanged,bool beforeHud);
+    Reply publishPostFx(FrameSession&,uint32_t frame,const D3DPostFxRoute&,bool nativeSceneUnchanged,bool beforeHud);
 
     // Isolated output only, using real engine views and independently verified
     // evidence. No publication, even on success. Caller must run native path.
-    Reply renderDuniaSnapshot(Session&,D3DFrame,const D3DFrameViews&,const DuniaTemporalRaw&,const DuniaConvention&,
+    Reply renderDuniaSnapshot(FrameSession&,D3DFrame,const D3DFrameViews&,const DuniaTemporalRaw&,const DuniaConvention&,
         const CameraTransforms&,const DuniaFrameEvidence&);
     // Optional controlled-host scene publication, same-size FP16 copy only.
     // Destination must be independently verified as safe before HUD, not a guessed game target.
-    Reply renderTo(Session&,const D3DFrame&,ID3D11Texture2D* destination);
-    Reply renderDuniaTo(Session&,D3DFrame,const DuniaTemporalRaw&,const DuniaConvention&,
+    Reply renderTo(FrameSession&,const D3DFrame&,ID3D11Texture2D* destination);
+    Reply renderDuniaTo(FrameSession&,D3DFrame,const DuniaTemporalRaw&,const DuniaConvention&,
         const CameraTransforms&,const DuniaFrameEvidence&,ID3D11Texture2D* destination);
     // Evaluate into isolated output while leaving the native temporal draw
     // and its history intact. Caller runs native draw even on success.
-    Reply stageHandoff(Session&,const D3DFrame&,const D3DHandoffRoute&);
-    Reply stageDuniaHandoff(Session&,D3DFrame,const DuniaTemporalRaw&,const DuniaConvention&,
+    Reply stageHandoff(FrameSession&,const D3DFrame&,const D3DHandoffRoute&);
+    Reply stageDuniaHandoff(FrameSession&,D3DFrame,const DuniaTemporalRaw&,const DuniaConvention&,
         const CameraTransforms&,const DuniaFrameEvidence&,const D3DHandoffRoute&);
     // Call before the independently verified native consumer, at most once.
     // Only rendered means the caller may omit that consumer. Otherwise run it.
-    Reply publishHandoff(Session&,uint32_t frame,bool nativeSubmitted,bool beforeHud);
+    Reply publishHandoff(FrameSession&,uint32_t frame,bool nativeSubmitted,bool beforeHud);
     // Required before Present, resize, shutdown, or any skipped consumer.
     // Session and executor must outlive a pending route; single owner thread.
-    bool cancelHandoff(Session&) noexcept;
+    bool cancelHandoff(FrameSession&) noexcept;
     bool handoffPending() const noexcept{return pending_.session!=nullptr;}
     bool postFxPending() const noexcept{return pending_.session!=nullptr&&pending_.postFx;}
     bool matches(ID3D11DeviceContext* c) const noexcept;

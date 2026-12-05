@@ -329,10 +329,10 @@ HRESULT D3DFrameExecutor::projectDepth(ID3D11ShaderResourceView* source,ID3D11Te
     restore();
     return device_->GetDeviceRemovedReason();
 }
-Reply D3DFrameExecutor::render(Session& session,const D3DFrame& f) {
+Reply D3DFrameExecutor::render(FrameSession& session,const D3DFrame& f) {
     return renderImpl(session,f,nullptr);
 }
-Reply D3DFrameExecutor::renderTo(Session& session,const D3DFrame& f,ID3D11Texture2D* destination) {
+Reply D3DFrameExecutor::renderTo(FrameSession& session,const D3DFrame& f,ID3D11Texture2D* destination) {
     if(!context_||GetCurrentThreadId()!=owner_||active_)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership"};
     if(!destination){session.invalidateHistory();return {Outcome::invalid_resources,sl::Result::eErrorInvalidParameter,"missing scene destination"};}
     return renderImpl(session,f,destination);
@@ -407,7 +407,7 @@ HRESULT D3DFrameExecutor::snapshotInputs(const D3DFrameViews& views,UINT w,UINT 
     hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
     out=inputs_;return S_OK;
 }
-Reply D3DFrameExecutor::renderDuniaSnapshot(Session& session,D3DFrame f,const D3DFrameViews& views,
+Reply D3DFrameExecutor::renderDuniaSnapshot(FrameSession& session,D3DFrame f,const D3DFrameViews& views,
     const DuniaTemporalRaw& raw,const DuniaConvention& convention,const CameraTransforms& camera,const DuniaFrameEvidence& evidence){
     auto assembled=assembleDunia(session,f,raw,convention,camera,evidence);
     if(assembled.outcome!=Outcome::ready)return assembled;
@@ -427,12 +427,12 @@ Reply D3DFrameExecutor::renderDuniaSnapshot(Session& session,D3DFrame f,const D3
     f.color=snapshot.color.Get();f.depth=snapshot.depth.Get();f.motion=snapshot.motion.Get();
     return renderImpl(session,f,nullptr);
 }
-Reply D3DFrameExecutor::renderDuniaTo(Session& session,D3DFrame f,const DuniaTemporalRaw& raw,const DuniaConvention& convention,
+Reply D3DFrameExecutor::renderDuniaTo(FrameSession& session,D3DFrame f,const DuniaTemporalRaw& raw,const DuniaConvention& convention,
     const CameraTransforms& camera,const DuniaFrameEvidence& evidence,ID3D11Texture2D* destination) {
     auto assembled=assembleDunia(session,f,raw,convention,camera,evidence);
     return assembled.outcome==Outcome::ready?renderTo(session,f,destination):assembled;
 }
-Reply D3DFrameExecutor::assembleDunia(Session& session,D3DFrame& f,const DuniaTemporalRaw& raw,const DuniaConvention& convention,
+Reply D3DFrameExecutor::assembleDunia(FrameSession& session,D3DFrame& f,const DuniaTemporalRaw& raw,const DuniaConvention& convention,
     const CameraTransforms& camera,const DuniaFrameEvidence& evidence) {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership or pending handoff"};
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
@@ -454,17 +454,17 @@ Reply D3DFrameExecutor::assembleDunia(Session& session,D3DFrame& f,const DuniaTe
     }
     return {Outcome::ready};
 }
-Reply D3DFrameExecutor::stageDuniaHandoff(Session& session,D3DFrame f,const DuniaTemporalRaw& raw,const DuniaConvention& convention,
+Reply D3DFrameExecutor::stageDuniaHandoff(FrameSession& session,D3DFrame f,const DuniaTemporalRaw& raw,const DuniaConvention& convention,
     const CameraTransforms& camera,const DuniaFrameEvidence& evidence,const D3DHandoffRoute& route) {
     auto assembled=assembleDunia(session,f,raw,convention,camera,evidence);
     return assembled.outcome==Outcome::ready?stageHandoff(session,f,route):assembled;
 }
-bool D3DFrameExecutor::cancelHandoff(Session& session) noexcept {
+bool D3DFrameExecutor::cancelHandoff(FrameSession& session) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||(pending_.session&&pending_.session!=&session))return false;
     if(pending_.session){pending_={};session.invalidateHistory();}
     return true;
 }
-Reply D3DFrameExecutor::stageHandoff(Session& session,const D3DFrame& f,const D3DHandoffRoute& route) {
+Reply D3DFrameExecutor::stageHandoff(FrameSession& session,const D3DFrame& f,const D3DHandoffRoute& route) {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)
         return {Outcome::api_failure,sl::Result::eErrorInvalidState,"handoff ownership or pending route"};
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
@@ -495,7 +495,7 @@ Reply D3DFrameExecutor::stageHandoff(Session& session,const D3DFrame& f,const D3
     // Ready is deliberately distinct from rendered: no native destination was changed.
     return {Outcome::ready};
 }
-Reply D3DFrameExecutor::publishHandoff(Session& session,uint32_t index,bool nativeSubmitted,bool beforeHud) {
+Reply D3DFrameExecutor::publishHandoff(FrameSession& session,uint32_t index,bool nativeSubmitted,bool beforeHud) {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||pending_.postFx||pending_.splitInputs)
         return {Outcome::api_failure,sl::Result::eErrorInvalidState,"handoff ownership or no pending route"};
     auto p=std::move(pending_);pending_={}; // consume once, even on rejection
@@ -571,7 +571,7 @@ Reply D3DFrameExecutor::publishHandoff(Session& session,uint32_t index,bool nati
     if(FAILED(device_->GetDeviceRemovedReason()))return reject(Outcome::api_failure,"handoff copy");
     return {Outcome::rendered};
 }
-Reply D3DFrameExecutor::stageDuniaPostFx(Session& session,D3DFrame f,const D3DFrameViews& views,
+Reply D3DFrameExecutor::stageDuniaPostFx(FrameSession& session,D3DFrame f,const D3DFrameViews& views,
     const DuniaTemporalRaw& raw,const DuniaConvention& convention,const CameraTransforms& camera,
     const DuniaFrameEvidence& evidence,ID3D11PixelShader* producer,bool routeVerified) {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)
@@ -596,7 +596,7 @@ Reply D3DFrameExecutor::stageDuniaPostFx(Session& session,D3DFrame f,const D3DFr
     pending_.nativeOutput=scene;pending_.result=f.output;pending_.shader=producer;
     return {Outcome::ready};
 }
-HRESULT D3DFrameExecutor::captureDuniaDepthMotion(Session& session,uint32_t frame,
+HRESULT D3DFrameExecutor::captureDuniaDepthMotion(FrameSession& session,uint32_t frame,
     ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion,bool routeVerified,bool safeBoundary) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
     auto reject=[&](HRESULT hr){session.invalidateHistory();return hr;};
@@ -625,7 +625,7 @@ HRESULT D3DFrameExecutor::captureDuniaDepthMotion(Session& session,uint32_t fram
     pending_.session=&session;pending_.index=frame;pending_.splitInputs=true;
     pending_.originalDepth=d;pending_.originalMotion=m;return S_OK;
 }
-Reply D3DFrameExecutor::stageDuniaSplitPostFx(Session& session,D3DFrame f,ID3D11ShaderResourceView* color,
+Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,ID3D11ShaderResourceView* color,
     const DuniaTemporalRaw& raw,const DuniaConvention& convention,const CameraTransforms& camera,
     const DuniaFrameEvidence& evidence,ID3D11PixelShader* producer,bool routeVerified) {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||!pending_.splitInputs)
@@ -668,7 +668,7 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(Session& session,D3DFrame f,ID3D11
     pending_.nativeOutput=scene;pending_.result=f.output;pending_.shader=producer;
     return {Outcome::ready};
 }
-Reply D3DFrameExecutor::publishPostFx(Session& session,uint32_t index,const D3DPostFxRoute& route,
+Reply D3DFrameExecutor::publishPostFx(FrameSession& session,uint32_t index,const D3DPostFxRoute& route,
     bool nativeSceneUnchanged,bool beforeHud) {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||!pending_.postFx)
         return {Outcome::api_failure,sl::Result::eErrorInvalidState,"postfx publication ownership"};
@@ -683,10 +683,10 @@ Reply D3DFrameExecutor::publishPostFx(Session& session,uint32_t index,const D3DP
     // path as immediate publication; never evaluate or tag a second time.
     return renderPostFxImpl(session,f,route,true);
 }
-Reply D3DFrameExecutor::renderPostFx(Session& session,const D3DFrame& f,const D3DPostFxRoute& route) {
+Reply D3DFrameExecutor::renderPostFx(FrameSession& session,const D3DFrame& f,const D3DPostFxRoute& route) {
     return renderPostFxImpl(session,f,route,false);
 }
-Reply D3DFrameExecutor::validatePostFx(Session& session,const D3DFrame& f,const D3DPostFxRoute& route) noexcept {
+Reply D3DFrameExecutor::validatePostFx(FrameSession& session,const D3DFrame& f,const D3DPostFxRoute& route) noexcept {
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
     if(!route.routeVerified||!route.geometryVerified||!route.sameColorEncoding||!route.auxiliaryInputsVerified||
        !f.safeBoundary||!f.semanticsVerified||!f.resolutionSeparated||!f.hudSeparate)
@@ -800,7 +800,7 @@ Reply D3DFrameExecutor::validatePostFx(Session& session,const D3DFrame& f,const 
     if(sideEffects)return reject(Outcome::missing_evidence,"postfx side effects");
     return {Outcome::ready};
 }
-Reply D3DFrameExecutor::preflightSplitPostFx(Session& session,uint32_t frame,ID3D11ShaderResourceView* scene,
+Reply D3DFrameExecutor::preflightSplitPostFx(FrameSession& session,uint32_t frame,ID3D11ShaderResourceView* scene,
     ID3D11Texture2D* output,const D3DPostFxRoute& route) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||
        !pending_.splitInputs||pending_.index!=frame)
@@ -815,7 +815,7 @@ Reply D3DFrameExecutor::preflightSplitPostFx(Session& session,uint32_t frame,ID3
     // The managed caller has independently checked these four flags.
     return validatePostFx(session,f,route);
 }
-Reply D3DFrameExecutor::renderPostFxImpl(Session& session,const D3DFrame& f,const D3DPostFxRoute& route,bool alreadyEvaluated) {
+Reply D3DFrameExecutor::renderPostFxImpl(FrameSession& session,const D3DFrame& f,const D3DPostFxRoute& route,bool alreadyEvaluated) {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)
         return {Outcome::api_failure,sl::Result::eErrorInvalidState,"postfx ownership or pending handoff"};
     const auto valid=validatePostFx(session,f,route);
@@ -841,7 +841,7 @@ Reply D3DFrameExecutor::renderPostFxImpl(Session& session,const D3DFrame& f,cons
     auto* restore=original.Get();context_->PSSetShaderResources(0,1,&restore);
     return {Outcome::rendered}; // submitted; a later device loss cannot be rolled back
 }
-Reply D3DFrameExecutor::renderImpl(Session& session,const D3DFrame& f,ID3D11Texture2D* destination) {
+Reply D3DFrameExecutor::renderImpl(FrameSession& session,const D3DFrame& f,ID3D11Texture2D* destination) {
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return {Outcome::api_failure,sl::Result::eErrorInvalidState,"context ownership or pending handoff"};
     if(!f.safeBoundary||!f.semanticsVerified||!f.resolutionSeparated||!f.hudSeparate)return reject(Outcome::missing_evidence,"host evidence");
