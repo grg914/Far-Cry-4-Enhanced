@@ -40,6 +40,7 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     if(FAILED(hr))return hr;
     if(nativeSplit_){
         colorState_=4;hr=d->CreateQuery(&q,colorEvent_.GetAddressOf());if(SUCCEEDED(hr))colorState_=1;
+        luminanceState_=colorState_==1?1u:4u;
         D3D11_BUFFER_DESC cb{};cb.ByteWidth=928;cb.Usage=D3D11_USAGE_STAGING;cb.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         // Optional exact allocation: failure does not disable surface observations.
         d->CreateBuffer(&cb,nullptr,geometryConstantsStaging_.GetAddressOf());
@@ -170,7 +171,7 @@ std::string FrameSurfaceProbe::matrixJson() const {
 }
 void FrameSurfaceProbe::boundary() noexcept {
     clearRoute();
-    if(nativeSplit_)++interval_;
+    if(nativeSplit_){++interval_;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
     geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;pendingMatrixBytes_=0;
@@ -287,8 +288,51 @@ void FrameSurfaceProbe::copySamples(unsigned i,ID3D11Texture2D* source) noexcept
         context_->CopySubresourceRegion(staging_[i].Get(),0,x,y,0,source,0,&box);
     }
 }
+void FrameSurfaceProbe::observeLuminance(UINT64 ordinal) noexcept {
+    if(luminanceState_!=1||provisionalLuminanceOrdinal_||luminanceAttempts_>=8)return;
+    ++luminanceAttempts_;
+    if(!ordinal||!unpredicated())return;
+    ComPtr<ID3D11Buffer> cb;context_->PSGetConstantBuffers(0,1,cb.GetAddressOf());
+    if(!cb)return;
+    D3D11_BUFFER_DESC d{};cb->GetDesc(&d);
+    // Exact shader identity gives audited offsets, not an allocation size.
+    // Accept only a bounded complete buffer with both 16-byte windows in range.
+    if(d.ByteWidth<336||d.ByteWidth>4096||d.ByteWidth%16||!(d.BindFlags&D3D11_BIND_CONSTANT_BUFFER))return;
+    ComPtr<ID3D11DeviceContext1> c1;
+    if(SUCCEEDED(context_.As(&c1))){
+        ComPtr<ID3D11Buffer> ranged;UINT first=0,count=0;
+        c1->PSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&count);
+        if(ranged.Get()!=cb.Get()||first||count<21)return;
+    }
+    if(!luminanceAllocationAttempted_){
+        luminanceAllocationAttempted_=true;
+        ComPtr<ID3D11Device> device;context_->GetDevice(device.GetAddressOf());
+        D3D11_BUFFER_DESC staging{};staging.ByteWidth=d.ByteWidth;
+        staging.Usage=D3D11_USAGE_STAGING;staging.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        if(FAILED(device->CreateBuffer(&staging,nullptr,luminanceStaging_.GetAddressOf()))){luminanceState_=4;return;}
+        luminanceSize_=d.ByteWidth;
+    }
+    if(!luminanceStaging_||d.ByteWidth!=luminanceSize_)return;
+    context_->CopyResource(luminanceStaging_.Get(),cb.Get());provisionalLuminanceOrdinal_=ordinal;
+}
+void FrameSurfaceProbe::pollLuminance() noexcept {
+    // The existing compose event has completed when colorState reaches ready.
+    if(luminanceState_!=2)return;
+    if(colorState_==4){luminanceState_=4;return;}
+    if(colorState_!=3)return;
+    D3D11_MAPPED_SUBRESOURCE m{};
+    auto hr=context_->Map(luminanceStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
+    if(FAILED(hr)){luminanceState_=4;return;}
+    const auto* bytes=static_cast<const unsigned char*>(m.pData);
+    std::memcpy(luminanceWindows_.data(),bytes+256,16);
+    std::memcpy(luminanceWindows_.data()+16,bytes+320,16);
+    context_->Unmap(luminanceStaging_.Get(),0);luminanceState_=3;
+}
 void FrameSurfaceProbe::observeColor(std::string_view sha,UINT64 ordinal) noexcept {
-    if(colorState_!=1||colorAttempts_>=8||sha!=composeShader)return;
+    if(colorState_!=1||colorAttempts_>=8)return;
+    if(sha==bloomShader){observeLuminance(ordinal);return;}
+    if(sha!=composeShader)return;
     ++colorAttempts_;
     if(!ordinal||!unpredicated())return;
     auto color=srv(false,0,DXGI_FORMAT_R16G16B16A16_FLOAT);
@@ -296,6 +340,11 @@ void FrameSurfaceProbe::observeColor(std::string_view sha,UINT64 ordinal) noexce
     if(!color.identity||!out.identity||color.identity.Get()==out.identity.Get())return;
     // Independent compose observation; no claim of common frame or last writer.
     copySamples(2,color.texture.Get());context_->End(colorEvent_.Get());colorOrdinal_=ordinal;colorInterval_=interval_;colorState_=2;
+    if(luminanceState_==1){
+        if(provisionalLuminanceOrdinal_&&provisionalLuminanceOrdinal_<ordinal){
+            luminanceOrdinal_=provisionalLuminanceOrdinal_;luminanceState_=2;
+        }else luminanceState_=4;
+    }
 }
 void FrameSurfaceProbe::pollColor() noexcept {
     if(colorState_!=2)return;
@@ -327,7 +376,7 @@ void FrameSurfaceProbe::submit(UINT64 ordinal) noexcept {
 }
 void FrameSurfaceProbe::poll() noexcept {
     if(GetCurrentThreadId()!=owner_)return;
-    if(nativeSplit_)pollColor();
+    if(nativeSplit_){pollColor();pollLuminance();}
     if(state_==3){pollMotionMatrix();pollGeometryConstants();pollDense();return;}
     if(state_!=2)return;
     BOOL complete=FALSE;auto hr=context_->GetData(event_.Get(),&complete,sizeof(complete),D3D11_ASYNC_GETDATA_DONOTFLUSH);
@@ -385,6 +434,14 @@ std::string FrameSurfaceProbe::json()const {
     if(nativeSplit_){
         s+=",\"native_split\":true,\"depth_accepted\":"+std::to_string(depthAccepted_)+",\"motion_accepted\":"+std::to_string(motionAccepted_)+",\"copy_accepted\":"+std::to_string(copyAccepted_)+",\"expired\":"+std::to_string(expired_)+",\"color_state\":"+std::to_string(colorState_)+",\"color_attempts\":"+std::to_string(colorAttempts_)+",\"color_ordinal\":"+std::to_string(colorOrdinal_)+
             ",\"pair_interval\":"+std::to_string(pairInterval_)+",\"color_interval\":"+std::to_string(colorInterval_);
+        s+=",\"luminance_windows\":{\"state\":"+std::to_string(luminanceState_)+
+           ",\"attempts\":"+std::to_string(luminanceAttempts_)+",\"ordinal\":"+std::to_string(luminanceOrdinal_)+
+           ",\"buffer_bytes\":"+std::to_string(luminanceOrdinal_?luminanceSize_:0);
+        if(luminanceState_==3){
+            constexpr char h[]="0123456789abcdef";s+=",\"hex\":\"";
+            for(auto v:luminanceWindows_){s+=h[v>>4];s+=h[v&15];}s+='"';
+        }
+        s+='}';
     }
     if(nativeSplit_&&state_>=2&&route_[2]){
         s+=",\"geometry_inspections\":"+std::to_string(geometryInspections_)+",\"geometry_match_ordinal\":"+std::to_string(matchedGeometryOrdinal_);

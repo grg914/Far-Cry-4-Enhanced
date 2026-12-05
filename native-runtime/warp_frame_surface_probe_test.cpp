@@ -94,12 +94,18 @@ int run(){
     auto* matrixRaw=matrix.Get();c->PSSetConstantBuffers(0,1,&matrixRaw);
     auto* r=corrected.rtv.Get();ID3D11ShaderResourceView* srcs[]{input.srv.Get(),motion.srv.Get()};c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);split.pixel(c.Get(),P::motionShader,501);c->ClearState();
     if(!split.nativeMatrixAt(501)||split.matrixJson().find("\"command_ordinal\":0")==std::string::npos)return 20;
-    r=motion.rtv.Get();auto* in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);split.pixel(c.Get(),P::copyShader,502);c->ClearState();split.boundary();
+    r=motion.rtv.Get();auto* in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);split.pixel(c.Get(),P::copyShader,502);c->ClearState();
+    c->PSSetConstantBuffers(0,1,&cbRaw);split.pixel(c.Get(),P::bloomShader,503);c->ClearState();
+    split.boundary();
+    // Prior interval's raw windows must not leak into this compose.
+    cbWords[64]=.5f;cbWords[80]=2.f;c->UpdateSubresource(cb.Get(),0,nullptr,cbWords.data(),0,0);
+    c->PSSetConstantBuffers(0,1,&cbRaw);split.pixel(c.Get(),P::bloomShader,899);c->ClearState();
     // No anchor, and deliberately a different observed interval for color.
     in=color.srv.Get();r=sdr.rtv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(1,&r,nullptr);split.pixel(c.Get(),P::composeShader,900);c->ClearState();c->Flush();
-    for(unsigned i=0;i<2000;++i){split.poll();auto j=split.json();if(j.find("\"state\":3")!=std::string::npos&&j.find("\"color_state\":3")!=std::string::npos&&j.find("\"geometry_constant_state\":3")!=std::string::npos&&split.matrixJson().find("\"state\":3")!=std::string::npos)break;Sleep(1);}
+    for(unsigned i=0;i<2000;++i){split.poll();auto j=split.json();if(j.find("\"state\":3")!=std::string::npos&&j.find("\"color_state\":3")!=std::string::npos&&j.find("\"geometry_constant_state\":3")!=std::string::npos&&split.matrixJson().find("\"state\":3")!=std::string::npos&&j.find("\"luminance_windows\":{\"state\":3")!=std::string::npos)break;Sleep(1);}
     auto j=split.json();if(j.find("\"ordinals\":[500,501,502,0,0]")==std::string::npos||j.find("\"expired\":1")==std::string::npos||j.find("\"color_ordinal\":900")==std::string::npos||j.find(depthHex)==std::string::npos||j.find(motionHex)==std::string::npos||j.find(colorHex)==std::string::npos)return 12;
     if(j.find("\"pair_interval\":2,\"color_interval\":3")==std::string::npos)return 16;
+    if(j.find("\"luminance_windows\":{\"state\":3,\"attempts\":2,\"ordinal\":899,\"buffer_bytes\":928,\"hex\":\"0000003f00000000000000000000000000000040000000000000000000000000\"")==std::string::npos)return 24;
     std::string incomingHex;for(unsigned i=0;i<9;++i)incomingHex+="00340030";
     if(j.find("\"geometry_match_ordinal\":499")==std::string::npos||j.find("\"incoming_motion_hex\":\""+incomingHex+"\"")==std::string::npos)return 13;
     if(j.find("\"geometry_constant_state\":3")==std::string::npos||
@@ -128,6 +134,7 @@ int run(){
     together.pixel(c.Get(),P::composeShader,1010);c->ClearState();
     if(together.json().find("\"pair_interval\":1,\"color_interval\":1")==std::string::npos)return 18;
     if(together.matrixJson().find("\"state\":4,\"command_ordinal\":0,\"buffer_bytes\":0")==std::string::npos)return 23;
+    if(together.json().find("\"luminance_windows\":{\"state\":4,\"attempts\":0,\"ordinal\":0,\"buffer_bytes\":0}")==std::string::npos)return 25;
     return 0;
 }
 int main(){int r=run();if(r)std::fprintf(stderr,"frame surface probe check %d\n",r);return r;}

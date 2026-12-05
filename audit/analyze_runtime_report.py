@@ -1004,6 +1004,31 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
                    "matches_extent":v is not None and all(x is not None for x in v[:4]) and
                      v[:2]==[w,h] and math.isclose(v[2],1/w,rel_tol=1e-6) and math.isclose(v[3],1/h,rel_tol=1e-6),
                    "jitter_verified":False,"actual_shader_access_verified":False}
+    luminance=None
+    if "luminance_windows" in s:
+        q=s["luminance_windows"]
+        if not isinstance(q,dict) or set(q)-{"state","attempts","ordinal","buffer_bytes","hex"}:
+            raise ValueError("invalid luminance windows")
+        ls,la,lo,lb=(q.get(k) for k in ("state","attempts","ordinal","buffer_bytes"))
+        if (any(type(v) is not int for v in (ls,la,lo,lb)) or ls not in (1,2,3,4) or not 0<=la<=8 or
+            not 0<=lo<=2**64-1 or bool(lo)!=bool(lb) or
+            (lo and (not la or not 336<=lb<=4096 or lb%16 or not lo<co or cs==1)) or
+            (ls in (2,3) and not lo) or (ls==1 and (lo or co)) or (ls==3 and cs!=3)):
+            raise ValueError("invalid luminance provenance")
+        raw=q.get("hex")
+        if ls==3:
+            if not isinstance(raw,str) or not re.fullmatch(r"[0-9a-f]{64}",raw):
+                raise ValueError("invalid luminance bytes")
+            words=[v if math.isfinite(v) else None for v in struct.unpack("<8f",bytes.fromhex(raw))]
+        elif "hex" in q:raise ValueError("unready luminance bytes")
+        else:words=None
+        luminance={"state":ls,"attempts":la,"ordinal":lo or None,"buffer_bytes":lb,
+                   "compose_ordinal":co if lo else None,"raw_windows_hex":raw,
+                   "float32_window_at_256":words[:4] if words is not None else None,
+                   "float32_window_at_320":words[4:] if words is not None else None,
+                   "same_observed_interval_reported":bool(lo),
+                   "actual_access_verified":False,"scene_encoding_verified":False,
+                   "pre_exposure_verified":False,"sdk_exposure_verified":False}
     coords=[[(2*x+1)*w//6,(2*y+1)*h//6] for y in range(3) for x in range(3)]
     return {"state":state,"extent":[w,h],"ordinals":orders,"attempts":attempts,"rejections":rejections,
             "samples":None,"native_split":True,"sampled_values_only":True,
@@ -1014,7 +1039,7 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
                 {"x":x,"y":y,"motion":incoming[2*i:2*i+2]} for i,(x,y) in enumerate(coords)],
             "geometry_motion_binding_lead":geometry,"geometry_pixel_constants":constants,
             "color_state":cs,"color_attempts":ct,"color_ordinal":co,
-            "observation_interval_lead":interval_lead,
+            "observation_interval_lead":interval_lead,"luminance_window_lead":luminance,
             "independent_color_samples":None if color is None else [
                 {"x":x,"y":y,"color":color[4*i:4*i+4]} for i,(x,y) in enumerate(coords)],
             "same_frame_verified":False,"dense_valid_verified":False,"hdr_encoding_verified":False,

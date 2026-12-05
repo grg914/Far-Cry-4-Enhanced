@@ -30,6 +30,15 @@ class FrameSurfaceProbe {
     // boundaries advance the counter; internal route cleanup never does.
     UINT64 interval_{1},pairInterval_{},colorInterval_{};
     void clearRoute() noexcept;
+    // Exact bloom shader, two raw 16-byte windows at audited b0 offsets.
+    // No assumption about their interpretation as SDK exposure.
+    Microsoft::WRL::ComPtr<ID3D11Buffer> luminanceStaging_;
+    bool luminanceAllocationAttempted_{};
+    UINT luminanceState_{},luminanceAttempts_{},luminanceSize_{};
+    UINT64 provisionalLuminanceOrdinal_{},luminanceOrdinal_{};
+    std::array<unsigned char,32> luminanceWindows_{};
+    void observeLuminance(UINT64) noexcept;
+    void pollLuminance() noexcept;
     Identity geometryMotion_;
     UINT64 geometryOrdinal_{},matchedGeometryOrdinal_{};
     unsigned geometryShader_{},matchedGeometryShader_{},geometryInspections_{};
@@ -71,6 +80,7 @@ public:
     static constexpr std::string_view motionShader="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7";
     static constexpr std::string_view copyShader="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d";
     static constexpr std::string_view anchorShader="e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d";
+    static constexpr std::string_view bloomShader="127568d4e06916810b5e9825433de072a5143abc34afad2282910948414889e7";
     static constexpr std::string_view composeShader="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5";
     HRESULT arm(ID3D11DeviceContext*,UINT,UINT,bool dense=false,bool nativeSplit=false) noexcept;
     bool nativeSplitEnabled()const noexcept{return nativeSplit_;}

@@ -546,6 +546,18 @@ class TestReport(unittest.TestCase):
             self.assertEqual(a["pair_samples"][4]["motion"],[-.125,.25])
             self.assertIsNone(a["incoming_motion_samples"])
             self.assertIsNone(a["observation_interval_lead"])
+            self.assertIsNone(a["luminance_window_lead"])
+            s["luminance_windows"]=dict(state=3,attempts=2,ordinal=89,buffer_bytes=928,
+                hex=struct.pack("<8f",.5,0,0,0,2,0,0,0).hex())
+            write();lum=analyze_surface_probe(p)["luminance_window_lead"]
+            self.assertEqual(lum["float32_window_at_256"],[.5,0,0,0])
+            self.assertEqual(lum["float32_window_at_320"],[2,0,0,0])
+            self.assertFalse(lum["sdk_exposure_verified"])
+            for key,value in (("ordinal",90),("buffer_bytes",320),("attempts",0),("state",2),("hex","00")):
+                original=s["luminance_windows"][key];s["luminance_windows"][key]=value;write()
+                with self.assertRaises(ValueError):analyze_surface_probe(p)
+                s["luminance_windows"][key]=original
+            del s["luminance_windows"];write()
             s.update(pair_interval=2,color_interval=3);write()
             self.assertFalse(analyze_surface_probe(p)["observation_interval_lead"]["same_observed_interval"])
             s["color_interval"]=2;write();lead=analyze_surface_probe(p)["observation_interval_lead"]
