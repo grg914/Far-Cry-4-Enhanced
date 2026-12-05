@@ -32,6 +32,30 @@ public:
     std::int64_t frequency()const noexcept{return frequency_;}
     std::int64_t at(std::size_t i)const noexcept{return i<count_?ticks_[i]:0;}
 };
+// Compose-to-compose CPU wall time on consecutive native publication
+// intervals. A missing/duplicate interval never inherits the last delta.
+class ComposeFrameClock {
+    std::uint64_t interval_{};
+    std::int64_t last_{},frequency_{};
+    float delta_{};
+public:
+    void reset() noexcept {*this={};}
+    bool tick(std::uint64_t interval,std::int64_t now,std::int64_t frequency) noexcept {
+        delta_=0;
+        if(!interval||now<=0||frequency<=0){reset();return false;}
+        if(interval==interval_){reset();return false;}
+        if(interval_&&interval>interval_&&interval-interval_==1&&frequency==frequency_&&now>last_){
+            const double ms=1000.*double(now-last_)/double(frequency);
+            if(ms>0&&ms<=10000.)delta_=static_cast<float>(ms);
+        }
+        interval_=interval;last_=now;frequency_=frequency;
+        return delta_>0;
+    }
+    bool read(std::uint64_t interval,float& ms) const noexcept {
+        if(!interval||interval!=interval_||delta_<=0)return false;
+        ms=delta_;return true;
+    }
+};
 // Counts successful presents, not simulation frames or GPU execution.
 class FpsMeter {
     std::int64_t start_{},last_{},frequency_{};

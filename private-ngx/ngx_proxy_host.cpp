@@ -16,6 +16,7 @@ struct Host {
     FC4NativeGeometryBegin begin{};
     FC4NativeGeometrySeal seal{};
     DWORD owner{};
+    UINT frameBase{};
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
         if(!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
@@ -32,7 +33,16 @@ struct Host {
         auto& host=*static_cast<Host*>(p);return host.seal(host.user,i,depth,draws,j);
     }
     static HRESULT WINAPI provide(void* p,ID3D11DeviceContext* c,UINT index,NativeDlaaEvidence* e) noexcept {
-        auto& host=*static_cast<Host*>(p);return host.evidence(host.user,c,index,e);
+        auto& host=*static_cast<Host*>(p);
+        if(!e||index<=host.frameBase||host.owner!=GetCurrentThreadId())return E_INVALIDARG;
+        const UINT64 interval=UINT64(index)-host.frameBase;
+        float delta{};
+        if(FC4ReadNativeFrameDelta(c,interval,&delta)!=S_OK)return S_FALSE;
+        const auto hr=host.evidence(host.user,c,index,e);
+        if(hr!=S_OK)return hr;
+        // Use only the actual native compose cadence, never a fixed value
+        // or FPS overlay estimate supplied by the host.
+        e->frameDeltaMs=delta;return S_OK;
     }
 };
 // Intentionally retained on failed shutdown. No loader-lock SDK calls or
@@ -55,7 +65,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
         if(FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf()))))return E_INVALIDARG;
         d->GetImmediateContext(c.GetAddressOf());if(!c)return E_INVALIDARG;
-        auto next=std::make_unique<Host>();next->owner=GetCurrentThreadId();
+        auto next=std::make_unique<Host>();next->owner=GetCurrentThreadId();next->frameBase=cfg->frameBase;
         next->user=cfg->user;next->admit=cfg->admit;next->begin=cfg->begin;next->seal=cfg->seal;next->evidence=cfg->evidence;
         hr=next->jitter.initialize(c.Get(),960);if(hr!=S_OK)return hr;
         next->binding={&next->jitter,FC4ReadNativeUploadCandidate,next.get(),Host::policy};

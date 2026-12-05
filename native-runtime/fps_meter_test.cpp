@@ -25,4 +25,14 @@ int main(){
     if(m.tick(1800,0)||m.fps()!=0)return 15;
     constexpr std::int64_t large=0x7fffffffffffffffll;
     if(m.tick(1,large)||m.tick(2,large)||m.fps()!=0)return 16;
+    fc4native::ComposeFrameClock clock;float delta=-1;
+    if(clock.tick(1,1000,1000)||clock.read(1,delta)||delta!=-1)return 17;
+    if(!clock.tick(2,1016,1000)||!clock.read(2,delta)||delta!=16||clock.read(1,delta))return 18;
+    if(clock.tick(4,1032,1000)||clock.read(4,delta))return 19;
+    if(!clock.tick(5,1040,1000)||!clock.read(5,delta)||delta!=8)return 20;
+    if(clock.tick(5,1041,1000)||clock.read(5,delta))return 21;
+    if(clock.tick(6,1050,1000)||clock.tick(7,12000,1000)||clock.read(7,delta))return 22;
+    if(clock.tick(8,12001,2000)||clock.read(8,delta))return 23;
+    if(!clock.tick(9,12021,2000)||!clock.read(9,delta)||delta!=10)return 24;
+    clock.reset();if(clock.read(9,delta)||clock.tick(10,12022,2000))return 25;
 }
