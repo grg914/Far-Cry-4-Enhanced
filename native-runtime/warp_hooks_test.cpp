@@ -280,6 +280,20 @@ int main(){
     if(classified.role!=Role::scene||classified.motion.Get()!=expectedMotion.Get()||classified.lateColorOnly())return 91;
     ctx->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
     if(pass().role!=Role::ambiguous)return 92;
+    // Both old and shared routes must use the same actual blend policy.
+    auto sharedBlendDesc=blendDesc;sharedBlendDesc.IndependentBlendEnable=FALSE;
+    sharedBlendDesc.RenderTarget[0].RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED|D3D11_COLOR_WRITE_ENABLE_GREEN;
+    ComPtr<ID3D11BlendState> sharedBlend;
+    if(FAILED(device->CreateBlendState(&sharedBlendDesc,sharedBlend.GetAddressOf())))return 114;
+    ctx->OMSetBlendState(sharedBlend.Get(),nullptr,0xffffffffu);
+    if(pass().motion.Get()!=expectedMotion.Get()||!fc4native::motionRgOverwriteState(ctx.Get(),4))return 115;
+    ctx->OMSetBlendState(sharedBlend.Get(),nullptr,0u);
+    if(pass().role!=Role::ambiguous||fc4native::motionRgOverwriteState(ctx.Get(),4))return 116;
+    sharedBlendDesc.RenderTarget[0].RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED;
+    ComPtr<ID3D11BlendState> sharedPartial;
+    if(FAILED(device->CreateBlendState(&sharedBlendDesc,sharedPartial.GetAddressOf())))return 117;
+    ctx->OMSetBlendState(sharedPartial.Get(),nullptr,0xffffffffu);
+    if(pass().role!=Role::ambiguous||fc4native::motionRgOverwriteState(ctx.Get(),4))return 118;
     auto maskDesc=blendDesc;maskDesc.RenderTarget[4].RenderTargetWriteMask=0;
     ComPtr<ID3D11BlendState> maskedMrt;
     if(FAILED(device->CreateBlendState(&maskDesc,maskedMrt.GetAddressOf())))return 107;

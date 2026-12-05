@@ -34,24 +34,30 @@ inline bool archivedMotionPair(const FC4NativeGeometryDraw& info) noexcept {
 }
 // Single-sample RG targets must receive both components without blending
 // or logic operations. Reuse the same contract for MRT4 and native copies.
-inline bool motionRgOverwriteState(ID3D11DeviceContext* c,UINT slot) noexcept {
+// Use a single synchronous OM blend snapshot when the caller already
+// obtained it for this draw. No mutable state is cached across draws.
+inline bool motionRgOverwriteSnapshot(ID3D11BlendState* blend,const D3D11_BLEND_DESC& bd,UINT mask,UINT slot) noexcept {
     using Microsoft::WRL::ComPtr;
-    if(!c||slot>=D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT)return false;
-    ComPtr<ID3D11BlendState> blend;FLOAT factors[4]{};UINT mask{};
-    c->OMGetBlendState(blend.GetAddressOf(),factors,&mask);
-    if(!(mask&1))return false;
+    if(slot>=D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT||!(mask&1))return false;
     if(blend){
-        D3D11_BLEND_DESC bd{};blend->GetDesc(&bd);
         const auto& b=bd.RenderTarget[bd.IndependentBlendEnable?slot:0];
         constexpr UINT rg=D3D11_COLOR_WRITE_ENABLE_RED|D3D11_COLOR_WRITE_ENABLE_GREEN;
         if(bd.AlphaToCoverageEnable||b.BlendEnable||(b.RenderTargetWriteMask&rg)!=rg)return false;
         ComPtr<ID3D11BlendState1> extended;
-        if(SUCCEEDED(blend.As(&extended))){
+        if(SUCCEEDED(blend->QueryInterface(IID_PPV_ARGS(extended.GetAddressOf())))){
             D3D11_BLEND_DESC1 ex{};extended->GetDesc1(&ex);
             if(ex.RenderTarget[ex.IndependentBlendEnable?slot:0].LogicOpEnable)return false;
         }
     }
     return true;
+}
+inline bool motionRgOverwriteState(ID3D11DeviceContext* c,UINT slot) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||slot>=D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT)return false;
+    ComPtr<ID3D11BlendState> blend;UINT mask{};
+    c->OMGetBlendState(blend.GetAddressOf(),nullptr,&mask);
+    D3D11_BLEND_DESC bd{};if(blend)blend->GetDesc(&bd);
+    return motionRgOverwriteSnapshot(blend.Get(),bd,mask,slot);
 }
 // Private temporal fullscreen outputs: exact RT0, no other RTV, DSV or
 // OM UAV. This attests only bound output state, not actual pixel coverage.
@@ -76,12 +82,10 @@ inline bool nativeMotionOutputState(ID3D11DeviceContext* c) noexcept {
 }
 // Verify actual MRT4 binding and ordinary RG overwrite state. The caller
 // still owns exact shader field-use, whole-frame coverage and semantics.
-inline Microsoft::WRL::ComPtr<IUnknown> motionTargetIdentity(ID3D11DeviceContext* c,ID3D11RenderTargetView* view,UINT width,UINT height) noexcept {
+inline Microsoft::WRL::ComPtr<IUnknown> motionTargetResourceIdentity(ID3D11RenderTargetView* view,const D3D11_RENDER_TARGET_VIEW_DESC& vd,UINT width,UINT height) noexcept {
     using Microsoft::WRL::ComPtr;
-    if(!c||!view||!width||!height)return {};
-    D3D11_RENDER_TARGET_VIEW_DESC vd{};view->GetDesc(&vd);
-    if(vd.Format!=DXGI_FORMAT_R16G16_FLOAT||vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return {};
-    if(!motionRgOverwriteState(c,4))return {};
+    if(!view||!width||!height||vd.Format!=DXGI_FORMAT_R16G16_FLOAT||
+       vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return {};
     ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
     ComPtr<ID3D11Texture2D> tex;
     if(!r||FAILED(r.As(&tex)))return {};
@@ -93,6 +97,13 @@ inline Microsoft::WRL::ComPtr<IUnknown> motionTargetIdentity(ID3D11DeviceContext
     ComPtr<IUnknown> id;
     if(FAILED(tex.As(&dx))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)||FAILED(tex.As(&id)))return {};
     return id;
+}
+inline Microsoft::WRL::ComPtr<IUnknown> motionTargetIdentity(ID3D11DeviceContext* c,ID3D11RenderTargetView* view,UINT width,UINT height) noexcept {
+    if(!c||!view||!width||!height)return {};
+    D3D11_RENDER_TARGET_VIEW_DESC vd{};view->GetDesc(&vd);
+    if(vd.Format!=DXGI_FORMAT_R16G16_FLOAT||vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice||
+       !motionRgOverwriteState(c,4))return {};
+    return motionTargetResourceIdentity(view,vd,width,height);
 }
 inline Microsoft::WRL::ComPtr<IUnknown> archivedMotionTarget(const FC4NativeGeometryDraw& info) noexcept {
     using Microsoft::WRL::ComPtr;
@@ -235,13 +246,16 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     ViewportPassState result{};
     for(UINT i=0;i<rt.size();++i)if(rt[i]){
         D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
-        if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||v.Texture2D.MipSlice||!full(rt[i].Get()))return {};
-        if(!pixel||(blend&&!blendDesc.RenderTarget[blendDesc.IndependentBlendEnable?i:0].RenderTargetWriteMask))continue;
-        ++result.colorCount;
-        if(i==4){
-            result.motion=motionTargetIdentity(c,rt[i].Get(),width,height);
+        if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||v.Texture2D.MipSlice)return {};
+        const bool writes=pixel&&(!blend||blendDesc.RenderTarget[blendDesc.IndependentBlendEnable?i:0].RenderTargetWriteMask);
+        if(i==4&&writes){
+            // The motion resource predicate already includes every full()
+            // extent/sample check. Reuse the current view and blend snapshots.
+            if(!motionRgOverwriteSnapshot(blend.Get(),blendDesc,sampleMask,4))return {};
+            result.motion=motionTargetResourceIdentity(rt[i].Get(),v,width,height);
             if(!result.motion)return {};
-        }
+        }else if(!full(rt[i].Get()))return {};
+        if(writes)++result.colorCount;
     }
     D3D11_DEPTH_STENCIL_DESC ds{};ds.DepthEnable=TRUE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;ds.DepthFunc=D3D11_COMPARISON_LESS;
     ComPtr<ID3D11DepthStencilState> state;UINT ref{};c->OMGetDepthStencilState(state.GetAddressOf(),&ref);
