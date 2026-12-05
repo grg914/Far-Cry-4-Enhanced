@@ -96,6 +96,7 @@ Invoke-Checked cmake @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x6
     "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
     "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
 Invoke-Checked cmake @('--build',$build,'--config','Release','--target','FC4PrivateNgxProxy','--parallel','4')
+if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
 $payload = Ordinary-Directory (Join-Path $build 'proxy\Release')
 $files = @()
 foreach ($name in @('d3d11.dll','FC4Enhanced.dll','FC4D3D11Bridge.dll')) {

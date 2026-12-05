@@ -1,7 +1,8 @@
 import tempfile
+import json
 import unittest
 from pathlib import Path
-from private_ngx_trial import NAMES, RECEIPT, install, uninstall
+from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall
 
 class PrivateTrialTest(unittest.TestCase):
     def setUp(self):
@@ -16,6 +17,26 @@ class PrivateTrialTest(unittest.TestCase):
 
     def check(self, folder):
         return {"static_checks_pass": True}
+
+    def test_build_receipt(self):
+        head = 'a'*40
+        receipt = self.payload/'private-build-receipt.json'
+        r = {'schema':1, 'scope':'private compilation only', 'source_commit':head,
+             'minhook_commit':MINHOOK_PIN, 'streamline_headers_commit':STREAMLINE_PIN,
+             'configuration':'Release x64','compiled':True,'game_verified':False,'deployable':False,
+             'files':[{'name':n,'bytes':(self.payload/n).stat().st_size,'sha256':digest(self.payload/n)} for n in NAMES]}
+        receipt.write_text(json.dumps(r),encoding='utf-8-sig')
+        expected = load_build_receipt(self.payload,self.payload,head)
+        self.assertEqual(set(expected),set(NAMES))
+        with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,'b'*40)
+        (self.payload/NAMES[0]).write_bytes(b'changed')
+        with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head)
+        with self.assertRaises(ValueError):install(self.folder,self.payload,self.check,expected_hashes=expected)
+        self.assertEqual(list(self.folder.iterdir()),[])
+        (self.payload/NAMES[0]).write_bytes(NAMES[0].encode())
+        r['files'][1]=r['files'][0]
+        receipt.write_text(json.dumps(r),encoding='utf-8')
+        with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head)
 
     def test_roundtrip(self):
         install(self.folder,self.payload,self.check)

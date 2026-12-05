@@ -6,6 +6,16 @@
 #include <atomic>
 #include <utility>
 namespace fc4native {
+// A successful canonical device mismatch proves an alternate Present cannot
+// be a boundary of this D3D11 context. Unknown identities remain conservative.
+inline bool independentPresentDevice(IDXGISwapChain* chain,ID3D11Device* expected) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!chain||!expected)return false;
+    ComPtr<ID3D11Device> device;ComPtr<IUnknown> actual,wanted;
+    return SUCCEEDED(chain->GetDevice(IID_PPV_ARGS(device.GetAddressOf())))&&device&&
+        SUCCEEDED(device.As(&actual))&&SUCCEEDED(expected->QueryInterface(IID_PPV_ARGS(wanted.GetAddressOf())))&&
+        actual&&wanted&&actual.Get()!=wanted.Get();
+}
 // A private activation attempt is consumed before invoking SDK code, even
 // on failure. Selection/ownership and GPU quiescence are separate gates.
 class NativePublicationActivationOnce {

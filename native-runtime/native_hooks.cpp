@@ -1002,7 +1002,15 @@ bool spatialDraw(ID3D11DeviceContext* c,UINT n) noexcept {
 bool uploadOwner(ID3D11DeviceContext* c) noexcept {
     return c==context.Get()&&captureThread()&&!contextConflict.load();
 }
+// Check actual immediate-context writes before forwarding, even when no
+// watched resource matches. Do not touch render-owned state on a foreign
+// thread. Deferred/other contexts retain existing resource invalidation.
+void checkNativeWriteOwner(ID3D11DeviceContext* c) noexcept {
+    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!captureThread()&&
+       (liveDlaaActive.load()||geometryActive.load()))(void)onOwner(c);
+}
 HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT sub,D3D11_MAP type,UINT flags,D3D11_MAPPED_SUBRESOURCE* mapped) noexcept {
+    checkNativeWriteOwner(c);
     UploadScope scope;
     const auto hr=origMap(c,r,sub,type,flags,mapped);
     if(scope.outer&&active.load()){
@@ -1023,6 +1031,7 @@ HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT 
     return hr;
 }
 void STDMETHODCALLTYPE hookUnmap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT sub) noexcept {
+    checkNativeWriteOwner(c);
     UploadScope scope;
     const bool observe=scope.outer&&active.load();
     if(observe){cameraCapture.uploadBeforeUnmap(r,sub,uploadOwner(c));
@@ -1043,16 +1052,19 @@ void publishNativeUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,con
     motionUpload112.update(dst,sub,box,data,own);motionUpload128.update(dst,sub,box,data,own);
 }
 void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box) noexcept {
+    checkNativeWriteOwner(c);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
     origCopyRegion(c,dst,sub,x,y,z,src,srcSub,box);
 }
 void STDMETHODCALLTYPE hookCopyResource(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Resource* src) noexcept {
+    checkNativeWriteOwner(c);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
     origCopyResource(c,dst,src);
 }
 void STDMETHODCALLTYPE hookUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice) noexcept {
+    checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
@@ -1060,6 +1072,7 @@ void STDMETHODCALLTYPE hookUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UIN
     if(scope.outer&&active.load()&&nativeUploadEnabled)publishNativeUpdate(c,dst,sub,box,data);
 }
 void STDMETHODCALLTYPE hookCopyRegion1(ID3D11DeviceContext1* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box,UINT flags) noexcept {
+    checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
@@ -1067,6 +1080,7 @@ void STDMETHODCALLTYPE hookCopyRegion1(ID3D11DeviceContext1* c,ID3D11Resource* d
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
 }
 void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice,UINT flags) noexcept {
+    checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
@@ -1079,6 +1093,7 @@ void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,U
     }
 }
 void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resource* dst) noexcept {
+    checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
@@ -1086,6 +1101,7 @@ void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resourc
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
 }
 void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* list,BOOL restore) noexcept {
+    checkNativeWriteOwner(c);
     if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
     if(geometryActive.load()&&captureThread()&&c==context.Get()&&combinedGeometry)geometryFrame.reject();
     origExecute(c,list,restore);
@@ -1094,6 +1110,7 @@ void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* lis
 // Resource-altering calls retain the original D3D11 behavior. Treat
 // every observed destination as opaque until another candidate draw.
 void opaqueViewWrite(ID3D11DeviceContext* c,ID3D11View* view) noexcept {
+    checkNativeWriteOwner(c);
     if(!view||!active.load()||!nativeUploadEnabled||overlayInternal)return;
     ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
     invalidateNativeUpload(r.Get());
@@ -1125,6 +1142,7 @@ void STDMETHODCALLTYPE hookDispatchIndirect(ID3D11DeviceContext* c,ID3D11Buffer*
     origDispatchIndirect(c,args,offset);
 }
 void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT ds,ID3D11Resource* src,UINT ss,DXGI_FORMAT fmt) noexcept {
+    checkNativeWriteOwner(c);
     if(active.load()&&nativeUploadEnabled&&!overlayInternal){
         invalidateNativeUpload(dst);
         if(onOwner(c)&&sceneWriterActive())recordSceneResource(dst);
@@ -1406,14 +1424,17 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             }
         }
     }
-    // Invalidate any unpublished temporal snapshots before every render-
-    // owner Present, including failed/special/alternate-chain boundaries.
-    if(nativeUploadEnabled&&active.load()){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
-    if(liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
+    // Do not expire this context's inputs on an independently identified
+    // alternate device after selection. Same-device and unknown alternates,
+    // special/failed Presents remain conservative boundaries.
+    const bool independent=(liveDlaaActive.load()||geometryActive.load())&&captureChain()&&
+        chain!=captureChain()&&fc4native::independentPresentDevice(chain,device.Get());
+    if(!independent&&nativeUploadEnabled&&active.load()){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
+    if(!independent&&liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
     const auto hr=origPresent(chain,interval,flags);
     if((hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_RESET)&&privateResizeGuard.suspend(chain))
         OutputDebugStringA("fc4_ngx_trial_suspended_device_lost");
-    if(geometryActive.load()&&captureThread()){
+    if(!independent&&geometryActive.load()&&captureThread()){
         geometryFrame.reset();sceneWriters.reset();
         FC4TargetInfo extent{};
         geometryReady=false;
@@ -1427,7 +1448,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         }
         if(geometryInterval==UINT64(-1)){geometryFault=true;geometryReady=false;}else ++geometryInterval;
     }
-    if(liveDlaaActive.load()&&captureThread()){
+    if(!independent&&liveDlaaActive.load()&&captureThread()){
         livePublication.present(eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
         if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink)
             privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");

@@ -23,12 +23,55 @@ CONFLICTS = {n.casefold() for n in NAMES} | {
     "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll"
 }
 SDK_BLOB = "23c4672e4a31ef303e8f98ff4f0d146bd1718ccf"
+MINHOOK_PIN = "c3fcafdc10146beb5919319d0683e44e3c30d537"
+STREAMLINE_PIN = "625db07d4bca5abc67d781c42af7e7fb0761f1b6"
 
 def digest(path):
     info = regular(path)
     if not 0 < info.st_size <= 256 * 1024 * 1024:
         raise ValueError("invalid file size: " + path.name)
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    h = hashlib.sha256()
+    with path.open('rb') as src:
+        for chunk in iter(lambda: src.read(1024*1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+def load_build_receipt(build, payload, expected_commit):
+    p = build/'private-build-receipt.json'
+    if regular(p).st_size > 8192:
+        raise ValueError('invalid private build receipt size')
+    r = json.loads(p.read_text(encoding='utf-8-sig'))  # PowerShell 5.1 BOM
+    if (not isinstance(r, dict) or r.get('schema') != 1 or
+        r.get('scope') != 'private compilation only' or
+        not re.fullmatch(r'[0-9a-f]{40}', expected_commit) or r.get('source_commit') != expected_commit or
+        r.get('minhook_commit') != MINHOOK_PIN or r.get('streamline_headers_commit') != STREAMLINE_PIN or
+        r.get('configuration') != 'Release x64' or r.get('compiled') is not True or
+        r.get('game_verified') is not False or r.get('deployable') is not False):
+        raise ValueError('private build receipt does not match current source/pins; build a fresh private kit')
+    rows = r.get('files')
+    if not isinstance(rows, list) or len(rows) != len(NAMES):
+        raise ValueError('invalid private build file list')
+    hashes = {}
+    for row in rows:
+        if not isinstance(row, dict): raise ValueError('invalid private build row')
+        n, size, sha = row.get('name'), row.get('bytes'), row.get('sha256')
+        if (not isinstance(n, str) or n not in NAMES or n in hashes or
+            type(size) is not int or not 0 < size <= 256*1024*1024 or
+            not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{64}', sha)):
+            raise ValueError('invalid private build file identity')
+        if regular(payload/n).st_size != size or digest(payload/n) != sha:
+            raise ValueError('private build receipt mismatch: '+n)
+        hashes[n] = sha
+    return hashes
+
+def current_source_commit():
+    root = Path(__file__).resolve().parent.parent
+    def git(*args):
+        return subprocess.run(['git','-C',str(root),*args],capture_output=True,text=True,check=True,timeout=30).stdout.strip()
+    head = git('rev-parse','HEAD')
+    if git('status','--porcelain','--untracked-files=no'):
+        raise ValueError('tracked source modified; use a clean checkout')
+    return head
 
 def uninstall(folder):
     p = folder / RECEIPT
@@ -57,12 +100,14 @@ def uninstall(folder):
         p.unlink()
     return {"removed": removed, "retained": retained}
 
-def install(folder, payload, check=inventory):
+def install(folder, payload, check=inventory, *, expected_hashes=None):
     if matching_names(folder) & CONFLICTS:
         raise ValueError("existing proxy, mod or receipt; nothing overwritten")
     if not check(folder)["static_checks_pass"]:
         raise ValueError("exact game-build or static import check failed")
     hashes = {n: digest(payload/n) for n in NAMES}
+    if expected_hashes is not None and hashes != expected_hashes:
+        raise ValueError('private DLL set changed since build verification')
     exclusive_write(folder/RECEIPT, json.dumps({
         "schema": 1, "private_trial": True, "files": hashes
     }, indent=2).encode())
@@ -109,6 +154,7 @@ def trial_env(runtime, data, guid, trace):
 def run(folder, build, project):
     require_closed()
     payload = directory(build/"proxy/Release")
+    hashes = load_build_receipt(build,payload,current_source_commit())
     runtime = sdk_runtime(build)
     if folder == build or folder in build.parents or build in folder.parents:
         raise ValueError("private build must be outside game folder")
@@ -127,7 +173,7 @@ def run(folder, build, project):
     if input("Game and launcher closed, AA Off already set, authorized SDK use, proceed? [y/N] ").strip().lower() != "y":
         return
     require_closed()
-    hashes = install(folder,payload)
+    hashes = install(folder,payload,expected_hashes=hashes)
     print("Private trial installed. Recovery: rerun with uninstall and the same game folder.",flush=True)
     try:
         for name, expected in REQUIRED.items():

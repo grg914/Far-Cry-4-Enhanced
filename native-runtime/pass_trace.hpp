@@ -54,11 +54,20 @@ private:
     struct Entry {Microsoft::WRL::ComPtr<ID3D11VertexShader> shader;Identity identity;};
     std::array<Entry,4096> entries_{};
     std::mutex mutex_;
+    // Open addressing, no deletion until quiescent reset. Retained COM
+    // objects prevent pointer reuse. Mix aligned pointer bits before lookup.
+    static size_t bucket(ID3D11VertexShader* shader) noexcept {
+        auto x=reinterpret_cast<std::uintptr_t>(shader)>>4;
+        x^=x>>12;x^=x>>24;
+        return static_cast<size_t>(x)&4095u;
+    }
 public:
     void add(ID3D11VertexShader* shader,const std::array<char,65>& sha,const void* bytes=nullptr,SIZE_T size=0) noexcept {
         if(!shader||!sha[0])return;
         std::lock_guard<std::mutex> lock(mutex_);
-        for(auto& e:entries_){
+        const auto start=bucket(shader);
+        for(size_t i=0;i<entries_.size();++i){
+            auto& e=entries_[(start+i)&(entries_.size()-1)];
             if(e.shader.Get()==shader)return;
             if(!e.shader){e.shader=shader;e.identity.sha=sha;e.identity.viewportIndex=reflectViewportIndexOutput(bytes,size,&e.identity.positionOnly);return;}
         }
@@ -66,7 +75,8 @@ public:
     Identity lookup(ID3D11VertexShader* shader) noexcept {
         if(!shader)return {};
         std::lock_guard<std::mutex> lock(mutex_);
-        for(const auto& e:entries_){if(!e.shader)break;if(e.shader.Get()==shader)return e.identity;}
+        const auto start=bucket(shader);
+        for(size_t i=0;i<entries_.size();++i){const auto& e=entries_[(start+i)&(entries_.size()-1)];if(!e.shader)break;if(e.shader.Get()==shader)return e.identity;}
         return {};
     }
     // Same exact archived shader signature and runtime stage checks.

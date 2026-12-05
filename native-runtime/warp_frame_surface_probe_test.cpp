@@ -369,6 +369,11 @@ int run(){
     ComPtr<IDXGISwapChain> a,b;desc.OutputWindow=windowA;
     if(FAILED(factory->CreateSwapChain(d.Get(),&desc,a.GetAddressOf())))return 63;
     desc.OutputWindow=windowB;if(FAILED(factory->CreateSwapChain(d.Get(),&desc,b.GetAddressOf())))return 64;
+    ComPtr<ID3D11Device> unrelated;
+    if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,unrelated.GetAddressOf(),nullptr,nullptr)))return 80;
+    if(fc4native::independentPresentDevice(a.Get(),d.Get())||fc4native::independentPresentDevice(b.Get(),d.Get())||
+       fc4native::independentPresentDevice(nullptr,d.Get())||fc4native::independentPresentDevice(a.Get(),nullptr)||
+       !fc4native::independentPresentDevice(a.Get(),unrelated.Get()))return 81;
     ComPtr<ID3D11Texture2D> bb;ComPtr<ID3D11RenderTargetView> br;
     if(FAILED(b->GetBuffer(0,IID_PPV_ARGS(bb.GetAddressOf())))||FAILED(d->CreateRenderTargetView(bb.Get(),nullptr,br.GetAddressOf())))return 65;
     {
