@@ -670,6 +670,14 @@ public:
     void opaqueDepthWrite(ID3D11Resource* r) noexcept {
         if(!rejected_&&matchesDepth(r))reject();
     }
+    // Only a positively validated native conversion candidate may consume
+    // the seal. Absent and auxiliary candidates leave the frame untouched.
+    bool sealCandidate(const FC4NativeCombinedGeometry& c,UINT64 interval,IUnknown* candidate) noexcept {
+        if(!candidate||candidate!=depth_.Get())return false;
+        Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+        if(FAILED(candidate->QueryInterface(IID_PPV_ARGS(resource.GetAddressOf())))||!resource)return false;
+        return seal(c,interval,resource.Get());
+    }
     bool seal(const FC4NativeCombinedGeometry& c,UINT64 interval,ID3D11Resource* r) noexcept {
         Microsoft::WRL::ComPtr<IUnknown> identity;
         const auto count=unjittered_?nativeWitnesses_:submitted_;

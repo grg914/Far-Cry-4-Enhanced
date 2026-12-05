@@ -107,6 +107,15 @@ int main(){
     frame.viewportPreflightRefused(view.Get(),E_INVALIDARG,true);
     if(!frame.rejected()||frame.coverageMiss())return 145;
     frame.reset();
+    if(!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get()))return 150;
+    frame.submitted(true,true);frame.submitted(true,true);
+    ComPtr<IUnknown> depthCandidate,otherCandidate;
+    if(FAILED(depth.As(&depthCandidate))||FAILED(other.As(&otherCandidate)))return 151;
+    if(frame.sealCandidate(viewportCombined,7,nullptr)||frame.sealCandidate(viewportCombined,7,otherCandidate.Get())||
+       frame.ready()||frame.rejected())return 152;
+    if(!frame.sealCandidate(viewportCombined,7,depthCandidate.Get())||!frame.coverageReady())return 153;
+    if(frame.sealCandidate(viewportCombined,7,depthCandidate.Get())||!frame.rejected())return 154;
+    frame.reset();
     viewportCombined.unjitteredEvaluationOnly=TRUE;
     if(frame.begin(viewportCombined,7,128,72)||!frame.rejected())return 101;
     frame.reset();if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 35;

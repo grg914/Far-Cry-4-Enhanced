@@ -297,6 +297,17 @@ int run(){
     P rawRoute;
     if(rawRoute.armLive(c.Get(),128,72,rawCb,nullptr,nullptr,true)!=E_INVALIDARG)return 75;
     if(rawRoute.armLive(c.Get(),128,72,rawCb,LiveCheck::matrix,LiveCheck::camera,true,readCamera,readMotion)!=S_OK)return 76;
+    // Validate the actual dispatch contract before handing its canonical
+    // depth identity to the geometry seal. No GPU dispatch is required.
+    c->ClearState();c->CSSetShaderResources(0,1,&dep);
+    if(rawRoute.nativeDepthCandidate(c.Get(),8,5,1))return 221;
+    c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+    ComPtr<IUnknown> canonicalDepth;
+    if(FAILED(input.t.As(&canonicalDepth)))return 222;
+    if(rawRoute.nativeDepthCandidate(c.Get(),7,5,1)||rawRoute.nativeDepthCandidate(c.Get(),8,5,2)||
+       rawRoute.nativeDepthCandidate(c.Get(),8,5,1).Get()!=canonicalDepth.Get()||
+       rawRoute.liveStage()!=0||rawCheck.capture)return 223;
+    c->ClearState();
     auto rawEarly=[&](UINT64 base,ID3D11Resource* opaqueWrite=nullptr,ID3D11BlendState* blend=nullptr){
         c->ClearState();
         D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);

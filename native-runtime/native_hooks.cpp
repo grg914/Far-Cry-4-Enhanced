@@ -691,19 +691,22 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
                 digest=computeEntries[i].digest;break;
             }}
         const std::string_view key(digest.data(),64);
+        // Validate the complete typed conversion candidate before consuming
+        // the geometry seal. A matching CS t0 resource alone is insufficient:
+        // wrong groups, predication or an invalid UAV must not seal this frame.
+        ComPtr<IUnknown> candidate;
+        if(key==fc4native::FrameSurfaceProbe::depthShader&&(learnDepth||(wantsDepth&&combinedGeometry)))
+            candidate=liveDlaaRoute.nativeDepthCandidate(c,x,y,z);
         if(learnDepth&&key==fc4native::FrameSurfaceProbe::depthShader){
-            auto candidate=liveDlaaRoute.nativeDepthCandidate(c,x,y,z);
             trialHit(TS::depth_shader);if(candidate)trialHit(TS::depth_candidate);
             mainDepthSelection.depth(candidate.Get(),commandOrdinal);
         }
         bool allow=wantsDepth;
         if(allow&&combinedGeometry&&key==fc4native::FrameSurfaceProbe::depthShader){
-            ComPtr<ID3D11ShaderResourceView> depth;c->CSGetShaderResources(0,1,depth.GetAddressOf());
-            ComPtr<ID3D11Resource> resource;if(depth)depth->GetResource(resource.GetAddressOf());
             const bool shared=combinedCallbacks.viewportTrial||combinedCallbacks.unjitteredEvaluationOnly;
-            allow=geometryReady&&!geometryFault&&geometryFrame.matchesDepth(resource.Get())&&
-                (!shared||liveDlaaRoute.matchesLiveCameraDepth(resource.Get(),commandOrdinal))&&
-                geometryFrame.seal(combinedCallbacks,geometryInterval,resource.Get());
+            allow=geometryReady&&!geometryFault&&candidate&&
+                (!shared||liveDlaaRoute.matchesLiveCameraDepthIdentity(candidate.Get(),commandOrdinal))&&
+                geometryFrame.sealCandidate(combinedCallbacks,geometryInterval,candidate.Get());
             if(publicationActivationSink)trialHit(allow?TS::seal_ok:TS::seal_rejected);
             if(allow&&publicationActivationSink){
                 if(combinedCallbacks.unjitteredEvaluationOnly)privateTrialTrace.event(L".ngx-trial.log",5,"native_unjittered_input_sealed");
