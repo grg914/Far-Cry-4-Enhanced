@@ -41,10 +41,11 @@ int main(){
     D3D11_TEXTURE2D_DESC depthDesc{};depthDesc.Width=128;depthDesc.Height=72;
     depthDesc.MipLevels=depthDesc.ArraySize=depthDesc.SampleDesc.Count=1;
     depthDesc.Format=DXGI_FORMAT_D32_FLOAT;depthDesc.BindFlags=D3D11_BIND_DEPTH_STENCIL;
-    ComPtr<ID3D11Texture2D> depth,other;ComPtr<ID3D11DepthStencilView> view;
+    ComPtr<ID3D11Texture2D> depth,other;ComPtr<ID3D11DepthStencilView> view,otherView;
     if(FAILED(device->CreateTexture2D(&depthDesc,nullptr,depth.GetAddressOf()))||
        FAILED(device->CreateTexture2D(&depthDesc,nullptr,other.GetAddressOf()))||
-       FAILED(device->CreateDepthStencilView(depth.Get(),nullptr,view.GetAddressOf())))return 25;
+       FAILED(device->CreateDepthStencilView(depth.Get(),nullptr,view.GetAddressOf()))||
+       FAILED(device->CreateDepthStencilView(other.Get(),nullptr,otherView.GetAddressOf())))return 25;
     mode=1;
     if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 26;
     frame.submitted(true,true);frame.submitted(true,true);
@@ -54,6 +55,18 @@ int main(){
     frame.submitted(true,true);frame.submitted(true,true);
     if(!frame.seal(combined,7,depth.Get())||!frame.ready())return 29;
     if(frame.admit(view.Get())||frame.ready())return 30;
+    frame.reset();
+    frame.uncovered(view.Get()); // unrecognized draw precedes first approved draw
+    if(frame.rejected()||!frame.begin(combined,7,128,72)||frame.admit(view.Get())||!frame.rejected())return 31;
+    frame.reset();frame.uncovered(otherView.Get());frame.uncovered(otherView.Get());
+    if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 32;
+    frame.submitted(true,true);frame.submitted(true,true);
+    if(!frame.seal(combined,7,depth.Get())||!frame.ready())return 33;
+    frame.uncovered(view.Get()); // late unrecognized draw invalidates the seal
+    if(frame.ready()||!frame.rejected())return 34;
+    frame.reset();if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 35;
+    frame.uncovered(view.Get());
+    if(!frame.rejected()||frame.seal(combined,7,depth.Get()))return 36;
     if(!FC4Start(device.Get(),ctx.Get(),report))return 2;
     if(FC4SetNativeGeometryRoute(nullptr,&cb)!=E_INVALIDARG)return 21;
     ComPtr<ID3DBlob> code;ComPtr<ID3D11PixelShader> ps;

@@ -45,6 +45,9 @@ using Instanced = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT,
 using IndexedInstanced = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT,INT,UINT);
 Create origCreate{}; Bind origBind{}; Draw origDraw{}; Indexed origIndexed{};
 Instanced origInstanced{};IndexedInstanced origIndexedInstanced{};
+using AutoDraw=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
+using IndirectDraw=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Buffer*,UINT);
+AutoDraw origDrawAuto{};IndirectDraw origIndexedIndirect{},origIndirect{};
 using CreateCompute = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3D11ClassLinkage*,ID3D11ComputeShader**);
 using Dispatch = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT);
 CreateCompute origCompute{};Dispatch origDispatch{};
@@ -103,7 +106,7 @@ bool captureThread() noexcept {
 IDXGISwapChain* captureChain() noexcept {
     return discoverRender.load()?selectedChain.load():publishedChain.load();
 }
-std::array<void*,baseHookCount+9> targets{}; unsigned installed{};
+std::array<void*,baseHookCount+12> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
@@ -1015,30 +1018,35 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     overlayInternal=false;
     return submitted;
 }
-template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind kind,UINT elements,UINT instances,Draw&& original) noexcept {
-    if(!geometryActive.load()||!active.load()||overlayInternal||!captureThread()||
-       contextConflict.load()||c!=context.Get()||captureChain()!=geometryChain||
-       !geometryReady||geometryFault||!elements||!instances||
-       (combinedGeometry&&(!livePublication.ready()||geometryFrame.rejected())))return false;
-    // The wider reflected class is only an admission candidate. The host
-    // must separately approve exact VS/PS identities and their field use.
-    char vertexSha[65]{};
-    const auto vertexClass=cameraCapture.geometryCandidate(c,vertexSha);
-    if(!vertexClass)return false;
-    auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.reject();return false;};
-    ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
-    ComPtr<ID3D11Buffer> vb,pb;ComPtr<ID3D11DepthStencilView> depth;
-    c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-    c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
+bool sceneGeometryDepth(ID3D11DeviceContext* c,ComPtr<ID3D11DepthStencilView>& depth) noexcept {
     c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
-    // Ignore shadow/off-size depth passes before starting the scene epoch.
     if(!depth)return false;
     D3D11_DEPTH_STENCIL_VIEW_DESC dv{};depth->GetDesc(&dv);
     if(dv.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||dv.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||dv.Texture2D.MipSlice)return false;
     ComPtr<ID3D11Resource> dr;depth->GetResource(dr.GetAddressOf());ComPtr<ID3D11Texture2D> dt;
     if(!dr||FAILED(dr.As(&dt)))return false;
     D3D11_TEXTURE2D_DESC dd{};dt->GetDesc(&dd);
-    if(dd.Width!=geometryWidth||dd.Height!=geometryHeight||dd.SampleDesc.Count!=1||dd.SampleDesc.Quality||dd.ArraySize!=1||dd.MipLevels!=1)return false;
+    return dd.Width==geometryWidth&&dd.Height==geometryHeight&&dd.SampleDesc.Count==1&&
+        !dd.SampleDesc.Quality&&dd.ArraySize==1&&dd.MipLevels==1;
+}
+template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind kind,UINT elements,UINT instances,Draw&& original) noexcept {
+    if(!geometryActive.load()||!active.load()||overlayInternal||!captureThread()||
+       contextConflict.load()||c!=context.Get()||captureChain()!=geometryChain||
+       !geometryReady||geometryFault||!elements||!instances||
+       (combinedGeometry&&(!livePublication.ready()||geometryFrame.rejected())))return false;
+    // An unknown VS must not silently count as coverage. Track the actual
+    // candidate depth identity even before the first approved camera draw.
+    char vertexSha[65]{};
+    const auto vertexClass=cameraCapture.geometryCandidate(c,vertexSha);
+    if(!vertexClass&&!combinedGeometry)return false;
+    ComPtr<ID3D11DepthStencilView> depth;
+    if(!sceneGeometryDepth(c,depth))return false;
+    if(!vertexClass){geometryFrame.uncovered(depth.Get());return false;}
+    auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.reject();return false;};
+    ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11Buffer> vb,pb;
+    c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
     if(!vs||!ps||!vb||vb.Get()!=pb.Get())return miss();
     const auto psSha=pixelDigest(ps.Get());
     if(!psSha[0])return miss();
@@ -1068,6 +1076,25 @@ void STDMETHODCALLTYPE hookDrawInstanced(ID3D11DeviceContext* c,UINT n,UINT inst
 }
 void STDMETHODCALLTYPE hookDrawIndexedInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,INT base,UINT firstInstance) noexcept {
     DrawScope scope;if(scope.outer){observe(c,n,instances,FC4DrawIndexedInstanced,start,base,firstInstance);if((instances==1&&spatialDraw(c,n))||nativeGeometryDraw(c,FC4DrawIndexedInstanced,n,instances,[&]() noexcept {origIndexedInstanced(c,n,instances,start,base,firstInstance);}))return;}origIndexedInstanced(c,n,instances,start,base,firstInstance);
+}
+// GPU-generated draw counts are not mapped/read back. Forward untouched,
+// invalidate geometry if these opaque submissions target the scene depth.
+void opaqueGeometryDraw(ID3D11DeviceContext* c) noexcept {
+    if(overlayInternal||!active.load()||!geometryActive.load()||!combinedGeometry||c!=context.Get())return;
+    if(!onOwner(c))return;
+    ++commandOrdinal;
+    if(!geometryReady||geometryFault||!livePublication.ready()||geometryFrame.rejected())return;
+    ComPtr<ID3D11DepthStencilView> depth;
+    if(sceneGeometryDepth(c,depth))geometryFrame.uncovered(depth.Get());
+}
+void STDMETHODCALLTYPE hookDrawAuto(ID3D11DeviceContext* c) noexcept {
+    DrawScope scope;if(scope.outer)opaqueGeometryDraw(c);origDrawAuto(c);
+}
+void STDMETHODCALLTYPE hookIndexedIndirect(ID3D11DeviceContext* c,ID3D11Buffer* args,UINT offset) noexcept {
+    DrawScope scope;if(scope.outer)opaqueGeometryDraw(c);origIndexedIndirect(c,args,offset);
+}
+void STDMETHODCALLTYPE hookIndirect(ID3D11DeviceContext* c,ID3D11Buffer* args,UINT offset) noexcept {
+    DrawScope scope;if(scope.outer)opaqueGeometryDraw(c);origIndirect(c,args,offset);
 }
 HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** out) noexcept {
     const auto hr=origChain(f,d,desc,out);
@@ -1383,12 +1410,15 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookUnmap),reinterpret_cast<void**>(&origUnmap))!=MH_OK){cleanup();return FALSE;}++installed;
     }
     if(nativeUploadEnabled){
-        const UINT slots[]{46,47,48,58};
+        const UINT slots[]{46,47,48,58,38,39,40};
         const void* detours[]{reinterpret_cast<void*>(&hookCopyRegion),reinterpret_cast<void*>(&hookCopyResource),
-            reinterpret_cast<void*>(&hookUpdate),reinterpret_cast<void*>(&hookExecute)};
+            reinterpret_cast<void*>(&hookUpdate),reinterpret_cast<void*>(&hookExecute),
+            reinterpret_cast<void*>(&hookDrawAuto),reinterpret_cast<void*>(&hookIndexedIndirect),reinterpret_cast<void*>(&hookIndirect)};
         void** originals[]{reinterpret_cast<void**>(&origCopyRegion),reinterpret_cast<void**>(&origCopyResource),
-            reinterpret_cast<void**>(&origUpdate),reinterpret_cast<void**>(&origExecute)};
-        for(unsigned i=0;i<4;++i){
+            reinterpret_cast<void**>(&origUpdate),reinterpret_cast<void**>(&origExecute),
+            reinterpret_cast<void**>(&origDrawAuto),reinterpret_cast<void**>(&origIndexedIndirect),reinterpret_cast<void**>(&origIndirect)};
+        static_assert(std::size(slots)==std::size(detours)&&std::size(slots)==std::size(originals));
+        for(unsigned i=0;i<std::size(slots);++i){
             targets[installed]=cv[slots[i]];
             if(MH_CreateHook(targets[installed],const_cast<void*>(detours[i]),originals[i])!=MH_OK){cleanup();return FALSE;}
             ++installed;
@@ -1700,7 +1730,7 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
     // Native temporal mode adds Map/Unmap after the publication Resolve hook.
     // Reserve two slots for factory and Present; reject any unexpected state.
-    const auto expected=baseHookCount+(publicationTraceOnly?1u:0u)+((uploadCompareEnabled||nativeUploadEnabled)?2u:0u)+(nativeUploadEnabled?4u:0u);
+    const auto expected=baseHookCount+(publicationTraceOnly?1u:0u)+((uploadCompareEnabled||nativeUploadEnabled)?2u:0u)+(nativeUploadEnabled?7u:0u);
     if(!active.load()||GetCurrentThreadId()!=owner||!factory||installed!=expected||
        installed>targets.size()-2||watchedFactory)return FALSE;
     auto v=*reinterpret_cast<void***>(factory);
