@@ -1991,9 +1991,7 @@ extern "C" HRESULT WINAPI FC4ReadNativeSceneWriter(ID3D11DeviceContext* c,FC4Nat
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     const auto digest=pixelDigest(ps.Get());
     if(std::string_view(digest.data(),64)!=fc4native::FrameSurfaceProbe::composeShader)return E_INVALIDARG;
-    ComPtr<ID3D11ShaderResourceView> view;c->PSGetShaderResources(0,1,view.GetAddressOf());
-    ComPtr<ID3D11Resource> resource;if(view)view->GetResource(resource.GetAddressOf());
-    return sceneWriters.read(resource.Get(),geometryInterval,commandOrdinal,*out)?S_OK:S_FALSE;
+    return sceneWriters.readSceneInput(c,geometryWidth,geometryHeight,geometryInterval,commandOrdinal,*out)?S_OK:S_FALSE;
 }
 extern "C" HRESULT WINAPI FC4ReadNativeFrameDelta(ID3D11DeviceContext* c,UINT64 interval,float* out) noexcept {
     if(!out)return E_POINTER;

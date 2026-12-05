@@ -157,6 +157,25 @@ public:
         }
         return false;
     }
+    // Join the exact typed, base-mip scene view consumed by composition.
+    // Same-sized or differently typed views are not interchangeable.
+    bool readSceneInput(ID3D11DeviceContext* c,UINT w,UINT h,UINT64 interval,UINT64 before,
+        FC4NativeSceneWriter& out) const noexcept {
+        if(!c||!w||!h)return false;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+        c->PSGetShaderResources(0,1,view.GetAddressOf());
+        if(!view)return false;
+        D3D11_SHADER_RESOURCE_VIEW_DESC vd{};view->GetDesc(&vd);
+        if(vd.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||vd.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||
+           vd.Texture2D.MostDetailedMip||vd.Texture2D.MipLevels!=1)return false;
+        Microsoft::WRL::ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> tex;
+        if(!resource||FAILED(resource.As(&tex)))return false;
+        D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
+        if(d.Width!=w||d.Height!=h||d.MipLevels!=1||d.ArraySize!=1||d.SampleDesc.Count!=1||
+           d.SampleDesc.Quality||d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags||d.MiscFlags)return false;
+        return read(resource.Get(),interval,before,out);
+    }
 };
 class NativeGeometryFrame {
     Microsoft::WRL::ComPtr<IUnknown> depth_;

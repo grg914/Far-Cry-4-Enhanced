@@ -86,6 +86,30 @@ int main(){
     lead.ordinal=14;writers.record(scene.Get(),128,72,&lead);
     if(!writers.read(scene.Get(),7,15,found)||found.ordinal!=14)return 41;
     writers.reset();if(writers.read(scene.Get(),7,15,found))return 42;
+    // Join the actual PS t0 view, not a descriptor-compatible substitute.
+    ComPtr<ID3D11ShaderResourceView> sceneSrv,alternateSrv;
+    if(FAILED(device->CreateShaderResourceView(scene.Get(),nullptr,sceneSrv.GetAddressOf()))||
+       FAILED(device->CreateShaderResourceView(alternate.Get(),nullptr,alternateSrv.GetAddressOf())))return 63;
+    writers.record(scene.Get(),128,72,&lead);
+    auto* boundScene=sceneSrv.Get();ctx->PSSetShaderResources(0,1,&boundScene);
+    if(!writers.readSceneInput(ctx.Get(),128,72,7,15,found)||found.ordinal!=14||
+       writers.readSceneInput(ctx.Get(),127,72,7,15,found)||
+       writers.readSceneInput(ctx.Get(),128,72,8,15,found))return 64;
+    boundScene=alternateSrv.Get();ctx->PSSetShaderResources(0,1,&boundScene);
+    if(writers.readSceneInput(ctx.Get(),128,72,7,15,found))return 65;
+    auto typed=colorDesc;typed.Format=DXGI_FORMAT_R16G16B16A16_TYPELESS;
+    ComPtr<ID3D11Texture2D> typedTexture;ComPtr<ID3D11ShaderResourceView> unormView;
+    D3D11_SHADER_RESOURCE_VIEW_DESC unorm{};unorm.Format=DXGI_FORMAT_R16G16B16A16_UNORM;
+    unorm.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;unorm.Texture2D.MipLevels=1;
+    if(FAILED(device->CreateTexture2D(&typed,nullptr,typedTexture.GetAddressOf()))||
+       FAILED(device->CreateShaderResourceView(typedTexture.Get(),&unorm,unormView.GetAddressOf())))return 66;
+    writers.record(typedTexture.Get(),128,72,&lead);
+    boundScene=unormView.Get();ctx->PSSetShaderResources(0,1,&boundScene);
+    if(writers.readSceneInput(ctx.Get(),128,72,7,15,found))return 67;
+    boundScene=sceneSrv.Get();ctx->PSSetShaderResources(0,1,&boundScene);
+    writers.record(scene.Get(),128,72,nullptr);
+    if(writers.readSceneInput(ctx.Get(),128,72,7,15,found))return 68;
+    ctx->ClearState();writers.reset();
     // Real OM UAV bindings invalidate only the affected texture identity.
     // No dispatch/draw or readback is needed to exercise the ledger policy.
     auto uavDesc=colorDesc;uavDesc.BindFlags|=D3D11_BIND_UNORDERED_ACCESS;

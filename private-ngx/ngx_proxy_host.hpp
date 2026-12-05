@@ -13,7 +13,8 @@ struct PrivateNgxHostConfig {
     void* user;
     NativeDlaaProvider evidence;
     // Optional: null uses the archived PS and exact/previous-varying VS
-    // candidate policy with a same-frame incoming-motion identity join.
+    // candidate policy with a same-frame incoming-motion identity join
+    // and archived scene-writer candidate at the actual compose t0.
     // Seal/evidence still attest
     // field-use and whole-scene coverage; no automatic semantic promotion.
     // Custom S_OK only after exact shader field-use and whole-scene admission.

@@ -65,8 +65,20 @@ struct Host {
         if(FC4ReadNativeFrameDelta(c,interval,&delta)!=S_OK)return S_FALSE;
         if(!host.admit&&(host.motionInterval!=interval||!host.motionTarget||
            FC4MatchNativeIncomingMotion(c,interval,host.motionTarget.Get())!=S_OK))return S_FALSE;
+        // The default candidate policy also joins the actual compose t0
+        // scene to its observed last writer. This is only structural
+        // provenance; the external provider still attests linear encoding,
+        // pre-exposure, full overwrite and semantic correctness.
+        FC4NativeSceneWriter writer{};
+        if(!host.admit&&(FC4ReadNativeSceneWriter(c,&writer)!=S_OK||
+           writer.interval!=interval||!fc4native::archivedSceneWriterCandidate(writer)))return S_FALSE;
         const auto hr=host.evidence(host.user,c,index,e);
         if(hr!=S_OK)return hr;
+        if(!host.admit){
+            FC4NativeSceneWriter after{};
+            if(FC4ReadNativeSceneWriter(c,&after)!=S_OK||after.interval!=interval||
+               after.ordinal!=writer.ordinal||!fc4native::archivedSceneWriterCandidate(after))return S_FALSE;
+        }
         // Use only the actual native compose cadence, never a fixed value
         // or FPS overlay estimate supplied by the host.
         // The session owns these structural facts. Missing numeric fields
