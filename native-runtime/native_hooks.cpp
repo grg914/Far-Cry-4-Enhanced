@@ -579,7 +579,10 @@ void recordSceneResource(ID3D11Resource* r,const FC4NativeSceneWriter* writer=nu
 void recordOpaqueResourceWrite(ID3D11Resource* r) noexcept {
     if(!r)return;
     D3D11_RESOURCE_DIMENSION kind{};r->GetType(&kind);
-    if(kind==D3D11_RESOURCE_DIMENSION_TEXTURE2D)geometryFrame.opaqueDepthWrite(r);
+    if(kind==D3D11_RESOURCE_DIMENSION_TEXTURE2D){
+        geometryFrame.opaqueDepthWrite(r);
+        liveDlaaRoute.opaqueLiveWrite(r);
+    }
     recordSceneResource(r);
 }
 void recordSceneView(ID3D11View* v,const FC4NativeSceneWriter* writer=nullptr) noexcept {
@@ -1159,7 +1162,7 @@ void STDMETHODCALLTYPE hookClearDsv(ID3D11DeviceContext* c,ID3D11DepthStencilVie
     checkNativeWriteOwner(c);
     if((flags&D3D11_CLEAR_DEPTH)&&v&&uploadOwner(c)&&sceneWriterActive()){
         ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());
-        if(r)geometryFrame.opaqueDepthWrite(r.Get());
+        if(r){geometryFrame.opaqueDepthWrite(r.Get());liveDlaaRoute.opaqueLiveWrite(r.Get());}
     }
     origClearDsv(c,v,flags,depth,stencil);
 }

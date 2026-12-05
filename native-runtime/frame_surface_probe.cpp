@@ -434,6 +434,17 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     if(liveEnabled())liveDepthView_=u;
     if(nativeSplit_&&geometry&&geometryOrdinal<ordinal){geometryMotion_=geometry;geometryOrdinal_=geometryOrdinal;geometryShader_=geometryShader;geometryConstantsCopied_=geometryConstants;geometryBinding_=geometryBinding;geometrySampling_=geometrySampling;}
 }
+void FrameSurfaceProbe::opaqueLiveWrite(ID3D11Resource* resource) noexcept {
+    if(!resource||!liveEnabled()||GetCurrentThreadId()!=owner_||(step_!=1&&step_!=2))return;
+    Identity id;
+    if(FAILED(resource->QueryInterface(IID_PPV_ARGS(id.GetAddressOf())))||!id){reject();return;}
+    // At step 1 the converted depth must survive until capture. At step
+    // 2 the original adjacent copy must still consume the matched result.
+    // At step 3 the private inputs have already been isolated; subsequent
+    // unrelated native usage need not cancel that completed acquisition.
+    if(id.Get()==depthIn_.identity.Get()||id.Get()==depth_.identity.Get()||
+       id.Get()==motion_.identity.Get()||id.Get()==corrected_.identity.Get())reject();
+}
 void FrameSurfaceProbe::observeWrites(ID3D11DeviceContext* c,UINT64 ordinal,bool compute) noexcept {
     if(!wantsWrites()||GetCurrentThreadId()!=owner_||c!=context_.Get())return;
     if(ordinal<=route_[0]||ordinal-route_[0]>10002||writes_.draws+writes_.dispatches>=10002){

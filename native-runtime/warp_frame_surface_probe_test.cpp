@@ -297,13 +297,14 @@ int run(){
     P rawRoute;
     if(rawRoute.armLive(c.Get(),128,72,rawCb,nullptr,nullptr,true)!=E_INVALIDARG)return 75;
     if(rawRoute.armLive(c.Get(),128,72,rawCb,LiveCheck::matrix,LiveCheck::camera,true,readCamera,readMotion)!=S_OK)return 76;
-    auto rawEarly=[&](UINT64 base){
+    auto rawEarly=[&](UINT64 base,ID3D11Resource* opaqueWrite=nullptr){
         c->ClearState();
         D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);
         c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());c->VSSetConstantBuffers(0,1,&rawCameraPtr);
         rawRoute.observeLiveCamera(c.Get(),true,base-1);c->ClearState();
         c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
         rawRoute.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
+        if(opaqueWrite)rawRoute.opaqueLiveWrite(opaqueWrite);
         r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
         c->PSSetConstantBuffers(0,1,&matrixRaw);
         const bool suppressed=rawRoute.liveDraw(c.Get(),P::motionShader,base+1,4,0);
@@ -335,6 +336,30 @@ int run(){
     rawRoute.confirmLivePublication(false);if(rawCheck.cancel!=3)return 183;
     live.confirmLivePublication(true);if(x.cancel!=3)return 184;
     live.confirmLivePublication(false);if(x.cancel!=3)return 185;
+    // An opaque API write has no draw ordinal. It must nevertheless break
+    // the pending native depth/motion/copy join, without a second cancel.
+    motionFresh=true;
+    if(!rawEarly(11000,depth.t.Get())||rawCheck.capture!=3||rawRoute.liveStage()!=0)return 186;
+    rawRoute.boundary();
+    if(!rawEarly(12000,input.t.Get())||rawCheck.capture!=3||rawRoute.liveStage()!=0)return 187;
+    rawRoute.boundary();
+    if(!rawEarly(13000,wrong.t.Get())||rawCheck.capture!=4||rawRoute.liveStage()!=2)return 188;
+    rawRoute.opaqueLiveWrite(wrong.t.Get());
+    if(rawRoute.liveStage()!=2||rawCheck.cancel!=3)return 189;
+    rawRoute.opaqueLiveWrite(corrected.t.Get());
+    if(rawRoute.liveStage()!=0||rawCheck.cancel!=4)return 190;
+    rawRoute.opaqueLiveWrite(motion.t.Get());rawRoute.boundary();
+    if(rawCheck.cancel!=4)return 191;
+    if(!rawEarly(14000)||rawCheck.capture!=5||rawRoute.liveStage()!=2)return 192;
+    rawRoute.opaqueLiveWrite(motion.t.Get());
+    if(rawRoute.liveStage()!=0||rawCheck.cancel!=5)return 193;
+    rawRoute.boundary();
+    if(!rawEarly(15000)||rawCheck.capture!=6)return 194;
+    r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
+    if(rawRoute.liveDraw(c.Get(),P::copyShader,15002,4,0)||rawRoute.liveStage()!=3)return 195;
+    c->ClearState();rawRoute.opaqueLiveWrite(corrected.t.Get());
+    if(rawRoute.liveStage()!=3||rawCheck.cancel!=5)return 196;
+    rawRoute.boundary();if(rawCheck.cancel!=6)return 197;
     // Actual WARP resource identities with a synthetic selected destination.
     // The fixture supplies the known shader boundary; the production caller
     // hashes actual shaders and gets the real selected chain backbuffer.
