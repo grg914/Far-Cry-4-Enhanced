@@ -25,6 +25,7 @@ struct Host {
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
         if(!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
+           (info->preflightOnly&&(!h.trialAssumptions||h.admit))||
            (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3))return S_FALSE;
         if(h.admit){
             if(h.admit(h.user,info)!=S_OK)return S_FALSE;

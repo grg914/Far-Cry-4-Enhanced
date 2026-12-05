@@ -28,7 +28,7 @@ HRESULT DuniaJitterDraw::prepare(ID3D11Buffer* source,const float* words,UINT by
 }
 HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,UINT bytes,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,
-    UINT w,UINT h,UINT64 epoch,sl::float2 jitter,bool verified) noexcept {
+    UINT w,UINT h,UINT64 epoch,sl::float2 jitter,bool verified,bool validateOnly) noexcept {
     if(!context_||owner_!=GetCurrentThreadId())return E_INVALIDARG;
     invalidate();
     if(!verified||!source||!words||!vs||!depth||bytes!=bytes_||!epoch||
@@ -45,17 +45,19 @@ HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,
     std::array<float,232> original{},patched{};
     std::memcpy(original.data(),words,sizeof(original));
     if(!prepareDuniaRasterJitter(original,w,h,jitter,patched))return E_INVALIDARG;
-    D3D11_MAPPED_SUBRESOURCE mapped{};
-    const auto hr=context_->Map(scratch_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped);
-    if(hr!=S_OK)return hr;
-    if(!mapped.pData){context_->Unmap(scratch_.Get(),0);return E_FAIL;}
-    std::memcpy(mapped.pData,words,bytes_);
-    std::memcpy(mapped.pData,patched.data(),sizeof(patched));
-    context_->Unmap(scratch_.Get(),0);
+    if(!validateOnly){
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        const auto hr=context_->Map(scratch_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped);
+        if(hr!=S_OK)return hr;
+        if(!mapped.pData){context_->Unmap(scratch_.Get(),0);return E_FAIL;}
+        std::memcpy(mapped.pData,words,bytes_);
+        std::memcpy(mapped.pData,patched.data(),sizeof(patched));
+        context_->Unmap(scratch_.Get(),0);
+    }
     source_=source;vertex_=vs;pixel_=ps;depth_=depth;width_=w;height_=h;epoch_=epoch;jitter_=jitter;ready_=true;
     return S_OK;
 }
-HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified) noexcept {
+HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly) noexcept {
     if(!ready_||owner_!=GetCurrentThreadId()||epoch!=epoch_||!submit)return E_INVALIDARG;
     auto* c=context_.Get();
     ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
@@ -86,6 +88,7 @@ HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* 
     c->VSGetConstantBuffers1(0,1,vb.GetAddressOf(),&vf,&vc);
     if(!depthOnlyVerified)c->PSGetConstantBuffers1(0,1,pb.GetAddressOf(),&pf,&pc);
     if(vb.Get()!=source_.Get()||vf||vc<bytes_/16||(!depthOnlyVerified&&(pb.Get()!=source_.Get()||pf||pc<bytes_/16)))return E_INVALIDARG;
+    if(validateOnly)return S_OK;
     auto* scratch=scratch_.Get();c->VSSetConstantBuffers(0,1,&scratch);
     if(!depthOnlyVerified)c->PSSetConstantBuffers(0,1,&scratch);
     submit(user);
@@ -96,7 +99,7 @@ HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* 
 }
 HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,ID3D11Buffer* source,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,UINT w,UINT h,
-    sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified) noexcept {
+    sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly) noexcept {
     if(!context_||owner_!=GetCurrentThreadId()||!c||!read||!source||!vs||!depth||
        (!ps&&!depthOnlyVerified)||(depthOnlyVerified&&!viewportZeroVerified)||
        !verified||bytes_!=960||!submit)return E_INVALIDARG;
@@ -105,6 +108,13 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
        FAILED(context_.As(&expected))||actual.Get()!=expected.Get())return E_INVALIDARG;
     std::array<float,240> words{};UINT64 epoch{};
     if(read(c,source,words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch){invalidate();return E_INVALIDARG;}
+    if(validateOnly){
+        // No scratch upload, binding changes or callback. Discard temporary
+        // state so even the same fresh upload must really prepare next time.
+        const auto prepared=prepareCurrent(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true,true);
+        const auto hr=prepared==S_OK?draw(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,true):prepared;
+        invalidate();epoch_=0;return hr;
+    }
     if(epoch==epoch_){
         // A reused generation cannot silently change its raster contract.
         if(!ready_||source_.Get()!=source||depth_.Get()!=depth||width_!=w||height_!=h||
@@ -129,7 +139,7 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
     if(binding->policy(binding->user,info,&offset)!=S_OK)return S_FALSE;
     if(info->fixedJitter&&(offset.x!=info->jitter[0]||offset.y!=info->jitter[1]))return E_INVALIDARG;
     return binding->draw->drawFromUpload(info->context,binding->read,info->source,info->vertex,
-        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE);
+        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE);
 }
 }
 #endif

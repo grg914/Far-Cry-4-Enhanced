@@ -21,7 +21,7 @@ class DuniaJitterDraw {
     bool ready_{};
     sl::float2 jitter_{};
     HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
-        ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool) noexcept;
+        ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool,bool validateOnly=false) noexcept;
 public:
     HRESULT initialize(ID3D11DeviceContext*,UINT allocationBytes) noexcept;
     // CPU mirror is the entire original allocation; no truncated tail.
@@ -31,13 +31,13 @@ public:
     // Exact source binding/viewport/shaders/depth checked again. Callback
     // submits exactly one geometry draw, no state changes or reentrancy.
     // S_OK means draw submitted with scratch constants; failure means no draw.
-    HRESULT draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified=false,bool depthOnlyVerified=false) noexcept;
+    HRESULT draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified=false,bool depthOnlyVerified=false,bool validateOnly=false) noexcept;
     // Direct adapter for FC4ReadNativeUploadCandidate. The caller must
     // independently establish complete writer, shader and geometry coverage.
     using UploadRead=HRESULT (WINAPI*)(ID3D11DeviceContext*,ID3D11Buffer*,float*,UINT,UINT64*) noexcept;
     HRESULT drawFromUpload(ID3D11DeviceContext*,UploadRead,ID3D11Buffer*,
         ID3D11VertexShader*,ID3D11PixelShader*,ID3D11DepthStencilView*,UINT,UINT,
-        sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*,bool viewportZeroVerified=false,bool depthOnlyVerified=false) noexcept;
+        sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*,bool viewportZeroVerified=false,bool depthOnlyVerified=false,bool validateOnly=false) noexcept;
     void invalidate() noexcept;
 };
 // Host-owned policy must independently certify the exact draw and its

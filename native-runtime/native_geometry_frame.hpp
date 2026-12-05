@@ -260,6 +260,18 @@ public:
         Identity id;return r&&SUCCEEDED(r.As(&id))&&id.Get()==selected_.Get();
     }
 };
+// Prior native preflight is a liveness/safety filter, not proof about
+// future draws. If a real interval fails to compose, require a fresh
+// native-only interval before retrying. Owner-thread only.
+class NativeGeometryWarmup {
+    bool armed_{};
+public:
+    bool armed()const noexcept{return armed_;}
+    void reset()noexcept{armed_=false;}
+    void present(bool coveredPublication,bool composed)noexcept {
+        armed_=coveredPublication&&(!armed_||composed);
+    }
+};
 class NativeGeometryFrame {
     Microsoft::WRL::ComPtr<IUnknown> depth_;
     // Only unhandled draws on candidate-sized depth surfaces are recorded.

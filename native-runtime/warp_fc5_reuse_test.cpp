@@ -117,6 +117,14 @@ int main(){
     pair(mainId.Get(),18);selection.present(false);CHECK(!selection.ready());
     pair(auxId.Get(),20);selection.present(true);pair(auxId.Get(),22);selection.present(true);CHECK(selection.matches(auxView.Get())&&!selection.matches(mainView.Get()));
     selection.reset();CHECK(!selection.ready());
+    fc4native::NativeGeometryWarmup warmup;
+    CHECK(!warmup.armed());warmup.present(false,false);CHECK(!warmup.armed());
+    warmup.present(true,false);CHECK(warmup.armed());
+    warmup.present(true,true);CHECK(warmup.armed());
+    warmup.present(true,false);CHECK(!warmup.armed());
+    warmup.present(true,false);CHECK(warmup.armed());
+    warmup.present(false,true);CHECK(!warmup.armed());
+    warmup.present(true,false);warmup.reset();CHECK(!warmup.armed());
     fc4native::NativeGeometryFrame frame;
     CHECK(frame.canAttempt(auxView.Get()));frame.uncovered(auxView.Get());
     CHECK(!frame.canAttempt(auxView.Get())&&!frame.rejected());

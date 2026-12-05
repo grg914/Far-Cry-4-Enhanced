@@ -206,6 +206,9 @@ struct FC4NativeGeometryDraw {
     // stable VS varyings with a reflected coverage-only PS. Actual depth-only
     // raster state required; original PS constants remain bound. No motion producer.
     BOOL depthOnlyVerified{};
+    // Private built-in host only: validate the same draw without changing
+    // GPU state or calling the submit callback. Caller forwards original.
+    BOOL preflightOnly{};
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
 using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;

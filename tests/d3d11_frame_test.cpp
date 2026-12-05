@@ -160,6 +160,14 @@ float4 ps(float4 p:SV_Position):SV_Target {
     mirror.map(cb.Get(),0,D3D11_MAP_WRITE_DISCARD,&map,true);std::memcpy(map.pData,words.data(),sizeof(words));
     mirror.beforeUnmap(cb.Get(),0,true);c->Unmap(cb.Get(),0);mirror.afterUnmap(cb.Get(),0,true);
     assert(apply({.375f,0},false)==E_INVALIDARG);
+    // Native preflight validates fresh bytes/raster without issuing the
+    // supplied callback or changing bindings. Same generation must upload
+    // real scratch constants on the following actual submission.
+    bool submitted=false;
+    auto forbidden=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
+    clear();assert(linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),ps.Get(),dsv.Get(),w,h,{.375f,0},true,forbidden,&submitted,false,false,true)==S_OK&&!submitted);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+    c->Draw(3,0);pixels(false);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     assert(apply({.25f,0},true)==E_INVALIDARG);
