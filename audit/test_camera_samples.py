@@ -263,6 +263,26 @@ class CameraSamplesTests(unittest.TestCase):
         self.assertFalse(r["same_frame_verified"])
         m["command_ordinal"]=12
         self.assertIsNone(compare_reprojection_samples(c,m,s))
+    def test_native_fp16_quantization_candidates(self):
+        from analyze_camera_samples import compare_reprojection_samples,fp16_candidates
+        for value in (.01,-.01):
+            nearest,truncated=fp16_candidates(value)
+            self.assertLess(abs(truncated),abs(value))
+            self.assertGreater(abs(nearest),abs(value))
+        self.assertIsNone(fp16_candidates(float("inf")))
+        self.assertIsNone(fp16_candidates(65505.))
+        self.assertEqual(fp16_candidates(2**-26),(0.,0.))
+        raw=[float(i%5==0) for i in range(16)]
+        raw[3]=-.02
+        m={"state":3,"command_ordinal":11,"matrix_words":raw}
+        s={"state":3,"native_split":True,"ordinals":[10,11,12,0,0],"extent":[3840,2160],
+           "pair_samples":[{"x":640,"y":360,"depth":.5,"motion":[fp16_candidates(-.01)[1],0.]}],
+           "incoming_motion_samples":[{"x":640,"y":360,"motion":[0.,0.]}]}
+        q=compare_reprojection_samples(None,m,s)["camera_fp16_quantization_candidates"]
+        self.assertEqual(q,{"components":2,"nearest_matches":1,"toward_zero_matches":2,"actual_rounding_verified":False})
+        s["incoming_motion_samples"][0]["motion"]=[.125,0.]
+        q=compare_reprojection_samples(None,m,s)["camera_fp16_quantization_candidates"]
+        self.assertEqual(q["components"],0)
     def test_native_branch_independent_depth_and_camera(self):
         from analyze_camera_samples import compare_reprojection_samples
         m={"state":3,"command_ordinal":11,"matrix_words":[0.]*16}

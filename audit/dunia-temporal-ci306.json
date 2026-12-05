@@ -1,0 +1,161 @@
+{
+  "schema": 1,
+  "scope": "derived_ci306_actual_game_diagnostic_and_independent_cpu_numerical_comparison",
+  "archive": {
+    "bytes": 85516,
+    "sha256": "ee1a0401ea32dcf10b3cf0b8bdd302efecab48560cb58875134554b4cabf1c60",
+    "files": 11
+  },
+  "ci": {
+    "number": 306,
+    "run": 47453251301,
+    "source_commit": "a9e833317ea5c9802fd6b9bbb556abf396a4e4c8",
+    "jobs": "5/5",
+    "installed_artifact_hash_independently_verified": false
+  },
+  "source_sha256": {
+    "report": "f1fb34f2568eb9460a290591c5d8a8a82dfe6097db06a9b84a4545be388ece9a",
+    "active": "8276814d3fbe03cf7e4f23ece25538e624c13f07497b40e1c49018a6ad7f7047",
+    "camera": "45536cbdc2b9a1a05efb1998c530f9504adc90a18fb803d48fa4c5c766b2bdb7",
+    "startup": "576314d4003e07bdf37108bd77f2bc87e4d5c7fcc6fa7545ebb5b6889aaf7482",
+    "session_summary": "e18c87b88d3a46c98ce9951fefcb57a0490fa5596a0ed3789ca494e858a17775"
+  },
+  "extent": [
+    3840,
+    2160
+  ],
+  "depth": {
+    "samples": 9,
+    "finite": 9,
+    "min": 0.003274457063525915,
+    "max": 0.060703057795763016
+  },
+  "motion": {
+    "ordinals": [
+      3943090,
+      3943091,
+      3943092
+    ],
+    "matrix_bytes": 128,
+    "attempts": 1,
+    "rejections": 0,
+    "expired": 0,
+    "geometry_match_ordinal": 3942515,
+    "geometry_match_sha256": "597b7def3cac0015e6c52b8cc4df17b00f9f04205114e68b15140fb4513cfb55",
+    "geometry_constant_state": 4,
+    "geometry_constant_copies": 0,
+    "matrix_identity_max_error": 0.09516941010951996,
+    "camera_branch_samples": 9,
+    "object_branch_samples": 0,
+    "max_observed_abs_component_px": 183.3984375,
+    "max_predicted_abs_component_px": 183.46960777935564,
+    "max_abs_error_px": 0.10137963753180657,
+    "fp16_components": 18,
+    "fp16_nearest_matches": 8,
+    "fp16_toward_zero_matches": 18,
+    "actual_rounding_verified": false,
+    "convention_candidate": "previous_minus_current_normalized_uv_y_down",
+    "sdk_scale_candidate": [
+      1,
+      1
+    ],
+    "actual_sdk_submission_verified": false
+  },
+  "camera": {
+    "samples": 8,
+    "ready": 8,
+    "intervals": [
+      1,
+      16,
+      31,
+      46,
+      61,
+      76,
+      91,
+      106
+    ],
+    "depth_links": 8,
+    "unique_projection": 1,
+    "unique_inverse_projection": 1,
+    "unique_rotation": 8,
+    "unique_previous_rotation": 8,
+    "vs_offsets_zero": 8,
+    "position_dependency_failure": 7,
+    "actual_raster_jitter_verified": false
+  },
+  "color": {
+    "pair_interval": 2,
+    "color_interval": 2,
+    "ordinal": 3943263,
+    "finite_samples": 9,
+    "rgb_range": [
+      0.01369476318359375,
+      0.2327880859375
+    ],
+    "alpha_range": [
+      1.9990234375,
+      2
+    ],
+    "shared_copy_input_id": 10,
+    "scene_copy_ordinal": 3943232,
+    "compose_t0_id": 10,
+    "actual_encoding_verified": false,
+    "pre_exposure_verified": false
+  },
+  "luminance": {
+    "state": 3,
+    "ordinal": 3943247,
+    "buffer_bytes": 384,
+    "window_256": [
+      -0.07833385467529297,
+      0.25922051072120667,
+      0.29728251695632935,
+      1
+    ],
+    "window_320": [
+      0,
+      1,
+      0,
+      0
+    ],
+    "t3_descriptor": [
+      256,
+      1,
+      1,
+      87
+    ],
+    "sdk_exposure_verified": false
+  },
+  "publication": {
+    "chain": 3,
+    "device": 1,
+    "window": 1,
+    "present_seqs": [
+      39,
+      40,
+      41
+    ],
+    "final_blit_ordinal": 3943264,
+    "windowed_at_creation": true,
+    "windowed_at_publication": false,
+    "interrupted_boundaries": 0,
+    "actual_pre_use_owner_verified": false
+  },
+  "trace": {
+    "events": 94,
+    "active_draws": 100000,
+    "present_intervals": 119,
+    "seconds": 1.5327308,
+    "txaa_draw_episodes": 0
+  },
+  "cleanup": {
+    "complete": true,
+    "temporary_names_remaining": [],
+    "guard_verified": true,
+    "delay_seconds": 5,
+    "frame_marker_requested": true,
+    "actual_game_exit_classified": false
+  },
+  "same_frame_verified": false,
+  "activation_allowed": false
+}

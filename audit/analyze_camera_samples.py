@@ -121,6 +121,17 @@ def reprojection_from_horizontal_fov(sample,extent):
     q=[row[:] for row in p];q[0][0]=1/math.tan(math.radians(direction[3])/2);q[1][1]=q[0][0]*w/h
     matrix=product(product(product(inverse_projection(q),transpose(current)),old),q)
     return {"matrix":matrix,"horizontal_fov_deg_candidate":direction[3],"vertical_fov_deg_candidate":math.degrees(2*math.atan(1/q[1][1])),"camera_relative_translation":old[3][:3],"actual_raster_projection_verified":False}
+def fp16_candidates(value):
+    """CPU quantization hypotheses, not a GPU rounding-mode attestation."""
+    if not math.isfinite(value) or abs(value)>65504:return None
+    raw=struct.pack("<e",value)
+    nearest=struct.unpack("<e",raw)[0]
+    bits=struct.unpack("<H",raw)[0]
+    toward_zero=nearest
+    if abs(nearest)>abs(value):
+        toward_zero=struct.unpack("<e",struct.pack("<H",bits-1))[0]
+    return nearest,toward_zero
+
 def compare_native_pair(camera,motion,surface):
     """Compare sampled values with the static conditional motion equation.
     Independent color is excluded. Camera identity links are supplementary:
@@ -140,6 +151,7 @@ def compare_native_pair(camera,motion,surface):
     points=[]
     incoming={(r["x"],r["y"]):r["motion"] for r in surface.get("incoming_motion_samples") or []}
     branch_points=[]
+    quantization={"components":0,"nearest_matches":0,"toward_zero_matches":0}
     def valid_vector(v):
         return v is not None and len(v)==2 and all(x is not None and math.isfinite(x) for x in v)
     for row in surface.get("pair_samples") or []:
@@ -167,6 +179,14 @@ def compare_native_pair(camera,motion,surface):
         if valid_src and not object_branch:
             branch_points.append({"x":x,"y":y,"candidate_branch":"camera",
                                   "predicted_uv":uv,"error_render_pixels":err})
+            # Compare only camera-branch components representable as finite
+            # binary16, and only when the observed value itself is binary16.
+            for expected,observed in zip(uv,mv):
+                q=fp16_candidates(expected);o=fp16_candidates(observed)
+                if q is None or o is None or o[0]!=observed:continue
+                quantization["components"]+=1
+                quantization["nearest_matches"]+=int(q[0]==observed)
+                quantization["toward_zero_matches"]+=int(q[1]==observed)
     if not points and not branch_points:return None
     identity=max(abs(raw[4*i+j]-float(i==j)) for i in range(4) for j in range(4))
     def peak(rows,key):
@@ -188,6 +208,7 @@ def compare_native_pair(camera,motion,surface):
             "max_predicted_component_render_pixels":predicted,
             "nontrivial_motion_candidate":predicted is not None and predicted>=.25,
             "incoming_branch_comparison":branch_points,"incoming_branch_summary":summary,
+            "camera_fp16_quantization_candidates":{**quantization,"actual_rounding_verified":False},
             "fallback_residual_includes_hypothetical_object_pixels":any(p["incoming_branch"]=="object_passthrough" for p in points),
             "fallback_branch_verified":False,"dense_motion_verified":False,
             "same_frame_verified":False,"jitter_verified":False,"activation_allowed":False}
