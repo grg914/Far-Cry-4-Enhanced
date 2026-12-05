@@ -1419,7 +1419,8 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
         // covered and never arm jitter from this interval.
         if(nativePreflight&&pass.nativeInputReadOnly&&geometryFrame.canViewportLate(depth))
             geometryFrame.viewportLatePreflightRefused(depth,S_FALSE,true);
-        else geometryFrame.viewportClassificationMiss(depth,nativePreflight);
+        else if(!geometryFrame.viewportCapturedRasterMiss(depth,nativePreflight,liveDlaaRoute.liveStage()==3))
+            geometryFrame.viewportClassificationMiss(depth,nativePreflight);
         return false;
     }
     const bool late=geometryFrame.ready();
@@ -1431,7 +1432,10 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
             geometryFrame.viewportLatePreflightRefused(depth,S_FALSE,true);
             return false;
         }
-        if(!pass.lateColorOnly()||!geometryFrame.canViewportLate(depth))return miss();
+        if(!pass.lateColorOnly()||!geometryFrame.canViewportLate(depth)){
+            if(geometryFrame.viewportCapturedRasterMiss(depth,nativePreflight,liveDlaaRoute.liveStage()==3))return false;
+            return miss();
+        }
     }
     else if(!geometryFrame.canAttempt(depth)||!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return miss();
     if(!nativePreflight&&!late&&elements&&instances)observeSharedCamera(c);

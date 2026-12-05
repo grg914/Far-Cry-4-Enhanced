@@ -148,6 +148,30 @@ int main(){
     if(!frame.seal(viewportCombined,7,depth.Get()))return 169;
     frame.viewportLatePreflightRefused(view.Get(),S_FALSE,false);
     if(!frame.rejected()||frame.ready())return 170;
+    // Already-isolated native inputs may be evaluated after a later
+    // unshifted raster miss, but the frame is never coverage-ready.
+    // All false cases must leave the state untouched for the caller's
+    // existing hard-refusal path.
+    {
+        fc4native::NativeGeometryFrame isolated;
+        if(isolated.viewportCapturedRasterMiss(view.Get(),true,true))return 225;
+        if(!isolated.begin(viewportCombined,7,128,72)||!isolated.admit(view.Get()))return 226;
+        isolated.submitted(true,true);isolated.submitted(true,true);
+        if(!isolated.seal(viewportCombined,7,depth.Get()))return 227;
+        if(isolated.viewportCapturedRasterMiss(view.Get(),true,false)||
+           isolated.viewportCapturedRasterMiss(view.Get(),false,true)||
+           isolated.viewportCapturedRasterMiss(otherView.Get(),true,true)||
+           isolated.coverageMiss()||!isolated.coverageReady())return 228;
+        if(!isolated.viewportCapturedRasterMiss(view.Get(),true,true)||
+           !isolated.ready()||isolated.coverageReady())return 229;
+        fc4native::NativeGeometryWarmup nextFrame;
+        nextFrame.presentViewport(isolated.coverageReady(),true,false);
+        if(nextFrame.armed())return 230;
+        isolated.closeViewport();
+        if(isolated.viewportCapturedRasterMiss(view.Get(),true,true))return 231;
+        isolated.opaqueDepthWrite(depth.Get());
+        if(isolated.ready()||!isolated.rejected())return 232;
+    }
     frame.reset();
     viewportCombined.unjitteredEvaluationOnly=TRUE;
     if(frame.begin(viewportCombined,7,128,72)||!frame.rejected())return 101;

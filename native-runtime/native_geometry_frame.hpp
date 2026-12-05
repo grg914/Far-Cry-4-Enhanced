@@ -719,6 +719,17 @@ public:
         }
         uncovered(view);
     }
+    // Step 3 of the incoming-motion route means depth and motion have
+    // been copied into private textures and the adjacent native copy
+    // identity has joined. A later native raster submission cannot
+    // mutate those private textures. It can still break scene coverage
+    // and temporal semantics, so NEVER arm or publish from this miss.
+    // This is only for isolated zero-jitter evaluation, not a bypass of
+    // hard callback failures, opaque API writes or competing depth pairs.
+    bool viewportCapturedRasterMiss(ID3D11DepthStencilView* view,bool nativePreflight,bool inputsIsolated) noexcept {
+        if(!nativePreflight||!inputsIsolated||!canViewportLate(view))return false;
+        viewportCoverageMiss_=true;return true;
+    }
     bool coverageMiss()const noexcept{return viewportCoverageMiss_;}
     bool coverageReady()const noexcept{return ready()&&!viewportCoverageMiss_;}
     void uncovered(ID3D11DepthStencilView* view) noexcept {
