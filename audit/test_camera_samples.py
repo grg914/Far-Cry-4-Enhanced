@@ -263,6 +263,34 @@ class CameraSamplesTests(unittest.TestCase):
         self.assertFalse(r["same_frame_verified"])
         m["command_ordinal"]=12
         self.assertIsNone(compare_reprojection_samples(c,m,s))
+    def test_native_branch_independent_depth_and_camera(self):
+        from analyze_camera_samples import compare_reprojection_samples
+        m={"state":3,"command_ordinal":11,"matrix_words":[0.]*16}
+        s={"state":3,"native_split":True,"ordinals":[10,11,12,0,0],"extent":[3840,2160],
+           "pair_samples":[{"x":640,"y":360,"depth":None,"motion":[.125,0.]},
+                           {"x":1920,"y":360,"depth":.5,"motion":[.25,0.]},
+                           {"x":3200,"y":360,"depth":.5,"motion":[0.,0.]}],
+           "incoming_motion_samples":[{"x":640,"y":360,"motion":[.125,0.]},
+                                      {"x":1920,"y":360,"motion":[.125,0.]},
+                                      {"x":3200,"y":360,"motion":[0.,0.]}]}
+        r=compare_reprojection_samples(None,m,s)
+        self.assertEqual(r["linked_camera_ordinals"],[])
+        self.assertEqual(r["sample_count"],0)
+        self.assertIsNone(r["max_abs_error_render_pixels"])
+        self.assertEqual(r["incoming_branch_summary"]["object_passthrough"]["sample_count"],2)
+        self.assertEqual(r["incoming_branch_summary"]["object_passthrough"]["max_abs_error_render_pixels"],480.)
+        self.assertTrue(r["incoming_branch_summary"]["object_passthrough"]["nontrivial_motion_candidate"])
+        self.assertEqual(r["incoming_branch_summary"]["camera"]["sample_count"],0)
+        self.assertFalse(r["activation_allowed"])
+        m["matrix_words"]=[float(i%5==0) for i in range(16)]
+        r=compare_reprojection_samples(None,m,s)
+        self.assertTrue(r["fallback_residual_includes_hypothetical_object_pixels"])
+        self.assertEqual(r["incoming_branch_summary"]["camera"]["sample_count"],1)
+        self.assertEqual(r["incoming_branch_summary"]["camera"]["max_abs_error_render_pixels"],0.)
+        self.assertEqual(r["incoming_branch_summary"]["object_passthrough"]["sample_count"],2)
+        self.assertFalse(r["same_frame_verified"])
+        m["command_ordinal"]=12
+        self.assertIsNone(compare_reprojection_samples(None,m,s))
     def test_optional(self):
         with tempfile.TemporaryDirectory() as t:
             self.assertIsNone(analyze_camera_inventory(Path(t)/"missing",{"frames":[]}))
