@@ -44,7 +44,10 @@ inline bool number(S& s,unsigned& n,unsigned max) noexcept {
     }
     return count!=0;
 }
-struct Reg {char kind{};unsigned index{},mask{},slot{};};
+struct Reg {
+    char kind{};unsigned index{},mask{},slot{};
+    bool relative{};unsigned addressReg{},addressLane{};
+};
 inline bool parseReg(S s,Reg& r,bool dest) noexcept {
     s=trim(s);
     if(!dest&&!s.empty()&&s.front()=='-')s.remove_prefix(1);
@@ -54,8 +57,28 @@ inline bool parseReg(S s,Reg& r,bool dest) noexcept {
         if(dest)return false;s.remove_prefix(2);r.kind='c';
         if(!number(s,r.slot,13)||s.empty()||s.front()!='[')return false;
         s.remove_prefix(1);
-        if(!number(s,r.index,4095)||s.empty()||s.front()!=']')return false;
-        s.remove_prefix(1);
+        const auto close=s.find(']');
+        if(close==S::npos)return false;
+        auto sub=trim(s.substr(0,close));s.remove_prefix(close+1);
+        if(starts(sub,"r")){
+            // D3DDisassemble's ordinary relative constant-buffer operand:
+            // cbN[rM.component] or cbN[rM.component + immediate].
+            // No relative addressing of cb0, no computed slot, no nested
+            // indexing, negative offset or unsupported address expression.
+            if(!r.slot)return false;
+            sub.remove_prefix(1);
+            if(!number(sub,r.addressReg,255)||sub.size()<2||sub.front()!='.')return false;
+            sub.remove_prefix(1);
+            auto lane=S("xyzw").find(sub.front());
+            if(lane==S::npos)return false;
+            r.addressLane=static_cast<unsigned>(lane);sub=trim(sub.substr(1));
+            if(!sub.empty()){
+                if(sub.front()!='+')return false;
+                sub=trim(sub.substr(1));
+                if(!number(sub,r.index,4095)||!trim(sub).empty())return false;
+            }
+            r.relative=true;
+        }else if(!number(sub,r.index,4095)||!sub.empty())return false;
     }else{
         r.kind=s.front();s.remove_prefix(1);
         if(r.kind!='r'&&r.kind!='o'&&(!(!dest&&r.kind=='v')))return false;
@@ -102,6 +125,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     if(text.empty()||text.size()>1024*1024)return fail(PositionFailure::limit);
     std::array<Lanes,256> temp{};std::array<Lanes,32> output{};
     bool version=false,started=false,returned=false;unsigned instructions=0;
+    std::array<unsigned,14> relativeRows{};
     while(!text.empty()){
         auto nl=text.find('\n');auto line=trim(text.substr(0,nl));
         if(nl==S::npos)text={};else text.remove_prefix(nl+1);
@@ -113,11 +137,24 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         S args=space==S::npos?S{}:trim(line.substr(space+1));
         if(starts(op,"dcl_")){
             if(started)return fail(PositionFailure::declaration);
-            // Only non-indexed, ordinary shader declarations.
+            // Ordinary declarations; relative access is supported only for
+            // a non-camera constant buffer with a recognized declaration.
             if(op!="dcl_globalFlags"&&op!="dcl_globalflags"&&op!="dcl_constantbuffer"&&
                op!="dcl_input"&&op!="dcl_input_sgv"&&op!="dcl_input_siv"&&
                op!="dcl_output"&&op!="dcl_output_siv"&&op!="dcl_output_sgv"&&op!="dcl_temps")return fail(PositionFailure::declaration);
-            if(op=="dcl_constantbuffer"&&args.find("dynamicIndexed")!=S::npos)return fail(PositionFailure::dynamicIndex);
+            if(op=="dcl_constantbuffer"&&args.find("dynamicIndexed")!=S::npos){
+                auto decl=args;
+                if(!starts(decl,"cb")&&!starts(decl,"CB"))return fail(PositionFailure::declaration);
+                decl.remove_prefix(2);unsigned slot=0,rows=0;
+                if(!number(decl,slot,13)||decl.empty()||decl.front()!='[')return fail(PositionFailure::declaration);
+                if(!slot)return fail(PositionFailure::dynamicIndex);
+                decl.remove_prefix(1);
+                if(!number(decl,rows,4096)||!rows||decl.empty()||decl.front()!=']')return fail(PositionFailure::declaration);
+                decl=trim(decl.substr(1));
+                if(decl.empty()||decl.front()!=','||trim(decl.substr(1))!="dynamicIndexed"||relativeRows[slot])
+                    return fail(PositionFailure::declaration);
+                relativeRows[slot]=rows;
+            }
             continue;
         }
         started=true;
@@ -140,7 +177,18 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             Reg src{};if(!parseReg(operands[i],src,false))return fail(PositionFailure::operand);
             if(src.kind=='v')continue;
             if(src.kind=='c'){
-                if(src.slot==0){if(src.index>=58)return fail(PositionFailure::limit);deps|=std::uint64_t(1)<<src.index;}
+                if(src.relative){
+                    if(!relativeRows[src.slot]||src.index>=relativeRows[src.slot])
+                        return fail(PositionFailure::dynamicIndex);
+                    const auto& address=temp[src.addressReg];
+                    if(!(address.initialized&(1u<<src.addressLane)))return fail(PositionFailure::uninitialized);
+                    // Values from other buffers introduce no direct cb0 row,
+                    // but the selected element can depend on its address.
+                    deps|=address.deps[src.addressLane];
+                }else if(src.slot==0){
+                    if(src.index>=58)return fail(PositionFailure::limit);
+                    deps|=std::uint64_t(1)<<src.index;
+                }
                 continue;
             }
             const auto& value=src.kind=='r'?temp[src.index]:output[src.index];

@@ -66,6 +66,26 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
        !reflectCameraProjection(sm4blob->GetBufferPointer(),sm4blob->GetBufferSize(),sm4layout)||
        !sm4layout.positionDependencies.available||sm4layout.positionDependencies.reflectedMajor!=4||sm4layout.positionDependencies.headerClass!=2||
        (sm4layout.positionDependencies.cb0Rows&rotRows)!=rotRows)return 47;
+    // Synthetic skinned-position dependency: relative bone address is
+    // derived from cb0 row 8, so it must remain in the conservative union.
+    const char* skin="vs_4_0\n"
+        "dcl_constantbuffer CB4[192], dynamicIndexed\n"
+        "dcl_constantbuffer CB6[192], dynamicIndexed\n"
+        "mov r0.x, cb0[8].x\n"
+        "mov r1.xyzw, cb4[r0.x + 2].xyzw\n"
+        "add r1.xyzw, r1.xyzw, cb6[r0.x].xyzw\n"
+        "add o0.xyzw, r1.xyzw, cb0[44].xyzw\nret\n";
+    const auto skinDeps=analyzePositionDependencies(skin,0);
+    if(!skinDeps.available||skinDeps.cb0Rows!=((std::uint64_t(1)<<8)|(std::uint64_t(1)<<44)))return 48;
+    if(analyzePositionDependencies("vs_4_0\nmov r0.x, v0.x\nmov o0.xyzw, cb4[r0.x].xyzw\nret\n",0).failure!=PositionFailure::dynamicIndex||
+       analyzePositionDependencies("vs_4_0\ndcl_constantbuffer CB4[192], dynamicIndexed\nmov o0.xyzw, cb4[r0.x].xyzw\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies("vs_4_0\ndcl_constantbuffer CB4[192], dynamicIndexed\nmov r0.x, v0.x\nmov o0.xyzw, cb4[r0.x + 192].xyzw\nret\n",0).failure!=PositionFailure::dynamicIndex)return 49;
+    // Full overwrite of the address removes the earlier cb0 dependency.
+    std::string overwritten=skin;
+    auto where=overwritten.find("mov r1.xyzw");
+    overwritten.insert(where,"mov r0.x, v0.x\n");
+    const auto overwrittenDeps=analyzePositionDependencies(overwritten,0);
+    if(!overwrittenDeps.available||overwrittenDeps.cb0Rows!=(std::uint64_t(1)<<44))return 50;
     const auto direct=analyzePositionDependencies(lines,0);
     if(!direct.available||direct.cb0Rows!=rotRows||direct.failure!=PositionFailure::none)return 24;
     if(analyzePositionDependencies("vs_5_0\nif_nz v0.x\nret\n",0).failure!=PositionFailure::opcode||
