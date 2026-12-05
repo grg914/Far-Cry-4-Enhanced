@@ -167,6 +167,10 @@ extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaRouteWithMatrix(IDXGISwapChain
 // linked to the depth input of this interval. No previous-frame reuse.
 using FC4NativeDlaaCameraSink = HRESULT (WINAPI*)(void*,UINT64,const float*) noexcept;
 extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaRouteWithInputs(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink) noexcept;
+// During the exact native compose callback only: return an owning reference
+// to the audited bound VS with absent viewport-index output, no HS/DS/GS,
+// triangle strip and a full first viewport. No state changes.
+extern "C" FC4_API HRESULT WINAPI FC4ReadNativeDlaaComposeVertex(ID3D11DeviceContext*,ID3D11VertexShader**) noexcept;
 // Lightweight bounded-sample query, without display/HDR discovery.
 extern "C" FC4_API BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo*) noexcept;
 // Explicit controlled host only. Configure before chain creation; callback

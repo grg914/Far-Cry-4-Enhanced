@@ -43,6 +43,7 @@ inline ViewportIndexOutput reflectViewportIndexOutput(const void* bytes,SIZE_T s
     }
     return found?ViewportIndexOutput::present:ViewportIndexOutput::absent;
 }
+inline constexpr std::string_view nativeComposeVertex="39b88963fec388a430c27a5b55b44540be40b1ce9226d951912d0bd2bbf32172";
 class VertexIdentityRegistry {
 public:
     struct Identity {std::array<char,65> sha{};ViewportIndexOutput viewportIndex{};};
@@ -64,6 +65,33 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         for(const auto& e:entries_){if(!e.shader)break;if(e.shader.Get()==shader)return e.identity;}
         return {};
+    }
+    // Same exact archived shader signature and runtime stage checks.
+    // Borrowed context; caller receives one owning VS reference.
+    HRESULT composeVertex(ID3D11DeviceContext* c,UINT width,UINT height,ID3D11VertexShader** out) noexcept {
+        if(!c||!out||*out||!width||!height)return E_INVALIDARG;
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;
+        Microsoft::WRL::ComPtr<ID3D11HullShader> hs;
+        Microsoft::WRL::ComPtr<ID3D11DomainShader> ds;
+        Microsoft::WRL::ComPtr<ID3D11GeometryShader> gs;
+        c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+        c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+        c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+        c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+        const auto id=lookup(vs.Get());
+        if(!vs||hs||ds||gs||std::string_view(id.sha.data(),64)!=nativeComposeVertex||
+           id.viewportIndex!=ViewportIndexOutput::absent)return E_INVALIDARG;
+        D3D11_PRIMITIVE_TOPOLOGY topology{};
+        c->IAGetPrimitiveTopology(&topology);
+        if(topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)return E_INVALIDARG;
+        UINT count=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+        D3D11_VIEWPORT vps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+        c->RSGetViewports(&count,vps);
+        if(!count||count>D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE)return E_INVALIDARG;
+        const auto& v=vps[0];
+        if(v.TopLeftX!=0||v.TopLeftY!=0||v.Width!=float(width)||v.Height!=float(height)||
+           v.MinDepth!=0||v.MaxDepth!=1)return E_INVALIDARG;
+        *out=vs.Detach();return S_OK;
     }
     void reset() noexcept {std::lock_guard<std::mutex> lock(mutex_);for(auto& e:entries_)e={};}
 };

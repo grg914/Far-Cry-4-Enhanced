@@ -337,12 +337,13 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
     if(!overlayInternal&&active.load()&&d==device.Get()&&SUCCEEDED(hr)&&out&&*out){
         fc4native::CameraLayout layout{};
         const bool camera=fc4native::reflectCameraProjection(bytes,size,layout);
-        if(camera||discoveryTraceEnabled||publicationTraceOnly){
-            std::array<char,65> digest{};
-            if(shaDigest(bytes,size,digest)){
-                if(camera)cameraCapture.registerShader(*out,layout,digest);
-                if(discoveryTraceEnabled||publicationTraceOnly)blitVertices.add(*out,digest,bytes,size);
-            }
+        // Normal selected startup also needs the exact compose VS, even
+        // when diagnostic observation is disabled. Retain no other new VS.
+        std::array<char,65> digest{};
+        if(shaDigest(bytes,size,digest)){
+            if(camera)cameraCapture.registerShader(*out,layout,digest);
+            if(discoveryTraceEnabled||publicationTraceOnly||std::string_view(digest.data(),64)==fc4native::nativeComposeVertex)
+                blitVertices.add(*out,digest,bytes,size);
         }
     }
     return hr;
@@ -1508,6 +1509,16 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaRouteWithMatrix(IDXGISwapChain* primar
 extern "C" HRESULT WINAPI FC4SetNativeDlaaRouteWithInputs(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera) noexcept {
     if(callbacks&&(!matrix||!camera))return E_INVALIDARG;
     return setNativeDlaaRoute(primary,callbacks,matrix,camera);
+}
+extern "C" HRESULT WINAPI FC4ReadNativeDlaaComposeVertex(ID3D11DeviceContext* c,ID3D11VertexShader** out) noexcept {
+    if(!out||*out||!active.load()||!liveDlaaActive.load()||!overlayInternal||!captureThread()||
+       contextConflict.load()||c!=context.Get()||captureChain()!=liveDlaaChain)return E_INVALIDARG;
+    ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    const auto digest=pixelDigest(ps.Get());
+    if(std::string_view(digest.data(),64)!=fc4native::FrameSurfaceProbe::composeShader)return E_INVALIDARG;
+    FC4TargetInfo extent{};
+    if(!FC4ReadBackBuffer(&extent)||extent.samples!=1)return E_INVALIDARG;
+    return blitVertices.composeVertex(c,extent.width,extent.height,out);
 }
 extern "C" BOOL WINAPI FC4ReadSwapChain(FC4SwapInfo* out) noexcept {
     if(!out)return FALSE;

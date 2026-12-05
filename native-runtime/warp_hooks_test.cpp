@@ -1,5 +1,7 @@
 #include "native_hooks.hpp"
+#include "pass_trace.hpp"
 #include <d3dcompiler.h>
+#include <memory>
 #include <wrl/client.h>
 using Microsoft::WRL::ComPtr;
 static unsigned observations;
@@ -27,6 +29,30 @@ int main(){
         if(rows!=1||observations!=0)return 10;
         if(!FC4SetObservationEnabled(FALSE))return 11;
         ctx->Draw(3,0);if(!FC4ReadActivePixelStats(&stats)||stats.draws!=3)return 12;
+    }
+    if(!result){
+        // Synthetic shader only, label with the audited digest in this
+        // private registry fixture; production always hashes actual DXBC.
+        constexpr char vertex[]="float4 main(uint i:SV_VertexID):SV_Position{return float4(float(i&1)*2-1,float(i>>1)*2-1,0,1);}";
+        ComPtr<ID3DBlob> vsCode;ComPtr<ID3D11VertexShader> vs,proof;
+        if(FAILED(D3DCompile(vertex,sizeof(vertex)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,vsCode.GetAddressOf(),nullptr))||
+           FAILED(device->CreateVertexShader(vsCode->GetBufferPointer(),vsCode->GetBufferSize(),nullptr,vs.GetAddressOf())))return 13;
+        auto registry=std::make_unique<fc4native::VertexIdentityRegistry>();
+        std::array<char,65> digest{};
+        std::memcpy(digest.data(),fc4native::nativeComposeVertex.data(),64);
+        registry->add(vs.Get(),digest,vsCode->GetBufferPointer(),vsCode->GetBufferSize());
+        ctx->VSSetShader(vs.Get(),nullptr,0);
+        D3D11_VIEWPORT vp[5]{{0,0,128,72,0,1},{0,0,128,72,0,1},{},{},{}};
+        ctx->RSSetViewports(5,vp);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        if(registry->composeVertex(ctx.Get(),128,72,proof.GetAddressOf())!=S_OK||proof.Get()!=vs.Get())return 14;
+        proof.Reset();vp[0].Width=127;ctx->RSSetViewports(5,vp);
+        if(registry->composeVertex(ctx.Get(),128,72,proof.GetAddressOf())!=E_INVALIDARG||proof)return 15;
+        vp[0].Width=128;ctx->RSSetViewports(5,vp);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        if(registry->composeVertex(ctx.Get(),128,72,proof.GetAddressOf())!=E_INVALIDARG||proof)return 16;
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        if(FC4ReadNativeDlaaComposeVertex(ctx.Get(),proof.GetAddressOf())!=E_INVALIDARG||proof)return 17;
+        registry->reset();
+        if(registry->composeVertex(ctx.Get(),128,72,proof.GetAddressOf())!=E_INVALIDARG||proof)return 18;
     }
     ctx->ClearState();if(!FC4Stop())return 6;return result;
 }

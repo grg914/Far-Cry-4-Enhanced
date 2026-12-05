@@ -591,6 +591,14 @@ extern "C" HRESULT WINAPI FC4SlNativeDlaaCompose(void* user,ID3D11DeviceContext*
     ComPtr<ID3D11PixelShader> producer;
     ctx->PSGetShader(producer.GetAddressOf(),nullptr,nullptr);
     if(!producer)return reject(E_INVALIDARG);
+    // Resolve the real viewport routing BEFORE spending an SDK evaluation.
+    // Managed native path needs no caller-supplied VS pointer or viewport
+    // replacement. The publisher checks this same bound identity again.
+    ComPtr<ID3D11VertexShader> viewport0;
+    if(b->composeVertex){
+        if(b->composeVertex(ctx,viewport0.GetAddressOf())!=S_OK||!viewport0)return reject(E_INVALIDARG);
+        f.route.viewport0OnlyVerified=TRUE;f.route.viewport0Vertex=viewport0.Get();
+    }
     f.input.output=b->output;
     f.route.producer=producer.Get();f.route.reconstructed=b->reconstructed;
     f.route.colorRtv=color;f.route.luminanceRtv=luma;
@@ -615,6 +623,15 @@ extern "C" HRESULT WINAPI FC4SlAttachNativeDlaa(FC4SlHandle* h,IDXGISwapChain* p
     if(phase!=fc4::Phase::presentation_bound&&(phase!=fc4::Phase::prepared||!h->preparedNativeAutoExposure))return E_INVALIDARG;
     try{
         auto next=std::make_unique<FC4SlHandle::ManagedDlaa>();
+        // Resolve from the already loaded installer module, never search
+        // PATH, load an additional DLL or borrow a diagnostic callback.
+        HMODULE native=nullptr;
+        if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(install),&native)||!native)return E_INVALIDARG;
+        const auto proof=reinterpret_cast<decltype(next->binding.composeVertex)>(
+            GetProcAddress(native,"FC4ReadNativeDlaaComposeVertex"));
+        if(!proof)return HRESULT_FROM_WIN32(ERROR_PROC_NOT_FOUND);
+        next->binding.composeVertex=proof;
         // Prepare and allocate once, on the already identified device and
         // owning swapchain. Do not allocate unused native color/depth/MV.
         if(phase==fc4::Phase::presentation_bound){

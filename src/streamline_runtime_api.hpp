@@ -214,6 +214,8 @@ struct FC4SlNativeDlaaBinding {
     // This is not a statement about the monitor HDR mode.
     BOOL nativeAutoExposure{};
     UINT64 publishedInterval{};
+    // Optional proof query from the native installer's own module.
+    HRESULT (WINAPI* composeVertex)(ID3D11DeviceContext*,ID3D11VertexShader**) noexcept{};
 };
 // Install together using FC4SetNativeDlaaRoute. Detach before resize, mode
 // transition, shutdown, releasing resources or binding. Host still supplies
