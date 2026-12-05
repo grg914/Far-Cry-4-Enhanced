@@ -483,7 +483,8 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
     if(nativeSplit_)observeColor(sha,ordinal);
     if(state_!=1||!step_)return;
     if(step_==1){
-        if(ordinal!=route_[0]+1||sha!=motionShader||!unpredicated()){reject();return;}
+        if(ordinal!=route_[0]+1||sha!=motionShader||!unpredicated()||
+           (liveUploadRead_&&!nativeMotionOutputState(c))){reject();return;}
         auto d=srv(false,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
         auto m=srv(false,1,DXGI_FORMAT_R16G16_FLOAT);
         auto out=rtv(0,DXGI_FORMAT_R16G16_FLOAT);
@@ -517,7 +518,8 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
         return;
     }
     if(step_==2){
-        if(ordinal!=route_[1]+1||sha!=copyShader||!unpredicated()){reject();return;}
+        if(ordinal!=route_[1]+1||sha!=copyShader||!unpredicated()||
+           (liveUploadRead_&&!nativeMotionOutputState(c))){reject();return;}
         auto in=srv(false,0,DXGI_FORMAT_R16G16_FLOAT);
         auto out=rtv(0,DXGI_FORMAT_R16G16_FLOAT);
         if(in.identity.Get()!=corrected_.identity.Get()||out.identity.Get()!=motion_.identity.Get()){reject();return;}

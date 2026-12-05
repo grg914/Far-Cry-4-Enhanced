@@ -297,7 +297,7 @@ int run(){
     P rawRoute;
     if(rawRoute.armLive(c.Get(),128,72,rawCb,nullptr,nullptr,true)!=E_INVALIDARG)return 75;
     if(rawRoute.armLive(c.Get(),128,72,rawCb,LiveCheck::matrix,LiveCheck::camera,true,readCamera,readMotion)!=S_OK)return 76;
-    auto rawEarly=[&](UINT64 base,ID3D11Resource* opaqueWrite=nullptr){
+    auto rawEarly=[&](UINT64 base,ID3D11Resource* opaqueWrite=nullptr,ID3D11BlendState* blend=nullptr){
         c->ClearState();
         D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);
         c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());c->VSSetConstantBuffers(0,1,&rawCameraPtr);
@@ -307,6 +307,7 @@ int run(){
         if(opaqueWrite)rawRoute.opaqueLiveWrite(opaqueWrite);
         r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
         c->PSSetConstantBuffers(0,1,&matrixRaw);
+        if(blend)c->OMSetBlendState(blend,nullptr,0xffffffff);
         const bool suppressed=rawRoute.liveDraw(c.Get(),P::motionShader,base+1,4,0);
         c->ClearState();return !suppressed;
     };
@@ -360,6 +361,37 @@ int run(){
     c->ClearState();rawRoute.opaqueLiveWrite(corrected.t.Get());
     if(rawRoute.liveStage()!=3||rawCheck.cancel!=5)return 196;
     rawRoute.boundary();if(rawCheck.cancel!=6)return 197;
+    // An RG target with a partial write mask or blending is not a copy.
+    D3D11_BLEND_DESC motionBlend{};auto& mt=motionBlend.RenderTarget[0];
+    mt.SrcBlend=D3D11_BLEND_ONE;mt.DestBlend=D3D11_BLEND_ZERO;mt.BlendOp=D3D11_BLEND_OP_ADD;
+    mt.SrcBlendAlpha=D3D11_BLEND_ONE;mt.DestBlendAlpha=D3D11_BLEND_ZERO;mt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+    mt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED;
+    ComPtr<ID3D11BlendState> partialMotion;
+    if(FAILED(d->CreateBlendState(&motionBlend,partialMotion.GetAddressOf())))return 198;
+    if(!rawEarly(16000,nullptr,partialMotion.Get())||rawCheck.capture!=6||rawRoute.liveStage()!=0)return 199;
+    rawRoute.boundary();
+    mt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED|D3D11_COLOR_WRITE_ENABLE_GREEN;
+    mt.BlendEnable=TRUE;ComPtr<ID3D11BlendState> blendedMotion;
+    if(FAILED(d->CreateBlendState(&motionBlend,blendedMotion.GetAddressOf())))return 200;
+    if(!rawEarly(17000)||rawCheck.capture!=7)return 201;
+    r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
+    c->OMSetBlendState(blendedMotion.Get(),nullptr,0xffffffff);
+    if(rawRoute.liveDraw(c.Get(),P::copyShader,17002,4,0)||rawRoute.liveStage()!=0||rawCheck.cancel!=7)return 202;
+    c->ClearState();rawRoute.boundary();
+    if(!rawEarly(18000)||rawCheck.capture!=8)return 203;
+    ID3D11RenderTargetView* extraMotion[]{motion.rtv.Get(),sdr.rtv.Get()};
+    c->OMSetRenderTargets(2,extraMotion,nullptr);c->PSSetShaderResources(0,1,&in);
+    if(rawRoute.liveDraw(c.Get(),P::copyShader,18002,4,0)||rawRoute.liveStage()!=0||rawCheck.cancel!=8)return 204;
+    c->ClearState();rawRoute.boundary();
+    if(!rawEarly(19000)||rawCheck.capture!=9)return 205;
+    r=motion.rtv.Get();c->OMSetRenderTargets(1,&r,cameraDsv.Get());c->PSSetShaderResources(0,1,&in);
+    if(rawRoute.liveDraw(c.Get(),P::copyShader,19002,4,0)||rawRoute.liveStage()!=0||rawCheck.cancel!=9)return 206;
+    c->ClearState();rawRoute.boundary();
+    if(!rawEarly(20000)||rawCheck.capture!=10)return 207;
+    c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
+    c->OMSetBlendState(nullptr,nullptr,0);
+    if(rawRoute.liveDraw(c.Get(),P::copyShader,20002,4,0)||rawRoute.liveStage()!=0||rawCheck.cancel!=10)return 208;
+    c->ClearState();rawRoute.boundary();
     // Actual WARP resource identities with a synthetic selected destination.
     // The fixture supplies the known shader boundary; the production caller
     // hashes actual shaders and gets the real selected chain backbuffer.
