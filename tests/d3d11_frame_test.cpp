@@ -217,11 +217,19 @@ struct V{float4 p:SV_Position;float a:TEXCOORD0;};
 V cv(uint i:SV_VertexID){V o;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.5625:.5625,-1,1),M);o.a=.25;return o;}
 void cp(float a:TEXCOORD0){clip(a-Offset.x);}
 void screen(float4 p:SV_Position){clip(p.x-Offset.x);}
+struct C{float4 p:SV_Position;float dist:SV_ClipDistance0;};
+C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset.x;return o;}
 )";
     ComPtr<ID3DBlob> cvb,cpb,screenb;ComPtr<ID3D11VertexShader> cv;ComPtr<ID3D11PixelShader> cp;
     assert(SUCCEEDED(D3DCompile(coverage,std::strlen(coverage),nullptr,nullptr,nullptr,"cv","vs_5_0",0,0,cvb.GetAddressOf(),nullptr)));
     assert(SUCCEEDED(D3DCompile(coverage,std::strlen(coverage),nullptr,nullptr,nullptr,"cp","ps_5_0",0,0,cpb.GetAddressOf(),nullptr)));
     assert(SUCCEEDED(D3DCompile(coverage,std::strlen(coverage),nullptr,nullptr,nullptr,"screen","ps_5_0",0,0,screenb.GetAddressOf(),nullptr)));
+    bool ordinaryVaryings=false,solePosition=true;
+    assert(fc4native::reflectViewportIndexOutput(cvb->GetBufferPointer(),cvb->GetBufferSize(),&solePosition,&ordinaryVaryings)==fc4native::ViewportIndexOutput::absent&&!solePosition&&ordinaryVaryings);
+    ComPtr<ID3DBlob> clipvb;
+    assert(SUCCEEDED(D3DCompile(coverage,std::strlen(coverage),nullptr,nullptr,nullptr,"clipv","vs_5_0",0,0,clipvb.GetAddressOf(),nullptr)));
+    assert(fc4native::reflectViewportIndexOutput(clipvb->GetBufferPointer(),clipvb->GetBufferSize(),&solePosition,&ordinaryVaryings)==fc4native::ViewportIndexOutput::absent&&!solePosition&&!ordinaryVaryings);
+    assert(fc4native::reflectViewportIndexOutput(nullptr,0,&solePosition,&ordinaryVaryings)==fc4native::ViewportIndexOutput::unknown&&!solePosition&&!ordinaryVaryings);
     assert(fc4native::reflectCoverageOnlyPixel(cpb->GetBufferPointer(),cpb->GetBufferSize()));
     assert(!fc4native::reflectCoverageOnlyPixel(screenb->GetBufferPointer(),screenb->GetBufferSize()));
     assert(!fc4native::reflectCoverageOnlyPixel(pcode->GetBufferPointer(),pcode->GetBufferSize()));

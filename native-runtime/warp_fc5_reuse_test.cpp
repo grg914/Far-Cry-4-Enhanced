@@ -149,6 +149,9 @@ int main(){
     CHECK(!fc4native::depthOnlyShaderCandidate(true,false,false,true,true,true));
     CHECK(!fc4native::depthOnlyShaderCandidate(true,true,true,true,false,true));
     CHECK(!fc4native::depthOnlyShaderCandidate(true,true,true,true,true,false));
+    CHECK(fc4native::depthOnlyShaderCandidate(true,false,false,false,false,false,true));
+    CHECK(!fc4native::depthOnlyShaderCandidate(true,false,false,true,true,true,true));
+    CHECK(!fc4native::depthOnlyShaderCandidate(false,false,false,false,false,false,true));
     fc4native::NativeGeometryWarmup warmup;
     CHECK(!warmup.armed());warmup.present(false,false);CHECK(!warmup.armed());
     warmup.present(true,false);CHECK(warmup.armed());

@@ -1331,7 +1331,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const auto psSha=pixelDigest(ps.Get(),&coverageOnly);
     const bool depthOnly=combinedGeometry&&publicationActivationSink&&
         fc4native::depthOnlyShaderCandidate(viewportZero,reflected.positionOnly,stableVaryings,
-            bool(ps),psSha[0]!=0,coverageOnly)&&fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
+            bool(ps),psSha[0]!=0,coverageOnly,reflected.onlyUserVaryings)&&fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
     if(!depthOnly&&(!ps||vb.Get()!=pb.Get()||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);

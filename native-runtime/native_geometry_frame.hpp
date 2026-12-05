@@ -66,12 +66,12 @@ inline Microsoft::WRL::ComPtr<IUnknown> archivedMotionTarget(const FC4NativeGeom
     if(FAILED(tex.As(&dx))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)||FAILED(tex.As(&id)))return {};
     return id;
 }
-// A null PS consumes no varying; allow an audited position dependency
-// with additional unchanged outputs. A coverage PS still requires stable
-// varying values, exact identity and the independent coverage-only proof.
+// With no PS or stream-output, ordinary user varyings are not consumed.
+// System outputs can affect clipping/rasterization and still require
+// unchanged dependencies. A coverage PS always requires stable varyings.
 inline bool depthOnlyShaderCandidate(bool viewportZero,bool positionOnly,bool stableVaryings,
-    bool hasPixel,bool pixelIdentity,bool coverageOnly) noexcept {
-    return viewportZero&&(!hasPixel?(positionOnly||stableVaryings):(pixelIdentity&&coverageOnly&&stableVaryings));
+    bool hasPixel,bool pixelIdentity,bool coverageOnly,bool onlyUserVaryings=false) noexcept {
+    return viewportZero&&(!hasPixel?(positionOnly||stableVaryings||onlyUserVaryings):(pixelIdentity&&coverageOnly&&stableVaryings));
 }
 // Narrow private depth-only candidate: a separately reflected VS,
 // null or separately verified coverage-only PS, no RTV/UAV/stream-output,

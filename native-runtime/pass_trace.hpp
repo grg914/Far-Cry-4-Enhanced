@@ -20,14 +20,17 @@ namespace fc4native {
 enum class ViewportIndexOutput {unknown,absent,present};
 // Reflect only the output signature; never retain or export original DXBC.
 // A failed or incomplete reflection is unknown, not absence.
-inline ViewportIndexOutput reflectViewportIndexOutput(const void* bytes,SIZE_T size,bool* positionOnly=nullptr) noexcept {
+inline ViewportIndexOutput reflectViewportIndexOutput(const void* bytes,SIZE_T size,bool* positionOnly=nullptr,bool* onlyUserVaryings=nullptr) noexcept {
     if(positionOnly)*positionOnly=false;
+    if(onlyUserVaryings)*onlyUserVaryings=false;
     if(!bytes||size<32||size>16*1024*1024)return ViewportIndexOutput::unknown;
     Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;
     if(FAILED(D3DReflect(bytes,size,__uuidof(ID3D11ShaderReflection),reinterpret_cast<void**>(ref.GetAddressOf()))))return ViewportIndexOutput::unknown;
     D3D11_SHADER_DESC desc{};
     if(FAILED(ref->GetDesc(&desc))||!desc.OutputParameters||desc.OutputParameters>64)return ViewportIndexOutput::unknown;
     bool found=false,onlyPosition=desc.OutputParameters==1;
+    bool userVaryings=D3D11_SHVER_GET_TYPE(desc.Version)==D3D11_SHVER_VERTEX_SHADER;
+    unsigned positions=0;
     for(UINT i=0;i<desc.OutputParameters;++i){
         D3D11_SIGNATURE_PARAMETER_DESC p{};
         if(FAILED(ref->GetOutputParameterDesc(i,&p))||!p.SemanticName)return ViewportIndexOutput::unknown;
@@ -42,8 +45,15 @@ inline ViewportIndexOutput reflectViewportIndexOutput(const void* bytes,SIZE_T s
         }
         found=found||matches||p.SystemValueType==D3D_NAME_VIEWPORT_ARRAY_INDEX;
         onlyPosition=onlyPosition&&p.SystemValueType==D3D_NAME_POSITION&&p.Mask==15;
+        // Unknown system semantics must not be mistaken for inert user
+        // varyings, even if this compiler reports D3D_NAME_UNDEFINED.
+        const auto lower=[](char ch) noexcept {return ch>='A'&&ch<='Z'?char(ch-'A'+'a'):ch;};
+        const bool systemName=name.size()>=3&&lower(name[0])=='s'&&lower(name[1])=='v'&&name[2]=='_';
+        if(p.SystemValueType==D3D_NAME_POSITION&&p.Mask==15&&p.ComponentType==D3D_REGISTER_COMPONENT_FLOAT32)++positions;
+        else if(p.SystemValueType!=D3D_NAME_UNDEFINED||systemName||name.empty())userVaryings=false;
     }
     if(positionOnly)*positionOnly=onlyPosition&&!found;
+    if(onlyUserVaryings)*onlyUserVaryings=userVaryings&&positions==1&&!found;
     return found?ViewportIndexOutput::present:ViewportIndexOutput::absent;
 }
 // A depth coverage PS may discard fragments but cannot export color,
@@ -73,7 +83,7 @@ inline bool reflectCoverageOnlyPixel(const void* bytes,SIZE_T size) noexcept {
 inline constexpr std::string_view nativeComposeVertex="39b88963fec388a430c27a5b55b44540be40b1ce9226d951912d0bd2bbf32172";
 class VertexIdentityRegistry {
 public:
-    struct Identity {std::array<char,65> sha{};ViewportIndexOutput viewportIndex{};bool positionOnly{};};
+    struct Identity {std::array<char,65> sha{};ViewportIndexOutput viewportIndex{};bool positionOnly{},onlyUserVaryings{};};
 private:
     struct Entry {Microsoft::WRL::ComPtr<ID3D11VertexShader> shader;Identity identity;};
     static constexpr size_t capacity=8192;
@@ -94,7 +104,7 @@ public:
         for(size_t i=0;i<entries_.size();++i){
             auto& e=entries_[(start+i)&(entries_.size()-1)];
             if(e.shader.Get()==shader)return;
-            if(!e.shader){e.shader=shader;e.identity.sha=sha;e.identity.viewportIndex=reflectViewportIndexOutput(bytes,size,&e.identity.positionOnly);return;}
+            if(!e.shader){e.shader=shader;e.identity.sha=sha;e.identity.viewportIndex=reflectViewportIndexOutput(bytes,size,&e.identity.positionOnly,&e.identity.onlyUserVaryings);return;}
         }
     }
     Identity lookup(ID3D11VertexShader* shader) noexcept {
