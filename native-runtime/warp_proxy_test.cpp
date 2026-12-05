@@ -6,6 +6,8 @@ using Status=UINT (WINAPI*)();
 using Stop=BOOL (WINAPI*)();
 int wmain(int argc,wchar_t** argv){
     if(argc!=3)return 1;
+    const bool privateDiscovery=std::wcscmp(argv[2],L"private-discovery")==0;
+    const bool privatePassive=std::wcscmp(argv[2],L"private-passive")==0;
     const bool armed=std::wcscmp(argv[2],L"armed")==0;
     const bool swap=std::wcscmp(argv[2],L"swap")==0;
     const bool blocked=std::wcscmp(argv[2],L"blocked")==0;
@@ -15,13 +17,15 @@ int wmain(int argc,wchar_t** argv){
     const bool badMarker=std::wcscmp(argv[2],L"invalid-marker")==0;
     const bool rejected=missing||invalid||existing||badMarker;
     const bool discoveryRejected=std::wcscmp(argv[2],L"discovery-singlethreaded")==0;
-    if(!armed&&!swap&&!blocked&&!rejected&&!discoveryRejected&&std::wcscmp(argv[2],L"passive")!=0)return 2;
+    if(!privateDiscovery&&!privatePassive&&!armed&&!swap&&!blocked&&!rejected&&!discoveryRejected&&std::wcscmp(argv[2],L"passive")!=0)return 2;
     // Isolate environment and use a unique temporary destination. No game files.
     wchar_t folder[MAX_PATH]{},report[MAX_PATH]{};
     const auto count=GetTempPathW(MAX_PATH,folder);
     if(!count||count>=MAX_PATH||!GetTempFileNameW(folder,L"fc4",0,report))return 13;
     struct Cleanup {const wchar_t* p;~Cleanup(){DeleteFileW(p);}} cleanup{report};
     if(!existing&&!DeleteFileW(report))return 14;
+    SetEnvironmentVariableW(L"FC4_ENHANCED_NGX_AUTO_DISCOVERY",(privateDiscovery||privatePassive)?L"1":nullptr);
+    SetEnvironmentVariableW(L"FC4_ENHANCED_NATIVE_UPLOAD_MIRROR",(privateDiscovery||privatePassive)?L"1":nullptr);
     SetEnvironmentVariableW(L"FC4_ENHANCED_START_MARKER",nullptr);
     SetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVER_RENDER",nullptr);
     SetEnvironmentVariableW(L"FC4_ENHANCED_CONSTANTS",L"0");
@@ -71,6 +75,21 @@ int wmain(int argc,wchar_t** argv){
             ComPtr<ID3D11Device> second;
             const auto next=create(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,second.GetAddressOf(),nullptr,nullptr);
             if(FAILED(next)||!second||status()!=FC4Idle)result=22;
+        }
+    }
+    if(privateDiscovery||privatePassive){
+        auto discovery=reinterpret_cast<BOOL (WINAPI*)()>(GetProcAddress(proxy,"FC4PrivateNgxDiscoveryArmed"));
+        auto end=reinterpret_cast<HRESULT (WINAPI*)(BOOL)>(GetProcAddress(proxy,"FC4PrivateNgxStopDiscovery"));
+        if(privatePassive){if(discovery||end)return 24;}
+        else {
+            if(!discovery||!end||!discovery())return 25;
+            ComPtr<ID3D11Device> other;
+            if(FAILED(create(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,other.GetAddressOf(),nullptr,nullptr))||
+               !other||!discovery()||status()!=FC4Idle)return 26;
+            if(end(FALSE)!=E_FAIL||!discovery()||end(TRUE)!=S_OK||discovery())return 27;
+            other.Reset();
+            if(FAILED(create(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,other.GetAddressOf(),nullptr,nullptr))||
+               !other||discovery()||end(TRUE)!=S_FALSE)return 28;
         }
     }
     if(context)context->ClearState();

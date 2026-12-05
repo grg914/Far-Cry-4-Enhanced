@@ -28,5 +28,7 @@ extern "C" HRESULT WINAPI FC4PrivateNgxDetach(BOOL graphicsQuiescent) noexcept;
 #endif
 #ifdef _WIN32
 extern "C" HRESULT WINAPI FC4PrivateNgxArmDiscovery(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*,FC4PresentSink,BOOL) noexcept;
+// Reports installed candidate discovery only, never selected chain or SDK state.
+extern "C" BOOL WINAPI FC4PrivateNgxDiscoveryArmed() noexcept;
 extern "C" HRESULT WINAPI FC4PrivateNgxStopDiscovery(BOOL graphicsQuiescent) noexcept;
 #endif
