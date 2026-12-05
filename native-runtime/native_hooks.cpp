@@ -1417,7 +1417,9 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
         // On an unarmed private interval no draw has been shifted. Continue
         // validating native inputs independently; never count this draw as
         // covered and never arm jitter from this interval.
-        geometryFrame.viewportClassificationMiss(depth,publicationActivationSink&&!geometryWarmup.armed());
+        if(nativePreflight&&pass.nativeInputReadOnly&&geometryFrame.canViewportLate(depth))
+            geometryFrame.viewportLatePreflightRefused(depth,S_FALSE,true);
+        else geometryFrame.viewportClassificationMiss(depth,nativePreflight);
         return false;
     }
     const bool late=geometryFrame.ready();

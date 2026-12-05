@@ -61,6 +61,24 @@ inline bool motionRgOverwriteState(ID3D11DeviceContext* c,UINT slot) noexcept {
     D3D11_BLEND_DESC bd{};if(blend)blend->GetDesc(&bd);
     return motionRgOverwriteSnapshot(blend.Get(),bd,mask,slot);
 }
+// D3D11.1+ exposes 64 OM UAV slots; the SDK getter SAL annotation
+// still describes the original eight. CI475's FL11_1 WARP regression
+// bound slot 63 and verified ledger invalidation. Keep the exception
+// local to this fixed-capacity, feature-level-gated call. The caller
+// owns each returned COM reference.
+inline UINT readOutputUavs(ID3D11DeviceContext* c,D3D_FEATURE_LEVEL level,
+    ID3D11UnorderedAccessView* (&views)[D3D11_1_UAV_SLOT_COUNT]) noexcept {
+    if(!c||level<D3D_FEATURE_LEVEL_11_0)return 0;
+    if(level>=D3D_FEATURE_LEVEL_11_1){
+#if defined(_MSC_VER)
+#pragma warning(suppress:28020) // legacy getter SAL; verified extended range
+#endif
+        c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,D3D11_1_UAV_SLOT_COUNT,views);
+        return D3D11_1_UAV_SLOT_COUNT;
+    }
+    c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,D3D11_PS_CS_UAV_REGISTER_COUNT,views);
+    return D3D11_PS_CS_UAV_REGISTER_COUNT;
+}
 // Private temporal fullscreen outputs: exact RT0, no other RTV, DSV or
 // OM UAV. This attests only bound output state, not actual pixel coverage.
 inline bool nativeMotionOutputState(ID3D11DeviceContext* c) noexcept {
@@ -76,9 +94,8 @@ inline bool nativeMotionOutputState(ID3D11DeviceContext* c) noexcept {
     if(!clean)return false;
     ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
     if(!d||d->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return false;
-    const UINT n=d->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
     ID3D11UnorderedAccessView* uavs[D3D11_1_UAV_SLOT_COUNT]{};
-    c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,n,uavs);
+    const UINT n=readOutputUavs(c,d->GetFeatureLevel(),uavs);
     for(UINT i=0;i<n;++i)if(uavs[i]){clean=false;uavs[i]->Release();}
     return clean;
 }
@@ -207,9 +224,8 @@ inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* ex
     if(!clean)return false;
     ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
     if(!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return false;
-    const UINT n=device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
     ID3D11UnorderedAccessView* uav[D3D11_1_UAV_SLOT_COUNT]{};
-    c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,n,uav);
+    const UINT n=readOutputUavs(c,device->GetFeatureLevel(),uav);
     for(UINT i=0;i<n;++i)if(uav[i]){clean=false;uav[i]->Release();}
     return clean;
 }
@@ -302,7 +318,7 @@ inline bool motionFormatFamily(DXGI_FORMAT format) noexcept {
 }
 struct ViewportPassState {
     ViewportPassRole role{};
-    bool depthWrites{},stencilWrites{},otherMotionFamily{};
+    bool depthWrites{},stencilWrites{},otherMotionFamily{},nativeInputReadOnly{};
     UINT colorCount{};
     Microsoft::WRL::ComPtr<IUnknown> motion;
     bool lateNativeColorOnly() const noexcept {
@@ -326,9 +342,8 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     if(!clean)return {};
     // Preserve the existing feature-level UAV observation contract; no
     // output-UAV pass is classified as ordinary scene rasterization.
-    const UINT slots=device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
     ID3D11UnorderedAccessView* uavs[D3D11_1_UAV_SLOT_COUNT]{};
-    c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,slots,uavs);
+    const UINT slots=readOutputUavs(c,device->GetFeatureLevel(),uavs);
     for(UINT i=0;i<slots;++i)if(uavs[i]){clean=false;uavs[i]->Release();}
     if(!clean)return {};
     ID3D11RenderTargetView* raw[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
@@ -384,6 +399,10 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     }
     result.depthWrites=ds.DepthEnable&&ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO&&!(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH);
     result.stencilWrites=stencilMayWrite(ds,dv.Flags);
+    // Only after all descriptors, UAVs, stream output and write masks
+    // are checked: an ambiguous render role can still prove no writes
+    // to the typed temporal inputs. This is not a coverage witness.
+    result.nativeInputReadOnly=!result.depthWrites&&!result.stencilWrites&&!result.motion&&!result.otherMotionFamily;
     // A depth-tested draw with no writable color/depth/stencil has no
     // scene output to jitter (for example an occlusion query draw).
     // Keep it native; do not reject the whole frame for an absent writer.
@@ -439,9 +458,8 @@ inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* 
     if(!clean)return false;
     ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
     if(!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return false;
-    const UINT n=device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
     ID3D11UnorderedAccessView* uav[D3D11_1_UAV_SLOT_COUNT]{};
-    c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,n,uav);
+    const UINT n=readOutputUavs(c,device->GetFeatureLevel(),uav);
     for(UINT i=0;i<n;++i)if(uav[i]){clean=false;uav[i]->Release();}
     return clean;
 }
@@ -533,9 +551,8 @@ public:
     bool recordOutputUavs(ID3D11DeviceContext* c,D3D_FEATURE_LEVEL level,UINT w,UINT h) noexcept {
         if(!c){overflow_=true;return true;}
         if(level<D3D_FEATURE_LEVEL_11_0)return false;
-        const UINT slots=level>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
         ID3D11UnorderedAccessView* raw[D3D11_1_UAV_SLOT_COUNT]{};
-        c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,slots,raw);
+        const UINT slots=readOutputUavs(c,level,raw);
         bool any=false;
         for(UINT i=0;i<slots;++i){
             Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> view;view.Attach(raw[i]);
@@ -689,8 +706,9 @@ public:
         if(hr==S_FALSE)viewportClassificationMiss(view,nativePreflight);
         else uncovered(view);
     }
-    // Only the caller's already classified late read-only, single-color
-    // pass may take this path. Native preflight never shifted its raster.
+    // Only the caller's positively checked late pass with no writes to
+    // typed temporal inputs may take this path. Native preflight never
+    // shifted its raster.
     // Keep the sealed native inputs available for isolated evaluation;
     // a missed viewport still makes the entire interval ineligible to arm.
     void viewportLatePreflightRefused(ID3D11DepthStencilView* view,HRESULT hr,bool nativePreflight) noexcept {

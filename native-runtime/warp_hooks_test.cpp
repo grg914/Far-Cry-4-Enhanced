@@ -581,7 +581,17 @@ int main(){
     if(FAILED(device->CreateRenderTargetView(alternate.Get(),nullptr,ordinaryMrt4.GetAddressOf())))return 93;
     gbuffer[4]=ordinaryMrt4.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
     classified=pass();
-    if(classified.role!=Role::scene||classified.motion||classified.colorCount!=2||classified.lateColorOnly()||!classified.lateNativeColorOnly())return 94;
+    if(classified.role!=Role::scene||classified.motion||classified.colorCount!=2||classified.lateColorOnly()||!classified.lateNativeColorOnly()||!classified.nativeInputReadOnly)return 94;
+    // Ambiguous MRT without a depth test can still prove read-only
+    // temporal inputs, but must never become an admitted scene draw.
+    ctx->OMSetDepthStencilState(readState.Get(),0);
+    classified=pass();
+    if(classified.role!=Role::ambiguous||!classified.nativeInputReadOnly)return 219;
+    ctx->OMSetDepthStencilState(writeState.Get(),0);
+    if(pass().nativeInputReadOnly)return 220;
+    ctx->OMSetDepthStencilState(stencilState.Get(),0);
+    if(pass().nativeInputReadOnly)return 221;
+    ctx->OMSetDepthStencilState(testedState.Get(),0);
     // The same typeless family, even with a different view encoding,
     // is NOT an ordinary MRT4: it could be the motion allocation.
     auto familyDesc=motionDesc;familyDesc.Format=DXGI_FORMAT_R16G16_TYPELESS;
@@ -592,7 +602,7 @@ int main(){
     ComPtr<ID3D11RenderTargetView> familyView;
     if(FAILED(device->CreateRenderTargetView(familyTexture.Get(),&familyViewDesc,familyView.GetAddressOf())))return 191;
     gbuffer[4]=familyView.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
-    if(pass().role!=Role::ambiguous)return 192;
+    if(pass().role!=Role::ambiguous||pass().nativeInputReadOnly)return 192;
     // At an alternate slot RG16 is not the audited motion route and
     // must not qualify as a harmless late single-color pass.
     auto* alternateMotion=motionView.Get();
@@ -600,7 +610,7 @@ int main(){
     classified=pass();
     if(classified.role!=Role::scene||classified.motion||!classified.otherMotionFamily||classified.lateColorOnly()||classified.lateNativeColorOnly())return 193;
     ctx->OMSetDepthStencilState(readState.Get(),0);
-    if(pass().role!=Role::ambiguous)return 194;
+    if(pass().role!=Role::ambiguous||pass().nativeInputReadOnly)return 194;
     ctx->OMSetRenderTargets(0,nullptr,stencilView.Get());
     ctx->OMSetDepthStencilState(testedState.Get(),0);
     if(pass().role!=Role::nativeOverlay||pass().depthWrites||pass().stencilWrites||pass().colorCount)return 109;
