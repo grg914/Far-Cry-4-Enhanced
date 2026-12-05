@@ -42,6 +42,17 @@ struct MotionDecode {
     bool encodingVerified{},sameFrameVerified{},denseValid{},safeBoundary{};
 };
 HRESULT createNormalizedMotion(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**) noexcept;
+// Exact audited zero-vector camera fallback contract, on private SDK inputs.
+// The supplied camera transform and independent engine matrix are unjittered.
+// Nonzero object vectors must already be unjittered normalized UV (+Y down).
+// The input depth is projective [0,1], sampled at the jittered raster pixel.
+struct DuniaCameraMotion {
+    CameraTransforms camera{};
+    std::array<float,16> nativeMatrixColumnMajor{};
+    sl::float2 rasterJitter{};
+    UINT frame{},depthFrame{},motionFrame{};
+    bool routeVerified{},rasterVerified{},objectMotionVerified{},depthVerified{},denseValid{},safeBoundary{};
+};
 // Only finite perspective projection with positive view-axis Z, not radial
 // distance, log depth or an inferred engine convention.
 struct DepthDecode {
@@ -130,6 +141,8 @@ class D3DFrameExecutor {
     ComPtr<ID3DDeviceContextState> scratch_,previous_;
     ComPtr<ID3D11ComputeShader> motionDecodeShader_;
     ComPtr<ID3D11Buffer> motionDecodeConstants_;
+    ComPtr<ID3D11ComputeShader> cameraMotionShader_;
+    ComPtr<ID3D11Buffer> cameraMotionConstants_;
     ComPtr<ID3D11ComputeShader> depthDecodeShader_;
     ComPtr<ID3D11Buffer> depthDecodeConstants_;
     D3DInputSnapshot inputs_;
@@ -172,6 +185,10 @@ public:
     // destination; use only after success, and use mvecScale={1,1}.
     HRESULT normalizeMotion(ID3D11ShaderResourceView*,ID3D11Texture2D*,const MotionDecode&) noexcept;
     HRESULT projectDepth(ID3D11ShaderResourceView*,ID3D11Texture2D*,const DepthDecode&) noexcept;
+    // Reads incoming (before native fallback) motion, not corrected motion.
+    // Caller-owned distinct RG32_FLOAT output. No mutation of engine resources.
+    HRESULT reconstructDuniaCameraMotion(ID3D11ShaderResourceView* depth,ID3D11ShaderResourceView* incoming,
+        ID3D11Texture2D* destination,const DuniaCameraMotion&) noexcept;
     // Copy actual typed views into private typed textures. No shader conversion,
     // CPU readback or game writes. Out owns references and must initially be empty.
     // The executor retains a reusable allocation; contents are overwritten next call.

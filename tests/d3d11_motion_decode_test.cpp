@@ -3,6 +3,53 @@
 #include <limits>
 #include <cstring>
 using namespace fc4;
+static int checkCameraFallback(ID3D11Device* d,ID3D11DeviceContext* c,D3DFrameExecutor& e){
+    constexpr UINT w=9,h=7;
+    float depthValues[w*h];UINT16 input[w*h*2]{};
+    for(auto& z:depthValues)z=.25f;
+    input[2]=0x3400;input[3]=0xb800; // +.25, -.5; must pass unchanged
+    D3D11_TEXTURE2D_DESC desc{};desc.Width=w;desc.Height=h;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+    desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;desc.Format=DXGI_FORMAT_R32_FLOAT;
+    D3D11_SUBRESOURCE_DATA data{depthValues,w*4,0};
+    ComPtr<ID3D11Texture2D> depth,motion,out;ComPtr<ID3D11ShaderResourceView> ds,ms;
+    if(FAILED(d->CreateTexture2D(&desc,&data,depth.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(depth.Get(),nullptr,ds.GetAddressOf())))return 20;
+    desc.Format=DXGI_FORMAT_R16G16_FLOAT;data.pSysMem=input;data.SysMemPitch=w*4;
+    if(FAILED(d->CreateTexture2D(&desc,&data,motion.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(motion.Get(),nullptr,ms.GetAddressOf()))||
+       FAILED(createNormalizedMotion(d,w,h,out.GetAddressOf())))return 21;
+    sl::float4x4 id{};for(unsigned i=0;i<4;++i)id[i]={float(i==0),float(i==1),float(i==2),float(i==3)};
+    sl::float4x4 proj{};proj[0]={1,0,0,0};proj[1]={0,1,0,0};proj[2]={0,0,.01f,-1};proj[3]={0,0,.1f,0};
+    DuniaCameraMotion proof{};proof.camera={proj,id,proj,id};
+    proof.camera.previousViewToClip[0].x=1.25f;
+    proof.camera.previousViewToClip[1].y=1.25f;
+    proof.rasterJitter={.375f,-.25f};proof.frame=proof.depthFrame=proof.motionFrame=7;
+    proof.routeVerified=proof.rasterVerified=proof.objectMotionVerified=proof.depthVerified=proof.denseValid=proof.safeBoundary=true;
+    sl::Constants constants{};if(!cameraMatrices(proof.camera,constants))return 22;
+    for(unsigned i=0;i<4;++i){auto q=constants.clipToPrevClip[i];proof.nativeMatrixColumnMajor[i]=q.x;
+        proof.nativeMatrixColumnMajor[4+i]=q.y;proof.nativeMatrixColumnMajor[8+i]=q.z;proof.nativeMatrixColumnMajor[12+i]=q.w;}
+    auto invalid=proof;invalid.motionFrame--;if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),invalid)))return 23;
+    invalid=proof;invalid.nativeMatrixColumnMajor[0]+=1;if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),invalid)))return 24;
+    invalid=proof;invalid.rasterVerified=false;if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),invalid)))return 25;
+    auto* bound=ms.Get();c->PSSetShaderResources(6,1,&bound);
+    if(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),proof)!=S_OK)return 26;
+    ComPtr<ID3D11ShaderResourceView> check;c->PSGetShaderResources(6,1,check.GetAddressOf());
+    if(check.Get()!=ms.Get())return 27;
+    out->GetDesc(&desc);desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> read;if(FAILED(d->CreateTexture2D(&desc,nullptr,read.GetAddressOf())))return 28;
+    c->CopyResource(read.Get(),out.Get());D3D11_MAPPED_SUBRESOURCE map{};
+    if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&map)))return 29;
+    bool ok=true;
+    for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){
+        float v[2];std::memcpy(v,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch+x*8,8);
+        const float u=(x+.5f-proof.rasterJitter.x)/w,t=(y+.5f-proof.rasterJitter.y)/h;
+        float ex=.25f*(u-.5f),ey=.25f*(t-.5f);
+        if(x==1&&y==0){ex=.25f;ey=-.5f;}
+        ok=ok&&std::abs(v[0]-ex)<1e-5f&&std::abs(v[1]-ey)<1e-5f;
+    }
+    c->Unmap(read.Get(),0);bound=nullptr;c->PSSetShaderResources(6,1,&bound);
+    return ok?0:30;
+}
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
@@ -48,5 +95,6 @@ int main(){
         const auto i=y*w+x;const float ex=float(data[2*i])/255.f*m.scaleX+m.biasX,ey=float(data[2*i+1])/255.f*m.scaleY+m.biasY;
         ok=ok&&std::isfinite(pixel[0])&&std::isfinite(pixel[1])&&std::abs(pixel[0]-ex)<1e-5f&&std::abs(pixel[1]-ey)<1e-5f;
     }
-    c->Unmap(read.Get(),0);return ok?0:14;
+    c->Unmap(read.Get(),0);if(!ok)return 14;
+    return checkCameraFallback(d.Get(),c.Get(),e);
 }

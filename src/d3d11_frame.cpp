@@ -4,6 +4,7 @@
 #include <d3dcompiler.h>
 #include <dxgi1_4.h>
 #include <cmath>
+#include <algorithm>
 namespace fc4 {
 namespace {
 bool sameObject(IUnknown* a,IUnknown* b) noexcept {
@@ -257,6 +258,95 @@ HRESULT D3DFrameExecutor::normalizeMotion(ID3D11ShaderResourceView* source,ID3D1
     context_->Dispatch((out.Width+7)/8,(out.Height+7)/8,1);
     restore();
     return device_->GetDeviceRemovedReason();
+}
+HRESULT D3DFrameExecutor::reconstructDuniaCameraMotion(ID3D11ShaderResourceView* depth,
+    ID3D11ShaderResourceView* incoming,ID3D11Texture2D* destination,const DuniaCameraMotion& e) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
+    if(!depth||!incoming||!destination||!e.routeVerified||!e.rasterVerified||!e.objectMotionVerified||
+       !e.depthVerified||!e.denseValid||!e.safeBoundary||e.frame!=e.depthFrame||e.frame!=e.motionFrame)return E_INVALIDARG;
+    if(!std::isfinite(e.rasterJitter.x)||!std::isfinite(e.rasterJitter.y)||
+       std::abs(e.rasterJitter.x)>.5f||std::abs(e.rasterJitter.y)>.5f)return E_INVALIDARG;
+    sl::Constants constants{};
+    if(!cameraMatrices(e.camera,constants))return E_INVALIDARG;
+    struct alignas(16) Params {float matrix[16];float jitter[2];UINT width,height;};
+    static_assert(sizeof(Params)==80,"camera fallback constant layout");
+    Params p{};
+    for(unsigned i=0;i<4;++i){
+        auto row=constants.clipToPrevClip[i];const float values[]{row.x,row.y,row.z,row.w};
+        for(unsigned j=0;j<4;++j){
+            const float observed=e.nativeMatrixColumnMajor[4*j+i];
+            if(!std::isfinite(observed)||std::abs(observed-values[j])>1e-4f*std::max(1.f,std::abs(values[j])))return E_INVALIDARG;
+            p.matrix[4*i+j]=values[j];
+        }
+    }
+    D3D11_TEXTURE2D_DESC out{};destination->GetDesc(&out);
+    if(!out.Width||!out.Height||out.Width>16384||out.Height>16384||out.Format!=DXGI_FORMAT_R32G32_FLOAT||
+       out.MipLevels!=1||out.ArraySize!=1||out.SampleDesc.Count!=1||out.SampleDesc.Quality||
+       out.Usage!=D3D11_USAGE_DEFAULT||out.CPUAccessFlags||out.MiscFlags||
+       (out.BindFlags&(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS))!=(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS))return E_INVALIDARG;
+    ComPtr<ID3D11Device> dstDevice;destination->GetDevice(dstDevice.GetAddressOf());
+    if(!sameObject(dstDevice.Get(),device_.Get()))return E_INVALIDARG;
+    auto validate=[&](ID3D11ShaderResourceView* view,bool isDepth,ComPtr<ID3D11Texture2D>& tex) noexcept {
+        D3D11_SHADER_RESOURCE_VIEW_DESC vd{};view->GetDesc(&vd);
+        if(vd.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||vd.Texture2D.MostDetailedMip||vd.Texture2D.MipLevels!=1)return false;
+        if(isDepth?vd.Format!=DXGI_FORMAT_R32_FLOAT:vd.Format!=DXGI_FORMAT_R16G16_FLOAT)return false;
+        ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+        if(!resource||FAILED(resource.As(&tex))||sameObject(tex.Get(),destination))return false;
+        D3D11_TEXTURE2D_DESC td{};tex->GetDesc(&td);
+        ComPtr<ID3D11Device> d;tex->GetDevice(d.GetAddressOf());
+        return sameObject(d.Get(),device_.Get())&&td.Width==out.Width&&td.Height==out.Height&&
+            td.MipLevels==1&&td.ArraySize==1&&td.SampleDesc.Count==1&&!td.SampleDesc.Quality&&
+            td.Usage==D3D11_USAGE_DEFAULT&&!td.CPUAccessFlags&&!td.MiscFlags&&
+            (td.BindFlags&D3D11_BIND_SHADER_RESOURCE)&&
+            (isDepth?(td.Format==DXGI_FORMAT_R32_FLOAT||td.Format==DXGI_FORMAT_R32_TYPELESS):td.Format==DXGI_FORMAT_R16G16_FLOAT);
+    };
+    ComPtr<ID3D11Texture2D> d,m;
+    if(!validate(depth,true,d)||!validate(incoming,false,m)||sameObject(d.Get(),m.Get()))return E_INVALIDARG;
+    // Restrict to centered perspective baseline; this is not a general
+    // orthographic/off-axis camera or inferred jitter convention.
+    sl::float4x4 raster{};
+    if(!applyProjectionJitter(e.camera.viewToClip,out.Width,out.Height,e.rasterJitter,raster))return E_INVALIDARG;
+    p.jitter[0]=e.rasterJitter.x;p.jitter[1]=e.rasterJitter.y;p.width=out.Width;p.height=out.Height;
+    auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    ComPtr<ID3D11UnorderedAccessView> uav;
+    hr=device_->CreateUnorderedAccessView(destination,nullptr,uav.GetAddressOf());if(FAILED(hr))return hr;
+    if(!cameraMotionShader_||!cameraMotionConstants_){
+        constexpr char code[]=R"(
+Texture2D<float> Depth:register(t0);
+Texture2D<float2> Incoming:register(t1);
+RWTexture2D<float2> Output:register(u0);
+cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Extent;};
+[numthreads(8,8,1)] void main(uint3 id:SV_DispatchThreadID){
+    if(any(id.xy>=Extent))return;
+    float2 v=Incoming.Load(int3(id.xy,0));
+    if(any(v!=0)){Output[id.xy]=v;return;}
+    float z=Depth.Load(int3(id.xy,0));
+    float2 uv=(float2(id.xy)+0.5-Jitter)/float2(Extent);
+    float4 clip=float4(2*uv.x-1,1-2*uv.y,z,1);
+    float4 prev=mul(clip,ToPrevious);
+    // A defensive finite fallback is not a dense-validity attestation.
+    if(!isfinite(z)||z<0||z>1||!all(isfinite(prev))||abs(prev.w)<1e-8){Output[id.xy]=0;return;}
+    float2 ndc=prev.xy/prev.w;
+    float2 motion=float2(ndc.x*.5+.5,.5-ndc.y*.5)-uv;
+    Output[id.xy]=all(isfinite(motion))?motion:float2(0,0);
+}
+)";
+        ComPtr<ID3DBlob> blob;ComPtr<ID3D11ComputeShader> shader;ComPtr<ID3D11Buffer> cb;
+        hr=D3DCompile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,blob.GetAddressOf(),nullptr);if(FAILED(hr))return hr;
+        hr=device_->CreateComputeShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,shader.GetAddressOf());if(FAILED(hr))return hr;
+        D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(Params);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        hr=device_->CreateBuffer(&bd,nullptr,cb.GetAddressOf());if(FAILED(hr))return hr;
+        cameraMotionShader_=shader;cameraMotionConstants_=cb;
+    }
+    if(!save())return E_UNEXPECTED;
+    auto* cb=cameraMotionConstants_.Get();auto* dst=uav.Get();
+    ID3D11ShaderResourceView* inputs[]{depth,incoming};
+    context_->UpdateSubresource(cb,0,nullptr,&p,0,0);
+    context_->CSSetShader(cameraMotionShader_.Get(),nullptr,0);
+    context_->CSSetConstantBuffers(0,1,&cb);context_->CSSetShaderResources(0,2,inputs);
+    context_->CSSetUnorderedAccessViews(0,1,&dst,nullptr);
+    context_->Dispatch((out.Width+7)/8,(out.Height+7)/8,1);
+    restore();return device_->GetDeviceRemovedReason();
 }
 HRESULT D3DFrameExecutor::projectDepth(ID3D11ShaderResourceView* source,ID3D11Texture2D* destination,const DepthDecode& decode) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
