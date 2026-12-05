@@ -347,6 +347,31 @@ int main(){
     ctx->OMSetDepthStencilState(testedState.Get(),0);
     if(!pass().lateColorOnly()||fc4native::viewportPassState(ctx.Get(),otherView.Get(),128,72).role!=Role::ambiguous||
        fc4native::viewportPassState(ctx.Get(),stencilView.Get(),127,72).role!=Role::ambiguous)return 90;
+    // A native-size RTV mip has the same raster domain even when its
+    // parent allocation has more levels or a larger base extent.
+    auto mipDesc=colorDesc;mipDesc.Width=256;mipDesc.Height=144;mipDesc.MipLevels=2;
+    ComPtr<ID3D11Texture2D> mipColor;
+    if(FAILED(device->CreateTexture2D(&mipDesc,nullptr,mipColor.GetAddressOf())))return 171;
+    D3D11_RENDER_TARGET_VIEW_DESC mipViewDesc{};
+    mipViewDesc.Format=mipDesc.Format;mipViewDesc.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
+    mipViewDesc.Texture2D.MipSlice=1;
+    ComPtr<ID3D11RenderTargetView> mipColorView;
+    if(FAILED(device->CreateRenderTargetView(mipColor.Get(),&mipViewDesc,mipColorView.GetAddressOf())))return 172;
+    auto* mipTarget=mipColorView.Get();
+    ctx->OMSetRenderTargets(1,&mipTarget,stencilView.Get());
+    if(!pass().lateColorOnly()||pass().motion||pass().colorCount!=1)return 173;
+    if(!fc4native::viewportColorExtent(mipDesc,1,128,72)||
+       fc4native::viewportColorExtent(mipDesc,0,128,72)||
+       fc4native::viewportColorExtent(mipDesc,2,128,72)||
+       fc4native::viewportColorExtent(mipDesc,32,128,72))return 174;
+    auto oddMip=mipDesc;oddMip.Width=1;oddMip.Height=145;
+    if(!fc4native::viewportColorExtent(oddMip,1,1,72))return 175;
+    auto nativeMip=mipDesc;nativeMip.Width=128;nativeMip.Height=72;
+    if(!fc4native::viewportColorExtent(nativeMip,0,128,72))return 176;
+    nativeMip.ArraySize=2;
+    if(fc4native::viewportColorExtent(nativeMip,0,128,72))return 177;
+    nativeMip.ArraySize=1;nativeMip.SampleDesc.Count=2;
+    if(fc4native::viewportColorExtent(nativeMip,0,128,72))return 178;
     ID3D11RenderTargetView* gbuffer[5]{colorTarget,nullptr,nullptr,nullptr,motionView.Get()};
     ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
     auto classified=pass();

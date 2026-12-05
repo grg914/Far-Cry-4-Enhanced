@@ -251,6 +251,15 @@ struct RasterColorWriteSnapshot {
         return n;
     }
 };
+// The raster domain of an ordinary color attachment is its bound mip,
+// not the base allocation. Depth and the actual motion source retain
+// their stricter full-resource identity/extent contracts.
+inline bool viewportColorExtent(const D3D11_TEXTURE2D_DESC& d,UINT mip,UINT width,UINT height) noexcept {
+    if(!d.Width||!d.Height||!width||!height||d.ArraySize!=1||d.SampleDesc.Count!=1||d.SampleDesc.Quality||
+       mip>=d.MipLevels||mip>=32)return false;
+    const UINT w=d.Width>>mip,h=d.Height>>mip;
+    return (w?w:1)==width&&(h?h:1)==height;
+}
 // State-based viewport route candidate. No shader digests or per-material
 // constants are required. This is deliberately a private trial hypothesis:
 // depth-tested light volumes and procedural overlays can share these states.
@@ -290,13 +299,13 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     if(depth.Get()!=expected)return {};
     D3D11_DEPTH_STENCIL_VIEW_DESC dv{};depth->GetDesc(&dv);
     if(dv.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||dv.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||dv.Texture2D.MipSlice)return {};
-    auto full=[&](ID3D11View* v) noexcept {
+    auto full=[&](ID3D11View* v,UINT mip,bool strict) noexcept {
         ComPtr<ID3D11Resource> resource;v->GetResource(resource.GetAddressOf());
         ComPtr<ID3D11Texture2D> tex;if(!resource||FAILED(resource.As(&tex)))return false;
         D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
-        return d.Width==width&&d.Height==height&&d.ArraySize==1&&d.MipLevels==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality;
+        return (!strict||(mip==0&&d.MipLevels==1))&&viewportColorExtent(d,mip,width,height);
     };
-    if(!full(depth.Get()))return {};
+    if(!full(depth.Get(),0,true))return {};
     // A bound attachment is not necessarily writable. In particular a
     // masked MRT4 must not be mistaken for a motion producer. Preserve the
     // conservative format/extent checks for every actually bound target.
@@ -304,15 +313,16 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     ViewportPassState result{};
     for(UINT i=0;i<rt.size();++i)if(rt[i]){
         D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
-        if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||v.Texture2D.MipSlice)return {};
+        if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D)return {};
         const bool writes=outputs.writes(i);
         if(i==4&&writes){
+            if(v.Texture2D.MipSlice)return {};
             // The motion resource predicate already includes every full()
             // extent/sample check. Reuse the current view and blend snapshots.
             if(!motionRgOverwriteSnapshot(outputs.blend.Get(),outputs.desc,outputs.sampleMask,4))return {};
             result.motion=motionTargetResourceIdentity(rt[i].Get(),v,width,height);
             if(!result.motion)return {};
-        }else if(!full(rt[i].Get()))return {};
+        }else if(!full(rt[i].Get(),v.Texture2D.MipSlice,false))return {};
         if(writes)++result.colorCount;
     }
     D3D11_DEPTH_STENCIL_DESC ds{};ds.DepthEnable=TRUE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;ds.DepthFunc=D3D11_COMPARISON_LESS;
