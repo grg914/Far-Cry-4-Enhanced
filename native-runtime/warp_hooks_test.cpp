@@ -115,6 +115,21 @@ int main(){
        frame.ready()||frame.rejected())return 152;
     if(!frame.sealCandidate(viewportCombined,7,depthCandidate.Get())||!frame.coverageReady())return 153;
     if(frame.sealCandidate(viewportCombined,7,depthCandidate.Get())||!frame.rejected())return 154;
+    // Layout-only failures may retain a native input identity, never
+    // authorize an armed submission, change identity or admit hard errors.
+    ComPtr<IUnknown> nativeMotionWitness;
+    if(fc4native::retainViewportMotionCandidate(nativeMotionWitness,depthCandidate.Get(),S_FALSE,false,false)||
+       fc4native::retainViewportMotionCandidate(nativeMotionWitness,depthCandidate.Get(),E_INVALIDARG,true,false)||
+       fc4native::retainViewportMotionCandidate(nativeMotionWitness,depthCandidate.Get(),S_FALSE,true,true)||
+       nativeMotionWitness)return 155;
+    if(!fc4native::retainViewportMotionCandidate(nativeMotionWitness,depthCandidate.Get(),S_FALSE,true,false)||
+       nativeMotionWitness.Get()!=depthCandidate.Get())return 156;
+    if(fc4native::retainViewportMotionCandidate(nativeMotionWitness,otherCandidate.Get(),S_OK,true,false)||
+       fc4native::retainViewportMotionCandidate(nativeMotionWitness,otherCandidate.Get(),S_FALSE,true,false)||
+       nativeMotionWitness.Get()!=depthCandidate.Get())return 157;
+    if(!fc4native::retainViewportMotionCandidate(nativeMotionWitness,depthCandidate.Get(),S_OK,false,false))return 158;
+    nativeMotionWitness.Reset();
+    if(fc4native::retainViewportMotionCandidate(nativeMotionWitness,nullptr,S_OK,true,false)||nativeMotionWitness)return 159;
     frame.reset();
     viewportCombined.unjitteredEvaluationOnly=TRUE;
     if(frame.begin(viewportCombined,7,128,72)||!frame.rejected())return 101;

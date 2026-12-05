@@ -70,8 +70,14 @@ struct Host {
                (info->viewportZeroVerified==TRUE)!=bool(info->vertex))return E_INVALIDARG;
             const auto hr=fc4native::scopedViewportJitter(info->context,info->depth,h.width,h.height,expected.x,expected.y,true,submit,u,info->preflightOnly==TRUE,
                 info->viewportZeroVerified==TRUE?info->vertex:nullptr,true);
-            if(hr==S_OK){h.viewportPhaseKnown=true;h.viewportPreflight=preflight;
-                if(info->viewportMotionTarget)h.motionTarget=info->viewportMotionTarget;}
+            // A private layout-only refusal still forwards the original
+            // native draw. Its typed MRT4 witness is independent of
+            // viewport coverage; a successful preflight draw remains
+            // mandatory for the phase/seal, and the actual incoming SRV
+            // identity is still matched during composition.
+            if(hr==S_OK){h.viewportPhaseKnown=true;h.viewportPreflight=preflight;}
+            fc4native::retainViewportMotionCandidate(h.motionTarget,info->viewportMotionTarget,hr,
+                preflight,info->viewportLateColorOnly==TRUE);
             return hr;
         }
         // A failed candidate must not reserve MRT4 for this entire interval.

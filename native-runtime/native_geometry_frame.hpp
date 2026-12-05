@@ -551,6 +551,18 @@ public:
 // Prior native preflight is a liveness/safety filter, not proof about
 // future draws. If a real interval fails to compose, require a fresh
 // native-only interval before retrying. Owner-thread only.
+// The built-in viewport caller supplies a typed, exact MRT4 identity
+// from the synchronous pass classifier. A layout-only S_FALSE before
+// seal is not a shifted submission, but the original draw still runs.
+// Preserve this structural native input witness independently of
+// coverage. Never replace a conflicting identity or accept hard errors.
+inline bool retainViewportMotionCandidate(Microsoft::WRL::ComPtr<IUnknown>& target,IUnknown* candidate,
+    HRESULT outcome,bool nativePreflight,bool late) noexcept {
+    if(!candidate||late||(outcome!=S_OK&&!(nativePreflight&&outcome==S_FALSE))||
+       (target&&target.Get()!=candidate))return false;
+    target=candidate;
+    return true;
+}
 class NativeGeometryWarmup {
     bool armed_{};
 public:
