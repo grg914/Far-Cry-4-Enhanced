@@ -1246,6 +1246,9 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         geometryInterval,commandOrdinal,kind,elements,instances,combinedGeometry?TRUE:FALSE,
         {geometryFrame.jitter()[0],geometryFrame.jitter()[1]},vertexClass,{},{}};
     std::memcpy(info.vertexSha256,vertexSha,65);std::memcpy(info.pixelSha256,psSha.data(),65);
+    const auto reflected=blitVertices.lookup(vs.Get());
+    info.viewportZeroVerified=reflected.viewportIndex==fc4native::ViewportIndexOutput::absent&&
+        std::memcmp(reflected.sha.data(),vertexSha,65)==0;
     fc4native::NativeDrawSubmission<Draw> submit{original};
     bool consistent=false;const bool issued=submit.apply(geometryCallbacks,info,consistent);
     if(!consistent)geometryFault=true;

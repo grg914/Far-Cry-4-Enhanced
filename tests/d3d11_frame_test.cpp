@@ -151,7 +151,7 @@ float4 ps(float4 p:SV_Position):SV_Target {
     };
     // x64 Windows has a single calling convention.
     DuniaJitterDraw linked;assert(linked.initialize(c,sizeof(words))==S_OK);
-    auto apply=[&](sl::float2 offset,bool proof){return linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),ps.Get(),dsv.Get(),w,h,offset,proof,draw,c);};
+    auto apply=[&](sl::float2 offset,bool proof,bool viewportZero=false){return linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),ps.Get(),dsv.Get(),w,h,offset,proof,draw,c,viewportZero);};
     assert(apply({.375f,0},true)==E_INVALIDARG);
     D3D11_MAPPED_SUBRESOURCE map{};
     assert(c->Map(cb.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&map)==S_OK);
@@ -171,8 +171,17 @@ float4 ps(float4 p:SV_Position):SV_Target {
     D3D11_VIEWPORT multiple[]{vp,vp,{},{},{}};
     c->RSSetViewports(5,multiple);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
-    multiple[1].Width=32;c->RSSetViewports(5,multiple);
+    multiple[1]={0,0,32,18,0,1};c->RSSetViewports(5,multiple);
     assert(apply({.375f,0},true)==E_INVALIDARG);
+    // The synthetic VS declares only SV_Position; an absent viewport-index
+    // proof allows slot zero without changing the bound viewport array.
+    clear();assert(apply({.375f,0},true,true)==S_OK);pixels(true);
+    D3D11_VIEWPORT actual[5]{};UINT actualCount=5;c->RSGetViewports(&actualCount,actual);
+    assert(actualCount==5&&actual[0].Width==vp.Width&&actual[1].Width==32);
+    // No proof leakage into another draw reusing the same CPU generation.
+    assert(apply({.375f,0},true)==E_INVALIDARG);
+    std::swap(multiple[0],multiple[1]);c->RSSetViewports(5,multiple);
+    assert(apply({.375f,0},true,true)==E_INVALIDARG);
     c->RSSetViewports(1,&vp);
     // Two live buffer generations may be drawn in reverse upload order.
     ComPtr<ID3D11Buffer> second;
