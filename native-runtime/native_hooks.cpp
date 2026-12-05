@@ -394,7 +394,7 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
         std::array<char,65> digest{};
         if(shaDigest(bytes,size,digest)){
             if(camera)cameraCapture.registerShader(*out,layout,digest);
-            if(discoveryTraceEnabled||publicationTraceOnly||std::string_view(digest.data(),64)==fc4native::nativeComposeVertex)
+            if(discoveryTraceEnabled||publicationTraceOnly||nativeUploadEnabled||std::string_view(digest.data(),64)==fc4native::nativeComposeVertex)
                 blitVertices.add(*out,digest,bytes,size);
         }
     }
@@ -576,7 +576,7 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     FC4NativeSceneWriter writer{};
     writer.interval=geometryInterval;writer.ordinal=commandOrdinal;writer.vertices=count;writer.instances=instances;writer.depthBound=depth?TRUE:FALSE;
     const bool outputUav=sceneWriters.recordOutputUavs(c,device->GetFeatureLevel(),geometryWidth,geometryHeight);
-    bool hashed=false;
+    bool hashed=false,viewportZeroVerified=false;
     UINT bound=0;for(auto* view:raw)if(view)++bound;
     UINT slot=0;
     for(auto* view:raw){
@@ -588,9 +588,13 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         if(direct&&!hashed){
             ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto sha=pixelDigest(ps.Get());std::memcpy(writer.pixelSha256,sha.data(),65);hashed=true;
+            if(std::string_view(sha.data(),64)==fc4native::archivedFp16Writer){
+                ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+                viewportZeroVerified=vs&&blitVertices.lookup(vs.Get()).viewportIndex==fc4native::ViewportIndexOutput::absent;
+            }
         }
         writer.fullscreenStateCandidate=direct&&!depth&&!outputUav&&index==0&&bound==1&&
-            fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start)?TRUE:FALSE;
+            fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified)?TRUE:FALSE;
         recordSceneView(rt.Get(),direct?&writer:nullptr);
     }
 }

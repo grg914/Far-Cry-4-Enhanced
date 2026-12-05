@@ -142,6 +142,19 @@ int main(){
     CHECK(early128.read(matrix.Get(),matrixCopy.data(),32,&epoch)&&epoch==1&&matrixCopy==matrixWords);
     earlyCamera.boundary();early128.boundary();
     CHECK(!earlyCamera.read(native.Get(),copy.data(),240,&epoch)&&!early128.read(matrix.Get(),matrixCopy.data(),32,&epoch));
+    // Dunia can bind five viewports; absent viewport-index output means
+    // viewport zero is the actual raster domain, not the unused slots.
+    ctx->ClearState();ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    D3D11_VIEWPORT full{0,0,64,64,0,1};
+    D3D11_VIEWPORT views[]{full,full,{},{},{}};
+    ctx->RSSetViewports(5,views);
+    CHECK(fc4native::sceneWriterRasterState(ctx.Get(),64,64,4,0,true));
+    CHECK(!fc4native::sceneWriterRasterState(ctx.Get(),64,64,4,0,false));
+    ctx->RSSetViewports(2,views);
+    CHECK(fc4native::sceneWriterRasterState(ctx.Get(),64,64,4,0,false));
+    views[0].Width=32;ctx->RSSetViewports(2,views);
+    CHECK(!fc4native::sceneWriterRasterState(ctx.Get(),64,64,4,0,true));
+    ctx->ClearState();
     FC5::UploadTrust trust;
     for(unsigned i=1;i<=4;++i)trust.Confirm(i,2560,1440);
     CHECK(trust.Ready(4,2560,1440)&&!trust.Ready(124,2560,1440));
