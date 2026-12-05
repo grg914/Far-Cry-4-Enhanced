@@ -68,7 +68,16 @@ using CopyRegion1Fn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11Resour
 using Update1Fn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11Resource*,UINT,const D3D11_BOX*,const void*,UINT,UINT,UINT);
 using DiscardResourceFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11Resource*);
 CopyRegion1Fn origCopyRegion1{};Update1Fn origUpdate1{};DiscardResourceFn origDiscardResource{};
-constexpr unsigned nativeWriterHookCount=10;
+using ClearRtvFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11RenderTargetView*,const FLOAT*);
+using ClearUavUintFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11UnorderedAccessView*,const UINT*);
+using ClearUavFloatFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11UnorderedAccessView*,const FLOAT*);
+using DispatchIndirectFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Buffer*,UINT);
+using DiscardViewFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11View*);
+using ClearViewFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11View*,const FLOAT*,const D3D11_RECT*,UINT);
+using DiscardView1Fn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11View*,const D3D11_RECT*,UINT);
+ClearRtvFn origClearRtv{};ClearUavUintFn origClearUavUint{};ClearUavFloatFn origClearUavFloat{};
+DispatchIndirectFn origDispatchIndirect{};DiscardViewFn origDiscardView{};ClearViewFn origClearView{};DiscardView1Fn origDiscardView1{};
+constexpr unsigned nativeWriterHookCount=18;
 bool uploadCompareEnabled{},nativeUploadEnabled{};
 fc4native::NativeUploadMirror nativeUploadMirror;
 fc4native::MotionUpload112 motionUpload112;
@@ -112,7 +121,7 @@ bool captureThread() noexcept {
 IDXGISwapChain* captureChain() noexcept {
     return discoverRender.load()?selectedChain.load():publishedChain.load();
 }
-std::array<void*,baseHookCount+15> targets{}; unsigned installed{};
+std::array<void*,baseHookCount+23> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
@@ -577,16 +586,21 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         recordSceneView(rt.Get(),direct?&writer:nullptr);
     }
 }
+void recordSceneCompute(ID3D11DeviceContext* c) noexcept {
+    if(!sceneWriterActive())return;
+    // Feature level 11.0 has eight UAV slots; FL11.1 extends to 64.
+    const UINT slots=device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
+    ID3D11UnorderedAccessView* raw[D3D11_1_UAV_SLOT_COUNT]{};
+    c->CSGetUnorderedAccessViews(0,slots,raw);
+    for(UINT i=0;i<slots;++i){ComPtr<ID3D11UnorderedAccessView> u;u.Attach(raw[i]);recordSceneView(u.Get());}
+}
 void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) noexcept {
     if(overlayInternal){origDispatch(c,x,y,z);return;}
     // Match the actually bound shader at a nonempty selected-context dispatch.
     // Budget is independent of pixel observations. No readback or extra dispatch.
     const bool selected=onOwner(c);
     if(selected)++commandOrdinal;
-    if(selected&&x&&y&&z&&sceneWriterActive()){
-        ID3D11UnorderedAccessView* raw[8]{};c->CSGetUnorderedAccessViews(0,8,raw);
-        for(auto* view:raw){ComPtr<ID3D11UnorderedAccessView> u;u.Attach(view);recordSceneView(u.Get());}
-    }
+    if(selected&&x&&y&&z)recordSceneCompute(c);
     if(selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&liveDlaaRoute.wantsDepth()){
         ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
         std::array<char,65> digest{};
@@ -972,6 +986,7 @@ HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT 
     UploadScope scope;
     const auto hr=origMap(c,r,sub,type,flags,mapped);
     if(scope.outer&&active.load()){
+        if(hr==S_OK&&type!=D3D11_MAP_READ&&uploadOwner(c)&&sceneWriterActive())recordSceneResource(r);
         if(SUCCEEDED(hr))cameraCapture.uploadMap(r,sub,type,mapped,uploadOwner(c));
         if(nativeUploadEnabled){
             const bool own=uploadOwner(c);
@@ -1049,7 +1064,44 @@ void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* lis
     origExecute(c,list,restore);
     if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
 }
+// Resource-altering calls retain the original D3D11 behavior. Treat
+// every observed destination as opaque until another candidate draw.
+void opaqueViewWrite(ID3D11DeviceContext* c,ID3D11View* view) noexcept {
+    if(!view||!active.load()||!nativeUploadEnabled||overlayInternal)return;
+    ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
+    invalidateNativeUpload(r.Get());
+    if(onOwner(c)&&sceneWriterActive())recordSceneResource(r.Get());
+}
+void STDMETHODCALLTYPE hookClearRtv(ID3D11DeviceContext* c,ID3D11RenderTargetView* v,const FLOAT* color) noexcept {
+    opaqueViewWrite(c,v);origClearRtv(c,v,color);
+}
+void STDMETHODCALLTYPE hookClearUavUint(ID3D11DeviceContext* c,ID3D11UnorderedAccessView* v,const UINT* values) noexcept {
+    opaqueViewWrite(c,v);origClearUavUint(c,v,values);
+}
+void STDMETHODCALLTYPE hookClearUavFloat(ID3D11DeviceContext* c,ID3D11UnorderedAccessView* v,const FLOAT* values) noexcept {
+    opaqueViewWrite(c,v);origClearUavFloat(c,v,values);
+}
+void STDMETHODCALLTYPE hookDiscardView(ID3D11DeviceContext1* c,ID3D11View* v) noexcept {
+    opaqueViewWrite(c,v);origDiscardView(c,v);
+}
+void STDMETHODCALLTYPE hookClearView(ID3D11DeviceContext1* c,ID3D11View* v,const FLOAT* color,const D3D11_RECT* rects,UINT n) noexcept {
+    opaqueViewWrite(c,v);origClearView(c,v,color,rects,n);
+}
+void STDMETHODCALLTYPE hookDiscardView1(ID3D11DeviceContext1* c,ID3D11View* v,const D3D11_RECT* rects,UINT n) noexcept {
+    opaqueViewWrite(c,v);origDiscardView1(c,v,rects,n);
+}
+void STDMETHODCALLTYPE hookDispatchIndirect(ID3D11DeviceContext* c,ID3D11Buffer* args,UINT offset) noexcept {
+    if(!overlayInternal&&onOwner(c)){
+        ++commandOrdinal;recordSceneCompute(c);
+        // Do not interpret the GPU-generated dispatch dimensions.
+    }
+    origDispatchIndirect(c,args,offset);
+}
 void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT ds,ID3D11Resource* src,UINT ss,DXGI_FORMAT fmt) noexcept {
+    if(active.load()&&nativeUploadEnabled&&!overlayInternal){
+        invalidateNativeUpload(dst);
+        if(onOwner(c)&&sceneWriterActive())recordSceneResource(dst);
+    }
     if(!overlayInternal&&publicationTraceOnly&&onOwner(c)&&observationEnabled)
         passTrace.resolve(dst,ds,src,ss,fmt,++commandOrdinal,captureChain());
     origResolve(c,dst,ds,src,ss,fmt);
@@ -1507,13 +1559,17 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookUnmap),reinterpret_cast<void**>(&origUnmap))!=MH_OK){cleanup();return FALSE;}++installed;
     }
     if(nativeUploadEnabled){
-        const UINT slots[]{46,47,48,58,38,39,40};
+        const UINT slots[]{46,47,48,58,38,39,40,42,50,51,52,57};
         const void* detours[]{reinterpret_cast<void*>(&hookCopyRegion),reinterpret_cast<void*>(&hookCopyResource),
             reinterpret_cast<void*>(&hookUpdate),reinterpret_cast<void*>(&hookExecute),
-            reinterpret_cast<void*>(&hookDrawAuto),reinterpret_cast<void*>(&hookIndexedIndirect),reinterpret_cast<void*>(&hookIndirect)};
+            reinterpret_cast<void*>(&hookDrawAuto),reinterpret_cast<void*>(&hookIndexedIndirect),reinterpret_cast<void*>(&hookIndirect),
+            reinterpret_cast<void*>(&hookDispatchIndirect),reinterpret_cast<void*>(&hookClearRtv),reinterpret_cast<void*>(&hookClearUavUint),
+            reinterpret_cast<void*>(&hookClearUavFloat),reinterpret_cast<void*>(&hookResolve)};
         void** originals[]{reinterpret_cast<void**>(&origCopyRegion),reinterpret_cast<void**>(&origCopyResource),
             reinterpret_cast<void**>(&origUpdate),reinterpret_cast<void**>(&origExecute),
-            reinterpret_cast<void**>(&origDrawAuto),reinterpret_cast<void**>(&origIndexedIndirect),reinterpret_cast<void**>(&origIndirect)};
+            reinterpret_cast<void**>(&origDrawAuto),reinterpret_cast<void**>(&origIndexedIndirect),reinterpret_cast<void**>(&origIndirect),
+            reinterpret_cast<void**>(&origDispatchIndirect),reinterpret_cast<void**>(&origClearRtv),reinterpret_cast<void**>(&origClearUavUint),
+            reinterpret_cast<void**>(&origClearUavFloat),reinterpret_cast<void**>(&origResolve)};
         static_assert(std::size(slots)==std::size(detours)&&std::size(slots)==std::size(originals));
         for(unsigned i=0;i<std::size(slots);++i){
             targets[installed]=cv[slots[i]];
@@ -1528,9 +1584,11 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         if(FAILED(c->QueryInterface(IID_PPV_ARGS(extended.GetAddressOf())))){cleanup();return FALSE;}
         auto v1=*reinterpret_cast<void***>(extended.Get());
         // ID3D11DeviceContext1 extends the 115-slot base interface.
-        const UINT slots[]{115,116,117};
-        const void* detours[]{reinterpret_cast<void*>(&hookCopyRegion1),reinterpret_cast<void*>(&hookUpdate1),reinterpret_cast<void*>(&hookDiscardResource)};
-        void** originals[]{reinterpret_cast<void**>(&origCopyRegion1),reinterpret_cast<void**>(&origUpdate1),reinterpret_cast<void**>(&origDiscardResource)};
+        const UINT slots[]{115,116,117,118,132,133};
+        const void* detours[]{reinterpret_cast<void*>(&hookCopyRegion1),reinterpret_cast<void*>(&hookUpdate1),reinterpret_cast<void*>(&hookDiscardResource),
+            reinterpret_cast<void*>(&hookDiscardView),reinterpret_cast<void*>(&hookClearView),reinterpret_cast<void*>(&hookDiscardView1)};
+        void** originals[]{reinterpret_cast<void**>(&origCopyRegion1),reinterpret_cast<void**>(&origUpdate1),reinterpret_cast<void**>(&origDiscardResource),
+            reinterpret_cast<void**>(&origDiscardView),reinterpret_cast<void**>(&origClearView),reinterpret_cast<void**>(&origDiscardView1)};
         static_assert(std::size(slots)==std::size(detours)&&std::size(slots)==std::size(originals));
         for(unsigned i=0;i<std::size(slots);++i){
             targets[installed]=v1[slots[i]];

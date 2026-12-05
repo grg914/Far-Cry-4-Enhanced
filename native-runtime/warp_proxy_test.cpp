@@ -106,6 +106,27 @@ int wmain(int argc,wchar_t** argv){
             context->Unmap(staging.Get(),0);
             if(!identical)return 33;
             extended->DiscardResource(constants.Get());
+            // Exercise real clear and view-discard detours with an isolated
+            // one-pixel FP16 texture. Fixture-only CPU readback.
+            D3D11_TEXTURE2D_DESC td{};td.Width=td.Height=td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+            td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.BindFlags=D3D11_BIND_RENDER_TARGET;
+            ComPtr<ID3D11Texture2D> color,colorRead;ComPtr<ID3D11RenderTargetView> rtv;
+            if(FAILED(device->CreateTexture2D(&td,nullptr,color.GetAddressOf()))||
+               FAILED(device->CreateRenderTargetView(color.Get(),nullptr,rtv.GetAddressOf())))return 34;
+            td.BindFlags=0;td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            if(FAILED(device->CreateTexture2D(&td,nullptr,colorRead.GetAddressOf())))return 35;
+            const FLOAT first[]{0,1,0,1},second[]{1,0,1,0};
+            context->ClearRenderTargetView(rtv.Get(),first);
+            extended->ClearView(rtv.Get(),second,nullptr,0);
+            context->CopyResource(colorRead.Get(),color.Get());
+            if(FAILED(context->Map(colorRead.Get(),0,D3D11_MAP_READ,0,&mapped)))return 36;
+            const std::array<unsigned short,4> expectedHalf{{0x3c00,0,0x3c00,0}};
+            const bool clearOk=mapped.pData&&std::memcmp(mapped.pData,expectedHalf.data(),sizeof(expectedHalf))==0;
+            context->Unmap(colorRead.Get(),0);
+            if(!clearOk)return 37;
+            extended->DiscardView(rtv.Get());
+            const D3D11_RECT rect{0,0,1,1};extended->DiscardView1(rtv.Get(),&rect,1);
+            rtv.Reset();colorRead.Reset();color.Reset();
             extended.Reset();constants.Reset();staging.Reset();
             ComPtr<ID3D11Device> other;
             if(FAILED(create(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,other.GetAddressOf(),nullptr,nullptr))||
