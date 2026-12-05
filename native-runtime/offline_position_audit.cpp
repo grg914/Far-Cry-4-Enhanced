@@ -473,6 +473,57 @@ int selfTest(){
         "mov o0.xyzw, cb0[44].xyzw\nmov o1.xyzw, x0[0].xxxx\nret\n",0);
     if(!wr.available||wr.cb0Rows!=(1ull<<44)||
        wr.otherOutputRows!=((1ull<<44)|(1ull<<53)))return 90;
+    // SM5 unary packing operations are lane-wise. Preserve the
+    // distinction between position and unrelated output dependencies.
+    const std::string packed="vs_5_0\n"
+        "mov r0.xyzw, cb0[52].xyzw\nmov r0.x, cb0[44].x\n";
+    for(const char* op:{"bfrev","countbits","firstbit_hi","firstbit_lo",
+                        "firstbit_shi","f16tof32","f32tof16"}){
+        auto pack=analyzePositionDependencies(packed+op+
+            " r1.yw, r0.yxwz\n"
+            "mov o0.xyzw, r1.yyyy\nmov o1.xyzw, r1.wwww\nret\n",0);
+        if(!pack.available||pack.cb0Rows!=(1ull<<44)||
+           pack.otherOutputRows!=(1ull<<52))return 91;
+    }
+    // Field insertion/extraction keep every source dependency, including
+    // width, offset, inserted value and old value, independent of literals.
+    auto pack=analyzePositionDependencies(packed+
+        "bfi r1.x, cb0[6].x, cb0[8].x, r0.x, cb0[45].x\n"
+        "mov o0.xyzw, r1.xxxx\nret\n",0);
+    if(!pack.available||pack.cb0Rows!=((1ull<<6)|(1ull<<8)|(3ull<<44)))return 92;
+    for(const char* op:{"ibfe","ubfe"}){
+        pack=analyzePositionDependencies(packed+op+
+            " r1.x, cb0[6].x, cb0[8].x, r0.x\n"
+            "mov o0.xyzw, r1.xxxx\nret\n",0);
+        if(!pack.available||pack.cb0Rows!=((1ull<<6)|(1ull<<8)|(1ull<<44)))return 93;
+    }
+    pack=analyzePositionDependencies(packed+
+        "bfi r1.xyzw, l(4,4,4,4), l(8,8,8,8), r0.xyzw, cb0[45].xyzw\n"
+        "mov o0.xyzw, r1.xxxx\nret\n",0);
+    if(!pack.available||pack.cb0Rows!=((3ull<<44)|(1ull<<52)))return 94;
+    pack=analyzePositionDependencies(packed+
+        "dcl_temps 2\nret\n",0);
+    if(pack.failure!=PositionFailure::declaration)return 95;
+    if(analyzePositionDependencies("vs_5_0\n"
+        "bfi r0.x, l(4), l(8), v0.x, r1.x\n"
+        "mov o0.xyzw, r0.xxxx\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies(packed+
+        "bfi r1.x, l(4), l(8), r0.x\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(packed+
+        "ubfe r1.x, l(4), l(8), r0.x, r0.y\nret\n",0).failure!=PositionFailure::operand)return 96;
+    for(const char* profile:{"vs_4_0\n","vs_4_1\n"})
+        if(analyzePositionDependencies(std::string(profile)+
+            "countbits o0.xyzw, v0.xyzw\nret\n",0).failure!=PositionFailure::opcode)return 97;
+    if(analyzePositionDependencies(packed+
+        "countbits_sat o0.xyzw, r0.xyzw\nret\n",0).failure!=PositionFailure::opcode||
+       analyzePositionDependencies(packed+
+        "dadd o0.xyzw, r0.xyzw, r0.xyzw\nret\n",0).failure!=PositionFailure::opcode)return 98;
+    pack=analyzePositionDependencies("vs_5_0\n"
+        "dcl_constantbuffer CB4[192], dynamicIndexed\n"
+        "ubfe r0.x, l(4), l(8), cb0[8].x\n"
+        "mov r1.xyzw, cb4[r0.x].xyzw\n"
+        "add o0.xyzw, r1.xyzw, cb0[44].xyzw\nret\n",0);
+    if(!pack.available||pack.cb0Rows!=((1ull<<8)|(1ull<<44)))return 99;
     return 0;
 }
 }

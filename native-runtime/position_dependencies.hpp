@@ -194,12 +194,21 @@ inline S baseOpcode(S op) noexcept {
     if(op.size()>4&&op.substr(op.size()-4)=="_sat")op.remove_suffix(4);
     return op;
 }
+// SM5-only 32-bit packing and bit operations. Field operations keep
+// conservative unions rather than narrowing width/offset dependencies.
+inline bool sm5PackedUnary(S op) noexcept {
+    return op=="bfrev"||op=="countbits"||op=="firstbit_hi"||
+        op=="firstbit_lo"||op=="firstbit_shi"||op=="f16tof32"||op=="f32tof16";
+}
+inline bool sm5PackedOpcode(S op) noexcept {
+    return sm5PackedUnary(op)||op=="bfi"||op=="ibfe"||op=="ubfe";
+}
 // These ordinary 32-bit DXBC instructions have componentwise dataflow,
 // including MOVC's condition and BOTH possible values. Do not include
 // dot products, scalar shifts, or multiple-destination instructions.
 inline bool componentwiseOpcode(S op) noexcept {
     op=baseOpcode(op);
-    return op=="mov"||op=="add"||op=="mul"||op=="mad"||op=="min"||op=="max"||
+    return sm5PackedUnary(op)||op=="mov"||op=="add"||op=="mul"||op=="mad"||op=="min"||op=="max"||
         op=="movc"||op=="lt"||op=="ge"||op=="eq"||op=="ne"||
         op=="iadd"||op=="imad"||op=="umad"||op=="and"||op=="or"||op=="xor"||op=="not"||
         op=="ieq"||op=="ine"||op=="ilt"||op=="ige"||op=="ult"||op=="uge"||
@@ -209,7 +218,7 @@ inline bool componentwiseOpcode(S op) noexcept {
 }
 inline unsigned arity(S op) noexcept {
     op=baseOpcode(op);
-    if(op=="mov"||op=="rcp"||op=="rsq"||op=="sqrt"||op=="exp"||op=="log"||op=="frc"||
+    if(sm5PackedUnary(op)||op=="mov"||op=="rcp"||op=="rsq"||op=="sqrt"||op=="exp"||op=="log"||op=="frc"||
        op=="round_ne"||op=="round_ni"||op=="round_pi"||op=="round_z"||op=="ftoi"||
        op=="ftou"||op=="itof"||op=="utof"||op=="not"||op=="ineg")return 1;
     if(op=="add"||op=="mul"||op=="min"||op=="max"||op=="div"||op=="dp2"||
@@ -217,7 +226,8 @@ inline unsigned arity(S op) noexcept {
        op=="iadd"||op=="and"||op=="or"||op=="xor"||op=="ishl"||op=="ushr"||op=="ishr"||
        op=="ieq"||op=="ine"||op=="ilt"||op=="ige"||op=="ult"||op=="uge"||
        op=="imin"||op=="imax"||op=="umin"||op=="umax")return 2;
-    if(op=="mad"||op=="movc"||op=="imad"||op=="umad")return 3;
+    if(op=="mad"||op=="movc"||op=="imad"||op=="umad"||op=="ibfe"||op=="ubfe")return 3;
+    if(op=="bfi")return 4;
     return 0;
 }
 }
@@ -232,7 +242,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     // Lazy bounded heap snapshots only during shader analysis.
     std::unique_ptr<BranchState[]> branches;
     unsigned branchDepth=0;
-    bool version=false,started=false,returned=false;unsigned instructions=0;
+    bool version=false,sm5=false,started=false,returned=false;unsigned instructions=0;
     std::array<unsigned,14> relativeRows{};
     struct TempArray {unsigned base{},rows{};};
     std::array<TempArray,16> indexable{};
@@ -274,7 +284,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         auto comment=line.find("//");if(comment!=S::npos)line=trim(line.substr(0,comment));
         if(line.empty())continue;
         if(returned)return fail(PositionFailure::incomplete);
-        if(!version){if(line!="vs_5_0"&&line!="vs_4_0"&&line!="vs_4_1")return fail(PositionFailure::version);version=true;continue;}
+        if(!version){if(line!="vs_5_0"&&line!="vs_4_0"&&line!="vs_4_1")return fail(PositionFailure::version);version=true;sm5=line=="vs_5_0";continue;}
         auto space=line.find_first_of(" \t");S op=line.substr(0,space);
         S args=space==S::npos?S{}:trim(line.substr(space+1));
         if(starts(op,"dcl_")){
@@ -391,10 +401,14 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         // SINCOS (sine, cosine) have componentwise dependencies shared
         // by both results. Parse destinations separately and read all
         // sources before writing either result.
+        // Do not silently admit SM5-only packing in SM4 or integer
+        // opcodes with an unsupported saturation modifier.
+        if(sm5PackedOpcode(baseOpcode(op))&&(!sm5||op!=baseOpcode(op)))
+            return fail(PositionFailure::opcode);
         const bool dual=op=="imul"||op=="umul"||op=="udiv"||baseOpcode(op)=="sincos";
         const unsigned count=dual?(baseOpcode(op)=="sincos"?1u:2u):arity(op);
         if(!count)return fail(PositionFailure::opcode);
-        std::array<S,4> operands{};unsigned n=0,depth=0;std::size_t begin=0;
+        std::array<S,5> operands{};unsigned n=0,depth=0;std::size_t begin=0;
         for(std::size_t i=0;i<=args.size();++i){
             if(i==args.size()||(args[i]==','&&!depth)){
                 if(n>=operands.size()||depth)return fail(PositionFailure::operand);
