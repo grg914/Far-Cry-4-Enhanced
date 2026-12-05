@@ -311,6 +311,32 @@ int main(){
     if(FAILED(device->CreateBlendState(&sharedBlendDesc,sharedPartial.GetAddressOf())))return 117;
     ctx->OMSetBlendState(sharedPartial.Get(),nullptr,0xffffffffu);
     if(pass().role!=Role::ambiguous||fc4native::motionRgOverwriteState(ctx.Get(),4))return 118;
+    // Real output signatures: bound, enabled MRT4 is not written if
+    // the exact PS has no declared o4. Unknown identities retain refusal.
+    if(fc4native::reflectPixelColorSlots(viewportCode->GetBufferPointer(),viewportCode->GetBufferSize())!=0x11u||
+       fc4native::reflectPixelColorSlots(nullptr,0)!=fc4native::unknownPixelColorSlots)return 133;
+    constexpr char colorOnlyShader[]="float4 main():SV_Target0{return float4(1,0,0,1);}";
+    ComPtr<ID3DBlob> colorOnlyCode;ComPtr<ID3D11PixelShader> colorOnlyPS;
+    if(FAILED(D3DCompile(colorOnlyShader,sizeof(colorOnlyShader)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,colorOnlyCode.GetAddressOf(),nullptr))||
+       FAILED(device->CreatePixelShader(colorOnlyCode->GetBufferPointer(),colorOnlyCode->GetBufferSize(),nullptr,colorOnlyPS.GetAddressOf())))return 134;
+    const auto colorOnlyMask=fc4native::reflectPixelColorSlots(colorOnlyCode->GetBufferPointer(),colorOnlyCode->GetBufferSize());
+    if(colorOnlyMask!=1u)return 135;
+    static ID3D11PixelShader* exactColorOnly=nullptr;
+    exactColorOnly=colorOnlyPS.Get();
+    const auto lookup=[](ID3D11PixelShader* shader) noexcept -> unsigned {
+        return shader==exactColorOnly?1u:fc4native::unknownPixelColorSlots;
+    };
+    ctx->PSSetShader(colorOnlyPS.Get(),nullptr,0);
+    auto noMotion=fc4native::viewportPassState(ctx.Get(),stencilView.Get(),128,72,lookup);
+    if(!noMotion.lateColorOnly()||noMotion.motion||noMotion.colorCount!=1||pass().role!=Role::ambiguous)return 136;
+    fc4native::RasterColorWriteSnapshot signatureOutputs;
+    signatureOutputs.capture(ctx.Get(),lookup);
+    if(!signatureOutputs.writes(0)||signatureOutputs.writes(4))return 137;
+    ctx->PSSetShader(viewportPS.Get(),nullptr,0);
+    if(fc4native::viewportPassState(ctx.Get(),stencilView.Get(),128,72,lookup).role!=Role::ambiguous)return 138;
+    signatureOutputs.capture(ctx.Get(),lookup);
+    if(!signatureOutputs.writes(4))return 139;
+    exactColorOnly=nullptr;
     auto maskDesc=blendDesc;maskDesc.RenderTarget[4].RenderTargetWriteMask=0;
     ComPtr<ID3D11BlendState> maskedMrt;
     if(FAILED(device->CreateBlendState(&maskDesc,maskedMrt.GetAddressOf())))return 107;

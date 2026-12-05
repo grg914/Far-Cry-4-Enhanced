@@ -278,16 +278,17 @@ struct PixelIdentity {
     ComPtr<ID3D11PixelShader> shader;std::array<char,65> digest{};
     FC4ActivePixelRow usage{};
     bool coverageOnly{};
+    unsigned colorSlots=fc4native::unknownPixelColorSlots;
 };
 constexpr UINT activePixelBudget=100000;
 UINT activePixelDraws{},activePixelUnknown{},activePixelNull{};
 std::array<PixelIdentity,4096> pixelIdentities{};
-void registerPixelIdentity(ID3D11PixelShader* shader,const std::array<char,65>& digest,bool coverageOnly) noexcept {
+void registerPixelIdentity(ID3D11PixelShader* shader,const std::array<char,65>& digest,bool coverageOnly,unsigned colorSlots) noexcept {
     const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
     for(std::size_t i=0;i<pixelIdentities.size();++i){
         auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
         if(e.shader.Get()==shader)return;
-        if(!e.shader){e.shader=shader;e.digest=digest;e.coverageOnly=coverageOnly;std::memcpy(e.usage.sha256,digest.data(),65);return;}
+        if(!e.shader){e.shader=shader;e.digest=digest;e.coverageOnly=coverageOnly;e.colorSlots=colorSlots;std::memcpy(e.usage.sha256,digest.data(),65);return;}
     }
 }
 std::array<char,65> pixelDigest(ID3D11PixelShader* shader,bool* coverageOnly=nullptr) noexcept {
@@ -301,6 +302,17 @@ std::array<char,65> pixelDigest(ID3D11PixelShader* shader,bool* coverageOnly=nul
         if(e.shader.Get()==shader){if(coverageOnly)*coverageOnly=e.coverageOnly;return e.digest;}
     }
     return {};
+}
+unsigned pixelColorSlots(ID3D11PixelShader* shader) noexcept {
+    if(!shader)return fc4native::unknownPixelColorSlots;
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
+    for(std::size_t i=0;i<pixelIdentities.size();++i){
+        const auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
+        if(!e.shader)break;
+        if(e.shader.Get()==shader)return e.colorSlots;
+    }
+    return fc4native::unknownPixelColorSlots;
 }
 fc4native::FrameSurfaceProbe liveDlaaRoute;
 fc4native::NativePublicationGate livePublication;
@@ -449,6 +461,8 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
             (!discoverRender.load()||std::string_view(candidate.digest.data(),64)==auditedPrepass)&&
             reflectPixelPrepass(bytes,size,preDepth,preMotion);
         if(nativeUploadEnabled&&!l&&candidate.digest[0])geometryStageLinks.addPixel(*out,bytes,size);
+        const unsigned colorSlots=nativeUploadEnabled&&!l&&candidate.digest[0]?
+            fc4native::reflectPixelColorSlots(bytes,size):fc4native::unknownPixelColorSlots;
         std::lock_guard<std::mutex> lock(mutex);
         if(prepass)for(auto& e:pixelPrepasses){
             if(e.shader.Get()==*out)break;
@@ -456,7 +470,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         }
         if(candidate.digest[0]){
             passTrace.reflect(bytes,size,candidate.digest,false);
-            registerPixelIdentity(*out,candidate.digest,nativeUploadEnabled&&fc4native::reflectCoverageOnlyPixel(bytes,size));
+            registerPixelIdentity(*out,candidate.digest,nativeUploadEnabled&&fc4native::reflectCoverageOnlyPixel(bytes,size),colorSlots);
             incrementCounter(hashed);
             if(inventoryCount<inventory.size())inventory[inventoryCount++]={candidate.digest,candidate.kind,static_cast<UINT>(size)};
             else ++inventoryDropped;
@@ -622,7 +636,7 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     // Keep UAV observation above, even for a null PS or masked RTVs.
     const bool shared=combinedCallbacks.viewportTrial&&publicationActivationSink;
     fc4native::RasterColorWriteSnapshot outputs;
-    if(shared&&bound)outputs.capture(c);
+    if(shared&&bound)outputs.capture(c,pixelColorSlots);
     UINT slot=0;
     for(auto* view:raw){
         const auto index=slot++;
@@ -1360,7 +1374,7 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
         if(fc4native::archivedNonCameraVertex(std::string_view(known.sha.data(),64))&&
            fc4native::nonCameraColorPass(c,depth,std::string_view(known.sha.data(),64))){trialHit(TS::non_camera_exempt);return false;}
     }
-    auto pass=fc4native::viewportPassState(c,depth,geometryWidth,geometryHeight);
+    auto pass=fc4native::viewportPassState(c,depth,geometryWidth,geometryHeight,pixelColorSlots);
     if(pass.role==fc4native::ViewportPassRole::nativeOverlay){trialHit(TS::non_camera_exempt);return false;}
     if(pass.role!=fc4native::ViewportPassRole::scene){
         trialHit(TS::binding_rejected);

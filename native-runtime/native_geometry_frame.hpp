@@ -6,6 +6,8 @@
 #include <cstring>
 #include <string_view>
 #include <d3d11_1.h>
+#include <d3d11shader.h>
+#include <d3dcompiler.h>
 namespace fc4native {
 // Exact archived static shader candidates; not a complete geometry allowlist.
 // Shared with the existing diagnostic to keep digest ordering identical.
@@ -193,19 +195,53 @@ inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* ex
 // scene writer ledger. A null PS or zero color write mask cannot modify
 // an RTV; UAV/depth/opaque writes are handled separately by their callers.
 // This is not a positive proof of actual shader output or full coverage.
+// D3D11.3 spec 16.9.1: an entirely undeclared output register
+// cannot modify its RTV. Do not infer anything about individual missing
+// components of a declared register. Unknown reflection stays conservative.
+inline constexpr unsigned unknownPixelColorSlots=0xffu;
+inline unsigned reflectPixelColorSlots(const void* bytes,SIZE_T size) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!bytes||size<32||size>16*1024*1024)return unknownPixelColorSlots;
+    ComPtr<ID3D11ShaderReflection> reflection;
+    if(FAILED(D3DReflect(bytes,size,__uuidof(ID3D11ShaderReflection),
+        reinterpret_cast<void**>(reflection.GetAddressOf())))||!reflection)return unknownPixelColorSlots;
+    D3D11_SHADER_DESC desc{};
+    if(FAILED(reflection->GetDesc(&desc))||D3D11_SHVER_GET_TYPE(desc.Version)!=D3D11_SHVER_PIXEL_SHADER)
+        return unknownPixelColorSlots;
+    unsigned mask=0;
+    for(UINT i=0;i<desc.OutputParameters;++i){
+        D3D11_SIGNATURE_PARAMETER_DESC p{};
+        if(FAILED(reflection->GetOutputParameterDesc(i,&p)))return unknownPixelColorSlots;
+        switch(p.SystemValueType){
+        case D3D_NAME_TARGET:
+            if(p.SemanticIndex>=D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT||p.Register!=p.SemanticIndex||!p.Mask)
+                return unknownPixelColorSlots;
+            mask|=1u<<p.SemanticIndex;
+            break;
+        case D3D_NAME_DEPTH:case D3D_NAME_COVERAGE:
+        case D3D_NAME_DEPTH_GREATER_EQUAL:case D3D_NAME_DEPTH_LESS_EQUAL:
+            break;
+        default:return unknownPixelColorSlots;
+        }
+    }
+    return mask;
+}
+using PixelColorSlotsLookup=unsigned(*)(ID3D11PixelShader*) noexcept;
 struct RasterColorWriteSnapshot {
     Microsoft::WRL::ComPtr<ID3D11PixelShader> pixel;
     Microsoft::WRL::ComPtr<ID3D11BlendState> blend;
     D3D11_BLEND_DESC desc{};
     UINT sampleMask{};
-    void capture(ID3D11DeviceContext* c) noexcept {
-        pixel.Reset();blend.Reset();desc={};sampleMask=0;
+    unsigned colorSlots=unknownPixelColorSlots;
+    void capture(ID3D11DeviceContext* c,PixelColorSlotsLookup lookup=nullptr) noexcept {
+        pixel.Reset();blend.Reset();desc={};sampleMask=0;colorSlots=unknownPixelColorSlots;
         c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
+        if(pixel&&lookup)colorSlots=lookup(pixel.Get());
         c->OMGetBlendState(blend.GetAddressOf(),nullptr,&sampleMask);
         if(blend)blend->GetDesc(&desc);
     }
     bool writes(UINT slot) const noexcept {
-        return slot<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT&&pixel&&
+        return slot<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT&&pixel&&(colorSlots&(1u<<slot))&&
             (!blend||desc.RenderTarget[desc.IndependentBlendEnable?slot:0].RenderTargetWriteMask);
     }
 };
@@ -222,7 +258,8 @@ struct ViewportPassState {
         return role==ViewportPassRole::scene&&!depthWrites&&!stencilWrites&&!motion&&colorCount==1;
     }
 };
-inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,UINT width,UINT height) noexcept {
+inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,UINT width,UINT height,
+    PixelColorSlotsLookup lookup=nullptr) noexcept {
     using Microsoft::WRL::ComPtr;
     if(!c||!expected||!width||!height||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return {};
     ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
@@ -257,7 +294,7 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // A bound attachment is not necessarily writable. In particular a
     // masked MRT4 must not be mistaken for a motion producer. Preserve the
     // conservative format/extent checks for every actually bound target.
-    RasterColorWriteSnapshot outputs;outputs.capture(c);
+    RasterColorWriteSnapshot outputs;outputs.capture(c,lookup);
     ViewportPassState result{};
     for(UINT i=0;i<rt.size();++i)if(rt[i]){
         D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
