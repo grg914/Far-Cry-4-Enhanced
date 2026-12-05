@@ -38,6 +38,16 @@ inline bool privateAlternatePresent(IDXGISwapChain* chain,IDXGISwapChain* select
         SUCCEEDED(selected->GetBuffer(0,IID_PPV_ARGS(tb.GetAddressOf())))&&tb&&SUCCEEDED(tb.As(&backB))&&
         backA&&backB&&backA.Get()!=backB.Get();
 }
+// A pure TEST on the already selected chain cannot publish an image.
+// Only the selected owner can preserve the private viewport interval;
+// callers still forward once and require exact S_OK and unchanged safety
+// guards after the original Present.
+inline bool privateSelectedTestPresent(IDXGISwapChain* chain,IDXGISwapChain* selected,UINT flags,bool owner) noexcept {
+    return owner&&chain&&chain==selected&&flags==DXGI_PRESENT_TEST;
+}
+inline bool privateSelectedTestPreserves(bool candidate,HRESULT status,bool stable) noexcept {
+    return candidate&&status==S_OK&&stable;
+}
 // A private activation attempt is consumed before invoking SDK code, even
 // on failure. Selection/ownership and GPU quiescence are separate gates.
 class NativePublicationActivationOnce {

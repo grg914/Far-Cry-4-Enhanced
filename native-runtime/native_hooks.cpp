@@ -1713,16 +1713,25 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const bool alternate=!independent&&combinedGeometry&&publicationActivationSink&&
         liveDlaaActive.load()&&!contextConflict.load()&&!privateResizeGuard.suspended()&&
         fc4native::privateAlternatePresent(chain,captureChain(),device.Get(),flags,captureThread());
+    // TEST is not a frame boundary. Preserve an already qualified viewport
+    // interval only for the selected owner and a pure successful TEST.
+    // Other modes, failed TEST, mixed flags and unsafe states stay unchanged.
+    const bool selectedTest=fc4native::privateSelectedTestPresent(chain,captureChain(),flags,captureThread())&&
+        combinedGeometry&&publicationActivationSink&&combinedCallbacks.viewportTrial&&
+        liveDlaaActive.load()&&geometryActive.load()&&geometryReady&&!geometryFault&&livePublication.ready()&&
+        !contextConflict.load()&&!privateResizeGuard.suspended();
     auto expireInputs=[&]() noexcept {
         if(nativeUploadEnabled&&active.load()){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
         if(liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
     };
-    if(!independent&&!alternate)expireInputs();
+    if(!independent&&!alternate&&!selectedTest)expireInputs();
     const bool coveredBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&geometryFrame.ready();
     const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&geometryFrame.rejected();
     const auto hr=origPresent(chain,interval,flags);
-    const bool ignoreBoundary=independent||(alternate&&hr==S_OK);
-    if(alternate&&hr!=S_OK)expireInputs();
+    const bool preserveTest=fc4native::privateSelectedTestPreserves(selectedTest,hr,
+        !contextConflict.load()&&!privateResizeGuard.suspended()&&chain==captureChain());
+    const bool ignoreBoundary=independent||(alternate&&hr==S_OK)||preserveTest;
+    if((alternate&&hr!=S_OK)||(selectedTest&&!preserveTest))expireInputs();
     if(publicationActivationSink&&captureThread()&&liveDlaaActive.load()){
         if(alternate&&hr==S_OK)trialHit(TS::alternate_ignored);
         if(hr!=S_OK)trialHit(TS::present_failed);
