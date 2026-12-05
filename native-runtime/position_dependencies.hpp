@@ -49,6 +49,8 @@ inline bool number(S& s,unsigned& n,unsigned max) noexcept {
 struct Reg {
     char kind{};unsigned index{},mask{},slot{};
     bool relative{};unsigned addressReg{},addressLane{};
+    // Keep explicit source swizzle order, not just its set of lanes.
+    std::array<unsigned,4> swizzle{0,1,2,3};unsigned components{4};
 };
 inline bool parseReg(S s,Reg& r,bool dest) noexcept {
     s=trim(s);
@@ -90,10 +92,11 @@ inline bool parseReg(S s,Reg& r,bool dest) noexcept {
     if(!s.empty()){
         if(s.front()!='.')return false;s.remove_prefix(1);
         if(s.empty()||s.size()>4)return false;r.mask=0;
+        r.components=static_cast<unsigned>(s.size());unsigned component=0;
         for(char c:s){
             const auto k=S("xyzw").find(c);
             if(k==S::npos||(dest&&(r.mask&(1u<<k))))return false;
-            r.mask|=1u<<k;
+            r.mask|=1u<<k;r.swizzle[component++]=static_cast<unsigned>(k);
         }
     }
     return true;
@@ -179,6 +182,12 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         if(n!=count+destIndex+1||(lowProduct&&operands[0]!="null"))return fail(PositionFailure::operand);
         Reg dst{};if(!parseReg(operands[destIndex],dst,true))return fail(PositionFailure::operand);
         std::uint64_t deps=0;
+        std::array<std::uint64_t,4> laneDeps{};
+        // Full-vector componentwise operations have no cross-lane dataflow.
+        // Partial destinations, dot products and all other operations retain
+        // the old conservative union; do not guess compact swizzle mapping.
+        const bool componentwise=dst.mask==15&&(op=="mov"||op=="add"||op=="mul"||op=="mad"||op=="min"||op=="max");
+        auto uniform=[&](std::uint64_t d) noexcept {deps|=d;for(auto& lane:laneDeps)lane|=d;};
         for(unsigned i=destIndex+1;i<n;++i){
             if(literal(operands[i]))continue;
             Reg src{};if(!parseReg(operands[i],src,false))return fail(PositionFailure::operand);
@@ -191,22 +200,26 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                     if(!(address.initialized&(1u<<src.addressLane)))return fail(PositionFailure::uninitialized);
                     // Values from other buffers introduce no direct cb0 row,
                     // but the selected element can depend on its address.
-                    deps|=address.deps[src.addressLane];
+                    uniform(address.deps[src.addressLane]);
                 }else if(src.slot==0){
                     if(src.index>=58)return fail(PositionFailure::limit);
-                    deps|=std::uint64_t(1)<<src.index;
+                    uniform(std::uint64_t(1)<<src.index);
                 }
                 continue;
             }
             const auto& value=src.kind=='r'?temp[src.index]:output[src.index];
             if((value.initialized&src.mask)!=src.mask)return fail(PositionFailure::uninitialized);
-            for(unsigned lane=0;lane<4;++lane)if(src.mask&(1u<<lane))deps|=value.deps[lane];
+            std::uint64_t sourceDeps=0;
+            for(unsigned lane=0;lane<4;++lane)if(src.mask&(1u<<lane))sourceDeps|=value.deps[lane];
+            deps|=sourceDeps;
+            for(unsigned lane=0;lane<4;++lane)
+                laneDeps[lane]|=componentwise&&src.components==4?value.deps[src.swizzle[lane]]:sourceDeps;
         }
-        // Union all source lanes for every written lane. This deliberately
-        // overapproximates swizzles and conditional choices, but preserves
-        // independent masked writes and full overwrites.
+        // Only the explicitly supported full-vector operations may separate
+        // lanes. All other operations retain conservative dependencies.
+        // Accumulate before writing, including when a source aliases dst.
         auto& out=dst.kind=='r'?temp[dst.index]:output[dst.index];
-        for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))out.deps[lane]=deps;
+        for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))out.deps[lane]=componentwise?laneDeps[lane]:deps;
         out.initialized|=dst.mask;
     }
     if(!returned||output[positionReg].initialized!=15)return fail(PositionFailure::incomplete);

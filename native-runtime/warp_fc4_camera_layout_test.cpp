@@ -86,6 +86,32 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     overwritten.insert(where,"mov r0.x, v0.x\n");
     const auto overwrittenDeps=analyzePositionDependencies(overwritten,0);
     if(!overwrittenDeps.available||overwrittenDeps.cb0Rows!=(std::uint64_t(1)<<44))return 50;
+    // A full-vector move/multiply must not contaminate the independent
+    // position lane with a viewport-only dependency from another lane.
+    const char* independent="vs_5_0\n"
+        "mov r0.xyzw, cb0[52].xyzw\n"
+        "mov r0.x, v0.x\n"
+        "mov r1.xyzw, r0.yxxx\n"
+        "mul r1.xyzw, r1.xyzw, v1.xyzw\n"
+        "add o0.xyzw, r1.yyyy, cb0[44].xyzw\n"
+        "mov o1.xyzw, r1.xxxx\nret\n";
+    const auto separated=analyzePositionDependencies(independent,0);
+    if(!separated.available||separated.cb0Rows!=(std::uint64_t(1)<<44)||
+       separated.otherOutputRows!=(std::uint64_t(1)<<52))return 68;
+    // Dot products still depend on all participating source components.
+    const auto coupled=analyzePositionDependencies(
+        "vs_5_0\nmov r0.xyzw, cb0[52].xyzw\nmov r0.x, v0.x\n"
+        "dp4 o0.xyzw, r0.xyzw, cb0[44].xyzw\nret\n",0);
+    if(!coupled.available||coupled.cb0Rows!=((std::uint64_t(1)<<44)|(std::uint64_t(1)<<52)))return 69;
+    // In-place swizzle must read the old vector before any lane is updated.
+    const auto alias=analyzePositionDependencies(
+        "vs_5_0\nmov r0.xyzw, cb0[44].xyzw\nmov r0.x, cb0[52].x\n"
+        "mov r0.xyzw, r0.yxxx\nmov o0.xyzw, r0.xxxx\nret\n",0);
+    if(!alias.available||alias.cb0Rows!=(std::uint64_t(1)<<44))return 70;
+    const auto uncertain=analyzePositionDependencies(
+        "vs_5_0\nmov r0.xyzw, cb0[52].xyzw\nmov r0.x, v0.x\n"
+        "mov r1.xy, r0.xy\nmov o0.xyzw, r1.xxxx\nret\n",0);
+    if(!uncertain.available||uncertain.cb0Rows!=(std::uint64_t(1)<<52))return 71;
     const auto direct=analyzePositionDependencies(lines,0);
     if(!direct.available||direct.cb0Rows!=rotRows||direct.failure!=PositionFailure::none)return 24;
     if(analyzePositionDependencies("vs_5_0\nif_nz v0.x\nret\n",0).failure!=PositionFailure::opcode||
