@@ -297,6 +297,8 @@ fc4native::LatePublicationSelection latePublication;
 fc4native::NativePublicationActivationOnce publicationActivation;
 FC4NativePublicationActivation publicationActivationSink{};
 fc4native::NativePublicationResizeGuard privateResizeGuard;
+fc4native::StartupTrace privateTrialTrace;
+bool privateTrialComposed{}; // selected render owner only
 std::atomic<bool> liveDlaaActive{false};
 IDXGISwapChain* liveDlaaChain{}; // borrowed; selected chain retains ownership
 std::atomic<bool> geometryActive{false};
@@ -1168,6 +1170,10 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     overlayInternal=true;
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start);
     overlayInternal=false;
+    if(submitted&&publicationActivationSink){
+        privateTrialComposed=true;
+        privateTrialTrace.event(L".ngx-trial.log",1,"native_dlaa_compose_submitted");
+    }
     return submitted;
 }
 bool sceneGeometryDepth(ID3D11DeviceContext* c,ComPtr<ID3D11DepthStencilView>& depth) noexcept {
@@ -1371,6 +1377,9 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     if(liveDlaaActive.load()&&captureThread()){
         livePublication.present(eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
+        if(privateTrialComposed&&livePublication.ready()&&eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended())
+            privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");
+        privateTrialComposed=false;
         if(combinedGeometry&&!livePublication.ready())composeClock.reset();
     }
     if(traceIdentity&&hr==S_OK&&!test&&identitySeen.first(chain,ordinary?2u:16u))
@@ -1449,6 +1458,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                     const auto activation=installPrivateResizeGuard(chosen)?
                         publicationActivationSink(device.Get(),context.Get(),chosen):E_FAIL;
                     inside=false;
+                    privateTrialTrace.event(L".ngx-trial.log",0,activation==S_OK?"fc4_ngx_auto_attach_ready":"fc4_ngx_auto_attach_rejected",activation);
                     OutputDebugStringA(activation==S_OK?"fc4_ngx_auto_attach_ready":"fc4_ngx_auto_attach_rejected");
                 }
             }
@@ -1561,7 +1571,7 @@ bool cleanup() noexcept {
     nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();nativeUploadEnabled=false;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();sceneWriters.reset();composeClock.reset();
-    publicationActivation={};publicationActivationSink=nullptr;privateResizeGuard.reset();origResizeBuffers=nullptr;
+    publicationActivation={};publicationActivationSink=nullptr;privateResizeGuard.reset();origResizeBuffers=nullptr;privateTrialComposed=false;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }

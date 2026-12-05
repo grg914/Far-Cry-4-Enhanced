@@ -1,0 +1,185 @@
+"""Opt-in private DLAA functional trial, not a release or diagnostic capture.
+Uses only an authorized local build/SDK. Never changes original game files,
+profile, or launcher; never overwrites a DLL or kills a process.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import uuid
+from diagnostic_session import NAMES, exclusive_write, matching_names, require_closed
+from game_preflight import inventory, REQUIRED
+from stage_private_runtime import regular, directory
+
+RECEIPT = "FC4Enhanced-private-trial-receipt.json"
+CONFLICTS = {n.casefold() for n in NAMES} | {
+    RECEIPT.casefold(), "fc4enhanced-diagnostic-receipt.json", "dxgi.dll",
+    "dinput8.dll", "winmm.dll", "version.dll", "nvngx_dlss.dll",
+    "sl.interposer.dll", "sl.common.dll", "sl.dlss.dll"
+}
+SDK_BLOB = "23c4672e4a31ef303e8f98ff4f0d146bd1718ccf"
+
+def digest(path):
+    info = regular(path)
+    if not 0 < info.st_size <= 256 * 1024 * 1024:
+        raise ValueError("invalid file size: " + path.name)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def uninstall(folder):
+    p = folder / RECEIPT
+    if regular(p).st_size > 4096:
+        raise ValueError("invalid private trial receipt")
+    r = json.loads(p.read_text(encoding="utf-8"))
+    hashes = r.get("files", {})
+    if r.get("schema") != 1 or r.get("private_trial") is not True or set(hashes) != set(NAMES):
+        raise ValueError("invalid private trial receipt")
+    if not all(isinstance(h, str) and re.fullmatch(r"[0-9a-f]{64}", h) for h in hashes.values()):
+        raise ValueError("invalid receipt hash")
+    removed, retained = [], []
+    for name in reversed(NAMES):
+        q = folder / name
+        if not q.exists() and not q.is_symlink():
+            continue
+        try:
+            if digest(q) == hashes[name]:
+                q.unlink()
+                removed.append(name)
+            else:
+                retained.append(name)
+        except (OSError, ValueError):
+            retained.append(name)
+    if not retained:
+        p.unlink()
+    return {"removed": removed, "retained": retained}
+
+def install(folder, payload, check=inventory):
+    if matching_names(folder) & CONFLICTS:
+        raise ValueError("existing proxy, mod or receipt; nothing overwritten")
+    if not check(folder)["static_checks_pass"]:
+        raise ValueError("exact game-build or static import check failed")
+    hashes = {n: digest(payload/n) for n in NAMES}
+    exclusive_write(folder/RECEIPT, json.dumps({
+        "schema": 1, "private_trial": True, "files": hashes
+    }, indent=2).encode())
+    try:
+        for name in NAMES:
+            data = (payload/name).read_bytes()
+            if hashlib.sha256(data).hexdigest() != hashes[name]:
+                raise ValueError("private build file changed")
+            exclusive_write(folder/name, data)
+    except BaseException:
+        # Keep the receipt for interrupted/partial writes. Never remove
+        # changed or foreign files automatically.
+        raise
+    return hashes
+
+def sdk_runtime(build):
+    cache = build/"CMakeCache.txt"
+    if regular(cache).st_size > 1024*1024:
+        raise ValueError("invalid CMake cache")
+    matches = [s.split("=", 1)[1] for s in cache.read_text(encoding="utf-8").splitlines()
+               if s.startswith("FC4_NGX_SDK_ROOT:PATH=")]
+    if len(matches) != 1:
+        raise ValueError("missing SDK path in private build cache")
+    runtime = directory(Path(matches[0])/"lib/Windows_x86_64/rel")
+    dll = runtime/"nvngx_dlss.dll"
+    regular(dll)
+    result = subprocess.run(["git","hash-object","--no-filters",str(dll)],
+                            capture_output=True,text=True,check=True,timeout=60)
+    if result.stdout.strip() != SDK_BLOB:
+        raise ValueError("NGX runtime blob mismatch")
+    return runtime
+
+def trial_env(runtime, data, guid, trace):
+    # No inherited FC4 diagnostic/preview/FPS configuration.
+    env = {k:v for k,v in os.environ.items() if not k.upper().startswith("FC4_ENHANCED_")}
+    env.update(
+        FC4_ENHANCED_NGX_AUTO_DISCOVERY="1", FC4_ENHANCED_NATIVE_UPLOAD_MIRROR="1",
+        FC4_ENHANCED_NGX_AUTO_ATTACH="1", FC4_ENHANCED_NGX_ARCHIVED_TRIAL="1",
+        FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL="1",
+        FC4_ENHANCED_NGX_RUNTIME=str(runtime), FC4_ENHANCED_NGX_DATA=str(data),
+        FC4_ENHANCED_NGX_PROJECT_GUID=str(guid), FC4_ENHANCED_TRACE=str(trace))
+    return env
+
+def run(folder, build, project):
+    require_closed()
+    payload = directory(build/"proxy/Release")
+    runtime = sdk_runtime(build)
+    if folder == build or folder in build.parents or build in folder.parents:
+        raise ValueError("private build must be outside game folder")
+    guid = uuid.UUID(project)
+    if not guid.int:
+        raise ValueError("use your own valid authorized project GUID")
+    session = build/("trial-"+uuid.uuid4().hex)
+    session.mkdir()
+    data = session/"ngx-data"
+    data.mkdir()
+    trace = session/"trial"
+    if any(len(str(p)) >= 980 for p in (runtime,data,trace)):
+        raise ValueError("trial path too long")
+    print("Private trial only; native-resolution DLAA, AA Off, offline solo.")
+    print("Unverified geometry/color/owner assumptions; resize disables DLAA. Close game on anomalies.")
+    if input("Game and launcher closed, AA Off already set, authorized SDK use, proceed? [y/N] ").strip().lower() != "y":
+        return
+    require_closed()
+    hashes = install(folder,payload)
+    print("Private trial installed. Recovery: rerun with uninstall and the same game folder.",flush=True)
+    try:
+        for name, expected in REQUIRED.items():
+            if digest(folder/name) != expected:
+                raise ValueError("original game binary changed")
+        for name, expected in hashes.items():
+            if digest(folder/name) != expected:
+                raise ValueError("installed proxy changed")
+        process = subprocess.Popen([str(folder/"FarCry4.exe")],cwd=folder,
+                                   env=trial_env(runtime,data,guid,trace))
+        print("Load the same offline save; inspect movement, image stability, bands and HUD. Do not resize or change AA.")
+        process.wait()
+    finally:
+        # The launcher may outlive the initial process. Never infer closure.
+        print("Close ALL Far Cry 4 and launcher processes.")
+        if input("Remove the three trial DLLs now? [y/N] ").strip().lower() == "y":
+            require_closed()
+            print(json.dumps(uninstall(folder),indent=2))
+        else:
+            print("Files may remain; use uninstall after closing the game.")
+        print("Local trial logs:",session)
+        log = trace.with_name(trace.name+".ngx-trial.log")
+        if log.is_file() and not log.is_symlink() and log.stat().st_size <= 8192:
+            print(log.read_text(encoding="ascii",errors="replace"))
+        else:
+            print("No private trial status log: activation/publication not established.")
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action",choices=("run","uninstall"))
+    parser.add_argument("game_bin",type=Path)
+    parser.add_argument("--build",type=Path)
+    parser.add_argument("--confirm-experimental",action="store_true")
+    args = parser.parse_args()
+    if os.name != "nt" or not args.confirm_experimental:
+        parser.error("Windows and explicit --confirm-experimental required")
+    try:
+        folder = directory(args.game_bin)
+        require_closed()
+        if args.action == "uninstall":
+            result = uninstall(folder)
+            print(json.dumps(result,indent=2))
+            return 2 if result["retained"] else 0
+        if not args.build:
+            parser.error("--build required for run")
+        build = directory(args.build)
+        project = input("Your own authorized NGX project GUID (same as isolated probe): ").strip()
+        run(folder,build,project)
+        return 0
+    except (OSError,ValueError,subprocess.SubprocessError) as exc:
+        print("Private trial stopped:",exc,file=sys.stderr)
+        return 1
+
+if __name__ == "__main__":
+    sys.exit(main())
