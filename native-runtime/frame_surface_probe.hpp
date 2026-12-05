@@ -45,6 +45,13 @@ class FrameSurfaceProbe {
     bool geometryMatched_{};
     Microsoft::WRL::ComPtr<ID3D11Buffer> geometryConstantsStaging_;
     bool geometryConstantsCopied_{},matchedGeometryConstants_{};
+    // Descriptor of the exact provisional/matched geometry draw, not a
+    // later shader binding. 0 absent, 1 copied, 2 no buffer, 3 allocation
+    // unsupported, 4 range invalid, 5 staging unavailable, 6 budget.
+    struct GeometryBinding {UINT result{},bytes{},first{},count{};};
+    GeometryBinding geometryBinding_{},matchedGeometryBinding_{};
+    UINT geometryStagingBytes_{};
+    bool geometryAllocationAttempted_{};
     UINT geometryConstantCopies_{},geometryConstantState_{};
     std::array<unsigned char,24> geometryConstantBytes_{};
     // Native split: stage the exact matrix draw before execution, then

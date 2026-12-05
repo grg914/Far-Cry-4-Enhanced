@@ -578,6 +578,14 @@ class TestReport(unittest.TestCase):
             write();g=analyze_surface_probe(p)["geometry_pixel_constants"]
             self.assertTrue(g["matches_extent"]);self.assertEqual(g["motion_offsets"],[.25,-.125])
             self.assertEqual(g["ordinal"],9);self.assertFalse(g["jitter_verified"])
+            s["geometry_binding"]={"result":1,"buffer_bytes":1024,"first_constant":0,"constant_count":4096}
+            write();g=analyze_surface_probe(p)["geometry_pixel_constants"]
+            self.assertEqual(g["binding_descriptor"]["buffer_bytes"],1024)
+            for key,value in (("first_constant",16),("constant_count",53),("buffer_bytes",848),("result",2)):
+                old=s["geometry_binding"][key];s["geometry_binding"][key]=value;write()
+                with self.assertRaises(ValueError):analyze_surface_probe(p)
+                s["geometry_binding"][key]=old
+            del s["geometry_binding"];write()
             s["geometry_constant_copies"]=0;write()
             with self.assertRaises(ValueError):analyze_surface_probe(p)
             s["geometry_constant_copies"]=1;write()

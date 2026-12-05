@@ -41,9 +41,8 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     if(nativeSplit_){
         colorState_=4;hr=d->CreateQuery(&q,colorEvent_.GetAddressOf());if(SUCCEEDED(hr))colorState_=1;
         luminanceState_=colorState_==1?1u:4u;
-        D3D11_BUFFER_DESC cb{};cb.ByteWidth=928;cb.Usage=D3D11_USAGE_STAGING;cb.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-        // Optional exact allocation: failure does not disable surface observations.
-        d->CreateBuffer(&cb,nullptr,geometryConstantsStaging_.GetAddressOf());
+        D3D11_BUFFER_DESC cb{};cb.Usage=D3D11_USAGE_STAGING;cb.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        // Geometry staging is allocated lazily for the first eligible bound allocation.
         cb.ByteWidth=112;d->CreateBuffer(&cb,nullptr,matrixStaging_[0].GetAddressOf());
         cb.ByteWidth=128;d->CreateBuffer(&cb,nullptr,matrixStaging_[1].GetAddressOf());
         matrixState_=(matrixStaging_[0]||matrixStaging_[1])?1u:4u;
@@ -109,19 +108,38 @@ void FrameSurfaceProbe::observeGeometry(ID3D11DeviceContext* c,std::string_view 
     geometryConstantsCopied_=copyGeometryConstants();
 }
 bool FrameSurfaceProbe::copyGeometryConstants() noexcept {
-    if(!geometryConstantsStaging_||geometryConstantCopies_>=8)return false;
+    geometryBinding_={};
+    auto& b=geometryBinding_;
+    if(geometryConstantCopies_>=8){b.result=6;return false;}
     ComPtr<ID3D11Buffer> cb;context_->PSGetConstantBuffers(0,1,cb.GetAddressOf());
-    if(!cb)return false;
-    D3D11_BUFFER_DESC d{};cb->GetDesc(&d);
-    if(d.ByteWidth!=928||!(d.BindFlags&D3D11_BIND_CONSTANT_BUFFER))return false;
+    if(!cb){b.result=2;return false;}
+    D3D11_BUFFER_DESC d{};cb->GetDesc(&d);b.bytes=d.ByteWidth;
+    // Known exact shader offsets, not a fixed backing allocation.
+    // Bound the full staging allocation to 64 KiB; only export 24 bytes.
+    if(b.bytes<864||b.bytes>65536||b.bytes%16||!(d.BindFlags&D3D11_BIND_CONSTANT_BUFFER)){
+        b.result=3;return false;
+    }
+    b.count=b.bytes/16;
     ComPtr<ID3D11DeviceContext1> c1;
     if(SUCCEEDED(context_.As(&c1))){
-        ComPtr<ID3D11Buffer> ranged;UINT first=0,count=0;
-        c1->PSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&count);
-        if(ranged.Get()!=cb.Get()||first!=0||count<54)return false;
+        ComPtr<ID3D11Buffer> ranged;
+        c1->PSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&b.first,&b.count);
+        if(ranged.Get()!=cb.Get()){b.result=4;return false;}
     }
+    // 54 constants cover [832,856); do not require the entire declared
+    // range to fit the allocation (ordinary binding may report 4096).
+    if(b.count<54||b.count>4096||b.first>b.bytes/16-54){b.result=4;return false;}
+    if(!geometryAllocationAttempted_){
+        geometryAllocationAttempted_=true;
+        ComPtr<ID3D11Device> dev;context_->GetDevice(dev.GetAddressOf());
+        D3D11_BUFFER_DESC staging{};staging.ByteWidth=b.bytes;
+        staging.Usage=D3D11_USAGE_STAGING;staging.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        if(SUCCEEDED(dev->CreateBuffer(&staging,nullptr,geometryConstantsStaging_.GetAddressOf())))
+            geometryStagingBytes_=b.bytes;
+    }
+    if(!geometryConstantsStaging_||geometryStagingBytes_!=b.bytes){b.result=5;return false;}
     context_->CopyResource(geometryConstantsStaging_.Get(),cb.Get());
-    ++geometryConstantCopies_;return true;
+    ++geometryConstantCopies_;b.result=1;return true;
 }
 void FrameSurfaceProbe::pollGeometryConstants() noexcept {
     if(geometryConstantState_!=2)return;
@@ -129,7 +147,7 @@ void FrameSurfaceProbe::pollGeometryConstants() noexcept {
     const auto hr=context_->Map(geometryConstantsStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){geometryConstantState_=4;return;}
-    std::memcpy(geometryConstantBytes_.data(),static_cast<const unsigned char*>(m.pData)+832,24);
+    std::memcpy(geometryConstantBytes_.data(),static_cast<const unsigned char*>(m.pData)+16*matchedGeometryBinding_.first+832,24);
     context_->Unmap(geometryConstantsStaging_.Get(),0);geometryConstantState_=3;
 }
 UINT FrameSurfaceProbe::copyMotionMatrix() noexcept {
@@ -174,14 +192,14 @@ void FrameSurfaceProbe::boundary() noexcept {
     if(nativeSplit_){++interval_;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
-    geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;pendingMatrixBytes_=0;
+    geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;geometryBinding_={};pendingMatrixBytes_=0;
     if(nativeSplit_&&state_==1&&step_)++expired_;
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
     if(state_==1){route_={};writes_={};}
 }
 void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT x,UINT y,UINT z) noexcept {
     if(!wantsDepth()||GetCurrentThreadId()!=owner_||c!=context_.Get()||sha!=depthShader)return;
-    auto geometry=geometryMotion_;const auto geometryOrdinal=geometryOrdinal_;const auto geometryShader=geometryShader_;const bool geometryConstants=geometryConstantsCopied_;
+    auto geometry=geometryMotion_;const auto geometryOrdinal=geometryOrdinal_;const auto geometryShader=geometryShader_;const bool geometryConstants=geometryConstantsCopied_;const auto geometryBinding=geometryBinding_;
     clearRoute();++attempts_;
     if(!ordinal||x!=(width_+15)/16||y!=(height_+15)/16||z!=1||!unpredicated()){reject();return;}
     auto in=srv(true,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
@@ -192,7 +210,7 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     auto out=resource(u.Get(),DXGI_FORMAT_R32_FLOAT);
     if(!out.identity||out.identity.Get()==in.identity.Get()){reject();return;}
     depthIn_=in;depth_=out;route_[0]=ordinal;step_=1;++depthAccepted_;
-    if(nativeSplit_&&geometry&&geometryOrdinal<ordinal){geometryMotion_=geometry;geometryOrdinal_=geometryOrdinal;geometryShader_=geometryShader;geometryConstantsCopied_=geometryConstants;}
+    if(nativeSplit_&&geometry&&geometryOrdinal<ordinal){geometryMotion_=geometry;geometryOrdinal_=geometryOrdinal;geometryShader_=geometryShader;geometryConstantsCopied_=geometryConstants;geometryBinding_=geometryBinding;}
 }
 void FrameSurfaceProbe::observeWrites(ID3D11DeviceContext* c,UINT64 ordinal,bool compute) noexcept {
     if(!wantsWrites()||GetCurrentThreadId()!=owner_||c!=context_.Get())return;
@@ -245,6 +263,7 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
             geometryMatched_=geometryMotion_&&geometryMotion_.Get()==m.identity.Get()&&geometryOrdinal_<route_[0];
             matchedGeometryOrdinal_=geometryMatched_?geometryOrdinal_:0;matchedGeometryShader_=geometryShader_;
             matchedGeometryConstants_=geometryMatched_&&geometryConstantsCopied_;
+            matchedGeometryBinding_=geometryMatched_?geometryBinding_:GeometryBinding{};
         }
         return;
     }
@@ -447,6 +466,10 @@ std::string FrameSurfaceProbe::json()const {
         s+=",\"geometry_inspections\":"+std::to_string(geometryInspections_)+",\"geometry_match_ordinal\":"+std::to_string(matchedGeometryOrdinal_);
         if(geometryMatched_)s+=",\"geometry_match_sha256\":\""+std::string(objectShaders[matchedGeometryShader_])+"\"";
         s+=",\"geometry_constant_state\":"+std::to_string(geometryConstantState_)+",\"geometry_constant_copies\":"+std::to_string(geometryConstantCopies_);
+        const auto& b=matchedGeometryBinding_;
+        s+=",\"geometry_binding\":{\"result\":"+std::to_string(b.result)+
+           ",\"buffer_bytes\":"+std::to_string(b.bytes)+",\"first_constant\":"+std::to_string(b.first)+
+           ",\"constant_count\":"+std::to_string(b.count)+"}";
         if(geometryConstantState_==3){
             constexpr char h[]="0123456789abcdef";s+=",\"geometry_constants_hex\":\"";
             for(auto v:geometryConstantBytes_){s+=h[v>>4];s+=h[v&15];}s+='"';

@@ -1004,6 +1004,22 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
                    "matches_extent":v is not None and all(x is not None for x in v[:4]) and
                      v[:2]==[w,h] and math.isclose(v[2],1/w,rel_tol=1e-6) and math.isclose(v[3],1/h,rel_tol=1e-6),
                    "jitter_verified":False,"actual_shader_access_verified":False}
+    binding=None
+    if "geometry_binding" in s:
+        b=s["geometry_binding"]
+        keys=("result","buffer_bytes","first_constant","constant_count")
+        if constants is None or not isinstance(b,dict) or set(b)!=set(keys):
+            raise ValueError("invalid geometry binding descriptor")
+        result,size,first,count=(b[k] for k in keys)
+        if (any(type(x) is not int or not 0<=x<=2**32-1 for x in (result,size,first,count)) or
+            result>6 or bool(result)!=bool(geometry["matched_ordinal"]) or
+            (result in (0,2,6) and any((size,first,count))) or
+            (result==1 and (not constants["copies"] or not 864<=size<=65536 or size%16 or
+             not 54<=count<=4096 or first>size//16-54)) or
+            (constants["state"] in (2,3) and result!=1)):
+            raise ValueError("invalid geometry binding provenance")
+        binding={**b,"actual_access_verified":False}
+        constants["binding_descriptor"]=binding
     luminance=None
     if "luminance_windows" in s:
         q=s["luminance_windows"]

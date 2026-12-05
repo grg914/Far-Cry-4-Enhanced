@@ -79,8 +79,8 @@ int run(){
     c->ClearState();auto* dep=input.srv.Get();auto* u=depth.uav.Get();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
     split.depth(c.Get(),P::depthShader,400,8,5,1);c->ClearState();split.boundary();
     const FLOAT incomingColor[]{.25f,.125f,0,0};c->ClearRenderTargetView(motion.rtv.Get(),incomingColor);
-    std::array<float,232> cbWords{};cbWords[208]=128.f;cbWords[209]=72.f;cbWords[210]=1.f/128;cbWords[211]=1.f/72;cbWords[212]=.25f;cbWords[213]=-.125f;
-    D3D11_BUFFER_DESC cbDesc{};cbDesc.ByteWidth=928;cbDesc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    std::array<float,256> cbWords{};cbWords[208]=128.f;cbWords[209]=72.f;cbWords[210]=1.f/128;cbWords[211]=1.f/72;cbWords[212]=.25f;cbWords[213]=-.125f;
+    D3D11_BUFFER_DESC cbDesc{};cbDesc.ByteWidth=1024;cbDesc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     D3D11_SUBRESOURCE_DATA cbData{cbWords.data(),0,0};ComPtr<ID3D11Buffer> cb;
     if(FAILED(d->CreateBuffer(&cbDesc,&cbData,cb.GetAddressOf())))return 14;
     auto* cbRaw=cb.Get();c->PSSetConstantBuffers(0,1,&cbRaw);
@@ -105,11 +105,12 @@ int run(){
     for(unsigned i=0;i<2000;++i){split.poll();auto j=split.json();if(j.find("\"state\":3")!=std::string::npos&&j.find("\"color_state\":3")!=std::string::npos&&j.find("\"geometry_constant_state\":3")!=std::string::npos&&split.matrixJson().find("\"state\":3")!=std::string::npos&&j.find("\"luminance_windows\":{\"state\":3")!=std::string::npos)break;Sleep(1);}
     auto j=split.json();if(j.find("\"ordinals\":[500,501,502,0,0]")==std::string::npos||j.find("\"expired\":1")==std::string::npos||j.find("\"color_ordinal\":900")==std::string::npos||j.find(depthHex)==std::string::npos||j.find(motionHex)==std::string::npos||j.find(colorHex)==std::string::npos)return 12;
     if(j.find("\"pair_interval\":2,\"color_interval\":3")==std::string::npos)return 16;
-    if(j.find("\"luminance_windows\":{\"state\":3,\"attempts\":2,\"ordinal\":899,\"buffer_bytes\":928,\"hex\":\"0000003f00000000000000000000000000000040000000000000000000000000\"")==std::string::npos)return 24;
+    if(j.find("\"luminance_windows\":{\"state\":3,\"attempts\":2,\"ordinal\":899,\"buffer_bytes\":1024,\"hex\":\"0000003f00000000000000000000000000000040000000000000000000000000\"")==std::string::npos)return 24;
     std::string incomingHex;for(unsigned i=0;i<9;++i)incomingHex+="00340030";
     if(j.find("\"geometry_match_ordinal\":499")==std::string::npos||j.find("\"incoming_motion_hex\":\""+incomingHex+"\"")==std::string::npos)return 13;
     if(j.find("\"geometry_constant_state\":3")==std::string::npos||
        j.find("\"geometry_constant_copies\":1")==std::string::npos||
+       j.find("\"geometry_binding\":{\"result\":1,\"buffer_bytes\":1024,\"first_constant\":0,")==std::string::npos||
        j.find("\"geometry_constants_hex\":\"00000043000090420000003c398e633c0000803e000000be\"")==std::string::npos)return 15;
     std::string matrixHex="0000803f";for(unsigned i=1;i<15;++i)matrixHex+="00000000";matrixHex+="00000040";
     auto matrixReport=split.matrixJson();
@@ -125,6 +126,11 @@ int run(){
     if(together.matrixJson().find("\"command_ordinal\":0")==std::string::npos)return 22;
     c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
     together.depth(c.Get(),P::depthShader,1000,7,5,1);
+    c->ClearState();
+    // Exact shader/RTV without PS b0: preserve the matched failure reason.
+    c->OMSetRenderTargets(5,mrt,nullptr);
+    together.observeGeometry(c.Get(),"597b7def3cac0015e6c52b8cc4df17b00f9f04205114e68b15140fb4513cfb55",1000);c->ClearState();
+    c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
     together.depth(c.Get(),P::depthShader,1001,8,5,1);c->ClearState();
     r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
     together.pixel(c.Get(),P::motionShader,1002);c->ClearState();
@@ -135,6 +141,7 @@ int run(){
     if(together.json().find("\"pair_interval\":1,\"color_interval\":1")==std::string::npos)return 18;
     if(together.matrixJson().find("\"state\":4,\"command_ordinal\":0,\"buffer_bytes\":0")==std::string::npos)return 23;
     if(together.json().find("\"luminance_windows\":{\"state\":4,\"attempts\":0,\"ordinal\":0,\"buffer_bytes\":0}")==std::string::npos)return 25;
+    if(together.json().find("\"geometry_binding\":{\"result\":2,\"buffer_bytes\":0,\"first_constant\":0,\"constant_count\":0}")==std::string::npos)return 26;
     return 0;
 }
 int main(){int r=run();if(r)std::fprintf(stderr,"frame surface probe check %d\n",r);return r;}
