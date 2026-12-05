@@ -128,6 +128,61 @@ bool reflectGeometryCameraProjection(const void* data,SIZE_T bytes,CameraLayout&
     out={};
     return reflectCameraProjectionStage(data,bytes,out,true);
 }
+size_t GeometryCameraRegistry::bucket(ID3D11GeometryShader* shader) noexcept {
+    auto x=reinterpret_cast<std::uintptr_t>(shader)>>4;
+    x^=x>>12;x^=x>>24;
+    return static_cast<size_t>(x)&(capacity-1);
+}
+bool GeometryCameraRegistry::registerShader(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size,const Digest& digest) noexcept {
+    if(!shader||digest[64])return false;
+    for(unsigned i=0;i<64;++i)if(!((digest[i]>='0'&&digest[i]<='9')||
+        (digest[i]>='a'&&digest[i]<='f')))return false;
+    CameraLayout layout{};
+    if(!reflectGeometryCameraProjection(bytes,size,layout))return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(!entries_)entries_.reset(new(std::nothrow) Registry{});
+    if(!entries_)return false;
+    const auto start=bucket(shader);
+    for(size_t i=0;i<capacity;++i){
+        auto& e=(*entries_)[(start+i)&(capacity-1)];
+        if(e.shader.Get()==shader)return e.digest==digest;
+        if(!e.shader){e.shader=shader;e.layout=layout;e.digest=digest;return true;}
+    }
+    return false;
+}
+bool GeometryCameraRegistry::lookup(ID3D11GeometryShader* shader,CameraLayout& layout,Digest& digest) noexcept {
+    layout={};digest={};
+    if(!shader)return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(!entries_)return false;
+    const auto start=bucket(shader);
+    for(size_t i=0;i<capacity;++i){
+        const auto& e=(*entries_)[(start+i)&(capacity-1)];
+        if(!e.shader)return false;
+        if(e.shader.Get()==shader){layout=e.layout;digest=e.digest;return true;}
+    }
+    return false;
+}
+ComPtr<ID3D11Buffer> GeometryCameraRegistry::boundSource(ID3D11DeviceContext* c,Digest& digest) noexcept {
+    digest={};
+    if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return {};
+    ComPtr<ID3D11GeometryShader> gs;
+    c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+    CameraLayout layout{};Digest identity{};
+    if(!lookup(gs.Get(),layout,identity))return {};
+    ComPtr<ID3D11DeviceContext1> c1;
+    if(FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf()))))return {};
+    ComPtr<ID3D11Buffer> cb;UINT first{},count{};
+    c1->GSGetConstantBuffers1(0,1,cb.GetAddressOf(),&first,&count);
+    if(!cb||first||count<60)return {};
+    D3D11_BUFFER_DESC d{};cb->GetDesc(&d);
+    if(d.ByteWidth!=960||d.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||d.Usage!=D3D11_USAGE_DYNAMIC||
+       d.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||d.MiscFlags)return {};
+    digest=identity;return cb;
+}
+void GeometryCameraRegistry::reset() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);entries_.reset();
+}
 size_t CameraCapture::bucket(ID3D11VertexShader* shader) noexcept {
     auto x=reinterpret_cast<std::uintptr_t>(shader)>>4;
     x^=x>>12;x^=x>>24;

@@ -55,6 +55,8 @@ using Dispatch = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,UINT,UINT,UINT);
 CreateCompute origCompute{};Dispatch origDispatch{};
 using CreateVertex = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3D11ClassLinkage*,ID3D11VertexShader**);
 CreateVertex origVertex{};
+using CreateGeometry = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3D11ClassLinkage*,ID3D11GeometryShader**);
+CreateGeometry origGeometry{};
 using Resolve = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,UINT,ID3D11Resource*,UINT,DXGI_FORMAT);
 Resolve origResolve{};
 using MapFn=HRESULT (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,UINT,D3D11_MAP,UINT,D3D11_MAPPED_SUBRESOURCE*);
@@ -81,6 +83,7 @@ ClearRtvFn origClearRtv{};ClearUavUintFn origClearUavUint{};ClearUavFloatFn orig
 DispatchIndirectFn origDispatchIndirect{};DiscardViewFn origDiscardView{};ClearViewFn origClearView{};DiscardView1Fn origDiscardView1{};
 ClearDsvFn origClearDsv{};
 constexpr unsigned nativeWriterHookCount=19;
+constexpr unsigned nativeGeometryHookCount=1;
 bool uploadCompareEnabled{},nativeUploadEnabled{};
 fc4native::NativeUploadMirror nativeUploadMirror;
 fc4native::MotionUpload112 motionUpload112;
@@ -126,13 +129,14 @@ bool captureThread() noexcept {
 IDXGISwapChain* captureChain() noexcept {
     return discoverRender.load()?selectedChain.load():publishedChain.load();
 }
-std::array<void*,baseHookCount+25> targets{}; unsigned installed{};
+std::array<void*,baseHookCount+25+nativeGeometryHookCount> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
 struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; int sampledDepthSlot{-1}; UINT kind{}; std::array<char,65> digest{}; };
 std::array<Entry,128> entries{}; std::mutex mutex;
 fc4native::CameraCapture cameraCapture;
+fc4native::GeometryCameraRegistry geometryCameraRegistry;
 fc4native::FrameSurfaceProbe surfaceProbe;
 fc4native::FpsOverlay fpsOverlay;
 fc4native::PresentIntervals presentIntervals;
@@ -407,6 +411,16 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
             if(discoveryTraceEnabled||publicationTraceOnly||nativeUploadEnabled||std::string_view(digest.data(),64)==fc4native::nativeComposeVertex)
                 blitVertices.add(*out,digest,bytes,size);
         }
+    }
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE hookCreateGeometryShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11GeometryShader** out) noexcept {
+    const auto hr=origGeometry(d,bytes,size,l,out);
+    // Do not register CreateGeometryShaderWithStreamOutput or dynamic
+    // class linkage. The native result and HRESULT are never altered.
+    if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
+        std::array<char,65> digest{};
+        if(shaDigest(bytes,size,digest))geometryCameraRegistry.registerShader(*out,bytes,size,digest);
     }
     return hr;
 }
@@ -1321,6 +1335,15 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const auto vertexClass=cameraCapture.geometryCandidateForShader(vs.Get(),vertexSha,&stableVaryings,&refusal);
     if(!vertexClass&&!combinedGeometry)return false;
     if(!vertexClass){
+        // Some vegetation VS emit world coordinates. Resolve an actual
+        // registered GS camera source on the selected main depth before
+        // refusing the uncovered draw. Watching a source only permits
+        // future fresh CPU uploads; never use it as coverage/admission.
+        if(combinedGeometry&&publicationActivationSink&&nativeUploadEnabled){
+            std::array<char,65> geometrySha{};
+            if(auto source=geometryCameraRegistry.boundSource(c,geometrySha))
+                nativeUploadMirror.watch(source.Get());
+        }
         // Only the built-in private route has this exact offline evidence.
         // Do not count exempt native passes as preflight/jitter submissions.
         // The draw hook still submits the original and the existing scene
@@ -1814,7 +1837,7 @@ bool cleanup() noexcept {
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
     if(shaProvider){BCryptCloseAlgorithmProvider(shaProvider,0);shaProvider=nullptr;}
     txaaCallTrace.stop();txaaTraceBound=nullptr;txaaTraceMode=-1;
-    nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();nativeUploadEnabled=false;
+    nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();nativeUploadEnabled=false;origGeometry=nullptr;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
     publicationActivation={};publicationActivationSink=nullptr;privateResizeGuard.reset();origResizeBuffers=nullptr;privateTrialComposed=false;
@@ -1870,6 +1893,11 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookUnmap),reinterpret_cast<void**>(&origUnmap))!=MH_OK){cleanup();return FALSE;}++installed;
     }
     if(nativeUploadEnabled){
+        // ID3D11Device::CreateGeometryShader follows CreateVertexShader
+        // (slot 12). Only the native-upload mode needs this hook.
+        targets[installed]=dv[13];
+        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookCreateGeometryShader),reinterpret_cast<void**>(&origGeometry))!=MH_OK){cleanup();return FALSE;}
+        ++installed;
         const UINT slots[]{46,47,48,58,38,39,40,42,50,51,52,57,53};
         const void* detours[]{reinterpret_cast<void*>(&hookCopyRegion),reinterpret_cast<void*>(&hookCopyResource),
             reinterpret_cast<void*>(&hookUpdate),reinterpret_cast<void*>(&hookExecute),
@@ -2220,7 +2248,7 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
     // Native temporal mode adds Map/Unmap after the publication Resolve hook.
     // Reserve two slots for factory and Present; reject any unexpected state.
-    const auto expected=baseHookCount+(publicationTraceOnly?1u:0u)+((uploadCompareEnabled||nativeUploadEnabled)?2u:0u)+(nativeUploadEnabled?nativeWriterHookCount:0u);
+    const auto expected=baseHookCount+(publicationTraceOnly?1u:0u)+((uploadCompareEnabled||nativeUploadEnabled)?2u:0u)+(nativeUploadEnabled?nativeWriterHookCount+nativeGeometryHookCount:0u);
     if(!active.load()||GetCurrentThreadId()!=owner||!factory||installed!=expected||
        installed>targets.size()-2||watchedFactory)return FALSE;
     auto v=*reinterpret_cast<void***>(factory);

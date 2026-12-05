@@ -84,6 +84,7 @@ void main(triangle In input[3],inout TriangleStream<Out> output) {
        gsLayout.layoutKind!=1||gsLayout.bytes!=928||gsLayout.slot||
        gsLayout.motionVaryingCandidate||gsLayout.positionDependencies.emittedVertices!=3||
        gsLayout.positionDependencies.commonEmittedRows!=rotRows)return 180;
+    auto acceptedGsCode=gsCameraBlob;
     CameraLayout wrongStage{};
     if(reflectCameraProjection(gsCameraBlob->GetBufferPointer(),gsCameraBlob->GetBufferSize(),wrongStage)||
        reflectGeometryCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),gsLayout)||
@@ -186,6 +187,36 @@ void main(triangle In input[3],inout TriangleStream<Out> output) {
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;ComPtr<ID3D11VertexShader> vs;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf()))||
        FAILED(d->CreateVertexShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,vs.GetAddressOf())))return 3;
+    // Actual GS object and stage-specific source, independent of the
+    // vertex registry. Unknown/reset/invalid buffer never inherit proof.
+    ComPtr<ID3D11GeometryShader> registeredGs,unregisteredGs;
+    if(FAILED(d->CreateGeometryShader(acceptedGsCode->GetBufferPointer(),acceptedGsCode->GetBufferSize(),nullptr,registeredGs.GetAddressOf()))||
+       FAILED(d->CreateGeometryShader(gsBlob->GetBufferPointer(),gsBlob->GetBufferSize(),nullptr,unregisteredGs.GetAddressOf())))return 186;
+    GeometryCameraRegistry gsRegistry;
+    std::array<char,65> gsDigest{},otherDigest{},foundDigest{};
+    gsDigest.fill('a');gsDigest[64]=0;otherDigest=gsDigest;otherDigest[0]='b';
+    CameraLayout foundGs{};
+    if(gsRegistry.lookup(registeredGs.Get(),foundGs,foundDigest)||foundDigest[0])return 187;
+    if(!gsRegistry.registerShader(registeredGs.Get(),acceptedGsCode->GetBufferPointer(),acceptedGsCode->GetBufferSize(),gsDigest)||
+       gsRegistry.registerShader(registeredGs.Get(),acceptedGsCode->GetBufferPointer(),acceptedGsCode->GetBufferSize(),otherDigest)||
+       gsRegistry.registerShader(unregisteredGs.Get(),gsBlob->GetBufferPointer(),gsBlob->GetBufferSize(),otherDigest)||
+       !gsRegistry.lookup(registeredGs.Get(),foundGs,foundDigest)||foundDigest!=gsDigest)return 188;
+    D3D11_BUFFER_DESC geometryBd{};geometryBd.ByteWidth=960;geometryBd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    geometryBd.Usage=D3D11_USAGE_DYNAMIC;geometryBd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    ComPtr<ID3D11Buffer> gsBuffer,wrongGsBuffer;
+    if(FAILED(d->CreateBuffer(&geometryBd,nullptr,gsBuffer.GetAddressOf())))return 189;
+    geometryBd.ByteWidth=928;
+    if(FAILED(d->CreateBuffer(&geometryBd,nullptr,wrongGsBuffer.GetAddressOf())))return 190;
+    auto* gsRaw=gsBuffer.Get();auto* wrongRaw=wrongGsBuffer.Get();
+    c->GSSetShader(registeredGs.Get(),nullptr,0);c->GSSetConstantBuffers(0,1,&gsRaw);
+    if(gsRegistry.boundSource(c.Get(),foundDigest).Get()!=gsBuffer.Get()||foundDigest!=gsDigest)return 191;
+    c->GSSetConstantBuffers(0,1,&wrongRaw);
+    if(gsRegistry.boundSource(c.Get(),foundDigest)||foundDigest[0])return 192;
+    c->GSSetConstantBuffers(0,1,&gsRaw);c->GSSetShader(unregisteredGs.Get(),nullptr,0);
+    if(gsRegistry.boundSource(c.Get(),foundDigest)||foundDigest[0])return 193;
+    c->GSSetShader(registeredGs.Get(),nullptr,0);gsRegistry.reset();
+    if(gsRegistry.boundSource(c.Get(),foundDigest)||foundDigest[0])return 194;
+    c->GSSetShader(nullptr,nullptr,0);ID3D11Buffer* noGsBuffer=nullptr;c->GSSetConstantBuffers(0,1,&noGsBuffer);
     UINT words[232]{};for(UINT i=0;i<232;++i)words[i]=i+0x3f800000u;
     D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(words);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     D3D11_SUBRESOURCE_DATA init{words,0,0};ComPtr<ID3D11Buffer> cb;

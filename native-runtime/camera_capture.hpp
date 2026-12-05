@@ -22,6 +22,24 @@ bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
 // Strict GS candidate only. No runtime binding/VS-GS pairing proof,
 // no motion varying attestation and no permission to modify a draw.
 bool reflectGeometryCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
+// Creation-time registry for standard GS objects, never stream-output
+// objects or dynamic linkage. Retains only bounded reflected metadata and
+// exact COM identity. A bound source is a CPU-upload candidate, NOT draw
+// admission or evidence of a matching upstream VS/motion PS.
+class GeometryCameraRegistry {
+    using Digest=std::array<char,65>;
+    struct Entry {Microsoft::WRL::ComPtr<ID3D11GeometryShader> shader;CameraLayout layout;Digest digest;};
+    static constexpr size_t capacity=2048;
+    using Registry=std::array<Entry,capacity>;
+    std::mutex mutex_;
+    std::unique_ptr<Registry> entries_;
+    static size_t bucket(ID3D11GeometryShader*) noexcept;
+public:
+    bool registerShader(ID3D11GeometryShader*,const void*,SIZE_T,const Digest&) noexcept;
+    bool lookup(ID3D11GeometryShader*,CameraLayout&,Digest&) noexcept;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> boundSource(ID3D11DeviceContext*,Digest&) noexcept;
+    void reset() noexcept;
+};
 // Classification reason is independent of the caller's eventual admission.
 enum class GeometryRefusal {none, missingShader, unregistered, layout, dependencyAnalysis, missingProjectionRows, additionalRows};
 // Registry is populated at shader creation; capture methods are owner-thread only.
