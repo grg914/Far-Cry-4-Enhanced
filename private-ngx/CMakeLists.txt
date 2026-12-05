@@ -50,10 +50,15 @@ if(FC4_NGX_FRAME_BACKEND)
   if(NOT EXISTS "${STREAMLINE_INCLUDE_DIR}/sl_dlss.h")
     message(FATAL_ERROR "Set STREAMLINE_INCLUDE_DIR to the existing pinned public headers")
   endif()
+  # Match the existing private SDK probe's static CRT for final linking.
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   add_subdirectory(.. fc4-common EXCLUDE_FROM_ALL)
   add_library(fc4_ngx_frame STATIC ngx_frame_session.cpp)
   target_compile_features(fc4_ngx_frame PUBLIC cxx_std_17)
-  target_compile_definitions(fc4_ngx_frame PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  # SHA256 derived from the already checked exact Git blob, not an
+  # unverified hard-coded digest. Runtime opens the staged copy by this hash.
+  file(SHA256 "${FC4_NGX_SDK_ROOT}/${ngx_dll}" ngx_runtime_sha256)
+  target_compile_definitions(fc4_ngx_frame PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN FC4_NGX_PINNED_DLL_SHA256="${ngx_runtime_sha256}")
   target_include_directories(fc4_ngx_frame PRIVATE "${FC4_NGX_SDK_ROOT}/include")
   target_link_libraries(fc4_ngx_frame PUBLIC fc4_streamline_loader PRIVATE d3d11 dxgi "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
 endif()

@@ -34,5 +34,13 @@ int main(){
     if(assessMemoryBudget(100,60,30,11)!=P::insufficient_headroom)return 27;
     if(assessMemoryBudget(100,60,30,10)!=P::within_budget)return 28;
     if(assessMemoryBudget(100,60,~uint64_t{0},1)!=P::insufficient_headroom)return 29;
+    if(!compatibleOptimalGeometry(2560,1440,3840,2160,1920,1080,3840,2160,false))return 30;
+    if(!compatibleOptimalGeometry(3840,2160,3840,2160,3840,2160,3840,2160,true))return 31;
+    if(compatibleOptimalGeometry(3840,2160,3840,2160,1920,1080,3840,2160,false))return 32;
+    if(compatibleOptimalGeometry(2560,1440,3840,2160,0,1080,3840,2160,false))return 33;
+    if(compatibleOptimalGeometry(2560,1440,3840,2160,2561,1080,3840,2160,false))return 34;
+    if(compatibleOptimalGeometry(2560,1440,3840,2160,1920,1080,2559,2160,false))return 35;
+    if(compatibleOptimalGeometry(2560,1200,3840,2160,1920,1080,3840,2160,false))return 36;
+    if(compatibleOptimalGeometry(2560,1440,3840,2160,1920,1080,16385,2160,false))return 37;
     return 0;
 }

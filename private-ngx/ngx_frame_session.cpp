@@ -1,6 +1,7 @@
 #include "ngx_frame_session.hpp"
 #ifdef _WIN32
 #include "../src/d3d11_bridge.hpp"
+#include "../src/render_geometry.hpp"
 #include "../src/streamline_loader.hpp"
 #include <d3d12.h>
 #include <dxgi.h>
@@ -77,6 +78,9 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
     auto& p=*impl_;
     if(p.leased||!c||!exclusive||!quiet||!ordinaryDirectory(dir)||!ordinaryDirectory(data)||!guid(project)||
        opts.width<64||opts.height<36||opts.width>16384||opts.height>16384||
+       (opts.mode!=QualityMode::dlaa&&opts.mode!=QualityMode::quality)||
+       // This controlled SR path uses render-size undilated motion only.
+       (opts.mode==QualityMode::quality&&opts.motionDilated)||
        c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||GetModuleHandleW(L"sl.interposer.dll")||
        GetModuleHandleW(L"sl.common.dll")||GetModuleHandleW(L"sl.dlss.dll")||GetModuleHandleW(L"nvngx_dlss.dll"))return E_INVALIDARG;
     bool no=false;if(!occupied.compare_exchange_strong(no,true))return HRESULT_FROM_WIN32(ERROR_BUSY);
@@ -86,7 +90,7 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
         p.directory=dir;p.data=data;p.project=project;p.options=opts;
         if(p.directory.back()!=L'\\')p.directory+=L'\\';
         p.runtime=p.directory+L"nvngx_dlss.dll";
-        auto hr=p.pinned.open(p.runtime.c_str(),"d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e");
+        auto hr=p.pinned.open(p.runtime.c_str(),FC4_NGX_PINNED_DLL_SHA256);
         if(hr!=S_OK)return reject(hr);
         p.context=c;c->GetDevice(p.device.GetAddressOf());
         ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;DXGI_ADAPTER_DESC desc{};
@@ -100,26 +104,29 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
         int available=0;
         if(!ok(NVSDK_NGX_Parameter_GetI(p.capabilities,NVSDK_NGX_Parameter_SuperSampling_Available,&available))||available!=1)return reject(E_FAIL);
         UINT w=0,h=0,maxw=0,maxh=0,minw=0,minh=0;float sharp=0;
-        if(!ok(NGX_DLSS_GET_OPTIMAL_SETTINGS(p.capabilities,opts.width,opts.height,NVSDK_NGX_PerfQuality_Value_DLAA,
-           &w,&h,&maxw,&maxh,&minw,&minh,&sharp))||w!=opts.width||h!=opts.height||
-           !minw||!minh||minw>w||minh>h||maxw<w||maxh<h)return reject(E_FAIL);
+        const bool dlaa=opts.mode==QualityMode::dlaa;
+        const auto quality=dlaa?NVSDK_NGX_PerfQuality_Value_DLAA:NVSDK_NGX_PerfQuality_Value_MaxQuality;
+        if(!ok(NGX_DLSS_GET_OPTIMAL_SETTINGS(p.capabilities,opts.width,opts.height,quality,
+           &w,&h,&maxw,&maxh,&minw,&minh,&sharp))||
+           !compatibleOptimalGeometry(w,h,opts.width,opts.height,minw,minh,maxw,maxh,dlaa))
+            return reject(E_FAIL);
         p.optimal.optimalRenderWidth=w;p.optimal.optimalRenderHeight=h;
         p.optimal.renderWidthMin=minw;p.optimal.renderHeightMin=minh;
         p.optimal.renderWidthMax=maxw;p.optimal.renderHeightMax=maxh;
         if(!ok(NVSDK_NGX_D3D11_AllocateParameters(&p.params))||!p.params)return reject(E_FAIL);
         // Owner-selected DLSS 4.5 second-generation Transformer. Request
         // M explicitly rather than the SDK recommended K for native DLAA.
-        // Quality hint is set for the same policy; SR creation is not enabled.
+        // Quality uses the same policy with SDK-selected internal dimensions.
         // These are requests, not proof of the model selected by the driver.
         NVSDK_NGX_Parameter_SetUI(p.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,NVSDK_NGX_DLSS_Hint_Render_Preset_M);
         NVSDK_NGX_Parameter_SetUI(p.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,NVSDK_NGX_DLSS_Hint_Render_Preset_M);
         NVSDK_NGX_DLSS_Create_Params create{};
-        create.Feature.InWidth=create.Feature.InTargetWidth=w;
-        create.Feature.InHeight=create.Feature.InTargetHeight=h;
-        create.Feature.InPerfQualityValue=NVSDK_NGX_PerfQuality_Value_DLAA;
+        create.Feature.InWidth=w;create.Feature.InHeight=h;
+        create.Feature.InTargetWidth=opts.width;create.Feature.InTargetHeight=opts.height;
+        create.Feature.InPerfQualityValue=quality;
         create.InFeatureCreateFlags=NVSDK_NGX_DLSS_Feature_Flags_IsHDR|NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
-        // Equal input/output extents: undilated render-pixel vectors use
-        // the input-resolution contract, dilated vectors the display contract.
+        // Quality accepts only undilated render-resolution vectors. DLAA
+        // also supports verified dilated full-size vectors; extents coincide.
         if(!opts.motionDilated)create.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
         if(opts.motionJittered)create.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_MVJittered;
         if(opts.depthInverted)create.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
@@ -140,6 +147,7 @@ HRESULT NgxFrameSession::frameDelta(uint32_t frame,float ms) noexcept {
 bool NgxFrameSession::preparedSettings(sl::DLSSOptimalSettings& s) const noexcept {
     const auto& p=*impl_;if(!p.owns()||!p.prepared||p.failed)return false;s=p.optimal;return true;
 }
+bool NgxFrameSession::nativeResolutionMode() const noexcept {return impl_->options.mode==QualityMode::dlaa;}
 bool NgxFrameSession::historyResetRequired() const noexcept {return impl_->reset;}
 void NgxFrameSession::invalidateHistory() noexcept {
     auto& p=*impl_;if(p.owns()){p.reset=true;p.deltaReady=false;}
@@ -152,7 +160,8 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     if(!p.owns()||!h.native)return failure("NGX owner/fallback");
     auto reject=[&](Reply r){invalidateHistory();h.native(h.user);return r;};
     if(!p.prepared||p.failed)return reject({Outcome::disabled});
-    Config cfg{p.options.width,p.options.height,false,true,QualityMode::dlaa,false};
+    Config cfg{p.options.width,p.options.height,false,true,p.options.mode,false};
+    const UINT rw=p.optimal.optimalRenderWidth,rh=p.optimal.optimalRenderHeight;
     const auto valid=validate(cfg,f,p.optimal);
     if(valid.outcome!=Outcome::ready)return reject(valid);
     const auto& k=f.constants;
@@ -173,7 +182,8 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     for(unsigned i=0;i<4;++i){
         ComPtr<ID3D11Device> owner;textures[i]->GetDevice(owner.GetAddressOf());
         D3D11_TEXTURE2D_DESC d{};textures[i]->GetDesc(&d);
-        if(!same(owner.Get(),p.device.Get())||d.Format!=formats[i]||d.Width!=cfg.width||d.Height!=cfg.height||
+        const UINT w=i==1?cfg.width:rw,h=i==1?cfg.height:rh;
+        if(!same(owner.Get(),p.device.Get())||d.Format!=formats[i]||d.Width!=w||d.Height!=h||
            d.MipLevels!=1||d.ArraySize!=1||d.SampleDesc.Count!=1||d.SampleDesc.Quality||
            d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags||d.MiscFlags||
            !(d.BindFlags&D3D11_BIND_SHADER_RESOURCE)||(i==1&&!(d.BindFlags&D3D11_BIND_UNORDERED_ACCESS)))
@@ -181,7 +191,7 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
         for(unsigned j=0;j<i;++j)if(same(textures[i],textures[j]))return reject({Outcome::invalid_resources});
     }
     // Common constants normalize UV displacement, NGX uses render pixels.
-    const float sx=k.mvecScale.x*cfg.width,sy=k.mvecScale.y*cfg.height;
+    const float sx=k.mvecScale.x*rw,sy=k.mvecScale.y*rh;
     if(!std::isfinite(sx)||!std::isfinite(sy)||sx==0||sy==0)return reject({Outcome::invalid_constants});
     if(GetModuleHandleW(L"nvngx_dlss.dll")!=p.module||GetModuleHandleW(L"sl.interposer.dll")){
         p.failed=true;return reject(failure("NGX module identity or SDK conflict"));
@@ -189,7 +199,7 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     NVSDK_NGX_D3D11_DLSS_Eval_Params eval{};
     eval.Feature.pInColor=textures[0];eval.Feature.pInOutput=textures[1];
     eval.pInDepth=textures[2];eval.pInMotionVectors=textures[3];
-    eval.InRenderSubrectDimensions.Width=cfg.width;eval.InRenderSubrectDimensions.Height=cfg.height;
+    eval.InRenderSubrectDimensions.Width=rw;eval.InRenderSubrectDimensions.Height=rh;
     eval.InJitterOffsetX=k.jitterOffset.x;eval.InJitterOffsetY=k.jitterOffset.y;
     eval.InMVScaleX=sx;eval.InMVScaleY=sy;eval.InReset=flag(k.reset,true)?1:0;
     eval.InPreExposure=eval.InExposureScale=1.f;eval.InFrameTimeDeltaInMsec=p.delta;

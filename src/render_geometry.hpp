@@ -15,6 +15,13 @@ constexpr bool compatibleRenderGeometry(uint32_t w,uint32_t h,uint32_t ow,uint32
 constexpr bool compatibleModeGeometry(uint32_t w,uint32_t h,uint32_t ow,uint32_t oh,bool dlaa) noexcept {
     return dlaa ? (w&&h&&w==ow&&h==oh) : compatibleRenderGeometry(w,h,ow,oh);
 }
+// Fixed optimal extent and sane reported SDK min/max bounds. No dynamic
+// resolution, crop, upscale of a mismatched native allocation or band fix.
+constexpr bool compatibleOptimalGeometry(uint32_t w,uint32_t h,uint32_t ow,uint32_t oh,
+    uint32_t minw,uint32_t minh,uint32_t maxw,uint32_t maxh,bool dlaa) noexcept {
+    return ow<=16384&&oh<=16384&&compatibleModeGeometry(w,h,ow,oh,dlaa)&&
+        minw&&minh&&minw<=w&&minh<=h&&maxw>=w&&maxh>=h&&maxw<=16384&&maxh<=16384;
+}
 // Candidate for verified scene-material samplers only. Start with epsilon=0
 // in NVIDIA's DLSS bias recommendation; tune high-frequency materials separately.
 // No sampler creation, state mutation, residency change or global driver override.

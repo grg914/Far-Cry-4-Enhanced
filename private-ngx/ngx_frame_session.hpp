@@ -7,6 +7,9 @@ namespace fc4 {
 struct NgxNativeOptions {
     UINT width{},height{};
     bool depthInverted{},motionJittered{},motionDilated{};
+    // Output extent above; SDK chooses actual input extent. Quality is
+    // controlled host only, never auto-enabled by the native DLAA route.
+    QualityMode mode{QualityMode::dlaa};
 };
 // Explicit private SDK session; no swapchain upgrade, game injection or
 // inferred scene semantics. Caller owns the exclusive graphics boundary.
@@ -28,7 +31,7 @@ public:
     bool historyResetRequired() const noexcept override;
     HRESULT stop(bool graphicsQuiescent) noexcept;
     bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept override;
-    bool nativeResolutionMode() const noexcept override{return true;}
+    bool nativeResolutionMode() const noexcept override;
     Reply render(const Frame&,const FrameHooks&) override;
     void invalidateHistory() noexcept override;
     bool currentEvaluatedFrame(uint32_t) const noexcept override;
