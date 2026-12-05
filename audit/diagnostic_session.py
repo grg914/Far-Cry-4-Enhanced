@@ -11,6 +11,7 @@ import zipfile
 import time
 import ntpath
 import re
+import math
 import xml.etree.ElementTree as ET
 from game_preflight import inventory, read_txaa_coverage, read_txaa_stack, read_startup_rvas, summarize_txaa_coverage, read_txaa_views, summarize_txaa_views
 
@@ -534,6 +535,67 @@ def campaign_paths(output):
     return [(key,label,output.with_name(output.name+"."+key+".json"))
             for key,label in CAMPAIGN_PHASES]
 
+def compare_campaign_temporal(off,txaa):
+    """Join actual camera layouts across processes, never their object IDs or ordinals."""
+    def usage(a):
+        t=a.get("txaa_usage")
+        if t is None:return {"observed":False,"draw_modes":[],"coverage_limited":True}
+        return {"observed":True,"draw_modes":t["draw_modes"],
+                "coverage_limited":bool(t["budget_exhausted"] or t["registry_dropped"])}
+    def groups(a):
+        out={}
+        deps={r["command_ordinal"]:r for r in (a.get("position_dependencies") or {}).get("samples",[])}
+        for row in (a.get("camera_inventory") or {}).get("samples",[]):
+            vp=row["viewport"]
+            if (row["state"]!=3 or row.get("layout_kind")!=1 or vp[:2]!=[0,0] or vp[4:]!=[0,1] or
+                row.get("depth_descriptor",[0,0])[:2]!=vp[2:4] or not row.get("inverse_consistent_candidate")):continue
+            d=deps.get(row["command_ordinal"],{})
+            if not d.get("available") or d.get("sha256")!=row["sha256"]:continue
+            fields=d.get("matrix_dependency_candidates",{})
+            if not fields.get("_ViewRotProjectionMatrix"):continue
+            for p in row["projection_candidates"]:
+                relative=p.get("rotation_projection_offset_pair")
+                if not p["viewport_aspect_matches"] or not relative:continue
+                # Require unique perspective orientation and invariant rotation extraction.
+                if sum(bool(q.get("rotation_projection_offset_pair") and q["viewport_aspect_matches"]) for q in row["projection_candidates"])!=1:continue
+                sx,sy,A,B=p["projection_coefficients"]
+                if not all(math.isfinite(v) for v in (sx,sy,A,B)) or sx<=0 or sy<=0:continue
+                key=(row["sha256"],row["slot"],row["offset"],row["storage"],tuple(vp),
+                     p["orientation"],p["view_z_sign_candidate"],row.get("viewport_count"),
+                     row.get("viewport_selection"),tuple(fields["_ViewRotProjectionMatrix"]))
+                field=(row.get("full_camera_fields") or {}).get("_CameraDirection_FOVDeg",{}).get("values")
+                h=math.degrees(2*math.atan(1/sx));v=math.degrees(2*math.atan(1/sy))
+                declared=field[3] if field and len(field)==4 and field[3] is not None else None
+                out.setdefault(key,[]).append({"ordinal":row["command_ordinal"],"interval":row["interval"],
+                    "horizontal_fov_deg":h,"vertical_fov_deg":v,"camera_field_fov_deg":declared,
+                    "horizontal_field_agreement":None if declared is None else abs(declared-h)<=.1,
+                    "vertical_field_agreement":None if declared is None else abs(declared-v)<=.1,
+                    "projection_coefficients":[sx,sy,A,B],
+                    "relative_center_pixels":relative["current_minus_previous_pixels"]})
+        return out
+    left,right=groups(off),groups(txaa)
+    joins=[]
+    for k in sorted(left.keys()&right.keys()):
+        # Do not compare a changed FOV/depth projection as an AA-induced jitter change.
+        x,y=left[k],right[k]
+        compatible=all(math.isclose(a,b,rel_tol=1e-5,abs_tol=1e-8)
+                       for r in x+y for a,b in zip(r["projection_coefficients"],x[0]["projection_coefficients"]))
+        def summarize(rows):
+            return {"samples":rows,"max_relative_center_pixels":max(abs(v) for r in rows for v in r["relative_center_pixels"])}
+        joins.append({"sha256":k[0],"viewport":list(k[4]),"orientation":k[5],
+                      "viewport_count":k[7],"viewport_selection":k[8],
+                      "same_projection_coefficients_candidate":compatible,
+                      "off":summarize(x),"txaa":summarize(y),
+                      "relative_shift_comparison_eligible":compatible,
+                      "same_camera_verified":False,"effective_world_fov_verified":False,
+                      "jitter_verified":False})
+    u,v=usage(off),usage(txaa)
+    return {"scope":"cross_process_camera_layout_and_shader_candidates",
+            "off_txaa_usage":u,"txaa_txaa_usage":v,
+            "txaa_only_draw_modes":sorted(set(v["draw_modes"])-set(u["draw_modes"])),
+            "matched_layouts":joins,"aa_modes_verified":False,"same_scene_verified":False,
+            "actual_raster_projection_verified":False,"effective_fov_verified":False,"activation_allowed":False}
+
 def integration_campaign(folder,kit,output,frames,*,ask=input,delay=5):
     if not 1<=frames<=36000 or not 0<=delay<=60:
         raise ValueError("invalid campaign capture parameters")
@@ -549,6 +611,7 @@ def integration_campaign(folder,kit,output,frames,*,ask=input,delay=5):
     print("No profile editing or feature activation. Each phase restores temporary DLLs before the next.",flush=True)
     result={"diagnostic_only":True,"phases":[],"cleanup":"not_attempted","complete":False,
             "aa_modes_verified":False,"original_aa_restored_verified":False,"activation_allowed":False}
+    analyzed={}
     for key,label,p in phases:
         row={"id":key,"requested_aa":label,"status":"not_started","aa_verified":False}
         result["phases"].append(row)
@@ -571,6 +634,7 @@ def integration_campaign(folder,kit,output,frames,*,ask=input,delay=5):
                 row["status"]="incomplete";break
             if not row["report_exists"] or row["analysis_error"] or not row["coverage"]["checks"]["parsed_report"]:
                 row["status"]="missing_or_invalid_report";break
+            analyzed[key]=run["analysis"]
             require_closed()
         except (KeyboardInterrupt,EOFError):
             row["status"]="interrupted";result["interrupted"]=True;break
@@ -580,6 +644,8 @@ def integration_campaign(folder,kit,output,frames,*,ask=input,delay=5):
                 print("Cleanup not verified. Close the game and use the explicit uninstall command if needed.",file=sys.stderr,flush=True)
             break
     result["complete"]=len(result["phases"])==len(phases) and all(r["status"]=="collected" for r in result["phases"])
+    if result["complete"]:
+        result["temporal_comparison"]=compare_campaign_temporal(analyzed["aa-off"],analyzed["txaa"])
     # A requested AA mode is not proof of its actual runtime state.
     print("Restore your original AA setting in the native menu after the campaign. No automatic profile modification.",flush=True)
     result["integration_bundle"]=write_campaign_archive(output,result)
@@ -589,7 +655,8 @@ def write_campaign_archive(output,result):
     archive=integration_archive_path(output)
     meta={"schema":2,"diagnostic_only":True,"activation_allowed":False,
           "complete":result["complete"],"cleanup":result["cleanup"],"aa_modes_verified":False,
-          "original_aa_restored_verified":False,"phases":result["phases"],"files":{},"omitted":[]}
+          "original_aa_restored_verified":False,"phases":result["phases"],"files":{},"omitted":[],
+          "temporal_comparison":result.get("temporal_comparison")}
     total=0
     by_id={r["id"]:r for r in result["phases"]}
     with zipfile.ZipFile(archive,"x",compression=zipfile.ZIP_DEFLATED) as z:

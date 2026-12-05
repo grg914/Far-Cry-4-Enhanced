@@ -96,6 +96,37 @@ class TestSession(unittest.TestCase):
         campaign_paths(output)[1][2].write_text("existing")
         with self.assertRaises(ValueError):integration_campaign(self.bin,self.kit,output,10)
         run.assert_not_called()
+    def test_cross_mode_camera_comparison(self):
+        import copy
+        from diagnostic_session import compare_campaign_temporal
+        sha="a"*64
+        row={"sha256":sha,"state":3,"layout_kind":1,"slot":0,"offset":480,"storage":3,
+             "command_ordinal":4,"interval":1,"viewport":[0,0,160,90,0,1],
+             "viewport_count":1,"viewport_selection":0,"depth_descriptor":[160,90,19,1],
+             "inverse_consistent_candidate":True,"full_camera_fields":{"_CameraDirection_FOVDeg":{"values":[0,0,1,90]}},
+             "projection_candidates":[{"orientation":"row_vector","view_z_sign_candidate":1,
+                "viewport_aspect_matches":True,"projection_coefficients":[1,16/9,-.001,.1],
+                "rotation_projection_offset_pair":{"current_minus_previous_pixels":[.1,0]}}]}
+        a={"camera_inventory":{"samples":[row]},"position_dependencies":{"samples":[
+            {"sha256":sha,"command_ordinal":4,"available":True,"matrix_dependency_candidates":{"_ViewRotProjectionMatrix":[44,45,46,47]}}]},
+            "txaa_usage":{"draw_modes":[],"budget_exhausted":False,"registry_dropped":0}}
+        b=copy.deepcopy(a)
+        b["txaa_usage"]["draw_modes"]=[4]
+        p=b["camera_inventory"]["samples"][0]["projection_candidates"][0]
+        p["rotation_projection_offset_pair"]["current_minus_previous_pixels"]=[.5,-.25]
+        result=compare_campaign_temporal(a,b)
+        self.assertEqual(result["txaa_only_draw_modes"],[4])
+        join=result["matched_layouts"][0]
+        self.assertTrue(join["relative_shift_comparison_eligible"])
+        self.assertTrue(join["off"]["samples"][0]["horizontal_field_agreement"])
+        self.assertEqual(join["txaa"]["max_relative_center_pixels"],.5)
+        self.assertFalse(result["aa_modes_verified"])
+        self.assertFalse(result["effective_fov_verified"])
+        p["projection_coefficients"][0]=1.1
+        self.assertFalse(compare_campaign_temporal(a,b)["matched_layouts"][0]["relative_shift_comparison_eligible"])
+        b["position_dependencies"]["samples"][0]["available"]=False
+        self.assertEqual(compare_campaign_temporal(a,b)["matched_layouts"],[])
+        self.assertEqual(compare_campaign_temporal({},b)["matched_layouts"],[])
     def test_guard_crash_identity(self):
         from diagnostic_session import guard_identity
         p=self.bin/"capture.guard.log"
