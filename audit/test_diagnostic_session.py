@@ -277,6 +277,37 @@ class TestSession(unittest.TestCase):
         self.assertEqual(result["cleanup"],"not_attempted")
         self.assertFalse(result["log_inventory_final"])
         remove.assert_not_called()
+    @patch("diagnostic_session.time.sleep")
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.uninstall")
+    @patch("diagnostic_session.start_game")
+    @patch("diagnostic_session.install")
+    def test_guided_delayed_marker(self, setup, start, remove, closed, sleep):
+        start.return_value.wait.return_value=0
+        remove.return_value={"removed":list(NAMES),"retained":[]}
+        output=self.bin/"out.json"
+        def before_marker(seconds):
+            self.assertEqual(seconds,5)
+            self.assertFalse(marker_for(output).exists())
+        sleep.side_effect=before_marker
+        answers=iter(["y","","y"])
+        result=guided(self.bin,self.kit,output,120,ask=lambda _:next(answers),
+                      publication_trace=True,native_temporal_samples=True,delay=5)
+        sleep.assert_called_once_with(5)
+        self.assertTrue(marker_for(output).is_file())
+        self.assertEqual(result["trigger_delay_seconds"],5)
+        summary=json.loads(Path(result["session_summary"]).read_text())
+        self.assertEqual(summary["trigger_delay_seconds"],5)
+        self.assertTrue(summary["frame_marker_requested"])
+        self.assertEqual(result["cleanup"],"complete")
+    @patch("diagnostic_session.require_closed")
+    def test_guided_delay_invalid_before_install(self, closed):
+        for delay in (-1,61,True,1.5):
+            with self.assertRaises(ValueError):
+                guided(self.bin,self.kit,self.bin/"out.json",120,delay=delay)
+        with self.assertRaises(ValueError):
+            guided(self.bin,self.kit,self.bin/"out.json",120,startup_identity=True,delay=5)
+        closed.assert_not_called()
     @patch("diagnostic_session.subprocess.run")
     def test_require_closed_valid_inventory(self, run):
         run.return_value=subprocess.CompletedProcess([],0,

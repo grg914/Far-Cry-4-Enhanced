@@ -198,6 +198,9 @@ def write_startup_summary(folder,output,result):
         summary["crash_evidence"]=evidence
         summary["guarded_process_crash_confirmed"]=evidence["status"]=="matched_application_error"
     summary["txaa_marker_requested"]=result.get("txaa_marker_requested",False)
+    if "trigger_delay_seconds" in result:
+        summary["trigger_delay_seconds"]=result["trigger_delay_seconds"]
+        summary["frame_marker_requested"]="trigger" in result
     coverage=output.with_name(output.name+".txaa-coverage.csv")
     stack=output.with_name(output.name+".txaa-stack.csv")
     startup=output.with_name(output.name+".startup.csv")
@@ -349,8 +352,10 @@ def require_closed():
     if any(row[0].strip().casefold() in {"farcry4.exe","farcry4_d3d11.exe","ige_wpf64.exe"} for row in rows):
         raise ValueError("close Far Cry 4 and its editor first")
 
-def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, startup_identity=False, txaa_provenance=False, native_temporal_samples=False):
+def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, startup_identity=False, txaa_provenance=False, native_temporal_samples=False, delay=0):
     """One interactive session. Never remove DLLs without explicit confirmation."""
+    if type(delay) is not int or not 0<=delay<=60 or (delay and startup_identity):
+        raise ValueError("guided delay must be 0..60 seconds and requires frame capture")
     if startup_identity and publication_trace:raise ValueError("select one observation mode")
     if native_temporal_samples and not publication_trace:raise ValueError("native temporal samples require publication trace")
     if txaa_provenance and not startup_identity:raise ValueError("TXAA provenance requires startup identity")
@@ -387,9 +392,19 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
             if ask("Load your single-player save, then return here and press Enter to mark gameplay (q to skip): ").strip().lower()!="q":
                 result.update(trigger_txaa(output))
                 print("TXAA marker requested. Return to active gameplay, then close normally. No full frame capture.",flush=True)
-        if not startup_identity and ask("Load your single-player save, then return here and press Enter to capture (q to skip): ").strip().lower()!="q":
-            result.update(trigger(output))
-            print("Capture requested. Return to the game until the report is created, then close the game.",flush=True)
+        if not startup_identity:
+            result["trigger_delay_seconds"]=delay
+            prompt=("Load your single-player save, then return here and press Enter to capture (q to skip): "
+                    if not delay else f"Load your save. Press Enter for a {delay}-second delayed capture (q to skip): ")
+            if ask(prompt).strip().lower()!="q":
+                if delay:
+                    print(f"Return to active gameplay now. Keep moving the camera; the capture marker is written in {delay} seconds.",flush=True)
+                    time.sleep(delay)
+                result.update(trigger(output))
+                if not delay:
+                    print("Capture requested. Return to the game until the report is created, then close the game.",flush=True)
+                else:
+                    print("Capture marker written. Keep playing until the report is created, then close the game.",flush=True)
         result["process_exit"]=process.wait()
         # The original process may have restarted via the official launcher.
         # Never infer that all game processes stopped from wait() alone.
@@ -459,7 +474,7 @@ def main():
     p.add_argument("--frames",type=int,default=18000)
     p.add_argument("--constants",action="store_true")
     p.add_argument("--manual",action="store_true")
-    p.add_argument("--delay-seconds",type=int,default=0)
+    p.add_argument("--delay-seconds",type=int,default=0,help="run: delay after launch (0..900); guided: delay after Enter (0..60), no startup-only mode")
     p.add_argument("--fps",action="store_true",help="opt-in FPS + frame time during diagnostic launch")
     p.add_argument("--fps-only",action="store_true",help="opt-in FPS without milliseconds")
     p.add_argument("--publication-trace",action="store_true",help="guided read-only observation of exact publication shaders; no profile changes")
@@ -468,6 +483,9 @@ def main():
     p.add_argument("--txaa-provenance",action="store_true",help="with startup identity: bounded TXAA shader call stack metadata")
     p.add_argument("--settings",type=Path,help="read fps_overlay opt-in from Enhanced.cfg; other settings are not applied")
     args=p.parse_args()
+    if args.delay_seconds and (args.action not in ("run","guided") or args.startup_identity or args.manual):
+        p.error("--delay-seconds requires run or guided frame capture without --manual")
+    if args.action=="guided" and not 0<=args.delay_seconds<=60:p.error("guided delay must be 0..60 seconds")
     if args.txaa_provenance and not args.startup_identity:p.error("--txaa-provenance requires --startup-identity")
     if args.publication_trace and args.action!='guided':p.error('--publication-trace requires guided')
     if args.native_temporal_samples and (not args.publication_trace or args.fps or args.fps_only or args.settings is not None):p.error('--native-temporal-samples requires publication trace without FPS overlay/settings')
@@ -498,7 +516,7 @@ def main():
     else:
         output=(args.report or (Path.cwd()/("fc4-report-"+uuid.uuid4().hex+".json"))).resolve()
         if args.action=="guided":
-            result=guided(folder,Path(__file__).resolve().parent,output,args.frames,publication_trace=args.publication_trace,startup_identity=args.startup_identity,txaa_provenance=args.txaa_provenance,native_temporal_samples=args.native_temporal_samples)
+            result=guided(folder,Path(__file__).resolve().parent,output,args.frames,publication_trace=args.publication_trace,startup_identity=args.startup_identity,txaa_provenance=args.txaa_provenance,native_temporal_samples=args.native_temporal_samples,delay=args.delay_seconds)
         else:
             result=launch(folder,output,args.frames,args.constants,args.manual,args.delay_seconds)
     print(json.dumps(result,indent=2))
