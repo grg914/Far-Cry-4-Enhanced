@@ -381,6 +381,46 @@ int selfTest(){
         "mov x0[0].x, cb0[44].x\nmov x0[1].x, cb0[45].x\n"
         "mov r0.x, v0.x\nmov o0.xyzw, x0[r0.x].xxxx\nret\n",0);
     if(!ix.available||ix.cb0Rows!=((1ull<<44)|(1ull<<45)))return 72;
+    // Immediate constants never introduce a direct cb0 dependency.
+    const std::string icb=prefix+
+        "dcl_immediateConstantBuffer { {1, 2, 3, 4},\n"
+        "  {0x3f800000, -2.0, 3e-2, 0} } // second row\n";
+    auto im=analyzePositionDependencies(icb+
+        "add o0.xyzw, icb[1].xyzw, cb0[44].xyzw\nret\n",0);
+    if(!im.available||im.cb0Rows!=(1ull<<44))return 73;
+    im=analyzePositionDependencies(icb+
+        "mov r0.x, cb0[8].x\n"
+        "add o0.xyzw, icb[r0.x].xyzw, cb0[44].xyzw\nret\n",0);
+    if(!im.available||im.cb0Rows!=((1ull<<8)|(1ull<<44)))return 74;
+    im=analyzePositionDependencies(icb+
+        "mov r0.x, cb0[8].x\n"
+        "if_nz icb[r0.x + 1].x\nmov r1.xyzw, cb0[44].xyzw\n"
+        "else\nmov r1.xyzw, cb0[45].xyzw\nendif\n"
+        "mov o0.xyzw, r1.xyzw\nret\n",0);
+    if(!im.available||im.cb0Rows!=((1ull<<8)|(1ull<<44)|(1ull<<45)))return 75;
+    im=analyzePositionDependencies(prefix+
+        "dcl_immediateConstantBuffer\n{\n{1, 2,\n3, 4}\n}\n"
+        "mov o0.xyzw, icb[0].xyzw\nret\n",0);
+    if(!im.available||im.cb0Rows)return 76;
+    if(analyzePositionDependencies(icb+
+        "mov o0.xyzw, icb[2].xyzw\nret\n",0).failure!=PositionFailure::dynamicIndex||
+       analyzePositionDependencies(prefix+
+        "mov o0.xyzw, icb[0].xyzw\nret\n",0).failure!=PositionFailure::dynamicIndex||
+       analyzePositionDependencies(icb+
+        "mov o0.xyzw, icb[r0.x].xyzw\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies(icb+
+        "mov r0.x, v0.x\nmov o0.xyzw, icb[r0.x + 2].xyzw\nret\n",0).failure!=PositionFailure::dynamicIndex)return 77;
+    if(analyzePositionDependencies(icb+
+        "mov icb[0].xyzw, v0.xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(icb+
+        "dcl_immediateConstantBuffer {{1,2,3,4}}\nret\n",0).failure!=PositionFailure::declaration)return 78;
+    for(const char* bad:{"{}","{{1,2,3}}","{{1,2,3,4,5}}",
+        "{{1,2,3,4}","{{1,2,3,4},}","{{1,2,r0,4}}","{{1,2,3,4}} mov r0.x, v0.x"})
+        if(analyzePositionDependencies(prefix+"dcl_immediateConstantBuffer "+bad+
+            "\nmov o0.xyzw, v0.xyzw\nret\n",0).failure!=PositionFailure::declaration)return 79;
+    std::string many=prefix+"dcl_immediateConstantBuffer {";
+    for(unsigned i=0;i<1025;++i){if(i)many+=",";many+="{1,2,3,4}";}
+    if(analyzePositionDependencies(many+"}\nret\n",0).failure!=PositionFailure::declaration)return 80;
     return 0;
 }
 }

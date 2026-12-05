@@ -61,11 +61,13 @@ inline bool parseReg(S s,Reg& r,bool dest) noexcept {
     if(!dest&&!s.empty()&&s.front()=='-')s.remove_prefix(1);
     if(!dest&&s.size()>2&&s.front()=='|'&&s.back()=='|'){s.remove_prefix(1);s.remove_suffix(1);}
     if(s.empty())return false;
-    if(starts(s,"cb")||starts(s,"CB")||starts(s,"x")){
-        const bool indexedTemp=starts(s,"x");
+    if(starts(s,"cb")||starts(s,"CB")||starts(s,"x")||starts(s,"icb")){
+        const bool indexedTemp=starts(s,"x"),immediate=starts(s,"icb");
         if(dest&&!indexedTemp)return false;
-        s.remove_prefix(indexedTemp?1:2);r.kind=indexedTemp?'x':'c';
-        if(!number(s,r.slot,indexedTemp?15:13)||s.empty()||s.front()!='[')return false;
+        s.remove_prefix(immediate?3:indexedTemp?1:2);
+        r.kind=immediate?'i':indexedTemp?'x':'c';
+        if(!immediate&&!number(s,r.slot,indexedTemp?15:13))return false;
+        if(s.empty()||s.front()!='[')return false;
         s.remove_prefix(1);
         const auto close=s.find(']');
         if(close==S::npos)return false;
@@ -75,7 +77,7 @@ inline bool parseReg(S s,Reg& r,bool dest) noexcept {
             // cbN[rM.component] or cbN[rM.component + immediate].
             // No relative addressing of cb0, no computed slot, no nested
             // indexing, negative offset or unsupported address expression.
-            if(dest||(!indexedTemp&&!r.slot))return false;
+            if(dest||(!indexedTemp&&!immediate&&!r.slot))return false;
             sub.remove_prefix(1);
             if(!number(sub,r.addressReg,255)||sub.size()<2||sub.front()!='.')return false;
             sub.remove_prefix(1);
@@ -141,6 +143,53 @@ inline bool literal(S s) noexcept {
     for(char c:s)if(S("0123456789abcdefABCDEFxX.,+- eE#INFinfNa").find(c)==S::npos)return false;
     return !s.empty();
 }
+// Recognize a bounded immediate constant declaration without interpreting
+// or retaining its values. The disassembler emits an outer brace group
+// containing four-value rows; a declaration may span multiple lines.
+// Reject all other tokens instead of skipping arbitrary shader text.
+inline bool immediateRows(S line,S& remaining,unsigned& rows) noexcept {
+    rows=0;
+    unsigned phase=0,components=0;
+    for(;;){
+        line=trim(line);
+        if(line.empty()){
+            if(remaining.empty())return false;
+            auto nl=remaining.find('\n');
+            line=trim(remaining.substr(0,nl));
+            if(nl==S::npos)remaining={};else remaining.remove_prefix(nl+1);
+            auto comment=line.find("//");if(comment!=S::npos)line=trim(line.substr(0,comment));
+            continue;
+        }
+        const char c=line.front();
+        if(phase==0||phase==1){
+            if(c!='{')return false;
+            line.remove_prefix(1);
+            if(phase==1)components=0;
+            ++phase;
+        }else if(phase==2){
+            auto end=line.find_first_of(",} \t\r");
+            auto value=line.substr(0,end);
+            if(value.empty()||value.size()>64||value.find_first_of("0123456789")==S::npos)return false;
+            for(char ch:value)
+                if(S("0123456789abcdefABCDEFxX.+-eE#INFinfNa").find(ch)==S::npos)return false;
+            line.remove_prefix(value.size());
+            ++components;phase=3;
+        }else if(phase==3){
+            if(components<4){
+                if(c!=',')return false;
+                line.remove_prefix(1);phase=2;
+            }else{
+                if(c!='}'||++rows>1024)return false;
+                line.remove_prefix(1);phase=4;
+            }
+        }else{
+            if(c==','){line.remove_prefix(1);phase=1;continue;}
+            if(c!='}')return false;
+            line.remove_prefix(1);
+            return trim(line).empty();
+        }
+    }
+}
 inline S baseOpcode(S op) noexcept {
     if(op.size()>4&&op.substr(op.size()-4)=="_sat")op.remove_suffix(4);
     return op;
@@ -187,7 +236,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     std::array<unsigned,14> relativeRows{};
     struct TempArray {unsigned base{},rows{};};
     std::array<TempArray,16> indexable{};
-    unsigned usedIndexable=0;
+    unsigned usedIndexable=0,icbRows=0;
     // Resolve a static element or conservatively join EVERY possible
     // dynamic read element, including address dependence. Initialization
     // is definite only when every candidate has initialized that lane.
@@ -206,15 +255,17 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         for(auto& lane:value.deps)lane|=address.deps[src.addressLane];
         return PositionFailure::none;
     };
-    // Shared relative constant lookup for arithmetic and branch predicates.
-    // Never accept dynamic cb0 or an undeclared dynamic buffer.
+    // Shared constant address dependency lookup. ICB data is immutable;
+    // only its address may depend on cb0. Dynamic camera access is refused.
     auto relativeDependency=[&](const Reg& src,std::uint64_t& dependency) noexcept {
-        if(!src.slot||!relativeRows[src.slot]||src.index>=relativeRows[src.slot])
-            return PositionFailure::dynamicIndex;
-        const auto& address=temp[src.addressReg];
-        if(!(address.initialized&(1u<<src.addressLane)))
-            return PositionFailure::uninitialized;
-        dependency=address.deps[src.addressLane];
+        const unsigned rows=src.kind=='i'?icbRows:(src.slot?relativeRows[src.slot]:0);
+        if(!rows||src.index>=rows)return PositionFailure::dynamicIndex;
+        if(src.relative){
+            const auto& address=temp[src.addressReg];
+            if(!(address.initialized&(1u<<src.addressLane)))
+                return PositionFailure::uninitialized;
+            dependency=address.deps[src.addressLane];
+        }
         return PositionFailure::none;
     };
     while(!text.empty()){
@@ -228,6 +279,10 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         S args=space==S::npos?S{}:trim(line.substr(space+1));
         if(starts(op,"dcl_")){
             if(started)return fail(PositionFailure::declaration);
+            if(op=="dcl_immediateConstantBuffer"||op=="dcl_immediateconstantbuffer"){
+                if(icbRows||!immediateRows(args,text,icbRows))return fail(PositionFailure::declaration);
+                continue;
+            }
             if(op=="dcl_indexableTemp"||op=="dcl_indexabletemp"){
                 // Support four-component arrays only. Bound the aggregate
                 // storage; refuse duplicate declarations and unknown shapes.
@@ -285,8 +340,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             if(!parseReg(args,condition,false)||condition.components!=1)
                 return fail(PositionFailure::operand);
             std::uint64_t control=0;
-            if(condition.kind=='c'){
-                if(condition.relative){
+            if(condition.kind=='c'||condition.kind=='i'){
+                if(condition.relative||condition.kind=='i'){
                     const auto failure=relativeDependency(condition,control);
                     if(failure!=PositionFailure::none)return fail(failure);
                 }else if(condition.slot==0){
@@ -389,8 +444,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             // for other textual forms rather than assuming lane-wise counts.
             const bool scalarCount=shift&&i==sourceBegin+1;
             if(src.kind=='v')continue;
-            if(src.kind=='c'){
-                if(src.relative){
+            if(src.kind=='c'||src.kind=='i'){
+                if(src.relative||src.kind=='i'){
                     std::uint64_t dependency=0;
                     const auto failure=relativeDependency(src,dependency);
                     if(failure!=PositionFailure::none)return fail(failure);
