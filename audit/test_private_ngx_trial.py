@@ -2,7 +2,7 @@ import tempfile
 import json
 import unittest
 from pathlib import Path
-from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env
+from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env, run_group, CAMPAIGNS
 
 class PrivateTrialTest(unittest.TestCase):
     def setUp(self):
@@ -63,6 +63,45 @@ class PrivateTrialTest(unittest.TestCase):
             self.assertNotIn('FC4_ENHANCED_NGX_VIEWPORT_TRIAL',trial_env('r','d','g','t'))
             self.assertEqual(trial_env('r','d','g','t',False,True)['FC4_ENHANCED_NGX_VIEWPORT_TRIAL'],'1')
             with self.assertRaises(ValueError):trial_env('r','d','g','t',True,True)
+
+    def test_grouped_functional_campaign(self):
+        from unittest.mock import patch
+        for completed, exit_code, retained, answers, expected_calls in (
+            (True,0,[],["y","y"],2),
+            (False,0,[],["n"],1),
+            (False,1,[],[],1),
+            (False,0,[NAMES[0]],[],1),
+        ):
+            with self.subTest(completed=completed,exit_code=exit_code,retained=retained,answers=answers):
+                existing=set(self.payload.glob('group-*.json'))
+                report=self.payload/'session.json'
+                report.write_text(json.dumps({"source_commit":"a"*40,"mode":"viewport",
+                    "game_verified":False,"deployable":False,"process_exit_code":exit_code,
+                    "cleanup":{"removed":list(NAMES),"retained":retained},"logs":{}}))
+                with patch('private_ngx_trial.current_source_commit',return_value='a'*40), \
+                     patch('private_ngx_trial.run',return_value=report) as launch, \
+                     patch('private_ngx_trial.require_closed'), \
+                     patch('builtins.input',side_effect=answers):
+                    self.assertEqual(run_group(self.folder,self.payload,'guid'),completed)
+                self.assertEqual(launch.call_count,expected_calls)
+                self.assertEqual([call.kwargs['campaign'] for call in launch.call_args_list],list(CAMPAIGNS[:expected_calls]))
+                self.assertTrue(all(call.kwargs['viewport_trial'] for call in launch.call_args_list))
+                outputs=set(self.payload.glob('group-*.json'))-existing
+                self.assertEqual(len(outputs),1)
+                result=json.loads(outputs.pop().read_text())
+                self.assertEqual(result['completed'],completed)
+                self.assertFalse(result['game_verified'])
+                self.assertFalse(result['deployable'])
+
+    def test_grouped_cancel(self):
+        from unittest.mock import patch
+        with patch('private_ngx_trial.current_source_commit',return_value='a'*40), \
+             patch('private_ngx_trial.run',return_value=None) as launch:
+            self.assertFalse(run_group(self.folder,self.payload,'guid'))
+            self.assertEqual(launch.call_count,1)
+        result=json.loads(next(self.payload.glob('group-*.json')).read_text())
+        self.assertEqual(result['sessions'],[])
+        self.assertFalse(result['completed'])
 
     def test_private_host_transfer_regression(self):
         # SDK-less CI cannot compile or execute the private host. Guard the

@@ -138,3 +138,13 @@ The usual private trial command now produces `trial-report.json` automatically a
 
 
 Before a private functional trial, apply [mandatory validation gates](../docs/private-ngx-validation-gates.md). The build command now runs private-trial source/installer regressions and targeted MSVC static analysis before the build receipt. Public Windows CI compiles the actual host translation unit without linking NGX; the authorized SDK session remains local only.
+
+## Grouped viewport functional trial — main and DLC
+
+After successful CI for the exact checkout and a fresh authorized private Release x64 build, run:
+
+```powershell
+python audit/private_ngx_trial.py run "C:\Game\Far Cry 4\bin" --build "$build" --confirm-experimental --campaign-and-dlc
+```
+
+Use AA Off, native resolution, offline solo. Load the requested campaign in each separate process, inspect moving camera and character, foliage, HUD and pause menu, bands and window mode. Close on anomalies. Close game and launcher, confirm rollback for each session, and answer the visual observation question truthfully. The second session only starts after the first passes these procedural gates. Return the single group JSON; the requested campaign is not independently authenticated, and the report does not establish DLAA activation or release readiness.

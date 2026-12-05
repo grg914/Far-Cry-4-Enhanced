@@ -184,7 +184,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     exclusive_write(output,(json.dumps(report,indent=2)+'\n').encode('utf-8'))
     return output
 
-def run(folder, build, project, evaluation_only=False, viewport_trial=False):
+def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, campaign=None):
     if evaluation_only and viewport_trial:
         raise ValueError('experimental modes are mutually exclusive')
     require_closed()
@@ -227,7 +227,11 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False):
                 raise ValueError("installed proxy changed")
         process = subprocess.Popen([str(folder/"FarCry4.exe")],cwd=folder,
                                    env=trial_env(runtime,data,guid,trace,evaluation_only,viewport_trial))
-        print("Load the same offline save; inspect movement, image stability, bands and HUD. Do not resize or change AA.")
+        if campaign:
+            print("Load the offline save for:", campaign)
+            print("Inspect movement, foliage, HUD/menu, bands and display mode. Do not resize or change AA.")
+        else:
+            print("Load the same offline save; inspect movement, image stability, bands and HUD. Do not resize or change AA.")
         process_exit_code = process.wait()
     finally:
         # The launcher may outlive the initial process. Never infer closure.
@@ -242,12 +246,60 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False):
         print("Local trial logs:",session)
         mode = 'evaluation_only' if evaluation_only else 'viewport' if viewport_trial else 'legacy_shader'
         report = collect_trial_report(session,source_commit,cleanup,process_exit_code,mode)
-        print("Return only this diagnostic report:",report)
+        if not campaign:
+            print("Return only this diagnostic report:",report)
         log = trace.with_name(trace.name+".ngx-trial.log")
         if log.is_file() and not log.is_symlink() and log.stat().st_size <= 8192:
             print(log.read_text(encoding="ascii",errors="replace"))
         else:
             print("No private trial status log: activation/publication not established.")
+    return report
+
+CAMPAIGNS = ("main_campaign", "valley_of_the_yetis")
+
+def run_group(folder, build, project):
+    """Two independent viewport trials, one build and one bounded report.
+    A human report of no anomaly is not evidence of actual DLAA activation.
+    Never launch the DLC after abnormal exit, incomplete rollback or refusal.
+    """
+    source = current_source_commit()
+    output = build/("group-"+uuid.uuid4().hex+".json")
+    summary = {"schema":1, "scope":"private grouped functional trial",
+               "source_commit":source, "mode":"viewport", "sessions":[],
+               "completed":False, "game_verified":False, "deployable":False}
+    try:
+        for campaign in CAMPAIGNS:
+            print("Functional session:", campaign, flush=True)
+            report = run(folder,build,project,viewport_trial=True,campaign=campaign)
+            if report is None:
+                break
+            if regular(report).st_size > 2*1024*1024:
+                raise ValueError("oversize grouped session report")
+            record = json.loads(report.read_text(encoding="utf-8"))
+            if (record.get("source_commit") != source or record.get("mode") != "viewport" or
+                record.get("game_verified") is not False or record.get("deployable") is not False):
+                raise ValueError("grouped session report mismatch")
+            row = {"campaign_requested":campaign, "report":record,
+                   "owner_visual_observation":"not_confirmed"}
+            summary["sessions"].append(row)
+            cleanup = record.get("cleanup")
+            if (record.get("process_exit_code") != 0 or not isinstance(cleanup,dict) or
+                cleanup.get("retained") != [] or set(cleanup.get("removed",[])) != set(NAMES)):
+                break
+            require_closed()
+            if matching_names(folder) & CONFLICTS:
+                break
+            # Explicit human observation, not inferred from successful exit.
+            answer = input("Did you play the requested campaign without a new visible anomaly (including window mode, HUD and bands)? [y/N] ").strip().lower()
+            row["owner_visual_observation"] = "no_anomaly_reported" if answer == "y" else "not_confirmed"
+            if answer != "y":
+                break
+        summary["completed"] = (len(summary["sessions"]) == len(CAMPAIGNS) and
+            all(row["owner_visual_observation"] == "no_anomaly_reported" for row in summary["sessions"]))
+        return summary["completed"]
+    finally:
+        exclusive_write(output,(json.dumps(summary,indent=2)+'\n').encode('utf-8'))
+        print("Return only this grouped functional report:",output)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -258,9 +310,12 @@ def main():
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument("--evaluation-only",action="store_true",help="evaluate isolated unjittered inputs; keep native image")
     modes.add_argument("--viewport-trial",action="store_true",help="experimental shared viewport DLAA")
+    modes.add_argument("--campaign-and-dlc",action="store_true",help="two separate viewport trials, campaign and Valley of the Yetis")
     args = parser.parse_args()
     if os.name != "nt" or not args.confirm_experimental:
         parser.error("Windows and explicit --confirm-experimental required")
+    if args.campaign_and_dlc and args.action != "run":
+        parser.error("--campaign-and-dlc requires run")
     try:
         folder = directory(args.game_bin)
         require_closed()
@@ -272,6 +327,8 @@ def main():
             parser.error("--build required for run")
         build = directory(args.build)
         project = input("Your own authorized NGX project GUID (same as isolated probe): ").strip()
+        if args.campaign_and_dlc:
+            return 0 if run_group(folder,build,project) else 2
         run(folder,build,project,args.evaluation_only,args.viewport_trial)
         return 0
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
