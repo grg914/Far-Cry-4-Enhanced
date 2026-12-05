@@ -22,6 +22,8 @@ public:
     virtual ~FrameSession()=default;
     virtual bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept=0;
     virtual bool nativeResolutionMode() const noexcept=0;
+    virtual bool historyResetRequired() const noexcept=0;
+    virtual bool setFrameDelta(uint32_t,float) noexcept{return true;}
     virtual Reply render(const Frame&,const FrameHooks&)=0;
     virtual void invalidateHistory() noexcept=0;
     virtual bool currentEvaluatedFrame(uint32_t) const noexcept=0;
@@ -58,7 +60,7 @@ public:
     Reply render(const Frame&,const FrameHooks&) override;
     Reply shutdown();
     void invalidateHistory() noexcept override {historyResetRequired_=true;}
-    bool historyResetRequired() const noexcept {return historyResetRequired_;}
+    bool historyResetRequired() const noexcept override {return historyResetRequired_;}
     // The selected presentation is no longer usable. Fail closed without
     // SDK calls or early resource release. Only orderly shutdown remains.
     void invalidatePresentation() noexcept {

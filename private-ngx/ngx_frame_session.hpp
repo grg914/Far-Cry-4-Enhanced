@@ -24,6 +24,8 @@ public:
     HRESULT start(ID3D11DeviceContext*,const wchar_t* directory,const wchar_t* data,
         const char* project,const NgxNativeOptions&,bool exclusiveSdk,bool graphicsQuiescent) noexcept;
     HRESULT frameDelta(uint32_t frame,float milliseconds) noexcept;
+    bool setFrameDelta(uint32_t frame,float milliseconds) noexcept override{return frameDelta(frame,milliseconds)==S_OK;}
+    bool historyResetRequired() const noexcept override;
     HRESULT stop(bool graphicsQuiescent) noexcept;
     bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept override;
     bool nativeResolutionMode() const noexcept override{return true;}

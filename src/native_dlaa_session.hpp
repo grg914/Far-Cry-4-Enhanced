@@ -1,0 +1,34 @@
+#pragma once
+#ifdef _WIN32
+#include "d3d11_frame.hpp"
+#include "../native-runtime/native_hooks.hpp"
+#include <memory>
+namespace fc4 {
+struct NativeDlaaEvidence {
+    DuniaConvention convention{};
+    DuniaFrameEvidence frame{};
+    bool linearNonPreExposedScene{},safeBoundary{},hudSeparate{},resolutionSeparated{};
+    bool routeVerified{},geometryVerified{},sameColorEncoding{},auxiliaryInputsVerified{};
+    float frameDeltaMs{};
+};
+using NativeDlaaProvider=HRESULT (WINAPI*)(void*,ID3D11DeviceContext*,UINT,NativeDlaaEvidence*) noexcept;
+using NativeDlaaInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink) noexcept;
+using NativeDlaaVertex=HRESULT (WINAPI*)(ID3D11DeviceContext*,ID3D11VertexShader**) noexcept;
+// Explicit host owns the already selected original chain, prepared backend
+// and native module, and must detach before releasing any of them.
+class NativeDlaaSession {
+    struct Binding;
+    std::unique_ptr<Binding> binding_;
+    UINT highWater_{};
+public:
+    NativeDlaaSession();
+    ~NativeDlaaSession();
+    NativeDlaaSession(const NativeDlaaSession&)=delete;
+    NativeDlaaSession& operator=(const NativeDlaaSession&)=delete;
+    HRESULT attach(FrameSession&,ID3D11DeviceContext*,IDXGISwapChain*,NativeDlaaInstaller,
+        NativeDlaaVertex,void*,NativeDlaaProvider,UINT frameBase,bool graphicsQuiescent) noexcept;
+    HRESULT detach(bool graphicsQuiescent) noexcept;
+    bool attached() const noexcept{return bool(binding_);}
+};
+}
+#endif

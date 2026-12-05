@@ -1,4 +1,5 @@
 #include "d3d11_frame.hpp"
+#include "native_dlaa_session.hpp"
 #include <cassert>
 #include <cstring>
 #include <vector>
@@ -21,6 +22,67 @@ static void verify(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* t,DXG
     for(UINT y=0;y<td.Height;++y)for(UINT x=0;x<td.Width;++x)for(UINT j=0;j<stride;++j)
         assert(static_cast<const unsigned char*>(m.pData)[y*m.RowPitch+x*stride+j]==static_cast<unsigned char>(word>>(8*j)));
     c->Unmap(read.Get(),0);
+}
+namespace {
+struct MockFrameSession final:FrameSession {
+    unsigned evaluated{},invalidated{};
+    bool preparedSettings(sl::DLSSOptimalSettings& s) const noexcept override{
+        s={};s.optimalRenderWidth=128;s.optimalRenderHeight=72;return true;
+    }
+    bool nativeResolutionMode() const noexcept override{return true;}
+    bool historyResetRequired() const noexcept override{return true;}
+    Reply render(const Frame&,const FrameHooks&) override{++evaluated;return {Outcome::api_failure};}
+    void invalidateHistory() noexcept override{++invalidated;}
+    bool currentEvaluatedFrame(uint32_t) const noexcept override{return false;}
+};
+FC4NativeDlaaCallbacks callback{};
+FC4NativeDlaaMatrixSink matrixSink{};
+FC4NativeDlaaCameraSink cameraSink{};
+bool failInstall{},failDetach{};
+HRESULT WINAPI install(IDXGISwapChain* chain,const FC4NativeDlaaCallbacks* cb,FC4NativeDlaaMatrixSink m,FC4NativeDlaaCameraSink c) noexcept {
+    if(cb){
+        if(failInstall||callback.user||!chain||!m||!c)return E_FAIL;
+        callback=*cb;matrixSink=m;cameraSink=c;return S_OK;
+    }
+    if(failDetach)return E_FAIL;
+    callback={};matrixSink=nullptr;cameraSink=nullptr;return S_OK;
+}
+HRESULT WINAPI vertex(ID3D11DeviceContext*,ID3D11VertexShader**) noexcept{return E_FAIL;}
+HRESULT WINAPI evidence(void*,ID3D11DeviceContext*,UINT,NativeDlaaEvidence*) noexcept{return E_FAIL;}
+void routeTest(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion){
+    auto window=CreateWindowExW(0,L"STATIC",L"FC4 WARP direct session",WS_OVERLAPPEDWINDOW,0,0,128,72,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    assert(window);
+    ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory> factory;
+    assert(SUCCEEDED(d->QueryInterface(IID_PPV_ARGS(dx.GetAddressOf()))));
+    assert(SUCCEEDED(dx->GetAdapter(adapter.GetAddressOf())));
+    assert(SUCCEEDED(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf()))));
+    DXGI_SWAP_CHAIN_DESC sd{};sd.BufferDesc.Width=128;sd.BufferDesc.Height=72;sd.BufferDesc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    sd.SampleDesc.Count=1;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.BufferCount=1;
+    sd.OutputWindow=window;sd.Windowed=TRUE;sd.SwapEffect=DXGI_SWAP_EFFECT_DISCARD;
+    ComPtr<IDXGISwapChain> chain;assert(SUCCEEDED(factory->CreateSwapChain(d,&sd,chain.GetAddressOf())));
+    MockFrameSession backend;NativeDlaaSession route;
+    auto attach=[&](UINT base,bool quiet){return route.attach(backend,c,chain.Get(),install,vertex,nullptr,evidence,base,quiet);};
+    assert(attach(0,false)==E_INVALIDARG);
+    failInstall=true;assert(FAILED(attach(0,true))&&!route.attached()&&!callback.user);failInstall=false;
+    assert(attach(0,true)==S_OK&&route.attached()&&callback.user);
+    assert(callback.capture(callback.user,c,1,depth,motion)==S_OK);
+    assert(FAILED(callback.capture(callback.user,c,1,depth,motion)));
+    float words[232]{};
+    assert(matrixSink(callback.user,1,words)==S_OK&&FAILED(matrixSink(callback.user,1,words)));
+    assert(cameraSink(callback.user,1,words)==S_OK);
+    callback.cancel(callback.user);
+    assert(FAILED(matrixSink(callback.user,1,words))&&backend.evaluated==0);
+    D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT,0};ComPtr<ID3D11Query> q;
+    assert(SUCCEEDED(d->CreateQuery(&qd,q.GetAddressOf())));c->End(q.Get());c->Flush();BOOL done=FALSE;
+    for(unsigned i=0;i<2000&&!done;++i){
+        assert(SUCCEEDED(c->GetData(q.Get(),&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH)));if(!done)Sleep(1);
+    }
+    assert(done&&route.detach(false)==E_INVALIDARG);
+    failDetach=true;assert(FAILED(route.detach(true))&&route.attached()&&callback.user);failDetach=false;
+    assert(route.detach(true)==S_OK&&!callback.user&&!route.attached());
+    assert(attach(0,true)==E_INVALIDARG&&attach(1,true)==S_OK);
+    assert(route.detach(true)==S_OK);chain.Reset();DestroyWindow(window);
+}
 }
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
@@ -77,4 +139,5 @@ int main(){
     D3D11_QUERY_DESC q{D3D11_QUERY_OCCLUSION_PREDICATE,0};ComPtr<ID3D11Predicate> pred;
     assert(SUCCEEDED(d->CreatePredicate(&q,pred.GetAddressOf())));c->SetPredication(pred.Get(),TRUE);
     D3DInputSnapshot rejected;assert(FAILED(exec.snapshotInputs(views,128,72,rejected))&&rejected.empty());c->ClearState();
+    routeTest(d.Get(),c.Get(),dv.Get(),mv.Get());
 }

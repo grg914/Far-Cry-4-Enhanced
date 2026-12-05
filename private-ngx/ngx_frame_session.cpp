@@ -135,6 +135,7 @@ HRESULT NgxFrameSession::frameDelta(uint32_t frame,float ms) noexcept {
 bool NgxFrameSession::preparedSettings(sl::DLSSOptimalSettings& s) const noexcept {
     const auto& p=*impl_;if(!p.owns()||!p.prepared||p.failed)return false;s=p.optimal;return true;
 }
+bool NgxFrameSession::historyResetRequired() const noexcept {return impl_->reset;}
 void NgxFrameSession::invalidateHistory() noexcept {
     auto& p=*impl_;if(p.owns()){p.reset=true;p.deltaReady=false;}
 }
