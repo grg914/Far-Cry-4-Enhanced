@@ -725,15 +725,29 @@ PRECOMPOSE_LEADS={"91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bf
 def precompose_color_leads(events):
     """Observed bindings only. A scalar luminance output is not SDK exposure."""
     rows=[];joins=[];latest={};segment=None
+    scene_reads={};shared_scene=[]
+    scene_copy="df5f15eb5c9363d32b3dc1a259f147ad1988d9f9e8de821d670accd1c4a3adc8"
     for e in events:
         if e["segment"]!=segment:
-            latest={};segment=e["segment"]
+            latest={};scene_reads={};segment=e["segment"]
+        if e["stage"]=="pixel" and e["sha256"]==scene_copy:
+            # The static shader preserves scene RGB, but a bound input is
+            # not proof of actual sampling or the input's encoding.
+            for v in e["inputs"]:
+                if v[4:]==[1,10]:scene_reads.setdefault(v[1],{})[v[0]]=(e,v)
         if e["stage"]=="pixel" and e["sha256"] in PRECOMPOSE_LEADS:
             rows.append({"segment":segment,"ordinal":e["ordinal"],"sha256":e["sha256"],
                          "role":PRECOMPOSE_LEADS[e["sha256"]],"inputs":e["inputs"],"outputs":e["outputs"]})
         if e["stage"]=="pixel" and e["sha256"]=="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5":
             for v in e["inputs"]:
                 if v[0]>3:continue
+                if v[0]==0 and v[4:]==[1,10]:
+                    for prior,source in scene_reads.get(v[1],{}).values():
+                        if source[1:]!=v[1:]:continue
+                        shared_scene.append({"segment":segment,"scene_copy_ordinal":prior["ordinal"],
+                            "scene_copy_input_slot":source[0],"compose_ordinal":e["ordinal"],
+                            "resource_id":v[1],"descriptor":v[2:],"observed_intervening_output":False,
+                            "actual_access_verified":False,"last_writer_verified":False})
                 hit=latest.get(v[1])
                 if hit is None:continue
                 prior,out=hit
@@ -741,8 +755,13 @@ def precompose_color_leads(events):
                 joins.append({"segment":segment,"producer_ordinal":prior["ordinal"],"producer_sha256":prior["sha256"],
                               "output_slot":out[0],"compose_ordinal":e["ordinal"],"compose_input_slot":v[0],
                               "descriptor":v[2:],"last_writer_verified":False})
-        for out in e["outputs"]:latest[out[1]]=(e,out)
-    return {"observations":rows,"compose_input_binding_leads":joins,"scene_encoding_verified":False,
+        for out in e["outputs"]:
+            latest[out[1]]=(e,out)
+            # A recorded write (including an output of the same draw)
+            # invalidates earlier read-side correlation, regardless of format.
+            scene_reads.pop(out[1],None)
+    return {"observations":rows,"compose_input_binding_leads":joins,
+            "shared_scene_input_leads":shared_scene,"scene_encoding_verified":False,
             "pre_exposure_verified":False,"sdk_exposure_verified":False,"activation_allowed":False}
 
 def analyze_pass_trace(path,key='pass_trace', *, startup_rows=None):

@@ -110,6 +110,26 @@ class TestReport(unittest.TestCase):
         self.assertFalse(r["activation_allowed"])
         self.assertEqual(precompose_color_leads([a,event(1,11,"a"*64,[],[v]),b])["compose_input_binding_leads"],[])
         self.assertEqual(precompose_color_leads([a,event(2,12,compose,[w],[])])["compose_input_binding_leads"],[])
+    def test_precompose_shared_scene_input(self):
+        from analyze_runtime_report import precompose_color_leads
+        scene="df5f15eb5c9363d32b3dc1a259f147ad1988d9f9e8de821d670accd1c4a3adc8"
+        compose="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"
+        def event(seg,n,sha,inputs,outputs):
+            return dict(segment=seg,ordinal=n,stage="pixel",sha256=sha,inputs=inputs,outputs=outputs)
+        v=[3,7,3840,2160,1,10];w=[0,7,3840,2160,1,10]
+        a=event(1,10,scene,[v],[[0,8,3840,2160,1,10]])
+        b=event(1,12,compose,[w],[])
+        r=precompose_color_leads([a,b]);self.assertEqual(r["compose_input_binding_leads"],[])
+        lead=r["shared_scene_input_leads"][0];self.assertEqual(lead["scene_copy_input_slot"],3)
+        self.assertEqual(lead["resource_id"],7);self.assertFalse(lead["last_writer_verified"])
+        self.assertFalse(r["activation_allowed"])
+        for rows in ([a,event(2,12,compose,[w],[])],
+                     [a,event(1,11,"a"*64,[],[w]),b],
+                     [event(1,10,scene,[v],[w]),b],
+                     [a,event(1,12,compose,[[0,7,3840,2160,1,87]],[])],
+                     [a,event(1,12,compose,[[1,7,3840,2160,1,10]],[])]):
+            self.assertEqual(precompose_color_leads(rows)["shared_scene_input_leads"],[])
+        self.assertEqual(precompose_color_leads([b,a])["shared_scene_input_leads"],[])
     def test_pass_trace_identity_scope(self):
         from analyze_runtime_report import analyze_pass_trace
         import json,tempfile
