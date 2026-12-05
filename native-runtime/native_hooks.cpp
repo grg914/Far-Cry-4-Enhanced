@@ -1318,6 +1318,8 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         return false;
     }
     const auto priorStage=liveDlaaRoute.liveStage();
+    const bool composeAttempt=combinedGeometry&&publicationActivationSink&&priorStage==3&&key==fc4native::FrameSurfaceProbe::composeShader;
+    if(composeAttempt){trialHit(TS::compose_attempt);privateTrialTrace.event(L".ngx-trial.log",9,"native_compose_attempted");}
     overlayInternal=true;
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start);
     const bool evaluated=liveDlaaRoute.takeLiveEvaluationOnly();
@@ -1331,7 +1333,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         const auto stage=liveDlaaRoute.liveStage();
         if(priorStage==1&&stage==2&&key==fc4native::FrameSurfaceProbe::motionShader){trialHit(TS::motion_captured);privateTrialTrace.event(L".ngx-trial.log",7,"native_motion_captured");}
         if(priorStage==2&&stage==3&&key==fc4native::FrameSurfaceProbe::copyShader){trialHit(TS::copy_joined);privateTrialTrace.event(L".ngx-trial.log",8,"native_motion_copy_joined");}
-        if(priorStage==3&&key==fc4native::FrameSurfaceProbe::composeShader){trialHit(TS::compose_attempt);privateTrialTrace.event(L".ngx-trial.log",9,"native_compose_attempted",submitted?S_OK:S_FALSE);}
+        if(composeAttempt)privateTrialTrace.event(L".ngx-trial.log",28,"native_compose_returned",submitted?S_OK:S_FALSE);
     }
     if(submitted&&publicationActivationSink){
         privateTrialComposed=true;trialHit(TS::compose_ok);

@@ -54,7 +54,7 @@ struct NativeDlaaSession::Binding {
         if(!b->published||interval!=b->published+1)b->session->invalidateHistory();
         b->last=interval;b->matrixInterval=b->cameraInterval=0;
         const UINT index=b->frameBase+static_cast<UINT>(interval);
-        const auto hr=b->executor.captureDuniaDepthMotion(*b->session,index,depth,motion,true,true,b->incomingMotion);
+        const auto hr=b->executor.captureDuniaDepthMotion(*b->session,index,depth,motion,true,true,b->incomingMotion,true);
         if(hr==S_OK){b->pending=interval;b->lastIndex=index;}
         return hr;
     }

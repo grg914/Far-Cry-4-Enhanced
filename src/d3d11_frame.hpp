@@ -242,7 +242,8 @@ public:
     // at their earlier boundary, then consume once when FP16 scene color
     // is ready in the same frame. No CPU readback or native writes.
     HRESULT captureDuniaDepthMotion(FrameSession&,uint32_t frame,ID3D11UnorderedAccessView*,
-        ID3D11ShaderResourceView*,bool routeVerified,bool safeBoundary,bool incomingMotion=false) noexcept;
+        ID3D11ShaderResourceView*,bool routeVerified,bool safeBoundary,bool incomingMotion=false,
+        bool preserveNativeBindings=false) noexcept;
     Reply stageDuniaSplitPostFx(FrameSession&,D3DFrame,ID3D11ShaderResourceView*,
         const DuniaTemporalRaw&,const DuniaConvention&,const CameraTransforms&,
         const DuniaFrameEvidence&,ID3D11PixelShader*,bool routeVerified,

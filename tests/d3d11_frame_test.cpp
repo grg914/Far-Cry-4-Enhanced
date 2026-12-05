@@ -922,9 +922,24 @@ O main(float4 p:SV_Position){
     // boundary, even when the capture is canceled before use.
     {
         D3DFrameExecutor split;assert(split.initialize(c.Get(),d.Get())==S_OK);
-        c->ClearState();
-        assert(split.captureDuniaDepthMotion(isolated,6,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true)==S_OK);
+        setupPost();
+        auto* boundMotion=inputTargets.motionSrv.Get();
+        c->PSSetShaderResources(1,1,&boundMotion);
+        assert(split.captureDuniaDepthMotion(isolated,6,rawDepthView.Get(),boundMotion,true,true,true,true)==S_OK);
         assert(split.inputStorageBytes()==UINT64(64)*36*8);
+        ComPtr<ID3D11PixelShader> retainedPS;
+        c->PSGetShader(retainedPS.GetAddressOf(),nullptr,nullptr);
+        assert(retainedPS.Get()==postPs.Get());
+        ComPtr<ID3D11ShaderResourceView> retainedMotion;
+        c->PSGetShaderResources(1,1,retainedMotion.GetAddressOf());
+        assert(retainedMotion.Get()==boundMotion);
+        ComPtr<ID3D11RenderTargetView> retainedRT;
+        c->OMGetRenderTargets(1,retainedRT.GetAddressOf(),nullptr);
+        assert(retainedRT.Get()==post.colorRtv.Get());
+        UINT count=1;D3D11_VIEWPORT retainedViewport{};
+        c->RSGetViewports(&count,&retainedViewport);
+        assert(count==1&&retainedViewport.Width==vp2.Width&&retainedViewport.Height==vp2.Height&&
+            retainedViewport.TopLeftX==vp2.TopLeftX&&retainedViewport.TopLeftY==vp2.TopLeftY);
         assert(split.cancelHandoff(isolated));
     }
     // Depth/motion arrive earlier than the color. A stale frame consumes
@@ -979,7 +994,7 @@ O main(float4 p:SV_Position){
     for(UINT index=10;index<=11;++index){
         advance(index);c->ClearState();
         c->ClearRenderTargetView(inputTargets.motionRtv.Get(),motionValue);
-        assert(exec.captureDuniaDepthMotion(isolated,index,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true,true)==S_OK);
+        assert(exec.captureDuniaDepthMotion(isolated,index,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true,true,true)==S_OK);
         // Engine overwrite occurs after private incoming capture.
         c->ClearRenderTargetView(inputTargets.motionRtv.Get(),black);
         const bool direct=index==11;

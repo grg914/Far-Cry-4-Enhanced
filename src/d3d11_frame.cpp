@@ -739,7 +739,7 @@ Reply D3DFrameExecutor::stageDuniaPostFx(FrameSession& session,D3DFrame f,const 
     return {Outcome::ready};
 }
 HRESULT D3DFrameExecutor::captureDuniaDepthMotion(FrameSession& session,uint32_t frame,
-    ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion,bool routeVerified,bool safeBoundary,bool incomingMotion) noexcept {
+    ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion,bool routeVerified,bool safeBoundary,bool incomingMotion,bool preserveNativeBindings) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
     auto reject=[&](HRESULT hr){session.invalidateHistory();return hr;};
     sl::DLSSOptimalSettings optimal{};
@@ -760,9 +760,14 @@ HRESULT D3DFrameExecutor::captureDuniaDepthMotion(FrameSession& session,uint32_t
     hr=ensureInputStorage(w,h,false);if(FAILED(hr))return reject(hr);
     for(auto* source:{d.Get(),m.Get()})for(auto* target:{inputs_.color.Get(),inputs_.depth.Get(),inputs_.motion.Get()})
         if(sameObject(source,target))return reject(E_INVALIDARG);
-    if(!save())return reject(E_UNEXPECTED);
+    // A dedicated native executor owns these destination textures and
+    // never exports/binds them in the game pipeline. CopyResource reads
+    // the validated source without modifying its bindings; swapping the
+    // entire immediate context for two copies is unnecessary here.
+    // Other callers retain the previous isolated path by default.
+    if(!preserveNativeBindings&&!save())return reject(E_UNEXPECTED);
     context_->CopyResource(inputs_.depth.Get(),d.Get());context_->CopyResource(inputs_.motion.Get(),m.Get());
-    restore();
+    if(!preserveNativeBindings)restore();
     hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return reject(hr);
     pending_.session=&session;pending_.index=frame;pending_.splitInputs=true;pending_.incomingMotion=incomingMotion;
     pending_.originalDepth=d;pending_.originalMotion=m;return S_OK;
