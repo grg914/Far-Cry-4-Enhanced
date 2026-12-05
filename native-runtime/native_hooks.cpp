@@ -21,6 +21,7 @@
 #include "native_publication_gate.hpp"
 #include <cstring>
 #include <MinHook.h>
+#include <d3d11_1.h>
 #include <bcrypt.h>
 #include <wrl/client.h>
 #include <array>
@@ -63,6 +64,11 @@ using CopyResourceFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resour
 using UpdateFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,UINT,const D3D11_BOX*,const void*,UINT,UINT);
 using ExecuteFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11CommandList*,BOOL);
 CopyRegionFn origCopyRegion{};CopyResourceFn origCopyResource{};UpdateFn origUpdate{};ExecuteFn origExecute{};
+using CopyRegion1Fn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11Resource*,UINT,UINT,UINT,UINT,ID3D11Resource*,UINT,const D3D11_BOX*,UINT);
+using Update1Fn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11Resource*,UINT,const D3D11_BOX*,const void*,UINT,UINT,UINT);
+using DiscardResourceFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11Resource*);
+CopyRegion1Fn origCopyRegion1{};Update1Fn origUpdate1{};DiscardResourceFn origDiscardResource{};
+constexpr unsigned nativeWriterHookCount=10;
 bool uploadCompareEnabled{},nativeUploadEnabled{};
 fc4native::NativeUploadMirror nativeUploadMirror;
 fc4native::MotionUpload112 motionUpload112;
@@ -106,7 +112,7 @@ bool captureThread() noexcept {
 IDXGISwapChain* captureChain() noexcept {
     return discoverRender.load()?selectedChain.load():publishedChain.load();
 }
-std::array<void*,baseHookCount+12> targets{}; unsigned installed{};
+std::array<void*,baseHookCount+15> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
@@ -943,20 +949,51 @@ void STDMETHODCALLTYPE hookUnmap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT s
     if(observe){cameraCapture.uploadAfterUnmap(r,sub,uploadOwner(c));
         if(nativeUploadEnabled){const bool own=uploadOwner(c);nativeUploadMirror.afterUnmap(r,sub,own);motionUpload112.afterUnmap(r,sub,own);motionUpload128.afterUnmap(r,sub,own);}}
 }
-// Invalidate before native writes. Do not infer that unobserved D3D11.1
-// or other writer paths are absent. A deferred list is opaque here.
+// Invalidate before native writes. Never publish a nested legacy update
+// reached through an extended API with different copy flags.
+void invalidateNativeUpload(ID3D11Resource* dst) noexcept {
+    nativeUploadMirror.invalidate(dst);motionUpload112.invalidate(dst);motionUpload128.invalidate(dst);
+}
+void publishNativeUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data) noexcept {
+    const bool own=uploadOwner(c)&&!overlayInternal;
+    motionUpload112.update(dst,sub,box,data,own);motionUpload128.update(dst,sub,box,data,own);
+}
 void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box) noexcept {
-    if(active.load()&&nativeUploadEnabled){nativeUploadMirror.invalidate(dst);motionUpload112.invalidate(dst);motionUpload128.invalidate(dst);}
+    if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     origCopyRegion(c,dst,sub,x,y,z,src,srcSub,box);
 }
 void STDMETHODCALLTYPE hookCopyResource(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Resource* src) noexcept {
-    if(active.load()&&nativeUploadEnabled){nativeUploadMirror.invalidate(dst);motionUpload112.invalidate(dst);motionUpload128.invalidate(dst);}
+    if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     origCopyResource(c,dst,src);
 }
 void STDMETHODCALLTYPE hookUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice) noexcept {
-    if(active.load()&&nativeUploadEnabled){nativeUploadMirror.invalidate(dst);motionUpload112.invalidate(dst);motionUpload128.invalidate(dst);}
+    UploadScope scope;
+    if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     origUpdate(c,dst,sub,box,data,row,slice);
-    if(active.load()&&nativeUploadEnabled){const bool own=uploadOwner(c)&&!overlayInternal;motionUpload112.update(dst,sub,box,data,own);motionUpload128.update(dst,sub,box,data,own);}
+    if(scope.outer&&active.load()&&nativeUploadEnabled)publishNativeUpdate(c,dst,sub,box,data);
+}
+void STDMETHODCALLTYPE hookCopyRegion1(ID3D11DeviceContext1* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box,UINT flags) noexcept {
+    UploadScope scope;
+    if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
+    origCopyRegion1(c,dst,sub,x,y,z,src,srcSub,box,flags);
+    if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
+}
+void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice,UINT flags) noexcept {
+    UploadScope scope;
+    if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
+    origUpdate1(c,dst,sub,box,data,row,slice,flags);
+    if(active.load()&&nativeUploadEnabled){
+        invalidateNativeUpload(dst);
+        // Flags zero has legacy update semantics. Flagged or partial
+        // writes remain invalid, even if the runtime used a nested API.
+        if(scope.outer&&!flags)publishNativeUpdate(c,dst,sub,box,data);
+    }
+}
+void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resource* dst) noexcept {
+    UploadScope scope;
+    if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
+    origDiscardResource(c,dst);
+    if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
 }
 void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* list,BOOL restore) noexcept {
     if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
@@ -1424,6 +1461,23 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
             ++installed;
         }
     }
+    if(nativeUploadEnabled){
+        ComPtr<ID3D11DeviceContext1> extended;
+        // Scoped jitter already requires Context1. Do not silently leave
+        // its resource writers unobserved when native upload mode is armed.
+        if(FAILED(c->QueryInterface(IID_PPV_ARGS(extended.GetAddressOf())))){cleanup();return FALSE;}
+        auto v1=*reinterpret_cast<void***>(extended.Get());
+        // ID3D11DeviceContext1 extends the 115-slot base interface.
+        const UINT slots[]{115,116,117};
+        const void* detours[]{reinterpret_cast<void*>(&hookCopyRegion1),reinterpret_cast<void*>(&hookUpdate1),reinterpret_cast<void*>(&hookDiscardResource)};
+        void** originals[]{reinterpret_cast<void**>(&origCopyRegion1),reinterpret_cast<void**>(&origUpdate1),reinterpret_cast<void**>(&origDiscardResource)};
+        static_assert(std::size(slots)==std::size(detours)&&std::size(slots)==std::size(originals));
+        for(unsigned i=0;i<std::size(slots);++i){
+            targets[installed]=v1[slots[i]];
+            if(MH_CreateHook(targets[installed],const_cast<void*>(detours[i]),originals[i])!=MH_OK){cleanup();return FALSE;}
+            ++installed;
+        }
+    }
     for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){cleanup();return FALSE;}
     if(MH_ApplyQueued()!=MH_OK){cleanup();return FALSE;}
     wchar_t fps[2]{};
@@ -1730,7 +1784,7 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
     // Native temporal mode adds Map/Unmap after the publication Resolve hook.
     // Reserve two slots for factory and Present; reject any unexpected state.
-    const auto expected=baseHookCount+(publicationTraceOnly?1u:0u)+((uploadCompareEnabled||nativeUploadEnabled)?2u:0u)+(nativeUploadEnabled?7u:0u);
+    const auto expected=baseHookCount+(publicationTraceOnly?1u:0u)+((uploadCompareEnabled||nativeUploadEnabled)?2u:0u)+(nativeUploadEnabled?nativeWriterHookCount:0u);
     if(!active.load()||GetCurrentThreadId()!=owner||!factory||installed!=expected||
        installed>targets.size()-2||watchedFactory)return FALSE;
     auto v=*reinterpret_cast<void***>(factory);

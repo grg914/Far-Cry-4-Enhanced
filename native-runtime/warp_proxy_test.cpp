@@ -1,6 +1,9 @@
 #include "bootstrap.hpp"
 #include <wrl/client.h>
 #include <cwchar>
+#include <d3d11_1.h>
+#include <array>
+#include <cstring>
 using Microsoft::WRL::ComPtr;
 using Status=UINT (WINAPI*)();
 using Stop=BOOL (WINAPI*)();
@@ -83,6 +86,27 @@ int wmain(int argc,wchar_t** argv){
         if(privatePassive){if(discovery||end)return 24;}
         else {
             if(!discovery||!end||!discovery())return 25;
+            // Exercise the actual extended detours in the existing isolated
+            // WARP proxy; validate forwarding with a fixture-only readback.
+            ComPtr<ID3D11DeviceContext1> extended;
+            if(!context||FAILED(context.As(&extended)))return 29;
+            D3D11_BUFFER_DESC bd{};bd.ByteWidth=128;bd.Usage=D3D11_USAGE_DEFAULT;
+            bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+            ComPtr<ID3D11Buffer> constants,staging;
+            if(FAILED(device->CreateBuffer(&bd,nullptr,constants.GetAddressOf())))return 30;
+            bd.Usage=D3D11_USAGE_STAGING;bd.BindFlags=0;bd.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            if(FAILED(device->CreateBuffer(&bd,nullptr,staging.GetAddressOf())))return 31;
+            std::array<UINT,32> pattern{};
+            for(UINT i=0;i<pattern.size();++i)pattern[i]=0x3f800000u+i;
+            extended->UpdateSubresource1(constants.Get(),0,nullptr,pattern.data(),0,0,0);
+            extended->CopySubresourceRegion1(staging.Get(),0,0,0,0,constants.Get(),0,nullptr,0);
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if(FAILED(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)))return 32;
+            const bool identical=mapped.pData&&std::memcmp(mapped.pData,pattern.data(),sizeof(pattern))==0;
+            context->Unmap(staging.Get(),0);
+            if(!identical)return 33;
+            extended->DiscardResource(constants.Get());
+            extended.Reset();constants.Reset();staging.Reset();
             ComPtr<ID3D11Device> other;
             if(FAILED(create(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,other.GetAddressOf(),nullptr,nullptr))||
                !other||!discovery()||status()!=FC4Idle)return 26;
