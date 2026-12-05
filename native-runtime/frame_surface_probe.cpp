@@ -1,4 +1,5 @@
 #include "frame_surface_probe.hpp"
+#include "constant_layout_policy.hpp"
 #include <d3d11_1.h>
 #include <cstring>
 #include <cmath>
@@ -42,6 +43,9 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
         D3D11_BUFFER_DESC cb{};cb.ByteWidth=928;cb.Usage=D3D11_USAGE_STAGING;cb.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         // Optional exact allocation: failure does not disable surface observations.
         d->CreateBuffer(&cb,nullptr,geometryConstantsStaging_.GetAddressOf());
+        cb.ByteWidth=112;d->CreateBuffer(&cb,nullptr,matrixStaging_[0].GetAddressOf());
+        cb.ByteWidth=128;d->CreateBuffer(&cb,nullptr,matrixStaging_[1].GetAddressOf());
+        matrixState_=(matrixStaging_[0]||matrixStaging_[1])?1u:4u;
     }
     if(dense){
         trackWrites_=true;denseState_=4;
@@ -127,12 +131,49 @@ void FrameSurfaceProbe::pollGeometryConstants() noexcept {
     std::memcpy(geometryConstantBytes_.data(),static_cast<const unsigned char*>(m.pData)+832,24);
     context_->Unmap(geometryConstantsStaging_.Get(),0);geometryConstantState_=3;
 }
+UINT FrameSurfaceProbe::copyMotionMatrix() noexcept {
+    ComPtr<ID3D11Buffer> cb;context_->PSGetConstantBuffers(0,1,cb.GetAddressOf());
+    if(!cb)return 0;
+    D3D11_BUFFER_DESC d{};cb->GetDesc(&d);
+    if(!supportedConstantAllocation(d.ByteWidth,motionShader)||!(d.BindFlags&D3D11_BIND_CONSTANT_BUFFER))return 0;
+    auto& staging=matrixStaging_[d.ByteWidth==128?1:0];
+    if(!staging)return 0;
+    ComPtr<ID3D11DeviceContext1> c1;
+    if(SUCCEEDED(context_.As(&c1))){
+        ComPtr<ID3D11Buffer> ranged;UINT first=0,count=0;
+        c1->PSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&count);
+        if(ranged.Get()!=cb.Get()||first||count<7)return 0;
+    }
+    context_->CopyResource(staging.Get(),cb.Get());return d.ByteWidth;
+}
+void FrameSurfaceProbe::pollMotionMatrix() noexcept {
+    if(matrixState_!=2||state_!=3)return;
+    D3D11_MAPPED_SUBRESOURCE m{};
+    auto* staging=matrixStaging_[matrixBytes_==128?1:0].Get();
+    const auto hr=context_->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
+    if(FAILED(hr)){matrixState_=4;return;}
+    std::memcpy(matrixWords_.data(),m.pData,matrixWords_.size());
+    context_->Unmap(staging,0);matrixState_=3;
+}
+std::string FrameSurfaceProbe::matrixJson() const {
+    const UINT state=state_==4?4u:matrixState_;
+    std::string s="{\"state\":"+std::to_string(state)+",\"command_ordinal\":"+
+        std::to_string(matrixBytes_?route_[1]:0)+",\"buffer_bytes\":"+std::to_string(matrixBytes_);
+    if(state==3){
+        s+=",\"sha256\":\""+std::string(motionShader)+"\",\"matrix_hex\":\"";
+        constexpr char h[]="0123456789abcdef";
+        for(auto v:matrixWords_){s+=h[v>>4];s+=h[v&15];}
+        s+='"';
+    }
+    return s+"}";
+}
 void FrameSurfaceProbe::boundary() noexcept {
     clearRoute();
     if(nativeSplit_)++interval_;
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
-    geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;
+    geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;pendingMatrixBytes_=0;
     if(nativeSplit_&&state_==1&&step_)++expired_;
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
     if(state_==1){route_={};writes_={};}
@@ -199,6 +240,7 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
         motion_=m;corrected_=out;route_[1]=ordinal;step_=2;++motionAccepted_;
         if(nativeSplit_){
             copySamples(3,m.texture.Get()); // incoming SRV, before original matrix draw
+            pendingMatrixBytes_=copyMotionMatrix();
             geometryMatched_=geometryMotion_&&geometryMotion_.Get()==m.identity.Get()&&geometryOrdinal_<route_[0];
             matchedGeometryOrdinal_=geometryMatched_?geometryOrdinal_:0;matchedGeometryShader_=geometryShader_;
             matchedGeometryConstants_=geometryMatched_&&geometryConstantsCopied_;
@@ -215,6 +257,7 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
             // Read corrected SRV BEFORE the copy draw, not the still-bound destination.
             copySamples(0,depth_.texture.Get());copySamples(1,corrected_.texture.Get());
             geometryConstantState_=matchedGeometryConstants_?2u:4u;
+            matrixBytes_=pendingMatrixBytes_;matrixState_=matrixBytes_?2u:4u;
             context_->End(event_.Get());pairInterval_=interval_;state_=2;clearRoute();return;
         }
         corrected_={};depthIn_={};step_=3;return;
@@ -285,7 +328,7 @@ void FrameSurfaceProbe::submit(UINT64 ordinal) noexcept {
 void FrameSurfaceProbe::poll() noexcept {
     if(GetCurrentThreadId()!=owner_)return;
     if(nativeSplit_)pollColor();
-    if(state_==3){pollGeometryConstants();pollDense();return;}
+    if(state_==3){pollMotionMatrix();pollGeometryConstants();pollDense();return;}
     if(state_!=2)return;
     BOOL complete=FALSE;auto hr=context_->GetData(event_.Get(),&complete,sizeof(complete),D3D11_ASYNC_GETDATA_DONOTFLUSH);
     if(hr==S_FALSE||(hr==S_OK&&!complete))return;
@@ -299,7 +342,7 @@ void FrameSurfaceProbe::poll() noexcept {
         for(unsigned y=0;y<3;++y)std::memcpy(pixels_[i].data()+y*3*bytes[i],static_cast<const unsigned char*>(m.pData)+y*m.RowPitch,3*bytes[i]);
         context_->Unmap(staging_[i].Get(),0);
     }
-    state_=3;pollGeometryConstants();pollDense();
+    state_=3;pollMotionMatrix();pollGeometryConstants();pollDense();
 }
 void FrameSurfaceProbe::pollDense() noexcept {
     if(denseState_!=2||state_!=3)return;

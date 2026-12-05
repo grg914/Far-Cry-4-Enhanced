@@ -38,6 +38,13 @@ class FrameSurfaceProbe {
     bool geometryConstantsCopied_{},matchedGeometryConstants_{};
     UINT geometryConstantCopies_{},geometryConstantState_{};
     std::array<unsigned char,24> geometryConstantBytes_{};
+    // Native split: stage the exact matrix draw before execution, then
+    // publish it only if the adjacent copy closes the accepted route.
+    std::array<Microsoft::WRL::ComPtr<ID3D11Buffer>,2> matrixStaging_{};
+    UINT pendingMatrixBytes_{},matrixBytes_{},matrixState_{};
+    std::array<unsigned char,64> matrixWords_{};
+    UINT copyMotionMatrix() noexcept;
+    void pollMotionMatrix() noexcept;
     bool copyGeometryConstants() noexcept;
     void pollGeometryConstants() noexcept;
     void copySamples(unsigned,ID3D11Texture2D*) noexcept;
@@ -67,6 +74,8 @@ public:
     static constexpr std::string_view composeShader="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5";
     HRESULT arm(ID3D11DeviceContext*,UINT,UINT,bool dense=false,bool nativeSplit=false) noexcept;
     bool nativeSplitEnabled()const noexcept{return nativeSplit_;}
+    bool nativeMatrixAt(UINT64 ordinal)const noexcept{return nativeSplit_&&ordinal&&route_[1]==ordinal;}
+    std::string matrixJson() const;
     bool wantsDepth()const noexcept{return state_==1&&attempts_<8;}
     bool wantsPixel()const noexcept{return (state_==1&&step_!=0)||(nativeSplit_&&colorState_==1&&colorAttempts_<8);}
     bool wantsWrites()const noexcept{return trackWrites_&&wantsPixel();}

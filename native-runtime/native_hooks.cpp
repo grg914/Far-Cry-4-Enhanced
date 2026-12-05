@@ -612,7 +612,7 @@ void observePixelPrepass(ID3D11DeviceContext* c) noexcept {
     if(discoverRender.load()&&std::string_view(prepassBound.digest.data(),64)!="886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7")return;
     // Separate opt-in sample: RDEF proves this exact shader uses matrix
     // words at b0+0. No interpretation of the unused jitter words.
-    if(prepassConstants.state()==fc4native::CaptureState::armed&&
+    if(!surfaceProbe.nativeSplitEnabled()&&prepassConstants.state()==fc4native::CaptureState::armed&&
        std::string_view(prepassBound.digest.data(),64)==motionMatrixDigest){
         ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(0,1,cb.GetAddressOf());
         if(cb){
@@ -693,7 +693,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
                     // motion-format copy, but omitted the exact matrix draw
                     // from this trace. Include only the already submitted
                     // one-shot matrix ordinal, not all motion draws.
-                    const bool matrixDraw=prepassConstantOrdinal==commandOrdinal&&key==motionMatrixDigest;
+                    const bool matrixDraw=key==motionMatrixDigest&&(prepassConstantOrdinal==commandOrdinal||surfaceProbe.nativeMatrixAt(commandOrdinal));
                     if(!publicationTraceOnly||publication||matrixDraw)
                         passTrace.capture(c,sha,commandOrdinal,false,false,publication?captureChain():nullptr,
                                           publication&&(discoveryTraceEnabled||publicationTraceOnly)?&blitVertices:nullptr,draw);
@@ -1327,7 +1327,10 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
         {std::lock_guard<std::mutex> lock(mutex);data+="],\"camera_stats\":"+cameraCapture.diagnosticStats()+",\"spatial_preview_enabled\":"+(spatialEnabled?std::string("true"):std::string("false"))+",\"spatial_preview_armed\":"+(spatialArmed?std::string("true"):std::string("false"))+",\"spatial_preview_drawn_before_capture\":"+std::to_string(spatialDrawsBeforeCapture)+",\"spatial_preview_stats\":"+spatialPreview.stats()+",\"pass_trace\":"+passTrace.json();if(discoveryTraceEnabled)data+=",\"discovery_trace\":"+discoveryTrace.json()+",\"late_trace\":"+lateTrace.json();data+="}";
             // Append a separate root object, keeping the primary report's
             // one-observation provenance contract intact.
-            data.pop_back();const auto state=prepassConstants.poll();
+            data.pop_back();surfaceProbe.poll();
+            if(surfaceProbe.nativeSplitEnabled())data+=",\"motion_matrix_sample\":"+surfaceProbe.matrixJson();
+            else {
+            const auto state=prepassConstants.poll();
             data+=",\"motion_matrix_sample\":{\"state\":"+std::to_string(static_cast<UINT>(state))+
                 ",\"command_ordinal\":"+std::to_string(prepassConstantOrdinal)+",\"buffer_bytes\":"+std::to_string(prepassConstantBytes);
             unsigned char words[112]{};char digest[65]{};
@@ -1337,7 +1340,9 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
                 for(unsigned i=0;i<64;++i){data+=digits[words[i]>>4];data+=digits[words[i]&15];}
                 data+='\"';
             }
-            surfaceProbe.poll();data+="},\"surface_probe\":"+surfaceProbe.json()+
+            data+='}';
+            }
+            data+=",\"surface_probe\":"+surfaceProbe.json()+
                 ",\"present_intervals\":{\"frequency\":"+std::to_string(presentIntervals.frequency())+
                 ",\"dropped\":"+std::to_string(presentIntervals.dropped())+
                 ",\"discontinuities\":"+std::to_string(presentIntervals.breaks())+
