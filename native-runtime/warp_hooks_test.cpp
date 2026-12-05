@@ -70,6 +70,12 @@ int main(){
     if(!frame.seal(viewportCombined,7,depth.Get())||!frame.canViewportLate(view.Get())||frame.canViewportLate(otherView.Get()))return 98;
     frame.closeViewport();if(!frame.ready()||frame.canViewportLate(view.Get())||!frame.viewportClosed())return 99;
     frame.reset();if(frame.viewportClosed())return 100;
+    fc4native::NativeGeometryWarmup automatic;
+    automatic.presentViewport(true,false,false);if(automatic.armed())return 102;
+    automatic.presentViewport(false,true,false);if(automatic.armed())return 103;
+    automatic.presentViewport(true,true,false);if(!automatic.armed())return 104;
+    automatic.presentViewport(true,false,true);if(!automatic.armed())return 105;
+    automatic.presentViewport(true,false,false);if(automatic.armed())return 106;
     viewportCombined.unjitteredEvaluationOnly=TRUE;
     if(frame.begin(viewportCombined,7,128,72)||!frame.rejected())return 101;
     frame.reset();if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 35;

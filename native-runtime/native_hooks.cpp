@@ -312,7 +312,7 @@ fc4native::StartupTrace privateTrialTrace;
 fc4native::PrivateTrialProgress trialProgress;
 using TS=fc4native::TrialStep;
 void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
-bool privateTrialComposed{}; // selected render owner only
+bool privateTrialComposed{},privateTrialEvaluated{}; // selected render owner only
 bool sharedRasterDiscovery{}; // fixed at private activation registration
 std::atomic<bool> liveDlaaActive{false};
 IDXGISwapChain* liveDlaaChain{}; // borrowed; selected chain retains ownership
@@ -686,6 +686,7 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
             if(publicationActivationSink)trialHit(allow?TS::seal_ok:TS::seal_rejected);
             if(allow&&publicationActivationSink){
                 if(combinedCallbacks.unjitteredEvaluationOnly)privateTrialTrace.event(L".ngx-trial.log",5,"native_unjittered_input_sealed");
+                else if(combinedCallbacks.viewportTrial&&!geometryWarmup.armed())privateTrialTrace.event(L".ngx-trial.log",26,"native_viewport_preflight_input_sealed");
                 else if(geometryWarmup.armed())privateTrialTrace.event(L".ngx-trial.log",5,"native_geometry_sealed");
                 else allow=false; // preflight seals only; never capture/evaluate
             }
@@ -1281,11 +1282,17 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     }
     if(!livePublication.ready()||!liveDlaaRoute.wantsPixel()||
        (combinedGeometry&&(!geometryFrame.ready()||geometryFault||
-        (publicationActivationSink&&!combinedCallbacks.unjitteredEvaluationOnly&&!geometryWarmup.armed()))))return false;
+        (publicationActivationSink&&!combinedCallbacks.unjitteredEvaluationOnly&&!combinedCallbacks.viewportTrial&&!geometryWarmup.armed()))))return false;
     const auto priorStage=liveDlaaRoute.liveStage();
     overlayInternal=true;
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start);
+    const bool evaluated=liveDlaaRoute.takeLiveEvaluationOnly();
     overlayInternal=false;
+    if(evaluated&&combinedGeometry&&publicationActivationSink&&
+       (combinedCallbacks.unjitteredEvaluationOnly||(combinedCallbacks.viewportTrial&&!geometryWarmup.armed()))){
+        privateTrialEvaluated=true;
+        privateTrialTrace.event(L".ngx-trial.log",27,"native_isolated_evaluation_succeeded");
+    }
     if(combinedGeometry&&publicationActivationSink){
         const auto stage=liveDlaaRoute.liveStage();
         if(priorStage==1&&stage==2&&key==fc4native::FrameSurfaceProbe::motionShader){trialHit(TS::motion_captured);privateTrialTrace.event(L".ngx-trial.log",7,"native_motion_captured");}
@@ -1747,8 +1754,9 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             if(mainDepthSelection.ready()){trialHit(TS::depth_selected);privateTrialTrace.event(L".ngx-trial.log",11,"native_main_depth_selected");}
             if(rejectedBeforePresent){trialHit(TS::geometry_rejected);privateTrialTrace.event(L".ngx-trial.log",12,"native_geometry_coverage_rejected",S_FALSE);}
             const bool prior=geometryWarmup.armed();
-            if(!combinedCallbacks.unjitteredEvaluationOnly)
-                geometryWarmup.present(coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready(),privateTrialComposed);
+            const bool covered=coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready();
+            if(combinedCallbacks.viewportTrial)geometryWarmup.presentViewport(covered,privateTrialEvaluated,privateTrialComposed);
+            else if(!combinedCallbacks.unjitteredEvaluationOnly)geometryWarmup.present(covered,privateTrialComposed);
             if(!prior&&geometryWarmup.armed()){trialHit(TS::preflight_ready);privateTrialTrace.event(L".ngx-trial.log",10,"native_geometry_preflight_ready");}
         }
         if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink){
@@ -1760,7 +1768,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             if(joined){trialHit(TS::present_join);privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");}
             if(!retainHistory){trialHit(TS::history_discard);privateTrialTrace.event(L".ngx-trial.log",13,"native_dlaa_history_discarded",S_FALSE);}
         }
-        privateTrialComposed=false;
+        privateTrialComposed=privateTrialEvaluated=false;
         if(combinedGeometry&&!livePublication.ready())composeClock.reset();
     }
     if(combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&captureThread()&&chain==captureChain()&&ordinary){trialHit(TS::present);trialProgress.snapshot();}
@@ -1953,7 +1961,7 @@ bool cleanup() noexcept {
     nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();geometryStageLinks.reset();nativeUploadEnabled=false;origGeometry=nullptr;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
-    publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();origResizeBuffers=nullptr;privateTrialComposed=false;
+    publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();origResizeBuffers=nullptr;privateTrialComposed=privateTrialEvaluated=false;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
@@ -2475,6 +2483,9 @@ extern "C" HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext* c,UINT
     if(!jitter||!active.load()||!captureThread()||!combinedGeometry||!geometryActive.load()||!liveDlaaActive.load()||
        !overlayInternal||contextConflict.load()||c!=context.Get()||
        captureChain()!=geometryChain||interval!=geometryInterval||geometryFault||!geometryFrame.ready())return E_INVALIDARG;
+    // Viewport preflight validates the planned Halton shift but forwards
+    // every draw natively. Expose the actual zero shift to NGX.
+    if(combinedCallbacks.viewportTrial&&!geometryWarmup.armed()){jitter[0]=jitter[1]=0.f;return S_OK;}
     const auto* offset=geometryFrame.jitter();jitter[0]=offset[0];jitter[1]=offset[1];return S_OK;
 }
 extern "C" HRESULT WINAPI FC4ReadNativeUploadCandidate(ID3D11DeviceContext* c,ID3D11Buffer* buffer,float* words,UINT count,UINT64* epoch) noexcept {

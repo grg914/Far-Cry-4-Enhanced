@@ -83,6 +83,8 @@ struct NativeDlaaSession::Binding {
             if(b->provider(b->user,ctx,index,&e)!=S_OK||
                (e.experimentalAssumptions&&(!b->geometryFrame||!acceptsArchivedNativeTrial(e.experimentalAssumptions)))||
                ((b->unjitteredEvaluationOnly||b->viewportTrial)&&!acceptsArchivedNativeTrial(e.experimentalAssumptions))||
+               (e.isolatedEvaluationOnly&&!(b->unjitteredEvaluationOnly||b->viewportTrial))||
+               (b->unjitteredEvaluationOnly&&!e.isolatedEvaluationOnly)||
                !resolveNativeSceneExposure(e.linearNonPreExposedScene,e.exposure,index,preExposure)||!e.safeBoundary||!e.hudSeparate||!e.resolutionSeparated||
                !e.routeVerified||!e.geometryVerified||!e.sameColorEncoding||!e.auxiliaryInputsVerified||
                !e.frame.nativeResolution||e.frame.frame!=index||
@@ -105,7 +107,7 @@ struct NativeDlaaSession::Binding {
                 // existing numeric contract only; no buffer is uploaded.
                 std::array<float,232> centered{};
                 if(!prepareDuniaRasterJitter(b->cameraWords,b->width,b->height,{0,0},centered))return reject(E_INVALIDARG);
-                if(b->viewportTrial!=(e.incomingMotion.objectConvention==DuniaObjectMotionConvention::currentViewportShifted))return reject(E_INVALIDARG);
+                if((b->viewportTrial&&!e.isolatedEvaluationOnly)!=(e.incomingMotion.objectConvention==DuniaObjectMotionConvention::currentViewportShifted))return reject(E_INVALIDARG);
             }
             if(b->incomingMotion){
                 // The original geometry CB is not mutated by the scoped
@@ -119,7 +121,7 @@ struct NativeDlaaSession::Binding {
                     // second uncorrelated provider-supplied raster matrix.
                     float applied[2]{};
                     if(b->geometryFrame(ctx,interval,applied)!=S_OK||!std::isfinite(applied[0])||!std::isfinite(applied[1])||
-                       (b->unjitteredEvaluationOnly&&(applied[0]!=0.f||applied[1]!=0.f))||
+                       (e.isolatedEvaluationOnly&&(applied[0]!=0.f||applied[1]!=0.f))||
                        !applyProjectionJitter(camera.viewToClip,b->width,b->height,{applied[0],applied[1]},e.frame.rasterProjection))
                         return reject(E_INVALIDARG);
                     e.frame.rasterProjectionFrame=index;
@@ -133,7 +135,7 @@ struct NativeDlaaSession::Binding {
                     e.frame.rasterProjection=verifiedRaster;e.frame.rasterProjectionFrame=verifiedRasterFrame;
                 }
             }
-            if(b->unjitteredEvaluationOnly)e.frame.reset=sl::Boolean::eTrue;
+            if(e.isolatedEvaluationOnly)e.frame.reset=sl::Boolean::eTrue;
             else if(b->geometryFrame){
                 const bool consecutive=b->published&&interval==b->published+1;
                 e.frame.reset=nativeDlaaHistoryReset(e.frame.reset,b->session->historyResetRequired(),
@@ -159,10 +161,11 @@ struct NativeDlaaSession::Binding {
             if(stage.outcome!=Outcome::ready)return reject(E_FAIL);
             // Bring-up is an isolated NGX evaluation, never an image
             // replacement. The original native compose runs once; discard
-            // the private output/history. S_FALSE is intentional fallback.
-            if(b->unjitteredEvaluationOnly){
+            // the private output/history. The explicit result acknowledges
+            // evaluation without suppressing native composition.
+            if(e.isolatedEvaluationOnly){
                 OutputDebugStringA("FC4 native unjittered evaluation succeeded; original composition retained");
-                return reject(S_FALSE);
+                return reject(FC4_NATIVE_EVALUATED);
             }
             const auto result=b->executor.publishPostFx(*b->session,index,route,true,true);
             if(result.outcome!=Outcome::rendered)return reject(E_FAIL);

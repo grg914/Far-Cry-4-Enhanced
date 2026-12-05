@@ -17,6 +17,7 @@ struct NativeDlaaEvidence {
     // Nonzero only for the explicitly opted-in private archived-route trial.
     // The corresponding evidence flags then represent assumptions, not proof.
     uint32_t experimentalAssumptions{};
+    bool isolatedEvaluationOnly{}; // private zero-jitter input, never publish
 };
 using NativeDlaaProvider=HRESULT (WINAPI*)(void*,ID3D11DeviceContext*,UINT,NativeDlaaEvidence*) noexcept;
 using NativeDlaaInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink) noexcept;

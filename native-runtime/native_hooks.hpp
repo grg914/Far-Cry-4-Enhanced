@@ -153,6 +153,9 @@ extern "C" FC4_API BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain*) noexcept;
 // Callbacks must restore context state; no teardown or reentrant game work.
 // The independently configured host owns the primary chain and SDK session,
 // supplies per-frame temporal constants and selects this AA-off route.
+// Private isolated NGX evaluation completed; native compose MUST still run.
+// Distinct from S_OK (replacement submitted) and S_FALSE (no success).
+inline constexpr HRESULT FC4_NATIVE_EVALUATED=MAKE_HRESULT(SEVERITY_SUCCESS,FACILITY_ITF,0x201);
 struct FC4NativeDlaaCallbacks {
     void* user;
     HRESULT (WINAPI* capture)(void*,ID3D11DeviceContext*,UINT64,ID3D11UnorderedAccessView*,ID3D11ShaderResourceView*) noexcept;

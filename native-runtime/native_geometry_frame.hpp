@@ -479,6 +479,11 @@ public:
     void present(bool coveredPublication,bool composed)noexcept {
         armed_=coveredPublication&&(!armed_||composed);
     }
+    // The new viewport route must evaluate real unmodified inputs before
+    // arming. An ordinary preflight/seal is not an evaluation witness.
+    void presentViewport(bool coveredPublication,bool evaluated,bool composed) noexcept {
+        armed_=coveredPublication&&(armed_?composed:evaluated);
+    }
 };
 class NativeGeometryFrame {
     Microsoft::WRL::ComPtr<IUnknown> depth_;

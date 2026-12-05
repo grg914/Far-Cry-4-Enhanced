@@ -21,7 +21,7 @@ struct LiveCheck {
     ID3D11ShaderResourceView* motion{},*color{};
     ID3D11RenderTargetView* sdr{},*luma{};
     UINT capture{},compose{},cancel{};UINT64 interval{};
-    bool accept=true,valid=true;
+    bool accept=true,valid=true,evaluateOnly=false;
     UINT matrices{},cameras{};
     static HRESULT WINAPI camera(void* user,UINT64 interval,const float* words) noexcept {
         auto& x=*static_cast<LiveCheck*>(user);++x.cameras;
@@ -41,7 +41,7 @@ struct LiveCheck {
         ID3D11RenderTargetView* sdr,ID3D11RenderTargetView* luma) noexcept {
         auto& x=*static_cast<LiveCheck*>(user);++x.compose;
         x.valid=x.valid&&x.interval==frame&&x.color==color&&x.sdr==sdr&&x.luma==luma;
-        return x.valid&&x.accept?S_OK:E_FAIL;
+        return x.valid&&x.accept?(x.evaluateOnly?FC4_NATIVE_EVALUATED:S_OK):E_FAIL;
     }
     static void WINAPI clear(void* user) noexcept {++static_cast<LiveCheck*>(user)->cancel;}
 };
@@ -337,6 +337,12 @@ int run(){
     rawRoute.confirmLivePublication(false);if(rawCheck.cancel!=3)return 183;
     live.confirmLivePublication(true);if(x.cancel!=3)return 184;
     live.confirmLivePublication(false);if(x.cancel!=3)return 185;
+    // Isolated success must preserve native Draw and must never generate
+    // an ordinary publication acknowledgment. Consume its witness once.
+    live.boundary();x.evaluateOnly=true;
+    if(!early(21000)||late(21010,true)||!live.takeLiveEvaluationOnly()||live.takeLiveEvaluationOnly()||x.cancel!=4)return 209;
+    live.confirmLivePublication(false);if(x.cancel!=4)return 210;
+    live.boundary();if(live.takeLiveEvaluationOnly())return 211;
     // An opaque API write has no draw ordinal. It must nevertheless break
     // the pending native depth/motion/copy join, without a second cancel.
     motionFresh=true;

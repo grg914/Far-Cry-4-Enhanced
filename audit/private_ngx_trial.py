@@ -208,7 +208,7 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False):
     if evaluation_only:
         print("Isolated unjittered NGX evaluation only; original image and geometry retained. Not DLAA quality validation.")
     elif viewport_trial:
-        print("Experimental shared viewport DLAA; pass classification and motion conventions remain hypotheses.")
+        print("Experimental shared viewport DLAA; native isolated evaluation must succeed before jitter. Pass and motion conventions remain hypotheses.")
     else:
         print("Experimental legacy shader-based native-resolution DLAA.")
     print("Unverified geometry/color/owner assumptions; resize disables DLAA. Close game on anomalies.")

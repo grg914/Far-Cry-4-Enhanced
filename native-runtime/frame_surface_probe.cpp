@@ -199,7 +199,9 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
         if(!readable||liveMatrix_(live_.user,interval_,words.data())!=S_OK){reject();return false;}
         }
     }
-    const bool submitted=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get())==S_OK;
+    const auto outcome=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get());
+    const bool submitted=outcome==S_OK;
+    if(outcome==FC4_NATIVE_EVALUATED)liveEvaluated_=true; // never suppress original compose
     if(submitted){livePending_=false;livePublishedAwaiting_=true;}
     clearRoute();return submitted;
 }
@@ -384,7 +386,7 @@ std::string FrameSurfaceProbe::matrixJson() const {
 void FrameSurfaceProbe::boundary() noexcept {
     clearRoute();
     if(nativeSplit_||liveEnabled()){++interval_;geometryIntervalAttempts_=0;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
-    if(liveEnabled()){attempts_=0;liveAttempted_=false;liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraInspections_=0;liveCameraFirst_=0;}
+    if(liveEnabled()){attempts_=0;liveAttempted_=false;liveEvaluated_=false;liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraInspections_=0;liveCameraFirst_=0;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
     if(livePending_){livePending_=false;live_.cancel(live_.user);}

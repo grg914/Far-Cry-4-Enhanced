@@ -24,7 +24,7 @@ struct Host {
     UINT frameBase{},width{},height{};
     UINT64 motionInterval{},trialSealedInterval{};
     UINT trialAssumptions{};
-    bool unjitteredEvaluationOnly{},viewportTrial{};
+    bool unjitteredEvaluationOnly{},viewportTrial{},viewportPhaseKnown{},viewportPreflight{};
     ComPtr<IUnknown> motionTarget,pendingMotionTarget;
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
@@ -63,9 +63,12 @@ struct Host {
                (info->preflightOnly!=FALSE&&info->preflightOnly!=TRUE)||
                (info->viewportLateColorOnly==TRUE)!=(h.trialSealedInterval==info->interval)||
                (info->viewportLateColorOnly&&info->viewportMotionTarget))return E_INVALIDARG;
+            const bool preflight=info->preflightOnly==TRUE;
+            if(h.viewportPhaseKnown&&h.viewportPreflight!=preflight)return E_INVALIDARG;
             if(info->viewportMotionTarget&&h.motionTarget&&h.motionTarget.Get()!=info->viewportMotionTarget)return S_FALSE;
             const auto hr=fc4native::scopedViewportJitter(info->context,info->depth,h.width,h.height,expected.x,expected.y,true,submit,u,info->preflightOnly==TRUE);
-            if(hr==S_OK&&info->viewportMotionTarget)h.motionTarget=info->viewportMotionTarget;
+            if(hr==S_OK){h.viewportPhaseKnown=true;h.viewportPreflight=preflight;
+                if(info->viewportMotionTarget)h.motionTarget=info->viewportMotionTarget;}
             return hr;
         }
         // A failed candidate must not reserve MRT4 for this entire interval.
@@ -81,6 +84,7 @@ struct Host {
         if(!j||host.owner!=GetCurrentThreadId()||w!=host.width||h!=host.height||
            !i||i>UINT64(UINT(-1))-host.frameBase)return E_INVALIDARG;
         host.motionInterval=i;host.motionTarget.Reset();host.pendingMotionTarget.Reset();host.trialSealedInterval=0;
+        host.viewportPhaseKnown=host.viewportPreflight=false;
         if(host.unjitteredEvaluationOnly){j[0]=j[1]=0.f;return S_OK;}
         if(host.begin)return host.begin(host.user,i,w,h,j);
         sl::float2 offset{};
@@ -100,7 +104,7 @@ struct Host {
             // refused uncovered draws, and checked submitted jitter.
             // Complete geometry/field semantics remain trial hypotheses.
             if(!acceptsArchivedNativeTrial(host.trialAssumptions)||host.motionInterval!=i||
-               (!host.unjitteredEvaluationOnly&&!host.motionTarget)||host.trialSealedInterval)return S_FALSE;
+               (!host.unjitteredEvaluationOnly&&!host.motionTarget)||(host.viewportTrial&&!host.viewportPhaseKnown)||host.trialSealedInterval)return S_FALSE;
             host.trialSealedInterval=i;return S_OK;
         }
         return host.seal(host.user,i,depth,draws,j);
@@ -137,13 +141,14 @@ struct Host {
             e->routeVerified=e->geometryVerified=e->sameColorEncoding=e->auxiliaryInputsVerified=true;
             e->frame.sceneVerified=e->frame.cameraVerified=e->frame.depthVerified=e->frame.sameFrameVerified=true;
             e->incomingMotion.objectMotionVerified=e->incomingMotion.denseValid=true;
-            if(host.viewportTrial){
+            e->isolatedEvaluationOnly=host.unjitteredEvaluationOnly||(host.viewportTrial&&host.viewportPreflight);
+            if(host.viewportTrial&&!e->isolatedEvaluationOnly){
                 // Explicit private hypotheses about the entire raw motion
                 // surface, not per-shader or measured semantic proof.
                 e->incomingMotion.objectConvention=DuniaObjectMotionConvention::currentViewportShifted;
                 e->incomingMotion.zeroSentinelPreserved=true;
             }
-            e->frame.reset=host.unjitteredEvaluationOnly?sl::Boolean::eTrue:sl::Boolean::eFalse;
+            e->frame.reset=e->isolatedEvaluationOnly?sl::Boolean::eTrue:sl::Boolean::eFalse;
         }else{
             const auto hr=host.evidence(host.user,c,index,e);
             if(hr!=S_OK||e->experimentalAssumptions)return hr==S_OK?E_INVALIDARG:hr;
