@@ -3,6 +3,8 @@ Uses only an authorized local build/SDK. Never changes original game files,
 profile, or launcher; never overwrites a DLL or kills a process.
 """
 import argparse
+from datetime import datetime, timezone
+import xml.etree.ElementTree as ET
 import hashlib
 import json
 import os
@@ -157,7 +159,70 @@ def trial_env(runtime, data, guid, trace, evaluation_only=False, viewport_trial=
         env['FC4_ENHANCED_NGX_VIEWPORT_TRIAL']='1'
     return env
 
-def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader'):
+# Local Windows Application Error 1000 is independent of the launcher's
+# exit status. Read only the trial time window and retain no event paths,
+# messages, machine names or unrelated application details in the report.
+def classify_application_errors(xml_text):
+    try:
+        root = ET.fromstring(xml_text)
+        if root.tag != 'Events' or len(root) > 256:
+            raise ValueError('invalid or truncated event query')
+        ns = {'e': 'http://schemas.microsoft.com/win/2004/08/events/event'}
+        count = 0
+        for event in root:
+            if event.tag != '{'+ns['e']+'}Event':
+                raise ValueError('unexpected event element')
+            data = event.findall('e:EventData/e:Data', ns)
+            fields = {d.get('Name'): d.text or '' for d in data if d.get('Name')}
+            # Windows 10/11 uses named fields. Unknown layout cannot
+            # establish a clear result; older unnamed schemas fail closed.
+            name = fields.get('AppName')
+            if not name:
+                raise ValueError('unknown application error schema')
+            if name.casefold() == 'farcry4.exe':
+                count += 1
+        return {'status': 'game_crash_event' if count else 'no_matching_event',
+                'matching_events': count}
+    except (ET.ParseError, ValueError):
+        return {'status': 'unavailable', 'matching_events': None}
+
+def application_crash_check(start, end):
+    unavailable = {'status': 'unavailable', 'matching_events': None}
+    if os.name != 'nt' or start is None or end is None or end < start:
+        return unavailable
+    # Fixed script; timestamps are generated internally, passed as data.
+    # Query failure, overflow or unexpected XML is not a clean session.
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$start = [DateTimeOffset]::Parse($env:FC4_EVENT_START).LocalDateTime
+$end = [DateTimeOffset]::Parse($env:FC4_EVENT_END).LocalDateTime
+try {
+    $events = @(Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='Application Error'; Id=1000; StartTime=$start; EndTime=$end} -MaxEvents 257 -ErrorAction Stop)
+} catch {
+    if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound,*') { $events = @() }
+    else { throw }
+}
+if ($events.Count -gt 256) { throw 'Too many application error events' }
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::Write('<Events>')
+foreach ($event in $events) { [Console]::Write($event.ToXml()) }
+[Console]::Write('</Events>')
+"""
+    env = os.environ.copy()
+    env.update(FC4_EVENT_START=start.isoformat(), FC4_EVENT_END=end.isoformat())
+    try:
+        # Use the Windows inbox executable, not an arbitrary PATH match.
+        exe = Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
+        result = subprocess.run([str(exe), '-NoProfile', '-NonInteractive', '-Command', script],
+                                env=env, capture_output=True, timeout=20, check=True)
+        if len(result.stdout) > 2*1024*1024:
+            return unavailable
+        return classify_application_errors(result.stdout.decode('utf-8'))
+    except (KeyError, OSError, UnicodeError, subprocess.SubprocessError):
+        return unavailable
+
+def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
+                         *, crash_check=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-eval.log":8192,
               "trial.ngx-progress.log":64*2048, "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable = {}, []
@@ -179,6 +244,8 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
             unavailable.append(name)
     report = {"schema":1,"scope":"private functional trial status only","source_commit":source_commit,
               "cleanup":cleanup,"process_exit_code":process_exit_code,"mode":mode,"logs":logs,"unavailable":unavailable,
+              "application_crash_check":crash_check if crash_check is not None else
+                  {"status":"unavailable","matching_events":None},
               "game_verified":False,"deployable":False}
     output = session/'trial-report.json'
     exclusive_write(output,(json.dumps(report,indent=2)+'\n').encode('utf-8'))
@@ -218,6 +285,7 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
     hashes = install(folder,payload,expected_hashes=hashes)
     print("Private trial installed. Recovery: rerun with uninstall and the same game folder.",flush=True)
     process_exit_code = None
+    launch_start = None
     try:
         for name, expected in REQUIRED.items():
             if digest(folder/name) != expected:
@@ -225,6 +293,7 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
         for name, expected in hashes.items():
             if digest(folder/name) != expected:
                 raise ValueError("installed proxy changed")
+        launch_start = datetime.now(timezone.utc)
         process = subprocess.Popen([str(folder/"FarCry4.exe")],cwd=folder,
                                    env=trial_env(runtime,data,guid,trace,evaluation_only,viewport_trial))
         if campaign:
@@ -245,7 +314,9 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
             print("Files may remain; use uninstall after closing the game.")
         print("Local trial logs:",session)
         mode = 'evaluation_only' if evaluation_only else 'viewport' if viewport_trial else 'legacy_shader'
-        report = collect_trial_report(session,source_commit,cleanup,process_exit_code,mode)
+        crash_check = application_crash_check(launch_start, datetime.now(timezone.utc))
+        print("Windows application crash check:", crash_check["status"])
+        report = collect_trial_report(session,source_commit,cleanup,process_exit_code,mode,crash_check=crash_check)
         if not campaign:
             print("Return only this diagnostic report:",report)
         log = trace.with_name(trace.name+".ngx-trial.log")
@@ -318,6 +389,11 @@ def run_group(folder, build, project):
             cleanup = record.get("cleanup")
             if (record.get("process_exit_code") != 0 or not isinstance(cleanup,dict) or
                 cleanup.get("retained") != [] or set(cleanup.get("removed",[])) != set(NAMES)):
+                break
+            crash_check = record.get("application_crash_check")
+            if (not isinstance(crash_check,dict) or crash_check.get("status") != "no_matching_event" or
+                type(crash_check.get("matching_events")) is not int or crash_check["matching_events"] != 0):
+                print("Crash event present or Windows event check unavailable; stop this grouped trial.")
                 break
             require_closed()
             if matching_names(folder) & CONFLICTS:

@@ -2,7 +2,7 @@ import tempfile
 import json
 import unittest
 from pathlib import Path
-from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env, run_group, CAMPAIGNS, sustained_viewport_publication
+from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env, run_group, CAMPAIGNS, sustained_viewport_publication, classify_application_errors, application_crash_check
 
 class PrivateTrialTest(unittest.TestCase):
     def setUp(self):
@@ -84,6 +84,38 @@ class PrivateTrialTest(unittest.TestCase):
             modified["trial.ngx-progress.log"][1] = modified["trial.ngx-progress.log"][1].replace(old,new)
             self.assertFalse(sustained_viewport_publication({"logs":modified}))
 
+    def test_application_crash_event_classification(self):
+        def event(name):
+            return ('<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">'
+                    '<EventData><Data Name="AppName">'+name+'</Data></EventData></Event>')
+        self.assertEqual(classify_application_errors('<Events/>')['status'],'no_matching_event')
+        self.assertEqual(classify_application_errors('<Events>'+event('Other.exe')+'</Events>')['status'],'no_matching_event')
+        result = classify_application_errors('<Events>'+event('FarCry4.EXE')+event('Other.exe')+'</Events>')
+        self.assertEqual(result,{'status':'game_crash_event','matching_events':1})
+        for bad in ('', '<Events><Event/></Events>', '<Other/>', '<Events>'+event('')+'</Events>',
+                    '<Events>'+event('other.exe')*257+'</Events>'):
+            self.assertEqual(classify_application_errors(bad)['status'],'unavailable')
+        self.assertEqual(application_crash_check(None,None)['status'],'unavailable')
+
+    def test_grouped_crash_or_unavailable_stops_even_on_zero_exit(self):
+        from unittest.mock import patch
+        for check in (None, {'status':'game_crash_event','matching_events':1},
+                      {'status':'unavailable','matching_events':None},
+                      {'status':'no_matching_event','matching_events':False}):
+            with self.subTest(check=check):
+                report=self.payload/'session.json'
+                report.write_text(json.dumps({"source_commit":"a"*40,"mode":"viewport",
+                    "game_verified":False,"deployable":False,"process_exit_code":0,
+                    "application_crash_check":check,
+                    "cleanup":{"removed":list(NAMES),"retained":[]},
+                    "logs":self.publication_log()}))
+                with patch('private_ngx_trial.current_source_commit',return_value='a'*40), \
+                     patch('private_ngx_trial.run',return_value=report) as launch, \
+                     patch('builtins.input') as answer:
+                    self.assertFalse(run_group(self.folder,self.payload,'guid'))
+                    self.assertEqual(launch.call_count,1)
+                    answer.assert_not_called()
+
     def test_grouped_functional_campaign(self):
         from unittest.mock import patch
         for completed, exit_code, retained, answers, expected_calls, published in (
@@ -98,6 +130,7 @@ class PrivateTrialTest(unittest.TestCase):
                 report=self.payload/'session.json'
                 report.write_text(json.dumps({"source_commit":"a"*40,"mode":"viewport",
                     "game_verified":False,"deployable":False,"process_exit_code":exit_code,
+                    "application_crash_check":{"status":"no_matching_event","matching_events":0},
                     "cleanup":{"removed":list(NAMES),"retained":retained},
                     "logs":self.publication_log() if published else {}}))
                 with patch('private_ngx_trial.current_source_commit',return_value='a'*40), \
