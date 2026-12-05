@@ -257,10 +257,43 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
 
 CAMPAIGNS = ("main_campaign", "valley_of_the_yetis")
 
+def sustained_viewport_publication(record):
+    """Require one complete sampled 60-Present window, not mere SDK init.
+    This is a conservative launch gate, not visual/model/release attestation.
+    """
+    logs = record.get("logs")
+    if not isinstance(logs, dict):
+        return False
+    lines = logs.get("trial.ngx-progress.log")
+    if not isinstance(lines, list):
+        return False
+    keys = ("sample", "present", "present_join", "compose_ok", "jitter_ok",
+            "geometry_rejected", "history_discard")
+    previous = None
+    for line in lines:
+        if not isinstance(line, str) or not re.fullmatch(r"sample=\d+(?: [a-z_]+=\d+)+", line):
+            previous = None
+            continue
+        fields = [part.split("=", 1) for part in line.split()]
+        values = {key: int(value) for key, value in fields}
+        if len(values) != len(fields) or any(key not in values for key in keys):
+            previous = None
+            continue
+        if previous is not None:
+            delta = {key: values[key] - previous[key] for key in keys}
+            if (delta["sample"] == 1 and delta["present"] == 60 and
+                delta["present_join"] == 60 and delta["compose_ok"] == 60 and
+                delta["jitter_ok"] >= 60 and delta["geometry_rejected"] == 0 and
+                delta["history_discard"] == 0):
+                return True
+        previous = values
+    return False
+
 def run_group(folder, build, project):
     """Two independent viewport trials, one build and one bounded report.
     A human report of no anomaly is not evidence of actual DLAA activation.
-    Never launch the DLC after abnormal exit, incomplete rollback or refusal.
+    Never launch the DLC after abnormal exit, incomplete rollback,
+    refusal or missing sustained DLAA publication in the main campaign.
     """
     source = current_source_commit()
     output = build/("group-"+uuid.uuid4().hex+".json")
@@ -292,10 +325,14 @@ def run_group(folder, build, project):
             # Explicit human observation, not inferred from successful exit.
             answer = input("Did you play the requested campaign without a new visible anomaly (including window mode, HUD and bands)? [y/N] ").strip().lower()
             row["owner_visual_observation"] = "no_anomaly_reported" if answer == "y" else "not_confirmed"
-            if answer != "y":
+            row["sustained_viewport_publication"] = sustained_viewport_publication(record)
+            if answer != "y" or not row["sustained_viewport_publication"]:
+                if not row["sustained_viewport_publication"]:
+                    print("Sustained DLAA publication not established; stop this grouped trial.")
                 break
         summary["completed"] = (len(summary["sessions"]) == len(CAMPAIGNS) and
-            all(row["owner_visual_observation"] == "no_anomaly_reported" for row in summary["sessions"]))
+            all(row["owner_visual_observation"] == "no_anomaly_reported" and
+                row.get("sustained_viewport_publication") is True for row in summary["sessions"]))
         return summary["completed"]
     finally:
         exclusive_write(output,(json.dumps(summary,indent=2)+'\n').encode('utf-8'))

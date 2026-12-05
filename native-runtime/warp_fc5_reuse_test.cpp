@@ -203,6 +203,27 @@ int main(){
     motionMirror.update(matrix.Get(),0,nullptr,matrixWords.data(),false);CHECK(!motionMirror.read(matrix.Get(),matrixCopy.data(),32,&epoch));
     motionMirror.update(matrix.Get(),0,nullptr,matrixWords.data(),true);motionMirror.boundary();
     CHECK(!motionMirror.read(matrix.Get(),matrixCopy.data(),32,&epoch));
+    CHECK(fc4native::fullNativeUpdate1(0,nullptr,0));
+    CHECK(fc4native::fullNativeUpdate1(0,nullptr,D3D11_COPY_DISCARD));
+    CHECK(!fc4native::fullNativeUpdate1(0,nullptr,D3D11_COPY_NO_OVERWRITE));
+    CHECK(!fc4native::fullNativeUpdate1(0,nullptr,D3D11_COPY_DISCARD|D3D11_COPY_NO_OVERWRITE));
+    CHECK(!fc4native::fullNativeUpdate1(0,&partial,D3D11_COPY_DISCARD));
+    CHECK(!fc4native::fullNativeUpdate1(1,nullptr,D3D11_COPY_DISCARD));
+    ComPtr<ID3D11DeviceContext1> ctx1;
+    CHECK(SUCCEEDED(ctx.As(&ctx1)));
+    matrixWords[15]=3.f;
+    ctx1->UpdateSubresource1(matrix.Get(),0,nullptr,matrixWords.data(),0,0,D3D11_COPY_DISCARD);
+    if(fc4native::fullNativeUpdate1(0,nullptr,D3D11_COPY_DISCARD))
+        motionMirror.update(matrix.Get(),0,nullptr,matrixWords.data(),true);
+    CHECK(motionMirror.read(matrix.Get(),matrixCopy.data(),32,&epoch)&&matrixCopy==matrixWords);
+    auto motionReadbackDesc=md;motionReadbackDesc.Usage=D3D11_USAGE_STAGING;
+    motionReadbackDesc.BindFlags=0;motionReadbackDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Buffer> motionReadback;
+    CHECK(SUCCEEDED(device->CreateBuffer(&motionReadbackDesc,nullptr,motionReadback.GetAddressOf())));
+    ctx->CopyResource(motionReadback.Get(),matrix.Get());
+    CHECK(SUCCEEDED(ctx->Map(motionReadback.Get(),0,D3D11_MAP_READ,0,&m)));
+    const bool discardMatches=m.pData&&std::memcmp(m.pData,matrixCopy.data(),128)==0;
+    ctx->Unmap(motionReadback.Get(),0);CHECK(discardMatches);
     // Real first-upload registration: no prior shader/draw watch required.
     fc4native::NativeUploadMirror earlyCamera;fc4native::MotionUpload112 early112;fc4native::MotionUpload128 early128;
     CHECK(!fc4native::watchNativeUploadCandidate(cb.Get(),false,earlyCamera,early112,early128));

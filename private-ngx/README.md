@@ -148,3 +148,7 @@ python audit/private_ngx_trial.py run "C:\Game\Far Cry 4\bin" --build "$build" -
 ```
 
 Use AA Off, native resolution, offline solo. Load the requested campaign in each separate process, inspect moving camera and character, foliage, HUD and pause menu, bands and window mode. Close on anomalies. Close game and launcher, confirm rollback for each session, and answer the visual observation question truthfully. The second session only starts after the first passes these procedural gates. Return the single group JSON; the requested campaign is not independently authenticated, and the report does not establish DLAA activation or release readiness.
+
+
+### Campaign-first functional gate
+Use `--viewport-trial` for the main campaign until DLAA publication and visual stability are established. The grouped option stops before the DLC unless the main session has a 60-Present sampled window with sustained joined publication, no new geometry rejection or history discard, complete rollback and positive visual observation. This is a procedural prerequisite, not independent verification of scene/model quality. No extra capture.

@@ -2,7 +2,7 @@ import tempfile
 import json
 import unittest
 from pathlib import Path
-from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env, run_group, CAMPAIGNS
+from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env, run_group, CAMPAIGNS, sustained_viewport_publication
 
 class PrivateTrialTest(unittest.TestCase):
     def setUp(self):
@@ -64,20 +64,42 @@ class PrivateTrialTest(unittest.TestCase):
             self.assertEqual(trial_env('r','d','g','t',False,True)['FC4_ENHANCED_NGX_VIEWPORT_TRIAL'],'1')
             with self.assertRaises(ValueError):trial_env('r','d','g','t',True,True)
 
+    @staticmethod
+    def publication_log():
+        return {"trial.ngx-progress.log": [
+            "sample=8 present=60 present_join=20 compose_ok=20 jitter_ok=100 geometry_rejected=2 history_discard=0",
+            "sample=9 present=120 present_join=80 compose_ok=80 jitter_ok=400 geometry_rejected=2 history_discard=0"]}
+
+    def test_sustained_publication_gate(self):
+        self.assertTrue(sustained_viewport_publication({"logs":self.publication_log()}))
+        self.assertFalse(sustained_viewport_publication({"logs":{}}))
+        for old, new in (("present_join=80","present_join=79"),
+                         ("compose_ok=80","compose_ok=79"),
+                         ("jitter_ok=400","jitter_ok=100"),
+                         ("geometry_rejected=2","geometry_rejected=3"),
+                         ("history_discard=0","history_discard=1"),
+                         ("sample=9","sample=10"),
+                         ("present=120","present=121")):
+            modified = self.publication_log()
+            modified["trial.ngx-progress.log"][1] = modified["trial.ngx-progress.log"][1].replace(old,new)
+            self.assertFalse(sustained_viewport_publication({"logs":modified}))
+
     def test_grouped_functional_campaign(self):
         from unittest.mock import patch
-        for completed, exit_code, retained, answers, expected_calls in (
-            (True,0,[],["y","y"],2),
-            (False,0,[],["n"],1),
-            (False,1,[],[],1),
-            (False,0,[NAMES[0]],[],1),
+        for completed, exit_code, retained, answers, expected_calls, published in (
+            (True,0,[],["y","y"],2,True),
+            (False,0,[],["n"],1,True),
+            (False,0,[],["y"],1,False),
+            (False,1,[],[],1,True),
+            (False,0,[NAMES[0]],[],1,True),
         ):
             with self.subTest(completed=completed,exit_code=exit_code,retained=retained,answers=answers):
                 existing=set(self.payload.glob('group-*.json'))
                 report=self.payload/'session.json'
                 report.write_text(json.dumps({"source_commit":"a"*40,"mode":"viewport",
                     "game_verified":False,"deployable":False,"process_exit_code":exit_code,
-                    "cleanup":{"removed":list(NAMES),"retained":retained},"logs":{}}))
+                    "cleanup":{"removed":list(NAMES),"retained":retained},
+                    "logs":self.publication_log() if published else {}}))
                 with patch('private_ngx_trial.current_source_commit',return_value='a'*40), \
                      patch('private_ngx_trial.run',return_value=report) as launch, \
                      patch('private_ngx_trial.require_closed'), \

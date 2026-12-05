@@ -1,5 +1,5 @@
 #pragma once
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <wrl/client.h>
 #include <array>
 #include <mutex>
@@ -145,6 +145,11 @@ public:
 // Match the upstream FC5 camera candidate budget; never evict valid current uploads.
 // Capture both legal full-upload APIs; shader/extent/field validation still
 // belongs to the consumer, not to this bounded candidate cache.
+// Full-resource DISCARD replaces every byte, unlike a partial or
+// NO_OVERWRITE update. Existing descriptor and owner checks still apply.
+inline bool fullNativeUpdate1(UINT sub,const D3D11_BOX* box,UINT flags) noexcept {
+    return !sub&&!box&&(flags==0||flags==D3D11_COPY_DISCARD);
+}
 using NativeUploadMirror=SizedNativeUploadMirror<960,true,64>;
 using MotionUpload112=SizedNativeUploadMirror<112,true,16,4>;
 using MotionUpload128=SizedNativeUploadMirror<128,true,16,4>;

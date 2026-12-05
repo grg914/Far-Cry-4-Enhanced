@@ -1177,9 +1177,9 @@ void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,U
     origUpdate1(c,dst,sub,box,data,row,slice,flags);
     if(active.load()&&nativeUploadEnabled){
         invalidateNativeUpload(dst);
-        // Flags zero has legacy update semantics. Flagged or partial
-        // writes remain invalid, even if the runtime used a nested API.
-        if(scope.outer&&!flags)publishNativeUpdate(c,dst,sub,box,data);
+        // Complete DISCARD or legacy replacement establishes exact bytes.
+        // Other flagged/partial writes remain invalid.
+        if(scope.outer&&fc4native::fullNativeUpdate1(sub,box,flags))publishNativeUpdate(c,dst,sub,box,data);
     }
 }
 void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resource* dst) noexcept {
