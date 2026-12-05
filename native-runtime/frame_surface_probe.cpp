@@ -71,10 +71,21 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     }
     state_=1;return S_OK;
 }
-HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb) noexcept {
+HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix) noexcept {
     if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
        w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel)return E_INVALIDARG;
-    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;state_=1;
+    if(matrix){
+        ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
+        if(!d)return E_INVALIDARG;
+        std::array<ComPtr<ID3D11Buffer>,2> staging;
+        D3D11_BUFFER_DESC desc{};desc.Usage=D3D11_USAGE_STAGING;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        desc.ByteWidth=112;auto hr=d->CreateBuffer(&desc,nullptr,staging[0].GetAddressOf());
+        if(FAILED(hr))return hr;
+        desc.ByteWidth=128;hr=d->CreateBuffer(&desc,nullptr,staging[1].GetAddressOf());
+        if(FAILED(hr))return hr;
+        matrixStaging_=std::move(staging);
+    }
+    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;state_=1;
     return S_OK;
 }
 bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT vertices,UINT start) noexcept {
@@ -102,6 +113,19 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
     if(ds||used!=2||!color||!rt[0]||!rt[1]){reject();return false;}
     // Host still validates constants, viewports, shaders, output state,
     // exposure, color encoding and SDK success. Never infer them here.
+    if(liveMatrix_){
+        // Copy was enqueued before the exact motion draw. Never flush, wait,
+        // spin or reuse a previous frame if the GPU is behind.
+        if(!pendingMatrixBytes_){reject();return false;}
+        auto* staging=matrixStaging_[pendingMatrixBytes_==128?1:0].Get();
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if(!staging||c->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped)!=S_OK){reject();return false;}
+        std::array<float,16> words{};
+        const bool readable=mapped.pData!=nullptr;
+        if(readable)std::memcpy(words.data(),mapped.pData,sizeof(words));
+        c->Unmap(staging,0);
+        if(!readable||liveMatrix_(live_.user,interval_,words.data())!=S_OK){reject();return false;}
+    }
     const bool submitted=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get())==S_OK;
     if(submitted)livePending_=false;
     clearRoute();return submitted;
@@ -348,6 +372,10 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
         if(!d.identity||d.identity.Get()!=depthIn_.identity.Get()||!m.identity||!out.identity||m.identity.Get()==out.identity.Get()||
            m.identity.Get()==depth_.identity.Get()||out.identity.Get()==depth_.identity.Get()){reject();return;}
         motion_=m;corrected_=out;route_[1]=ordinal;step_=2;++motionAccepted_;
+        if(liveMatrix_){
+            pendingMatrixBytes_=copyMotionMatrix();
+            if(!pendingMatrixBytes_){reject();return;}
+        }
         if(nativeSplit_){
             copySamples(3,m.texture.Get()); // incoming SRV, before original matrix draw
             if(nativePairState_==1)

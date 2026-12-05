@@ -157,6 +157,12 @@ struct FC4NativeDlaaCallbacks {
 // Null callbacks detach on render owner. Detach before stopping the hooks.
 // No default activation, no allocation interception or chain guessing.
 extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaRoute(IDXGISwapChain*,const FC4NativeDlaaCallbacks*) noexcept;
+// Optional live same-interval matrix input, exact audited motion PS b0.
+// Sixteen raw floats in shader storage order, borrowed during the callback.
+// Nonblocking GPU map only; if unavailable, cancel and execute native draw.
+// No attestation of camera transforms or meaning of other CB fields.
+using FC4NativeDlaaMatrixSink = HRESULT (WINAPI*)(void*,UINT64,const float*) noexcept;
+extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaRouteWithMatrix(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink) noexcept;
 // Lightweight bounded-sample query, without display/HDR discovery.
 extern "C" FC4_API BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo*) noexcept;
 // Explicit controlled host only. Configure before chain creation; callback

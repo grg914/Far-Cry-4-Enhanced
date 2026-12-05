@@ -1482,7 +1482,7 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     }
     return TRUE;
 }
-extern "C" HRESULT WINAPI FC4SetNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks) noexcept {
+static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix) noexcept {
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal)return E_UNEXPECTED;
     if(!callbacks){
         if(liveDlaaActive.exchange(false)){liveDlaaRoute.boundary();liveDlaaRoute={};liveDlaaChain=nullptr;}
@@ -1492,9 +1492,16 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaRoute(IDXGISwapChain* primary,const FC
        contextConflict.load()||!presentWatching.load()||!primary||primary!=captureChain())return E_INVALIDARG;
     FC4TargetInfo extent{};
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1)return E_INVALIDARG;
-    const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks);
+    const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks,matrix);
     if(hr!=S_OK)return hr;
     liveDlaaChain=primary;liveDlaaActive.store(true);return S_OK;
+}
+extern "C" HRESULT WINAPI FC4SetNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks) noexcept {
+    return setNativeDlaaRoute(primary,callbacks,nullptr);
+}
+extern "C" HRESULT WINAPI FC4SetNativeDlaaRouteWithMatrix(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix) noexcept {
+    if(callbacks&&!matrix)return E_INVALIDARG;
+    return setNativeDlaaRoute(primary,callbacks,matrix);
 }
 extern "C" BOOL WINAPI FC4ReadSwapChain(FC4SwapInfo* out) noexcept {
     if(!out)return FALSE;

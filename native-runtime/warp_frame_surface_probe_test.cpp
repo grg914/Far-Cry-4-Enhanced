@@ -21,6 +21,12 @@ struct LiveCheck {
     ID3D11RenderTargetView* sdr{},*luma{};
     UINT capture{},compose{},cancel{};UINT64 interval{};
     bool accept=true,valid=true;
+    UINT matrices{};
+    static HRESULT WINAPI matrix(void* user,UINT64 interval,const float* words) noexcept {
+        auto& x=*static_cast<LiveCheck*>(user);++x.matrices;
+        x.valid=x.valid&&x.interval==interval&&words&&words[0]==1.f&&words[15]==2.f;
+        return x.valid?S_OK:E_FAIL;
+    }
     static HRESULT WINAPI early(void* user,ID3D11DeviceContext*,UINT64 frame,ID3D11UnorderedAccessView* d,ID3D11ShaderResourceView* m) noexcept {
         auto& x=*static_cast<LiveCheck*>(user);++x.capture;x.interval=frame;
         x.valid=x.valid&&x.depth==d&&x.motion==m;return x.valid?S_OK:E_FAIL;
@@ -212,6 +218,35 @@ int run(){
     live.boundary();x.accept=true;
     if(!early(5000)||!late(5010,true)||late(5011,true)||x.capture!=4||x.compose!=2||x.cancel!=3||!x.valid)return 36;
     live.boundary();if(x.cancel!=3)return 37;
+    LiveCheck y;y.depth=x.depth;y.motion=x.motion;y.color=x.color;y.sdr=x.sdr;y.luma=x.luma;
+    FC4NativeDlaaCallbacks cbMatrix{&y,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+    P withMatrix;if(withMatrix.armLive(c.Get(),128,72,cbMatrix,LiveCheck::matrix)!=S_OK)return 38;
+    auto pair=[&](UINT64 base,bool bind){
+        c->ClearState();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+        withMatrix.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
+        r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
+        if(bind)c->PSSetConstantBuffers(0,1,&matrixRaw);
+        withMatrix.liveDraw(c.Get(),P::motionShader,base+1,4,0);c->ClearState();
+        r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
+        withMatrix.liveDraw(c.Get(),P::copyShader,base+2,4,0);c->ClearState();
+    };
+    pair(6000,false);if(y.capture||y.matrices)return 39;
+    withMatrix.boundary();pair(7000,true);if(y.capture!=1)return 40;
+    matrixWords[0]=9.f;c->UpdateSubresource(matrix.Get(),0,nullptr,matrixWords.data(),0,0);
+    // Only the synthetic test flushes/waits; production maps once.
+    D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT,0};ComPtr<ID3D11Query> ready;
+    if(FAILED(d->CreateQuery(&qd,ready.GetAddressOf())))return 41;
+    c->End(ready.Get());c->Flush();BOOL done=FALSE;
+    for(unsigned i=0;i<2000&&!done;++i){
+        if(FAILED(c->GetData(ready.Get(),&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH)))return 42;
+        if(!done)Sleep(1);
+    }
+    if(!done)return 43;
+    in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+    ID3D11RenderTargetView* targets[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,targets,nullptr);
+    if(!withMatrix.liveDraw(c.Get(),P::composeShader,7010,4,0)||y.matrices!=1||y.compose!=1||!y.valid)return 44;
+    c->ClearState();withMatrix.boundary();
+    if(y.cancel)return 45;
     return 0;
 }
 int main(){int r=run();if(r)std::fprintf(stderr,"frame surface probe check %d\n",r);return r;}

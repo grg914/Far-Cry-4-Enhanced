@@ -17,6 +17,7 @@ class FrameSurfaceProbe {
     // Production route matching shares the audited descriptor/identity checks
     // with the diagnostic, but does not allocate staging/readback resources.
     FC4NativeDlaaCallbacks live_{};
+    FC4NativeDlaaMatrixSink liveMatrix_{};
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> liveDepthView_;
     bool livePending_{},liveAttempted_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
@@ -115,7 +116,7 @@ public:
     bool nativeSplitEnabled()const noexcept{return nativeSplit_;}
     bool nativeMatrixAt(UINT64 ordinal)const noexcept{return nativeSplit_&&ordinal&&route_[1]==ordinal;}
     std::string matrixJson() const;
-    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&) noexcept;
+    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr) noexcept;
     bool liveEnabled()const noexcept{return live_.capture!=nullptr;}
     // True only if callback submitted the exact original compose draw.
     bool liveDraw(ID3D11DeviceContext*,std::string_view,UINT64,UINT vertices,UINT start) noexcept;

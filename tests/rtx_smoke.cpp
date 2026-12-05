@@ -343,7 +343,9 @@ int wmain(int argc,wchar_t** argv){
            FC4SlNativeDlaaCompose(nullptr,nullptr,1,nullptr,nullptr,nullptr)!=E_INVALIDARG)return 35;
         FC4SlNativeDlaaBinding empty{};
         if(FC4SlNativeDlaaCapture(&empty,nullptr,1,nullptr,nullptr)!=E_INVALIDARG||
-           FC4SlNativeDlaaCompose(&empty,nullptr,1,nullptr,nullptr,nullptr)!=E_INVALIDARG)return 35;
+           FC4SlNativeDlaaCompose(&empty,nullptr,1,nullptr,nullptr,nullptr)!=E_INVALIDARG||
+           FC4SlNativeDlaaMatrix(nullptr,1,nullptr)!=E_INVALIDARG||
+           FC4SlNativeDlaaMatrix(&empty,1,nullptr)!=E_INVALIDARG)return 35;
         FC4SlNativeDlaaCancel(nullptr);FC4SlNativeDlaaCancel(&empty);
         std::puts("PASS: deferred post-FX ABI exports and null-handle rejection");
         return 0;
