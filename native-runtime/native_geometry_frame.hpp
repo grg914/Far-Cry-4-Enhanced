@@ -244,6 +244,12 @@ struct RasterColorWriteSnapshot {
         return slot<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT&&pixel&&(colorSlots&(1u<<slot))&&
             (!blend||desc.RenderTarget[desc.IndependentBlendEnable?slot:0].RenderTargetWriteMask);
     }
+    UINT boundWriters(UINT boundMask) const noexcept {
+        UINT n=0;
+        for(UINT slot=0;slot<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;++slot)
+            if((boundMask&(1u<<slot))&&writes(slot))++n;
+        return n;
+    }
 };
 // State-based viewport route candidate. No shader digests or per-material
 // constants are required. This is deliberately a private trial hypothesis:

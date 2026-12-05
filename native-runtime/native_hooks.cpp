@@ -631,12 +631,14 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     writer.interval=geometryInterval;writer.ordinal=commandOrdinal;writer.vertices=count;writer.instances=instances;writer.depthBound=depth?TRUE:FALSE;
     const bool outputUav=sceneWriters.recordOutputUavs(c,device->GetFeatureLevel(),geometryWidth,geometryHeight);
     bool hashed=false,viewportZeroVerified=false;
-    UINT bound=0;for(auto* view:raw)if(view)++bound;
+    UINT bound=0,boundMask=0;
+    for(UINT i=0;i<8;++i)if(raw[i]){++bound;boundMask|=1u<<i;}
     // Only the experimental shared route changes writer liveness here.
     // Keep UAV observation above, even for a null PS or masked RTVs.
     const bool shared=combinedCallbacks.viewportTrial&&publicationActivationSink;
     fc4native::RasterColorWriteSnapshot outputs;
     if(shared&&bound)outputs.capture(c,pixelColorSlots);
+    const UINT writers=shared?outputs.boundWriters(boundMask):bound;
     UINT slot=0;
     for(auto* view:raw){
         const auto index=slot++;
@@ -658,7 +660,7 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         // Avoid expensive raster-state checks for other writers; preserve
         // identity/ordinal and opaque-write tracking for every output.
         const bool relevant=!publicationActivationSink||std::string_view(writer.pixelSha256,64)==fc4native::archivedFp16Writer;
-        writer.fullscreenStateCandidate=relevant&&direct&&!depth&&!outputUav&&index==0&&bound==1&&
+        writer.fullscreenStateCandidate=relevant&&direct&&!depth&&!outputUav&&index==0&&writers==1&&
             fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified)?TRUE:FALSE;
         recordSceneView(rt.Get(),direct?&writer:nullptr);
     }
@@ -1378,6 +1380,12 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
         if(fc4native::archivedNonCameraVertex(std::string_view(known.sha.data(),64))&&
            fc4native::nonCameraColorPass(c,depth,std::string_view(known.sha.data(),64))){trialHit(TS::non_camera_exempt);return false;}
     }
+    // The selected main-depth native camera witness is independent of
+    // material coverage while all original draws are still unshifted.
+    // The camera observer retains its exact shader/range/viewport/depth
+    // and fresh CPU upload checks. Armed draws retain the old ordering.
+    const bool nativePreflight=publicationActivationSink&&!geometryWarmup.armed();
+    if(nativePreflight&&!geometryFrame.ready()&&elements&&instances)observeSharedCamera(c);
     auto pass=fc4native::viewportPassState(c,depth,geometryWidth,geometryHeight,pixelColorSlots);
     if(pass.role==fc4native::ViewportPassRole::nativeOverlay){trialHit(TS::non_camera_exempt);return false;}
     if(pass.role!=fc4native::ViewportPassRole::scene){
@@ -1391,7 +1399,7 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     const bool late=geometryFrame.ready();
     if(late){if(!pass.lateColorOnly()||!geometryFrame.canViewportLate(depth))return miss();}
     else if(!geometryFrame.canAttempt(depth)||!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return miss();
-    if(!late&&elements&&instances)observeSharedCamera(c);
+    if(!nativePreflight&&!late&&elements&&instances)observeSharedCamera(c);
     FC4NativeGeometryDraw info{};info.context=c;info.depth=depth;info.width=geometryWidth;info.height=geometryHeight;
     info.interval=geometryInterval;info.ordinal=commandOrdinal;info.kind=kind;info.elements=elements;info.instances=instances;
     info.fixedJitter=TRUE;info.jitter[0]=geometryFrame.jitter()[0];info.jitter[1]=geometryFrame.jitter()[1];

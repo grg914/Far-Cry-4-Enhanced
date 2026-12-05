@@ -85,6 +85,16 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     if(!wantsLiveCamera()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!ordinal)return;
     ++liveCameraInspections_;
     if(!exactShader||!unpredicated())return;
+    // A CPU camera witness from the selected depth must not come from
+    // an active stream-output route, including native preflight draws
+    // that have not yet passed the independent material classifier.
+    if(liveUploadRead_){
+        ID3D11Buffer* targets[D3D11_SO_BUFFER_SLOT_COUNT]{};
+        c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,targets);
+        bool bound=false;
+        for(auto* target:targets)if(target){bound=true;target->Release();}
+        if(bound)return;
+    }
     // Reject other shader stages that could select a different raster route.
     ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
     c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);

@@ -308,6 +308,21 @@ int run(){
        rawRoute.nativeDepthCandidate(c.Get(),8,5,1).Get()!=canonicalDepth.Get()||
        rawRoute.liveStage()!=0||rawCheck.capture)return 223;
     c->ClearState();
+    // A fresh CPU snapshot alone cannot witness a stream-output draw.
+    D3D11_BUFFER_DESC streamDesc{};streamDesc.ByteWidth=64;streamDesc.Usage=D3D11_USAGE_DEFAULT;
+    streamDesc.BindFlags=D3D11_BIND_STREAM_OUTPUT;
+    ComPtr<ID3D11Buffer> streamBuffer;
+    if(FAILED(d->CreateBuffer(&streamDesc,nullptr,streamBuffer.GetAddressOf())))return 224;
+    D3D11_VIEWPORT cameraViewport{0,0,128,72,0,1};
+    c->RSSetViewports(1,&cameraViewport);c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());
+    c->VSSetConstantBuffers(0,1,&rawCameraPtr);auto* stream=streamBuffer.Get();UINT streamOffset=0;
+    c->SOSetTargets(1,&stream,&streamOffset);mirrorFresh=true;
+    rawRoute.observeLiveCamera(c.Get(),true,7800);
+    if(!rawRoute.wantsLiveCamera())return 225;
+    c->SOSetTargets(0,nullptr,nullptr);
+    rawRoute.observeLiveCamera(c.Get(),true,7801);
+    if(rawRoute.wantsLiveCamera())return 226;
+    rawRoute.boundary();mirrorFresh=false;c->ClearState();
     auto rawEarly=[&](UINT64 base,ID3D11Resource* opaqueWrite=nullptr,ID3D11BlendState* blend=nullptr){
         c->ClearState();
         D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);

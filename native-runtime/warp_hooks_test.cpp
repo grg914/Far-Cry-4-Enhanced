@@ -370,10 +370,13 @@ int main(){
     fc4native::RasterColorWriteSnapshot signatureOutputs;
     signatureOutputs.capture(ctx.Get(),lookup);
     if(!signatureOutputs.writes(0)||signatureOutputs.writes(4))return 137;
+    if(signatureOutputs.boundWriters(0x11u)!=1||signatureOutputs.boundWriters(0x10u)!=0||
+       signatureOutputs.boundWriters(0u)!=0)return 160;
     ctx->PSSetShader(viewportPS.Get(),nullptr,0);
     if(fc4native::viewportPassState(ctx.Get(),stencilView.Get(),128,72,lookup).role!=Role::ambiguous)return 138;
     signatureOutputs.capture(ctx.Get(),lookup);
     if(!signatureOutputs.writes(4))return 139;
+    if(signatureOutputs.boundWriters(0x11u)!=2||signatureOutputs.boundWriters(1u)!=1)return 161;
     exactColorOnly=nullptr;
     auto maskDesc=blendDesc;maskDesc.RenderTarget[4].RenderTargetWriteMask=0;
     ComPtr<ID3D11BlendState> maskedMrt;
@@ -383,6 +386,7 @@ int main(){
     fc4native::RasterColorWriteSnapshot outputs;
     outputs.capture(ctx.Get());
     if(!outputs.writes(0)||outputs.writes(4)||outputs.writes(8))return 119;
+    if(outputs.boundWriters(0x11u)!=1)return 162;
     // The same write mask rule protects the prior FP16 writer, without
     // treating partially written or otherwise unknown outputs as harmless.
     auto colorMaskDesc=maskDesc;colorMaskDesc.RenderTarget[0].RenderTargetWriteMask=0;
