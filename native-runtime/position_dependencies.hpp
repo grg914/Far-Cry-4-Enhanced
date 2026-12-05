@@ -149,7 +149,8 @@ inline bool componentwiseOpcode(S op) noexcept {
         op=="iadd"||op=="imad"||op=="umad"||op=="and"||op=="or"||op=="xor"||op=="not"||
         op=="ieq"||op=="ine"||op=="ilt"||op=="ige"||op=="ult"||op=="uge"||
         op=="imin"||op=="imax"||op=="umin"||op=="umax"||op=="ineg"||
-        op=="ftoi"||op=="ftou"||op=="itof"||op=="utof";
+        op=="ftoi"||op=="ftou"||op=="itof"||op=="utof"||
+        op=="div"||op=="sqrt"||op=="frc"||op=="round_ne"||op=="round_ni";
 }
 inline unsigned arity(S op) noexcept {
     op=baseOpcode(op);
@@ -282,9 +283,12 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         std::array<std::uint64_t,4> laneDeps{};
         // Componentwise operations with a complete source swizzle read
         // only the lanes selected by the destination mask (post-swizzle).
-        // Compact source swizzles still use the conservative union;
-        // dot products and other operations keep their previous behavior.
+        // Compact source swizzles still use the conservative union.
+        // DP2/DP3 read the first 2/3 post-swizzle lanes independently
+        // of the destination mask, then replicate the scalar result.
         const bool componentwise=componentwiseOpcode(op);
+        const auto base=baseOpcode(op);
+        const unsigned dotWidth=base=="dp2"?2u:base=="dp3"?3u:0u;
         auto uniform=[&](std::uint64_t d) noexcept {deps|=d;for(auto& lane:laneDeps)lane|=d;};
         for(unsigned i=destIndex+1;i<n;++i){
             if(literal(operands[i]))continue;
@@ -312,6 +316,10 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 required=0;
                 for(unsigned lane=0;lane<4;++lane)
                     if(dst.mask&(1u<<lane))required|=1u<<src.swizzle[lane];
+            }else if(dotWidth&&src.components==4){
+                required=0;
+                for(unsigned lane=0;lane<dotWidth;++lane)
+                    required|=1u<<src.swizzle[lane];
             }
             if((value.initialized&required)!=required)return fail(PositionFailure::uninitialized);
             std::uint64_t sourceDeps=0;

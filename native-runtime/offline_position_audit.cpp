@@ -175,6 +175,41 @@ int selfTest(){
         "mov r0.xyzw, cb0[52].xyzw\nmov r0.x, cb0[44].x\n"
         "mov r0.xy, r0.yxzw\nmov o0.xyzw, r0.yyyy\nret\n",0);
     if(!alias.available||alias.cb0Rows!=(1ull<<44))return 37;
+    // DP2/DP3 consume the first post-swizzle components and replicate
+    // their scalar result to each enabled destination lane.
+    const std::string vector=prefix+
+        "mov r0.xyzw, cb0[52].xyzw\nmov r0.xyz, cb0[44].xyz\n";
+    auto dot=analyzePositionDependencies(vector+
+        "dp3 o0.xyzw, r0.xyzw, cb0[45].xyzw\nret\n",0);
+    if(!dot.available||dot.cb0Rows!=((1ull<<44)|(1ull<<45)))return 38;
+    dot=analyzePositionDependencies(vector+
+        "dp2 r1.w, r0.xzyw, cb0[45].xyzw\nmov o0.xyzw, r1.wwww\nret\n",0);
+    if(!dot.available||dot.cb0Rows!=((1ull<<44)|(1ull<<45)))return 39;
+    dot=analyzePositionDependencies(vector+
+        "dp3_sat o0.xyzw, r0.wxyz, cb0[45].xyzw\nret\n",0);
+    if(!dot.available||dot.cb0Rows!=((1ull<<44)|(1ull<<45)|(1ull<<52)))return 40;
+    dot=analyzePositionDependencies(prefix+
+        "mov r0.xy, cb0[44].xy\n"
+        "dp2 o0.xyzw, r0.xyzw, v0.xyzw\nret\n",0);
+    if(!dot.available||dot.cb0Rows!=(1ull<<44))return 41;
+    if(analyzePositionDependencies(prefix+
+        "mov r0.xy, cb0[44].xy\n"
+        "dp3 o0.xyzw, r0.xyzw, v0.xyzw\nret\n",0).failure!=PositionFailure::uninitialized)return 42;
+    dot=analyzePositionDependencies(vector+
+        "dp4 o0.xyzw, r0.xyzw, cb0[45].xyzw\nret\n",0);
+    if(!dot.available||dot.cb0Rows!=((1ull<<44)|(1ull<<45)|(1ull<<52)))return 43;
+    // Compact dot source swizzles stay conservative.
+    dot=analyzePositionDependencies(vector+
+        "dp2 o0.xyzw, r0.xw, v0.xy\nret\n",0);
+    if(!dot.available||dot.cb0Rows!=((1ull<<44)|(1ull<<52)))return 44;
+    auto scalarMath=analyzePositionDependencies(vector+
+        "sqrt r1.xyzw, r0.xyzw\n"
+        "div r2.xyzw, r1.xyzw, v0.xyzw\n"
+        "round_ne r3.xyzw, r2.xyzw\nround_ni r4.xyzw, r3.xyzw\n"
+        "frc r5.xyzw, r4.xyzw\n"
+        "mov o0.xyzw, r5.xxxx\nmov o1.xyzw, r5.wwww\nret\n",0);
+    if(!scalarMath.available||scalarMath.cb0Rows!=(1ull<<44)||
+       scalarMath.otherOutputRows!=(1ull<<52))return 45;
     return 0;
 }
 }
