@@ -716,7 +716,8 @@ def publication_present_links(trace, events, identity, startup_rows):
     result["scope"]="same_report_sidecars_not_authenticated"
     return result
 
-PRECOMPOSE_LEADS={"91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20":"scalar_temporal_history",
+PRECOMPOSE_LEADS={"d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c":"native_fp16_writer_candidate",
+    "91ae2cd5bba4515b3f24525ae046e20b6361213012783f4c10f3c593880bfb20":"scalar_temporal_history",
     "df5f15eb5c9363d32b3dc1a259f147ad1988d9f9e8de821d670accd1c4a3adc8":"scene_rgb_and_auxiliary_mask",
     "214023b74e078a53ea34d6de737962203ef17fcca3985178c8210db957d3351a":"postfx_mask_blur",
     "127568d4e06916810b5e9825433de072a5143abc34afad2282910948414889e7":"bloom_history_and_log_luminance",

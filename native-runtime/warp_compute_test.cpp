@@ -146,6 +146,16 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     discovery.boundary();discovery.capture(c,novel,100,false,true);
     if(discovery.count()!=33||discovery.event(32).segment!=2)return 48;
     if(discovery.event(32).backbufferMask)return 49; // no selected chain supplied
+    // Additional exact FP16 writer candidate consumes at most one existing
+    // pre-compose discovery event per segment; no semantic inference.
+    fc4native::PassTrace sceneLead;std::array<char,65> writer{};
+    std::memcpy(writer.data(),"d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c",65);
+    if(!sceneLead.preComposeLead(writer.data()))return 50;
+    sceneLead.capture(c,writer,200,false,true);
+    if(sceneLead.count()!=1||sceneLead.preComposeLead(writer.data()))return 51;
+    sceneLead.boundary();
+    if(!sceneLead.preComposeLead(writer.data()))return 52;
+    if(sceneLead.preComposeLead(novel.data()))return 53;
     return 0;
 }
 int main(){

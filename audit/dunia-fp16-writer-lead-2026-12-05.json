@@ -1,0 +1,254 @@
+{
+  "schema": 1,
+  "scope": "archived_active_descriptor_lead_only",
+  "shader_sha256": "d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c",
+  "captures": [
+    {
+      "ci": 220,
+      "active_report_sha256": "b4c519b3398946ce6e1df525c9fe19c2b70fe7b59d1c50c0fa6616c7560b508a",
+      "draws": 41,
+      "first_ordinal": 2460539,
+      "fullscreen_ordinal": 2460539,
+      "depth_bound": false,
+      "output": [
+        3840,
+        2160,
+        2,
+        10
+      ],
+      "inputs": [
+        [
+          960,
+          540,
+          1,
+          54
+        ],
+        [
+          3840,
+          2160,
+          2,
+          21
+        ],
+        [
+          960,
+          540,
+          1,
+          41
+        ]
+      ]
+    },
+    {
+      "ci": 281,
+      "active_report_sha256": "f26c3ad85d147618d1693b35a28bfc7d5279abba16d267160abd624feb8ff082",
+      "draws": 65,
+      "first_ordinal": 1936344,
+      "fullscreen_ordinal": 1936344,
+      "depth_bound": false,
+      "output": [
+        3840,
+        2160,
+        2,
+        10
+      ],
+      "inputs": [
+        [
+          960,
+          540,
+          1,
+          54
+        ],
+        [
+          3840,
+          2160,
+          2,
+          21
+        ],
+        [
+          960,
+          540,
+          1,
+          41
+        ]
+      ]
+    },
+    {
+      "ci": 287,
+      "active_report_sha256": "394a15f01cc8d9b9b6b872b1ec6194a9a31dfa35fe2483180c24d01c9f3834f3",
+      "draws": 69,
+      "first_ordinal": 4538118,
+      "fullscreen_ordinal": 4538118,
+      "depth_bound": false,
+      "output": [
+        3840,
+        2160,
+        1,
+        10
+      ],
+      "inputs": [
+        [
+          960,
+          540,
+          1,
+          54
+        ],
+        [
+          3840,
+          2160,
+          1,
+          21
+        ],
+        [
+          960,
+          540,
+          1,
+          41
+        ]
+      ]
+    },
+    {
+      "ci": 287,
+      "active_report_sha256": "127bc0cbe815c39c1aa9705e4b10623ffc25269147d68bf48be06d87ac345146",
+      "draws": 66,
+      "first_ordinal": 2997512,
+      "fullscreen_ordinal": 2997512,
+      "depth_bound": false,
+      "output": [
+        3840,
+        2160,
+        2,
+        10
+      ],
+      "inputs": [
+        [
+          960,
+          540,
+          1,
+          54
+        ],
+        [
+          3840,
+          2160,
+          2,
+          21
+        ],
+        [
+          960,
+          540,
+          1,
+          41
+        ]
+      ]
+    },
+    {
+      "ci": 289,
+      "active_report_sha256": "e3df9c6fbf6fc93575dab8ff28299adc24e224192fc7706ef4b98dfe4c6ec9ee",
+      "draws": 68,
+      "first_ordinal": 3749493,
+      "fullscreen_ordinal": 3749493,
+      "depth_bound": false,
+      "output": [
+        3840,
+        2160,
+        1,
+        10
+      ],
+      "inputs": [
+        [
+          960,
+          540,
+          1,
+          54
+        ],
+        [
+          3840,
+          2160,
+          1,
+          21
+        ],
+        [
+          960,
+          540,
+          1,
+          41
+        ]
+      ]
+    },
+    {
+      "ci": 291,
+      "active_report_sha256": "f2eee2886478541ca08c1fe416f0fa801f812e3ea89fc96f443522086c1f0c35",
+      "draws": 63,
+      "first_ordinal": 2200971,
+      "fullscreen_ordinal": 2200971,
+      "depth_bound": false,
+      "output": [
+        3840,
+        2160,
+        1,
+        10
+      ],
+      "inputs": [
+        [
+          960,
+          540,
+          1,
+          54
+        ],
+        [
+          3840,
+          2160,
+          1,
+          21
+        ],
+        [
+          960,
+          540,
+          1,
+          41
+        ]
+      ]
+    },
+    {
+      "ci": 306,
+      "active_report_sha256": "8276814d3fbe03cf7e4f23ece25538e624c13f07497b40e1c49018a6ad7f7047",
+      "draws": 64,
+      "first_ordinal": 3943238,
+      "fullscreen_ordinal": 3943238,
+      "depth_bound": false,
+      "output": [
+        3840,
+        2160,
+        1,
+        10
+      ],
+      "inputs": [
+        [
+          960,
+          540,
+          1,
+          54
+        ],
+        [
+          3840,
+          2160,
+          1,
+          21
+        ],
+        [
+          960,
+          540,
+          1,
+          41
+        ]
+      ]
+    }
+  ],
+  "source_static_report_sha256": "b6ae653c1af53f063a986771da7b0030ddcd97782b479ac067f715f54ecd2051",
+  "unmatched_in_original_static_audit": true,
+  "ci306_first_draw_between_observed_copy_and_compose": true,
+  "compose_input_identity_verified": false,
+  "actual_write_verified": false,
+  "last_writer_verified": false,
+  "scene_encoding_verified": false,
+  "pre_exposure_verified": false,
+  "activation_allowed": false
+}

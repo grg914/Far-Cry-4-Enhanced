@@ -110,6 +110,22 @@ class TestReport(unittest.TestCase):
         self.assertFalse(r["activation_allowed"])
         self.assertEqual(precompose_color_leads([a,event(1,11,"a"*64,[],[v]),b])["compose_input_binding_leads"],[])
         self.assertEqual(precompose_color_leads([a,event(2,12,compose,[w],[])])["compose_input_binding_leads"],[])
+    def test_native_fp16_writer_candidate(self):
+        from analyze_runtime_report import precompose_color_leads
+        writer="d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c"
+        compose="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5"
+        out=[0,7,3840,2160,1,10]
+        a=dict(segment=1,ordinal=10,stage="pixel",sha256=writer,inputs=[],outputs=[out])
+        b=dict(segment=1,ordinal=20,stage="pixel",sha256=compose,inputs=[out],outputs=[])
+        result=precompose_color_leads([a,b])
+        self.assertEqual(result["observations"][0]["role"],"native_fp16_writer_candidate")
+        self.assertEqual(result["compose_input_binding_leads"][0]["producer_sha256"],writer)
+        self.assertFalse(result["compose_input_binding_leads"][0]["last_writer_verified"])
+        self.assertFalse(result["scene_encoding_verified"])
+        self.assertFalse(result["activation_allowed"])
+        other=dict(a,ordinal=15,sha256="a"*64)
+        self.assertEqual(precompose_color_leads([a,other,b])["compose_input_binding_leads"],[])
+        self.assertEqual(precompose_color_leads([a,dict(b,segment=2)])["compose_input_binding_leads"],[])
     def test_precompose_shared_scene_input(self):
         from analyze_runtime_report import precompose_color_leads
         scene="df5f15eb5c9363d32b3dc1a259f147ad1988d9f9e8de821d670accd1c4a3adc8"
