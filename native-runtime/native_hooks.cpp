@@ -1693,7 +1693,7 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     }
     return TRUE;
 }
-static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera=nullptr,bool incomingMotion=false) noexcept {
+static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera=nullptr,bool incomingMotion=false,bool cpuCamera=false) noexcept {
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal||insideDraw||combinedGeometry)return E_UNEXPECTED;
     if(!callbacks){
         if(liveDlaaActive.exchange(false)){liveDlaaRoute.boundary();liveDlaaRoute={};livePublication={};liveDlaaChain=nullptr;}
@@ -1703,7 +1703,7 @@ static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCal
        contextConflict.load()||!presentWatching.load()||!primary||primary!=captureChain())return E_INVALIDARG;
     FC4TargetInfo extent{};
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1)return E_INVALIDARG;
-    const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks,matrix,camera,incomingMotion);
+    const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks,matrix,camera,incomingMotion,cpuCamera?FC4ReadNativeUploadCandidate:nullptr);
     if(hr!=S_OK)return hr;
     livePublication={};liveDlaaChain=primary;liveDlaaActive.store(true);return S_OK;
 }
@@ -1751,7 +1751,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
        !nativeUploadEnabled||combinedGeometry||geometryActive.load()||liveDlaaActive.load())return E_INVALIDARG;
     FC4TargetInfo extent{};
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1||!extent.width||!extent.height)return E_INVALIDARG;
-    const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true);
+    const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true);
     if(hr!=S_OK)return hr;
     combinedCallbacks=*geometry;geometryCallbacks=geometry->draw;geometryChain=primary;
     geometryWidth=extent.width;geometryHeight=extent.height;geometryInterval=1;

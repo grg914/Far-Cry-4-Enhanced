@@ -277,13 +277,24 @@ int run(){
     // Distinct incoming-motion ABI captures t1 before native matrix draw.
     LiveCheck rawCheck;rawCheck.depth=x.depth;rawCheck.motion=motion.srv.Get();rawCheck.color=x.color;rawCheck.sdr=x.sdr;rawCheck.luma=x.luma;
     FC4NativeDlaaCallbacks rawCb{&rawCheck,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+    static bool mirrorFresh=false;
+    auto readCamera=[](ID3D11DeviceContext*,ID3D11Buffer*,float* words,UINT count,UINT64* epoch) noexcept -> HRESULT {
+        if(!mirrorFresh||!words||count!=240||!epoch)return S_FALSE;
+        for(UINT i=0;i<count;++i)words[i]=0;
+        words[208]=128.f;words[209]=72.f;*epoch=17;return S_OK;
+    };
+    D3D11_BUFFER_DESC rawCameraDesc=cbDesc;rawCameraDesc.ByteWidth=960;
+    rawCameraDesc.Usage=D3D11_USAGE_DYNAMIC;rawCameraDesc.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    ComPtr<ID3D11Buffer> rawCamera;
+    if(FAILED(d->CreateBuffer(&rawCameraDesc,&cbData,rawCamera.GetAddressOf())))return 91;
+    auto* rawCameraPtr=rawCamera.Get();
     P rawRoute;
     if(rawRoute.armLive(c.Get(),128,72,rawCb,nullptr,nullptr,true)!=E_INVALIDARG)return 75;
-    if(rawRoute.armLive(c.Get(),128,72,rawCb,LiveCheck::matrix,LiveCheck::camera,true)!=S_OK)return 76;
+    if(rawRoute.armLive(c.Get(),128,72,rawCb,LiveCheck::matrix,LiveCheck::camera,true,readCamera)!=S_OK)return 76;
     auto rawEarly=[&](UINT64 base){
         c->ClearState();
         D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);
-        c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());c->VSSetConstantBuffers(0,1,&cbRaw);
+        c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());c->VSSetConstantBuffers(0,1,&rawCameraPtr);
         rawRoute.observeLiveCamera(c.Get(),true,base-1);c->ClearState();
         c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
         rawRoute.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
@@ -292,6 +303,8 @@ int run(){
         const bool suppressed=rawRoute.liveDraw(c.Get(),P::motionShader,base+1,4,0);
         c->ClearState();return !suppressed;
     };
+    if(!rawEarly(7900)||rawCheck.capture||!rawRoute.wantsLiveCamera())return 82;
+    rawRoute.boundary();mirrorFresh=true;
     if(!rawEarly(8000)||rawCheck.capture!=1||!rawCheck.valid)return 77;
     rawRoute.liveDraw(c.Get(),P::copyShader,8003,4,0); // ordinal gap
     if(rawCheck.cancel!=1||rawCheck.compose)return 78;
@@ -300,8 +313,23 @@ int run(){
     r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);
     c->PSSetShaderResources(0,1,&in);
     if(rawRoute.liveDraw(c.Get(),P::copyShader,9002,4,0)||rawCheck.capture!=2||rawCheck.cancel!=1)return 80;
-    c->ClearState();rawRoute.boundary();
-    if(rawCheck.cancel!=2)return 81;
+    c->ClearState();
+    rawRoute.boundary();if(rawCheck.cancel!=2)return 81;
+    // CPU camera snapshot uses no camera staging. Only the independent
+    // motion matrix still uses the existing GPU copy.
+    matrixWords[0]=1.f;c->UpdateSubresource(matrix.Get(),0,nullptr,matrixWords.data(),0,0);
+    if(!rawEarly(10000)||rawCheck.capture!=3)return 85;
+    r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
+    if(rawRoute.liveDraw(c.Get(),P::copyShader,10002,4,0))return 86;
+    c->ClearState();c->End(ready.Get());c->Flush();done=FALSE;
+    for(unsigned i=0;i<2000&&!done;++i){
+        if(FAILED(c->GetData(ready.Get(),&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH)))return 87;
+        if(!done)Sleep(1);
+    }
+    if(!done)return 88;
+    in=color.srv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(2,targets,nullptr);
+    if(!rawRoute.liveDraw(c.Get(),P::composeShader,10010,4,0)||rawCheck.cameras!=1||rawCheck.matrices!=1||rawCheck.compose!=1||!rawCheck.valid)return 89;
+    c->ClearState();rawRoute.boundary();if(rawCheck.cancel!=2)return 90;
     // Actual WARP resource identities with a synthetic selected destination.
     // The fixture supplies the known shader boundary; the production caller
     // hashes actual shaders and gets the real selected chain backbuffer.

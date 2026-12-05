@@ -168,7 +168,12 @@ float4 ps(float4 p:SV_Position):SV_Target {
     c->PSSetShader(otherPs.Get(),nullptr,0);
     clear();assert(linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),otherPs.Get(),dsv.Get(),w,h,{.375f,0},true,draw,c)==S_OK);pixels(true);
     c->PSSetShader(ps.Get(),nullptr,0);
+    D3D11_VIEWPORT multiple[]{vp,vp,{},{},{}};
+    c->RSSetViewports(5,multiple);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
+    multiple[1].Width=32;c->RSSetViewports(5,multiple);
+    assert(apply({.375f,0},true)==E_INVALIDARG);
+    c->RSSetViewports(1,&vp);
     mirror.invalidate(cb.Get());assert(apply({.375f,0},true)==E_INVALIDARG);
     clear();c->Draw(3,0);pixels(false);activeMirror=nullptr;
     c->ClearState();

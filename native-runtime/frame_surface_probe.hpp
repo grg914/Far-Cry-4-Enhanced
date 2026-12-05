@@ -19,6 +19,9 @@ class FrameSurfaceProbe {
     FC4NativeDlaaCallbacks live_{};
     FC4NativeDlaaMatrixSink liveMatrix_{};
     FC4NativeDlaaCameraSink liveCamera_{};
+    using LiveUploadRead=HRESULT (WINAPI*)(ID3D11DeviceContext*,ID3D11Buffer*,float*,UINT,UINT64*) noexcept;
+    LiveUploadRead liveUploadRead_{};
+    std::array<float,232> liveCameraWords_{};
     Microsoft::WRL::ComPtr<ID3D11Buffer> liveCameraStaging_;
     Identity liveCameraDepth_;
     UINT liveCameraBytes_{},liveCameraFirst_{},liveCameraInspections_{};
@@ -121,7 +124,7 @@ public:
     bool nativeSplitEnabled()const noexcept{return nativeSplit_;}
     bool nativeMatrixAt(UINT64 ordinal)const noexcept{return nativeSplit_&&ordinal&&route_[1]==ordinal;}
     std::string matrixJson() const;
-    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false) noexcept;
+    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr) noexcept;
     bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
     void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal) noexcept;
     bool liveEnabled()const noexcept{return live_.capture!=nullptr;}

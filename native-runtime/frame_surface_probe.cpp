@@ -71,9 +71,9 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     }
     state_=1;return S_OK;
 }
-HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion) noexcept {
+HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead) noexcept {
     if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
-       w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel||(camera&&!matrix)||(incomingMotion&&(!matrix||!camera)))return E_INVALIDARG;
+       w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel||(camera&&!matrix)||(incomingMotion&&(!matrix||!camera))||(uploadRead&&(!incomingMotion||!camera)))return E_INVALIDARG;
     if(matrix){
         ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d)return E_INVALIDARG;
@@ -85,7 +85,7 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
         if(FAILED(hr))return hr;
         matrixStaging_=std::move(staging);
     }
-    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;state_=1;
+    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;liveUploadRead_=uploadRead;state_=1;
     return S_OK;
 }
 void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal) noexcept {
@@ -124,6 +124,17 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
         if(ranged.Get()!=cb.Get())return;
     }
     if(UINT64(first)*16+928>bd.ByteWidth||range<58)return;
+    // The combined route already requires the exact fresh CPU upload for
+    // raster jitter. Reuse those same unmodified bytes, avoiding a second
+    // GPU copy and a same-frame nonblocking Map that could miss the deadline.
+    if(liveUploadRead_){
+        if(first||range<60||bd.ByteWidth!=960)return;
+        std::array<float,240> words{};UINT64 epoch{};
+        if(liveUploadRead_(c,cb.Get(),words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch)return;
+        std::memcpy(liveCameraWords_.data(),words.data(),sizeof(liveCameraWords_));
+        liveCameraDepth_=source.identity;liveCameraFirst_=0;liveCameraOrdinal_=ordinal;
+        return;
+    }
     // One allocation for the actual first accepted CB size, never per frame.
     if(!liveCameraAllocationAttempted_){
         liveCameraAllocationAttempted_=true;
@@ -163,12 +174,16 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
     // exposure, color encoding and SDK success. Never infer them here.
     if(liveCamera_){
         if(!liveCameraOrdinal_||liveCameraOrdinal_>=route_[0]||liveCameraDepth_.Get()!=depthIn_.identity.Get()){reject();return false;}
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if(c->Map(liveCameraStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped)!=S_OK){reject();return false;}
-        std::array<float,232> words{};const bool readable=mapped.pData!=nullptr;
-        if(readable)std::memcpy(words.data(),static_cast<const unsigned char*>(mapped.pData)+16*liveCameraFirst_,sizeof(words));
-        c->Unmap(liveCameraStaging_.Get(),0);
-        if(!readable||liveCamera_(live_.user,interval_,words.data())!=S_OK){reject();return false;}
+        if(liveUploadRead_){
+            if(liveCamera_(live_.user,interval_,liveCameraWords_.data())!=S_OK){reject();return false;}
+        }else{
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            if(c->Map(liveCameraStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped)!=S_OK){reject();return false;}
+            std::array<float,232> words{};const bool readable=mapped.pData!=nullptr;
+            if(readable)std::memcpy(words.data(),static_cast<const unsigned char*>(mapped.pData)+16*liveCameraFirst_,sizeof(words));
+            c->Unmap(liveCameraStaging_.Get(),0);
+            if(!readable||liveCamera_(live_.user,interval_,words.data())!=S_OK){reject();return false;}
+        }
     }
     if(liveMatrix_){
         // Copy was enqueued before the exact motion draw. Never flush, wait,

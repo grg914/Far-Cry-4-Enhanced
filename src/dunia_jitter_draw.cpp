@@ -55,9 +55,18 @@ HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* 
     ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
     ComPtr<ID3D11Predicate> pred;BOOL predValue{};c->GetPredication(pred.GetAddressOf(),&predValue);
     if(vs.Get()!=vertex_.Get()||ps.Get()!=pixel_.Get()||depth.Get()!=depth_.Get()||hs||ds||gs||pred)return E_INVALIDARG;
-    UINT n=0;c->RSGetViewports(&n,nullptr);if(n!=1)return E_INVALIDARG;
-    D3D11_VIEWPORT vp{};c->RSGetViewports(&n,&vp);
-    if(n!=1||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=width_||vp.Height!=height_||vp.MinDepth!=0||vp.MaxDepth!=1)return E_INVALIDARG;
+    UINT n=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    c->RSGetViewports(&n,vp);
+    if(!n||n>D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE)return E_INVALIDARG;
+    for(UINT i=0;i<n;++i){
+        const auto& v=vp[i];
+        const bool full=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==width_&&v.Height==height_&&v.MinDepth==0&&v.MaxDepth==1;
+        const bool empty=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==0&&v.Height==0&&v.MinDepth==0&&v.MaxDepth==0;
+        // Main viewport must be full; remaining slots must have identical
+        // geometry or be unused. Do not touch mixed shadow/atlas extents.
+        if(!full&&(!i||!empty))return E_INVALIDARG;
+    }
     ComPtr<ID3D11Buffer> vb,pb;UINT vf{},vc{},pf{},pc{};
     c->VSGetConstantBuffers1(0,1,vb.GetAddressOf(),&vf,&vc);c->PSGetConstantBuffers1(0,1,pb.GetAddressOf(),&pf,&pc);
     if(vb.Get()!=source_.Get()||pb.Get()!=source_.Get()||vf||pf||vc<bytes_/16||pc<bytes_/16)return E_INVALIDARG;
