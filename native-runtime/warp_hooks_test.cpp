@@ -590,14 +590,19 @@ int main(){
        classified.colorCount!=2||classified.motion||classified.lateColorOnly()||
        classified.lateNativeColorOnly())return 219;
     // Even the retained witness must never arm jitter from this interval.
-    frame.reset();
-    if(!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get()))return 222;
-    frame.submitted(true,true);
-    if(!frame.seal(viewportCombined,7,depth.Get()))return 223;
-    frame.viewportLatePreflightRefused(view.Get(),S_FALSE,classified.nativeInputReadOnly);
-    automatic.reset();automatic.presentViewport(frame.coverageReady(),true,false);
-    if(!frame.ready()||!frame.coverageMiss()||automatic.armed())return 224;
-    frame.reset();
+    {
+        // Fresh fixture: the earlier negative test deliberately mutated
+        // viewportCombined. The seal stub requires exactly two witnesses.
+        auto nativeViewport=combined;nativeViewport.viewportTrial=TRUE;
+        fc4native::NativeGeometryFrame nativeFrame;
+        fc4native::NativeGeometryWarmup nativeWarmup;
+        if(!nativeFrame.begin(nativeViewport,7,128,72)||!nativeFrame.admit(stencilView.Get()))return 222;
+        nativeFrame.submitted(true,true);nativeFrame.submitted(true,true);
+        if(!nativeFrame.seal(nativeViewport,7,stencilTex.Get()))return 223;
+        nativeFrame.viewportLatePreflightRefused(stencilView.Get(),S_FALSE,classified.nativeInputReadOnly);
+        nativeWarmup.presentViewport(nativeFrame.coverageReady(),true,false);
+        if(!nativeFrame.ready()||!nativeFrame.coverageMiss()||nativeWarmup.armed())return 224;
+    }
     ctx->OMSetDepthStencilState(writeState.Get(),0);
     if(pass().nativeInputReadOnly)return 220;
     ctx->OMSetDepthStencilState(stencilState.Get(),0);
