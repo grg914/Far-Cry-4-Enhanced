@@ -47,12 +47,29 @@ bool boundedJitter(sl::float2 j) noexcept {
     return std::isfinite(j.x)&&std::isfinite(j.y)&&std::abs(j.x)<=.5f&&std::abs(j.y)<=.5f;
 }
 }
-bool applyProjectionJitter(const M& base,uint32_t w,uint32_t h,sl::float2 j,M& out) noexcept {
-    if(!w||!h||w>16384||h>16384||!centeredPerspective(base)||!boundedJitter(j))return false;
+bool applyCombinedProjectionJitter(const M& base,uint32_t w,uint32_t h,sl::float2 j,M& out) noexcept {
+    if(!w||!h||w>16384||h>16384||!boundedJitter(j))return false;
+    for(unsigned i=0;i<4;++i)for(unsigned k=0;k<4;++k)
+        if(!ok(get(base,i,k)))return false;
+    // Perspective W must vary with position. Reject constant-W matrices.
+    if(base[0].w==0&&base[1].w==0&&base[2].w==0)return false;
+    // Right multiply by a homogeneous clip-space translation:
+    // X' = X + W * dx, Y' = Y + W * dy, Z' = Z, W' = W.
+    // This applies the exact same pixel shift after perspective division,
+    // without decomposing the view rotation or touching depth coefficients.
+    const double dx=2.*j.x/w,dy=-2.*j.y/h;
     M proposed=base;
-    proposed[2].x=float(double(base[2].w)*2*j.x/w);
-    proposed[2].y=float(-double(base[2].w)*2*j.y/h);
+    for(unsigned i=0;i<4;++i){
+        const double x=double(base[i].x)+double(base[i].w)*dx;
+        const double y=double(base[i].y)+double(base[i].w)*dy;
+        if(!ok(x)||!ok(y))return false;
+        proposed[i].x=float(x);proposed[i].y=float(y);
+    }
     out=proposed;return true;
+}
+bool applyProjectionJitter(const M& base,uint32_t w,uint32_t h,sl::float2 j,M& out) noexcept {
+    if(!centeredPerspective(base))return false;
+    return applyCombinedProjectionJitter(base,w,h,j,out);
 }
 bool measureProjectionJitter(const M& base,const M& raster,uint32_t w,uint32_t h,sl::float2& out) noexcept {
     if(!w||!h||w>16384||h>16384||!centeredPerspective(base))return false;

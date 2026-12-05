@@ -19,6 +19,41 @@ int main(){auto id=identity();sl::float4x4 inv{};assert(invertMatrix(id,inv)&&in
             assert(eq(-(z*raster[2].y/(z*raster[2].w))*720,offset.y));
             assert(raster[2].z==p[2].z&&raster[3].z==p[3].z);
         }
+        // A non-axis-aligned rotation mixes W into multiple rows.
+        // Compose analytically with a rotation around Y, rather than reusing
+        // the code under test to build the reference matrix.
+        const float cs=.8f,sn=.6f;
+        sl::float4x4 combined{},expected{},shifted{};
+        combined[0]={cs*p[0].x,0,sn*p[2].z,sn*p[2].w};
+        combined[1]=p[1];
+        combined[2]={-sn*p[0].x,0,cs*p[2].z,cs*p[2].w};
+        combined[3]=p[3];
+        expected[0]={cs*raster[0].x+sn*raster[2].x,sn*raster[2].y,combined[0].z,combined[0].w};
+        expected[1]=raster[1];
+        expected[2]={-sn*raster[0].x+cs*raster[2].x,cs*raster[2].y,combined[2].z,combined[2].w};
+        expected[3]=raster[3];
+        assert(applyCombinedProjectionJitter(combined,2560,1440,offset,shifted));
+        for(unsigned k=0;k<4;++k){
+            assert(std::abs(shifted[k].x-expected[k].x)<2e-7f);
+            assert(std::abs(shifted[k].y-expected[k].y)<2e-7f);
+            assert(shifted[k].z==combined[k].z&&shifted[k].w==combined[k].w);
+        }
+        // Test homogeneous division independently at several positions.
+        for(float vx:{-.2f,.2f})for(float vz:{sign*2.f,sign*20.f}){
+            const double aW=double(vx)*combined[0].w+double(vz)*combined[2].w;
+            const double ax=double(vx)*combined[0].x+double(vz)*combined[2].x;
+            const double bx=double(vx)*shifted[0].x+double(vz)*shifted[2].x;
+            const double by=double(vx)*shifted[0].y+double(vz)*shifted[2].y;
+            assert(std::abs((bx-ax)/aW*1280-offset.x)<.0003);
+            assert(std::abs(-by/aW*720-offset.y)<.0003);
+        }
+        auto alias=combined;
+        assert(applyCombinedProjectionJitter(alias,2560,1440,offset,alias));
+        assert(alias[0].x==shifted[0].x&&alias[2].y==shifted[2].y);
+        auto unchanged=combined;
+        assert(!applyCombinedProjectionJitter(combined,0,1440,offset,unchanged)&&unchanged[0].x==combined[0].x);
+        assert(!applyCombinedProjectionJitter(id,2560,1440,offset,unchanged)&&unchanged[0].x==combined[0].x);
+        assert(!applyCombinedProjectionJitter(combined,2560,1440,{.6f,0},unchanged)&&unchanged[0].x==combined[0].x);
         raster[0].x*=1.01f;measured={9,9};
         assert(!measureProjectionJitter(p,raster,2560,1440,measured)&&measured.x==9);
     }

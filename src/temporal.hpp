@@ -18,5 +18,11 @@ sl::float2 referenceJitter(uint32_t frame,uint32_t phases) noexcept;
 // Caller must independently verify baseline and actual raster producer.
 // Transactional: output unchanged on failure. No engine state changes.
 bool applyProjectionJitter(const sl::float4x4&,uint32_t,uint32_t,sl::float2,sl::float4x4&) noexcept;
+// Apply the same clip-space shift directly to a row-vector combined
+// perspective matrix (e.g. rotation * projection). The caller must verify
+// the baseline is unjittered and the exact raster consumer. This is not a
+// shader hook, a matrix classifier, or proof of motion consistency.
+// Preserves all Z/W coefficients; transactional and safe for aliasing.
+bool applyCombinedProjectionJitter(const sl::float4x4&,uint32_t,uint32_t,sl::float2,sl::float4x4&) noexcept;
 bool measureProjectionJitter(const sl::float4x4&,const sl::float4x4&,uint32_t,uint32_t,sl::float2&) noexcept;
 }

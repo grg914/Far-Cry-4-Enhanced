@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "scope": "archived_static_geometry_and_cpu_clip_shift_only",
+  "source_motion_audit_sha256": "b6ae653c1af53f063a986771da7b0030ddcd97782b479ac067f715f54ecd2051",
+  "geometry": {
+    "variants_checked": 9,
+    "declared_cb0_rows_all": 54,
+    "minimum_declared_bytes": 864,
+    "viewport_field": "_ViewportSize",
+    "viewport_offset_bytes": 832,
+    "motion_field": "_MotionVectorOffsets",
+    "motion_offset_bytes": 848,
+    "identical_motion_coordinate_tail": true,
+    "ci306_matched_shader": "597b7def3cac0015e6c52b8cc4df17b00f9f04205114e68b15140fb4513cfb55",
+    "old_allocation_gate_bytes": 928,
+    "actual_ci306_allocation_known": false
+  },
+  "compose": {
+    "shader_sha256_reported": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+    "luminance_params_declared_used": false,
+    "exposure_zoom_declared_used": false,
+    "explicit_cb0_rows_used": [
+      1,
+      2,
+      14,
+      17,
+      19,
+      21
+    ],
+    "scene_pre_exposure_verified": false
+  },
+  "clip_shift": {
+    "method": "Python/NumPy double precision arithmetic with float32 cast for shifted matrix XY coefficients; 16 ready exact VS79df77a9 row-vector matrices decoded from archived camera CSVs; five requested pixel offsets, nine controlled clip points mapped by inverse to input coordinates per matrix; relative shift vs original, no assertion of centered baseline or actual rendering",
+    "extent": [
+      3840,
+      2160
+    ],
+    "camera_csv_sha256": [
+      "5c775353c4f3fe5402bf0cfb047786610689e0f7e3468a76f0e9d132c85ebb2c",
+      "06a3ea5cd29267ecd98a32ad1cfb0520a9b52f6acc1ffc44647a3177e5c37279",
+      "45536cbdc2b9a1a05efb1998c530f9504adc90a18fb803d48fa4c5c766b2bdb7"
+    ],
+    "matrices": 16,
+    "point_evaluations": 720,
+    "max_abs_pixel_error": 0.00009990656171510182,
+    "depth_and_w_columns_unchanged": true
+  },
+  "actual_raster_jitter_verified": false,
+  "actual_object_motion_verified": false,
+  "activation_allowed": false
+}
