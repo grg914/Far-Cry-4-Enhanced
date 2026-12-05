@@ -268,26 +268,28 @@ UINT consumerCount{};
 struct PixelIdentity {
     ComPtr<ID3D11PixelShader> shader;std::array<char,65> digest{};
     FC4ActivePixelRow usage{};
+    bool coverageOnly{};
 };
 constexpr UINT activePixelBudget=100000;
 UINT activePixelDraws{},activePixelUnknown{},activePixelNull{};
 std::array<PixelIdentity,4096> pixelIdentities{};
-void registerPixelIdentity(ID3D11PixelShader* shader,const std::array<char,65>& digest) noexcept {
+void registerPixelIdentity(ID3D11PixelShader* shader,const std::array<char,65>& digest,bool coverageOnly) noexcept {
     const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
     for(std::size_t i=0;i<pixelIdentities.size();++i){
         auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
         if(e.shader.Get()==shader)return;
-        if(!e.shader){e.shader=shader;e.digest=digest;std::memcpy(e.usage.sha256,digest.data(),65);return;}
+        if(!e.shader){e.shader=shader;e.digest=digest;e.coverageOnly=coverageOnly;std::memcpy(e.usage.sha256,digest.data(),65);return;}
     }
 }
-std::array<char,65> pixelDigest(ID3D11PixelShader* shader) noexcept {
+std::array<char,65> pixelDigest(ID3D11PixelShader* shader,bool* coverageOnly=nullptr) noexcept {
+    if(coverageOnly)*coverageOnly=false;
     if(!shader)return {};
     std::lock_guard<std::mutex> lock(mutex);
     const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
     for(std::size_t i=0;i<pixelIdentities.size();++i){
         const auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
         if(!e.shader)return {};
-        if(e.shader.Get()==shader)return e.digest;
+        if(e.shader.Get()==shader){if(coverageOnly)*coverageOnly=e.coverageOnly;return e.digest;}
     }
     return {};
 }
@@ -427,7 +429,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         }
         if(candidate.digest[0]){
             passTrace.reflect(bytes,size,candidate.digest,false);
-            registerPixelIdentity(*out,candidate.digest);
+            registerPixelIdentity(*out,candidate.digest,nativeUploadEnabled&&fc4native::reflectCoverageOnlyPixel(bytes,size));
             incrementCounter(hashed);
             if(inventoryCount<inventory.size())inventory[inventoryCount++]={candidate.digest,candidate.kind,static_cast<UINT>(size)};
             else ++inventoryDropped;
@@ -1258,7 +1260,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.matches(depth.Get()))return false;
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     char vertexSha[65]{};
-    const auto vertexClass=cameraCapture.geometryCandidateForShader(vs.Get(),vertexSha);
+    bool stableVaryings=false;
+    const auto vertexClass=cameraCapture.geometryCandidateForShader(vs.Get(),vertexSha,&stableVaryings);
     if(!vertexClass&&!combinedGeometry)return false;
     if(!vertexClass){geometryFrame.uncovered(depth.Get());return false;}
     if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))return false;
@@ -1271,11 +1274,12 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const auto reflected=blitVertices.lookup(vs.Get());
     const bool exactReflection=std::memcmp(reflected.sha.data(),vertexSha,65)==0;
     const bool viewportZero=exactReflection&&reflected.viewportIndex==fc4native::ViewportIndexOutput::absent;
-    const bool depthOnly=!ps&&combinedGeometry&&publicationActivationSink&&viewportZero&&
-        reflected.positionOnly&&fc4native::depthOnlyRasterState(c,depth.Get());
-    if(!depthOnly&&(!ps||vb.Get()!=pb.Get()))return miss();
-    const auto psSha=pixelDigest(ps.Get());
-    if(!depthOnly&&!psSha[0])return miss();
+    bool coverageOnly=false;
+    const auto psSha=pixelDigest(ps.Get(),&coverageOnly);
+    const bool depthOnly=combinedGeometry&&publicationActivationSink&&viewportZero&&
+        ((!ps&&reflected.positionOnly)||(ps&&psSha[0]&&coverageOnly&&stableVaryings))&&
+        fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
+    if(!depthOnly&&(!ps||vb.Get()!=pb.Get()||!psSha[0]))return miss();
     if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return false;
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
     if(bd.ByteWidth!=960||bd.Usage!=D3D11_USAGE_DYNAMIC||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||

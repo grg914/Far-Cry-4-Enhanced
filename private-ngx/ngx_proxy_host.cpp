@@ -29,8 +29,8 @@ struct Host {
         if(h.admit){
             if(h.admit(h.user,info)!=S_OK)return S_FALSE;
         }else if(info->depthOnlyVerified){
-            if(!h.trialAssumptions||info->pixel||!info->viewportZeroVerified||
-               h.motionInterval!=info->interval||!fc4native::depthOnlyRasterState(info->context,info->depth))return S_FALSE;
+            if(!h.trialAssumptions||!info->viewportZeroVerified||
+               h.motionInterval!=info->interval||!fc4native::depthOnlyRasterState(info->context,info->depth,info->pixel))return S_FALSE;
             // Depth-only geometry never reserves or proves a motion target.
         }else{
             auto target=fc4native::archivedMotionTarget(*info);

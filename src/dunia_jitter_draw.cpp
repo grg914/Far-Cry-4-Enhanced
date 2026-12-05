@@ -65,8 +65,9 @@ HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* 
     ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
     ComPtr<ID3D11Predicate> pred;BOOL predValue{};c->GetPredication(pred.GetAddressOf(),&predValue);
     if(vs.Get()!=vertex_.Get()||ps.Get()!=pixel_.Get()||depth.Get()!=depth_.Get()||hs||ds||gs||pred)return E_INVALIDARG;
-    if(!ps&&(!depthOnlyVerified||!viewportZeroVerified||!fc4native::depthOnlyRasterState(c,depth.Get())))return E_INVALIDARG;
-    if(ps&&depthOnlyVerified)return E_INVALIDARG;
+    if(depthOnlyVerified){
+        if(!viewportZeroVerified||!fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get()))return E_INVALIDARG;
+    }else if(!ps)return E_INVALIDARG;
     UINT n=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     c->RSGetViewports(&n,vp);
@@ -83,21 +84,21 @@ HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* 
     }
     ComPtr<ID3D11Buffer> vb,pb;UINT vf{},vc{},pf{},pc{};
     c->VSGetConstantBuffers1(0,1,vb.GetAddressOf(),&vf,&vc);
-    if(ps)c->PSGetConstantBuffers1(0,1,pb.GetAddressOf(),&pf,&pc);
-    if(vb.Get()!=source_.Get()||vf||vc<bytes_/16||(ps&&(pb.Get()!=source_.Get()||pf||pc<bytes_/16)))return E_INVALIDARG;
+    if(!depthOnlyVerified)c->PSGetConstantBuffers1(0,1,pb.GetAddressOf(),&pf,&pc);
+    if(vb.Get()!=source_.Get()||vf||vc<bytes_/16||(!depthOnlyVerified&&(pb.Get()!=source_.Get()||pf||pc<bytes_/16)))return E_INVALIDARG;
     auto* scratch=scratch_.Get();c->VSSetConstantBuffers(0,1,&scratch);
-    if(ps)c->PSSetConstantBuffers(0,1,&scratch);
+    if(!depthOnlyVerified)c->PSSetConstantBuffers(0,1,&scratch);
     submit(user);
     auto* original=source_.Get();
     c->VSSetConstantBuffers1(0,1,&original,&vf,&vc);
-    if(ps)c->PSSetConstantBuffers1(0,1,&original,&pf,&pc);
+    if(!depthOnlyVerified)c->PSSetConstantBuffers1(0,1,&original,&pf,&pc);
     return S_OK;
 }
 HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,ID3D11Buffer* source,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,UINT w,UINT h,
     sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified) noexcept {
     if(!context_||owner_!=GetCurrentThreadId()||!c||!read||!source||!vs||!depth||
-       (!ps&&(!depthOnlyVerified||!viewportZeroVerified))||(ps&&depthOnlyVerified)||
+       (!ps&&!depthOnlyVerified)||(depthOnlyVerified&&!viewportZeroVerified)||
        !verified||bytes_!=960||!submit)return E_INVALIDARG;
     ComPtr<IUnknown> actual,expected;
     if(FAILED(c->QueryInterface(IID_PPV_ARGS(actual.GetAddressOf())))||

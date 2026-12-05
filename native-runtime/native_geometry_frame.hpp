@@ -67,13 +67,20 @@ inline Microsoft::WRL::ComPtr<IUnknown> archivedMotionTarget(const FC4NativeGeom
     return id;
 }
 // Narrow private depth-only candidate: a separately reflected position-only
-// VS, no PS/RTV/UAV/stream-output, and actual enabled depth writes. This is
+// VS, null or separately verified coverage-only PS, no RTV/UAV/stream-output,
+// and actual enabled depth writes. This is
 // not a whole-scene or object-motion attestation. Never change OM state.
-inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected) noexcept {
+inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,ID3D11PixelShader* expectedPixel=nullptr) noexcept {
     using Microsoft::WRL::ComPtr;
     if(!c||!expected)return false;
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-    if(ps)return false;
+    if(ps.Get()!=expectedPixel)return false;
+    if(ps){
+        ComPtr<ID3D11BlendState> blend;FLOAT factors[4]{};UINT mask{};
+        c->OMGetBlendState(blend.GetAddressOf(),factors,&mask);
+        if(!(mask&1))return false;
+        if(blend){D3D11_BLEND_DESC b{};blend->GetDesc(&b);if(b.AlphaToCoverageEnable)return false;}
+    }
     ComPtr<ID3D11DepthStencilView> depth;
     ID3D11RenderTargetView* rt[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
     c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,rt,depth.GetAddressOf());

@@ -201,6 +201,30 @@ float4 ps(float4 p:SV_Position):SV_Target {
     assert(depthApply(true)==S_OK);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
     assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+    // A real coverage-only PS with clip() and user varying; no color/depth
+    // export. Preserve its original b0 even when the VS scratch differs.
+    const char* coverage=R"(
+cbuffer Camera:register(b0){column_major float4x4 M:packoffset(c44);float2 Offset:packoffset(c53);};
+struct V{float4 p:SV_Position;float a:TEXCOORD0;};
+V cv(uint i:SV_VertexID){V o;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.5625:.5625,-1,1),M);o.a=.25;return o;}
+void cp(float a:TEXCOORD0){clip(a-Offset.x);}
+void screen(float4 p:SV_Position){clip(p.x-Offset.x);}
+)";
+    ComPtr<ID3DBlob> cvb,cpb,screenb;ComPtr<ID3D11VertexShader> cv;ComPtr<ID3D11PixelShader> cp;
+    assert(SUCCEEDED(D3DCompile(coverage,std::strlen(coverage),nullptr,nullptr,nullptr,"cv","vs_5_0",0,0,cvb.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(D3DCompile(coverage,std::strlen(coverage),nullptr,nullptr,nullptr,"cp","ps_5_0",0,0,cpb.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(D3DCompile(coverage,std::strlen(coverage),nullptr,nullptr,nullptr,"screen","ps_5_0",0,0,screenb.GetAddressOf(),nullptr)));
+    assert(fc4native::reflectCoverageOnlyPixel(cpb->GetBufferPointer(),cpb->GetBufferSize()));
+    assert(!fc4native::reflectCoverageOnlyPixel(screenb->GetBufferPointer(),screenb->GetBufferSize()));
+    assert(!fc4native::reflectCoverageOnlyPixel(pcode->GetBufferPointer(),pcode->GetBufferSize()));
+    assert(SUCCEEDED(d->CreateVertexShader(cvb->GetBufferPointer(),cvb->GetBufferSize(),nullptr,cv.GetAddressOf())));
+    assert(SUCCEEDED(d->CreatePixelShader(cpb->GetBufferPointer(),cpb->GetBufferSize(),nullptr,cp.GetAddressOf())));
+    c->VSSetShader(cv.Get(),nullptr,0);c->PSSetShader(cp.Get(),nullptr,0);
+    struct CoverageCheck{ID3D11DeviceContext* c;ID3D11Buffer* b;bool issued;};CoverageCheck check{c,cb.Get(),false};
+    auto coverageDraw=[](void* p) noexcept {auto& q=*static_cast<CoverageCheck*>(p);ComPtr<ID3D11Buffer> v,b;q.c->VSGetConstantBuffers(0,1,v.GetAddressOf());q.c->PSGetConstantBuffers(0,1,b.GetAddressOf());assert(v&&v.Get()!=q.b&&b.Get()==q.b);q.c->Draw(3,0);q.issued=true;};
+    assert(linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),cp.Get(),dsv.Get(),w,h,{.375f,0},true,coverageDraw,&check,true,true)==S_OK&&check.issued);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+    c->VSSetShader(vs.Get(),nullptr,0);
     c->OMSetDepthStencilState(depthState.Get(),0);c->OMSetRenderTargets(1,&out,dsv.Get());c->PSSetShader(ps.Get(),nullptr,0);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     // Two live buffer generations may be drawn in reverse upload order.

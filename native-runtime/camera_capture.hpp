@@ -68,7 +68,7 @@ public:
     // previous-motion varying and other outputs; 0 refused.
     // Does not attest affine raster math or complete shader field use.
     unsigned geometryCandidate(ID3D11DeviceContext*,char (&sha)[65]) noexcept;
-    unsigned geometryCandidateForShader(ID3D11VertexShader*,char (&sha)[65]) noexcept;
+    unsigned geometryCandidateForShader(ID3D11VertexShader*,char (&sha)[65],bool* stableVaryings=nullptr) noexcept;
     HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0,bool nativeExtent=false,UINT sampleStride=1,bool compareUploads=false) noexcept;
     // Map/Unmap callbacks must bracket the original API calls; non-owner
     // access invalidates a matching watch. Nothing uses this data for rendering.

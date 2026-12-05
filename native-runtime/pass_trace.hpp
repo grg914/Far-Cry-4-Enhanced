@@ -46,6 +46,30 @@ inline ViewportIndexOutput reflectViewportIndexOutput(const void* bytes,SIZE_T s
     if(positionOnly)*positionOnly=onlyPosition&&!found;
     return found?ViewportIndexOutput::present:ViewportIndexOutput::absent;
 }
+// A depth coverage PS may discard fragments but cannot export color,
+// depth, coverage or UAV side effects. Reject system inputs (screen-space
+// dithering, sample masks, front face, etc.), unknown reflection and dynamic
+// interfaces. Read-only textures/samplers/CBs retain original bindings.
+inline bool reflectCoverageOnlyPixel(const void* bytes,SIZE_T size) noexcept {
+    if(!bytes||size<32||size>1024*1024)return false;
+    Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;
+    if(FAILED(D3DReflect(bytes,size,IID_PPV_ARGS(ref.GetAddressOf()))))return false;
+    D3D11_SHADER_DESC d{};
+    if(FAILED(ref->GetDesc(&d))||D3D11_SHVER_GET_TYPE(d.Version)!=D3D11_SHVER_PIXEL_SHADER||
+       d.OutputParameters||d.InputParameters>32||d.BoundResources>128||ref->GetNumInterfaceSlots()||ref->IsSampleFrequencyShader())return false;
+    for(UINT i=0;i<d.InputParameters;++i){
+        D3D11_SIGNATURE_PARAMETER_DESC s{};
+        if(FAILED(ref->GetInputParameterDesc(i,&s))||!s.SemanticName||s.SystemValueType!=D3D_NAME_UNDEFINED)return false;
+        std::string_view n(s.SemanticName);
+        if(n.size()>=3&&(n[0]=='s'||n[0]=='S')&&(n[1]=='v'||n[1]=='V')&&n[2]=='_')return false;
+    }
+    for(UINT i=0;i<d.BoundResources;++i){
+        D3D11_SHADER_INPUT_BIND_DESC b{};
+        if(FAILED(ref->GetResourceBindingDesc(i,&b))||
+           (b.Type!=D3D_SIT_CBUFFER&&b.Type!=D3D_SIT_TEXTURE&&b.Type!=D3D_SIT_SAMPLER))return false;
+    }
+    return true;
+}
 inline constexpr std::string_view nativeComposeVertex="39b88963fec388a430c27a5b55b44540be40b1ce9226d951912d0bd2bbf32172";
 class VertexIdentityRegistry {
 public:

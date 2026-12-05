@@ -202,8 +202,9 @@ struct FC4NativeGeometryDraw {
     // Bound VS identity reflected with no viewport-array-index output.
     // Only usable while HS/DS/GS are absent; rebuild all private DLLs together.
     BOOL viewportZeroVerified{};
-    // Private trial only: exact reflected position-only VS and actual
-    // null-PS depth-only state. No motion producer is implied.
+    // Private trial only: exact reflected position-only VS/null PS or
+    // stable VS varyings with a reflected coverage-only PS. Actual depth-only
+    // raster state required; original PS constants remain bound. No motion producer.
     BOOL depthOnlyVerified{};
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;

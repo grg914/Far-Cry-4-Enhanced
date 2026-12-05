@@ -150,7 +150,8 @@ unsigned CameraCapture::geometryCandidate(ID3D11DeviceContext* c,char (&sha)[65]
     ComPtr<ID3D11VertexShader> shader;c->VSGetShader(shader.GetAddressOf(),nullptr,nullptr);
     return geometryCandidateForShader(shader.Get(),sha);
 }
-unsigned CameraCapture::geometryCandidateForShader(ID3D11VertexShader* shader,char (&sha)[65]) noexcept {
+unsigned CameraCapture::geometryCandidateForShader(ID3D11VertexShader* shader,char (&sha)[65],bool* stableVaryings) noexcept {
+    if(stableVaryings)*stableVaryings=false;
     std::memset(sha,0,sizeof(sha));
     if(!shader)return 0;
     std::lock_guard<std::mutex> lock(mutex_);
@@ -164,6 +165,8 @@ unsigned CameraCapture::geometryCandidateForShader(ID3D11VertexShader* shader,ch
            !p.available||(p.cb0Rows&rotRows)!=rotRows||(p.cb0Rows&~allowed))return 0;
         const bool exact=std::string_view(e.digest.data(),64)=="79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586"&&p.cb0Rows==allowed;
         std::memcpy(sha,e.digest.data(),65);
+        constexpr auto patchedRows=(std::uint64_t(15)<<44)|(std::uint64_t(1)<<53);
+        if(stableVaryings)*stableVaryings=(p.otherOutputRows&patchedRows)==0;
         return exact?1u:(l.motionVaryingCandidate?3u:2u);
     }
     return 0;
