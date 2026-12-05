@@ -223,10 +223,16 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
         return d.Width==width&&d.Height==height&&d.ArraySize==1&&d.MipLevels==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality;
     };
     if(!full(depth.Get()))return {};
+    // A bound attachment is not necessarily writable. In particular a
+    // masked MRT4 must not be mistaken for a motion producer. Preserve the
+    // conservative format/extent checks for every actually bound target.
+    ComPtr<ID3D11BlendState> blend;UINT sampleMask{};c->OMGetBlendState(blend.GetAddressOf(),nullptr,&sampleMask);
+    D3D11_BLEND_DESC blendDesc{};if(blend)blend->GetDesc(&blendDesc);
     ViewportPassState result{};
     for(UINT i=0;i<rt.size();++i)if(rt[i]){
         D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
         if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||v.Texture2D.MipSlice||!full(rt[i].Get()))return {};
+        if(blend&&!blendDesc.RenderTarget[blendDesc.IndependentBlendEnable?i:0].RenderTargetWriteMask)continue;
         ++result.colorCount;
         if(i==4){
             result.motion=motionTargetIdentity(c,rt[i].Get(),width,height);
@@ -241,10 +247,14 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
         return face.StencilFailOp==D3D11_STENCIL_OP_KEEP&&face.StencilDepthFailOp==D3D11_STENCIL_OP_KEEP&&face.StencilPassOp==D3D11_STENCIL_OP_KEEP;
     };
     result.stencilWrites=ds.StencilEnable&&ds.StencilWriteMask&&!(dv.Flags&D3D11_DSV_READ_ONLY_STENCIL)&&!(keeps(ds.FrontFace)&&keeps(ds.BackFace));
+    // A depth-tested draw with no writable color/depth/stencil has no
+    // scene output to jitter (for example an occlusion query draw).
+    // Keep it native; do not reject the whole frame for an absent writer.
+    if(!result.colorCount&&!result.depthWrites&&!result.stencilWrites){result.role=ViewportPassRole::nativeOverlay;return result;}
+    if(!(sampleMask&1u))return {}; // do not infer coverage from a masked sample
     if(ds.DepthEnable&&ds.DepthFunc==D3D11_COMPARISON_NEVER)return {};
     const bool depthTest=ds.DepthEnable&&ds.DepthFunc!=D3D11_COMPARISON_ALWAYS;
     if(result.depthWrites||depthTest){
-        if(!result.colorCount&&!result.depthWrites&&!result.stencilWrites)return {};
         result.role=ViewportPassRole::scene;return result;
     }
     // A pass that cannot change depth/stencil, is not depth-tested and

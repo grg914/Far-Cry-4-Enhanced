@@ -273,6 +273,11 @@ int main(){
     if(classified.role!=Role::scene||classified.motion.Get()!=expectedMotion.Get()||classified.lateColorOnly())return 91;
     ctx->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
     if(pass().role!=Role::ambiguous)return 92;
+    auto maskDesc=blendDesc;maskDesc.RenderTarget[4].RenderTargetWriteMask=0;
+    ComPtr<ID3D11BlendState> maskedMrt;
+    if(FAILED(device->CreateBlendState(&maskDesc,maskedMrt.GetAddressOf())))return 107;
+    ctx->OMSetBlendState(maskedMrt.Get(),nullptr,0xffffffffu);
+    if(!pass().lateColorOnly()||pass().motion||pass().colorCount!=1)return 108;
     ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
     // Wrong format in a distinct MRT4 must not pass.
     ComPtr<ID3D11RenderTargetView> wrongMotion;
@@ -280,6 +285,8 @@ int main(){
     gbuffer[4]=wrongMotion.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
     if(pass().role!=Role::ambiguous)return 94;
     ctx->OMSetRenderTargets(0,nullptr,stencilView.Get());
+    ctx->OMSetDepthStencilState(testedState.Get(),0);
+    if(pass().role!=Role::nativeOverlay||pass().depthWrites||pass().stencilWrites||pass().colorCount)return 109;
     ctx->OMSetDepthStencilState(writeState.Get(),0);
     if(pass().role!=Role::scene||!pass().depthWrites||pass().colorCount)return 95;
     ctx->OMSetDepthStencilState(stencilState.Get(),0);
