@@ -482,6 +482,8 @@ def integration_coverage(result):
         "fp16_writer_observed":any(s.get("role")=="native_fp16_writer_candidate" for s in color.get("observations",[])),
         "fp16_writer_compose_join":any(s.get("producer_sha256")=="d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c" and s.get("compose_input_slot")==0 for s in color.get("compose_input_binding_leads",[])),
         "publication_binding_path":bool(trace.get("publication_binding_paths")),
+        "native_mrt_output_policy_observed":any("output_policy" in (s.get("raster") or {}) for s in trace.get("producer_raster_states",[])),
+        "native_mrt_full_write_candidate":any((s.get("raster") or {}).get("output_policy",{}).get("native_mrt_full_write_candidate") is True for s in trace.get("producer_raster_states",[])),
         "selected_chain_present_lead":present.get("status")=="consistent_selected_chain_binding" if isinstance(present,dict) else False,
         "instrumented_present_timing":timings.get("sample_count",0)>0,
     }

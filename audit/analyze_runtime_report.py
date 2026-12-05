@@ -486,7 +486,7 @@ def _publication_raster_state(event,producer):
                and event.get("backbuffer_rtv_mask")==1)
     if not producer and isinstance(r,dict) and set(r)&stage_fields:
         fields|=stage_fields
-    if event.get("stage")!="pixel" or not valid or not isinstance(r,dict) or set(r)-{"vertex_sha256","vertex_viewport_index_output"}!=fields:
+    if event.get("stage")!="pixel" or not valid or not isinstance(r,dict) or set(r)-{"vertex_sha256","vertex_viewport_index_output","output_policy"}!=fields:
         raise ValueError("invalid "+key+" provenance")
     vertex=r.get("vertex_sha256")
     if vertex is not None and (not isinstance(vertex,str) or not DIGEST.fullmatch(vertex)):
@@ -521,6 +521,27 @@ def _publication_raster_state(event,producer):
     if index_output is not None and (type(index_output) is not bool or vertex is None):
         raise ValueError("invalid vertex viewport output signature")
     result["vertex_viewport_index_output"]=index_output
+    if "output_policy" in r:
+        p=r["output_policy"]
+        if (not isinstance(p,list) or len(p)!=9 or not all(uint(v) for v in p) or
+                any(p[i]>1 for i in (1,2,8)) or p[3]>3 or p[4]>3 or
+                p[5]>15 or p[6]>15 or p[7] not in (2,3) or
+                (not p[2] and (p[3] not in (0,3) or p[4] not in (0,3) or p[5]!=p[6]))):
+            raise ValueError("invalid publication output policy")
+        targets=[v for v in event.get("outputs",[]) if v[0] in (0,1)]
+        primary=next((v for v in targets if v[0]==0),None)
+        secondary=next((v for v in targets if v[0]==1),None)
+        samples=primary[4] if primary else None
+        expected_pair=bool(producer and primary and secondary and samples in (1,2)
+            and primary[2:5]==secondary[2:5] and primary[5]==87 and secondary[5]==61)
+        result["output_policy"]={"sample_mask":p[0],"alpha_to_coverage":bool(p[1]),
+            "independent_blend":bool(p[2]),"blend_mask":p[3],"logic_mask":p[4],
+            "write_masks":p[5:7],"fill_mode":p[7],"predicated":bool(p[8]),
+            "native_mrt_full_write_candidate":bool(expected_pair and
+                (p[0]&((1<<samples)-1))==((1<<samples)-1) and
+                not (p[1] or p[3] or p[4] or p[8]) and p[5]==15 and p[6]&1 and
+                p[7]==3 and not r["scissor_enabled"] and not r.get("depth_bound",True)),
+            "actual_coverage_verified":False,"activation_allowed":False}
     # A default-routing lead, not actual coverage or proof of a safe draw.
     result["viewport0_default_candidate"]=bool(decoded and vertex and index_output is False
         and all(result.get(k) is False for k in ("geometry_shader_bound","hull_shader_bound","domain_shader_bound")))

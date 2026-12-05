@@ -57,6 +57,26 @@ class ProducerRasterTests(unittest.TestCase):
         with self.assertRaises(ValueError):producer_raster_state({**e,"producer_raster_state":{**state,"depth_bound":1}})
         del e["producer_raster_state"];self.assertIsNone(producer_raster_state(e))
 
+    def test_output_policy(self):
+        e=fixture();e.update(sha256=FRAME_ROUTE_SHADERS["compose"],backbuffer_rtv_mask=0,
+            outputs=[[0,5,3840,2160,2,87],[1,6,3840,2160,2,61]])
+        state=e.pop("final_blit_state")
+        state.update(hull_shader_bound=False,domain_shader_bound=False,depth_bound=False,scissor_enabled=False)
+        e["producer_raster_state"]=state
+        self.assertNotIn("output_policy",producer_raster_state(e))
+        state["output_policy"]=[3,0,1,0,0,15,1,3,0]
+        result=producer_raster_state(e)["output_policy"]
+        self.assertTrue(result["native_mrt_full_write_candidate"])
+        self.assertFalse(result["actual_coverage_verified"])
+        for i,value in ((0,1),(1,1),(3,1),(4,2),(5,7),(6,0),(7,2),(8,1)):
+            q=state["output_policy"];old=q[i];q[i]=value
+            self.assertFalse(producer_raster_state(e)["output_policy"]["native_mrt_full_write_candidate"])
+            q[i]=old
+        for i,value in ((0,True),(1,2),(3,4),(5,16),(7,0)):
+            q=state["output_policy"];old=q[i];q[i]=value
+            with self.assertRaises(ValueError):producer_raster_state(e)
+            q[i]=old
+
 class PublicationDrawTests(unittest.TestCase):
     def test_signature_and_draw_are_optional(self):
         e=fixture();r=e["final_blit_state"]

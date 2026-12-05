@@ -26,3 +26,8 @@ Le nouveau --integration-bundle de diagnostic_session.py implique guided + publi
 2. Préparer les collecteurs manquants ou documenter précisément une preuve non accessible avant implémentation. Respecter les conflits de modes et rollback.
 3. Donner une commande unique, avec étapes guidées et archive unique ; les observations manquantes doivent être signalées honnêtement, pas considérées comme réussies.
 4. Après collecte, exploiter hors ligne sans nouvelles demandes de diagnostic intermédiaires ; si une preuve ne peut exister avant implémentation (effet SDK réel, menu, stabilité finale), distinguer la validation finale de la collecte. Aucune garantie de réussite universelle en une seule exécution.
+
+
+## Native MRT output policy observation
+
+2026-12-05 — CI320 run 47460397215 completed 5/5 on 6604ae5. Single campaign: existing publication trace had viewport/sampler/topology but lacked native MRT output policy used by real backend gates. Record sample mask, alpha-to-coverage, independent blend, effective RT0/RT1 blend and logic enables/write masks, fill mode and predication only on already bounded compose/final-blit snapshots. Default-state semantics explicit, no game changes, no resource copy. Parser validates optional nine-word policy and computes conservative native BGRA8/R8 1x/2x full-write candidate; not coverage, actual execution, full backend gate or activation proof. WARP actual bound default/partial independent blend metadata test and Python old/new/malformed tests. Bundle adds observed/full-write candidate coverage rows. New CI pending. Remaining single-campaign work: compatible mode orchestration, real menu/engine interfaces, effective camera/sampler/geometry/exposure/ownership. Do not request user capture yet.

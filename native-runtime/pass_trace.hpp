@@ -9,6 +9,7 @@
 #include <utility>
 #include <d3dcompiler.h>
 #include <d3d11shader.h>
+#include <d3d11_1.h>
 #include <wrl/client.h>
 namespace fc4native {
 // Diagnostic-only, same-segment canonical COM identity. Never exports pointers,
@@ -79,6 +80,9 @@ public:
         std::array<char,65> vertexSha{};
         ViewportIndexOutput vertexViewportIndex{};
         UINT topology{},viewportCount{},scissorCount{},filter{},addressU{},addressV{},addressW{};
+        // Sample mask, alpha-to-coverage, independent blend, effective
+        // blend/logic masks (RT0/RT1), write masks RT0/RT1, fill, predicate.
+        std::array<UINT,9> outputPolicy{};
         std::array<std::array<UINT,6>,16> viewports{};
         std::array<D3D11_RECT,16> scissors{};
     };
@@ -250,7 +254,28 @@ public:
                         std::memcpy(r.viewports[i].data(),values,sizeof(values));
                     }
                     Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster;c->RSGetState(raster.GetAddressOf());
-                    if(raster){D3D11_RASTERIZER_DESC desc{};raster->GetDesc(&desc);r.scissorEnabled=desc.ScissorEnable!=FALSE;}
+                    auto& p=r.outputPolicy;
+                    p[7]=D3D11_FILL_SOLID;
+                    if(raster){D3D11_RASTERIZER_DESC desc{};raster->GetDesc(&desc);r.scissorEnabled=desc.ScissorEnable!=FALSE;p[7]=desc.FillMode;}
+                    Microsoft::WRL::ComPtr<ID3D11BlendState> blend;FLOAT factors[4]{};
+                    c->OMGetBlendState(blend.GetAddressOf(),factors,&p[0]);
+                    p[5]=p[6]=D3D11_COLOR_WRITE_ENABLE_ALL;
+                    if(blend){
+                        D3D11_BLEND_DESC bd{};blend->GetDesc(&bd);
+                        p[1]=!!bd.AlphaToCoverageEnable;p[2]=!!bd.IndependentBlendEnable;
+                        for(UINT i=0;i<2;++i){
+                            const auto& rt=bd.RenderTarget[p[2]?i:0];
+                            if(rt.BlendEnable)p[3]|=1u<<i;
+                            p[5+i]=rt.RenderTargetWriteMask;
+                        }
+                        Microsoft::WRL::ComPtr<ID3D11BlendState1> blend1;
+                        if(SUCCEEDED(blend.As(&blend1))){
+                            D3D11_BLEND_DESC1 bd1{};blend1->GetDesc1(&bd1);
+                            for(UINT i=0;i<2;++i)if(bd1.RenderTarget[bd1.IndependentBlendEnable?i:0].LogicOpEnable)p[4]|=1u<<i;
+                        }
+                    }
+                    Microsoft::WRL::ComPtr<ID3D11Predicate> predicate;BOOL predicateValue=FALSE;
+                    c->GetPredication(predicate.GetAddressOf(),&predicateValue);p[8]=predicate?1u:0u;
                     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler;c->PSGetSamplers(0,1,sampler.GetAddressOf());
                     if(sampler){D3D11_SAMPLER_DESC desc{};sampler->GetDesc(&desc);r.samplerBound=true;r.filter=desc.Filter;r.addressU=desc.AddressU;r.addressV=desc.AddressV;r.addressW=desc.AddressW;}
                     D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);r.topology=topology;
@@ -361,7 +386,9 @@ public:
                 s+=",\"vertex_viewport_index_output\":";
                 s+=r.vertexViewportIndex==ViewportIndexOutput::unknown?"null":
                     (r.vertexViewportIndex==ViewportIndexOutput::present?"true":"false");
-                s+='}';
+                s+=",\"output_policy\":[";
+                for(unsigned k=0;k<r.outputPolicy.size();++k){if(k)s+=',';s+=std::to_string(r.outputPolicy[k]);}
+                s+="]}";
             }
             s+='}';
         }s+="],\"layouts\":[";

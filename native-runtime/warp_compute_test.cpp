@@ -162,6 +162,36 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     sceneLead.boundary();
     if(!sceneLead.preComposeLead(writer.data()))return 52;
     if(sceneLead.preComposeLead(novel.data()))return 53;
+    // Read actual OM state on the exact compose metadata route, no shader
+    // execution or assertion that the fixture is a real Dunia draw.
+    c->ClearState();
+    D3D11_TEXTURE2D_DESC targetDesc{};targetDesc.Width=targetDesc.Height=4;
+    targetDesc.MipLevels=targetDesc.ArraySize=targetDesc.SampleDesc.Count=1;
+    targetDesc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;targetDesc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> target;ComPtr<ID3D11RenderTargetView> targetView;
+    if(FAILED(d->CreateTexture2D(&targetDesc,nullptr,target.GetAddressOf()))||
+       FAILED(d->CreateRenderTargetView(target.Get(),nullptr,targetView.GetAddressOf())))return 54;
+    auto* targetRaw=targetView.Get();c->OMSetRenderTargets(1,&targetRaw,nullptr);
+    std::array<char,65> compose{};
+    std::memcpy(compose.data(),"130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",65);
+    sceneLead.capture(c,compose,201,false,true);
+    const std::array<UINT,9> expectedDefault{0xffffffffu,0,0,0,0,15,15,3,0};
+    if(sceneLead.count()!=2||!sceneLead.event(1).raster.present||
+       sceneLead.event(1).raster.outputPolicy!=expectedDefault)return 55;
+    D3D11_BLEND_DESC blendDesc{};blendDesc.IndependentBlendEnable=TRUE;
+    for(auto& rt:blendDesc.RenderTarget){
+        rt.SrcBlend=rt.SrcBlendAlpha=D3D11_BLEND_ONE;
+        rt.DestBlend=rt.DestBlendAlpha=D3D11_BLEND_ZERO;
+        rt.BlendOp=rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;rt.RenderTargetWriteMask=15;
+    }
+    blendDesc.RenderTarget[0].BlendEnable=TRUE;blendDesc.RenderTarget[1].RenderTargetWriteMask=0;
+    ComPtr<ID3D11BlendState> blendState;
+    if(FAILED(d->CreateBlendState(&blendDesc,blendState.GetAddressOf())))return 56;
+    c->OMSetBlendState(blendState.Get(),nullptr,1);
+    sceneLead.capture(c,compose,202,false,true);
+    const std::array<UINT,9> expectedPartial{1,0,1,1,0,15,0,3,0};
+    if(sceneLead.count()!=3||sceneLead.event(2).raster.outputPolicy!=expectedPartial)return 57;
+    c->ClearState();
     return 0;
 }
 int main(){
