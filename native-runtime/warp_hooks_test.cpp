@@ -216,6 +216,29 @@ int main(){
     if(writers.recordOutputUavs(ctx.Get(),device->GetFeatureLevel(),128,72)||
        writers.read(uavTexture.Get(),7,15,found))return 60;
     writers.reset();
+    // Default D3D11CreateDevice negotiates at most FL11_0. Explicitly
+    // exercise extended OM UAV retrieval on a separate WARP 11_1 context.
+    // A high-slot binding must be observed and invalidate its writer.
+    // Do not silently skip this contract on the supported Windows CI.
+    {
+        constexpr D3D_FEATURE_LEVEL requested=D3D_FEATURE_LEVEL_11_1;
+        ComPtr<ID3D11Device> extendedDevice;ComPtr<ID3D11DeviceContext> extendedContext;
+        D3D_FEATURE_LEVEL actual{};
+        if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,&requested,1,D3D11_SDK_VERSION,
+            extendedDevice.GetAddressOf(),&actual,extendedContext.GetAddressOf()))||actual!=requested)return 214;
+        ComPtr<ID3D11Texture2D> extendedTexture;ComPtr<ID3D11UnorderedAccessView> extendedUav;
+        if(FAILED(extendedDevice->CreateTexture2D(&uavDesc,nullptr,extendedTexture.GetAddressOf()))||
+           FAILED(extendedDevice->CreateUnorderedAccessView(extendedTexture.Get(),nullptr,extendedUav.GetAddressOf())))return 215;
+        fc4native::NativeSceneWriterLedger extendedWriters;
+        extendedWriters.record(extendedTexture.Get(),128,72,&lead);
+        if(!extendedWriters.read(extendedTexture.Get(),7,15,found))return 216;
+        auto* high=extendedUav.Get();
+        extendedContext->OMSetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,63,1,&high,nullptr);
+        if(!extendedWriters.recordOutputUavs(extendedContext.Get(),actual,128,72)||
+           extendedWriters.read(extendedTexture.Get(),7,15,found))return 217;
+        extendedContext->ClearState();
+        if(extendedWriters.recordOutputUavs(extendedContext.Get(),actual,128,72))return 218;
+    }
     // Exercise real MRT4 binding with synthetic digest inputs only.
     FC4NativeGeometryDraw candidate{};
     candidate.context=ctx.Get();candidate.width=128;candidate.height=72;
@@ -558,7 +581,7 @@ int main(){
     if(FAILED(device->CreateRenderTargetView(alternate.Get(),nullptr,ordinaryMrt4.GetAddressOf())))return 93;
     gbuffer[4]=ordinaryMrt4.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
     classified=pass();
-    if(classified.role!=Role::scene||classified.motion||classified.colorCount!=2||classified.lateColorOnly())return 94;
+    if(classified.role!=Role::scene||classified.motion||classified.colorCount!=2||classified.lateColorOnly()||!classified.lateNativeColorOnly())return 94;
     // The same typeless family, even with a different view encoding,
     // is NOT an ordinary MRT4: it could be the motion allocation.
     auto familyDesc=motionDesc;familyDesc.Format=DXGI_FORMAT_R16G16_TYPELESS;
@@ -575,7 +598,7 @@ int main(){
     auto* alternateMotion=motionView.Get();
     ctx->OMSetRenderTargets(1,&alternateMotion,stencilView.Get());
     classified=pass();
-    if(classified.role!=Role::scene||classified.motion||!classified.otherMotionFamily||classified.lateColorOnly())return 193;
+    if(classified.role!=Role::scene||classified.motion||!classified.otherMotionFamily||classified.lateColorOnly()||classified.lateNativeColorOnly())return 193;
     ctx->OMSetDepthStencilState(readState.Get(),0);
     if(pass().role!=Role::ambiguous)return 194;
     ctx->OMSetRenderTargets(0,nullptr,stencilView.Get());

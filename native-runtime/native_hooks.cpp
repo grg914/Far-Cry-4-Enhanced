@@ -1421,7 +1421,16 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
         return false;
     }
     const bool late=geometryFrame.ready();
-    if(late){if(!pass.lateColorOnly()||!geometryFrame.canViewportLate(depth))return miss();}
+    if(late){
+        // Multiple ordinary color outputs cannot alias the sealed typed
+        // depth/motion inputs. During zero-shift preflight only, preserve
+        // those native inputs, but do not qualify coverage or arm jitter.
+        if(nativePreflight&&pass.lateNativeColorOnly()&&!pass.lateColorOnly()&&geometryFrame.canViewportLate(depth)){
+            geometryFrame.viewportLatePreflightRefused(depth,S_FALSE,true);
+            return false;
+        }
+        if(!pass.lateColorOnly()||!geometryFrame.canViewportLate(depth))return miss();
+    }
     else if(!geometryFrame.canAttempt(depth)||!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return miss();
     if(!nativePreflight&&!late&&elements&&instances)observeSharedCamera(c);
     FC4NativeGeometryDraw info{};info.context=c;info.depth=depth;info.width=geometryWidth;info.height=geometryHeight;

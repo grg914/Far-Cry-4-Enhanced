@@ -305,8 +305,11 @@ struct ViewportPassState {
     bool depthWrites{},stencilWrites{},otherMotionFamily{};
     UINT colorCount{};
     Microsoft::WRL::ComPtr<IUnknown> motion;
+    bool lateNativeColorOnly() const noexcept {
+        return role==ViewportPassRole::scene&&!depthWrites&&!stencilWrites&&!motion&&!otherMotionFamily&&colorCount>0;
+    }
     bool lateColorOnly() const noexcept {
-        return role==ViewportPassRole::scene&&!depthWrites&&!stencilWrites&&!motion&&!otherMotionFamily&&colorCount==1;
+        return lateNativeColorOnly()&&colorCount==1;
     }
 };
 inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,UINT width,UINT height,
