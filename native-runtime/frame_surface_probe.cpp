@@ -155,7 +155,7 @@ void FrameSurfaceProbe::captureGeometrySampling() noexcept {
         ComPtr<ID3D11Texture2D> tex;if(!resource||FAILED(resource.As(&tex)))continue;
         D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
         s.textureMask|=1u<<i;
-        s.textures[i]={d.Width,d.Height,d.MipLevels,vd.Format,vd.Texture2D.MostDetailedMip,vd.Texture2D.MipLevels};
+        s.textures[i]={d.Width,d.Height,d.MipLevels,static_cast<UINT>(vd.Format),vd.Texture2D.MostDetailedMip,vd.Texture2D.MipLevels};
     }
 }
 bool FrameSurfaceProbe::copyGeometryConstants() noexcept {
