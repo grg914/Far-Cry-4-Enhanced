@@ -107,7 +107,12 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
         p.optimal.renderWidthMin=minw;p.optimal.renderHeightMin=minh;
         p.optimal.renderWidthMax=maxw;p.optimal.renderHeightMax=maxh;
         if(!ok(NVSDK_NGX_D3D11_AllocateParameters(&p.params))||!p.params)return reject(E_FAIL);
-        NVSDK_NGX_Parameter_SetUI(p.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,NVSDK_NGX_DLSS_Hint_Render_Preset_K);
+        // Owner-selected DLSS 4.5 second-generation Transformer. Request
+        // M explicitly rather than the SDK recommended K for native DLAA.
+        // Quality hint is set for the same policy; SR creation is not enabled.
+        // These are requests, not proof of the model selected by the driver.
+        NVSDK_NGX_Parameter_SetUI(p.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,NVSDK_NGX_DLSS_Hint_Render_Preset_M);
+        NVSDK_NGX_Parameter_SetUI(p.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,NVSDK_NGX_DLSS_Hint_Render_Preset_M);
         NVSDK_NGX_DLSS_Create_Params create{};
         create.Feature.InWidth=create.Feature.InTargetWidth=w;
         create.Feature.InHeight=create.Feature.InTargetHeight=h;
