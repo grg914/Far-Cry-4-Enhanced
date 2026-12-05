@@ -1362,7 +1362,14 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     }
     auto pass=fc4native::viewportPassState(c,depth,geometryWidth,geometryHeight);
     if(pass.role==fc4native::ViewportPassRole::nativeOverlay){trialHit(TS::non_camera_exempt);return false;}
-    if(pass.role!=fc4native::ViewportPassRole::scene){trialHit(TS::binding_rejected);return miss();}
+    if(pass.role!=fc4native::ViewportPassRole::scene){
+        trialHit(TS::binding_rejected);
+        // On an unarmed private interval no draw has been shifted. Continue
+        // validating native inputs independently; never count this draw as
+        // covered and never arm jitter from this interval.
+        geometryFrame.viewportClassificationMiss(depth,publicationActivationSink&&!geometryWarmup.armed());
+        return false;
+    }
     const bool late=geometryFrame.ready();
     if(late){if(!pass.lateColorOnly()||!geometryFrame.canViewportLate(depth))return miss();}
     else if(!geometryFrame.canAttempt(depth)||!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return miss();
@@ -1739,8 +1746,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
     };
     if(!independent&&!alternate&&!selectedTest)expireInputs();
-    const bool coveredBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&geometryFrame.ready();
-    const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&geometryFrame.rejected();
+    const bool coveredBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&geometryFrame.coverageReady();
+    const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&(geometryFrame.rejected()||geometryFrame.coverageMiss());
     const auto hr=origPresent(chain,interval,flags);
     const bool preserveTest=fc4native::privateSelectedTestPreserves(selectedTest,hr,
         !contextConflict.load()&&!privateResizeGuard.suspended()&&chain==captureChain());

@@ -539,15 +539,15 @@ class NativeGeometryFrame {
         for(const auto& entry:uncovered_)if(entry.Get()==id)return true;
         return false;
     }
-    bool begun_{},rejected_{},sealed_{},unjittered_{},viewport_{},viewportClosed_{};
+    bool begun_{},rejected_{},sealed_{},unjittered_{},viewport_{},viewportClosed_{},viewportCoverageMiss_{};
     float jitter_[2]{};
 public:
-    void reset() noexcept {depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=false;jitter_[0]=jitter_[1]=0;}
+    void reset() noexcept {depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=false;jitter_[0]=jitter_[1]=0;}
     void reject() noexcept {rejected_=true;}
     bool begin(const FC4NativeCombinedGeometry& c,UINT64 interval,UINT w,UINT h) noexcept {
         if(rejected_||sealed_)return false;
         if(begun_){if(unjittered_!=(c.unjitteredEvaluationOnly==TRUE)||viewport_!=(c.viewportTrial==TRUE))reject();return !rejected_;}
-        if(c.viewportTrial&&c.unjitteredEvaluationOnly){reject();return false;}
+        if((c.viewportTrial&&c.unjitteredEvaluationOnly)||(viewportCoverageMiss_&&!c.viewportTrial)){reject();return false;}
         if(!c.begin||!interval||!w||!h||c.begin(c.draw.user,interval,w,h,jitter_)!=S_OK||
            !std::isfinite(jitter_[0])||!std::isfinite(jitter_[1])||
            std::abs(jitter_[0])>.5f||std::abs(jitter_[1])>.5f){reject();return false;}
@@ -555,6 +555,16 @@ public:
         if(unjittered_&&(jitter_[0]!=0.f||jitter_[1]!=0.f)){reject();return false;}
         begun_=true;return true;
     }
+    // A classification miss during an entirely native, nonpublishing
+    // viewport preflight is a coverage failure, NOT a failed input join.
+    // Keep the miss sticky through Present, even if isolated NGX succeeds.
+    // Once sealed, or on a jittered/nonviewport path, preserve hard refusal.
+    void viewportClassificationMiss(ID3D11DepthStencilView* view,bool nativePreflight) noexcept {
+        if(nativePreflight&&!sealed_&&(!begun_||viewport_)){viewportCoverageMiss_=true;return;}
+        uncovered(view);
+    }
+    bool coverageMiss()const noexcept{return viewportCoverageMiss_;}
+    bool coverageReady()const noexcept{return ready()&&!viewportCoverageMiss_;}
     void uncovered(ID3D11DepthStencilView* view) noexcept {
         if(rejected_)return;
         Microsoft::WRL::ComPtr<ID3D11Resource> r;

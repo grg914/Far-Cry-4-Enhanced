@@ -76,6 +76,23 @@ int main(){
     automatic.presentViewport(true,true,false);if(!automatic.armed())return 104;
     automatic.presentViewport(true,false,true);if(!automatic.armed())return 105;
     automatic.presentViewport(true,false,false);if(automatic.armed())return 106;
+    // A native preflight classification miss no longer prevents isolated
+    // input evaluation. It must NEVER authorize jitter at the next Present.
+    frame.reset();frame.viewportClassificationMiss(view.Get(),true);
+    if(!frame.coverageMiss()||frame.rejected()||!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get()))return 126;
+    frame.submitted(true,true);frame.submitted(true,true);
+    frame.viewportClassificationMiss(view.Get(),true);
+    if(!frame.seal(viewportCombined,7,depth.Get())||!frame.ready()||frame.coverageReady())return 127;
+    automatic.reset();automatic.presentViewport(frame.coverageReady(),true,false);
+    if(automatic.armed())return 128;
+    frame.viewportClassificationMiss(view.Get(),true);if(!frame.rejected()||frame.ready())return 129;
+    frame.reset();
+    if(frame.coverageMiss()||!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get()))return 130;
+    frame.viewportClassificationMiss(view.Get(),false);
+    if(!frame.rejected()||frame.ready()||frame.seal(viewportCombined,7,depth.Get()))return 131;
+    frame.reset();frame.viewportClassificationMiss(view.Get(),true);
+    if(frame.begin(combined,7,128,72)||!frame.rejected())return 132;
+    frame.reset();
     viewportCombined.unjitteredEvaluationOnly=TRUE;
     if(frame.begin(viewportCombined,7,128,72)||!frame.rejected())return 101;
     frame.reset();if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 35;
