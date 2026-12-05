@@ -1190,9 +1190,10 @@ void discoverNativePublication(ID3D11DeviceContext* c,UINT n,UINT start) noexcep
 // No public bypass of the upload-candidate export's reentrancy guard.
 HRESULT WINAPI readMotionUpload(ID3D11DeviceContext* c,ID3D11Buffer* cb,float* words,UINT count,UINT64* epoch) noexcept {
     if(!nativeUploadEnabled||!active.load()||!uploadOwner(c)||!overlayInternal||!cb||!words||!epoch||!combinedGeometry)return E_INVALIDARG;
-    if(count==28)return motionUpload112.read(cb,words,count,epoch)?S_OK:S_FALSE;
-    if(count==32)return motionUpload128.read(cb,words,count,epoch)?S_OK:S_FALSE;
-    return E_INVALIDARG;
+    if(count!=28&&count!=32)return E_INVALIDARG;
+    const bool ready=count==28?motionUpload112.read(cb,words,count,epoch):motionUpload128.read(cb,words,count,epoch);
+    if(!ready)trialHit(TS::motion_upload_missing);
+    return ready?S_OK:S_FALSE;
 }
 bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||privateResizeGuard.suspended()||
@@ -2239,7 +2240,9 @@ extern "C" HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext* c,UINT
 }
 extern "C" HRESULT WINAPI FC4ReadNativeUploadCandidate(ID3D11DeviceContext* c,ID3D11Buffer* buffer,float* words,UINT count,UINT64* epoch) noexcept {
     if(!nativeUploadEnabled||!active.load()||!uploadOwner(c)||!captureChain()||overlayInternal||!buffer||!words||count!=240||!epoch)return E_INVALIDARG;
-    return nativeUploadMirror.read(buffer,words,count,epoch)?S_OK:S_FALSE;
+    const bool ready=nativeUploadMirror.read(buffer,words,count,epoch);
+    if(!ready)trialHit(TS::upload_missing);
+    return ready?S_OK:S_FALSE;
 }
 extern "C" HRESULT WINAPI FC4ReadNativeDlaaComposeVertex(ID3D11DeviceContext* c,ID3D11VertexShader** out) noexcept {
     if(!out||*out||!active.load()||!liveDlaaActive.load()||!overlayInternal||!captureThread()||

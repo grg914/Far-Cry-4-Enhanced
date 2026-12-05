@@ -3,6 +3,7 @@
 #include "../src/d3d11_bridge.hpp"
 #include "../src/render_geometry.hpp"
 #include "../src/streamline_loader.hpp"
+#include "../native-runtime/startup_trace.hpp"
 #include <d3d12.h>
 #include <dxgi.h>
 #include <nvsdk_ngx_helpers.h>
@@ -15,6 +16,7 @@ namespace fc4 {
 using Microsoft::WRL::ComPtr;
 namespace {
 std::atomic<bool> occupied{false};
+fc4native::StartupTrace evalTrace;
 bool ok(NVSDK_NGX_Result r) noexcept{return r==NVSDK_NGX_Result_Success;}
 bool guid(const char* p) noexcept {
     if(!p||std::strlen(p)!=36||std::strcmp(p,"00000000-0000-0000-0000-000000000000")==0)return false;
@@ -164,12 +166,13 @@ bool NgxFrameSession::currentEvaluatedFrame(uint32_t index) const noexcept {
 Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     auto& p=*impl_;
     if(!p.owns()||!h.native)return failure("NGX owner/fallback");
-    auto reject=[&](Reply r){invalidateHistory();h.native(h.user);return r;};
+    auto note=[&](unsigned id,const char* label,HRESULT value=S_OK) noexcept {if(p.options.privateTrialStatus)evalTrace.event(L".ngx-eval.log",id,label,value);};
+    auto reject=[&](Reply r){note(0,"ngx_frame_rejected",static_cast<HRESULT>(r.outcome));invalidateHistory();h.native(h.user);return r;};
     if(!p.prepared||p.failed)return reject({Outcome::disabled});
     Config cfg{p.options.width,p.options.height,false,true,p.options.mode,false};
     const UINT rw=p.optimal.optimalRenderWidth,rh=p.optimal.optimalRenderHeight;
     const auto valid=validate(cfg,f,p.optimal);
-    if(valid.outcome!=Outcome::ready)return reject(valid);
+    if(valid.outcome!=Outcome::ready){note(1,"ngx_common_contract_rejected",static_cast<HRESULT>(valid.outcome));return reject(valid);}
     const auto& k=f.constants;
     if(!h.save||!h.restore||!h.publish||!same(static_cast<ID3D11DeviceContext*>(f.context),p.context.Get())||
        !p.deltaReady||p.deltaFrame!=f.index||(p.submitted&&f.index<=p.last)||
@@ -217,11 +220,21 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     p.deltaReady=false;
     if(!h.save(h.user))return reject(failure("NGX save"));
     p.submitted=true;p.last=f.index;
+    note(2,"ngx_evaluate_enter");
     const auto result=NGX_D3D11_EVALUATE_DLSS_EXT(p.context.Get(),p.feature,p.params,&eval);
     h.restore(h.user);
-    if(!ok(result)||FAILED(p.device->GetDeviceRemovedReason())||!h.publish(h.user)){
-        p.failed=true;return reject(failure("NGX evaluation or publication"));
+    if(!ok(result)){
+        note(3,"ngx_evaluate_failed",static_cast<HRESULT>(result));p.failed=true;return reject(failure("NGX evaluation or publication"));
     }
+    note(4,"ngx_evaluate_succeeded",static_cast<HRESULT>(result));
+    const auto deviceStatus=p.device->GetDeviceRemovedReason();
+    if(FAILED(deviceStatus)){
+        note(5,"ngx_device_lost",deviceStatus);p.failed=true;return reject(failure("NGX evaluation or publication"));
+    }
+    if(!h.publish(h.user)){
+        note(6,"ngx_output_handoff_failed",E_FAIL);p.failed=true;return reject(failure("NGX evaluation or publication"));
+    }
+    note(7,"ngx_output_handoff_succeeded");
     p.reset=false;return {Outcome::rendered};
 }
 HRESULT NgxFrameSession::stop(bool quiet) noexcept {

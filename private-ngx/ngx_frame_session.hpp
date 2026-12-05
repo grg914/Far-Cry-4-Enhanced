@@ -10,6 +10,7 @@ struct NgxNativeOptions {
     // Output extent above; SDK chooses actual input extent. Quality is
     // controlled host only, never auto-enabled by the native DLAA route.
     QualityMode mode{QualityMode::dlaa};
+    bool privateTrialStatus{}; // explicit private host opt-in only
 };
 // Explicit private SDK session; no swapchain upgrade, game injection or
 // inferred scene semantics. Caller owns the exclusive graphics boundary.

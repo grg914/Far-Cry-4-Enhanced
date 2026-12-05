@@ -6,7 +6,7 @@
 #include <cwchar>
 namespace fc4native {
 // Private trial, selected owner only. Fixed memory and bounded disk use.
-enum class TrialStep { present, publication_ready, depth_shader, depth_candidate, motion_shader, motion_candidate, depth_pair, depth_selected, main_draw, vertex_rejected, binding_rejected, begin_rejected, buffer_rejected, preflight_ok, preflight_rejected, preflight_ready, jitter_ok, jitter_rejected, opaque_draw, geometry_rejected, seal_ok, seal_rejected, depth_route, motion_captured, copy_joined, compose_attempt, compose_ok, present_join, history_discard, alternate_ignored, present_failed, command_list, upload_missing, count };
+enum class TrialStep { present, publication_ready, depth_shader, depth_candidate, motion_shader, motion_candidate, depth_pair, depth_selected, main_draw, vertex_rejected, binding_rejected, begin_rejected, buffer_rejected, preflight_ok, preflight_rejected, preflight_ready, jitter_ok, jitter_rejected, opaque_draw, geometry_rejected, seal_ok, seal_rejected, depth_route, motion_captured, copy_joined, compose_attempt, compose_ok, present_join, history_discard, alternate_ignored, present_failed, command_list, upload_missing, motion_upload_missing, count };
 class PrivateTrialProgress {
     static constexpr unsigned count=static_cast<unsigned>(TrialStep::count);
     std::array<UINT64,count> totals_{};
@@ -40,7 +40,7 @@ public:
             }
         }
         if(file_==INVALID_HANDLE_VALUE)return;
-        constexpr const char* labels[]{"present","publication_ready","depth_shader","depth_candidate","motion_shader","motion_candidate","depth_pair","depth_selected","main_draw","vertex_rejected","binding_rejected","begin_rejected","buffer_rejected","preflight_ok","preflight_rejected","preflight_ready","jitter_ok","jitter_rejected","opaque_draw","geometry_rejected","seal_ok","seal_rejected","depth_route","motion_captured","copy_joined","compose_attempt","compose_ok","present_join","history_discard","alternate_ignored","present_failed","command_list","upload_missing"};
+        constexpr const char* labels[]{"present","publication_ready","depth_shader","depth_candidate","motion_shader","motion_candidate","depth_pair","depth_selected","main_draw","vertex_rejected","binding_rejected","begin_rejected","buffer_rejected","preflight_ok","preflight_rejected","preflight_ready","jitter_ok","jitter_rejected","opaque_draw","geometry_rejected","seal_ok","seal_rejected","depth_route","motion_captured","copy_joined","compose_attempt","compose_ok","present_join","history_discard","alternate_ignored","present_failed","command_list","upload_missing","motion_upload_missing"};
         static_assert(sizeof(labels)/sizeof(labels[0])==count);
         char line[recordBytes]{};
         int used=std::snprintf(line,sizeof(line),"sample=%llu",static_cast<unsigned long long>(samples_));

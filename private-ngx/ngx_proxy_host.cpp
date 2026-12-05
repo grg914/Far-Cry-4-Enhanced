@@ -184,6 +184,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         host=next.release();hostRetained.store(true);
         if(trial)OutputDebugStringA("FC4 NGX PRIVATE TRIAL: unverified archived-route semantic hypotheses enabled; not release evidence");
         NgxNativeOptions opts{};opts.width=extent.width;opts.height=extent.height;opts.depthInverted=true;
+        opts.privateTrialStatus=next->trialAssumptions!=0;
         opts.motionJittered=false;opts.motionDilated=false;opts.mode=QualityMode::dlaa;
         hr=host->ngx.start(c.Get(),cfg->runtimeDirectory,cfg->dataDirectory,cfg->projectGuid,opts,true,true);
         if(hr!=S_OK)return hr;
