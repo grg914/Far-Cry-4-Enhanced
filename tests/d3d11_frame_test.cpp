@@ -217,7 +217,11 @@ int main(){
     f.constants.reset=sl::Boolean::eTrue;
     assert(exec.renderTo(session,f,destination.Get()).outcome==Outcome::invalid_resources&&evaluated==1);checkState();
     destination=texture(d.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,192,108);
+    D3DFrameExecutor::Timing timing{};assert(exec.readTiming(timing)&&timing.cpuSamples==0);
+    assert(exec.setTimingEnabled(true));
     assert(exec.renderTo(session,f,destination.Get()).outcome==Outcome::rendered&&evaluated==2&&tagged==2);checkState();
+    assert(exec.readTiming(timing)&&timing.cpuSamples==1&&timing.cpuTotalMs>=0&&timing.cpuPeakMs>=0);
+    assert(exec.setTimingEnabled(false));
     checkPixel(d.Get(),c.Get(),destination.Get(),0x3c00);
     // Deferred route: native temporal target and destination are distinct.
     auto makeTarget=[&](UINT w,UINT h,ComPtr<ID3D11Texture2D>& tex,ComPtr<ID3D11RenderTargetView>& rtv){

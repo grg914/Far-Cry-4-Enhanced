@@ -172,6 +172,19 @@ HRESULT D3DFrameExecutor::initialize(ID3D11DeviceContext* c,ID3D11Device* expect
     if(FAILED(hr))return hr;
     device_=d;context_=c1;scratch_=state;owner_=GetCurrentThreadId();return S_OK;
 }
+bool D3DFrameExecutor::setTimingEnabled(bool enable) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return false;
+    timingEnabled_=enable;return true;
+}
+bool D3DFrameExecutor::readTiming(Timing& out) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return false;
+    timing_.Poll(static_cast<ID3D11DeviceContext*>(context_.Get()));
+    Timing result{};result.gpuSamples=timing_.samples;result.gpuDropped=timing_.dropped;
+    result.gpuInvalid=timing_.invalid;result.gpuFailed=timing_.failed;
+    for(unsigned i=0;i<3;++i)result.gpuMs[i]=timing_.milliseconds[i];
+    result.cpuSamples=evaluationWall_.count;result.cpuTotalMs=evaluationWall_.total_ms;
+    result.cpuPeakMs=evaluationWall_.peak_ms;out=result;return true;
+}
 bool D3DFrameExecutor::matches(ID3D11DeviceContext* c) const noexcept {
     return GetCurrentThreadId()==owner_&&sameObject(context_.Get(),c);
 }
@@ -741,11 +754,24 @@ Reply D3DFrameExecutor::renderImpl(Session& session,const D3DFrame& f,ID3D11Text
     frame.context=static_cast<ID3D11DeviceContext*>(context_.Get());frame.index=f.index;frame.constants=f.constants;
     frame.semanticsVerified=frame.resolutionSeparated=frame.stateRestoreReady=frame.hudSeparate=true;
     frame.colorHDR=f.hdr;frame.autoExposure=f.autoExposure;frame.preExposure=f.preExposure;
-    struct Publication {D3DFrameExecutor* exec;ID3D11Texture2D* source;ID3D11Texture2D* destination;};
-    Publication publication{this,f.output,destination};
+    auto* base=static_cast<ID3D11DeviceContext*>(context_.Get());
+    if(timingEnabled_)timing_.Poll(base);
+    FC5::GPUProbe::Scope timer(timing_,device_.Get(),base,timingEnabled_);
+    struct Publication {D3DFrameExecutor* exec;ID3D11Texture2D* source;ID3D11Texture2D* destination;FC5::GPUProbe::Scope* timer;FC5::PerfCounter::Clock::time_point start{};};
+    Publication publication{this,f.output,destination,&timer};
     FrameHooks hooks{&publication,
-      [](void* p) noexcept{return static_cast<Publication*>(p)->exec->save();},
-      [](void* p) noexcept{static_cast<Publication*>(p)->exec->restore();},
+      [](void* p) noexcept{
+          auto& r=*static_cast<Publication*>(p);
+          if(!r.exec->save())return false;
+          r.timer->Mark(1);
+          if(r.exec->timingEnabled_)r.start=FC5::PerfCounter::Clock::now();
+          return true;
+      },
+      [](void* p) noexcept{
+          auto& r=*static_cast<Publication*>(p);
+          if(r.exec->timingEnabled_)r.exec->evaluationWall_.Add(r.start);
+          r.timer->Mark(2);r.exec->restore();
+      },
       [](void* p) noexcept{
           auto& request=*static_cast<Publication*>(p);auto& exec=*request.exec;
           if(FAILED(exec.device_->GetDeviceRemovedReason()))return false;
@@ -761,7 +787,11 @@ Reply D3DFrameExecutor::renderImpl(Session& session,const D3DFrame& f,ID3D11Text
     // Native callback deliberately does not render: caller runs its original
     // rendering path on every non-rendered result. Publication is opt-in and
     // only executes after successful evaluation and original state restoration.
-    try{return session.render(frame,hooks);}catch(...){restore();session.invalidateHistory();return {Outcome::api_failure,sl::Result::eErrorInvalidState,"evaluation exception"};}
+    try{
+        auto result=session.render(frame,hooks);
+        if(result.outcome!=Outcome::rendered)timer.Cancel();
+        return result;
+    }catch(...){timer.Cancel();restore();session.invalidateHistory();return {Outcome::api_failure,sl::Result::eErrorInvalidState,"evaluation exception"};}
 }
 }
 #endif

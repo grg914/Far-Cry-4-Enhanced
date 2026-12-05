@@ -3,6 +3,8 @@
 #include "d3d11_bridge.hpp"
 #include "session.hpp"
 #include "dunia_conversion.hpp"
+#include "../third_party/fc5-dlss/gpu_probe.h"
+#include "../third_party/fc5-dlss/perf_counter.h"
 namespace fc4 {
 // All resources and constants must be supplied by a verified host. This is not
 // a shader discovery routine. Output is isolated, caller publishes only on success.
@@ -133,6 +135,9 @@ class D3DFrameExecutor {
     D3DInputSnapshot inputs_;
     DWORD owner_{};
     bool active_{};
+    bool timingEnabled_{};
+    FC5::GPUProbe timing_;
+    FC5::PerfCounter evaluationWall_;
     struct Pending {
         Session* session{};
         uint32_t index{};
@@ -153,6 +158,12 @@ public:
     D3DFrameExecutor& operator=(const D3DFrameExecutor&)=delete;
     ~D3DFrameExecutor(){restore();}
     HRESULT initialize(ID3D11DeviceContext*,ID3D11Device* expected) noexcept;
+    // Opt-in controlled host measurement, never a game hook or Present wait.
+    // GPU segments: before evaluation, evaluation, after evaluation/publication.
+    // CPU wall time is not GPU time or application FPS. Single owner thread.
+    struct Timing {uint64_t gpuSamples{},gpuDropped{},gpuInvalid{},cpuSamples{};double gpuMs[3]{},cpuTotalMs{},cpuPeakMs{};bool gpuFailed{};};
+    bool setTimingEnabled(bool) noexcept;
+    bool readTiming(Timing&) noexcept;
     // S_OK = conversion submitted, not GPU completion. Caller owns the
     // destination; use only after success, and use mvecScale={1,1}.
     HRESULT normalizeMotion(ID3D11ShaderResourceView*,ID3D11Texture2D*,const MotionDecode&) noexcept;

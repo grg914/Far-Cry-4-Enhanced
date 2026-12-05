@@ -23,7 +23,7 @@ int main(){
     s.Begin(raw,0,bytes,bytes,true,7,1,true);
     CHECK(!s.Fresh(1,7));CHECK(s.End(7,1));
     // Withhold publication until original Unmap returns.
-    s.valid=false;ctx->Unmap(cb.Get(),0);s.valid=true;
+    CHECK(!s.Fresh(1,7));ctx->Unmap(cb.Get(),0);CHECK(s.Publish(7,1));
     CHECK(s.Fresh(1,7)&&!s.Fresh(2,7)&&!s.Fresh(1,8));
     ctx->CopyResource(staging.Get(),cb.Get());
     CHECK(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&m)));
@@ -32,21 +32,33 @@ int main(){
     s.Invalidate();CHECK(!s.Fresh(1,7));
     unsigned char fake[bytes]{};
     s.Begin(fake,0,offset+927,bytes,true,7,2,true);CHECK(!s.End(7,2));
-    s.Begin(fake,0,bytes,bytes,true,7,2,false);CHECK(s.End(7,2)&&!s.Fresh(2,7));
+    s.Begin(fake,0,bytes,bytes,true,7,2,false);CHECK(s.End(7,2)&&s.Publish(7,2)&&!s.Fresh(2,7));
     s.Begin(fake,0,bytes,bytes,true,7,2,true);CHECK(!s.End(8,2));
+    s.Begin(fake,0,bytes,bytes,true,7,3,true);CHECK(s.End(7,3)&&!s.Fresh(3,7));
+    CHECK(!s.Publish(8,3));
+    s.Begin(fake,0,bytes,bytes,true,7,4,true);s.Begin(fake,0,bytes,bytes,true,7,4,true);CHECK(!s.End(7,4));
     FC5::UploadTrust trust;
     for(unsigned i=1;i<=4;++i)trust.Confirm(i,2560,1440);
     CHECK(trust.Ready(4,2560,1440)&&!trust.Ready(124,2560,1440));
     CHECK(!trust.Ready(4,3840,2160));trust.Invalidate();CHECK(!trust.Ready(4,2560,1440));
+    for(unsigned i:{1u,2u,1u,2u})trust.Confirm(i,2560,1440);
+    CHECK(!trust.Ready(2,2560,1440));trust.Invalidate();
+    for(unsigned i=1;i<=4;++i)trust.Confirm(1,2560,1440);
+    CHECK(!trust.Ready(1,2560,1440));
     FC5::UploadDeviceGate gate;CHECK(!gate.Safe());
-    gate.device_seen=gate.immediate_seen=true;CHECK(gate.Safe());
-    gate.deferred_seen=true;CHECK(!gate.Safe());gate.native_capture=true;CHECK(gate.Safe());
+    gate.device_seen=gate.immediate_seen=gate.native_capture=true;CHECK(!gate.Safe());
+    gate.write_coverage_verified=true;CHECK(gate.Safe());
+    gate.deferred_seen=true;CHECK(!gate.Safe());gate.deferred_seen=false;CHECK(gate.Safe());
     gate.audit_failed=true;CHECK(!gate.Safe());
     // WARP timestamp queries can be unsupported; the upstream probe must fail closed.
     FC5::GPUProbe probe;
     {FC5::GPUProbe::Scope disabled(probe,device.Get(),ctx.Get(),false);CHECK(!disabled.slot);}
     {FC5::GPUProbe::Scope enabled(probe,device.Get(),ctx.Get(),true);
-     if(enabled.slot){enabled.Mark(1);enabled.Mark(2);}
+     if(enabled.slot){
+        FC5::GPUProbe::Scope nested(probe,device.Get(),ctx.Get(),true);CHECK(!nested.slot);
+        enabled.Mark(2);CHECK(enabled.slot->mask==1);probe.Poll(ctx.Get());CHECK(enabled.slot->active);
+        enabled.Mark(1);enabled.Mark(2);CHECK(enabled.slot->mask==7);
+     }
      else CHECK(probe.failed);}
     probe.Poll(ctx.Get()); // No Flush, no wait, no timing claim on WARP.
     CHECK(probe.samples<=1&&probe.invalid<=1);
