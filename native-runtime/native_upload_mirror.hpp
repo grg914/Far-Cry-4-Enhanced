@@ -105,7 +105,8 @@ public:
 };
 // Bounded candidate cache, not shader authorization. Discover from full CPU
 // uploads before the first consuming draw (which may rotate buffers).
-using NativeUploadMirror=SizedNativeUploadMirror<960,false,16>;
+// Match the upstream FC5 camera candidate budget; never evict valid current uploads.
+using NativeUploadMirror=SizedNativeUploadMirror<960,false,64>;
 using MotionUpload112=SizedNativeUploadMirror<112,true,16>;
 using MotionUpload128=SizedNativeUploadMirror<128,true,16>;
 inline bool watchNativeUploadCandidate(ID3D11Resource* resource,bool update,

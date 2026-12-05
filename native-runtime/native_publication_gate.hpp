@@ -16,6 +16,28 @@ inline bool independentPresentDevice(IDXGISwapChain* chain,ID3D11Device* expecte
         SUCCEEDED(device.As(&actual))&&SUCCEEDED(expected->QueryInterface(IID_PPV_ARGS(wanted.GetAddressOf())))&&
         actual&&wanted&&actual.Get()!=wanted.Get();
 }
+// In the explicit private trial, a positively distinct same-device
+// swapchain/backbuffer on the selected owner is not the selected frame
+// boundary. Only ordinary or TEST calls qualify; caller must still forward
+// and check the real HRESULT before retaining the interval.
+inline bool privateAlternatePresent(IDXGISwapChain* chain,IDXGISwapChain* selected,
+    ID3D11Device* expected,UINT flags,bool owner) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!owner||!chain||!selected||chain==selected||!expected||
+       (flags!=0&&flags!=DXGI_PRESENT_TEST))return false;
+    ComPtr<IUnknown> a,b,wanted,actual,selectedDevice,backA,backB;
+    ComPtr<ID3D11Device> da,db;
+    ComPtr<ID3D11Texture2D> ta,tb;
+    return SUCCEEDED(chain->QueryInterface(IID_PPV_ARGS(a.GetAddressOf())))&&
+        SUCCEEDED(selected->QueryInterface(IID_PPV_ARGS(b.GetAddressOf())))&&a&&b&&a.Get()!=b.Get()&&
+        SUCCEEDED(expected->QueryInterface(IID_PPV_ARGS(wanted.GetAddressOf())))&&
+        SUCCEEDED(chain->GetDevice(IID_PPV_ARGS(da.GetAddressOf())))&&da&&SUCCEEDED(da.As(&actual))&&
+        SUCCEEDED(selected->GetDevice(IID_PPV_ARGS(db.GetAddressOf())))&&db&&SUCCEEDED(db.As(&selectedDevice))&&
+        wanted&&actual.Get()==wanted.Get()&&selectedDevice.Get()==wanted.Get()&&
+        SUCCEEDED(chain->GetBuffer(0,IID_PPV_ARGS(ta.GetAddressOf())))&&ta&&SUCCEEDED(ta.As(&backA))&&
+        SUCCEEDED(selected->GetBuffer(0,IID_PPV_ARGS(tb.GetAddressOf())))&&tb&&SUCCEEDED(tb.As(&backB))&&
+        backA&&backB&&backA.Get()!=backB.Get();
+}
 // A private activation attempt is consumed before invoking SDK code, even
 // on failure. Selection/ownership and GPU quiescence are separate gates.
 class NativePublicationActivationOnce {

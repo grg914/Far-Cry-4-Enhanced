@@ -821,7 +821,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
     char uploadCandidate[65]{};
     if(nonempty&&nativeUploadEnabled&&captureChain()&&!contextConflict.load()&&cameraCapture.geometryCandidate(c,uploadCandidate)){
         ComPtr<ID3D11Buffer> vb,pb;c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
-        if(vb&&vb.Get()==pb.Get())nativeUploadMirror.watch(vb.Get());
+        if(vb&&(vb.Get()==pb.Get()||(combinedGeometry&&publicationActivationSink)))nativeUploadMirror.watch(vb.Get());
     }
     if(nonempty&&!combinedGeometry&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&liveDlaaRoute.wantsLiveCamera())
         liveDlaaRoute.observeLiveCamera(c,cameraCapture.matchesLiveCamera(c),commandOrdinal);
@@ -1460,18 +1460,28 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             }
         }
     }
-    // Do not expire this context's inputs on an independently identified
-    // alternate device after selection. Same-device and unknown alternates,
-    // special/failed Presents remain conservative boundaries.
+    // The selected publication defines the private logical frame, not
+    // every DXGI call. Same-device alternate chains qualify only with
+    // positive distinct chain/backbuffer identities and the selected owner.
+    // All actual immediate-context writes remain tracked; no skipped draw.
     const bool independent=(liveDlaaActive.load()||geometryActive.load())&&captureChain()&&
         chain!=captureChain()&&fc4native::independentPresentDevice(chain,device.Get());
-    if(!independent&&nativeUploadEnabled&&active.load()){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
-    if(!independent&&liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
-    const bool coveredBeforePresent=!independent&&captureThread()&&combinedGeometry&&publicationActivationSink&&geometryFrame.ready();
+    const bool alternate=!independent&&combinedGeometry&&publicationActivationSink&&
+        liveDlaaActive.load()&&!contextConflict.load()&&!privateResizeGuard.suspended()&&
+        fc4native::privateAlternatePresent(chain,captureChain(),device.Get(),flags,captureThread());
+    auto expireInputs=[&]() noexcept {
+        if(nativeUploadEnabled&&active.load()){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
+        if(liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
+    };
+    if(!independent&&!alternate)expireInputs();
+    const bool coveredBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&geometryFrame.ready();
+    const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&geometryFrame.rejected();
     const auto hr=origPresent(chain,interval,flags);
-    if((hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_RESET)&&privateResizeGuard.suspend(chain))
+    const bool ignoreBoundary=independent||(alternate&&hr==S_OK);
+    if(alternate&&hr!=S_OK)expireInputs();
+    if((hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_RESET)&&privateResizeGuard.suspend(alternate?captureChain():chain))
         OutputDebugStringA("fc4_ngx_trial_suspended_device_lost");
-    if(!independent&&geometryActive.load()&&captureThread()){
+    if(!ignoreBoundary&&geometryActive.load()&&captureThread()){
         geometryFrame.reset();sceneWriters.reset();
         FC4TargetInfo extent{};
         geometryReady=false;
@@ -1485,10 +1495,12 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         }
         if(geometryInterval==UINT64(-1)){geometryFault=true;geometryReady=false;}else ++geometryInterval;
     }
-    if(!independent&&liveDlaaActive.load()&&captureThread()){
+    if(!ignoreBoundary&&liveDlaaActive.load()&&captureThread()){
         livePublication.present(eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
         if(combinedGeometry&&publicationActivationSink){
             mainDepthSelection.present(geometryReady&&livePublication.ready());
+            if(mainDepthSelection.ready())privateTrialTrace.event(L".ngx-trial.log",11,"native_main_depth_selected");
+            if(rejectedBeforePresent)privateTrialTrace.event(L".ngx-trial.log",12,"native_geometry_coverage_rejected",S_FALSE);
             const bool prior=geometryWarmup.armed();
             geometryWarmup.present(coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready(),privateTrialComposed);
             if(!prior&&geometryWarmup.armed())privateTrialTrace.event(L".ngx-trial.log",10,"native_geometry_preflight_ready");

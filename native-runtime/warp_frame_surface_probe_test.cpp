@@ -374,6 +374,13 @@ int run(){
     if(fc4native::independentPresentDevice(a.Get(),d.Get())||fc4native::independentPresentDevice(b.Get(),d.Get())||
        fc4native::independentPresentDevice(nullptr,d.Get())||fc4native::independentPresentDevice(a.Get(),nullptr)||
        !fc4native::independentPresentDevice(a.Get(),unrelated.Get()))return 81;
+    if(!fc4native::privateAlternatePresent(a.Get(),b.Get(),d.Get(),0,true)||
+       !fc4native::privateAlternatePresent(a.Get(),b.Get(),d.Get(),DXGI_PRESENT_TEST,true)||
+       fc4native::privateAlternatePresent(a.Get(),a.Get(),d.Get(),0,true)||
+       fc4native::privateAlternatePresent(a.Get(),b.Get(),unrelated.Get(),0,true)||
+       fc4native::privateAlternatePresent(a.Get(),b.Get(),d.Get(),0,false)||
+       fc4native::privateAlternatePresent(a.Get(),b.Get(),d.Get(),DXGI_PRESENT_DO_NOT_WAIT,true)||
+       fc4native::privateAlternatePresent(nullptr,b.Get(),d.Get(),0,true))return 181;
     ComPtr<ID3D11Texture2D> bb;ComPtr<ID3D11RenderTargetView> br;
     if(FAILED(b->GetBuffer(0,IID_PPV_ARGS(bb.GetAddressOf())))||FAILED(d->CreateRenderTargetView(bb.Get(),nullptr,br.GetAddressOf())))return 65;
     {

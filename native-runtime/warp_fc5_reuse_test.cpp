@@ -186,6 +186,24 @@ int main(){
     CHECK(early128.read(matrix.Get(),matrixCopy.data(),32,&epoch)&&epoch==1&&matrixCopy==matrixWords);
     earlyCamera.boundary();early128.boundary();
     CHECK(!earlyCamera.read(native.Get(),copy.data(),240,&epoch)&&!early128.read(matrix.Get(),matrixCopy.data(),32,&epoch));
+    // More than 16 distinct valid camera uploads in the same native interval
+    // must not starve the last candidates or evict the first fresh snapshot.
+    fc4native::NativeUploadMirror many;
+    std::array<ComPtr<ID3D11Buffer>,65> rotating;
+    for(size_t i=0;i<rotating.size();++i){
+        CHECK(SUCCEEDED(device->CreateBuffer(&nd,nullptr,rotating[i].GetAddressOf())));
+        if(i==64){CHECK(!many.watch(rotating[i].Get()));break;}
+        CHECK(many.watch(rotating[i].Get()));
+        CHECK(SUCCEEDED(ctx->Map(rotating[i].Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)));
+        std::memset(m.pData,static_cast<int>(i+1),960);
+        many.map(rotating[i].Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);
+        many.beforeUnmap(rotating[i].Get(),0,true);ctx->Unmap(rotating[i].Get(),0);
+        many.afterUnmap(rotating[i].Get(),0,true);
+    }
+    CHECK(many.read(rotating[0].Get(),copy.data(),240,&epoch)&&reinterpret_cast<unsigned char*>(copy.data())[959]==1);
+    CHECK(many.read(rotating[63].Get(),copy.data(),240,&epoch)&&reinterpret_cast<unsigned char*>(copy.data())[959]==64);
+    CHECK(!many.read(rotating[64].Get(),copy.data(),240,&epoch));
+    many.boundary();CHECK(!many.read(rotating[0].Get(),copy.data(),240,&epoch)&&many.watch(rotating[64].Get()));
     // Dunia can bind five viewports; absent viewport-index output means
     // viewport zero is the actual raster domain, not the unused slots.
     ctx->ClearState();ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
