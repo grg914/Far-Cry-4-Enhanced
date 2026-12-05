@@ -127,7 +127,8 @@ int main(int argc,char**){
     if(publication&&!verifyResolve(d.Get(),c.Get()))return 22;
     std::ifstream log(std::filesystem::path(std::wstring(base)+L".startup.csv"));
     std::string line;std::getline(log,line);
-    if(line.find(",caller_module,return_rva")==std::string::npos)return 28;
+    const std::string suffix=",caller_module,return_rva,live_begin_rva,live_end_rva";
+    if(line.size()<suffix.size()||line.compare(line.size()-suffix.size(),suffix.size(),suffix)!=0)return 28;
     bool creation=false,first=false,second=false,selected=false,followed=false,testEntry=false,realEntry=false;
     unsigned expectedDevice=0,firstChain=0,specialEntries=0,specialSuccess=0;
     DWORD creator=0;
@@ -135,14 +136,20 @@ int main(int argc,char**){
         unsigned seq=0,pid=0,tid=0,dev=0,chain=0;char event[40]{};
         if(std::sscanf(line.c_str(),"%u,%39[^,],%u,%u,%u,%u",&seq,event,&pid,&tid,&dev,&chain)!=6)return 24;
         std::string name(event);
-        // Caller fields are appended to the legacy CSV, not raw pointers.
-        const auto last=line.rfind(',');
-        if(last==std::string::npos||last==0)return 29;
-        const auto previous=line.rfind(',',last-1);
-        if(previous==std::string::npos)return 29;
-        const auto module=line.substr(previous+1,last-previous-1);
-        unsigned rva=0;
-        if(std::sscanf(line.c_str()+last+1,"%u",&rva)!=1)return 29;
+        // Parse all four caller fields; never mistake the live range for the module/RVA.
+        auto start=line.size();
+        for(unsigned i=0;i<4;++i){
+            if(!start)return 29;
+            start=line.rfind(',',start-1);
+            if(start==std::string::npos)return 29;
+        }
+        char callerModule[32]{},extra=0;
+        unsigned rva=0,begin=0,end=0;
+        if(std::sscanf(line.c_str()+start+1,"%31[^,],%u,%u,%u%c",callerModule,&rva,&begin,&end,&extra)!=4)return 29;
+        const std::string module(callerModule);
+        if((module!="unknown"&&module!="process_exe"&&module!="fc64")||
+           ((module=="unknown")!=(rva==0))||
+           ((begin||end)&&(!rva||!begin||begin>=rva||rva>end)))return 29;
         if(name=="factory_create"||name=="present_enter"||name=="present_test_enter"||name=="present_success"||name=="present_special_enter"||name=="present_special_success"){
             if(module!="process_exe"||!rva)return 30;
         }
