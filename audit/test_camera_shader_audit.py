@@ -230,3 +230,43 @@ class CameraAuditTests(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+class RejectedVertexAuditTests(unittest.TestCase):
+    def test_exact_existing_report_join(self):
+        import hashlib,json,tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        from camera_shader_audit import rejected_vertex_targets,rejected_vertex_disassembly
+        raw=fixture()
+        sha=hashlib.sha256(raw).hexdigest()
+        missing="0"*64
+        def witness(h):
+            return f"rejected_vs_reason_2_sha_{h} pid=123 tid=456 value=0x00000001"
+        report={"schema":1,"scope":"private functional trial status only",
+                "logs":{"trial.ngx-trial.log":["fc4_ngx_auto_attach_ready",witness(sha),witness(sha),witness(missing)]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"trial-report.json"
+            path.write_text(json.dumps(report),encoding="utf-8")
+            targets,digest=rejected_vertex_targets(path)
+            self.assertEqual(set(targets),{sha,missing})
+            self.assertEqual(digest,hashlib.sha256(path.read_bytes()).hexdigest())
+        dis=Mock(return_value="vs_5_0\nret\n")
+        result=rejected_vertex_disassembly([("one",raw),("two",raw),("unrelated",fixture(cls=3))],targets,dis)
+        dis.assert_called_once_with(raw)
+        self.assertEqual(result["scope"],"private_exact_rejected_vertex_disassembly")
+        self.assertEqual(result["unmatched_sha256"],[missing])
+        self.assertEqual(result["matches"][0]["matching_occurrences"],2)
+        self.assertFalse(result["activation_allowed"])
+
+    def test_malformed_or_oversized_witness(self):
+        import json,tempfile
+        from pathlib import Path
+        from camera_shader_audit import rejected_vertex_targets
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"trial-report.json"
+            for lines in ([],["rejected_vs_reason_2_sha_bad"],
+                          [f"rejected_vs_reason_2_sha_{n:064x} pid=1 tid=2 value=0x00000001" for n in range(9)]):
+                path.write_text(json.dumps({"schema":1,"scope":"private functional trial status only",
+                    "logs":{"trial.ngx-trial.log":lines}}),encoding="utf-8")
+                with self.assertRaises(ValueError):rejected_vertex_targets(path)

@@ -432,6 +432,41 @@ def native_temporal_disassembly(resources, disassemble=disassemble_windows, targ
             "runtime_binding_verified":False,"actual_raster_projection_verified":False,
             "activation_allowed":False}
 
+def rejected_vertex_targets(report_path):
+    """Read the existing bounded functional-trial report; no game capture."""
+    with report_path.open("rb") as f:
+        raw=f.read(256*1024+1)
+    if len(raw)>256*1024:
+        raise ValueError("trial report size limit")
+    obj=json.loads(raw)
+    if not isinstance(obj,dict) or obj.get("schema")!=1 or obj.get("scope")!="private functional trial status only":
+        raise ValueError("invalid functional trial report")
+    logs=obj.get("logs")
+    lines=logs.get("trial.ngx-trial.log") if isinstance(logs,dict) else None
+    if not isinstance(lines,list) or len(lines)>128 or any(not isinstance(s,str) or len(s)>512 for s in lines):
+        raise ValueError("invalid trial witness lines")
+    targets={}
+    for line in lines:
+        m=re.fullmatch(r"rejected_vs_reason_([1-6])_sha_([0-9a-f]{64}) pid=\d+ tid=\d+ value=0x[0-9a-fA-F]{8}",line)
+        if not m:
+            if line.startswith("rejected_vs_reason_"):
+                raise ValueError("invalid rejected vertex witness")
+            continue
+        sha=m.group(2)
+        if sha not in targets:
+            if len(targets)>=8:raise ValueError("rejected vertex identity limit")
+            targets[sha]=(f"rejected_vs_{len(targets)+1}_reason_{m.group(1)}","vertex")
+    if not targets:raise ValueError("no rejected vertex identities")
+    return targets,hashlib.sha256(raw).hexdigest()
+
+def rejected_vertex_disassembly(resources,targets,disassemble=disassemble_windows):
+    """Reuse the exact authenticated DXBC join, never infer a similar hash."""
+    result=native_temporal_disassembly(resources,disassemble=disassemble,targets=targets)
+    result["scope"]="private_exact_rejected_vertex_disassembly"
+    result["requested_sha256"]=sorted(targets)
+    result["unmatched_sha256"]=sorted(set(targets)-{row["sha256"] for row in result["matches"]})
+    return result
+
 # Reuse the bounded active-pixel inventory, not creation-only shader lists.
 # ZIP input reads only the exact active JSON member in memory, never extracts.
 def read_active_pixels(path):
@@ -692,10 +727,12 @@ def main():
     modes.add_argument("--native-temporal-disassembly",action="store_true",help="Windows: PRIVATE assembly of exact CI291 temporal shaders; never publish report")
     modes.add_argument("--active-motion-audit",type=Path,metavar="REPORT_OR_ZIP",
                        help="Windows: PRIVATE disassembly of exact active pixel shaders and static camera-layout candidates")
+    modes.add_argument("--rejected-vs-report",type=Path,metavar="TRIAL_REPORT_JSON",
+                       help="Windows: PRIVATE exact rejected vertex disassembly from an existing functional trial")
     args=p.parse_args()
     try:
         if args.sampling_replay:
-            if not args.sampling_runtime or any((args.publication_disassembly,args.native_msaa_disassembly,args.publication_map,args.migoto_map,args.native_temporal_disassembly,args.active_motion_audit)):
+            if not args.sampling_runtime or any((args.publication_disassembly,args.native_msaa_disassembly,args.publication_map,args.migoto_map,args.native_temporal_disassembly,args.active_motion_audit,args.rejected_vs_report)):
                 raise ValueError('sampling replay requires only --sampling-runtime')
             from analyze_runtime_report import analyze_surface_probe
             report,digest=read_sampling_archive(args.sampling_replay)
@@ -703,6 +740,13 @@ def main():
             print(json.dumps(replay_sampling(report,surface.get('geometry_sampling_lead'),digest),indent=2,allow_nan=False))
             return
         if args.sampling_runtime:raise ValueError('--sampling-runtime requires --sampling-replay')
+        if args.rejected_vs_report:
+            targets,source_sha=rejected_vertex_targets(args.rejected_vs_report)
+            resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)
+            result=rejected_vertex_disassembly(resources,targets)
+            result["trial_report_sha256"]=source_sha
+            print(json.dumps(result,indent=2))
+            return
         if args.active_motion_audit:
             active,source_sha=read_active_pixels(args.active_motion_audit)
             resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)
