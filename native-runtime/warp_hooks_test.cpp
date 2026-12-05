@@ -483,11 +483,32 @@ int main(){
     ctx->OMSetDepthStencilState(testedState.Get(),0);
     ctx->PSSetShader(viewportPS.Get(),nullptr,0);
     if(pass().motion.Get()!=expectedMotion.Get())return 113;
-    // Wrong format in a distinct MRT4 must not pass.
-    ComPtr<ID3D11RenderTargetView> wrongMotion;
-    if(FAILED(device->CreateRenderTargetView(alternate.Get(),nullptr,wrongMotion.GetAddressOf())))return 93;
-    gbuffer[4]=wrongMotion.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
-    if(pass().role!=Role::ambiguous)return 94;
+    // A distinct FP16 color allocation at slot four cannot alias the
+    // RG16 motion resource. Admit raster coverage, not a motion witness.
+    ComPtr<ID3D11RenderTargetView> ordinaryMrt4;
+    if(FAILED(device->CreateRenderTargetView(alternate.Get(),nullptr,ordinaryMrt4.GetAddressOf())))return 93;
+    gbuffer[4]=ordinaryMrt4.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
+    classified=pass();
+    if(classified.role!=Role::scene||classified.motion||classified.colorCount!=2||classified.lateColorOnly())return 94;
+    // The same typeless family, even with a different view encoding,
+    // is NOT an ordinary MRT4: it could be the motion allocation.
+    auto familyDesc=motionDesc;familyDesc.Format=DXGI_FORMAT_R16G16_TYPELESS;
+    ComPtr<ID3D11Texture2D> familyTexture;
+    if(FAILED(device->CreateTexture2D(&familyDesc,nullptr,familyTexture.GetAddressOf())))return 190;
+    D3D11_RENDER_TARGET_VIEW_DESC familyViewDesc{};familyViewDesc.Format=DXGI_FORMAT_R16G16_UNORM;
+    familyViewDesc.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
+    ComPtr<ID3D11RenderTargetView> familyView;
+    if(FAILED(device->CreateRenderTargetView(familyTexture.Get(),&familyViewDesc,familyView.GetAddressOf())))return 191;
+    gbuffer[4]=familyView.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
+    if(pass().role!=Role::ambiguous)return 192;
+    // At an alternate slot RG16 is not the audited motion route and
+    // must not qualify as a harmless late single-color pass.
+    auto* alternateMotion=motionView.Get();
+    ctx->OMSetRenderTargets(1,&alternateMotion,stencilView.Get());
+    classified=pass();
+    if(classified.role!=Role::scene||classified.motion||!classified.otherMotionFamily||classified.lateColorOnly())return 193;
+    ctx->OMSetDepthStencilState(readState.Get(),0);
+    if(pass().role!=Role::ambiguous)return 194;
     ctx->OMSetRenderTargets(0,nullptr,stencilView.Get());
     ctx->OMSetDepthStencilState(testedState.Get(),0);
     if(pass().role!=Role::nativeOverlay||pass().depthWrites||pass().stencilWrites||pass().colorCount)return 109;

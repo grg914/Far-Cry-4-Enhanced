@@ -1290,12 +1290,15 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(0,1,cb.GetAddressOf());
         if(cb){if(!motionUpload112.watchExact(cb.Get()))motionUpload128.watchExact(cb.Get());}
     }
+    const bool trialCompose=combinedGeometry&&publicationActivationSink&&key==fc4native::FrameSurfaceProbe::composeShader;
+    if(trialCompose)trialHit(TS::compose_seen);
     if(key==fc4native::FrameSurfaceProbe::composeShader||key==fc4native::PassTrace::singleSampleBlit){
         ComPtr<ID3D11Texture2D> back;
         liveDlaaChain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()));
         if(key==fc4native::FrameSurfaceProbe::composeShader){
             if(combinedGeometry&&combinedCallbacks.viewportTrial)geometryFrame.closeViewport();
             if(!livePublication.compose(c,back.Get(),commandOrdinal)){
+                if(trialCompose)trialHit(TS::compose_pub_blocked);
                 if(combinedGeometry)composeClock.reset();
                 return false;
             }
@@ -1307,18 +1310,30 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
             }
         }else livePublication.blit(c,back.Get(),commandOrdinal);
     }
-    if(!livePublication.ready()||!liveDlaaRoute.wantsPixel()||
-       (combinedGeometry&&(!geometryFrame.ready()||geometryFault||
-        (publicationActivationSink&&!combinedCallbacks.unjitteredEvaluationOnly&&!combinedCallbacks.viewportTrial&&!geometryWarmup.armed()))))return false;
+    if(!livePublication.ready()){
+        if(trialCompose)trialHit(TS::compose_pub_blocked);
+        return false;
+    }
+    if(!liveDlaaRoute.wantsPixel()){
+        if(trialCompose)trialHit(TS::compose_route_blocked);
+        return false;
+    }
+    if(combinedGeometry&&(!geometryFrame.ready()||geometryFault||
+        (publicationActivationSink&&!combinedCallbacks.unjitteredEvaluationOnly&&!combinedCallbacks.viewportTrial&&!geometryWarmup.armed()))){
+        if(trialCompose)trialHit(TS::compose_geom_blocked);
+        return false;
+    }
     // A competing depth/motion pair may have appeared after the seal.
     // Never submit replacement composition using only the previous interval's main-depth selection.
     if(combinedGeometry&&publicationActivationSink&&key==fc4native::FrameSurfaceProbe::composeShader&&
        !mainDepthSelection.currentMatchesSelection()){
+        if(trialCompose)trialHit(TS::compose_depth_blocked);
         geometryFrame.reject();
         return false;
     }
     const auto priorStage=liveDlaaRoute.liveStage();
-    const bool composeAttempt=combinedGeometry&&publicationActivationSink&&priorStage==3&&key==fc4native::FrameSurfaceProbe::composeShader;
+    const bool composeAttempt=trialCompose&&priorStage==3;
+    if(trialCompose&&!composeAttempt)trialHit(TS::compose_route_blocked);
     if(composeAttempt){trialHit(TS::compose_attempt);privateTrialTrace.event(L".ngx-trial.log",9,"native_compose_attempted");}
     overlayInternal=true;
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start);

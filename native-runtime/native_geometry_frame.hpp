@@ -268,13 +268,23 @@ inline bool viewportColorExtent(const D3D11_TEXTURE2D_DESC& d,UINT mip,UINT widt
 // constants are required. This is deliberately a private trial hypothesis:
 // depth-tested light volumes and procedural overlays can share these states.
 enum class ViewportPassRole : unsigned { ambiguous,scene,nativeOverlay };
+// An RG16 typeless-family view can address the same allocation as
+// the audited R16G16_FLOAT motion SRV. Other typed families cannot.
+inline bool motionFormatFamily(DXGI_FORMAT format) noexcept {
+    switch(format){
+    case DXGI_FORMAT_R16G16_TYPELESS:case DXGI_FORMAT_R16G16_FLOAT:
+    case DXGI_FORMAT_R16G16_UNORM:case DXGI_FORMAT_R16G16_UINT:
+    case DXGI_FORMAT_R16G16_SNORM:case DXGI_FORMAT_R16G16_SINT:return true;
+    default:return false;
+    }
+}
 struct ViewportPassState {
     ViewportPassRole role{};
-    bool depthWrites{},stencilWrites{};
+    bool depthWrites{},stencilWrites{},otherMotionFamily{};
     UINT colorCount{};
     Microsoft::WRL::ComPtr<IUnknown> motion;
     bool lateColorOnly() const noexcept {
-        return role==ViewportPassRole::scene&&!depthWrites&&!stencilWrites&&!motion&&colorCount==1;
+        return role==ViewportPassRole::scene&&!depthWrites&&!stencilWrites&&!motion&&!otherMotionFamily&&colorCount==1;
     }
 };
 inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,UINT width,UINT height,
@@ -319,14 +329,20 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
         D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
         if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D)return {};
         const bool writes=outputs.writes(i);
-        if(i==4&&writes){
+        if(i==4&&writes&&motionFormatFamily(v.Format)){
             if(v.Texture2D.MipSlice)return {};
             // The motion resource predicate already includes every full()
             // extent/sample check. Reuse the current view and blend snapshots.
             if(!motionRgOverwriteSnapshot(outputs.blend.Get(),outputs.desc,outputs.sampleMask,4))return {};
             result.motion=motionTargetResourceIdentity(rt[i].Get(),v,width,height);
             if(!result.motion)return {};
-        }else if(!full(rt[i].Get(),v.Texture2D.MipSlice,false))return {};
+        }else{
+            // A non-RG16 typed RTV at slot four is an ordinary color
+            // attachment, not a witness for the audited motion texture.
+            // Other RG16 writers cannot qualify as late native overlays.
+            if(!full(rt[i].Get(),v.Texture2D.MipSlice,false))return {};
+            if(writes&&motionFormatFamily(v.Format))result.otherMotionFamily=true;
+        }
         if(writes)++result.colorCount;
     }
     D3D11_DEPTH_STENCIL_DESC ds{};ds.DepthEnable=TRUE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;ds.DepthFunc=D3D11_COMPARISON_LESS;
@@ -347,7 +363,7 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // A pass that cannot change depth/stencil, is not depth-tested and
     // has at most one ordinary color output stays native. Do not classify
     // ambiguous MRT/no-depth geometry or stencil writers as overlays.
-    if(!result.stencilWrites&&!result.motion&&result.colorCount<=1){
+    if(!result.stencilWrites&&!result.motion&&!result.otherMotionFamily&&result.colorCount<=1){
         result.role=ViewportPassRole::nativeOverlay;return result;
     }
     return {};
