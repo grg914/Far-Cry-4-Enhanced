@@ -275,7 +275,7 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotion(ID3D11ShaderResourceView*
         auto row=constants.clipToPrevClip[i];const float values[]{row.x,row.y,row.z,row.w};
         for(unsigned j=0;j<4;++j){
             const float observed=e.nativeMatrixColumnMajor[4*j+i];
-            if(!std::isfinite(observed)||std::abs(observed-values[j])>1e-4f*std::max(1.f,std::abs(values[j])))return E_INVALIDARG;
+            if(!std::isfinite(observed)||std::abs(observed-values[j])>1e-4f*(std::max)(1.f,std::abs(values[j])))return E_INVALIDARG;
             p.matrix[4*i+j]=values[j];
         }
     }

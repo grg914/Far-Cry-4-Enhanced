@@ -1658,7 +1658,7 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     }
     return TRUE;
 }
-static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera=nullptr) noexcept {
+static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera=nullptr,bool incomingMotion=false) noexcept {
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal)return E_UNEXPECTED;
     if(!callbacks){
         if(liveDlaaActive.exchange(false)){liveDlaaRoute.boundary();liveDlaaRoute={};livePublication={};liveDlaaChain=nullptr;}
@@ -1668,7 +1668,7 @@ static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCal
        contextConflict.load()||!presentWatching.load()||!primary||primary!=captureChain())return E_INVALIDARG;
     FC4TargetInfo extent{};
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1)return E_INVALIDARG;
-    const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks,matrix,camera);
+    const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks,matrix,camera,incomingMotion);
     if(hr!=S_OK)return hr;
     livePublication={};liveDlaaChain=primary;liveDlaaActive.store(true);return S_OK;
 }
@@ -1682,6 +1682,10 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaRouteWithMatrix(IDXGISwapChain* primar
 extern "C" HRESULT WINAPI FC4SetNativeDlaaRouteWithInputs(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera) noexcept {
     if(callbacks&&(!matrix||!camera))return E_INVALIDARG;
     return setNativeDlaaRoute(primary,callbacks,matrix,camera);
+}
+extern "C" HRESULT WINAPI FC4SetNativeDlaaRouteWithIncoming(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera) noexcept {
+    if(callbacks&&(!matrix||!camera))return E_INVALIDARG;
+    return setNativeDlaaRoute(primary,callbacks,matrix,camera,true);
 }
 extern "C" HRESULT WINAPI FC4SetNativeGeometryRoute(IDXGISwapChain* primary,const FC4NativeGeometryCallbacks* cb) noexcept {
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal||insideDraw)return E_UNEXPECTED;

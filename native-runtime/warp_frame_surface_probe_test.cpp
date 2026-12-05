@@ -274,6 +274,34 @@ int run(){
     if(!withMatrix.liveDraw(c.Get(),P::composeShader,7010,4,0)||y.matrices!=1||y.cameras!=1||y.compose!=1||!y.valid)return 44;
     c->ClearState();withMatrix.boundary();
     if(y.cancel)return 45;
+    // Distinct incoming-motion ABI captures t1 before native matrix draw.
+    LiveCheck z;z.depth=x.depth;z.motion=motion.srv.Get();z.color=x.color;z.sdr=x.sdr;z.luma=x.luma;
+    FC4NativeDlaaCallbacks rawCb{&z,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+    P rawRoute;
+    if(rawRoute.armLive(c.Get(),128,72,rawCb,nullptr,nullptr,true)!=E_INVALIDARG)return 75;
+    if(rawRoute.armLive(c.Get(),128,72,rawCb,LiveCheck::matrix,LiveCheck::camera,true)!=S_OK)return 76;
+    auto rawEarly=[&](UINT64 base){
+        c->ClearState();
+        D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);
+        c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());c->VSSetConstantBuffers(0,1,&cbRaw);
+        rawRoute.observeLiveCamera(c.Get(),true,base-1);c->ClearState();
+        c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+        rawRoute.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
+        r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
+        c->PSSetConstantBuffers(0,1,&matrixRaw);
+        const bool suppressed=rawRoute.liveDraw(c.Get(),P::motionShader,base+1,4,0);
+        c->ClearState();return !suppressed;
+    };
+    if(!rawEarly(8000)||z.capture!=1||!z.valid)return 77;
+    rawRoute.liveDraw(c.Get(),P::copyShader,8003,4,0); // ordinal gap
+    if(z.cancel!=1||z.compose)return 78;
+    rawRoute.boundary();
+    if(!rawEarly(9000)||z.capture!=2||!z.valid)return 79;
+    r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);
+    c->PSSetShaderResources(0,1,&in);
+    if(rawRoute.liveDraw(c.Get(),P::copyShader,9002,4,0)||z.capture!=2||z.cancel!=1)return 80;
+    c->ClearState();rawRoute.boundary();
+    if(z.cancel!=2)return 81;
     // Actual WARP resource identities with a synthetic selected destination.
     // The fixture supplies the known shader boundary; the production caller
     // hashes actual shaders and gets the real selected chain backbuffer.

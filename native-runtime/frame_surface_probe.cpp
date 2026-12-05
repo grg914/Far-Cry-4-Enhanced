@@ -71,9 +71,9 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     }
     state_=1;return S_OK;
 }
-HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera) noexcept {
+HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion) noexcept {
     if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
-       w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel||(camera&&!matrix))return E_INVALIDARG;
+       w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel||(camera&&!matrix)||(incomingMotion&&(!matrix||!camera)))return E_INVALIDARG;
     if(matrix){
         ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d)return E_INVALIDARG;
@@ -85,7 +85,7 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
         if(FAILED(hr))return hr;
         matrixStaging_=std::move(staging);
     }
-    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;state_=1;
+    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;state_=1;
     return S_OK;
 }
 void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal) noexcept {
@@ -441,6 +441,15 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
             pendingMatrixBytes_=copyMotionMatrix();
             if(!pendingMatrixBytes_){reject();return;}
         }
+        if(liveEnabled()&&liveIncoming_){
+            // Depth conversion has already been submitted. Preserve incoming
+            // object motion before the matrix pass and its adjacent overwrite.
+            ComPtr<ID3D11ShaderResourceView> incoming;c->PSGetShaderResources(1,1,incoming.GetAddressOf());
+            liveAttempted_=true;
+            if(!liveDepthView_||!incoming||
+               live_.capture(live_.user,c,interval_,liveDepthView_.Get(),incoming.Get())!=S_OK){reject();return;}
+            livePending_=true;
+        }
         if(nativeSplit_){
             copySamples(3,m.texture.Get()); // incoming SRV, before original matrix draw
             if(nativePairState_==1)
@@ -461,6 +470,12 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
         if(in.identity.Get()!=corrected_.identity.Get()||out.identity.Get()!=motion_.identity.Get()){reject();return;}
         route_[2]=ordinal;++copyAccepted_;
         if(liveEnabled()){
+            if(liveIncoming_){
+                if(!livePending_){reject();return;}
+                // Require the same adjacent identity-checked copy even when
+                // the private acquisition happened earlier. No second capture.
+                step_=3;return;
+            }
             // Corrected t0 is complete before this copy draw. Preserve
             // exactly this resource, not the still-bound destination.
             ComPtr<ID3D11ShaderResourceView> corrected;c->PSGetShaderResources(0,1,corrected.GetAddressOf());
