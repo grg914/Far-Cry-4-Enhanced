@@ -1,0 +1,35 @@
+#pragma once
+#ifdef _WIN32
+#include "../src/session.hpp"
+#include <d3d11.h>
+#include <memory>
+namespace fc4 {
+struct NgxNativeOptions {
+    UINT width{},height{};
+    bool depthInverted{},motionJittered{},motionDilated{};
+};
+// Explicit private SDK session; no swapchain upgrade, game injection or
+// inferred scene semantics. Caller owns the exclusive graphics boundary.
+class NgxFrameSession final : public FrameSession {
+    struct Private;
+    std::unique_ptr<Private> impl_;
+public:
+    NgxFrameSession();
+    ~NgxFrameSession() override;
+    NgxFrameSession(const NgxFrameSession&)=delete;
+    NgxFrameSession& operator=(const NgxFrameSession&)=delete;
+    // Trusted private runtime/data directories, legitimate project GUID.
+    // Once a start attempt reserves the backend, stop is required even
+    // after failure. Stop only after GPU completion on this render owner.
+    HRESULT start(ID3D11DeviceContext*,const wchar_t* directory,const wchar_t* data,
+        const char* project,const NgxNativeOptions&,bool exclusiveSdk,bool graphicsQuiescent) noexcept;
+    HRESULT frameDelta(uint32_t frame,float milliseconds) noexcept;
+    HRESULT stop(bool graphicsQuiescent) noexcept;
+    bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept override;
+    bool nativeResolutionMode() const noexcept override{return true;}
+    Reply render(const Frame&,const FrameHooks&) override;
+    void invalidateHistory() noexcept override;
+    bool currentEvaluatedFrame(uint32_t) const noexcept override;
+};
+}
+#endif

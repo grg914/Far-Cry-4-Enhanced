@@ -42,3 +42,18 @@ target_include_directories(fc4_private_ngx_probe PRIVATE "${FC4_NGX_SDK_ROOT}/in
 # Private test output, never a game installation or distributable artifact.
 add_custom_command(TARGET fc4_private_ngx_probe POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${FC4_NGX_SDK_ROOT}/${ngx_dll}" "$<TARGET_FILE_DIR:fc4_private_ngx_probe>/nvngx_dlss.dll")
+
+# Source-only private backend, excluded from hosted CI. Common public
+# Streamline headers supply types; no Streamline runtime is loaded.
+option(FC4_NGX_FRAME_BACKEND "Build private NGX frame backend" OFF)
+if(FC4_NGX_FRAME_BACKEND)
+  if(NOT EXISTS "${STREAMLINE_INCLUDE_DIR}/sl_dlss.h")
+    message(FATAL_ERROR "Set STREAMLINE_INCLUDE_DIR to the existing pinned public headers")
+  endif()
+  add_subdirectory(.. fc4-common EXCLUDE_FROM_ALL)
+  add_library(fc4_ngx_frame STATIC ngx_frame_session.cpp)
+  target_compile_features(fc4_ngx_frame PUBLIC cxx_std_17)
+  target_compile_definitions(fc4_ngx_frame PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_include_directories(fc4_ngx_frame PRIVATE "${FC4_NGX_SDK_ROOT}/include")
+  target_link_libraries(fc4_ngx_frame PUBLIC fc4_streamline_loader PRIVATE d3d11 dxgi "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+endif()
