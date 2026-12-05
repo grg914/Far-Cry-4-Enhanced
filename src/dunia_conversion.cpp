@@ -192,6 +192,29 @@ bool confirmDuniaNativeConvention(const DuniaTemporalRaw& raw,const CameraTransf
     if(!convertDuniaTemporal(normalized,candidate,camera,e.renderWidth,e.renderHeight,checked))return false;
     candidate.jitterUnits=JitterUnits::verifiedRaster;out=candidate;return true;
 }
+bool completeDuniaReconstructedMotionContract(DuniaFrameEvidence& e,const DuniaConvention& c,
+    bool objectMotionVerified,bool denseValid) noexcept {
+    using B=sl::Boolean;
+    if(!objectMotionVerified||!denseValid||!e.depthVerified||!e.cameraVerified||!e.sameFrameVerified||
+       !e.nativeResolution||!e.frame||e.frame!=e.temporalFrame||e.frame!=e.cameraFrame||
+       e.frame!=e.motionFrame||e.frame!=e.depthFrame||e.frame!=e.rasterProjectionFrame||
+       !e.rasterProjectionVerified||!e.jitterAppliedVerified||
+       !e.renderWidth||!e.renderHeight||e.renderWidth!=e.outputWidth||e.renderHeight!=e.outputHeight||
+       !c.verified||!c.unjitteredMatrix||c.storage!=MatrixStorage::columnMajor||c.jitterUnits!=JitterUnits::verifiedRaster||
+       e.depthInverted!=B::eTrue||e.motionUnits!=MotionUnits::normalized||
+       (e.motionVerified&&(!e.previousMinusCurrent||!e.motionYDown))||
+       (e.cameraMotionIncluded!=B::eInvalid&&e.cameraMotionIncluded!=B::eTrue)||
+       (e.motionDilated!=B::eInvalid&&e.motionDilated!=B::eFalse)||
+       (e.motionJittered!=B::eInvalid&&e.motionJittered!=B::eFalse)||
+       e.motionInvalidValue!=sl::INVALID_FLOAT)return false;
+    // The GPU branch copies attested nonzero object vectors verbatim and
+    // reconstructs zero vectors from projective depth with jitter removed.
+    // SDK tags describe that private result, not the pre-reconstruction SRV.
+    e.previousMinusCurrent=e.motionYDown=e.motionVerified=true;
+    e.cameraMotionIncluded=B::eTrue;
+    e.motionDilated=e.motionJittered=B::eFalse;
+    return true;
+}
 bool nativeCameraHistoryMatches(const CameraTransforms& lastPublished,const CameraTransforms& current) noexcept {
     auto match=[](const sl::float4x4& a,const sl::float4x4& b,bool pose) noexcept {
         for(unsigned i=0;i<4;++i){

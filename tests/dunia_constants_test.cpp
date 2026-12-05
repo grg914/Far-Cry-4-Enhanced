@@ -149,6 +149,34 @@ int main(){
     auto wrongMotion=liveRaw;wrongMotion.currentToPrev[0]+=0.25f;
     DuniaConvention unset{};
     assert(!confirmDuniaNativeConvention(wrongMotion,liveCamera,liveEvidence,unset)&&!unset.verified&&unset.storage==MatrixStorage::unknown);
+    // The combined GPU reconstruction owns the output convention. Keep
+    // the object/depth/density/coverage attestations separate.
+    auto derivedMotion=liveEvidence;
+    derivedMotion.motionVerified=derivedMotion.previousMinusCurrent=derivedMotion.motionYDown=false;
+    derivedMotion.cameraMotionIncluded=derivedMotion.motionDilated=derivedMotion.motionJittered=sl::Boolean::eInvalid;
+    const auto missingMotion=derivedMotion;
+    assert(!completeDuniaReconstructedMotionContract(derivedMotion,automatic,false,true)&&!derivedMotion.motionVerified);
+    assert(!completeDuniaReconstructedMotionContract(derivedMotion,automatic,true,false)&&!derivedMotion.motionVerified);
+    assert(completeDuniaReconstructedMotionContract(derivedMotion,automatic,true,true));
+    assert(derivedMotion.motionVerified&&derivedMotion.previousMinusCurrent&&derivedMotion.motionYDown&&
+           derivedMotion.cameraMotionIncluded==sl::Boolean::eTrue&&
+           derivedMotion.motionDilated==sl::Boolean::eFalse&&derivedMotion.motionJittered==sl::Boolean::eFalse);
+    assert(assembleDuniaFrameConstants(liveRaw,automatic,liveCamera,derivedMotion,out)==A::ready);
+    assert(out.mvecScale.x==1&&out.mvecScale.y==1);
+    auto invalidContract=missingMotion;invalidContract.motionFrame--;
+    assert(!completeDuniaReconstructedMotionContract(invalidContract,automatic,true,true)&&!invalidContract.motionVerified);
+    invalidContract=missingMotion;invalidContract.depthVerified=false;
+    assert(!completeDuniaReconstructedMotionContract(invalidContract,automatic,true,true));
+    invalidContract=missingMotion;invalidContract.motionDilated=sl::Boolean::eTrue;
+    assert(!completeDuniaReconstructedMotionContract(invalidContract,automatic,true,true));
+    invalidContract=missingMotion;invalidContract.cameraMotionIncluded=sl::Boolean::eFalse;
+    assert(!completeDuniaReconstructedMotionContract(invalidContract,automatic,true,true));
+    invalidContract=missingMotion;invalidContract.motionUnits=MotionUnits::render_pixels;
+    assert(!completeDuniaReconstructedMotionContract(invalidContract,automatic,true,true));
+    invalidContract=derivedMotion;invalidContract.motionYDown=false;
+    assert(!completeDuniaReconstructedMotionContract(invalidContract,automatic,true,true)&&!invalidContract.motionYDown);
+    invalidContract=missingMotion;invalidContract.motionInvalidValue=0.f;
+    assert(!completeDuniaReconstructedMotionContract(invalidContract,automatic,true,true));
     // Previous focal scales may differ during aiming. Previous pose is
     // still translated, and the independent motion matrix must agree.
     auto priorProjection=rh;priorProjection[0].x*=1.25f;priorProjection[1].y*=1.25f;

@@ -52,6 +52,14 @@ bool deriveDuniaNativeCamera(const std::array<float,232>&,CameraTransforms&,Duni
 // or coverage flags are promoted. Output unchanged on rejection.
 bool confirmDuniaNativeConvention(const DuniaTemporalRaw&,const CameraTransforms&,
     const DuniaFrameEvidence&,DuniaConvention&) noexcept;
+// Describe the prospective output of the combined incoming-motion reconstruction,
+// not the raw engine texture. Requires independent object/dense/depth/frame
+// evidence and a confirmed camera/raster convention. Does not certify actual
+// GPU execution: the executor must reconstruct successfully before evaluation.
+// Direction booleans are explicit only when motionVerified was supplied;
+// unknown tri-state fields may be filled, contradictions are rejected.
+bool completeDuniaReconstructedMotionContract(DuniaFrameEvidence&,const DuniaConvention&,
+    bool objectMotionVerified,bool denseValid) noexcept;
 // Compare the current engine's previous unjittered camera against the
 // last successfully published camera, not against the current camera.
 // A mismatch requires a history reset; matching is not proof of no cut.
