@@ -97,9 +97,11 @@ using CreateChain = HRESULT (STDMETHODCALLTYPE*)(IDXGIFactory*,IUnknown*,DXGI_SW
 CreateChain origChain{};
 using Present = HRESULT (STDMETHODCALLTYPE*)(IDXGISwapChain*,UINT,UINT);
 Present origPresent{};
+using ResizeBuffers = HRESULT (STDMETHODCALLTYPE*)(IDXGISwapChain*,UINT,UINT,UINT,DXGI_FORMAT,UINT);
+ResizeBuffers origResizeBuffers{};
 FC4PresentSink presentSink{};
 std::atomic<bool> presentWatching{false};bool presentAttempted{};
-// Serialize chain publication and hook installation; never held in Present.
+// Serialize chain publication and hook installation; no per-frame locking.
 std::mutex adoptionMutex;
 std::atomic<IDXGISwapChain*> publishedChain{nullptr};
 bool multithreadedDevice{};
@@ -121,7 +123,7 @@ bool captureThread() noexcept {
 IDXGISwapChain* captureChain() noexcept {
     return discoverRender.load()?selectedChain.load():publishedChain.load();
 }
-std::array<void*,baseHookCount+23> targets{}; unsigned installed{};
+std::array<void*,baseHookCount+24> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
@@ -294,6 +296,7 @@ fc4native::NativePublicationGate livePublication;
 fc4native::LatePublicationSelection latePublication;
 fc4native::NativePublicationActivationOnce publicationActivation;
 FC4NativePublicationActivation publicationActivationSink{};
+fc4native::NativePublicationResizeGuard privateResizeGuard;
 std::atomic<bool> liveDlaaActive{false};
 IDXGISwapChain* liveDlaaChain{}; // borrowed; selected chain retains ownership
 std::atomic<bool> geometryActive{false};
@@ -471,7 +474,7 @@ bool onOwner(ID3D11DeviceContext* c) noexcept {
         contextGeneration=generation.load();
         const DWORD selected=renderOwner.load();
         if(!selected)return false;
-        if(GetCurrentThreadId()==selected)return !contextConflict.load();
+        if(GetCurrentThreadId()==selected)return !contextConflict.load()&&!privateResizeGuard.suspended();
         if(!contextConflict.exchange(true))note(13,"context_used_by_second_thread",E_FAIL);
         return false;
     }
@@ -554,7 +557,7 @@ void observeActivePixel(ID3D11DeviceContext* c,UINT count,UINT instances) noexce
     std::memcpy(row->inputs,inputs,sizeof(inputs));
 }
 bool sceneWriterActive() noexcept {
-    return geometryActive.load()&&combinedGeometry&&geometryReady&&!geometryFault&&
+    return geometryActive.load()&&combinedGeometry&&geometryReady&&!geometryFault&&!privateResizeGuard.suspended()&&
         captureChain()==geometryChain&&!contextConflict.load()&&!overlayInternal;
 }
 void recordSceneResource(ID3D11Resource* r,const FC4NativeSceneWriter* writer=nullptr) noexcept {
@@ -1126,7 +1129,7 @@ HRESULT WINAPI readMotionUpload(ID3D11DeviceContext* c,ID3D11Buffer* cb,float* w
     return E_INVALIDARG;
 }
 bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
-    if(!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||
+    if(!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||privateResizeGuard.suspended()||
        c!=context.Get()||captureChain()!=liveDlaaChain)return false;
     // Corroborate the preselected chain using the native compose/blit pair,
     // including the initial native-only interval. Only bounded Draw(4,0)
@@ -1179,7 +1182,7 @@ bool sceneGeometryDepth(ID3D11DeviceContext* c,ComPtr<ID3D11DepthStencilView>& d
         !dd.SampleDesc.Quality&&dd.ArraySize==1&&dd.MipLevels==1;
 }
 template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind kind,UINT elements,UINT instances,Draw&& original) noexcept {
-    if(!geometryActive.load()||!active.load()||overlayInternal||!captureThread()||
+    if(!geometryActive.load()||!active.load()||overlayInternal||!captureThread()||privateResizeGuard.suspended()||
        contextConflict.load()||c!=context.Get()||captureChain()!=geometryChain||
        !geometryReady||geometryFault||!elements||!instances||
        (combinedGeometry&&(!livePublication.ready()||geometryFrame.rejected())))return false;
@@ -1277,6 +1280,34 @@ bool validPresentChain(IDXGISwapChain* chain) noexcept {
     }
     return true;
 }
+HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags) noexcept {
+    if(active.load()&&privateResizeGuard.suspend(chain)){
+        // Suspend BEFORE forwarding. Never stop NGX or wait for the GPU in
+        // ResizeBuffers. On another thread only the atomic latch is touched.
+        if(captureThread()&&!insideDraw&&!overlayInternal){
+            if(liveDlaaActive.load())liveDlaaRoute.boundary();
+            geometryReady=false;geometryFrame.reset();sceneWriters.reset();composeClock.reset();
+            livePublication={};
+        }
+        OutputDebugStringA("fc4_ngx_trial_suspended_resize");
+    }
+    return origResizeBuffers(chain,count,width,height,format,flags);
+}
+bool installPrivateResizeGuard(IDXGISwapChain* chain) noexcept {
+    std::lock_guard<std::mutex> lock(adoptionMutex);
+    if(!chain||!captureThread()||chain!=selectedChain.load()||installed>=targets.size())return false;
+    auto v=*reinterpret_cast<void***>(chain);
+    auto target=v[13]; // IDXGISwapChain::ResizeBuffers
+    if(MH_CreateHook(target,reinterpret_cast<void*>(&hookPrivateResizeBuffers),
+        reinterpret_cast<void**>(&origResizeBuffers))!=MH_OK)return false;
+    targets[installed++]=target;
+    if(!privateResizeGuard.arm(chain)||MH_EnableHook(target)!=MH_OK){
+        privateResizeGuard.reset();
+        if(MH_RemoveHook(target)==MH_OK)--installed;
+        return false;
+    }
+    return true;
+}
 HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT flags) noexcept {
     // Some DXGI wrappers forward into the same implementation. Count the
     // outer successful call only, never nested Present calls.
@@ -1322,16 +1353,24 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(nativeUploadEnabled&&active.load()){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
     if(liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
     const auto hr=origPresent(chain,interval,flags);
+    if((hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_RESET)&&privateResizeGuard.suspend(chain))
+        OutputDebugStringA("fc4_ngx_trial_suspended_device_lost");
     if(geometryActive.load()&&captureThread()){
         geometryFrame.reset();sceneWriters.reset();
         FC4TargetInfo extent{};
-        geometryReady=eligible&&hr==S_OK&&!contextConflict.load()&&!geometryFault&&
-            chain==geometryChain&&FC4ReadBackBuffer(&extent)&&extent.samples==1&&
-            extent.width==geometryWidth&&extent.height==geometryHeight;
+        geometryReady=false;
+        if(eligible&&hr==S_OK&&!contextConflict.load()&&!geometryFault&&
+            chain==geometryChain&&!privateResizeGuard.suspended()){
+            geometryReady=FC4ReadBackBuffer(&extent)&&extent.samples==1&&
+                extent.width==geometryWidth&&extent.height==geometryHeight;
+            // Secondary check for a change not seen by the legacy resize hook.
+            if(!geometryReady&&privateResizeGuard.suspend(chain))
+                OutputDebugStringA("fc4_ngx_trial_suspended_extent");
+        }
         if(geometryInterval==UINT64(-1)){geometryFault=true;geometryReady=false;}else ++geometryInterval;
     }
     if(liveDlaaActive.load()&&captureThread()){
-        livePublication.present(eligible&&hr==S_OK&&!contextConflict.load());
+        livePublication.present(eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
         if(combinedGeometry&&!livePublication.ready())composeClock.reset();
     }
     if(traceIdentity&&hr==S_OK&&!test&&identitySeen.first(chain,ordinary?2u:16u))
@@ -1405,7 +1444,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 if(publicationActivationSink&&publicationActivation.claim(
                     chosen==chain,hr==S_OK&&ordinary,captureThread()&&!contextConflict.load()&&!insideDraw&&!overlayInternal)){
                     inside=true; // suppress nested discovery/activation
-                    const auto activation=publicationActivationSink(device.Get(),context.Get(),chosen);
+                    // No private activation unless the exact selected chain
+                    // can be guarded before any subsequent legacy resize.
+                    const auto activation=installPrivateResizeGuard(chosen)?
+                        publicationActivationSink(device.Get(),context.Get(),chosen):E_FAIL;
                     inside=false;
                     OutputDebugStringA(activation==S_OK?"fc4_ngx_auto_attach_ready":"fc4_ngx_auto_attach_rejected");
                 }
@@ -1519,7 +1561,7 @@ bool cleanup() noexcept {
     nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();nativeUploadEnabled=false;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();sceneWriters.reset();composeClock.reset();
-    publicationActivation={};publicationActivationSink=nullptr;
+    publicationActivation={};publicationActivationSink=nullptr;privateResizeGuard.reset();origResizeBuffers=nullptr;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
@@ -1944,7 +1986,7 @@ static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCal
         return S_OK;
     }
     if(liveDlaaActive.load()||geometryActive.load()||observationEnabled||publicationTraceOnly||spatialEnabled||
-       contextConflict.load()||!presentWatching.load()||!primary||primary!=captureChain())return E_INVALIDARG;
+       contextConflict.load()||privateResizeGuard.suspended()||!presentWatching.load()||!primary||primary!=captureChain())return E_INVALIDARG;
     FC4TargetInfo extent{};
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1)return E_INVALIDARG;
     const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks,matrix,camera,incomingMotion,cpuCamera?FC4ReadNativeUploadCandidate:nullptr,cpuCamera?readMotionUpload:nullptr);
@@ -1974,7 +2016,7 @@ extern "C" HRESULT WINAPI FC4SetNativeGeometryRoute(IDXGISwapChain* primary,cons
         return S_OK;
     }
     if(geometryActive.load()||liveDlaaActive.load()||!nativeUploadEnabled||observationEnabled||
-       publicationTraceOnly||spatialEnabled||contextConflict.load()||!presentWatching.load()||
+       publicationTraceOnly||spatialEnabled||contextConflict.load()||privateResizeGuard.suspended()||!presentWatching.load()||
        !primary||primary!=captureChain()||!cb->apply)return E_INVALIDARG;
     FC4TargetInfo extent{};
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1||!extent.width||!extent.height)return E_INVALIDARG;

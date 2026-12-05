@@ -395,6 +395,15 @@ int run(){
         if(!activation.claim(select.selected()==b.Get(),true,true)||
            activation.claim(true,true,true)||activation.arm())return 76;
         if(select.present(a.Get(),true)!=b.Get()||select.selected()!=b.Get())return 74;
+        fc4native::NativePublicationResizeGuard resize;
+        if(resize.suspended()||resize.suspend(b.Get())||resize.arm(nullptr)||
+           !resize.arm(b.Get())||resize.arm(a.Get())||resize.suspend(a.Get())||
+           resize.suspended())return 77;
+        if(!resize.suspend(b.Get())||!resize.suspended()||resize.suspend(b.Get())||
+           resize.arm(b.Get())||!resize.suspended())return 78;
+        resize.reset(); // quiescent cleanup only
+        if(resize.suspended()||resize.suspend(b.Get())||!resize.arm(a.Get())||
+           !resize.suspend(a.Get()))return 79;
     }
     br.Reset();bb.Reset();b.Reset();a.Reset();DestroyWindow(windowB);DestroyWindow(windowA);
     return 0;

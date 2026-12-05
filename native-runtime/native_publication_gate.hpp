@@ -3,6 +3,7 @@
 #include <dxgi.h>
 #include <wrl/client.h>
 #include <array>
+#include <atomic>
 #include <utility>
 namespace fc4native {
 // A private activation attempt is consumed before invoking SDK code, even
@@ -15,6 +16,26 @@ public:
         if(!armed_||attempted_||!selected||!ordinarySuccess||!owner)return false;
         attempted_=true;armed_=false;return true;
     }
+};
+// One selected private trial chain, retained by the caller. A resize attempt
+// (even one that fails or preserves the extent) permanently suspends this
+// trial. The atomic latch is safe to set from an unexpected DXGI thread;
+// touching render-owned resources still requires the external owner contract.
+class NativePublicationResizeGuard {
+    std::atomic<IDXGISwapChain*> chain_{nullptr};
+    std::atomic<bool> suspended_{false};
+public:
+    bool arm(IDXGISwapChain* chain) noexcept {
+        if(!chain)return false;
+        IDXGISwapChain* empty=nullptr;
+        return chain_.compare_exchange_strong(empty,chain);
+    }
+    bool suspend(IDXGISwapChain* chain) noexcept {
+        return chain&&chain_.load()==chain&&!suspended_.exchange(true);
+    }
+    bool suspended() const noexcept {return suspended_.load();}
+    // Only during quiescent hook cleanup; never reset during a trial.
+    void reset() noexcept {chain_=nullptr;suspended_=false;}
 };
 // Selected render-owner only. The prior successful native publication is a
 // necessary runtime corroboration of an explicitly pre-selected chain, NOT
