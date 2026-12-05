@@ -376,7 +376,14 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     auto in=srv(true,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
     ComPtr<ID3D11UnorderedAccessView> u;c->CSGetUnorderedAccessViews(0,1,u.GetAddressOf());
     if(!u||!in.identity){reject();return;}
-    if(liveCamera_&&(!liveCameraOrdinal_||liveCameraOrdinal_>=ordinal||liveCameraDepth_.Get()!=in.identity.Get())){reject();return;}
+    if(liveCamera_&&(!liveCameraOrdinal_||liveCameraOrdinal_>=ordinal||liveCameraDepth_.Get()!=in.identity.Get())){
+        // A full-size camera candidate may belong to another depth pass.
+        // Forget it only after an exact depth-shader dispatch fails the join.
+        // A later geometry draw can supply a fresh snapshot in this interval;
+        // retain both the inspection and depth-attempt budgets.
+        liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraFirst_=0;
+        reject();return;
+    }
     D3D11_UNORDERED_ACCESS_VIEW_DESC d{};u->GetDesc(&d);
     if(d.ViewDimension!=D3D11_UAV_DIMENSION_TEXTURE2D||d.Texture2D.MipSlice||d.Format!=DXGI_FORMAT_R32_FLOAT){reject();return;}
     auto out=resource(u.Get(),DXGI_FORMAT_R32_FLOAT);

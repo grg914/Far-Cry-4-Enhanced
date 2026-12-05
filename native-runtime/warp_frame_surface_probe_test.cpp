@@ -229,6 +229,12 @@ int run(){
     ComPtr<ID3D11DepthStencilView> cameraDsv;
     D3D11_DEPTH_STENCIL_VIEW_DESC cameraDesc{};cameraDesc.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT;cameraDesc.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
     if(FAILED(d->CreateDepthStencilView(input.t.Get(),&cameraDesc,cameraDsv.GetAddressOf())))return 46;
+    // A different full-size depth target can satisfy the camera layout but
+    // must not poison the entire interval after a failed identity join.
+    Tex otherDepth;
+    if(!make(d.Get(),otherDepth,DXGI_FORMAT_R32G8X24_TYPELESS,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,srv|D3D11_BIND_DEPTH_STENCIL,8,0x3f000000))return 47;
+    ComPtr<ID3D11DepthStencilView> otherDsv;
+    if(FAILED(d->CreateDepthStencilView(otherDepth.t.Get(),&cameraDesc,otherDsv.GetAddressOf())))return 48;
     auto pair=[&](UINT64 base,bool bind){
         c->ClearState();
         D3D11_VIEWPORT view{0,0,128,72,0,1};c->RSSetViewports(1,&view);
@@ -243,7 +249,15 @@ int run(){
         withMatrix.liveDraw(c.Get(),P::copyShader,base+2,4,0);c->ClearState();
     };
     pair(6000,false);if(y.capture||y.matrices)return 39;
-    withMatrix.boundary();pair(7000,true);if(y.capture!=1)return 40;
+    withMatrix.boundary();
+    D3D11_VIEWPORT wrongView{0,0,128,72,0,1};c->RSSetViewports(1,&wrongView);
+    c->OMSetRenderTargets(0,nullptr,otherDsv.Get());c->VSSetConstantBuffers(0,1,&cbRaw);
+    withMatrix.observeLiveCamera(c.Get(),true,6900);c->ClearState();
+    if(withMatrix.wantsLiveCamera())return 49;
+    c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+    withMatrix.depth(c.Get(),P::depthShader,6901,8,5,1);c->ClearState();
+    if(!withMatrix.wantsLiveCamera()||y.capture||y.cameras||y.matrices)return 50;
+    pair(7000,true);if(y.capture!=1)return 40;
     matrixWords[0]=9.f;c->UpdateSubresource(matrix.Get(),0,nullptr,matrixWords.data(),0,0);
     // Only the synthetic test flushes/waits; production maps once.
     D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT,0};ComPtr<ID3D11Query> ready;
