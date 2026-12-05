@@ -14,6 +14,9 @@ struct NativeDlaaEvidence {
     // Optional explicit linear pre-exposed input contract. The legacy
     // linearNonPreExposedScene flag must be false when this is supplied.
     NativeSceneExposure exposure{};
+    // Nonzero only for the explicitly opted-in private archived-route trial.
+    // The corresponding evidence flags then represent assumptions, not proof.
+    uint32_t experimentalAssumptions{};
 };
 using NativeDlaaProvider=HRESULT (WINAPI*)(void*,ID3D11DeviceContext*,UINT,NativeDlaaEvidence*) noexcept;
 using NativeDlaaInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink) noexcept;

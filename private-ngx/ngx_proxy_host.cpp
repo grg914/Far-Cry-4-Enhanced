@@ -18,7 +18,8 @@ struct Host {
     FC4NativeGeometrySeal seal{};
     DWORD owner{};
     UINT frameBase{},width{},height{};
-    UINT64 motionInterval{};
+    UINT64 motionInterval{},trialSealedInterval{};
+    UINT trialAssumptions{};
     ComPtr<IUnknown> motionTarget;
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
@@ -42,7 +43,7 @@ struct Host {
         auto& host=*static_cast<Host*>(p);
         if(!j||host.owner!=GetCurrentThreadId()||w!=host.width||h!=host.height||
            !i||i>UINT64(UINT(-1))-host.frameBase)return E_INVALIDARG;
-        host.motionInterval=i;host.motionTarget.Reset();
+        host.motionInterval=i;host.motionTarget.Reset();host.trialSealedInterval=0;
         if(host.begin)return host.begin(host.user,i,w,h,j);
         sl::float2 offset{};
         if(!nativeDlaaJitter(i,w,h,offset))return E_INVALIDARG;
@@ -54,6 +55,14 @@ struct Host {
         if(!host.begin){
             sl::float2 expected{};
             if(!nativeDlaaJitter(i,host.width,host.height,expected)||j[0]!=expected.x||j[1]!=expected.y)return E_INVALIDARG;
+        }
+        if(host.trialAssumptions){
+            // NativeGeometryFrame already matched the actual main depth,
+            // refused uncovered draws, and checked submitted jitter.
+            // Complete geometry/field semantics remain trial hypotheses.
+            if(!acceptsArchivedNativeTrial(host.trialAssumptions)||host.motionInterval!=i||
+               !host.motionTarget||host.trialSealedInterval)return S_FALSE;
+            host.trialSealedInterval=i;return S_OK;
         }
         return host.seal(host.user,i,depth,draws,j);
     }
@@ -72,8 +81,24 @@ struct Host {
         FC4NativeSceneWriter writer{};
         if(!host.admit&&(FC4ReadNativeSceneWriter(c,&writer)!=S_OK||
            writer.interval!=interval||!fc4native::archivedSceneWriterCandidate(writer)))return S_FALSE;
-        const auto hr=host.evidence(host.user,c,index,e);
-        if(hr!=S_OK)return hr;
+        if(host.trialAssumptions){
+            if(!acceptsArchivedNativeTrial(host.trialAssumptions)||host.trialSealedInterval!=interval)return S_FALSE;
+            // Explicit hypotheses, NOT observed semantic evidence. This
+            // branch is unreachable for the ordinary private host or release.
+            // All downstream resource, matrix, raster, publication and SDK
+            // gates still run. In particular no raw motion texture is tagged.
+            *e={};
+            e->experimentalAssumptions=host.trialAssumptions;
+            e->linearNonPreExposedScene=true;
+            e->safeBoundary=e->hudSeparate=e->resolutionSeparated=true;
+            e->routeVerified=e->geometryVerified=e->sameColorEncoding=e->auxiliaryInputsVerified=true;
+            e->frame.sceneVerified=e->frame.cameraVerified=e->frame.depthVerified=e->frame.sameFrameVerified=true;
+            e->incomingMotion.objectMotionVerified=e->incomingMotion.denseValid=true;
+            e->frame.reset=sl::Boolean::eFalse; // explicit scene-continuity hypothesis; session can force reset
+        }else{
+            const auto hr=host.evidence(host.user,c,index,e);
+            if(hr!=S_OK||e->experimentalAssumptions)return hr==S_OK?E_INVALIDARG:hr;
+        }
         if(!host.admit){
             FC4NativeSceneWriter after{};
             if(FC4ReadNativeSceneWriter(c,&after)!=S_OK||after.interval!=interval||
@@ -106,10 +131,14 @@ bool flag(const wchar_t* name) noexcept {wchar_t v[2]{};return GetEnvironmentVar
 extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::PrivateNgxHostConfig* cfg) noexcept {
     using namespace fc4;
     if(host||!cfg||cfg->size!=sizeof(*cfg)||!cfg->exclusiveSdk||!cfg->graphicsQuiescent||
-       !cfg->runtimeDirectory||!cfg->dataDirectory||!cfg->projectGuid||!cfg->evidence||
-       !cfg->seal||cfg->frameBase==UINT(-1)||
+       !cfg->runtimeDirectory||!cfg->dataDirectory||!cfg->projectGuid||cfg->frameBase==UINT(-1)||
        flag(L"FC4_ENHANCED_DIAGNOSTICS")||!flag(L"FC4_ENHANCED_NATIVE_UPLOAD_MIRROR")||
        fc4native::checkGameBuild()!=fc4native::BuildCheck::verified)return E_INVALIDARG;
+    const bool trial=cfg->archivedTrialAssumptions!=0;
+    if(trial){
+        if(!acceptsArchivedNativeTrial(cfg->archivedTrialAssumptions)||!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||
+           cfg->evidence||cfg->seal||cfg->admit||cfg->begin||cfg->user)return E_INVALIDARG;
+    }else if(!cfg->evidence||!cfg->seal)return E_INVALIDARG;
     try {
         ComPtr<IDXGISwapChain> chain;
         auto hr=FC4ReadSelectedPublicationChain(chain.GetAddressOf());if(hr!=S_OK)return hr;
@@ -120,6 +149,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         d->GetImmediateContext(c.GetAddressOf());if(!c)return E_INVALIDARG;
         auto next=std::make_unique<Host>();next->owner=GetCurrentThreadId();next->frameBase=cfg->frameBase;
         next->width=extent.width;next->height=extent.height;
+        next->trialAssumptions=cfg->archivedTrialAssumptions;
         next->user=cfg->user;next->admit=cfg->admit;next->begin=cfg->begin;next->seal=cfg->seal;next->evidence=cfg->evidence;
         hr=next->jitter.initialize(c.Get(),960);if(hr!=S_OK)return hr;
         next->binding={&next->jitter,FC4ReadNativeUploadCandidate,next.get(),Host::policy};
@@ -127,6 +157,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         // Retain the owner before start: even partial SDK initialization
         // may require an explicit stop on this same graphics owner.
         host=next.release();
+        if(trial)OutputDebugStringA("FC4 NGX PRIVATE TRIAL: unverified archived-route semantic hypotheses enabled; not release evidence");
         NgxNativeOptions opts{};opts.width=extent.width;opts.height=extent.height;opts.depthInverted=true;
         opts.motionJittered=false;opts.motionDilated=false;opts.mode=QualityMode::dlaa;
         hr=host->ngx.start(c.Get(),cfg->runtimeDirectory,cfg->dataDirectory,cfg->projectGuid,opts,true,true);

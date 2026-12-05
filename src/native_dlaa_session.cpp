@@ -74,6 +74,7 @@ struct NativeDlaaSession::Binding {
             NativeDlaaEvidence e{};
             float preExposure{};
             if(b->provider(b->user,ctx,index,&e)!=S_OK||
+               (e.experimentalAssumptions&&(!b->geometryFrame||!acceptsArchivedNativeTrial(e.experimentalAssumptions)))||
                !resolveNativeSceneExposure(e.linearNonPreExposedScene,e.exposure,index,preExposure)||!e.safeBoundary||!e.hudSeparate||!e.resolutionSeparated||
                !e.routeVerified||!e.geometryVerified||!e.sameColorEncoding||!e.auxiliaryInputsVerified||
                !e.frame.nativeResolution||e.frame.frame!=index||

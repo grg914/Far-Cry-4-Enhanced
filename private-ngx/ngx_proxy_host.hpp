@@ -25,6 +25,10 @@ struct PrivateNgxHostConfig {
     FC4NativeGeometrySeal seal;
     UINT frameBase;
     BOOL exclusiveSdk,graphicsQuiescent;
+    // Zero: trusted callbacks mandatory as before. Exact archivedNativeTrialMask
+    // and FC4_ENHANCED_NGX_ARCHIVED_TRIAL=1: internal hypothesis provider;
+    // all custom callbacks and user must be null. Private test only.
+    UINT archivedTrialAssumptions;
 };
 }
 // Attach only on the actual selected render owner, after native publication

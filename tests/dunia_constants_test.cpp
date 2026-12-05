@@ -5,6 +5,11 @@
 #include <limits>
 using namespace fc4;
 int main(){
+    assert(acceptsArchivedNativeTrial(archivedNativeTrialMask));
+    assert(!acceptsArchivedNativeTrial(0));
+    assert(!acceptsArchivedNativeTrial(archivedNativeTrialMask&~trialLinearUnscaledScene));
+    assert(!acceptsArchivedNativeTrial(archivedNativeTrialMask&~trialDenseObjectMotion));
+    assert(!acceptsArchivedNativeTrial(archivedNativeTrialMask|0x80000000u));
     // Explicit radiometry only: unscaled and pre-exposed linear contracts
     // are distinct; no implicit unit fallback for unknown input.
     float exposure=7.f;

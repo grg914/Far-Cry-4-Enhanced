@@ -85,6 +85,18 @@ struct NativeSceneExposure {
 // scene, not both. Output is unchanged on invalid/missing evidence.
 bool resolveNativeSceneExposure(bool linearNonPreExposedScene,const NativeSceneExposure&,
     uint32_t frame,float& preExposure) noexcept;
+// Private archived-route experiment ONLY. These bits are hypotheses,
+// not observed evidence, and must never change release availability.
+enum NativeTrialAssumption : uint32_t {
+    trialLinearUnscaledScene=1u<<0, trialDenseObjectMotion=1u<<1,
+    trialCompleteGeometryAndDepth=1u<<2, trialSameFrameResources=1u<<3,
+    trialComposeAndAuxiliarySemantics=1u<<4, trialSceneContinuity=1u<<5
+};
+inline constexpr uint32_t archivedNativeTrialMask=trialLinearUnscaledScene|trialDenseObjectMotion|
+    trialCompleteGeometryAndDepth|trialSameFrameResources|trialComposeAndAuxiliarySemantics|trialSceneContinuity;
+inline constexpr bool acceptsArchivedNativeTrial(uint32_t mask) noexcept {
+    return mask==archivedNativeTrialMask;
+}
 enum class TemporalAssembly { ready, missingEvidence, frameMismatch, geometryMismatch, invalidCamera, invalidMotionDepth, invalidTemporal };
 // Transactional, explicit perspective/2D-motion path. No inferred conventions,
 // GPU work, resource binding or activation. Out is unchanged on every rejection.
