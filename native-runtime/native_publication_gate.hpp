@@ -166,7 +166,10 @@ public:
 // Only chain references retained, never a backbuffer beyond a draw check.
 class LatePublicationSelection {
     using Chain=Microsoft::WRL::ComPtr<IDXGISwapChain>;
-    struct Candidate {Chain chain;NativePublicationGate gate;};
+    struct Candidate {Chain chain;NativePublicationGate gate;bool cameraMatched{};};
+    struct Extent {UINT width{},height{};};
+    std::array<Extent,4> cameraExtents_{};
+    bool cameraOverflow_{};
     std::array<Candidate,8> candidates_{};
     Chain prior_,selected_;
     UINT count_{},streak_{},inspections_{};
@@ -175,6 +178,15 @@ public:
     IDXGISwapChain* selected() const noexcept{return selected_.Get();}
     bool blocked() const noexcept{return blocked_;}
     bool inspecting() const noexcept{return !blocked_&&!selected_&&count_!=0;}
+    // Additional private activation prerequisite only: an exact archived
+    // camera draw on a native-shaped depth attachment before composition.
+    // Extent is corroboration, NOT a proof of depth or chain identity.
+    bool camera(UINT width,UINT height) noexcept {
+        if(!inspecting()||!width||!height||cameraOverflow_)return false;
+        for(auto& e:cameraExtents_)if(e.width==width&&e.height==height)return true;
+        for(auto& e:cameraExtents_)if(!e.width){e={width,height};return true;}
+        cameraOverflow_=true;return false;
+    }
     // Called for bounded direct fullscreen draws on the candidate owner.
     // Other observed draw/dispatch commands advance the caller's ordinal.
     void draw(ID3D11DeviceContext* c,UINT64 ordinal,bool compose,bool blit) noexcept {
@@ -187,20 +199,28 @@ public:
             if(!entry.gate.inspect()){ambiguous_=true;continue;}
             Microsoft::WRL::ComPtr<ID3D11Texture2D> back;
             if(FAILED(entry.chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()))))continue;
-            if(compose)entry.gate.compose(c,back.Get(),ordinal);
-            else if(entry.gate.blit(c,back.Get(),ordinal))++matches;
+            if(compose){
+                entry.cameraMatched=false;
+                D3D11_TEXTURE2D_DESC d{};back->GetDesc(&d);
+                if(!cameraOverflow_)for(const auto& e:cameraExtents_)
+                    if(e.width&&e.width==d.Width&&e.height==d.Height)entry.cameraMatched=true;
+                entry.gate.compose(c,back.Get(),ordinal);
+            }else if(entry.gate.blit(c,back.Get(),ordinal))++matches;
         }
         if(matches>1)ambiguous_=true;
     }
     // Caller independently checks COM device, actual successful ordinary
     // Present, same owner and context conflict. Other boundaries clear all
     // provisional routes. No callback or SDK invocation here.
-    IDXGISwapChain* present(IDXGISwapChain* chain,bool ordinarySuccess) noexcept {
+    IDXGISwapChain* present(IDXGISwapChain* chain,bool ordinarySuccess,bool requireCamera=false) noexcept {
         if(blocked_||selected_)return selected_.Get();
         Candidate* candidate=nullptr;
         for(UINT i=0;i<count_;++i)if(candidates_[i].chain.Get()==chain)candidate=&candidates_[i];
         for(UINT i=0;i<count_;++i)candidates_[i].gate.present(ordinarySuccess&&!ambiguous_&& &candidates_[i]==candidate);
-        const bool matched=candidate&&candidate->gate.ready();
+        const bool matched=candidate&&candidate->gate.ready()&&
+            (!requireCamera||(!cameraOverflow_&&candidate->cameraMatched));
+        for(UINT i=0;i<count_;++i)candidates_[i].cameraMatched=false;
+        cameraExtents_={};cameraOverflow_=false;
         ambiguous_=false;inspections_=0;
         if(matched){
             if(prior_.Get()==chain)++streak_;else {prior_=chain;streak_=1;}

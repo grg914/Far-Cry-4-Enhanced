@@ -1274,7 +1274,8 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     }
     return submitted;
 }
-bool sceneGeometryDepth(ID3D11DeviceContext* c,ComPtr<ID3D11DepthStencilView>& depth) noexcept {
+bool sceneGeometryDepthExtent(ID3D11DeviceContext* c,ComPtr<ID3D11DepthStencilView>& depth,UINT& width,UINT& height) noexcept {
+    width=height=0;
     c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
     if(!depth)return false;
     D3D11_DEPTH_STENCIL_VIEW_DESC dv{};depth->GetDesc(&dv);
@@ -1282,10 +1283,24 @@ bool sceneGeometryDepth(ID3D11DeviceContext* c,ComPtr<ID3D11DepthStencilView>& d
     ComPtr<ID3D11Resource> dr;depth->GetResource(dr.GetAddressOf());ComPtr<ID3D11Texture2D> dt;
     if(!dr||FAILED(dr.As(&dt)))return false;
     D3D11_TEXTURE2D_DESC dd{};dt->GetDesc(&dd);
-    return dd.Width==geometryWidth&&dd.Height==geometryHeight&&dd.SampleDesc.Count==1&&
-        !dd.SampleDesc.Quality&&dd.ArraySize==1&&dd.MipLevels==1;
+    if(!dd.Width||!dd.Height||dd.SampleDesc.Count!=1||dd.SampleDesc.Quality||
+       dd.ArraySize!=1||dd.MipLevels!=1)return false;
+    width=dd.Width;height=dd.Height;return true;
+}
+bool sceneGeometryDepth(ID3D11DeviceContext* c,ComPtr<ID3D11DepthStencilView>& depth) noexcept {
+    UINT width{},height{};
+    return sceneGeometryDepthExtent(c,depth,width,height)&&width==geometryWidth&&height==geometryHeight;
 }
 template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind kind,UINT elements,UINT instances,Draw&& original) noexcept {
+    // Do not freeze the private chain or create NGX during a mere loading
+    // screen publication. Use the archived camera identity before selection.
+    if(publicationActivationSink&&discoverPublication.load()&&active.load()&&
+       !selectedChain.load()&&captureThread()&&!overlayInternal&&!contextConflict.load()&&
+       c==context.Get()&&elements&&instances&&latePublication.inspecting()&&cameraCapture.matchesLiveCamera(c)){
+        ComPtr<ID3D11DepthStencilView> depth;UINT width{},height{};
+        if(sceneGeometryDepthExtent(c,depth,width,height)&&latePublication.camera(width,height))
+            privateTrialTrace.event(L".ngx-trial.log",22,"native_selection_camera_seen");
+    }
     if(!geometryActive.load()||!active.load()||overlayInternal||!captureThread()||privateResizeGuard.suspended()||
        contextConflict.load()||c!=context.Get()||captureChain()!=geometryChain||
        !geometryReady||geometryFault||!elements||!instances||
@@ -1481,12 +1496,13 @@ bool validPresentChain(IDXGISwapChain* chain) noexcept {
 HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags) noexcept {
     if(active.load()&&privateResizeGuard.suspend(chain)){
         // Suspend BEFORE forwarding. Never stop NGX or wait for the GPU in
-        // ResizeBuffers. On another thread only the atomic latch is touched.
+        // ResizeBuffers. On another thread no render-owned state is touched.
         if(captureThread()&&!insideDraw&&!overlayInternal){
             if(liveDlaaActive.load())liveDlaaRoute.boundary();
             geometryReady=false;geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
             livePublication={};
         }
+        privateTrialTrace.event(L".ngx-trial.log",23,"fc4_ngx_trial_suspended_resize",S_FALSE);
         OutputDebugStringA("fc4_ngx_trial_suspended_resize");
     }
     return origResizeBuffers(chain,count,width,height,format,flags);
@@ -1569,8 +1585,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(alternate&&hr==S_OK)trialHit(TS::alternate_ignored);
         if(hr!=S_OK)trialHit(TS::present_failed);
     }
-    if((hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_RESET)&&privateResizeGuard.suspend(alternate?captureChain():chain))
+    if((hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_RESET)&&privateResizeGuard.suspend(alternate?captureChain():chain)){
+        privateTrialTrace.event(L".ngx-trial.log",24,"fc4_ngx_trial_suspended_device_lost",hr);
         OutputDebugStringA("fc4_ngx_trial_suspended_device_lost");
+    }
     if(!ignoreBoundary&&geometryActive.load()&&captureThread()){
         geometryFrame.reset();sceneWriters.reset();
         FC4TargetInfo extent{};
@@ -1580,8 +1598,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             geometryReady=FC4ReadBackBuffer(&extent)&&extent.samples==1&&
                 extent.width==geometryWidth&&extent.height==geometryHeight;
             // Secondary check for a change not seen by the legacy resize hook.
-            if(!geometryReady&&privateResizeGuard.suspend(chain))
+            if(!geometryReady&&privateResizeGuard.suspend(chain)){
+                privateTrialTrace.event(L".ngx-trial.log",25,"fc4_ngx_trial_suspended_extent",S_FALSE);
                 OutputDebugStringA("fc4_ngx_trial_suspended_extent");
+            }
         }
         if(geometryInterval==UINT64(-1)){geometryFault=true;geometryReady=false;}else ++geometryInterval;
     }
@@ -1668,7 +1688,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         }
         if(!captureThread()||contextConflict.load())return hr;
         if(!selectedChain.load()){
-            auto* chosen=latePublication.present(chain,hr==S_OK&&ordinary&&validPresentChain(chain));
+            auto* chosen=latePublication.present(chain,hr==S_OK&&ordinary&&validPresentChain(chain),publicationActivationSink!=nullptr);
             if(chosen){
                 renderChain=chosen;selectedChain.store(chosen);
                 startupIdentity.record("capture_selected",device.Get(),chosen);

@@ -478,6 +478,31 @@ int run(){
         if(resize.suspended()||resize.suspend(b.Get())||!resize.arm(a.Get())||
            !resize.suspend(a.Get()))return 79;
     }
+    {
+        // Private selection requires same-interval, pre-compose camera
+        // corroboration in addition to the exact publication pair.
+        fc4native::LatePublicationSelection select;
+        auto pair=[&](UINT64 ordinal){
+            c->ClearState();ID3D11RenderTargetView* mrt[]{composed.rtv.Get(),luma.rtv.Get()};
+            c->OMSetRenderTargets(2,mrt,nullptr);select.draw(c.Get(),ordinal,true,false);
+            c->ClearState();auto* input=composed.srv.Get();auto* dest=br.Get();
+            c->PSSetShaderResources(0,1,&input);c->OMSetRenderTargets(1,&dest,nullptr);
+            select.draw(c.Get(),ordinal+1,false,true);c->ClearState();
+        };
+        if(select.camera(128,72)||select.present(b.Get(),true,true))return 182;
+        pair(30);if(select.present(b.Get(),true,true))return 183;
+        pair(32);if(select.present(b.Get(),true,true))return 184;
+        if(!select.camera(64,72))return 185;
+        pair(34);if(select.present(b.Get(),true,true))return 186;
+        pair(36);if(!select.camera(128,72)||select.present(b.Get(),true,true))return 187;
+        if(!select.camera(128,72))return 188;
+        pair(38);if(select.present(b.Get(),true,true))return 189;
+        pair(40);if(select.present(b.Get(),true,true))return 190; // stale camera
+        if(!select.camera(128,72))return 191;
+        pair(42);if(select.present(b.Get(),true,true))return 192;
+        if(!select.camera(128,72))return 193;
+        pair(44);if(select.present(b.Get(),true,true)!=b.Get())return 194;
+    }
     br.Reset();bb.Reset();b.Reset();a.Reset();DestroyWindow(windowB);DestroyWindow(windowA);
     return 0;
 }
