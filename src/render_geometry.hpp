@@ -36,7 +36,7 @@ inline bool sceneMipBiasCandidate(float nativeBias,uint32_t w,uint32_t h,uint32_
 // Selective policy for independently identified material texture samplers.
 // A shader's name, anisotropy or mip count alone is not semantic proof.
 // On failure the caller keeps its original sampler unchanged.
-enum class TextureSamplingDomain { unknown, sceneMaterial, alphaCoverage, postProcess, shadow, interface };
+enum class TextureSamplingDomain { unknown, sceneMaterial, alphaCoverage, postProcess, shadow, userInterface };
 inline bool materialMipBiasCandidate(float nativeBias,uint32_t w,uint32_t h,uint32_t ow,uint32_t oh,bool dlaa,
     TextureSamplingDomain domain,bool semanticSlotVerified,bool anisotropic,uint32_t mipLevels,bool reconstructionArmed,float& out) noexcept {
     out=nativeBias;

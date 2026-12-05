@@ -132,6 +132,16 @@ int main(){
     pair(mainId.Get(),18);selection.present(false);CHECK(!selection.ready());
     pair(auxId.Get(),20);selection.present(true);pair(auxId.Get(),22);selection.present(true);CHECK(selection.matches(auxView.Get())&&!selection.matches(mainView.Get()));
     selection.reset();CHECK(!selection.ready());
+    // Additional invariant VS outputs do not block a null-PS depth pass;
+    // varying dependencies, unknown viewport or unverified PS still do.
+    CHECK(fc4native::depthOnlyShaderCandidate(true,true,false,false,false,false));
+    CHECK(fc4native::depthOnlyShaderCandidate(true,false,true,false,false,false));
+    CHECK(!fc4native::depthOnlyShaderCandidate(true,false,false,false,false,false));
+    CHECK(!fc4native::depthOnlyShaderCandidate(false,true,true,false,false,false));
+    CHECK(fc4native::depthOnlyShaderCandidate(true,false,true,true,true,true));
+    CHECK(!fc4native::depthOnlyShaderCandidate(true,false,false,true,true,true));
+    CHECK(!fc4native::depthOnlyShaderCandidate(true,true,true,true,false,true));
+    CHECK(!fc4native::depthOnlyShaderCandidate(true,true,true,true,true,false));
     fc4native::NativeGeometryWarmup warmup;
     CHECK(!warmup.armed());warmup.present(false,false);CHECK(!warmup.armed());
     warmup.present(true,false);CHECK(warmup.armed());

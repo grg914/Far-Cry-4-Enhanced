@@ -621,7 +621,12 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
     const bool selected=onOwner(c);
     if(selected)++commandOrdinal;
     if(selected&&x&&y&&z)recordSceneCompute(c);
-    if(selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&liveDlaaRoute.wantsDepth()){
+    // Selection must observe all matching depth candidates in the interval,
+    // even after the first live capture consumed the acquisition budget.
+    // Otherwise a second distinct depth/motion pair cannot invalidate trust.
+    const bool wantsDepth=selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&liveDlaaRoute.wantsDepth();
+    const bool learnDepth=selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&combinedGeometry&&publicationActivationSink;
+    if(wantsDepth||learnDepth){
         ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
         std::array<char,65> digest{};
         {std::lock_guard<std::mutex> lock(mutex);
@@ -629,12 +634,12 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
                 digest=computeEntries[i].digest;break;
             }}
         const std::string_view key(digest.data(),64);
-        bool allow=true;
-        if(combinedGeometry&&key==fc4native::FrameSurfaceProbe::depthShader){
-            if(publicationActivationSink){
-                auto candidate=liveDlaaRoute.nativeDepthCandidate(c,x,y,z);
-                mainDepthSelection.depth(candidate.Get(),commandOrdinal);
-            }
+        if(learnDepth&&key==fc4native::FrameSurfaceProbe::depthShader){
+            auto candidate=liveDlaaRoute.nativeDepthCandidate(c,x,y,z);
+            mainDepthSelection.depth(candidate.Get(),commandOrdinal);
+        }
+        bool allow=wantsDepth;
+        if(allow&&combinedGeometry&&key==fc4native::FrameSurfaceProbe::depthShader){
             ComPtr<ID3D11ShaderResourceView> depth;c->CSGetShaderResources(0,1,depth.GetAddressOf());
             ComPtr<ID3D11Resource> resource;if(depth)depth->GetResource(resource.GetAddressOf());
             allow=geometryReady&&!geometryFault&&geometryFrame.matchesDepth(resource.Get())&&
@@ -1284,9 +1289,9 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const bool viewportZero=exactReflection&&reflected.viewportIndex==fc4native::ViewportIndexOutput::absent;
     bool coverageOnly=false;
     const auto psSha=pixelDigest(ps.Get(),&coverageOnly);
-    const bool depthOnly=combinedGeometry&&publicationActivationSink&&viewportZero&&
-        ((!ps&&reflected.positionOnly)||(ps&&psSha[0]&&coverageOnly&&stableVaryings))&&
-        fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
+    const bool depthOnly=combinedGeometry&&publicationActivationSink&&
+        fc4native::depthOnlyShaderCandidate(viewportZero,reflected.positionOnly,stableVaryings,
+            bool(ps),psSha[0]!=0,coverageOnly)&&fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
     if(!depthOnly&&(!ps||vb.Get()!=pb.Get()||!psSha[0]))return miss();
     if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return false;
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);

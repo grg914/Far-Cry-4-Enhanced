@@ -27,7 +27,7 @@ int main(){
     if(!materialMipBiasCandidate(0,2560,1440,3840,2160,false,D::sceneMaterial,true,true,10,true,bias)||
        std::abs(bias+1.5849625f)>0.00001f)return 38;
     if(!materialMipBiasCandidate(0,3840,2160,3840,2160,true,D::sceneMaterial,true,true,10,true,bias)||bias!=-1.f)return 39;
-    for(auto domain:{D::unknown,D::alphaCoverage,D::postProcess,D::shadow,D::interface})
+    for(auto domain:{D::unknown,D::alphaCoverage,D::postProcess,D::shadow,D::userInterface})
         if(materialMipBiasCandidate(0.25f,3840,2160,3840,2160,true,domain,true,true,10,true,bias)||bias!=0.25f)return 40;
     if(materialMipBiasCandidate(0.25f,3840,2160,3840,2160,true,D::sceneMaterial,false,true,10,true,bias)||bias!=0.25f)return 41;
     if(materialMipBiasCandidate(0.25f,3840,2160,3840,2160,true,D::sceneMaterial,true,false,10,true,bias)||bias!=0.25f)return 42;

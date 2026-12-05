@@ -66,8 +66,15 @@ inline Microsoft::WRL::ComPtr<IUnknown> archivedMotionTarget(const FC4NativeGeom
     if(FAILED(tex.As(&dx))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)||FAILED(tex.As(&id)))return {};
     return id;
 }
-// Narrow private depth-only candidate: a separately reflected position-only
-// VS, null or separately verified coverage-only PS, no RTV/UAV/stream-output,
+// A null PS consumes no varying; allow an audited position dependency
+// with additional unchanged outputs. A coverage PS still requires stable
+// varying values, exact identity and the independent coverage-only proof.
+inline bool depthOnlyShaderCandidate(bool viewportZero,bool positionOnly,bool stableVaryings,
+    bool hasPixel,bool pixelIdentity,bool coverageOnly) noexcept {
+    return viewportZero&&(!hasPixel?(positionOnly||stableVaryings):(pixelIdentity&&coverageOnly&&stableVaryings));
+}
+// Narrow private depth-only candidate: a separately reflected VS,
+// null or separately verified coverage-only PS, no RTV/UAV/stream-output,
 // and actual enabled depth writes. This is
 // not a whole-scene or object-motion attestation. Never change OM state.
 inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,ID3D11PixelShader* expectedPixel=nullptr) noexcept {
