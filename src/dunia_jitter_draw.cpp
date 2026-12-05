@@ -87,5 +87,15 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     }
     return draw(epoch,submit,user);
 }
+HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDraw* info,
+    FC4NativeGeometrySubmit submit,void* submitUser) noexcept {
+    auto* binding=static_cast<DuniaNativeJitterBinding*>(u);
+    if(!binding||!binding->draw||!binding->read||!binding->policy||!info||!submit||
+       !info->interval||!info->ordinal||!info->elements||!info->instances)return E_INVALIDARG;
+    sl::float2 offset{};
+    if(binding->policy(binding->user,info,&offset)!=S_OK)return S_FALSE;
+    return binding->draw->drawFromUpload(info->context,binding->read,info->source,info->vertex,
+        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser);
+}
 }
 #endif

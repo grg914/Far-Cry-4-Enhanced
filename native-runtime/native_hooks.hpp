@@ -176,6 +176,26 @@ extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaRouteWithInputs(IDXGISwapChain
 // During the exact native compose callback only: return an owning reference
 // to the audited bound VS with absent viewport-index output, no HS/DS/GS,
 // triangle strip and a full first viewport. No state changes.
+// Explicit experimental geometry route. No SDK composition while attached.
+// All pointers are borrowed for the synchronous callback only.
+struct FC4NativeGeometryDraw {
+    ID3D11DeviceContext* context;
+    ID3D11Buffer* source;
+    ID3D11VertexShader* vertex;
+    ID3D11PixelShader* pixel;
+    ID3D11DepthStencilView* depth;
+    UINT width,height;
+    UINT64 interval,ordinal;
+    FC4DrawKind kind;
+    UINT elements,instances;
+};
+using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
+using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;
+struct FC4NativeGeometryCallbacks {void* user;FC4NativeGeometryApply apply;};
+// Host must supply independently verified coverage and quiescent lifecycle.
+// Null callbacks detach. Initial interval stays native until ordinary Present.
+// This route alone cannot establish whole-scene coverage or enable DLAA.
+extern "C" FC4_API HRESULT WINAPI FC4SetNativeGeometryRoute(IDXGISwapChain*,const FC4NativeGeometryCallbacks*) noexcept;
 // Candidate only: no complete writer coverage or GPU trust attestation.
 extern "C" FC4_API HRESULT WINAPI FC4ReadNativeUploadCandidate(ID3D11DeviceContext*,ID3D11Buffer*,float*,UINT,UINT64*) noexcept;
 extern "C" FC4_API HRESULT WINAPI FC4ReadNativeDlaaComposeVertex(ID3D11DeviceContext*,ID3D11VertexShader**) noexcept;

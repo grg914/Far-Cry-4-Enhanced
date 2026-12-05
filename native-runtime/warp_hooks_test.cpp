@@ -1,4 +1,5 @@
 #include "native_hooks.hpp"
+#include "native_draw_submission.hpp"
 #include "pass_trace.hpp"
 #include <d3dcompiler.h>
 #include <memory>
@@ -6,10 +7,29 @@
 using Microsoft::WRL::ComPtr;
 static unsigned observations;
 void WINAPI report(const FC4Observation*) noexcept {++observations;}
+static HRESULT WINAPI exerciseGeometry(void* u,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit submit,void* p) noexcept {
+    const auto mode=*static_cast<unsigned*>(u);
+    if(mode!=0&&mode!=4)submit(p);
+    if(mode==3)submit(p);
+    return mode==1||mode==3||mode==4?S_OK:S_FALSE;
+}
 int main(){
+    unsigned count=0,mode=0;
+    auto original=[&]() noexcept {++count;};
+    FC4NativeGeometryCallbacks cb{&mode,exerciseGeometry};
+    FC4NativeGeometryDraw info{};
+    for(mode=0;mode<5;++mode){
+        fc4native::NativeDrawSubmission<decltype(original)> submit{original};
+        bool consistent=false;
+        const bool issued=submit.apply(cb,info,consistent);
+        if(issued!=(mode!=0&&mode!=4)||consistent!=(mode==0||mode==1))return 19;
+        if(!issued)original();
+    }
+    if(count!=5)return 20;
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> ctx;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,device.GetAddressOf(),nullptr,ctx.GetAddressOf())))return 1;
     if(!FC4Start(device.Get(),ctx.Get(),report))return 2;
+    if(FC4SetNativeGeometryRoute(nullptr,&cb)!=E_INVALIDARG)return 21;
     ComPtr<ID3DBlob> code;ComPtr<ID3D11PixelShader> ps;
     constexpr char shader[]="float4 main():SV_Target{return float4(1,0,0,1);}";
     int result=0;

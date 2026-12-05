@@ -2,6 +2,7 @@
 #ifdef _WIN32
 #include "d3d11_bridge.hpp"
 #include "dunia_conversion.hpp"
+#include "../native-runtime/native_hooks.hpp"
 #include <array>
 namespace fc4 {
 // Explicit controlled geometry path. One upload per verified source generation,
@@ -36,6 +37,15 @@ public:
         ID3D11VertexShader*,ID3D11PixelShader*,ID3D11DepthStencilView*,UINT,UINT,
         sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*) noexcept;
     void invalidate() noexcept;
+};
+// Host-owned policy must independently certify the exact draw and its
+// frame-wide coverage. S_OK supplies the requested raster offset.
+struct DuniaNativeJitterBinding {
+    DuniaJitterDraw* draw{};
+    DuniaJitterDraw::UploadRead read{};
+    void* user{};
+    HRESULT (WINAPI* policy)(void*,const FC4NativeGeometryDraw*,sl::float2*) noexcept{};
+    static HRESULT WINAPI apply(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;
 };
 }
 #endif
