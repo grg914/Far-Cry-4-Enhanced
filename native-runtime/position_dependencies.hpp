@@ -77,7 +77,7 @@ inline bool parseReg(S s,Reg& r,bool dest) noexcept {
             // cbN[rM.component] or cbN[rM.component + immediate].
             // No relative addressing of cb0, no computed slot, no nested
             // indexing, negative offset or unsupported address expression.
-            if(dest||(!indexedTemp&&!immediate&&!r.slot))return false;
+            if((dest&&!indexedTemp)||(!indexedTemp&&!immediate&&!r.slot))return false;
             sub.remove_prefix(1);
             if(!number(sub,r.addressReg,255)||sub.size()<2||sub.front()!='.')return false;
             sub.remove_prefix(1);
@@ -405,22 +405,34 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         const unsigned sourceBegin=dual?2u:1u;
         if(n!=count+sourceBegin)return fail(PositionFailure::operand);
         std::array<Reg,2> destinations{};
+        std::array<std::uint64_t,2> destinationAddressDeps{};
         unsigned destinationCount=0,writeMask=0;
         for(unsigned i=0;i<sourceBegin;++i){
             if(dual&&operands[i]=="null")continue;
             auto& dst=destinations[destinationCount++];
             if(!parseReg(operands[i],dst,true))return fail(PositionFailure::operand);
             if(dst.kind=='x'){
-                // Dynamic writes need weak updates and alias analysis.
-                // Do not support them yet. Static elements map to a
-                // separate bounded region for ordinary dataflow/joins.
+                // Resolve static writes normally. For a relative write,
+                // capture the address dependency before any result changes
+                // registers; the target may be any element of this array.
                 const auto& a=indexable[dst.slot];
-                if(dst.relative||!a.rows||dst.index>=a.rows)return fail(PositionFailure::dynamicIndex);
-                dst.kind='r';dst.index+=a.base;
+                if(!a.rows||dst.index>=a.rows)return fail(PositionFailure::dynamicIndex);
+                if(dst.relative){
+                    const auto& address=temp[dst.addressReg];
+                    if(!(address.initialized&(1u<<dst.addressLane)))
+                        return fail(PositionFailure::uninitialized);
+                    destinationAddressDeps[destinationCount-1]=address.deps[dst.addressLane];
+                }else{
+                    dst.kind='r';dst.index+=a.base;
+                }
             }
             writeMask|=dst.mask;
         }
         if(!destinationCount)return fail(PositionFailure::operand);
+        // Keep dual-result relative destinations unsupported when both
+        // results are live: possible dynamic aliases are not resolved.
+        if(destinationCount==2&&(destinations[0].relative||destinations[1].relative))
+            return fail(PositionFailure::operand);
         if(destinationCount==2&&destinations[0].kind==destinations[1].kind&&
            destinations[0].index==destinations[1].index&&
            (destinations[0].mask&destinations[1].mask))
@@ -490,6 +502,20 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         const auto control=branchDepth?branches[branchDepth-1].control:0;
         for(unsigned i=0;i<destinationCount;++i){
             const auto& dst=destinations[i];
+            if(dst.relative){
+                // Weak update: any element may keep its previous value
+                // or receive the result. Do not mark uninitialized lanes
+                // definitely initialized, even for a singleton array:
+                // an index range has not been proven.
+                const auto& a=indexable[dst.slot];
+                for(unsigned element=0;element<a.rows;++element){
+                    auto& out=temp[a.base+element];
+                    for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))
+                        out.deps[lane]|=(componentwise?laneDeps[lane]:deps)|
+                            control|destinationAddressDeps[i];
+                }
+                continue;
+            }
             auto& out=dst.kind=='r'?temp[dst.index]:output[dst.index];
             for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))
                 out.deps[lane]=(componentwise?laneDeps[lane]:deps)|control;

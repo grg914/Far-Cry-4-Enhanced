@@ -361,7 +361,7 @@ int selfTest(){
         "mov o0.xyzw, x0[0].xyzw\nmov o1.xyzw, x1[0].xyzw\nret\n",0);
     if(!ix.available||ix.cb0Rows!=(1ull<<44)||ix.otherOutputRows!=(1ull<<52))return 69;
     if(analyzePositionDependencies(array+
-        "mov r0.x, v0.x\nmov x0[r0.x].xyzw, v1.xyzw\nret\n",0).failure!=PositionFailure::operand||
+        "mov x0[r0.x].xyzw, v1.xyzw\nret\n",0).failure!=PositionFailure::uninitialized||
        analyzePositionDependencies(array+
         "mov o0.xyzw, x0[2].xyzw\nret\n",0).failure!=PositionFailure::dynamicIndex||
        analyzePositionDependencies(prefix+
@@ -421,6 +421,58 @@ int selfTest(){
     std::string many=prefix+"dcl_immediateConstantBuffer {";
     for(unsigned i=0;i<1025;++i){if(i)many+=",";many+="{1,2,3,4}";}
     if(analyzePositionDependencies(many+"}\nret\n",0).failure!=PositionFailure::declaration)return 80;
+    // Dynamic destination weak updates preserve old values, source
+    // dependencies and the index, even on a later static read.
+    const std::string weak=array+
+        "mov r0.x, cb0[8].x\n"
+        "mov x0[r0.x].x, cb0[46].x\n";
+    auto wr=analyzePositionDependencies(weak+
+        "mov o0.xyzw, x0[0].xyzw\nmov o1.xyzw, x0[1].xyzw\nret\n",0);
+    if(!wr.available||wr.cb0Rows!=((1ull<<8)|(1ull<<44)|(1ull<<46))||
+       wr.otherOutputRows!=((1ull<<8)|(1ull<<45)|(1ull<<46)))return 81;
+    wr=analyzePositionDependencies(weak+
+        "mov o0.xyzw, x0[0].yyyy\nret\n",0);
+    if(!wr.available||wr.cb0Rows!=(1ull<<44))return 82;
+    wr=analyzePositionDependencies(weak+
+        "mov o0.xyzw, x0[r0.x].xxxx\nret\n",0);
+    if(!wr.available||wr.cb0Rows!=((1ull<<8)|(7ull<<44)))return 83;
+    // Later definite static overwrite removes all obsolete dependencies.
+    wr=analyzePositionDependencies(weak+
+        "mov x0[0].xyzw, cb0[47].xyzw\n"
+        "mov o0.xyzw, x0[0].xyzw\nret\n",0);
+    if(!wr.available||wr.cb0Rows!=(1ull<<47))return 84;
+    // A possible write never establishes definite initialization.
+    if(analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[2], 4\n"
+        "mov r0.x, v0.x\nmov x0[r0.x].xyzw, cb0[44].xyzw\n"
+        "mov o0.xyzw, x0[0].xyzw\nret\n",0).failure!=PositionFailure::uninitialized)return 85;
+    wr=analyzePositionDependencies(array+
+        "mov r0.x, cb0[8].x\n"
+        "if_nz cb0[6].x\nmov x0[r0.x].x, cb0[46].x\nendif\n"
+        "mov o0.xyzw, x0[1].xxxx\nret\n",0);
+    if(!wr.available||wr.cb0Rows!=((1ull<<6)|(1ull<<8)|(1ull<<45)|(1ull<<46)))return 86;
+    wr=analyzePositionDependencies(array+
+        "mov r0.x, cb0[8].x\n"
+        "mov x0[r0.x].x, x0[1].x\n"
+        "mov o0.xyzw, x0[0].xxxx\nret\n",0);
+    if(!wr.available||wr.cb0Rows!=((1ull<<8)|(1ull<<44)|(1ull<<45)))return 87;
+    if(analyzePositionDependencies(array+
+        "mov r0.x, v0.x\nmov x0[r0.x + 2].xyzw, v1.xyzw\nret\n",0).failure!=PositionFailure::dynamicIndex||
+       analyzePositionDependencies(prefix+
+        "mov r0.x, v0.x\nmov x0[r0.x].xyzw, v1.xyzw\nret\n",0).failure!=PositionFailure::dynamicIndex||
+       analyzePositionDependencies(array+
+        "mov r0.x, v0.x\nsincos x0[r0.x].x, x0[1].x, v1.x\nret\n",0).failure!=PositionFailure::operand)return 88;
+    wr=analyzePositionDependencies(array+
+        "mov r0.x, cb0[8].x\n"
+        "umul null, x0[r0.x].x, cb0[46].x, l(3)\n"
+        "mov o0.xyzw, x0[0].xxxx\nret\n",0);
+    if(!wr.available||wr.cb0Rows!=((1ull<<8)|(1ull<<44)|(1ull<<46)))return 89;
+    // An address depending on a patched row cannot become invisible.
+    wr=analyzePositionDependencies(array+
+        "mov r0.x, cb0[53].x\nmov x0[r0.x].x, v0.x\n"
+        "mov o0.xyzw, cb0[44].xyzw\nmov o1.xyzw, x0[0].xxxx\nret\n",0);
+    if(!wr.available||wr.cb0Rows!=(1ull<<44)||
+       wr.otherOutputRows!=((1ull<<44)|(1ull<<53)))return 90;
     return 0;
 }
 }
