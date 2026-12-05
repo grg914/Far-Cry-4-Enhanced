@@ -67,6 +67,7 @@ class TestSession(unittest.TestCase):
             self.assertEqual(set(z.namelist()),expected|{"integration-coverage.json"})
             meta=json.loads(z.read("integration-coverage.json"))
             self.assertFalse(meta["activation_allowed"])
+            self.assertEqual(meta["publication_comparison"]["matched_extent_and_producer"],[])
             self.assertEqual(len(meta["files"]),2)
             self.assertTrue(all(r["engine_caller_provenance"]["status"]=="guard_or_startup_missing" for r in meta["phases"]))
     @patch("diagnostic_session.require_closed")
@@ -131,6 +132,42 @@ class TestSession(unittest.TestCase):
         result=campaign_caller_provenance(self.bin,output,a)
         self.assertEqual(result["status"],"unavailable_or_invalid")
         self.assertFalse(result["activation_allowed"])
+    def test_publication_coverage_requires_connected_backbuffer(self):
+        from diagnostic_session import integration_coverage
+        a={"analysis":{"pass_trace":{"publication_binding_paths":{"consumers":[],"backbuffer":[]}}}}
+        self.assertFalse(integration_coverage(a)["checks"]["publication_binding_path"])
+        a["analysis"]["pass_trace"]["publication_binding_paths"]["backbuffer"]=[{"producer_connected":True,"paths":[{}]}]
+        self.assertTrue(integration_coverage(a)["checks"]["publication_binding_path"])
+
+    def test_cross_mode_publication_comparison(self):
+        import copy
+        from diagnostic_session import compare_campaign_publication
+        p={"segment":1,"ordinal":10,"sha256":"a"*64,"outputs":[[0,5,3840,2160,2,87],[1,6,3840,2160,2,61]],
+           "raster":{"vertex_sha256":"b"*64,"viewport0_default_candidate":True}}
+        b={"segment":1,"ordinal":11,"sha256":"c"*64,"rtv_mask":1,"inputs":[p["outputs"][0][:]]}
+        link={"segment":1,"producer_ordinal":10,"publication_ordinal":11,"source_samples":2,
+              "publication_kind":"msaa_2x_resolve"}
+        t={"identity_dropped":0,"publication_present_links":{"status":"consistent_selected_chain_binding","links":[link]},
+           "producer_raster_states":[p],"backbuffer_draws":[b]}
+        a={"pass_trace":t}
+        other=copy.deepcopy(a)
+        q=other["pass_trace"]
+        q["producer_raster_states"][0]["outputs"][0][1]=99
+        q["backbuffer_draws"][0]["inputs"][0][1]=99
+        result=compare_campaign_publication(a,other)
+        self.assertTrue(result["matched_extent_and_producer"][0]["same_primary_samples"])
+        self.assertFalse(result["activation_allowed"])
+        self.assertFalse(result["primary_chain_verified"])
+        q["producer_raster_states"][0]["outputs"][0][4]=1
+        q["backbuffer_draws"][0]["inputs"][0][4]=1
+        q["publication_present_links"]["links"][0]["source_samples"]=1
+        self.assertFalse(compare_campaign_publication(a,other)["matched_extent_and_producer"][0]["same_primary_samples"])
+        q["backbuffer_draws"][0]["inputs"][0][1]=98
+        self.assertEqual(compare_campaign_publication(a,other)["txaa"],[])
+        self.assertEqual(compare_campaign_publication({},a)["matched_extent_and_producer"],[])
+        t["identity_dropped"]=1
+        self.assertEqual(compare_campaign_publication(a,a)["off"],[])
+
     def test_cross_mode_camera_comparison(self):
         import copy
         from diagnostic_session import compare_campaign_temporal

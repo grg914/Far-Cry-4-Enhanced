@@ -487,7 +487,8 @@ def integration_coverage(result):
         "luminance_windows":lum.get("state")==3,
         "fp16_writer_observed":any(s.get("role")=="native_fp16_writer_candidate" for s in color.get("observations",[])),
         "fp16_writer_compose_join":any(s.get("producer_sha256")=="d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c" and s.get("compose_input_slot")==0 for s in color.get("compose_input_binding_leads",[])),
-        "publication_binding_path":bool(trace.get("publication_binding_paths")),
+        "publication_binding_path":any(r.get("producer_connected") is True and bool(r.get("paths"))
+            for r in (trace.get("publication_binding_paths") or {}).get("backbuffer",[])),
         "native_mrt_output_policy_observed":any("output_policy" in (s.get("raster") or {}) for s in trace.get("producer_raster_states",[])),
         "native_mrt_full_write_candidate":any((s.get("raster") or {}).get("output_policy",{}).get("native_mrt_full_write_candidate") is True for s in trace.get("producer_raster_states",[])),
         "selected_chain_present_lead":present.get("status")=="consistent_selected_chain_binding" if isinstance(present,dict) else False,
@@ -596,6 +597,63 @@ def compare_campaign_temporal(off,txaa):
             "matched_layouts":joins,"aa_modes_verified":False,"same_scene_verified":False,
             "actual_raster_projection_verified":False,"effective_fov_verified":False,"activation_allowed":False}
 
+def compare_campaign_publication(off,txaa):
+    """Compare exact observed post-FX/Present routes, never cross-process IDs."""
+    def extract(a):
+        trace=a.get("pass_trace") or {}
+        present=trace.get("publication_present_links") or {}
+        out=[]
+        if trace.get("identity_dropped")!=0 or present.get("status")!="consistent_selected_chain_binding":
+            return out
+        for link in present["links"]:
+            seg=link["segment"];ordinal=link["producer_ordinal"]
+            producers=[p for p in trace.get("producer_raster_states",[])
+                       if p["segment"]==seg and p["ordinal"]==ordinal]
+            blits=[b for b in trace.get("backbuffer_draws",[])
+                   if b["segment"]==seg and b["ordinal"]==link["publication_ordinal"]]
+            if len(producers)!=1 or len(blits)!=1:continue
+            p,b=producers[0],blits[0]
+            primary=next((v for v in p["outputs"] if v[0]==0),None)
+            secondary=next((v for v in p["outputs"] if v[0]==1),None)
+            source=next((v for v in b["inputs"] if v[0]==0),None)
+            if (not primary or primary!=source or primary[4]!=link["source_samples"]
+                or primary[5]!=87 or b["rtv_mask"]!=1):continue
+            raster=p["raster"];final=b.get("final_blit_state") or {}
+            pre=[r for r in trace.get("pre_tonemap_resolve_leads",[])
+                 if r["segment"]==seg and r["producer_ordinal"]==ordinal]
+            out.append({"segment":seg,"producer_ordinal":ordinal,
+                "publication_ordinal":link["publication_ordinal"],
+                "producer_sha256":p["sha256"],"publication_sha256":b["sha256"],
+                "extent":primary[2:4],"primary_samples":primary[4],
+                "secondary_descriptor":secondary[2:] if secondary else None,
+                "publication_kind":link["publication_kind"],
+                "producer_vertex_sha256":raster.get("vertex_sha256"),
+                "publication_vertex_sha256":final.get("vertex_sha256"),
+                "producer_viewport0_candidate":raster.get("viewport0_default_candidate"),
+                "publication_viewport0_candidate":final.get("viewport0_default_candidate"),
+                "mrt_full_write_candidate":(raster.get("output_policy") or {}).get("native_mrt_full_write_candidate"),
+                "observed_fp16_resolves":[{"source_descriptor":r["source"][2:],
+                     "destination_descriptor":r["destination"][2:]} for r in pre]})
+        return out
+    left,right=extract(off),extract(txaa)
+    # Join by exact producer and extent only; compare publication shaders,
+    # sample counts and viewports as observations, not as AA causality.
+    pairs=[]
+    for l in left:
+        for r in right:
+            if l["producer_sha256"]!=r["producer_sha256"] or l["extent"]!=r["extent"]:continue
+            pairs.append({"off_segment":l["segment"],"txaa_segment":r["segment"],
+                "same_publication_shader":l["publication_sha256"]==r["publication_sha256"],
+                "same_primary_samples":l["primary_samples"]==r["primary_samples"],
+                "same_secondary_descriptor":None if l["secondary_descriptor"] is None or r["secondary_descriptor"] is None
+                    else l["secondary_descriptor"]==r["secondary_descriptor"],
+                "same_producer_vertex_shader":None if not l["producer_vertex_sha256"] or not r["producer_vertex_sha256"]
+                    else l["producer_vertex_sha256"]==r["producer_vertex_sha256"]})
+    return {"scope":"cross_process_observed_publication_routes",
+        "off":left,"txaa":right,"matched_extent_and_producer":pairs,
+        "aa_causality_verified":False,"actual_raster_coverage_verified":False,
+        "last_writer_verified":False,"primary_chain_verified":False,"activation_allowed":False}
+
 def campaign_caller_provenance(folder,output,analysis):
     """Resolve existing guarded-process caller PCs against exact disk images."""
     result={"scope":"post_cleanup_exact_disk_caller_ranges",
@@ -696,6 +754,7 @@ def integration_campaign(folder,kit,output,frames,*,ask=input,delay=5):
     result["complete"]=len(result["phases"])==len(phases) and all(r["status"]=="collected" for r in result["phases"])
     if result["complete"]:
         result["temporal_comparison"]=compare_campaign_temporal(analyzed["aa-off"],analyzed["txaa"])
+        result["publication_comparison"]=compare_campaign_publication(analyzed["aa-off"],analyzed["txaa"])
     # A requested AA mode is not proof of its actual runtime state.
     print("Restore your original AA setting in the native menu after the campaign. No automatic profile modification.",flush=True)
     result["integration_bundle"]=write_campaign_archive(output,result)
@@ -706,7 +765,8 @@ def write_campaign_archive(output,result):
     meta={"schema":2,"diagnostic_only":True,"activation_allowed":False,
           "complete":result["complete"],"cleanup":result["cleanup"],"aa_modes_verified":False,
           "original_aa_restored_verified":False,"phases":result["phases"],"files":{},"omitted":[],
-          "temporal_comparison":result.get("temporal_comparison")}
+          "temporal_comparison":result.get("temporal_comparison"),
+          "publication_comparison":result.get("publication_comparison")}
     total=0
     by_id={r["id"]:r for r in result["phases"]}
     with zipfile.ZipFile(archive,"x",compression=zipfile.ZIP_DEFLATED) as z:
