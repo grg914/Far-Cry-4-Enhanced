@@ -448,12 +448,22 @@ bool typedSrv(ID3D11ShaderResourceView* v,DXGI_FORMAT fmt) noexcept {
 HRESULT D3DFrameExecutor::releaseInputStorage(bool graphicsQuiescent) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session||!graphicsQuiescent)
         return E_INVALIDARG;
-    inputs_={};failedInputWidth_=failedInputHeight_=0;
+    inputs_={};failedInputWidth_=failedInputHeight_=failedColorWidth_=failedColorHeight_=0;
     reconstructedMotionUav_.Reset();reconstructedMotion_.Reset();incomingDepthSrv_.Reset();incomingMotionSrv_.Reset();failedMotionWidth_=failedMotionHeight_=0;
     return S_OK;
 }
-HRESULT D3DFrameExecutor::ensureInputStorage(UINT w,UINT h) noexcept {
-    if(inputs_.width==w&&inputs_.height==h)return S_OK;
+HRESULT D3DFrameExecutor::ensureInputStorage(UINT w,UINT h,bool needColor) noexcept {
+    if(inputs_.width==w&&inputs_.height==h){
+        if(!needColor||inputs_.color)return S_OK;
+        // Split capture does not need color until composition. Allocate the
+        // optional fallback without replacing existing depth/motion identities.
+        if(failedColorWidth_==w&&failedColorHeight_==h)return E_OUTOFMEMORY;
+        D3D11_TEXTURE2D_DESC d{};d.Width=w;d.Height=h;d.MipLevels=d.ArraySize=d.SampleDesc.Count=1;
+        d.Usage=D3D11_USAGE_DEFAULT;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;d.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        ComPtr<ID3D11Texture2D> color;const auto hr=device_->CreateTexture2D(&d,nullptr,color.GetAddressOf());
+        if(FAILED(hr)){if(hr==E_OUTOFMEMORY){failedColorWidth_=w;failedColorHeight_=h;}return hr;}
+        inputs_.color=std::move(color);failedColorWidth_=failedColorHeight_=0;return S_OK;
+    }
     // Do not retry a large failed allocation on every subsequent frame.
     // Only an explicit storage release or a different requested extent
     // permits another attempt. Other HRESULTs retain their normal behavior.
@@ -467,10 +477,11 @@ HRESULT D3DFrameExecutor::ensureInputStorage(UINT w,UINT h) noexcept {
         if(hr==E_OUTOFMEMORY){failedInputWidth_=w;failedInputHeight_=h;}
         return hr;
     };
-    auto hr=allocate(DXGI_FORMAT_R16G16B16A16_FLOAT,next.color.GetAddressOf());if(FAILED(hr))return hr;
+    HRESULT hr=S_OK;
+    if(needColor){hr=allocate(DXGI_FORMAT_R16G16B16A16_FLOAT,next.color.GetAddressOf());if(FAILED(hr))return hr;}
     hr=allocate(DXGI_FORMAT_R32_FLOAT,next.depth.GetAddressOf());if(FAILED(hr))return hr;
     hr=allocate(DXGI_FORMAT_R16G16_FLOAT,next.motion.GetAddressOf());if(FAILED(hr))return hr;
-    inputs_=std::move(next);failedInputWidth_=failedInputHeight_=0;
+    inputs_=std::move(next);failedInputWidth_=failedInputHeight_=failedColorWidth_=failedColorHeight_=0;
     reconstructedMotionUav_.Reset();reconstructedMotion_.Reset();incomingDepthSrv_.Reset();incomingMotionSrv_.Reset();failedMotionWidth_=failedMotionHeight_=0;
     return S_OK;
 }
@@ -734,7 +745,7 @@ HRESULT D3DFrameExecutor::captureDuniaDepthMotion(FrameSession& session,uint32_t
     ComPtr<ID3D11Predicate> predicate;BOOL value{};context_->GetPredication(predicate.GetAddressOf(),&value);
     if(predicate)return reject(E_INVALIDARG);
     auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return reject(hr);
-    hr=ensureInputStorage(w,h);if(FAILED(hr))return reject(hr);
+    hr=ensureInputStorage(w,h,false);if(FAILED(hr))return reject(hr);
     for(auto* source:{d.Get(),m.Get()})for(auto* target:{inputs_.color.Get(),inputs_.depth.Get(),inputs_.motion.Get()})
         if(sameObject(source,target))return reject(E_INVALIDARG);
     if(!save())return reject(E_UNEXPECTED);
@@ -746,7 +757,7 @@ HRESULT D3DFrameExecutor::captureDuniaDepthMotion(FrameSession& session,uint32_t
 }
 Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,ID3D11ShaderResourceView* color,
     const DuniaTemporalRaw& raw,const DuniaConvention& convention,const CameraTransforms& camera,
-    const DuniaFrameEvidence& evidence,ID3D11PixelShader* producer,bool routeVerified,const DuniaIncomingMotionEvidence* incoming) {
+    const DuniaFrameEvidence& evidence,ID3D11PixelShader* producer,bool routeVerified,const DuniaIncomingMotionEvidence* incoming,bool allowDirectScene) {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||!pending_.splitInputs)
         return {Outcome::api_failure,sl::Result::eErrorInvalidState,"split snapshot ownership"};
     auto p=std::move(pending_);pending_={};
@@ -765,6 +776,20 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
        !snapshotSource(color,device_.Get(),inputs_.width,inputs_.height,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_TYPELESS,scene)||
        !describe(scene.Get(),device_.Get(),Role::destination,sceneInfo))
         return reject(Outcome::invalid_resources,"split snapshot geometry");
+    // Direct input is explicit, limited to the exact currently bound scene
+    // and producer at synchronous same-context evaluation. No typeless or
+    // incompatible native texture is passed to the SDK. Other hosts retain
+    // the isolated copy; an ineligible direct request uses that same fallback.
+    bool direct=false;
+    if(allowDirectScene){
+        ComPtr<ID3D11PixelShader> boundPs;context_->PSGetShader(boundPs.GetAddressOf(),nullptr,nullptr);
+        ComPtr<ID3D11ShaderResourceView> boundScene;context_->PSGetShaderResources(0,1,boundScene.GetAddressOf());
+        TextureInfo directInfo;
+        direct=sameObject(boundPs.Get(),producer)&&sameObject(boundScene.Get(),color)&&describe(scene.Get(),device_.Get(),Role::color,directInfo)&&
+            directInfo.desc.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&directInfo.desc.SampleDesc.Quality==0;
+    }
+    if(!direct&&FAILED(ensureInputStorage(inputs_.width,inputs_.height,true)))
+        return reject(Outcome::api_failure,"split color allocation");
     // Retain original identities until evaluation. Reject aliases even if
     // the private copies themselves would not alias the supplied output.
     ID3D11Texture2D* resources[]{scene.Get(),p.originalDepth.Get(),p.originalMotion.Get(),
@@ -776,11 +801,14 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
        FAILED(outputResource->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))
         return reject(Outcome::invalid_resources,"split snapshot output");
     ComPtr<ID3D11Predicate> predicate;BOOL value{};context_->GetPredication(predicate.GetAddressOf(),&value);
-    if(predicate||FAILED(device_->GetDeviceRemovedReason())||!save())
+    if(predicate||FAILED(device_->GetDeviceRemovedReason()))
         return reject(Outcome::api_failure,"split snapshot state");
-    context_->CopyResource(inputs_.color.Get(),scene.Get());restore();
-    if(FAILED(device_->GetDeviceRemovedReason()))return reject(Outcome::api_failure,"split snapshot copy");
-    f.color=inputs_.color.Get();f.depth=inputs_.depth.Get();f.motion=inputs_.motion.Get();
+    if(!direct){
+        if(!save())return reject(Outcome::api_failure,"split snapshot state");
+        context_->CopyResource(inputs_.color.Get(),scene.Get());restore();
+        if(FAILED(device_->GetDeviceRemovedReason()))return reject(Outcome::api_failure,"split snapshot copy");
+    }
+    f.color=direct?scene.Get():inputs_.color.Get();f.depth=inputs_.depth.Get();f.motion=inputs_.motion.Get();
     if(incoming){
         // The raw snapshot must never be tagged as completed motion.
         if(!incoming->objectMotionVerified||!incoming->denseValid||

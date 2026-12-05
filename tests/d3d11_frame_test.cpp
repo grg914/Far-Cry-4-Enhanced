@@ -748,6 +748,15 @@ O main(float4 p:SV_Position){
     assert(exec.cancelHandoff(isolated)&&!exec.handoffPending());
     assert(exec.publishPostFx(isolated,6,postRoute,true,true).outcome==Outcome::api_failure);
     checkPost(0,0);
+    // Fresh split storage defers color allocation until the composition
+    // boundary, even when the capture is canceled before use.
+    {
+        D3DFrameExecutor split;assert(split.initialize(c,d)==S_OK);
+        c->ClearState();
+        assert(split.captureDuniaDepthMotion(isolated,6,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true)==S_OK);
+        assert(split.inputStorageBytes()==UINT64(64)*36*8);
+        assert(split.cancelHandoff(isolated));
+    }
     // Depth/motion arrive earlier than the color. A stale frame consumes
     // the early snapshot without evaluation; cancel also invalidates it.
     c->ClearState();
@@ -803,7 +812,10 @@ O main(float4 p:SV_Position){
         assert(exec.captureDuniaDepthMotion(isolated,index,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true,true)==S_OK);
         // Engine overwrite occurs after private incoming capture.
         c->ClearRenderTargetView(inputTargets.motionRtv.Get(),black);
-        assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,inputTargets.colorSrv.Get(),isolatedRaw,incomingConvention,camera,isolatedEvidence,postPs.Get(),true,&incomingProof).outcome==Outcome::ready);
+        const bool direct=index==11;
+        if(direct){setupPost();expected[0]=inputTargets.color.Get();}
+        assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,inputTargets.colorSrv.Get(),isolatedRaw,incomingConvention,camera,isolatedEvidence,postPs.Get(),true,&incomingProof,direct).outcome==Outcome::ready);
+        if(direct){restoredPost.Reset();c->PSGetShaderResources(0,1,restoredPost.GetAddressOf());assert(restoredPost.Get()==inputTargets.colorSrv.Get());}
         assert(exec.inputStorageBytes()==UINT64(64)*36*20&&observedMotion);
         D3D11_TEXTURE2D_DESC md{};observedMotion->GetDesc(&md);
         md.Usage=D3D11_USAGE_STAGING;md.BindFlags=0;md.CPUAccessFlags=D3D11_CPU_ACCESS_READ;

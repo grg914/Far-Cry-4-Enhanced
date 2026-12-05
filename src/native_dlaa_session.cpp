@@ -133,7 +133,11 @@ struct NativeDlaaSession::Binding {
             D3DFrame frame{};frame.output=b->output.Get();frame.index=index;
             frame.semanticsVerified=frame.safeBoundary=frame.resolutionSeparated=frame.hudSeparate=true;
             frame.hdr=frame.autoExposure=true;frame.preExposure=preExposure;
-            const auto stage=b->executor.stageDuniaSplitPostFx(*b->session,frame,scene,temporal,e.convention,camera,e.frame,producer.Get(),true,b->incomingMotion?&e.incomingMotion:nullptr);
+            // Only the opted-in archived NGX trial borrows native scene color.
+            // Evaluation and native post-FX publication remain synchronous
+            // on the same owner/context; earlier depth/motion stay isolated.
+            const auto stage=b->executor.stageDuniaSplitPostFx(*b->session,frame,scene,temporal,e.convention,camera,e.frame,producer.Get(),true,b->incomingMotion?&e.incomingMotion:nullptr,
+                b->geometryFrame&&acceptsArchivedNativeTrial(e.experimentalAssumptions));
             if(stage.outcome!=Outcome::ready)return reject(E_FAIL);
             const auto result=b->executor.publishPostFx(*b->session,index,route,true,true);
             if(result.outcome!=Outcome::rendered)return reject(E_FAIL);

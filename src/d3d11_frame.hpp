@@ -154,6 +154,7 @@ class D3DFrameExecutor {
     ComPtr<ID3D11UnorderedAccessView> reconstructedMotionUav_;
     UINT failedMotionWidth_{},failedMotionHeight_{};
     UINT failedInputWidth_{},failedInputHeight_{};
+    UINT failedColorWidth_{},failedColorHeight_{};
     DWORD owner_{};
     bool active_{};
     bool timingEnabled_{};
@@ -168,7 +169,7 @@ class D3DFrameExecutor {
         ComPtr<ID3D11Texture2D> result,nativeOutput,destination;
         ComPtr<ID3D11PixelShader> shader;
     } pending_;
-    HRESULT ensureInputStorage(UINT width,UINT height) noexcept;
+    HRESULT ensureInputStorage(UINT width,UINT height,bool needColor=true) noexcept;
     HRESULT ensureReconstructedMotion() noexcept;
     bool save() noexcept;
     void restore() noexcept;
@@ -207,7 +208,7 @@ public:
     HRESULT releaseInputStorage(bool graphicsQuiescent) noexcept;
     // Logical texture bytes only, excluding driver padding and SDK allocations.
     UINT64 inputStorageBytes() const noexcept {
-        return UINT64(inputs_.width)*inputs_.height*(16u+(reconstructedMotion_?4u:0u));
+        return UINT64(inputs_.width)*inputs_.height*((inputs_.color?8u:0u)+(inputs_.depth?4u:0u)+(inputs_.motion?4u:0u)+(reconstructedMotion_?4u:0u));
     }
     Reply render(FrameSession&,const D3DFrame&);
     // Evaluate then feed the reconstructed FP16 SRV directly to the original
@@ -235,7 +236,7 @@ public:
     Reply stageDuniaSplitPostFx(FrameSession&,D3DFrame,ID3D11ShaderResourceView*,
         const DuniaTemporalRaw&,const DuniaConvention&,const CameraTransforms&,
         const DuniaFrameEvidence&,ID3D11PixelShader*,bool routeVerified,
-        const DuniaIncomingMotionEvidence* incoming=nullptr);
+        const DuniaIncomingMotionEvidence* incoming=nullptr,bool allowDirectScene=false);
     bool splitInputsPending() const noexcept{return pending_.session&&pending_.splitInputs;}
     // Single-use, same-frame consumption. Host must prove original scene
     // provenance unchanged (no intervening conflicting writes) and safe
