@@ -150,6 +150,8 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     auto spaced=std::make_unique<CameraCapture>();spaced->registerShader(vs.Get(),layout,digest);
     if(FAILED(spaced->arm(128,72,true,15)))return 42;
     spaced->observe(c.Get(),100);spaced->observe(c.Get(),101);if(spaced->count()!=1)return 43;
+    spaced->invalidateLinks();spaced->linkDepth(correct.Get(),102);
+    if(!spaced->read(0,candidate)||candidate.depthConsumerOrdinal||candidate.interval!=1)return 46;
     for(unsigned i=0;i<14;++i){spaced->present();spaced->observe(c.Get(),102+i);}
     if(spaced->count()!=1)return 44;
     spaced->present();spaced->observe(c.Get(),120);

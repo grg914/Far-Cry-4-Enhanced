@@ -41,6 +41,7 @@ public:
     HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0,bool nativeExtent=false,UINT sampleStride=1) noexcept;
     void observe(ID3D11DeviceContext*,UINT64) noexcept;
     void present() noexcept;
+    void invalidateLinks() noexcept;
     void poll() noexcept;
     void pause() noexcept;
     void linkScene(IUnknown*,UINT64) noexcept;

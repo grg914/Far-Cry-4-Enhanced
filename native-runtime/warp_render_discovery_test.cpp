@@ -4,6 +4,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <cstdio>
 #include "startup_identity.hpp"
@@ -102,6 +103,13 @@ int main(int argc,char**){
                     if(!FC4ReadBackBuffer(&info)||info.width!=96||info.height!=80)workerResult=16;
                     if(!FC4SetObservationEnabled(TRUE))workerResult=17;
                     if(publication&&!verifyResolve(d.Get(),c.Get()))workerResult=21;
+                    if(publication){
+                        if(second->Present(0,DXGI_PRESENT_TEST)!=S_OK||callbacks.load()!=3)workerResult=36;
+                        if(FAILED(FC4WriteActivePixelInventory(base)))workerResult=37;
+                        std::ifstream active(std::filesystem::path(std::wstring(base)+L".active.json"));
+                        const std::string report((std::istreambuf_iterator<char>(active)),std::istreambuf_iterator<char>());
+                        if(report.find("\"publication_interrupted_boundaries\":1")==std::string::npos)workerResult=38;
+                    }
                     if(chain->Present(0,0)!=S_OK||callbacks.load()!=3)workerResult=18;
                     if(second->Present(0,0)!=S_OK||callbacks.load()!=4)workerResult=19;
                 }

@@ -26,6 +26,7 @@
 #include <vector>
 #include <cstdio>
 #include <intrin.h>
+#include <climits>
 #include <cmath>
 using Microsoft::WRL::ComPtr;
 namespace {
@@ -256,6 +257,7 @@ bool lateAnchor{};UINT lateInspections{};
 UINT discoveryPixelInspections{};
 bool discoveryTraceEnabled{},publicationTraceOnly{};
 bool publicationBoundaryValid=true; // capture owner only
+UINT publicationInterruptedBoundaries{}; // bounded by saturation, owner only
 void clearProducers() noexcept {
     publicationBoundaryValid=true;
     passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();lateAnchor=false;spatialPreview.boundary();surfaceProbe.boundary();
@@ -971,6 +973,13 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 pair->startupPresentSeq=startupIdentity.record("publication_present",device.Get(),chain,0,_ReturnAddress());
         }
         publicationBoundaryValid=false;
+        if(!ordinary||hr!=S_OK){
+            // This is not a successful presentation interval. Expire all
+            // provisional routes/identity links without advancing the camera
+            // sampling cadence or calling the successful-Present sink.
+            clearProducers();cameraCapture.invalidateLinks();
+            if(publicationInterruptedBoundaries!=UINT_MAX)++publicationInterruptedBoundaries;
+        }
     }
     // Only log once per condition. Avoid per-frame locking after first event.
     static std::atomic<unsigned> flagsSeen{0};
@@ -1100,7 +1109,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     if(BCryptOpenAlgorithmProvider(&shaProvider,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0){
         shaProvider=nullptr;MH_Uninitialize();return FALSE;
     }
-    presentIntervals.reset();
+    presentIntervals.reset();publicationInterruptedBoundaries=0;
     txaaTraceBound=nullptr;txaaTraceMode=-1;
     wchar_t txaaFlag[2]{};
     if(GetEnvironmentVariableW(L"FC4_ENHANCED_TXAA_PROVENANCE",txaaFlag,2)==1&&txaaFlag[0]==L'1'){
@@ -1342,7 +1351,8 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
             }
             data+='}';
             }
-            data+=",\"surface_probe\":"+surfaceProbe.json()+
+            data+=",\"publication_interrupted_boundaries\":"+std::to_string(publicationInterruptedBoundaries)+
+                ",\"surface_probe\":"+surfaceProbe.json()+
                 ",\"present_intervals\":{\"frequency\":"+std::to_string(presentIntervals.frequency())+
                 ",\"dropped\":"+std::to_string(presentIntervals.dropped())+
                 ",\"discontinuities\":"+std::to_string(presentIntervals.breaks())+

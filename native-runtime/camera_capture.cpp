@@ -301,11 +301,14 @@ void CameraCapture::linkDepth(IUnknown* source,UINT64 ordinal) noexcept {
         if(s.depthTarget.Get()==source&&s.row.interval==interval_&&s.row.commandOrdinal<ordinal&&!s.row.depthConsumerOrdinal){s.row.depthConsumerOrdinal=ordinal;s.depthTarget.Reset();}
     }
 }
+void CameraCapture::invalidateLinks() noexcept {
+    for(auto& s:samples_){s.target.Reset();s.depthTarget.Reset();}
+}
 void CameraCapture::pause() noexcept {
-    armed_=false;for(auto& s:samples_){s.target.Reset();s.depthTarget.Reset();}
+    armed_=false;invalidateLinks();
 }
 void CameraCapture::present() noexcept {
-    poll();for(auto& s:samples_){s.target.Reset();s.depthTarget.Reset();}
+    poll();invalidateLinks();
     if(armed_){++interval_;inInterval_=0;}
 }
 bool CameraCapture::read(UINT i,FC4CameraSample& out) const noexcept {
