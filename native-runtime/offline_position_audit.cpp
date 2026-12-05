@@ -267,6 +267,56 @@ int selfTest(){
         "mov o0.xyzw, r0.xxxx\nmov o1.xyzw, r1.xxxx\nret\n",0);
     if(!two.available||two.cb0Rows!=((1ull<<8)|(1ull<<44)|(1ull<<45))||
        two.otherOutputRows!=two.cb0Rows)return 55;
+    // A relative branch selector must carry the camera-row dependency
+    // of its address into both possible results.
+    auto indirect=analyzePositionDependencies(prefix+
+        "dcl_constantbuffer CB4[192], dynamicIndexed\n"
+        "mov r0.x, cb0[8].x\n"
+        "if_nz cb4[r0.x + 2].y\n"
+        "mov r1.xyzw, cb0[44].xyzw\n"
+        "else\nmov r1.xyzw, cb0[45].xyzw\nendif\n"
+        "mov o0.xyzw, r1.xyzw\nret\n",0);
+    if(!indirect.available||indirect.cb0Rows!=((1ull<<8)|(1ull<<44)|(1ull<<45)))return 56;
+    indirect=analyzePositionDependencies(prefix+
+        "dcl_constantbuffer CB4[192], dynamicIndexed\n"
+        "mov r0.x, v0.x\n"
+        "if_z cb4[r0.x].x\nmov r1.xyzw, cb0[44].xyzw\n"
+        "else\nmov r1.xyzw, cb0[45].xyzw\nendif\n"
+        "mov o0.xyzw, r1.xyzw\nret\n",0);
+    if(!indirect.available||indirect.cb0Rows!=((1ull<<44)|(1ull<<45)))return 57;
+    if(analyzePositionDependencies(prefix+
+        "mov r0.x, v0.x\nif_nz cb4[r0.x].x\nendif\nret\n",0).failure!=PositionFailure::dynamicIndex||
+       analyzePositionDependencies(prefix+
+        "dcl_constantbuffer CB4[192], dynamicIndexed\n"
+        "if_nz cb4[r0.x].x\nendif\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies(prefix+
+        "dcl_constantbuffer CB4[192], dynamicIndexed\n"
+        "mov r0.x, v0.x\nif_nz cb4[r0.x + 192].x\nendif\nret\n",0).failure!=PositionFailure::dynamicIndex||
+       analyzePositionDependencies(prefix+
+        "mov r0.x, v0.x\nif_nz cb0[r0.x].x\nendif\nret\n",0).failure!=PositionFailure::operand)return 58;
+    // Scalar shift count contributes to every written lane, whereas
+    // the shifted input contributes only its corresponding source lane.
+    const std::string shifted=prefix+
+        "mov r0.xyzw, cb0[52].xyzw\nmov r0.x, cb0[44].x\n"
+        "mov r1.z, cb0[8].x\n";
+    for(const char* op:{"ishl","ishr","ushr"}){
+        auto shift=analyzePositionDependencies(shifted+
+            op+" r2.xyzw, r0.xyzw, r1.z\n"
+            "mov o0.xyzw, r2.xxxx\nmov o1.xyzw, r2.yyyy\nret\n",0);
+        if(!shift.available||shift.cb0Rows!=((1ull<<8)|(1ull<<44))||
+           shift.otherOutputRows!=((1ull<<8)|(1ull<<52)))return 59;
+    }
+    auto shift=analyzePositionDependencies(shifted+
+        "ishl r2.w, r0.yzwx, r1.z\n"
+        "mov o0.xyzw, r2.wwww\nret\n",0);
+    if(!shift.available||shift.cb0Rows!=((1ull<<8)|(1ull<<44)))return 60;
+    if(analyzePositionDependencies(shifted+
+        "ishr r2.x, r0.xyzw, r1.y\n"
+        "mov o0.xyzw, r2.xxxx\nret\n",0).failure!=PositionFailure::uninitialized)return 61;
+    shift=analyzePositionDependencies(shifted+
+        "ishl r2.x, r0.xyzw, l(3)\n"
+        "mov o0.xyzw, r2.xxxx\nret\n",0);
+    if(!shift.available||shift.cb0Rows!=(1ull<<44))return 62;
     return 0;
 }
 }

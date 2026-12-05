@@ -179,6 +179,17 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     unsigned branchDepth=0;
     bool version=false,started=false,returned=false;unsigned instructions=0;
     std::array<unsigned,14> relativeRows{};
+    // Shared relative constant lookup for arithmetic and branch predicates.
+    // Never accept dynamic cb0 or an undeclared dynamic buffer.
+    auto relativeDependency=[&](const Reg& src,std::uint64_t& dependency) noexcept {
+        if(!src.slot||!relativeRows[src.slot]||src.index>=relativeRows[src.slot])
+            return PositionFailure::dynamicIndex;
+        const auto& address=temp[src.addressReg];
+        if(!(address.initialized&(1u<<src.addressLane)))
+            return PositionFailure::uninitialized;
+        dependency=address.deps[src.addressLane];
+        return PositionFailure::none;
+    };
     while(!text.empty()){
         auto nl=text.find('\n');auto line=trim(text.substr(0,nl));
         if(nl==S::npos)text={};else text.remove_prefix(nl+1);
@@ -219,14 +230,17 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         }
         if(op=="if_nz"||op=="if_z"){
             if(branchDepth==maxBranchDepth)return fail(PositionFailure::limit);
-            // SM4 IF tests a scalar component. Relative operands remain
-            // unsupported here; never omit their address dependency.
+            // SM4 IF tests a scalar component. Non-camera relative
+            // predicates retain their index dependency as control flow.
             Reg condition{};
-            if(!parseReg(args,condition,false)||condition.relative||condition.components!=1)
+            if(!parseReg(args,condition,false)||condition.components!=1)
                 return fail(PositionFailure::operand);
             std::uint64_t control=0;
             if(condition.kind=='c'){
-                if(condition.slot==0){
+                if(condition.relative){
+                    const auto failure=relativeDependency(condition,control);
+                    if(failure!=PositionFailure::none)return fail(failure);
+                }else if(condition.slot==0){
                     if(condition.index>=58)return fail(PositionFailure::limit);
                     control=std::uint64_t(1)<<condition.index;
                 }
@@ -300,23 +314,26 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         // Compact source swizzles still use the conservative union.
         // DP2/DP3 read the first 2/3 post-swizzle lanes independently
         // of the destination mask, then replicate the scalar result.
-        const bool componentwise=dual||componentwiseOpcode(op);
         const auto base=baseOpcode(op);
+        const bool shift=base=="ishl"||base=="ishr"||base=="ushr";
+        const bool componentwise=dual||shift||componentwiseOpcode(op);
         const unsigned dotWidth=base=="dp2"?2u:base=="dp3"?3u:0u;
         auto uniform=[&](std::uint64_t d) noexcept {deps|=d;for(auto& lane:laneDeps)lane|=d;};
         for(unsigned i=sourceBegin;i<n;++i){
             if(literal(operands[i]))continue;
             Reg src{};if(!parseReg(operands[i],src,false))return fail(PositionFailure::operand);
+            // Shift count is scalar. Keep the older conservative union
+            // for other textual forms rather than assuming lane-wise counts.
+            const bool scalarCount=shift&&i==sourceBegin+1;
             if(src.kind=='v')continue;
             if(src.kind=='c'){
                 if(src.relative){
-                    if(!relativeRows[src.slot]||src.index>=relativeRows[src.slot])
-                        return fail(PositionFailure::dynamicIndex);
-                    const auto& address=temp[src.addressReg];
-                    if(!(address.initialized&(1u<<src.addressLane)))return fail(PositionFailure::uninitialized);
+                    std::uint64_t dependency=0;
+                    const auto failure=relativeDependency(src,dependency);
+                    if(failure!=PositionFailure::none)return fail(failure);
                     // Values from other buffers introduce no direct cb0 row,
                     // but the selected element can depend on its address.
-                    uniform(address.deps[src.addressLane]);
+                    uniform(dependency);
                 }else if(src.slot==0){
                     if(src.index>=58)return fail(PositionFailure::limit);
                     uniform(std::uint64_t(1)<<src.index);
@@ -324,7 +341,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 continue;
             }
             const auto& value=src.kind=='r'?temp[src.index]:output[src.index];
-            const bool exactLanes=componentwise&&src.components==4;
+            const bool exactLanes=componentwise&&!scalarCount&&src.components==4;
             unsigned required=src.mask;
             if(exactLanes){
                 required=0;
