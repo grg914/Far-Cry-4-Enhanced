@@ -618,15 +618,22 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     const bool outputUav=sceneWriters.recordOutputUavs(c,device->GetFeatureLevel(),geometryWidth,geometryHeight);
     bool hashed=false,viewportZeroVerified=false;
     UINT bound=0;for(auto* view:raw)if(view)++bound;
+    // Only the experimental shared route changes writer liveness here.
+    // Keep UAV observation above, even for a null PS or masked RTVs.
+    const bool shared=combinedCallbacks.viewportTrial&&publicationActivationSink;
+    fc4native::RasterColorWriteSnapshot outputs;
+    if(shared&&bound)outputs.capture(c);
     UINT slot=0;
     for(auto* view:raw){
         const auto index=slot++;
         ComPtr<ID3D11RenderTargetView> rt;rt.Attach(view);if(!rt)continue;
+        if(shared&&!outputs.writes(index))continue;
         D3D11_RENDER_TARGET_VIEW_DESC desc{};rt->GetDesc(&desc);
         if(desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT){recordSceneView(rt.Get());continue;}
         const bool direct=!opaque&&kind==FC4DrawDirect&&instances==1&&desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!desc.Texture2D.MipSlice;
         if(direct&&!hashed){
-            ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+            ComPtr<ID3D11PixelShader> ps;
+            if(shared)ps=outputs.pixel;else c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto sha=pixelDigest(ps.Get());std::memcpy(writer.pixelSha256,sha.data(),65);hashed=true;
             if(std::string_view(sha.data(),64)==fc4native::archivedFp16Writer){
                 ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);

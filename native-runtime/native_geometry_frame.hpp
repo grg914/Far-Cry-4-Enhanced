@@ -189,6 +189,26 @@ inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* ex
     for(UINT i=0;i<n;++i)if(uav[i]){clean=false;uav[i]->Release();}
     return clean;
 }
+// Per-draw RTV write liveness shared by viewport classification and the
+// scene writer ledger. A null PS or zero color write mask cannot modify
+// an RTV; UAV/depth/opaque writes are handled separately by their callers.
+// This is not a positive proof of actual shader output or full coverage.
+struct RasterColorWriteSnapshot {
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> pixel;
+    Microsoft::WRL::ComPtr<ID3D11BlendState> blend;
+    D3D11_BLEND_DESC desc{};
+    UINT sampleMask{};
+    void capture(ID3D11DeviceContext* c) noexcept {
+        pixel.Reset();blend.Reset();desc={};sampleMask=0;
+        c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
+        c->OMGetBlendState(blend.GetAddressOf(),nullptr,&sampleMask);
+        if(blend)blend->GetDesc(&desc);
+    }
+    bool writes(UINT slot) const noexcept {
+        return slot<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT&&pixel&&
+            (!blend||desc.RenderTarget[desc.IndependentBlendEnable?slot:0].RenderTargetWriteMask);
+    }
+};
 // State-based viewport route candidate. No shader digests or per-material
 // constants are required. This is deliberately a private trial hypothesis:
 // depth-tested light volumes and procedural overlays can share these states.
@@ -237,21 +257,16 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // A bound attachment is not necessarily writable. In particular a
     // masked MRT4 must not be mistaken for a motion producer. Preserve the
     // conservative format/extent checks for every actually bound target.
-    ComPtr<ID3D11BlendState> blend;UINT sampleMask{};c->OMGetBlendState(blend.GetAddressOf(),nullptr,&sampleMask);
-    D3D11_BLEND_DESC blendDesc{};if(blend)blend->GetDesc(&blendDesc);
-    // A null pixel shader can still rasterize depth/stencil, but cannot
-    // produce color or motion. Never reserve a motion target merely because
-    // an RTV is bound during a depth prepass.
-    ComPtr<ID3D11PixelShader> pixel;c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
+    RasterColorWriteSnapshot outputs;outputs.capture(c);
     ViewportPassState result{};
     for(UINT i=0;i<rt.size();++i)if(rt[i]){
         D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
         if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||v.Texture2D.MipSlice)return {};
-        const bool writes=pixel&&(!blend||blendDesc.RenderTarget[blendDesc.IndependentBlendEnable?i:0].RenderTargetWriteMask);
+        const bool writes=outputs.writes(i);
         if(i==4&&writes){
             // The motion resource predicate already includes every full()
             // extent/sample check. Reuse the current view and blend snapshots.
-            if(!motionRgOverwriteSnapshot(blend.Get(),blendDesc,sampleMask,4))return {};
+            if(!motionRgOverwriteSnapshot(outputs.blend.Get(),outputs.desc,outputs.sampleMask,4))return {};
             result.motion=motionTargetResourceIdentity(rt[i].Get(),v,width,height);
             if(!result.motion)return {};
         }else if(!full(rt[i].Get()))return {};
@@ -269,7 +284,7 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // scene output to jitter (for example an occlusion query draw).
     // Keep it native; do not reject the whole frame for an absent writer.
     if(!result.colorCount&&!result.depthWrites&&!result.stencilWrites){result.role=ViewportPassRole::nativeOverlay;return result;}
-    if(!(sampleMask&1u))return {}; // do not infer coverage from a masked sample
+    if(!(outputs.sampleMask&1u))return {}; // do not infer coverage from a masked sample
     if(ds.DepthEnable&&ds.DepthFunc==D3D11_COMPARISON_NEVER)return {};
     const bool depthTest=ds.DepthEnable&&ds.DepthFunc!=D3D11_COMPARISON_ALWAYS;
     if(result.depthWrites||depthTest){

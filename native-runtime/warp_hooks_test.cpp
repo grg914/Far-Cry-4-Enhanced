@@ -299,10 +299,29 @@ int main(){
     if(FAILED(device->CreateBlendState(&maskDesc,maskedMrt.GetAddressOf())))return 107;
     ctx->OMSetBlendState(maskedMrt.Get(),nullptr,0xffffffffu);
     if(!pass().lateColorOnly()||pass().motion||pass().colorCount!=1)return 108;
+    fc4native::RasterColorWriteSnapshot outputs;
+    outputs.capture(ctx.Get());
+    if(!outputs.writes(0)||outputs.writes(4)||outputs.writes(8))return 119;
+    // The same write mask rule protects the prior FP16 writer, without
+    // treating partially written or otherwise unknown outputs as harmless.
+    auto colorMaskDesc=maskDesc;colorMaskDesc.RenderTarget[0].RenderTargetWriteMask=0;
+    ComPtr<ID3D11BlendState> maskedColor;
+    if(FAILED(device->CreateBlendState(&colorMaskDesc,maskedColor.GetAddressOf())))return 120;
+    ctx->OMSetBlendState(maskedColor.Get(),nullptr,0xffffffffu);
+    outputs.capture(ctx.Get());if(outputs.writes(0)||outputs.writes(4))return 121;
+    writers.reset();writers.record(scene.Get(),128,72,&lead);
+    if(outputs.writes(0))writers.record(scene.Get(),128,72,nullptr);
+    if(!writers.read(scene.Get(),7,15,found))return 122;
     ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+    outputs.capture(ctx.Get());if(!outputs.writes(0)||!outputs.writes(4))return 123;
+    if(outputs.writes(0))writers.record(scene.Get(),128,72,nullptr);
+    if(writers.read(scene.Get(),7,15,found))return 124;
+    writers.reset();
     // Bound MRT0/4 without a pixel shader are not producers. A writable
     // depth prepass is still a scene candidate; read-only/no-output stays native.
     ctx->PSSetShader(nullptr,nullptr,0);
+    outputs.capture(ctx.Get());
+    if(outputs.writes(0)||outputs.writes(4))return 125;
     classified=pass();
     if(classified.role!=Role::nativeOverlay||classified.colorCount||classified.motion||classified.lateColorOnly())return 111;
     ctx->OMSetDepthStencilState(writeState.Get(),0);
