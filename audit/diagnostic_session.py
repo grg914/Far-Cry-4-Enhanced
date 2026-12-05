@@ -471,6 +471,8 @@ def integration_coverage(result):
         "native_depth_motion_pair":surface.get("native_split") is True and surface.get("state")==3,
         "same_interval_color_pair":intervals.get("same_observed_interval") is True and surface.get("color_state")==3,
         "geometry_ps_constants":geometry.get("state")==3 and geometry.get("matches_extent") is True,
+        "geometry_sampler_bindings":bool((surface.get("geometry_sampling_lead") or {}).get("samplers")),
+        "geometry_texture_bindings":bool((surface.get("geometry_sampling_lead") or {}).get("textures")),
         "camera_samples":any(s.get("state")==3 for s in camera.get("samples",[])),
         "position_dependencies":any(s.get("available") is True for s in positions.get("samples",[])),
         "motion_matrix":matrix.get("state")==3 and matrix.get("command_ordinal")==((surface.get("ordinals") or [0,0])[1]),

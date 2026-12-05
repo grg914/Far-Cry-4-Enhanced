@@ -589,6 +589,19 @@ class TestReport(unittest.TestCase):
             write();a=analyze_surface_probe(p)
             self.assertEqual(a["incoming_motion_samples"][4]["motion"],[.25,0])
             self.assertFalse(a["geometry_motion_binding_lead"]["actual_write_verified"])
+            s["geometry_sampling"]={"samplers":[[3,85,8,1,1,1,3204448256,0,1082130432]],
+                                    "textures":[[7,1024,512,11,28,1,0xffffffff]]}
+            write();sampling=analyze_surface_probe(p)["geometry_sampling_lead"]
+            self.assertEqual(sampling["samplers"][0]["mip_lod_bias"],-.5)
+            self.assertTrue(sampling["samplers"][0]["anisotropic_filter_candidate"])
+            self.assertEqual(sampling["textures"][0]["view_mips"],10)
+            self.assertFalse(sampling["sampler_texture_association_verified"])
+            for side,idx,value in (("samplers",0,16),("samplers",2,17),("samplers",6,0x7fc00000),
+                                   ("textures",5,11),("textures",6,12)):
+                row=s["geometry_sampling"][side][0];old=row[idx];row[idx]=value;write()
+                with self.assertRaises(ValueError):analyze_surface_probe(p)
+                row[idx]=old
+            del s["geometry_sampling"];write()
             n=3840*2160
             s["native_motion_pair"]=dict(state=3,pixels=n,input_nonfinite=1,input_zero=n-3,
                 input_nonzero=2,nonzero_equal=2,nonzero_different=0,nonzero_output_nonfinite=0,

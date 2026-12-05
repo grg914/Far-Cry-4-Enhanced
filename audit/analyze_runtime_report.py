@@ -1012,6 +1012,38 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
             raise ValueError("invalid geometry motion binding lead")
         geometry={"inspections":n,"matched_ordinal":g or None,"sha256":sha,"resource_identity_reported":bool(g),
                   "actual_write_verified":False,"last_writer_verified":False}
+    sampling=None
+    if "geometry_sampling" in s:
+        q=s["geometry_sampling"]
+        if not geometry or not geometry["matched_ordinal"] or not isinstance(q,dict) or set(q)!={"samplers","textures"}:
+            raise ValueError("invalid geometry sampling provenance")
+        def slots(rows,width):
+            if not isinstance(rows,list) or len(rows)>16:raise ValueError("invalid geometry sampling rows")
+            last=-1
+            for row in rows:
+                if (not isinstance(row,list) or len(row)!=width or
+                    any(type(v) is not int or not 0<=v<=0xffffffff for v in row) or not last<row[0]<16):
+                    raise ValueError("invalid geometry sampling slot")
+                last=row[0]
+            return rows
+        samplers=[];textures=[]
+        for slot,filt,aniso,u,v,waddr,bias,lo,hi in slots(q["samplers"],9):
+            vals=struct.unpack("<3f",struct.pack("<3I",bias,lo,hi))
+            if (not 0<=aniso<=16 or any(not 1<=x<=5 for x in (u,v,waddr)) or
+                not all(math.isfinite(x) for x in vals) or vals[1]>vals[2]):
+                raise ValueError("invalid geometry sampler descriptor")
+            samplers.append({"slot":slot,"filter":filt,"max_anisotropy":aniso,
+                "address_modes":[u,v,waddr],"mip_lod_bias":vals[0],"min_lod":vals[1],"max_lod":vals[2],
+                "anisotropic_filter_candidate":(filt&0x7f)==0x55})
+        for slot,tw,th,mips,fmt,first,count in slots(q["textures"],7):
+            if not (1<=tw<=16384 and 1<=th<=16384 and 1<=mips<=15 and fmt and first<mips and
+                    (count==0xffffffff or 1<=count<=mips-first)):
+                raise ValueError("invalid geometry texture descriptor")
+            textures.append({"slot":slot,"extent":[tw,th],"resource_mips":mips,"format":fmt,
+                             "first_mip":first,"view_mips":mips-first if count==0xffffffff else count})
+        sampling={"ordinal":geometry["matched_ordinal"],"sha256":geometry["sha256"],
+                  "samplers":samplers,"textures":textures,"sampler_texture_association_verified":False,
+                  "material_identity_verified":False,"actual_access_verified":False,"activation_allowed":False}
     constants=None
     if any(k in s for k in ("geometry_constant_state","geometry_constant_copies","geometry_constants_hex")):
         cs_g,n_g=s.get("geometry_constant_state"),s.get("geometry_constant_copies")
@@ -1109,7 +1141,7 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
                 {"x":x,"y":y,"depth":depth[i],"motion":motion[2*i:2*i+2]} for i,(x,y) in enumerate(coords)],
             "incoming_motion_samples":None if incoming is None else [
                 {"x":x,"y":y,"motion":incoming[2*i:2*i+2]} for i,(x,y) in enumerate(coords)],
-            "geometry_motion_binding_lead":geometry,"geometry_pixel_constants":constants,
+            "geometry_motion_binding_lead":geometry,"geometry_pixel_constants":constants,"geometry_sampling_lead":sampling,
             "color_state":cs,"color_attempts":ct,"color_ordinal":co,
             "observation_interval_lead":interval_lead,"luminance_window_lead":luminance,
             "independent_color_samples":None if color is None else [

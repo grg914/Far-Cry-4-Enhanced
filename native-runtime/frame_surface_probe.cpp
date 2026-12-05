@@ -121,10 +121,42 @@ void FrameSurfaceProbe::observeGeometry(ID3D11DeviceContext* c,std::string_view 
         const auto previousBinding=geometryBinding_;
         if(!copyGeometryConstants()){geometryBinding_=previousBinding;return;}
         geometryOrdinal_=ordinal;geometryShader_=i;geometryConstantsCopied_=true;
+        captureGeometrySampling();
         return;
     }
     geometryMotion_=target.identity;geometryOrdinal_=ordinal;geometryShader_=i;
     geometryConstantsCopied_=copyGeometryConstants();
+    captureGeometrySampling();
+}
+void FrameSurfaceProbe::captureGeometrySampling() noexcept {
+    geometrySampling_={};
+    auto& s=geometrySampling_;
+    ID3D11SamplerState* samplers[16]{};
+    context_->PSGetSamplers(0,16,samplers);
+    for(UINT i=0;i<16;++i){
+        ComPtr<ID3D11SamplerState> sampler;sampler.Attach(samplers[i]);
+        if(!sampler)continue;
+        D3D11_SAMPLER_DESC d{};sampler->GetDesc(&d);
+        auto& v=s.samplers[i];s.samplerMask|=1u<<i;
+        v[0]=d.Filter;v[1]=d.MaxAnisotropy;
+        v[2]=d.AddressU;v[3]=d.AddressV;v[4]=d.AddressW;
+        const float lod[]{d.MipLODBias,d.MinLOD,d.MaxLOD};
+        std::memcpy(v.data()+5,lod,sizeof(lod));
+    }
+    ID3D11ShaderResourceView* views[16]{};
+    context_->PSGetShaderResources(0,16,views);
+    for(UINT i=0;i<16;++i){
+        ComPtr<ID3D11ShaderResourceView> view;view.Attach(views[i]);
+        if(!view)continue;
+        D3D11_SHADER_RESOURCE_VIEW_DESC vd{};view->GetDesc(&vd);
+        // Only ordinary 2D views are candidates for this texture policy.
+        if(vd.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D)continue;
+        ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+        ComPtr<ID3D11Texture2D> tex;if(!resource||FAILED(resource.As(&tex)))continue;
+        D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
+        s.textureMask|=1u<<i;
+        s.textures[i]={d.Width,d.Height,d.MipLevels,vd.Format,vd.Texture2D.MostDetailedMip,vd.Texture2D.MipLevels};
+    }
 }
 bool FrameSurfaceProbe::copyGeometryConstants() noexcept {
     geometryBinding_={};
@@ -212,14 +244,14 @@ void FrameSurfaceProbe::boundary() noexcept {
     if(nativeSplit_){++interval_;geometryIntervalAttempts_=0;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
-    geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;geometryBinding_={};pendingMatrixBytes_=0;
+    geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;geometryBinding_={};geometrySampling_={};pendingMatrixBytes_=0;
     if(nativeSplit_&&state_==1&&step_)++expired_;
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
     if(state_==1){route_={};writes_={};}
 }
 void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT x,UINT y,UINT z) noexcept {
     if(!wantsDepth()||GetCurrentThreadId()!=owner_||c!=context_.Get()||sha!=depthShader)return;
-    auto geometry=geometryMotion_;const auto geometryOrdinal=geometryOrdinal_;const auto geometryShader=geometryShader_;const bool geometryConstants=geometryConstantsCopied_;const auto geometryBinding=geometryBinding_;
+    auto geometry=geometryMotion_;const auto geometryOrdinal=geometryOrdinal_;const auto geometryShader=geometryShader_;const bool geometryConstants=geometryConstantsCopied_;const auto geometryBinding=geometryBinding_;const auto geometrySampling=geometrySampling_;
     clearRoute();++attempts_;
     if(!ordinal||x!=(width_+15)/16||y!=(height_+15)/16||z!=1||!unpredicated()){reject();return;}
     auto in=srv(true,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
@@ -230,7 +262,7 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     auto out=resource(u.Get(),DXGI_FORMAT_R32_FLOAT);
     if(!out.identity||out.identity.Get()==in.identity.Get()){reject();return;}
     depthIn_=in;depth_=out;route_[0]=ordinal;step_=1;++depthAccepted_;
-    if(nativeSplit_&&geometry&&geometryOrdinal<ordinal){geometryMotion_=geometry;geometryOrdinal_=geometryOrdinal;geometryShader_=geometryShader;geometryConstantsCopied_=geometryConstants;geometryBinding_=geometryBinding;}
+    if(nativeSplit_&&geometry&&geometryOrdinal<ordinal){geometryMotion_=geometry;geometryOrdinal_=geometryOrdinal;geometryShader_=geometryShader;geometryConstantsCopied_=geometryConstants;geometryBinding_=geometryBinding;geometrySampling_=geometrySampling;}
 }
 void FrameSurfaceProbe::observeWrites(ID3D11DeviceContext* c,UINT64 ordinal,bool compute) noexcept {
     if(!wantsWrites()||GetCurrentThreadId()!=owner_||c!=context_.Get())return;
@@ -286,6 +318,7 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
             matchedGeometryOrdinal_=geometryMatched_?geometryOrdinal_:0;matchedGeometryShader_=geometryShader_;
             matchedGeometryConstants_=geometryMatched_&&geometryConstantsCopied_;
             matchedGeometryBinding_=geometryMatched_?geometryBinding_:GeometryBinding{};
+            matchedGeometrySampling_=geometryMatched_?geometrySampling_:GeometrySampling{};
         }
         return;
     }
@@ -534,7 +567,22 @@ std::string FrameSurfaceProbe::json()const {
     }
     if(nativeSplit_&&state_>=2&&route_[2]){
         s+=",\"geometry_inspections\":"+std::to_string(geometryInspections_)+",\"geometry_match_ordinal\":"+std::to_string(matchedGeometryOrdinal_);
-        if(geometryMatched_)s+=",\"geometry_match_sha256\":\""+std::string(objectShaders[matchedGeometryShader_])+"\"";
+        if(geometryMatched_){
+            s+=",\"geometry_match_sha256\":\""+std::string(objectShaders[matchedGeometryShader_])+"\"";
+            s+=",\"geometry_sampling\":{\"samplers\":[";
+            const auto& m=matchedGeometrySampling_;
+            auto emit=[&](const auto& rows,UINT mask){
+                bool first=true;
+                for(UINT i=0;i<rows.size();++i)if(mask&(1u<<i)){
+                    if(!first)s+=',';first=false;
+                    s+="["+std::to_string(i);
+                    for(auto v:rows[i])s+=","+std::to_string(v);
+                    s+=']';
+                }
+            };
+            emit(m.samplers,m.samplerMask);s+="],\"textures\":[";
+            emit(m.textures,m.textureMask);s+="]}";
+        }
         s+=",\"geometry_constant_state\":"+std::to_string(geometryConstantState_)+",\"geometry_constant_copies\":"+std::to_string(geometryConstantCopies_);
         s+=",\"geometry_constant_attempts\":"+std::to_string(geometryConstantAttempts_);
         const auto& b=matchedGeometryBinding_;

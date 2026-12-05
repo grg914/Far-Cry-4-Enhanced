@@ -58,6 +58,14 @@ class FrameSurfaceProbe {
     // unsupported, 4 range invalid, 5 staging unavailable, 6 budget.
     struct GeometryBinding {UINT result{},bytes{},first{},count{};};
     GeometryBinding geometryBinding_{},matchedGeometryBinding_{};
+    // Matched geometry submission only. Sampler slots and SRV slots are
+    // independent namespaces; no inferred sampling association.
+    struct GeometrySampling {
+        std::array<std::array<UINT,8>,16> samplers{};
+        std::array<std::array<UINT,6>,16> textures{};
+        UINT samplerMask{},textureMask{};
+    } geometrySampling_{},matchedGeometrySampling_{};
+    void captureGeometrySampling() noexcept;
     UINT geometryStagingBytes_{};
     bool geometryAllocationAttempted_{};
     UINT geometryConstantCopies_{},geometryConstantState_{},geometryConstantAttempts_{},geometryIntervalAttempts_{};

@@ -96,6 +96,14 @@ int run(){
     c->PSSetConstantBuffers(0,1,&cbRaw);mrt[4]=corrected.rtv.Get();c->OMSetRenderTargets(5,mrt,nullptr);
     split.observeGeometry(c.Get(),"597b7def3cac0015e6c52b8cc4df17b00f9f04205114e68b15140fb4513cfb55",498);
     mrt[4]=motion.rtv.Get();c->OMSetRenderTargets(5,mrt,nullptr);
+    D3D11_SAMPLER_DESC sampling{};sampling.Filter=D3D11_FILTER_ANISOTROPIC;
+    sampling.AddressU=sampling.AddressV=sampling.AddressW=D3D11_TEXTURE_ADDRESS_WRAP;
+    sampling.MaxAnisotropy=8;sampling.MipLODBias=-.5f;sampling.MinLOD=0;sampling.MaxLOD=4;
+    sampling.ComparisonFunc=D3D11_COMPARISON_NEVER;
+    ComPtr<ID3D11SamplerState> sampler;
+    if(FAILED(d->CreateSamplerState(&sampling,sampler.GetAddressOf())))return 28;
+    auto* samplerRaw=sampler.Get();c->PSSetSamplers(3,1,&samplerRaw);
+    auto* material=color.srv.Get();c->PSSetShaderResources(7,1,&material);
     split.observeGeometry(c.Get(),"3b202fdb2805d19301c6dacde9d8be1e772abc0c4a2711c7c383da5b49d7a449",499);c->ClearState();
     c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);split.depth(c.Get(),P::depthShader,500,8,5,1);c->ClearState();
     std::array<float,28> matrixWords{};matrixWords[0]=1.f;matrixWords[15]=2.f;
@@ -120,6 +128,7 @@ int run(){
     if(j.find("\"luminance_windows\":{\"state\":3,\"attempts\":2,\"ordinal\":899,\"buffer_bytes\":1024,\"hex\":\"0000003f00000000000000000000000000000040000000000000000000000000\"")==std::string::npos)return 24;
     std::string incomingHex;for(unsigned i=0;i<9;++i)incomingHex+="00340030";
     if(j.find("\"geometry_match_ordinal\":499")==std::string::npos||j.find("\"incoming_motion_hex\":\""+incomingHex+"\"")==std::string::npos)return 13;
+    if(j.find("\"geometry_sampling\":{\"samplers\":[[3,85,8,1,1,1,3204448256,0,1082130432]],\"textures\":[[7,128,72,1,10,0,1]]}")==std::string::npos)return 29;
     if(j.find("\"geometry_constant_state\":3")==std::string::npos||
        j.find("\"geometry_constant_copies\":1")==std::string::npos||
        j.find("\"geometry_constant_attempts\":2")==std::string::npos||
