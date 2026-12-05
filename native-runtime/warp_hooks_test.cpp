@@ -130,6 +130,24 @@ int main(){
     if(!fc4native::retainViewportMotionCandidate(nativeMotionWitness,depthCandidate.Get(),S_OK,false,false))return 158;
     nativeMotionWitness.Reset();
     if(fc4native::retainViewportMotionCandidate(nativeMotionWitness,nullptr,S_OK,true,false)||nativeMotionWitness)return 159;
+    // A classified late color-only layout refusal in native preflight
+    // keeps the sealed native inputs, but never qualifies for arming.
+    frame.reset();
+    if(!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get()))return 163;
+    frame.submitted(true,true);frame.submitted(true,true);
+    if(!frame.seal(viewportCombined,7,depth.Get()))return 164;
+    frame.viewportLatePreflightRefused(view.Get(),S_FALSE,true);
+    if(!frame.ready()||frame.coverageReady()||!frame.coverageMiss())return 165;
+    automatic.reset();automatic.presentViewport(frame.coverageReady(),true,false);
+    if(automatic.armed())return 166;
+    frame.viewportLatePreflightRefused(view.Get(),E_INVALIDARG,true);
+    if(!frame.rejected()||frame.ready())return 167;
+    frame.reset();
+    if(!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get()))return 168;
+    frame.submitted(true,true);frame.submitted(true,true);
+    if(!frame.seal(viewportCombined,7,depth.Get()))return 169;
+    frame.viewportLatePreflightRefused(view.Get(),S_FALSE,false);
+    if(!frame.rejected()||frame.ready())return 170;
     frame.reset();
     viewportCombined.unjitteredEvaluationOnly=TRUE;
     if(frame.begin(viewportCombined,7,128,72)||!frame.rejected())return 101;

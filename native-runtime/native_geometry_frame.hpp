@@ -548,6 +548,11 @@ public:
         pending_.Reset();current_.Reset();ordinal_=0;ambiguous_=false;
     }
     bool ready() const noexcept {return bool(selected_);}
+    // The prior-frame selection is insufficient if a new pair in this
+    // interval has already made the scene ambiguous. Check before compose.
+    bool currentMatchesSelection() const noexcept {
+        return selected_&&current_&&selected_.Get()==current_.Get()&&!ambiguous_;
+    }
     bool matches(ID3D11DepthStencilView* v) const noexcept {
         if(!selected_||!v)return false;
         Microsoft::WRL::ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());
@@ -623,6 +628,16 @@ public:
     void viewportPreflightRefused(ID3D11DepthStencilView* view,HRESULT hr,bool nativePreflight) noexcept {
         if(hr==S_FALSE)viewportClassificationMiss(view,nativePreflight);
         else uncovered(view);
+    }
+    // Only the caller's already classified late read-only, single-color
+    // pass may take this path. Native preflight never shifted its raster.
+    // Keep the sealed native inputs available for isolated evaluation;
+    // a missed viewport still makes the entire interval ineligible to arm.
+    void viewportLatePreflightRefused(ID3D11DepthStencilView* view,HRESULT hr,bool nativePreflight) noexcept {
+        if(nativePreflight&&hr==S_FALSE&&canViewportLate(view)){
+            viewportCoverageMiss_=true;return;
+        }
+        uncovered(view);
     }
     bool coverageMiss()const noexcept{return viewportCoverageMiss_;}
     bool coverageReady()const noexcept{return ready()&&!viewportCoverageMiss_;}

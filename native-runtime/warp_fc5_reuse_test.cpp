@@ -132,11 +132,16 @@ int main(){
     CHECK(!selection.ready()&&!selection.matches(mainView.Get()));
     pair(mainId.Get(),1);selection.present(true);CHECK(!selection.ready());
     pair(mainId.Get(),3);selection.present(true);CHECK(selection.ready()&&selection.matches(mainView.Get())&&!selection.matches(auxView.Get()));
-    pair(mainId.Get(),5);pair(auxId.Get(),7);selection.present(true);CHECK(!selection.ready());
+    CHECK(!selection.currentMatchesSelection()); // no current pair yet
+    pair(mainId.Get(),5);CHECK(selection.currentMatchesSelection());
+    pair(auxId.Get(),7);CHECK(!selection.currentMatchesSelection());
+    pair(mainId.Get(),8);CHECK(!selection.currentMatchesSelection()); // sticky ambiguity
+    selection.present(true);CHECK(!selection.ready()&&!selection.currentMatchesSelection());
     pair(mainId.Get(),9);selection.present(true);CHECK(!selection.ready());
     selection.depth(mainId.Get(),11);selection.motion(mainId.Get(),13);selection.present(true);CHECK(!selection.ready());
     pair(mainId.Get(),14);selection.present(true);pair(mainId.Get(),16);selection.present(true);CHECK(selection.ready());
-    pair(mainId.Get(),18);selection.present(false);CHECK(!selection.ready());
+    pair(auxId.Get(),18);CHECK(!selection.currentMatchesSelection()); // changed depth
+    selection.present(false);CHECK(!selection.ready()&&!selection.currentMatchesSelection());
     pair(auxId.Get(),20);selection.present(true);pair(auxId.Get(),22);selection.present(true);CHECK(selection.matches(auxView.Get())&&!selection.matches(mainView.Get()));
     selection.reset();CHECK(!selection.ready());
     // Additional invariant VS outputs do not block a null-PS depth pass;

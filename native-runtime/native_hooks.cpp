@@ -1310,6 +1310,13 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(!livePublication.ready()||!liveDlaaRoute.wantsPixel()||
        (combinedGeometry&&(!geometryFrame.ready()||geometryFault||
         (publicationActivationSink&&!combinedCallbacks.unjitteredEvaluationOnly&&!combinedCallbacks.viewportTrial&&!geometryWarmup.armed()))))return false;
+    // A competing depth/motion pair may have appeared after the seal.
+    // Never submit replacement composition using only the previous interval's main-depth selection.
+    if(combinedGeometry&&publicationActivationSink&&key==fc4native::FrameSurfaceProbe::composeShader&&
+       !mainDepthSelection.currentMatchesSelection()){
+        geometryFrame.reject();
+        return false;
+    }
     const auto priorStage=liveDlaaRoute.liveStage();
     overlayInternal=true;
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start);
@@ -1421,7 +1428,8 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
             trialHit(TS::preflight_rejected);
             // Layout refusal before seal does not block isolated native
             // evaluation, but does block arming. Other failures stay hard.
-            geometryFrame.viewportPreflightRefused(depth,hr,publicationActivationSink&&!late);
+            if(late)geometryFrame.viewportLatePreflightRefused(depth,hr,nativePreflight);
+            else geometryFrame.viewportPreflightRefused(depth,hr,nativePreflight);
         }
         return false;
     }
@@ -1824,7 +1832,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             trialHit(TS::publication_ready);privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");}
         if(privateTrialComposed){
             const bool joined=livePublication.ready()&&eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended();
-            const bool retainHistory=joined&&coveredBeforePresent&&geometryReady;
+            const bool retainHistory=joined&&coveredBeforePresent&&geometryReady&&mainDepthSelection.ready();
             liveDlaaRoute.confirmLivePublication(retainHistory);
             if(joined){trialHit(TS::present_join);privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");}
             if(!retainHistory){trialHit(TS::history_discard);privateTrialTrace.event(L".ngx-trial.log",13,"native_dlaa_history_discarded",S_FALSE);}
