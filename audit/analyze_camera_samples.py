@@ -418,6 +418,12 @@ def analyze_camera_inventory(path,analysis):
                 h['full_camera_lead']=full_camera_leads(full,matrix,h['orientation'])
                 if selection==0 and vp_count==1:
                     h['combined_projection_leads']=combined_projection_leads(full,matrix,decoded.get('view_rotation_projection'),vp,h['orientation'],used_mask)
+                elif layout_kind==1 and selection==1 and vp_count>1 and depth[:2]==vp[2:4]:
+                    # Matrix-only comparison at a depth-matched candidate extent.
+                    # Multiple bound viewports leave actual raster routing unknown.
+                    # Keep separate from single-viewport evidence and all gates.
+                    h['ambiguous_viewport_matrix_leads']=combined_projection_leads(
+                        full,matrix,decoded.get('view_rotation_projection'),vp,h['orientation'],used_mask)
             if residual is not None and residual<=1e-4 and 'view_rotation_projection' in decoded:
                 h['rotation_lead']=rotation_lead(decoded['inverse_projection'],decoded['view_rotation_projection'],h['orientation'])
         matrices.append(decoded)

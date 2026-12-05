@@ -169,7 +169,17 @@ class CameraSamplesTests(unittest.TestCase):
             write();a=analyze_camera_inventory(p,{"frames":[]});sample=a["samples"][0]
             self.assertTrue(sample["full_camera_fields"]["_ViewportSize"]["declared_used"])
             self.assertTrue(sample["projection_candidates"][0]["full_camera_lead"]["matrix_chain_consistent"])
+            h=sample["projection_candidates"][0]
+            self.assertNotIn("combined_projection_leads",h)
+            self.assertEqual(len(h["ambiguous_viewport_matrix_leads"]),2)
+            for lead in h["ambiguous_viewport_matrix_leads"]:
+                self.assertFalse(lead["actual_raster_projection_verified"])
+                self.assertFalse(lead["jitter_verified"])
             self.assertFalse(a["activation_allowed"])
+            fields[32]="161";write()
+            h=analyze_camera_inventory(p,{"frames":[]})["samples"][0]["projection_candidates"][0]
+            self.assertNotIn("ambiguous_viewport_matrix_leads",h)
+            fields[32]="160"
             fields[-1]=raw[:-8];write()
             with self.assertRaises(ValueError):analyze_camera_inventory(p,{"frames":[]})
     def test_independent_camera_fields(self):

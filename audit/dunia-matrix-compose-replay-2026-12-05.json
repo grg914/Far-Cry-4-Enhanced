@@ -1,0 +1,148 @@
+{
+  "schema": 1,
+  "scope": "archived_matrix_only_and_exact_compose_static_semantics",
+  "shader_sha256": "79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586",
+  "extent": [
+    3840,
+    2160
+  ],
+  "method": "Local Python replay of archived project combined_projection_leads helper (user's archived source commit ee7f70b); orthonormal view rotation, matching perspective coefficients and translation row, row-vector convention. Candidate extent only; no routing proof.",
+  "viewport_count": 5,
+  "viewport_selection": 1,
+  "captures": [
+    {
+      "ci": 287,
+      "mode": "AA_off",
+      "source_camera_sha256": "5c775353c4f3fe5402bf0cfb047786610689e0f7e3468a76f0e9d132c85ebb2c",
+      "intervals": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "offset_pixels": [
+        [
+          0.0000083547321298727,
+          2.5934422109852306e-7
+        ],
+        [
+          0.0000083547321298727,
+          2.5934422109852306e-7
+        ],
+        [
+          0.0000083547321298727,
+          2.5934422109852306e-7
+        ],
+        [
+          0.0000083547321298727,
+          2.5934422109852306e-7
+        ]
+      ],
+      "max_abs_component_px": 0.0000083547321298727,
+      "depth_links": 4,
+      "depth_samples": 1
+    },
+    {
+      "ci": 287,
+      "mode": "TXAA_2x",
+      "source_camera_sha256": "06a3ea5cd29267ecd98a32ad1cfb0520a9b52f6acc1ffc44647a3177e5c37279",
+      "intervals": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "offset_pixels": [
+        [
+          0.0000083547321298727,
+          2.5934422109852306e-7
+        ],
+        [
+          0.0000083547321298727,
+          2.5934422109852306e-7
+        ],
+        [
+          0.0000083547321298727,
+          2.5934422109852306e-7
+        ],
+        [
+          0.0000083547321298727,
+          2.5934422109852306e-7
+        ]
+      ],
+      "max_abs_component_px": 0.0000083547321298727,
+      "depth_links": 0,
+      "depth_samples": 2
+    },
+    {
+      "ci": 306,
+      "mode": "AA_off_moving",
+      "source_camera_sha256": "45536cbdc2b9a1a05efb1998c530f9504adc90a18fb803d48fa4c5c766b2bdb7",
+      "intervals": [
+        1,
+        16,
+        31,
+        46,
+        61,
+        76,
+        91,
+        106
+      ],
+      "offset_pixels": [
+        [
+          -0.000027772310251528154,
+          0.0000065256979020489325
+        ],
+        [
+          -0.0001515149262920623,
+          -0.00000479772509720533
+        ],
+        [
+          -0.000012279642962464976,
+          -0.000009884643503710322
+        ],
+        [
+          0.00015300660372530306,
+          -0.0000080541287239555
+        ],
+        [
+          0.00006234735778154477,
+          0.0000018794514744513435
+        ],
+        [
+          -0.0000029558218272995873,
+          0.0000020761572686045504
+        ],
+        [
+          0.0001438946640483496,
+          8.932365247460439e-7
+        ],
+        [
+          0.0000026745042934483987,
+          0.0000022907597219123943
+        ]
+      ],
+      "max_abs_component_px": 0.00015300660372530306,
+      "depth_links": 8,
+      "depth_samples": 1
+    }
+  ],
+  "compose": {
+    "shader_sha256_reported": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+    "assembly_sha256": "75d8f5c9af8fa76f5939c08e97670f9475f2ef5de76a15ca499620558633dad3",
+    "source_report_sha256": "d8243dacf015d9ab2555049060ae4638b180d7aadbcb8d505f5826ce1a208ed4",
+    "scene_slot": 0,
+    "scene_sample_count_static": 1,
+    "scene_sample_components": "rgb",
+    "scene_alpha_consumed": false,
+    "auxiliary_slot": 1,
+    "auxiliary_alpha_used_for_blend": true,
+    "all_other_consumers_verified": false,
+    "scene_encoding_verified": false,
+    "pre_exposure_verified": false
+  },
+  "actual_raster_projection_verified": false,
+  "live_jitter_verified": false,
+  "all_geometry_verified": false,
+  "activation_allowed": false
+}
