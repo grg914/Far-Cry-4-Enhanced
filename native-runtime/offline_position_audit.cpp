@@ -317,6 +317,70 @@ int selfTest(){
         "ishl r2.x, r0.xyzw, l(3)\n"
         "mov o0.xyzw, r2.xxxx\nret\n",0);
     if(!shift.available||shift.cb0Rows!=(1ull<<44))return 62;
+    // Indexed temporaries are not external constant buffers: preserve
+    // stored value dependencies as well as the dynamic read address.
+    const std::string array=prefix+
+        "dcl_indexableTemp x0[2], 4\n"
+        "mov x0[0].xyzw, cb0[44].xyzw\n"
+        "mov x0[1].xyzw, cb0[45].xyzw\n";
+    auto ix=analyzePositionDependencies(array+
+        "mov o0.xyzw, x0[0].xyzw\nret\n",0);
+    if(!ix.available||ix.cb0Rows!=(1ull<<44))return 63;
+    ix=analyzePositionDependencies(array+
+        "mov r0.x, cb0[8].x\n"
+        "mov o0.xyzw, x0[r0.x].xyzw\nret\n",0);
+    if(!ix.available||ix.cb0Rows!=((1ull<<8)|(1ull<<44)|(1ull<<45)))return 64;
+    ix=analyzePositionDependencies(array+
+        "mov r0.x, cb0[8].x\n"
+        "if_nz x0[r0.x].x\nmov r1.xyzw, cb0[46].xyzw\n"
+        "else\nmov r1.xyzw, cb0[47].xyzw\nendif\n"
+        "mov o0.xyzw, r1.xyzw\nret\n",0);
+    if(!ix.available||ix.cb0Rows!=((1ull<<8)|(15ull<<44)))return 65;
+    // A branch-local write is not definite on the other branch.
+    if(analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[2], 4\n"
+        "if_nz v0.x\nmov x0[0].xyzw, cb0[44].xyzw\nendif\n"
+        "mov o0.xyzw, x0[0].xyzw\nret\n",0).failure!=PositionFailure::uninitialized)return 66;
+    ix=analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[2], 4\n"
+        "if_nz cb0[8].x\nmov x0[0].xyzw, cb0[44].xyzw\n"
+        "else\nmov x0[0].xyzw, cb0[45].xyzw\nendif\n"
+        "mov o0.xyzw, x0[0].xyzw\nret\n",0);
+    if(!ix.available||ix.cb0Rows!=((1ull<<8)|(1ull<<44)|(1ull<<45)))return 67;
+    if(analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[2], 4\nmov x0[0].x, cb0[44].x\n"
+        "mov r0.x, v0.x\nmov o0.xyzw, x0[r0.x].xxxx\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies(array+
+        "mov o0.xyzw, x0[r0.x].xyzw\nret\n",0).failure!=PositionFailure::uninitialized)return 68;
+    // Static arrays are separate even when the element numbers coincide.
+    ix=analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[1], 4\n"
+        "dcl_indexableTemp x1[1], 4\n"
+        "mov x0[0].xyzw, cb0[44].xyzw\n"
+        "mov x1[0].xyzw, cb0[52].xyzw\n"
+        "mov o0.xyzw, x0[0].xyzw\nmov o1.xyzw, x1[0].xyzw\nret\n",0);
+    if(!ix.available||ix.cb0Rows!=(1ull<<44)||ix.otherOutputRows!=(1ull<<52))return 69;
+    if(analyzePositionDependencies(array+
+        "mov r0.x, v0.x\nmov x0[r0.x].xyzw, v1.xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(array+
+        "mov o0.xyzw, x0[2].xyzw\nret\n",0).failure!=PositionFailure::dynamicIndex||
+       analyzePositionDependencies(prefix+
+        "mov o0.xyzw, x0[0].xyzw\nret\n",0).failure!=PositionFailure::dynamicIndex)return 70;
+    if(analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[128], 4\n"
+        "dcl_indexableTemp x1[1], 4\nret\n",0).failure!=PositionFailure::declaration||
+       analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[2], 4\n"
+        "dcl_indexableTemp x0[2], 4\nret\n",0).failure!=PositionFailure::declaration||
+       analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[2], 2\nret\n",0).failure!=PositionFailure::declaration)return 71;
+    // Unrelated lanes may be uninitialized when a complete swizzle reads
+    // only initialized components of every possible element.
+    ix=analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[2], 4\n"
+        "mov x0[0].x, cb0[44].x\nmov x0[1].x, cb0[45].x\n"
+        "mov r0.x, v0.x\nmov o0.xyzw, x0[r0.x].xxxx\nret\n",0);
+    if(!ix.available||ix.cb0Rows!=((1ull<<44)|(1ull<<45)))return 72;
     return 0;
 }
 }

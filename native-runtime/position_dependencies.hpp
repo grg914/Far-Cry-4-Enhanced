@@ -61,9 +61,11 @@ inline bool parseReg(S s,Reg& r,bool dest) noexcept {
     if(!dest&&!s.empty()&&s.front()=='-')s.remove_prefix(1);
     if(!dest&&s.size()>2&&s.front()=='|'&&s.back()=='|'){s.remove_prefix(1);s.remove_suffix(1);}
     if(s.empty())return false;
-    if(starts(s,"cb")||starts(s,"CB")){
-        if(dest)return false;s.remove_prefix(2);r.kind='c';
-        if(!number(s,r.slot,13)||s.empty()||s.front()!='[')return false;
+    if(starts(s,"cb")||starts(s,"CB")||starts(s,"x")){
+        const bool indexedTemp=starts(s,"x");
+        if(dest&&!indexedTemp)return false;
+        s.remove_prefix(indexedTemp?1:2);r.kind=indexedTemp?'x':'c';
+        if(!number(s,r.slot,indexedTemp?15:13)||s.empty()||s.front()!='[')return false;
         s.remove_prefix(1);
         const auto close=s.find(']');
         if(close==S::npos)return false;
@@ -73,7 +75,7 @@ inline bool parseReg(S s,Reg& r,bool dest) noexcept {
             // cbN[rM.component] or cbN[rM.component + immediate].
             // No relative addressing of cb0, no computed slot, no nested
             // indexing, negative offset or unsupported address expression.
-            if(!r.slot)return false;
+            if(dest||(!indexedTemp&&!r.slot))return false;
             sub.remove_prefix(1);
             if(!number(sub,r.addressReg,255)||sub.size()<2||sub.front()!='.')return false;
             sub.remove_prefix(1);
@@ -106,8 +108,12 @@ inline bool parseReg(S s,Reg& r,bool dest) noexcept {
     return true;
 }
 struct Lanes {std::array<std::uint64_t,4> deps{};unsigned initialized{};};
+// A bounded separate namespace for declared indexable temporary arrays.
+// Reuse the existing branch snapshots/joins; ordinary r# operands can
+// never address these entries.
+inline constexpr unsigned ordinaryTemps=256,indexableTempLimit=128;
 struct RegisterState {
-    std::array<Lanes,256> temp{};
+    std::array<Lanes,ordinaryTemps+indexableTempLimit> temp{};
     std::array<Lanes,32> output{};
 };
 struct BranchState {
@@ -179,6 +185,27 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     unsigned branchDepth=0;
     bool version=false,started=false,returned=false;unsigned instructions=0;
     std::array<unsigned,14> relativeRows{};
+    struct TempArray {unsigned base{},rows{};};
+    std::array<TempArray,16> indexable{};
+    unsigned usedIndexable=0;
+    // Resolve a static element or conservatively join EVERY possible
+    // dynamic read element, including address dependence. Initialization
+    // is definite only when every candidate has initialized that lane.
+    auto indexableValue=[&](const Reg& src,Lanes& value) noexcept {
+        const auto& a=indexable[src.slot];
+        if(!a.rows||src.index>=a.rows)return PositionFailure::dynamicIndex;
+        if(!src.relative){value=temp[a.base+src.index];return PositionFailure::none;}
+        const auto& address=temp[src.addressReg];
+        if(!(address.initialized&(1u<<src.addressLane)))return PositionFailure::uninitialized;
+        value.initialized=15;
+        for(unsigned i=0;i<a.rows;++i){
+            const auto& element=temp[a.base+i];
+            value.initialized&=element.initialized;
+            for(unsigned lane=0;lane<4;++lane)value.deps[lane]|=element.deps[lane];
+        }
+        for(auto& lane:value.deps)lane|=address.deps[src.addressLane];
+        return PositionFailure::none;
+    };
     // Shared relative constant lookup for arithmetic and branch predicates.
     // Never accept dynamic cb0 or an undeclared dynamic buffer.
     auto relativeDependency=[&](const Reg& src,std::uint64_t& dependency) noexcept {
@@ -201,6 +228,28 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         S args=space==S::npos?S{}:trim(line.substr(space+1));
         if(starts(op,"dcl_")){
             if(started)return fail(PositionFailure::declaration);
+            if(op=="dcl_indexableTemp"||op=="dcl_indexabletemp"){
+                // Support four-component arrays only. Bound the aggregate
+                // storage; refuse duplicate declarations and unknown shapes.
+                auto decl=args;
+                if(!starts(decl,"x"))return fail(PositionFailure::declaration);
+                decl.remove_prefix(1);
+                unsigned slot=0,rows=0,components=0;
+                if(!number(decl,slot,15)||decl.empty()||decl.front()!='[')
+                    return fail(PositionFailure::declaration);
+                decl.remove_prefix(1);
+                if(!number(decl,rows,indexableTempLimit)||!rows||decl.empty()||decl.front()!=']')
+                    return fail(PositionFailure::declaration);
+                decl=trim(decl.substr(1));
+                if(decl.empty()||decl.front()!=',')return fail(PositionFailure::declaration);
+                decl=trim(decl.substr(1));
+                if(!number(decl,components,4)||components!=4||!trim(decl).empty()||
+                   indexable[slot].rows||rows>indexableTempLimit-usedIndexable)
+                    return fail(PositionFailure::declaration);
+                indexable[slot]={ordinaryTemps+usedIndexable,rows};
+                usedIndexable+=rows;
+                continue;
+            }
             // Ordinary declarations; relative access is supported only for
             // a non-camera constant buffer with a recognized declaration.
             if(op!="dcl_globalFlags"&&op!="dcl_globalflags"&&op!="dcl_constantbuffer"&&
@@ -245,7 +294,13 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                     control=std::uint64_t(1)<<condition.index;
                 }
             }else if(condition.kind!='v'){
-                const auto& value=condition.kind=='r'?temp[condition.index]:output[condition.index];
+                Lanes indexed{};
+                if(condition.kind=='x'){
+                    const auto failure=indexableValue(condition,indexed);
+                    if(failure!=PositionFailure::none)return fail(failure);
+                }
+                const auto& value=condition.kind=='x'?indexed:
+                    condition.kind=='r'?temp[condition.index]:output[condition.index];
                 if((value.initialized&condition.mask)!=condition.mask)return fail(PositionFailure::uninitialized);
                 control=value.deps[condition.swizzle[0]];
             }
@@ -300,6 +355,14 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             if(dual&&operands[i]=="null")continue;
             auto& dst=destinations[destinationCount++];
             if(!parseReg(operands[i],dst,true))return fail(PositionFailure::operand);
+            if(dst.kind=='x'){
+                // Dynamic writes need weak updates and alias analysis.
+                // Do not support them yet. Static elements map to a
+                // separate bounded region for ordinary dataflow/joins.
+                const auto& a=indexable[dst.slot];
+                if(dst.relative||!a.rows||dst.index>=a.rows)return fail(PositionFailure::dynamicIndex);
+                dst.kind='r';dst.index+=a.base;
+            }
             writeMask|=dst.mask;
         }
         if(!destinationCount)return fail(PositionFailure::operand);
@@ -340,7 +403,13 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 }
                 continue;
             }
-            const auto& value=src.kind=='r'?temp[src.index]:output[src.index];
+            Lanes indexed{};
+            if(src.kind=='x'){
+                const auto failure=indexableValue(src,indexed);
+                if(failure!=PositionFailure::none)return fail(failure);
+            }
+            const auto& value=src.kind=='x'?indexed:
+                src.kind=='r'?temp[src.index]:output[src.index];
             const bool exactLanes=componentwise&&!scalarCount&&src.components==4;
             unsigned required=src.mask;
             if(exactLanes){
