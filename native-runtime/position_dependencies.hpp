@@ -111,14 +111,31 @@ inline bool literal(S s) noexcept {
     for(char c:s)if(S("0123456789abcdefABCDEFxX.,+- eE#INFinfNa").find(c)==S::npos)return false;
     return !s.empty();
 }
-inline unsigned arity(S op) noexcept {
+inline S baseOpcode(S op) noexcept {
     if(op.size()>4&&op.substr(op.size()-4)=="_sat")op.remove_suffix(4);
+    return op;
+}
+// These ordinary 32-bit DXBC instructions have componentwise dataflow,
+// including MOVC's condition and BOTH possible values. Do not include
+// dot products, scalar shifts, or multiple-destination instructions.
+inline bool componentwiseOpcode(S op) noexcept {
+    op=baseOpcode(op);
+    return op=="mov"||op=="add"||op=="mul"||op=="mad"||op=="min"||op=="max"||
+        op=="movc"||op=="lt"||op=="ge"||op=="eq"||op=="ne"||
+        op=="iadd"||op=="imad"||op=="umad"||op=="and"||op=="or"||op=="xor"||op=="not"||
+        op=="ieq"||op=="ine"||op=="ilt"||op=="ige"||op=="ult"||op=="uge"||
+        op=="imin"||op=="imax"||op=="umin"||op=="umax"||op=="ineg";
+}
+inline unsigned arity(S op) noexcept {
+    op=baseOpcode(op);
     if(op=="mov"||op=="rcp"||op=="rsq"||op=="sqrt"||op=="exp"||op=="log"||op=="frc"||
        op=="round_ne"||op=="round_ni"||op=="round_pi"||op=="round_z"||op=="ftoi"||
-       op=="ftou"||op=="itof"||op=="utof"||op=="not")return 1;
+       op=="ftou"||op=="itof"||op=="utof"||op=="not"||op=="ineg")return 1;
     if(op=="add"||op=="mul"||op=="min"||op=="max"||op=="div"||op=="dp2"||
        op=="dp3"||op=="dp4"||op=="lt"||op=="ge"||op=="eq"||op=="ne"||
-       op=="iadd"||op=="and"||op=="or"||op=="xor"||op=="ishl"||op=="ushr"||op=="ishr")return 2;
+       op=="iadd"||op=="and"||op=="or"||op=="xor"||op=="ishl"||op=="ushr"||op=="ishr"||
+       op=="ieq"||op=="ine"||op=="ilt"||op=="ige"||op=="ult"||op=="uge"||
+       op=="imin"||op=="imax"||op=="umin"||op=="umax")return 2;
     if(op=="mad"||op=="movc"||op=="imad"||op=="umad")return 3;
     return 0;
 }
@@ -186,7 +203,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         // Full-vector componentwise operations have no cross-lane dataflow.
         // Partial destinations, dot products and all other operations retain
         // the old conservative union; do not guess compact swizzle mapping.
-        const bool componentwise=dst.mask==15&&(op=="mov"||op=="add"||op=="mul"||op=="mad"||op=="min"||op=="max");
+        const bool componentwise=dst.mask==15&&componentwiseOpcode(op);
         auto uniform=[&](std::uint64_t d) noexcept {deps|=d;for(auto& lane:laneDeps)lane|=d;};
         for(unsigned i=destIndex+1;i<n;++i){
             if(literal(operands[i]))continue;

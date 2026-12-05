@@ -62,6 +62,41 @@ int selfTest(){
     if(previousMotionVaryingCandidate(analyzePositionDependencies(varying+"mov o5.z, cb0[53].x\nret\n",0,5)))return 13;
     if(previousMotionVaryingCandidate(analyzePositionDependencies(varying+"ret\n",0)))return 14;
     if(previousMotionVaryingCandidate(analyzePositionDependencies(varying+"mov o5.z, cb0[50].x\nret\n",0,5)))return 15;
+    // MOVC reads condition plus both possible values, but independently
+    // in each lane. Preserve the condition's dependency as well as values.
+    const std::string conditional=prefix+
+        "mov r0.xyzw, cb0[53].xyzw\nmov r0.x, v0.x\n"
+        "ieq r1.xyzw, r0.xyzw, v1.xyzw\n"
+        "mov r2.xyzw, cb0[52].xyzw\nmov r2.x, cb0[44].x\n"
+        "movc r3.xyzw, r1.xyzw, r2.xyzw, cb0[45].xyzw\n";
+    auto choice=analyzePositionDependencies(conditional+
+        "mov o0.xyzw, r3.xxxx\nmov o1.xyzw, r3.yyyy\nret\n",0);
+    if(!choice.available||choice.cb0Rows!=((1ull<<44)|(1ull<<45))||
+       choice.otherOutputRows!=((1ull<<45)|(1ull<<52)|(1ull<<53)))return 16;
+    choice=analyzePositionDependencies(conditional+"mov o0.xyzw, r3.yyyy\nret\n",0);
+    if(!choice.available||choice.cb0Rows!=((1ull<<45)|(1ull<<52)|(1ull<<53)))return 17;
+    // Integer skinning/address computation must retain all controlling rows.
+    auto address=analyzePositionDependencies(prefix+
+        "dcl_constantbuffer CB4[192], dynamicIndexed\n"
+        "umin r0.x, cb0[8].x, l(63)\n"
+        "ineg r1.x, cb0[6].x\n"
+        "iadd r0.x, r0.x, r1.x\n"
+        "mov r2.xyzw, cb4[r0.x + 2].xyzw\n"
+        "add o0.xyzw, r2.xyzw, cb0[44].xyzw\nret\n",0);
+    if(!address.available||address.cb0Rows!=((1ull<<6)|(1ull<<8)|(1ull<<44)))return 18;
+    // Saturation changes values, not their dependencies.
+    auto sat=analyzePositionDependencies(prefix+
+        "mov r0.xyzw, cb0[52].xyzw\nmov r0.x, cb0[44].x\n"
+        "mov_sat r1.xyzw, r0.xyzw\nmov o0.xyzw, r1.xxxx\nret\n",0);
+    if(!sat.available||sat.cb0Rows!=(1ull<<44))return 19;
+    if(analyzePositionDependencies(prefix+
+        "movc r0.xyzw, v0.xyzw, cb0[44].xyzw, r1.xyzw\n"
+        "mov o0.xyzw, r0.xyzw\nret\n",0).failure!=PositionFailure::uninitialized)return 20;
+    // Unknown flow, shifts and cross-lane dot operations are not promoted
+    // to componentwise handling.
+    if(position_detail::componentwiseOpcode("dp4")||
+       position_detail::componentwiseOpcode("ishl")||
+       position_detail::componentwiseOpcode("if_nz"))return 21;
     return 0;
 }
 }
