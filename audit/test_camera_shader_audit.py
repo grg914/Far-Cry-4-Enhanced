@@ -97,6 +97,22 @@ class CameraAuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):replay_sampling(report,sampling,"b"*64)
         with self.assertRaises(ValueError):sampling_instruction_leads("vs_5_0\nret\n")
 
+    def test_sampler_policy_descriptor_exclusions(self):
+        from camera_shader_audit import sampler_policy_leads
+        row={"sampler_slot":3,"texture_slot":7,"operation":"sample",
+             "sampler":{"filter":0x55},"texture":{"view_mips":5},"both_descriptors_observed":True}
+        lead=sampler_policy_leads([row],0)[0]
+        self.assertTrue(lead["descriptor_candidate"])
+        self.assertFalse(lead["activation_allowed"])
+        self.assertFalse(lead["material_role_verified"])
+        for changed in ({"sampler":{"filter":0xd5}},{"sampler":{"filter":0x15}},
+                        {"texture":{"view_mips":1}},{"operation":"sample_l"},
+                        {"both_descriptors_observed":False}):
+            self.assertFalse(sampler_policy_leads([{**row,**changed}],0)[0]["descriptor_candidate"])
+        self.assertFalse(sampler_policy_leads([row],1)[0]["descriptor_candidate"])
+        shared={**row,"texture_slot":8,"texture":{"view_mips":1}}
+        self.assertFalse(sampler_policy_leads([row,shared],0)[0]["descriptor_candidate"])
+
     def test_active_motion_archive_join(self):
         import hashlib
         from unittest.mock import Mock,patch

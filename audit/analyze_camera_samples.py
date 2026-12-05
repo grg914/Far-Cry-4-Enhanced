@@ -88,6 +88,44 @@ def combined_projection_leads(full,projection,viewrot,viewport,orientation,used_
             "jitter_verified":False})
     return result
 
+def rotation_projection_offset_pair(projection,current,previous,viewport,orientation):
+    """Rotation-invariant center shifts; neither matrix is assumed unjittered."""
+    if orientation not in ("row_vector","column_vector") or any(m is None for m in (projection,current,previous)):
+        return None
+    if (len(viewport)!=6 or viewport[:2]!=[0,0] or viewport[4:]!=[0,1] or
+        not all(math.isfinite(x) and 64<=x<=16384 for x in viewport[2:4])):
+        return None
+    if orientation=="column_vector":projection,current,previous=map(transpose,(projection,current,previous))
+    ref=candidate(projection,viewport)
+    if not ref or not ref["viewport_aspect_matches"]:return None
+    sx,sy,A,B=ref["projection_coefficients"];sign=ref["view_z_sign_candidate"]
+    def dot(a,b):return sum(x*y for x,y in zip(a,b))
+    def extract(m):
+        if not all(math.isfinite(x) and abs(x)<=1e8 for row in m for x in row):return None
+        if any(not math.isclose(m[3][j],projection[3][j],rel_tol=1e-5,abs_tol=1e-6) for j in range(4)):
+            return None
+        x,y,z,w=([m[i][j] for i in range(3)] for j in range(4))
+        norm=dot(w,w)
+        if abs(norm-1)>1e-5:return None
+        if any(not math.isclose(z[i],A*w[i],rel_tol=1e-5,abs_tol=1e-6) for i in range(3)):return None
+        dx,dy=dot(x,w)/norm,dot(y,w)/norm
+        u=[(v-dx*k)/sx for v,k in zip(x,w)]
+        v=[(v-dy*k)/sy for v,k in zip(y,w)]
+        n=[sign*k for k in w]
+        axes=[u,v,n]
+        residual=max(abs(dot(a,b)-(i==j)) for i,a in enumerate(axes) for j,b in enumerate(axes))
+        det=dot(u,[v[1]*n[2]-v[2]*n[1],v[2]*n[0]-v[0]*n[2],v[0]*n[1]-v[1]*n[0]])
+        if residual>1e-5 or abs(det-1)>1e-5:return None
+        return [dx*viewport[2]/2,-dy*viewport[3]/2]
+    now,before=extract(current),extract(previous)
+    if now is None or before is None:return None
+    delta=[a-b for a,b in zip(now,before)]
+    return {"current_center_offset_pixels":now,"previous_center_offset_pixels":before,
+            "current_minus_previous_pixels":delta,
+            "within_one_pixel_relative_candidate":max(map(abs,delta))<=1.0001,
+            "previous_unjittered_verified":False,"same_camera_verified":False,
+            "actual_raster_projection_verified":False,"jitter_verified":False,"activation_allowed":False}
+
 def reprojection_from_horizontal_fov(sample,extent):
     """Hypothesis derived from FC4's real v0.53 sample, not an engine setter.
     Column-major fields are already decoded to row-vector mathematical form.
@@ -424,6 +462,12 @@ def analyze_camera_inventory(path,analysis):
                     # Keep separate from single-viewport evidence and all gates.
                     h['ambiguous_viewport_matrix_leads']=combined_projection_leads(
                         full,matrix,decoded.get('view_rotation_projection'),vp,h['orientation'],used_mask)
+            if layout_kind==1 and (selection==0 and vp_count==1 or selection==1 and vp_count>1 and depth[:2]==vp[2:4]):
+                relative=rotation_projection_offset_pair(matrix,decoded.get('view_rotation_projection'),
+                    decoded.get('previous_view_rotation_projection'),vp,h['orientation'])
+                if relative is not None:
+                    relative['viewport_routing_verified']=False
+                    h['rotation_projection_offset_pair']=relative
             if residual is not None and residual<=1e-4 and 'view_rotation_projection' in decoded:
                 h['rotation_lead']=rotation_lead(decoded['inverse_projection'],decoded['view_rotation_projection'],h['orientation'])
         matrices.append(decoded)

@@ -215,6 +215,30 @@ class CameraSamplesTests(unittest.TestCase):
         self.assertEqual(len(combined_projection_leads(full,p,None,vp,"row_vector",4)),0)
         view[0][0]=.1
         self.assertEqual(combined_projection_leads(full,p,product(rot,q),vp,"row_vector",4),[])
+    def test_rotation_invariant_offcenter_pair(self):
+        from analyze_camera_samples import rotation_projection_offset_pair,product,transpose
+        for sign in (1,-1):
+            p=[[1.125,0,0,0],[0,2,0,0],[0,0,-sign*.001,sign],[0,0,.1,0]]
+            q=[r[:] for r in p];q[2][0]=sign*.12;q[2][1]=-sign*.13
+            now=[r[:] for r in q];now[2][0]+=sign*.5*2/160;now[2][1]-=sign*.25*2/90
+            rot=[[.8,0,.6,0],[0,1,0,0],[-.6,0,.8,0],[0,0,0,1]]
+            other=[[0,1,0,0],[-1,0,0,0],[0,0,1,0],[0,0,0,1]]
+            a,b=product(rot,now),product(other,q)
+            vp=[0,0,160,90,0,1]
+            result=rotation_projection_offset_pair(p,a,b,vp,"row_vector")
+            self.assertIsNotNone(result)
+            self.assertAlmostEqual(result["current_minus_previous_pixels"][0],.5)
+            self.assertAlmostEqual(result["current_minus_previous_pixels"][1],.25)
+            self.assertGreater(abs(result["previous_center_offset_pixels"][0]),1)
+            self.assertFalse(result["previous_unjittered_verified"])
+            self.assertFalse(result["jitter_verified"])
+            self.assertEqual(result,rotation_projection_offset_pair(*map(transpose,(p,a,b)),vp,"column_vector"))
+            wrong=[r[:] for r in q];wrong[0][0]*=1.01
+            self.assertIsNone(rotation_projection_offset_pair(p,a,product(other,wrong),vp,"row_vector"))
+            wrong=[r[:] for r in b];wrong[3][0]=.1
+            self.assertIsNone(rotation_projection_offset_pair(p,a,wrong,vp,"row_vector"))
+            self.assertIsNone(rotation_projection_offset_pair(p,a,None,vp,"row_vector"))
+
     def test_real_v053_combined_projection(self):
         import json
         from analyze_camera_samples import decode_full,decode_matrix,combined_projection_leads

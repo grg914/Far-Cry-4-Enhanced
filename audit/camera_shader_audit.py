@@ -510,6 +510,23 @@ def sampling_instruction_leads(assembly):
             "unresolved_sampling_instructions":unresolved,
             "actual_access_verified":False,"activation_allowed":False}
 
+def sampler_policy_leads(pairs,unresolved):
+    """Conservative descriptor-level exclusion, not a runtime override allowlist."""
+    groups={}
+    for p in pairs:groups.setdefault(p["sampler_slot"],[]).append(p)
+    result=[]
+    for slot,rows in sorted(groups.items()):
+        reasons=[]
+        if unresolved:reasons.append("unresolved_sampling_instruction")
+        if any(not p["both_descriptors_observed"] for p in rows):reasons.append("missing_bound_descriptor")
+        if any((p.get("sampler") or {}).get("filter")!=0x55 for p in rows):reasons.append("not_ordinary_anisotropic")
+        if any(p["operation"]!="sample" for p in rows):reasons.append("not_implicit_lod_sample")
+        if any((p.get("texture") or {}).get("view_mips",0)<2 for p in rows):reasons.append("no_mip_chain_observed")
+        result.append({"sampler_slot":slot,"texture_slots":sorted({p["texture_slot"] for p in rows}),
+                       "descriptor_candidate":not reasons,"exclusions":reasons,
+                       "material_role_verified":False,"activation_allowed":False})
+    return result
+
 def replay_sampling(report, sampling, source_sha):
     if (not isinstance(report,dict) or report.get("schema")!=1 or
         report.get("scope")!="private_active_pixel_and_static_vertex_candidates" or
@@ -534,6 +551,7 @@ def replay_sampling(report, sampling, source_sha):
             "source_report_sha256":source_sha,"shader_sha256_reported":sha,
             "assembly_sha256":hashlib.sha256(assembly.encode("utf-8")).hexdigest(),
             "geometry_ordinal":sampling["ordinal"],"pairs":rows,
+            "sampler_policy_leads":sampler_policy_leads(rows,leads["unresolved_sampling_instructions"]),
             "unresolved_sampling_instructions":leads["unresolved_sampling_instructions"],
             "actual_access_verified":False,"material_identity_verified":False,
             "exclusive_sampler_use_verified":False,"activation_allowed":False}
@@ -578,7 +596,8 @@ def pixel_assembly_leads(assembly):
             "multiple_targets":len(outputs)>1,
             "two_channel_targets":[k for k,v in sorted(outputs.items()) if v=="xy"],
             "position_input":position,"wide_interpolants":sorted(set(interpolants)),
-            "perspective_divide_instruction":any(re.match(r"(?:rcp|div)(?:_sat)?\s",s) for s in lines)}
+            "perspective_divide_instruction":any(re.match(r"(?:rcp|div)(?:_sat)?\s",s) for s in lines),
+            "sampling_instruction_leads":sampling_instruction_leads(assembly) if any(re.fullmatch(r"ps_[45]_0",s) for s in lines) else None}
 
 def active_motion_audit(resources, active, disassemble=disassemble_windows, *, vertex_limit=4096, assembly_limit=24*1024*1024):
     """One archive pass, private PS assembly for every exact active match.
