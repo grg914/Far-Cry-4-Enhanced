@@ -127,6 +127,25 @@ public:
         slot->writer=writer?*writer:FC4NativeSceneWriter{};
         slot->opaque=!writer||!writer->pixelSha256[0];
     }
+    // Pixel/OM UAV writes are opaque even when a known RTV producer is
+    // bound. Inspect the actual bindings at submission, not at bind time.
+    bool recordOutputUavs(ID3D11DeviceContext* c,D3D_FEATURE_LEVEL level,UINT w,UINT h) noexcept {
+        if(!c){overflow_=true;return true;}
+        if(level<D3D_FEATURE_LEVEL_11_0)return false;
+        const UINT slots=level>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
+        ID3D11UnorderedAccessView* raw[D3D11_1_UAV_SLOT_COUNT]{};
+        c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,slots,raw);
+        bool any=false;
+        for(UINT i=0;i<slots;++i){
+            Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> view;view.Attach(raw[i]);
+            if(!view)continue;
+            any=true;
+            Microsoft::WRL::ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+            if(!resource){overflow_=true;continue;}
+            record(resource.Get(),w,h,nullptr);
+        }
+        return any;
+    }
     bool read(ID3D11Resource* resource,UINT64 interval,UINT64 before,FC4NativeSceneWriter& out) const noexcept {
         if(!resource||overflow_||!interval||!before)return false;
         Identity id;if(FAILED(resource->QueryInterface(IID_PPV_ARGS(id.GetAddressOf()))))return false;

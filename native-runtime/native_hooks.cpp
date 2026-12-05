@@ -568,6 +568,7 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
     FC4NativeSceneWriter writer{};
     writer.interval=geometryInterval;writer.ordinal=commandOrdinal;writer.vertices=count;writer.instances=instances;writer.depthBound=depth?TRUE:FALSE;
+    const bool outputUav=sceneWriters.recordOutputUavs(c,device->GetFeatureLevel(),geometryWidth,geometryHeight);
     bool hashed=false;
     UINT bound=0;for(auto* view:raw)if(view)++bound;
     UINT slot=0;
@@ -581,7 +582,7 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
             ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto sha=pixelDigest(ps.Get());std::memcpy(writer.pixelSha256,sha.data(),65);hashed=true;
         }
-        writer.fullscreenStateCandidate=direct&&!depth&&index==0&&bound==1&&
+        writer.fullscreenStateCandidate=direct&&!depth&&!outputUav&&index==0&&bound==1&&
             fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start)?TRUE:FALSE;
         recordSceneView(rt.Get(),direct?&writer:nullptr);
     }

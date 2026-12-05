@@ -86,6 +86,25 @@ int main(){
     lead.ordinal=14;writers.record(scene.Get(),128,72,&lead);
     if(!writers.read(scene.Get(),7,15,found)||found.ordinal!=14)return 41;
     writers.reset();if(writers.read(scene.Get(),7,15,found))return 42;
+    // Real OM UAV bindings invalidate only the affected texture identity.
+    // No dispatch/draw or readback is needed to exercise the ledger policy.
+    auto uavDesc=colorDesc;uavDesc.BindFlags|=D3D11_BIND_UNORDERED_ACCESS;
+    ComPtr<ID3D11Texture2D> uavTexture;ComPtr<ID3D11UnorderedAccessView> outputUav;
+    if(FAILED(device->CreateTexture2D(&uavDesc,nullptr,uavTexture.GetAddressOf()))||
+       FAILED(device->CreateUnorderedAccessView(uavTexture.Get(),nullptr,outputUav.GetAddressOf())))return 57;
+    ctx->ClearState();
+    writers.record(scene.Get(),128,72,&lead);
+    writers.record(uavTexture.Get(),128,72,&lead);
+    if(writers.recordOutputUavs(ctx.Get(),device->GetFeatureLevel(),128,72)||
+       !writers.read(uavTexture.Get(),7,15,found))return 58;
+    ID3D11UnorderedAccessView* boundUav=outputUav.Get();
+    ctx->OMSetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,1,&boundUav,nullptr);
+    if(!writers.recordOutputUavs(ctx.Get(),device->GetFeatureLevel(),128,72)||
+       writers.read(uavTexture.Get(),7,15,found)||!writers.read(scene.Get(),7,15,found))return 59;
+    ctx->ClearState();
+    if(writers.recordOutputUavs(ctx.Get(),device->GetFeatureLevel(),128,72)||
+       writers.read(uavTexture.Get(),7,15,found))return 60;
+    writers.reset();
     // Exercise real MRT4 binding with synthetic digest inputs only.
     FC4NativeGeometryDraw candidate{};
     candidate.context=ctx.Get();candidate.width=128;candidate.height=72;
