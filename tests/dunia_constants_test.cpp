@@ -107,4 +107,33 @@ int main(){
     bad=e;bad.rasterProjectionFrame--;assert(assembleDuniaFrameConstants(raw,c,camera,bad,out)==A::frameMismatch);
     raw.currentToPrev[0]=2;assert(assembleDuniaFrameConstants(raw,c,camera,e,out)==A::invalidTemporal);
     assert(std::abs(out.jitterOffset.x+.375f)<1e-6f);
+    // Synthetic exact native buffer: current identity pose, prior translated
+    // pose, centered RH reverse-Z projection and a real combined jitter shift.
+    std::array<float,232> cameraWords{};
+    auto put=[&](unsigned offset,const sl::float4x4& a){
+        for(unsigned i=0;i<4;++i){auto q=a[i];
+            cameraWords[offset/4+i]=q.x;cameraWords[offset/4+4+i]=q.y;
+            cameraWords[offset/4+8+i]=q.z;cameraWords[offset/4+12+i]=q.w;}
+    };
+    sl::float4x4 ip{},rp{};assert(invertMatrix(rh,ip));
+    assert(applyProjectionJitter(rh,64,36,{-.375f,.25f},rp));
+    put(352,ip);put(416,id);put(480,rh);put(560,id);put(704,rp);put(768,rh);
+    cameraWords[36]=2.f;cameraWords[208]=64;cameraWords[209]=36;
+    auto liveEvidence=e;liveEvidence.motionUnits=MotionUnits::normalized;
+    liveEvidence.previousMinusCurrent=liveEvidence.motionYDown=true;
+    CameraTransforms liveCamera{};DuniaTemporalRaw liveRaw{};
+    auto expected=CameraTransforms{rh,id,rh,id};expected.previousWorldToView[3].x=-2;
+    sl::Constants reference{};assert(cameraMatrices(expected,reference));
+    for(unsigned i=0;i<4;++i){auto q=reference.clipToPrevClip[i];
+        liveRaw.currentToPrev[i]=q.x;liveRaw.currentToPrev[4+i]=q.y;
+        liveRaw.currentToPrev[8+i]=q.z;liveRaw.currentToPrev[12+i]=q.w;}
+    c.storage=MatrixStorage::columnMajor;
+    assert(deriveDuniaNativeCamera(cameraWords,liveCamera,liveEvidence,liveRaw));
+    assert(liveCamera.previousWorldToView[3].x==-2&&liveEvidence.nearPlane>0);
+    assert(assembleDuniaFrameConstants(liveRaw,c,liveCamera,liveEvidence,out)==A::ready);
+    assert(out.mvecScale.x==1&&out.mvecScale.y==1&&std::abs(out.jitterOffset.x+.375f)<1e-6f);
+    cameraWords[208]=65;assert(!deriveDuniaNativeCamera(cameraWords,liveCamera,liveEvidence,liveRaw));
+    cameraWords[208]=64;liveEvidence.rasterProjectionVerified=false;
+    assert(deriveDuniaNativeCamera(cameraWords,liveCamera,liveEvidence,liveRaw));
+    assert(assembleDuniaFrameConstants(liveRaw,c,liveCamera,liveEvidence,out)==A::missingEvidence);
 }

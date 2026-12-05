@@ -96,6 +96,67 @@ bool sceneComponent(float value,uint32_t extent,SceneSizeUnits units) noexcept {
     return std::abs(double(value)-expected)<=expected*1e-5;
 }
 }
+bool deriveDuniaNativeCamera(const std::array<float,232>& words,CameraTransforms& camera,
+    DuniaFrameEvidence& evidence,DuniaTemporalRaw& raw) noexcept {
+    // Exact FC4 column-major layout, not the FC5 buffer or guessed FOV field.
+    auto matrix=[&](unsigned offset){
+        sl::float4x4 m{};for(unsigned i=0;i<4;++i)m[i]={words[offset/4+i],words[offset/4+4+i],words[offset/4+8+i],words[offset/4+12+i]};return m;
+    };
+    auto m=matrix(480),view=matrix(560),invView=matrix(416),invProj=matrix(352);
+    auto current=matrix(704),previous=matrix(768);
+    auto get=[](const sl::float4x4& a,unsigned i,unsigned j){auto r=a[i];return j==0?r.x:j==1?r.y:j==2?r.z:r.w;};
+    for(const auto* a:{&m,&view,&invView,&invProj,&current,&previous})
+        for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)if(!scalar(get(*a,i,j)))return false;
+    const auto w=evidence.renderWidth,h=evidence.renderHeight;
+    if(!evidence.nativeResolution||!w||!h||w!=evidence.outputWidth||h!=evidence.outputHeight||
+       words[208]!=float(w)||words[209]!=float(h)||!rigidView(view)||!rigidView(invView))return false;
+    const double sx=m[0].x,sy=m[1].y,A=m[2].z,B=m[3].z;
+    if(sx<=0||sy<=0||A<=0||B<=0||m[2].w!=-1)return false;
+    sl::float2 zero{};
+    if(!measureProjectionJitter(m,m,w,h,zero))return false; // centered perspective only
+    const double nearZ=B/(1+A),farZ=B/A;
+    if(!std::isfinite(nearZ)||!std::isfinite(farZ)||nearZ<=0||farZ<=nearZ||
+       !close(sy/sx,double(w)/h,1e-4))return false;
+    sl::float4x4 inverse{};
+    if(!invertMatrix(m,inverse))return false;
+    for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)
+        if(!close(get(inverse,i,j),get(invProj,i,j),1e-4*std::max(1.f,std::abs(get(inverse,i,j)))))return false;
+    const sl::float3 pos{invView[3].x,invView[3].y,invView[3].z},
+        prior{words[36],words[37],words[38]};
+    if(!vector(pos)||!vector(prior)||!close(pos.x,words[32],1e-3)||!close(pos.y,words[33],1e-3)||!close(pos.z,words[34],1e-3))return false;
+    for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)
+        if(!close(get(view,i,j),get(invView,j,i),1e-4))return false;
+    // ViewRotProjection stores rotation without world translation. Extract
+    // signed clip shifts using the W column; recover a rigid basis without
+    // interpreting the declared _CameraDirection_FOVDeg as projection FOV.
+    auto extract=[&](const sl::float4x4& vp,sl::float4x4& rotation,sl::float2& jitter){
+        if(!close(vp[3].x,m[3].x)||!close(vp[3].y,m[3].y)||
+           !close(vp[3].z,m[3].z)||!close(vp[3].w,m[3].w))return false;
+        double norm=0,dx=0,dy=0;
+        for(unsigned i=0;i<3;++i){auto q=vp[i];norm+=double(q.w)*q.w;dx+=double(q.x)*q.w;dy+=double(q.y)*q.w;}
+        if(!close(norm,1,1e-4))return false;dx/=norm;dy/=norm;
+        for(unsigned i=0;i<3;++i){auto q=vp[i];if(!close(q.z,-A*q.w,1e-5))return false;
+            rotation[i]={float((q.x-dx*q.w)/sx),float((q.y-dy*q.w)/sy),-q.w,0};}
+        rotation[3]={0,0,0,1};if(!rigidView(rotation))return false;
+        jitter={float(dx*w*.5),float(-dy*h*.5)};
+        return std::isfinite(jitter.x)&&std::isfinite(jitter.y)&&std::abs(jitter.x)<=.5f&&std::abs(jitter.y)<=.5f;
+    };
+    sl::float4x4 currentRot{},priorView{},raster{};sl::float2 jitter{},previousJitter{};
+    if(!extract(current,currentRot,jitter)||!extract(previous,priorView,previousJitter)||!applyProjectionJitter(m,w,h,jitter,raster))return false;
+    for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)
+        if(!close(get(currentRot,i,j),get(view,i,j),1e-4))return false;
+    const auto r=priorView[0],u=priorView[1],f=priorView[2];
+    priorView[3]={float(-dot(prior,{r.x,u.x,f.x})),float(-dot(prior,{r.y,u.y,f.y})),float(-dot(prior,{r.z,u.z,f.z})),1};
+    CameraTransforms proposed{m,view,m,priorView};
+    auto e=evidence;e.position=pos;
+    e.right={view[0].x,view[1].x,view[2].x};e.up={view[0].y,view[1].y,view[2].y};e.forward={-view[0].z,-view[1].z,-view[2].z};
+    e.nearPlane=float(nearZ);e.farPlane=float(farZ);e.verticalFov=float(2*std::atan(1/sy));e.aspect=float(double(w)/h);
+    e.viewZ=ViewZDirection::negative;e.depthInverted=sl::Boolean::eTrue;e.rasterProjection=raster;
+    e.cameraFrame=e.rasterProjectionFrame=e.frame;e.sceneUnits=SceneSizeUnits::pixels;e.sceneX=0;e.sceneY=1;
+    if(!cameraContract(proposed,e))return false;
+    auto t=raw;t.sceneSize={words[208],words[209],0,0};
+    camera=proposed;evidence=e;raw=t;return true;
+}
 TemporalAssembly assembleDuniaFrameConstants(const DuniaTemporalRaw& raw,const DuniaConvention& c,const CameraTransforms& camera,
     const DuniaFrameEvidence& e,sl::Constants& out) noexcept {
     using A=TemporalAssembly;

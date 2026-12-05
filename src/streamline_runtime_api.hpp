@@ -207,6 +207,9 @@ struct FC4SlNativeDlaaBinding {
     BOOL useLiveMatrix{};
     UINT64 matrixInterval{};
     std::array<float,16> liveMatrix{};
+    BOOL useLiveCamera{};
+    UINT64 cameraInterval{};
+    std::array<float,232> liveCamera{};
 };
 // Install together using FC4SetNativeDlaaRoute. Detach before resize, mode
 // transition, shutdown, releasing resources or binding. Host still supplies
@@ -217,6 +220,7 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlNativeDlaaCompose(void*,ID3D11DeviceCo
     ID3D11ShaderResourceView*,ID3D11RenderTargetView*,ID3D11RenderTargetView*) noexcept;
 extern "C" FC4_SL_API void WINAPI FC4SlNativeDlaaCancel(void*) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlNativeDlaaMatrix(void*,UINT64,const float*) noexcept;
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlNativeDlaaCamera(void*,UINT64,const float*) noexcept;
 // Explicit main-chain lifecycle notification. Call on the owner before frame
 // evaluation and before the selected chain's Present (frameEnding=TRUE).
 // Pass only the verified primary chain, never secondary/probe Presents.

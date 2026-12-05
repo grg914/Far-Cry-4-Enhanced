@@ -18,6 +18,11 @@ class FrameSurfaceProbe {
     // with the diagnostic, but does not allocate staging/readback resources.
     FC4NativeDlaaCallbacks live_{};
     FC4NativeDlaaMatrixSink liveMatrix_{};
+    FC4NativeDlaaCameraSink liveCamera_{};
+    Microsoft::WRL::ComPtr<ID3D11Buffer> liveCameraStaging_;
+    Identity liveCameraDepth_;
+    UINT liveCameraBytes_{},liveCameraFirst_{},liveCameraInspections_{};
+    UINT64 liveCameraOrdinal_{};bool liveCameraAllocationAttempted_{};
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> liveDepthView_;
     bool livePending_{},liveAttempted_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
@@ -116,7 +121,9 @@ public:
     bool nativeSplitEnabled()const noexcept{return nativeSplit_;}
     bool nativeMatrixAt(UINT64 ordinal)const noexcept{return nativeSplit_&&ordinal&&route_[1]==ordinal;}
     std::string matrixJson() const;
-    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr) noexcept;
+    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr) noexcept;
+    bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
+    void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal) noexcept;
     bool liveEnabled()const noexcept{return live_.capture!=nullptr;}
     // True only if callback submitted the exact original compose draw.
     bool liveDraw(ID3D11DeviceContext*,std::string_view,UINT64,UINT vertices,UINT start) noexcept;

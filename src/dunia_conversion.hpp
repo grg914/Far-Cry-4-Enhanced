@@ -41,6 +41,10 @@ struct DuniaFrameEvidence {
     ViewZDirection viewZ{ViewZDirection::positive};
     bool nativeResolution{}; // explicit DLAA only; checked against active session mode
 };
+// Decode the audited native 928-byte VS b0 layout. Candidate previous
+// projection uses current intrinsics; independent motion-matrix comparison
+// is still mandatory. No promotion of host verification flags.
+bool deriveDuniaNativeCamera(const std::array<float,232>&,CameraTransforms&,DuniaFrameEvidence&,DuniaTemporalRaw&) noexcept;
 enum class TemporalAssembly { ready, missingEvidence, frameMismatch, geometryMismatch, invalidCamera, invalidMotionDepth, invalidTemporal };
 // Transactional, explicit perspective/2D-motion path. No inferred conventions,
 // GPU work, resource binding or activation. Out is unchanged on every rejection.

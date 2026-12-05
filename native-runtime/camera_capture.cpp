@@ -104,6 +104,21 @@ void CameraCapture::registerShader(ID3D11VertexShader* shader,CameraLayout layou
     }
     ++registryDropped_;
 }
+bool CameraCapture::matchesLiveCamera(ID3D11DeviceContext* c) noexcept {
+    ComPtr<ID3D11VertexShader> shader;c->VSGetShader(shader.GetAddressOf(),nullptr,nullptr);
+    if(!shader)return false;
+    std::lock_guard<std::mutex> lock(mutex_);
+    for(const auto& e:registry_){
+        if(!e.shader)break;
+        if(e.shader.Get()!=shader.Get())continue;
+        constexpr auto rows=(std::uint64_t(15)<<44)|(std::uint64_t(1)<<6)|(std::uint64_t(1)<<8);
+        constexpr unsigned fields=(1u<<0)|(1u<<1)|(1u<<8)|(1u<<9)|(1u<<11);
+        return std::string_view(e.digest.data(),64)=="79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586"&&
+            e.layout.layoutKind==1&&e.layout.bytes==928&&e.layout.slot==0&&
+            (e.layout.fullPresentMask&fields)==fields&&e.layout.positionDependencies.available&&e.layout.positionDependencies.cb0Rows==rows;
+    }
+    return false;
+}
 HRESULT CameraCapture::arm(UINT width,UINT height,bool nativeExtent,UINT sampleStride,bool compareUploads) noexcept {
     if(everArmed_)return E_UNEXPECTED;
     if(!sampleStride||sampleStride>120||(!nativeExtent&&sampleStride!=1)||(width==0)!=(height==0)||width>16384||height>16384||(nativeExtent&&(!width||width<64||height<64)))return E_INVALIDARG;

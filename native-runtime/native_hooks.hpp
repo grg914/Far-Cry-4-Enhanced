@@ -163,6 +163,10 @@ extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaRoute(IDXGISwapChain*,const FC
 // No attestation of camera transforms or meaning of other CB fields.
 using FC4NativeDlaaMatrixSink = HRESULT (WINAPI*)(void*,UINT64,const float*) noexcept;
 extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaRouteWithMatrix(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink) noexcept;
+// 232 raw float words from the exact 928-byte geometry VS b0 range,
+// linked to the depth input of this interval. No previous-frame reuse.
+using FC4NativeDlaaCameraSink = HRESULT (WINAPI*)(void*,UINT64,const float*) noexcept;
+extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaRouteWithInputs(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink) noexcept;
 // Lightweight bounded-sample query, without display/HDR discovery.
 extern "C" FC4_API BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo*) noexcept;
 // Explicit controlled host only. Configure before chain creation; callback

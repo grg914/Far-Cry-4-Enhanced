@@ -71,9 +71,9 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     }
     state_=1;return S_OK;
 }
-HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix) noexcept {
+HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera) noexcept {
     if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
-       w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel)return E_INVALIDARG;
+       w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel||(camera&&!matrix))return E_INVALIDARG;
     if(matrix){
         ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d)return E_INVALIDARG;
@@ -85,8 +85,56 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
         if(FAILED(hr))return hr;
         matrixStaging_=std::move(staging);
     }
-    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;state_=1;
+    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;state_=1;
     return S_OK;
+}
+void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal) noexcept {
+    if(!wantsLiveCamera()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!ordinal)return;
+    ++liveCameraInspections_;
+    if(!exactShader||!unpredicated())return;
+    // Reject other shader stages that could select a different raster route.
+    ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
+    c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+    if(gs||hs||ds)return;
+    UINT count=16;D3D11_VIEWPORT vp[16]{};c->RSGetViewports(&count,vp);
+    if(!count||count>16)return;
+    bool full=false;
+    for(UINT i=0;i<count;++i){
+        const auto& v=vp[i];
+        const bool same=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==width_&&v.Height==height_&&v.MinDepth==0&&v.MaxDepth==1;
+        const bool empty=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==0&&v.Height==0&&v.MinDepth==0&&v.MaxDepth==0;
+        if(!same&&!empty)return;
+        full=full||same;
+    }
+    if(!full)return;
+    ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
+    if(!depth)return;
+    D3D11_DEPTH_STENCIL_VIEW_DESC vd{};depth->GetDesc(&vd);
+    if(vd.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||vd.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return;
+    auto source=resource(depth.Get(),DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
+    if(!source.identity)return;
+    ComPtr<ID3D11Buffer> cb;c->VSGetConstantBuffers(0,1,cb.GetAddressOf());
+    if(!cb)return;
+    D3D11_BUFFER_DESC bd{};cb->GetDesc(&bd);
+    if(!(bd.BindFlags&D3D11_BIND_CONSTANT_BUFFER)||bd.ByteWidth<928||bd.ByteWidth>65536||bd.ByteWidth%16)return;
+    UINT first=0,range=bd.ByteWidth/16;
+    ComPtr<ID3D11DeviceContext1> c1;
+    if(SUCCEEDED(context_.As(&c1))){
+        ComPtr<ID3D11Buffer> ranged;c1->VSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&range);
+        if(ranged.Get()!=cb.Get())return;
+    }
+    if(UINT64(first)*16+928>bd.ByteWidth||range<58)return;
+    // One allocation for the actual first accepted CB size, never per frame.
+    if(!liveCameraAllocationAttempted_){
+        liveCameraAllocationAttempted_=true;
+        ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
+        D3D11_BUFFER_DESC st{};st.ByteWidth=bd.ByteWidth;st.Usage=D3D11_USAGE_STAGING;st.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        if(FAILED(d->CreateBuffer(&st,nullptr,liveCameraStaging_.GetAddressOf())))return;
+        liveCameraBytes_=bd.ByteWidth;
+    }
+    if(!liveCameraStaging_||liveCameraBytes_!=bd.ByteWidth)return;
+    c->CopyResource(liveCameraStaging_.Get(),cb.Get());
+    liveCameraDepth_=source.identity;liveCameraFirst_=first;liveCameraOrdinal_=ordinal;
 }
 bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT vertices,UINT start) noexcept {
     if(!liveEnabled()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!wantsPixel())return false;
@@ -113,6 +161,15 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
     if(ds||used!=2||!color||!rt[0]||!rt[1]){reject();return false;}
     // Host still validates constants, viewports, shaders, output state,
     // exposure, color encoding and SDK success. Never infer them here.
+    if(liveCamera_){
+        if(!liveCameraOrdinal_||liveCameraOrdinal_>=route_[0]||liveCameraDepth_.Get()!=depthIn_.identity.Get()){reject();return false;}
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        if(c->Map(liveCameraStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped)!=S_OK){reject();return false;}
+        std::array<float,232> words{};const bool readable=mapped.pData!=nullptr;
+        if(readable)std::memcpy(words.data(),static_cast<const unsigned char*>(mapped.pData)+16*liveCameraFirst_,sizeof(words));
+        c->Unmap(liveCameraStaging_.Get(),0);
+        if(!readable||liveCamera_(live_.user,interval_,words.data())!=S_OK){reject();return false;}
+    }
     if(liveMatrix_){
         // Copy was enqueued before the exact motion draw. Never flush, wait,
         // spin or reuse a previous frame if the GPU is behind.
@@ -301,7 +358,7 @@ std::string FrameSurfaceProbe::matrixJson() const {
 void FrameSurfaceProbe::boundary() noexcept {
     clearRoute();
     if(nativeSplit_||liveEnabled()){++interval_;geometryIntervalAttempts_=0;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
-    if(liveEnabled()){attempts_=0;liveAttempted_=false;}
+    if(liveEnabled()){attempts_=0;liveAttempted_=false;liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraInspections_=0;liveCameraFirst_=0;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
     if(livePending_){livePending_=false;live_.cancel(live_.user);}
@@ -319,6 +376,7 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     auto in=srv(true,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
     ComPtr<ID3D11UnorderedAccessView> u;c->CSGetUnorderedAccessViews(0,1,u.GetAddressOf());
     if(!u||!in.identity){reject();return;}
+    if(liveCamera_&&(!liveCameraOrdinal_||liveCameraOrdinal_>=ordinal||liveCameraDepth_.Get()!=in.identity.Get())){reject();return;}
     D3D11_UNORDERED_ACCESS_VIEW_DESC d{};u->GetDesc(&d);
     if(d.ViewDimension!=D3D11_UAV_DIMENSION_TEXTURE2D||d.Texture2D.MipSlice||d.Format!=DXGI_FORMAT_R32_FLOAT){reject();return;}
     auto out=resource(u.Get(),DXGI_FORMAT_R32_FLOAT);

@@ -55,6 +55,7 @@ class CameraCapture {
     bool armed_{},everArmed_{},nativeExtent_{};
 public:
     void registerShader(ID3D11VertexShader*,CameraLayout,const Digest&) noexcept;
+    bool matchesLiveCamera(ID3D11DeviceContext*) noexcept;
     HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0,bool nativeExtent=false,UINT sampleStride=1,bool compareUploads=false) noexcept;
     // Map/Unmap callbacks must bracket the original API calls; non-owner
     // access invalidates a matching watch. Nothing uses this data for rendering.

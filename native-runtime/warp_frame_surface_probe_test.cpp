@@ -21,7 +21,12 @@ struct LiveCheck {
     ID3D11RenderTargetView* sdr{},*luma{};
     UINT capture{},compose{},cancel{};UINT64 interval{};
     bool accept=true,valid=true;
-    UINT matrices{};
+    UINT matrices{},cameras{};
+    static HRESULT WINAPI camera(void* user,UINT64 interval,const float* words) noexcept {
+        auto& x=*static_cast<LiveCheck*>(user);++x.cameras;
+        x.valid=x.valid&&x.interval==interval&&words&&words[208]==128.f&&words[209]==72.f;
+        return x.valid?S_OK:E_FAIL;
+    }
     static HRESULT WINAPI matrix(void* user,UINT64 interval,const float* words) noexcept {
         auto& x=*static_cast<LiveCheck*>(user);++x.matrices;
         x.valid=x.valid&&x.interval==interval&&words&&words[0]==1.f&&words[15]==2.f;
@@ -220,9 +225,16 @@ int run(){
     live.boundary();if(x.cancel!=3)return 37;
     LiveCheck y;y.depth=x.depth;y.motion=x.motion;y.color=x.color;y.sdr=x.sdr;y.luma=x.luma;
     FC4NativeDlaaCallbacks cbMatrix{&y,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
-    P withMatrix;if(withMatrix.armLive(c.Get(),128,72,cbMatrix,LiveCheck::matrix)!=S_OK)return 38;
+    P withMatrix;if(withMatrix.armLive(c.Get(),128,72,cbMatrix,LiveCheck::matrix,LiveCheck::camera)!=S_OK)return 38;
+    ComPtr<ID3D11DepthStencilView> cameraDsv;
+    D3D11_DEPTH_STENCIL_VIEW_DESC cameraDesc{};cameraDesc.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT;cameraDesc.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
+    if(FAILED(d->CreateDepthStencilView(input.t.Get(),&cameraDesc,cameraDsv.GetAddressOf())))return 46;
     auto pair=[&](UINT64 base,bool bind){
-        c->ClearState();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+        c->ClearState();
+        D3D11_VIEWPORT view{0,0,128,72,0,1};c->RSSetViewports(1,&view);
+        c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());c->VSSetConstantBuffers(0,1,&cbRaw);
+        withMatrix.observeLiveCamera(c.Get(),true,base-1);c->ClearState();
+        c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
         withMatrix.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
         r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
         if(bind)c->PSSetConstantBuffers(0,1,&matrixRaw);
@@ -244,7 +256,7 @@ int run(){
     if(!done)return 43;
     in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
     ID3D11RenderTargetView* targets[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,targets,nullptr);
-    if(!withMatrix.liveDraw(c.Get(),P::composeShader,7010,4,0)||y.matrices!=1||y.compose!=1||!y.valid)return 44;
+    if(!withMatrix.liveDraw(c.Get(),P::composeShader,7010,4,0)||y.matrices!=1||y.cameras!=1||y.compose!=1||!y.valid)return 44;
     c->ClearState();withMatrix.boundary();
     if(y.cancel)return 45;
     return 0;

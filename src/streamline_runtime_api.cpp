@@ -476,13 +476,13 @@ bool validNativeDlaaBinding(const FC4SlNativeDlaaBinding* b) noexcept {
         b->handle->session->phase()==fc4::Phase::prepared&&
         b->handle->session->nativeResolutionMode()&&b->primary&&
         b->primary==b->handle->presentationIdentity.Get()&&
-        b->output&&b->reconstructed&&b->frameEvidence;
+        b->output&&b->reconstructed&&b->frameEvidence&&(!b->useLiveCamera||b->useLiveMatrix);
 }
 }
 extern "C" void WINAPI FC4SlNativeDlaaCancel(void* user) noexcept {
     auto* b=static_cast<FC4SlNativeDlaaBinding*>(user);
     if(!b||!owner(b->handle)||!b->pendingInterval)return;
-    b->pendingInterval=0;b->matrixInterval=0;
+    b->pendingInterval=0;b->matrixInterval=0;b->cameraInterval=0;
     FC4SlCancelHandoff(b->handle);
 }
 extern "C" HRESULT WINAPI FC4SlNativeDlaaCapture(void* user,ID3D11DeviceContext* ctx,UINT64 interval,
@@ -491,7 +491,7 @@ extern "C" HRESULT WINAPI FC4SlNativeDlaaCapture(void* user,ID3D11DeviceContext*
     if(!validNativeDlaaBinding(b)||!ctx||!depth||!motion||!interval||
        interval<=b->lastInterval||interval>UINT64(UINT(-1))-b->frameBase||b->pendingInterval)
         return E_INVALIDARG;
-    b->lastInterval=interval;b->matrixInterval=0;
+    b->lastInterval=interval;b->matrixInterval=0;b->cameraInterval=0;
     // Avoid evaluating an output that cannot be published.
     ComPtr<ID3D11Resource> resource;ComPtr<IUnknown> actual,expected;
     b->reconstructed->GetResource(resource.GetAddressOf());
@@ -511,6 +511,15 @@ extern "C" HRESULT WINAPI FC4SlNativeDlaaMatrix(void* user,UINT64 interval,const
     std::memcpy(b->liveMatrix.data(),words,16*sizeof(float));
     b->matrixInterval=interval;return S_OK;
 }
+extern "C" HRESULT WINAPI FC4SlNativeDlaaCamera(void* user,UINT64 interval,const float* words) noexcept {
+    auto* b=static_cast<FC4SlNativeDlaaBinding*>(user);
+    if(!validNativeDlaaBinding(b)||!b->useLiveCamera||!words||!interval||
+       b->pendingInterval!=interval||b->lastInterval!=interval||b->cameraInterval)return E_INVALIDARG;
+    // Only audited fields are interpreted by the numeric decoder. Other
+    // declared words may be unused or uninitialized in this shader.
+    std::memcpy(b->liveCamera.data(),words,232*sizeof(float));
+    b->cameraInterval=interval;return S_OK;
+}
 extern "C" HRESULT WINAPI FC4SlNativeDlaaCompose(void* user,ID3D11DeviceContext* ctx,UINT64 interval,
     ID3D11ShaderResourceView* scene,ID3D11RenderTargetView* color,ID3D11RenderTargetView* luma) noexcept {
     auto* b=static_cast<FC4SlNativeDlaaBinding*>(user);
@@ -521,15 +530,24 @@ extern "C" HRESULT WINAPI FC4SlNativeDlaaCompose(void* user,ID3D11DeviceContext*
        interval>UINT64(UINT(-1))-b->frameBase)return reject(E_INVALIDARG);
     const UINT index=b->frameBase+static_cast<UINT>(interval);
     FC4SlNativeDlaaFrame f{};
-    if(b->useLiveMatrix&&b->matrixInterval!=interval)return reject(E_INVALIDARG);
+    if((b->useLiveMatrix&&b->matrixInterval!=interval)||(b->useLiveCamera&&b->cameraInterval!=interval))return reject(E_INVALIDARG);
     if(b->frameEvidence(b->user,ctx,index,&f)!=S_OK)return reject(E_FAIL);
     // Preserve provider conventions and other fields. Independent camera
     // comparison must still succeed using the actual motion shader matrix.
     fc4::DuniaTemporalRaw temporal{};
+    fc4::CameraTransforms camera{};fc4::DuniaFrameEvidence frame{};
     if(b->useLiveMatrix){
-        if(!f.evidence.temporal)return reject(E_INVALIDARG);
-        temporal=*f.evidence.temporal;temporal.currentToPrev=b->liveMatrix;
-        f.evidence.temporal=&temporal;
+        if(f.evidence.temporal)temporal=*f.evidence.temporal;
+        else if(!b->useLiveCamera)return reject(E_INVALIDARG);
+        temporal.currentToPrev=b->liveMatrix;f.evidence.temporal=&temporal;
+    }
+    if(b->useLiveCamera){
+        if(!f.evidence.frame||!f.evidence.convention||
+           f.evidence.convention->storage!=fc4::MatrixStorage::columnMajor||
+           f.evidence.convention->jitterUnits!=fc4::JitterUnits::verifiedRaster)return reject(E_INVALIDARG);
+        frame=*f.evidence.frame;
+        if(!fc4::deriveDuniaNativeCamera(b->liveCamera,camera,frame,temporal))return reject(E_INVALIDARG);
+        f.evidence.camera=&camera;f.evidence.frame=&frame;
     }
     if(f.input.index!=index||!f.evidence.frame||f.evidence.frame->frame!=index||
        !f.evidence.frame->nativeResolution||!f.input.semanticsVerified||
@@ -550,7 +568,7 @@ extern "C" HRESULT WINAPI FC4SlNativeDlaaCompose(void* user,ID3D11DeviceContext*
     // actual source, viewport, output state, shader and attachments.
     hr=FC4SlPublishPostFx(b->handle,ctx,index,&f.route,TRUE,TRUE);
     if(hr!=S_OK)return reject(hr);
-    b->pendingInterval=0;b->matrixInterval=0;
+    b->pendingInterval=0;b->matrixInterval=0;b->cameraInterval=0;
     return S_OK;
 }
 namespace {
