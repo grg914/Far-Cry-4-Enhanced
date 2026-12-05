@@ -73,6 +73,18 @@ sl::Boolean nativeDlaaHistoryReset(sl::Boolean requested,bool backendReset,
 // Does not attest shader coverage, source freshness or actual GPU use.
 bool prepareDuniaRasterJitter(const std::array<float,232>&,uint32_t width,uint32_t height,
     sl::float2 jitter,std::array<float,232>&) noexcept;
+// Explicit per-frame radiometric evidence. A pre-exposed scene has already
+// been multiplied by preExposure by the engine before SDK evaluation.
+// No inference from FP16, bloom, luminance masks or display exposure.
+struct NativeSceneExposure {
+    uint32_t frame{};
+    float preExposure{};
+    bool linearPreExposedVerified{};
+};
+// Legacy unscaled linear scene or explicitly attested pre-exposed linear
+// scene, not both. Output is unchanged on invalid/missing evidence.
+bool resolveNativeSceneExposure(bool linearNonPreExposedScene,const NativeSceneExposure&,
+    uint32_t frame,float& preExposure) noexcept;
 enum class TemporalAssembly { ready, missingEvidence, frameMismatch, geometryMismatch, invalidCamera, invalidMotionDepth, invalidTemporal };
 // Transactional, explicit perspective/2D-motion path. No inferred conventions,
 // GPU work, resource binding or activation. Out is unchanged on every rejection.

@@ -5,6 +5,26 @@
 #include <limits>
 using namespace fc4;
 int main(){
+    // Explicit radiometry only: unscaled and pre-exposed linear contracts
+    // are distinct; no implicit unit fallback for unknown input.
+    float exposure=7.f;
+    NativeSceneExposure radiometry{};
+    assert(!resolveNativeSceneExposure(false,radiometry,17,exposure)&&exposure==7.f);
+    assert(resolveNativeSceneExposure(true,radiometry,17,exposure)&&exposure==1.f);
+    radiometry={17,.25f,true};
+    assert(resolveNativeSceneExposure(false,radiometry,17,exposure)&&exposure==.25f);
+    radiometry={18,4.f,true};
+    assert(resolveNativeSceneExposure(false,radiometry,18,exposure)&&exposure==4.f);
+    assert(!resolveNativeSceneExposure(false,radiometry,17,exposure)&&exposure==4.f);
+    assert(!resolveNativeSceneExposure(true,radiometry,18,exposure)&&exposure==4.f);
+    radiometry.linearPreExposedVerified=false;
+    assert(!resolveNativeSceneExposure(false,radiometry,18,exposure)&&exposure==4.f);
+    radiometry.linearPreExposedVerified=true;
+    for(float badExposure:{0.f,-1.f,sl::INVALID_FLOAT,std::numeric_limits<float>::infinity(),std::numeric_limits<float>::quiet_NaN()}){
+        radiometry.preExposure=badExposure;
+        assert(!resolveNativeSceneExposure(false,radiometry,18,exposure)&&exposure==4.f);
+    }
+    assert(!resolveNativeSceneExposure(true,{},0,exposure)&&exposure==4.f);
     float f[28]{};for(unsigned i=0;i<4;++i)f[i*5]=1;
     f[16]=0.25f;f[17]=-0.125f;f[20]=64;f[21]=36;f[24]=3;
     unsigned char bytes[112]{};std::memcpy(bytes,f,112);

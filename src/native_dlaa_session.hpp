@@ -11,6 +11,9 @@ struct NativeDlaaEvidence {
     bool routeVerified{},geometryVerified{},sameColorEncoding{},auxiliaryInputsVerified{};
     float frameDeltaMs{};
     DuniaIncomingMotionEvidence incomingMotion{};
+    // Optional explicit linear pre-exposed input contract. The legacy
+    // linearNonPreExposedScene flag must be false when this is supplied.
+    NativeSceneExposure exposure{};
 };
 using NativeDlaaProvider=HRESULT (WINAPI*)(void*,ID3D11DeviceContext*,UINT,NativeDlaaEvidence*) noexcept;
 using NativeDlaaInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink) noexcept;

@@ -275,6 +275,16 @@ bool prepareDuniaRasterJitter(const std::array<float,232>& source,uint32_t w,uin
        std::abs(measured.y-(baseline.y+jitter.y))>.001f)return false;
     out=proposed;return true;
 }
+bool resolveNativeSceneExposure(bool linearNonPreExposedScene,const NativeSceneExposure& e,
+    uint32_t frame,float& preExposure) noexcept {
+    if(!frame)return false;
+    if(linearNonPreExposedScene){
+        if(e.frame||e.preExposure!=0.f||e.linearPreExposedVerified)return false;
+        preExposure=1.f;return true;
+    }
+    if(!e.linearPreExposedVerified||e.frame!=frame||!scalar(e.preExposure)||e.preExposure<=0.f)return false;
+    preExposure=e.preExposure;return true;
+}
 TemporalAssembly assembleDuniaFrameConstants(const DuniaTemporalRaw& raw,const DuniaConvention& c,const CameraTransforms& camera,
     const DuniaFrameEvidence& e,sl::Constants& out) noexcept {
     using A=TemporalAssembly;

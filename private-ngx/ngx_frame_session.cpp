@@ -167,7 +167,7 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     const auto& k=f.constants;
     if(!h.save||!h.restore||!h.publish||!same(static_cast<ID3D11DeviceContext*>(f.context),p.context.Get())||
        !p.deltaReady||p.deltaFrame!=f.index||(p.submitted&&f.index<=p.last)||
-       !f.colorHDR||!f.autoExposure||f.exposure.native||f.preExposure!=1.f||
+       !f.colorHDR||!f.autoExposure||f.exposure.native||
        !flag(k.depthInverted,p.options.depthInverted)||!flag(k.motionVectorsJittered,p.options.motionJittered)||
        !flag(k.motionVectorsDilated,p.options.motionDilated)||!flag(k.cameraMotionIncluded,true)||
        !flag(k.motionVectors3D,false)||!flag(k.orthographicProjection,false)||
@@ -202,7 +202,9 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     eval.InRenderSubrectDimensions.Width=rw;eval.InRenderSubrectDimensions.Height=rh;
     eval.InJitterOffsetX=k.jitterOffset.x;eval.InJitterOffsetY=k.jitterOffset.y;
     eval.InMVScaleX=sx;eval.InMVScaleY=sy;eval.InReset=flag(k.reset,true)?1:0;
-    eval.InPreExposure=eval.InExposureScale=1.f;eval.InFrameTimeDeltaInMsec=p.delta;
+    // validate() already requires a finite positive non-sentinel scalar.
+    // Auto-exposure does not make an engine pre-exposure factor optional.
+    eval.InPreExposure=f.preExposure;eval.InExposureScale=1.f;eval.InFrameTimeDeltaInMsec=p.delta;
     p.deltaReady=false;
     if(!h.save(h.user))return reject(failure("NGX save"));
     p.submitted=true;p.last=f.index;

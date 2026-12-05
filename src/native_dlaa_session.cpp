@@ -72,8 +72,9 @@ struct NativeDlaaSession::Binding {
         try{
             const UINT index=b->frameBase+static_cast<UINT>(interval);
             NativeDlaaEvidence e{};
+            float preExposure{};
             if(b->provider(b->user,ctx,index,&e)!=S_OK||
-               !e.linearNonPreExposedScene||!e.safeBoundary||!e.hudSeparate||!e.resolutionSeparated||
+               !resolveNativeSceneExposure(e.linearNonPreExposedScene,e.exposure,index,preExposure)||!e.safeBoundary||!e.hudSeparate||!e.resolutionSeparated||
                !e.routeVerified||!e.geometryVerified||!e.sameColorEncoding||!e.auxiliaryInputsVerified||
                !e.frame.nativeResolution||e.frame.frame!=index||
                e.frame.renderWidth!=b->width||e.frame.renderHeight!=b->height||
@@ -130,7 +131,7 @@ struct NativeDlaaSession::Binding {
             if(check.outcome!=Outcome::ready||!b->session->setFrameDelta(index,e.frameDeltaMs))return reject(E_INVALIDARG);
             D3DFrame frame{};frame.output=b->output.Get();frame.index=index;
             frame.semanticsVerified=frame.safeBoundary=frame.resolutionSeparated=frame.hudSeparate=true;
-            frame.hdr=frame.autoExposure=true;frame.preExposure=1.f;
+            frame.hdr=frame.autoExposure=true;frame.preExposure=preExposure;
             const auto stage=b->executor.stageDuniaSplitPostFx(*b->session,frame,scene,temporal,e.convention,camera,e.frame,producer.Get(),true,b->incomingMotion?&e.incomingMotion:nullptr);
             if(stage.outcome!=Outcome::ready)return reject(E_FAIL);
             const auto result=b->executor.publishPostFx(*b->session,index,route,true,true);
