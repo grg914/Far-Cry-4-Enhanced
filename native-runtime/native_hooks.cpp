@@ -294,6 +294,7 @@ bool geometryReady{},geometryFault{}; // render owner only
 bool combinedGeometry{};
 FC4NativeCombinedGeometry combinedCallbacks{};
 fc4native::NativeGeometryFrame geometryFrame;
+fc4native::NativeSceneWriterLedger sceneWriters;
 fc4native::PassTrace passTrace,discoveryTrace,lateTrace;
 fc4native::VertexIdentityRegistry blitVertices;
 bool lateAnchor{};UINT lateInspections{};
@@ -540,12 +541,46 @@ void observeActivePixel(ID3D11DeviceContext* c,UINT count,UINT instances) noexce
     row->fullscreenOrdinal=commandOrdinal;row->output=output;row->depthBound=depth?TRUE:FALSE;
     std::memcpy(row->inputs,inputs,sizeof(inputs));
 }
+bool sceneWriterActive() noexcept {
+    return geometryActive.load()&&combinedGeometry&&geometryReady&&!geometryFault&&
+        captureChain()==geometryChain&&!contextConflict.load()&&!overlayInternal;
+}
+void recordSceneResource(ID3D11Resource* r,const FC4NativeSceneWriter* writer=nullptr) noexcept {
+    sceneWriters.record(r,geometryWidth,geometryHeight,writer);
+}
+void recordSceneView(ID3D11View* v,const FC4NativeSceneWriter* writer=nullptr) noexcept {
+    if(!v)return;
+    ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());recordSceneResource(r.Get(),writer);
+}
+void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,bool opaque=false) noexcept {
+    if(!sceneWriterActive())return;
+    ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;
+    c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
+    FC4NativeSceneWriter writer{};
+    writer.interval=geometryInterval;writer.ordinal=commandOrdinal;writer.vertices=count;writer.instances=instances;writer.depthBound=depth?TRUE:FALSE;
+    bool hashed=false;
+    for(auto* view:raw){
+        ComPtr<ID3D11RenderTargetView> rt;rt.Attach(view);if(!rt)continue;
+        D3D11_RENDER_TARGET_VIEW_DESC desc{};rt->GetDesc(&desc);
+        if(desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT)continue;
+        const bool direct=!opaque&&kind==FC4DrawDirect&&instances==1&&desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!desc.Texture2D.MipSlice;
+        if(direct&&!hashed){
+            ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+            const auto sha=pixelDigest(ps.Get());std::memcpy(writer.pixelSha256,sha.data(),65);hashed=true;
+        }
+        recordSceneView(rt.Get(),direct?&writer:nullptr);
+    }
+}
 void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) noexcept {
     if(overlayInternal){origDispatch(c,x,y,z);return;}
     // Match the actually bound shader at a nonempty selected-context dispatch.
     // Budget is independent of pixel observations. No readback or extra dispatch.
     const bool selected=onOwner(c);
     if(selected)++commandOrdinal;
+    if(selected&&x&&y&&z&&sceneWriterActive()){
+        ID3D11UnorderedAccessView* raw[8]{};c->CSGetUnorderedAccessViews(0,8,raw);
+        for(auto* view:raw){ComPtr<ID3D11UnorderedAccessView> u;u.Attach(view);recordSceneView(u.Get());}
+    }
     if(selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&liveDlaaRoute.wantsDepth()){
         ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
         std::array<char,65> digest{};
@@ -728,6 +763,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
         txaaTraceBound=nullptr;txaaTraceMode=-1;
     }
     const bool nonempty=count!=0&&instances!=0;
+    if(nonempty)recordSceneDraw(c,count,instances,kind);
     char uploadCandidate[65]{};
     if(nonempty&&nativeUploadEnabled&&captureChain()&&!contextConflict.load()&&cameraCapture.geometryCandidate(c,uploadCandidate)){
         ComPtr<ID3D11Buffer> vb,pb;c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
@@ -960,27 +996,32 @@ void publishNativeUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,con
 }
 void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box) noexcept {
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
     origCopyRegion(c,dst,sub,x,y,z,src,srcSub,box);
 }
 void STDMETHODCALLTYPE hookCopyResource(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Resource* src) noexcept {
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
     origCopyResource(c,dst,src);
 }
 void STDMETHODCALLTYPE hookUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice) noexcept {
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
     origUpdate(c,dst,sub,box,data,row,slice);
     if(scope.outer&&active.load()&&nativeUploadEnabled)publishNativeUpdate(c,dst,sub,box,data);
 }
 void STDMETHODCALLTYPE hookCopyRegion1(ID3D11DeviceContext1* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box,UINT flags) noexcept {
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
     origCopyRegion1(c,dst,sub,x,y,z,src,srcSub,box,flags);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
 }
 void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice,UINT flags) noexcept {
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
     origUpdate1(c,dst,sub,box,data,row,slice,flags);
     if(active.load()&&nativeUploadEnabled){
         invalidateNativeUpload(dst);
@@ -992,6 +1033,7 @@ void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,U
 void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resource* dst) noexcept {
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordSceneResource(dst);
     origDiscardResource(c,dst);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
 }
@@ -1120,6 +1162,7 @@ void opaqueGeometryDraw(ID3D11DeviceContext* c) noexcept {
     if(overlayInternal||!active.load()||!geometryActive.load()||!combinedGeometry||c!=context.Get())return;
     if(!onOwner(c))return;
     ++commandOrdinal;
+    recordSceneDraw(c,0,0,FC4DrawDirect,true);
     if(!geometryReady||geometryFault||!livePublication.ready()||geometryFrame.rejected())return;
     ComPtr<ID3D11DepthStencilView> depth;
     if(sceneGeometryDepth(c,depth))geometryFrame.uncovered(depth.Get());
@@ -1210,7 +1253,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
     const auto hr=origPresent(chain,interval,flags);
     if(geometryActive.load()&&captureThread()){
-        geometryFrame.reset();
+        geometryFrame.reset();sceneWriters.reset();
         FC4TargetInfo extent{};
         geometryReady=eligible&&hr==S_OK&&!contextConflict.load()&&!geometryFault&&
             chain==geometryChain&&FC4ReadBackBuffer(&extent)&&extent.samples==1&&
@@ -1394,7 +1437,7 @@ bool cleanup() noexcept {
     txaaCallTrace.stop();txaaTraceBound=nullptr;txaaTraceMode=-1;
     nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();nativeUploadEnabled=false;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
-    combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();
+    combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();sceneWriters.reset();
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
@@ -1850,7 +1893,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(!cb){
         if(!combinedGeometry)return S_FALSE;
         combinedGeometry=false;combinedCallbacks={};geometryActive=false;geometryCallbacks={};geometryChain=nullptr;
-        geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;geometryFrame.reset();
+        geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;geometryFrame.reset();sceneWriters.reset();
         return setNativeDlaaRoute(nullptr,nullptr,nullptr);
     }
     if(!geometry||!geometry->draw.apply||!geometry->begin||!geometry->seal||!matrix||!camera||
@@ -1861,8 +1904,20 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(hr!=S_OK)return hr;
     combinedCallbacks=*geometry;geometryCallbacks=geometry->draw;geometryChain=primary;
     geometryWidth=extent.width;geometryHeight=extent.height;geometryInterval=1;
-    geometryFrame.reset();geometryReady=geometryFault=false;combinedGeometry=true;geometryActive=true;
+    geometryFrame.reset();sceneWriters.reset();geometryReady=geometryFault=false;combinedGeometry=true;geometryActive=true;
     return S_OK;
+}
+extern "C" HRESULT WINAPI FC4ReadNativeSceneWriter(ID3D11DeviceContext* c,FC4NativeSceneWriter* out) noexcept {
+    if(!out)return E_POINTER;
+    *out={};
+    if(!active.load()||!captureThread()||!combinedGeometry||!geometryActive.load()||!liveDlaaActive.load()||
+       !overlayInternal||contextConflict.load()||c!=context.Get()||captureChain()!=geometryChain||!geometryFrame.ready())return E_INVALIDARG;
+    ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    const auto digest=pixelDigest(ps.Get());
+    if(std::string_view(digest.data(),64)!=fc4native::FrameSurfaceProbe::composeShader)return E_INVALIDARG;
+    ComPtr<ID3D11ShaderResourceView> view;c->PSGetShaderResources(0,1,view.GetAddressOf());
+    ComPtr<ID3D11Resource> resource;if(view)view->GetResource(resource.GetAddressOf());
+    return sceneWriters.read(resource.Get(),geometryInterval,commandOrdinal,*out)?S_OK:S_FALSE;
 }
 extern "C" HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext* c,UINT64 interval,float* jitter) noexcept {
     if(!jitter||!active.load()||!captureThread()||!combinedGeometry||!geometryActive.load()||!liveDlaaActive.load()||

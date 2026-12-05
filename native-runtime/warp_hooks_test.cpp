@@ -67,6 +67,25 @@ int main(){
     frame.reset();if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 35;
     frame.uncovered(view.Get());
     if(!frame.rejected()||frame.seal(combined,7,depth.Get()))return 36;
+    // Same-size FP16 resources must not be confused with each other.
+    D3D11_TEXTURE2D_DESC colorDesc=depthDesc;
+    colorDesc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;colorDesc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> scene,alternate;
+    if(FAILED(device->CreateTexture2D(&colorDesc,nullptr,scene.GetAddressOf()))||
+       FAILED(device->CreateTexture2D(&colorDesc,nullptr,alternate.GetAddressOf())))return 37;
+    fc4native::NativeSceneWriterLedger writers;
+    FC4NativeSceneWriter lead{};lead.interval=7;lead.ordinal=12;lead.vertices=4;lead.instances=1;lead.pixelSha256[0]='a';
+    FC4NativeSceneWriter found{};
+    writers.record(scene.Get(),128,72,&lead);
+    if(writers.read(alternate.Get(),7,13,found)||writers.read(scene.Get(),7,12,found)||
+       writers.read(scene.Get(),8,13,found)||!writers.read(scene.Get(),7,13,found)||found.ordinal!=12)return 38;
+    writers.record(alternate.Get(),128,72,nullptr);
+    if(!writers.read(scene.Get(),7,13,found))return 39;
+    writers.record(scene.Get(),128,72,nullptr);
+    if(writers.read(scene.Get(),7,13,found))return 40;
+    lead.ordinal=14;writers.record(scene.Get(),128,72,&lead);
+    if(!writers.read(scene.Get(),7,15,found)||found.ordinal!=14)return 41;
+    writers.reset();if(writers.read(scene.Get(),7,15,found))return 42;
     if(!FC4Start(device.Get(),ctx.Get(),report))return 2;
     if(FC4SetNativeGeometryRoute(nullptr,&cb)!=E_INVALIDARG)return 21;
     ComPtr<ID3DBlob> code;ComPtr<ID3D11PixelShader> ps;

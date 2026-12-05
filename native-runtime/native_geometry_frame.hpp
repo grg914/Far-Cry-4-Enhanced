@@ -3,7 +3,47 @@
 #include <wrl/client.h>
 #include <cmath>
 #include <array>
+#include <cstring>
 namespace fc4native {
+// Bounded same-interval output-binding provenance. Never evict a row and
+// silently forget an ambiguous writer. A candidate is not a full-write proof.
+class NativeSceneWriterLedger {
+    using Identity=Microsoft::WRL::ComPtr<IUnknown>;
+    struct Row {Identity id;FC4NativeSceneWriter writer{};bool opaque{};};
+    std::array<Row,16> rows_{};
+    bool overflow_{};
+public:
+    void reset() noexcept {for(auto& row:rows_)row={};overflow_=false;}
+    void record(ID3D11Resource* resource,UINT w,UINT h,const FC4NativeSceneWriter* writer) noexcept {
+        if(!resource||overflow_)return;
+        D3D11_RESOURCE_DIMENSION type{};resource->GetType(&type);
+        if(type!=D3D11_RESOURCE_DIMENSION_TEXTURE2D)return;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> t;
+        if(FAILED(resource->QueryInterface(IID_PPV_ARGS(t.GetAddressOf())))){overflow_=true;return;}
+        D3D11_TEXTURE2D_DESC d{};t->GetDesc(&d);
+        if(d.Width!=w||d.Height!=h||d.SampleDesc.Count!=1||d.ArraySize!=1||d.MipLevels!=1||
+           (d.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT&&d.Format!=DXGI_FORMAT_R16G16B16A16_TYPELESS))return;
+        Microsoft::WRL::ComPtr<IDXGIResource> dx;DXGI_USAGE usage{};
+        Identity id;
+        if(FAILED(t.As(&dx))||FAILED(dx->GetUsage(&usage))||FAILED(t.As(&id))){overflow_=true;return;}
+        if(usage&DXGI_USAGE_BACK_BUFFER)return;
+        Row* slot=nullptr;
+        for(auto& row:rows_){if(row.id.Get()==id.Get()){slot=&row;break;}if(!row.id&&!slot)slot=&row;}
+        if(!slot){overflow_=true;return;}
+        slot->id=id;
+        slot->writer=writer?*writer:FC4NativeSceneWriter{};
+        slot->opaque=!writer||!writer->pixelSha256[0];
+    }
+    bool read(ID3D11Resource* resource,UINT64 interval,UINT64 before,FC4NativeSceneWriter& out) const noexcept {
+        if(!resource||overflow_||!interval||!before)return false;
+        Identity id;if(FAILED(resource->QueryInterface(IID_PPV_ARGS(id.GetAddressOf()))))return false;
+        for(const auto& row:rows_)if(row.id.Get()==id.Get()){
+            if(row.opaque||row.writer.interval!=interval||!row.writer.ordinal||row.writer.ordinal>=before)return false;
+            out=row.writer;return true;
+        }
+        return false;
+    }
+};
 class NativeGeometryFrame {
     Microsoft::WRL::ComPtr<IUnknown> depth_;
     // Only unhandled draws on candidate-sized depth surfaces are recorded.

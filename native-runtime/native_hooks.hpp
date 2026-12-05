@@ -218,6 +218,15 @@ struct FC4NativeCombinedGeometry {
 };
 extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,
     FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink,const FC4NativeCombinedGeometry*) noexcept;
+// Candidate provenance of the actual compose t0, not proof of shader
+// semantics, complete writes, color encoding or full scene coverage.
+struct FC4NativeSceneWriter {
+    UINT64 interval,ordinal;
+    UINT vertices,instances;
+    BOOL depthBound;
+    char pixelSha256[65];
+};
+extern "C" FC4_API HRESULT WINAPI FC4ReadNativeSceneWriter(ID3D11DeviceContext*,FC4NativeSceneWriter*) noexcept;
 extern "C" FC4_API HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext*,UINT64,float*) noexcept;
 // Candidate only: no complete writer coverage or GPU trust attestation.
 extern "C" FC4_API HRESULT WINAPI FC4ReadNativeUploadCandidate(ID3D11DeviceContext*,ID3D11Buffer*,float*,UINT,UINT64*) noexcept;
