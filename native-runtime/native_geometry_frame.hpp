@@ -150,6 +150,24 @@ inline bool stencilMayWrite(const D3D11_DEPTH_STENCIL_DESC& ds,UINT viewFlags) n
     return ds.StencilEnable&&ds.StencilWriteMask&&!(viewFlags&D3D11_DSV_READ_ONLY_STENCIL)&&
         (stencilFaceMayWrite(ds,ds.FrontFace)||stencilFaceMayWrite(ds,ds.BackFace));
 }
+// Only comparisons backed by an actually bound component can reject
+// every sample. An absent depth/stencil component always passes.
+inline bool rasterTestsRejectAll(const D3D11_DEPTH_STENCIL_DESC& ds,bool hasStencil) noexcept {
+    return (ds.DepthEnable&&ds.DepthFunc==D3D11_COMPARISON_NEVER)||
+        (hasStencil&&ds.StencilEnable&&ds.FrontFace.StencilFunc==D3D11_COMPARISON_NEVER&&
+         ds.BackFace.StencilFunc==D3D11_COMPARISON_NEVER);
+}
+inline bool boundRasterTestsRejectAll(ID3D11DeviceContext* c,ID3D11DepthStencilView* depth) noexcept {
+    if(!c||!depth)return false;
+    D3D11_DEPTH_STENCIL_VIEW_DESC dv{};depth->GetDesc(&dv);
+    const bool stencil=dv.Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT||dv.Format==DXGI_FORMAT_D24_UNORM_S8_UINT;
+    if(!stencil&&dv.Format!=DXGI_FORMAT_D32_FLOAT&&dv.Format!=DXGI_FORMAT_D16_UNORM)return false;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> state;
+    c->OMGetDepthStencilState(state.GetAddressOf(),nullptr);
+    if(!state)return false; // default LESS is not an unconditional rejection
+    D3D11_DEPTH_STENCIL_DESC ds{};state->GetDesc(&ds);
+    return rasterTestsRejectAll(ds,stencil);
+}
 inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,
     std::string_view sha) noexcept {
     using Microsoft::WRL::ComPtr;
@@ -237,12 +255,16 @@ struct RasterColorWriteSnapshot {
     D3D11_BLEND_DESC desc{};
     UINT sampleMask{};
     unsigned colorSlots=unknownPixelColorSlots;
-    void capture(ID3D11DeviceContext* c,PixelColorSlotsLookup lookup=nullptr) noexcept {
+    void capture(ID3D11DeviceContext* c,PixelColorSlotsLookup lookup=nullptr,
+        ID3D11DepthStencilView* boundDepth=nullptr) noexcept {
         pixel.Reset();blend.Reset();desc={};sampleMask=0;colorSlots=unknownPixelColorSlots;
         c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
         if(pixel&&lookup)colorSlots=lookup(pixel.Get());
         c->OMGetBlendState(blend.GetAddressOf(),nullptr,&sampleMask);
         if(blend)blend->GetDesc(&desc);
+        // Applies to RTV writes only: UAV and stencil side effects are
+        // independently handled and must not be hidden by a failed test.
+        if(pixel&&colorSlots&&boundRasterTestsRejectAll(c,boundDepth))colorSlots=0;
     }
     bool writes(UINT slot) const noexcept {
         return slot<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT&&pixel&&(colorSlots&(1u<<slot))&&
@@ -327,10 +349,7 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // both stencil faces unconditionally fail. Depth/color cannot be
     // modified, but reachable stencil fail operations still matter.
     // Predication, stream-output and OM UAVs were already excluded.
-    const bool noPassingSamples=(ds.DepthEnable&&ds.DepthFunc==D3D11_COMPARISON_NEVER)||
-        (ds.StencilEnable&&ds.FrontFace.StencilFunc==D3D11_COMPARISON_NEVER&&
-         ds.BackFace.StencilFunc==D3D11_COMPARISON_NEVER);
-    if(noPassingSamples){
+    if(rasterTestsRejectAll(ds,true)){
         if(stencilMayWrite(ds,dv.Flags))return {};
         ViewportPassState noOutput{};noOutput.role=ViewportPassRole::nativeOverlay;
         return noOutput; // preserve original draw, including query effects

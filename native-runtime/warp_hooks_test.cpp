@@ -438,7 +438,40 @@ int main(){
     if(FAILED(device->CreateDepthStencilState(&neverStencil,mixedStencilState.GetAddressOf())))return 203;
     ctx->OMSetDepthStencilState(mixedStencilState.Get(),0);
     if(pass().role!=Role::ambiguous)return 204;
+    // Writer liveness uses the same comparison predicate but only for
+    // RTV outputs. Preserve the preceding FP16 writer if no sample passes.
+    fc4native::RasterColorWriteSnapshot rejectedOutputs;
+    writers.reset();writers.record(scene.Get(),128,72,&lead);
+    ctx->OMSetDepthStencilState(neverDepthState.Get(),0);
+    rejectedOutputs.capture(ctx.Get(),nullptr,stencilView.Get());
+    if(rejectedOutputs.boundWriters(0x11u)||rejectedOutputs.writes(0)||rejectedOutputs.writes(4))return 205;
+    if(rejectedOutputs.writes(0))writers.record(scene.Get(),128,72,nullptr);
+    if(!writers.read(scene.Get(),7,15,found))return 206;
+    // No bound depth component means NEVER cannot suppress color.
+    ctx->OMSetRenderTargets(5,gbuffer,nullptr);
+    rejectedOutputs.capture(ctx.Get(),nullptr,nullptr);
+    if(!rejectedOutputs.writes(0)||!rejectedOutputs.writes(4))return 207;
+    // A depth-only format does not provide a stencil comparison.
+    ctx->OMSetRenderTargets(5,gbuffer,view.Get());
+    ctx->OMSetDepthStencilState(neverStencilState.Get(),0);
+    rejectedOutputs.capture(ctx.Get(),nullptr,view.Get());
+    if(!rejectedOutputs.writes(0)||!rejectedOutputs.writes(4))return 208;
+    ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
+    rejectedOutputs.capture(ctx.Get(),nullptr,stencilView.Get());
+    if(rejectedOutputs.boundWriters(0x11u))return 209;
+    // Stencil fail writes still invalidate geometry, not the color ledger.
+    ctx->OMSetDepthStencilState(neverStencilWriter.Get(),0);
+    rejectedOutputs.capture(ctx.Get(),nullptr,stencilView.Get());
+    if(rejectedOutputs.writes(0)||pass().role!=Role::ambiguous)return 210;
+    ctx->OMSetDepthStencilState(mixedStencilState.Get(),0);
+    rejectedOutputs.capture(ctx.Get(),nullptr,stencilView.Get());
+    if(!rejectedOutputs.writes(0))return 211;
     ctx->OMSetDepthStencilState(testedState.Get(),0);
+    rejectedOutputs.capture(ctx.Get(),nullptr,stencilView.Get());
+    if(!rejectedOutputs.writes(0))return 212;
+    if(rejectedOutputs.writes(0))writers.record(scene.Get(),128,72,nullptr);
+    if(writers.read(scene.Get(),7,15,found))return 213;
+    writers.reset();
     // Both old and shared routes must use the same actual blend policy.
     auto sharedBlendDesc=blendDesc;sharedBlendDesc.IndependentBlendEnable=FALSE;
     sharedBlendDesc.RenderTarget[0].RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED|D3D11_COLOR_WRITE_ENABLE_GREEN;

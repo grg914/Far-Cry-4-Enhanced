@@ -637,7 +637,7 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     // Keep UAV observation above, even for a null PS or masked RTVs.
     const bool shared=combinedCallbacks.viewportTrial&&publicationActivationSink;
     fc4native::RasterColorWriteSnapshot outputs;
-    if(shared&&bound)outputs.capture(c,pixelColorSlots);
+    if(shared&&bound)outputs.capture(c,pixelColorSlots,depth.Get());
     const UINT writers=shared?outputs.boundWriters(boundMask):bound;
     UINT slot=0;
     for(auto* view:raw){
