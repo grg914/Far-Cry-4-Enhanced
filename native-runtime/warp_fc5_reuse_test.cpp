@@ -39,7 +39,7 @@ int main(){
     s.Begin(fake,0,bytes,bytes,true,7,3,true);CHECK(s.End(7,3)&&!s.Fresh(3,7));
     CHECK(!s.Publish(8,3));
     s.Begin(fake,0,bytes,bytes,true,7,4,true);s.Begin(fake,0,bytes,bytes,true,7,4,true);CHECK(!s.End(7,4));
-    fc4native::NativeUploadMirror mirror;
+    fc4native::SizedNativeUploadMirror<960> mirror;
     CHECK(!mirror.watch(cb.Get()));
     D3D11_BUFFER_DESC nd{};nd.ByteWidth=960;nd.Usage=D3D11_USAGE_DYNAMIC;
     nd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;nd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
@@ -123,6 +123,25 @@ int main(){
     motionMirror.update(matrix.Get(),0,nullptr,matrixWords.data(),false);CHECK(!motionMirror.read(matrix.Get(),matrixCopy.data(),32,&epoch));
     motionMirror.update(matrix.Get(),0,nullptr,matrixWords.data(),true);motionMirror.boundary();
     CHECK(!motionMirror.read(matrix.Get(),matrixCopy.data(),32,&epoch));
+    // Real first-upload registration: no prior shader/draw watch required.
+    fc4native::NativeUploadMirror earlyCamera;fc4native::MotionUpload112 early112;fc4native::MotionUpload128 early128;
+    CHECK(!fc4native::watchNativeUploadCandidate(cb.Get(),false,earlyCamera,early112,early128));
+    CHECK(!fc4native::watchNativeUploadCandidate(native.Get(),true,earlyCamera,early112,early128));
+    CHECK(!fc4native::watchNativeUploadCandidate(matrix.Get(),false,earlyCamera,early112,early128));
+    CHECK(SUCCEEDED(ctx->Map(native.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)));
+    CHECK(fc4native::watchNativeUploadCandidate(native.Get(),false,earlyCamera,early112,early128));
+    std::memset(m.pData,0x27,960);earlyCamera.map(native.Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);
+    earlyCamera.beforeUnmap(native.Get(),0,true);
+    CHECK(!earlyCamera.read(native.Get(),copy.data(),240,&epoch));
+    ctx->Unmap(native.Get(),0);earlyCamera.afterUnmap(native.Get(),0,true);
+    CHECK(earlyCamera.read(native.Get(),copy.data(),240,&epoch)&&epoch==1);
+    CHECK(reinterpret_cast<unsigned char*>(copy.data())[959]==0x27);
+    CHECK(fc4native::watchNativeUploadCandidate(matrix.Get(),true,earlyCamera,early112,early128));
+    ctx->UpdateSubresource(matrix.Get(),0,nullptr,matrixWords.data(),0,0);
+    early128.update(matrix.Get(),0,nullptr,matrixWords.data(),true);
+    CHECK(early128.read(matrix.Get(),matrixCopy.data(),32,&epoch)&&epoch==1&&matrixCopy==matrixWords);
+    earlyCamera.boundary();early128.boundary();
+    CHECK(!earlyCamera.read(native.Get(),copy.data(),240,&epoch)&&!early128.read(matrix.Get(),matrixCopy.data(),32,&epoch));
     FC5::UploadTrust trust;
     for(unsigned i=1;i<=4;++i)trust.Confirm(i,2560,1440);
     CHECK(trust.Ready(4,2560,1440)&&!trust.Ready(124,2560,1440));

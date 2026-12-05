@@ -998,6 +998,11 @@ HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT 
         if(SUCCEEDED(hr))cameraCapture.uploadMap(r,sub,type,mapped,uploadOwner(c));
         if(nativeUploadEnabled){
             const bool own=uploadOwner(c);
+            // Learn eligible buffers at first successful full upload, not
+            // after the consuming draw. Internal scratch/NGX calls excluded.
+            if(own&&liveDlaaActive.load()&&!insideDraw&&!overlayInternal&&
+               !sub&&type==D3D11_MAP_WRITE_DISCARD&&hr==S_OK&&mapped&&mapped->pData)
+                fc4native::watchNativeUploadCandidate(r,false,nativeUploadMirror,motionUpload112,motionUpload128);
             nativeUploadMirror.map(r,sub,type,hr==S_OK?mapped:nullptr,own);
             motionUpload112.map(r,sub,type,hr==S_OK?mapped:nullptr,own);
             motionUpload128.map(r,sub,type,hr==S_OK?mapped:nullptr,own);
@@ -1021,6 +1026,8 @@ void invalidateNativeUpload(ID3D11Resource* dst) noexcept {
 }
 void publishNativeUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data) noexcept {
     const bool own=uploadOwner(c)&&!overlayInternal;
+    if(own&&liveDlaaActive.load()&&!insideDraw&&!sub&&!box&&data)
+        fc4native::watchNativeUploadCandidate(dst,true,nativeUploadMirror,motionUpload112,motionUpload128);
     motionUpload112.update(dst,sub,box,data,own);motionUpload128.update(dst,sub,box,data,own);
 }
 void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box) noexcept {

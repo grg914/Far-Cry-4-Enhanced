@@ -6,14 +6,15 @@
 #include "../third_party/fc5-dlss/upload_snapshot.h"
 namespace fc4native {
 // CPU upload candidate only; not a proof of GPU authority or all writers.
-template<UINT Bytes,bool DefaultUpdates=false> class SizedNativeUploadMirror {
+template<UINT Bytes,bool DefaultUpdates=false,size_t Slots=4> class SizedNativeUploadMirror {
+    static_assert(Slots>0);
     struct Slot {
         Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
         FC5::UploadSnapshot<Bytes> snapshot;
         UINT64 serial{};
     };
     std::mutex mutex_;
-    std::array<Slot,4> slots_{};
+    std::array<Slot,Slots> slots_{};
     UINT64 interval_{1},serial_{};
     size_t replacement_{};
     Slot* find(ID3D11Resource* r) noexcept {
@@ -30,7 +31,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if(find(buffer))return true;
         for(auto& s:slots_)if(!s.buffer){s.buffer=buffer;return true;}
-        // The four initial identities may belong to a loading/menu scene.
+        // The initial identities may belong to a loading/menu scene.
         // Reclaim only an invalid, unmapped slot. Never evict a current
         // upload, publish old bytes, or capture an already completed map.
         for(size_t i=0;i<slots_.size();++i){
@@ -100,7 +101,26 @@ public:
         interval_=1;serial_=0;replacement_=0;
     }
 };
-using NativeUploadMirror=SizedNativeUploadMirror<960>;
-using MotionUpload112=SizedNativeUploadMirror<112,true>;
-using MotionUpload128=SizedNativeUploadMirror<128,true>;
+// Bounded candidate cache, not shader authorization. Discover from full CPU
+// uploads before the first consuming draw (which may rotate buffers).
+using NativeUploadMirror=SizedNativeUploadMirror<960,false,16>;
+using MotionUpload112=SizedNativeUploadMirror<112,true,16>;
+using MotionUpload128=SizedNativeUploadMirror<128,true,16>;
+inline bool watchNativeUploadCandidate(ID3D11Resource* resource,bool update,
+    NativeUploadMirror& camera,MotionUpload112& motion112,MotionUpload128& motion128) noexcept {
+    if(!resource)return false;
+    D3D11_RESOURCE_DIMENSION kind{};resource->GetType(&kind);
+    if(kind!=D3D11_RESOURCE_DIMENSION_BUFFER)return false;
+    auto* buffer=static_cast<ID3D11Buffer*>(resource);
+    D3D11_BUFFER_DESC d{};buffer->GetDesc(&d);
+    if(d.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||d.MiscFlags)return false;
+    if(update?(d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags):
+       (d.Usage!=D3D11_USAGE_DYNAMIC||d.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE))return false;
+    switch(d.ByteWidth){
+        case 960:return !update&&camera.watch(buffer);
+        case 112:return motion112.watch(buffer);
+        case 128:return motion128.watch(buffer);
+        default:return false;
+    }
+}
 }

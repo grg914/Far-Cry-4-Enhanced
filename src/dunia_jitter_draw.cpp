@@ -20,8 +20,17 @@ HRESULT DuniaJitterDraw::prepare(ID3D11Buffer* source,const float* words,UINT by
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,
     UINT w,UINT h,UINT64 epoch,sl::float2 jitter,bool verified) noexcept {
     if(!context_||owner_!=GetCurrentThreadId())return E_INVALIDARG;
+    if(!epoch||epoch<=explicitHighWater_||epoch<=epoch_){invalidate();return E_INVALIDARG;}
+    const auto hr=prepareCurrent(source,words,bytes,vs,ps,depth,w,h,epoch,jitter,verified);
+    if(hr==S_OK)explicitHighWater_=epoch;
+    return hr;
+}
+HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,UINT bytes,
+    ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,
+    UINT w,UINT h,UINT64 epoch,sl::float2 jitter,bool verified) noexcept {
+    if(!context_||owner_!=GetCurrentThreadId())return E_INVALIDARG;
     invalidate();
-    if(!verified||!source||!words||!vs||!ps||!depth||bytes!=bytes_||!epoch||epoch<=epoch_||
+    if(!verified||!source||!words||!vs||!ps||!depth||bytes!=bytes_||!epoch||
        source==scratch_.Get())return E_INVALIDARG;
     D3D11_BUFFER_DESC bd{};source->GetDesc(&bd);
     ComPtr<ID3D11Device> sourceDevice,device;source->GetDevice(sourceDevice.GetAddressOf());context_->GetDevice(device.GetAddressOf());
@@ -86,15 +95,15 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
        FAILED(context_.As(&expected))||actual.Get()!=expected.Get())return E_INVALIDARG;
     std::array<float,240> words{};UINT64 epoch{};
     if(read(c,source,words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch){invalidate();return E_INVALIDARG;}
-    if(epoch==epoch_){
-        // The patched bytes depend on source generation and jitter, not the
-        // shader object. Every new pair is still independently approved by
-        // the caller and checked against the actual binding by draw().
-        if(!ready_||source_.Get()!=source||depth_.Get()!=depth||width_!=w||height_!=h||
-           jitter_.x!=jitter.x||jitter_.y!=jitter.y)return E_INVALIDARG;
+    if(ready_&&epoch==epoch_&&source_.Get()==source&&depth_.Get()==depth&&width_==w&&height_==h&&
+       jitter_.x==jitter.x&&jitter_.y==jitter.y){
+        // Freshness is checked above for this exact source on every call.
+        // Upload serials order writes, not the subsequent draw order.
         vertex_=vs;pixel_=ps;
     }else{
-        const auto hr=prepare(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true);
+        // A different still-current source can have an older serial. Rebuild
+        // from its fresh mirror bytes; do not relax explicit prepare().
+        const auto hr=prepareCurrent(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true);
         if(hr!=S_OK)return hr;
     }
     return draw(epoch,submit,user);

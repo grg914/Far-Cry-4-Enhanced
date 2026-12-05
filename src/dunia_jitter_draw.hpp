@@ -17,9 +17,11 @@ class DuniaJitterDraw {
     ComPtr<ID3D11DepthStencilView> depth_;
     DWORD owner_{};
     UINT width_{},height_{},bytes_{};
-    UINT64 epoch_{};
+    UINT64 epoch_{},explicitHighWater_{};
     bool ready_{};
     sl::float2 jitter_{};
+    HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
+        ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool) noexcept;
 public:
     HRESULT initialize(ID3D11DeviceContext*,UINT allocationBytes) noexcept;
     // CPU mirror is the entire original allocation; no truncated tail.
