@@ -137,6 +137,19 @@ inline bool archivedNonCameraVertex(std::string_view sha) noexcept {
 // as submitted geometry only when it cannot write depth or stencil, has
 // a single ordinary color output (not the audited RG16 motion route), and
 // has no other raster stages, stream-output or OM UAVs. Fail closed.
+// A non-KEEP operation only matters if its test outcome is reachable.
+// Both faces remain conservative; never assume which face is rasterized.
+// Only unconditional ALWAYS/NEVER comparisons narrow the possible outcomes.
+inline bool stencilFaceMayWrite(const D3D11_DEPTH_STENCIL_DESC& ds,const D3D11_DEPTH_STENCILOP_DESC& face) noexcept {
+    if(face.StencilFunc!=D3D11_COMPARISON_ALWAYS&&face.StencilFailOp!=D3D11_STENCIL_OP_KEEP)return true;
+    if(face.StencilFunc==D3D11_COMPARISON_NEVER)return false;
+    if(ds.DepthEnable&&ds.DepthFunc!=D3D11_COMPARISON_ALWAYS&&face.StencilDepthFailOp!=D3D11_STENCIL_OP_KEEP)return true;
+    return (!ds.DepthEnable||ds.DepthFunc!=D3D11_COMPARISON_NEVER)&&face.StencilPassOp!=D3D11_STENCIL_OP_KEEP;
+}
+inline bool stencilMayWrite(const D3D11_DEPTH_STENCIL_DESC& ds,UINT viewFlags) noexcept {
+    return ds.StencilEnable&&ds.StencilWriteMask&&!(viewFlags&D3D11_DSV_READ_ONLY_STENCIL)&&
+        (stencilFaceMayWrite(ds,ds.FrontFace)||stencilFaceMayWrite(ds,ds.BackFace));
+}
 inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,
     std::string_view sha) noexcept {
     using Microsoft::WRL::ComPtr;
@@ -149,16 +162,7 @@ inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* ex
     D3D11_DEPTH_STENCIL_VIEW_DESC dv{};expected->GetDesc(&dv);
     if(ds.DepthEnable&&ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO&&
        !(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH))return false;
-    const auto keeps=[](const D3D11_DEPTH_STENCILOP_DESC& face) noexcept {
-        return face.StencilFailOp==D3D11_STENCIL_OP_KEEP&&
-            face.StencilDepthFailOp==D3D11_STENCIL_OP_KEEP&&
-            face.StencilPassOp==D3D11_STENCIL_OP_KEEP;
-    };
-    // Lighting often tests stencil with a nonzero write mask but all
-    // outcomes KEEP. Require both faces; never infer the culled face.
-    if(ds.StencilEnable&&ds.StencilWriteMask&&
-       !(dv.Flags&D3D11_DSV_READ_ONLY_STENCIL)&&
-       !(keeps(ds.FrontFace)&&keeps(ds.BackFace)))return false;
+    if(stencilMayWrite(ds,dv.Flags))return false;
     ID3D11RenderTargetView* raw[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
     ComPtr<ID3D11DepthStencilView> depth;
     c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,raw,depth.GetAddressOf());
@@ -329,10 +333,7 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     ComPtr<ID3D11DepthStencilState> state;UINT ref{};c->OMGetDepthStencilState(state.GetAddressOf(),&ref);
     if(state)state->GetDesc(&ds);
     result.depthWrites=ds.DepthEnable&&ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO&&!(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH);
-    const auto keeps=[](const D3D11_DEPTH_STENCILOP_DESC& face) noexcept {
-        return face.StencilFailOp==D3D11_STENCIL_OP_KEEP&&face.StencilDepthFailOp==D3D11_STENCIL_OP_KEEP&&face.StencilPassOp==D3D11_STENCIL_OP_KEEP;
-    };
-    result.stencilWrites=ds.StencilEnable&&ds.StencilWriteMask&&!(dv.Flags&D3D11_DSV_READ_ONLY_STENCIL)&&!(keeps(ds.FrontFace)&&keeps(ds.BackFace));
+    result.stencilWrites=stencilMayWrite(ds,dv.Flags);
     // A depth-tested draw with no writable color/depth/stencil has no
     // scene output to jitter (for example an occlusion query draw).
     // Keep it native; do not reject the whole frame for an absent writer.
