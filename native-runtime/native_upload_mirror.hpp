@@ -15,6 +15,7 @@ template<UINT Bytes,bool DefaultUpdates=false> class SizedNativeUploadMirror {
     std::mutex mutex_;
     std::array<Slot,4> slots_{};
     UINT64 interval_{1},serial_{};
+    size_t replacement_{};
     Slot* find(ID3D11Resource* r) noexcept {
         for(auto& s:slots_)if(s.buffer&&static_cast<ID3D11Resource*>(s.buffer.Get())==r)return &s;
         return nullptr;
@@ -29,6 +30,16 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if(find(buffer))return true;
         for(auto& s:slots_)if(!s.buffer){s.buffer=buffer;return true;}
+        // The four initial identities may belong to a loading/menu scene.
+        // Reclaim only an invalid, unmapped slot. Never evict a current
+        // upload, publish old bytes, or capture an already completed map.
+        for(size_t i=0;i<slots_.size();++i){
+            const size_t index=(replacement_+i)%slots_.size();
+            auto& s=slots_[index];
+            if(!s.serial&&!s.snapshot.valid&&!s.snapshot.pending&&!s.snapshot.awaiting_unmap){
+                s={};s.buffer=buffer;replacement_=(index+1)%slots_.size();return true;
+            }
+        }
         return false;
     }
     void map(ID3D11Resource* r,UINT sub,D3D11_MAP type,const D3D11_MAPPED_SUBRESOURCE* m,bool owner) noexcept {
@@ -86,7 +97,7 @@ public:
     void reset() noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
         for(auto& s:slots_)s={};
-        interval_=1;serial_=0;
+        interval_=1;serial_=0;replacement_=0;
     }
 };
 using NativeUploadMirror=SizedNativeUploadMirror<960>;

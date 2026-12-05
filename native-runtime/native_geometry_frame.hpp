@@ -211,6 +211,20 @@ public:
         for(auto& entry:uncovered_)if(!entry){entry=id;return;}
         reject();
     }
+    // Do not commit the main depth identity before a draw actually submits.
+    // A skipped auxiliary depth surface is tracked, not treated as a miss
+    // on the chosen scene. Never permit a previously uncovered main depth.
+    bool canAttempt(ID3D11DepthStencilView* view) noexcept {
+        if(rejected_)return false;
+        Microsoft::WRL::ComPtr<ID3D11Resource> r;
+        if(view)view->GetResource(r.GetAddressOf());
+        Microsoft::WRL::ComPtr<IUnknown> id;
+        if(!r||FAILED(r.As(&id))||!id){reject();return false;}
+        if(sealed_||(depth_&&depth_.Get()!=id.Get())||missed(id.Get())){
+            uncovered(view);return false;
+        }
+        return true;
+    }
     bool admit(ID3D11DepthStencilView* view) noexcept {
         if(!begun_||rejected_||sealed_||!view){reject();return false;}
         Microsoft::WRL::ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());

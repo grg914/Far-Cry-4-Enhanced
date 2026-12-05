@@ -1200,7 +1200,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     ComPtr<ID3D11DepthStencilView> depth;
     if(!sceneGeometryDepth(c,depth))return false;
     if(!vertexClass){geometryFrame.uncovered(depth.Get());return false;}
-    auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.reject();return false;};
+    if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))return false;
+    auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.uncovered(depth.Get());return false;};
     ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11Buffer> vb,pb;
     c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
@@ -1208,11 +1209,10 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(!vs||!ps||!vb||vb.Get()!=pb.Get())return miss();
     const auto psSha=pixelDigest(ps.Get());
     if(!psSha[0])return miss();
-    if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return miss();
+    if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return false;
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
     if(bd.ByteWidth!=960||bd.Usage!=D3D11_USAGE_DYNAMIC||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||
        bd.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||bd.MiscFlags)return miss();
-    if(combinedGeometry&&!geometryFrame.admit(depth.Get()))return false;
     FC4NativeGeometryDraw info{c,vb.Get(),vs.Get(),ps.Get(),depth.Get(),geometryWidth,geometryHeight,
         geometryInterval,commandOrdinal,kind,elements,instances,combinedGeometry?TRUE:FALSE,
         {geometryFrame.jitter()[0],geometryFrame.jitter()[1]},vertexClass,{},{}};
@@ -1220,7 +1220,12 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     fc4native::NativeDrawSubmission<Draw> submit{original};
     bool consistent=false;const bool issued=submit.apply(geometryCallbacks,info,consistent);
     if(!consistent)geometryFault=true;
-    if(combinedGeometry)geometryFrame.submitted(issued,consistent);
+    if(combinedGeometry){
+        if(!consistent)geometryFrame.reject();
+        else if(issued){
+            if(geometryFrame.admit(depth.Get()))geometryFrame.submitted(true,true);
+        }else geometryFrame.uncovered(depth.Get());
+    }
     return issued;
 }
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {

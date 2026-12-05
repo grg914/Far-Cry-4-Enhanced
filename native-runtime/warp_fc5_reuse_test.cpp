@@ -1,6 +1,7 @@
 // Controlled WARP validation of vendored HenDGS/Luma components, not a game hook.
 #include "../third_party/fc5-dlss/upload_snapshot.h"
 #include "native_upload_mirror.hpp"
+#include "native_geometry_frame.hpp"
 #include "../third_party/fc5-dlss/gpu_probe.h"
 #include <cstdio>
 using Microsoft::WRL::ComPtr;
@@ -64,6 +65,51 @@ int main(){
     mirror.invalidate(cb.Get());CHECK(mirror.read(native.Get(),copy.data(),240,&epoch));
     mirror.invalidate(native.Get());CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
     mirror.reset();CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
+    // Menu/level transitions may introduce new identities after the
+    // original four slots. Protect in-flight/current uploads, recycle only
+    // expired slots, and require a new complete upload for a new identity.
+    std::array<ComPtr<ID3D11Buffer>,5> ring;
+    for(auto& item:ring)CHECK(SUCCEEDED(device->CreateBuffer(&nd,nullptr,item.GetAddressOf())));
+    for(unsigned i=0;i<4;++i){
+        CHECK(mirror.watch(ring[i].Get()));
+        CHECK(SUCCEEDED(ctx->Map(ring[i].Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)));
+        std::memset(m.pData,0x60+i,960);
+        mirror.map(ring[i].Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);
+        if(i==3)CHECK(!mirror.watch(ring[4].Get()));
+        mirror.beforeUnmap(ring[i].Get(),0,true);
+        ctx->Unmap(ring[i].Get(),0);mirror.afterUnmap(ring[i].Get(),0,true);
+    }
+    CHECK(!mirror.watch(ring[4].Get()));
+    mirror.boundary();CHECK(mirror.watch(ring[4].Get()));
+    CHECK(!mirror.read(ring[4].Get(),copy.data(),240,&epoch));
+    CHECK(SUCCEEDED(ctx->Map(ring[4].Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)));
+    std::memset(m.pData,0x75,960);mirror.map(ring[4].Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);
+    mirror.beforeUnmap(ring[4].Get(),0,true);ctx->Unmap(ring[4].Get(),0);mirror.afterUnmap(ring[4].Get(),0,true);
+    CHECK(mirror.read(ring[4].Get(),copy.data(),240,&epoch)&&epoch==5);
+    CHECK(reinterpret_cast<unsigned char*>(copy.data())[959]==0x75);
+    // Auxiliary depth rejection does not poison an independently joined main
+    // depth; an uncovered draw on the actual main depth still blocks sealing.
+    D3D11_TEXTURE2D_DESC dd{};dd.Width=64;dd.Height=64;dd.MipLevels=1;dd.ArraySize=1;
+    dd.Format=DXGI_FORMAT_D32_FLOAT;dd.SampleDesc.Count=1;dd.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+    ComPtr<ID3D11Texture2D> aux,mainDepth;ComPtr<ID3D11DepthStencilView> auxView,mainView;
+    CHECK(SUCCEEDED(device->CreateTexture2D(&dd,nullptr,aux.GetAddressOf())));
+    CHECK(SUCCEEDED(device->CreateTexture2D(&dd,nullptr,mainDepth.GetAddressOf())));
+    CHECK(SUCCEEDED(device->CreateDepthStencilView(aux.Get(),nullptr,auxView.GetAddressOf())));
+    CHECK(SUCCEEDED(device->CreateDepthStencilView(mainDepth.Get(),nullptr,mainView.GetAddressOf())));
+    FC4NativeCombinedGeometry policy{};
+    struct Callbacks {
+        static HRESULT WINAPI begin(void*,UINT64,UINT,UINT,float* j) noexcept {j[0]=.25f;j[1]=0;return S_OK;}
+        static HRESULT WINAPI seal(void*,UINT64,ID3D11Resource*,UINT64 n,const float*) noexcept {return n?S_OK:E_FAIL;}
+    };
+    policy.begin=Callbacks::begin;policy.seal=Callbacks::seal;
+    fc4native::NativeGeometryFrame frame;
+    CHECK(frame.canAttempt(auxView.Get()));frame.uncovered(auxView.Get());
+    CHECK(!frame.canAttempt(auxView.Get())&&!frame.rejected());
+    CHECK(frame.canAttempt(mainView.Get())&&frame.begin(policy,1,64,64)&&frame.admit(mainView.Get()));
+    frame.submitted(true,true);CHECK(!frame.canAttempt(auxView.Get())&&!frame.rejected());
+    CHECK(frame.seal(policy,1,mainDepth.Get())&&frame.ready());
+    CHECK(!frame.canAttempt(auxView.Get())&&frame.ready());
+    CHECK(!frame.canAttempt(mainView.Get())&&frame.rejected()&&!frame.ready());
     fc4native::MotionUpload128 motionMirror;
     D3D11_BUFFER_DESC md{};md.ByteWidth=128;md.Usage=D3D11_USAGE_DEFAULT;md.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     ComPtr<ID3D11Buffer> matrix;CHECK(SUCCEEDED(device->CreateBuffer(&md,nullptr,&matrix)));
