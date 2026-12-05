@@ -448,6 +448,25 @@ O main(float4 p:SV_Position){
     assert(exec.renderPostFx(isolated,postFrame,invalidPost).outcome==Outcome::missing_evidence&&evaluated==14);
     invalidPost=postRoute;invalidPost.reconstructed=inputTargets.colorSrv.Get();
     assert(exec.renderPostFx(isolated,postFrame,invalidPost).outcome==Outcome::invalid_resources&&evaluated==14);
+    // Native-size AA-off publication is 1x, but must still fully overwrite
+    // both MRTs. Reject before SDK evaluation, preserve the native targets.
+    auto partial=bd;partial.IndependentBlendEnable=TRUE;
+    partial.RenderTarget[0].BlendEnable=FALSE;
+    partial.RenderTarget[1]=partial.RenderTarget[0];
+    partial.RenderTarget[1].RenderTargetWriteMask=0;
+    ComPtr<ID3D11BlendState> partialPost;
+    assert(SUCCEEDED(d->CreateBlendState(&partial,partialPost.GetAddressOf())));
+    for(unsigned i=0;i<3;++i){
+        setupPost();
+        c->OMSetBlendState(i==0?blend.Get():i==1?partialPost.Get():nullptr,nullptr,i==2?0u:~0u);
+        const auto rejected=exec.renderPostFx(isolated,postFrame,postRoute);
+        assert(rejected.outcome==Outcome::missing_evidence&&evaluated==14);
+        ComPtr<ID3D11ShaderResourceView> retained;
+        c->PSGetShaderResources(0,1,retained.GetAddressOf());
+        assert(retained.Get()==inputTargets.colorSrv.Get());
+        checkPost(0,0);
+    }
+    setupPost();
     assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::rendered&&evaluated==15);
     ComPtr<ID3D11ShaderResourceView> restoredPost;c->PSGetShaderResources(0,1,restoredPost.GetAddressOf());
     assert(restoredPost.Get()==inputTargets.colorSrv.Get());

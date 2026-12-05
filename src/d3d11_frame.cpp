@@ -636,26 +636,28 @@ Reply D3DFrameExecutor::renderPostFxImpl(Session& session,const D3DFrame& f,cons
     if(depth||n!=2||!attachment(views[0].Get(),targets.colorRtv.Get(),targets.color.Get(),DXGI_FORMAT_B8G8R8A8_UNORM)||
        !attachment(views[1].Get(),targets.luminanceRtv.Get(),targets.luminance.Get(),DXGI_FORMAT_R8_UNORM))
         return reject(Outcome::invalid_resources,"postfx MRT pair");
-    // A full overwrite must update both MRTs and all samples. Preserve native
-    // rasterization; reject partial/conditional writes rather than overriding OM.
-    if(samples==2){
+    // Full overwrite is required for both the native 1x DLAA route and the
+    // preserved 2x MSAA route. Never override the engine's OM state.
+    {
         ComPtr<ID3D11BlendState> blend;float factors[4]{};UINT mask=0;
         context_->OMGetBlendState(blend.GetAddressOf(),factors,&mask);
-        if((mask&3u)!=3u)return reject(Outcome::missing_evidence,"postfx MSAA sample mask");
+        const UINT requiredSamples=(1u<<samples)-1u; // validated 1 or 2
+        if((mask&requiredSamples)!=requiredSamples)
+            return reject(Outcome::missing_evidence,"postfx sample mask");
         if(blend){
             D3D11_BLEND_DESC bd{};blend->GetDesc(&bd);
-            if(bd.AlphaToCoverageEnable)return reject(Outcome::missing_evidence,"postfx MSAA alpha coverage");
+            if(bd.AlphaToCoverageEnable)return reject(Outcome::missing_evidence,"postfx alpha coverage");
             for(UINT i=0;i<2;++i){
                 const auto& rt=bd.RenderTarget[bd.IndependentBlendEnable?i:0];
                 const UINT required=i?D3D11_COLOR_WRITE_ENABLE_RED:D3D11_COLOR_WRITE_ENABLE_ALL;
                 if(rt.BlendEnable||(rt.RenderTargetWriteMask&required)!=required)
-                    return reject(Outcome::missing_evidence,"postfx MSAA blend or write mask");
+                    return reject(Outcome::missing_evidence,"postfx blend or write mask");
             }
             ComPtr<ID3D11BlendState1> blend1;
             if(SUCCEEDED(blend.As(&blend1))){
                 D3D11_BLEND_DESC1 bd1{};blend1->GetDesc1(&bd1);
                 for(UINT i=0;i<2;++i)if(bd1.RenderTarget[bd1.IndependentBlendEnable?i:0].LogicOpEnable)
-                    return reject(Outcome::missing_evidence,"postfx MSAA logic operation");
+                    return reject(Outcome::missing_evidence,"postfx logic operation");
             }
         }
     }
