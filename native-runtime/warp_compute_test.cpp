@@ -2,6 +2,7 @@
 #include "sampled_view.hpp"
 #include "pass_trace.hpp"
 #include <cstring>
+#include <memory>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <string_view>
@@ -119,7 +120,10 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
        multiRow.threads[0]!=2||multiRow.threads[1]!=2||multiRow.threads[2]!=1||multiRow.boundSrvs[7].width!=4||multiRow.boundUavs[0].width!=4||multiRow.boundUavs[2].width!=4)return 39;
     // Actual WARP bound resources: the two UAVs have distinct identities;
     // same resource as PS input links across view types, but not boundaries.
-    fc4native::PassTrace graph;std::array<char,65> csHash{},psHash{};
+    // PassTrace contains bounded but large event/layout arrays. Keep test
+    // recorders off the default Windows thread stack.
+    auto graphStorage=std::make_unique<fc4native::PassTrace>();auto& graph=*graphStorage;
+    std::array<char,65> csHash{},psHash{};
     std::memcpy(csHash.data(),"10811a0e64f9fa3334933c9ccd7adc9ec58cfc2052b95da201863071a3c704e1",65);
     std::memcpy(psHash.data(),"390f2145462da63d9db415f56f6be30171b833e38ef18cd048d6474f945891c5",65);
     graph.reflect(mb->GetBufferPointer(),mb->GetBufferSize(),csHash,true);
@@ -139,7 +143,8 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     if(graph.count()!=4||graph.enabled())return 43;
     // Independent bounded discovery accepts a new full digest without
     // changing the targeted trace gate or assigning it a semantic role.
-    fc4native::PassTrace discovery;std::array<char,65> novel{};novel.fill('a');novel[64]=0;
+    auto discoveryStorage=std::make_unique<fc4native::PassTrace>();auto& discovery=*discoveryStorage;
+    std::array<char,65> novel{};novel.fill('a');novel[64]=0;
     discovery.capture(c,novel,20,false);if(discovery.count())return 46;
     for(unsigned i=0;i<40;++i)discovery.capture(c,novel,21+i,false,true);
     if(discovery.count()!=32||discovery.discoveryEnabled())return 47;
@@ -148,7 +153,8 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     if(discovery.event(32).backbufferMask)return 49; // no selected chain supplied
     // Additional exact FP16 writer candidate consumes at most one existing
     // pre-compose discovery event per segment; no semantic inference.
-    fc4native::PassTrace sceneLead;std::array<char,65> writer{};
+    auto sceneLeadStorage=std::make_unique<fc4native::PassTrace>();auto& sceneLead=*sceneLeadStorage;
+    std::array<char,65> writer{};
     std::memcpy(writer.data(),"d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c",65);
     if(!sceneLead.preComposeLead(writer.data()))return 50;
     sceneLead.capture(c,writer,200,false,true);
