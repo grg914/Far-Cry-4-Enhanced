@@ -320,6 +320,21 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
         return (!strict||(mip==0&&d.MipLevels==1))&&viewportColorExtent(d,mip,width,height);
     };
     if(!full(depth.Get(),0,true))return {};
+    D3D11_DEPTH_STENCIL_DESC ds{};ds.DepthEnable=TRUE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;ds.DepthFunc=D3D11_COMPARISON_LESS;
+    ComPtr<ID3D11DepthStencilState> state;UINT ref{};c->OMGetDepthStencilState(state.GetAddressOf(),&ref);
+    if(state)state->GetDesc(&ds);
+    // A sample can never pass if depth is unconditionally NEVER or
+    // both stencil faces unconditionally fail. Depth/color cannot be
+    // modified, but reachable stencil fail operations still matter.
+    // Predication, stream-output and OM UAVs were already excluded.
+    const bool noPassingSamples=(ds.DepthEnable&&ds.DepthFunc==D3D11_COMPARISON_NEVER)||
+        (ds.StencilEnable&&ds.FrontFace.StencilFunc==D3D11_COMPARISON_NEVER&&
+         ds.BackFace.StencilFunc==D3D11_COMPARISON_NEVER);
+    if(noPassingSamples){
+        if(stencilMayWrite(ds,dv.Flags))return {};
+        ViewportPassState noOutput{};noOutput.role=ViewportPassRole::nativeOverlay;
+        return noOutput; // preserve original draw, including query effects
+    }
     // A bound attachment is not necessarily writable. In particular a
     // masked MRT4 must not be mistaken for a motion producer. Preserve the
     // conservative format/extent checks for every actually bound target.
@@ -345,9 +360,6 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
         }
         if(writes)++result.colorCount;
     }
-    D3D11_DEPTH_STENCIL_DESC ds{};ds.DepthEnable=TRUE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;ds.DepthFunc=D3D11_COMPARISON_LESS;
-    ComPtr<ID3D11DepthStencilState> state;UINT ref{};c->OMGetDepthStencilState(state.GetAddressOf(),&ref);
-    if(state)state->GetDesc(&ds);
     result.depthWrites=ds.DepthEnable&&ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO&&!(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH);
     result.stencilWrites=stencilMayWrite(ds,dv.Flags);
     // A depth-tested draw with no writable color/depth/stencil has no
@@ -355,7 +367,6 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // Keep it native; do not reject the whole frame for an absent writer.
     if(!result.colorCount&&!result.depthWrites&&!result.stencilWrites){result.role=ViewportPassRole::nativeOverlay;return result;}
     if(!(outputs.sampleMask&1u))return {}; // do not infer coverage from a masked sample
-    if(ds.DepthEnable&&ds.DepthFunc==D3D11_COMPARISON_NEVER)return {};
     const bool depthTest=ds.DepthEnable&&ds.DepthFunc!=D3D11_COMPARISON_ALWAYS;
     if(result.depthWrites||depthTest){
         result.role=ViewportPassRole::scene;return result;

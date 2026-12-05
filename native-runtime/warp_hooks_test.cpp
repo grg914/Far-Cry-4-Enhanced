@@ -403,6 +403,42 @@ int main(){
     if(classified.role!=Role::scene||classified.motion.Get()!=expectedMotion.Get()||classified.lateColorOnly())return 91;
     ctx->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
     if(pass().role!=Role::ambiguous)return 92;
+    // An unconditional raster rejection cannot write color or depth.
+    // Even the currently incompatible motion blend is irrelevant, but
+    // reachable stencil writes must still fail closed.
+    auto neverDepth=noWrite;neverDepth.StencilEnable=FALSE;
+    neverDepth.DepthFunc=D3D11_COMPARISON_NEVER;neverDepth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;
+    ComPtr<ID3D11DepthStencilState> neverDepthState;
+    if(FAILED(device->CreateDepthStencilState(&neverDepth,neverDepthState.GetAddressOf())))return 195;
+    ctx->OMSetDepthStencilState(neverDepthState.Get(),0);
+    classified=pass();
+    if(classified.role!=Role::nativeOverlay||classified.depthWrites||classified.stencilWrites||classified.colorCount||classified.motion)return 196;
+    auto neverStencil=neverDepth;neverStencil.DepthFunc=D3D11_COMPARISON_ALWAYS;neverStencil.StencilEnable=TRUE;
+    neverStencil.FrontFace={D3D11_STENCIL_OP_KEEP,D3D11_STENCIL_OP_KEEP,D3D11_STENCIL_OP_KEEP,D3D11_COMPARISON_NEVER};
+    neverStencil.BackFace=neverStencil.FrontFace;
+    ComPtr<ID3D11DepthStencilState> neverStencilState;
+    if(FAILED(device->CreateDepthStencilState(&neverStencil,neverStencilState.GetAddressOf())))return 197;
+    ctx->OMSetDepthStencilState(neverStencilState.Get(),0);
+    if(pass().role!=Role::nativeOverlay||pass().motion||pass().depthWrites)return 198;
+    neverStencil.BackFace.StencilFailOp=D3D11_STENCIL_OP_REPLACE;
+    ComPtr<ID3D11DepthStencilState> neverStencilWriter;
+    if(FAILED(device->CreateDepthStencilState(&neverStencil,neverStencilWriter.GetAddressOf())))return 199;
+    ctx->OMSetDepthStencilState(neverStencilWriter.Get(),0);
+    if(pass().role!=Role::ambiguous)return 200;
+    neverDepth.StencilEnable=TRUE;neverDepth.FrontFace=neverDepth.BackFace=neverStencil.FrontFace;
+    neverDepth.FrontFace.StencilFunc=neverDepth.BackFace.StencilFunc=D3D11_COMPARISON_ALWAYS;
+    neverDepth.FrontFace.StencilDepthFailOp=D3D11_STENCIL_OP_REPLACE;
+    ComPtr<ID3D11DepthStencilState> neverDepthWriter;
+    if(FAILED(device->CreateDepthStencilState(&neverDepth,neverDepthWriter.GetAddressOf())))return 201;
+    ctx->OMSetDepthStencilState(neverDepthWriter.Get(),0);
+    if(pass().role!=Role::ambiguous)return 202;
+    // One NEVER face is insufficient, even with KEEP operations.
+    neverStencil.BackFace=neverStencil.FrontFace;neverStencil.BackFace.StencilFunc=D3D11_COMPARISON_ALWAYS;
+    ComPtr<ID3D11DepthStencilState> mixedStencilState;
+    if(FAILED(device->CreateDepthStencilState(&neverStencil,mixedStencilState.GetAddressOf())))return 203;
+    ctx->OMSetDepthStencilState(mixedStencilState.Get(),0);
+    if(pass().role!=Role::ambiguous)return 204;
+    ctx->OMSetDepthStencilState(testedState.Get(),0);
     // Both old and shared routes must use the same actual blend policy.
     auto sharedBlendDesc=blendDesc;sharedBlendDesc.IndependentBlendEnable=FALSE;
     sharedBlendDesc.RenderTarget[0].RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED|D3D11_COLOR_WRITE_ENABLE_GREEN;
