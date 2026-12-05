@@ -46,6 +46,12 @@ struct DuniaFrameEvidence {
 // unchanged depth planes and independent motion-matrix comparison required.
 // No promotion of host verification flags.
 bool deriveDuniaNativeCamera(const std::array<float,232>&,CameraTransforms&,DuniaFrameEvidence&,DuniaTemporalRaw&) noexcept;
+// Build the exact candidate CPU upload for audited column-major VS b0 and
+// object-motion PS b0 shared layout. Original source must be unjittered.
+// Keeps baseline projection/inverse, previous transforms and all other bytes.
+// Does not attest shader coverage, source freshness or actual GPU use.
+bool prepareDuniaRasterJitter(const std::array<float,232>&,uint32_t width,uint32_t height,
+    sl::float2 jitter,std::array<float,232>&) noexcept;
 enum class TemporalAssembly { ready, missingEvidence, frameMismatch, geometryMismatch, invalidCamera, invalidMotionDepth, invalidTemporal };
 // Transactional, explicit perspective/2D-motion path. No inferred conventions,
 // GPU work, resource binding or activation. Out is unchanged on every rejection.

@@ -1,4 +1,5 @@
 #include "d3d11_frame.hpp"
+#include "dunia_jitter_draw.hpp"
 #include <d3dcompiler.h>
 #include <cassert>
 #include <cstring>
@@ -53,9 +54,92 @@ static void checkPixel(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* t
     UINT16 pixel[4]{};std::memcpy(pixel,mapped.pData,sizeof(pixel));c->Unmap(staging.Get(),0);
     assert(pixel[0]==red&&pixel[1]==0&&pixel[2]==0&&pixel[3]==0x3c00);
 }
+static void checkRasterJitter(ID3D11Device* d,ID3D11DeviceContext* c){
+    // Synthetic geometry with exact audited matrix/offset storage. A true
+    // raster edge starts at x=32.25 and shifts to x=32.625. Pixel x=32
+    // is covered before and uncovered after the +.375 pixel shift.
+    constexpr UINT w=64,h=36;
+    sl::float4x4 id{},projection{},inverse{};
+    id[0]={1,0,0,0};id[1]={0,1,0,0};id[2]={0,0,1,0};id[3]={0,0,0,1};
+    projection[0]={1,0,0,0};projection[1]={float(w)/h,0,0,0};
+    projection[1]={0,float(w)/h,0,0};
+    projection[2]={0,0,.1f/7999.9f,-1};projection[3]={0,0,.1f*8000.f/7999.9f,0};
+    assert(invertMatrix(projection,inverse));
+    std::array<float,240> words{}; // full 960-byte allocation; retain tail
+    auto put=[&](unsigned offset,const sl::float4x4& m){
+        for(unsigned i=0;i<4;++i){const auto q=m[i];words[offset/4+i]=q.x;words[offset/4+4+i]=q.y;words[offset/4+8+i]=q.z;words[offset/4+12+i]=q.w;}
+    };
+    put(352,inverse);put(416,id);put(480,projection);put(560,id);put(704,projection);put(768,projection);
+    words[208]=w;words[209]=h;words[210]=1.f/w;words[211]=1.f/h;words[239]=7.f;
+    D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(words);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    D3D11_SUBRESOURCE_DATA init{words.data(),0,0};ComPtr<ID3D11Buffer> cb;
+    assert(SUCCEEDED(d->CreateBuffer(&bd,&init,cb.GetAddressOf())));
+    const char* shader=R"(
+cbuffer Camera : register(b0) {
+    column_major float4x4 ViewRotProjection:packoffset(c44);
+    float2 Offset:packoffset(c53);
+    float Tail:packoffset(c59.w);
+};
+float4 vs(uint i:SV_VertexID):SV_Position {
+    float x=i==2?1.0:0.0078125;
+    float y=i==0?-1.0:1.0;
+    return mul(float4(x,y*(36.0/64.0),-1,1),ViewRotProjection);
+}
+float4 ps(float4 p:SV_Position):SV_Target {
+    return float4(1.0,Offset.x, p.x-Offset.x,Tail);
+}
+)";
+    ComPtr<ID3DBlob> vcode,pcode;ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
+    assert(SUCCEEDED(D3DCompile(shader,std::strlen(shader),nullptr,nullptr,nullptr,"vs","vs_5_0",0,0,vcode.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(D3DCompile(shader,std::strlen(shader),nullptr,nullptr,nullptr,"ps","ps_5_0",0,0,pcode.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(d->CreateVertexShader(vcode->GetBufferPointer(),vcode->GetBufferSize(),nullptr,vs.GetAddressOf())));
+    assert(SUCCEEDED(d->CreatePixelShader(pcode->GetBufferPointer(),pcode->GetBufferSize(),nullptr,ps.GetAddressOf())));
+    D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;td.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> target,read,depth;ComPtr<ID3D11RenderTargetView> rtv;ComPtr<ID3D11DepthStencilView> dsv;
+    assert(SUCCEEDED(d->CreateTexture2D(&td,nullptr,target.GetAddressOf())));
+    assert(SUCCEEDED(d->CreateRenderTargetView(target.Get(),nullptr,rtv.GetAddressOf())));
+    td.Usage=D3D11_USAGE_STAGING;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;td.BindFlags=0;
+    assert(SUCCEEDED(d->CreateTexture2D(&td,nullptr,read.GetAddressOf())));
+    td.Usage=D3D11_USAGE_DEFAULT;td.CPUAccessFlags=0;td.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT;td.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+    assert(SUCCEEDED(d->CreateTexture2D(&td,nullptr,depth.GetAddressOf())));
+    assert(SUCCEEDED(d->CreateDepthStencilView(depth.Get(),nullptr,dsv.GetAddressOf())));
+    D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;
+    ComPtr<ID3D11RasterizerState> raster;assert(SUCCEEDED(d->CreateRasterizerState(&rd,raster.GetAddressOf())));
+    D3D11_DEPTH_STENCIL_DESC dd{};dd.DepthEnable=FALSE;dd.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;dd.DepthFunc=D3D11_COMPARISON_ALWAYS;
+    ComPtr<ID3D11DepthStencilState> depthState;assert(SUCCEEDED(d->CreateDepthStencilState(&dd,depthState.GetAddressOf())));
+    c->ClearState();D3D11_VIEWPORT vp{0,0,float(w),float(h),0,1};
+    c->RSSetViewports(1,&vp);c->RSSetState(raster.Get());c->OMSetDepthStencilState(depthState.Get(),0);
+    auto* out=rtv.Get();c->OMSetRenderTargets(1,&out,dsv.Get());
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    c->VSSetShader(vs.Get(),nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);
+    auto* original=cb.Get();c->VSSetConstantBuffers(0,1,&original);c->PSSetConstantBuffers(0,1,&original);
+    auto clear=[&](){const float zero[4]{};c->ClearRenderTargetView(rtv.Get(),zero);};
+    auto pixels=[&](bool jittered){
+        c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE m{};
+        assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)));
+        const auto* row=reinterpret_cast<const float*>(static_cast<const unsigned char*>(m.pData)+4*m.RowPitch);
+        assert(row[32*4]==(jittered?0.f:1.f));
+        assert(row[33*4]==1.f&&row[33*4+1]==(jittered?.375f:0.f)&&row[33*4+3]==7.f);
+        assert(std::abs(row[33*4+2]-(33.5f-(jittered?.375f:0.f)))<.0001f);
+        c->Unmap(read.Get(),0);
+    };
+    clear();c->Draw(3,0);pixels(false);
+    DuniaJitterDraw jitter;assert(jitter.initialize(c,sizeof(words))==S_OK);
+    assert(jitter.prepare(cb.Get(),words.data(),sizeof(words),vs.Get(),ps.Get(),dsv.Get(),w,h,1,{.375f,0},true)==S_OK);
+    auto draw=[](void* p) noexcept {static_cast<ID3D11DeviceContext*>(p)->Draw(3,0);};
+    assert(jitter.draw(2,draw,c)==E_INVALIDARG);
+    clear();assert(jitter.draw(1,draw,c)==S_OK);pixels(true);
+    ComPtr<ID3D11Buffer> a,b;c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+    clear();c->Draw(3,0);pixels(false);
+    jitter.invalidate();assert(jitter.draw(1,draw,c)==E_INVALIDARG);
+    c->ClearState();
+}
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())));
+    checkRasterJitter(d.Get(),c.Get());
     LocalMemoryBudget budget{1,2,3,4};
     assert(queryLocalMemoryBudget(nullptr,budget)==E_INVALIDARG&&!budget.budget&&!budget.usage&&!budget.reservation&&!budget.availableForReservation);
     const auto budgetResult=queryLocalMemoryBudget(d.Get(),budget);

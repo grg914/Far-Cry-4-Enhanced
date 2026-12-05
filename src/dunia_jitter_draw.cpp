@@ -1,0 +1,71 @@
+#include "dunia_jitter_draw.hpp"
+#ifdef _WIN32
+#include <cstring>
+namespace fc4 {
+HRESULT DuniaJitterDraw::initialize(ID3D11DeviceContext* c,UINT bytes) noexcept {
+    if(context_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||bytes<928||bytes>65536||bytes%16)return E_INVALIDARG;
+    ComPtr<ID3D11DeviceContext1> c1;if(FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf()))))return E_NOTIMPL;
+    ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
+    if(!d||d->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return E_NOTIMPL;
+    D3D11_BUFFER_DESC bd{};bd.ByteWidth=bytes;bd.Usage=D3D11_USAGE_DYNAMIC;
+    bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;bd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    auto hr=d->CreateBuffer(&bd,nullptr,scratch_.GetAddressOf());if(FAILED(hr))return hr;
+    context_=c1;owner_=GetCurrentThreadId();bytes_=bytes;return S_OK;
+}
+void DuniaJitterDraw::invalidate() noexcept {
+    if(owner_!=GetCurrentThreadId())return;
+    ready_=false;source_.Reset();vertex_.Reset();pixel_.Reset();depth_.Reset();
+}
+HRESULT DuniaJitterDraw::prepare(ID3D11Buffer* source,const float* words,UINT bytes,
+    ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,
+    UINT w,UINT h,UINT64 epoch,sl::float2 jitter,bool verified) noexcept {
+    if(!context_||owner_!=GetCurrentThreadId())return E_INVALIDARG;
+    invalidate();
+    if(!verified||!source||!words||!vs||!ps||!depth||bytes!=bytes_||!epoch||epoch<=epoch_||
+       source==scratch_.Get())return E_INVALIDARG;
+    D3D11_BUFFER_DESC bd{};source->GetDesc(&bd);
+    ComPtr<ID3D11Device> sourceDevice,device;source->GetDevice(sourceDevice.GetAddressOf());context_->GetDevice(device.GetAddressOf());
+    if(sourceDevice.Get()!=device.Get()||bd.ByteWidth!=bytes_||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||bd.MiscFlags)return E_INVALIDARG;
+    D3D11_DEPTH_STENCIL_VIEW_DESC dd{};depth->GetDesc(&dd);
+    ComPtr<ID3D11Resource> r;depth->GetResource(r.GetAddressOf());ComPtr<ID3D11Texture2D> tex;
+    if(dd.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||dd.Texture2D.MipSlice||
+       dd.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||!r||FAILED(r.As(&tex)))return E_INVALIDARG;
+    D3D11_TEXTURE2D_DESC td{};tex->GetDesc(&td);
+    if(td.Width!=w||td.Height!=h||td.MipLevels!=1||td.ArraySize!=1||td.SampleDesc.Count!=1||td.SampleDesc.Quality)return E_INVALIDARG;
+    std::array<float,232> original{},patched{};
+    std::memcpy(original.data(),words,sizeof(original));
+    if(!prepareDuniaRasterJitter(original,w,h,jitter,patched))return E_INVALIDARG;
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    const auto hr=context_->Map(scratch_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped);
+    if(hr!=S_OK)return hr;
+    if(!mapped.pData){context_->Unmap(scratch_.Get(),0);return E_FAIL;}
+    std::memcpy(mapped.pData,words,bytes_);
+    std::memcpy(mapped.pData,patched.data(),sizeof(patched));
+    context_->Unmap(scratch_.Get(),0);
+    source_=source;vertex_=vs;pixel_=ps;depth_=depth;width_=w;height_=h;epoch_=epoch;ready_=true;
+    return S_OK;
+}
+HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user) noexcept {
+    if(!ready_||owner_!=GetCurrentThreadId()||epoch!=epoch_||!submit)return E_INVALIDARG;
+    auto* c=context_.Get();
+    ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
+    c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+    ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
+    ComPtr<ID3D11Predicate> pred;BOOL predValue{};c->GetPredication(pred.GetAddressOf(),&predValue);
+    if(vs.Get()!=vertex_.Get()||ps.Get()!=pixel_.Get()||depth.Get()!=depth_.Get()||hs||ds||gs||pred)return E_INVALIDARG;
+    UINT n=0;c->RSGetViewports(&n,nullptr);if(n!=1)return E_INVALIDARG;
+    D3D11_VIEWPORT vp{};c->RSGetViewports(&n,&vp);
+    if(n!=1||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=width_||vp.Height!=height_||vp.MinDepth!=0||vp.MaxDepth!=1)return E_INVALIDARG;
+    ComPtr<ID3D11Buffer> vb,pb;UINT vf{},vc{},pf{},pc{};
+    c->VSGetConstantBuffers1(0,1,vb.GetAddressOf(),&vf,&vc);c->PSGetConstantBuffers1(0,1,pb.GetAddressOf(),&pf,&pc);
+    if(vb.Get()!=source_.Get()||pb.Get()!=source_.Get()||vf||pf||vc<bytes_/16||pc<bytes_/16)return E_INVALIDARG;
+    auto* scratch=scratch_.Get();c->VSSetConstantBuffers(0,1,&scratch);c->PSSetConstantBuffers(0,1,&scratch);
+    submit(user);
+    auto* original=source_.Get();
+    c->VSSetConstantBuffers1(0,1,&original,&vf,&vc);c->PSSetConstantBuffers1(0,1,&original,&pf,&pc);
+    return S_OK;
+}
+}
+#endif

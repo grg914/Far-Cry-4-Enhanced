@@ -174,6 +174,41 @@ bool deriveDuniaNativeCamera(const std::array<float,232>& words,CameraTransforms
     auto t=raw;t.sceneSize={words[208],words[209],0,0};
     camera=proposed;evidence=e;raw=t;return true;
 }
+bool prepareDuniaRasterJitter(const std::array<float,232>& source,uint32_t w,uint32_t h,
+    sl::float2 jitter,std::array<float,232>& out) noexcept {
+    DuniaFrameEvidence evidence{};evidence.nativeResolution=true;
+    evidence.renderWidth=evidence.outputWidth=w;evidence.renderHeight=evidence.outputHeight=h;
+    CameraTransforms camera{};DuniaTemporalRaw raw{};
+    if(!deriveDuniaNativeCamera(source,camera,evidence,raw))return false;
+    sl::float2 baseline{};
+    if(!measureProjectionJitter(camera.viewToClip,evidence.rasterProjection,w,h,baseline)||
+       std::abs(baseline.x)>.001f||std::abs(baseline.y)>.001f)return false;
+    // Object branch subtracts the pixel offset from SV_Position before
+    // multiplying reciprocal viewport extent. Require centered native
+    // offsets and previous clip matrix, otherwise avoid double correction.
+    if(!close(source[210],1./w,1e-7)||!close(source[211],1./h,1e-7)||
+       !close(source[212],0,.001)||!close(source[213],0,.001))return false;
+    double norm=0,x=0,y=0;
+    for(unsigned i=0;i<3;++i){
+        const double a=source[192+i],b=source[196+i],q=source[204+i];
+        norm+=q*q;x+=a*q;y+=b*q;
+    }
+    if(!close(norm,1,1e-4)||std::abs(x/norm*w*.5)>.001||std::abs(y/norm*h*.5)>.001)return false;
+    sl::float4x4 combined{},shifted{};
+    for(unsigned i=0;i<4;++i)combined[i]={source[176+i],source[180+i],source[184+i],source[188+i]};
+    if(!applyCombinedProjectionJitter(combined,w,h,jitter,shifted))return false;
+    auto proposed=source;
+    for(unsigned i=0;i<4;++i){proposed[176+i]=shifted[i].x;proposed[180+i]=shifted[i].y;}
+    proposed[212]+=jitter.x;proposed[213]+=jitter.y;
+    // Re-decode exactly the bytes to be uploaded. Match the applied offset,
+    // and leave proof flags for the actual draw/coverage owner.
+    auto check=evidence;CameraTransforms decoded{};DuniaTemporalRaw unused{};sl::float2 measured{};
+    if(!deriveDuniaNativeCamera(proposed,decoded,check,unused)||
+       !measureProjectionJitter(decoded.viewToClip,check.rasterProjection,w,h,measured)||
+       std::abs(measured.x-(baseline.x+jitter.x))>.001f||
+       std::abs(measured.y-(baseline.y+jitter.y))>.001f)return false;
+    out=proposed;return true;
+}
 TemporalAssembly assembleDuniaFrameConstants(const DuniaTemporalRaw& raw,const DuniaConvention& c,const CameraTransforms& camera,
     const DuniaFrameEvidence& e,sl::Constants& out) noexcept {
     using A=TemporalAssembly;
