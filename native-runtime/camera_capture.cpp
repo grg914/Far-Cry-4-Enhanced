@@ -104,11 +104,68 @@ void CameraCapture::registerShader(ID3D11VertexShader* shader,CameraLayout layou
     }
     ++registryDropped_;
 }
-HRESULT CameraCapture::arm(UINT width,UINT height,bool nativeExtent,UINT sampleStride) noexcept {
+HRESULT CameraCapture::arm(UINT width,UINT height,bool nativeExtent,UINT sampleStride,bool compareUploads) noexcept {
     if(everArmed_)return E_UNEXPECTED;
     if(!sampleStride||sampleStride>120||(!nativeExtent&&sampleStride!=1)||(width==0)!=(height==0)||width>16384||height>16384||(nativeExtent&&(!width||width<64||height<64)))return E_INVALIDARG;
     expectedWidth_=width;expectedHeight_=height;nativeExtent_=nativeExtent;sampleStride_=sampleStride;nextSampleInterval_=1;
-    armed_=everArmed_=true;interval_=1;return S_OK;
+    compareUploads_=compareUploads;armed_=everArmed_=true;interval_=1;return S_OK;
+}
+void CameraCapture::watchUpload(ID3D11Buffer* buffer,const D3D11_BUFFER_DESC& desc,UINT first,Sample& sample) noexcept {
+    if(!compareUploads_||sample.row.layoutKind!=1||sample.row.bufferBytes<928||
+       desc.Usage!=D3D11_USAGE_DYNAMIC||desc.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||
+       desc.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||desc.MiscFlags)return;
+    std::lock_guard<std::mutex> lock(uploadMutex_);
+    UploadWatch* empty=nullptr;
+    for(auto& w:uploadWatches_){
+        if(!w.buffer){if(!empty)empty=&w;continue;}
+        if(w.buffer.Get()!=buffer)continue;
+        if(w.snapshot.offset!=UINT64(first)*16||w.bytes!=desc.ByteWidth){
+            w.snapshot.Invalidate();w.snapshot.offset=UINT64(first)*16;w.bytes=desc.ByteWidth;
+        }else if(w.snapshot.Fresh(interval_,GetCurrentThreadId())){
+            std::memcpy(sample.uploadBytes.data(),w.snapshot.rows.data(),sample.uploadBytes.size());
+            sample.uploadComparison=1;
+        }
+        return;
+    }
+    if(empty){empty->buffer=buffer;empty->bytes=desc.ByteWidth;empty->snapshot.offset=UINT64(first)*16;watchingUploads_=true;}
+}
+void CameraCapture::uploadMap(ID3D11Resource* resource,UINT sub,D3D11_MAP type,const D3D11_MAPPED_SUBRESOURCE* data,bool owner) noexcept {
+    if(!watchingUploads_.load()||!resource||sub)return;
+    std::lock_guard<std::mutex> lock(uploadMutex_);
+    for(auto& w:uploadWatches_)if(w.buffer&&static_cast<ID3D11Resource*>(w.buffer.Get())==resource){
+        if(uploadMaps_<1000000)++uploadMaps_;
+        if(!owner||!armed_||interval_<nextSampleInterval_||count_>=samples_.size()||
+           inInterval_>=2||type!=D3D11_MAP_WRITE_DISCARD||!data||!data->pData){
+            w.snapshot.Invalidate();if(uploadRejected_<1000000)++uploadRejected_;return;
+        }
+        // Diagnostic only: compare the exact 928-byte reflected range with
+        // the existing GPU readback. Do not assume every byte was initialized.
+        w.snapshot.Begin(data->pData,0,w.bytes,w.bytes,true,GetCurrentThreadId(),interval_,true);
+        return;
+    }
+}
+void CameraCapture::uploadBeforeUnmap(ID3D11Resource* resource,UINT sub,bool owner) noexcept {
+    if(!watchingUploads_.load()||!resource||sub)return;
+    std::lock_guard<std::mutex> lock(uploadMutex_);
+    for(auto& w:uploadWatches_)if(w.buffer&&static_cast<ID3D11Resource*>(w.buffer.Get())==resource){
+        if(!owner||!armed_){w.snapshot.Invalidate();return;}
+        if(w.snapshot.End(GetCurrentThreadId(),interval_)&&uploadCopies_<1000000)++uploadCopies_;
+        return;
+    }
+}
+void CameraCapture::uploadAfterUnmap(ID3D11Resource* resource,UINT sub,bool owner) noexcept {
+    if(!watchingUploads_.load()||!resource||sub)return;
+    std::lock_guard<std::mutex> lock(uploadMutex_);
+    for(auto& w:uploadWatches_)if(w.buffer&&static_cast<ID3D11Resource*>(w.buffer.Get())==resource){
+        if(!owner||!armed_){w.snapshot.Invalidate();return;}
+        if(w.snapshot.Publish(GetCurrentThreadId(),interval_)&&uploadPublished_<1000000)++uploadPublished_;
+        return;
+    }
+}
+void CameraCapture::clearUploads() noexcept {
+    watchingUploads_=false;
+    std::lock_guard<std::mutex> lock(uploadMutex_);
+    for(auto& w:uploadWatches_)w={};
 }
 void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     if(!armed_||count_>=samples_.size()||inInterval_>=2||interval_<nextSampleInterval_||inspected_>=100000)return;
@@ -221,6 +278,7 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     row.fullLayout=layout.fullLayout?1u:0u;row.fullUsedMask=layout.fullUsedMask;row.fullPresentMask=layout.fullPresentMask;
     if(depthIdentity){sample.depthTarget=depthIdentity;row.depthWidth=depthDesc.Width;row.depthHeight=depthDesc.Height;row.depthFormat=depthDesc.Format;row.depthSamples=depthDesc.SampleDesc.Count;}
     row.bufferBytes=desc.ByteWidth;row.firstConstant=first;row.constantCount=range;row.state=FC4ConstantsFailed;
+    watchUpload(cb.Get(),desc,first,sample);
     std::memcpy(row.extraOffset,layout.extraOffset,sizeof(row.extraOffset));
     std::memcpy(row.extraStorage,layout.extraStorage,sizeof(row.extraStorage));
     row.viewport[0]=vp.TopLeftX;row.viewport[1]=vp.TopLeftY;row.viewport[2]=vp.Width;row.viewport[3]=vp.Height;
@@ -276,6 +334,10 @@ void CameraCapture::poll() noexcept {
                     cursor+=f.words;
                 }
             }
+            if(s.uploadComparison==1){
+                s.uploadComparison=std::memcmp(s.uploadBytes.data(),static_cast<const unsigned char*>(map.pData)+size_t(s.row.firstConstant)*16,s.uploadBytes.size())?3u:2u;
+                s.uploadBytes.fill(0);
+            }
             context_->Unmap(s.staging.Get(),0);s.row.state=FC4ConstantsReady;
         }
         s.staging.Reset();s.event.Reset();
@@ -305,11 +367,15 @@ void CameraCapture::invalidateLinks() noexcept {
     for(auto& s:samples_){s.target.Reset();s.depthTarget.Reset();}
 }
 void CameraCapture::pause() noexcept {
-    armed_=false;invalidateLinks();
+    armed_=false;invalidateLinks();clearUploads();
 }
 void CameraCapture::present() noexcept {
     poll();invalidateLinks();
-    if(armed_){++interval_;inInterval_=0;}
+    if(armed_){
+        std::lock_guard<std::mutex> lock(uploadMutex_);
+        ++interval_;inInterval_=0;
+        for(auto& w:uploadWatches_)w.snapshot.Invalidate();
+    }
 }
 bool CameraCapture::read(UINT i,FC4CameraSample& out) const noexcept {
     if(i>=count_)return false;out=samples_[i].row;return true;
@@ -361,11 +427,20 @@ std::string CameraCapture::diagnosticStats(){
         stats+="],\"failure\":"+std::to_string(static_cast<unsigned>(d.failure))+
             ",\"reflected_major\":"+std::to_string(d.reflectedMajor)+",\"reflected_minor\":"+std::to_string(d.reflectedMinor)+",\"header_class\":"+std::to_string(d.headerClass)+"}";
     }
-    return stats+"]}";
+    stats+="],\"upload_comparison\":{\"enabled\":"+std::string(compareUploads_?"true":"false");
+    {
+        std::lock_guard<std::mutex> uploads(uploadMutex_);
+        stats+=",\"maps\":"+std::to_string(uploadMaps_)+",\"copies\":"+std::to_string(uploadCopies_)+",\"published\":"+std::to_string(uploadPublished_)+",\"rejected\":"+std::to_string(uploadRejected_);
+    }
+    stats+=",\"samples\":[";
+    for(UINT i=0;i<count_;++i){if(i)stats+=',';const auto& s=samples_[i];
+        stats+="{\"command_ordinal\":"+std::to_string(s.row.commandOrdinal)+",\"state\":"+std::to_string(s.uploadComparison)+"}";}
+    return stats+"],\"write_coverage_verified\":false,\"activation_allowed\":false}}";
 }
 void CameraCapture::reset() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
     for(auto& e:registry_)e={};for(auto& s:samples_)s={};
+    clearUploads();compareUploads_=false;uploadMaps_=uploadCopies_=uploadPublished_=uploadRejected_=0;
     context_.Reset();expectedWidth_=expectedHeight_=depthRejected_=0;
     nativeViewportNoMatch_=nativeViewportMixed_=nativeViewportDuplicate_=0;registered_=registryDropped_=matched_=viewportRejected_=bufferRejected_=0;count_=inspected_=interval_=inInterval_=0;armed_=everArmed_=nativeExtent_=false;sampleStride_=nextSampleInterval_=1;
 }

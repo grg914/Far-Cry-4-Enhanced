@@ -7,6 +7,8 @@
 #include <array>
 #include <mutex>
 #include <string>
+#include <atomic>
+#include "../third_party/fc5-dlss/upload_snapshot.h"
 namespace fc4native {
 struct CameraLayout {
     UINT slot{},offset{},storage{},bytes{};
@@ -23,11 +25,26 @@ class CameraCapture {
     struct Sample {
         FC4CameraSample row{};
         PositionDependencies positionDependencies{};
+        std::array<unsigned char,928> uploadBytes{};
+        UINT uploadComparison{}; // 0 absent, 1 candidate, 2 equal, 3 different
         Microsoft::WRL::ComPtr<ID3D11Buffer> staging;
         Microsoft::WRL::ComPtr<ID3D11Query> event;
         Microsoft::WRL::ComPtr<IUnknown> target,depthTarget; // only until Present/pause
     };
     std::mutex mutex_;
+    // Diagnostic comparison only. Keep a bounded set of exact reflected CBs.
+    struct UploadWatch {
+        Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
+        FC5::UploadSnapshot<928> snapshot;
+        UINT bytes{};
+    };
+    std::mutex uploadMutex_;
+    std::array<UploadWatch,4> uploadWatches_{};
+    std::atomic<bool> watchingUploads_{false};
+    bool compareUploads_{};
+    UINT uploadMaps_{},uploadCopies_{},uploadPublished_{},uploadRejected_{};
+    void watchUpload(ID3D11Buffer*,const D3D11_BUFFER_DESC&,UINT first,Sample&) noexcept;
+    void clearUploads() noexcept;
     std::array<Entry,1024> registry_{};
     std::array<Sample,8> samples_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
@@ -38,7 +55,12 @@ class CameraCapture {
     bool armed_{},everArmed_{},nativeExtent_{};
 public:
     void registerShader(ID3D11VertexShader*,CameraLayout,const Digest&) noexcept;
-    HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0,bool nativeExtent=false,UINT sampleStride=1) noexcept;
+    HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0,bool nativeExtent=false,UINT sampleStride=1,bool compareUploads=false) noexcept;
+    // Map/Unmap callbacks must bracket the original API calls; non-owner
+    // access invalidates a matching watch. Nothing uses this data for rendering.
+    void uploadMap(ID3D11Resource*,UINT,D3D11_MAP,const D3D11_MAPPED_SUBRESOURCE*,bool owner) noexcept;
+    void uploadBeforeUnmap(ID3D11Resource*,UINT,bool owner) noexcept;
+    void uploadAfterUnmap(ID3D11Resource*,UINT,bool owner) noexcept;
     void observe(ID3D11DeviceContext*,UINT64) noexcept;
     void present() noexcept;
     void invalidateLinks() noexcept;

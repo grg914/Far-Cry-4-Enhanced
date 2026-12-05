@@ -474,6 +474,7 @@ def integration_coverage(result):
         "geometry_sampler_bindings":bool((surface.get("geometry_sampling_lead") or {}).get("samplers")),
         "geometry_texture_bindings":bool((surface.get("geometry_sampling_lead") or {}).get("textures")),
         "camera_samples":any(s.get("state")==3 for s in camera.get("samples",[])),
+        "camera_upload_byte_comparison":((a.get("camera_upload_comparison") or {}).get("matched",0)+(a.get("camera_upload_comparison") or {}).get("different",0))>0,
         "position_dependencies":any(s.get("available") is True for s in positions.get("samples",[])),
         "motion_matrix":matrix.get("state")==3 and matrix.get("command_ordinal")==((surface.get("ordinals") or [0,0])[1]),
         "moving_camera_numeric_lead":(repro.get("incoming_branch_summary") or {}).get("camera",{}).get("nontrivial_motion_candidate") is True,

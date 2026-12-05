@@ -14,6 +14,26 @@ def report():
                         "backbuffer": desc(192, 108)}]}
 
 class TestReport(unittest.TestCase):
+    def test_camera_upload_comparison_scope(self):
+        import json,tempfile
+        from pathlib import Path
+        from analyze_runtime_report import analyze_camera_uploads
+        raw={"enabled":True,"maps":2,"copies":1,"published":1,"rejected":1,
+             "samples":[{"command_ordinal":7,"state":2}],"write_coverage_verified":False,"activation_allowed":False}
+        camera={"samples":[{"command_ordinal":7,"state":3,"layout_kind":1}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"active.json"
+            def write():path.write_text(json.dumps({"camera_stats":{"upload_comparison":raw}}))
+            write();out=analyze_camera_uploads(path,camera)
+            self.assertEqual(out["matched"],1)
+            self.assertFalse(out["fast_path_verified"])
+            raw["samples"][0]["state"]=3;write()
+            self.assertEqual(analyze_camera_uploads(path,camera)["different"],1)
+            raw["samples"][0]["command_ordinal"]=8;write()
+            with self.assertRaises(ValueError):analyze_camera_uploads(path,camera)
+            raw["samples"][0]["command_ordinal"]=7;raw["activation_allowed"]=True;write()
+            with self.assertRaises(ValueError):analyze_camera_uploads(path,camera)
+
     def test_decode(self):
         x = analyze(report(), {SHA})
         self.assertEqual(x["frames"][0]["geometry"], "smaller_candidate")

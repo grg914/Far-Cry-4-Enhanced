@@ -1262,6 +1262,35 @@ def analyze_position_dependencies(path,camera):
                       "actual_raster_projection_verified":False,"jitter_verified":False})
     return {"samples":result,"activation_allowed":False}
 
+def analyze_camera_uploads(path,camera):
+    """Compare observed bytes only; never attest complete write coverage."""
+    if not path.is_file():return None
+    if path.stat().st_size>2_000_000:raise ValueError("active inventory too large")
+    stats=json.loads(path.read_text(encoding="utf-8")).get("camera_stats")
+    if not isinstance(stats,dict) or "upload_comparison" not in stats:return None
+    raw=stats["upload_comparison"]
+    keys={"enabled","maps","copies","published","rejected","samples","write_coverage_verified","activation_allowed"}
+    if (not isinstance(raw,dict) or set(raw)!=keys or type(raw["enabled"]) is not bool or
+        raw["write_coverage_verified"] is not False or raw["activation_allowed"] is not False or
+        any(type(raw[k]) is not int or not 0<=raw[k]<=1000000 for k in ("maps","copies","published","rejected")) or
+        not raw["published"]<=raw["copies"]<=raw["maps"] or raw["rejected"]>raw["maps"]):
+        raise ValueError("invalid camera upload counters")
+    entries=raw["samples"];rows=camera["samples"] if camera else []
+    if not isinstance(entries,list) or len(entries)>8 or len(entries)!=len(rows):
+        raise ValueError("camera upload/sample mismatch")
+    for e,row in zip(entries,rows):
+        if (not isinstance(e,dict) or set(e)!={"command_ordinal","state"} or
+            type(e["command_ordinal"]) is not int or e["command_ordinal"]!=row["command_ordinal"] or
+            type(e["state"]) is not int or not 0<=e["state"]<=3 or
+            (e["state"] and (not raw["enabled"] or row.get("layout_kind")!=1 or not raw["published"])) or
+            (e["state"]>=2 and row.get("state")!=3)):
+            raise ValueError("invalid camera upload record")
+    if not raw["enabled"] and any(raw[k] for k in ("maps","copies","published","rejected")):
+        raise ValueError("disabled upload comparison has counters")
+    return {**raw,"matched":sum(e["state"]==2 for e in entries),
+            "different":sum(e["state"]==3 for e in entries),
+            "scope":"same_draw_observed_928_byte_comparison_only","fast_path_verified":False}
+
 def summarize_present_intervals(raw):
     """CPU-side successful Present return intervals, not GPU or displayed frames."""
     if raw is None:return None
@@ -1303,6 +1332,7 @@ def analyze_files(report_path, registry_folder):
     from analyze_camera_samples import analyze_camera_inventory
     result["camera_inventory"]=analyze_camera_inventory(report_path.with_name(report_path.name+".camera.csv"),result)
     result["position_dependencies"]=analyze_position_dependencies(report_path.with_name(report_path.name+".active.json"),result["camera_inventory"])
+    result["camera_upload_comparison"]=analyze_camera_uploads(report_path.with_name(report_path.name+".active.json"),result["camera_inventory"])
     active=report_path.with_name(report_path.name+".active.json")
     startup=report_path.with_name(report_path.name+".startup.csv")
     startup_rows=None

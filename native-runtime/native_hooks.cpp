@@ -48,6 +48,12 @@ using CreateVertex = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE
 CreateVertex origVertex{};
 using Resolve = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,UINT,ID3D11Resource*,UINT,DXGI_FORMAT);
 Resolve origResolve{};
+using MapFn=HRESULT (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,UINT,D3D11_MAP,UINT,D3D11_MAPPED_SUBRESOURCE*);
+using UnmapFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,UINT);
+MapFn origMap{};UnmapFn origUnmap{};
+bool uploadCompareEnabled{};
+thread_local unsigned uploadNesting=0;
+struct UploadScope {bool outer{uploadNesting++==0};~UploadScope(){--uploadNesting;}};
 constexpr unsigned baseHookCount=9;
 // Some driver implementations may forward one draw method to another.
 // Observe the outer submission only, including across hook entry points.
@@ -83,7 +89,7 @@ bool captureThread() noexcept {
 IDXGISwapChain* captureChain() noexcept {
     return discoverRender.load()?selectedChain.load():publishedChain.load();
 }
-std::array<void*,baseHookCount+3> targets{}; unsigned installed{};
+std::array<void*,baseHookCount+5> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
@@ -852,6 +858,25 @@ bool spatialDraw(ID3D11DeviceContext* c,UINT n) noexcept {
     if(FAILED(hr))note(28,"spatial_preview_failed",hr);
     return false;
 }
+// FC5 Map/Unmap bracketing adapted to the existing single MinHook owner.
+// Never install another MinHook instance; always forward the original call.
+bool uploadOwner(ID3D11DeviceContext* c) noexcept {
+    return c==context.Get()&&captureThread()&&!contextConflict.load();
+}
+HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT sub,D3D11_MAP type,UINT flags,D3D11_MAPPED_SUBRESOURCE* mapped) noexcept {
+    UploadScope scope;
+    const auto hr=origMap(c,r,sub,type,flags,mapped);
+    if(scope.outer&&active.load()&&SUCCEEDED(hr))
+        cameraCapture.uploadMap(r,sub,type,mapped,uploadOwner(c));
+    return hr;
+}
+void STDMETHODCALLTYPE hookUnmap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT sub) noexcept {
+    UploadScope scope;
+    const bool observe=scope.outer&&active.load();
+    if(observe)cameraCapture.uploadBeforeUnmap(r,sub,uploadOwner(c));
+    origUnmap(c,r,sub);
+    if(observe)cameraCapture.uploadAfterUnmap(r,sub,uploadOwner(c));
+}
 void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT ds,ID3D11Resource* src,UINT ss,DXGI_FORMAT fmt) noexcept {
     if(!overlayInternal&&publicationTraceOnly&&onOwner(c)&&observationEnabled)
         passTrace.resolve(dst,ds,src,ss,fmt,++commandOrdinal,captureChain());
@@ -1131,6 +1156,14 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         targets[installed]=cv[57];
         if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookResolve),reinterpret_cast<void**>(&origResolve))!=MH_OK){cleanup();return FALSE;}
         ++installed;
+    }
+    wchar_t uploadFlag[2]{};
+    uploadCompareEnabled=publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_NATIVE_TEMPORAL_SAMPLES",uploadFlag,2)==1&&uploadFlag[0]==L'1';
+    if(uploadCompareEnabled){
+        targets[installed]=cv[14];
+        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookMap),reinterpret_cast<void**>(&origMap))!=MH_OK){cleanup();return FALSE;}++installed;
+        targets[installed]=cv[15];
+        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookUnmap),reinterpret_cast<void**>(&origUnmap))!=MH_OK){cleanup();return FALSE;}++installed;
     }
     for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){cleanup();return FALSE;}
     if(MH_ApplyQueued()!=MH_OK){cleanup();return FALSE;}
@@ -1459,7 +1492,7 @@ extern "C" HRESULT WINAPI FC4ArmCamera() noexcept {
         wchar_t nativeSamples[2]{};
         const bool split=GetEnvironmentVariableW(L"FC4_ENHANCED_NATIVE_TEMPORAL_SAMPLES",nativeSamples,2)==1&&nativeSamples[0]==L'1';
         // Spread the eight bounded camera slots over the observation window only for the native split mode.
-        const auto hr=cameraCapture.arm(b.width,b.height,true,split?15u:1u);
+        const auto hr=cameraCapture.arm(b.width,b.height,true,split?15u:1u,uploadCompareEnabled&&split);
         if(SUCCEEDED(hr)&&split)
             surfaceProbe.arm(context.Get(),b.width,b.height,false,true);
         return hr;

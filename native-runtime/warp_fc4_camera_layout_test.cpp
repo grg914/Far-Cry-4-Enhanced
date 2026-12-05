@@ -176,6 +176,29 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     if(spaced->count()!=1)return 44;
     spaced->present();spaced->observe(c.Get(),120);
     if(spaced->count()!=2||!spaced->read(1,candidate)||candidate.interval!=16)return 45;
+    // Compare a real dynamic upload against the existing asynchronous oracle.
+    // The first draw registers the exact buffer; the later Map/Unmap pair
+    // is forwarded exactly once and its data is not used to render.
+    auto uploads=std::make_unique<CameraCapture>();uploads->registerShader(vs.Get(),layout,digest);
+    if(FAILED(uploads->arm(128,72,true,1,true)))return 51;
+    D3D11_BUFFER_DESC dynamic=bd;dynamic.Usage=D3D11_USAGE_DYNAMIC;dynamic.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    ComPtr<ID3D11Buffer> dynamicCb;
+    if(FAILED(d->CreateBuffer(&dynamic,&init,dynamicCb.GetAddressOf())))return 52;
+    auto* dynamicRaw=dynamicCb.Get();c->VSSetConstantBuffers(0,1,&dynamicRaw);
+    uploads->observe(c.Get(),130);uploads->present();
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if(FAILED(c->Map(dynamicCb.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped)))return 53;
+    uploads->uploadMap(dynamicCb.Get(),0,D3D11_MAP_WRITE_DISCARD,&mapped,true);
+    std::memcpy(mapped.pData,words,sizeof(words));
+    uploads->uploadBeforeUnmap(dynamicCb.Get(),0,true);c->Unmap(dynamicCb.Get(),0);
+    uploads->uploadAfterUnmap(dynamicCb.Get(),0,true);
+    uploads->observe(c.Get(),131);c->Flush();
+    for(unsigned i=0;i<2000;++i){uploads->poll();FC4CameraSample row{};if(!uploads->read(1,row))return 54;
+        if(row.state==FC4ConstantsReady)break;
+        if(i==1999||row.state==FC4ConstantsFailed)return 55;Sleep(1);
+    }
+    if(uploads->diagnosticStats().find("\"command_ordinal\":131,\"state\":2")==std::string::npos)return 56;
+    uploads->pause();c->VSSetConstantBuffers(0,1,&b);
     // Use the actual WARP device to create a 2x depth view, not a mocked descriptor.
     td.Width=128;td.Height=72;td.SampleDesc.Count=2;td.SampleDesc.Quality=0;
     vd.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DMS;
