@@ -14,6 +14,8 @@ struct NativeDlaaEvidence {
 };
 using NativeDlaaProvider=HRESULT (WINAPI*)(void*,ID3D11DeviceContext*,UINT,NativeDlaaEvidence*) noexcept;
 using NativeDlaaInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink) noexcept;
+using NativeDlaaCombinedInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink,const FC4NativeCombinedGeometry*) noexcept;
+using NativeDlaaGeometryFrame=HRESULT (WINAPI*)(ID3D11DeviceContext*,UINT64,float*) noexcept;
 using NativeDlaaVertex=HRESULT (WINAPI*)(ID3D11DeviceContext*,ID3D11VertexShader**) noexcept;
 // Explicit host owns the already selected original chain, prepared backend
 // and native module, and must detach before releasing any of them.
@@ -22,7 +24,8 @@ class NativeDlaaSession {
     std::unique_ptr<Binding> binding_;
     UINT highWater_{};
     HRESULT attachImpl(FrameSession&,ID3D11DeviceContext*,IDXGISwapChain*,NativeDlaaInstaller,
-        NativeDlaaVertex,void*,NativeDlaaProvider,UINT,bool,bool) noexcept;
+        NativeDlaaVertex,void*,NativeDlaaProvider,UINT,bool,bool,
+        NativeDlaaCombinedInstaller=nullptr,NativeDlaaGeometryFrame=nullptr,const FC4NativeCombinedGeometry* = nullptr) noexcept;
 public:
     NativeDlaaSession();
     ~NativeDlaaSession();
@@ -33,6 +36,9 @@ public:
     // Installer must be FC4SetNativeDlaaRouteWithIncoming, not the corrected-motion ABI.
     HRESULT attachIncoming(FrameSession&,ID3D11DeviceContext*,IDXGISwapChain*,NativeDlaaInstaller,
         NativeDlaaVertex,void*,NativeDlaaProvider,UINT frameBase,bool graphicsQuiescent) noexcept;
+    HRESULT attachCombined(FrameSession&,ID3D11DeviceContext*,IDXGISwapChain*,NativeDlaaCombinedInstaller,
+        NativeDlaaGeometryFrame,const FC4NativeCombinedGeometry&,NativeDlaaVertex,void*,NativeDlaaProvider,
+        UINT frameBase,bool graphicsQuiescent) noexcept;
     HRESULT detach(bool graphicsQuiescent) noexcept;
     bool attached() const noexcept{return bool(binding_);}
 };

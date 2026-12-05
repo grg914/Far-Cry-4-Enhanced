@@ -694,10 +694,7 @@ O main(float4 p:SV_Position){
     restoredPost.Reset();c->PSGetShaderResources(0,1,restoredPost.GetAddressOf());
     assert(restoredPost.Get()==inputTargets.colorSrv.Get());
     checkPost(128,64);
-    setupPost();postFrame.index=8;failEval=true;
-    expected[0]=postFrame.color;expected[1]=postFrame.output;expected[2]=postFrame.depth;expected[3]=postFrame.motion;
-    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==22);
-    checkPost(0,0);failEval=false;c->ClearState();
+    c->ClearState();
     // Incoming snapshot mode: never tag the raw object branch directly.
     auto incomingConvention=convention;incomingConvention.storage=MatrixStorage::columnMajor;
     incomingConvention.jitterUnits=JitterUnits::verifiedRaster;
@@ -711,7 +708,7 @@ O main(float4 p:SV_Position){
     advance(9);
     assert(exec.captureDuniaDepthMotion(isolated,9,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true,true)==S_OK);
     assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,inputTargets.colorSrv.Get(),isolatedRaw,incomingConvention,camera,isolatedEvidence,postPs.Get(),true).outcome==Outcome::missing_evidence);
-    assert(!exec.handoffPending()&&evaluated==22);
+    assert(!exec.handoffPending()&&evaluated==21);
     expected[0]=cached.color.Get();expected[1]=inputTargets.output.Get();expected[2]=cached.depth.Get();expected[3]=cached.motion.Get();
     expectReconstructedMotion=true;
     for(UINT index=10;index<=11;++index){
@@ -731,7 +728,12 @@ O main(float4 p:SV_Position){
         assert(pair[0]==motionValue[0]&&pair[1]==motionValue[1]);
         assert(exec.cancelHandoff(isolated));
     }
-    assert(evaluated==24);expectReconstructedMotion=false;observedMotion.Reset();
+    assert(evaluated==23);expectReconstructedMotion=false;observedMotion.Reset();
+    setupPost();postFrame.index=12;failEval=true;
+    expected[0]=postFrame.color;expected[1]=postFrame.output;expected[2]=postFrame.depth;expected[3]=postFrame.motion;
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==24);
+    checkPost(0,0);failEval=false;c->ClearState();
+
     post=std::move(single);
     assert(isolated.shutdown().outcome==Outcome::ready);
 }

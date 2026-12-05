@@ -17,6 +17,8 @@ struct NativeDlaaSession::Binding {
     ComPtr<ID3D11Texture2D> output;
     ComPtr<ID3D11ShaderResourceView> reconstructed;
     NativeDlaaInstaller install{};
+    NativeDlaaCombinedInstaller combinedInstall{};
+    NativeDlaaGeometryFrame geometryFrame{};
     NativeDlaaVertex vertex{};
     NativeDlaaProvider provider{};
     void* user{};
@@ -90,6 +92,11 @@ struct NativeDlaaSession::Binding {
                    !e.incomingMotion.denseValid||
                    !measureProjectionJitter(camera.viewToClip,verifiedRaster,b->width,b->height,offset))
                     return reject(E_INVALIDARG);
+                if(b->geometryFrame){
+                    float applied[2]{};
+                    if(b->geometryFrame(ctx,interval,applied)!=S_OK||!std::isfinite(applied[0])||!std::isfinite(applied[1])||
+                       std::abs(offset.x-applied[0])>.001f||std::abs(offset.y-applied[1])>.001f)return reject(E_INVALIDARG);
+                }
                 e.frame.rasterProjection=verifiedRaster;e.frame.rasterProjectionFrame=verifiedRasterFrame;
             }
             if(b->session->historyResetRequired())e.frame.reset=sl::Boolean::eTrue;
@@ -132,10 +139,17 @@ HRESULT NativeDlaaSession::attachIncoming(FrameSession& session,ID3D11DeviceCont
     UINT base,bool quiet) noexcept {
     return attachImpl(session,c,chain,install,vertex,user,provider,base,quiet,true);
 }
+HRESULT NativeDlaaSession::attachCombined(FrameSession& session,ID3D11DeviceContext* c,IDXGISwapChain* chain,
+    NativeDlaaCombinedInstaller install,NativeDlaaGeometryFrame read,const FC4NativeCombinedGeometry& geometry,
+    NativeDlaaVertex vertex,void* user,NativeDlaaProvider provider,UINT base,bool quiet) noexcept {
+    if(!install||!read||!geometry.draw.apply||!geometry.begin||!geometry.seal)return E_INVALIDARG;
+    return attachImpl(session,c,chain,nullptr,vertex,user,provider,base,quiet,true,install,read,&geometry);
+}
 HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext* c,IDXGISwapChain* chain,
     NativeDlaaInstaller install,NativeDlaaVertex vertex,void* user,NativeDlaaProvider provider,
-    UINT base,bool quiet,bool incomingMotion) noexcept {
-    if(binding_||!quiet||!c||!chain||!install||!vertex||!provider||base==UINT(-1)||base<highWater_||
+    UINT base,bool quiet,bool incomingMotion,NativeDlaaCombinedInstaller combinedInstall,
+    NativeDlaaGeometryFrame geometryFrame,const FC4NativeCombinedGeometry* geometry) noexcept {
+    if(binding_||!quiet||!c||!chain||(!install&&!combinedInstall)||!vertex||!provider||base==UINT(-1)||base<highWater_||
        c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!session.nativeResolutionMode())return E_INVALIDARG;
     try{
         sl::DLSSOptimalSettings settings{};
@@ -149,11 +163,13 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
         auto next=std::make_unique<Binding>();next->session=&session;next->owner=GetCurrentThreadId();
         next->width=desc.Width;next->height=desc.Height;next->frameBase=base;next->chain=chain;
         next->provider=provider;next->user=user;next->install=install;next->vertex=vertex;next->incomingMotion=incomingMotion;
+        next->combinedInstall=combinedInstall;next->geometryFrame=geometryFrame;
         auto hr=next->executor.initialize(c,d.Get());if(hr!=S_OK)return hr;
         hr=createDlssOutput(d.Get(),desc.Width,desc.Height,next->output.GetAddressOf());if(hr!=S_OK)return hr;
         hr=d->CreateShaderResourceView(next->output.Get(),nullptr,next->reconstructed.GetAddressOf());if(FAILED(hr))return hr;
         next->callbacks={next.get(),Binding::capture,Binding::compose,Binding::cancel};
-        hr=install(chain,&next->callbacks,Binding::matrix,Binding::camera);
+        hr=combinedInstall?combinedInstall(chain,&next->callbacks,Binding::matrix,Binding::camera,geometry):
+            install(chain,&next->callbacks,Binding::matrix,Binding::camera);
         if(hr!=S_OK)return hr;
         session.invalidateHistory();binding_=std::move(next);return S_OK;
     }catch(...){return E_FAIL;}
@@ -161,7 +177,8 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
 HRESULT NativeDlaaSession::detach(bool quiet) noexcept {
     if(!binding_)return S_FALSE;
     if(!quiet||!binding_->owns())return E_INVALIDARG;
-    const auto hr=binding_->install(nullptr,nullptr,nullptr,nullptr);
+    const auto hr=binding_->combinedInstall?binding_->combinedInstall(nullptr,nullptr,nullptr,nullptr,nullptr):
+        binding_->install(nullptr,nullptr,nullptr,nullptr);
     if(hr!=S_OK)return hr;
     binding_->cancelPending();
     if(binding_->lastIndex>highWater_)highWater_=binding_->lastIndex;

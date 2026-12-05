@@ -181,7 +181,7 @@ extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaRouteWithIncoming(IDXGISwapCha
 // During the exact native compose callback only: return an owning reference
 // to the audited bound VS with absent viewport-index output, no HS/DS/GS,
 // triangle strip and a full first viewport. No state changes.
-// Explicit experimental geometry route. No SDK composition while attached.
+// Explicit experimental geometry route; combined route has a separate API.
 // All pointers are borrowed for the synchronous callback only.
 struct FC4NativeGeometryDraw {
     ID3D11DeviceContext* context;
@@ -193,6 +193,8 @@ struct FC4NativeGeometryDraw {
     UINT64 interval,ordinal;
     FC4DrawKind kind;
     UINT elements,instances;
+    BOOL fixedJitter;
+    float jitter[2];
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
 using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;
@@ -201,6 +203,19 @@ struct FC4NativeGeometryCallbacks {void* user;FC4NativeGeometryApply apply;};
 // Null callbacks detach. Initial interval stays native until ordinary Present.
 // This route alone cannot establish whole-scene coverage or enable DLAA.
 extern "C" FC4_API HRESULT WINAPI FC4SetNativeGeometryRoute(IDXGISwapChain*,const FC4NativeGeometryCallbacks*) noexcept;
+// Atomic combined route. begin selects one pixel offset; seal must
+// independently attest whole-scene coverage, all writers and depth identity.
+// Callbacks execute synchronously on the owner, without rendering/teardown.
+using FC4NativeGeometryBegin=HRESULT (WINAPI*)(void*,UINT64,UINT,UINT,float*) noexcept;
+using FC4NativeGeometrySeal=HRESULT (WINAPI*)(void*,UINT64,ID3D11Resource*,UINT64,const float*) noexcept;
+struct FC4NativeCombinedGeometry {
+    FC4NativeGeometryCallbacks draw;
+    FC4NativeGeometryBegin begin;
+    FC4NativeGeometrySeal seal;
+};
+extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,
+    FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink,const FC4NativeCombinedGeometry*) noexcept;
+extern "C" FC4_API HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext*,UINT64,float*) noexcept;
 // Candidate only: no complete writer coverage or GPU trust attestation.
 extern "C" FC4_API HRESULT WINAPI FC4ReadNativeUploadCandidate(ID3D11DeviceContext*,ID3D11Buffer*,float*,UINT,UINT64*) noexcept;
 extern "C" FC4_API HRESULT WINAPI FC4ReadNativeDlaaComposeVertex(ID3D11DeviceContext*,ID3D11VertexShader**) noexcept;

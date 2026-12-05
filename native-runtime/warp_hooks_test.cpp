@@ -1,5 +1,6 @@
 #include "native_hooks.hpp"
 #include "native_draw_submission.hpp"
+#include "native_geometry_frame.hpp"
 #include "pass_trace.hpp"
 #include <d3dcompiler.h>
 #include <memory>
@@ -12,6 +13,10 @@ static HRESULT WINAPI exerciseGeometry(void* u,const FC4NativeGeometryDraw*,FC4N
     if(mode!=0&&mode!=4)submit(p);
     if(mode==3)submit(p);
     return mode==1||mode==3||mode==4?S_OK:S_FALSE;
+}
+static HRESULT WINAPI beginGeometry(void*,UINT64,UINT,UINT,float* j) noexcept {j[0]=.25f;j[1]=-.375f;return S_OK;}
+static HRESULT WINAPI sealGeometry(void* u,UINT64 interval,ID3D11Resource*,UINT64 draws,const float* j) noexcept {
+    return *static_cast<unsigned*>(u)==1&&interval==7&&draws==2&&j[0]==.25f&&j[1]==-.375f?S_OK:S_FALSE;
 }
 int main(){
     unsigned count=0,mode=0;
@@ -26,8 +31,29 @@ int main(){
         if(!issued)original();
     }
     if(count!=5)return 20;
+    fc4native::NativeGeometryFrame frame;
+    FC4NativeCombinedGeometry combined{cb,beginGeometry,sealGeometry};
+    if(!frame.begin(combined,7,128,72)||frame.jitter()[0]!=.25f||frame.ready())return 22;
+    if(frame.seal(combined,7,nullptr)||!frame.rejected())return 23;
+    frame.reset();if(frame.rejected()||frame.ready())return 24;
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> ctx;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,device.GetAddressOf(),nullptr,ctx.GetAddressOf())))return 1;
+    D3D11_TEXTURE2D_DESC depthDesc{};depthDesc.Width=128;depthDesc.Height=72;
+    depthDesc.MipLevels=depthDesc.ArraySize=depthDesc.SampleDesc.Count=1;
+    depthDesc.Format=DXGI_FORMAT_D32_FLOAT;depthDesc.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+    ComPtr<ID3D11Texture2D> depth,other;ComPtr<ID3D11DepthStencilView> view;
+    if(FAILED(device->CreateTexture2D(&depthDesc,nullptr,depth.GetAddressOf()))||
+       FAILED(device->CreateTexture2D(&depthDesc,nullptr,other.GetAddressOf()))||
+       FAILED(device->CreateDepthStencilView(depth.Get(),nullptr,view.GetAddressOf())))return 25;
+    mode=1;
+    if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 26;
+    frame.submitted(true,true);frame.submitted(true,true);
+    if(frame.seal(combined,7,other.Get())||frame.ready())return 27;
+    frame.reset();
+    if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 28;
+    frame.submitted(true,true);frame.submitted(true,true);
+    if(!frame.seal(combined,7,depth.Get())||!frame.ready())return 29;
+    if(frame.admit(view.Get())||frame.ready())return 30;
     if(!FC4Start(device.Get(),ctx.Get(),report))return 2;
     if(FC4SetNativeGeometryRoute(nullptr,&cb)!=E_INVALIDARG)return 21;
     ComPtr<ID3DBlob> code;ComPtr<ID3D11PixelShader> ps;
