@@ -196,8 +196,8 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     for(unsigned i=0;i<4;++i){
         ComPtr<ID3D11Device> owner;textures[i]->GetDevice(owner.GetAddressOf());
         D3D11_TEXTURE2D_DESC d{};textures[i]->GetDesc(&d);
-        const UINT w=i==1?cfg.width:rw,h=i==1?cfg.height:rh;
-        if(!same(owner.Get(),p.device.Get())||d.Format!=formats[i]||d.Width!=w||d.Height!=h||
+        const UINT w=i==1?cfg.width:rw,height=i==1?cfg.height:rh;
+        if(!same(owner.Get(),p.device.Get())||d.Format!=formats[i]||d.Width!=w||d.Height!=height||
            d.MipLevels!=1||d.ArraySize!=1||d.SampleDesc.Count!=1||d.SampleDesc.Quality||
            d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags||d.MiscFlags||
            !(d.BindFlags&D3D11_BIND_SHADER_RESOURCE)||(i==1&&!(d.BindFlags&D3D11_BIND_UNORDERED_ACCESS)))

@@ -178,6 +178,28 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     candidateRegistry->registerShader(vs.Get(),candidateLayout,changedDigest);
     if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha)!=2||
        std::memcmp(candidateSha,changedDigest.data(),65))return 63;
+    // CI434 water metadata: an exact additional invariant camera row
+    // does not authorize any other digest or a dependency on patched rows.
+    candidateRegistry->reset();
+    auto waterLayout=candidateLayout;
+    waterLayout.positionDependencies.cb0Rows=rotRows|(1ull<<3)|(1ull<<8);
+    waterLayout.positionDependencies.otherOutputRows=(1ull<<3)|(1ull<<4)|(1ull<<8);
+    waterLayout.motionVaryingCandidate=false;
+    std::array<char,65> waterDigest{};
+    std::memcpy(waterDigest.data(),"131e8014d9cadc879a8360604a022d6f3ff441398b16f7c5ce7c4120bf49073c",65);
+    candidateRegistry->registerShader(vs.Get(),waterLayout,waterDigest);
+    bool stable=false;
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,&stable,&refusal)!=2||
+       !stable||refusal!=GeometryRefusal::none)return 73;
+    candidateRegistry->reset();
+    candidateRegistry->registerShader(vs.Get(),waterLayout,digest);
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||
+       refusal!=GeometryRefusal::additionalRows)return 74;
+    candidateRegistry->reset();
+    waterLayout.positionDependencies.cb0Rows|=1ull<<53;
+    candidateRegistry->registerShader(vs.Get(),waterLayout,waterDigest);
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||
+       refusal!=GeometryRefusal::additionalRows)return 75;
     // Five bound viewports without an RTV: raw constants remain useful.
     D3D11_VIEWPORT vps[]{vp,vp,{0,0,64,64,0,1},{0,0,256,144,.2f,.8f},vp};c->RSSetViewports(5,vps);
     camera.observe(c.Get(),1);c->RSSetViewports(0,nullptr);camera.observe(c.Get(),2);c->Flush();
