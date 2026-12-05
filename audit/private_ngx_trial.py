@@ -151,7 +151,7 @@ def trial_env(runtime, data, guid, trace):
         FC4_ENHANCED_NGX_PROJECT_GUID=str(guid), FC4_ENHANCED_TRACE=str(trace))
     return env
 
-def collect_trial_report(session, source_commit, cleanup):
+def collect_trial_report(session, source_commit, cleanup, process_exit_code=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-eval.log":8192,
               "trial.ngx-progress.log":64*2048, "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable = {}, []
@@ -172,7 +172,7 @@ def collect_trial_report(session, source_commit, cleanup):
         except (OSError,ValueError):
             unavailable.append(name)
     report = {"schema":1,"scope":"private functional trial status only","source_commit":source_commit,
-              "cleanup":cleanup,"logs":logs,"unavailable":unavailable,
+              "cleanup":cleanup,"process_exit_code":process_exit_code,"logs":logs,"unavailable":unavailable,
               "game_verified":False,"deployable":False}
     output = session/'trial-report.json'
     exclusive_write(output,(json.dumps(report,indent=2)+'\n').encode('utf-8'))
@@ -203,6 +203,7 @@ def run(folder, build, project):
     require_closed()
     hashes = install(folder,payload,expected_hashes=hashes)
     print("Private trial installed. Recovery: rerun with uninstall and the same game folder.",flush=True)
+    process_exit_code = None
     try:
         for name, expected in REQUIRED.items():
             if digest(folder/name) != expected:
@@ -213,7 +214,7 @@ def run(folder, build, project):
         process = subprocess.Popen([str(folder/"FarCry4.exe")],cwd=folder,
                                    env=trial_env(runtime,data,guid,trace))
         print("Load the same offline save; inspect movement, image stability, bands and HUD. Do not resize or change AA.")
-        process.wait()
+        process_exit_code = process.wait()
     finally:
         # The launcher may outlive the initial process. Never infer closure.
         print("Close ALL Far Cry 4 and launcher processes.")
@@ -225,7 +226,7 @@ def run(folder, build, project):
         else:
             print("Files may remain; use uninstall after closing the game.")
         print("Local trial logs:",session)
-        report = collect_trial_report(session,source_commit,cleanup)
+        report = collect_trial_report(session,source_commit,cleanup,process_exit_code)
         print("Return only this diagnostic report:",report)
         log = trace.with_name(trace.name+".ngx-trial.log")
         if log.is_file() and not log.is_symlink() and log.stat().st_size <= 8192:

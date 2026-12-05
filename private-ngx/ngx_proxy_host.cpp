@@ -164,6 +164,8 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         if(!acceptsArchivedNativeTrial(cfg->archivedTrialAssumptions)||!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||
            cfg->evidence||cfg->seal||cfg->admit||cfg->begin||cfg->user)return E_INVALIDARG;
     }else if(!cfg->evidence||!cfg->seal)return E_INVALIDARG;
+    auto note=[&](unsigned id,const char* label,HRESULT value=S_OK) noexcept {if(trial)hostTrace.event(L".ngx-host.log",id,label,value);};
+    note(25,"host_attach_enter");
     try {
         ComPtr<IDXGISwapChain> chain;
         auto hr=FC4ReadSelectedPublicationChain(chain.GetAddressOf());if(hr!=S_OK)return hr;
@@ -182,14 +184,18 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         // Retain the owner before start: even partial SDK initialization
         // may require an explicit stop on this same graphics owner.
         host=next.release();hostRetained.store(true);
+        note(26,"host_ownership_transferred");
         if(trial)OutputDebugStringA("FC4 NGX PRIVATE TRIAL: unverified archived-route semantic hypotheses enabled; not release evidence");
         NgxNativeOptions opts{};opts.width=extent.width;opts.height=extent.height;opts.depthInverted=true;
-        opts.privateTrialStatus=next->trialAssumptions!=0;
+        opts.privateTrialStatus=trial; // next is empty after release; use validated value.
         opts.motionJittered=false;opts.motionDilated=false;opts.mode=QualityMode::dlaa;
+        note(27,"host_ngx_start_enter");
         hr=host->ngx.start(c.Get(),cfg->runtimeDirectory,cfg->dataDirectory,cfg->projectGuid,opts,true,true);
+        note(28,"host_ngx_start_return",hr);
         if(hr!=S_OK)return hr;
         hr=host->session.attachCombined(host->ngx,c.Get(),chain.Get(),FC4SetNativeDlaaCombinedRoute,
             FC4ReadNativeGeometryFrame,host->geometry,FC4ReadNativeDlaaComposeVertex,host,Host::provide,cfg->frameBase,true);
+        note(29,"host_combined_attach_return",hr);
         return hr;
     }catch(...){return E_FAIL;}
 }
@@ -228,6 +234,7 @@ HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device* d,ID3D11DeviceContext* c,
        !flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||
        !flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return E_INVALIDARG;
     autoTrial.ready=false; // one attempt even if initialization fails
+    hostTrace.event(L".ngx-host.log",30,"auto_activation_enter");
     ComPtr<IDXGISwapChain> selected;
     if(FC4ReadSelectedPublicationChain(selected.GetAddressOf())!=S_OK||selected.Get()!=chain)return E_INVALIDARG;
     // A bounded completion check for already submitted commands on the
@@ -248,6 +255,7 @@ HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device* d,ID3D11DeviceContext* c,
     fc4::PrivateNgxHostConfig cfg{};cfg.size=sizeof(cfg);
     cfg.runtimeDirectory=autoTrial.runtime;cfg.dataDirectory=autoTrial.data;cfg.projectGuid=autoTrial.guid;
     cfg.exclusiveSdk=cfg.graphicsQuiescent=TRUE;cfg.archivedTrialAssumptions=fc4::archivedNativeTrialMask;
+    hostTrace.event(L".ngx-host.log",31,"auto_activation_fence_ready");
     const auto hr=FC4PrivateNgxAttach(&cfg);
     // On partial failure retain SDK state for explicit owner-thread stop;
     // do not retry, unload, or destroy possibly live resources.

@@ -51,7 +51,17 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(report['logs']['trial.ngx-eval.log'],['ngx_evaluate_succeeded'])
         self.assertNotIn('secret-sdk-data.txt',report['logs'])
         self.assertFalse(report['game_verified'])
+        self.assertIsNone(report['process_exit_code'])
         with self.assertRaises(FileExistsError):collect_trial_report(self.payload,'a'*40,None)
+
+    def test_private_host_transfer_regression(self):
+        # SDK-less CI cannot compile or execute the private host. Guard the
+        # specific source-level ownership regression after unique_ptr::release.
+        source = (Path(__file__).resolve().parents[1]/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
+        tail = source.split('host=next.release();',1)[1].split('}catch(...){return E_FAIL;}',1)[0]
+        self.assertNotIn('next->',tail)
+        self.assertNotIn('next.get()',tail)
+        self.assertIn('opts.privateTrialStatus=trial;',tail)
 
     def test_roundtrip(self):
         install(self.folder,self.payload,self.check)

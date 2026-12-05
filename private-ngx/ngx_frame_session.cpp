@@ -87,7 +87,9 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
        GetModuleHandleW(L"sl.common.dll")||GetModuleHandleW(L"sl.dlss.dll")||GetModuleHandleW(L"nvngx_dlss.dll"))return E_INVALIDARG;
     bool no=false;if(!occupied.compare_exchange_strong(no,true))return HRESULT_FROM_WIN32(ERROR_BUSY);
     p.leased=true;p.owner=GetCurrentThreadId();
-    auto reject=[&](HRESULT hr){p.failed=true;return hr;};
+    auto note=[&](unsigned id,const char* label,HRESULT value=S_OK) noexcept {if(opts.privateTrialStatus)evalTrace.event(L".ngx-eval.log",id,label,value);};
+    auto reject=[&](HRESULT hr){note(8,"ngx_start_rejected",hr);p.failed=true;return hr;};
+    note(9,"ngx_start_enter");
     try{
         p.directory=dir;p.data=data;p.project=project;p.options=opts;
         if(p.directory.back()!=L'\\')p.directory+=L'\\';
@@ -99,9 +101,10 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
         if(!p.device||FAILED(p.device.As(&dx))||FAILED(dx->GetAdapter(adapter.GetAddressOf()))||
            FAILED(adapter->GetDesc(&desc))||desc.VendorId!=0x10de)return reject(E_INVALIDARG);
         p.paths[0]=p.directory.c_str();p.common.PathListInfo.Path=p.paths;p.common.PathListInfo.Length=1;
+        note(10,"ngx_init_enter");
         if(!ok(NVSDK_NGX_D3D11_Init_with_ProjectID(p.project.c_str(),NVSDK_NGX_ENGINE_TYPE_CUSTOM,
            "FC4Enhanced-NGX",p.data.c_str(),p.device.Get(),&p.common)))return reject(E_FAIL);
-        p.initialized=true;
+        p.initialized=true;note(11,"ngx_init_succeeded");
         if(!ok(NVSDK_NGX_D3D11_GetCapabilityParameters(&p.capabilities))||!p.capabilities)return reject(E_FAIL);
         int available=0;
         if(!ok(NVSDK_NGX_Parameter_GetI(p.capabilities,NVSDK_NGX_Parameter_SuperSampling_Available,&available))||available!=1)return reject(E_FAIL);
@@ -122,12 +125,8 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
         // These are requests, not proof of the model selected by the driver.
         NVSDK_NGX_Parameter_SetUI(p.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,NVSDK_NGX_DLSS_Hint_Render_Preset_M);
         NVSDK_NGX_Parameter_SetUI(p.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,NVSDK_NGX_DLSS_Hint_Render_Preset_M);
-        // Readback is only a parameter-container check, not active model
-        // attestation. Some runtimes may not expose this getter.
-        unsigned requestedPreset=0;
-        const char* presetKey=dlaa?NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA:NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality;
-        if(ok(NVSDK_NGX_Parameter_GetUI(p.params,presetKey,&requestedPreset))&&
-           requestedPreset!=NVSDK_NGX_DLSS_Hint_Render_Preset_M)return reject(E_FAIL);
+        // Preset M is explicitly requested; reading the parameter container
+        // cannot establish the actual model, so do not add an optional getter.
         NVSDK_NGX_DLSS_Create_Params create{};
         create.Feature.InWidth=w;create.Feature.InHeight=h;
         create.Feature.InTargetWidth=opts.width;create.Feature.InTargetHeight=opts.height;
@@ -140,10 +139,12 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
         if(opts.depthInverted)create.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
         StateScope isolated;
         if(isolated.enter(c)!=S_OK)return reject(E_FAIL);
+        note(12,"ngx_create_feature_enter");
         const auto made=NGX_D3D11_CREATE_DLSS_EXT(c,&p.feature,p.params,&create);
+        note(13,"ngx_create_feature_return",static_cast<HRESULT>(made));
         isolated.restore();
         if(!ok(made)||!p.feature||!(p.module=exactModule(p.runtime)))return reject(E_FAIL);
-        p.prepared=true;return S_OK;
+        p.prepared=true;note(14,"ngx_start_succeeded");return S_OK;
     }catch(...){return reject(E_FAIL);}
 }
 HRESULT NgxFrameSession::frameDelta(uint32_t frame,float ms) noexcept {
