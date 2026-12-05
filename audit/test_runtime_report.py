@@ -589,6 +589,21 @@ class TestReport(unittest.TestCase):
             write();a=analyze_surface_probe(p)
             self.assertEqual(a["incoming_motion_samples"][4]["motion"],[.25,0])
             self.assertFalse(a["geometry_motion_binding_lead"]["actual_write_verified"])
+            n=3840*2160
+            s["native_motion_pair"]=dict(state=3,pixels=n,input_nonfinite=1,input_zero=n-3,
+                input_nonzero=2,nonzero_equal=2,nonzero_different=0,nonzero_output_nonfinite=0,
+                peak_abs_half_x=0x3400,peak_abs_half_y=0x3000)
+            write();pair=analyze_surface_probe(p)["native_motion_pair_statistics"]
+            self.assertTrue(pair["nonzero_passthrough_candidate"])
+            self.assertEqual(pair["peak_abs_render_pixels"],[960,270])
+            self.assertFalse(pair["actual_object_motion_verified"])
+            for key,value in (("input_zero",n),("nonzero_equal",3),("peak_abs_half_x",0x7c00),("pixels",n+1),("input_nonfinite",True)):
+                old=s["native_motion_pair"][key];s["native_motion_pair"][key]=value;write()
+                with self.assertRaises(ValueError):analyze_surface_probe(p)
+                s["native_motion_pair"][key]=old
+            s["native_motion_pair"].update(nonzero_equal=1,nonzero_different=1);write()
+            self.assertFalse(analyze_surface_probe(p)["native_motion_pair_statistics"]["nonzero_passthrough_candidate"])
+            del s["native_motion_pair"];write()
             s.update(geometry_constant_state=3,geometry_constant_copies=1,
                 geometry_constants_hex=struct.pack("<6f",3840,2160,1/3840,1/2160,.25,-.125).hex())
             write();g=analyze_surface_probe(p)["geometry_pixel_constants"]

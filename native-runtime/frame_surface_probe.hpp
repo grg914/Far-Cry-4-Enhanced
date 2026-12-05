@@ -16,12 +16,20 @@ class FrameSurfaceProbe {
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<ID3D11Query> event_;
     std::array<Texture,4> staging_{};
-    // Optional one-shot full depth/motion copy. Never export raw full images.
+    // Exclusive full-surface diagnostics: legacy depth/motion or native
+    // incoming/corrected motion. Never export raw full images.
     std::array<Texture,2> denseStaging_{};
     struct DenseStats {
         UINT64 pixels{},depthNonfinite{},depthOutOfRange{},depthZero{},
             motionNonfinite{},motionZero{},motionHalfMax{};
     } denseStats_{};
+    struct NativePairStats {
+        UINT64 pixels{},inputNonfinite{},inputZero{},inputNonzero{},
+            nonzeroEqual{},nonzeroDifferent{},nonzeroOutputNonfinite{};
+        UINT peakAbsHalfX{},peakAbsHalfY{};
+    } nativePairStats_{};
+    UINT nativePairState_{}; // 1 armed, 2 pending, 3 ready, 4 unavailable
+    void pollNativePair() noexcept;
     bool trackWrites_{},nativeSplit_{};
     Microsoft::WRL::ComPtr<ID3D11Query> colorEvent_;
     UINT colorState_{},colorAttempts_{},expired_{},depthAccepted_{},motionAccepted_{},copyAccepted_{};

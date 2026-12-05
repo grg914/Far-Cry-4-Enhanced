@@ -1052,9 +1052,37 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
                    "same_observed_interval_reported":bool(lo),
                    "actual_access_verified":False,"scene_encoding_verified":False,
                    "pre_exposure_verified":False,"sdk_exposure_verified":False}
+    native_pair=None
+    if "native_motion_pair" in s:
+        q=s["native_motion_pair"]
+        if not isinstance(q,dict) or type(q.get("state")) is not int or q["state"] not in (1,2,3,4):
+            raise ValueError("invalid native motion pair state")
+        ps=q["state"]
+        if ps==3:
+            fields=("pixels","input_nonfinite","input_zero","input_nonzero",
+                    "nonzero_equal","nonzero_different","nonzero_output_nonfinite",
+                    "peak_abs_half_x","peak_abs_half_y")
+            if (state!=3 or not c or set(q)!={"state",*fields} or
+                    any(type(q[k]) is not int or q[k]<0 for k in fields) or
+                    not 0<w*h<=8388608 or q["pixels"]!=w*h or
+                    sum(q[k] for k in fields[1:4])!=q["pixels"] or
+                    sum(q[k] for k in fields[4:7])!=q["input_nonzero"] or
+                    any(q[k]>0x7bff for k in fields[7:]) or
+                    bool(q["peak_abs_half_x"] or q["peak_abs_half_y"])!=bool(q["input_nonzero"])):
+                raise ValueError("invalid native motion pair counts")
+            peak=[struct.unpack("<e",struct.pack("<H",q[k]))[0] for k in fields[7:]]
+            native_pair={**q,"peak_abs_render_pixels":[peak[0]*w,peak[1]*h],
+                         "nonzero_passthrough_candidate":q["input_nonzero"]>0 and
+                             q["nonzero_equal"]==q["input_nonzero"],
+                         "actual_object_motion_verified":False,"actual_execution_verified":False}
+        else:
+            if set(q)!={"state"} or (ps==1 and state!=1) or (ps==2 and state not in (2,3)):
+                raise ValueError("inconsistent native motion pair state")
+            native_pair={"state":ps}
     coords=[[(2*x+1)*w//6,(2*y+1)*h//6] for y in range(3) for x in range(3)]
     return {"state":state,"extent":[w,h],"ordinals":orders,"attempts":attempts,"rejections":rejections,
             "samples":None,"native_split":True,"sampled_values_only":True,
+            "native_motion_pair_statistics":native_pair,
             "depth_accepted":da,"motion_accepted":ma,"copy_accepted":ca,"expired":expired,
             "pair_samples":None if depth is None else [
                 {"x":x,"y":y,"depth":depth[i],"motion":motion[2*i:2*i+2]} for i,(x,y) in enumerate(coords)],

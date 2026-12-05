@@ -79,6 +79,11 @@ int run(){
     c->ClearState();auto* dep=input.srv.Get();auto* u=depth.uav.Get();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
     split.depth(c.Get(),P::depthShader,400,8,5,1);c->ClearState();split.boundary();
     const FLOAT incomingColor[]{.25f,.125f,0,0};c->ClearRenderTargetView(motion.rtv.Get(),incomingColor);
+    D3D11_BOX pairBox{0,0,0,5,1,1};
+    const UINT incomingWords[]{0x30003400,0x80000000,0x3c007c00,0x30003400,0x80003400};
+    const UINT correctedWords[]{0x30003400,0,0,0x7c003400,0x00003400};
+    c->UpdateSubresource(motion.t.Get(),0,&pairBox,incomingWords,sizeof(incomingWords),0);
+    c->UpdateSubresource(corrected.t.Get(),0,&pairBox,correctedWords,sizeof(correctedWords),0);
     std::array<float,256> cbWords{};cbWords[208]=128.f;cbWords[209]=72.f;cbWords[210]=1.f/128;cbWords[211]=1.f/72;cbWords[212]=.25f;cbWords[213]=-.125f;
     D3D11_BUFFER_DESC cbDesc{};cbDesc.ByteWidth=1024;cbDesc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     D3D11_SUBRESOURCE_DATA cbData{cbWords.data(),0,0};ComPtr<ID3D11Buffer> cb;
@@ -108,9 +113,10 @@ int run(){
     c->PSSetConstantBuffers(0,1,&cbRaw);split.pixel(c.Get(),P::bloomShader,899);c->ClearState();
     // No anchor, and deliberately a different observed interval for color.
     in=color.srv.Get();r=sdr.rtv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(1,&r,nullptr);split.pixel(c.Get(),P::composeShader,900);c->ClearState();c->Flush();
-    for(unsigned i=0;i<2000;++i){split.poll();auto j=split.json();if(j.find("\"state\":3")!=std::string::npos&&j.find("\"color_state\":3")!=std::string::npos&&j.find("\"geometry_constant_state\":3")!=std::string::npos&&split.matrixJson().find("\"state\":3")!=std::string::npos&&j.find("\"luminance_windows\":{\"state\":3")!=std::string::npos)break;Sleep(1);}
+    for(unsigned i=0;i<2000;++i){split.poll();auto j=split.json();if(j.find("\"state\":3")!=std::string::npos&&j.find("\"color_state\":3")!=std::string::npos&&j.find("\"geometry_constant_state\":3")!=std::string::npos&&j.find("\"native_motion_pair\":{\"state\":3")!=std::string::npos&&split.matrixJson().find("\"state\":3")!=std::string::npos&&j.find("\"luminance_windows\":{\"state\":3")!=std::string::npos)break;Sleep(1);}
     auto j=split.json();if(j.find("\"ordinals\":[500,501,502,0,0]")==std::string::npos||j.find("\"expired\":1")==std::string::npos||j.find("\"color_ordinal\":900")==std::string::npos||j.find(depthHex)==std::string::npos||j.find(motionHex)==std::string::npos||j.find(colorHex)==std::string::npos)return 12;
     if(j.find("\"pair_interval\":2,\"color_interval\":3")==std::string::npos)return 16;
+    if(j.find("\"native_motion_pair\":{\"state\":3,\"pixels\":9216,\"input_nonfinite\":1,\"input_zero\":1,\"input_nonzero\":9214,\"nonzero_equal\":2,\"nonzero_different\":9211,\"nonzero_output_nonfinite\":1,\"peak_abs_half_x\":13312,\"peak_abs_half_y\":12288}")==std::string::npos)return 27;
     if(j.find("\"luminance_windows\":{\"state\":3,\"attempts\":2,\"ordinal\":899,\"buffer_bytes\":1024,\"hex\":\"0000003f00000000000000000000000000000040000000000000000000000000\"")==std::string::npos)return 24;
     std::string incomingHex;for(unsigned i=0;i<9;++i)incomingHex+="00340030";
     if(j.find("\"geometry_match_ordinal\":499")==std::string::npos||j.find("\"incoming_motion_hex\":\""+incomingHex+"\"")==std::string::npos)return 13;

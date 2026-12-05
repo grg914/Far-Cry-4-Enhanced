@@ -46,6 +46,16 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
         cb.ByteWidth=112;d->CreateBuffer(&cb,nullptr,matrixStaging_[0].GetAddressOf());
         cb.ByteWidth=128;d->CreateBuffer(&cb,nullptr,matrixStaging_[1].GetAddressOf());
         matrixState_=(matrixStaging_[0]||matrixStaging_[1])?1u:4u;
+        // Explicit native temporal opt-in, same 64 MiB logical staging cap
+        // as the legacy dense probe. Preserve sparse capture on failure.
+        nativePairState_=4;
+        if(UINT64(w)*h<=8388608){
+            td.Width=w;td.Height=h;td.Format=formats[1];
+            const auto first=d->CreateTexture2D(&td,nullptr,denseStaging_[0].GetAddressOf());
+            const auto second=SUCCEEDED(first)?d->CreateTexture2D(&td,nullptr,denseStaging_[1].GetAddressOf()):first;
+            if(SUCCEEDED(first)&&SUCCEEDED(second))nativePairState_=1;
+            else denseStaging_={};
+        }
     }
     if(dense){
         trackWrites_=true;denseState_=4;
@@ -269,6 +279,8 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
         motion_=m;corrected_=out;route_[1]=ordinal;step_=2;++motionAccepted_;
         if(nativeSplit_){
             copySamples(3,m.texture.Get()); // incoming SRV, before original matrix draw
+            if(nativePairState_==1)
+                context_->CopySubresourceRegion(denseStaging_[0].Get(),0,0,0,0,m.texture.Get(),0,nullptr);
             pendingMatrixBytes_=copyMotionMatrix();
             geometryMatched_=geometryMotion_&&geometryMotion_.Get()==m.identity.Get()&&geometryOrdinal_<route_[0];
             matchedGeometryOrdinal_=geometryMatched_?geometryOrdinal_:0;matchedGeometryShader_=geometryShader_;
@@ -286,6 +298,10 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
         if(nativeSplit_){
             // Read corrected SRV BEFORE the copy draw, not the still-bound destination.
             copySamples(0,depth_.texture.Get());copySamples(1,corrected_.texture.Get());
+            if(nativePairState_==1){
+                context_->CopySubresourceRegion(denseStaging_[1].Get(),0,0,0,0,corrected_.texture.Get(),0,nullptr);
+                nativePairState_=2;
+            }
             geometryConstantState_=matchedGeometryConstants_?2u:4u;
             matrixBytes_=pendingMatrixBytes_;matrixState_=matrixBytes_?2u:4u;
             context_->End(event_.Get());pairInterval_=interval_;state_=2;clearRoute();return;
@@ -406,21 +422,55 @@ void FrameSurfaceProbe::submit(UINT64 ordinal) noexcept {
 void FrameSurfaceProbe::poll() noexcept {
     if(GetCurrentThreadId()!=owner_)return;
     if(nativeSplit_){pollColor();pollLuminance();}
-    if(state_==3){pollMotionMatrix();pollGeometryConstants();pollDense();return;}
+    if(state_==3){pollMotionMatrix();pollGeometryConstants();pollDense();pollNativePair();return;}
     if(state_!=2)return;
     BOOL complete=FALSE;auto hr=context_->GetData(event_.Get(),&complete,sizeof(complete),D3D11_ASYNC_GETDATA_DONOTFLUSH);
     if(hr==S_FALSE||(hr==S_OK&&!complete))return;
-    if(FAILED(hr)){state_=4;if(denseState_==2){denseState_=4;denseStaging_={};}return;}
+    if(FAILED(hr)){state_=4;if(denseState_==2){denseState_=4;denseStaging_={};}
+        if(nativePairState_==2){nativePairState_=4;denseStaging_={};}return;}
     for(unsigned i=0;i<(nativeSplit_?4u:3u);++i){
         if(nativeSplit_&&i==2)continue;
         D3D11_MAPPED_SUBRESOURCE m{};
         hr=context_->Map(staging_[i].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
         if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
-        if(FAILED(hr)){state_=4;if(denseState_==2){denseState_=4;denseStaging_={};}return;}
+        if(FAILED(hr)){state_=4;if(denseState_==2){denseState_=4;denseStaging_={};}
+        if(nativePairState_==2){nativePairState_=4;denseStaging_={};}return;}
         for(unsigned y=0;y<3;++y)std::memcpy(pixels_[i].data()+y*3*bytes[i],static_cast<const unsigned char*>(m.pData)+y*m.RowPitch,3*bytes[i]);
         context_->Unmap(staging_[i].Get(),0);
     }
-    state_=3;pollMotionMatrix();pollGeometryConstants();pollDense();
+    state_=3;pollMotionMatrix();pollGeometryConstants();pollDense();pollNativePair();
+}
+void FrameSurfaceProbe::pollNativePair() noexcept {
+    if(nativePairState_!=2||state_!=3)return;
+    D3D11_MAPPED_SUBRESOURCE incoming{},corrected{};
+    auto hr=context_->Map(denseStaging_[0].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&incoming);
+    if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
+    if(FAILED(hr)){nativePairState_=4;denseStaging_={};return;}
+    hr=context_->Map(denseStaging_[1].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&corrected);
+    if(FAILED(hr)){
+        context_->Unmap(denseStaging_[0].Get(),0);
+        if(hr!=DXGI_ERROR_WAS_STILL_DRAWING){nativePairState_=4;denseStaging_={};}
+        return;
+    }
+    NativePairStats next{};next.pixels=UINT64(width_)*height_;
+    for(UINT y=0;y<height_;++y){
+        const auto* in=static_cast<const unsigned char*>(incoming.pData)+size_t(y)*incoming.RowPitch;
+        const auto* out=static_cast<const unsigned char*>(corrected.pData)+size_t(y)*corrected.RowPitch;
+        for(UINT x=0;x<width_;++x){
+            UINT16 a[2],b[2];std::memcpy(a,in+size_t(x)*4,4);std::memcpy(b,out+size_t(x)*4,4);
+            const UINT ax=a[0]&0x7fff,ay=a[1]&0x7fff,bx=b[0]&0x7fff,by=b[1]&0x7fff;
+            if(ax>=0x7c00||ay>=0x7c00){++next.inputNonfinite;continue;}
+            if(!ax&&!ay){++next.inputZero;continue;}
+            ++next.inputNonzero;
+            if(ax>next.peakAbsHalfX)next.peakAbsHalfX=ax;
+            if(ay>next.peakAbsHalfY)next.peakAbsHalfY=ay;
+            if(bx>=0x7c00||by>=0x7c00){++next.nonzeroOutputNonfinite;continue;}
+            const bool equalX=a[0]==b[0]||(!ax&&!bx),equalY=a[1]==b[1]||(!ay&&!by);
+            if(equalX&&equalY)++next.nonzeroEqual;else ++next.nonzeroDifferent;
+        }
+    }
+    context_->Unmap(denseStaging_[1].Get(),0);context_->Unmap(denseStaging_[0].Get(),0);
+    nativePairStats_=next;nativePairState_=3;denseStaging_={};
 }
 void FrameSurfaceProbe::pollDense() noexcept {
     if(denseState_!=2||state_!=3)return;
@@ -463,6 +513,16 @@ std::string FrameSurfaceProbe::json()const {
     if(nativeSplit_){
         s+=",\"native_split\":true,\"depth_accepted\":"+std::to_string(depthAccepted_)+",\"motion_accepted\":"+std::to_string(motionAccepted_)+",\"copy_accepted\":"+std::to_string(copyAccepted_)+",\"expired\":"+std::to_string(expired_)+",\"color_state\":"+std::to_string(colorState_)+",\"color_attempts\":"+std::to_string(colorAttempts_)+",\"color_ordinal\":"+std::to_string(colorOrdinal_)+
             ",\"pair_interval\":"+std::to_string(pairInterval_)+",\"color_interval\":"+std::to_string(colorInterval_);
+        s+=",\"native_motion_pair\":{\"state\":"+std::to_string(nativePairState_);
+        if(nativePairState_==3){
+            const auto& n=nativePairStats_;
+            s+=",\"pixels\":"+std::to_string(n.pixels)+",\"input_nonfinite\":"+std::to_string(n.inputNonfinite)+
+               ",\"input_zero\":"+std::to_string(n.inputZero)+",\"input_nonzero\":"+std::to_string(n.inputNonzero)+
+               ",\"nonzero_equal\":"+std::to_string(n.nonzeroEqual)+",\"nonzero_different\":"+std::to_string(n.nonzeroDifferent)+
+               ",\"nonzero_output_nonfinite\":"+std::to_string(n.nonzeroOutputNonfinite)+
+               ",\"peak_abs_half_x\":"+std::to_string(n.peakAbsHalfX)+",\"peak_abs_half_y\":"+std::to_string(n.peakAbsHalfY);
+        }
+        s+='}';
         s+=",\"luminance_windows\":{\"state\":"+std::to_string(luminanceState_)+
            ",\"attempts\":"+std::to_string(luminanceAttempts_)+",\"ordinal\":"+std::to_string(luminanceOrdinal_)+
            ",\"buffer_bytes\":"+std::to_string(luminanceOrdinal_?luminanceSize_:0);
