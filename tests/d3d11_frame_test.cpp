@@ -350,6 +350,7 @@ void project(triangle V v[3],inout TriangleStream<G> stream){
     restored();
     c->GSSetShader(nullptr,nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);
     auto* originalRt=rtv.Get();c->OMSetRenderTargets(1,&originalRt,dsv.Get());
+    c->OMSetDepthStencilState(depthState.Get(),0); // restore preceding color-test state
     c->VSSetShader(vs.Get(),nullptr,0);c->VSSetConstantBuffers(0,1,&original);
     ID3D11Buffer* noGeometryBuffer=nullptr;c->GSSetConstantBuffers(0,1,&noGeometryBuffer);
     mirror.invalidate(cb.Get());assert(apply({.375f,0},true)==E_INVALIDARG);
