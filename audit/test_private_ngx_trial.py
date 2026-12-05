@@ -75,6 +75,14 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('TARGET_DIRECTORY FC4D3D11Proxy PROPERTIES COMPILE_OPTIONS',private)
         self.assertLess(build.index("'test_private_ngx_trial.py'"),build.index('$receipt = [ordered]'))
 
+    def test_unique_game_guard_cmake_registration(self):
+        # Check the specific duplicate introduced by CI412 even on the
+        # SDK-less / non-Windows audit job. CMake still checks all targets.
+        root = Path(__file__).resolve().parents[1]
+        source = (root/'native-runtime/CMakeLists.txt').read_text(encoding='utf-8')
+        self.assertEqual(source.count('add_executable(game_build_guard_test '),1)
+        self.assertEqual(source.count('add_test(NAME native_game_build_guard '),1)
+
     def test_roundtrip(self):
         install(self.folder,self.payload,self.check)
         self.assertTrue((self.folder/RECEIPT).exists())

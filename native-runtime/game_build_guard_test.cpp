@@ -19,5 +19,8 @@ int main(){
     if(f==INVALID_HANDLE_VALUE)return 7;
     CloseHandle(f);
     if(fc4native::fileMatchesSha256(path,correct))return 8;
+    // Preserve all original guard fixture coverage as well.
+    if(fc4native::fileMatchesSha256(dir,correct))return 9;
+    if(!DeleteFileW(path)||fc4native::fileMatchesSha256(path,correct))return 10;
     return 0;
 }
