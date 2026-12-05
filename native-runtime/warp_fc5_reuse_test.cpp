@@ -247,6 +247,44 @@ int main(){
     earlyCamera.boundary();early128.boundary();
     CHECK(!earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch)&&
        !earlyCamera.read(native.Get(),copy.data(),240,&epoch)&&!early128.read(matrix.Get(),matrixCopy.data(),32,&epoch));
+    // Exact consuming motion identity must survive saturation and generic
+    // replacement across a boundary; a watch alone never publishes bytes.
+    fc4native::MotionUpload128 reserved;
+    std::array<ComPtr<ID3D11Buffer>,17> motionGeneric;
+    for(size_t i=0;i<motionGeneric.size();++i){
+        CHECK(SUCCEEDED(device->CreateBuffer(&md,nullptr,motionGeneric[i].GetAddressOf())));
+        if(i==16){CHECK(!reserved.watch(motionGeneric[i].Get()));break;}
+        CHECK(reserved.watch(motionGeneric[i].Get()));
+        ctx->UpdateSubresource(motionGeneric[i].Get(),0,nullptr,matrixWords.data(),0,0);
+        reserved.update(motionGeneric[i].Get(),0,nullptr,matrixWords.data(),true);
+    }
+    CHECK(reserved.watchExact(matrix.Get()));
+    CHECK(!reserved.read(matrix.Get(),matrixCopy.data(),32,&epoch));
+    ctx->UpdateSubresource(matrix.Get(),0,nullptr,matrixWords.data(),0,0);
+    reserved.update(matrix.Get(),0,nullptr,matrixWords.data(),true);
+    CHECK(reserved.read(matrix.Get(),matrixCopy.data(),32,&epoch)&&matrixCopy==matrixWords);
+    // Promote a current generic snapshot without losing its bytes or serial.
+    UINT64 beforePromotion=0;
+    CHECK(reserved.read(motionGeneric[0].Get(),matrixCopy.data(),32,&beforePromotion));
+    CHECK(reserved.watchExact(motionGeneric[0].Get()));
+    CHECK(reserved.read(motionGeneric[0].Get(),matrixCopy.data(),32,&epoch)&&epoch==beforePromotion);
+    CHECK(reserved.watch(motionGeneric[16].Get()));
+    reserved.boundary();
+    CHECK(!reserved.read(matrix.Get(),matrixCopy.data(),32,&epoch));
+    // Churn the entire generic pool with new identities. Exact entries
+    // remain watched; the following upload needs no repeat shader watch.
+    for(size_t i=0;i<16;++i){
+        ComPtr<ID3D11Buffer> fresh;
+        CHECK(SUCCEEDED(device->CreateBuffer(&md,nullptr,fresh.GetAddressOf())));
+        CHECK(reserved.watch(fresh.Get()));
+        ctx->UpdateSubresource(fresh.Get(),0,nullptr,matrixWords.data(),0,0);
+        reserved.update(fresh.Get(),0,nullptr,matrixWords.data(),true);
+    }
+    ctx->UpdateSubresource(matrix.Get(),0,nullptr,matrixWords.data(),0,0);
+    reserved.update(matrix.Get(),0,nullptr,matrixWords.data(),true);
+    CHECK(reserved.read(matrix.Get(),matrixCopy.data(),32,&epoch)&&matrixCopy==matrixWords);
+    reserved.invalidate(matrix.Get());CHECK(!reserved.read(matrix.Get(),matrixCopy.data(),32,&epoch));
+    reserved.reset();CHECK(!reserved.read(motionGeneric[0].Get(),matrixCopy.data(),32,&epoch));
     // More than 16 distinct valid camera uploads in the same native interval
     // must not starve the last candidates or evict the first fresh snapshot.
     fc4native::NativeUploadMirror many;

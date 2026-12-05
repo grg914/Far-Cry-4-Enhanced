@@ -3,10 +3,11 @@
 #include <wrl/client.h>
 #include <array>
 #include <mutex>
+#include <utility>
 #include "../third_party/fc5-dlss/upload_snapshot.h"
 namespace fc4native {
 // CPU upload candidate only; not a proof of GPU authority or all writers.
-template<UINT Bytes,bool DefaultUpdates=false,size_t Slots=4> class SizedNativeUploadMirror {
+template<UINT Bytes,bool DefaultUpdates=false,size_t Slots=4,size_t ExactSlots=0> class SizedNativeUploadMirror {
     static_assert(Slots>0);
     struct Slot {
         Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
@@ -14,12 +15,21 @@ template<UINT Bytes,bool DefaultUpdates=false,size_t Slots=4> class SizedNativeU
         UINT64 serial{};
     };
     std::mutex mutex_;
-    std::array<Slot,Slots> slots_{};
+    std::array<Slot,Slots+ExactSlots> slots_{};
     UINT64 interval_{1},serial_{};
-    size_t replacement_{};
+    size_t replacement_{},exactReplacement_{};
     Slot* find(ID3D11Resource* r) noexcept {
         for(auto& s:slots_)if(s.buffer&&static_cast<ID3D11Resource*>(s.buffer.Get())==r)return &s;
         return nullptr;
+    }
+    static bool eligible(ID3D11Buffer* buffer) noexcept {
+        D3D11_BUFFER_DESC d{};buffer->GetDesc(&d);
+        const bool dynamic=d.Usage==D3D11_USAGE_DYNAMIC&&d.CPUAccessFlags==D3D11_CPU_ACCESS_WRITE;
+        const bool update=DefaultUpdates&&d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags;
+        return d.ByteWidth==Bytes&&(dynamic||update)&&d.BindFlags==D3D11_BIND_CONSTANT_BUFFER&&!d.MiscFlags;
+    }
+    static bool reclaimable(const Slot& s) noexcept {
+        return !s.serial&&!s.snapshot.valid&&!s.snapshot.pending&&!s.snapshot.awaiting_unmap;
     }
 public:
     bool watch(ID3D11Buffer* buffer) noexcept {
@@ -28,22 +38,49 @@ public:
         // of the same identity need no driver descriptor query.
         std::lock_guard<std::mutex> lock(mutex_);
         if(find(buffer))return true;
-        D3D11_BUFFER_DESC d{};buffer->GetDesc(&d);
-        const bool dynamic=d.Usage==D3D11_USAGE_DYNAMIC&&d.CPUAccessFlags==D3D11_CPU_ACCESS_WRITE;
-        const bool update=DefaultUpdates&&d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags;
-        if(d.ByteWidth!=Bytes||(!dynamic&&!update)||d.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||d.MiscFlags)return false;
-        for(auto& s:slots_)if(!s.buffer){s.buffer=buffer;return true;}
+        if(!eligible(buffer))return false;
+        for(size_t i=0;i<Slots;++i)if(!slots_[i].buffer){slots_[i].buffer=buffer;return true;}
         // The initial identities may belong to a loading/menu scene.
         // Reclaim only an invalid, unmapped slot. Never evict a current
         // upload, publish old bytes, or capture an already completed map.
-        for(size_t i=0;i<slots_.size();++i){
-            const size_t index=(replacement_+i)%slots_.size();
+        for(size_t i=0;i<Slots;++i){
+            const size_t index=(replacement_+i)%Slots;
             auto& s=slots_[index];
-            if(!s.serial&&!s.snapshot.valid&&!s.snapshot.pending&&!s.snapshot.awaiting_unmap){
-                s={};s.buffer=buffer;replacement_=(index+1)%slots_.size();return true;
+            if(reclaimable(s)){
+                s={};s.buffer=buffer;replacement_=(index+1)%Slots;return true;
             }
         }
         return false;
+    }
+    // Called only at the exact audited consuming motion shader. Reserve
+    // identities across interval boundaries, not bytes across intervals.
+    // Generic size-only discovery cannot evict this small separate pool.
+    bool watchExact(ID3D11Buffer* buffer) noexcept {
+        if constexpr(!ExactSlots)return watch(buffer);
+        else{
+            if(!buffer)return false;
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto* existing=find(buffer);
+            if(existing&&existing>=slots_.data()+Slots)return true;
+            if(!existing&&!eligible(buffer))return false;
+            if(existing&&(existing->snapshot.pending||existing->snapshot.awaiting_unmap))return false;
+            Slot* target=nullptr;
+            for(size_t i=0;i<ExactSlots;++i)
+                if(!slots_[Slots+i].buffer){target=&slots_[Slots+i];break;}
+            if(!target){
+                for(size_t i=0;i<ExactSlots;++i){
+                    const size_t index=(exactReplacement_+i)%ExactSlots;
+                    auto& slot=slots_[Slots+index];
+                    if(reclaimable(slot)){
+                        target=&slot;exactReplacement_=(index+1)%ExactSlots;break;
+                    }
+                }
+            }
+            if(!target)return false;
+            if(existing){*target=std::move(*existing);*existing={};}
+            else{*target={};target->buffer=buffer;}
+            return true;
+        }
     }
     void map(ID3D11Resource* r,UINT sub,D3D11_MAP type,const D3D11_MAPPED_SUBRESOURCE* m,bool owner) noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -100,7 +137,7 @@ public:
     void reset() noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
         for(auto& s:slots_)s={};
-        interval_=1;serial_=0;replacement_=0;
+        interval_=1;serial_=0;replacement_=exactReplacement_=0;
     }
 };
 // Bounded candidate cache, not shader authorization. Discover from full CPU
@@ -109,8 +146,8 @@ public:
 // Capture both legal full-upload APIs; shader/extent/field validation still
 // belongs to the consumer, not to this bounded candidate cache.
 using NativeUploadMirror=SizedNativeUploadMirror<960,true,64>;
-using MotionUpload112=SizedNativeUploadMirror<112,true,16>;
-using MotionUpload128=SizedNativeUploadMirror<128,true,16>;
+using MotionUpload112=SizedNativeUploadMirror<112,true,16,4>;
+using MotionUpload128=SizedNativeUploadMirror<128,true,16,4>;
 inline bool watchNativeUploadCandidate(ID3D11Resource* resource,bool update,
     NativeUploadMirror& camera,MotionUpload112& motion112,MotionUpload128& motion128) noexcept {
     if(!resource)return false;

@@ -1288,7 +1288,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         // Learn only b0 at the exact audited matrix shader. First occurrence
         // may be too late for this interval; later complete uploads qualify.
         ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(0,1,cb.GetAddressOf());
-        if(cb){if(!motionUpload112.watch(cb.Get()))motionUpload128.watch(cb.Get());}
+        if(cb){if(!motionUpload112.watchExact(cb.Get()))motionUpload128.watchExact(cb.Get());}
     }
     if(key==fc4native::FrameSurfaceProbe::composeShader||key==fc4native::PassTrace::singleSampleBlit){
         ComPtr<ID3D11Texture2D> back;
