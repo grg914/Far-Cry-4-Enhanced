@@ -52,6 +52,13 @@ bool deriveDuniaNativeCamera(const std::array<float,232>&,CameraTransforms&,Duni
 // or coverage flags are promoted. Output unchanged on rejection.
 bool confirmDuniaNativeConvention(const DuniaTemporalRaw&,const CameraTransforms&,
     const DuniaFrameEvidence&,DuniaConvention&) noexcept;
+// Compare the current engine's previous unjittered camera against the
+// last successfully published camera, not against the current camera.
+// A mismatch requires a history reset; matching is not proof of no cut.
+bool nativeCameraHistoryMatches(const CameraTransforms& lastPublished,
+    const CameraTransforms& current) noexcept;
+sl::Boolean nativeDlaaHistoryReset(sl::Boolean requested,bool backendReset,
+    bool consecutive,bool cameraMatches) noexcept;
 // Build the exact candidate CPU upload for audited column-major VS b0 and
 // object-motion PS b0 shared layout. Original source must be unjittered.
 // Keeps baseline projection/inverse, previous transforms and all other bytes.

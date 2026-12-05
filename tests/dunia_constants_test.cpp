@@ -173,6 +173,26 @@ int main(){
     put(768,priorRaster);
     cameraWords[208]=65;assert(!deriveDuniaNativeCamera(cameraWords,liveCamera,liveEvidence,liveRaw));
     cameraWords[208]=64;
+    // Consecutive history must use the previous published camera. A new
+    // current FOV/pose alone is not a mismatch (ordinary ADS and motion).
+    CameraTransforms published{rh,id,rh,id};
+    auto next=published;next.viewToClip=priorProjection;next.worldToView[3].x=-3.f;
+    assert(nativeCameraHistoryMatches(published,next));
+    next.previousViewToClip=priorProjection;
+    assert(!nativeCameraHistoryMatches(published,next));
+    next.previousViewToClip=rh;next.previousWorldToView[3].x=1.f;
+    assert(!nativeCameraHistoryMatches(published,next));
+    next.previousWorldToView=id;next.previousWorldToView[3].x=.0001f;
+    assert(nativeCameraHistoryMatches(published,next));
+    next.previousViewToClip[0].x=std::numeric_limits<float>::quiet_NaN();
+    assert(!nativeCameraHistoryMatches(published,next));
+    using B=sl::Boolean;
+    assert(nativeDlaaHistoryReset(B::eFalse,false,true,true)==B::eFalse);
+    assert(nativeDlaaHistoryReset(B::eTrue,false,true,true)==B::eTrue);
+    assert(nativeDlaaHistoryReset(B::eInvalid,false,true,true)==B::eTrue);
+    assert(nativeDlaaHistoryReset(B::eFalse,true,true,true)==B::eTrue);
+    assert(nativeDlaaHistoryReset(B::eFalse,false,false,true)==B::eTrue);
+    assert(nativeDlaaHistoryReset(B::eFalse,false,true,false)==B::eTrue);
     // Start from centered current and previous geometry, with independent
     // focal scales preserved. No mutation of inverse/previous projection.
     put(704,rh);put(768,priorProjection);cameraWords[210]=1.f/64;cameraWords[211]=1.f/36;

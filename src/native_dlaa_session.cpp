@@ -27,6 +27,7 @@ struct NativeDlaaSession::Binding {
     UINT64 last{},pending{},matrixInterval{},cameraInterval{},published{};
     std::array<float,16> matrixWords{};
     std::array<float,232> cameraWords{};
+    CameraTransforms lastPublishedCamera{};
     FC4NativeDlaaCallbacks callbacks{};
     bool incomingMotion{};
     bool owns() const noexcept{return owner==GetCurrentThreadId();}
@@ -84,6 +85,9 @@ struct NativeDlaaSession::Binding {
             CameraTransforms camera{};
             const auto verifiedRaster=e.frame.rasterProjection;
             const auto verifiedRasterFrame=e.frame.rasterProjectionFrame;
+            if(b->geometryFrame&&((e.frame.cameraFrame&&e.frame.cameraFrame!=index)||
+               (e.frame.depthInverted!=sl::Boolean::eInvalid&&e.frame.depthInverted!=sl::Boolean::eTrue)))
+                return reject(E_INVALIDARG);
             if(!deriveDuniaNativeCamera(b->cameraWords,camera,e.frame,temporal))return reject(E_INVALIDARG);
             if(b->incomingMotion){
                 // The original geometry CB is not mutated by the scoped
@@ -108,7 +112,11 @@ struct NativeDlaaSession::Binding {
                     e.frame.rasterProjection=verifiedRaster;e.frame.rasterProjectionFrame=verifiedRasterFrame;
                 }
             }
-            if(b->session->historyResetRequired())e.frame.reset=sl::Boolean::eTrue;
+            if(b->geometryFrame){
+                const bool consecutive=b->published&&interval==b->published+1;
+                e.frame.reset=nativeDlaaHistoryReset(e.frame.reset,b->session->historyResetRequired(),
+                    consecutive,consecutive&&nativeCameraHistoryMatches(b->lastPublishedCamera,camera));
+            }else if(b->session->historyResetRequired())e.frame.reset=sl::Boolean::eTrue;
             ComPtr<ID3D11PixelShader> producer;ctx->PSGetShader(producer.GetAddressOf(),nullptr,nullptr);
             ComPtr<ID3D11VertexShader> vs;
             if(!producer||b->vertex(ctx,vs.GetAddressOf())!=S_OK||!vs)return reject(E_INVALIDARG);
@@ -125,6 +133,7 @@ struct NativeDlaaSession::Binding {
             if(stage.outcome!=Outcome::ready)return reject(E_FAIL);
             const auto result=b->executor.publishPostFx(*b->session,index,route,true,true);
             if(result.outcome!=Outcome::rendered)return reject(E_FAIL);
+            b->lastPublishedCamera=camera;
             b->pending=b->matrixInterval=b->cameraInterval=0;b->published=interval;
             return S_OK;
         }catch(...){return reject(E_FAIL);}

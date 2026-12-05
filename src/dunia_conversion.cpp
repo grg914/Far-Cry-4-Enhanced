@@ -192,6 +192,31 @@ bool confirmDuniaNativeConvention(const DuniaTemporalRaw& raw,const CameraTransf
     if(!convertDuniaTemporal(normalized,candidate,camera,e.renderWidth,e.renderHeight,checked))return false;
     candidate.jitterUnits=JitterUnits::verifiedRaster;out=candidate;return true;
 }
+bool nativeCameraHistoryMatches(const CameraTransforms& lastPublished,const CameraTransforms& current) noexcept {
+    auto match=[](const sl::float4x4& a,const sl::float4x4& b,bool pose) noexcept {
+        for(unsigned i=0;i<4;++i){
+            const auto r=a[i],s=b[i];
+            const float x[]{r.x,r.y,r.z,r.w},y[]{s.x,s.y,s.z,s.w};
+            for(unsigned j=0;j<4;++j){
+                if(!scalar(x[j])||!scalar(y[j]))return false;
+                const double tolerance=pose?(i==3&&j<3?1e-3:1e-4):
+                    std::max(1e-7,1e-4*std::abs(double(x[j])));
+                if(!close(x[j],y[j],tolerance))return false;
+            }
+        }
+        return true;
+    };
+    return rigidView(lastPublished.worldToView)&&rigidView(current.previousWorldToView)&&
+        match(lastPublished.worldToView,current.previousWorldToView,true)&&
+        match(lastPublished.viewToClip,current.previousViewToClip,false);
+}
+sl::Boolean nativeDlaaHistoryReset(sl::Boolean requested,bool backendReset,
+    bool consecutive,bool cameraMatches) noexcept {
+    // Missing cut evidence is conservative: never invent continuity merely
+    // because the cameras agree. A positive reset request always wins.
+    return requested==sl::Boolean::eFalse&&!backendReset&&consecutive&&cameraMatches?
+        sl::Boolean::eFalse:sl::Boolean::eTrue;
+}
 bool prepareDuniaRasterJitter(const std::array<float,232>& source,uint32_t w,uint32_t h,
     sl::float2 jitter,std::array<float,232>& out) noexcept {
     DuniaFrameEvidence evidence{};evidence.nativeResolution=true;
