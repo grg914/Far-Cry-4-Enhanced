@@ -62,6 +62,8 @@ using ExecuteFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11CommandList
 CopyRegionFn origCopyRegion{};CopyResourceFn origCopyResource{};UpdateFn origUpdate{};ExecuteFn origExecute{};
 bool uploadCompareEnabled{},nativeUploadEnabled{};
 fc4native::NativeUploadMirror nativeUploadMirror;
+fc4native::MotionUpload112 motionUpload112;
+fc4native::MotionUpload128 motionUpload128;
 thread_local unsigned uploadNesting=0;
 struct UploadScope {bool outer{uploadNesting++==0};~UploadScope(){--uploadNesting;}};
 constexpr unsigned baseHookCount=9;
@@ -920,7 +922,12 @@ HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT 
     const auto hr=origMap(c,r,sub,type,flags,mapped);
     if(scope.outer&&active.load()){
         if(SUCCEEDED(hr))cameraCapture.uploadMap(r,sub,type,mapped,uploadOwner(c));
-        if(nativeUploadEnabled)nativeUploadMirror.map(r,sub,type,hr==S_OK?mapped:nullptr,uploadOwner(c));
+        if(nativeUploadEnabled){
+            const bool own=uploadOwner(c);
+            nativeUploadMirror.map(r,sub,type,hr==S_OK?mapped:nullptr,own);
+            motionUpload112.map(r,sub,type,hr==S_OK?mapped:nullptr,own);
+            motionUpload128.map(r,sub,type,hr==S_OK?mapped:nullptr,own);
+        }
     }
     return hr;
 }
@@ -928,30 +935,31 @@ void STDMETHODCALLTYPE hookUnmap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT s
     UploadScope scope;
     const bool observe=scope.outer&&active.load();
     if(observe){cameraCapture.uploadBeforeUnmap(r,sub,uploadOwner(c));
-        if(nativeUploadEnabled)nativeUploadMirror.beforeUnmap(r,sub,uploadOwner(c));}
+        if(nativeUploadEnabled){const bool own=uploadOwner(c);nativeUploadMirror.beforeUnmap(r,sub,own);motionUpload112.beforeUnmap(r,sub,own);motionUpload128.beforeUnmap(r,sub,own);}}
     origUnmap(c,r,sub);
     if(observe){cameraCapture.uploadAfterUnmap(r,sub,uploadOwner(c));
-        if(nativeUploadEnabled)nativeUploadMirror.afterUnmap(r,sub,uploadOwner(c));}
+        if(nativeUploadEnabled){const bool own=uploadOwner(c);nativeUploadMirror.afterUnmap(r,sub,own);motionUpload112.afterUnmap(r,sub,own);motionUpload128.afterUnmap(r,sub,own);}}
 }
 // Invalidate before native writes. Do not infer that unobserved D3D11.1
 // or other writer paths are absent. A deferred list is opaque here.
 void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box) noexcept {
-    if(active.load()&&nativeUploadEnabled)nativeUploadMirror.invalidate(dst);
+    if(active.load()&&nativeUploadEnabled){nativeUploadMirror.invalidate(dst);motionUpload112.invalidate(dst);motionUpload128.invalidate(dst);}
     origCopyRegion(c,dst,sub,x,y,z,src,srcSub,box);
 }
 void STDMETHODCALLTYPE hookCopyResource(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Resource* src) noexcept {
-    if(active.load()&&nativeUploadEnabled)nativeUploadMirror.invalidate(dst);
+    if(active.load()&&nativeUploadEnabled){nativeUploadMirror.invalidate(dst);motionUpload112.invalidate(dst);motionUpload128.invalidate(dst);}
     origCopyResource(c,dst,src);
 }
 void STDMETHODCALLTYPE hookUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice) noexcept {
-    if(active.load()&&nativeUploadEnabled)nativeUploadMirror.invalidate(dst);
+    if(active.load()&&nativeUploadEnabled){nativeUploadMirror.invalidate(dst);motionUpload112.invalidate(dst);motionUpload128.invalidate(dst);}
     origUpdate(c,dst,sub,box,data,row,slice);
+    if(active.load()&&nativeUploadEnabled){const bool own=uploadOwner(c)&&!overlayInternal;motionUpload112.update(dst,sub,box,data,own);motionUpload128.update(dst,sub,box,data,own);}
 }
 void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* list,BOOL restore) noexcept {
-    if(active.load()&&nativeUploadEnabled)nativeUploadMirror.boundary();
+    if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
     if(geometryActive.load()&&captureThread()&&c==context.Get()&&combinedGeometry)geometryFrame.reject();
     origExecute(c,list,restore);
-    if(active.load()&&nativeUploadEnabled)nativeUploadMirror.boundary();
+    if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
 }
 void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT ds,ID3D11Resource* src,UINT ss,DXGI_FORMAT fmt) noexcept {
     if(!overlayInternal&&publicationTraceOnly&&onOwner(c)&&observationEnabled)
@@ -966,6 +974,14 @@ void discoverNativePublication(ID3D11DeviceContext* c,UINT n,UINT start) noexcep
     latePublication.draw(c,commandOrdinal,key==fc4native::FrameSurfaceProbe::composeShader,
         key==fc4native::PassTrace::singleSampleBlit);
 }
+// Internal exact-route callback: may run while overlayInternal is true.
+// No public bypass of the upload-candidate export's reentrancy guard.
+HRESULT WINAPI readMotionUpload(ID3D11DeviceContext* c,ID3D11Buffer* cb,float* words,UINT count,UINT64* epoch) noexcept {
+    if(!nativeUploadEnabled||!active.load()||!uploadOwner(c)||!overlayInternal||!cb||!words||!epoch||!combinedGeometry)return E_INVALIDARG;
+    if(count==28)return motionUpload112.read(cb,words,count,epoch)?S_OK:S_FALSE;
+    if(count==32)return motionUpload128.read(cb,words,count,epoch)?S_OK:S_FALSE;
+    return E_INVALIDARG;
+}
 bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||
        c!=context.Get()||captureChain()!=liveDlaaChain)return false;
@@ -979,6 +995,12 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(!livePublication.inspect())return false;
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     const auto digest=pixelDigest(ps.Get());const std::string_view key(digest.data(),64);
+    if(combinedGeometry&&key==fc4native::FrameSurfaceProbe::motionShader){
+        // Learn only b0 at the exact audited matrix shader. First occurrence
+        // may be too late for this interval; later complete uploads qualify.
+        ComPtr<ID3D11Buffer> cb;c->PSGetConstantBuffers(0,1,cb.GetAddressOf());
+        if(cb){if(!motionUpload112.watch(cb.Get()))motionUpload128.watch(cb.Get());}
+    }
     if(key==fc4native::FrameSurfaceProbe::composeShader||key==fc4native::PassTrace::singleSampleBlit){
         ComPtr<ID3D11Texture2D> back;
         liveDlaaChain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()));
@@ -1120,7 +1142,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     // Invalidate any unpublished temporal snapshots before every render-
     // owner Present, including failed/special/alternate-chain boundaries.
-    if(nativeUploadEnabled&&active.load())nativeUploadMirror.boundary();
+    if(nativeUploadEnabled&&active.load()){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
     if(liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
     const auto hr=origPresent(chain,interval,flags);
     if(geometryActive.load()&&captureThread()){
@@ -1306,7 +1328,7 @@ bool cleanup() noexcept {
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
     if(shaProvider){BCryptCloseAlgorithmProvider(shaProvider,0);shaProvider=nullptr;}
     txaaCallTrace.stop();txaaTraceBound=nullptr;txaaTraceMode=-1;
-    nativeUploadMirror.reset();nativeUploadEnabled=false;
+    nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();nativeUploadEnabled=false;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
@@ -1703,7 +1725,7 @@ static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCal
        contextConflict.load()||!presentWatching.load()||!primary||primary!=captureChain())return E_INVALIDARG;
     FC4TargetInfo extent{};
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1)return E_INVALIDARG;
-    const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks,matrix,camera,incomingMotion,cpuCamera?FC4ReadNativeUploadCandidate:nullptr);
+    const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks,matrix,camera,incomingMotion,cpuCamera?FC4ReadNativeUploadCandidate:nullptr,cpuCamera?readMotionUpload:nullptr);
     if(hr!=S_OK)return hr;
     livePublication={};liveDlaaChain=primary;liveDlaaActive.store(true);return S_OK;
 }

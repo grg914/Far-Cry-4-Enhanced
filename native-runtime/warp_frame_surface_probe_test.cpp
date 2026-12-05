@@ -283,6 +283,12 @@ int run(){
         for(UINT i=0;i<count;++i)words[i]=0;
         words[208]=128.f;words[209]=72.f;*epoch=17;return S_OK;
     };
+    static bool motionFresh=false;
+    auto readMotion=[](ID3D11DeviceContext*,ID3D11Buffer*,float* words,UINT count,UINT64* epoch) noexcept -> HRESULT {
+        if(!motionFresh||!words||(count!=28&&count!=32)||!epoch)return S_FALSE;
+        for(UINT i=0;i<count;++i)words[i]=0;
+        words[0]=1.f;words[15]=2.f;*epoch=18;return S_OK;
+    };
     D3D11_BUFFER_DESC rawCameraDesc=cbDesc;rawCameraDesc.ByteWidth=960;
     rawCameraDesc.Usage=D3D11_USAGE_DYNAMIC;rawCameraDesc.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
     ComPtr<ID3D11Buffer> rawCamera;
@@ -290,7 +296,7 @@ int run(){
     auto* rawCameraPtr=rawCamera.Get();
     P rawRoute;
     if(rawRoute.armLive(c.Get(),128,72,rawCb,nullptr,nullptr,true)!=E_INVALIDARG)return 75;
-    if(rawRoute.armLive(c.Get(),128,72,rawCb,LiveCheck::matrix,LiveCheck::camera,true,readCamera)!=S_OK)return 76;
+    if(rawRoute.armLive(c.Get(),128,72,rawCb,LiveCheck::matrix,LiveCheck::camera,true,readCamera,readMotion)!=S_OK)return 76;
     auto rawEarly=[&](UINT64 base){
         c->ClearState();
         D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);
@@ -305,6 +311,8 @@ int run(){
     };
     if(!rawEarly(7900)||rawCheck.capture||!rawRoute.wantsLiveCamera())return 82;
     rawRoute.boundary();mirrorFresh=true;
+    if(!rawEarly(7950)||rawCheck.capture)return 92;
+    rawRoute.boundary();motionFresh=true;
     if(!rawEarly(8000)||rawCheck.capture!=1||!rawCheck.valid)return 77;
     rawRoute.liveDraw(c.Get(),P::copyShader,8003,4,0); // ordinal gap
     if(rawCheck.cancel!=1||rawCheck.compose)return 78;
@@ -315,18 +323,11 @@ int run(){
     if(rawRoute.liveDraw(c.Get(),P::copyShader,9002,4,0)||rawCheck.capture!=2||rawCheck.cancel!=1)return 80;
     c->ClearState();
     rawRoute.boundary();if(rawCheck.cancel!=2)return 81;
-    // CPU camera snapshot uses no camera staging. Only the independent
-    // motion matrix still uses the existing GPU copy.
-    matrixWords[0]=1.f;c->UpdateSubresource(matrix.Get(),0,nullptr,matrixWords.data(),0,0);
+    // Both CPU snapshots are used with no GPU constant readback or wait.
     if(!rawEarly(10000)||rawCheck.capture!=3)return 85;
     r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
     if(rawRoute.liveDraw(c.Get(),P::copyShader,10002,4,0))return 86;
-    c->ClearState();c->End(ready.Get());c->Flush();done=FALSE;
-    for(unsigned i=0;i<2000&&!done;++i){
-        if(FAILED(c->GetData(ready.Get(),&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH)))return 87;
-        if(!done)Sleep(1);
-    }
-    if(!done)return 88;
+    c->ClearState();motionFresh=false; // captured words are immutable for this route
     in=color.srv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(2,targets,nullptr);
     if(!rawRoute.liveDraw(c.Get(),P::composeShader,10010,4,0)||rawCheck.cameras!=1||rawCheck.matrices!=1||rawCheck.compose!=1||!rawCheck.valid)return 89;
     c->ClearState();rawRoute.boundary();if(rawCheck.cancel!=2)return 90;

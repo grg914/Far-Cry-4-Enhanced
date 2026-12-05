@@ -6,10 +6,10 @@
 #include "../third_party/fc5-dlss/upload_snapshot.h"
 namespace fc4native {
 // CPU upload candidate only; not a proof of GPU authority or all writers.
-class NativeUploadMirror {
+template<UINT Bytes,bool DefaultUpdates=false> class SizedNativeUploadMirror {
     struct Slot {
         Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
-        FC5::UploadSnapshot<960> snapshot;
+        FC5::UploadSnapshot<Bytes> snapshot;
         UINT64 serial{};
     };
     std::mutex mutex_;
@@ -23,8 +23,9 @@ public:
     bool watch(ID3D11Buffer* buffer) noexcept {
         if(!buffer)return false;
         D3D11_BUFFER_DESC d{};buffer->GetDesc(&d);
-        if(d.ByteWidth!=960||d.Usage!=D3D11_USAGE_DYNAMIC||d.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||
-           d.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||d.MiscFlags)return false;
+        const bool dynamic=d.Usage==D3D11_USAGE_DYNAMIC&&d.CPUAccessFlags==D3D11_CPU_ACCESS_WRITE;
+        const bool update=DefaultUpdates&&d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags;
+        if(d.ByteWidth!=Bytes||(!dynamic&&!update)||d.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||d.MiscFlags)return false;
         std::lock_guard<std::mutex> lock(mutex_);
         if(find(buffer))return true;
         for(auto& s:slots_)if(!s.buffer){s.buffer=buffer;return true;}
@@ -35,7 +36,7 @@ public:
         auto* s=find(r);if(!s)return;
         s->serial=0;
         if(!owner||sub||type!=D3D11_MAP_WRITE_DISCARD||!m||!m->pData){s->snapshot.Invalidate();return;}
-        s->snapshot.Begin(m->pData,0,960,960,true,GetCurrentThreadId(),interval_,true);
+        s->snapshot.Begin(m->pData,0,Bytes,Bytes,true,GetCurrentThreadId(),interval_,true);
     }
     void beforeUnmap(ID3D11Resource* r,UINT sub,bool owner) noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -52,11 +53,25 @@ public:
         else s->serial=0;
     }
     bool read(ID3D11Buffer* buffer,float* words,UINT count,UINT64* epoch) noexcept {
-        if(!buffer||!words||count!=240||!epoch)return false;
+        if(!buffer||!words||count!=Bytes/sizeof(float)||!epoch)return false;
         std::lock_guard<std::mutex> lock(mutex_);
         auto* s=find(buffer);
         if(!s||!s->serial||!s->snapshot.Fresh(interval_,GetCurrentThreadId()))return false;
-        std::memcpy(words,s->snapshot.rows.data(),960);*epoch=s->serial;return true;
+        std::memcpy(words,s->snapshot.rows.data(),Bytes);*epoch=s->serial;return true;
+    }
+    // Called after the original full UpdateSubresource on the owner. The
+    // source is still valid during the API call; no pointer is retained.
+    void update(ID3D11Resource* r,UINT sub,const D3D11_BOX* box,const void* data,bool owner) noexcept {
+        if constexpr(DefaultUpdates){
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto* s=find(r);if(!s)return;
+            s->snapshot.Invalidate();s->serial=0;
+            D3D11_BUFFER_DESC d{};s->buffer->GetDesc(&d);
+            if(!owner||sub||box||!data||d.Usage!=D3D11_USAGE_DEFAULT||serial_==UINT64(-1))return;
+            const auto thread=GetCurrentThreadId();
+            s->snapshot.Begin(data,0,Bytes,Bytes,true,thread,interval_,true);
+            if(s->snapshot.End(thread,interval_)&&s->snapshot.Publish(thread,interval_))s->serial=++serial_;
+        }
     }
     void invalidate(ID3D11Resource* resource) noexcept {
         if(!resource)return;
@@ -74,4 +89,7 @@ public:
         interval_=1;serial_=0;
     }
 };
+using NativeUploadMirror=SizedNativeUploadMirror<960>;
+using MotionUpload112=SizedNativeUploadMirror<112,true>;
+using MotionUpload128=SizedNativeUploadMirror<128,true>;
 }

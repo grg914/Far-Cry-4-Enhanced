@@ -71,10 +71,10 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     }
     state_=1;return S_OK;
 }
-HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead) noexcept {
+HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead) noexcept {
     if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
-       w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel||(camera&&!matrix)||(incomingMotion&&(!matrix||!camera))||(uploadRead&&(!incomingMotion||!camera)))return E_INVALIDARG;
-    if(matrix){
+       w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel||(camera&&!matrix)||(incomingMotion&&(!matrix||!camera))||(uploadRead&&(!incomingMotion||!camera))||(motionRead&&(!incomingMotion||!matrix||!uploadRead)))return E_INVALIDARG;
+    if(matrix&&!motionRead){
         ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d)return E_INVALIDARG;
         std::array<ComPtr<ID3D11Buffer>,2> staging;
@@ -85,7 +85,7 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
         if(FAILED(hr))return hr;
         matrixStaging_=std::move(staging);
     }
-    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;liveUploadRead_=uploadRead;state_=1;
+    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;liveUploadRead_=uploadRead;liveMotionRead_=motionRead;state_=1;
     return S_OK;
 }
 void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal) noexcept {
@@ -189,6 +189,9 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
         // Copy was enqueued before the exact motion draw. Never flush, wait,
         // spin or reuse a previous frame if the GPU is behind.
         if(!pendingMatrixBytes_){reject();return false;}
+        if(liveMotionRead_){
+            if(liveMatrix_(live_.user,interval_,liveMotionWords_.data())!=S_OK){reject();return false;}
+        }else{
         auto* staging=matrixStaging_[pendingMatrixBytes_==128?1:0].Get();
         D3D11_MAPPED_SUBRESOURCE mapped{};
         if(!staging||c->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped)!=S_OK){reject();return false;}
@@ -197,6 +200,7 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
         if(readable)std::memcpy(words.data(),mapped.pData,sizeof(words));
         c->Unmap(staging,0);
         if(!readable||liveMatrix_(live_.user,interval_,words.data())!=S_OK){reject();return false;}
+        }
     }
     const bool submitted=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get())==S_OK;
     if(submitted)livePending_=false;
@@ -338,14 +342,19 @@ UINT FrameSurfaceProbe::copyMotionMatrix() noexcept {
     if(!cb)return 0;
     D3D11_BUFFER_DESC d{};cb->GetDesc(&d);
     if(!supportedConstantAllocation(d.ByteWidth,motionShader)||!(d.BindFlags&D3D11_BIND_CONSTANT_BUFFER))return 0;
-    auto& staging=matrixStaging_[d.ByteWidth==128?1:0];
-    if(!staging)return 0;
     ComPtr<ID3D11DeviceContext1> c1;
     if(SUCCEEDED(context_.As(&c1))){
         ComPtr<ID3D11Buffer> ranged;UINT first=0,count=0;
         c1->PSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&count);
         if(ranged.Get()!=cb.Get()||first||count<7)return 0;
     }
+    if(liveMotionRead_){
+        std::array<float,32> words{};UINT64 epoch{};
+        if(liveMotionRead_(context_.Get(),cb.Get(),words.data(),d.ByteWidth/sizeof(float),&epoch)!=S_OK||!epoch)return 0;
+        std::memcpy(liveMotionWords_.data(),words.data(),sizeof(liveMotionWords_));return d.ByteWidth;
+    }
+    auto& staging=matrixStaging_[d.ByteWidth==128?1:0];
+    if(!staging)return 0;
     context_->CopyResource(staging.Get(),cb.Get());return d.ByteWidth;
 }
 void FrameSurfaceProbe::pollMotionMatrix() noexcept {
