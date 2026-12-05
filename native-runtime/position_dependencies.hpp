@@ -160,7 +160,11 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         started=true;
         if(++instructions>4096)return fail(PositionFailure::limit);
         if(op=="ret"){if(!args.empty())return fail(PositionFailure::operand);returned=true;continue;}
-        const unsigned count=arity(op);if(!count)return fail(PositionFailure::opcode);
+        // IMUL has two destinations (high, low). Support the observed
+        // low-product form only, with a discarded high half; never treat
+        // the extra destination as a source or silently accept other forms.
+        const bool lowProduct=op=="imul";
+        const unsigned count=lowProduct?2u:arity(op);if(!count)return fail(PositionFailure::opcode);
         std::array<S,4> operands{};unsigned n=0,depth=0;std::size_t begin=0;
         for(std::size_t i=0;i<=args.size();++i){
             if(i==args.size()||(args[i]==','&&!depth)){
@@ -169,10 +173,11 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             }else if(args[i]=='('){if(++depth>1)return fail(PositionFailure::operand);}
             else if(args[i]==')'){if(!depth)return fail(PositionFailure::operand);--depth;}
         }
-        if(n!=count+1)return fail(PositionFailure::operand);
-        Reg dst{};if(!parseReg(operands[0],dst,true))return fail(PositionFailure::operand);
+        const unsigned destIndex=lowProduct?1u:0u;
+        if(n!=count+destIndex+1||(lowProduct&&operands[0]!="null"))return fail(PositionFailure::operand);
+        Reg dst{};if(!parseReg(operands[destIndex],dst,true))return fail(PositionFailure::operand);
         std::uint64_t deps=0;
-        for(unsigned i=1;i<n;++i){
+        for(unsigned i=destIndex+1;i<n;++i){
             if(literal(operands[i]))continue;
             Reg src{};if(!parseReg(operands[i],src,false))return fail(PositionFailure::operand);
             if(src.kind=='v')continue;

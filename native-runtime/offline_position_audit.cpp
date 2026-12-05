@@ -43,6 +43,16 @@ int selfTest(){
     if(offline("vs_4_0\ndcl_output_siv o0.xyz, position\nret\n").failure!=PositionFailure::signature)return 4;
     if(offline(std::string(limit+1,' ')).failure!=PositionFailure::limit)return 5;
     if(offline("vs_4_0\ndcl_output_siv o2.xyzw, position\nif_nz v0.x\nret\n").failure!=PositionFailure::opcode)return 6;
+    const std::string prefix="vs_4_0\n";
+    auto product=analyzePositionDependencies(prefix+
+        "dcl_constantbuffer CB4[192], dynamicIndexed\n"
+        "imul null, r0.x, cb0[8].x, l(3)\n"
+        "mov r1.xyzw, cb4[r0.x + 2].xyzw\n"
+        "add o0.xyzw, r1.xyzw, cb0[44].xyzw\nret\n",0);
+    if(!product.available||product.cb0Rows!=((1ull<<8)|(1ull<<44)))return 7;
+    if(analyzePositionDependencies(prefix+"imul r1.x, r0.x, v0.x, l(3)\nmov o0.xyzw, r0.xxxx\nret\n",0).failure!=PositionFailure::operand)return 8;
+    if(analyzePositionDependencies(prefix+"imul null, r0.x, r1.x, l(3)\nmov o0.xyzw, r0.xxxx\nret\n",0).failure!=PositionFailure::uninitialized)return 9;
+    if(analyzePositionDependencies(prefix+"imul null, null, v0.x, l(3)\nret\n",0).failure!=PositionFailure::operand)return 10;
     return 0;
 }
 }

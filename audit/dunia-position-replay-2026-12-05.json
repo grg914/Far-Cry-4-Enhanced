@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "scope": "actual_archived_static_position_dependency_replay_only",
+  "source_report_sha256": "d8243dacf015d9ab2555049060ae4638b180d7aadbcb8d505f5826ce1a208ed4",
+  "source_report_bytes": 74426,
+  "shader_sha256_reported": "79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586",
+  "assembly_sha256": "7f4aabaec610af96c24dae3867c504221156bfd63076beddc833cf2290366712",
+  "baseline_parser_git_blob": "93f3a5b55f8fb17f6b9c7b44763215cfaa0996e2",
+  "corrected_parser_git_blob": "159db90925b42d7b1fd2519e7fded35e9b1ac2c9",
+  "validation": "Local Linux g++ -std=c++17 -O2, exact baseline blob verified; minimal C++ stdin harness calls runtime parser with archived declared SV_Position register 0; four synthetic assertions passed; no DXBC rehash or Windows execution",
+  "baseline": {
+    "available": false,
+    "failure": 8,
+    "cb0_rows": []
+  },
+  "corrected": {
+    "available": true,
+    "failure": 0,
+    "cb0_rows": [
+      6,
+      8,
+      44,
+      45,
+      46,
+      47
+    ]
+  },
+  "current_projection_rows_all_observed": true,
+  "actual_raster_projection_verified": false,
+  "live_jitter_verified": false,
+  "all_geometry_verified": false,
+  "activation_allowed": false
+}
