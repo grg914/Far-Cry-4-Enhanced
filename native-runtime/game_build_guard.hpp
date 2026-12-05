@@ -5,6 +5,8 @@
 #include <iterator>
 #include <cwchar>
 #include <cstring>
+#include <memory>
+#include <new>
 
 namespace fc4native {
 // Same exact-build pins as audit/game_preflight.py. No loader-lock work.
@@ -29,17 +31,20 @@ inline bool fileMatchesSha256(const wchar_t* path,const char* expected) noexcept
     BCRYPT_HASH_HANDLE hash{};
     if(BCryptCreateHash(alg,&hash,nullptr,0,nullptr,0,0)!=0)return false;
     struct Hash {BCRYPT_HASH_HANDLE h;~Hash(){BCryptDestroyHash(h);}} context{hash};
-    std::array<unsigned char,65536> block{};
+    // Called on a game-owned thread: keep large scratch storage off its stack.
+    constexpr DWORD blockBytes=65536;
+    std::unique_ptr<unsigned char[]> block(new(std::nothrow) unsigned char[blockBytes]);
+    if(!block)return false;
     LONGLONG remaining=size.QuadPart;
     while(remaining>0){
-        const DWORD wanted=remaining>static_cast<LONGLONG>(block.size())?static_cast<DWORD>(block.size()):static_cast<DWORD>(remaining);
+        const DWORD wanted=remaining>blockBytes?blockBytes:static_cast<DWORD>(remaining);
         DWORD got{};
-        if(!ReadFile(f,block.data(),wanted,&got,nullptr)||got!=wanted||
-           BCryptHashData(hash,block.data(),got,0)!=0)return false;
+        if(!ReadFile(f,block.get(),wanted,&got,nullptr)||got!=wanted||
+           BCryptHashData(hash,block.get(),got,0)!=0)return false;
         remaining-=got;
     }
     DWORD extra{};
-    if(!ReadFile(f,block.data(),1,&extra,nullptr)||extra!=0)return false;
+    if(!ReadFile(f,block.get(),1,&extra,nullptr)||extra!=0)return false;
     std::array<unsigned char,32> result{};
     if(BCryptFinishHash(hash,result.data(),static_cast<ULONG>(result.size()),0)!=0)return false;
     constexpr char hex[]="0123456789abcdef";
@@ -49,23 +54,26 @@ inline bool fileMatchesSha256(const wchar_t* path,const char* expected) noexcept
 }
 
 inline BuildCheck checkGameBuild() noexcept {
-    wchar_t path[32768]{};
-    const DWORD n=GetModuleFileNameW(nullptr,path,static_cast<DWORD>(std::size(path)));
-    if(!n||n>=std::size(path))return BuildCheck::path_error;
-    auto* name=std::wcsrchr(path,L'\\');
+    constexpr DWORD capacity=32768;
+    std::unique_ptr<wchar_t[]> path(new(std::nothrow) wchar_t[capacity]);
+    if(!path)return BuildCheck::path_error;
+    const DWORD n=GetModuleFileNameW(nullptr,path.get(),capacity);
+    if(!n||n>=capacity)return BuildCheck::path_error;
+    auto* name=std::wcsrchr(path.get(),L'\\');
     if(!name||_wcsicmp(name+1,L"FarCry4.exe")!=0)return BuildCheck::wrong_process;
-    if(!fileMatchesSha256(path,gameExeSha))return BuildCheck::exe_rejected;
+    if(!fileMatchesSha256(path.get(),gameExeSha))return BuildCheck::exe_rejected;
     constexpr wchar_t dll[]=L"FC64.dll";
-    if(static_cast<size_t>(name+1-path)+std::size(dll)>std::size(path))return BuildCheck::path_error;
+    if(static_cast<size_t>(name+1-path.get())+std::size(dll)>capacity)return BuildCheck::path_error;
     std::wmemcpy(name+1,dll,std::size(dll));
     // Verify the adjacent file; if already mapped, also reject a different
     // loaded module path. This is a build check, not in-memory attestation.
     if(auto module=GetModuleHandleW(dll)){
-        wchar_t actual[32768]{};
-        const DWORD m=GetModuleFileNameW(module,actual,static_cast<DWORD>(std::size(actual)));
-        if(!m||m>=std::size(actual)||_wcsicmp(path,actual)!=0)return BuildCheck::module_path_mismatch;
+        std::unique_ptr<wchar_t[]> actual(new(std::nothrow) wchar_t[capacity]);
+        if(!actual)return BuildCheck::path_error;
+        const DWORD m=GetModuleFileNameW(module,actual.get(),capacity);
+        if(!m||m>=capacity||_wcsicmp(path.get(),actual.get())!=0)return BuildCheck::module_path_mismatch;
     }
-    return fileMatchesSha256(path,gameDllSha)?BuildCheck::verified:BuildCheck::dll_rejected;
+    return fileMatchesSha256(path.get(),gameDllSha)?BuildCheck::verified:BuildCheck::dll_rejected;
 }
 inline const char* buildCheckLabel(BuildCheck result) noexcept {
     switch(result){

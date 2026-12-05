@@ -12,6 +12,7 @@
 #include <cstring>
 #include <cwchar>
 #include <string>
+#include <new>
 namespace fc4 {
 using Microsoft::WRL::ComPtr;
 namespace {
@@ -34,10 +35,13 @@ bool ordinaryDirectory(const wchar_t* p) noexcept {
 }
 HMODULE exactModule(const std::wstring& path) noexcept {
     auto h=GetModuleHandleW(L"nvngx_dlss.dll");
-    wchar_t actual[32768]{},expected[32768]{};
-    auto n=h?GetModuleFileNameW(h,actual,32768):0;
-    auto m=GetFullPathNameW(path.c_str(),32768,expected,nullptr);
-    return n&&n<32768&&m&&m<32768&&_wcsicmp(actual,expected)==0?h:nullptr;
+    if(!h)return nullptr;
+    constexpr DWORD capacity=32768;
+    std::unique_ptr<wchar_t[]> actual(new(std::nothrow) wchar_t[capacity]),expected(new(std::nothrow) wchar_t[capacity]);
+    if(!actual||!expected)return nullptr;
+    const auto n=GetModuleFileNameW(h,actual.get(),capacity);
+    const auto m=GetFullPathNameW(path.c_str(),capacity,expected.get(),nullptr);
+    return n&&n<capacity&&m&&m<capacity&&_wcsicmp(actual.get(),expected.get())==0?h:nullptr;
 }
 bool same(IUnknown* a,IUnknown* b) noexcept {
     ComPtr<IUnknown> x,y;
