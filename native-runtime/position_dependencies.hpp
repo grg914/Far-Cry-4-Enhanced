@@ -190,6 +190,43 @@ inline bool immediateRows(S line,S& remaining,unsigned& rows) noexcept {
         }
     }
 }
+// SM5 read-only resource instructions observed in animated vegetation.
+// Resource operands have their own static register namespace. Reject
+// dynamic resource selectors, undeclared bindings and unrecognized shapes.
+enum class ReadResourceKind : unsigned {none,raw,structured,texture3d};
+struct ReadResource {ReadResourceKind kind{};unsigned stride{};};
+inline bool resourceRegister(S s,char kind,unsigned limit,unsigned& slot,bool swizzle) noexcept {
+    s=trim(s);
+    if(s.empty()||s.front()!=kind)return false;
+    s.remove_prefix(1);
+    if(!number(s,slot,limit))return false;
+    if(!swizzle)return s.empty();
+    if(s.size()!=5||s.front()!='.')return false;
+    for(char c:s.substr(1))if(S("xyzw").find(c)==S::npos)return false;
+    return true;
+}
+inline bool consume(S& s,S prefix) noexcept {
+    if(!starts(s,prefix))return false;
+    s.remove_prefix(prefix.size());return true;
+}
+inline bool resourceInstruction(S line,ReadResource& resource,S& args) noexcept {
+    constexpr S mixed="(mixed,mixed,mixed,mixed)";
+    constexpr S floats="(float,float,float,float)";
+    if(consume(line,"ld_raw_indexable(raw_buffer)")){
+        resource.kind=ReadResourceKind::raw;
+        if(!consume(line,mixed))return false;
+    }else if(consume(line,"ld_structured_indexable(structured_buffer,")){
+        resource.kind=ReadResourceKind::structured;
+        line=trim(line);
+        if(!consume(line,"stride=")||!number(line,resource.stride,2048)||!resource.stride||
+           resource.stride%4||!consume(line,")")||!consume(line,mixed))return false;
+    }else if(consume(line,"sample_l_indexable(texture3d)")){
+        resource.kind=ReadResourceKind::texture3d;
+        if(!consume(line,floats))return false;
+    }else return false;
+    if(line.empty()||(line.front()!=' '&&line.front()!='\t'))return false;
+    args=trim(line);return !args.empty();
+}
 inline S baseOpcode(S op) noexcept {
     if(op.size()>4&&op.substr(op.size()-4)=="_sat")op.remove_suffix(4);
     return op;
@@ -244,6 +281,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     unsigned branchDepth=0;
     bool version=false,sm5=false,started=false,returned=false;unsigned instructions=0;
     std::array<unsigned,14> relativeRows{};
+    std::array<ReadResource,128> resources{};
+    std::array<bool,16> samplers{};
     struct TempArray {unsigned base{},rows{};};
     std::array<TempArray,16> indexable{};
     unsigned usedIndexable=0,icbRows=0;
@@ -314,6 +353,36 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 indexable[slot]={ordinaryTemps+usedIndexable,rows};
                 usedIndexable+=rows;
                 continue;
+            }
+            if(op=="dcl_resource_raw"||op=="dcl_resource_structured"||op=="dcl_resource_texture3d"){
+                if(!sm5)return fail(PositionFailure::declaration);
+                ReadResource r{};
+                unsigned slot=0;
+                if(op=="dcl_resource_raw"){
+                    r.kind=ReadResourceKind::raw;
+                    if(!resourceRegister(args,'t',127,slot,false))return fail(PositionFailure::declaration);
+                }else if(op=="dcl_resource_structured"){
+                    r.kind=ReadResourceKind::structured;
+                    auto comma=args.find(',');
+                    if(comma==S::npos||!resourceRegister(args.substr(0,comma),'t',127,slot,false))
+                        return fail(PositionFailure::declaration);
+                    auto stride=trim(args.substr(comma+1));
+                    if(!number(stride,r.stride,2048)||!r.stride||r.stride%4||!stride.empty())
+                        return fail(PositionFailure::declaration);
+                }else{
+                    r.kind=ReadResourceKind::texture3d;
+                    auto decl=args;
+                    if(!consume(decl,"(float,float,float,float)")||
+                       !resourceRegister(decl,'t',127,slot,false))return fail(PositionFailure::declaration);
+                }
+                if(resources[slot].kind!=ReadResourceKind::none)return fail(PositionFailure::declaration);
+                resources[slot]=r;continue;
+            }
+            if(op=="dcl_sampler"){
+                unsigned slot=0;auto comma=args.find(',');
+                if(!sm5||comma==S::npos||!resourceRegister(args.substr(0,comma),'s',15,slot,false)||
+                   trim(args.substr(comma+1))!="mode_default"||samplers[slot])return fail(PositionFailure::declaration);
+                samplers[slot]=true;continue;
             }
             // Ordinary declarations; relative access is supported only for
             // a non-camera constant buffer with a recognized declaration.
@@ -405,8 +474,13 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         // opcodes with an unsupported saturation modifier.
         if(sm5PackedOpcode(baseOpcode(op))&&(!sm5||op!=baseOpcode(op)))
             return fail(PositionFailure::opcode);
+        ReadResource read{};
+        const bool resourceRead=resourceInstruction(line,read,args);
+        if(resourceRead&&!sm5)return fail(PositionFailure::opcode);
         const bool dual=op=="imul"||op=="umul"||op=="udiv"||baseOpcode(op)=="sincos";
-        const unsigned count=dual?(baseOpcode(op)=="sincos"?1u:2u):arity(op);
+        const unsigned count=resourceRead?(read.kind==ReadResourceKind::raw?2u:
+            read.kind==ReadResourceKind::structured?3u:4u):
+            dual?(baseOpcode(op)=="sincos"?1u:2u):arity(op);
         if(!count)return fail(PositionFailure::opcode);
         std::array<S,5> operands{};unsigned n=0,depth=0;std::size_t begin=0;
         for(std::size_t i=0;i<=args.size();++i){
@@ -418,6 +492,19 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         }
         const unsigned sourceBegin=dual?2u:1u;
         if(n!=count+sourceBegin)return fail(PositionFailure::operand);
+        unsigned resourceOperand=5,samplerOperand=5;
+        if(resourceRead){
+            unsigned slot=0;
+            resourceOperand=read.kind==ReadResourceKind::structured?3u:2u;
+            if(!resourceRegister(operands[resourceOperand],'t',127,slot,true)||
+               resources[slot].kind!=read.kind||resources[slot].stride!=read.stride)
+                return fail(PositionFailure::operand);
+            if(read.kind==ReadResourceKind::texture3d){
+                samplerOperand=3;
+                if(!resourceRegister(operands[samplerOperand],'s',15,slot,false)||!samplers[slot])
+                    return fail(PositionFailure::operand);
+            }
+        }
         std::array<Reg,2> destinations{};
         std::array<std::uint64_t,2> destinationAddressDeps{};
         unsigned destinationCount=0,writeMask=0;
@@ -464,6 +551,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         const unsigned dotWidth=base=="dp2"?2u:base=="dp3"?3u:0u;
         auto uniform=[&](std::uint64_t d) noexcept {deps|=d;for(auto& lane:laneDeps)lane|=d;};
         for(unsigned i=sourceBegin;i<n;++i){
+            if(resourceRead&&(i==resourceOperand||i==samplerOperand))continue;
             if(literal(operands[i]))continue;
             Reg src{};if(!parseReg(operands[i],src,false))return fail(PositionFailure::operand);
             // Shift count is scalar. Keep the older conservative union
@@ -492,7 +580,15 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             const auto& value=src.kind=='x'?indexed:
                 src.kind=='r'?temp[src.index]:output[src.index];
             const bool exactLanes=componentwise&&!scalarCount&&src.components==4;
+            // Read-only resources add no direct cb0 row, but every loaded
+            // lane depends on the address (or texture coordinates and LOD).
+            // Scalar byte/index/LOD operands are conservatively unioned;
+            // texture3D uses the first three post-swizzle components.
             unsigned required=src.mask;
+            if(resourceRead&&read.kind==ReadResourceKind::texture3d&&i==sourceBegin&&src.components==4){
+                required=0;
+                for(unsigned k=0;k<3;++k)required|=1u<<src.swizzle[k];
+            }
             if(exactLanes){
                 required=0;
                 for(unsigned lane=0;lane<4;++lane)

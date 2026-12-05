@@ -524,6 +524,40 @@ int selfTest(){
         "mov r1.xyzw, cb4[r0.x].xyzw\n"
         "add o0.xyzw, r1.xyzw, cb0[44].xyzw\nret\n",0);
     if(!pack.available||pack.cb0Rows!=((1ull<<8)|(1ull<<44)))return 99;
+    // Independent synthetic read-only resource fixture. Resource data
+    // never removes address, coordinate, LOD or branch dependencies.
+    const std::string reads="vs_5_0\n"
+        "dcl_resource_raw t0\n"
+        "dcl_resource_structured t1, 32\n"
+        "dcl_resource_texture3d (float,float,float,float) t2\n"
+        "dcl_sampler s0, mode_default\n";
+    const std::string structured="ld_structured_indexable(structured_buffer, stride=32)(mixed,mixed,mixed,mixed) ";
+    const std::string raw="ld_raw_indexable(raw_buffer)(mixed,mixed,mixed,mixed) ";
+    const std::string tex="sample_l_indexable(texture3d)(float,float,float,float) ";
+    auto resource=analyzePositionDependencies(reads+
+        "mov r0.x, cb0[6].x\n"+structured+"r1.xyzw, r0.x, cb0[8].x, t1.xyzw\n"+
+        raw+"r2.xyzw, r1.x, t0.xyzw\n"+
+        "add o0.xyzw, r2.xyzw, cb0[44].xyzw\nret\n",0);
+    if(!resource.available||resource.cb0Rows!=((1ull<<6)|(1ull<<8)|(1ull<<44)))return 100;
+    resource=analyzePositionDependencies(reads+
+        "mov r0.xyz, cb0[8].xyz\n"+
+        tex+"r1.xyzw, r0.xyzx, t2.xyzw, s0, cb0[53].x\n"
+        "mov o0.xyzw, cb0[44].xyzw\nmov o1.xyzw, r1.xyzw\nret\n",0);
+    if(!resource.available||resource.cb0Rows!=(1ull<<44)||
+       resource.otherOutputRows!=((1ull<<8)|(1ull<<53)))return 101;
+    resource=analyzePositionDependencies(reads+
+        "if_nz cb0[6].x\n"+raw+"r0.xyzw, cb0[8].x, t0.xyzw\n"
+        "else\nmov r0.xyzw, v0.xyzw\nendif\n"
+        "mov o0.xyzw, r0.xyzw\nret\n",0);
+    if(!resource.available||resource.cb0Rows!=((1ull<<6)|(1ull<<8)))return 102;
+    if(analyzePositionDependencies(reads+raw+"o0.xyzw, r0.x, t0.xyzw\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies(reads+raw+"o0.xyzw, v0.x, t1.xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(reads+structured+"o0.xyzw, v0.x, l(0), t3.xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(reads+"ld_structured_indexable(structured_buffer, stride=16)(mixed,mixed,mixed,mixed) o0.xyzw, v0.x, l(0), t1.xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(reads+tex+"o0.xyzw, v0.xyzx, t2.xyzw, s1, l(0)\nret\n",0).failure!=PositionFailure::operand)return 103;
+    if(analyzePositionDependencies(reads+"dcl_resource_raw t0\nret\n",0).failure!=PositionFailure::declaration||
+       analyzePositionDependencies("vs_4_0\ndcl_resource_raw t0\nret\n",0).failure!=PositionFailure::declaration||
+       analyzePositionDependencies(reads+raw+"o0.xyzw, v0.x, t0[r0.x].xyzw\nret\n",0).failure!=PositionFailure::operand)return 104;
     return 0;
 }
 }
