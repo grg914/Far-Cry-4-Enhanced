@@ -15,6 +15,24 @@ bool make(ID3D11Device* d,Tex& t,DXGI_FORMAT base,DXGI_FORMAT view,UINT flags,UI
     if(flags&D3D11_BIND_UNORDERED_ACCESS){D3D11_UNORDERED_ACCESS_VIEW_DESC v{};v.Format=view;v.ViewDimension=D3D11_UAV_DIMENSION_TEXTURE2D;if(FAILED(d->CreateUnorderedAccessView(t.t.Get(),&v,t.uav.GetAddressOf())))return false;}
     return true;
 }
+struct LiveCheck {
+    ID3D11UnorderedAccessView* depth{};
+    ID3D11ShaderResourceView* motion{},*color{};
+    ID3D11RenderTargetView* sdr{},*luma{};
+    UINT capture{},compose{},cancel{};UINT64 interval{};
+    bool accept=true,valid=true;
+    static HRESULT WINAPI early(void* user,ID3D11DeviceContext*,UINT64 frame,ID3D11UnorderedAccessView* d,ID3D11ShaderResourceView* m) noexcept {
+        auto& x=*static_cast<LiveCheck*>(user);++x.capture;x.interval=frame;
+        x.valid=x.valid&&x.depth==d&&x.motion==m;return x.valid?S_OK:E_FAIL;
+    }
+    static HRESULT WINAPI late(void* user,ID3D11DeviceContext*,UINT64 frame,ID3D11ShaderResourceView* color,
+        ID3D11RenderTargetView* sdr,ID3D11RenderTargetView* luma) noexcept {
+        auto& x=*static_cast<LiveCheck*>(user);++x.compose;
+        x.valid=x.valid&&x.interval==frame&&x.color==color&&x.sdr==sdr&&x.luma==luma;
+        return x.valid&&x.accept?S_OK:E_FAIL;
+    }
+    static void WINAPI clear(void* user) noexcept {++static_cast<LiveCheck*>(user)->cancel;}
+};
 int run(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
@@ -165,6 +183,35 @@ int run(){
     if(together.matrixJson().find("\"state\":4,\"command_ordinal\":0,\"buffer_bytes\":0")==std::string::npos)return 23;
     if(together.json().find("\"luminance_windows\":{\"state\":4,\"attempts\":0,\"ordinal\":0,\"buffer_bytes\":0}")==std::string::npos)return 25;
     if(together.json().find("\"geometry_binding\":{\"result\":2,\"buffer_bytes\":0,\"first_constant\":0,\"constant_count\":0}")==std::string::npos)return 26;
+    // The existing native AA-off route now feeds actual borrowed views
+    // directly to a host, without diagnostic staging allocations.
+    Tex luma;if(!make(d.Get(),luma,DXGI_FORMAT_R8_UNORM,DXGI_FORMAT_R8_UNORM,rt,1,0))return 30;
+    LiveCheck x;x.depth=depth.uav.Get();x.motion=corrected.srv.Get();x.color=color.srv.Get();x.sdr=sdr.rtv.Get();x.luma=luma.rtv.Get();
+    FC4NativeDlaaCallbacks cbLive{&x,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+    P live;if(FAILED(live.armLive(c.Get(),128,72,cbLive)))return 31;
+    auto early=[&](UINT64 base){
+        c->ClearState();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+        live.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
+        r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
+        if(live.liveDraw(c.Get(),P::motionShader,base+1,4,0))return false;
+        c->ClearState();r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);
+        c->PSSetShaderResources(0,1,&in);
+        const bool suppressed=live.liveDraw(c.Get(),P::copyShader,base+2,4,0);c->ClearState();return !suppressed;
+    };
+    auto late=[&](UINT64 ordinal,bool both){
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* pair[]{sdr.rtv.Get(),luma.rtv.Get()};
+        c->OMSetRenderTargets(both?2u:1u,pair,nullptr);
+        const bool submitted=live.liveDraw(c.Get(),P::composeShader,ordinal,4,0);c->ClearState();return submitted;
+    };
+    if(!early(2000)||x.capture!=1||x.compose||!x.valid)return 32;
+    live.boundary();if(x.cancel!=1||late(2010,true))return 33;
+    if(!early(3000)||late(3010,false)||x.cancel!=2||x.compose)return 34;
+    live.boundary();x.accept=false;
+    if(!early(4000)||late(4010,true)||x.compose!=1||x.cancel!=3)return 35;
+    live.boundary();x.accept=true;
+    if(!early(5000)||!late(5010,true)||late(5011,true)||x.capture!=4||x.compose!=2||x.cancel!=3||!x.valid)return 36;
+    live.boundary();if(x.cancel!=3)return 37;
     return 0;
 }
 int main(){int r=run();if(r)std::fprintf(stderr,"frame surface probe check %d\n",r);return r;}

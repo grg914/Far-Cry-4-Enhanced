@@ -140,6 +140,23 @@ extern "C" FC4_API BOOL WINAPI FC4WatchFactory(IDXGIFactory*) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4ReadSwapChain(FC4SwapInfo*) noexcept;
 // Adopt an already-created chain only if it belongs to the observed device.
 extern "C" FC4_API BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain*) noexcept;
+// Explicit render-owner native-resolution route. Borrowed views are valid
+// during callbacks only. Capture returns S_OK only if depth/motion were staged;
+// compose returns S_OK ONLY if the original Draw(4,0) was submitted, otherwise
+// native Draw runs unchanged. Cancel is CPU-only, idempotent and noexcept.
+// Callbacks must restore context state; no teardown or reentrant game work.
+// The independently configured host owns the primary chain and SDK session,
+// supplies per-frame temporal constants and selects this AA-off route.
+struct FC4NativeDlaaCallbacks {
+    void* user;
+    HRESULT (WINAPI* capture)(void*,ID3D11DeviceContext*,UINT64,ID3D11UnorderedAccessView*,ID3D11ShaderResourceView*) noexcept;
+    HRESULT (WINAPI* compose)(void*,ID3D11DeviceContext*,UINT64,ID3D11ShaderResourceView*,ID3D11RenderTargetView*,ID3D11RenderTargetView*) noexcept;
+    void (WINAPI* cancel)(void*) noexcept;
+};
+// Explicit host, after attaching the selected chain, observation paused.
+// Null callbacks detach on render owner. Detach before stopping the hooks.
+// No default activation, no allocation interception or chain guessing.
+extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaRoute(IDXGISwapChain*,const FC4NativeDlaaCallbacks*) noexcept;
 // Lightweight bounded-sample query, without display/HDR discovery.
 extern "C" FC4_API BOOL WINAPI FC4ReadBackBuffer(FC4TargetInfo*) noexcept;
 // Explicit controlled host only. Configure before chain creation; callback

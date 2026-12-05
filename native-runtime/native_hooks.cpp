@@ -257,6 +257,9 @@ std::array<char,65> pixelDigest(ID3D11PixelShader* shader) noexcept {
     }
     return {};
 }
+fc4native::FrameSurfaceProbe liveDlaaRoute;
+std::atomic<bool> liveDlaaActive{false};
+IDXGISwapChain* liveDlaaChain{}; // borrowed; selected chain retains ownership
 fc4native::PassTrace passTrace,discoveryTrace,lateTrace;
 fc4native::VertexIdentityRegistry blitVertices;
 bool lateAnchor{};UINT lateInspections{};
@@ -424,7 +427,8 @@ bool onOwner(ID3D11DeviceContext* c) noexcept {
         if(!contextConflict.exchange(true))note(13,"context_used_by_second_thread",E_FAIL);
         return false;
     }
-    if(GetCurrentThreadId()==owner)return true;
+    if(GetCurrentThreadId()==owner)return !liveDlaaActive.load()||!contextConflict.load();
+    if(liveDlaaActive.load())contextConflict.store(true);
     static std::atomic<bool> noted{false};
     if(!noted.exchange(true,std::memory_order_relaxed))note(9,"context_thread_mismatch",E_FAIL);
     return false;
@@ -502,10 +506,20 @@ void observeActivePixel(ID3D11DeviceContext* c,UINT count,UINT instances) noexce
     std::memcpy(row->inputs,inputs,sizeof(inputs));
 }
 void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) noexcept {
+    if(overlayInternal){origDispatch(c,x,y,z);return;}
     // Match the actually bound shader at a nonempty selected-context dispatch.
     // Budget is independent of pixel observations. No readback or extra dispatch.
     const bool selected=onOwner(c);
     if(selected)++commandOrdinal;
+    if(selected&&liveDlaaActive.load()&&captureChain()==liveDlaaChain&&x&&y&&z&&liveDlaaRoute.wantsDepth()){
+        ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
+        std::array<char,65> digest{};
+        {std::lock_guard<std::mutex> lock(mutex);
+            if(shader)for(unsigned i=0;i<computeCount;++i)if(computeEntries[i].shader.Get()==shader.Get()){
+                digest=computeEntries[i].digest;break;
+            }}
+        liveDlaaRoute.depth(c,std::string_view(digest.data(),64),commandOrdinal,x,y,z);
+    }
     if(selected&&observationEnabled&&x&&y&&z&&surfaceProbe.wantsWrites())
         surfaceProbe.observeWrites(c,commandOrdinal,true);
     if(selected&&observationEnabled&&x&&y&&z&&computeSubmissions<computeBudget){
@@ -882,8 +896,21 @@ void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UI
         passTrace.resolve(dst,ds,src,ss,fmt,++commandOrdinal,captureChain());
     origResolve(c,dst,ds,src,ss,fmt);
 }
+bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
+    if(!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||
+       c!=context.Get()||captureChain()!=liveDlaaChain||!liveDlaaRoute.wantsPixel())return false;
+    // The native path observed exact Draw(4,0) submissions. Do not query
+    // thousands of material draws outside the short temporal route.
+    if(n!=4||start){liveDlaaRoute.liveDraw(c,{},commandOrdinal,n,start);return false;}
+    ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    const auto digest=pixelDigest(ps.Get());
+    overlayInternal=true;
+    const bool submitted=liveDlaaRoute.liveDraw(c,std::string_view(digest.data(),64),commandOrdinal,n,start);
+    overlayInternal=false;
+    return submitted;
+}
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
-    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawDirect,start);if(spatialDraw(c,n))return;}origDraw(c,n,start);
+    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawDirect,start);if(nativeDlaaDraw(c,n,start)||spatialDraw(c,n))return;}origDraw(c,n,start);
 }
 void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {
     DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawIndexed,start,base);if(spatialDraw(c,n))return;}origIndexed(c,n,start,base);
@@ -965,6 +992,9 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             }
         }
     }
+    // Invalidate any unpublished temporal snapshots before every render-
+    // owner Present, including failed/special/alternate-chain boundaries.
+    if(liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
     const auto hr=origPresent(chain,interval,flags);
     if(traceIdentity&&hr==S_OK&&!test&&identitySeen.first(chain,ordinary?2u:16u))
         startupIdentity.record(ordinary?"present_success":"present_special_success",nullptr,chain,flags,_ReturnAddress());
@@ -1195,7 +1225,7 @@ extern "C" BOOL WINAPI FC4StartPresentationOnly(ID3D11Device* d,ID3D11DeviceCont
     }
     return TRUE;
 }
-extern "C" BOOL WINAPI FC4Stop() noexcept {if(!initialized)return TRUE;if(GetCurrentThreadId()!=owner)return FALSE;return cleanup()?TRUE:FALSE;}
+extern "C" BOOL WINAPI FC4Stop() noexcept {if(!initialized)return TRUE;if(GetCurrentThreadId()!=owner||liveDlaaActive.load())return FALSE;return cleanup()?TRUE:FALSE;}
 extern "C" HRESULT WINAPI FC4RequestFpsOverlayMode(UINT mode) noexcept {
     if(mode>FC4FpsDiagnosticFrameTime)return E_INVALIDARG;
     std::lock_guard<std::mutex> lock(adoptionMutex);
@@ -1452,6 +1482,20 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     }
     return TRUE;
 }
+extern "C" HRESULT WINAPI FC4SetNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks) noexcept {
+    if(!active.load()||!captureThread()||presentationOnly||overlayInternal)return E_UNEXPECTED;
+    if(!callbacks){
+        if(liveDlaaActive.exchange(false)){liveDlaaRoute.boundary();liveDlaaRoute={};liveDlaaChain=nullptr;}
+        return S_OK;
+    }
+    if(liveDlaaActive.load()||observationEnabled||publicationTraceOnly||spatialEnabled||
+       contextConflict.load()||!presentWatching.load()||!primary||primary!=captureChain())return E_INVALIDARG;
+    FC4TargetInfo extent{};
+    if(!FC4ReadBackBuffer(&extent)||extent.samples!=1)return E_INVALIDARG;
+    const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks);
+    if(hr!=S_OK)return hr;
+    liveDlaaChain=primary;liveDlaaActive.store(true);return S_OK;
+}
 extern "C" BOOL WINAPI FC4ReadSwapChain(FC4SwapInfo* out) noexcept {
     if(!out)return FALSE;
     *out={};
@@ -1552,7 +1596,7 @@ extern "C" BOOL WINAPI FC4PresentWatching() noexcept {
 }
 
 extern "C" BOOL WINAPI FC4SetObservationEnabled(BOOL enabled) noexcept {
-    if(presentationOnly||!active.load()||!captureThread())return FALSE;
+    if(presentationOnly||!active.load()||!captureThread()||(enabled&&liveDlaaActive.load()))return FALSE;
     clearProducers();prepassBound={};prepassPending=false;observationEnabled=enabled!=FALSE;
     if(!observationEnabled)cameraCapture.pause();
     bound={};gate.bind(false);txaaUsage.cancel();txaaBound=nullptr;candidateUsage.cancel();candidateBound=nullptr;

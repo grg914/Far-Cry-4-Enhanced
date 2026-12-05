@@ -5,6 +5,7 @@
 #include <array>
 #include <string>
 #include <string_view>
+#include "native_hooks.hpp"
 namespace fc4native {
 // One diagnostic frame only. Never evaluates DLSS or modifies game resources.
 // Retain non-backbuffer identities only until Present/route completion.
@@ -13,6 +14,11 @@ class FrameSurfaceProbe {
     using Identity=Microsoft::WRL::ComPtr<IUnknown>;
     struct Surface {Texture texture;Identity identity;};
     Surface depthIn_,depth_,motion_,corrected_,color_;
+    // Production route matching shares the audited descriptor/identity checks
+    // with the diagnostic, but does not allocate staging/readback resources.
+    FC4NativeDlaaCallbacks live_{};
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> liveDepthView_;
+    bool livePending_{},liveAttempted_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<ID3D11Query> event_;
     std::array<Texture,4> staging_{};
@@ -109,7 +115,11 @@ public:
     bool nativeSplitEnabled()const noexcept{return nativeSplit_;}
     bool nativeMatrixAt(UINT64 ordinal)const noexcept{return nativeSplit_&&ordinal&&route_[1]==ordinal;}
     std::string matrixJson() const;
-    bool wantsDepth()const noexcept{return state_==1&&attempts_<8;}
+    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&) noexcept;
+    bool liveEnabled()const noexcept{return live_.capture!=nullptr;}
+    // True only if callback submitted the exact original compose draw.
+    bool liveDraw(ID3D11DeviceContext*,std::string_view,UINT64,UINT vertices,UINT start) noexcept;
+    bool wantsDepth()const noexcept{return state_==1&&attempts_<8&&!liveAttempted_;}
     bool wantsPixel()const noexcept{return (state_==1&&step_!=0)||(nativeSplit_&&colorState_==1&&colorAttempts_<8);}
     bool wantsWrites()const noexcept{return trackWrites_&&wantsPixel();}
     // Before selected direct nonempty Draw/Dispatch, before pixel()/depth().

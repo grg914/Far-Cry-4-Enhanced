@@ -71,6 +71,41 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     }
     state_=1;return S_OK;
 }
+HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb) noexcept {
+    if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
+       w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel)return E_INVALIDARG;
+    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;state_=1;
+    return S_OK;
+}
+bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT vertices,UINT start) noexcept {
+    if(!liveEnabled()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!wantsPixel())return false;
+    if(step_!=3){
+        if(vertices==4&&!start)pixel(c,sha,ordinal);
+        else if(step_&&ordinal>route_[0])reject();
+        return false; // never suppress native motion/copy
+    }
+    if(ordinal<=route_[2]||ordinal-route_[2]>10000){reject();return false;}
+    if(sha!=composeShader)return false;
+    if(vertices!=4||start||!livePending_||!unpredicated()){reject();return false;}
+    const auto scene=srv(false,0,DXGI_FORMAT_R16G16B16A16_FLOAT);
+    const auto target=rtv(0,DXGI_FORMAT_B8G8R8A8_UNORM),luma=rtv(1,DXGI_FORMAT_R8_UNORM);
+    if(!scene.identity||!target.identity||!luma.identity||
+       scene.identity.Get()==depth_.identity.Get()||scene.identity.Get()==motion_.identity.Get()||
+       scene.identity.Get()==corrected_.identity.Get()||target.identity.Get()==luma.identity.Get()){
+        reject();return false;
+    }
+    ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> ds;
+    c->OMGetRenderTargets(8,raw,ds.GetAddressOf());
+    std::array<ComPtr<ID3D11RenderTargetView>,8> rt;
+    unsigned used=0;for(unsigned i=0;i<8;++i){rt[i].Attach(raw[i]);if(rt[i])++used;}
+    ComPtr<ID3D11ShaderResourceView> color;c->PSGetShaderResources(0,1,color.GetAddressOf());
+    if(ds||used!=2||!color||!rt[0]||!rt[1]){reject();return false;}
+    // Host still validates constants, viewports, shaders, output state,
+    // exposure, color encoding and SDK success. Never infer them here.
+    const bool submitted=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get())==S_OK;
+    if(submitted)livePending_=false;
+    clearRoute();return submitted;
+}
 FrameSurfaceProbe::Surface FrameSurfaceProbe::resource(ID3D11View* view,DXGI_FORMAT fmt)const noexcept {
     Surface s{};if(!view)return s;
     ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
@@ -241,9 +276,12 @@ std::string FrameSurfaceProbe::matrixJson() const {
 }
 void FrameSurfaceProbe::boundary() noexcept {
     clearRoute();
-    if(nativeSplit_){++interval_;geometryIntervalAttempts_=0;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
+    if(nativeSplit_||liveEnabled()){++interval_;geometryIntervalAttempts_=0;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
+    if(liveEnabled()){attempts_=0;liveAttempted_=false;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
+    if(livePending_){livePending_=false;live_.cancel(live_.user);}
+    liveDepthView_.Reset();
     geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;geometryBinding_={};geometrySampling_={};pendingMatrixBytes_=0;
     if(nativeSplit_&&state_==1&&step_)++expired_;
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
@@ -262,6 +300,7 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     auto out=resource(u.Get(),DXGI_FORMAT_R32_FLOAT);
     if(!out.identity||out.identity.Get()==in.identity.Get()){reject();return;}
     depthIn_=in;depth_=out;route_[0]=ordinal;step_=1;++depthAccepted_;
+    if(liveEnabled())liveDepthView_=u;
     if(nativeSplit_&&geometry&&geometryOrdinal<ordinal){geometryMotion_=geometry;geometryOrdinal_=geometryOrdinal;geometryShader_=geometryShader;geometryConstantsCopied_=geometryConstants;geometryBinding_=geometryBinding;geometrySampling_=geometrySampling;}
 }
 void FrameSurfaceProbe::observeWrites(ID3D11DeviceContext* c,UINT64 ordinal,bool compute) noexcept {
@@ -328,6 +367,15 @@ void FrameSurfaceProbe::pixel(ID3D11DeviceContext* c,std::string_view sha,UINT64
         auto out=rtv(0,DXGI_FORMAT_R16G16_FLOAT);
         if(in.identity.Get()!=corrected_.identity.Get()||out.identity.Get()!=motion_.identity.Get()){reject();return;}
         route_[2]=ordinal;++copyAccepted_;
+        if(liveEnabled()){
+            // Corrected t0 is complete before this copy draw. Preserve
+            // exactly this resource, not the still-bound destination.
+            ComPtr<ID3D11ShaderResourceView> corrected;c->PSGetShaderResources(0,1,corrected.GetAddressOf());
+            liveAttempted_=true;
+            if(!liveDepthView_||!corrected||
+               live_.capture(live_.user,c,interval_,liveDepthView_.Get(),corrected.Get())!=S_OK){reject();return;}
+            livePending_=true;step_=3;return;
+        }
         if(nativeSplit_){
             // Read corrected SRV BEFORE the copy draw, not the still-bound destination.
             copySamples(0,depth_.texture.Get());copySamples(1,corrected_.texture.Get());
