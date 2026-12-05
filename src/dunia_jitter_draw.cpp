@@ -58,6 +58,9 @@ HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,
     return S_OK;
 }
 HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly) noexcept {
+    return drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,validateOnly,nullptr);
+}
+HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly,ID3D11Buffer* equivalentPixelSource) noexcept {
     if(!ready_||owner_!=GetCurrentThreadId()||epoch!=epoch_||!submit)return E_INVALIDARG;
     auto* c=context_.Get();
     ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
@@ -87,19 +90,20 @@ HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* 
     ComPtr<ID3D11Buffer> vb,pb;UINT vf{},vc{},pf{},pc{};
     c->VSGetConstantBuffers1(0,1,vb.GetAddressOf(),&vf,&vc);
     if(!depthOnlyVerified)c->PSGetConstantBuffers1(0,1,pb.GetAddressOf(),&pf,&pc);
-    if(vb.Get()!=source_.Get()||vf||vc<bytes_/16||(!depthOnlyVerified&&(pb.Get()!=source_.Get()||pf||pc<bytes_/16)))return E_INVALIDARG;
+    auto* expectedPixel=equivalentPixelSource?equivalentPixelSource:source_.Get();
+    if(vb.Get()!=source_.Get()||vf||vc<bytes_/16||(!depthOnlyVerified&&(pb.Get()!=expectedPixel||pf||pc<bytes_/16)))return E_INVALIDARG;
     if(validateOnly)return S_OK;
     auto* scratch=scratch_.Get();c->VSSetConstantBuffers(0,1,&scratch);
     if(!depthOnlyVerified)c->PSSetConstantBuffers(0,1,&scratch);
     submit(user);
     auto* original=source_.Get();
     c->VSSetConstantBuffers1(0,1,&original,&vf,&vc);
-    if(!depthOnlyVerified)c->PSSetConstantBuffers1(0,1,&original,&pf,&pc);
+    if(!depthOnlyVerified){auto* originalPixel=pb.Get();c->PSSetConstantBuffers1(0,1,&originalPixel,&pf,&pc);}
     return S_OK;
 }
 HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,ID3D11Buffer* source,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,UINT w,UINT h,
-    sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly) noexcept {
+    sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly,bool allowEquivalentPixelSource) noexcept {
     if(!context_||owner_!=GetCurrentThreadId()||!c||!read||!source||!vs||!depth||
        (!ps&&!depthOnlyVerified)||(depthOnlyVerified&&!viewportZeroVerified)||
        !verified||bytes_!=960||!submit)return E_INVALIDARG;
@@ -108,11 +112,29 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
        FAILED(context_.As(&expected))||actual.Get()!=expected.Get())return E_INVALIDARG;
     std::array<float,240> words{};UINT64 epoch{};
     if(read(c,source,words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch){invalidate();return E_INVALIDARG;}
+    ComPtr<ID3D11Buffer> equivalentPixel;
+    if(!depthOnlyVerified&&allowEquivalentPixelSource){
+        ComPtr<ID3D11Buffer> boundPixel;UINT first{},range{};
+        context_->PSGetConstantBuffers1(0,1,boundPixel.GetAddressOf(),&first,&range);
+        if(!boundPixel||first||range<bytes_/16)return E_INVALIDARG;
+        if(boundPixel.Get()!=source){
+            D3D11_BUFFER_DESC bd{};boundPixel->GetDesc(&bd);
+            ComPtr<ID3D11Device> pd,cd;boundPixel->GetDevice(pd.GetAddressOf());context_->GetDevice(cd.GetAddressOf());
+            if(pd.Get()!=cd.Get()||bd.ByteWidth!=bytes_||bd.Usage!=D3D11_USAGE_DYNAMIC||
+               bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||bd.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||bd.MiscFlags)return E_INVALIDARG;
+            std::array<float,240> pixelWords{};UINT64 pixelEpoch{};
+            // Compare the full allocation including the padding/tail.
+            // Revalidate both sources even when the scratch is cached.
+            if(read(c,boundPixel.Get(),pixelWords.data(),UINT(pixelWords.size()),&pixelEpoch)!=S_OK||!pixelEpoch||
+               std::memcmp(words.data(),pixelWords.data(),sizeof(words)))return E_INVALIDARG;
+            equivalentPixel=boundPixel;
+        }
+    }
     if(validateOnly){
         // No scratch upload, binding changes or callback. Discard temporary
         // state so even the same fresh upload must really prepare next time.
         const auto prepared=prepareCurrent(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true,true);
-        const auto hr=prepared==S_OK?draw(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,true):prepared;
+        const auto hr=prepared==S_OK?drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,true,equivalentPixel.Get()):prepared;
         invalidate();epoch_=0;return hr;
     }
     if(epoch==epoch_){
@@ -128,7 +150,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
         const auto hr=prepareCurrent(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true);
         if(hr!=S_OK)return hr;
     }
-    return draw(epoch,submit,user,viewportZeroVerified,depthOnlyVerified);
+    return drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,false,equivalentPixel.Get());
 }
 HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDraw* info,
     FC4NativeGeometrySubmit submit,void* submitUser) noexcept {
@@ -139,7 +161,7 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
     if(binding->policy(binding->user,info,&offset)!=S_OK)return S_FALSE;
     if(info->fixedJitter&&(offset.x!=info->jitter[0]||offset.y!=info->jitter[1]))return E_INVALIDARG;
     return binding->draw->drawFromUpload(info->context,binding->read,info->source,info->vertex,
-        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE);
+        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE,binding->allowEquivalentPixelSource);
 }
 }
 #endif

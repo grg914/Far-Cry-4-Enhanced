@@ -1332,7 +1332,10 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const bool depthOnly=combinedGeometry&&publicationActivationSink&&
         fc4native::depthOnlyShaderCandidate(viewportZero,reflected.positionOnly,stableVaryings,
             bool(ps),psSha[0]!=0,coverageOnly,reflected.onlyUserVaryings)&&fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
-    if(!depthOnly&&(!ps||vb.Get()!=pb.Get()||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
+    // Only the explicit private trial adapter may prove separate b0
+    // identities equivalent using their complete fresh CPU snapshots.
+    const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
+    if(!depthOnly&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
     if(bd.ByteWidth!=960||bd.Usage!=D3D11_USAGE_DYNAMIC||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||
@@ -1364,7 +1367,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 geometryFrame.submitted(true,true);
                 if(!geometryFrame.rejected()&&publicationActivationSink)
                     privateTrialTrace.event(L".ngx-trial.log",4,"native_geometry_submitted");
-                // The combined route already verified this exact shared b0,
+                // The combined route already verified the exact b0 bytes,
                 // shader layout and synchronous jitter submission. Acquire
                 // unmodified CPU camera bytes after the draw restored b0,
                 // on the same committed depth, not an earlier auxiliary pass.

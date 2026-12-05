@@ -22,6 +22,7 @@ class DuniaJitterDraw {
     sl::float2 jitter_{};
     HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
         ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool,bool validateOnly=false) noexcept;
+    HRESULT drawCurrent(UINT64,void (*)(void*) noexcept,void*,bool,bool,bool,ID3D11Buffer*) noexcept;
 public:
     HRESULT initialize(ID3D11DeviceContext*,UINT allocationBytes) noexcept;
     // CPU mirror is the entire original allocation; no truncated tail.
@@ -37,7 +38,7 @@ public:
     using UploadRead=HRESULT (WINAPI*)(ID3D11DeviceContext*,ID3D11Buffer*,float*,UINT,UINT64*) noexcept;
     HRESULT drawFromUpload(ID3D11DeviceContext*,UploadRead,ID3D11Buffer*,
         ID3D11VertexShader*,ID3D11PixelShader*,ID3D11DepthStencilView*,UINT,UINT,
-        sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*,bool viewportZeroVerified=false,bool depthOnlyVerified=false,bool validateOnly=false) noexcept;
+        sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*,bool viewportZeroVerified=false,bool depthOnlyVerified=false,bool validateOnly=false,bool allowEquivalentPixelSource=false) noexcept;
     void invalidate() noexcept;
 };
 // Host-owned policy must independently certify the exact draw and its
@@ -47,6 +48,7 @@ struct DuniaNativeJitterBinding {
     DuniaJitterDraw::UploadRead read{};
     void* user{};
     HRESULT (WINAPI* policy)(void*,const FC4NativeGeometryDraw*,sl::float2*) noexcept{};
+    bool allowEquivalentPixelSource{}; // opt-in private host only
     static HRESULT WINAPI apply(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;
 };
 }

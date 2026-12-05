@@ -252,7 +252,24 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     mirror.beforeUnmap(second.Get(),0,true);c->Unmap(second.Get(),0);mirror.afterUnmap(second.Get(),0,true);
     auto* secondRaw=second.Get();c->VSSetConstantBuffers(0,1,&secondRaw);c->PSSetConstantBuffers(0,1,&secondRaw);
     clear();assert(linked.drawFromUpload(c,reader,second.Get(),vs.Get(),ps.Get(),dsv.Get(),w,h,{.375f,0},true,draw,c)==S_OK);pixels(true);
-    c->VSSetConstantBuffers(0,1,&original);c->PSSetConstantBuffers(0,1,&original);
+    c->VSSetConstantBuffers(0,1,&original);c->PSSetConstantBuffers(0,1,&secondRaw);
+    auto equivalent=[&](bool enabled,bool preflight=false){
+        return linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),ps.Get(),dsv.Get(),w,h,{.375f,0},true,
+            preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),false,false,preflight,enabled);
+    };
+    assert(equivalent(false)==E_INVALIDARG);
+    submitted=false;assert(equivalent(true,true)==S_OK&&!submitted);
+    clear();assert(equivalent(true)==S_OK);pixels(true);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==second.Get());
+    // Change only the pixel allocation tail: cached scratch may not hide it.
+    auto different=words;different.back()+=1.f;
+    assert(c->Map(second.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&map)==S_OK);
+    mirror.map(second.Get(),0,D3D11_MAP_WRITE_DISCARD,&map,true);std::memcpy(map.pData,different.data(),sizeof(different));
+    mirror.beforeUnmap(second.Get(),0,true);c->Unmap(second.Get(),0);mirror.afterUnmap(second.Get(),0,true);
+    assert(equivalent(true)==E_INVALIDARG);
+    mirror.invalidate(second.Get());assert(equivalent(true)==E_INVALIDARG);
+    c->PSSetConstantBuffers(0,1,&original);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     assert(apply({.25f,0},true)==E_INVALIDARG);
     mirror.invalidate(cb.Get());assert(apply({.375f,0},true)==E_INVALIDARG);

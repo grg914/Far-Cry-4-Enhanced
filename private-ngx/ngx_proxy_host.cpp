@@ -180,7 +180,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
             next->trialAssumptions=cfg->archivedTrialAssumptions;
             next->user=cfg->user;next->admit=cfg->admit;next->begin=cfg->begin;next->seal=cfg->seal;next->evidence=cfg->evidence;
             hr=next->jitter.initialize(c.Get(),960);if(hr!=S_OK)return hr;
-            next->binding={&next->jitter,FC4ReadNativeUploadCandidate,next.get(),Host::policy};
+            next->binding={&next->jitter,FC4ReadNativeUploadCandidate,next.get(),Host::policy,trial};
             next->geometry={{next.get(),Host::apply},Host::beginFrame,Host::sealFrame};
             // Retain the owner before start: even partial SDK initialization
             // may require an explicit stop on this same graphics owner.
