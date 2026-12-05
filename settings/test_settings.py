@@ -55,16 +55,19 @@ class Tests(unittest.TestCase):
   for value in ('fps_overlay=yes','reflex=boost'):
    with self.subTest(value=value),self.assertRaises(ValueError):parse(value)
  def test_dlss_modes(self):
-  for mode in ('quality_k','quality_m','balanced_k','performance_m','dlaa_k'):
+  for mode in ('quality_k','quality_m','balanced_k','performance_m','dlaa_k','dlaa_m'):
    with self.subTest(mode=mode):
     p=plan(parse('upscaler='+mode))
     self.assertEqual(p['requested']['upscaler'],mode)
     self.assertEqual(p['runtime_effective']['upscaler'],'native')
     self.assertIn('upscaler',p['pending_engine_binding'])
+    self.assertFalse(p['setting_availability']['upscaler']['activation_allowed'])
+    if mode in ('dlaa_k','dlaa_m'):
+     self.assertNotIn('resolution_geometry',p['setting_availability']['upscaler']['requires'])
  def test_temporal_compatibility_policy(self):
   from stage import transform_profile
   raw=b'<GamerProfile><RenderProfile AntiAliasingMode="5" EnableSubResolution="0"><CustomQuality><quality/></CustomQuality></RenderProfile></GamerProfile>'
-  for mode in ('quality_k','quality_m','balanced_k','performance_m','dlaa_k'):
+  for mode in ('quality_k','quality_m','balanced_k','performance_m','dlaa_k','dlaa_m'):
    for extra in ('natural=on','alpha_to_coverage=1','alpha_to_coverage=2'):
     with self.subTest(mode=mode,extra=extra),self.assertRaises(ValueError):parse('upscaler='+mode+'\n'+extra)
    new,report=transform_profile(parse('upscaler='+mode+'\nmip0=preserve'),raw)
@@ -74,7 +77,7 @@ class Tests(unittest.TestCase):
    self.assertFalse(policy['activation_allowed'])
    self.assertTrue(policy['native_aa_preserved_until_activation'])
    self.assertEqual(policy['target_primary_sample_count'],1)
-   self.assertEqual(policy['target_primary_aa'],'DLAA' if mode=='dlaa_k' else 'DLSS')
+   self.assertEqual(policy['target_primary_aa'],'DLAA' if mode in ('dlaa_k','dlaa_m') else 'DLSS')
    self.assertTrue(policy['secondary_msaa_preserved_until_verified'])
    self.assertFalse(policy['native_msaa_publication_replacement_verified'])
    self.assertIn('scene_only_mip_bias',policy['required_at_activation'])

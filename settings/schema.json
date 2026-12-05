@@ -20,7 +20,8 @@
       "quality_m",
       "balanced_k",
       "performance_m",
-      "dlaa_k"
+      "dlaa_k",
+      "dlaa_m"
     ],
     "label": "DLSS (projet)",
     "group": "Reconstruction"
