@@ -1,4 +1,5 @@
 #include "camera_capture.hpp"
+#include "geometry_stage_links.hpp"
 #include <d3dcompiler.h>
 #include <cstring>
 #include <cstdio>
@@ -217,6 +218,45 @@ void main(triangle In input[3],inout TriangleStream<Out> output) {
     c->GSSetShader(registeredGs.Get(),nullptr,0);gsRegistry.reset();
     if(gsRegistry.boundSource(c.Get(),foundDigest)||foundDigest[0])return 194;
     c->GSSetShader(nullptr,nullptr,0);ID3D11Buffer* noGsBuffer=nullptr;c->GSSetConstantBuffers(0,1,&noGsBuffer);
+    // Actual compiler-reflected VS -> GS -> PS linkage, including
+    // incompatible semantics and missing registration. No draw admission.
+    GeometryStageLinks links;
+    const std::string worldVs="float4 main(uint i:SV_VertexID):POSITION{return float4(float(i),0,0,1);}";
+    const std::string badVs="float4 main(uint i:SV_VertexID):TEXCOORD0{return float4(float(i),0,0,1);}";
+    const std::string rasterPs="float4 main(float4 p:SV_Position):SV_Target{return p;}";
+    const std::string wrongPs="float4 main(float4 p:TEXCOORD0):SV_Target{return p;}";
+    ComPtr<ID3DBlob> worldBlob,badWorldBlob,rasterBlob,badPixelBlob;
+    ComPtr<ID3D11VertexShader> world,badWorld;
+    ComPtr<ID3D11PixelShader> raster,badPixel;
+    auto compilePixel=[](const std::string& s,ComPtr<ID3DBlob>& b){
+        return D3DCompile(s.data(),s.size(),nullptr,nullptr,nullptr,"main","ps_5_0",0,0,b.GetAddressOf(),nullptr);
+    };
+    if(FAILED(compile(worldVs,worldBlob))||FAILED(compile(badVs,badWorldBlob))||
+       FAILED(compilePixel(rasterPs,rasterBlob))||FAILED(compilePixel(wrongPs,badPixelBlob))||
+       FAILED(d->CreateVertexShader(worldBlob->GetBufferPointer(),worldBlob->GetBufferSize(),nullptr,world.GetAddressOf()))||
+       FAILED(d->CreateVertexShader(badWorldBlob->GetBufferPointer(),badWorldBlob->GetBufferSize(),nullptr,badWorld.GetAddressOf()))||
+       FAILED(d->CreatePixelShader(rasterBlob->GetBufferPointer(),rasterBlob->GetBufferSize(),nullptr,raster.GetAddressOf()))||
+       FAILED(d->CreatePixelShader(badPixelBlob->GetBufferPointer(),badPixelBlob->GetBufferSize(),nullptr,badPixel.GetAddressOf())))return 195;
+    if(!links.addVertex(world.Get(),worldBlob->GetBufferPointer(),worldBlob->GetBufferSize())||
+       !links.addVertex(badWorld.Get(),badWorldBlob->GetBufferPointer(),badWorldBlob->GetBufferSize())||
+       links.addVertex(vs.Get(),blob->GetBufferPointer(),blob->GetBufferSize())||
+       !links.addGeometry(registeredGs.Get(),acceptedGsCode->GetBufferPointer(),acceptedGsCode->GetBufferSize())||
+       !links.addPixel(raster.Get(),rasterBlob->GetBufferPointer(),rasterBlob->GetBufferSize())||
+       !links.addPixel(badPixel.Get(),badPixelBlob->GetBufferPointer(),badPixelBlob->GetBufferSize()))return 196;
+    c->VSSetShader(world.Get(),nullptr,0);c->GSSetShader(registeredGs.Get(),nullptr,0);
+    c->PSSetShader(raster.Get(),nullptr,0);
+    if(!links.matches(c.Get()))return 197;
+    c->VSSetShader(badWorld.Get(),nullptr,0);
+    if(links.matches(c.Get()))return 198;
+    c->VSSetShader(world.Get(),nullptr,0);c->PSSetShader(badPixel.Get(),nullptr,0);
+    if(links.matches(c.Get()))return 199;
+    c->PSSetShader(nullptr,nullptr,0);
+    if(!links.matches(c.Get()))return 200;
+    c->GSSetShader(unregisteredGs.Get(),nullptr,0);
+    if(links.matches(c.Get()))return 201;
+    c->GSSetShader(registeredGs.Get(),nullptr,0);links.reset();
+    if(links.matches(c.Get()))return 202;
+    c->GSSetShader(nullptr,nullptr,0);
     UINT words[232]{};for(UINT i=0;i<232;++i)words[i]=i+0x3f800000u;
     D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(words);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     D3D11_SUBRESOURCE_DATA init{words,0,0};ComPtr<ID3D11Buffer> cb;

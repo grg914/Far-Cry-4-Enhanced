@@ -1,0 +1,162 @@
+#pragma once
+#include <d3d11.h>
+#include <d3d11shader.h>
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <new>
+
+namespace fc4native {
+// Structural signature compatibility only: never a motion, raster math,
+// topology or coverage attestation. No original bytecode is retained.
+struct StageSignature {
+    struct Parameter {
+        std::array<char,32> name{};
+        UINT semantic{},reg{},type{},system{},mask{};
+    };
+    std::array<Parameter,16> parameters{};
+    UINT count{};
+    bool valid{};
+};
+inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool output,
+                               bool allowPosition,StageSignature& result) noexcept {
+    result={};
+    if(!ref||count>result.parameters.size())return false;
+    StageSignature next{};
+    for(UINT i=0;i<count;++i){
+        D3D11_SIGNATURE_PARAMETER_DESC p{};
+        const auto hr=output?ref->GetOutputParameterDesc(i,&p):ref->GetInputParameterDesc(i,&p);
+        if(FAILED(hr)||!p.SemanticName||p.Stream||p.Register>=32||!p.Mask||(p.Mask&~15u)||
+           (p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32&&p.ComponentType!=D3D_REGISTER_COMPONENT_UINT32&&
+            p.ComponentType!=D3D_REGISTER_COMPONENT_SINT32))return false;
+        auto& q=next.parameters[i];
+        size_t n=0;
+        for(;n<q.name.size()-1&&p.SemanticName[n];++n){
+            char ch=p.SemanticName[n];
+            if(ch>='A'&&ch<='Z')ch=static_cast<char>(ch-'A'+'a');
+            if(!((ch>='a'&&ch<='z')||(ch>='0'&&ch<='9')||ch=='_'))return false;
+            q.name[n]=ch;
+        }
+        if(!n||p.SemanticName[n])return false;
+        const bool systemName=n>=3&&q.name[0]=='s'&&q.name[1]=='v'&&q.name[2]=='_';
+        if(p.SystemValueType==D3D_NAME_POSITION){
+            if(!allowPosition||!systemName||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
+        }else if(p.SystemValueType!=D3D_NAME_UNDEFINED||systemName)return false;
+        q.semantic=p.SemanticIndex;q.reg=p.Register;q.type=p.ComponentType;
+        q.system=p.SystemValueType;q.mask=p.Mask;
+        for(UINT j=0;j<i;++j){
+            const auto& prior=next.parameters[j];
+            if((prior.name==q.name&&prior.semantic==q.semantic)||
+               (prior.reg==q.reg&&(prior.mask&q.mask)))return false;
+        }
+    }
+    next.count=count;next.valid=true;result=next;return true;
+}
+inline bool stageLinkCompatible(const StageSignature& producer,const StageSignature& consumer) noexcept {
+    if(!producer.valid||!consumer.valid||!producer.count||
+       producer.count>producer.parameters.size()||consumer.count>consumer.parameters.size())return false;
+    for(UINT i=0;i<consumer.count;++i){
+        const auto& in=consumer.parameters[i];bool found=false;
+        for(UINT j=0;j<producer.count;++j){
+            const auto& out=producer.parameters[j];
+            if(out.name==in.name&&out.semantic==in.semantic&&out.reg==in.reg&&
+               out.type==in.type&&out.system==in.system&&(out.mask&in.mask)==in.mask){found=true;break;}
+        }
+        if(!found)return false;
+    }
+    return true;
+}
+class GeometryStageLinks {
+    struct GeometrySignatures {StageSignature input,output;};
+    template<class Shader,class Metadata,size_t Capacity> class Registry {
+        struct Entry {Microsoft::WRL::ComPtr<Shader> shader;Metadata value;};
+        using Entries=std::array<Entry,Capacity>;
+        std::unique_ptr<Entries> entries_;
+        std::mutex mutex_;
+        static size_t bucket(Shader* s) noexcept {
+            auto x=reinterpret_cast<std::uintptr_t>(s)>>4;x^=x>>12;x^=x>>24;
+            return static_cast<size_t>(x)&(Capacity-1);
+        }
+    public:
+        bool add(Shader* s,const Metadata& value) noexcept {
+            if(!s)return false;
+            std::lock_guard<std::mutex> lock(mutex_);
+            if(!entries_)entries_.reset(new(std::nothrow) Entries{});
+            if(!entries_)return false;
+            const auto start=bucket(s);
+            for(size_t i=0;i<Capacity;++i){
+                auto& e=(*entries_)[(start+i)&(Capacity-1)];
+                if(e.shader.Get()==s)return true; // immutable creation metadata
+                if(!e.shader){e.shader=s;e.value=value;return true;}
+            }
+            return false;
+        }
+        bool get(Shader* s,Metadata& value) noexcept {
+            value={};if(!s)return false;
+            std::lock_guard<std::mutex> lock(mutex_);
+            if(!entries_)return false;
+            const auto start=bucket(s);
+            for(size_t i=0;i<Capacity;++i){
+                const auto& e=(*entries_)[(start+i)&(Capacity-1)];
+                if(!e.shader)return false;
+                if(e.shader.Get()==s){value=e.value;return true;}
+            }
+            return false;
+        }
+        void reset() noexcept {std::lock_guard<std::mutex> lock(mutex_);entries_.reset();}
+    };
+    Registry<ID3D11VertexShader,StageSignature,8192> vertices_;
+    Registry<ID3D11GeometryShader,GeometrySignatures,2048> geometries_;
+    Registry<ID3D11PixelShader,StageSignature,4096> pixels_;
+    static bool reflect(const void* bytes,SIZE_T size,UINT stage,
+                        Microsoft::WRL::ComPtr<ID3D11ShaderReflection>& ref,D3D11_SHADER_DESC& desc) noexcept {
+        return bytes&&size>=32&&size<=1024*1024&&
+            SUCCEEDED(D3DReflect(bytes,size,IID_PPV_ARGS(ref.GetAddressOf())))&&ref&&
+            SUCCEEDED(ref->GetDesc(&desc))&&D3D11_SHVER_GET_TYPE(desc.Version)==stage&&
+            !ref->GetNumInterfaceSlots();
+    }
+public:
+    bool addVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size) noexcept {
+        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};
+        // Only non-projecting VS output candidates; system outputs refused.
+        return shader&&reflect(bytes,size,D3D11_SHVER_VERTEX_SHADER,ref,d)&&d.OutputParameters&&
+            readStageSignature(ref.Get(),d.OutputParameters,true,false,s)&&vertices_.add(shader,s);
+    }
+    bool addGeometry(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size) noexcept {
+        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};GeometrySignatures s{};
+        if(!shader||!reflect(bytes,size,D3D11_SHVER_GEOMETRY_SHADER,ref,d)||!d.InputParameters||
+           !readStageSignature(ref.Get(),d.InputParameters,false,false,s.input)||
+           !readStageSignature(ref.Get(),d.OutputParameters,true,true,s.output))return false;
+        unsigned positions=0;
+        for(UINT i=0;i<s.output.count;++i)
+            if(s.output.parameters[i].system==D3D_NAME_POSITION&&s.output.parameters[i].mask==15)++positions;
+        return positions==1&&geometries_.add(shader,s);
+    }
+    bool addPixel(ID3D11PixelShader* shader,const void* bytes,SIZE_T size) noexcept {
+        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};
+        return shader&&reflect(bytes,size,D3D11_SHVER_PIXEL_SHADER,ref,d)&&
+            !ref->IsSampleFrequencyShader()&&readStageSignature(ref.Get(),d.InputParameters,false,true,s)&&pixels_.add(shader,s);
+    }
+    bool matches(ID3D11DeviceContext* c) noexcept {
+        if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;
+        Microsoft::WRL::ComPtr<ID3D11GeometryShader> gs;
+        Microsoft::WRL::ComPtr<ID3D11PixelShader> ps;
+        Microsoft::WRL::ComPtr<ID3D11HullShader> hs;
+        Microsoft::WRL::ComPtr<ID3D11DomainShader> ds;
+        c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+        c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+        c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+        c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+        c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+        StageSignature v{},p{};GeometrySignatures g{};
+        if(hs||ds||!vertices_.get(vs.Get(),v)||!geometries_.get(gs.Get(),g)||
+           !stageLinkCompatible(v,g.input))return false;
+        return !ps||(pixels_.get(ps.Get(),p)&&stageLinkCompatible(g.output,p));
+    }
+    void reset() noexcept {vertices_.reset();geometries_.reset();pixels_.reset();}
+};
+}

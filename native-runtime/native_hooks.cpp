@@ -12,6 +12,7 @@
 #include "hdr_dxgi.hpp"
 #include "constant_capture.hpp"
 #include "camera_capture.hpp"
+#include "geometry_stage_links.hpp"
 #include "native_upload_mirror.hpp"
 #include "native_draw_submission.hpp"
 #include "native_geometry_frame.hpp"
@@ -137,6 +138,7 @@ struct Entry { ComPtr<ID3D11PixelShader> shader; fc4::TemporalSlots slots{}; int
 std::array<Entry,128> entries{}; std::mutex mutex;
 fc4native::CameraCapture cameraCapture;
 fc4native::GeometryCameraRegistry geometryCameraRegistry;
+fc4native::GeometryStageLinks geometryStageLinks;
 fc4native::FrameSurfaceProbe surfaceProbe;
 fc4native::FpsOverlay fpsOverlay;
 fc4native::PresentIntervals presentIntervals;
@@ -408,6 +410,7 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
         std::array<char,65> digest{};
         if(shaDigest(bytes,size,digest)){
             if(camera)cameraCapture.registerShader(*out,layout,digest);
+            if(nativeUploadEnabled&&!l)geometryStageLinks.addVertex(*out,bytes,size);
             if(discoveryTraceEnabled||publicationTraceOnly||nativeUploadEnabled||std::string_view(digest.data(),64)==fc4native::nativeComposeVertex)
                 blitVertices.add(*out,digest,bytes,size);
         }
@@ -420,7 +423,8 @@ HRESULT STDMETHODCALLTYPE hookCreateGeometryShader(ID3D11Device* d,const void* b
     // class linkage. The native result and HRESULT are never altered.
     if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
         std::array<char,65> digest{};
-        if(shaDigest(bytes,size,digest))geometryCameraRegistry.registerShader(*out,bytes,size,digest);
+        if(shaDigest(bytes,size,digest)&&geometryCameraRegistry.registerShader(*out,bytes,size,digest))
+            geometryStageLinks.addGeometry(*out,bytes,size);
     }
     return hr;
 }
@@ -443,6 +447,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         const bool prepass=!matched&&candidate.digest[0]&&
             (!discoverRender.load()||std::string_view(candidate.digest.data(),64)==auditedPrepass)&&
             reflectPixelPrepass(bytes,size,preDepth,preMotion);
+        if(nativeUploadEnabled&&!l&&candidate.digest[0])geometryStageLinks.addPixel(*out,bytes,size);
         std::lock_guard<std::mutex> lock(mutex);
         if(prepass)for(auto& e:pixelPrepasses){
             if(e.shader.Get()==*out)break;
@@ -1341,8 +1346,11 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         // future fresh CPU uploads; never use it as coverage/admission.
         if(combinedGeometry&&publicationActivationSink&&nativeUploadEnabled){
             std::array<char,65> geometrySha{};
-            if(auto source=geometryCameraRegistry.boundSource(c,geometrySha))
-                nativeUploadMirror.watch(source.Get());
+            if(auto source=geometryCameraRegistry.boundSource(c,geometrySha)){
+                // Structural stage linkage is only a prerequisite for the
+                // upload candidate. No motion or draw admission follows.
+                if(geometryStageLinks.matches(c))nativeUploadMirror.watch(source.Get());
+            }
         }
         // Only the built-in private route has this exact offline evidence.
         // Do not count exempt native passes as preflight/jitter submissions.
@@ -1837,7 +1845,7 @@ bool cleanup() noexcept {
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
     if(shaProvider){BCryptCloseAlgorithmProvider(shaProvider,0);shaProvider=nullptr;}
     txaaCallTrace.stop();txaaTraceBound=nullptr;txaaTraceMode=-1;
-    nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();nativeUploadEnabled=false;origGeometry=nullptr;
+    nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();geometryStageLinks.reset();nativeUploadEnabled=false;origGeometry=nullptr;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
     publicationActivation={};publicationActivationSink=nullptr;privateResizeGuard.reset();origResizeBuffers=nullptr;privateTrialComposed=false;
