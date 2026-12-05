@@ -1,5 +1,6 @@
 #include "d3d11_frame.hpp"
 #include "dunia_jitter_draw.hpp"
+#include "../native-runtime/scoped_viewport_jitter.hpp"
 #include "../native-runtime/native_upload_mirror.hpp"
 #include "../native-runtime/native_geometry_frame.hpp"
 #include "../native-runtime/pass_trace.hpp"
@@ -139,6 +140,30 @@ float4 ps(float4 p:SV_Position):SV_Target {
     DuniaJitterDraw jitter;assert(jitter.initialize(c,sizeof(words))==S_OK);
     assert(jitter.prepare(cb.Get(),words.data(),sizeof(words),vs.Get(),ps.Get(),dsv.Get(),w,h,1,{.375f,0},true)==S_OK);
     auto draw=[](void* p) noexcept {static_cast<ID3D11DeviceContext*>(p)->Draw(3,0);};
+    // Alternative post-transform jitter: same raster edge without editing
+    // any shader constants. Pixel coordinates are not compensated yet.
+    auto viewportPixels=[&](){
+        c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE m{};
+        assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)));
+        const auto* row=reinterpret_cast<const float*>(static_cast<const unsigned char*>(m.pData)+4*m.RowPitch);
+        assert(row[32*4]==0.f&&row[33*4]==1.f);
+        assert(row[33*4+1]==0.f&&row[33*4+2]==33.5f&&row[33*4+3]==7.f);
+        c->Unmap(read.Get(),0);
+    };
+    bool viewportSubmitted=false;
+    auto markViewport=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,true)==S_OK&&!viewportSubmitted);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,false,markViewport,&viewportSubmitted)==E_INVALIDARG&&!viewportSubmitted);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.75f,0,true,markViewport,&viewportSubmitted)==E_INVALIDARG&&!viewportSubmitted);
+    D3D11_VIEWPORT vpList[3]{vp,vp,{}};
+    c->RSSetViewports(3,vpList);
+    clear();assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c)==S_OK);viewportPixels();
+    D3D11_VIEWPORT restoredVp[3]{};UINT vpCount=3;c->RSGetViewports(&vpCount,restoredVp);
+    assert(vpCount==3&&!std::memcmp(restoredVp,vpList,sizeof(vpList)));
+    vpList[1].Width=float(w)/2;c->RSSetViewports(3,vpList);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted)==E_INVALIDARG&&!viewportSubmitted);
+    c->RSSetViewports(1,&vp);
+    clear();c->Draw(3,0);pixels(false);
     assert(jitter.draw(2,draw,c)==E_INVALIDARG);
     clear();assert(jitter.draw(1,draw,c)==S_OK);pixels(true);
     ComPtr<ID3D11Buffer> a,b;c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
@@ -314,6 +339,8 @@ void project(triangle V v[3],inout TriangleStream<G> stream){
         assert(a.Get()==second.Get()&&g.Get()==cb.Get()&&b.Get()==cb.Get());
     };
     restored();clear();assert(gsApply(projectGs.Get())==S_OK);pixels(true);restored();
+    clear();c->Draw(3,0);pixels(false);
+    clear();assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c)==S_OK);viewportPixels();restored();
     clear();c->Draw(3,0);pixels(false);
     c->GSSetConstantBuffers(0,1,&secondRaw);assert(gsApply(projectGs.Get())==E_INVALIDARG);
     c->GSSetConstantBuffers(0,1,&original);c->GSSetShader(nullptr,nullptr,0);

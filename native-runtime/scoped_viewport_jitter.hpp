@@ -1,0 +1,60 @@
+#pragma once
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <array>
+#include <cmath>
+
+namespace fc4native {
+// Controlled-host raster translation, not scene classification or a motion
+// contract. Caller must establish owner, exact scene/depth/color phase and
+// motion convention independently. Never shift post-FX/UI or shadow maps.
+// No shader reflection, constant-buffer edits, allocation or GPU readback.
+// All active viewports must cover the same full extent; empty slots stay empty.
+inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilView* expectedDepth,
+    UINT width, UINT height, float x, float y, bool sceneVerified,
+    void (*submit)(void*) noexcept, void* user, bool preflight=false) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||!expectedDepth||!sceneVerified||!submit||!width||!height||
+       width>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||height>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||
+       !std::isfinite(x)||!std::isfinite(y)||std::abs(x)>.5f||std::abs(y)>.5f||
+       c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return E_INVALIDARG;
+    ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
+    if(!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return E_INVALIDARG;
+    ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
+    if(depth.Get()!=expectedDepth)return E_INVALIDARG;
+    D3D11_DEPTH_STENCIL_VIEW_DESC view{};depth->GetDesc(&view);
+    if(view.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||
+       view.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||view.Texture2D.MipSlice)return E_INVALIDARG;
+    ComPtr<ID3D11Resource> resource;depth->GetResource(resource.GetAddressOf());
+    ComPtr<ID3D11Texture2D> texture;
+    if(!resource||FAILED(resource.As(&texture)))return E_INVALIDARG;
+    D3D11_TEXTURE2D_DESC desc{};texture->GetDesc(&desc);
+    if(desc.Width!=width||desc.Height!=height||desc.ArraySize!=1||desc.MipLevels!=1||
+       desc.SampleDesc.Count!=1||desc.SampleDesc.Quality)return E_INVALIDARG;
+    ComPtr<ID3D11Predicate> predicate;BOOL predicateValue{};c->GetPredication(predicate.GetAddressOf(),&predicateValue);
+    if(predicate)return E_INVALIDARG;
+    ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
+    c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+    bool clean=true;for(auto* buffer:so)if(buffer){clean=false;buffer->Release();}
+    if(!clean)return E_INVALIDARG;
+    constexpr UINT capacity=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    std::array<D3D11_VIEWPORT,capacity> original{};UINT count=capacity;
+    c->RSGetViewports(&count,original.data());
+    if(!count||count>capacity)return E_INVALIDARG;
+    auto shifted=original;
+    for(UINT i=0;i<count;++i){
+        const auto& v=original[i];
+        const bool full=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==float(width)&&v.Height==float(height)&&v.MinDepth==0&&v.MaxDepth==1;
+        const bool empty=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==0&&v.Height==0&&v.MinDepth==0&&v.MaxDepth==0;
+        if(!full&&(!i||!empty))return E_INVALIDARG;
+        if(full){shifted[i].TopLeftX=x;shifted[i].TopLeftY=y;}
+    }
+    if(preflight)return S_OK;
+    // The synchronous callback submits exactly one original draw, without
+    // changing raster state or reentrancy. Restore every viewport afterwards.
+    c->RSSetViewports(count,shifted.data());
+    submit(user);
+    c->RSSetViewports(count,original.data());
+    return S_OK;
+}
+}

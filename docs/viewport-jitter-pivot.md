@@ -1,0 +1,25 @@
+# Architecture pivot — campaign and Valley of the Yetis
+
+## Why stop extending individual shader admission
+
+CI444 all five jobs passed (c96eda4). The following private functional trial, source c96eda4, completed with exit 0 and all three DLLs removed. Last bounded sample: 2640 Presents, 2417 depth candidates, 2416 depth selections, 351093 main-depth draw observations, 313715 camera candidates, 33707 rejected VS calls, 20139 preflight passes, zero preflight-ready, zero successful seals, zero compose attempts. The counters are cumulative observations, not coverage fractions or timings. NGX creation succeeded; no evaluation. Owner reports windowed mode again. Prior CI291 already recorded a windowed chain; root cause unknown. Do not force fullscreen or remove resize safety.
+
+The current per-shader all-or-nothing raster admission is not a scalable approach to different levels, materials or DLC. Freeze this experimental route as a reference, not a release fallback. No further digest-by-digest admissions as primary development strategy.
+
+## Candidate alternative
+
+Use a shared fractional D3D11 viewport translation after the last vertex-processing stage. Microsoft documents the viewport transform:
+https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-rasterizer-stage-getting-started
+https://learn.microsoft.com/en-us/windows/win32/api/d3d11/ns-d3d11-d3d11_viewport
+
+This moves raster positions without rewriting VS/GS/DS constants or original shaders. It is not identical to a projection change at clip boundaries, and it changes the relationship between interpolants, depth, SV_Position and screen-space shader calculations. The actual renderer's viewport/scissor and main-depth phase must be respected. Do not shift UI, shadow maps, lighting fullscreen passes, temporal conversion or native composition. Do not assume every draw with a bound DSV is 3D. Preserve viewport state and unjittered auxiliary stages. Prefer shared pass/resource state and renderer phase to shader digests. Exact archived fullscreen route hashes remain useful as initially proven phase markers, not a claim of DLC coverage.
+
+Motion: for archived previous-minus-current object PS with centered camera and zero offsets, a viewport shift introduces -jitter/extent into current-coordinate-derived vectors, while other producer conventions may differ. Need an isolated compensation path using actual PS semantics and nonzero-vs-zero sentinel handling, or an equivalent shared engine camera offset; never globally bias the native corrected motion surface. Retain existing camera fallback reconstruction and independent matrix check. Need a controlled synthetic previous-varying and native resolve fixture that tests both signs, stationary/dynamic objects, zero sentinel, depth edges and screen-space effects before live admission. No assertion that the new helper establishes these requirements.
+
+## Exit criteria, no more shader-count treadmill
+
+1. Prove a real scene/depth/motion to NGX/compose handoff without modifying geometry (explicit zero-jitter bring-up only, not production DLAA and not fake verified jitter). Use isolated mode, retain native render, history reset and native fallback. Existing NGX capability and private receipt checks remain.
+2. Validate the shared viewport mechanism and corrected motion on controlled fixtures; integrate phase-based scene selection with coverage of depth-tested and depth-writing 3D plus transparent geometry as appropriate. Keep UI/fullscreen stages native. If reliable phase separation cannot be established, investigate upstream Dunia camera/provider call site from the pinned engine instead of adding shader hashes indefinitely.
+3. One final functional campaign tests the main story AND Valley of the Yetis, same native AA Off extent, moving character/camera/foliage, HUD/menu, scene transitions and stable fullscreen/borderless choice. Require sustained actual NGX evaluation and compose/Present joins, image quality and no partial-jitter artifacts. No new user diagnostic-only campaign. No claim of DLC compatibility before the actual DLC test. DLSS Quality SR follows DLAA; different render extent remains a distinct dependency. Reflex separate.
+
+If neither common injection route can be validated, ship neither as working DLSS; native AA or DLDSR remains a playable alternative, not DLAA. No proprietary game code or SDK in the repository.
