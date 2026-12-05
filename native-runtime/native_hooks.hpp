@@ -214,6 +214,10 @@ struct FC4NativeGeometryDraw {
     // Classes 4-5 only: exact retained final GS, borrowed during synchronous
     // callback. Older class 1-3 callers never access this appended field.
     ID3D11GeometryShader* geometry{};
+    // Class 6, private viewport trial only. Borrowed canonical MRT4
+    // identity, retained by the synchronous native caller, or null.
+    IUnknown* viewportMotionTarget{};
+    BOOL viewportLateColorOnly{};
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
 using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;
@@ -234,6 +238,7 @@ struct FC4NativeCombinedGeometry {
     // Built-in private bring-up only: native geometry untouched, evaluate
     // isolated output, never publish it. Rebuild matching DLLs together.
     BOOL unjitteredEvaluationOnly{};
+    BOOL viewportTrial{}; // private state-based shared raster route
 };
 extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,
     FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink,const FC4NativeCombinedGeometry*) noexcept;

@@ -29,7 +29,7 @@ struct NativeDlaaSession::Binding {
     std::array<float,232> cameraWords{};
     CameraTransforms lastPublishedCamera{};
     FC4NativeDlaaCallbacks callbacks{};
-    bool incomingMotion{},unjitteredEvaluationOnly{};
+    bool incomingMotion{},unjitteredEvaluationOnly{},viewportTrial{};
     bool owns() const noexcept{return owner==GetCurrentThreadId();}
     void cancelPending() noexcept {
         if(!owns()||!session)return;
@@ -82,7 +82,7 @@ struct NativeDlaaSession::Binding {
             float preExposure{};
             if(b->provider(b->user,ctx,index,&e)!=S_OK||
                (e.experimentalAssumptions&&(!b->geometryFrame||!acceptsArchivedNativeTrial(e.experimentalAssumptions)))||
-               (b->unjitteredEvaluationOnly&&!acceptsArchivedNativeTrial(e.experimentalAssumptions))||
+               ((b->unjitteredEvaluationOnly||b->viewportTrial)&&!acceptsArchivedNativeTrial(e.experimentalAssumptions))||
                !resolveNativeSceneExposure(e.linearNonPreExposedScene,e.exposure,index,preExposure)||!e.safeBoundary||!e.hudSeparate||!e.resolutionSeparated||
                !e.routeVerified||!e.geometryVerified||!e.sameColorEncoding||!e.auxiliaryInputsVerified||
                !e.frame.nativeResolution||e.frame.frame!=index||
@@ -99,6 +99,14 @@ struct NativeDlaaSession::Binding {
                (e.frame.depthInverted!=sl::Boolean::eInvalid&&e.frame.depthInverted!=sl::Boolean::eTrue)))
                 return reject(E_INVALIDARG);
             if(!deriveDuniaNativeCamera(b->cameraWords,camera,e.frame,temporal))return reject(E_INVALIDARG);
+            if(b->viewportTrial||b->unjitteredEvaluationOnly){
+                // Require the original camera and previous projection to
+                // be centered, with native pixel offsets zero. Reuse the
+                // existing numeric contract only; no buffer is uploaded.
+                std::array<float,232> centered{};
+                if(!prepareDuniaRasterJitter(b->cameraWords,b->width,b->height,{0,0},centered))return reject(E_INVALIDARG);
+                if(b->viewportTrial!=(e.incomingMotion.objectConvention==DuniaObjectMotionConvention::currentViewportShifted))return reject(E_INVALIDARG);
+            }
             if(b->incomingMotion){
                 // The original geometry CB is not mutated by the scoped
                 // scratch path. Use independently attested actual raster.
@@ -208,6 +216,7 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
         next->provider=provider;next->user=user;next->install=install;next->vertex=vertex;next->incomingMotion=incomingMotion;
         next->combinedInstall=combinedInstall;next->geometryFrame=geometryFrame;
         next->unjitteredEvaluationOnly=geometry&&geometry->unjitteredEvaluationOnly==TRUE;
+        next->viewportTrial=geometry&&geometry->viewportTrial==TRUE;
         auto hr=next->executor.initialize(c,d.Get());if(hr!=S_OK)return hr;
         hr=createDlssOutput(d.Get(),desc.Width,desc.Height,next->output.GetAddressOf());if(hr!=S_OK)return hr;
         hr=d->CreateShaderResourceView(next->output.Get(),nullptr,next->reconstructed.GetAddressOf());if(FAILED(hr))return hr;

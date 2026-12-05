@@ -2,6 +2,7 @@
 #include "ngx_frame_session.hpp"
 #include "../native-runtime/game_build_guard.hpp"
 #include "../native-runtime/native_geometry_frame.hpp"
+#include "../native-runtime/scoped_viewport_jitter.hpp"
 #include "../native-runtime/startup_trace.hpp"
 #include <memory>
 #include <atomic>
@@ -23,7 +24,7 @@ struct Host {
     UINT frameBase{},width{},height{};
     UINT64 motionInterval{},trialSealedInterval{};
     UINT trialAssumptions{};
-    bool unjitteredEvaluationOnly{};
+    bool unjitteredEvaluationOnly{},viewportTrial{};
     ComPtr<IUnknown> motionTarget,pendingMotionTarget;
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
@@ -51,6 +52,22 @@ struct Host {
     }
     static HRESULT WINAPI apply(void* p,const FC4NativeGeometryDraw* info,FC4NativeGeometrySubmit submit,void* u) noexcept {
         auto& h=*static_cast<Host*>(p);
+        if(h.viewportTrial){
+            sl::float2 expected{};
+            if(!info||info->vertexClass!=6||h.owner!=GetCurrentThreadId()||!h.trialAssumptions||h.admit||
+               info->interval!=h.motionInterval||!info->ordinal||info->fixedJitter!=TRUE||
+               info->width!=h.width||info->height!=h.height||
+               !nativeDlaaJitter(info->interval,h.width,h.height,expected)||
+               info->jitter[0]!=expected.x||info->jitter[1]!=expected.y||
+               (info->viewportLateColorOnly!=FALSE&&info->viewportLateColorOnly!=TRUE)||
+               (info->preflightOnly!=FALSE&&info->preflightOnly!=TRUE)||
+               (info->viewportLateColorOnly==TRUE)!=(h.trialSealedInterval==info->interval)||
+               (info->viewportLateColorOnly&&info->viewportMotionTarget))return E_INVALIDARG;
+            if(info->viewportMotionTarget&&h.motionTarget&&h.motionTarget.Get()!=info->viewportMotionTarget)return S_FALSE;
+            const auto hr=fc4native::scopedViewportJitter(info->context,info->depth,h.width,h.height,expected.x,expected.y,true,submit,u,info->preflightOnly==TRUE);
+            if(hr==S_OK&&info->viewportMotionTarget)h.motionTarget=info->viewportMotionTarget;
+            return hr;
+        }
         // A failed candidate must not reserve MRT4 for this entire interval.
         // Commit the exact identity only after the synchronous draw succeeds.
         h.pendingMotionTarget.Reset();
@@ -120,6 +137,12 @@ struct Host {
             e->routeVerified=e->geometryVerified=e->sameColorEncoding=e->auxiliaryInputsVerified=true;
             e->frame.sceneVerified=e->frame.cameraVerified=e->frame.depthVerified=e->frame.sameFrameVerified=true;
             e->incomingMotion.objectMotionVerified=e->incomingMotion.denseValid=true;
+            if(host.viewportTrial){
+                // Explicit private hypotheses about the entire raw motion
+                // surface, not per-shader or measured semantic proof.
+                e->incomingMotion.objectConvention=DuniaObjectMotionConvention::currentViewportShifted;
+                e->incomingMotion.zeroSentinelPreserved=true;
+            }
             e->frame.reset=host.unjitteredEvaluationOnly?sl::Boolean::eTrue:sl::Boolean::eFalse;
         }else{
             const auto hr=host.evidence(host.user,c,index,e);
@@ -169,7 +192,10 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
        fc4native::checkGameBuild()!=fc4native::BuildCheck::verified)return E_INVALIDARG;
     const bool trial=cfg->archivedTrialAssumptions!=0;
     if((cfg->unjitteredEvaluationOnly!=FALSE&&cfg->unjitteredEvaluationOnly!=TRUE)||
-       (cfg->unjitteredEvaluationOnly&&(!trial||!flag(L"FC4_ENHANCED_NGX_EVALUATION_ONLY"))))return E_INVALIDARG;
+       (cfg->viewportTrial!=FALSE&&cfg->viewportTrial!=TRUE)||
+       (cfg->viewportTrial&&cfg->unjitteredEvaluationOnly)||
+       (cfg->unjitteredEvaluationOnly&&(!trial||!flag(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")))||
+       (cfg->viewportTrial&&(!trial||!flag(L"FC4_ENHANCED_NGX_VIEWPORT_TRIAL"))))return E_INVALIDARG;
     if(trial){
         if(!acceptsArchivedNativeTrial(cfg->archivedTrialAssumptions)||!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||
            cfg->evidence||cfg->seal||cfg->admit||cfg->begin||cfg->user)return E_INVALIDARG;
@@ -189,10 +215,11 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
             next->width=extent.width;next->height=extent.height;
             next->trialAssumptions=cfg->archivedTrialAssumptions;
             next->unjitteredEvaluationOnly=cfg->unjitteredEvaluationOnly==TRUE;
+            next->viewportTrial=cfg->viewportTrial==TRUE;
             next->user=cfg->user;next->admit=cfg->admit;next->begin=cfg->begin;next->seal=cfg->seal;next->evidence=cfg->evidence;
-            hr=next->jitter.initialize(c.Get(),960);if(hr!=S_OK)return hr;
+            if(!next->viewportTrial&&!next->unjitteredEvaluationOnly){hr=next->jitter.initialize(c.Get(),960);if(hr!=S_OK)return hr;}
             next->binding={&next->jitter,FC4ReadNativeUploadCandidate,next.get(),Host::policy,trial};
-            next->geometry={{next.get(),Host::apply},Host::beginFrame,Host::sealFrame,cfg->unjitteredEvaluationOnly};
+            next->geometry={{next.get(),Host::apply},Host::beginFrame,Host::sealFrame,cfg->unjitteredEvaluationOnly,cfg->viewportTrial};
             // Retain the owner before start: even partial SDK initialization
             // may require an explicit stop on this same graphics owner.
             host=next.release();hostRetained.store(true);
@@ -269,6 +296,7 @@ HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device* d,ID3D11DeviceContext* c,
     cfg.runtimeDirectory=autoTrial.runtime;cfg.dataDirectory=autoTrial.data;cfg.projectGuid=autoTrial.guid;
     cfg.exclusiveSdk=cfg.graphicsQuiescent=TRUE;cfg.archivedTrialAssumptions=fc4::archivedNativeTrialMask;
     cfg.unjitteredEvaluationOnly=flag(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")?TRUE:FALSE;
+    cfg.viewportTrial=flag(L"FC4_ENHANCED_NGX_VIEWPORT_TRIAL")?TRUE:FALSE;
     hostTrace.event(L".ngx-host.log",31,"auto_activation_fence_ready");
     const auto hr=FC4PrivateNgxAttach(&cfg);
     // On partial failure retain SDK state for explicit owner-thread stop;

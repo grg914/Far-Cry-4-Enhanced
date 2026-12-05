@@ -140,7 +140,9 @@ def sdk_runtime(build):
         raise ValueError("NGX runtime blob mismatch")
     return runtime
 
-def trial_env(runtime, data, guid, trace, evaluation_only=False):
+def trial_env(runtime, data, guid, trace, evaluation_only=False, viewport_trial=False):
+    if evaluation_only and viewport_trial:
+        raise ValueError('experimental modes are mutually exclusive')
     # No inherited FC4 diagnostic/preview/FPS configuration.
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith("FC4_ENHANCED_")}
     env.update(
@@ -151,9 +153,11 @@ def trial_env(runtime, data, guid, trace, evaluation_only=False):
         FC4_ENHANCED_NGX_PROJECT_GUID=str(guid), FC4_ENHANCED_TRACE=str(trace))
     if evaluation_only:
         env['FC4_ENHANCED_NGX_EVALUATION_ONLY']='1'
+    if viewport_trial:
+        env['FC4_ENHANCED_NGX_VIEWPORT_TRIAL']='1'
     return env
 
-def collect_trial_report(session, source_commit, cleanup, process_exit_code=None):
+def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader'):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-eval.log":8192,
               "trial.ngx-progress.log":64*2048, "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable = {}, []
@@ -174,13 +178,15 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
         except (OSError,ValueError):
             unavailable.append(name)
     report = {"schema":1,"scope":"private functional trial status only","source_commit":source_commit,
-              "cleanup":cleanup,"process_exit_code":process_exit_code,"logs":logs,"unavailable":unavailable,
+              "cleanup":cleanup,"process_exit_code":process_exit_code,"mode":mode,"logs":logs,"unavailable":unavailable,
               "game_verified":False,"deployable":False}
     output = session/'trial-report.json'
     exclusive_write(output,(json.dumps(report,indent=2)+'\n').encode('utf-8'))
     return output
 
-def run(folder, build, project, evaluation_only=False):
+def run(folder, build, project, evaluation_only=False, viewport_trial=False):
+    if evaluation_only and viewport_trial:
+        raise ValueError('experimental modes are mutually exclusive')
     require_closed()
     payload = directory(build/"proxy/Release")
     source_commit = current_source_commit()
@@ -201,8 +207,10 @@ def run(folder, build, project, evaluation_only=False):
     print("Private trial only; AA Off, offline solo.")
     if evaluation_only:
         print("Isolated unjittered NGX evaluation only; original image and geometry retained. Not DLAA quality validation.")
+    elif viewport_trial:
+        print("Experimental shared viewport DLAA; pass classification and motion conventions remain hypotheses.")
     else:
-        print("Experimental native-resolution DLAA.")
+        print("Experimental legacy shader-based native-resolution DLAA.")
     print("Unverified geometry/color/owner assumptions; resize disables DLAA. Close game on anomalies.")
     if input("Game and launcher closed, AA Off already set, authorized SDK use, proceed? [y/N] ").strip().lower() != "y":
         return
@@ -218,7 +226,7 @@ def run(folder, build, project, evaluation_only=False):
             if digest(folder/name) != expected:
                 raise ValueError("installed proxy changed")
         process = subprocess.Popen([str(folder/"FarCry4.exe")],cwd=folder,
-                                   env=trial_env(runtime,data,guid,trace,evaluation_only))
+                                   env=trial_env(runtime,data,guid,trace,evaluation_only,viewport_trial))
         print("Load the same offline save; inspect movement, image stability, bands and HUD. Do not resize or change AA.")
         process_exit_code = process.wait()
     finally:
@@ -232,7 +240,8 @@ def run(folder, build, project, evaluation_only=False):
         else:
             print("Files may remain; use uninstall after closing the game.")
         print("Local trial logs:",session)
-        report = collect_trial_report(session,source_commit,cleanup,process_exit_code)
+        mode = 'evaluation_only' if evaluation_only else 'viewport' if viewport_trial else 'legacy_shader'
+        report = collect_trial_report(session,source_commit,cleanup,process_exit_code,mode)
         print("Return only this diagnostic report:",report)
         log = trace.with_name(trace.name+".ngx-trial.log")
         if log.is_file() and not log.is_symlink() and log.stat().st_size <= 8192:
@@ -246,7 +255,9 @@ def main():
     parser.add_argument("game_bin",type=Path)
     parser.add_argument("--build",type=Path)
     parser.add_argument("--confirm-experimental",action="store_true")
-    parser.add_argument("--evaluation-only",action="store_true",help="evaluate isolated unjittered inputs; keep native image")
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--evaluation-only",action="store_true",help="evaluate isolated unjittered inputs; keep native image")
+    modes.add_argument("--viewport-trial",action="store_true",help="experimental shared viewport DLAA")
     args = parser.parse_args()
     if os.name != "nt" or not args.confirm_experimental:
         parser.error("Windows and explicit --confirm-experimental required")
@@ -261,7 +272,7 @@ def main():
             parser.error("--build required for run")
         build = directory(args.build)
         project = input("Your own authorized NGX project GUID (same as isolated probe): ").strip()
-        run(folder,build,project,args.evaluation_only)
+        run(folder,build,project,args.evaluation_only,args.viewport_trial)
         return 0
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         print("Private trial stopped:",exc,file=sys.stderr)

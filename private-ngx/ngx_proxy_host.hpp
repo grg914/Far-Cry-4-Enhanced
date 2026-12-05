@@ -36,6 +36,7 @@ struct PrivateNgxHostConfig {
     // all custom callbacks and user must be null. Private test only.
     UINT archivedTrialAssumptions;
     BOOL unjitteredEvaluationOnly{}; // private bring-up, never publish output
+    BOOL viewportTrial{}; // explicit private common raster experiment
 };
 }
 // Attach only on the actual selected render owner, after native publication

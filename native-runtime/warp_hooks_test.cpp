@@ -64,6 +64,14 @@ int main(){
     if(!frame.seal(combined,7,depth.Get())||!frame.ready())return 33;
     frame.uncovered(view.Get()); // late unrecognized draw invalidates the seal
     if(frame.ready()||!frame.rejected())return 34;
+    frame.reset();auto viewportCombined=combined;viewportCombined.viewportTrial=TRUE;
+    if(!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get())||frame.canViewportLate(view.Get()))return 97;
+    frame.submitted(true,true);frame.submitted(true,true);
+    if(!frame.seal(viewportCombined,7,depth.Get())||!frame.canViewportLate(view.Get())||frame.canViewportLate(otherView.Get()))return 98;
+    frame.closeViewport();if(!frame.ready()||frame.canViewportLate(view.Get())||!frame.viewportClosed())return 99;
+    frame.reset();if(frame.viewportClosed())return 100;
+    viewportCombined.unjitteredEvaluationOnly=TRUE;
+    if(frame.begin(viewportCombined,7,128,72)||!frame.rejected())return 101;
     frame.reset();if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 35;
     frame.uncovered(view.Get());
     if(!frame.rejected()||frame.seal(combined,7,depth.Get()))return 36;

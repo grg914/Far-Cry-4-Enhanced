@@ -59,6 +59,10 @@ class PrivateTrialTest(unittest.TestCase):
         with patch.dict('os.environ', {'FC4_ENHANCED_NGX_EVALUATION_ONLY':'1'}):
             self.assertNotIn('FC4_ENHANCED_NGX_EVALUATION_ONLY',trial_env('r','d','g','t'))
             self.assertEqual(trial_env('r','d','g','t',True)['FC4_ENHANCED_NGX_EVALUATION_ONLY'],'1')
+        with patch.dict('os.environ', {'FC4_ENHANCED_NGX_VIEWPORT_TRIAL':'1'}):
+            self.assertNotIn('FC4_ENHANCED_NGX_VIEWPORT_TRIAL',trial_env('r','d','g','t'))
+            self.assertEqual(trial_env('r','d','g','t',False,True)['FC4_ENHANCED_NGX_VIEWPORT_TRIAL'],'1')
+            with self.assertRaises(ValueError):trial_env('r','d','g','t',True,True)
 
     def test_private_host_transfer_regression(self):
         # SDK-less CI cannot compile or execute the private host. Guard the
