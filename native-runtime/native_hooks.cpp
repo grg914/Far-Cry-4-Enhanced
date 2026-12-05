@@ -15,6 +15,7 @@
 #include "spatial_preview.hpp"
 #include "pass_trace.hpp"
 #include "frame_surface_probe.hpp"
+#include "native_publication_gate.hpp"
 #include <cstring>
 #include <MinHook.h>
 #include <bcrypt.h>
@@ -259,6 +260,7 @@ std::array<char,65> pixelDigest(ID3D11PixelShader* shader) noexcept {
     return {};
 }
 fc4native::FrameSurfaceProbe liveDlaaRoute;
+fc4native::NativePublicationGate livePublication;
 std::atomic<bool> liveDlaaActive{false};
 IDXGISwapChain* liveDlaaChain{}; // borrowed; selected chain retains ownership
 fc4native::PassTrace passTrace,discoveryTrace,lateTrace;
@@ -513,7 +515,7 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
     // Budget is independent of pixel observations. No readback or extra dispatch.
     const bool selected=onOwner(c);
     if(selected)++commandOrdinal;
-    if(selected&&liveDlaaActive.load()&&captureChain()==liveDlaaChain&&x&&y&&z&&liveDlaaRoute.wantsDepth()){
+    if(selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&liveDlaaRoute.wantsDepth()){
         ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
         std::array<char,65> digest{};
         {std::lock_guard<std::mutex> lock(mutex);
@@ -688,7 +690,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
         txaaTraceBound=nullptr;txaaTraceMode=-1;
     }
     const bool nonempty=count!=0&&instances!=0;
-    if(nonempty&&liveDlaaActive.load()&&captureChain()==liveDlaaChain&&liveDlaaRoute.wantsLiveCamera())
+    if(nonempty&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&liveDlaaRoute.wantsLiveCamera())
         liveDlaaRoute.observeLiveCamera(c,cameraCapture.matchesLiveCamera(c),commandOrdinal);
     if(!observationEnabled)return;
     const fc4native::TraceDraw draw{kind,count,instances,start,base,firstInstance};
@@ -902,14 +904,27 @@ void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UI
 }
 bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||
-       c!=context.Get()||captureChain()!=liveDlaaChain||!liveDlaaRoute.wantsPixel())return false;
-    // The native path observed exact Draw(4,0) submissions. Do not query
-    // thousands of material draws outside the short temporal route.
-    if(n!=4||start){liveDlaaRoute.liveDraw(c,{},commandOrdinal,n,start);return false;}
+       c!=context.Get()||captureChain()!=liveDlaaChain)return false;
+    // Corroborate the preselected chain using the native compose/blit pair,
+    // including the initial native-only interval. Only bounded Draw(4,0)
+    // inspection; no readback, trace export or additional GPU work.
+    if(n!=4||start){
+        if(livePublication.ready()&&liveDlaaRoute.wantsPixel())liveDlaaRoute.liveDraw(c,{},commandOrdinal,n,start);
+        return false;
+    }
+    if(!livePublication.inspect())return false;
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-    const auto digest=pixelDigest(ps.Get());
+    const auto digest=pixelDigest(ps.Get());const std::string_view key(digest.data(),64);
+    if(key==fc4native::FrameSurfaceProbe::composeShader||key==fc4native::PassTrace::singleSampleBlit){
+        ComPtr<ID3D11Texture2D> back;
+        liveDlaaChain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()));
+        if(key==fc4native::FrameSurfaceProbe::composeShader){
+            if(!livePublication.compose(c,back.Get(),commandOrdinal))return false;
+        }else livePublication.blit(c,back.Get(),commandOrdinal);
+    }
+    if(!livePublication.ready()||!liveDlaaRoute.wantsPixel())return false;
     overlayInternal=true;
-    const bool submitted=liveDlaaRoute.liveDraw(c,std::string_view(digest.data(),64),commandOrdinal,n,start);
+    const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start);
     overlayInternal=false;
     return submitted;
 }
@@ -1000,6 +1015,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // owner Present, including failed/special/alternate-chain boundaries.
     if(liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
     const auto hr=origPresent(chain,interval,flags);
+    if(liveDlaaActive.load()&&captureThread())
+        livePublication.present(eligible&&hr==S_OK&&!contextConflict.load());
     if(traceIdentity&&hr==S_OK&&!test&&identitySeen.first(chain,ordinary?2u:16u))
         startupIdentity.record(ordinary?"present_success":"present_special_success",nullptr,chain,flags,_ReturnAddress());
     if(eligible){
@@ -1511,7 +1528,7 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
 static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera=nullptr) noexcept {
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal)return E_UNEXPECTED;
     if(!callbacks){
-        if(liveDlaaActive.exchange(false)){liveDlaaRoute.boundary();liveDlaaRoute={};liveDlaaChain=nullptr;}
+        if(liveDlaaActive.exchange(false)){liveDlaaRoute.boundary();liveDlaaRoute={};livePublication={};liveDlaaChain=nullptr;}
         return S_OK;
     }
     if(liveDlaaActive.load()||observationEnabled||publicationTraceOnly||spatialEnabled||
@@ -1520,7 +1537,7 @@ static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCal
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1)return E_INVALIDARG;
     const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks,matrix,camera);
     if(hr!=S_OK)return hr;
-    liveDlaaChain=primary;liveDlaaActive.store(true);return S_OK;
+    livePublication={};liveDlaaChain=primary;liveDlaaActive.store(true);return S_OK;
 }
 extern "C" HRESULT WINAPI FC4SetNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks) noexcept {
     return setNativeDlaaRoute(primary,callbacks,nullptr);

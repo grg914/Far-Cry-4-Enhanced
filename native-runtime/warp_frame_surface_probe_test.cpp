@@ -1,4 +1,5 @@
 #include "frame_surface_probe.hpp"
+#include "native_publication_gate.hpp"
 #include <vector>
 #include <cstdio>
 using Microsoft::WRL::ComPtr;
@@ -273,6 +274,32 @@ int run(){
     if(!withMatrix.liveDraw(c.Get(),P::composeShader,7010,4,0)||y.matrices!=1||y.cameras!=1||y.compose!=1||!y.valid)return 44;
     c->ClearState();withMatrix.boundary();
     if(y.cancel)return 45;
+    // Actual WARP resource identities with a synthetic selected destination.
+    // The fixture supplies the known shader boundary; the production caller
+    // hashes actual shaders and gets the real selected chain backbuffer.
+    Tex composed,back,alternate;
+    if(!make(d.Get(),composed,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,srv|rt,4,0)||
+       !make(d.Get(),back,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,rt,4,0)||
+       !make(d.Get(),alternate,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,rt,4,0))return 51;
+    fc4native::NativePublicationGate publication;
+    auto composedPair=[&](UINT64 ordinal,ID3D11RenderTargetView* destination,UINT64 blitOrdinal){
+        c->ClearState();ID3D11RenderTargetView* pair[]{composed.rtv.Get(),luma.rtv.Get()};
+        c->OMSetRenderTargets(2,pair,nullptr);
+        if(!publication.inspect()||!publication.compose(c.Get(),back.t.Get(),ordinal))return false;
+        c->ClearState();auto* input=composed.srv.Get();
+        c->PSSetShaderResources(0,1,&input);c->OMSetRenderTargets(1,&destination,nullptr);
+        const auto result=publication.inspect()&&publication.blit(c.Get(),back.t.Get(),blitOrdinal);
+        c->ClearState();return result;
+    };
+    if(publication.ready()||composedPair(1,alternate.rtv.Get(),2))return 52;
+    publication.present(true);if(publication.ready())return 53;
+    if(composedPair(3,back.rtv.Get(),5))return 54;
+    publication.present(true);if(publication.ready())return 55;
+    if(!composedPair(6,back.rtv.Get(),7)||publication.ready())return 56;
+    publication.present(false);if(publication.ready())return 57;
+    if(!composedPair(8,back.rtv.Get(),9))return 58;
+    publication.present(true);if(!publication.ready())return 59;
+    publication.present(true);if(publication.ready())return 60;
     return 0;
 }
 int main(){int r=run();if(r)std::fprintf(stderr,"frame surface probe check %d\n",r);return r;}
