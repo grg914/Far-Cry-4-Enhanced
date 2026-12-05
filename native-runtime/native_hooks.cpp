@@ -553,22 +553,27 @@ void recordSceneView(ID3D11View* v,const FC4NativeSceneWriter* writer=nullptr) n
     if(!v)return;
     ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());recordSceneResource(r.Get(),writer);
 }
-void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,bool opaque=false) noexcept {
+void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,UINT start,bool opaque=false) noexcept {
     if(!sceneWriterActive())return;
     ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;
     c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
     FC4NativeSceneWriter writer{};
     writer.interval=geometryInterval;writer.ordinal=commandOrdinal;writer.vertices=count;writer.instances=instances;writer.depthBound=depth?TRUE:FALSE;
     bool hashed=false;
+    UINT bound=0;for(auto* view:raw)if(view)++bound;
+    UINT slot=0;
     for(auto* view:raw){
+        const auto index=slot++;
         ComPtr<ID3D11RenderTargetView> rt;rt.Attach(view);if(!rt)continue;
         D3D11_RENDER_TARGET_VIEW_DESC desc{};rt->GetDesc(&desc);
-        if(desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT)continue;
+        if(desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT){recordSceneView(rt.Get());continue;}
         const bool direct=!opaque&&kind==FC4DrawDirect&&instances==1&&desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!desc.Texture2D.MipSlice;
         if(direct&&!hashed){
             ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto sha=pixelDigest(ps.Get());std::memcpy(writer.pixelSha256,sha.data(),65);hashed=true;
         }
+        writer.fullscreenStateCandidate=direct&&!depth&&index==0&&bound==1&&
+            fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start)?TRUE:FALSE;
         recordSceneView(rt.Get(),direct?&writer:nullptr);
     }
 }
@@ -764,7 +769,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
         txaaTraceBound=nullptr;txaaTraceMode=-1;
     }
     const bool nonempty=count!=0&&instances!=0;
-    if(nonempty)recordSceneDraw(c,count,instances,kind);
+    if(nonempty)recordSceneDraw(c,count,instances,kind,start);
     char uploadCandidate[65]{};
     if(nonempty&&nativeUploadEnabled&&captureChain()&&!contextConflict.load()&&cameraCapture.geometryCandidate(c,uploadCandidate)){
         ComPtr<ID3D11Buffer> vb,pb;c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
@@ -1172,7 +1177,7 @@ void opaqueGeometryDraw(ID3D11DeviceContext* c) noexcept {
     if(overlayInternal||!active.load()||!geometryActive.load()||!combinedGeometry||c!=context.Get())return;
     if(!onOwner(c))return;
     ++commandOrdinal;
-    recordSceneDraw(c,0,0,FC4DrawDirect,true);
+    recordSceneDraw(c,0,0,FC4DrawDirect,0,true);
     if(!geometryReady||geometryFault||!livePublication.ready()||geometryFrame.rejected())return;
     ComPtr<ID3D11DepthStencilView> depth;
     if(sceneGeometryDepth(c,depth))geometryFrame.uncovered(depth.Get());

@@ -64,6 +64,40 @@ inline Microsoft::WRL::ComPtr<IUnknown> archivedMotionTarget(const FC4NativeGeom
     if(FAILED(tex.As(&dx))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)||FAILED(tex.As(&id)))return {};
     return id;
 }
+// Archived descriptor-only color lead, not established shader semantics.
+inline constexpr std::string_view archivedFp16Writer="d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c";
+inline bool archivedSceneWriterCandidate(const FC4NativeSceneWriter& writer) noexcept {
+    return writer.interval&&writer.ordinal&&!writer.depthBound&&writer.instances==1&&
+        (writer.vertices==3||writer.vertices==4)&&writer.fullscreenStateCandidate&&
+        !writer.pixelSha256[64]&&std::string_view(writer.pixelSha256,64)==archivedFp16Writer;
+}
+// Restrict to a direct triangle/strip candidate with an ordinary full
+// viewport and overwrite state. Does not establish actual vertex positions,
+// shader discard, coverage, radiometry or pre-exposure.
+inline bool sceneWriterRasterState(ID3D11DeviceContext* c,UINT w,UINT h,UINT vertices,UINT start) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||!w||!h||start||(vertices!=3&&vertices!=4))return false;
+    D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
+    if((vertices==3&&topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST&&topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)||
+       (vertices==4&&topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP))return false;
+    D3D11_VIEWPORT vp{};UINT n=1;c->RSGetViewports(&n,&vp);
+    if(n!=1||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=float(w)||vp.Height!=float(h)||vp.MinDepth!=0||vp.MaxDepth!=1)return false;
+    ComPtr<ID3D11Predicate> pred;BOOL predValue{};c->GetPredication(pred.GetAddressOf(),&predValue);
+    ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
+    c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+    if(pred||hs||ds||gs)return false;
+    ComPtr<ID3D11RasterizerState> raster;c->RSGetState(raster.GetAddressOf());
+    if(raster){D3D11_RASTERIZER_DESC d{};raster->GetDesc(&d);if(d.ScissorEnable||d.FillMode!=D3D11_FILL_SOLID)return false;}
+    ComPtr<ID3D11BlendState> blend;UINT mask{};c->OMGetBlendState(blend.GetAddressOf(),nullptr,&mask);
+    if(!(mask&1))return false;
+    if(blend){
+        D3D11_BLEND_DESC d{};blend->GetDesc(&d);
+        if(d.AlphaToCoverageEnable||d.RenderTarget[0].BlendEnable||d.RenderTarget[0].RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL)return false;
+        ComPtr<ID3D11BlendState1> extended;
+        if(SUCCEEDED(blend.As(&extended))){D3D11_BLEND_DESC1 ex{};extended->GetDesc1(&ex);if(ex.RenderTarget[0].LogicOpEnable)return false;}
+    }
+    return true;
+}
 // Bounded same-interval output-binding provenance. Never evict a row and
 // silently forget an ambiguous writer. A candidate is not a full-write proof.
 class NativeSceneWriterLedger {

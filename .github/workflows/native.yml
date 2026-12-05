@@ -35,7 +35,7 @@ jobs:
       - name: Verify generated files remain unchanged
         run: git diff --exit-code
   avm1-compile:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -88,7 +88,16 @@ jobs:
           export VK_ICD_FILENAMES="$VK_DRIVER_FILES"
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           chmod 700 "$XDG_RUNTIME_DIR"
-          xvfb-run -a -s '-screen 0 1024x768x24' vulkaninfo --summary
+          # Keep the Vulkan/X11 check mandatory; retry transient X server startup.
+          ready=0
+          for attempt in 1 2 3; do
+            if xvfb-run -a -s '-screen 0 1024x768x24' vulkaninfo --summary; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" -eq 1
           printf 'VK_DRIVER_FILES=%s\nVK_ICD_FILENAMES=%s\n' "$VK_DRIVER_FILES" "$VK_DRIVER_FILES" >> "$GITHUB_ENV"
           rmdir "$XDG_RUNTIME_DIR"
       - name: Execute original controller in an isolated AVM1 fixture

@@ -225,6 +225,7 @@ struct FC4NativeSceneWriter {
     UINT vertices,instances;
     BOOL depthBound;
     char pixelSha256[65];
+    BOOL fullscreenStateCandidate; // observed pipeline state, not shader coverage or color semantics
 };
 extern "C" FC4_API HRESULT WINAPI FC4ReadNativeSceneWriter(ID3D11DeviceContext*,FC4NativeSceneWriter*) noexcept;
 // Current consecutive compose interval CPU wall time in milliseconds.

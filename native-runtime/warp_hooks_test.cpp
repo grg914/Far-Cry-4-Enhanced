@@ -120,6 +120,21 @@ int main(){
     ctx->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
     if(fc4native::archivedMotionTarget(candidate))return 51;
     ctx->ClearState();
+    FC4NativeSceneWriter fp16{};
+    fp16.interval=7;fp16.ordinal=15;fp16.vertices=4;fp16.instances=1;
+    std::memcpy(fp16.pixelSha256,fc4native::archivedFp16Writer.data(),64);
+    if(fc4native::archivedSceneWriterCandidate(fp16))return 52;
+    D3D11_VIEWPORT vp{0,0,128,72,0,1};ctx->RSSetViewports(1,&vp);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    if(!fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0)||
+       fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,1)||
+       fc4native::sceneWriterRasterState(ctx.Get(),128,71,4,0))return 53;
+    fp16.fullscreenStateCandidate=TRUE;
+    if(!fc4native::archivedSceneWriterCandidate(fp16))return 54;
+    fp16.depthBound=TRUE;if(fc4native::archivedSceneWriterCandidate(fp16))return 55;
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0))return 56;
+    ctx->ClearState();
     if(!FC4Start(device.Get(),ctx.Get(),report))return 2;
     if(FC4SetNativeGeometryRoute(nullptr,&cb)!=E_INVALIDARG)return 21;
     ComPtr<ID3DBlob> code;ComPtr<ID3D11PixelShader> ps;
