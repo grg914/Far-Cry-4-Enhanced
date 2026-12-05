@@ -2,6 +2,7 @@
 #include "streamline_loader.hpp"
 #include "d3d11_frame.hpp"
 #include "startup_thread_owner.hpp"
+#include "../native-runtime/native_hooks.hpp"
 #include <dxgi.h>
 #include <wrl/client.h>
 #include <array>
@@ -23,10 +24,21 @@ struct FC4SlHandle {
     ComPtr<ID3D11Device> device;
     std::unique_ptr<fc4::D3DFrameExecutor> executor;
     UINT width{},height{};
+    bool preparedNativeAutoExposure{};
+    UINT managedFrameHighWater{};
     LUID luid{};
     fc4::StartupThreadOwner threadOwner;
     bool presentationAttempted{};
     ComPtr<IDXGISwapChain> presentationIdentity; // keep exact upgraded interface alive through shutdown
+    // Kept at a stable address until the native hook has detached.
+    struct ManagedDlaa {
+        FC4SlNativeDlaaBinding binding{};
+        FC4NativeDlaaCallbacks callbacks{};
+        FC4SlNativeDlaaInstaller installer{};
+        ComPtr<ID3D11Texture2D> output;
+        ComPtr<ID3D11ShaderResourceView> reconstructed;
+    };
+    std::unique_ptr<ManagedDlaa> managedDlaa;
     sl::Result last{sl::Result::eOk};
 };
 namespace {
@@ -175,11 +187,13 @@ extern "C" HRESULT WINAPI FC4SlPrepare(FC4SlHandle* h,BOOL hdr,BOOL automatic,fl
     try{
         auto hr=result(h,h->session->prepare(hdr!=FALSE,automatic!=FALSE,exposure));if(FAILED(hr))return hr;
         sl::DLSSOptimalSettings s{};if(!h->session->preparedSettings(s))return E_FAIL;
+        h->preparedNativeAutoExposure=hdr!=FALSE&&automatic!=FALSE&&exposure==1.f;
         copySize(*out,s);return S_OK;
     }catch(...){return E_FAIL;}
 }
 extern "C" HRESULT WINAPI FC4SlBeginResize(FC4SlHandle* h,BOOL quiescent) noexcept {
     if(!owner(h)||!h->session||!h->presentationIdentity||!quiescent)return E_INVALIDARG;
+    if(h->managedDlaa)return HRESULT_FROM_WIN32(ERROR_BUSY);
     try{
         if(h->executor&&!h->executor->cancelHandoff(*h->session))return E_FAIL;
         return result(h,h->session->beginResize(true));
@@ -199,6 +213,7 @@ static HRESULT finishResize(FC4SlHandle* h,IDXGISwapChain* chain,const fc4::Qual
         sl::DLSSOptimalSettings settings{};
         if(!h->session->preparedSettings(settings))return E_FAIL;
         h->width=w;h->height=height;
+        h->preparedNativeAutoExposure=hdr!=FALSE&&automatic!=FALSE&&exposure==1.f;
         copySize(*out,settings);return S_OK;
     }catch(...){return E_FAIL;}
 }
@@ -491,6 +506,8 @@ extern "C" HRESULT WINAPI FC4SlNativeDlaaCapture(void* user,ID3D11DeviceContext*
     if(!validNativeDlaaBinding(b)||!ctx||!depth||!motion||!interval||
        interval<=b->lastInterval||interval>UINT64(UINT(-1))-b->frameBase||b->pendingInterval)
         return E_INVALIDARG;
+    if(!b->publishedInterval||interval!=b->publishedInterval+1)
+        b->handle->session->invalidateHistory();
     b->lastInterval=interval;b->matrixInterval=0;b->cameraInterval=0;
     // Avoid evaluating an output that cannot be published.
     ComPtr<ID3D11Resource> resource;ComPtr<IUnknown> actual,expected;
@@ -499,7 +516,11 @@ extern "C" HRESULT WINAPI FC4SlNativeDlaaCapture(void* user,ID3D11DeviceContext*
        FAILED(b->output->QueryInterface(IID_PPV_ARGS(expected.GetAddressOf())))||actual.Get()!=expected.Get())
         return E_INVALIDARG;
     const auto hr=FC4SlCaptureDuniaDepthMotion(b->handle,ctx,b->frameBase+static_cast<UINT>(interval),depth,motion,TRUE,TRUE);
-    if(hr==S_OK)b->pendingInterval=interval;
+    if(hr==S_OK){
+        b->pendingInterval=interval;
+        if(b->handle->managedDlaa&&b==&b->handle->managedDlaa->binding)
+            b->handle->managedFrameHighWater=b->frameBase+static_cast<UINT>(interval);
+    }
     return hr;
 }
 extern "C" HRESULT WINAPI FC4SlNativeDlaaMatrix(void* user,UINT64 interval,const float* words) noexcept {
@@ -549,6 +570,18 @@ extern "C" HRESULT WINAPI FC4SlNativeDlaaCompose(void* user,ID3D11DeviceContext*
         if(!fc4::deriveDuniaNativeCamera(b->liveCamera,camera,frame,temporal))return reject(E_INVALIDARG);
         f.evidence.camera=&camera;f.evidence.frame=&frame;
     }
+    if(b->nativeAutoExposure){
+        // Auto exposure tags only color/output/depth/motion. Do not mistake
+        // Dunia's log-luminance history or bloom zoom for SDK exposure.
+        if(f.input.exposure)return reject(E_INVALIDARG);
+        f.input.hdr=TRUE;f.input.autoExposure=TRUE;f.input.preExposure=1.f;
+    }
+    // Reset at the first submitted frame and after a skipped interval or
+    // rejected publication. Keep explicit engine camera-cut reset as well.
+    if(f.evidence.frame&&b->handle->session->historyResetRequired()){
+        if(f.evidence.frame!=&frame)frame=*f.evidence.frame;
+        frame.reset=sl::Boolean::eTrue;f.evidence.frame=&frame;
+    }
     if(f.input.index!=index||!f.evidence.frame||f.evidence.frame->frame!=index||
        !f.evidence.frame->nativeResolution||!f.input.semanticsVerified||
        !f.input.resolutionSeparated||!f.input.hudSeparate||!f.input.safeBoundary||
@@ -568,8 +601,50 @@ extern "C" HRESULT WINAPI FC4SlNativeDlaaCompose(void* user,ID3D11DeviceContext*
     // actual source, viewport, output state, shader and attachments.
     hr=FC4SlPublishPostFx(b->handle,ctx,index,&f.route,TRUE,TRUE);
     if(hr!=S_OK)return reject(hr);
-    b->pendingInterval=0;b->matrixInterval=0;b->cameraInterval=0;
+    b->pendingInterval=0;b->matrixInterval=0;b->cameraInterval=0;b->publishedInterval=interval;
     return S_OK;
+}
+extern "C" HRESULT WINAPI FC4SlAttachNativeDlaa(FC4SlHandle* h,IDXGISwapChain* primary,
+    FC4SlNativeDlaaInstaller install,void* user,FC4SlNativeDlaaProvider provider,
+    BOOL linearNonPreExposedScene,UINT frameBase) noexcept {
+    if(!owner(h)||!h->session||!primary||primary!=h->presentationIdentity.Get()||
+       !install||!provider||!linearNonPreExposedScene||frameBase==UINT(-1)||
+       !h->session->nativeResolutionMode()||frameBase<h->managedFrameHighWater)return E_INVALIDARG;
+    if(h->managedDlaa)return HRESULT_FROM_WIN32(ERROR_BUSY);
+    const auto phase=h->session->phase();
+    if(phase!=fc4::Phase::presentation_bound&&(phase!=fc4::Phase::prepared||!h->preparedNativeAutoExposure))return E_INVALIDARG;
+    try{
+        auto next=std::make_unique<FC4SlHandle::ManagedDlaa>();
+        // Prepare and allocate once, on the already identified device and
+        // owning swapchain. Do not allocate unused native color/depth/MV.
+        if(phase==fc4::Phase::presentation_bound){
+            FC4SlRenderSize size{};const auto hr=FC4SlPrepare(h,TRUE,TRUE,1.f,&size);
+            if(hr!=S_OK)return hr;
+        }
+        sl::DLSSOptimalSettings size{};
+        if(!h->session->preparedSettings(size)||size.optimalRenderWidth!=h->width||size.optimalRenderHeight!=h->height)return E_INVALIDARG;
+        auto hr=FC4SlCreateOutput(h,next->output.GetAddressOf());if(hr!=S_OK)return hr;
+        hr=h->device->CreateShaderResourceView(next->output.Get(),nullptr,next->reconstructed.GetAddressOf());
+        if(FAILED(hr))return hr;
+        auto& b=next->binding;b.handle=h;b.primary=primary;b.output=next->output.Get();
+        b.reconstructed=next->reconstructed.Get();b.user=user;b.frameEvidence=provider;b.frameBase=frameBase;
+        b.useLiveMatrix=TRUE;b.useLiveCamera=TRUE;b.nativeAutoExposure=TRUE;
+        next->callbacks={&b,FC4SlNativeDlaaCapture,FC4SlNativeDlaaCompose,FC4SlNativeDlaaCancel};
+        next->installer=install;
+        hr=install(primary,&next->callbacks,FC4SlNativeDlaaMatrix,FC4SlNativeDlaaCamera);
+        // Exact native installer is transactional: no retained callbacks on failure.
+        if(hr!=S_OK)return hr;
+        h->managedDlaa=std::move(next);return S_OK;
+    }catch(...){return E_FAIL;}
+}
+extern "C" HRESULT WINAPI FC4SlDetachNativeDlaa(FC4SlHandle* h,BOOL graphicsQuiescent) noexcept {
+    if(!owner(h)||!h->session||!graphicsQuiescent)return E_INVALIDARG;
+    if(!h->managedDlaa)return S_FALSE;
+    const auto hr=h->managedDlaa->installer(nullptr,nullptr,nullptr,nullptr);
+    if(hr!=S_OK)return hr;
+    FC4SlNativeDlaaCancel(&h->managedDlaa->binding);
+    if(FC4SlCancelHandoff(h)!=S_OK)return E_FAIL;
+    h->session->invalidateHistory();h->managedDlaa.reset();return S_OK;
 }
 namespace {
 bool reflexOwner(FC4SlHandle* h) noexcept {
@@ -602,6 +677,7 @@ extern "C" HRESULT WINAPI FC4SlReflexTiming(FC4SlHandle* h,FC4SlReflexTimingSamp
 }
 extern "C" HRESULT WINAPI FC4SlShutdown(FC4SlHandle* h) noexcept {
     if(!owner(h)||!h->session)return E_INVALIDARG;
+    if(h->managedDlaa)return HRESULT_FROM_WIN32(ERROR_BUSY);
     try{
         if(h->executor&&!h->executor->cancelHandoff(*h->session))return E_FAIL;
         auto r=h->session->shutdown();h->last=r.result;
@@ -617,6 +693,7 @@ extern "C" HRESULT WINAPI FC4SlLastResult(FC4SlHandle* h,std::int32_t* out) noex
 }
 extern "C" HRESULT WINAPI FC4SlClose(FC4SlHandle* h) noexcept {
     if(!owner(h))return E_INVALIDARG;
+    if(h->managedDlaa)return HRESULT_FROM_WIN32(ERROR_BUSY);
     // An upgrade may have returned a proxy. Require separate SDK shutdown
     // before the host releases that reference and calls Close.
     if(h->presentationAttempted&&h->session&&h->session->phase()!=fc4::Phase::stopped)return HRESULT_FROM_WIN32(ERROR_BUSY);

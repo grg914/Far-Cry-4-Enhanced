@@ -47,6 +47,7 @@ public:
     Reply render(const Frame&,const FrameHooks&);
     Reply shutdown();
     void invalidateHistory() noexcept {historyResetRequired_=true;}
+    bool historyResetRequired() const noexcept {return historyResetRequired_;}
     // The selected presentation is no longer usable. Fail closed without
     // SDK calls or early resource release. Only orderly shutdown remains.
     void invalidatePresentation() noexcept {

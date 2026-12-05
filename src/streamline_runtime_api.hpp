@@ -210,6 +210,10 @@ struct FC4SlNativeDlaaBinding {
     BOOL useLiveCamera{};
     UINT64 cameraInterval{};
     std::array<float,232> liveCamera{};
+    // Explicit auto-exposure contract: scene is linear HDR, not pre-exposed.
+    // This is not a statement about the monitor HDR mode.
+    BOOL nativeAutoExposure{};
+    UINT64 publishedInterval{};
 };
 // Install together using FC4SetNativeDlaaRoute. Detach before resize, mode
 // transition, shutdown, releasing resources or binding. Host still supplies
@@ -221,6 +225,25 @@ extern "C" FC4_SL_API HRESULT WINAPI FC4SlNativeDlaaCompose(void*,ID3D11DeviceCo
 extern "C" FC4_SL_API void WINAPI FC4SlNativeDlaaCancel(void*) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlNativeDlaaMatrix(void*,UINT64,const float*) noexcept;
 extern "C" FC4_SL_API HRESULT WINAPI FC4SlNativeDlaaCamera(void*,UINT64,const float*) noexcept;
+// Managed live attachment for the already selected and upgraded main chain.
+// The caller supplies FC4SetNativeDlaaRouteWithInputs from FC4Enhanced.dll,
+// retains that module until detach, and attests the linear, non-pre-exposed
+// scene contract. Actual game selection/ownership is not inferred here.
+// Output, SRV, binding and callback storage are retained by the handle.
+struct FC4NativeDlaaCallbacks;
+using FC4SlNativeDlaaSink=HRESULT (WINAPI*)(void*,UINT64,const float*) noexcept;
+using FC4SlNativeDlaaInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4SlNativeDlaaSink,FC4SlNativeDlaaSink) noexcept;
+using FC4SlNativeDlaaProvider=HRESULT (WINAPI*)(void*,ID3D11DeviceContext*,UINT,FC4SlNativeDlaaFrame*) noexcept;
+// Requires presentation_bound or prepared with matching auto-exposure options,
+// native DLAA, owner thread, observation paused and verified primary identity.
+// If prepare succeeds but attach fails, session remains prepared, without live
+// callbacks; retry or shutdown is safe. On reattach use a frameBase at least
+// as large as the last captured SDK frame index (globally monotonic).
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlAttachNativeDlaa(FC4SlHandle*,IDXGISwapChain*,FC4SlNativeDlaaInstaller,
+    void* user,FC4SlNativeDlaaProvider,BOOL linearNonPreExposedScene,UINT frameBase) noexcept;
+// Quiescent detach first; then resize/mode change or SDK shutdown.
+// On detach failure retain all callback storage and resources.
+extern "C" FC4_SL_API HRESULT WINAPI FC4SlDetachNativeDlaa(FC4SlHandle*,BOOL graphicsQuiescent) noexcept;
 // Explicit main-chain lifecycle notification. Call on the owner before frame
 // evaluation and before the selected chain's Present (frameEnding=TRUE).
 // Pass only the verified primary chain, never secondary/probe Presents.

@@ -347,7 +347,9 @@ int wmain(int argc,wchar_t** argv){
            FC4SlNativeDlaaMatrix(nullptr,1,nullptr)!=E_INVALIDARG||
            FC4SlNativeDlaaMatrix(&empty,1,nullptr)!=E_INVALIDARG||
            FC4SlNativeDlaaCamera(nullptr,1,nullptr)!=E_INVALIDARG||
-           FC4SlNativeDlaaCamera(&empty,1,nullptr)!=E_INVALIDARG)return 35;
+           FC4SlNativeDlaaCamera(&empty,1,nullptr)!=E_INVALIDARG||
+           FC4SlAttachNativeDlaa(nullptr,nullptr,nullptr,nullptr,nullptr,FALSE,0)!=E_INVALIDARG||
+           FC4SlDetachNativeDlaa(nullptr,TRUE)!=E_INVALIDARG)return 35;
         FC4SlNativeDlaaCancel(nullptr);FC4SlNativeDlaaCancel(&empty);
         std::puts("PASS: deferred post-FX ABI exports and null-handle rejection");
         return 0;
