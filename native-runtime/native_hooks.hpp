@@ -231,6 +231,9 @@ struct FC4NativeCombinedGeometry {
     FC4NativeGeometryCallbacks draw;
     FC4NativeGeometryBegin begin;
     FC4NativeGeometrySeal seal;
+    // Built-in private bring-up only: native geometry untouched, evaluate
+    // isolated output, never publish it. Rebuild matching DLLs together.
+    BOOL unjitteredEvaluationOnly{};
 };
 extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,
     FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink,const FC4NativeCombinedGeometry*) noexcept;

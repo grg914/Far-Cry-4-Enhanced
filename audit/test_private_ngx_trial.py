@@ -2,7 +2,7 @@ import tempfile
 import json
 import unittest
 from pathlib import Path
-from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report
+from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env
 
 class PrivateTrialTest(unittest.TestCase):
     def setUp(self):
@@ -53,6 +53,12 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertFalse(report['game_verified'])
         self.assertIsNone(report['process_exit_code'])
         with self.assertRaises(FileExistsError):collect_trial_report(self.payload,'a'*40,None)
+
+    def test_evaluation_only_environment(self):
+        from unittest.mock import patch
+        with patch.dict('os.environ', {'FC4_ENHANCED_NGX_EVALUATION_ONLY':'1'}):
+            self.assertNotIn('FC4_ENHANCED_NGX_EVALUATION_ONLY',trial_env('r','d','g','t'))
+            self.assertEqual(trial_env('r','d','g','t',True)['FC4_ENHANCED_NGX_EVALUATION_ONLY'],'1')
 
     def test_private_host_transfer_regression(self):
         # SDK-less CI cannot compile or execute the private host. Guard the

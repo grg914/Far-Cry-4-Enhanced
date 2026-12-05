@@ -682,7 +682,8 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
                 geometryFrame.seal(combinedCallbacks,geometryInterval,resource.Get());
             if(publicationActivationSink)trialHit(allow?TS::seal_ok:TS::seal_rejected);
             if(allow&&publicationActivationSink){
-                if(geometryWarmup.armed())privateTrialTrace.event(L".ngx-trial.log",5,"native_geometry_sealed");
+                if(combinedCallbacks.unjitteredEvaluationOnly)privateTrialTrace.event(L".ngx-trial.log",5,"native_unjittered_input_sealed");
+                else if(geometryWarmup.armed())privateTrialTrace.event(L".ngx-trial.log",5,"native_geometry_sealed");
                 else allow=false; // preflight seals only; never capture/evaluate
             }
         }
@@ -1276,7 +1277,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     }
     if(!livePublication.ready()||!liveDlaaRoute.wantsPixel()||
        (combinedGeometry&&(!geometryFrame.ready()||geometryFault||
-        (publicationActivationSink&&!geometryWarmup.armed()))))return false;
+        (publicationActivationSink&&!combinedCallbacks.unjitteredEvaluationOnly&&!geometryWarmup.armed()))))return false;
     const auto priorStage=liveDlaaRoute.liveStage();
     overlayInternal=true;
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start);
@@ -1333,6 +1334,20 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(!sceneGeometryDepth(c,depth))return false;
     if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.matches(depth.Get()))return false;
     trialHit(TS::main_draw);
+    if(combinedGeometry&&combinedCallbacks.unjitteredEvaluationOnly){
+        // Deliberately leave every native draw unmodified, including
+        // unknown shaders. Capture only a fresh exact camera witness on
+        // the selected depth; the existing typed route joins at conversion.
+        if(liveDlaaRoute.wantsLiveCamera()&&cameraCapture.matchesLiveCamera(c)&&
+           geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){
+            ComPtr<ID3D11VertexShader> camera;c->VSGetShader(camera.GetAddressOf(),nullptr,nullptr);
+            const auto reflected=blitVertices.lookup(camera.Get());
+            const bool viewportZero=reflected.viewportIndex==fc4native::ViewportIndexOutput::absent;
+            liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,viewportZero);
+            geometryFrame.observeNative(depth.Get());
+        }
+        return false;
+    }
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     char vertexSha[65]{};
     bool stableVaryings=false;
@@ -1501,7 +1516,7 @@ void opaqueGeometryDraw(ID3D11DeviceContext* c) noexcept {
     if(!onOwner(c))return;
     ++commandOrdinal;
     recordSceneDraw(c,0,0,FC4DrawDirect,0,true);
-    if(!geometryReady||geometryFault||!livePublication.ready()||geometryFrame.rejected())return;
+    if(!geometryReady||geometryFault||!livePublication.ready()||geometryFrame.rejected()||combinedCallbacks.unjitteredEvaluationOnly)return;
     ComPtr<ID3D11DepthStencilView> depth;
     if(sceneGeometryDepth(c,depth)&&(!publicationActivationSink||mainDepthSelection.matches(depth.Get()))){trialHit(TS::opaque_draw);geometryFrame.uncovered(depth.Get());}
 }
@@ -1664,7 +1679,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             if(mainDepthSelection.ready()){trialHit(TS::depth_selected);privateTrialTrace.event(L".ngx-trial.log",11,"native_main_depth_selected");}
             if(rejectedBeforePresent){trialHit(TS::geometry_rejected);privateTrialTrace.event(L".ngx-trial.log",12,"native_geometry_coverage_rejected",S_FALSE);}
             const bool prior=geometryWarmup.armed();
-            geometryWarmup.present(coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready(),privateTrialComposed);
+            if(!combinedCallbacks.unjitteredEvaluationOnly)
+                geometryWarmup.present(coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready(),privateTrialComposed);
             if(!prior&&geometryWarmup.armed()){trialHit(TS::preflight_ready);privateTrialTrace.event(L".ngx-trial.log",10,"native_geometry_preflight_ready");}
         }
         if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink){
@@ -2347,7 +2363,9 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
         return setNativeDlaaRoute(nullptr,nullptr,nullptr);
     }
     if(!geometry||!geometry->draw.apply||!geometry->begin||!geometry->seal||!matrix||!camera||
-       !nativeUploadEnabled||combinedGeometry||geometryActive.load()||liveDlaaActive.load())return E_INVALIDARG;
+       !nativeUploadEnabled||combinedGeometry||geometryActive.load()||liveDlaaActive.load()||
+       (geometry->unjitteredEvaluationOnly!=FALSE&&geometry->unjitteredEvaluationOnly!=TRUE)||
+       (geometry->unjitteredEvaluationOnly&&!publicationActivationSink))return E_INVALIDARG;
     FC4TargetInfo extent{};
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1||!extent.width||!extent.height)return E_INVALIDARG;
     const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true);

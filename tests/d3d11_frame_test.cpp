@@ -137,6 +137,18 @@ float4 ps(float4 p:SV_Position):SV_Target {
         c->Unmap(read.Get(),0);
     };
     clear();c->Draw(3,0);pixels(false);
+    // A native witness is not a jitter submission. The explicit zero
+    // mode seals only the observed depth, never allows nonzero offsets.
+    fc4native::NativeGeometryFrame nativeWitness;
+    FC4NativeCombinedGeometry zero{};zero.unjitteredEvaluationOnly=TRUE;
+    zero.begin=[](void*,UINT64,UINT,UINT,float* j) noexcept -> HRESULT {j[0]=j[1]=0;return S_OK;};
+    zero.seal=[](void*,UINT64,ID3D11Resource*,UINT64 count,const float* j) noexcept -> HRESULT {return count==1&&j[0]==0&&j[1]==0?S_OK:S_FALSE;};
+    assert(nativeWitness.begin(zero,1,w,h)&&nativeWitness.observeNative(dsv.Get()));
+    assert(nativeWitness.seal(zero,1,depth.Get())&&nativeWitness.ready());
+    nativeWitness.reset();assert(nativeWitness.begin(zero,2,w,h));
+    nativeWitness.submitted(true,true);assert(nativeWitness.rejected());
+    nativeWitness.reset();zero.begin=[](void*,UINT64,UINT,UINT,float* j) noexcept -> HRESULT {j[0]=.25f;j[1]=0;return S_OK;};
+    assert(!nativeWitness.begin(zero,3,w,h)&&nativeWitness.rejected());
     DuniaJitterDraw jitter;assert(jitter.initialize(c,sizeof(words))==S_OK);
     assert(jitter.prepare(cb.Get(),words.data(),sizeof(words),vs.Get(),ps.Get(),dsv.Get(),w,h,1,{.375f,0},true)==S_OK);
     auto draw=[](void* p) noexcept {static_cast<ID3D11DeviceContext*>(p)->Draw(3,0);};

@@ -140,7 +140,7 @@ def sdk_runtime(build):
         raise ValueError("NGX runtime blob mismatch")
     return runtime
 
-def trial_env(runtime, data, guid, trace):
+def trial_env(runtime, data, guid, trace, evaluation_only=False):
     # No inherited FC4 diagnostic/preview/FPS configuration.
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith("FC4_ENHANCED_")}
     env.update(
@@ -149,6 +149,8 @@ def trial_env(runtime, data, guid, trace):
         FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL="1",
         FC4_ENHANCED_NGX_RUNTIME=str(runtime), FC4_ENHANCED_NGX_DATA=str(data),
         FC4_ENHANCED_NGX_PROJECT_GUID=str(guid), FC4_ENHANCED_TRACE=str(trace))
+    if evaluation_only:
+        env['FC4_ENHANCED_NGX_EVALUATION_ONLY']='1'
     return env
 
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None):
@@ -178,7 +180,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     exclusive_write(output,(json.dumps(report,indent=2)+'\n').encode('utf-8'))
     return output
 
-def run(folder, build, project):
+def run(folder, build, project, evaluation_only=False):
     require_closed()
     payload = directory(build/"proxy/Release")
     source_commit = current_source_commit()
@@ -196,7 +198,11 @@ def run(folder, build, project):
     trace = session/"trial"
     if any(len(str(p)) >= 980 for p in (runtime,data,trace)):
         raise ValueError("trial path too long")
-    print("Private trial only; native-resolution DLAA, AA Off, offline solo.")
+    print("Private trial only; AA Off, offline solo.")
+    if evaluation_only:
+        print("Isolated unjittered NGX evaluation only; original image and geometry retained. Not DLAA quality validation.")
+    else:
+        print("Experimental native-resolution DLAA.")
     print("Unverified geometry/color/owner assumptions; resize disables DLAA. Close game on anomalies.")
     if input("Game and launcher closed, AA Off already set, authorized SDK use, proceed? [y/N] ").strip().lower() != "y":
         return
@@ -212,7 +218,7 @@ def run(folder, build, project):
             if digest(folder/name) != expected:
                 raise ValueError("installed proxy changed")
         process = subprocess.Popen([str(folder/"FarCry4.exe")],cwd=folder,
-                                   env=trial_env(runtime,data,guid,trace))
+                                   env=trial_env(runtime,data,guid,trace,evaluation_only))
         print("Load the same offline save; inspect movement, image stability, bands and HUD. Do not resize or change AA.")
         process_exit_code = process.wait()
     finally:
@@ -240,6 +246,7 @@ def main():
     parser.add_argument("game_bin",type=Path)
     parser.add_argument("--build",type=Path)
     parser.add_argument("--confirm-experimental",action="store_true")
+    parser.add_argument("--evaluation-only",action="store_true",help="evaluate isolated unjittered inputs; keep native image")
     args = parser.parse_args()
     if os.name != "nt" or not args.confirm_experimental:
         parser.error("Windows and explicit --confirm-experimental required")
@@ -254,7 +261,7 @@ def main():
             parser.error("--build required for run")
         build = directory(args.build)
         project = input("Your own authorized NGX project GUID (same as isolated probe): ").strip()
-        run(folder,build,project)
+        run(folder,build,project,args.evaluation_only)
         return 0
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         print("Private trial stopped:",exc,file=sys.stderr)

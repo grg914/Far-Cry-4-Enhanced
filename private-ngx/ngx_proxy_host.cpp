@@ -23,11 +23,12 @@ struct Host {
     UINT frameBase{},width{},height{};
     UINT64 motionInterval{},trialSealedInterval{};
     UINT trialAssumptions{};
+    bool unjitteredEvaluationOnly{};
     ComPtr<IUnknown> motionTarget,pendingMotionTarget;
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
         auto refuse=[&](unsigned id,const char* reason) noexcept {if(h.trialAssumptions)hostTrace.event(L".ngx-host.log",id,reason,S_FALSE);return S_FALSE;};
-        if(!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
+        if(h.unjitteredEvaluationOnly||!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
            (info->preflightOnly&&(!h.trialAssumptions||h.admit))||
            (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3&&info->vertexClass!=4&&info->vertexClass!=5))return refuse(0,"policy_geometry_identity_or_owner");
         if((info->vertexClass==4||info->vertexClass==5)&&(!h.trialAssumptions||h.admit||!info->geometry||
@@ -63,6 +64,7 @@ struct Host {
         if(!j||host.owner!=GetCurrentThreadId()||w!=host.width||h!=host.height||
            !i||i>UINT64(UINT(-1))-host.frameBase)return E_INVALIDARG;
         host.motionInterval=i;host.motionTarget.Reset();host.pendingMotionTarget.Reset();host.trialSealedInterval=0;
+        if(host.unjitteredEvaluationOnly){j[0]=j[1]=0.f;return S_OK;}
         if(host.begin)return host.begin(host.user,i,w,h,j);
         sl::float2 offset{};
         if(!nativeDlaaJitter(i,w,h,offset))return E_INVALIDARG;
@@ -71,7 +73,8 @@ struct Host {
     static HRESULT WINAPI sealFrame(void* p,UINT64 i,ID3D11Resource* depth,UINT64 draws,const float* j) noexcept {
         auto& host=*static_cast<Host*>(p);
         if(!j||!depth||!draws||host.owner!=GetCurrentThreadId())return E_INVALIDARG;
-        if(!host.begin){
+        if(host.unjitteredEvaluationOnly){if(j[0]!=0.f||j[1]!=0.f)return E_INVALIDARG;}
+        else if(!host.begin){
             sl::float2 expected{};
             if(!nativeDlaaJitter(i,host.width,host.height,expected)||j[0]!=expected.x||j[1]!=expected.y)return E_INVALIDARG;
         }
@@ -80,7 +83,7 @@ struct Host {
             // refused uncovered draws, and checked submitted jitter.
             // Complete geometry/field semantics remain trial hypotheses.
             if(!acceptsArchivedNativeTrial(host.trialAssumptions)||host.motionInterval!=i||
-               !host.motionTarget||host.trialSealedInterval)return S_FALSE;
+               (!host.unjitteredEvaluationOnly&&!host.motionTarget)||host.trialSealedInterval)return S_FALSE;
             host.trialSealedInterval=i;return S_OK;
         }
         return host.seal(host.user,i,depth,draws,j);
@@ -92,7 +95,10 @@ struct Host {
         float delta{};
         auto refuse=[&](unsigned id,const char* reason) noexcept {if(host.trialAssumptions)hostTrace.event(L".ngx-host.log",id,reason,S_FALSE);return S_FALSE;};
         if(FC4ReadNativeFrameDelta(c,interval,&delta)!=S_OK)return refuse(20,"compose_frame_delta");
-        if(!host.admit&&(host.motionInterval!=interval||!host.motionTarget||
+        // Unjittered bring-up relies on the existing exact typed depth /
+        // incoming / corrected motion resource joins, not a per-draw MRT
+        // producer allowlist. Object semantics remain explicit hypotheses.
+        if(!host.admit&&!host.unjitteredEvaluationOnly&&(host.motionInterval!=interval||!host.motionTarget||
            FC4MatchNativeIncomingMotion(c,interval,host.motionTarget.Get())!=S_OK))return refuse(21,"compose_motion_identity");
         // The default candidate policy also joins the actual compose t0
         // scene to its observed last writer. This is only structural
@@ -114,7 +120,7 @@ struct Host {
             e->routeVerified=e->geometryVerified=e->sameColorEncoding=e->auxiliaryInputsVerified=true;
             e->frame.sceneVerified=e->frame.cameraVerified=e->frame.depthVerified=e->frame.sameFrameVerified=true;
             e->incomingMotion.objectMotionVerified=e->incomingMotion.denseValid=true;
-            e->frame.reset=sl::Boolean::eFalse; // explicit scene-continuity hypothesis; session can force reset
+            e->frame.reset=host.unjitteredEvaluationOnly?sl::Boolean::eTrue:sl::Boolean::eFalse;
         }else{
             const auto hr=host.evidence(host.user,c,index,e);
             if(hr!=S_OK||e->experimentalAssumptions)return hr==S_OK?E_INVALIDARG:hr;
@@ -162,6 +168,8 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
        flag(L"FC4_ENHANCED_DIAGNOSTICS")||!flag(L"FC4_ENHANCED_NATIVE_UPLOAD_MIRROR")||
        fc4native::checkGameBuild()!=fc4native::BuildCheck::verified)return E_INVALIDARG;
     const bool trial=cfg->archivedTrialAssumptions!=0;
+    if((cfg->unjitteredEvaluationOnly!=FALSE&&cfg->unjitteredEvaluationOnly!=TRUE)||
+       (cfg->unjitteredEvaluationOnly&&(!trial||!flag(L"FC4_ENHANCED_NGX_EVALUATION_ONLY"))))return E_INVALIDARG;
     if(trial){
         if(!acceptsArchivedNativeTrial(cfg->archivedTrialAssumptions)||!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||
            cfg->evidence||cfg->seal||cfg->admit||cfg->begin||cfg->user)return E_INVALIDARG;
@@ -180,10 +188,11 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
             auto next=std::make_unique<Host>();next->owner=GetCurrentThreadId();next->frameBase=cfg->frameBase;
             next->width=extent.width;next->height=extent.height;
             next->trialAssumptions=cfg->archivedTrialAssumptions;
+            next->unjitteredEvaluationOnly=cfg->unjitteredEvaluationOnly==TRUE;
             next->user=cfg->user;next->admit=cfg->admit;next->begin=cfg->begin;next->seal=cfg->seal;next->evidence=cfg->evidence;
             hr=next->jitter.initialize(c.Get(),960);if(hr!=S_OK)return hr;
             next->binding={&next->jitter,FC4ReadNativeUploadCandidate,next.get(),Host::policy,trial};
-            next->geometry={{next.get(),Host::apply},Host::beginFrame,Host::sealFrame};
+            next->geometry={{next.get(),Host::apply},Host::beginFrame,Host::sealFrame,cfg->unjitteredEvaluationOnly};
             // Retain the owner before start: even partial SDK initialization
             // may require an explicit stop on this same graphics owner.
             host=next.release();hostRetained.store(true);
@@ -259,6 +268,7 @@ HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device* d,ID3D11DeviceContext* c,
     fc4::PrivateNgxHostConfig cfg{};cfg.size=sizeof(cfg);
     cfg.runtimeDirectory=autoTrial.runtime;cfg.dataDirectory=autoTrial.data;cfg.projectGuid=autoTrial.guid;
     cfg.exclusiveSdk=cfg.graphicsQuiescent=TRUE;cfg.archivedTrialAssumptions=fc4::archivedNativeTrialMask;
+    cfg.unjitteredEvaluationOnly=flag(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")?TRUE:FALSE;
     hostTrace.event(L".ngx-host.log",31,"auto_activation_fence_ready");
     const auto hr=FC4PrivateNgxAttach(&cfg);
     // On partial failure retain SDK state for explicit owner-thread stop;

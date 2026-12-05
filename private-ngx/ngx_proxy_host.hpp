@@ -35,6 +35,7 @@ struct PrivateNgxHostConfig {
     // and FC4_ENHANCED_NGX_ARCHIVED_TRIAL=1: internal hypothesis provider;
     // all custom callbacks and user must be null. Private test only.
     UINT archivedTrialAssumptions;
+    BOOL unjitteredEvaluationOnly{}; // private bring-up, never publish output
 };
 }
 // Attach only on the actual selected render owner, after native publication

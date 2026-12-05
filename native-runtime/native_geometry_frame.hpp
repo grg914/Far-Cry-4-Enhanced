@@ -405,22 +405,24 @@ class NativeGeometryFrame {
     // Retain canonical identities until the boundary; never infer aliasing
     // from a recycled address. Overflow makes the whole epoch ineligible.
     std::array<Microsoft::WRL::ComPtr<IUnknown>,8> uncovered_{};
-    UINT64 submitted_{};
+    UINT64 submitted_{},nativeWitnesses_{};
     bool missed(IUnknown* id) const noexcept {
         for(const auto& entry:uncovered_)if(entry.Get()==id)return true;
         return false;
     }
-    bool begun_{},rejected_{},sealed_{};
+    bool begun_{},rejected_{},sealed_{},unjittered_{};
     float jitter_[2]{};
 public:
-    void reset() noexcept {depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=0;begun_=rejected_=sealed_=false;jitter_[0]=jitter_[1]=0;}
+    void reset() noexcept {depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=0;begun_=rejected_=sealed_=unjittered_=false;jitter_[0]=jitter_[1]=0;}
     void reject() noexcept {rejected_=true;}
     bool begin(const FC4NativeCombinedGeometry& c,UINT64 interval,UINT w,UINT h) noexcept {
         if(rejected_||sealed_)return false;
-        if(begun_)return true;
+        if(begun_){if(unjittered_!=(c.unjitteredEvaluationOnly==TRUE))reject();return !rejected_;}
         if(!c.begin||!interval||!w||!h||c.begin(c.draw.user,interval,w,h,jitter_)!=S_OK||
            !std::isfinite(jitter_[0])||!std::isfinite(jitter_[1])||
            std::abs(jitter_[0])>.5f||std::abs(jitter_[1])>.5f){reject();return false;}
+        unjittered_=c.unjitteredEvaluationOnly==TRUE;
+        if(unjittered_&&(jitter_[0]!=0.f||jitter_[1]!=0.f)){reject();return false;}
         begun_=true;return true;
     }
     void uncovered(ID3D11DepthStencilView* view) noexcept {
@@ -455,8 +457,14 @@ public:
         depth_=identity;return true;
     }
     void submitted(bool issued,bool consistent) noexcept {
-        if(!issued||!consistent||!begun_||sealed_||!depth_||submitted_==UINT64(-1)){reject();return;}
+        if(unjittered_||!issued||!consistent||!begun_||sealed_||!depth_||submitted_==UINT64(-1)){reject();return;}
         ++submitted_;
+    }
+    // This counts an observed native camera draw, not a jitter submission
+    // or an assertion of full-scene shader coverage. No draw is suppressed.
+    bool observeNative(ID3D11DepthStencilView* view) noexcept {
+        if(!unjittered_||nativeWitnesses_==UINT64(-1)||!admit(view)){reject();return false;}
+        ++nativeWitnesses_;return true;
     }
     // Exact canonical identity only. Auxiliary conversions must not consume
     // or poison the already committed main-depth seal.
@@ -471,8 +479,9 @@ public:
     }
     bool seal(const FC4NativeCombinedGeometry& c,UINT64 interval,ID3D11Resource* r) noexcept {
         Microsoft::WRL::ComPtr<IUnknown> identity;
-        if(rejected_||!begun_||sealed_||!submitted_||!r||FAILED(r->QueryInterface(IID_PPV_ARGS(identity.GetAddressOf())))||
-           identity.Get()!=depth_.Get()||!c.seal||c.seal(c.draw.user,interval,r,submitted_,jitter_)!=S_OK){reject();return false;}
+        const auto count=unjittered_?nativeWitnesses_:submitted_;
+        if(rejected_||!begun_||sealed_||unjittered_!=(c.unjitteredEvaluationOnly==TRUE)||!count||!r||FAILED(r->QueryInterface(IID_PPV_ARGS(identity.GetAddressOf())))||
+           identity.Get()!=depth_.Get()||!c.seal||c.seal(c.draw.user,interval,r,count,jitter_)!=S_OK){reject();return false;}
         sealed_=true;return true;
     }
     bool ready()const noexcept{return sealed_&&!rejected_;}
