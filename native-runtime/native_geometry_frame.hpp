@@ -76,6 +76,24 @@ inline bool nativeMotionOutputState(ID3D11DeviceContext* c) noexcept {
 }
 // Verify actual MRT4 binding and ordinary RG overwrite state. The caller
 // still owns exact shader field-use, whole-frame coverage and semantics.
+inline Microsoft::WRL::ComPtr<IUnknown> motionTargetIdentity(ID3D11DeviceContext* c,ID3D11RenderTargetView* view,UINT width,UINT height) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||!view||!width||!height)return {};
+    D3D11_RENDER_TARGET_VIEW_DESC vd{};view->GetDesc(&vd);
+    if(vd.Format!=DXGI_FORMAT_R16G16_FLOAT||vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return {};
+    if(!motionRgOverwriteState(c,4))return {};
+    ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
+    ComPtr<ID3D11Texture2D> tex;
+    if(!r||FAILED(r.As(&tex)))return {};
+    D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
+    if(d.Width!=width||d.Height!=height||d.MipLevels!=1||d.ArraySize!=1||
+       d.SampleDesc.Count!=1||d.SampleDesc.Quality||d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags||
+       (d.Format!=DXGI_FORMAT_R16G16_FLOAT&&d.Format!=DXGI_FORMAT_R16G16_TYPELESS))return {};
+    ComPtr<IDXGIResource> dx;DXGI_USAGE usage{};
+    ComPtr<IUnknown> id;
+    if(FAILED(tex.As(&dx))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)||FAILED(tex.As(&id)))return {};
+    return id;
+}
 inline Microsoft::WRL::ComPtr<IUnknown> archivedMotionTarget(const FC4NativeGeometryDraw& info) noexcept {
     using Microsoft::WRL::ComPtr;
     if(!archivedMotionPair(info)||!info.context||!info.width||!info.height||
@@ -84,21 +102,7 @@ inline Microsoft::WRL::ComPtr<IUnknown> archivedMotionTarget(const FC4NativeGeom
     info.context->OMGetRenderTargets(5,raw,nullptr);
     std::array<ComPtr<ID3D11RenderTargetView>,5> rt;
     for(unsigned i=0;i<5;++i)rt[i].Attach(raw[i]);
-    if(!rt[4])return {};
-    D3D11_RENDER_TARGET_VIEW_DESC vd{};rt[4]->GetDesc(&vd);
-    if(vd.Format!=DXGI_FORMAT_R16G16_FLOAT||vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return {};
-    if(!motionRgOverwriteState(info.context,4))return {};
-    ComPtr<ID3D11Resource> r;rt[4]->GetResource(r.GetAddressOf());
-    ComPtr<ID3D11Texture2D> tex;
-    if(!r||FAILED(r.As(&tex)))return {};
-    D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
-    if(d.Width!=info.width||d.Height!=info.height||d.MipLevels!=1||d.ArraySize!=1||
-       d.SampleDesc.Count!=1||d.SampleDesc.Quality||d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags||
-       (d.Format!=DXGI_FORMAT_R16G16_FLOAT&&d.Format!=DXGI_FORMAT_R16G16_TYPELESS))return {};
-    ComPtr<IDXGIResource> dx;DXGI_USAGE usage{};
-    ComPtr<IUnknown> id;
-    if(FAILED(tex.As(&dx))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)||FAILED(tex.As(&id)))return {};
-    return id;
+    return motionTargetIdentity(info.context,rt[4].Get(),info.width,info.height);
 }
 // Exact offline trial join: three screen-space publication/lighting VS and
 // three Fire UI VS. No original shader instructions are retained.
@@ -173,6 +177,83 @@ inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* ex
     c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,n,uav);
     for(UINT i=0;i<n;++i)if(uav[i]){clean=false;uav[i]->Release();}
     return clean;
+}
+// State-based viewport route candidate. No shader digests or per-material
+// constants are required. This is deliberately a private trial hypothesis:
+// depth-tested light volumes and procedural overlays can share these states.
+enum class ViewportPassRole : unsigned { ambiguous,scene,nativeOverlay };
+struct ViewportPassState {
+    ViewportPassRole role{};
+    bool depthWrites{},stencilWrites{};
+    UINT colorCount{};
+    Microsoft::WRL::ComPtr<IUnknown> motion;
+    bool lateColorOnly() const noexcept {
+        return role==ViewportPassRole::scene&&!depthWrites&&!stencilWrites&&!motion&&colorCount==1;
+    }
+};
+inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,UINT width,UINT height) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||!expected||!width||!height||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return {};
+    ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
+    if(!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return {};
+    ComPtr<ID3D11Predicate> pred;BOOL predValue{};c->GetPredication(pred.GetAddressOf(),&predValue);
+    if(pred)return {};
+    ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
+    c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+    bool clean=true;for(auto* b:so)if(b){clean=false;b->Release();}
+    if(!clean)return {};
+    // Preserve the existing feature-level UAV observation contract; no
+    // output-UAV pass is classified as ordinary scene rasterization.
+    const UINT slots=device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
+    ID3D11UnorderedAccessView* uavs[D3D11_1_UAV_SLOT_COUNT]{};
+    c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,slots,uavs);
+    for(UINT i=0;i<slots;++i)if(uavs[i]){clean=false;uavs[i]->Release();}
+    if(!clean)return {};
+    ID3D11RenderTargetView* raw[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+    ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,raw,depth.GetAddressOf());
+    std::array<ComPtr<ID3D11RenderTargetView>,D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> rt;
+    for(UINT i=0;i<rt.size();++i)rt[i].Attach(raw[i]);
+    if(depth.Get()!=expected)return {};
+    D3D11_DEPTH_STENCIL_VIEW_DESC dv{};depth->GetDesc(&dv);
+    if(dv.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||dv.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||dv.Texture2D.MipSlice)return {};
+    auto full=[&](ID3D11View* v) noexcept {
+        ComPtr<ID3D11Resource> resource;v->GetResource(resource.GetAddressOf());
+        ComPtr<ID3D11Texture2D> tex;if(!resource||FAILED(resource.As(&tex)))return false;
+        D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
+        return d.Width==width&&d.Height==height&&d.ArraySize==1&&d.MipLevels==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality;
+    };
+    if(!full(depth.Get()))return {};
+    ViewportPassState result{};
+    for(UINT i=0;i<rt.size();++i)if(rt[i]){
+        D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
+        if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||v.Texture2D.MipSlice||!full(rt[i].Get()))return {};
+        ++result.colorCount;
+        if(i==4){
+            result.motion=motionTargetIdentity(c,rt[i].Get(),width,height);
+            if(!result.motion)return {};
+        }
+    }
+    D3D11_DEPTH_STENCIL_DESC ds{};ds.DepthEnable=TRUE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;ds.DepthFunc=D3D11_COMPARISON_LESS;
+    ComPtr<ID3D11DepthStencilState> state;UINT ref{};c->OMGetDepthStencilState(state.GetAddressOf(),&ref);
+    if(state)state->GetDesc(&ds);
+    result.depthWrites=ds.DepthEnable&&ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO&&!(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH);
+    const auto keeps=[](const D3D11_DEPTH_STENCILOP_DESC& face) noexcept {
+        return face.StencilFailOp==D3D11_STENCIL_OP_KEEP&&face.StencilDepthFailOp==D3D11_STENCIL_OP_KEEP&&face.StencilPassOp==D3D11_STENCIL_OP_KEEP;
+    };
+    result.stencilWrites=ds.StencilEnable&&ds.StencilWriteMask&&!(dv.Flags&D3D11_DSV_READ_ONLY_STENCIL)&&!(keeps(ds.FrontFace)&&keeps(ds.BackFace));
+    if(ds.DepthEnable&&ds.DepthFunc==D3D11_COMPARISON_NEVER)return {};
+    const bool depthTest=ds.DepthEnable&&ds.DepthFunc!=D3D11_COMPARISON_ALWAYS;
+    if(result.depthWrites||depthTest){
+        if(!result.colorCount&&!result.depthWrites&&!result.stencilWrites)return {};
+        result.role=ViewportPassRole::scene;return result;
+    }
+    // A pass that cannot change depth/stencil, is not depth-tested and
+    // has at most one ordinary color output stays native. Do not classify
+    // ambiguous MRT/no-depth geometry or stencil writers as overlays.
+    if(!result.stencilWrites&&!result.motion&&result.colorCount<=1){
+        result.role=ViewportPassRole::nativeOverlay;return result;
+    }
+    return {};
 }
 // With no PS or stream-output, ordinary user varyings are not consumed.
 // System outputs can affect clipping/rasterization and still require

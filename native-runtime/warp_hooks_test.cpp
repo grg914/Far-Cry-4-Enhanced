@@ -239,6 +239,37 @@ int main(){
     if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 80;
     ctx->OMSetRenderTargetsAndUnorderedAccessViews(1,&colorTarget,stencilView.Get(),1,1,&boundUav,nullptr);
     if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 81;
+    using Role=fc4native::ViewportPassRole;
+    auto pass=[&](){return fc4native::viewportPassState(ctx.Get(),stencilView.Get(),128,72);};
+    if(pass().role!=Role::ambiguous)return 86;
+    ctx->ClearState();
+    ctx->OMSetRenderTargets(1,&colorTarget,stencilView.Get());
+    if(pass().role!=Role::scene||!pass().depthWrites||pass().colorCount!=1)return 87;
+    ctx->OMSetDepthStencilState(readState.Get(),0);
+    if(pass().role!=Role::nativeOverlay||pass().depthWrites||pass().stencilWrites)return 88;
+    D3D11_DEPTH_STENCIL_DESC tested{};tested.DepthEnable=TRUE;tested.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;tested.DepthFunc=D3D11_COMPARISON_GREATER_EQUAL;
+    ComPtr<ID3D11DepthStencilState> testedState;
+    if(FAILED(device->CreateDepthStencilState(&tested,testedState.GetAddressOf())))return 89;
+    ctx->OMSetDepthStencilState(testedState.Get(),0);
+    if(!pass().lateColorOnly()||fc4native::viewportPassState(ctx.Get(),otherView.Get(),128,72).role!=Role::ambiguous||
+       fc4native::viewportPassState(ctx.Get(),stencilView.Get(),127,72).role!=Role::ambiguous)return 90;
+    ID3D11RenderTargetView* gbuffer[5]{colorTarget,nullptr,nullptr,nullptr,motionView.Get()};
+    ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
+    auto classified=pass();
+    if(classified.role!=Role::scene||classified.motion.Get()!=expectedMotion.Get()||classified.lateColorOnly())return 91;
+    ctx->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
+    if(pass().role!=Role::ambiguous)return 92;
+    ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+    // Wrong format in a distinct MRT4 must not pass.
+    ComPtr<ID3D11RenderTargetView> wrongMotion;
+    if(FAILED(device->CreateRenderTargetView(alternate.Get(),nullptr,wrongMotion.GetAddressOf())))return 93;
+    gbuffer[4]=wrongMotion.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
+    if(pass().role!=Role::ambiguous)return 94;
+    ctx->OMSetRenderTargets(0,nullptr,stencilView.Get());
+    ctx->OMSetDepthStencilState(writeState.Get(),0);
+    if(pass().role!=Role::scene||!pass().depthWrites||pass().colorCount)return 95;
+    ctx->OMSetDepthStencilState(stencilState.Get(),0);
+    if(pass().role!=Role::ambiguous)return 96;
     ctx->ClearState();
     if(!FC4Start(device.Get(),ctx.Get(),report))return 2;
     if(FC4SetNativeGeometryRoute(nullptr,&cb)!=E_INVALIDARG)return 21;
