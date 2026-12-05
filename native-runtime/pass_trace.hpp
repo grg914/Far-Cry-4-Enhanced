@@ -52,14 +52,15 @@ public:
     struct Identity {std::array<char,65> sha{};ViewportIndexOutput viewportIndex{};bool positionOnly{};};
 private:
     struct Entry {Microsoft::WRL::ComPtr<ID3D11VertexShader> shader;Identity identity;};
-    std::array<Entry,4096> entries_{};
+    static constexpr size_t capacity=8192;
+    std::array<Entry,capacity> entries_{};
     std::mutex mutex_;
     // Open addressing, no deletion until quiescent reset. Retained COM
     // objects prevent pointer reuse. Mix aligned pointer bits before lookup.
     static size_t bucket(ID3D11VertexShader* shader) noexcept {
         auto x=reinterpret_cast<std::uintptr_t>(shader)>>4;
         x^=x>>12;x^=x>>24;
-        return static_cast<size_t>(x)&4095u;
+        return static_cast<size_t>(x)&(capacity-1);
     }
 public:
     void add(ID3D11VertexShader* shader,const std::array<char,65>& sha,const void* bytes=nullptr,SIZE_T size=0) noexcept {

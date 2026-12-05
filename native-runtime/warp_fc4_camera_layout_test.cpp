@@ -116,6 +116,18 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     candidateRegistry->registerShader(vs.Get(),candidateLayout,digest);
     if(candidateRegistry->geometryCandidate(c.Get(),candidateSha)!=2||
        std::memcmp(candidateSha,digest.data(),65)||candidateRegistry->matchesLiveCamera(c.Get()))return 54;
+    // The bound identity and direct lookup agree; null and reset never
+    // inherit proof, and duplicate registration cannot replace metadata.
+    auto changedDigest=digest;changedDigest[0]='b';
+    candidateRegistry->registerShader(vs.Get(),candidateLayout,changedDigest);
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha)!=2||
+       std::memcmp(candidateSha,digest.data(),65))return 60;
+    if(candidateRegistry->geometryCandidateForShader(nullptr,candidateSha)||candidateSha[0])return 61;
+    candidateRegistry->reset();
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha)||candidateSha[0])return 62;
+    candidateRegistry->registerShader(vs.Get(),candidateLayout,changedDigest);
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha)!=2||
+       std::memcmp(candidateSha,changedDigest.data(),65))return 63;
     // Five bound viewports without an RTV: raw constants remain useful.
     D3D11_VIEWPORT vps[]{vp,vp,{0,0,64,64,0,1},{0,0,256,144,.2f,.8f},vp};c->RSSetViewports(5,vps);
     camera.observe(c.Get(),1);c->RSSetViewports(0,nullptr);camera.observe(c.Get(),2);c->Flush();

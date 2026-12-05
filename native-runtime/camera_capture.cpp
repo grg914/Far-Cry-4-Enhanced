@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <new>
 using Microsoft::WRL::ComPtr;
 namespace fc4native {
 bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) noexcept {
@@ -101,21 +102,41 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
     }
     out=proposed;return true;
 }
+size_t CameraCapture::bucket(ID3D11VertexShader* shader) noexcept {
+    auto x=reinterpret_cast<std::uintptr_t>(shader)>>4;
+    x^=x>>12;x^=x>>24;
+    return static_cast<size_t>(x)&(registryCapacity-1);
+}
+const CameraCapture::Entry* CameraCapture::findLocked(ID3D11VertexShader* shader) const noexcept {
+    if(!shader||!registry_)return nullptr;
+    const auto start=bucket(shader);
+    for(size_t i=0;i<registryCapacity;++i){
+        const auto& e=(*registry_)[(start+i)&(registryCapacity-1)];
+        if(!e.shader)return nullptr;
+        if(e.shader.Get()==shader)return &e;
+    }
+    return nullptr;
+}
 void CameraCapture::registerShader(ID3D11VertexShader* shader,CameraLayout layout,const Digest& digest) noexcept {
+    if(!shader||!digest[0])return;
     std::lock_guard<std::mutex> lock(mutex_);
-    for(auto& e:registry_){
+    if(!registry_)registry_.reset(new(std::nothrow) Registry{});
+    if(!registry_){++registryDropped_;return;}
+    const auto start=bucket(shader);
+    for(size_t i=0;i<registryCapacity;++i){
+        auto& e=(*registry_)[(start+i)&(registryCapacity-1)];
         if(e.shader.Get()==shader)return;
         if(!e.shader){e.shader=shader;e.layout=layout;e.digest=digest;++registered_;return;}
     }
     ++registryDropped_;
 }
 bool CameraCapture::matchesLiveCamera(ID3D11DeviceContext* c) noexcept {
+    if(!c)return false;
     ComPtr<ID3D11VertexShader> shader;c->VSGetShader(shader.GetAddressOf(),nullptr,nullptr);
     if(!shader)return false;
     std::lock_guard<std::mutex> lock(mutex_);
-    for(const auto& e:registry_){
-        if(!e.shader)break;
-        if(e.shader.Get()!=shader.Get())continue;
+    if(const auto* found=findLocked(shader.Get())){
+        const auto& e=*found;
         constexpr auto rows=(std::uint64_t(15)<<44)|(std::uint64_t(1)<<6)|(std::uint64_t(1)<<8);
         constexpr unsigned fields=(1u<<0)|(1u<<1)|(1u<<8)|(1u<<9)|(1u<<11);
         return std::string_view(e.digest.data(),64)=="79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586"&&
@@ -125,17 +146,19 @@ bool CameraCapture::matchesLiveCamera(ID3D11DeviceContext* c) noexcept {
     return false;
 }
 unsigned CameraCapture::geometryCandidate(ID3D11DeviceContext* c,char (&sha)[65]) noexcept {
-    std::memset(sha,0,sizeof(sha));
-    if(!c)return 0;
+    if(!c){std::memset(sha,0,sizeof(sha));return 0;}
     ComPtr<ID3D11VertexShader> shader;c->VSGetShader(shader.GetAddressOf(),nullptr,nullptr);
+    return geometryCandidateForShader(shader.Get(),sha);
+}
+unsigned CameraCapture::geometryCandidateForShader(ID3D11VertexShader* shader,char (&sha)[65]) noexcept {
+    std::memset(sha,0,sizeof(sha));
     if(!shader)return 0;
     std::lock_guard<std::mutex> lock(mutex_);
     constexpr auto rotRows=std::uint64_t(15)<<44;
     constexpr auto allowed=rotRows|(std::uint64_t(1)<<6)|(std::uint64_t(1)<<8);
     constexpr unsigned fields=(1u<<0)|(1u<<1)|(1u<<8)|(1u<<9)|(1u<<11);
-    for(const auto& e:registry_){
-        if(!e.shader)break;
-        if(e.shader.Get()!=shader.Get())continue;
+    if(const auto* found=findLocked(shader)){
+        const auto& e=*found;
         const auto& l=e.layout;const auto& p=l.positionDependencies;
         if(l.layoutKind!=1||l.slot||l.bytes!=928||(l.fullPresentMask&fields)!=fields||
            !p.available||(p.cb0Rows&rotRows)!=rotRows||(p.cb0Rows&~allowed))return 0;
@@ -214,10 +237,9 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
     ComPtr<ID3D11VertexShader> shader;c->VSGetShader(shader.GetAddressOf(),nullptr,nullptr);
     if(!shader)return;
     CameraLayout layout{};Digest digest{};
-    {std::lock_guard<std::mutex> lock(mutex_);for(const auto& e:registry_){
-        if(!e.shader)break;
-        if(e.shader.Get()==shader.Get()){layout=e.layout;digest=e.digest;break;}
-    }}
+    {std::lock_guard<std::mutex> lock(mutex_);
+        if(const auto* e=findLocked(shader.Get())){layout=e->layout;digest=e->digest;}
+    }
     if(!layout.bytes)return;
     ++matched_;
     // Focused game capture: select the actual depth surface extent, not the
@@ -480,7 +502,7 @@ std::string CameraCapture::diagnosticStats(){
 }
 void CameraCapture::reset() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);
-    for(auto& e:registry_)e={};for(auto& s:samples_)s={};
+    registry_.reset();for(auto& s:samples_)s={};
     clearUploads();compareUploads_=false;uploadMaps_=uploadCopies_=uploadPublished_=uploadRejected_=0;
     context_.Reset();expectedWidth_=expectedHeight_=depthRejected_=0;
     nativeViewportNoMatch_=nativeViewportMixed_=nativeViewportDuplicate_=0;registered_=registryDropped_=matched_=viewportRejected_=bufferRejected_=0;count_=inspected_=interval_=inInterval_=0;armed_=everArmed_=nativeExtent_=false;sampleStride_=nextSampleInterval_=1;

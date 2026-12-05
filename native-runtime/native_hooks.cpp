@@ -1253,18 +1253,19 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.ready())return false;
     // An unknown VS must not silently count as coverage. Track the actual
     // candidate depth identity even before the first approved camera draw.
-    char vertexSha[65]{};
-    const auto vertexClass=cameraCapture.geometryCandidate(c,vertexSha);
-    if(!vertexClass&&!combinedGeometry)return false;
     ComPtr<ID3D11DepthStencilView> depth;
     if(!sceneGeometryDepth(c,depth))return false;
     if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.matches(depth.Get()))return false;
+    ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+    char vertexSha[65]{};
+    const auto vertexClass=cameraCapture.geometryCandidateForShader(vs.Get(),vertexSha);
+    if(!vertexClass&&!combinedGeometry)return false;
     if(!vertexClass){geometryFrame.uncovered(depth.Get());return false;}
     if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))return false;
     auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.uncovered(depth.Get());return false;};
-    ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11Buffer> vb,pb;
-    c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
     if(!vs||!vb)return miss();
     const auto reflected=blitVertices.lookup(vs.Get());

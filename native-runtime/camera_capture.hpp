@@ -6,6 +6,7 @@
 #include <wrl/client.h>
 #include <array>
 #include <mutex>
+#include <memory>
 #include <string>
 #include <atomic>
 #include "../third_party/fc5-dlss/upload_snapshot.h"
@@ -45,7 +46,14 @@ class CameraCapture {
     UINT uploadMaps_{},uploadCopies_{},uploadPublished_{},uploadRejected_{};
     void watchUpload(ID3D11Buffer*,const D3D11_BUFFER_DESC&,UINT first,Sample&) noexcept;
     void clearUploads() noexcept;
-    std::array<Entry,1024> registry_{};
+    // Archived static audit inspected 4274 VS identities (2557 current
+    // camera layout candidates). Keep bounded headroom without placing
+    // a multi-megabyte registry on a test or worker stack.
+    static constexpr size_t registryCapacity=8192;
+    using Registry=std::array<Entry,registryCapacity>;
+    std::unique_ptr<Registry> registry_;
+    static size_t bucket(ID3D11VertexShader*) noexcept;
+    const Entry* findLocked(ID3D11VertexShader*) const noexcept;
     std::array<Sample,8> samples_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     UINT count_{},inspected_{},interval_{},inInterval_{},sampleStride_{1},nextSampleInterval_{1};
@@ -60,6 +68,7 @@ public:
     // previous-motion varying and other outputs; 0 refused.
     // Does not attest affine raster math or complete shader field use.
     unsigned geometryCandidate(ID3D11DeviceContext*,char (&sha)[65]) noexcept;
+    unsigned geometryCandidateForShader(ID3D11VertexShader*,char (&sha)[65]) noexcept;
     HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0,bool nativeExtent=false,UINT sampleStride=1,bool compareUploads=false) noexcept;
     // Map/Unmap callbacks must bracket the original API calls; non-owner
     // access invalidates a matching watch. Nothing uses this data for rendering.
