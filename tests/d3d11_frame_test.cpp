@@ -1,5 +1,6 @@
 #include "d3d11_frame.hpp"
 #include "dunia_jitter_draw.hpp"
+#include "../native-runtime/native_upload_mirror.hpp"
 #include <d3dcompiler.h>
 #include <cassert>
 #include <cstring>
@@ -72,6 +73,7 @@ static void checkRasterJitter(ID3D11Device* d,ID3D11DeviceContext* c){
     put(352,inverse);put(416,id);put(480,projection);put(560,id);put(704,projection);put(768,projection);
     words[208]=w;words[209]=h;words[210]=1.f/w;words[211]=1.f/h;words[239]=7.f;
     D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(words);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    bd.Usage=D3D11_USAGE_DYNAMIC;bd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
     D3D11_SUBRESOURCE_DATA init{words.data(),0,0};ComPtr<ID3D11Buffer> cb;
     assert(SUCCEEDED(d->CreateBuffer(&bd,&init,cb.GetAddressOf())));
     const char* shader=R"(
@@ -134,6 +136,26 @@ float4 ps(float4 p:SV_Position):SV_Target {
     assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
     clear();c->Draw(3,0);pixels(false);
     jitter.invalidate();assert(jitter.draw(1,draw,c)==E_INVALIDARG);
+    // Real Map/Unmap upload -> exact mirror ABI -> scoped GPU jitter.
+    fc4native::NativeUploadMirror mirror;assert(mirror.watch(cb.Get()));
+    static fc4native::NativeUploadMirror* activeMirror=nullptr;activeMirror=&mirror;
+    auto reader=[](ID3D11DeviceContext*,ID3D11Buffer* b,float* p,UINT n,UINT64* e) noexcept -> HRESULT {
+        return activeMirror&&activeMirror->read(b,p,n,e)?S_OK:S_FALSE;
+    };
+    // x64 Windows has a single calling convention.
+    DuniaJitterDraw linked;assert(linked.initialize(c,sizeof(words))==S_OK);
+    auto apply=[&](sl::float2 offset,bool proof){return linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),ps.Get(),dsv.Get(),w,h,offset,proof,draw,c);};
+    assert(apply({.375f,0},true)==E_INVALIDARG);
+    D3D11_MAPPED_SUBRESOURCE map{};
+    assert(c->Map(cb.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&map)==S_OK);
+    mirror.map(cb.Get(),0,D3D11_MAP_WRITE_DISCARD,&map,true);std::memcpy(map.pData,words.data(),sizeof(words));
+    mirror.beforeUnmap(cb.Get(),0,true);c->Unmap(cb.Get(),0);mirror.afterUnmap(cb.Get(),0,true);
+    assert(apply({.375f,0},false)==E_INVALIDARG);
+    clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
+    clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
+    assert(apply({.25f,0},true)==E_INVALIDARG);
+    mirror.invalidate(cb.Get());assert(apply({.375f,0},true)==E_INVALIDARG);
+    clear();c->Draw(3,0);pixels(false);activeMirror=nullptr;
     c->ClearState();
 }
 int main(){

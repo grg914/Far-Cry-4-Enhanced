@@ -42,7 +42,7 @@ HRESULT DuniaJitterDraw::prepare(ID3D11Buffer* source,const float* words,UINT by
     std::memcpy(mapped.pData,words,bytes_);
     std::memcpy(mapped.pData,patched.data(),sizeof(patched));
     context_->Unmap(scratch_.Get(),0);
-    source_=source;vertex_=vs;pixel_=ps;depth_=depth;width_=w;height_=h;epoch_=epoch;ready_=true;
+    source_=source;vertex_=vs;pixel_=ps;depth_=depth;width_=w;height_=h;epoch_=epoch;jitter_=jitter;ready_=true;
     return S_OK;
 }
 HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user) noexcept {
@@ -66,6 +66,26 @@ HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* 
     auto* original=source_.Get();
     c->VSSetConstantBuffers1(0,1,&original,&vf,&vc);c->PSSetConstantBuffers1(0,1,&original,&pf,&pc);
     return S_OK;
+}
+HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,ID3D11Buffer* source,
+    ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,UINT w,UINT h,
+    sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user) noexcept {
+    if(!context_||owner_!=GetCurrentThreadId()||!c||!read||!source||!vs||!ps||!depth||
+       !verified||bytes_!=960||!submit)return E_INVALIDARG;
+    ComPtr<IUnknown> actual,expected;
+    if(FAILED(c->QueryInterface(IID_PPV_ARGS(actual.GetAddressOf())))||
+       FAILED(context_.As(&expected))||actual.Get()!=expected.Get())return E_INVALIDARG;
+    std::array<float,240> words{};UINT64 epoch{};
+    if(read(c,source,words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch){invalidate();return E_INVALIDARG;}
+    if(epoch==epoch_){
+        // Only exact same route and offset may reuse the prepared scratch.
+        if(!ready_||source_.Get()!=source||vertex_.Get()!=vs||pixel_.Get()!=ps||
+           depth_.Get()!=depth||width_!=w||height_!=h||jitter_.x!=jitter.x||jitter_.y!=jitter.y)return E_INVALIDARG;
+    }else{
+        const auto hr=prepare(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true);
+        if(hr!=S_OK)return hr;
+    }
+    return draw(epoch,submit,user);
 }
 }
 #endif

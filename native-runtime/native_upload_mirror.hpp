@@ -58,6 +58,11 @@ public:
         if(!s||!s->serial||!s->snapshot.Fresh(interval_,GetCurrentThreadId()))return false;
         std::memcpy(words,s->snapshot.rows.data(),960);*epoch=s->serial;return true;
     }
+    void invalidate(ID3D11Resource* resource) noexcept {
+        if(!resource)return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(auto* s=find(resource)){s->snapshot.Invalidate();s->serial=0;}
+    }
     void boundary() noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
         for(auto& s:slots_){s.snapshot.Invalidate();s.serial=0;}

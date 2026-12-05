@@ -57,6 +57,12 @@ int main(){
     std::memset(m.pData,0x42,960);mirror.map(native.Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);
     mirror.beforeUnmap(native.Get(),0,false);ctx->Unmap(native.Get(),0);mirror.afterUnmap(native.Get(),0,true);
     CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
+    CHECK(SUCCEEDED(ctx->Map(native.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)));
+    std::memset(m.pData,0x52,960);mirror.map(native.Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);
+    mirror.beforeUnmap(native.Get(),0,true);ctx->Unmap(native.Get(),0);mirror.afterUnmap(native.Get(),0,true);
+    CHECK(mirror.read(native.Get(),copy.data(),240,&epoch)&&epoch==2);
+    mirror.invalidate(cb.Get());CHECK(mirror.read(native.Get(),copy.data(),240,&epoch));
+    mirror.invalidate(native.Get());CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
     mirror.reset();CHECK(!mirror.read(native.Get(),copy.data(),240,&epoch));
     FC5::UploadTrust trust;
     for(unsigned i=1;i<=4;++i)trust.Confirm(i,2560,1440);
