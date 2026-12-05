@@ -152,6 +152,7 @@ class D3DFrameExecutor {
     bool save() noexcept;
     void restore() noexcept;
     Reply renderImpl(Session&,const D3DFrame&,ID3D11Texture2D* destination);
+    Reply validatePostFx(Session&,const D3DFrame&,const D3DPostFxRoute&) noexcept;
     Reply renderPostFxImpl(Session&,const D3DFrame&,const D3DPostFxRoute&,bool alreadyEvaluated);
     Reply assembleDunia(Session&,D3DFrame&,const DuniaTemporalRaw&,const DuniaConvention&,
         const CameraTransforms&,const DuniaFrameEvidence&);
@@ -189,6 +190,11 @@ public:
     // means draw submitted, not GPU completion. On rejection before draw use
     // native path; never publish private MRTs after a failed evaluation.
     Reply renderPostFx(Session&,const D3DFrame&,const D3DPostFxRoute&);
+    // Read-only preflight of the exact late compose state while an early
+    // depth/motion snapshot is pending. No evaluation or draw on success.
+    // Publication independently revalidates the same state.
+    Reply preflightSplitPostFx(Session&,uint32_t frame,ID3D11ShaderResourceView* scene,
+        ID3D11Texture2D* output,const D3DPostFxRoute&) noexcept;
     // Evaluate at a verified temporal boundary using actual engine views.
     // Retain original scene identity and isolated output, not a copy of native
     // scene for later publication. The native passes must still run.

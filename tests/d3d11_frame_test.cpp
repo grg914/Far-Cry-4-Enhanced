@@ -565,6 +565,14 @@ O main(float4 p:SV_Position){
     expected[0]=cached.color.Get();expected[1]=inputTargets.output.Get();expected[2]=cached.depth.Get();expected[3]=cached.motion.Get();
     assert(SUCCEEDED(exec.captureDuniaDepthMotion(isolated,7,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true)));
     assert(FAILED(exec.captureDuniaDepthMotion(isolated,7,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true)));
+    setupPost();
+    c->OMSetBlendState(nullptr,nullptr,0);
+    assert(exec.preflightSplitPostFx(isolated,7,inputTargets.colorSrv.Get(),inputTargets.output.Get(),postRoute).outcome==Outcome::missing_evidence);
+    assert(exec.splitInputsPending()&&evaluated==20);
+    c->OMSetBlendState(nullptr,nullptr,~0u);
+    assert(exec.preflightSplitPostFx(isolated,8,inputTargets.colorSrv.Get(),inputTargets.output.Get(),postRoute).outcome==Outcome::api_failure);
+    assert(exec.preflightSplitPostFx(isolated,7,inputTargets.colorSrv.Get(),inputTargets.output.Get(),postRoute).outcome==Outcome::ready);
+    assert(exec.splitInputsPending()&&evaluated==20);
     assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,inputTargets.colorSrv.Get(),isolatedRaw,convention,camera,isolatedEvidence,postPs.Get(),true).outcome==Outcome::ready&&evaluated==21);
     assert(!exec.splitInputsPending()&&exec.postFxPending());
     setupPost();

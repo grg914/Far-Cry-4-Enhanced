@@ -612,6 +612,20 @@ extern "C" HRESULT WINAPI FC4SlNativeDlaaCompose(void* user,ID3D11DeviceContext*
     f.route.producer=producer.Get();f.route.reconstructed=b->reconstructed;
     f.route.colorRtv=color;f.route.luminanceRtv=luma;
     f.route.vertexCount=4;f.route.startVertex=0;
+    // Verify all publication guards before copying scene color or invoking
+    // the SDK. The same validator is used again at publication.
+    auto* exec=b->handle->executor.get();
+    if(!exec||!exec->matches(ctx))return reject(E_INVALIDARG);
+    fc4::D3DPostFxTargets targets;
+    targets.colorRtv=color;targets.luminanceRtv=luma;
+    ComPtr<ID3D11Resource> colorResource,lumaResource;
+    color->GetResource(colorResource.GetAddressOf());luma->GetResource(lumaResource.GetAddressOf());
+    if(!colorResource||!lumaResource||FAILED(colorResource.As(&targets.color))||
+       FAILED(lumaResource.As(&targets.luminance)))return reject(E_INVALIDARG);
+    fc4::D3DPostFxRoute verified{producer.Get(),b->reconstructed,&targets,4,0,
+        true,true,true,true,f.route.viewport0Vertex,f.route.viewport0OnlyVerified!=FALSE,false};
+    const auto preflight=exec->preflightSplitPostFx(*b->handle->session,index,scene,b->output,verified);
+    if(preflight.outcome!=fc4::Outcome::ready)return reject(E_INVALIDARG);
     auto hr=FC4SlStageDuniaSplitPostFx(b->handle,ctx,&f.input,scene,&f.evidence,producer.Get(),TRUE);
     if(hr!=S_OK)return reject(hr);
     // Same synchronous callback, no intervening game draw. Publisher rechecks

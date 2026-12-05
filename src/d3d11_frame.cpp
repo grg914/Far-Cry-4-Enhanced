@@ -686,9 +686,7 @@ Reply D3DFrameExecutor::publishPostFx(Session& session,uint32_t index,const D3DP
 Reply D3DFrameExecutor::renderPostFx(Session& session,const D3DFrame& f,const D3DPostFxRoute& route) {
     return renderPostFxImpl(session,f,route,false);
 }
-Reply D3DFrameExecutor::renderPostFxImpl(Session& session,const D3DFrame& f,const D3DPostFxRoute& route,bool alreadyEvaluated) {
-    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)
-        return {Outcome::api_failure,sl::Result::eErrorInvalidState,"postfx ownership or pending handoff"};
+Reply D3DFrameExecutor::validatePostFx(Session& session,const D3DFrame& f,const D3DPostFxRoute& route) noexcept {
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
     if(!route.routeVerified||!route.geometryVerified||!route.sameColorEncoding||!route.auxiliaryInputsVerified||
        !f.safeBoundary||!f.semanticsVerified||!f.resolutionSeparated||!f.hudSeparate)
@@ -800,6 +798,30 @@ Reply D3DFrameExecutor::renderPostFxImpl(Session& session,const D3DFrame& f,cons
     context_->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,2,slots-2,uavs);
     for(auto* u:uavs)if(u){sideEffects=true;u->Release();}
     if(sideEffects)return reject(Outcome::missing_evidence,"postfx side effects");
+    return {Outcome::ready};
+}
+Reply D3DFrameExecutor::preflightSplitPostFx(Session& session,uint32_t frame,ID3D11ShaderResourceView* scene,
+    ID3D11Texture2D* output,const D3DPostFxRoute& route) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||
+       !pending_.splitInputs||pending_.index!=frame)
+        return {Outcome::api_failure,sl::Result::eErrorInvalidState,"split preflight ownership or frame"};
+    ComPtr<ID3D11Resource> resource;ComPtr<ID3D11Texture2D> texture;
+    if(scene)scene->GetResource(resource.GetAddressOf());
+    if(!resource||FAILED(resource.As(&texture))){
+        session.invalidateHistory();return {Outcome::invalid_resources,sl::Result::eErrorInvalidParameter,"split scene resource"};
+    }
+    D3DFrame f{};f.index=frame;f.color=texture.Get();f.output=output;
+    f.safeBoundary=f.semanticsVerified=f.resolutionSeparated=f.hudSeparate=true;
+    // The managed caller has independently checked these four flags.
+    return validatePostFx(session,f,route);
+}
+Reply D3DFrameExecutor::renderPostFxImpl(Session& session,const D3DFrame& f,const D3DPostFxRoute& route,bool alreadyEvaluated) {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)
+        return {Outcome::api_failure,sl::Result::eErrorInvalidState,"postfx ownership or pending handoff"};
+    const auto valid=validatePostFx(session,f,route);
+    if(valid.outcome!=Outcome::ready)return valid;
+    auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
+    ComPtr<ID3D11ShaderResourceView> original;context_->PSGetShaderResources(0,1,original.GetAddressOf());
     // Evaluation occurs in the existing isolated state scope. A failure
     // does not execute the post-FX draw and never writes these MRTs.
     if(!alreadyEvaluated){
