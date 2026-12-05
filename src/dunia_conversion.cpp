@@ -129,25 +129,42 @@ bool deriveDuniaNativeCamera(const std::array<float,232>& words,CameraTransforms
     // ViewRotProjection stores rotation without world translation. Extract
     // signed clip shifts using the W column; recover a rigid basis without
     // interpreting the declared _CameraDirection_FOVDeg as projection FOV.
-    auto extract=[&](const sl::float4x4& vp,sl::float4x4& rotation,sl::float2& jitter){
+    // The previous projection can differ during ADS/FOV transitions.
+    // Recover its focal scales from the de-jittered column lengths, not
+    // from the current projection. Keep reverse-Z planes unchanged in
+    // this first supported path; do not infer a depth range transition.
+    auto extract=[&](const sl::float4x4& vp,sl::float4x4& rotation,sl::float4x4& projection,sl::float2& jitter){
         if(!close(vp[3].x,m[3].x)||!close(vp[3].y,m[3].y)||
-           !close(vp[3].z,m[3].z)||!close(vp[3].w,m[3].w))return false;
+           !relative(vp[3].z,m[3].z)||!close(vp[3].w,m[3].w))return false;
         double norm=0,dx=0,dy=0;
         for(unsigned i=0;i<3;++i){auto q=vp[i];norm+=double(q.w)*q.w;dx+=double(q.x)*q.w;dy+=double(q.y)*q.w;}
         if(!close(norm,1,1e-4))return false;dx/=norm;dy/=norm;
-        for(unsigned i=0;i<3;++i){auto q=vp[i];if(!close(q.z,-A*q.w,1e-5))return false;
-            rotation[i]={float((q.x-dx*q.w)/sx),float((q.y-dy*q.w)/sy),-q.w,0};}
+        double nx=0,ny=0;
+        for(unsigned i=0;i<3;++i){
+            auto q=vp[i];if(!close(q.z,-A*q.w,std::abs(A)*1e-4))return false;
+            const double x=q.x-dx*q.w,y=q.y-dy*q.w;nx+=x*x;ny+=y*y;
+        }
+        const double fx=std::sqrt(nx),fy=std::sqrt(ny);
+        if(!std::isfinite(fx)||!std::isfinite(fy)||fx<=0||fy<=0||
+           !close(fy/fx,double(w)/h,1e-4))return false;
+        projection=m;projection[0].x=float(fx);projection[1].y=float(fy);
+        sl::float2 zero{};
+        if(!measureProjectionJitter(projection,projection,w,h,zero))return false;
+        for(unsigned i=0;i<3;++i){auto q=vp[i];
+            rotation[i]={float((q.x-dx*q.w)/fx),float((q.y-dy*q.w)/fy),-q.w,0};}
         rotation[3]={0,0,0,1};if(!rigidView(rotation))return false;
         jitter={float(dx*w*.5),float(-dy*h*.5)};
         return std::isfinite(jitter.x)&&std::isfinite(jitter.y)&&std::abs(jitter.x)<=.5f&&std::abs(jitter.y)<=.5f;
     };
-    sl::float4x4 currentRot{},priorView{},raster{};sl::float2 jitter{},previousJitter{};
-    if(!extract(current,currentRot,jitter)||!extract(previous,priorView,previousJitter)||!applyProjectionJitter(m,w,h,jitter,raster))return false;
+    sl::float4x4 currentRot{},priorView{},currentProjection{},priorProjection{},raster{};sl::float2 jitter{},previousJitter{};
+    if(!extract(current,currentRot,currentProjection,jitter)||!extract(previous,priorView,priorProjection,previousJitter)||
+       !relative(currentProjection[0].x,sx)||!relative(currentProjection[1].y,sy)||
+       !applyProjectionJitter(m,w,h,jitter,raster))return false;
     for(unsigned i=0;i<3;++i)for(unsigned j=0;j<3;++j)
         if(!close(get(currentRot,i,j),get(view,i,j),1e-4))return false;
     const auto r=priorView[0],u=priorView[1],f=priorView[2];
     priorView[3]={float(-dot(prior,{r.x,u.x,f.x})),float(-dot(prior,{r.y,u.y,f.y})),float(-dot(prior,{r.z,u.z,f.z})),1};
-    CameraTransforms proposed{m,view,m,priorView};
+    CameraTransforms proposed{m,view,priorProjection,priorView};
     auto e=evidence;e.position=pos;
     e.right={view[0].x,view[1].x,view[2].x};e.up={view[0].y,view[1].y,view[2].y};e.forward={-view[0].z,-view[1].z,-view[2].z};
     e.nearPlane=float(nearZ);e.farPlane=float(farZ);e.verticalFov=float(2*std::atan(1/sy));e.aspect=float(double(w)/h);
