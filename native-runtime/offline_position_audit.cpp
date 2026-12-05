@@ -7,7 +7,7 @@
 namespace {
 using namespace fc4native;
 constexpr std::size_t limit=1024*1024;
-PositionDependencies offline(std::string_view code) {
+PositionDependencies offline(std::string_view code,bool geometry=false) {
     using namespace position_detail;
     if(code.empty()||code.size()>limit)return {false,0,PositionFailure::limit};
     unsigned position=32,found=0;
@@ -26,7 +26,7 @@ PositionDependencies offline(std::string_view code) {
         position=reg.index;++found;
     }
     if(found!=1)return {false,0,PositionFailure::signature};
-    auto result=analyzePositionDependencies(code,position);
+    auto result=analyzePositionDependencies(code,position,32,geometry);
     result.headerClass=headerClass(code);
     return result;
 }
@@ -558,12 +558,41 @@ int selfTest(){
     if(analyzePositionDependencies(reads+"dcl_resource_raw t0\nret\n",0).failure!=PositionFailure::declaration||
        analyzePositionDependencies("vs_4_0\ndcl_resource_raw t0\nret\n",0).failure!=PositionFailure::declaration||
        analyzePositionDependencies(reads+raw+"o0.xyzw, v0.x, t0[r0.x].xyzw\nret\n",0).failure!=PositionFailure::operand)return 104;
+    // GS analysis is explicit, samples every emitted vertex, and keeps
+    // the intersection separate from the union of dependencies.
+    const std::string gs="gs_5_0\n"
+        "dcl_inputprimitive triangle\ndcl_input v[3][0].xyzw\n"
+        "dcl_stream m0\ndcl_outputtopology trianglestrip\n"
+        "dcl_output_siv o0.xyzw, position\ndcl_output o1.x\ndcl_maxout 3\n";
+    auto firstVertex=std::string("dp4 o0.x, v[0][0].xyzw, cb0[44].xyzw\n"
+        "dp4 o0.y, v[0][0].xyzw, cb0[45].xyzw\n"
+        "dp4 o0.z, v[0][0].xyzw, cb0[46].xyzw\n"
+        "dp4 o0.w, v[0][0].xyzw, cb0[47].xyzw\n"
+        "mov o1.x, cb0[8].x\nemit_stream m0\n");
+    auto secondVertex=firstVertex;
+    for(std::size_t pos=0;(pos=secondVertex.find("v[0]",pos))!=std::string::npos;pos+=4)
+        secondVertex[pos+2]='1';
+    auto geometry=offline(gs+firstVertex+secondVertex+"cut_stream m0\nret\n",true);
+    if(!geometry.available||geometry.emittedVertices!=2||geometry.cb0Rows!=(15ull<<44)||
+       geometry.commonEmittedRows!=(15ull<<44)||geometry.otherOutputRows!=(1ull<<8))return 105;
+    geometry=offline(gs+firstVertex+"mov o0.xyzw, cb0[52].xyzw\nmov o1.x, v[1][0].x\nemit_stream m0\nret\n",true);
+    if(!geometry.available||geometry.emittedVertices!=2||geometry.commonEmittedRows||
+       geometry.cb0Rows!=((15ull<<44)|(1ull<<52)))return 106;
+    if(offline(gs+firstVertex+"emit_stream m0\nret\n",true).failure!=PositionFailure::incomplete||
+       offline(gs+firstVertex+"mov o0.xyzw, cb0[44].xyzw\nemit_stream m0\nret\n",true).failure!=PositionFailure::incomplete||
+       offline(gs+firstVertex+"mov o0.xyzw, v[3][0].xyzw\nret\n",true).failure!=PositionFailure::operand||
+       offline(gs+firstVertex+"mov o0.xyzw, v[r0.x][0].xyzw\nret\n",true).failure!=PositionFailure::operand||
+       offline(gs+firstVertex+"emit_stream m1\nret\n",true).failure!=PositionFailure::opcode||
+       offline(gs+"if_nz v[0][0].x\n"+firstVertex+"endif\nret\n",true).failure!=PositionFailure::opcode||
+       offline(gs+firstVertex+firstVertex+firstVertex+firstVertex+"ret\n",true).failure!=PositionFailure::limit||
+       offline(gs+firstVertex+"ret\n").failure!=PositionFailure::version)return 107;
     return 0;
 }
 }
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--self-test")return selfTest();
-    if(argc!=1)return 2;
+    const bool geometry=argc==2&&std::string_view(argv[1])=="--geometry";
+    if(argc!=1&&!geometry)return 2;
     std::string input;char chunk[4096];
     while(std::cin.read(chunk,sizeof chunk)||std::cin.gcount()){
         const auto n=static_cast<std::size_t>(std::cin.gcount());
@@ -571,7 +600,7 @@ int main(int argc,char** argv){
         input.append(chunk,n);
     }
     if(std::cin.bad()||!std::cin.eof())return 2;
-    const auto r=offline(input);
+    const auto r=offline(input,geometry);
     std::cout<<"{\"available\":"<<(r.available?"true":"false")
              <<",\"failure\":"<<static_cast<unsigned>(r.failure)
              <<",\"header_class\":"<<r.headerClass<<",\"cb0_rows\":[";
@@ -579,6 +608,20 @@ int main(int argc,char** argv){
     for(unsigned i=0;i<58;++i)if(r.cb0Rows&(std::uint64_t(1)<<i)){
         if(!first)std::cout<<',';first=false;std::cout<<i;
     }
-    std::cout<<"]}\n";
+    std::cout<<"]";
+    if(geometry){
+        std::cout<<",\"emitted_vertices\":"<<r.emittedVertices<<",\"common_emitted_rows\":[";
+        bool firstCommon=true;
+        for(unsigned i=0;i<58;++i)if(r.commonEmittedRows&(std::uint64_t(1)<<i)){
+            if(!firstCommon)std::cout<<',';firstCommon=false;std::cout<<i;
+        }
+        std::cout<<"],\"other_output_rows\":[";
+        bool firstOther=true;
+        for(unsigned i=0;i<58;++i)if(r.otherOutputRows&(std::uint64_t(1)<<i)){
+            if(!firstOther)std::cout<<',';firstOther=false;std::cout<<i;
+        }
+        std::cout<<"]";
+    }
+    std::cout<<"}\n";
     return std::cout?0:2;
 }

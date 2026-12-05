@@ -45,6 +45,28 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
        (layout.positionDependencies.cb0Rows&rotRows)!=rotRows||
        (layout.positionDependencies.cb0Rows&(std::uint64_t(15)<<30))||
        !(layout.positionDependencies.cb0Rows&(std::uint64_t(1)<<52)))return 23;
+    // Compile a real, unrolled single-stream GS: every emitted vertex
+    // must carry the projection dependency, with no stream aliasing.
+    const std::string gsSource=R"(
+cbuffer Camera:register(b0) { column_major float4x4 projection:packoffset(c44); };
+struct In { float4 position:POSITION; };
+struct Out { float4 position:SV_Position; };
+[maxvertexcount(3)]
+void main(triangle In input[3],inout TriangleStream<Out> output) {
+    Out v;
+    v.position=mul(input[0].position,projection);output.Append(v);
+    v.position=mul(input[1].position,projection);output.Append(v);
+    v.position=mul(input[2].position,projection);output.Append(v);
+}
+)";
+    ComPtr<ID3DBlob> gsBlob,gsText;
+    if(FAILED(D3DCompile(gsSource.data(),gsSource.size(),nullptr,nullptr,nullptr,"main","gs_5_0",0,0,
+       gsBlob.GetAddressOf(),nullptr))||FAILED(D3DDisassemble(gsBlob->GetBufferPointer(),gsBlob->GetBufferSize(),0,nullptr,gsText.GetAddressOf())))return 76;
+    std::string_view gsCode(static_cast<const char*>(gsText->GetBufferPointer()),gsText->GetBufferSize());
+    if(!gsCode.empty()&&gsCode.back()=='\0')gsCode.remove_suffix(1);
+    const auto gsDeps=analyzePositionDependencies(gsCode,0,32,true);
+    if(!gsDeps.available||gsDeps.emittedVertices!=3||gsDeps.commonEmittedRows!=rotRows||
+       gsDeps.cb0Rows!=rotRows||gsDeps.otherOutputRows)return 77;
     // Exact synthetic assembly checks: unrelated output and overwritten temp
     // must not leak into the position; unsupported flow must refuse.
     const char* lines="vs_5_0\n"
