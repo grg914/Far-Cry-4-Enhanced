@@ -215,8 +215,33 @@ int main(){
     ctx->UpdateSubresource(matrix.Get(),0,nullptr,matrixWords.data(),0,0);
     early128.update(matrix.Get(),0,nullptr,matrixWords.data(),true);
     CHECK(early128.read(matrix.Get(),matrixCopy.data(),32,&epoch)&&epoch==1&&matrixCopy==matrixWords);
+    // A full DEFAULT camera CB upload is also legal D3D11. It must be
+    // captured before the first consuming draw, not via GPU readback.
+    auto cameraDefaultDesc=nd;cameraDefaultDesc.Usage=D3D11_USAGE_DEFAULT;cameraDefaultDesc.CPUAccessFlags=0;
+    ComPtr<ID3D11Buffer> cameraDefault;
+    CHECK(SUCCEEDED(device->CreateBuffer(&cameraDefaultDesc,nullptr,cameraDefault.GetAddressOf())));
+    CHECK(!fc4native::watchNativeUploadCandidate(cameraDefault.Get(),false,earlyCamera,early112,early128));
+    CHECK(fc4native::watchNativeUploadCandidate(cameraDefault.Get(),true,earlyCamera,early112,early128));
+    std::array<float,240> cameraWords{};cameraWords[208]=128.f;cameraWords[209]=72.f;cameraWords[239]=7.f;
+    CHECK(!earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch));
+    ctx->UpdateSubresource(cameraDefault.Get(),0,nullptr,cameraWords.data(),0,0);
+    earlyCamera.update(cameraDefault.Get(),0,nullptr,cameraWords.data(),true);
+    CHECK(earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch)&&epoch==2&&copy==cameraWords);
+    earlyCamera.update(cameraDefault.Get(),0,&partial,cameraWords.data(),true);
+    CHECK(!earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch));
+    earlyCamera.update(cameraDefault.Get(),0,nullptr,cameraWords.data(),false);
+    CHECK(!earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch));
+    cameraWords[239]=9.f;ctx->UpdateSubresource(cameraDefault.Get(),0,nullptr,cameraWords.data(),0,0);
+    earlyCamera.update(cameraDefault.Get(),0,nullptr,cameraWords.data(),true);
+    CHECK(earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch)&&epoch==3&&copy==cameraWords);
+    earlyCamera.invalidate(cameraDefault.Get());
+    CHECK(!earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch));
+    ctx->UpdateSubresource(cameraDefault.Get(),0,nullptr,cameraWords.data(),0,0);
+    earlyCamera.update(cameraDefault.Get(),0,nullptr,cameraWords.data(),true);
+    CHECK(earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch)&&epoch==4);
     earlyCamera.boundary();early128.boundary();
-    CHECK(!earlyCamera.read(native.Get(),copy.data(),240,&epoch)&&!early128.read(matrix.Get(),matrixCopy.data(),32,&epoch));
+    CHECK(!earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch)&&
+       !earlyCamera.read(native.Get(),copy.data(),240,&epoch)&&!early128.read(matrix.Get(),matrixCopy.data(),32,&epoch));
     // More than 16 distinct valid camera uploads in the same native interval
     // must not starve the last candidates or evict the first fresh snapshot.
     fc4native::NativeUploadMirror many;

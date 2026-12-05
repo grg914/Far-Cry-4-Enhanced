@@ -106,7 +106,9 @@ public:
 // Bounded candidate cache, not shader authorization. Discover from full CPU
 // uploads before the first consuming draw (which may rotate buffers).
 // Match the upstream FC5 camera candidate budget; never evict valid current uploads.
-using NativeUploadMirror=SizedNativeUploadMirror<960,false,64>;
+// Capture both legal full-upload APIs; shader/extent/field validation still
+// belongs to the consumer, not to this bounded candidate cache.
+using NativeUploadMirror=SizedNativeUploadMirror<960,true,64>;
 using MotionUpload112=SizedNativeUploadMirror<112,true,16>;
 using MotionUpload128=SizedNativeUploadMirror<128,true,16>;
 inline bool watchNativeUploadCandidate(ID3D11Resource* resource,bool update,
@@ -120,7 +122,7 @@ inline bool watchNativeUploadCandidate(ID3D11Resource* resource,bool update,
     if(update?(d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags):
        (d.Usage!=D3D11_USAGE_DYNAMIC||d.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE))return false;
     switch(d.ByteWidth){
-        case 960:return !update&&camera.watch(buffer);
+        case 960:return camera.watch(buffer);
         case 112:return motion112.watch(buffer);
         case 128:return motion128.watch(buffer);
         default:return false;

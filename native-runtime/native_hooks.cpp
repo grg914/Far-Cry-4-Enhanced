@@ -1136,6 +1136,7 @@ void publishNativeUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,con
     const bool own=uploadOwner(c)&&!overlayInternal;
     if(own&&liveDlaaActive.load()&&!insideDraw&&!sub&&!box&&data)
         fc4native::watchNativeUploadCandidate(dst,true,nativeUploadMirror,motionUpload112,motionUpload128);
+    nativeUploadMirror.update(dst,sub,box,data,own);
     motionUpload112.update(dst,sub,box,data,own);motionUpload128.update(dst,sub,box,data,own);
 }
 void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box) noexcept {
