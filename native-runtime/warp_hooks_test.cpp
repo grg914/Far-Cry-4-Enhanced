@@ -182,6 +182,54 @@ int main(){
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0))return 56;
     ctx->ClearState();
+    // Exact non-camera role is necessary but never sufficient: inspect
+    // actual WARP OM state. Unknown/ambiguous VS, depth/stencil writes,
+    // additional RTVs, motion-format RT0 and UAVs remain uncovered.
+    auto nonCam=fc4native::archivedNonCameraVertices[0];
+    for(auto sha:fc4native::archivedNonCameraVertices)
+        if(!fc4native::archivedNonCameraVertex(sha))return 69;
+    if(fc4native::archivedNonCameraVertex("69482f881b4babf16dd0fb5a1b938e2ccdd186438db67f9d0b11961ffc157459")||
+       fc4native::archivedNonCameraVertex("31398f781a2ca6b5ec0c7b3ae765c08e783578e189bdc57a2dcf0746255521ff")||
+       fc4native::archivedNonCameraVertex("")||fc4native::archivedNonCameraVertex(nonCam.substr(0,63)))return 70;
+    auto stencilDesc=depthDesc;stencilDesc.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+    ComPtr<ID3D11Texture2D> stencilTex;ComPtr<ID3D11DepthStencilView> stencilView;
+    ComPtr<ID3D11RenderTargetView> colorView;
+    if(FAILED(device->CreateTexture2D(&stencilDesc,nullptr,stencilTex.GetAddressOf()))||
+       FAILED(device->CreateDepthStencilView(stencilTex.Get(),nullptr,stencilView.GetAddressOf()))||
+       FAILED(device->CreateRenderTargetView(scene.Get(),nullptr,colorView.GetAddressOf())))return 71;
+    auto* colorTarget=colorView.Get();
+    ctx->OMSetRenderTargets(1,&colorTarget,stencilView.Get());
+    if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 72;
+    D3D11_DEPTH_STENCIL_DESC noWrite{};
+    noWrite.DepthEnable=TRUE;noWrite.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
+    noWrite.DepthFunc=D3D11_COMPARISON_ALWAYS;
+    noWrite.StencilReadMask=noWrite.StencilWriteMask=0xff;
+    noWrite.FrontFace={D3D11_STENCIL_OP_KEEP,D3D11_STENCIL_OP_KEEP,D3D11_STENCIL_OP_KEEP,D3D11_COMPARISON_ALWAYS};
+    noWrite.BackFace=noWrite.FrontFace;
+    ComPtr<ID3D11DepthStencilState> readState,writeState,stencilState;
+    if(FAILED(device->CreateDepthStencilState(&noWrite,readState.GetAddressOf())))return 73;
+    ctx->OMSetDepthStencilState(readState.Get(),0);
+    if(!fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam)||
+       fc4native::nonCameraColorPass(ctx.Get(),otherView.Get(),nonCam)||
+       fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),fc4native::archivedPositionShader))return 74;
+    noWrite.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;
+    if(FAILED(device->CreateDepthStencilState(&noWrite,writeState.GetAddressOf())))return 75;
+    ctx->OMSetDepthStencilState(writeState.Get(),0);
+    if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 76;
+    noWrite.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
+    noWrite.StencilEnable=TRUE;noWrite.FrontFace.StencilPassOp=D3D11_STENCIL_OP_REPLACE;
+    if(FAILED(device->CreateDepthStencilState(&noWrite,stencilState.GetAddressOf())))return 77;
+    ctx->OMSetDepthStencilState(stencilState.Get(),0);
+    if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 78;
+    ctx->OMSetDepthStencilState(readState.Get(),0);
+    ID3D11RenderTargetView* pair[]{colorView.Get(),motionView.Get()};
+    ctx->OMSetRenderTargets(2,pair,stencilView.Get());
+    if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 79;
+    ctx->OMSetRenderTargets(1,pair+1,stencilView.Get());
+    if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 80;
+    ctx->OMSetRenderTargetsAndUnorderedAccessViews(1,&colorTarget,stencilView.Get(),1,1,&boundUav,nullptr);
+    if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 81;
+    ctx->ClearState();
     if(!FC4Start(device.Get(),ctx.Get(),report))return 2;
     if(FC4SetNativeGeometryRoute(nullptr,&cb)!=E_INVALIDARG)return 21;
     ComPtr<ID3DBlob> code;ComPtr<ID3D11PixelShader> ps;

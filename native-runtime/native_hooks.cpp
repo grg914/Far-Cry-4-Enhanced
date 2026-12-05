@@ -1306,6 +1306,14 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const auto vertexClass=cameraCapture.geometryCandidateForShader(vs.Get(),vertexSha,&stableVaryings,&refusal);
     if(!vertexClass&&!combinedGeometry)return false;
     if(!vertexClass){
+        // Only the built-in private route has this exact offline evidence.
+        // Do not count exempt native passes as preflight/jitter submissions.
+        // The draw hook still submits the original and the existing scene
+        // writer ledger has already observed its outputs.
+        if(publicationActivationSink&&combinedGeometry&&refusal==fc4native::GeometryRefusal::unregistered){
+            const auto identity=blitVertices.lookup(vs.Get());
+            if(!identity.sha[64]&&fc4native::nonCameraColorPass(c,depth.Get(),std::string_view(identity.sha.data(),64)))return false;
+        }
         trialHit(TS::vertex_rejected);
         if(publicationActivationSink){
             using R=fc4native::GeometryRefusal;

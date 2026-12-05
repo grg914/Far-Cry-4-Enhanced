@@ -95,6 +95,72 @@ inline Microsoft::WRL::ComPtr<IUnknown> archivedMotionTarget(const FC4NativeGeom
     if(FAILED(tex.As(&dx))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)||FAILED(tex.As(&id)))return {};
     return id;
 }
+// Exact offline trial join: three screen-space publication/lighting VS and
+// three Fire UI VS. No original shader instructions are retained.
+// Passthrough and generic transformed primitives are NOT classified here.
+inline constexpr std::string_view archivedNonCameraVertices[]{
+    "39b88963fec388a430c27a5b55b44540be40b1ce9226d951912d0bd2bbf32172",
+    "f67aa05b4045ac5882c6d2d6667ebfbd2561dbab363f264c86895f1396c96874",
+    "6a05c49fe7aef09dddb6e976501fa633f639ab21ff33f148eed6253bae42c975",
+    "7b308974ced279d56f4d899abd3c426201018a8e4aaeb8a056521961f48d8236",
+    "1e1cd547b31d294bdb115f860417482a0460c98655888c44b4de39a3138d2fe4",
+    "d14c8f795520b743306e94d157d8da0726652320ab63f4b8cfcc730ee324766e"
+};
+inline bool archivedNonCameraVertex(std::string_view sha) noexcept {
+    for(auto known:archivedNonCameraVertices)if(known==sha)return true;
+    return false;
+}
+// Attachment identity alone is not participation in the 3D raster pass.
+// A positively classified screen/UI pass may remain native without counting
+// as submitted geometry only when it cannot write depth or stencil, has
+// a single ordinary color output (not the audited RG16 motion route), and
+// has no other raster stages, stream-output or OM UAVs. Fail closed.
+inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,
+    std::string_view sha) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||!expected||!archivedNonCameraVertex(sha))return false;
+    ComPtr<ID3D11DepthStencilState> state;
+    UINT ref{};c->OMGetDepthStencilState(state.GetAddressOf(),&ref);
+    // The default state writes depth; do not infer a disabled test.
+    if(!state)return false;
+    D3D11_DEPTH_STENCIL_DESC ds{};state->GetDesc(&ds);
+    D3D11_DEPTH_STENCIL_VIEW_DESC dv{};expected->GetDesc(&dv);
+    if(ds.DepthEnable&&ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO&&
+       !(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH))return false;
+    if(ds.StencilEnable&&ds.StencilWriteMask&&
+       !(dv.Flags&D3D11_DSV_READ_ONLY_STENCIL))return false;
+    ID3D11RenderTargetView* raw[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
+    ComPtr<ID3D11DepthStencilView> depth;
+    c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,raw,depth.GetAddressOf());
+    bool clean=depth.Get()==expected&&raw[0];
+    for(UINT i=0;i<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;++i){
+        ComPtr<ID3D11RenderTargetView> rt;rt.Attach(raw[i]);
+        if(!rt)continue;
+        if(i){clean=false;continue;}
+        D3D11_RENDER_TARGET_VIEW_DESC d{};rt->GetDesc(&d);
+        if(d.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||d.Texture2D.MipSlice||
+           (d.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT&&d.Format!=DXGI_FORMAT_R8G8B8A8_UNORM&&
+            d.Format!=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB&&d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM&&
+            d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM_SRGB))clean=false;
+    }
+    if(!clean)return false;
+    ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> dsStage;ComPtr<ID3D11GeometryShader> gs;
+    c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+    c->DSGetShader(dsStage.GetAddressOf(),nullptr,nullptr);
+    c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+    if(hs||dsStage||gs)return false;
+    ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
+    c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+    for(auto* b:so)if(b){clean=false;b->Release();}
+    if(!clean)return false;
+    ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
+    if(!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return false;
+    const UINT n=device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
+    ID3D11UnorderedAccessView* uav[D3D11_1_UAV_SLOT_COUNT]{};
+    c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,n,uav);
+    for(UINT i=0;i<n;++i)if(uav[i]){clean=false;uav[i]->Release();}
+    return clean;
+}
 // With no PS or stream-output, ordinary user varyings are not consumed.
 // System outputs can affect clipping/rasterization and still require
 // unchanged dependencies. A coverage PS always requires stable varyings.
