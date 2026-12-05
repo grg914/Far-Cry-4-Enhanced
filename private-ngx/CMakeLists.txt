@@ -61,4 +61,19 @@ if(FC4_NGX_FRAME_BACKEND)
   target_compile_definitions(fc4_ngx_frame PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN FC4_NGX_PINNED_DLL_SHA256="${ngx_runtime_sha256}")
   target_include_directories(fc4_ngx_frame PRIVATE "${FC4_NGX_SDK_ROOT}/include")
   target_link_libraries(fc4_ngx_frame PUBLIC fc4_streamline_loader PRIVATE d3d11 dxgi "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+  option(FC4_NGX_PRIVATE_PROXY "Build explicit-host private NGX proxy (not a release kit)" OFF)
+  if(FC4_NGX_PRIVATE_PROXY)
+    add_subdirectory(../native-runtime fc4-native EXCLUDE_FROM_ALL)
+    # Only the private opt-in proxy gets these exports and the SDK linkage.
+    # The hosted diagnostic proxy remains unchanged and SDK-free.
+    target_sources(FC4D3D11Proxy PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ngx_proxy_host.cpp")
+    target_compile_definitions(FC4D3D11Proxy PRIVATE FC4_PRIVATE_NGX_PROXY NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_link_libraries(FC4D3D11Proxy PRIVATE fc4_ngx_frame FC4Enhanced)
+    add_custom_target(FC4PrivateNgxProxy
+      DEPENDS FC4D3D11Proxy FC4Enhanced FC4D3D11Bridge
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:FC4Enhanced>" "$<TARGET_FILE_DIR:FC4D3D11Proxy>"
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:FC4D3D11Bridge>" "$<TARGET_FILE_DIR:FC4D3D11Proxy>")
+    # The authorized runtime is kept in the separately configured SDK
+    # directory; never copy vendor binaries into the public proxy output.
+  endif()
 endif()

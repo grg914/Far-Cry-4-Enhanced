@@ -32,7 +32,7 @@ static R tag(const sl::FrameToken&,const sl::ViewportHandle&,const sl::ResourceT
     assert(c&&n==4);for(unsigned i=0;i<4;++i){
         if(i==3&&expectReconstructedMotion){
             auto* motion=static_cast<ID3D11Texture2D*>(tags[i].resource->native);assert(motion&&motion!=expected[i]);
-            D3D11_TEXTURE2D_DESC desc{};motion->GetDesc(&desc);assert(desc.Format==DXGI_FORMAT_R32G32_FLOAT);
+            D3D11_TEXTURE2D_DESC desc{};motion->GetDesc(&desc);assert(desc.Format==DXGI_FORMAT_R16G16_FLOAT);
             if(observedMotion)assert(observedMotion.Get()==motion);else observedMotion=motion;
         }else assert(tags[i].resource->native==expected[i]);
     }
@@ -726,14 +726,14 @@ O main(float4 p:SV_Position){
         // Engine overwrite occurs after private incoming capture.
         c->ClearRenderTargetView(inputTargets.motionRtv.Get(),black);
         assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,inputTargets.colorSrv.Get(),isolatedRaw,incomingConvention,camera,isolatedEvidence,postPs.Get(),true,&incomingProof).outcome==Outcome::ready);
-        assert(exec.inputStorageBytes()==UINT64(64)*36*24&&observedMotion);
+        assert(exec.inputStorageBytes()==UINT64(64)*36*20&&observedMotion);
         D3D11_TEXTURE2D_DESC md{};observedMotion->GetDesc(&md);
         md.Usage=D3D11_USAGE_STAGING;md.BindFlags=0;md.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         ComPtr<ID3D11Texture2D> read;assert(SUCCEEDED(d->CreateTexture2D(&md,nullptr,read.GetAddressOf())));
         c->CopyResource(read.Get(),observedMotion.Get());D3D11_MAPPED_SUBRESOURCE mapped{};
         assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)));
-        float pair[2]{};std::memcpy(pair,mapped.pData,sizeof(pair));c->Unmap(read.Get(),0);
-        assert(pair[0]==motionValue[0]&&pair[1]==motionValue[1]);
+        UINT16 pair[2]{};std::memcpy(pair,mapped.pData,sizeof(pair));c->Unmap(read.Get(),0);
+        assert(pair[0]==0xb000&&pair[1]==0x3400); // -.125 and +.25, exact native FP16
         assert(exec.cancelHandoff(isolated));
     }
     assert(evaluated==23);expectReconstructedMotion=false;observedMotion.Reset();

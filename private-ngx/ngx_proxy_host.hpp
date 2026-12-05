@@ -1,0 +1,32 @@
+#pragma once
+#ifdef _WIN32
+#include "../src/native_dlaa_session.hpp"
+#include "../src/dunia_jitter_draw.hpp"
+namespace fc4 {
+// Source-only private proxy ABI. All pointers/callbacks are supplied by the
+// trusted engine host, not loaded from an arbitrary config or user script.
+struct PrivateNgxHostConfig {
+    UINT size;
+    const wchar_t* runtimeDirectory;
+    const wchar_t* dataDirectory;
+    const char* projectGuid;
+    void* user;
+    NativeDlaaProvider evidence;
+    // S_OK only after exact shader field-use and whole-scene admission.
+    HRESULT (WINAPI* admit)(void*,const FC4NativeGeometryDraw*) noexcept;
+    FC4NativeGeometryBegin begin;
+    FC4NativeGeometrySeal seal;
+    UINT frameBase;
+    BOOL exclusiveSdk,graphicsQuiescent;
+};
+}
+// Attach only on the actual selected render owner, after native publication
+// discovery, while quiescent. Detach after GPU completion on same owner.
+// Does not start/stop native hooks or choose a device on behalf of the host.
+extern "C" HRESULT WINAPI FC4PrivateNgxAttach(const fc4::PrivateNgxHostConfig*) noexcept;
+extern "C" HRESULT WINAPI FC4PrivateNgxDetach(BOOL graphicsQuiescent) noexcept;
+#endif
+#ifdef _WIN32
+extern "C" HRESULT WINAPI FC4PrivateNgxArmDiscovery(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*,FC4PresentSink,BOOL) noexcept;
+extern "C" HRESULT WINAPI FC4PrivateNgxStopDiscovery(BOOL graphicsQuiescent) noexcept;
+#endif

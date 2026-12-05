@@ -151,6 +151,7 @@ class D3DFrameExecutor {
     D3DInputSnapshot inputs_;
     ComPtr<ID3D11Texture2D> reconstructedMotion_;
     ComPtr<ID3D11ShaderResourceView> incomingDepthSrv_,incomingMotionSrv_;
+    ComPtr<ID3D11UnorderedAccessView> reconstructedMotionUav_;
     UINT failedMotionWidth_{},failedMotionHeight_{};
     UINT failedInputWidth_{},failedInputHeight_{};
     DWORD owner_{};
@@ -193,7 +194,7 @@ public:
     HRESULT normalizeMotion(ID3D11ShaderResourceView*,ID3D11Texture2D*,const MotionDecode&) noexcept;
     HRESULT projectDepth(ID3D11ShaderResourceView*,ID3D11Texture2D*,const DepthDecode&) noexcept;
     // Reads incoming (before native fallback) motion, not corrected motion.
-    // Caller-owned distinct RG32_FLOAT output. No mutation of engine resources.
+    // Caller-owned distinct RG32_FLOAT or RG16_FLOAT output. No engine writes.
     HRESULT reconstructDuniaCameraMotion(ID3D11ShaderResourceView* depth,ID3D11ShaderResourceView* incoming,
         ID3D11Texture2D* destination,const DuniaCameraMotion&) noexcept;
     // Copy actual typed views into private typed textures. No shader conversion,
@@ -206,7 +207,7 @@ public:
     HRESULT releaseInputStorage(bool graphicsQuiescent) noexcept;
     // Logical texture bytes only, excluding driver padding and SDK allocations.
     UINT64 inputStorageBytes() const noexcept {
-        return UINT64(inputs_.width)*inputs_.height*(16u+(reconstructedMotion_?8u:0u));
+        return UINT64(inputs_.width)*inputs_.height*(16u+(reconstructedMotion_?4u:0u));
     }
     Reply render(FrameSession&,const D3DFrame&);
     // Evaluate then feed the reconstructed FP16 SRV directly to the original

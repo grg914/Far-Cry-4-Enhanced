@@ -48,7 +48,30 @@ static int checkCameraFallback(ID3D11Device* d,ID3D11DeviceContext* c,D3DFrameEx
         ok=ok&&std::abs(v[0]-ex)<1e-5f&&std::abs(v[1]-ey)<1e-5f;
     }
     c->Unmap(read.Get(),0);bound=nullptr;c->PSSetShaderResources(6,1,&bound);
-    return ok?0:30;
+    if(!ok)return 30;
+    // The private SDK path stores the same result in native FP16; verify
+    // camera fallback as well as exact passthrough of native object vectors.
+    out->GetDesc(&desc);desc.Format=DXGI_FORMAT_R16G16_FLOAT;
+    ComPtr<ID3D11Texture2D> half,halfRead;
+    if(FAILED(d->CreateTexture2D(&desc,nullptr,half.GetAddressOf())))return 31;
+    if(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),half.Get(),proof)!=S_OK)return 32;
+    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if(FAILED(d->CreateTexture2D(&desc,nullptr,halfRead.GetAddressOf())))return 33;
+    c->CopyResource(halfRead.Get(),half.Get());
+    if(FAILED(c->Map(halfRead.Get(),0,D3D11_MAP_READ,0,&map)))return 34;
+    auto fromHalf=[](UINT16 h) noexcept {
+        const unsigned exp=(h>>10)&31,mantissa=h&1023;
+        if(exp==31)return std::numeric_limits<float>::quiet_NaN();
+        const float v=exp?std::ldexp(1.f+mantissa/1024.f,int(exp)-15):std::ldexp(float(mantissa),-24);
+        return h&0x8000?-v:v;
+    };
+    for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){
+        UINT16 bits[2]{};std::memcpy(bits,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch+x*4,4);
+        const float u=(x+.5f-proof.rasterJitter.x)/w,t=(y+.5f-proof.rasterJitter.y)/h;
+        if(x==1&&y==0)ok=ok&&bits[0]==0x3400&&bits[1]==0xb800;
+        else ok=ok&&std::abs(fromHalf(bits[0])-.25f*(u-.5f))<.0001f&&std::abs(fromHalf(bits[1])-.25f*(t-.5f))<.0001f;
+    }
+    c->Unmap(halfRead.Get(),0);return ok?0:35;
 }
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;

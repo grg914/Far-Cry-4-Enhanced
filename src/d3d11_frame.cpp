@@ -280,7 +280,7 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotion(ID3D11ShaderResourceView*
         }
     }
     D3D11_TEXTURE2D_DESC out{};destination->GetDesc(&out);
-    if(!out.Width||!out.Height||out.Width>16384||out.Height>16384||out.Format!=DXGI_FORMAT_R32G32_FLOAT||
+    if(!out.Width||!out.Height||out.Width>16384||out.Height>16384||(out.Format!=DXGI_FORMAT_R32G32_FLOAT&&out.Format!=DXGI_FORMAT_R16G16_FLOAT)||
        out.MipLevels!=1||out.ArraySize!=1||out.SampleDesc.Count!=1||out.SampleDesc.Quality||
        out.Usage!=D3D11_USAGE_DEFAULT||out.CPUAccessFlags||out.MiscFlags||
        (out.BindFlags&(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS))!=(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS))return E_INVALIDARG;
@@ -309,7 +309,8 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotion(ID3D11ShaderResourceView*
     p.jitter[0]=e.rasterJitter.x;p.jitter[1]=e.rasterJitter.y;p.width=out.Width;p.height=out.Height;
     auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
     ComPtr<ID3D11UnorderedAccessView> uav;
-    hr=device_->CreateUnorderedAccessView(destination,nullptr,uav.GetAddressOf());if(FAILED(hr))return hr;
+    if(destination==reconstructedMotion_.Get()&&reconstructedMotionUav_)uav=reconstructedMotionUav_;
+    else {hr=device_->CreateUnorderedAccessView(destination,nullptr,uav.GetAddressOf());if(FAILED(hr))return hr;}
     if(!cameraMotionShader_||!cameraMotionConstants_){
         constexpr char code[]=R"(
 Texture2D<float> Depth:register(t0);
@@ -328,7 +329,7 @@ cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Ex
     if(!isfinite(z)||z<0||z>1||!all(isfinite(prev))||abs(prev.w)<1e-8){Output[id.xy]=0;return;}
     float2 ndc=prev.xy/prev.w;
     float2 motion=float2(ndc.x*.5+.5,.5-ndc.y*.5)-uv;
-    Output[id.xy]=all(isfinite(motion))?motion:float2(0,0);
+    Output[id.xy]=all(isfinite(motion))&&all(abs(motion)<=65504.0)?motion:float2(0,0);
 }
 )";
         ComPtr<ID3DBlob> blob;ComPtr<ID3D11ComputeShader> shader;ComPtr<ID3D11Buffer> cb;
@@ -448,7 +449,7 @@ HRESULT D3DFrameExecutor::releaseInputStorage(bool graphicsQuiescent) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session||!graphicsQuiescent)
         return E_INVALIDARG;
     inputs_={};failedInputWidth_=failedInputHeight_=0;
-    reconstructedMotion_.Reset();incomingDepthSrv_.Reset();incomingMotionSrv_.Reset();failedMotionWidth_=failedMotionHeight_=0;
+    reconstructedMotionUav_.Reset();reconstructedMotion_.Reset();incomingDepthSrv_.Reset();incomingMotionSrv_.Reset();failedMotionWidth_=failedMotionHeight_=0;
     return S_OK;
 }
 HRESULT D3DFrameExecutor::ensureInputStorage(UINT w,UINT h) noexcept {
@@ -470,23 +471,33 @@ HRESULT D3DFrameExecutor::ensureInputStorage(UINT w,UINT h) noexcept {
     hr=allocate(DXGI_FORMAT_R32_FLOAT,next.depth.GetAddressOf());if(FAILED(hr))return hr;
     hr=allocate(DXGI_FORMAT_R16G16_FLOAT,next.motion.GetAddressOf());if(FAILED(hr))return hr;
     inputs_=std::move(next);failedInputWidth_=failedInputHeight_=0;
-    reconstructedMotion_.Reset();incomingDepthSrv_.Reset();incomingMotionSrv_.Reset();failedMotionWidth_=failedMotionHeight_=0;
+    reconstructedMotionUav_.Reset();reconstructedMotion_.Reset();incomingDepthSrv_.Reset();incomingMotionSrv_.Reset();failedMotionWidth_=failedMotionHeight_=0;
     return S_OK;
 }
 HRESULT D3DFrameExecutor::ensureReconstructedMotion() noexcept {
-    if(reconstructedMotion_&&incomingDepthSrv_&&incomingMotionSrv_)return S_OK;
+    if(reconstructedMotion_&&incomingDepthSrv_&&incomingMotionSrv_&&reconstructedMotionUav_)return S_OK;
     if(!inputs_.width||!inputs_.height||!inputs_.depth||!inputs_.motion)return E_INVALIDARG;
     if(failedMotionWidth_==inputs_.width&&failedMotionHeight_==inputs_.height)return E_OUTOFMEMORY;
     ComPtr<ID3D11Texture2D> motion;
     ComPtr<ID3D11ShaderResourceView> depthSrv,motionSrv;
-    auto hr=createNormalizedMotion(device_.Get(),inputs_.width,inputs_.height,motion.GetAddressOf());
+    // NGX's native motion input contract is RG16_FLOAT. Keep the full
+    // precision computation in FP32; store in the native format once.
+    UINT support=0;auto hr=device_->CheckFormatSupport(DXGI_FORMAT_R16G16_FLOAT,&support);
+    constexpr UINT required=D3D11_FORMAT_SUPPORT_TEXTURE2D|D3D11_FORMAT_SUPPORT_SHADER_LOAD|D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
+    if(FAILED(hr))return hr;if((support&required)!=required)return E_NOTIMPL;
+    D3D11_TEXTURE2D_DESC md{};md.Width=inputs_.width;md.Height=inputs_.height;
+    md.MipLevels=md.ArraySize=md.SampleDesc.Count=1;md.Format=DXGI_FORMAT_R16G16_FLOAT;
+    md.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
+    ComPtr<ID3D11UnorderedAccessView> uav;
+    hr=device_->CreateTexture2D(&md,nullptr,motion.GetAddressOf());
+    if(SUCCEEDED(hr))hr=device_->CreateUnorderedAccessView(motion.Get(),nullptr,uav.GetAddressOf());
     if(SUCCEEDED(hr))hr=device_->CreateShaderResourceView(inputs_.depth.Get(),nullptr,depthSrv.GetAddressOf());
     if(SUCCEEDED(hr))hr=device_->CreateShaderResourceView(inputs_.motion.Get(),nullptr,motionSrv.GetAddressOf());
     if(FAILED(hr)){
         if(hr==E_OUTOFMEMORY){failedMotionWidth_=inputs_.width;failedMotionHeight_=inputs_.height;}
         return hr;
     }
-    reconstructedMotion_=std::move(motion);incomingDepthSrv_=std::move(depthSrv);incomingMotionSrv_=std::move(motionSrv);
+    reconstructedMotionUav_=std::move(uav);reconstructedMotion_=std::move(motion);incomingDepthSrv_=std::move(depthSrv);incomingMotionSrv_=std::move(motionSrv);
     return S_OK;
 }
 HRESULT D3DFrameExecutor::snapshotInputs(const D3DFrameViews& views,UINT w,UINT h,D3DInputSnapshot& out) noexcept {

@@ -78,7 +78,7 @@ struct NativeDlaaSession::Binding {
                e.frame.renderWidth!=b->width||e.frame.renderHeight!=b->height||
                e.frame.outputWidth!=b->width||e.frame.outputHeight!=b->height||
                e.convention.storage!=MatrixStorage::columnMajor||e.convention.jitterUnits!=JitterUnits::verifiedRaster||
-               !e.frame.rasterProjectionVerified||!e.frame.jitterAppliedVerified)return reject(E_INVALIDARG);
+               (!b->geometryFrame&&(!e.frame.rasterProjectionVerified||!e.frame.jitterAppliedVerified)))return reject(E_INVALIDARG);
             DuniaTemporalRaw temporal{};temporal.currentToPrev=b->matrixWords;
             CameraTransforms camera{};
             const auto verifiedRaster=e.frame.rasterProjection;
@@ -88,16 +88,23 @@ struct NativeDlaaSession::Binding {
                 // The original geometry CB is not mutated by the scoped
                 // scratch path. Use independently attested actual raster.
                 sl::float2 offset{};
-                if(verifiedRasterFrame!=index||!e.incomingMotion.objectMotionVerified||
-                   !e.incomingMotion.denseValid||
-                   !measureProjectionJitter(camera.viewToClip,verifiedRaster,b->width,b->height,offset))
-                    return reject(E_INVALIDARG);
+                if(!e.incomingMotion.objectMotionVerified||!e.incomingMotion.denseValid)return reject(E_INVALIDARG);
                 if(b->geometryFrame){
+                    // The combined route seals exact main-depth identity and
+                    // the per-draw policy attests actual application. Use that
+                    // offset with the decoded original projection, not a
+                    // second uncorrelated provider-supplied raster matrix.
                     float applied[2]{};
                     if(b->geometryFrame(ctx,interval,applied)!=S_OK||!std::isfinite(applied[0])||!std::isfinite(applied[1])||
-                       std::abs(offset.x-applied[0])>.001f||std::abs(offset.y-applied[1])>.001f)return reject(E_INVALIDARG);
+                       !applyProjectionJitter(camera.viewToClip,b->width,b->height,{applied[0],applied[1]},e.frame.rasterProjection))
+                        return reject(E_INVALIDARG);
+                    e.frame.rasterProjectionFrame=index;
+                    e.frame.rasterProjectionVerified=e.frame.jitterAppliedVerified=true;
+                }else{
+                    if(verifiedRasterFrame!=index||
+                       !measureProjectionJitter(camera.viewToClip,verifiedRaster,b->width,b->height,offset))return reject(E_INVALIDARG);
+                    e.frame.rasterProjection=verifiedRaster;e.frame.rasterProjectionFrame=verifiedRasterFrame;
                 }
-                e.frame.rasterProjection=verifiedRaster;e.frame.rasterProjectionFrame=verifiedRasterFrame;
             }
             if(b->session->historyResetRequired())e.frame.reset=sl::Boolean::eTrue;
             ComPtr<ID3D11PixelShader> producer;ctx->PSGetShader(producer.GetAddressOf(),nullptr,nullptr);

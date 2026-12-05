@@ -1,6 +1,9 @@
 #include "bootstrap.hpp"
 #include "game_build_guard.hpp"
 #include "startup_trace.hpp"
+#ifdef FC4_PRIVATE_NGX_PROXY
+#include <wrl/client.h>
+#endif
 // Test-only, deliberately incomplete D3D11 export surface.
 // No DllMain, no injection, no alteration of any original DLL.
 namespace {
@@ -75,3 +78,39 @@ extern "C" UINT WINAPI FC4ProxyStatus() noexcept {return FC4BridgeStatus();}
 extern "C" BOOL WINAPI FC4ProxyStop() noexcept {return FC4BridgeStop();}
 extern "C" HRESULT WINAPI FC4ProxyArmConstants() noexcept {return FC4BridgeArmConstants();}
 extern "C" HRESULT WINAPI FC4ProxyWriteReport(const wchar_t* path) noexcept {return FC4BridgeWriteReport(path);}
+
+#ifdef FC4_PRIVATE_NGX_PROXY
+// Explicit trusted startup host chooses the actual main device before scene
+// shader creation. This is deliberately not an automatic first-device hook.
+namespace {
+void WINAPI privateObserve(const FC4Observation*) noexcept {}
+bool privateDiscoveryArmed{};
+}
+extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxArmDiscovery(ID3D11Device* d,ID3D11DeviceContext* c,
+    IDXGISwapChain* initial,FC4PresentSink sink,BOOL quiet) noexcept {
+    wchar_t flag[2]{},diagnostics[2]{};
+    if(privateDiscoveryArmed||!d||!c||!sink||!quiet||FC4BridgeStatus()!=FC4Idle||
+       (GetEnvironmentVariableW(L"FC4_ENHANCED_DIAGNOSTICS",diagnostics,2)==1&&diagnostics[0]==L'1')||
+       GetEnvironmentVariableW(L"FC4_ENHANCED_NATIVE_UPLOAD_MIRROR",flag,2)!=1||flag[0]!=L'1'||
+       fc4native::checkGameBuild()!=fc4native::BuildCheck::verified)return E_INVALIDARG;
+    if(!FC4Start(d,c,privateObserve))return E_FAIL;
+    privateDiscoveryArmed=true;
+    auto rollback=[]() noexcept {if(FC4Stop())privateDiscoveryArmed=false;return E_FAIL;};
+    if(!FC4EnableNativePublicationDiscovery()||!FC4EnablePresentObserver(sink))return rollback();
+    if(initial){
+        if(!FC4AdoptSwapChain(initial)||!FC4PresentWatching())return rollback();
+    }else{
+        Microsoft::WRL::ComPtr<IDXGIDevice> dx;Microsoft::WRL::ComPtr<IDXGIAdapter> a;
+        Microsoft::WRL::ComPtr<IDXGIFactory> f;
+        if(FAILED(d->QueryInterface(IID_PPV_ARGS(dx.GetAddressOf())))||
+           FAILED(dx->GetAdapter(a.GetAddressOf()))||FAILED(a->GetParent(IID_PPV_ARGS(f.GetAddressOf())))||
+           !FC4WatchFactory(f.Get()))return rollback();
+    }
+    return S_OK;
+}
+extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxStopDiscovery(BOOL quiet) noexcept {
+    if(!privateDiscoveryArmed)return S_FALSE;
+    if(!quiet||!FC4Stop())return E_FAIL;
+    privateDiscoveryArmed=false;return S_OK;
+}
+#endif
