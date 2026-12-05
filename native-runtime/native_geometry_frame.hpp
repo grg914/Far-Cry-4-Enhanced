@@ -228,11 +228,15 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // conservative format/extent checks for every actually bound target.
     ComPtr<ID3D11BlendState> blend;UINT sampleMask{};c->OMGetBlendState(blend.GetAddressOf(),nullptr,&sampleMask);
     D3D11_BLEND_DESC blendDesc{};if(blend)blend->GetDesc(&blendDesc);
+    // A null pixel shader can still rasterize depth/stencil, but cannot
+    // produce color or motion. Never reserve a motion target merely because
+    // an RTV is bound during a depth prepass.
+    ComPtr<ID3D11PixelShader> pixel;c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
     ViewportPassState result{};
     for(UINT i=0;i<rt.size();++i)if(rt[i]){
         D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
         if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||v.Texture2D.MipSlice||!full(rt[i].Get()))return {};
-        if(blend&&!blendDesc.RenderTarget[blendDesc.IndependentBlendEnable?i:0].RenderTargetWriteMask)continue;
+        if(!pixel||(blend&&!blendDesc.RenderTarget[blendDesc.IndependentBlendEnable?i:0].RenderTargetWriteMask))continue;
         ++result.colorCount;
         if(i==4){
             result.motion=motionTargetIdentity(c,rt[i].Get(),width,height);

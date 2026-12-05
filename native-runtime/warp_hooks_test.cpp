@@ -257,6 +257,13 @@ int main(){
     auto pass=[&](){return fc4native::viewportPassState(ctx.Get(),stencilView.Get(),128,72);};
     if(pass().role!=Role::ambiguous)return 86;
     ctx->ClearState();
+    // Use an actual pixel shader for the positive color/motion candidates;
+    // ClearState leaves PS null and cannot witness an RTV producer.
+    constexpr char viewportShader[]="struct O{float4 color:SV_Target0;float2 motion:SV_Target4;}; O main(){O o;o.color=float4(1,0,0,1);o.motion=float2(0.1,0.2);return o;}";
+    ComPtr<ID3DBlob> viewportCode;ComPtr<ID3D11PixelShader> viewportPS;
+    if(FAILED(D3DCompile(viewportShader,sizeof(viewportShader)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,viewportCode.GetAddressOf(),nullptr))||
+       FAILED(device->CreatePixelShader(viewportCode->GetBufferPointer(),viewportCode->GetBufferSize(),nullptr,viewportPS.GetAddressOf())))return 110;
+    ctx->PSSetShader(viewportPS.Get(),nullptr,0);
     ctx->OMSetRenderTargets(1,&colorTarget,stencilView.Get());
     if(pass().role!=Role::scene||!pass().depthWrites||pass().colorCount!=1)return 87;
     ctx->OMSetDepthStencilState(readState.Get(),0);
@@ -279,6 +286,17 @@ int main(){
     ctx->OMSetBlendState(maskedMrt.Get(),nullptr,0xffffffffu);
     if(!pass().lateColorOnly()||pass().motion||pass().colorCount!=1)return 108;
     ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+    // Bound MRT0/4 without a pixel shader are not producers. A writable
+    // depth prepass is still a scene candidate; read-only/no-output stays native.
+    ctx->PSSetShader(nullptr,nullptr,0);
+    classified=pass();
+    if(classified.role!=Role::nativeOverlay||classified.colorCount||classified.motion||classified.lateColorOnly())return 111;
+    ctx->OMSetDepthStencilState(writeState.Get(),0);
+    classified=pass();
+    if(classified.role!=Role::scene||!classified.depthWrites||classified.colorCount||classified.motion)return 112;
+    ctx->OMSetDepthStencilState(testedState.Get(),0);
+    ctx->PSSetShader(viewportPS.Get(),nullptr,0);
+    if(pass().motion.Get()!=expectedMotion.Get())return 113;
     // Wrong format in a distinct MRT4 must not pass.
     ComPtr<ID3D11RenderTargetView> wrongMotion;
     if(FAILED(device->CreateRenderTargetView(alternate.Get(),nullptr,wrongMotion.GetAddressOf())))return 93;
