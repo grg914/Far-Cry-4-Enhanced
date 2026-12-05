@@ -353,7 +353,7 @@ def require_closed():
     if any(row[0].strip().casefold() in {"farcry4.exe","farcry4_d3d11.exe","ige_wpf64.exe"} for row in rows):
         raise ValueError("close Far Cry 4 and its editor first")
 
-def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, startup_identity=False, txaa_provenance=False, native_temporal_samples=False, delay=0):
+def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, startup_identity=False, txaa_provenance=False, native_temporal_samples=False, delay=0, phase=None):
     """One interactive session. Never remove DLLs without explicit confirmation."""
     if type(delay) is not int or not 0<=delay<=60 or (delay and startup_identity):
         raise ValueError("guided delay must be 0..60 seconds and requires frame capture")
@@ -383,7 +383,9 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
                 process=start_game(folder,output,frames,False,True,startup_identity=True,txaa_provenance=True)
             else:process=start_game(folder,output,frames,False,True,startup_identity=True)
         elif publication_trace:
-            print('Publication observation only: keep original render resolution and graphics settings.',flush=True)
+            if phase:
+                print(f'In the native Options menu, set AA to {phase}. Keep all other graphics settings and resolution unchanged.',flush=True)
+            else:print('Publication observation only: keep original render resolution and graphics settings.',flush=True)
             if native_temporal_samples:
                 result["observation_mode"]="native_temporal_samples"
                 process=start_game(folder,output,frames,True,True,publication_trace=True,native_temporal_samples=True)
@@ -524,6 +526,88 @@ def write_integration_archive(output,result):
         z.writestr("integration-coverage.json",json.dumps(metadata,indent=2,allow_nan=False))
     return {"archive":str(archive),"coverage":coverage,"omitted":metadata["omitted"]}
 
+# Two incompatible AA states, each with an independent native capture.
+# Reuse guided's consent, game identity and rollback checks. Do not edit profiles.
+CAMPAIGN_PHASES=(("aa-off","Off"),("txaa","TXAA"))
+
+def campaign_paths(output):
+    return [(key,label,output.with_name(output.name+"."+key+".json"))
+            for key,label in CAMPAIGN_PHASES]
+
+def integration_campaign(folder,kit,output,frames,*,ask=input,delay=5):
+    if not 1<=frames<=36000 or not 0<=delay<=60:
+        raise ValueError("invalid campaign capture parameters")
+    archive=integration_archive_path(output)
+    phases=campaign_paths(output)
+    paths=[archive,output]
+    for _,_,p in phases:
+        paths.extend((p,marker_for(p),txaa_marker_for(p),summary_for(p),*trace_paths(p)))
+    if not output.parent.is_dir() or any(p.exists() or p.is_symlink() or len(str(p))>=1024 for p in paths):
+        raise ValueError("campaign report paths already exist or are invalid")
+    require_closed()
+    print("One campaign, two native AA modes. Note your original AA setting. Use the same save, route and resolution.",flush=True)
+    print("No profile editing or feature activation. Each phase restores temporary DLLs before the next.",flush=True)
+    result={"diagnostic_only":True,"phases":[],"cleanup":"not_attempted","complete":False,
+            "aa_modes_verified":False,"original_aa_restored_verified":False,"activation_allowed":False}
+    for key,label,p in phases:
+        row={"id":key,"requested_aa":label,"status":"not_started","aa_verified":False}
+        result["phases"].append(row)
+        try:
+            if ask(f"Start phase {key} (set AA={label} in game)? [y/N] ").strip().lower()!="y":
+                row["status"]="skipped";break
+            result["cleanup"]="unknown"
+            run=guided(folder,kit,p,frames,ask=ask,publication_trace=True,
+                       native_temporal_samples=True,delay=delay,phase=label)
+            row.update(status="cancelled" if run.get("cancelled") else "collected",
+                       cleanup=run.get("cleanup","not_attempted"),
+                       coverage=integration_coverage(run),report_exists=run.get("report_exists",False),
+                       interrupted=bool(run.get("interrupted")),analysis_error=run.get("analysis_error"),
+                       log_inventory_final=run.get("log_inventory_final",False))
+            result["cleanup"]=row["cleanup"]
+            if run.get("cancelled"):break
+            if run.get("retained"):result["retained"]=run["retained"]
+            if row["interrupted"]:result["interrupted"]=True
+            if row["cleanup"]!="complete" or not row["log_inventory_final"] or row["interrupted"]:
+                row["status"]="incomplete";break
+            if not row["report_exists"] or row["analysis_error"] or not row["coverage"]["checks"]["parsed_report"]:
+                row["status"]="missing_or_invalid_report";break
+            require_closed()
+        except (KeyboardInterrupt,EOFError):
+            row["status"]="interrupted";result["interrupted"]=True;break
+        except (OSError,ValueError,subprocess.SubprocessError) as exc:
+            row["status"]="failed";row["error"]=str(exc)
+            if result["cleanup"]=="unknown":
+                print("Cleanup not verified. Close the game and use the explicit uninstall command if needed.",file=sys.stderr,flush=True)
+            break
+    result["complete"]=len(result["phases"])==len(phases) and all(r["status"]=="collected" for r in result["phases"])
+    # A requested AA mode is not proof of its actual runtime state.
+    print("Restore your original AA setting in the native menu after the campaign. No automatic profile modification.",flush=True)
+    result["integration_bundle"]=write_campaign_archive(output,result)
+    return result
+
+def write_campaign_archive(output,result):
+    archive=integration_archive_path(output)
+    meta={"schema":2,"diagnostic_only":True,"activation_allowed":False,
+          "complete":result["complete"],"cleanup":result["cleanup"],"aa_modes_verified":False,
+          "original_aa_restored_verified":False,"phases":result["phases"],"files":{},"omitted":[]}
+    total=0
+    by_id={r["id"]:r for r in result["phases"]}
+    with zipfile.ZipFile(archive,"x",compression=zipfile.ZIP_DEFLATED) as z:
+        for key,_,p in campaign_paths(output):
+            if key not in by_id or by_id[key]["status"] in ("not_started","skipped","cancelled"):continue
+            for f in (p,summary_for(p),*trace_paths(p)):
+                if not f.exists() and not f.is_symlink():continue
+                name=key+"/"+f.name
+                if f.is_symlink() or not f.is_file():
+                    meta["omitted"].append({"name":name,"reason":"not_regular_file"});continue
+                with f.open("rb") as stream:raw=stream.read(16*1024*1024+1)
+                if len(raw)>16*1024*1024 or total+len(raw)>64*1024*1024:
+                    meta["omitted"].append({"name":name,"reason":"size_budget"});continue
+                total+=len(raw);z.writestr(name,raw)
+                meta["files"][name]={"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+        z.writestr("integration-coverage.json",json.dumps(meta,indent=2,allow_nan=False))
+    return {"archive":str(archive),"complete":result["complete"],"omitted":meta["omitted"]}
+
 def read_fps_mode(path):
     # The full config is generated by settings/; this launcher consumes only
     # the FPS opt-in. Other preferences never enable engine features here.
@@ -558,7 +642,7 @@ def main():
     p.add_argument("--fps-only",action="store_true",help="opt-in FPS without milliseconds")
     p.add_argument("--publication-trace",action="store_true",help="guided read-only observation of exact publication shaders; no profile changes")
     p.add_argument("--native-temporal-samples",action="store_true",help="with publication trace: one bounded native-size surface readback; no DLSS or game resource writes")
-    p.add_argument("--integration-bundle",action="store_true",help="guided native observation and one ZIP with coverage report; no feature activation")
+    p.add_argument("--integration-bundle",action="store_true",help="guided AA off/TXAA native campaign and one ZIP; no feature activation")
     p.add_argument("--startup-identity",action="store_true",help="guided bounded creation/Present identities; no frame capture or profile changes")
     p.add_argument("--txaa-provenance",action="store_true",help="with startup identity: bounded TXAA shader call stack metadata")
     p.add_argument("--settings",type=Path,help="read fps_overlay opt-in from Enhanced.cfg; other settings are not applied")
@@ -603,13 +687,14 @@ def main():
         if args.action=="guided":
             if args.integration_bundle and (integration_archive_path(output).exists() or integration_archive_path(output).is_symlink()):
                 raise ValueError("integration ZIP already exists")
-            result=guided(folder,Path(__file__).resolve().parent,output,args.frames,publication_trace=args.publication_trace,startup_identity=args.startup_identity,txaa_provenance=args.txaa_provenance,native_temporal_samples=args.native_temporal_samples,delay=args.delay_seconds)
-            if args.integration_bundle and not result.get("cancelled"):
-                result["integration_bundle"]=write_integration_archive(output,result)
+            if args.integration_bundle:
+                result=integration_campaign(folder,Path(__file__).resolve().parent,output,args.frames,delay=args.delay_seconds or 5)
+            else:
+                result=guided(folder,Path(__file__).resolve().parent,output,args.frames,publication_trace=args.publication_trace,startup_identity=args.startup_identity,txaa_provenance=args.txaa_provenance,native_temporal_samples=args.native_temporal_samples,delay=args.delay_seconds)
         else:
             result=launch(folder,output,args.frames,args.constants,args.manual,args.delay_seconds)
     print(json.dumps(result,indent=2))
-    if result.get("retained") or result.get("interrupted"):
+    if result.get("retained") or result.get("interrupted") or (args.integration_bundle and not result.get("complete")):
         sys.exit(2)
 
 if __name__=="__main__":

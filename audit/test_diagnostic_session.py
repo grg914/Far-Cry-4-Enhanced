@@ -47,6 +47,55 @@ class TestSession(unittest.TestCase):
             self.assertNotIn(self.original.name,z.namelist())
         with self.assertRaises(ValueError):write_integration_archive(output,result)
         self.assertTrue(integration_archive_path(output).is_file())
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.guided")
+    def test_campaign_two_modes_one_zip(self, run, closed):
+        import zipfile
+        from diagnostic_session import integration_campaign,campaign_paths
+        output=self.bin/"campaign.json"
+        def phase(folder,kit,p,frames,**kw):
+            p.write_text("{}")
+            return {"cleanup":"complete","log_inventory_final":True,"report_exists":True,
+                    "analysis":{"camera_inventory":{"samples":[]}}}
+        run.side_effect=phase
+        result=integration_campaign(self.bin,self.kit,output,10,ask=lambda _: "y")
+        self.assertTrue(result["complete"])
+        self.assertFalse(result["aa_modes_verified"])
+        self.assertEqual([c.kwargs["phase"] for c in run.call_args_list],["Off","TXAA"])
+        with zipfile.ZipFile(result["integration_bundle"]["archive"]) as z:
+            expected={k+"/"+p.name for k,_,p in campaign_paths(output)}
+            self.assertEqual(set(z.namelist()),expected|{"integration-coverage.json"})
+            meta=json.loads(z.read("integration-coverage.json"))
+            self.assertFalse(meta["activation_allowed"])
+            self.assertEqual(len(meta["files"]),2)
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.guided")
+    def test_campaign_stops_on_incomplete_cleanup(self, run, closed):
+        from diagnostic_session import integration_campaign
+        run.return_value={"cleanup":"partial","retained":["d3d11.dll"],"report_exists":True}
+        result=integration_campaign(self.bin,self.kit,self.bin/"partial.json",10,ask=lambda _: "y")
+        run.assert_called_once()
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["retained"],["d3d11.dll"])
+        self.assertEqual(result["phases"][0]["status"],"incomplete")
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.guided")
+    def test_campaign_exception_does_not_inherit_prior_cleanup(self, run, closed):
+        from diagnostic_session import integration_campaign
+        run.side_effect=[{"cleanup":"complete","log_inventory_final":True,"report_exists":True,
+                          "analysis":{"camera_inventory":{"samples":[]}}},ValueError("launch failed")]
+        result=integration_campaign(self.bin,self.kit,self.bin/"failed.json",10,ask=lambda _: "y")
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["cleanup"],"unknown")
+        self.assertEqual(result["phases"][1]["status"],"failed")
+    @patch("diagnostic_session.require_closed")
+    @patch("diagnostic_session.guided")
+    def test_campaign_rejects_existing_second_phase_before_launch(self, run, closed):
+        from diagnostic_session import integration_campaign,campaign_paths
+        output=self.bin/"collision.json"
+        campaign_paths(output)[1][2].write_text("existing")
+        with self.assertRaises(ValueError):integration_campaign(self.bin,self.kit,output,10)
+        run.assert_not_called()
     def test_guard_crash_identity(self):
         from diagnostic_session import guard_identity
         p=self.bin/"capture.guard.log"
