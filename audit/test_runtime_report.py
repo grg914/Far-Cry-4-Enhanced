@@ -597,6 +597,12 @@ class TestReport(unittest.TestCase):
             s["geometry_binding"]={"result":1,"buffer_bytes":1024,"first_constant":0,"constant_count":4096}
             write();g=analyze_surface_probe(p)["geometry_pixel_constants"]
             self.assertEqual(g["binding_descriptor"]["buffer_bytes"],1024)
+            s["geometry_inspections"]=2;s["geometry_constant_attempts"]=2;write()
+            self.assertEqual(analyze_surface_probe(p)["geometry_pixel_constants"]["attempts"],2)
+            for invalid in (0,3,33,True):
+                s["geometry_constant_attempts"]=invalid;write()
+                with self.assertRaises(ValueError):analyze_surface_probe(p)
+            del s["geometry_constant_attempts"];s["geometry_inspections"]=1;write()
             for key,value in (("first_constant",16),("constant_count",53),("buffer_bytes",848),("result",2)):
                 old=s["geometry_binding"][key];s["geometry_binding"][key]=value;write()
                 with self.assertRaises(ValueError):analyze_surface_probe(p)

@@ -1005,6 +1005,12 @@ def analyze_native_split_surface(s,state,w,h,attempts,rejections,orders):
                    "matches_extent":v is not None and all(x is not None for x in v[:4]) and
                      v[:2]==[w,h] and math.isclose(v[2],1/w,rel_tol=1e-6) and math.isclose(v[3],1/h,rel_tol=1e-6),
                    "jitter_verified":False,"actual_shader_access_verified":False}
+    if "geometry_constant_attempts" in s:
+        attempts_g=s["geometry_constant_attempts"]
+        if (constants is None or type(attempts_g) is not int or
+                not constants["copies"]<=attempts_g<=min(32,geometry["inspections"])):
+            raise ValueError("invalid geometry constant attempt budget")
+        constants["attempts"]=attempts_g
     binding=None
     if "geometry_binding" in s:
         b=s["geometry_binding"]

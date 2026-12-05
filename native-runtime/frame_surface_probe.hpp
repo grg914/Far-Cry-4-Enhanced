@@ -52,7 +52,7 @@ class FrameSurfaceProbe {
     GeometryBinding geometryBinding_{},matchedGeometryBinding_{};
     UINT geometryStagingBytes_{};
     bool geometryAllocationAttempted_{};
-    UINT geometryConstantCopies_{},geometryConstantState_{};
+    UINT geometryConstantCopies_{},geometryConstantState_{},geometryConstantAttempts_{},geometryIntervalAttempts_{};
     std::array<unsigned char,24> geometryConstantBytes_{};
     // Native split: stage the exact matrix draw before execution, then
     // publish it only if the adjacent copy closes the accepted route.

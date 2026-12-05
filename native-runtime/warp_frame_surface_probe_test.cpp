@@ -83,8 +83,14 @@ int run(){
     D3D11_BUFFER_DESC cbDesc{};cbDesc.ByteWidth=1024;cbDesc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     D3D11_SUBRESOURCE_DATA cbData{cbWords.data(),0,0};ComPtr<ID3D11Buffer> cb;
     if(FAILED(d->CreateBuffer(&cbDesc,&cbData,cb.GetAddressOf())))return 14;
-    auto* cbRaw=cb.Get();c->PSSetConstantBuffers(0,1,&cbRaw);
+    auto* cbRaw=cb.Get();
     ID3D11RenderTargetView* mrt[5]{};mrt[4]=motion.rtv.Get();c->OMSetRenderTargets(5,mrt,nullptr);
+    // First eligible geometry draw has no b0. A different motion target
+    // cannot replace it even with valid constants. A same-target retry can.
+    split.observeGeometry(c.Get(),"597b7def3cac0015e6c52b8cc4df17b00f9f04205114e68b15140fb4513cfb55",497);
+    c->PSSetConstantBuffers(0,1,&cbRaw);mrt[4]=corrected.rtv.Get();c->OMSetRenderTargets(5,mrt,nullptr);
+    split.observeGeometry(c.Get(),"597b7def3cac0015e6c52b8cc4df17b00f9f04205114e68b15140fb4513cfb55",498);
+    mrt[4]=motion.rtv.Get();c->OMSetRenderTargets(5,mrt,nullptr);
     split.observeGeometry(c.Get(),"3b202fdb2805d19301c6dacde9d8be1e772abc0c4a2711c7c383da5b49d7a449",499);c->ClearState();
     c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);split.depth(c.Get(),P::depthShader,500,8,5,1);c->ClearState();
     std::array<float,28> matrixWords{};matrixWords[0]=1.f;matrixWords[15]=2.f;
@@ -110,6 +116,8 @@ int run(){
     if(j.find("\"geometry_match_ordinal\":499")==std::string::npos||j.find("\"incoming_motion_hex\":\""+incomingHex+"\"")==std::string::npos)return 13;
     if(j.find("\"geometry_constant_state\":3")==std::string::npos||
        j.find("\"geometry_constant_copies\":1")==std::string::npos||
+       j.find("\"geometry_constant_attempts\":2")==std::string::npos||
+       j.find("\"geometry_match_sha256\":\"3b202fdb2805d19301c6dacde9d8be1e772abc0c4a2711c7c383da5b49d7a449\"")==std::string::npos||
        j.find("\"geometry_binding\":{\"result\":1,\"buffer_bytes\":1024,\"first_constant\":0,")==std::string::npos||
        j.find("\"geometry_constants_hex\":\"00000043000090420000003c398e633c0000803e000000be\"")==std::string::npos)return 15;
     std::string matrixHex="0000803f";for(unsigned i=1;i<15;++i)matrixHex+="00000000";matrixHex+="00000040";

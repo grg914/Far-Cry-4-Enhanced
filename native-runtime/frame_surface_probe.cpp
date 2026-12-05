@@ -101,16 +101,26 @@ void FrameSurfaceProbe::observeGeometry(ID3D11DeviceContext* c,std::string_view 
     if(!unpredicated())return;
     auto target=rtv(4,DXGI_FORMAT_R16G16_FLOAT);
     if(!target.identity)return;
-    // Keep one qualifying draw per observed interval, so its PS constants
-    // and resource identity refer to exactly the same submission.
-    if(geometryMotion_)return;
+    // Keep the first target identity. If its first constant capture failed,
+    // allow a bounded retry ONLY on a later draw targeting that same resource.
+    // Never associate a new draw's bytes with the previous draw's ordinal.
+    if(geometryMotion_){
+        if(geometryConstantsCopied_||geometryMotion_.Get()!=target.identity.Get()||
+           ordinal<=geometryOrdinal_||geometryIntervalAttempts_>=4||
+           geometryConstantAttempts_>=32||geometryConstantCopies_>=8)return;
+        const auto previousBinding=geometryBinding_;
+        if(!copyGeometryConstants()){geometryBinding_=previousBinding;return;}
+        geometryOrdinal_=ordinal;geometryShader_=i;geometryConstantsCopied_=true;
+        return;
+    }
     geometryMotion_=target.identity;geometryOrdinal_=ordinal;geometryShader_=i;
     geometryConstantsCopied_=copyGeometryConstants();
 }
 bool FrameSurfaceProbe::copyGeometryConstants() noexcept {
     geometryBinding_={};
     auto& b=geometryBinding_;
-    if(geometryConstantCopies_>=8){b.result=6;return false;}
+    if(geometryConstantCopies_>=8||geometryIntervalAttempts_>=4||geometryConstantAttempts_>=32){b.result=6;return false;}
+    ++geometryConstantAttempts_;++geometryIntervalAttempts_;
     ComPtr<ID3D11Buffer> cb;context_->PSGetConstantBuffers(0,1,cb.GetAddressOf());
     if(!cb){b.result=2;return false;}
     D3D11_BUFFER_DESC d{};cb->GetDesc(&d);b.bytes=d.ByteWidth;
@@ -189,7 +199,7 @@ std::string FrameSurfaceProbe::matrixJson() const {
 }
 void FrameSurfaceProbe::boundary() noexcept {
     clearRoute();
-    if(nativeSplit_){++interval_;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
+    if(nativeSplit_){++interval_;geometryIntervalAttempts_=0;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
     geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;geometryBinding_={};pendingMatrixBytes_=0;
@@ -466,6 +476,7 @@ std::string FrameSurfaceProbe::json()const {
         s+=",\"geometry_inspections\":"+std::to_string(geometryInspections_)+",\"geometry_match_ordinal\":"+std::to_string(matchedGeometryOrdinal_);
         if(geometryMatched_)s+=",\"geometry_match_sha256\":\""+std::string(objectShaders[matchedGeometryShader_])+"\"";
         s+=",\"geometry_constant_state\":"+std::to_string(geometryConstantState_)+",\"geometry_constant_copies\":"+std::to_string(geometryConstantCopies_);
+        s+=",\"geometry_constant_attempts\":"+std::to_string(geometryConstantAttempts_);
         const auto& b=matchedGeometryBinding_;
         s+=",\"geometry_binding\":{\"result\":"+std::to_string(b.result)+
            ",\"buffer_bytes\":"+std::to_string(b.bytes)+",\"first_constant\":"+std::to_string(b.first)+
