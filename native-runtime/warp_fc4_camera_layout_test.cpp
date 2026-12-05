@@ -109,6 +109,9 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     char candidateSha[65]{};
     // Synthetic shader uses viewport/tail in position: must be refused.
     if(camera.geometryCandidate(c.Get(),candidateSha)||candidateSha[0])return 53;
+    GeometryRefusal refusal{};
+    if(camera.geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||
+       refusal!=GeometryRefusal::additionalRows||candidateSha[0])return 64;
     // Exercise metadata classification independently of shader arithmetic:
     // the fixture supplies the dependency mask, not a real game attestation.
     auto candidateLayout=layout;candidateLayout.positionDependencies.cb0Rows=rotRows;
@@ -122,9 +125,23 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     candidateRegistry->registerShader(vs.Get(),candidateLayout,changedDigest);
     if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha)!=2||
        std::memcmp(candidateSha,digest.data(),65))return 60;
-    if(candidateRegistry->geometryCandidateForShader(nullptr,candidateSha)||candidateSha[0])return 61;
+    if(candidateRegistry->geometryCandidateForShader(nullptr,candidateSha,nullptr,&refusal)||candidateSha[0]||
+       refusal!=GeometryRefusal::missingShader)return 61;
     candidateRegistry->reset();
-    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha)||candidateSha[0])return 62;
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||candidateSha[0]||
+       refusal!=GeometryRefusal::unregistered)return 62;
+    auto badLayout=candidateLayout;badLayout.fullPresentMask=0;
+    candidateRegistry->registerShader(vs.Get(),badLayout,digest);
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||refusal!=GeometryRefusal::layout)return 65;
+    candidateRegistry->reset();
+    badLayout=candidateLayout;badLayout.positionDependencies.available=false;
+    candidateRegistry->registerShader(vs.Get(),badLayout,digest);
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||refusal!=GeometryRefusal::dependencyAnalysis)return 66;
+    candidateRegistry->reset();
+    badLayout=candidateLayout;badLayout.positionDependencies.cb0Rows=0;
+    candidateRegistry->registerShader(vs.Get(),badLayout,digest);
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||refusal!=GeometryRefusal::missingProjectionRows)return 67;
+    candidateRegistry->reset();
     candidateRegistry->registerShader(vs.Get(),candidateLayout,changedDigest);
     if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha)!=2||
        std::memcmp(candidateSha,changedDigest.data(),65))return 63;

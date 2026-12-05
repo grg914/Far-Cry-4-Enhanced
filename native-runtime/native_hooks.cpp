@@ -1282,9 +1282,41 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     char vertexSha[65]{};
     bool stableVaryings=false;
-    const auto vertexClass=cameraCapture.geometryCandidateForShader(vs.Get(),vertexSha,&stableVaryings);
+    fc4native::GeometryRefusal refusal{};
+    const auto vertexClass=cameraCapture.geometryCandidateForShader(vs.Get(),vertexSha,&stableVaryings,&refusal);
     if(!vertexClass&&!combinedGeometry)return false;
-    if(!vertexClass){trialHit(TS::vertex_rejected);geometryFrame.uncovered(depth.Get());return false;}
+    if(!vertexClass){
+        trialHit(TS::vertex_rejected);
+        if(publicationActivationSink){
+            using R=fc4native::GeometryRefusal;
+            switch(refusal){
+            case R::missingShader:trialHit(TS::vs_null);break;
+            case R::unregistered:trialHit(TS::vs_unknown);break;
+            case R::layout:trialHit(TS::vs_layout);break;
+            case R::dependencyAnalysis:trialHit(TS::vs_analysis);break;
+            case R::missingProjectionRows:trialHit(TS::vs_projection);break;
+            case R::additionalRows:trialHit(TS::vs_extra_rows);break;
+            default:break;
+            }
+            const auto identity=blitVertices.lookup(vs.Get());
+            if(!identity.sha[0])trialHit(TS::vs_no_identity);
+            else {
+                // At most eight unique rejected shader identities, no shader
+                // contents or per-draw disk writes after the bounded sample.
+                static std::array<std::array<char,65>,8> rejected{};
+                for(unsigned i=0;i<rejected.size();++i){
+                    if(rejected[i]==identity.sha)break;
+                    if(!rejected[i][0]){
+                        rejected[i]=identity.sha;
+                        char label[128]{};
+                        std::snprintf(label,sizeof(label),"rejected_vs_reason_%u_sha_%s",static_cast<unsigned>(refusal),identity.sha.data());
+                        privateTrialTrace.event(L".ngx-trial.log",14+i,label,S_FALSE);break;
+                    }
+                }
+            }
+        }
+        geometryFrame.uncovered(depth.Get());return false;
+    }
     if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))return false;
     auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.uncovered(depth.Get());return false;};
     ComPtr<ID3D11PixelShader> ps;

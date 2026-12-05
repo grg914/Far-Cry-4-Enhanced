@@ -150,10 +150,12 @@ unsigned CameraCapture::geometryCandidate(ID3D11DeviceContext* c,char (&sha)[65]
     ComPtr<ID3D11VertexShader> shader;c->VSGetShader(shader.GetAddressOf(),nullptr,nullptr);
     return geometryCandidateForShader(shader.Get(),sha);
 }
-unsigned CameraCapture::geometryCandidateForShader(ID3D11VertexShader* shader,char (&sha)[65],bool* stableVaryings) noexcept {
+unsigned CameraCapture::geometryCandidateForShader(ID3D11VertexShader* shader,char (&sha)[65],bool* stableVaryings,GeometryRefusal* refusal) noexcept {
     if(stableVaryings)*stableVaryings=false;
+    if(refusal)*refusal=GeometryRefusal::none;
+    auto refuse=[&](GeometryRefusal reason) noexcept {if(refusal)*refusal=reason;return 0u;};
     std::memset(sha,0,sizeof(sha));
-    if(!shader)return 0;
+    if(!shader)return refuse(GeometryRefusal::missingShader);
     std::lock_guard<std::mutex> lock(mutex_);
     constexpr auto rotRows=std::uint64_t(15)<<44;
     constexpr auto allowed=rotRows|(std::uint64_t(1)<<6)|(std::uint64_t(1)<<8);
@@ -161,15 +163,17 @@ unsigned CameraCapture::geometryCandidateForShader(ID3D11VertexShader* shader,ch
     if(const auto* found=findLocked(shader)){
         const auto& e=*found;
         const auto& l=e.layout;const auto& p=l.positionDependencies;
-        if(l.layoutKind!=1||l.slot||l.bytes!=928||(l.fullPresentMask&fields)!=fields||
-           !p.available||(p.cb0Rows&rotRows)!=rotRows||(p.cb0Rows&~allowed))return 0;
+        if(l.layoutKind!=1||l.slot||l.bytes!=928||(l.fullPresentMask&fields)!=fields)return refuse(GeometryRefusal::layout);
+        if(!p.available)return refuse(GeometryRefusal::dependencyAnalysis);
+        if((p.cb0Rows&rotRows)!=rotRows)return refuse(GeometryRefusal::missingProjectionRows);
+        if(p.cb0Rows&~allowed)return refuse(GeometryRefusal::additionalRows);
         const bool exact=std::string_view(e.digest.data(),64)=="79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586"&&p.cb0Rows==allowed;
         std::memcpy(sha,e.digest.data(),65);
         constexpr auto patchedRows=(std::uint64_t(15)<<44)|(std::uint64_t(1)<<53);
         if(stableVaryings)*stableVaryings=(p.otherOutputRows&patchedRows)==0;
         return exact?1u:(l.motionVaryingCandidate?3u:2u);
     }
-    return 0;
+    return refuse(GeometryRefusal::unregistered);
 }
 HRESULT CameraCapture::arm(UINT width,UINT height,bool nativeExtent,UINT sampleStride,bool compareUploads) noexcept {
     if(everArmed_)return E_UNEXPECTED;
