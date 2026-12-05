@@ -272,6 +272,54 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     c->PSSetConstantBuffers(0,1,&original);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     assert(apply({.25f,0},true)==E_INVALIDARG);
+    // Explicit GS raster route: the VS emits unprojected world coordinates.
+    // Exercise real pixels, independent VS b0, preflight, exact GS identity
+    // and restoration, using the same original 960-byte camera allocation.
+    const char* geometrySource=R"(
+cbuffer Camera:register(b0){column_major float4x4 M:packoffset(c44);};
+struct V{float4 p:POSITION;};
+struct G{float4 p:SV_Position;};
+V world(uint i:SV_VertexID){V o;o.p=float4(i==2?1.0:0.0078125,i==0?-.5625:.5625,-1,1);return o;}
+[maxvertexcount(3)]
+void project(triangle V v[3],inout TriangleStream<G> stream){
+    G o;
+    o.p=mul(v[0].p,M);stream.Append(o);
+    o.p=mul(v[1].p,M);stream.Append(o);
+    o.p=mul(v[2].p,M);stream.Append(o);
+}
+)";
+    ComPtr<ID3DBlob> worldCode,geometryCode;
+    ComPtr<ID3D11VertexShader> worldVs;
+    ComPtr<ID3D11GeometryShader> projectGs;
+    assert(SUCCEEDED(D3DCompile(geometrySource,std::strlen(geometrySource),nullptr,nullptr,nullptr,"world","vs_5_0",0,0,worldCode.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(D3DCompile(geometrySource,std::strlen(geometrySource),nullptr,nullptr,nullptr,"project","gs_5_0",0,0,geometryCode.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(d->CreateVertexShader(worldCode->GetBufferPointer(),worldCode->GetBufferSize(),nullptr,worldVs.GetAddressOf())));
+    assert(SUCCEEDED(d->CreateGeometryShader(geometryCode->GetBufferPointer(),geometryCode->GetBufferSize(),nullptr,projectGs.GetAddressOf())));
+    c->VSSetShader(worldVs.Get(),nullptr,0);c->GSSetShader(projectGs.Get(),nullptr,0);
+    c->VSSetConstantBuffers(0,1,&secondRaw);c->GSSetConstantBuffers(0,1,&original);
+    DuniaJitterDraw gsJitter;assert(gsJitter.initialize(c,sizeof(words))==S_OK);
+    auto gsApply=[&](ID3D11GeometryShader* proof,bool preflight=false,bool viewportProof=true){
+        return gsJitter.drawFromUpload(c,reader,cb.Get(),worldVs.Get(),ps.Get(),dsv.Get(),w,h,{.375f,0},true,
+            preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),
+            viewportProof,false,preflight,false,proof);
+    };
+    clear();c->Draw(3,0);pixels(false);
+    assert(gsApply(nullptr)==E_INVALIDARG);
+    assert(gsApply(projectGs.Get(),false,false)==E_INVALIDARG);
+    submitted=false;assert(gsApply(projectGs.Get(),true)==S_OK&&!submitted);
+    ComPtr<ID3D11Buffer> g;
+    auto restored=[&](){
+        a.Reset();b.Reset();g.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());
+        c->GSGetConstantBuffers(0,1,g.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+        assert(a.Get()==second.Get()&&g.Get()==cb.Get()&&b.Get()==cb.Get());
+    };
+    restored();clear();assert(gsApply(projectGs.Get())==S_OK);pixels(true);restored();
+    clear();c->Draw(3,0);pixels(false);
+    c->GSSetConstantBuffers(0,1,&secondRaw);assert(gsApply(projectGs.Get())==E_INVALIDARG);
+    c->GSSetConstantBuffers(0,1,&original);c->GSSetShader(nullptr,nullptr,0);
+    assert(gsApply(projectGs.Get())==E_INVALIDARG);
+    c->VSSetShader(vs.Get(),nullptr,0);c->VSSetConstantBuffers(0,1,&original);
+    ID3D11Buffer* noGeometryBuffer=nullptr;c->GSSetConstantBuffers(0,1,&noGeometryBuffer);
     mirror.invalidate(cb.Get());assert(apply({.375f,0},true)==E_INVALIDARG);
     clear();c->Draw(3,0);pixels(false);activeMirror=nullptr;
     c->ClearState();

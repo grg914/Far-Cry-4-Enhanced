@@ -22,7 +22,7 @@ class DuniaJitterDraw {
     sl::float2 jitter_{};
     HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
         ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool,bool validateOnly=false) noexcept;
-    HRESULT drawCurrent(UINT64,void (*)(void*) noexcept,void*,bool,bool,bool,ID3D11Buffer*) noexcept;
+    HRESULT drawCurrent(UINT64,void (*)(void*) noexcept,void*,bool,bool,bool,ID3D11Buffer*,ID3D11GeometryShader* expectedGeometry=nullptr) noexcept;
 public:
     HRESULT initialize(ID3D11DeviceContext*,UINT allocationBytes) noexcept;
     // CPU mirror is the entire original allocation; no truncated tail.
@@ -35,10 +35,15 @@ public:
     HRESULT draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified=false,bool depthOnlyVerified=false,bool validateOnly=false) noexcept;
     // Direct adapter for FC4ReadNativeUploadCandidate. The caller must
     // independently establish complete writer, shader and geometry coverage.
+    // A nonnull verifiedGeometry selects GS b0 rather than VS b0. Caller
+    // must additionally certify the exact VS-GS linkage and emitted raster
+    // projection; VS constants remain untouched. Never infer this from a
+    // bound GS alone. The native hook does not yet supply this attestation.
     using UploadRead=HRESULT (WINAPI*)(ID3D11DeviceContext*,ID3D11Buffer*,float*,UINT,UINT64*) noexcept;
     HRESULT drawFromUpload(ID3D11DeviceContext*,UploadRead,ID3D11Buffer*,
         ID3D11VertexShader*,ID3D11PixelShader*,ID3D11DepthStencilView*,UINT,UINT,
-        sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*,bool viewportZeroVerified=false,bool depthOnlyVerified=false,bool validateOnly=false,bool allowEquivalentPixelSource=false) noexcept;
+        sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*,bool viewportZeroVerified=false,bool depthOnlyVerified=false,bool validateOnly=false,bool allowEquivalentPixelSource=false,
+        ID3D11GeometryShader* verifiedGeometry=nullptr) noexcept;
     void invalidate() noexcept;
 };
 // Host-owned policy must independently certify the exact draw and its
