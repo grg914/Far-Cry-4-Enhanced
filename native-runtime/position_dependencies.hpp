@@ -1,10 +1,14 @@
 #pragma once
 // Bounded conservative dependency analysis of D3DDisassemble VS 4.0/5.0 text.
 // Not a general DXBC interpreter. Unknown syntax/control flow refuses the
-// whole analysis. No shader text or bytecode is retained in the registry.
+// whole analysis. Bounded structured IF/ELSE/ENDIF is joined
+// conservatively; loops and early returns remain unsupported.
+// No shader text or bytecode is retained in the registry.
 #include <array>
 #include <cstdint>
 #include <string_view>
+#include <memory>
+#include <new>
 namespace fc4native {
 // Fixed metadata only; never export shader text, operands or bytecode.
 enum class PositionFailure : unsigned {
@@ -102,6 +106,26 @@ inline bool parseReg(S s,Reg& r,bool dest) noexcept {
     return true;
 }
 struct Lanes {std::array<std::uint64_t,4> deps{};unsigned initialized{};};
+struct RegisterState {
+    std::array<Lanes,256> temp{};
+    std::array<Lanes,32> output{};
+};
+struct BranchState {
+    RegisterState entry{},thenExit{};
+    std::uint64_t control{};
+    bool hasElse{};
+};
+// A value is definite only when initialized on both possible paths.
+// Written lanes already carry all active conditions.
+template<std::size_t N>
+inline void joinLanes(std::array<Lanes,N>& dst,const std::array<Lanes,N>& other) noexcept {
+    for(std::size_t i=0;i<N;++i){
+        dst[i].initialized&=other[i].initialized;
+        for(unsigned lane=0;lane<4;++lane)
+            dst[i].deps[lane]=(dst[i].initialized&(1u<<lane))?
+                (dst[i].deps[lane]|other[i].deps[lane]):0;
+    }
+}
 inline bool literal(S s) noexcept {
     if(starts(s,"-"))s.remove_prefix(1);
     if(!starts(s,"l(")||s.size()<4||s.back()!=')')return false;
@@ -145,7 +169,12 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     auto fail=[](PositionFailure why) noexcept {return PositionDependencies{false,0,why};};
     if(positionReg>=32)return fail(PositionFailure::signature);
     if(text.empty()||text.size()>1024*1024)return fail(PositionFailure::limit);
-    std::array<Lanes,256> temp{};std::array<Lanes,32> output{};
+    RegisterState state{};
+    auto& temp=state.temp;auto& output=state.output;
+    constexpr unsigned maxBranchDepth=4;
+    // Lazy bounded heap snapshots only during shader analysis.
+    std::unique_ptr<BranchState[]> branches;
+    unsigned branchDepth=0;
     bool version=false,started=false,returned=false;unsigned instructions=0;
     std::array<unsigned,14> relativeRows{};
     while(!text.empty()){
@@ -181,7 +210,57 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         }
         started=true;
         if(++instructions>4096)return fail(PositionFailure::limit);
-        if(op=="ret"){if(!args.empty())return fail(PositionFailure::operand);returned=true;continue;}
+        if(op=="ret"){
+            if(branchDepth)return fail(PositionFailure::opcode);
+            if(!args.empty())return fail(PositionFailure::operand);
+            returned=true;continue;
+        }
+        if(op=="if_nz"||op=="if_z"){
+            if(branchDepth==maxBranchDepth)return fail(PositionFailure::limit);
+            // SM4 IF tests a scalar component. Relative operands remain
+            // unsupported here; never omit their address dependency.
+            Reg condition{};
+            if(!parseReg(args,condition,false)||condition.relative||condition.components!=1)
+                return fail(PositionFailure::operand);
+            std::uint64_t control=0;
+            if(condition.kind=='c'){
+                if(condition.slot==0){
+                    if(condition.index>=58)return fail(PositionFailure::limit);
+                    control=std::uint64_t(1)<<condition.index;
+                }
+            }else if(condition.kind!='v'){
+                const auto& value=condition.kind=='r'?temp[condition.index]:output[condition.index];
+                if((value.initialized&condition.mask)!=condition.mask)return fail(PositionFailure::uninitialized);
+                control=value.deps[condition.swizzle[0]];
+            }
+            if(!branches)branches.reset(new(std::nothrow) BranchState[maxBranchDepth]);
+            if(!branches)return fail(PositionFailure::limit);
+            auto& frame=branches[branchDepth];
+            frame.entry=state;
+            frame.hasElse=false;
+            frame.control=control|(branchDepth?branches[branchDepth-1].control:0);
+            ++branchDepth;continue;
+        }
+        if(op=="else"){
+            if(!args.empty()||!branchDepth||branches[branchDepth-1].hasElse)
+                return fail(PositionFailure::opcode);
+            auto& frame=branches[branchDepth-1];
+            frame.thenExit=state;state=frame.entry;frame.hasElse=true;
+            continue;
+        }
+        if(op=="endif"){
+            if(!args.empty()||!branchDepth)return fail(PositionFailure::opcode);
+            auto& frame=branches[--branchDepth];
+            const auto& alternate=frame.hasElse?frame.thenExit:frame.entry;
+            // A varying written only on one path is not proven stable.
+            // Reject instead of dropping its possible dependency when
+            // intersecting definite output initialization at the join.
+            for(std::size_t i=0;i<output.size();++i)
+                if(output[i].initialized!=alternate.output[i].initialized)
+                    return fail(PositionFailure::incomplete);
+            joinLanes(temp,alternate.temp);joinLanes(output,alternate.output);
+            continue;
+        }
         // IMUL has two destinations (high, low). Support the observed
         // low-product form only, with a discarded high half; never treat
         // the extra destination as a source or silently accept other forms.
@@ -236,10 +315,12 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         // lanes. All other operations retain conservative dependencies.
         // Accumulate before writing, including when a source aliases dst.
         auto& out=dst.kind=='r'?temp[dst.index]:output[dst.index];
-        for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))out.deps[lane]=componentwise?laneDeps[lane]:deps;
+        const auto control=branchDepth?branches[branchDepth-1].control:0;
+        for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))
+            out.deps[lane]=(componentwise?laneDeps[lane]:deps)|control;
         out.initialized|=dst.mask;
     }
-    if(!returned||output[positionReg].initialized!=15)return fail(PositionFailure::incomplete);
+    if(branchDepth||!returned||output[positionReg].initialized!=15)return fail(PositionFailure::incomplete);
     std::uint64_t rows=0;for(auto d:output[positionReg].deps)rows|=d;
     PositionDependencies result{true,rows,PositionFailure::none};
     for(unsigned i=0;i<output.size();++i)if(i!=positionReg)

@@ -97,6 +97,50 @@ int selfTest(){
     if(position_detail::componentwiseOpcode("dp4")||
        position_detail::componentwiseOpcode("ishl")||
        position_detail::componentwiseOpcode("if_nz"))return 21;
+    // Structured branch joins: both arms, control dependence, and an
+    // untouched output that must not inherit an unrelated condition.
+    auto branch=analyzePositionDependencies(prefix+
+        "mov o1.xyzw, cb0[48].xyzw\n"
+        "if_nz cb0[8].x\nmov r0.xyzw, cb0[44].xyzw\n"
+        "else\nmov r0.xyzw, cb0[45].xyzw\nendif\n"
+        "mov o0.xyzw, r0.xyzw\nret\n",0);
+    if(!branch.available||branch.cb0Rows!=((1ull<<8)|(1ull<<44)|(1ull<<45))||
+       branch.otherOutputRows!=(1ull<<48))return 22;
+    auto optional=analyzePositionDependencies(prefix+
+        "mov r0.xyzw, cb0[44].xyzw\n"
+        "if_z cb0[6].x\nmov r0.x, cb0[45].x\nendif\n"
+        "mov o0.xyzw, r0.xyzw\nret\n",0);
+    if(!optional.available||optional.cb0Rows!=((1ull<<6)|(1ull<<44)|(1ull<<45)))return 23;
+    auto nested=analyzePositionDependencies(prefix+
+        "dcl_constantbuffer CB4[192], dynamicIndexed\n"
+        "if_nz cb0[8].x\nif_z cb0[6].x\nmov r0.x, v0.x\n"
+        "else\nmov r0.x, v1.x\nendif\nelse\nmov r0.x, v2.x\nendif\n"
+        "mov r1.xyzw, cb4[r0.x].xyzw\n"
+        "add o0.xyzw, r1.xyzw, cb0[44].xyzw\nret\n",0);
+    if(!nested.available||nested.cb0Rows!=((1ull<<6)|(1ull<<8)|(1ull<<44)))return 24;
+    auto incomplete=analyzePositionDependencies(prefix+
+        "if_nz v0.x\nmov r0.x, cb0[44].x\nendif\n"
+        "mov o0.xyzw, r0.xxxx\nret\n",0);
+    if(incomplete.failure!=PositionFailure::uninitialized)return 25;
+    // An unconditional overwrite after a join removes obsolete control.
+    auto overwrite=analyzePositionDependencies(prefix+
+        "if_nz cb0[8].x\nmov r0.xyzw, cb0[44].xyzw\n"
+        "else\nmov r0.xyzw, cb0[45].xyzw\nendif\n"
+        "mov r0.xyzw, cb0[47].xyzw\nmov o0.xyzw, r0.xyzw\nret\n",0);
+    if(!overwrite.available||overwrite.cb0Rows!=(1ull<<47))return 26;
+    if(analyzePositionDependencies(prefix+"else\nret\n",0).failure!=PositionFailure::opcode||
+       analyzePositionDependencies(prefix+"endif\nret\n",0).failure!=PositionFailure::opcode||
+       analyzePositionDependencies(prefix+"if_nz r0.x\nendif\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies(prefix+"if_nz v0.x\nelse\nelse\nendif\nret\n",0).failure!=PositionFailure::opcode||
+       analyzePositionDependencies(prefix+"if_nz v0.x\nret\n",0).failure!=PositionFailure::opcode||
+       analyzePositionDependencies(prefix+"loop\nendloop\nret\n",0).failure!=PositionFailure::opcode)return 27;
+    // A possibly written varying cannot disappear from the dependency set.
+    if(analyzePositionDependencies(prefix+
+        "mov o0.xyzw, cb0[44].xyzw\n"
+        "if_nz v0.x\nmov o1.x, cb0[53].x\nendif\nret\n",0).failure!=PositionFailure::incomplete)return 29;
+    std::string deep=prefix;
+    for(unsigned i=0;i<5;++i)deep+="if_nz v0.x\n";
+    if(analyzePositionDependencies(deep,0).failure!=PositionFailure::limit)return 28;
     return 0;
 }
 }
