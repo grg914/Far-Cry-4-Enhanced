@@ -195,7 +195,8 @@ struct FC4NativeGeometryDraw {
     UINT elements,instances;
     BOOL fixedJitter;
     float jitter[2];
-    // 1 archived VS, 2 structural candidate requiring independent approval.
+    // 1 archived VS, 2 position-only candidate, 3 previous-motion varying
+    // candidate. Every class still requires independent field-use approval.
     UINT vertexClass;
     char vertexSha256[65],pixelSha256[65];
 };

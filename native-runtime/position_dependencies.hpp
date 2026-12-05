@@ -16,6 +16,8 @@ struct PositionDependencies {
     std::uint64_t cb0Rows{};
     PositionFailure failure{PositionFailure::notAnalyzed};
     unsigned reflectedMajor{},reflectedMinor{},headerClass{}; // 0 unavailable, 1 VS5.0, 2 VS4.0, 3 VS4.1, 4 other
+    std::uint64_t otherOutputRows{},previousVaryingRows{};
+    unsigned previousVaryingMask{};
 };
 namespace position_detail {
 using S=std::string_view;
@@ -118,7 +120,7 @@ inline unsigned arity(S op) noexcept {
     return 0;
 }
 }
-inline PositionDependencies analyzePositionDependencies(std::string_view text,unsigned positionReg) noexcept {
+inline PositionDependencies analyzePositionDependencies(std::string_view text,unsigned positionReg,unsigned previousReg=32) noexcept {
     using namespace position_detail;
     auto fail=[](PositionFailure why) noexcept {return PositionDependencies{false,0,why};};
     if(positionReg>=32)return fail(PositionFailure::signature);
@@ -209,6 +211,25 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     }
     if(!returned||output[positionReg].initialized!=15)return fail(PositionFailure::incomplete);
     std::uint64_t rows=0;for(auto d:output[positionReg].deps)rows|=d;
-    return {true,rows,PositionFailure::none};
+    PositionDependencies result{true,rows,PositionFailure::none};
+    for(unsigned i=0;i<output.size();++i)if(i!=positionReg)
+        for(unsigned lane=0;lane<4;++lane)if(output[i].initialized&(1u<<lane))
+            result.otherOutputRows|=output[i].deps[lane];
+    if(previousReg<output.size()&&previousReg!=positionReg){
+        result.previousVaryingMask=output[previousReg].initialized;
+        for(unsigned lane=0;lane<3;++lane)if(output[previousReg].initialized&(1u<<lane))
+            result.previousVaryingRows|=output[previousReg].deps[lane];
+    }
+    return result;
+}
+// A conservative dependency candidate, not proof of clip-space algebra,
+// exact VS/PS pairing or actual shader execution.
+inline bool previousMotionVaryingCandidate(const PositionDependencies& p) noexcept {
+    constexpr auto changed=(std::uint64_t(15)<<44)|(std::uint64_t(1)<<53);
+    constexpr auto previous=(std::uint64_t(1)<<48)|(std::uint64_t(1)<<49)|(std::uint64_t(1)<<51);
+    constexpr auto allowed=(std::uint64_t(15)<<48)|(std::uint64_t(15)<<6);
+    return p.available&&(p.previousVaryingMask&7)==7&&
+        (p.previousVaryingRows&previous)==previous&&!(p.previousVaryingRows&~allowed)&&
+        !(p.otherOutputRows&changed);
 }
 }

@@ -64,19 +64,24 @@ bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) no
         // only matching FC4-layout vertex shaders, retaining a small bitset.
         proposed.positionDependencies.failure=PositionFailure::limit;
         if(bytes<=1024*1024){
-            unsigned position=32,found=0;
+            unsigned position=32,found=0,previous=32,previousFound=0;
             for(UINT i=0;i<sd.OutputParameters;++i){
                 D3D11_SIGNATURE_PARAMETER_DESC sig{};
-                if(SUCCEEDED(r->GetOutputParameterDesc(i,&sig))&&sig.SystemValueType==D3D_NAME_POSITION&&sig.Mask==15){
+                if(FAILED(r->GetOutputParameterDesc(i,&sig)))continue;
+                if(sig.SystemValueType==D3D_NAME_POSITION&&sig.Mask==15){
                     position=sig.Register;++found;
                 }
+                if(sig.SemanticName&&std::string_view(sig.SemanticName)=="TEXCOORD"&&sig.SemanticIndex==3&&
+                   sig.SystemValueType==D3D_NAME_UNDEFINED&&sig.ComponentType==D3D_REGISTER_COMPONENT_FLOAT32&&
+                   (sig.Mask&7)==7){previous=sig.Register;++previousFound;}
             }
             proposed.positionDependencies.failure=(found==1&&position<32)?PositionFailure::disassembly:PositionFailure::signature;
             ComPtr<ID3DBlob> assembly;
             if(found==1&&position<32&&SUCCEEDED(D3DDisassemble(data,bytes,0,nullptr,assembly.GetAddressOf()))&&assembly&&assembly->GetBufferSize()<=1024*1024){
                 std::string_view code(static_cast<const char*>(assembly->GetBufferPointer()),assembly->GetBufferSize());
                 if(!code.empty()&&code.back()=='\0')code.remove_suffix(1);
-                proposed.positionDependencies=analyzePositionDependencies(code,position);
+                proposed.positionDependencies=analyzePositionDependencies(code,position,previousFound==1?previous:32);
+                proposed.motionVaryingCandidate=previousMotionVaryingCandidate(proposed.positionDependencies);
                 proposed.positionDependencies.headerClass=position_detail::headerClass(code);
             }
         }
@@ -136,7 +141,7 @@ unsigned CameraCapture::geometryCandidate(ID3D11DeviceContext* c,char (&sha)[65]
            !p.available||(p.cb0Rows&rotRows)!=rotRows||(p.cb0Rows&~allowed))return 0;
         const bool exact=std::string_view(e.digest.data(),64)=="79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586"&&p.cb0Rows==allowed;
         std::memcpy(sha,e.digest.data(),65);
-        return exact?1u:2u;
+        return exact?1u:(l.motionVaryingCandidate?3u:2u);
     }
     return 0;
 }

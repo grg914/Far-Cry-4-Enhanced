@@ -20,8 +20,10 @@ inline constexpr std::string_view objectShaders[]{"3b202fdb2805d19301c6dacde9d8b
 "baf028b5fa6b33745e10c0280b9ad52641d73b91b1dbb3dc27c871768c72235e"};
 inline constexpr std::string_view archivedPositionShader="79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586";
 inline bool archivedMotionPair(const FC4NativeGeometryDraw& info) noexcept {
-    if(info.vertexClass!=1||info.vertexSha256[64]||info.pixelSha256[64]||
-       std::string_view(info.vertexSha256,64)!=archivedPositionShader)return false;
+    if(info.vertexSha256[64]||info.pixelSha256[64]||!info.vertexSha256[0])return false;
+    if(info.vertexClass==1){
+        if(std::string_view(info.vertexSha256,64)!=archivedPositionShader)return false;
+    }else if(info.vertexClass!=3)return false;
     for(auto sha:objectShaders)if(std::string_view(info.pixelSha256,64)==sha)return true;
     return false;
 }

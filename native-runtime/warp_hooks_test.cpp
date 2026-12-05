@@ -115,6 +115,10 @@ int main(){
         if(!fc4native::archivedMotionPair(candidate))return 43;
     }
     candidate.vertexClass=2;if(fc4native::archivedMotionPair(candidate))return 44;
+    candidate.vertexClass=3;candidate.vertexSha256[0]='b';
+    if(!fc4native::archivedMotionPair(candidate))return 61;
+    candidate.vertexSha256[0]=0;if(fc4native::archivedMotionPair(candidate))return 62;
+    std::memcpy(candidate.vertexSha256,fc4native::archivedPositionShader.data(),64);
     candidate.vertexClass=1;candidate.pixelSha256[0]='z';
     if(fc4native::archivedMotionPair(candidate))return 45;
     std::memcpy(candidate.pixelSha256,fc4native::objectShaders[0].data(),64);

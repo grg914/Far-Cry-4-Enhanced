@@ -14,7 +14,7 @@ struct CameraLayout {
     UINT slot{},offset{},storage{},bytes{};
     UINT extraOffset[3]{},extraStorage[3]{};
     UINT layoutKind{},usedMask{},fullUsedMask{},fullPresentMask{};
-    bool fullLayout{};
+    bool fullLayout{},motionVaryingCandidate{};
     PositionDependencies positionDependencies{};
 };
 bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
@@ -56,7 +56,8 @@ class CameraCapture {
 public:
     void registerShader(ID3D11VertexShader*,CameraLayout,const Digest&) noexcept;
     bool matchesLiveCamera(ID3D11DeviceContext*) noexcept;
-    // 1 exact archived shader, 2 structural candidate only, 0 refused.
+    // 1 exact archived shader, 2 position-only candidate, 3 also checks
+    // previous-motion varying and other outputs; 0 refused.
     // Does not attest affine raster math or complete shader field use.
     unsigned geometryCandidate(ID3D11DeviceContext*,char (&sha)[65]) noexcept;
     HRESULT arm(UINT expectedWidth=0,UINT expectedHeight=0,bool nativeExtent=false,UINT sampleStride=1,bool compareUploads=false) noexcept;

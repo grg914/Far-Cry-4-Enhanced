@@ -53,6 +53,15 @@ int selfTest(){
     if(analyzePositionDependencies(prefix+"imul r1.x, r0.x, v0.x, l(3)\nmov o0.xyzw, r0.xxxx\nret\n",0).failure!=PositionFailure::operand)return 8;
     if(analyzePositionDependencies(prefix+"imul null, r0.x, r1.x, l(3)\nmov o0.xyzw, r0.xxxx\nret\n",0).failure!=PositionFailure::uninitialized)return 9;
     if(analyzePositionDependencies(prefix+"imul null, null, v0.x, l(3)\nret\n",0).failure!=PositionFailure::operand)return 10;
+    const std::string varying=prefix+
+        "mov o0.xyzw, cb0[44].xyzw\n"
+        "mov o5.x, cb0[48].x\nmov o5.y, cb0[49].x\nmov o5.z, cb0[51].x\n"
+        "mov o1.xyzw, v0.xyzw\n";
+    if(!previousMotionVaryingCandidate(analyzePositionDependencies(varying+"ret\n",0,5)))return 11;
+    if(previousMotionVaryingCandidate(analyzePositionDependencies(varying+"mov o1.x, cb0[45].x\nret\n",0,5)))return 12;
+    if(previousMotionVaryingCandidate(analyzePositionDependencies(varying+"mov o5.z, cb0[53].x\nret\n",0,5)))return 13;
+    if(previousMotionVaryingCandidate(analyzePositionDependencies(varying+"ret\n",0)))return 14;
+    if(previousMotionVaryingCandidate(analyzePositionDependencies(varying+"mov o5.z, cb0[50].x\nret\n",0,5)))return 15;
     return 0;
 }
 }
