@@ -418,7 +418,9 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     if(!result.stencilWrites&&!result.motion&&!result.otherMotionFamily&&result.colorCount<=1){
         result.role=ViewportPassRole::nativeOverlay;return result;
     }
-    return {};
+    // Keep the completed read-only witness independently of the role.
+    // All other ambiguous states retain the original empty refusal.
+    return result.nativeInputReadOnly?result:ViewportPassState{};
 }
 // With no PS or stream-output, ordinary user varyings are not consumed.
 // System outputs can affect clipping/rasterization and still require

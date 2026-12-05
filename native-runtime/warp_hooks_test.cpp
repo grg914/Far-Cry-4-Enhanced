@@ -586,7 +586,18 @@ int main(){
     // temporal inputs, but must never become an admitted scene draw.
     ctx->OMSetDepthStencilState(readState.Get(),0);
     classified=pass();
-    if(classified.role!=Role::ambiguous||!classified.nativeInputReadOnly)return 219;
+    if(classified.role!=Role::ambiguous||!classified.nativeInputReadOnly||
+       classified.colorCount!=2||classified.motion||classified.lateColorOnly()||
+       classified.lateNativeColorOnly())return 219;
+    // Even the retained witness must never arm jitter from this interval.
+    frame.reset();
+    if(!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get()))return 222;
+    frame.submitted(true,true);
+    if(!frame.seal(viewportCombined,7,depth.Get()))return 223;
+    frame.viewportLatePreflightRefused(view.Get(),S_FALSE,classified.nativeInputReadOnly);
+    automatic.reset();automatic.presentViewport(frame.coverageReady(),true,false);
+    if(!frame.ready()||!frame.coverageMiss()||automatic.armed())return 224;
+    frame.reset();
     ctx->OMSetDepthStencilState(writeState.Get(),0);
     if(pass().nativeInputReadOnly)return 220;
     ctx->OMSetDepthStencilState(stencilState.Get(),0);
