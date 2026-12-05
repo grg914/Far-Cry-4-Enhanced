@@ -23,6 +23,30 @@ class TestSession(unittest.TestCase):
         (self.kit/"manifest.json").write_text(json.dumps({"schema":1,"diagnostic_only":True,"files":hashes}))
     def install(self):
         return install(self.bin,self.kit,lambda _:{"static_checks_pass":True})
+    def test_integration_bundle_missing_and_archive_allowlist(self):
+        import zipfile
+        from diagnostic_session import write_integration_archive,integration_archive_path,integration_coverage
+        output=self.bin/"test.json";output.write_text("{}")
+        trace=output.with_name(output.name+".camera.csv");trace.write_text("camera")
+        result={"cleanup":"complete","log_inventory_final":True,"observation_mode":"native_temporal_samples",
+                "analysis":{"surface_probe":{"native_split":True,"state":3,"ordinals":[10,11,12,0,0],
+                    "native_motion_pair_statistics":{"state":3,"input_nonzero":2,"nonzero_passthrough_candidate":True}},
+                    "motion_matrix_sample":{"state":3,"command_ordinal":11}}}
+        coverage=integration_coverage(result)
+        self.assertTrue(coverage["checks"]["nonzero_motion_observed"])
+        self.assertTrue(coverage["checks"]["motion_matrix"])
+        self.assertIn("geometry_ps_constants",coverage["missing"])
+        self.assertFalse(coverage["activation_allowed"])
+        self.assertFalse(coverage["final_integration_verified"])
+        self.assertFalse(integration_coverage({})["all_listed_observations_present"])
+        bundle=write_integration_archive(output,result)
+        with zipfile.ZipFile(bundle["archive"]) as z:
+            self.assertEqual(set(z.namelist()),{output.name,trace.name,"integration-coverage.json"})
+            meta=json.loads(z.read("integration-coverage.json"))
+            self.assertEqual(meta["files"][trace.name]["sha256"],hashlib.sha256(b"camera").hexdigest())
+            self.assertNotIn(self.original.name,z.namelist())
+        with self.assertRaises(ValueError):write_integration_archive(output,result)
+        self.assertTrue(integration_archive_path(output).is_file())
     def test_guard_crash_identity(self):
         from diagnostic_session import guard_identity
         p=self.bin/"capture.guard.log"

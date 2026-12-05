@@ -1,0 +1,28 @@
+# Campagne unique d'intégration Enhanced
+
+Exigence propriétaire du 2026-12-05 : une campagne groupée de collecte, un kit, une commande guidée, une archive de retour. Réutiliser les preuves déjà acquises. Ne pas solliciter de nouvelle manipulation isolée tant que les prérequis du kit global ne sont pas satisfaits. Une campagne peut comprendre des phases incompatibles à orchestrer explicitement (AA off/TXAA, menu principal/pause, gameplay), pas nécessairement un seul processus. Ne pas promettre qu'une observation passive valide les fonctionnalités qui ne sont pas encore implantées.
+
+## Matrice de couverture avant livraison
+
+| Domaine | Preuve à collecter ou préserver | État avant campagne |
+|---|---|---|
+| Sécurité | Empreintes des builds, démarrage, sortie/rollback et absence de DLL temporaires | Garde et reçu existants ; classification du vrai processus partielle |
+| Swap chain | Identité device/chain, provenance blit, Present et cycle de vie avant usage SDK | Collecteur existant, propriété avant usage non établie |
+| DLAA | Géométrie raster actuelle/précédente, jitter réellement consommé, profondeur, PS offsets, mouvement caméra/objet dense, couleur FP16 et exposition | Collecteurs natifs présents ; injection et contrat pré-exposition non prouvés |
+| DLSS SR / bandes / MSAA | Dimensions internes et sortie, routage des viewports, résolutions intermédiaires et MSAA primaire/secondaire | Ne pas appliquer root scaling ni supprimer AA avant preuve |
+| Menu Enhanced | Enregistrement moteur, récepteur, navigation, persistance menu principal/pause | Récepteur réel non identifié ; aucune option déclarée disponible |
+| FOV monde/arme/ADS | Appel moteur effectif, preuve 511 ressources et restauration originale | Audit statique acquis ; preuve dynamique et rollback combiné restent |
+| AF16x / mip / qualité | Identité sampler/matériau, valeurs effectives et conflits | Pas d'override global sans route |
+| Reflex / Boost | Chaîne primaire, marqueurs SDK et latence réelle | Aucun effet jeu attesté |
+| HDR | Encodage/pré-exposition FP16, tone mapping, swap chain et sortie HDR | Pistes de composition ; mode HDR non attesté |
+| FPS / frametime / stabilité | Échantillons Present, overlay déjà observé, comparaison non instrumentée ultérieure | Mesure instrumentée non benchmark final |
+| Modules / installateur | Dépendances, fichiers d'origine préservés et restauration | Tests locaux/CI ne remplacent pas validation release |
+
+## Première étape implémentée (pas encore le kit final)
+Le nouveau --integration-bundle de diagnostic_session.py implique guided + publication trace + native temporal samples, garde les vérifications et le consentement existants, archive les seuls fichiers de diagnostic autorisés et un manifeste SHA256 avec integration-coverage.json. Limites 16 MiB/fichier, 64 MiB cumulés hors métadonnées. Une omission est explicite. Aucun fichier jeu binaire, aucune recherche récursive, aucune activation. La vérification de couverture est post-session, non un mécanisme de relance automatique ni de preuve de correction. Ne pas demander au propriétaire de lancer ce mode maintenant : couverture observatoire native seulement, pas menu/FOV/Reflex/HDR/SR effectifs.
+
+## Conditions de livraison
+1. Vérifier toutes les CI du commit épinglé ; tests hors jeu et réutilisation des archives avant lancement.
+2. Préparer les collecteurs manquants ou documenter précisément une preuve non accessible avant implémentation. Respecter les conflits de modes et rollback.
+3. Donner une commande unique, avec étapes guidées et archive unique ; les observations manquantes doivent être signalées honnêtement, pas considérées comme réussies.
+4. Après collecte, exploiter hors ligne sans nouvelles demandes de diagnostic intermédiaires ; si une preuve ne peut exister avant implémentation (effet SDK réel, menu, stabilité finale), distinguer la validation finale de la collecte. Aucune garantie de réussite universelle en une seule exécution.

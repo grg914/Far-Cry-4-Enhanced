@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import uuid
+import zipfile
 import time
 import ntpath
 import re
@@ -445,6 +446,79 @@ def guided(folder, kit, output, frames, *, ask=input, publication_trace=False, s
             result["session_summary_error"]=str(exc)
     return result
 
+def integration_archive_path(output):
+    return output.with_name(output.name+".integration.zip")
+
+def integration_coverage(result):
+    """Presence and numerical leads only; not a release or activation gate."""
+    a=result.get("analysis") or {}
+    surface=a.get("surface_probe") or {}
+    geometry=surface.get("geometry_pixel_constants") or {}
+    pair=surface.get("native_motion_pair_statistics") or {}
+    camera=a.get("camera_inventory") or {}
+    positions=a.get("position_dependencies") or {}
+    trace=a.get("pass_trace") or {}
+    color=trace.get("precompose_color_leads") or {}
+    intervals=surface.get("observation_interval_lead") or {}
+    lum=surface.get("luminance_window_lead") or {}
+    repro=a.get("reprojection_evidence") or {}
+    matrix=a.get("motion_matrix_sample") or {}
+    timings=a.get("present_intervals") or {}
+    present=trace.get("publication_present_links") or {}
+    rows={
+        "cleanup":result.get("cleanup")=="complete" and result.get("log_inventory_final") is True,
+        "parsed_report":bool(a) and not result.get("analysis_error"),
+        "native_depth_motion_pair":surface.get("native_split") is True and surface.get("state")==3,
+        "same_interval_color_pair":intervals.get("same_observed_interval") is True and surface.get("color_state")==3,
+        "geometry_ps_constants":geometry.get("state")==3 and geometry.get("matches_extent") is True,
+        "camera_samples":any(s.get("state")==3 for s in camera.get("samples",[])),
+        "position_dependencies":any(s.get("available") is True for s in positions.get("samples",[])),
+        "motion_matrix":matrix.get("state")==3 and matrix.get("command_ordinal")==((surface.get("ordinals") or [0,0])[1]),
+        "moving_camera_numeric_lead":(repro.get("incoming_branch_summary") or {}).get("camera",{}).get("nontrivial_motion_candidate") is True,
+        "full_motion_pair":pair.get("state")==3,
+        "nonzero_motion_observed":pair.get("state")==3 and pair.get("input_nonzero",0)>0,
+        "nonzero_passthrough_candidate":pair.get("nonzero_passthrough_candidate") is True,
+        "luminance_windows":lum.get("state")==3,
+        "fp16_writer_observed":any(s.get("role")=="native_fp16_writer_candidate" for s in color.get("observations",[])),
+        "fp16_writer_compose_join":any(s.get("producer_sha256")=="d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c" and s.get("compose_input_slot")==0 for s in color.get("compose_input_binding_leads",[])),
+        "publication_binding_path":bool(trace.get("publication_binding_paths")),
+        "selected_chain_present_lead":present.get("status")=="consistent_selected_chain_binding" if isinstance(present,dict) else False,
+        "instrumented_present_timing":timings.get("sample_count",0)>0,
+    }
+    return {"schema":1,"scope":"observational_capture_coverage_only",
+            "checks":rows,"missing":[k for k,v in rows.items() if not v],
+            "all_listed_observations_present":all(rows.values()),
+            "not_proven_by_this_capture":[
+                "actual_raster_jitter_and_all_geometry","scene_encoding_and_pre_exposure",
+                "pre_use_swap_chain_ownership","actual_sdk_submission",
+                "native_menu_registration_and_persistence","effective_world_viewmodel_ads_fov",
+                "sr_internal_resolution_and_selective_msaa","af_and_mip_policy",
+                "reflex_latency_and_hdr_output","release_performance_and_rollback"],
+            "final_integration_verified":False,"activation_allowed":False}
+
+def write_integration_archive(output,result):
+    """Export only named diagnostic files, not the game directory or binaries."""
+    archive=integration_archive_path(output)
+    if archive.exists() or archive.is_symlink():raise ValueError("integration ZIP already exists")
+    coverage=integration_coverage(result)
+    metadata={"schema":1,"diagnostic_only":True,"coverage":coverage,
+              "observation_mode":result.get("observation_mode"),"cleanup":result.get("cleanup"),
+              "analysis_error":result.get("analysis_error"),"files":{},"omitted":[]}
+    total=0
+    # Bounded explicit allowlist, never recurse into any directory.
+    with zipfile.ZipFile(archive,"x",compression=zipfile.ZIP_DEFLATED) as z:
+        for p in (output,summary_for(output),*trace_paths(output)):
+            if not p.exists() and not p.is_symlink():continue
+            if p.is_symlink() or not p.is_file():
+                metadata["omitted"].append({"name":p.name,"reason":"not_regular_file"});continue
+            with p.open("rb") as stream:raw=stream.read(16*1024*1024+1)
+            if len(raw)>16*1024*1024 or total+len(raw)>64*1024*1024:
+                metadata["omitted"].append({"name":p.name,"reason":"size_budget"});continue
+            total+=len(raw);z.writestr(p.name,raw)
+            metadata["files"][p.name]={"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+        z.writestr("integration-coverage.json",json.dumps(metadata,indent=2,allow_nan=False))
+    return {"archive":str(archive),"coverage":coverage,"omitted":metadata["omitted"]}
+
 def read_fps_mode(path):
     # The full config is generated by settings/; this launcher consumes only
     # the FPS opt-in. Other preferences never enable engine features here.
@@ -479,10 +553,16 @@ def main():
     p.add_argument("--fps-only",action="store_true",help="opt-in FPS without milliseconds")
     p.add_argument("--publication-trace",action="store_true",help="guided read-only observation of exact publication shaders; no profile changes")
     p.add_argument("--native-temporal-samples",action="store_true",help="with publication trace: one bounded native-size surface readback; no DLSS or game resource writes")
+    p.add_argument("--integration-bundle",action="store_true",help="guided native observation and one ZIP with coverage report; no feature activation")
     p.add_argument("--startup-identity",action="store_true",help="guided bounded creation/Present identities; no frame capture or profile changes")
     p.add_argument("--txaa-provenance",action="store_true",help="with startup identity: bounded TXAA shader call stack metadata")
     p.add_argument("--settings",type=Path,help="read fps_overlay opt-in from Enhanced.cfg; other settings are not applied")
     args=p.parse_args()
+    if args.integration_bundle:
+        if args.action!="guided" or args.startup_identity or args.manual or args.txaa_provenance:
+            p.error("--integration-bundle requires guided native observation")
+        args.publication_trace=True
+        args.native_temporal_samples=True
     if args.delay_seconds and (args.action not in ("run","guided") or args.startup_identity or args.manual):
         p.error("--delay-seconds requires run or guided frame capture without --manual")
     if args.action=="guided" and not 0<=args.delay_seconds<=60:p.error("guided delay must be 0..60 seconds")
@@ -516,7 +596,11 @@ def main():
     else:
         output=(args.report or (Path.cwd()/("fc4-report-"+uuid.uuid4().hex+".json"))).resolve()
         if args.action=="guided":
+            if args.integration_bundle and (integration_archive_path(output).exists() or integration_archive_path(output).is_symlink()):
+                raise ValueError("integration ZIP already exists")
             result=guided(folder,Path(__file__).resolve().parent,output,args.frames,publication_trace=args.publication_trace,startup_identity=args.startup_identity,txaa_provenance=args.txaa_provenance,native_temporal_samples=args.native_temporal_samples,delay=args.delay_seconds)
+            if args.integration_bundle and not result.get("cancelled"):
+                result["integration_bundle"]=write_integration_archive(output,result)
         else:
             result=launch(folder,output,args.frames,args.constants,args.manual,args.delay_seconds)
     print(json.dumps(result,indent=2))

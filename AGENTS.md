@@ -19,3 +19,5 @@ Le registre canonique de travail est [docs/project-state.json](docs/project-stat
 - Appliquer les critères propriétaire du 2026-12-04 dans docs/owner-acceptance-criteria.md : ils précisent l'ordre de travail, les états de disponibilité et les preuves obligatoires. Aucun nouveau statut fonctionnel sans effet observable en jeu.
 
 - Stratégie offline-first propriétaire : appliquer docs/offline-first-validation.md, une seule session matérielle groupée après prérequis et critères écrits; ne pas répéter campagnes closes. Vérifier licence avant toute réutilisation de code tiers.
+
+- Instruction propriétaire 2026-12-05 : une seule campagne de diagnostic groupée, kit/commande/ZIP uniques. Appliquer docs/integration-single-campaign.md ; pas de diagnostic utilisateur intermédiaire. Une observation passive ne valide pas les fonctionnalités non implantées ; validation release distincte.
