@@ -547,6 +547,25 @@ int main(){
     if(!rejectedOutputs.writes(0))return 212;
     if(rejectedOutputs.writes(0))writers.record(scene.Get(),128,72,nullptr);
     if(writers.read(scene.Get(),7,15,found))return 213;
+    // A single-sample target with only bit one enabled is not a color
+    // writer. Preserve the prior ledger and a read-only native draw.
+    writers.reset();writers.record(scene.Get(),128,72,&lead);
+    ctx->OMSetBlendState(nullptr,nullptr,2u);
+    rejectedOutputs.capture(ctx.Get(),nullptr,stencilView.Get());
+    if(!rejectedOutputs.writes(0)||rejectedOutputs.writes(0,true)||
+       rejectedOutputs.boundWriters(0x11u,true)||pass().role!=Role::nativeOverlay)return 225;
+    if(rejectedOutputs.writes(0,true))writers.record(scene.Get(),128,72,nullptr);
+    if(!writers.read(scene.Get(),7,15,found))return 226;
+    // Do not use color masking alone to certify a potentially writable
+    // depth/stencil draw. Keep the hard rejection for these states.
+    ctx->OMSetDepthStencilState(writeState.Get(),0);
+    if(pass().role!=Role::ambiguous)return 227;
+    ctx->OMSetDepthStencilState(testedState.Get(),0);
+    ctx->OMSetBlendState(nullptr,nullptr,0u);
+    rejectedOutputs.capture(ctx.Get(),nullptr,stencilView.Get());
+    if(rejectedOutputs.writes(0)||pass().role!=Role::nativeOverlay)return 228;
+    ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+    if(pass().motion.Get()!=expectedMotion.Get())return 229;
     writers.reset();
     // Both old and shared routes must use the same actual blend policy.
     auto sharedBlendDesc=blendDesc;sharedBlendDesc.IndependentBlendEnable=FALSE;

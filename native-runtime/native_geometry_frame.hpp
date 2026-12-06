@@ -283,14 +283,18 @@ struct RasterColorWriteSnapshot {
         // independently handled and must not be hidden by a failed test.
         if(pixel&&colorSlots&&boundRasterTestsRejectAll(c,boundDepth))colorSlots=0;
     }
-    bool writes(UINT slot) const noexcept {
+    // D3D11.3 section 17.17: the sample mask applies even at 1x.
+    // Only an independently known single-sample target may use bit zero
+    // alone; otherwise only an entirely zero mask proves no color writes.
+    bool writes(UINT slot,bool singleSample=false) const noexcept {
         return slot<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT&&pixel&&(colorSlots&(1u<<slot))&&
+            (singleSample?(sampleMask&1u):sampleMask)&&
             (!blend||desc.RenderTarget[desc.IndependentBlendEnable?slot:0].RenderTargetWriteMask);
     }
-    UINT boundWriters(UINT boundMask) const noexcept {
+    UINT boundWriters(UINT boundMask,bool singleSample=false) const noexcept {
         UINT n=0;
         for(UINT slot=0;slot<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;++slot)
-            if((boundMask&(1u<<slot))&&writes(slot))++n;
+            if((boundMask&(1u<<slot))&&writes(slot,singleSample))++n;
         return n;
     }
 };
@@ -379,7 +383,7 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // Depth/stencil, predication, SO and UAV guards remain independent.
     RasterColorWriteSnapshot outputs;outputs.capture(c,lookup);
     ViewportPassState result{};
-    for(UINT i=0;i<rt.size();++i)if(rt[i]&&outputs.writes(i)){
+    for(UINT i=0;i<rt.size();++i)if(rt[i]&&outputs.writes(i,true)){
         D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
         if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D)return {};
         if(i==4&&motionFormatFamily(v.Format)){

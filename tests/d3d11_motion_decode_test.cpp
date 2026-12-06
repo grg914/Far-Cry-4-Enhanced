@@ -100,6 +100,19 @@ static int checkCameraFallback(ID3D11Device* d,ID3D11DeviceContext* c,D3DFrameEx
         c->Unmap(read.Get(),0);
         if(!ok)return 40;
     }
+    // Invalid native object vectors must not propagate NaN/Inf into NGX
+    // or be mistaken for the original camera-reconstruction sentinel.
+    input[6]=0x7e00;input[7]=0x3400; // NaN, finite
+    input[8]=0xfc00;input[9]=0x3800; // -Inf, finite
+    c->UpdateSubresource(motion.Get(),0,nullptr,input,w*4,0);
+    for(const auto* contract:{&proof,&shifted}){
+        if(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),half.Get(),*contract)!=S_OK)return 41;
+        c->CopyResource(halfRead.Get(),half.Get());
+        if(FAILED(c->Map(halfRead.Get(),0,D3D11_MAP_READ,0,&map)))return 42;
+        UINT16 values[4]{};std::memcpy(values,static_cast<const unsigned char*>(map.pData)+3*4,sizeof(values));
+        c->Unmap(halfRead.Get(),0);
+        for(auto v:values)if(v!=0)return 43;
+    }
     return 0;
 }
 int main(){

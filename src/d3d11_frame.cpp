@@ -333,13 +333,15 @@ cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Ex
 [numthreads(8,8,1)] void main(uint3 id:SV_DispatchThreadID){
     if(any(id.xy>=Extent))return;
     float2 v=Incoming.Load(int3(id.xy,0));
+    // Defensive finite fallback for BOTH conventions. An invalid native
+    // vector is not the engine zero sentinel and must not trigger the
+    // camera fallback. This is not proof of dense motion validity.
+    if(!all(isfinite(v))){Output[id.xy]=0;return;}
     if(any(v!=0)){
         // Classify the original sentinel BEFORE compensation. A genuine
         // object vector may become exactly zero after removing the shift.
-        if(CorrectViewport){
-            v+=Jitter/float2(Extent);
-            if(!all(isfinite(v))||any(abs(v)>65504.0))v=0;
-        }
+        if(CorrectViewport)v+=Jitter/float2(Extent);
+        if(!all(isfinite(v))||any(abs(v)>65504.0))v=0;
         Output[id.xy]=v;return;
     }
     float z=Depth.Load(int3(id.xy,0));

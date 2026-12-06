@@ -638,12 +638,14 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     const bool shared=combinedCallbacks.viewportTrial&&publicationActivationSink;
     fc4native::RasterColorWriteSnapshot outputs;
     if(shared&&bound)outputs.capture(c,pixelColorSlots,depth.Get());
-    const UINT writers=shared?outputs.boundWriters(boundMask):bound;
+    // The ledger tracks only 1x textures, so a masked bit zero cannot
+    // replace a previous tracked writer. UAVs were handled independently.
+    const UINT writers=shared?outputs.boundWriters(boundMask,true):bound;
     UINT slot=0;
     for(auto* view:raw){
         const auto index=slot++;
         ComPtr<ID3D11RenderTargetView> rt;rt.Attach(view);if(!rt)continue;
-        if(shared&&!outputs.writes(index))continue;
+        if(shared&&!outputs.writes(index,true))continue;
         D3D11_RENDER_TARGET_VIEW_DESC desc{};rt->GetDesc(&desc);
         if(desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT){recordSceneView(rt.Get());continue;}
         const bool direct=!opaque&&kind==FC4DrawDirect&&instances==1&&desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!desc.Texture2D.MipSlice;

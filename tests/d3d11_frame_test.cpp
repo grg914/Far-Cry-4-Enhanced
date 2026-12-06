@@ -137,6 +137,18 @@ float4 ps(float4 p:SV_Position):SV_Target {
         c->Unmap(read.Get(),0);
     };
     clear();c->Draw(3,0);pixels(false);
+    // Actual 1x raster output: bit one and an entirely zero sample mask
+    // cannot overwrite color. Bit zero enables the ordinary draw again.
+    for(UINT mask:{0u,2u}){
+        clear();c->OMSetBlendState(nullptr,nullptr,mask);c->Draw(3,0);
+        c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE mapped{};
+        assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)));
+        const auto* row=reinterpret_cast<const float*>(static_cast<const unsigned char*>(mapped.pData)+4*mapped.RowPitch);
+        assert(row[33*4]==0.f&&row[33*4+1]==0.f&&row[33*4+2]==0.f&&row[33*4+3]==0.f);
+        c->Unmap(read.Get(),0);
+    }
+    c->OMSetBlendState(nullptr,nullptr,1u);clear();c->Draw(3,0);pixels(false);
+    c->OMSetBlendState(nullptr,nullptr,0xffffffffu);
     // A native witness is not a jitter submission. The explicit zero
     // mode seals only the observed depth, never allows nonzero offsets.
     fc4native::NativeGeometryFrame nativeWitness;
