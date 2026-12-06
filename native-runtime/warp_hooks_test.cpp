@@ -197,6 +197,28 @@ int main(){
     lead.ordinal=14;writers.record(scene.Get(),128,72,&lead);
     if(!writers.read(scene.Get(),7,15,found)||found.ordinal!=14)return 41;
     writers.reset();if(writers.read(scene.Get(),7,15,found))return 42;
+    // Capacity pressure must discard only the evicted witness, never
+    // recover stale or opaque evidence, or poison unrelated retained rows.
+    {
+        std::array<ComPtr<ID3D11Texture2D>,17> pressure;
+        for(auto& t:pressure)if(FAILED(device->CreateTexture2D(&colorDesc,nullptr,t.GetAddressOf())))return 230;
+        auto fresh=lead;
+        for(UINT i=0;i<pressure.size();++i){
+            fresh.ordinal=20+i;
+            writers.record(pressure[i].Get(),128,72,&fresh);
+        }
+        if(writers.read(pressure[0].Get(),7,40,found)||
+           !writers.read(pressure[1].Get(),7,40,found)||found.ordinal!=21||
+           !writers.read(pressure[16].Get(),7,40,found)||found.ordinal!=36)return 231;
+        writers.record(pressure[0].Get(),128,72,nullptr);
+        if(writers.read(pressure[0].Get(),7,40,found)||writers.read(pressure[1].Get(),7,40,found)||
+           !writers.read(pressure[16].Get(),7,40,found))return 232;
+        fresh.ordinal=41;writers.record(pressure[0].Get(),128,72,&fresh);
+        if(!writers.read(pressure[0].Get(),7,42,found)||found.ordinal!=41||
+           writers.read(pressure[0].Get(),8,42,found))return 233;
+        writers.reset();
+        if(writers.read(pressure[0].Get(),7,42,found))return 234;
+    }
     // Join the actual PS t0 view, not a descriptor-compatible substitute.
     ComPtr<ID3D11ShaderResourceView> sceneSrv,alternateSrv;
     if(FAILED(device->CreateShaderResourceView(scene.Get(),nullptr,sceneSrv.GetAddressOf()))||
@@ -575,7 +597,7 @@ int main(){
     ctx->OMSetBlendState(sharedBlend.Get(),nullptr,0xffffffffu);
     if(pass().motion.Get()!=expectedMotion.Get()||!fc4native::motionRgOverwriteState(ctx.Get(),4))return 115;
     ctx->OMSetBlendState(sharedBlend.Get(),nullptr,0u);
-    if(pass().role!=Role::ambiguous||fc4native::motionRgOverwriteState(ctx.Get(),4))return 116;
+    if(pass().role!=Role::nativeOverlay||fc4native::motionRgOverwriteState(ctx.Get(),4))return 116;
     sharedBlendDesc.RenderTarget[0].RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED;
     ComPtr<ID3D11BlendState> sharedPartial;
     if(FAILED(device->CreateBlendState(&sharedBlendDesc,sharedPartial.GetAddressOf())))return 117;

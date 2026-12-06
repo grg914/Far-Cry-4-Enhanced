@@ -528,8 +528,9 @@ inline bool sceneWriterRasterState(ID3D11DeviceContext* c,UINT w,UINT h,UINT ver
     }
     return true;
 }
-// Bounded same-interval output-binding provenance. Never evict a row and
-// silently forget an ambiguous writer. A candidate is not a full-write proof.
+// Bounded same-interval output-binding provenance. Eviction removes all
+// evidence for that identity; a later actual write can establish a new row.
+// Missing or opaque rows never qualify. A candidate is not a full-write proof.
 class NativeSceneWriterLedger {
     using Identity=Microsoft::WRL::ComPtr<IUnknown>;
     struct Row {
@@ -543,9 +544,10 @@ class NativeSceneWriterLedger {
         }
     };
     std::array<Row,16> rows_{};
+    size_t nextVictim_{};
     bool overflow_{};
 public:
-    void reset() noexcept {for(auto& row:rows_)row={};overflow_=false;}
+    void reset() noexcept {for(auto& row:rows_)row={};nextVictim_=0;overflow_=false;}
     void record(ID3D11Resource* resource,UINT w,UINT h,const FC4NativeSceneWriter* writer) noexcept {
         if(!resource||overflow_)return;
         // Reuse only a positively classified retained interface at the exact
@@ -564,7 +566,11 @@ public:
         if(usage&DXGI_USAGE_BACK_BUFFER)return;
         Row* slot=nullptr;
         for(auto& row:rows_){if(row.id.Get()==id.Get()){slot=&row;break;}if(!row.id&&!slot)slot=&row;}
-        if(!slot){overflow_=true;return;}
+        // Capacity pressure does not make unrelated retained identities
+        // ambiguous. Remove the entire victim; a later lookup of an evicted
+        // resource must fail unless a new observed write established it.
+        // Descriptor/identity observation failures remain globally sticky.
+        if(!slot){slot=&rows_[nextVictim_];nextVictim_=(nextVictim_+1)%rows_.size();}
         slot->id=id;slot->resource=resource;slot->width=w;slot->height=h;
         slot->update(writer);
     }
