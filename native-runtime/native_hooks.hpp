@@ -214,7 +214,7 @@ struct FC4NativeGeometryDraw {
     // Private built-in host only: validate the same draw without changing
     // GPU state or calling the submit callback. Caller forwards original.
     BOOL preflightOnly{};
-    // Classes 4-5 only: exact retained final GS, borrowed during synchronous
+    // Classes 4-6: exact retained final GS, borrowed during synchronous
     // callback. Older class 1-3 callers never access this appended field.
     ID3D11GeometryShader* geometry{};
     // Class 6, private viewport trial only. Borrowed canonical MRT4

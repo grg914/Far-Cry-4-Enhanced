@@ -67,9 +67,11 @@ struct Host {
             if(h.viewportPhaseKnown&&h.viewportPreflight!=preflight)return E_INVALIDARG;
             if(info->viewportMotionTarget&&h.motionTarget&&h.motionTarget.Get()!=info->viewportMotionTarget)return preflight?E_INVALIDARG:S_FALSE;
             if((info->viewportZeroVerified!=FALSE&&info->viewportZeroVerified!=TRUE)||
-               (info->viewportZeroVerified==TRUE)!=bool(info->vertex))return E_INVALIDARG;
+               (info->vertex&&info->geometry)||
+               (info->viewportZeroVerified==TRUE)!=bool(info->vertex||info->geometry))return E_INVALIDARG;
             const auto hr=fc4native::scopedViewportJitter(info->context,info->depth,h.width,h.height,expected.x,expected.y,true,submit,u,info->preflightOnly==TRUE,
-                info->viewportZeroVerified==TRUE?info->vertex:nullptr,true);
+                info->viewportZeroVerified==TRUE?info->vertex:nullptr,true,
+                info->viewportZeroVerified==TRUE?info->geometry:nullptr);
             // A private layout-only refusal still forwards the original
             // native draw. Its typed MRT4 witness is independent of
             // viewport coverage; a successful preflight draw remains

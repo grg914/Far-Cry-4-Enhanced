@@ -367,6 +367,15 @@ void project(triangle V v[3],inout TriangleStream<G> stream){
     D3D11_VIEWPORT gsMixed[]{vp,{0,0,float(w)/2,float(h),0,1}};
     c->RSSetViewports(2,gsMixed);
     assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,false,worldVs.Get())==E_INVALIDARG&&!viewportSubmitted);
+    assert(fc4native::reflectViewportIndexOutput(geometryCode->GetBufferPointer(),geometryCode->GetBufferSize())==fc4native::ViewportIndexOutput::absent);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,true,nullptr,true,projectGs.Get())==S_OK&&!viewportSubmitted);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,true,worldVs.Get(),true,projectGs.Get())==E_INVALIDARG&&!viewportSubmitted);
+    clear();assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c,false,nullptr,true,projectGs.Get())==S_OK);viewportPixels();restored();
+    UINT gsCount=2;D3D11_VIEWPORT gsAfter[2]{};c->RSGetViewports(&gsCount,gsAfter);
+    assert(gsCount==2&&std::memcmp(gsAfter,gsMixed,sizeof(gsMixed))==0);
+    c->GSSetShader(nullptr,nullptr,0);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,true,nullptr,true,projectGs.Get())==E_INVALIDARG&&!viewportSubmitted);
+    c->GSSetShader(projectGs.Get(),nullptr,0);
     c->RSSetViewports(1,&vp);
     clear();c->Draw(3,0);pixels(false);
     c->GSSetConstantBuffers(0,1,&secondRaw);assert(gsApply(projectGs.Get())==E_INVALIDARG);

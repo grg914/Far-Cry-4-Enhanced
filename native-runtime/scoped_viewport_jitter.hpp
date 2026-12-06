@@ -15,7 +15,8 @@ namespace fc4native {
 inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilView* expectedDepth,
     UINT width, UINT height, float x, float y, bool sceneVerified,
     void (*submit)(void*) noexcept, void* user, bool preflight=false,
-    ID3D11VertexShader* verifiedViewportZero=nullptr,bool separatePreflightCoverage=false) noexcept {
+    ID3D11VertexShader* verifiedViewportZero=nullptr,bool separatePreflightCoverage=false,
+    ID3D11GeometryShader* verifiedGeometryZero=nullptr) noexcept {
     using Microsoft::WRL::ComPtr;
     if(!c||!expectedDepth||!sceneVerified||!submit||!width||!height||
        width>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||height>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||
@@ -56,19 +57,25 @@ inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilVi
     if(!full(original[0]))return layoutMiss;
     bool mixed=false;
     for(UINT i=1;i<count;++i)if(!full(original[i])&&!empty(original[i]))mixed=true;
-    if(mixed){
-        if(!verifiedViewportZero)return layoutMiss;
+    if(verifiedViewportZero&&verifiedGeometryZero)return E_INVALIDARG;
+    if(mixed||verifiedGeometryZero){
+        if(!verifiedViewportZero&&!verifiedGeometryZero)return layoutMiss;
         ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11HullShader> hs;
         ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
         c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
         c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
         c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
         c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
-        if(vs.Get()!=verifiedViewportZero)return E_INVALIDARG;
-        if(hs||ds||gs)return layoutMiss;
+        if(verifiedGeometryZero){
+            if(gs.Get()!=verifiedGeometryZero)return E_INVALIDARG;
+            if(!vs||hs||ds)return layoutMiss;
+        }else{
+            if(vs.Get()!=verifiedViewportZero)return E_INVALIDARG;
+            if(hs||ds||gs)return layoutMiss;
+        }
     }
     auto shifted=original;
-    for(UINT i=0;i<(mixed?1u:count);++i)if(full(original[i])){
+    for(UINT i=0;i<((mixed||verifiedGeometryZero)?1u:count);++i)if(full(original[i])){
         shifted[i].TopLeftX=x;shifted[i].TopLeftY=y;
     }
     if(preflight)return S_OK;

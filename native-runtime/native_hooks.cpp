@@ -1427,14 +1427,11 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     }
     const bool late=geometryFrame.ready();
     if(late){
-        // Multiple ordinary color outputs cannot alias the sealed typed
-        // depth/motion inputs. During zero-shift preflight only, preserve
-        // those native inputs, but do not qualify coverage or arm jitter.
-        if(nativePreflight&&pass.lateNativeColorOnly()&&!pass.lateColorOnly()&&geometryFrame.canViewportLate(depth)){
-            geometryFrame.viewportLatePreflightRefused(depth,S_FALSE,true);
-            return false;
-        }
-        if(!pass.lateColorOnly()||!geometryFrame.canViewportLate(depth)){
+        // The number of ordinary color outputs is not a raster constraint.
+        // The shared viewport hypothesis covers depth-tested color-only
+        // passes with the same shift; depth/stencil/motion writers are still
+        // forbidden after the seal, as are unknown render roles.
+        if(!pass.lateNativeColorOnly()||!geometryFrame.canViewportLate(depth)){
             if(geometryFrame.viewportCapturedRasterMiss(depth,nativePreflight,liveDlaaRoute.liveStage()==3))return false;
             return miss();
         }
@@ -1449,7 +1446,16 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     // The host rechecks exact bound VS and absent downstream stages only
     // if mixed viewport extents require this optional per-draw proof.
     ComPtr<ID3D11VertexShader> viewportVS;c->VSGetShader(viewportVS.GetAddressOf(),nullptr,nullptr);
-    if(viewportVS&&blitVertices.lookup(viewportVS.Get()).viewportIndex==fc4native::ViewportIndexOutput::absent){
+    ComPtr<ID3D11GeometryShader> viewportGS;
+    c->GSGetShader(viewportGS.GetAddressOf(),nullptr,nullptr);
+    if(viewportGS){
+        // Only the existing exact camera GS registry guarantees stream
+        // zero and no viewport-array-index output. No guessed GS admission.
+        fc4native::CameraLayout layout{};std::array<char,65> digest{};
+        if(geometryCameraRegistry.lookup(viewportGS.Get(),layout,digest)){
+            info.geometry=viewportGS.Get();info.viewportZeroVerified=TRUE;
+        }
+    }else if(viewportVS&&blitVertices.lookup(viewportVS.Get()).viewportIndex==fc4native::ViewportIndexOutput::absent){
         info.vertex=viewportVS.Get();info.viewportZeroVerified=TRUE;
     }
     if(!geometryWarmup.armed()){

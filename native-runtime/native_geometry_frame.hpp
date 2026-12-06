@@ -790,7 +790,7 @@ public:
         ++nativeWitnesses_;return true;
     }
     // After the depth seal, only a separately classified read-only
-    // single-color draw may follow before native composition. Never
+    // ordinary color-only draw may follow before native composition. Never
     // add a depth/motion witness or reopen a completed interval.
     void closeViewport() noexcept {viewportClosed_=true;}
     bool viewportClosed() const noexcept {return viewportClosed_;}
