@@ -1012,9 +1012,62 @@ O main(float4 p:SV_Position){
         assert(exec.cancelHandoff(isolated));
     }
     assert(evaluated==23);expectReconstructedMotion=false;observedMotion.Reset();
-    setupPost();postFrame.index=12;failEval=true;
+    // A real typed FP16 SRV of typeless storage is eligible for the
+    // private COPY fallback even when the direct scene path was requested.
+    // Also bind the exact typed UNORM views of native-style typeless MRTs.
+    {
+        D3DPostFxTargets savedMs=std::move(post);
+        auto makeTypedTarget=[&](DXGI_FORMAT storage,DXGI_FORMAT view,auto& tex,auto& rtv,auto& srv){
+            D3D11_TEXTURE2D_DESC td{};td.Width=96;td.Height=54;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+            td.Format=storage;td.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+            assert(SUCCEEDED(d->CreateTexture2D(&td,nullptr,tex.GetAddressOf())));
+            D3D11_RENDER_TARGET_VIEW_DESC rd{};rd.Format=view;rd.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
+            assert(SUCCEEDED(d->CreateRenderTargetView(tex.Get(),&rd,rtv.GetAddressOf())));
+            D3D11_SHADER_RESOURCE_VIEW_DESC sd{};sd.Format=view;sd.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;sd.Texture2D.MipLevels=1;
+            assert(SUCCEEDED(d->CreateShaderResourceView(tex.Get(),&sd,srv.GetAddressOf())));
+        };
+        makeTypedTarget(DXGI_FORMAT_B8G8R8A8_TYPELESS,DXGI_FORMAT_B8G8R8A8_UNORM,post.color,post.colorRtv,post.colorSrv);
+        makeTypedTarget(DXGI_FORMAT_R8_TYPELESS,DXGI_FORMAT_R8_UNORM,post.luminance,post.luminanceRtv,post.luminanceSrv);
+        D3D11_TEXTURE2D_DESC td{};inputTargets.color->GetDesc(&td);td.Format=DXGI_FORMAT_R16G16B16A16_TYPELESS;
+        ComPtr<ID3D11Texture2D> scene;assert(SUCCEEDED(d->CreateTexture2D(&td,nullptr,scene.GetAddressOf())));
+        c->CopyResource(scene.Get(),inputTargets.color.Get());
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd{};sd.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;sd.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;sd.Texture2D.MipLevels=1;
+        ComPtr<ID3D11ShaderResourceView> sceneSrv;assert(SUCCEEDED(d->CreateShaderResourceView(scene.Get(),&sd,sceneSrv.GetAddressOf())));
+        sd.Format=DXGI_FORMAT_R16G16B16A16_UINT;
+        ComPtr<ID3D11ShaderResourceView> wrongSrv;assert(SUCCEEDED(d->CreateShaderResourceView(scene.Get(),&sd,wrongSrv.GetAddressOf())));
+        auto typedRoute=postRoute;typedRoute.preserveNativeMsaaVerified=false;
+        advance(12);c->ClearState();
+        assert(exec.captureDuniaDepthMotion(isolated,12,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true)==S_OK);
+        setupPost();auto* bound=wrongSrv.Get();c->PSSetShaderResources(0,1,&bound);
+        assert(exec.preflightSplitPostFx(isolated,12,wrongSrv.Get(),inputTargets.output.Get(),typedRoute).outcome==Outcome::invalid_resources);
+        bound=sceneSrv.Get();c->PSSetShaderResources(0,1,&bound);
+        assert(exec.preflightSplitPostFx(isolated,12,sceneSrv.Get(),inputTargets.output.Get(),typedRoute).outcome==Outcome::ready);
+        expected[0]=cached.color.Get();expected[1]=inputTargets.output.Get();expected[2]=cached.depth.Get();expected[3]=cached.motion.Get();
+        assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,sceneSrv.Get(),isolatedRaw,convention,camera,isolatedEvidence,postPs.Get(),true,nullptr,true).outcome==Outcome::ready&&evaluated==24);
+        // No typeless source reaches the SDK; the existing mock verifies
+        // the private typed texture identity. Publication substitutes t0 only.
+        assert(exec.publishPostFx(isolated,12,typedRoute,true,true).outcome==Outcome::rendered&&evaluated==24);
+        ComPtr<ID3D11ShaderResourceView> restored;c->PSGetShaderResources(0,1,restored.GetAddressOf());
+        assert(restored.Get()==sceneSrv.Get());
+        c->OMSetRenderTargets(0,nullptr,nullptr);
+        // Read through typed staging allocations, not typeless descriptors.
+        for(UINT i=0;i<2;++i){
+            auto* tex=i?post.luminance.Get():post.color.Get();
+            D3D11_TEXTURE2D_DESC rd{};tex->GetDesc(&rd);rd.Format=i?DXGI_FORMAT_R8_UNORM:DXGI_FORMAT_B8G8R8A8_UNORM;
+            rd.Usage=D3D11_USAGE_STAGING;rd.BindFlags=0;rd.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            ComPtr<ID3D11Texture2D> read;assert(SUCCEEDED(d->CreateTexture2D(&rd,nullptr,read.GetAddressOf())));
+            c->CopyResource(read.Get(),tex);D3D11_MAPPED_SUBRESOURCE mapped{};
+            assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)));
+            const auto* pixel=static_cast<const unsigned char*>(mapped.pData);
+            if(i)assert(std::abs(int(pixel[0])-64)<=1);
+            else assert(pixel[0]==0&&pixel[1]==0&&std::abs(int(pixel[2])-128)<=1&&pixel[3]==255);
+            c->Unmap(read.Get(),0);
+        }
+        c->ClearState();post=std::move(savedMs);
+    }
+    setupPost();postFrame.index=13;failEval=true;
     expected[0]=postFrame.color;expected[1]=postFrame.output;expected[2]=postFrame.depth;expected[3]=postFrame.motion;
-    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==24);
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==25);
     checkPost(0,0);failEval=false;c->ClearState();
 
     post=std::move(single);

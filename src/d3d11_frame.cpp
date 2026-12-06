@@ -11,7 +11,7 @@ bool sameObject(IUnknown* a,IUnknown* b) noexcept {
     ComPtr<IUnknown> x,y;
     return a&&b&&SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(x.GetAddressOf())))&&SUCCEEDED(b->QueryInterface(IID_PPV_ARGS(y.GetAddressOf())))&&x.Get()==y.Get();
 }
-enum class Role { color,output,depth,motion,exposure,destination };
+enum class Role { color,output,depth,motion,exposure,destination,postFxSource };
 bool describe(ID3D11Texture2D* texture,ID3D11Device* device,Role role,TextureInfo& out) noexcept {
     if(!texture||!describeTexture(texture,out))return false;
     ComPtr<ID3D11Device> owner;texture->GetDevice(owner.GetAddressOf());
@@ -19,6 +19,12 @@ bool describe(ID3D11Texture2D* texture,ID3D11Device* device,Role role,TextureInf
     if(!sameObject(owner.Get(),device)||d.ArraySize!=1||d.MipLevels!=1||d.SampleDesc.Count!=1||
        d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags||d.MiscFlags)return false;
     if(role==Role::destination)return d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&d.SampleDesc.Quality==0;
+    // A post-FX source is interpreted by its exact typed FP16 SRV. The
+    // snapshot path copies typeless storage into private typed storage;
+    // neither the SDK input nor a generic destination is relaxed.
+    if(role==Role::postFxSource)return (d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT||
+        d.Format==DXGI_FORMAT_R16G16B16A16_TYPELESS)&&d.SampleDesc.Quality==0&&
+        (d.BindFlags&D3D11_BIND_SHADER_RESOURCE);
     if(role==Role::output)return d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&
         (d.BindFlags&D3D11_BIND_UNORDERED_ACCESS)&&(d.BindFlags&D3D11_BIND_SHADER_RESOURCE);
     if(!(d.BindFlags&D3D11_BIND_SHADER_RESOURCE))return false;
@@ -726,7 +732,7 @@ Reply D3DFrameExecutor::stageDuniaPostFx(FrameSession& session,D3DFrame f,const 
     ComPtr<ID3D11Resource> source;views.color->GetResource(source.GetAddressOf());
     ComPtr<ID3D11Texture2D> scene;TextureInfo sceneInfo,output;
     if(!sameObject(owner.Get(),device_.Get())||!source||FAILED(source.As(&scene))||
-       !describe(scene.Get(),device_.Get(),Role::destination,sceneInfo)||
+       !describe(scene.Get(),device_.Get(),Role::postFxSource,sceneInfo)||
        !describe(f.output,device_.Get(),Role::output,output)||sameObject(scene.Get(),f.output)||
        sceneInfo.desc.Width!=evidence.renderWidth||sceneInfo.desc.Height!=evidence.renderHeight)
         return reject(Outcome::invalid_resources,"postfx stage geometry or identity");
@@ -791,7 +797,7 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
     TextureInfo sceneInfo;
     if(!sameObject(shaderDevice.Get(),device_.Get())||
        !snapshotSource(color,device_.Get(),inputs_.width,inputs_.height,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_TYPELESS,scene)||
-       !describe(scene.Get(),device_.Get(),Role::destination,sceneInfo))
+       !describe(scene.Get(),device_.Get(),Role::postFxSource,sceneInfo))
         return reject(Outcome::invalid_resources,"split snapshot geometry");
     // Direct input is explicit, limited to the exact currently bound scene
     // and producer at synchronous same-context evaluation. No typeless or
@@ -882,7 +888,7 @@ Reply D3DFrameExecutor::validatePostFx(FrameSession& session,const D3DFrame& f,c
        route.startVertex>UINT(-1)-route.vertexCount)
         return reject(Outcome::invalid_resources,"postfx route");
     TextureInfo input,output;
-    if(!describe(f.color,device_.Get(),Role::destination,input)||
+    if(!describe(f.color,device_.Get(),Role::postFxSource,input)||
        !describe(f.output,device_.Get(),Role::output,output)||sameObject(f.color,f.output))
         return reject(Outcome::invalid_resources,"postfx FP16 resources");
     auto fp16View=[&](ID3D11ShaderResourceView* view,ID3D11Texture2D* expected){
@@ -912,9 +918,15 @@ Reply D3DFrameExecutor::validatePostFx(FrameSession& session,const D3DFrame& f,c
         ComPtr<ID3D11Device> owner;texture->GetDevice(owner.GetAddressOf());
         D3D11_TEXTURE2D_DESC td{};texture->GetDesc(&td);
         D3D11_RENDER_TARGET_VIEW_DESC vd{};v->GetDesc(&vd);
+        // The native single-sample publication gate already admits these
+        // exact typeless families with typed UNORM views. Keep the legacy
+        // preserved-MSAA allocation contract unchanged.
+        const bool compatibleBase=td.Format==format||(samples==1&&
+            ((format==DXGI_FORMAT_B8G8R8A8_UNORM&&td.Format==DXGI_FORMAT_B8G8R8A8_TYPELESS)||
+             (format==DXGI_FORMAT_R8_UNORM&&td.Format==DXGI_FORMAT_R8_TYPELESS)));
         return sameObject(owner.Get(),device_.Get())&&sameObject(resource.Get(),texture)&&
             td.Width==output.desc.Width&&td.Height==output.desc.Height&&td.MipLevels==1&&td.ArraySize==1&&
-            td.SampleDesc.Count==samples&&td.SampleDesc.Quality==quality&&td.Format==format&&td.Usage==D3D11_USAGE_DEFAULT&&
+            td.SampleDesc.Count==samples&&td.SampleDesc.Quality==quality&&compatibleBase&&td.Usage==D3D11_USAGE_DEFAULT&&
             !td.CPUAccessFlags&&!td.MiscFlags&&vd.Format==format&&
             (samples==2?vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS:
                 vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&vd.Texture2D.MipSlice==0);
