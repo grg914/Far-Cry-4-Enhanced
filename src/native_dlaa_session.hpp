@@ -19,6 +19,14 @@ struct NativeDlaaEvidence {
     uint32_t experimentalAssumptions{};
     bool isolatedEvaluationOnly{}; // private zero-jitter input, never publish
 };
+// Only a zero-shift private evaluation may proceed without publication proof.
+// A discarded output with failed publication preflight is never a warmup witness.
+constexpr bool nativeDlaaEvaluationAllowed(bool isolated,bool publicationReady) noexcept {
+    return isolated||publicationReady;
+}
+constexpr HRESULT nativeDlaaIsolatedResult(bool publicationReady) noexcept {
+    return publicationReady?FC4_NATIVE_EVALUATED:S_FALSE;
+}
 using NativeDlaaProvider=HRESULT (WINAPI*)(void*,ID3D11DeviceContext*,UINT,NativeDlaaEvidence*) noexcept;
 using NativeDlaaInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink) noexcept;
 using NativeDlaaCombinedInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink,const FC4NativeCombinedGeometry*) noexcept;

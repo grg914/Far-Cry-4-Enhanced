@@ -144,7 +144,8 @@ public:
         return liveEnabled()&&liveIncoming_&&livePending_&&step_==3&&identity&&motion_.identity.Get()==identity;
     }
     // True only if callback submitted the exact original compose draw.
-    bool liveDraw(ID3D11DeviceContext*,std::string_view,UINT64,UINT vertices,UINT start) noexcept;
+    // Optional status retains the callback HRESULT, or E_UNEXPECTED if never reached.
+    bool liveDraw(ID3D11DeviceContext*,std::string_view,UINT64,UINT vertices,UINT start,HRESULT* composeStatus=nullptr) noexcept;
     // Private combined host only: a completed compose may still lose its
     // selected Present. Consume its acknowledgement at most once.
     void confirmLivePublication(bool presented) noexcept;

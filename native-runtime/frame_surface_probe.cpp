@@ -154,7 +154,8 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     c->CopyResource(liveCameraStaging_.Get(),cb.Get());
     liveCameraDepth_=source.identity;liveCameraFirst_=first;liveCameraOrdinal_=ordinal;
 }
-bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT vertices,UINT start) noexcept {
+bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT vertices,UINT start,HRESULT* composeStatus) noexcept {
+    if(composeStatus)*composeStatus=E_UNEXPECTED;
     if(!liveEnabled()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!wantsPixel())return false;
     if(step_!=3){
         if(vertices==4&&!start)pixel(c,sha,ordinal);
@@ -210,6 +211,7 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
         }
     }
     const auto outcome=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get());
+    if(composeStatus)*composeStatus=outcome;
     const bool submitted=outcome==S_OK;
     if(outcome==FC4_NATIVE_EVALUATED)liveEvaluated_=true; // never suppress original compose
     if(submitted){livePending_=false;livePublishedAwaiting_=true;}

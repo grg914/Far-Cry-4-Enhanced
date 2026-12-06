@@ -210,19 +210,20 @@ int run(){
         c->PSSetShaderResources(0,1,&in);
         const bool suppressed=live.liveDraw(c.Get(),P::copyShader,base+2,4,0);c->ClearState();return !suppressed;
     };
+    HRESULT composeStatus=S_OK;
     auto late=[&](UINT64 ordinal,bool both){
         c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
         ID3D11RenderTargetView* pair[]{sdr.rtv.Get(),luma.rtv.Get()};
         c->OMSetRenderTargets(both?2u:1u,pair,nullptr);
-        const bool submitted=live.liveDraw(c.Get(),P::composeShader,ordinal,4,0);c->ClearState();return submitted;
+        const bool submitted=live.liveDraw(c.Get(),P::composeShader,ordinal,4,0,&composeStatus);c->ClearState();return submitted;
     };
     if(!early(2000)||x.capture!=1||x.compose||!x.valid)return 32;
     live.boundary();if(x.cancel!=1||late(2010,true))return 33;
-    if(!early(3000)||late(3010,false)||x.cancel!=2||x.compose)return 34;
+    if(!early(3000)||late(3010,false)||composeStatus!=E_UNEXPECTED||x.cancel!=2||x.compose)return 34;
     live.boundary();x.accept=false;
-    if(!early(4000)||late(4010,true)||x.compose!=1||x.cancel!=3)return 35;
+    if(!early(4000)||late(4010,true)||composeStatus!=E_FAIL||x.compose!=1||x.cancel!=3)return 35;
     live.boundary();x.accept=true;
-    if(!early(5000)||!late(5010,true)||late(5011,true)||x.capture!=4||x.compose!=2||x.cancel!=3||!x.valid)return 36;
+    if(!early(5000)||!late(5010,true)||composeStatus!=S_OK||late(5011,true)||composeStatus!=E_UNEXPECTED||x.capture!=4||x.compose!=2||x.cancel!=3||!x.valid)return 36;
     live.boundary();if(x.cancel!=3)return 37;
     LiveCheck y;y.depth=x.depth;y.motion=x.motion;y.color=x.color;y.sdr=x.sdr;y.luma=x.luma;
     FC4NativeDlaaCallbacks cbMatrix{&y,LiveCheck::early,LiveCheck::late,LiveCheck::clear};

@@ -2,8 +2,10 @@
 #ifdef _WIN32
 #include <cmath>
 #include <cstring>
+#include "../native-runtime/startup_trace.hpp"
 namespace fc4 {
 namespace {
+fc4native::StartupTrace composeTrace;
 bool same(IUnknown* a,IUnknown* b) noexcept {
     ComPtr<IUnknown> x,y;
     return a&&b&&SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(x.GetAddressOf())))&&
@@ -73,9 +75,14 @@ struct NativeDlaaSession::Binding {
         ID3D11ShaderResourceView* scene,ID3D11RenderTargetView* color,ID3D11RenderTargetView* luma) noexcept {
         auto* b=static_cast<Binding*>(u);
         if(!b||!b->owns())return E_INVALIDARG;
+        auto note=[&](unsigned id,const char* label,HRESULT value=S_OK) noexcept {
+            if(b->viewportTrial||b->unjitteredEvaluationOnly)composeTrace.event(L".ngx-compose.log",id,label,value);
+        };
         auto reject=[&](HRESULT hr){b->cancelPending();return hr;};
+        auto refuse=[&](unsigned id,const char* label,HRESULT hr=E_INVALIDARG){note(id,label,hr);return reject(hr);};
+        note(0,"compose_callback_enter");
         if(!b->executor.matches(ctx)||!interval||b->pending!=interval||b->last!=interval||
-           b->matrixInterval!=interval||b->cameraInterval!=interval||!scene||!color||!luma)return reject(E_INVALIDARG);
+           b->matrixInterval!=interval||b->cameraInterval!=interval||!scene||!color||!luma)return refuse(1,"compose_callback_ownership");
         try{
             const UINT index=b->frameBase+static_cast<UINT>(interval);
             NativeDlaaEvidence e{};
@@ -92,28 +99,28 @@ struct NativeDlaaSession::Binding {
                e.frame.outputWidth!=b->width||e.frame.outputHeight!=b->height||
                (!b->geometryFrame&&(e.convention.storage!=MatrixStorage::columnMajor||
                    e.convention.jitterUnits!=JitterUnits::verifiedRaster||
-                   !e.frame.rasterProjectionVerified||!e.frame.jitterAppliedVerified)))return reject(E_INVALIDARG);
+                   !e.frame.rasterProjectionVerified||!e.frame.jitterAppliedVerified)))return refuse(2,"compose_provider_contract");
             DuniaTemporalRaw temporal{};temporal.currentToPrev=b->matrixWords;
             CameraTransforms camera{};
             const auto verifiedRaster=e.frame.rasterProjection;
             const auto verifiedRasterFrame=e.frame.rasterProjectionFrame;
             if(b->geometryFrame&&((e.frame.cameraFrame&&e.frame.cameraFrame!=index)||
                (e.frame.depthInverted!=sl::Boolean::eInvalid&&e.frame.depthInverted!=sl::Boolean::eTrue)))
-                return reject(E_INVALIDARG);
-            if(!deriveDuniaNativeCamera(b->cameraWords,camera,e.frame,temporal))return reject(E_INVALIDARG);
+                return refuse(3,"compose_camera_frame");
+            if(!deriveDuniaNativeCamera(b->cameraWords,camera,e.frame,temporal))return refuse(4,"compose_camera_decode");
             if(b->viewportTrial||b->unjitteredEvaluationOnly){
                 // Require the original camera and previous projection to
                 // be centered, with native pixel offsets zero. Reuse the
                 // existing numeric contract only; no buffer is uploaded.
                 std::array<float,232> centered{};
-                if(!prepareDuniaRasterJitter(b->cameraWords,b->width,b->height,{0,0},centered))return reject(E_INVALIDARG);
-                if((b->viewportTrial&&!e.isolatedEvaluationOnly)!=(e.incomingMotion.objectConvention==DuniaObjectMotionConvention::currentViewportShifted))return reject(E_INVALIDARG);
+                if(!prepareDuniaRasterJitter(b->cameraWords,b->width,b->height,{0,0},centered))return refuse(5,"compose_native_center");
+                if((b->viewportTrial&&!e.isolatedEvaluationOnly)!=(e.incomingMotion.objectConvention==DuniaObjectMotionConvention::currentViewportShifted))return refuse(6,"compose_object_convention");
             }
             if(b->incomingMotion){
                 // The original geometry CB is not mutated by the scoped
                 // scratch path. Use independently attested actual raster.
                 sl::float2 offset{};
-                if(!e.incomingMotion.objectMotionVerified||!e.incomingMotion.denseValid)return reject(E_INVALIDARG);
+                if(!e.incomingMotion.objectMotionVerified||!e.incomingMotion.denseValid)return refuse(7,"compose_motion_evidence");
                 if(b->geometryFrame){
                     // The combined route seals exact main-depth identity and
                     // the per-draw policy attests actual application. Use that
@@ -123,12 +130,12 @@ struct NativeDlaaSession::Binding {
                     if(b->geometryFrame(ctx,interval,applied)!=S_OK||!std::isfinite(applied[0])||!std::isfinite(applied[1])||
                        (e.isolatedEvaluationOnly&&(applied[0]!=0.f||applied[1]!=0.f))||
                        !applyProjectionJitter(camera.viewToClip,b->width,b->height,{applied[0],applied[1]},e.frame.rasterProjection))
-                        return reject(E_INVALIDARG);
+                        return refuse(8,"compose_raster_projection");
                     e.frame.rasterProjectionFrame=index;
                     e.frame.rasterProjectionVerified=e.frame.jitterAppliedVerified=true;
                     if(!confirmDuniaNativeConvention(temporal,camera,e.frame,e.convention)||
                        !completeDuniaReconstructedMotionContract(e.frame,e.convention,
-                           e.incomingMotion.objectMotionVerified,e.incomingMotion.denseValid))return reject(E_INVALIDARG);
+                           e.incomingMotion.objectMotionVerified,e.incomingMotion.denseValid))return refuse(9,"compose_temporal_convention");
                 }else{
                     if(verifiedRasterFrame!=index||
                        !measureProjectionJitter(camera.viewToClip,verifiedRaster,b->width,b->height,offset))return reject(E_INVALIDARG);
@@ -143,13 +150,25 @@ struct NativeDlaaSession::Binding {
             }else if(b->session->historyResetRequired())e.frame.reset=sl::Boolean::eTrue;
             ComPtr<ID3D11PixelShader> producer;ctx->PSGetShader(producer.GetAddressOf(),nullptr,nullptr);
             ComPtr<ID3D11VertexShader> vs;
-            if(!producer||b->vertex(ctx,vs.GetAddressOf())!=S_OK||!vs)return reject(E_INVALIDARG);
+            if(!producer)return refuse(10,"compose_producer_missing");
+            const bool vertexReady=b->vertex(ctx,vs.GetAddressOf())==S_OK&&vs;
+            if(!vertexReady)note(11,"compose_publication_vertex",E_INVALIDARG);
             D3DPostFxTargets targets;targets.colorRtv=color;targets.luminanceRtv=luma;
             ComPtr<ID3D11Resource> cr,lr;color->GetResource(cr.GetAddressOf());luma->GetResource(lr.GetAddressOf());
-            if(!cr||!lr||FAILED(cr.As(&targets.color))||FAILED(lr.As(&targets.luminance)))return reject(E_INVALIDARG);
+            const bool targetsReady=cr&&lr&&SUCCEEDED(cr.As(&targets.color))&&SUCCEEDED(lr.As(&targets.luminance));
+            if(!targetsReady)note(12,"compose_publication_targets",E_INVALIDARG);
             D3DPostFxRoute route{producer.Get(),b->reconstructed.Get(),&targets,4,0,true,true,true,true,vs.Get(),true,false};
-            const auto check=b->executor.preflightSplitPostFx(*b->session,index,scene,b->output.Get(),route);
-            if(check.outcome!=Outcome::ready||!b->session->setFrameDelta(index,e.frameDeltaMs))return reject(E_INVALIDARG);
+            bool publicationReady=false;
+            if(vertexReady&&targetsReady){
+                const auto check=b->executor.preflightSplitPostFx(*b->session,index,scene,b->output.Get(),route);
+                publicationReady=check.outcome==Outcome::ready;
+                if(!publicationReady)note(13,check.stage?check.stage:"compose_publication_preflight",static_cast<HRESULT>(check.outcome));
+            }
+            // An isolated zero-shift evaluation does not write the native MRTs.
+            // Keep every input/temporal/SDK gate, but don't require publication
+            // readiness merely to evaluate. Never arm from such an evaluation.
+            if(!nativeDlaaEvaluationAllowed(e.isolatedEvaluationOnly,publicationReady))return refuse(14,"compose_publication_required");
+            if(!b->session->setFrameDelta(index,e.frameDeltaMs))return refuse(15,"compose_delta_rejected");
             D3DFrame frame{};frame.output=b->output.Get();frame.index=index;
             frame.semanticsVerified=frame.safeBoundary=frame.resolutionSeparated=frame.hudSeparate=true;
             frame.hdr=frame.autoExposure=true;frame.preExposure=preExposure;
@@ -158,21 +177,22 @@ struct NativeDlaaSession::Binding {
             // on the same owner/context; earlier depth/motion stay isolated.
             const auto stage=b->executor.stageDuniaSplitPostFx(*b->session,frame,scene,temporal,e.convention,camera,e.frame,producer.Get(),true,b->incomingMotion?&e.incomingMotion:nullptr,
                 b->geometryFrame&&acceptsArchivedNativeTrial(e.experimentalAssumptions));
-            if(stage.outcome!=Outcome::ready)return reject(E_FAIL);
+            if(stage.outcome!=Outcome::ready)return refuse(16,stage.stage?stage.stage:"compose_evaluation_stage",E_FAIL);
             // Bring-up is an isolated NGX evaluation, never an image
             // replacement. The original native compose runs once; discard
             // the private output/history. The explicit result acknowledges
             // evaluation without suppressing native composition.
             if(e.isolatedEvaluationOnly){
                 OutputDebugStringA("FC4 native unjittered evaluation succeeded; original composition retained");
-                return reject(FC4_NATIVE_EVALUATED);
+                note(17,publicationReady?"compose_isolated_and_publication_ready":"compose_isolated_publication_blocked",publicationReady?S_OK:S_FALSE);
+                return reject(nativeDlaaIsolatedResult(publicationReady));
             }
             const auto result=b->executor.publishPostFx(*b->session,index,route,true,true);
-            if(result.outcome!=Outcome::rendered)return reject(E_FAIL);
+            if(result.outcome!=Outcome::rendered)return refuse(18,result.stage?result.stage:"compose_publish_failed",E_FAIL);
             b->lastPublishedCamera=camera;
             b->pending=b->matrixInterval=b->cameraInterval=0;b->published=interval;
             return S_OK;
-        }catch(...){return reject(E_FAIL);}
+        }catch(...){return refuse(19,"compose_exception",E_FAIL);}
     }
 };
 NativeDlaaSession::NativeDlaaSession()=default;

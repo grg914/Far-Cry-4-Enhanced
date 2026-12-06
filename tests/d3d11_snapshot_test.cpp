@@ -85,6 +85,11 @@ void routeTest(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11UnorderedAccessView*
 }
 }
 int main(){
+    static_assert(nativeDlaaEvaluationAllowed(true,false));
+    static_assert(!nativeDlaaEvaluationAllowed(false,false));
+    static_assert(nativeDlaaEvaluationAllowed(false,true));
+    static_assert(nativeDlaaIsolatedResult(false)==S_FALSE);
+    static_assert(nativeDlaaIsolatedResult(true)==FC4_NATIVE_EVALUATED);
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())));
     constexpr UINT64 rgba=0x4000450038003400ull;constexpr UINT motion=0x3800b400,depth=0x3dcccccd;
