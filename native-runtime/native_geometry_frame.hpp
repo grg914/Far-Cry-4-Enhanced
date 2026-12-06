@@ -373,16 +373,16 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
         ViewportPassState noOutput{};noOutput.role=ViewportPassRole::nativeOverlay;
         return noOutput; // preserve original draw, including query effects
     }
-    // A bound attachment is not necessarily writable. In particular a
-    // masked MRT4 must not be mistaken for a motion producer. Preserve the
-    // conservative format/extent checks for every actually bound target.
+    // A bound attachment is not necessarily writable. Only actual possible
+    // color writers need the format/extent contract; masked or undeclared
+    // outputs cannot affect the raster color or the typed motion input.
+    // Depth/stencil, predication, SO and UAV guards remain independent.
     RasterColorWriteSnapshot outputs;outputs.capture(c,lookup);
     ViewportPassState result{};
-    for(UINT i=0;i<rt.size();++i)if(rt[i]){
+    for(UINT i=0;i<rt.size();++i)if(rt[i]&&outputs.writes(i)){
         D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
         if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D)return {};
-        const bool writes=outputs.writes(i);
-        if(i==4&&writes&&motionFormatFamily(v.Format)){
+        if(i==4&&motionFormatFamily(v.Format)){
             if(v.Texture2D.MipSlice)return {};
             // The motion resource predicate already includes every full()
             // extent/sample check. Reuse the current view and blend snapshots.
@@ -394,9 +394,9 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
             // attachment, not a witness for the audited motion texture.
             // Other RG16 writers cannot qualify as late native overlays.
             if(!full(rt[i].Get(),v.Texture2D.MipSlice,false))return {};
-            if(writes&&motionFormatFamily(v.Format))result.otherMotionFamily=true;
+            if(motionFormatFamily(v.Format))result.otherMotionFamily=true;
         }
-        if(writes)++result.colorCount;
+        ++result.colorCount;
     }
     result.depthWrites=ds.DepthEnable&&ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO&&!(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH);
     result.stencilWrites=stencilMayWrite(ds,dv.Flags);
@@ -468,10 +468,21 @@ inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* 
 }
 // Archived descriptor-only color lead, not established shader semantics.
 inline constexpr std::string_view archivedFp16Writer="d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c";
+// The archived digest is a descriptor-only lead, not a proven producer.
+// For the explicit private viewport hypothesis, accept a positively tracked
+// actual writer with the same strict fullscreen/overwrite state predicate.
+// This is structural provenance only, not a radiometric or coverage proof.
+inline bool structuralSceneWriterCandidate(const FC4NativeSceneWriter& writer) noexcept {
+    if(!writer.interval||!writer.ordinal||writer.depthBound||writer.instances!=1||
+       (writer.vertices!=3&&writer.vertices!=4)||!writer.fullscreenStateCandidate||writer.pixelSha256[64])return false;
+    for(unsigned i=0;i<64;++i){
+        const char c=writer.pixelSha256[i];
+        if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;
+    }
+    return true;
+}
 inline bool archivedSceneWriterCandidate(const FC4NativeSceneWriter& writer) noexcept {
-    return writer.interval&&writer.ordinal&&!writer.depthBound&&writer.instances==1&&
-        (writer.vertices==3||writer.vertices==4)&&writer.fullscreenStateCandidate&&
-        !writer.pixelSha256[64]&&std::string_view(writer.pixelSha256,64)==archivedFp16Writer;
+    return structuralSceneWriterCandidate(writer)&&std::string_view(writer.pixelSha256,64)==archivedFp16Writer;
 }
 // Restrict to a direct triangle/strip candidate with an ordinary full
 // viewport and overwrite state. Does not establish actual vertex positions,

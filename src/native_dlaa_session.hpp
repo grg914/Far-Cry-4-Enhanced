@@ -18,7 +18,15 @@ struct NativeDlaaEvidence {
     // The corresponding evidence flags then represent assumptions, not proof.
     uint32_t experimentalAssumptions{};
     bool isolatedEvaluationOnly{}; // private zero-jitter input, never publish
+    // Private copied-input evaluation only: exact compose t0 was found, but
+    // its same-interval producer provenance did not qualify. Never arm.
+    bool privateSceneWriterUnverified{};
 };
+// A missing writer witness is permissible only for the explicit private
+// zero-shift evaluation. Never promote that exception to publication.
+constexpr bool nativeDlaaSceneWriterAllowed(bool isolated,bool privateTrial,bool writerReady) noexcept {
+    return writerReady||(isolated&&privateTrial);
+}
 // Only a zero-shift private evaluation may proceed without publication proof.
 // A discarded output with failed publication preflight is never a warmup witness.
 constexpr bool nativeDlaaEvaluationAllowed(bool isolated,bool publicationReady) noexcept {

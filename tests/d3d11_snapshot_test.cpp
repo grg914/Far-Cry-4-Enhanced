@@ -85,6 +85,10 @@ void routeTest(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11UnorderedAccessView*
 }
 }
 int main(){
+    static_assert(nativeDlaaSceneWriterAllowed(true,true,false));
+    static_assert(!nativeDlaaSceneWriterAllowed(true,false,false));
+    static_assert(!nativeDlaaSceneWriterAllowed(false,true,false));
+    static_assert(nativeDlaaSceneWriterAllowed(false,false,true));
     static_assert(nativeDlaaEvaluationAllowed(true,false));
     static_assert(!nativeDlaaEvaluationAllowed(false,false));
     static_assert(nativeDlaaEvaluationAllowed(false,true));

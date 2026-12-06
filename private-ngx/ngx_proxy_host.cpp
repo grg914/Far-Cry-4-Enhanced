@@ -134,9 +134,20 @@ struct Host {
         // scene to its observed last writer. This is only structural
         // provenance; the external provider still attests linear encoding,
         // pre-exposure, full overwrite and semantic correctness.
+        const bool isolated=host.trialAssumptions&&(host.unjitteredEvaluationOnly||
+            (host.viewportTrial&&host.viewportPhaseKnown&&host.viewportPreflight));
+        const bool privateViewport=host.viewportTrial&&!host.admit&&acceptsArchivedNativeTrial(host.trialAssumptions);
+        auto writerCandidate=[&](const FC4NativeSceneWriter& w) noexcept {
+            return w.interval==interval&&(privateViewport?fc4native::structuralSceneWriterCandidate(w):
+                fc4native::archivedSceneWriterCandidate(w));
+        };
         FC4NativeSceneWriter writer{};
-        if(!host.admit&&(FC4ReadNativeSceneWriter(c,&writer)!=S_OK||
-           writer.interval!=interval||!fc4native::archivedSceneWriterCandidate(writer)))return refuse(22,"compose_scene_writer");
+        const bool writerReady=host.admit||(FC4ReadNativeSceneWriter(c,&writer)==S_OK&&writerCandidate(writer));
+        if(!writerReady){
+            if(!nativeDlaaSceneWriterAllowed(isolated,acceptsArchivedNativeTrial(host.trialAssumptions),false))
+                return refuse(22,"compose_scene_writer");
+            hostTrace.event(L".ngx-host.log",22,"compose_scene_writer_isolated_only",S_FALSE);
+        }
         if(host.trialAssumptions){
             if(!acceptsArchivedNativeTrial(host.trialAssumptions)||host.trialSealedInterval!=interval)return refuse(23,"compose_sealed_interval");
             // Explicit hypotheses, NOT observed semantic evidence. This
@@ -150,7 +161,8 @@ struct Host {
             e->routeVerified=e->geometryVerified=e->sameColorEncoding=e->auxiliaryInputsVerified=true;
             e->frame.sceneVerified=e->frame.cameraVerified=e->frame.depthVerified=e->frame.sameFrameVerified=true;
             e->incomingMotion.objectMotionVerified=e->incomingMotion.denseValid=true;
-            e->isolatedEvaluationOnly=host.unjitteredEvaluationOnly||(host.viewportTrial&&host.viewportPreflight);
+            e->isolatedEvaluationOnly=isolated;
+            e->privateSceneWriterUnverified=!writerReady;
             if(host.viewportTrial&&!e->isolatedEvaluationOnly){
                 // Explicit private hypotheses about the entire raw motion
                 // surface, not per-shader or measured semantic proof.
@@ -162,10 +174,15 @@ struct Host {
             const auto hr=host.evidence(host.user,c,index,e);
             if(hr!=S_OK||e->experimentalAssumptions)return hr==S_OK?E_INVALIDARG:hr;
         }
-        if(!host.admit){
+        if(!host.admit&&writerReady){
             FC4NativeSceneWriter after{};
-            if(FC4ReadNativeSceneWriter(c,&after)!=S_OK||after.interval!=interval||
-               after.ordinal!=writer.ordinal||!fc4native::archivedSceneWriterCandidate(after))return refuse(24,"compose_scene_writer_changed");
+            if(FC4ReadNativeSceneWriter(c,&after)!=S_OK||after.ordinal!=writer.ordinal||
+               !writerCandidate(after)||std::memcmp(after.pixelSha256,writer.pixelSha256,65)!=0){
+                if(!nativeDlaaSceneWriterAllowed(isolated,acceptsArchivedNativeTrial(host.trialAssumptions),false))
+                    return refuse(24,"compose_scene_writer_changed");
+                e->privateSceneWriterUnverified=true;
+                hostTrace.event(L".ngx-host.log",24,"compose_scene_writer_changed_isolated_only",S_FALSE);
+            }
         }
         // Use only the actual native compose cadence, never a fixed value
         // or FPS overlay estimate supplied by the host.

@@ -651,15 +651,16 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
             ComPtr<ID3D11PixelShader> ps;
             if(shared)ps=outputs.pixel;else c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto sha=pixelDigest(ps.Get());std::memcpy(writer.pixelSha256,sha.data(),65);hashed=true;
-            if(std::string_view(sha.data(),64)==fc4native::archivedFp16Writer){
+            if((shared&&sha[0]&&(count==3||count==4))||std::string_view(sha.data(),64)==fc4native::archivedFp16Writer){
                 ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
                 viewportZeroVerified=vs&&blitVertices.lookup(vs.Get()).viewportIndex==fc4native::ViewportIndexOutput::absent;
             }
         }
-        // Built-in private host only accepts this archived FP16 producer.
-        // Avoid expensive raster-state checks for other writers; preserve
-        // identity/ordinal and opaque-write tracking for every output.
-        const bool relevant=!publicationActivationSink||std::string_view(writer.pixelSha256,64)==fc4native::archivedFp16Writer;
+        // Private shared viewport route tracks the actual same-frame typed
+        // fullscreen writer, rather than assuming an archived digest is it.
+        // Other hosts keep their existing candidate policy.
+        const bool relevant=!publicationActivationSink||(shared&&writer.pixelSha256[0]&&(count==3||count==4))||
+            std::string_view(writer.pixelSha256,64)==fc4native::archivedFp16Writer;
         writer.fullscreenStateCandidate=relevant&&direct&&!depth&&!outputUav&&index==0&&writers==1&&
             fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified)?TRUE:FALSE;
         recordSceneView(rt.Get(),direct?&writer:nullptr);

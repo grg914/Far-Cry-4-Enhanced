@@ -334,7 +334,14 @@ int main(){
     }
     fp16.fullscreenStateCandidate=TRUE;
     if(!fc4native::archivedSceneWriterCandidate(fp16))return 54;
-    fp16.depthBound=TRUE;if(fc4native::archivedSceneWriterCandidate(fp16))return 55;
+    auto alternateWriter=fp16;
+    alternateWriter.pixelSha256[0]='a';
+    if(!fc4native::structuralSceneWriterCandidate(alternateWriter)||fc4native::archivedSceneWriterCandidate(alternateWriter))return 55;
+    alternateWriter.pixelSha256[63]=0;
+    if(fc4native::structuralSceneWriterCandidate(alternateWriter))return 55;
+    alternateWriter=fp16;alternateWriter.fullscreenStateCandidate=FALSE;
+    if(fc4native::structuralSceneWriterCandidate(alternateWriter))return 55;
+    fp16.depthBound=TRUE;if(fc4native::archivedSceneWriterCandidate(fp16)||fc4native::structuralSceneWriterCandidate(fp16))return 55;
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0))return 56;
     ctx->ClearState();
@@ -665,6 +672,10 @@ int main(){
     if(FAILED(device->CreateRenderTargetView(familyTexture.Get(),&familyViewDesc,familyView.GetAddressOf())))return 191;
     gbuffer[4]=familyView.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
     if(pass().role!=Role::ambiguous||pass().nativeInputReadOnly)return 192;
+    // A nonwriting incompatible RG16 view cannot veto ordinary color.
+    ctx->OMSetBlendState(maskedMrt.Get(),nullptr,0xffffffffu);
+    if(!pass().lateColorOnly()||pass().motion||pass().otherMotionFamily)return 192;
+    ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
     // At an alternate slot RG16 is not the audited motion route and
     // must not qualify as a harmless late single-color pass.
     auto* alternateMotion=motionView.Get();

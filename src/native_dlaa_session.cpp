@@ -92,6 +92,9 @@ struct NativeDlaaSession::Binding {
                ((b->unjitteredEvaluationOnly||b->viewportTrial)&&!acceptsArchivedNativeTrial(e.experimentalAssumptions))||
                (e.isolatedEvaluationOnly&&!(b->unjitteredEvaluationOnly||b->viewportTrial))||
                (b->unjitteredEvaluationOnly&&!e.isolatedEvaluationOnly)||
+               !nativeDlaaSceneWriterAllowed(e.isolatedEvaluationOnly,
+                   b->geometryFrame&&(b->viewportTrial||b->unjitteredEvaluationOnly)&&acceptsArchivedNativeTrial(e.experimentalAssumptions),
+                   !e.privateSceneWriterUnverified)||
                !resolveNativeSceneExposure(e.linearNonPreExposedScene,e.exposure,index,preExposure)||!e.safeBoundary||!e.hudSeparate||!e.resolutionSeparated||
                !e.routeVerified||!e.geometryVerified||!e.sameColorEncoding||!e.auxiliaryInputsVerified||
                !e.frame.nativeResolution||e.frame.frame!=index||
@@ -161,12 +164,13 @@ struct NativeDlaaSession::Binding {
             bool publicationReady=false;
             if(vertexReady&&targetsReady){
                 const auto check=b->executor.preflightSplitPostFx(*b->session,index,scene,b->output.Get(),route);
-                publicationReady=check.outcome==Outcome::ready;
-                if(!publicationReady)note(13,check.stage?check.stage:"compose_publication_preflight",static_cast<HRESULT>(check.outcome));
+                publicationReady=check.outcome==Outcome::ready&&!e.privateSceneWriterUnverified;
+                if(check.outcome!=Outcome::ready)note(13,check.stage?check.stage:"compose_publication_preflight",static_cast<HRESULT>(check.outcome));
             }
             // An isolated zero-shift evaluation does not write the native MRTs.
             // Keep every input/temporal/SDK gate, but don't require publication
             // readiness merely to evaluate. Never arm from such an evaluation.
+            if(e.privateSceneWriterUnverified)note(20,"compose_isolated_copied_scene_unverified",S_FALSE);
             if(!nativeDlaaEvaluationAllowed(e.isolatedEvaluationOnly,publicationReady))return refuse(14,"compose_publication_required");
             if(!b->session->setFrameDelta(index,e.frameDeltaMs))return refuse(15,"compose_delta_rejected");
             D3DFrame frame{};frame.output=b->output.Get();frame.index=index;
@@ -176,7 +180,7 @@ struct NativeDlaaSession::Binding {
             // Evaluation and native post-FX publication remain synchronous
             // on the same owner/context; earlier depth/motion stay isolated.
             const auto stage=b->executor.stageDuniaSplitPostFx(*b->session,frame,scene,temporal,e.convention,camera,e.frame,producer.Get(),true,b->incomingMotion?&e.incomingMotion:nullptr,
-                b->geometryFrame&&acceptsArchivedNativeTrial(e.experimentalAssumptions));
+                b->geometryFrame&&acceptsArchivedNativeTrial(e.experimentalAssumptions)&&!e.privateSceneWriterUnverified);
             if(stage.outcome!=Outcome::ready)return refuse(16,stage.stage?stage.stage:"compose_evaluation_stage",E_FAIL);
             // Bring-up is an isolated NGX evaluation, never an image
             // replacement. The original native compose runs once; discard
