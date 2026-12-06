@@ -1,5 +1,6 @@
 #pragma once
 #include "native_hooks.hpp"
+#include "full_scissor.hpp"
 #include <wrl/client.h>
 #include <cmath>
 #include <array>
@@ -497,7 +498,11 @@ inline bool sceneWriterRasterState(ID3D11DeviceContext* c,UINT w,UINT h,UINT ver
     c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
     if(pred||hs||ds||gs)return false;
     ComPtr<ID3D11RasterizerState> raster;c->RSGetState(raster.GetAddressOf());
-    if(raster){D3D11_RASTERIZER_DESC d{};raster->GetDesc(&d);if(d.ScissorEnable||d.FillMode!=D3D11_FILL_SOLID)return false;}
+    if(raster){
+        D3D11_RASTERIZER_DESC d{};raster->GetDesc(&d);
+        if(d.FillMode!=D3D11_FILL_SOLID||
+           (d.ScissorEnable&&!fullScissorRects(c,w,h,viewportZeroVerified?1u:n)))return false;
+    }
     ComPtr<ID3D11BlendState> blend;UINT mask{};c->OMGetBlendState(blend.GetAddressOf(),nullptr,&mask);
     if(!(mask&1))return false;
     if(blend){

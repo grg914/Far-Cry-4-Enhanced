@@ -1,6 +1,9 @@
 #include "d3d11_frame.hpp"
 #include "render_geometry.hpp"
 #ifdef _WIN32
+#include "../native-runtime/full_scissor.hpp"
+#endif
+#ifdef _WIN32
 #include <d3dcompiler.h>
 #include <dxgi1_4.h>
 #include <cmath>
@@ -985,7 +988,8 @@ Reply D3DFrameExecutor::validatePostFx(FrameSession& session,const D3DFrame& f,c
     ComPtr<ID3D11RasterizerState> raster;context_->RSGetState(raster.GetAddressOf());
     if(raster){
         D3D11_RASTERIZER_DESC rd{};raster->GetDesc(&rd);
-        if(rd.ScissorEnable||rd.FillMode!=D3D11_FILL_SOLID)
+        if(rd.FillMode!=D3D11_FILL_SOLID||
+           (rd.ScissorEnable&&(samples!=1||!fc4native::fullScissorRects(context_.Get(),output.desc.Width,output.desc.Height,1))))
             return reject(Outcome::missing_evidence,"postfx scissor or wireframe");
     }
     ComPtr<ID3D11Predicate> predicate;BOOL value=FALSE;context_->GetPredication(predicate.GetAddressOf(),&value);

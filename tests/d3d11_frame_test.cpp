@@ -862,8 +862,16 @@ O main(float4 p:SV_Position){
     ComPtr<ID3D11RasterizerState> postClip;assert(SUCCEEDED(d->CreateRasterizerState(&clipped,postClip.GetAddressOf())));
     c->RSSetState(postClip.Get());
     assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::missing_evidence&&evaluated==15);
-    c->RSSetState(postRaster.Get());
+    D3D11_RECT clipRect{0,0,95,54};c->RSSetScissorRects(1,&clipRect);
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::missing_evidence&&evaluated==15);
+    clipRect.right=96;c->RSSetScissorRects(1,&clipRect);
     assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::rendered&&evaluated==16);
+    // The exact full rectangle did not require a native raster-state change.
+    ComPtr<ID3D11RasterizerState> retainedRaster;c->RSGetState(retainedRaster.GetAddressOf());
+    assert(retainedRaster.Get()==postClip.Get());
+    UINT rectCount=1;D3D11_RECT retainedRect{};c->RSGetScissorRects(&rectCount,&retainedRect);
+    assert(rectCount==1&&retainedRect.left==0&&retainedRect.top==0&&retainedRect.right==96&&retainedRect.bottom==54);
+    c->RSSetState(postRaster.Get());
     D3D11_VIEWPORT after[5]{};UINT viewportCount=5;c->RSGetViewports(&viewportCount,after);
     assert(viewportCount==5);
     for(UINT i=0;i<5;++i)assert(after[i].TopLeftX==five[i].TopLeftX&&after[i].TopLeftY==five[i].TopLeftY&&

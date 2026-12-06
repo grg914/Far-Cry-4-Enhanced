@@ -310,6 +310,28 @@ int main(){
     if(!fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0)||
        fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,1)||
        fc4native::sceneWriterRasterState(ctx.Get(),128,71,4,0))return 53;
+    {
+        D3D11_RASTERIZER_DESC scissorDesc{};scissorDesc.FillMode=D3D11_FILL_SOLID;
+        scissorDesc.CullMode=D3D11_CULL_NONE;scissorDesc.DepthClipEnable=TRUE;scissorDesc.ScissorEnable=TRUE;
+        ComPtr<ID3D11RasterizerState> scissorState;
+        if(FAILED(device->CreateRasterizerState(&scissorDesc,scissorState.GetAddressOf())))return 53;
+        ctx->RSSetState(scissorState.Get());
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0))return 53;
+        D3D11_RECT rects[]{ {0,0,128,72},{0,0,127,72} };
+        ctx->RSSetScissorRects(1,rects);
+        if(!fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0))return 53;
+        D3D11_VIEWPORT both[]{vp,vp};ctx->RSSetViewports(2,both);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0)||
+           !fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true))return 53;
+        ctx->RSSetScissorRects(2,rects);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0))return 53;
+        rects[1]=rects[0];ctx->RSSetScissorRects(2,rects);
+        if(!fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0))return 53;
+        rects[0].right=127;ctx->RSSetScissorRects(2,rects);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true))return 53;
+        ctx->RSSetState(nullptr);ctx->RSSetViewports(1,&vp);
+        ctx->RSSetScissorRects(0,nullptr);
+    }
     fp16.fullscreenStateCandidate=TRUE;
     if(!fc4native::archivedSceneWriterCandidate(fp16))return 54;
     fp16.depthBound=TRUE;if(fc4native::archivedSceneWriterCandidate(fp16))return 55;
