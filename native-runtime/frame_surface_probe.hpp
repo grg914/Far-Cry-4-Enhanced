@@ -146,7 +146,8 @@ public:
     bool wantsLiveCameraComparison()const noexcept {
         return liveCamera_&&liveUploadRead_&&!step_&&!liveAttempted_&&!liveCameraConflict_;
     }
-    void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal,bool viewportZeroVerified=false,ID3D11GeometryShader* expectedGeometry=nullptr,bool compare=false) noexcept;
+    void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal,bool viewportZeroVerified=false,ID3D11GeometryShader* expectedGeometry=nullptr,bool compare=false,
+                           ID3D11DomainShader* expectedDomain=nullptr,ID3D11HullShader* expectedHull=nullptr) noexcept;
     // The candidate returned by nativeDepthCandidate already owns the
     // canonical IUnknown of the validated source. Do not query CS state again.
     bool matchesLiveCameraDepthIdentity(IUnknown* id,UINT64 before) const noexcept {

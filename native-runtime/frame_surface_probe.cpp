@@ -84,9 +84,19 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
     context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;liveUploadRead_=uploadRead;liveMotionRead_=motionRead;state_=1;
     return S_OK;
 }
-void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal,bool viewportZeroVerified,ID3D11GeometryShader* expectedGeometry,bool compare) noexcept {
+void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal,bool viewportZeroVerified,ID3D11GeometryShader* expectedGeometry,bool compare,
+    ID3D11DomainShader* expectedDomain,ID3D11HullShader* expectedHull) noexcept {
     if(GetCurrentThreadId()!=owner_||c!=context_.Get()||!ordinal||
        !(compare?wantsLiveCameraComparison():wantsLiveCamera()))return;
+    // DS camera witnesses require the caller's exact structural link proof.
+    // Recheck the retained pair before even consulting the generation cache.
+    if(expectedDomain||expectedHull){
+        if(!exactShader||!expectedDomain||!expectedHull||expectedGeometry||!liveUploadRead_||!viewportZeroVerified)return;
+        ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
+        c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+        c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+        if(gs||hs.Get()!=expectedHull||ds.Get()!=expectedDomain)return;
+    }
     // For an already selected camera, a fresh previously inspected
     // generation is either compatible or numerically malformed. It does
     // not establish a new witness or authorize the draw. Query the
@@ -97,7 +107,8 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
         ComPtr<ID3D11DeviceContext1> rangedContext;
         if(SUCCEEDED(context_.As(&rangedContext))){
             UINT first{},range{};
-            if(expectedGeometry)rangedContext->GSGetConstantBuffers1(0,1,earlyBuffer.GetAddressOf(),&first,&range);
+            if(expectedDomain)rangedContext->DSGetConstantBuffers1(0,1,earlyBuffer.GetAddressOf(),&first,&range);
+            else if(expectedGeometry)rangedContext->GSGetConstantBuffers1(0,1,earlyBuffer.GetAddressOf(),&first,&range);
             else rangedContext->VSGetConstantBuffers1(0,1,earlyBuffer.GetAddressOf(),&first,&range);
             if(earlyBuffer&&!first&&range>=60&&
                liveUploadRead_(c,earlyBuffer.Get(),earlyWords.data(),UINT(earlyWords.size()),&earlyEpoch)==S_OK&&earlyEpoch){
@@ -124,7 +135,8 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     // Reject other shader stages that could select a different raster route.
     ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
     c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
-    if(gs.Get()!=expectedGeometry||hs||ds||(expectedGeometry&&(!liveUploadRead_||!viewportZeroVerified)))return;
+    if(gs.Get()!=expectedGeometry||hs.Get()!=expectedHull||ds.Get()!=expectedDomain||
+       ((expectedGeometry||expectedDomain)&&(!liveUploadRead_||!viewportZeroVerified)))return;
     UINT count=16;D3D11_VIEWPORT vp[16]{};c->RSGetViewports(&count,vp);
     if(!count||count>16)return;
     bool full=false;
@@ -143,7 +155,8 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     auto source=resource(depth.Get(),DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
     if(!source.identity)return;
     ComPtr<ID3D11Buffer> cb;
-    if(expectedGeometry)c->GSGetConstantBuffers(0,1,cb.GetAddressOf());
+    if(expectedDomain)c->DSGetConstantBuffers(0,1,cb.GetAddressOf());
+    else if(expectedGeometry)c->GSGetConstantBuffers(0,1,cb.GetAddressOf());
     else c->VSGetConstantBuffers(0,1,cb.GetAddressOf());
     if(!cb)return;
     D3D11_BUFFER_DESC bd{};cb->GetDesc(&bd);
@@ -152,10 +165,11 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     ComPtr<ID3D11DeviceContext1> c1;
     if(SUCCEEDED(context_.As(&c1))){
         ComPtr<ID3D11Buffer> ranged;
-        if(expectedGeometry)c1->GSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&range);
+        if(expectedDomain)c1->DSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&range);
+        else if(expectedGeometry)c1->GSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&range);
         else c1->VSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&range);
         if(ranged.Get()!=cb.Get())return;
-    }else if(expectedGeometry)return;
+    }else if(expectedGeometry||expectedDomain)return;
     if(UINT64(first)*16+928>bd.ByteWidth||range<58)return;
     // The combined route already requires the exact fresh CPU upload for
     // raster jitter. Reuse those same unmodified bytes, avoiding a second

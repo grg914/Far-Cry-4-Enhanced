@@ -1,6 +1,8 @@
 #include "frame_surface_probe.hpp"
 #include "native_publication_gate.hpp"
 #include <vector>
+#include <d3dcompiler.h>
+#include <cstring>
 #include <limits>
 #include <cstdio>
 using Microsoft::WRL::ComPtr;
@@ -281,8 +283,9 @@ int run(){
     FC4NativeDlaaCallbacks rawCb{&rawCheck,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
     static bool mirrorFresh=false;
     static unsigned cameraFault=0;
-    auto readCamera=[](ID3D11DeviceContext*,ID3D11Buffer*,float* words,UINT count,UINT64* epoch) noexcept -> HRESULT {
-        if(!mirrorFresh||!words||count!=240||!epoch)return S_FALSE;
+    static ID3D11Buffer* expectedCameraBuffer=nullptr;
+    auto readCamera=[](ID3D11DeviceContext*,ID3D11Buffer* buffer,float* words,UINT count,UINT64* epoch) noexcept -> HRESULT {
+        if(!mirrorFresh||(expectedCameraBuffer&&buffer!=expectedCameraBuffer)||!words||count!=240||!epoch)return S_FALSE;
         for(UINT i=0;i<count;++i)words[i]=0;
         words[208]=128.f;words[209]=72.f;
         // Synthetic RH reverse-Z camera, not the old all-zero matrices.
@@ -369,7 +372,48 @@ int run(){
     if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),7811))return 231;
     cameraFault=6;rawRoute.observeLiveCamera(c.Get(),true,7811,false,nullptr,true);
     if(rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),7812))return 232;
-    rawRoute.boundary();cameraFault=0;mirrorFresh=false;c->ClearState();
+    rawRoute.boundary();cameraFault=0;c->ClearState();
+    // Real HS/DS bindings; structural reflection is tested independently.
+    const char* hullText=R"(
+struct CP{float4 p:POSITION;};
+struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
+F factors(InputPatch<CP,3> p){F f;f.e[0]=f.e[1]=f.e[2]=f.i=1;return f;}
+[domain("tri")][partitioning("integer")][outputtopology("triangle_cw")]
+[outputcontrolpoints(3)][patchconstantfunc("factors")]
+CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
+)";
+    const char* domainText=R"(
+struct CP{float4 p:POSITION;};
+struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
+[domain("tri")]float4 main(F f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p):SV_Position{return p[0].p*uv.x+p[1].p*uv.y+p[2].p*uv.z;}
+)";
+    ComPtr<ID3DBlob> hsCode,dsCode;ComPtr<ID3D11HullShader> hs;
+    ComPtr<ID3D11DomainShader> ds;
+    if(FAILED(D3DCompile(hullText,std::strlen(hullText),nullptr,nullptr,nullptr,"main","hs_5_0",0,0,hsCode.GetAddressOf(),nullptr))||
+       FAILED(D3DCompile(domainText,std::strlen(domainText),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,dsCode.GetAddressOf(),nullptr))||
+       FAILED(d->CreateHullShader(hsCode->GetBufferPointer(),hsCode->GetBufferSize(),nullptr,hs.GetAddressOf()))||
+       FAILED(d->CreateDomainShader(dsCode->GetBufferPointer(),dsCode->GetBufferSize(),nullptr,ds.GetAddressOf())))return 234;
+    c->RSSetViewports(1,&cameraViewport);c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());
+    c->DSSetShader(ds.Get(),nullptr,0);c->DSSetConstantBuffers(0,1,&rawCameraPtr);
+    expectedCameraBuffer=rawCameraPtr;
+    auto dsObserve=[&](UINT64 ordinal,bool viewport=true){rawRoute.observeLiveCamera(c.Get(),true,ordinal,viewport,nullptr,true,ds.Get(),hs.Get());};
+    dsObserve(26000);if(!rawRoute.wantsLiveCamera())return 235;
+    c->HSSetShader(hs.Get(),nullptr,0);
+    dsObserve(26001,false);if(!rawRoute.wantsLiveCamera())return 236;
+    c->VSSetConstantBuffers(0,1,&rawCameraPtr);
+    rawRoute.observeLiveCamera(c.Get(),true,26002,true,nullptr,true);
+    if(!rawRoute.wantsLiveCamera())return 237;
+    c->DSSetConstantBuffers(0,1,&cbRaw);dsObserve(26003);
+    if(!rawRoute.wantsLiveCamera())return 238;
+    c->DSSetConstantBuffers(0,1,&rawCameraPtr);mirrorFresh=false;dsObserve(26004);
+    if(!rawRoute.wantsLiveCamera())return 239;
+    mirrorFresh=true;dsObserve(26005);
+    if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),26006))return 240;
+    cameraFault=5;c->DSSetShader(nullptr,nullptr,0);dsObserve(26006);
+    if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),26007))return 241;
+    c->DSSetShader(ds.Get(),nullptr,0);dsObserve(26007);
+    if(rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),26008)||rawRoute.wantsLiveCameraComparison())return 242;
+    expectedCameraBuffer=nullptr;rawRoute.boundary();cameraFault=0;mirrorFresh=false;c->ClearState();
     auto rawEarly=[&](UINT64 base,ID3D11Resource* opaqueWrite=nullptr,ID3D11BlendState* blend=nullptr){
         c->ClearState();
         D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);

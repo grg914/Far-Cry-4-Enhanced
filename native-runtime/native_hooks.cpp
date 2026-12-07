@@ -1431,9 +1431,18 @@ bool sceneGeometryDepth(ID3D11DeviceContext* c,ComPtr<ID3D11DepthStencilView>& d
     return sceneGeometryDepthExtent(c,depth,width,height)&&width==geometryWidth&&height==geometryHeight;
 }
 bool sharedCameraCandidate(ID3D11DeviceContext* c) noexcept {
-    char sha[65]{};if(cameraCapture.geometryCandidate(c,sha))return true;
-    std::array<char,65> gsSha{};auto source=geometryCameraRegistry.boundSource(c,gsSha);
-    return source&&geometryStageLinks.matches(c);
+    ComPtr<ID3D11GeometryShader> gs;c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+    if(gs){
+        std::array<char,65> sha{};auto source=geometryCameraRegistry.boundSource(c,sha);
+        return source&&geometryStageLinks.matches(c);
+    }
+    ComPtr<ID3D11DomainShader> ds;c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+    if(ds){
+        std::array<char,65> sha{};ComPtr<ID3D11DomainShader> exact;
+        auto source=domainCameraRegistry.boundSource(c,sha,&exact);
+        return source&&exact.Get()==ds.Get()&&geometryStageLinks.matchesTessellation(c,exact.Get());
+    }
+    char sha[65]{};return cameraCapture.geometryCandidate(c,sha)!=0;
 }
 void observeSharedCamera(ID3D11DeviceContext* c,bool compare=false) noexcept {
     auto wants=[&]() noexcept {return compare?liveDlaaRoute.wantsLiveCameraComparison():liveDlaaRoute.wantsLiveCamera();};
@@ -1447,6 +1456,15 @@ void observeSharedCamera(ID3D11DeviceContext* c,bool compare=false) noexcept {
         auto source=geometryCameraRegistry.boundSource(c,gsSha,&gs);
         if(source&&gs.Get()==boundGS.Get()&&geometryStageLinks.matches(c))
             liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,true,gs.Get(),compare);
+        return;
+    }
+    ComPtr<ID3D11DomainShader> boundDS;c->DSGetShader(boundDS.GetAddressOf(),nullptr,nullptr);
+    if(boundDS){
+        std::array<char,65> sha{};ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11HullShader> hs;
+        auto source=domainCameraRegistry.boundSource(c,sha,&ds);
+        if(source&&ds.Get()==boundDS.Get()&&geometryStageLinks.matchesTessellation(c,ds.Get(),&hs)&&
+           nativeUploadMirror.watch(source.Get()))
+            liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,true,nullptr,compare,ds.Get(),hs.Get());
         return;
     }
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
