@@ -138,7 +138,34 @@ float4 main(Factors f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p):SV_
        cpAvailable("dcl_input vicp[2][0].xyzw\n","mov o0.xyzw, vicp[2][0].xyzw")||
        cpAvailable("dcl_input vicp[0][0].xyzw\n","mov o0.xyzw, vicp[0][0].xyzw")||
        cpAvailable("dcl_input vicp[3][0].xyzw\ndcl_input vicp[3][0].x\n","mov o0.xyzw, vicp[0][0].xyzw")||
-       cpAvailable("dcl_input vpc[0].xyzw\n","mov o0.xyzw, vpc[0].xyzw"))return 267;
+       cpAvailable("dcl_input vpc[0].xyz\n","mov o0.xyzw, vpc[0].xyzw"))return 267;
+    // Ordinary user patch constants are distinct from control points and
+    // system tessellation factors. Compile a DS with a real patch varying.
+    auto patchBody=dsBody;
+    const std::string factorsEnd="float inside:SV_InsideTessFactor;";
+    const auto factorsPos=patchBody.find(factorsEnd);
+    if(factorsPos==std::string::npos)return 268;
+    patchBody.insert(factorsPos+factorsEnd.size(),"float4 offset:TEXCOORD0;");
+    const auto patchLocation=patchBody.find("float4(uv.xy,-1,1)");
+    if(patchLocation==std::string::npos)return 268;
+    patchBody.replace(patchLocation,std::strlen("float4(uv.xy,-1,1)"),
+        "float4(uv.xy,-1,1)+f.offset");
+    const auto patchCamera=source.substr(0,cameraEnd+2)+"\n"+patchBody;
+    ComPtr<ID3DBlob> patchDs;
+    if(FAILED(D3DCompile(patchCamera.data(),patchCamera.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,patchDs.GetAddressOf(),nullptr))||
+       !reflectDomainCameraProjection(patchDs->GetBufferPointer(),patchDs->GetBufferSize(),dsLayout)||
+       dsLayout.layoutKind!=1||dsLayout.positionDependencies.cb0Rows!=rotRows||
+       dsLayout.positionDependencies.otherOutputRows)return 269;
+    if(!cpAvailable("dcl_input vpc[0].xyzw\n","mov o0.xyzw, vpc[0].xyzw")||
+       !cpAvailable("dcl_input vpc[31].xyzw\n","mov o0.xyzw, vpc[31].xyzw")||
+       !cpAvailable("dcl_input vpc[0].xyzw\n","if_nz vpc[0].x\nmov o0.xyzw, l(1,1,1,1)\nelse\nmov o0.xyzw, l(0,0,0,0)\nendif"))return 270;
+    if(cpAvailable("","mov o0.xyzw, vpc[0].xyzw")||
+       cpAvailable("dcl_input vpc[32].xyzw\n","mov o0.xyzw, vpc[32].xyzw")||
+       cpAvailable("dcl_input vpc[0].xyzw\n","mov o0.xyzw, vpc[r0.x].xyzw")||
+       cpAvailable("dcl_input vpc[0].xyzw\ndcl_input vpc[0].x\n","mov o0.xyzw, vpc[0].xyzw")||
+       cpAvailable("dcl_input vicp[3][0].xyzw\n","mov o0.xyzw, vpc[0].xyzw")||
+       cpAvailable("dcl_input_siv vpc[0].x, finalTriUEq0EdgeTessFactor\n","mov o0.xyzw, vpc[0].xxxx")||
+       cpAvailable("dcl_input vpc[0].x\n","if_nz vpc[0].y\nmov o0.xyzw, l(1,1,1,1)\nelse\nmov o0.xyzw, l(0,0,0,0)\nendif"))return 271;
     // Each emitted vertex must carry the stable previous clip x,y,w.
     auto motionGs=gsCamera;
     const std::string outDecl="float4 position:SV_Position;";

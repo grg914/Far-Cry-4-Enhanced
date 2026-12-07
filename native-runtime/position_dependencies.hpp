@@ -1,8 +1,8 @@
 #pragma once
 // Bounded conservative dependency analysis of D3DDisassemble VS 4.0/4.1/5.0 text.
 // Explicit offline GS mode analyzes single-stream, statically indexed emissions.
-// Explicit DS mode covers triangle domain-location and static control-point
-// inputs. Patch constants and dynamic control-point indexing remain unsupported.
+// Explicit DS mode covers triangle domain-location, static control points
+// and ordinary static patch constants. System patch inputs and dynamic indexing refuse.
 // Not a general DXBC interpreter. Unknown syntax/control flow refuses the
 // whole analysis. Bounded structured IF/ELSE/ENDIF is joined
 // conservatively; loops and early returns remain unsupported.
@@ -99,6 +99,12 @@ inline bool parseReg(S s,Reg& r,bool dest,bool geometry=false,bool domain=false)
         }else if(!number(sub,r.index,4095)||!sub.empty())return false;
     }else if(domain&&!dest&&starts(s,"vDomain")){
         r.kind='d';s.remove_prefix(7);
+    }else if(domain&&!dest&&starts(s,"vpc[")){
+        // User patch constants occupy a separate 32-register namespace.
+        // No relative register indexing or implicit system-factor semantics.
+        r.kind='k';s.remove_prefix(4);
+        if(!number(s,r.index,31)||!starts(s,"]"))return false;
+        s.remove_prefix(1);
     }else if(domain&&!dest&&(starts(s,"vcp[")||starts(s,"vicp["))){
         // DS input control point: [point][register]. In declarations the
         // first index is the declared extent, not an individual point.
@@ -310,7 +316,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     unsigned primitiveVertices=0,declaredInputVertices=0,maxEmitted=0,emitted=0;
     bool streamZero=false,outputTopology=false,positionDeclared=false;
     bool triangleDomain=false;unsigned domainMask=0,domainControlPoints=0;
-    std::array<unsigned,32> domainOutputs{},domainInputs{},domainInputExtents{};
+    std::array<unsigned,32> domainOutputs{},domainInputs{},domainInputExtents{},domainPatchInputs{};
     auto domainInputValid=[&](const Reg& src) noexcept {
         return domainControlPoints&&src.slot<domainControlPoints&&
             src.slot<domainInputExtents[src.index]&&
@@ -397,6 +403,10 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                         if(!reg.slot||(extent&&extent!=reg.slot)||(mask&reg.mask))
                             return fail(PositionFailure::declaration);
                         extent=reg.slot;mask|=reg.mask;
+                    }else if(reg.kind=='k'){
+                        auto& mask=domainPatchInputs[reg.index];
+                        if(mask&reg.mask)return fail(PositionFailure::declaration);
+                        mask|=reg.mask;
                     }else return fail(PositionFailure::declaration);
                     continue;
                 }
@@ -601,6 +611,9 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 }
             }else if(condition.kind=='d'){
                 if((domainMask&condition.mask)!=condition.mask)return fail(PositionFailure::operand);
+            }else if(condition.kind=='k'){
+                if((domainPatchInputs[condition.index]&condition.mask)!=condition.mask)
+                    return fail(PositionFailure::operand);
             }else if(condition.kind=='p'){
                 if(!domainInputValid(condition))return fail(PositionFailure::operand);
             }else if(condition.kind=='g'){
@@ -737,6 +750,11 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             const bool scalarCount=shift&&i==sourceBegin+1;
             if(src.kind=='d'){
                 if((domainMask&src.mask)!=src.mask)return fail(PositionFailure::operand);
+                continue;
+            }
+            if(src.kind=='k'){
+                if((domainPatchInputs[src.index]&src.mask)!=src.mask)
+                    return fail(PositionFailure::operand);
                 continue;
             }
             if(src.kind=='p'){
