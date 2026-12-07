@@ -166,6 +166,47 @@ float4 main(Factors f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p):SV_
        cpAvailable("dcl_input vicp[3][0].xyzw\n","mov o0.xyzw, vpc[0].xyzw")||
        cpAvailable("dcl_input_siv vpc[0].x, finalTriUEq0EdgeTessFactor\n","mov o0.xyzw, vpc[0].xxxx")||
        cpAvailable("dcl_input vpc[0].x\n","if_nz vpc[0].y\nmov o0.xyzw, l(1,1,1,1)\nelse\nmov o0.xyzw, l(0,0,0,0)\nendif"))return 271;
+    // Compile a matched HS/DS pair, with both point and ordinary patch
+    // varyings. Structural reflection alone cannot establish invariance.
+    const std::string linkedHs=R"(
+struct CP{float4 p:POSITION;};
+struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;float4 offset:TEXCOORD0;};
+Factors constants(InputPatch<CP,3> p){
+    Factors f; f.e[0]=f.e[1]=f.e[2]=f.inside=1;f.offset=p[0].p;return f;
+}
+[domain("tri")][partitioning("integer")][outputtopology("triangle_cw")]
+[outputcontrolpoints(3)][patchconstantfunc("constants")]
+CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
+)";
+    auto linkedBody=patchBody;
+    const auto linkedPos=linkedBody.find("float4(uv.xy,-1,1)+f.offset");
+    if(linkedPos==std::string::npos)return 272;
+    linkedBody.replace(linkedPos,std::strlen("float4(uv.xy,-1,1)+f.offset"),
+        "p[0].p+float4(uv.xy,0,0)+f.offset");
+    const auto linkedCamera=source.substr(0,cameraEnd+2)+"\n"+linkedBody;
+    ComPtr<ID3DBlob> linkedHsCode,linkedDsCode;
+    if(FAILED(D3DCompile(linkedHs.data(),linkedHs.size(),nullptr,nullptr,nullptr,"main","hs_5_0",0,0,linkedHsCode.GetAddressOf(),nullptr))||
+       FAILED(D3DCompile(linkedCamera.data(),linkedCamera.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,linkedDsCode.GetAddressOf(),nullptr)))return 273;
+    TessellationStageSignature hsSig{},dsSig{};
+    if(!reflectTessellationStage(linkedHsCode->GetBufferPointer(),linkedHsCode->GetBufferSize(),true,hsSig)||
+       !reflectTessellationStage(linkedDsCode->GetBufferPointer(),linkedDsCode->GetBufferSize(),false,dsSig)||
+       hsSig.controlPoints!=3||dsSig.controlPoints!=3||!dsSig.points.count||
+       !tessellationLinkCompatible(hsSig,dsSig))return 274;
+    auto incompatibleDs=dsSig;
+    incompatibleDs.controlPoints=4;
+    if(tessellationLinkCompatible(hsSig,incompatibleDs))return 275;
+    incompatibleDs=dsSig;
+    incompatibleDs.points.parameters[0].reg=(incompatibleDs.points.parameters[0].reg+1)%32;
+    if(tessellationLinkCompatible(hsSig,incompatibleDs))return 276;
+    incompatibleDs=dsSig;
+    bool changedPatch=false;
+    for(UINT i=0;i<incompatibleDs.patch.count;++i){
+        auto& p=incompatibleDs.patch.parameters[i];
+        if(p.system==D3D_NAME_UNDEFINED){++p.semantic;changedPatch=true;break;}
+    }
+    if(!changedPatch||tessellationLinkCompatible(hsSig,incompatibleDs))return 277;
+    if(reflectTessellationStage(linkedHsCode->GetBufferPointer(),linkedHsCode->GetBufferSize(),false,dsSig)||
+       dsSig.valid||tessellationLinkCompatible(hsSig,dsSig))return 278;
     // Each emitted vertex must carry the stable previous clip x,y,w.
     auto motionGs=gsCamera;
     const std::string outDecl="float4 position:SV_Position;";

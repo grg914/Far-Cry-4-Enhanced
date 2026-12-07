@@ -22,13 +22,14 @@ struct StageSignature {
     bool valid{};
 };
 inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool output,
-                               bool allowPosition,StageSignature& result,bool routingOnly=false) noexcept {
+                               bool allowPosition,StageSignature& result,bool routingOnly=false,bool trianglePatch=false) noexcept {
     result={};
     if(!ref||count>result.parameters.size())return false;
     StageSignature next{};
     for(UINT i=0;i<count;++i){
         D3D11_SIGNATURE_PARAMETER_DESC p{};
-        const auto hr=output?ref->GetOutputParameterDesc(i,&p):ref->GetInputParameterDesc(i,&p);
+        const auto hr=trianglePatch?ref->GetPatchConstantParameterDesc(i,&p):
+            output?ref->GetOutputParameterDesc(i,&p):ref->GetInputParameterDesc(i,&p);
         if(FAILED(hr)||!p.SemanticName||p.Stream||p.Register>=32||!p.Mask||(p.Mask&~15u)||
            (p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32&&p.ComponentType!=D3D_REGISTER_COMPONENT_UINT32&&
             p.ComponentType!=D3D_REGISTER_COMPONENT_SINT32))return false;
@@ -42,7 +43,11 @@ inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool outpu
         }
         if(!n||p.SemanticName[n])return false;
         const bool systemName=n>=3&&q.name[0]=='s'&&q.name[1]=='v'&&q.name[2]=='_';
-        if(p.SystemValueType==D3D_NAME_POSITION){
+        if(trianglePatch&&(p.SystemValueType==D3D_NAME_FINAL_TRI_EDGE_TESSFACTOR||
+                           p.SystemValueType==D3D_NAME_FINAL_TRI_INSIDE_TESSFACTOR)){
+            if(!systemName||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||
+               (p.Mask&(p.Mask-1)))return false;
+        }else if(p.SystemValueType==D3D_NAME_POSITION){
             if(!allowPosition||!systemName||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
         }else if(routingOnly&&systemName&&
             (p.SystemValueType==D3D_NAME_CLIP_DISTANCE||p.SystemValueType==D3D_NAME_CULL_DISTANCE)){
@@ -73,6 +78,47 @@ inline bool stageLinkCompatible(const StageSignature& producer,const StageSignat
         if(!found)return false;
     }
     return true;
+}
+// Offline structural HS->DS contract. Never authorizes a draw: the
+// VS/HS dependencies, actual binding identities and IA topology still need
+// independent checks. Separate patch and control-point namespaces.
+struct TessellationStageSignature {
+    StageSignature points,patch;
+    UINT controlPoints{};
+    bool valid{};
+};
+inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
+                                     TessellationStageSignature& result) noexcept {
+    result={};
+    Microsoft::WRL::ComPtr<ID3D11ShaderReflection> r;
+    D3D11_SHADER_DESC d{};
+    if(!bytes||size<32||size>1024*1024||
+       FAILED(D3DReflect(bytes,size,IID_PPV_ARGS(r.GetAddressOf())))||!r||
+       FAILED(r->GetDesc(&d))||r->GetNumInterfaceSlots()||
+       D3D11_SHVER_GET_TYPE(d.Version)!=(hull?D3D11_SHVER_HULL_SHADER:D3D11_SHVER_DOMAIN_SHADER)||
+       D3D11_SHVER_GET_MAJOR(d.Version)!=5||D3D11_SHVER_GET_MINOR(d.Version)!=0||
+       d.TessellatorDomain!=D3D_TESSELLATOR_DOMAIN_TRI||!d.cControlPoints||d.cControlPoints>32)return false;
+    if(hull&&d.HSOutputPrimitive!=D3D_TESSELLATOR_OUTPUT_TRIANGLE_CW&&
+       d.HSOutputPrimitive!=D3D_TESSELLATOR_OUTPUT_TRIANGLE_CCW)return false;
+    TessellationStageSignature next{};
+    if(!readStageSignature(r.Get(),hull?d.OutputParameters:d.InputParameters,hull,false,next.points)||
+       !readStageSignature(r.Get(),d.PatchConstantParameters,hull,false,next.patch,false,true))return false;
+    if(hull){
+        unsigned edge=0,inside=0;
+        for(UINT i=0;i<next.patch.count;++i){
+            const auto& p=next.patch.parameters[i];
+            if(p.system==D3D_NAME_FINAL_TRI_EDGE_TESSFACTOR)++edge;
+            if(p.system==D3D_NAME_FINAL_TRI_INSIDE_TESSFACTOR)++inside;
+        }
+        if(!next.points.count||edge!=3||inside!=1)return false;
+    }
+    next.controlPoints=d.cControlPoints;next.valid=true;result=next;return true;
+}
+inline bool tessellationLinkCompatible(const TessellationStageSignature& hull,
+                                       const TessellationStageSignature& domain) noexcept {
+    return hull.valid&&domain.valid&&hull.controlPoints&&hull.controlPoints<=32&&
+        hull.controlPoints==domain.controlPoints&&
+        stageLinkCompatible(hull.points,domain.points)&&stageLinkCompatible(hull.patch,domain.patch);
 }
 class GeometryStageLinks {
     struct GeometrySignatures {StageSignature input,output;};
