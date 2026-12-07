@@ -99,12 +99,17 @@ inline bool parseReg(S s,Reg& r,bool dest,bool geometry=false,bool domain=false)
         }else if(!number(sub,r.index,4095)||!sub.empty())return false;
     }else if(domain&&!dest&&starts(s,"vDomain")){
         r.kind='d';s.remove_prefix(7);
-    }else if(domain&&!dest&&starts(s,"vpc[")){
-        // User patch constants occupy a separate 32-register namespace.
-        // No relative register indexing or implicit system-factor semantics.
-        r.kind='k';s.remove_prefix(4);
-        if(!number(s,r.index,31)||!starts(s,"]"))return false;
-        s.remove_prefix(1);
+    }else if(domain&&!dest&&starts(s,"vpc")){
+        // Accept either static assembly spelling, vpcN or vpc[N].
+        // Neither permits relative indices or implicit system factors.
+        r.kind='k';s.remove_prefix(3);
+        const bool bracket=starts(s,"[");
+        if(bracket)s.remove_prefix(1);
+        if(!number(s,r.index,31))return false;
+        if(bracket){
+            if(!starts(s,"]"))return false;
+            s.remove_prefix(1);
+        }
     }else if(domain&&!dest&&(starts(s,"vcp[")||starts(s,"vicp["))){
         // DS input control point: [point][register]. In declarations the
         // first index is the declared extent, not an individual point.

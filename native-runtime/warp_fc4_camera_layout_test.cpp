@@ -151,15 +151,37 @@ float4 main(Factors f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p):SV_
     patchBody.replace(patchLocation,std::strlen("float4(uv.xy,-1,1)"),
         "float4(uv.xy,-1,1)+f.offset");
     const auto patchCamera=source.substr(0,cameraEnd+2)+"\n"+patchBody;
-    ComPtr<ID3DBlob> patchDs;
-    if(FAILED(D3DCompile(patchCamera.data(),patchCamera.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,patchDs.GetAddressOf(),nullptr))||
-       !reflectDomainCameraProjection(patchDs->GetBufferPointer(),patchDs->GetBufferSize(),dsLayout)||
+    ComPtr<ID3DBlob> patchDs,patchErrors;
+    const auto patchHr=D3DCompile(patchCamera.data(),patchCamera.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,patchDs.GetAddressOf(),patchErrors.GetAddressOf());
+    if(FAILED(patchHr)||!patchDs){
+        std::fprintf(stderr,"synthetic patch DS compilation failed: %08lx\n",static_cast<unsigned long>(patchHr));
+        if(patchErrors)std::fwrite(patchErrors->GetBufferPointer(),1,patchErrors->GetBufferSize(),stderr);
+        return 269;
+    }
+    if(!reflectDomainCameraProjection(patchDs->GetBufferPointer(),patchDs->GetBufferSize(),dsLayout)||
        dsLayout.layoutKind!=1||dsLayout.positionDependencies.cb0Rows!=rotRows||
-       dsLayout.positionDependencies.otherOutputRows)return 269;
-    if(!cpAvailable("dcl_input vpc[0].xyzw\n","mov o0.xyzw, vpc[0].xyzw")||
+       dsLayout.positionDependencies.otherOutputRows){
+        // Print only this fixture's generated assembly, never game data.
+        ComPtr<ID3DBlob> patchAsm;
+        if(SUCCEEDED(D3DDisassemble(patchDs->GetBufferPointer(),patchDs->GetBufferSize(),0,nullptr,patchAsm.GetAddressOf()))&&patchAsm){
+            std::string_view text(static_cast<const char*>(patchAsm->GetBufferPointer()),patchAsm->GetBufferSize());
+            if(!text.empty()&&text.back()=='\0')text.remove_suffix(1);
+            const auto deps=analyzePositionDependencies(text,0,32,false,true);
+            std::fprintf(stderr,"synthetic patch DS parser available=%d failure=%u rows=%llx other=%llx\n",int(deps.available),
+                static_cast<unsigned>(deps.failure),static_cast<unsigned long long>(deps.cb0Rows),static_cast<unsigned long long>(deps.otherOutputRows));
+            std::fwrite(text.data(),1,text.size(),stderr);
+        }
+        return 269;
+    }
+    if(!cpAvailable("dcl_input vpc0.xyzw\n","mov o0.xyzw, vpc0.xyzw")||
+       !cpAvailable("dcl_input vpc31.xyzw\n","mov o0.xyzw, vpc[31].xyzw")||
+       !cpAvailable("dcl_input vpc[0].xyzw\n","mov o0.xyzw, vpc[0].xyzw")||
        !cpAvailable("dcl_input vpc[31].xyzw\n","mov o0.xyzw, vpc[31].xyzw")||
        !cpAvailable("dcl_input vpc[0].xyzw\n","if_nz vpc[0].x\nmov o0.xyzw, l(1,1,1,1)\nelse\nmov o0.xyzw, l(0,0,0,0)\nendif"))return 270;
-    if(cpAvailable("","mov o0.xyzw, vpc[0].xyzw")||
+    if(cpAvailable("dcl_input vpc32.xyzw\n","mov o0.xyzw, vpc32.xyzw")||
+       cpAvailable("dcl_input vpc0.xyzw\n","mov o0.xyzw, vpc0[1].xyzw")||
+       cpAvailable("dcl_input vpc0.xyzw\ndcl_input vpc[0].x\n","mov o0.xyzw, vpc0.xyzw")||
+       cpAvailable("","mov o0.xyzw, vpc[0].xyzw")||
        cpAvailable("dcl_input vpc[32].xyzw\n","mov o0.xyzw, vpc[32].xyzw")||
        cpAvailable("dcl_input vpc[0].xyzw\n","mov o0.xyzw, vpc[r0.x].xyzw")||
        cpAvailable("dcl_input vpc[0].xyzw\ndcl_input vpc[0].x\n","mov o0.xyzw, vpc[0].xyzw")||
