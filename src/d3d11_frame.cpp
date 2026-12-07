@@ -348,8 +348,11 @@ cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Ex
     float2 uv=(float2(id.xy)+0.5-Jitter)/float2(Extent);
     float4 clip=float4(2*uv.x-1,1-2*uv.y,z,1);
     float4 prev=mul(clip,ToPrevious);
+    // Behind the previous camera there is no valid projected
+    // correspondence. Negative W must not be divided into a plausible
+    // screen vector. Keep off-screen projections with positive W.
     // A defensive finite fallback is not a dense-validity attestation.
-    if(!isfinite(z)||z<0||z>1||!all(isfinite(prev))||abs(prev.w)<1e-8){Output[id.xy]=0;return;}
+    if(!isfinite(z)||z<0||z>1||!all(isfinite(prev))||prev.w<=1e-8){Output[id.xy]=0;return;}
     float2 ndc=prev.xy/prev.w;
     float2 motion=float2(ndc.x*.5+.5,.5-ndc.y*.5)-uv;
     Output[id.xy]=all(isfinite(motion))&&all(abs(motion)<=65504.0)?motion:float2(0,0);

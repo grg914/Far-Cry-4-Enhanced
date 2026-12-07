@@ -113,6 +113,56 @@ static int checkCameraFallback(ID3D11Device* d,ID3D11DeviceContext* c,D3DFrameEx
         c->Unmap(halfRead.Get(),0);
         for(auto v:values)if(v!=0)return 43;
     }
+    // A 180-degree yaw moves all current visible points behind the
+    // previous camera. Reject that projection, not the native objects.
+    std::memset(input,0,sizeof(input));input[2]=0x3400;input[3]=0xb800;
+    c->UpdateSubresource(motion.Get(),0,nullptr,input,w*4,0);
+    auto setMatrix=[](DuniaCameraMotion& p) {
+        sl::Constants k{};if(!cameraMatrices(p.camera,k))return false;
+        for(unsigned i=0;i<4;++i){auto q=k.clipToPrevClip[i];
+            p.nativeMatrixColumnMajor[i]=q.x;p.nativeMatrixColumnMajor[4+i]=q.y;
+            p.nativeMatrixColumnMajor[8+i]=q.z;p.nativeMatrixColumnMajor[12+i]=q.w;}
+        return true;
+    };
+    auto behind=proof;
+    behind.camera.previousWorldToView[0].x=-1.f;
+    behind.camera.previousWorldToView[2].z=-1.f;
+    if(!setMatrix(behind))return 44;
+    auto behindShifted=behind;
+    behindShifted.objectConvention=DuniaObjectMotionConvention::currentViewportShifted;
+    behindShifted.zeroSentinelPreserved=true;
+    behindShifted.rasterJitter={float(w)/32.f,-float(h)/32.f};
+    for(const auto* contract:{&behind,&behindShifted}){
+        const bool corrected=contract==&behindShifted;
+        if(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),*contract)!=S_OK)return 45;
+        c->CopyResource(read.Get(),out.Get());
+        if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&map)))return 46;
+        for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){
+            float v[2];std::memcpy(v,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch+x*8,8);
+            const bool object=x==1&&y==0;
+            ok=ok&&v[0]==(object?.25f+(corrected?1.f/32:0.f):0.f)&&
+                v[1]==(object?-.5f-(corrected?1.f/32:0.f):0.f);
+        }
+        c->Unmap(read.Get(),0);if(!ok)return 47;
+        if(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),half.Get(),*contract)!=S_OK)return 48;
+        c->CopyResource(halfRead.Get(),half.Get());
+        if(FAILED(c->Map(halfRead.Get(),0,D3D11_MAP_READ,0,&map)))return 49;
+        for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){
+            UINT16 v[2];std::memcpy(v,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch+x*4,4);
+            const bool object=x==1&&y==0;
+            ok=ok&&fromHalf(v[0])==(object?.25f+(corrected?1.f/32:0.f):0.f)&&
+                fromHalf(v[1])==(object?-.5f-(corrected?1.f/32:0.f):0.f);
+        }
+        c->Unmap(halfRead.Get(),0);if(!ok)return 50;
+    }
+    // Positive W outside the previous screen is still valid motion.
+    auto outside=proof;outside.camera.previousViewToClip[0].x=3.f;
+    if(!setMatrix(outside)||e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),outside)!=S_OK)return 51;
+    c->CopyResource(read.Get(),out.Get());
+    if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&map)))return 52;
+    float first[2];std::memcpy(first,map.pData,sizeof(first));c->Unmap(read.Get(),0);
+    const float u=(.5f-outside.rasterJitter.x)/w;
+    if(std::abs(first[0]-2.f*(u-.5f))>1e-5f||first[0]>=-.5f)return 53;
     return 0;
 }
 int main(){
