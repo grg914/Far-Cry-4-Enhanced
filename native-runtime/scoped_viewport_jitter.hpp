@@ -11,7 +11,8 @@ namespace fc4native {
 // No shader reflection, constant-buffer edits, allocation or GPU readback.
 // All potentially used viewports must cover the same full extent; empty slots stay empty.
 // A borrowed, independently reflected bound VS with no viewport index can
-// prove slot zero only when no HS/DS/GS is bound. Never infer from extent alone.
+// prove slot zero only when no HS/DS/GS is bound. A verified final GS
+// may follow a complete tessellation pair. Never infer from extent alone.
 inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilView* expectedDepth,
     UINT width, UINT height, float x, float y, bool sceneVerified,
     void (*submit)(void*) noexcept, void* user, bool preflight=false,
@@ -68,7 +69,10 @@ inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilVi
         c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
         if(verifiedGeometryZero){
             if(gs.Get()!=verifiedGeometryZero)return E_INVALIDARG;
-            if(!vs||hs||ds)return layoutMiss;
+            // The verified GS feeds the rasterizer, including when a
+            // complete tessellation pair precedes it. Its output determines
+            // viewport routing, independently of upstream shader semantics.
+            if(!vs||bool(hs)!=bool(ds))return layoutMiss;
         }else{
             if(vs.Get()!=verifiedViewportZero)return E_INVALIDARG;
             if(hs||ds||gs)return layoutMiss;

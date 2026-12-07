@@ -385,6 +385,48 @@ void project(triangle V v[3],inout TriangleStream<G> stream){
     clear();assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c,false,nullptr,true,projectGs.Get())==S_OK);viewportPixels();restored();
     UINT gsCount=2;D3D11_VIEWPORT gsAfter[2]{};c->RSGetViewports(&gsCount,gsAfter);
     assert(gsCount==2&&std::memcmp(gsAfter,gsMixed,sizeof(gsMixed))==0);
+    // An independently verified final GS can consume tessellated triangles.
+    // Actual HS/DS objects exercise the paired-stage rule; do not certify
+    // the upstream camera layout from this routing proof.
+    const char* tessSource=R"(
+struct V { float4 p:POSITION; };
+struct Factors { float edge[3]:SV_TessFactor; float inside:SV_InsideTessFactor; };
+Factors factors(InputPatch<V,3> patch) {
+    Factors f; f.edge[0]=1; f.edge[1]=1; f.edge[2]=1; f.inside=1; return f;
+}
+[domain("tri")][partitioning("integer")][outputtopology("triangle_cw")]
+[outputcontrolpoints(3)][patchconstantfunc("factors")]
+V hull(InputPatch<V,3> patch,uint i:SV_OutputControlPointID) { return patch[i]; }
+[domain("tri")]
+V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) {
+    V v; v.p=patch[0].p*b.x+patch[1].p*b.y+patch[2].p*b.z; return v;
+}
+)";
+    ComPtr<ID3DBlob> hullCode,domainCode;
+    ComPtr<ID3D11HullShader> hull;
+    ComPtr<ID3D11DomainShader> domain;
+    assert(SUCCEEDED(D3DCompile(tessSource,std::strlen(tessSource),nullptr,nullptr,nullptr,"hull","hs_5_0",0,0,hullCode.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(D3DCompile(tessSource,std::strlen(tessSource),nullptr,nullptr,nullptr,"domainMain","ds_5_0",0,0,domainCode.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(d->CreateHullShader(hullCode->GetBufferPointer(),hullCode->GetBufferSize(),nullptr,hull.GetAddressOf())));
+    assert(SUCCEEDED(d->CreateDomainShader(domainCode->GetBufferPointer(),domainCode->GetBufferSize(),nullptr,domain.GetAddressOf())));
+    auto tessPreflight=[&](){
+        return fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,true,nullptr,true,projectGs.Get());
+    };
+    c->HSSetShader(hull.Get(),nullptr,0);
+    assert(tessPreflight()==S_FALSE&&!viewportSubmitted);
+    c->DSSetShader(domain.Get(),nullptr,0);
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST);
+    assert(tessPreflight()==S_OK&&!viewportSubmitted);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,true,worldVs.Get(),true)==S_FALSE&&!viewportSubmitted);
+    clear();
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c,false,nullptr,true,projectGs.Get())==S_OK);
+    restored();
+    gsCount=2;c->RSGetViewports(&gsCount,gsAfter);
+    assert(gsCount==2&&std::memcmp(gsAfter,gsMixed,sizeof(gsMixed))==0);
+    c->HSSetShader(nullptr,nullptr,0);
+    assert(tessPreflight()==S_FALSE&&!viewportSubmitted);
+    c->DSSetShader(nullptr,nullptr,0);
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     c->GSSetShader(nullptr,nullptr,0);
     assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,true,nullptr,true,projectGs.Get())==E_INVALIDARG&&!viewportSubmitted);
     c->GSSetShader(projectGs.Get(),nullptr,0);
