@@ -9,11 +9,11 @@
 using Microsoft::WRL::ComPtr;
 using P=fc4native::FrameSurfaceProbe;
 struct Tex {ComPtr<ID3D11Texture2D> t;ComPtr<ID3D11ShaderResourceView> srv;ComPtr<ID3D11RenderTargetView> rtv;ComPtr<ID3D11UnorderedAccessView> uav;};
-bool make(ID3D11Device* d,Tex& t,DXGI_FORMAT base,DXGI_FORMAT view,UINT flags,UINT stride,UINT64 word){
-    D3D11_TEXTURE2D_DESC td{};td.Width=128;td.Height=72;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;td.Format=base;td.BindFlags=flags;
-    std::vector<unsigned char> data(128*72*stride);
-    for(unsigned i=0;i<128*72;++i)for(unsigned j=0;j<stride;++j)data[i*stride+j]=static_cast<unsigned char>(word>>(j*8));
-    D3D11_SUBRESOURCE_DATA init{data.data(),128*stride,0};
+bool make(ID3D11Device* d,Tex& t,DXGI_FORMAT base,DXGI_FORMAT view,UINT flags,UINT stride,UINT64 word,UINT w=128,UINT h=72){
+    D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;td.Format=base;td.BindFlags=flags;
+    std::vector<unsigned char> data(w*h*stride);
+    for(unsigned i=0;i<w*h;++i)for(unsigned j=0;j<stride;++j)data[i*stride+j]=static_cast<unsigned char>(word>>(j*8));
+    D3D11_SUBRESOURCE_DATA init{data.data(),w*stride,0};
     if(FAILED(d->CreateTexture2D(&td,&init,t.t.GetAddressOf())))return false;
     if(flags&D3D11_BIND_SHADER_RESOURCE){D3D11_SHADER_RESOURCE_VIEW_DESC v{};v.Format=view;v.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;v.Texture2D.MipLevels=1;if(FAILED(d->CreateShaderResourceView(t.t.Get(),&v,t.srv.GetAddressOf())))return false;}
     if(flags&D3D11_BIND_RENDER_TARGET){D3D11_RENDER_TARGET_VIEW_DESC v{};v.Format=view;v.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;if(FAILED(d->CreateRenderTargetView(t.t.Get(),&v,t.rtv.GetAddressOf())))return false;}
@@ -212,15 +212,16 @@ int run(){
     LiveCheck x;x.depth=depth.uav.Get();x.motion=corrected.srv.Get();x.color=color.srv.Get();x.sdr=sdr.rtv.Get();x.luma=luma.rtv.Get();
     FC4NativeDlaaCallbacks cbLive{&x,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
     P live;if(FAILED(live.armLive(c.Get(),128,72,cbLive)))return 31;
-    auto early=[&](UINT64 base){
+    auto earlyFor=[&](P& route,UINT64 base){
         c->ClearState();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
-        live.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
+        route.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
         r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
-        if(live.liveDraw(c.Get(),P::motionShader,base+1,4,0))return false;
+        if(route.liveDraw(c.Get(),P::motionShader,base+1,4,0))return false;
         c->ClearState();r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);
         c->PSSetShaderResources(0,1,&in);
-        const bool suppressed=live.liveDraw(c.Get(),P::copyShader,base+2,4,0);c->ClearState();return !suppressed;
+        const bool suppressed=route.liveDraw(c.Get(),P::copyShader,base+2,4,0);c->ClearState();return !suppressed;
     };
+    auto early=[&](UINT64 base){return earlyFor(live,base);};
     HRESULT composeStatus=S_OK;
     auto late=[&](UINT64 ordinal,bool both){
         c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
@@ -236,6 +237,40 @@ int run(){
     live.boundary();x.accept=true;
     if(!early(5000)||!late(5010,true)||composeStatus!=S_OK||late(5011,true)||composeStatus!=E_UNEXPECTED||x.capture!=4||x.compose!=2||x.cancel!=3||!x.valid)return 36;
     live.boundary();if(x.cancel!=3)return 37;
+    // Controlled SR: 128x72 temporal inputs, separate 192x108
+    // publication targets. The game still has to establish this geometry.
+    Tex srSdr,srLuma,srWrongScene;
+    if(!make(d.Get(),srSdr,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,rt,4,0,192,108)||
+       !make(d.Get(),srLuma,DXGI_FORMAT_R8_UNORM,DXGI_FORMAT_R8_UNORM,rt,1,0,192,108)||
+       !make(d.Get(),srWrongScene,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,srv,8,0,192,108))return 500;
+    LiveCheck srCheck;srCheck.depth=x.depth;srCheck.motion=x.motion;srCheck.color=x.color;
+    srCheck.sdr=srSdr.rtv.Get();srCheck.luma=srLuma.rtv.Get();
+    FC4NativeDlaaCallbacks srCb{&srCheck,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+    P srRoute;
+    auto armSr=[&](UINT w,UINT h){return srRoute.armLive(c.Get(),128,72,srCb,nullptr,nullptr,false,nullptr,nullptr,false,w,h);};
+    if(armSr(192,0)!=E_INVALIDARG||armSr(64,36)!=E_INVALIDARG||
+       armSr(192,120)!=E_INVALIDARG||armSr(16385,108)!=E_INVALIDARG||
+       armSr(192,108)!=S_OK)return 501;
+    auto srLate=[&](UINT64 ordinal,ID3D11ShaderResourceView* scene,ID3D11RenderTargetView* target,ID3D11RenderTargetView* luminance){
+        c->ClearState();c->PSSetShaderResources(0,1,&scene);
+        ID3D11RenderTargetView* pair[]{target,luminance};c->OMSetRenderTargets(2,pair,nullptr);
+        const bool submitted=srRoute.liveDraw(c.Get(),P::composeShader,ordinal,4,0,&composeStatus);
+        c->ClearState();return submitted;
+    };
+    if(!earlyFor(srRoute,6000)||srCheck.capture!=1||
+       srLate(6010,x.color,sdr.rtv.Get(),luma.rtv.Get())||srCheck.compose||srCheck.cancel!=1)return 502;
+    srRoute.boundary();
+    if(!earlyFor(srRoute,6100)||srCheck.capture!=2||
+       srLate(6110,srWrongScene.srv.Get(),srCheck.sdr,srCheck.luma)||srCheck.compose||srCheck.cancel!=2)return 503;
+    srRoute.boundary();
+    if(!earlyFor(srRoute,6200)||srCheck.capture!=3||
+       srLate(6210,x.color,srCheck.sdr,luma.rtv.Get())||srCheck.compose||srCheck.cancel!=3)return 504;
+    srRoute.boundary();
+    if(!earlyFor(srRoute,6300)||srCheck.capture!=4||
+       !srLate(6310,x.color,srCheck.sdr,srCheck.luma)||composeStatus!=S_OK||
+       srCheck.compose!=1||!srCheck.valid)return 505;
+    srRoute.confirmLivePublication(true);srRoute.boundary();
+    if(srCheck.cancel!=3)return 506;
     LiveCheck y;y.depth=x.depth;y.motion=x.motion;y.color=x.color;y.sdr=x.sdr;y.luma=x.luma;
     FC4NativeDlaaCallbacks cbMatrix{&y,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
     P withMatrix;if(withMatrix.armLive(c.Get(),128,72,cbMatrix,LiveCheck::matrix,LiveCheck::camera)!=S_OK)return 38;

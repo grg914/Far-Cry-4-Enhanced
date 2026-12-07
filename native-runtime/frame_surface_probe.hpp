@@ -127,10 +127,12 @@ class FrameSurfaceProbe {
     std::array<std::array<unsigned char,72>,4> pixels_{};
     std::array<UINT64,5> route_{};
     UINT width_{},height_{},state_{},step_{},owner_{};
+    // Live route only. Render inputs and camera remain width_/height_.
+    UINT outputWidth_{},outputHeight_{};
     UINT attempts_{},rejections_{};
-    Surface resource(ID3D11View*,DXGI_FORMAT)const noexcept;
+    Surface resource(ID3D11View*,DXGI_FORMAT,bool publication=false)const noexcept;
     Surface srv(bool compute,UINT slot,DXGI_FORMAT)const noexcept;
-    Surface rtv(UINT slot,DXGI_FORMAT)const noexcept;
+    Surface rtv(UINT slot,DXGI_FORMAT,bool publication=false)const noexcept;
     bool unpredicated()const noexcept;
     void submit(UINT64) noexcept;
     void reject() noexcept {++rejections_;step_=0;clearRoute();}
@@ -145,7 +147,9 @@ public:
     bool nativeSplitEnabled()const noexcept{return nativeSplit_;}
     bool nativeMatrixAt(UINT64 ordinal)const noexcept{return nativeSplit_&&ordinal&&route_[1]==ordinal;}
     std::string matrixJson() const;
-    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr,bool temporalCameraSelection=false) noexcept;
+    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr,bool temporalCameraSelection=false,UINT outputWidth=0,UINT outputHeight=0) noexcept;
+    // Optional explicit output extent is a controlled-host contract only;
+    // existing callers omit it and retain native-resolution behavior.
     bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraConflict_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
     // Opt-in CPU comparison used by the private combined routes.
     bool wantsLiveCameraComparison()const noexcept {

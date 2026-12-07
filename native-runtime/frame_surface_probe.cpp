@@ -3,6 +3,7 @@
 #include "scoped_viewport_jitter.hpp"
 #include "constant_layout_policy.hpp"
 #include "fc4_camera_fields.hpp"
+#include "../src/render_geometry.hpp"
 #include <d3d11_1.h>
 #include <cstring>
 #include <cmath>
@@ -67,7 +68,10 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     }
     state_=1;return S_OK;
 }
-HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead,bool temporalCameraSelection) noexcept {
+HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead,bool temporalCameraSelection,UINT ow,UINT oh) noexcept {
+    if(!ow&&!oh){ow=w;oh=h;}
+    if(ow>16384||oh>16384||
+       !fc4::compatibleModeGeometry(w,h,ow,oh,w==ow&&h==oh))return E_INVALIDARG;
     if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
        w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel||(camera&&!matrix)||(incomingMotion&&(!matrix||!camera))||(uploadRead&&(!incomingMotion||!camera))||(motionRead&&(!incomingMotion||!matrix||!uploadRead)))return E_INVALIDARG;
     if(temporalCameraSelection&&(!uploadRead||!motionRead||!incomingMotion||!camera||!matrix))return E_INVALIDARG;
@@ -83,7 +87,7 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
         if(FAILED(hr))return hr;
         matrixStaging_=std::move(staging);
     }
-    context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;liveUploadRead_=uploadRead;liveMotionRead_=motionRead;state_=1;
+    context_=c;width_=w;height_=h;outputWidth_=ow;outputHeight_=oh;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;liveUploadRead_=uploadRead;liveMotionRead_=motionRead;state_=1;
     return S_OK;
 }
 void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal,bool viewportZeroVerified,ID3D11GeometryShader* expectedGeometry,bool compare,
@@ -242,7 +246,7 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
     if(sha!=composeShader)return false;
     if(vertices!=4||start||!livePending_||!unpredicated()){reject();return false;}
     const auto scene=srv(false,0,DXGI_FORMAT_R16G16B16A16_FLOAT);
-    const auto target=rtv(0,DXGI_FORMAT_B8G8R8A8_UNORM),luma=rtv(1,DXGI_FORMAT_R8_UNORM);
+    const auto target=rtv(0,DXGI_FORMAT_B8G8R8A8_UNORM,true),luma=rtv(1,DXGI_FORMAT_R8_UNORM,true);
     if(!scene.identity||!target.identity||!luma.identity||
        scene.identity.Get()==depth_.identity.Get()||scene.identity.Get()==motion_.identity.Get()||
        scene.identity.Get()==corrected_.identity.Get()||target.identity.Get()==luma.identity.Get()){
@@ -310,12 +314,13 @@ void FrameSurfaceProbe::confirmLivePublication(bool presented) noexcept {
     livePublishedAwaiting_=false;
     if(!presented)live_.cancel(live_.user);
 }
-FrameSurfaceProbe::Surface FrameSurfaceProbe::resource(ID3D11View* view,DXGI_FORMAT fmt)const noexcept {
+FrameSurfaceProbe::Surface FrameSurfaceProbe::resource(ID3D11View* view,DXGI_FORMAT fmt,bool publication)const noexcept {
     Surface s{};if(!view)return s;
     ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
     if(!r||FAILED(r.As(&s.texture))||FAILED(r.As(&s.identity)))return {};
     D3D11_TEXTURE2D_DESC td{};s.texture->GetDesc(&td);
-    if(td.Width!=width_||td.Height!=height_||td.ArraySize!=1||td.MipLevels!=1||td.SampleDesc.Count!=1||td.SampleDesc.Quality||
+    if(td.Width!=(publication?outputWidth_:width_)||td.Height!=(publication?outputHeight_:height_)||
+       td.ArraySize!=1||td.MipLevels!=1||td.SampleDesc.Count!=1||td.SampleDesc.Quality||
        td.Usage!=D3D11_USAGE_DEFAULT||td.CPUAccessFlags||!baseFormat(td.Format,fmt))return {};
     ComPtr<IDXGIResource> dx;DXGI_USAGE usage=0;
     if(FAILED(r.As(&dx))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))return {};
@@ -329,7 +334,7 @@ FrameSurfaceProbe::Surface FrameSurfaceProbe::srv(bool compute,UINT slot,DXGI_FO
     if(d.Format!=fmt||d.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||d.Texture2D.MostDetailedMip||d.Texture2D.MipLevels!=1)return {};
     return resource(v.Get(),fmt);
 }
-FrameSurfaceProbe::Surface FrameSurfaceProbe::rtv(UINT slot,DXGI_FORMAT fmt)const noexcept {
+FrameSurfaceProbe::Surface FrameSurfaceProbe::rtv(UINT slot,DXGI_FORMAT fmt,bool publication)const noexcept {
     if(slot>4)return {};
     ID3D11RenderTargetView* raw[5]{};context_->OMGetRenderTargets(slot+1,raw,nullptr);
     std::array<ComPtr<ID3D11RenderTargetView>,5> views;
@@ -337,7 +342,7 @@ FrameSurfaceProbe::Surface FrameSurfaceProbe::rtv(UINT slot,DXGI_FORMAT fmt)cons
     auto& v=views[slot];
     if(!v)return {};D3D11_RENDER_TARGET_VIEW_DESC d{};v->GetDesc(&d);
     if(d.Format!=fmt||d.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||d.Texture2D.MipSlice)return {};
-    return resource(v.Get(),fmt);
+    return resource(v.Get(),fmt,publication);
 }
 bool FrameSurfaceProbe::unpredicated()const noexcept {
     ComPtr<ID3D11Predicate> p;BOOL value{};context_->GetPredication(p.GetAddressOf(),&value);return !p;
