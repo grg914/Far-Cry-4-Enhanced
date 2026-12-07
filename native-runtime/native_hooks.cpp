@@ -1528,7 +1528,7 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     auto pass=fc4native::viewportPassState(c,depth,geometryWidth,geometryHeight,pixelColorSlots);
     if(pass.role==fc4native::ViewportPassRole::nativeOverlay){trialHit(TS::non_camera_exempt);return false;}
     if(pass.role!=fc4native::ViewportPassRole::scene){
-        trialHit(TS::binding_rejected);
+        trialHit(TS::binding_rejected);trialHit(TS::bind_viewport);
         // On an unarmed private interval no draw has been shifted. Continue
         // validating native inputs independently; never count this draw as
         // covered and never arm jitter from this interval.
@@ -1820,7 +1820,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(exactGeometry||exactDomain)vb=geometrySource;
     else c->VSGetConstantBuffers(0,1,vb.GetAddressOf());
     c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
-    if(!vs||!vb){trialHit(TS::binding_rejected);return miss();}
+    if(!vs||!vb){trialHit(TS::binding_rejected);trialHit(TS::bind_source);return miss();}
     const auto reflected=blitVertices.lookup(vs.Get());
     const bool exactReflection=std::memcmp(reflected.sha.data(),vertexSha,65)==0;
     const bool viewportZero=bool(exactGeometry)||bool(exactDomain)||(exactReflection&&reflected.viewportIndex==fc4native::ViewportIndexOutput::absent);
@@ -1832,7 +1832,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             bool(ps),psSha[0]!=0,coverageOnly,reflected.onlyUserVaryings))&&fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
     if((exactGeometry&&((vertexClass==4||vertexClass==12)!=depthOnly))||
        (!exactGeometry&&exactDomain&&((vertexClass==8)!=depthOnly))||
-       (vertexClass==12&&ps)){trialHit(TS::binding_rejected);return miss();}
+       (vertexClass==12&&ps)){trialHit(TS::binding_rejected);trialHit(TS::bind_depth_class);return miss();}
     // Only the explicit private trial adapter may prove separate b0
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
@@ -1842,9 +1842,9 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):
             (stableVaryings&&geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get())))&&
         fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get());
-    if(((exactDomain&&vertexClass==9)||(exactGeometry&&(vertexClass==11||vertexClass==13)))&&!material){trialHit(TS::binding_rejected);return miss();}
+    if(((exactDomain&&vertexClass==9)||(exactGeometry&&(vertexClass==11||vertexClass==13)))&&!material){trialHit(TS::binding_rejected);trialHit(TS::bind_material);return miss();}
     if(material&&!exactDomain&&!exactGeometry)vertexClass=7;
-    if(!depthOnly&&!material&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
+    if(!depthOnly&&!material&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);trialHit(TS::bind_pixel);return miss();}
     if(combinedGeometry&&!late&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
     // Only the private combined CPU mirror can attest a fresh full
@@ -1859,7 +1859,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     info.depthOnlyVerified=depthOnly;
     info.geometry=exactGeometry.Get();
     info.projectionHull=exactHull.Get();info.projectionDomain=exactDomain.Get();info.projectionTopology=exactTopology;
-    if(late&&!material&&(vertexClass==10||vertexClass==14||!fc4native::projectionLateColorCandidate(info))){trialHit(TS::binding_rejected);return miss();}
+    if(late&&!material&&(vertexClass==10||vertexClass==14||!fc4native::projectionLateColorCandidate(info))){trialHit(TS::binding_rejected);trialHit(TS::bind_late);return miss();}
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;
         bool called=false;

@@ -424,13 +424,23 @@ int main(){
         std::memcpy(candidate.pixelSha256,sha.data(),64);
         if(!fc4native::archivedMotionPair(candidate))return 43;
     }
-    candidate.vertexClass=2;if(fc4native::archivedMotionPair(candidate))return 44;
+    using MR=fc4native::MotionPairRefusal;
+    if(fc4native::archivedMotionPairRefusal(candidate)!=MR::none)return 327;
+    candidate.vertexClass=2;if(fc4native::archivedMotionPair(candidate)||
+        fc4native::archivedMotionPairRefusal(candidate)!=MR::vertexClass)return 44;
+    candidate.vertexClass=5;
+    if(fc4native::archivedMotionPairRefusal(candidate)!=MR::stage)return 328;
+    candidate.vertexClass=1;candidate.vertexSha256[0]='z';
+    if(fc4native::archivedMotionPairRefusal(candidate)!=MR::vertexDigest)return 329;
+    std::memcpy(candidate.vertexSha256,fc4native::archivedPositionShader.data(),64);
     candidate.vertexClass=3;candidate.vertexSha256[0]='b';
     if(!fc4native::archivedMotionPair(candidate))return 61;
-    candidate.vertexSha256[0]=0;if(fc4native::archivedMotionPair(candidate))return 62;
+    candidate.vertexSha256[0]=0;if(fc4native::archivedMotionPair(candidate)||
+        fc4native::archivedMotionPairRefusal(candidate)!=MR::identity)return 62;
     std::memcpy(candidate.vertexSha256,fc4native::archivedPositionShader.data(),64);
     candidate.vertexClass=1;candidate.pixelSha256[0]='z';
-    if(fc4native::archivedMotionPair(candidate))return 45;
+    if(fc4native::archivedMotionPair(candidate)||
+        fc4native::archivedMotionPairRefusal(candidate)!=MR::pixelDigest)return 45;
     std::memcpy(candidate.pixelSha256,fc4native::objectShaders[0].data(),64);
     if(fc4native::archivedMotionTarget(candidate))return 46;
     auto motionDesc=colorDesc;motionDesc.Format=DXGI_FORMAT_R16G16_FLOAT;

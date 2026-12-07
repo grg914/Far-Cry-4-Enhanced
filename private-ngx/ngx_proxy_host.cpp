@@ -50,7 +50,7 @@ struct Host {
             return refuse(0,"policy_domain_motion_identity_or_owner");
         if(info->vertexClass==7||info->vertexClass==9||info->vertexClass==11||info->vertexClass==13){
             if(!h.trialAssumptions||h.admit||h.motionInterval!=info->interval||
-               !fc4native::projectionMaterialPair(*info))return refuse(3,"policy_projection_material");
+               !fc4native::projectionMaterialPair(*info))return refuse(5,"policy_projection_material");
             // Neither reserve a motion target nor require a PS camera b0.
         }else if(h.admit){
             if(h.admit(h.user,info)!=S_OK)return S_FALSE;
@@ -59,13 +59,23 @@ struct Host {
             // but must neither replace the sealed motion target nor add
             // a new depth witness. Recheck current OM state here.
             if(!h.trialAssumptions||h.motionInterval!=info->interval||!h.motionTarget||
-               !fc4native::projectionLateColorCandidate(*info))return refuse(3,"policy_late_projection_color");
+               !fc4native::projectionLateColorCandidate(*info))return refuse(6,"policy_late_projection_color");
         }else if(info->depthOnlyVerified){
             if(!h.trialAssumptions||!info->viewportZeroVerified||
                h.motionInterval!=info->interval||!fc4native::depthOnlyRasterState(info->context,info->depth,info->pixel))return refuse(1,"policy_depth_only");
             // Depth-only geometry never reserves or proves a motion target.
         }else{
-            if(!fc4native::archivedMotionPair(*info))return refuse(2,"policy_motion_shader_pair");
+            const auto pairRefusal=fc4native::archivedMotionPairRefusal(*info);
+            if(pairRefusal!=fc4native::MotionPairRefusal::none){
+                if(h.trialAssumptions){
+                    char label[176]{};
+                    const auto reason=static_cast<unsigned>(pairRefusal);
+                    std::snprintf(label,sizeof(label),"motion_pair_reason_%u_class_%u_vs_%.64s_ps_%.64s",
+                        reason,info->vertexClass,info->vertexSha256,info->pixelSha256);
+                    hostTrace.event(L".ngx-host.log",9+reason,label,S_FALSE);
+                }
+                return refuse(2,"policy_motion_shader_pair");
+            }
             auto target=fc4native::archivedMotionTarget(*info);
             if(!target)return refuse(3,"policy_motion_mrt_or_raster");
             if(h.motionInterval!=info->interval){h.motionInterval=info->interval;h.motionTarget.Reset();}

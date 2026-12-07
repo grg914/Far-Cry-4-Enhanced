@@ -67,19 +67,23 @@ struct ProjectionDrawPhase {
         return sealed&&known&&!preflight&&interval&&i==interval;
     }
 };
-inline bool archivedMotionPair(const FC4NativeGeometryDraw& info) noexcept {
-    if(info.vertexSha256[64]||info.pixelSha256[64]||!info.vertexSha256[0])return false;
+enum class MotionPairRefusal : unsigned { none, identity, vertexClass, vertexDigest, stage, pixelDigest };
+inline MotionPairRefusal archivedMotionPairRefusal(const FC4NativeGeometryDraw& info) noexcept {
+    if(info.vertexSha256[64]||info.pixelSha256[64]||!info.vertexSha256[0])return MotionPairRefusal::identity;
     if(info.vertexClass==1){
-        if(std::string_view(info.vertexSha256,64)!=archivedPositionShader)return false;
+        if(std::string_view(info.vertexSha256,64)!=archivedPositionShader)return MotionPairRefusal::vertexDigest;
     }else if(info.vertexClass==5){
-        if(!info.geometry||info.depthOnlyVerified||info.viewportZeroVerified!=TRUE)return false;
+        if(!info.geometry||info.depthOnlyVerified||info.viewportZeroVerified!=TRUE)return MotionPairRefusal::stage;
     }else if(info.vertexClass==10||info.vertexClass==14){
         if(bool(info.geometry)!=(info.vertexClass==14)||!info.projectionHull||!info.projectionDomain||!info.pixel||
            info.depthOnlyVerified!=FALSE||info.viewportZeroVerified!=TRUE||
            info.projectionTopology<D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST||
-           info.projectionTopology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return false;
-    }else if(info.vertexClass!=3)return false;
-    return archivedMotionPixel(std::string_view(info.pixelSha256,64));
+           info.projectionTopology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return MotionPairRefusal::stage;
+    }else if(info.vertexClass!=3)return MotionPairRefusal::vertexClass;
+    return archivedMotionPixel(std::string_view(info.pixelSha256,64))?MotionPairRefusal::none:MotionPairRefusal::pixelDigest;
+}
+inline bool archivedMotionPair(const FC4NativeGeometryDraw& info) noexcept {
+    return archivedMotionPairRefusal(info)==MotionPairRefusal::none;
 }
 // Single-sample RG targets must receive both components without blending
 // or logic operations. Reuse the same contract for MRT4 and native copies.
@@ -592,7 +596,7 @@ inline bool depthOnlyShaderCandidate(bool viewportZero,bool positionOnly,bool st
 // Narrow private depth-only candidate: a separately reflected VS,
 // null or separately verified coverage-only PS, no writable RTV/UAV/
 // stream-output, and actual enabled depth writes. Bound RTVs are allowed
-// only with explicit zero color write masks, independent of PS reflection.
+// with a null PS, or with explicit zero color write masks for a coverage PS.
 // This is
 // not a whole-scene or object-motion attestation. Never change OM state.
 inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,ID3D11PixelShader* expectedPixel=nullptr) noexcept {

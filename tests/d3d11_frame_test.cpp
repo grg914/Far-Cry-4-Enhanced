@@ -341,7 +341,18 @@ float4 main(uint i:SV_VertexID):SV_Position {
     assert(depthApply(true)==E_INVALIDARG); // depth disabled
     c->OMSetDepthStencilState(nullptr,0);
     assert(fc4native::depthOnlyRasterState(c,dsv.Get()));
-    c->OMSetRenderTargets(1,&out,dsv.Get());assert(depthApply(true)==E_INVALIDARG);
+    // A null PS cannot write color, even with a bound writable RTV.
+    c->OMSetRenderTargets(1,&out,dsv.Get());c->OMSetBlendState(nullptr,nullptr,0xffffffff);
+    clear();c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    assert(depthApply(true)==S_OK);
+    c->CopyResource(read.Get(),target.Get());
+    D3D11_MAPPED_SUBRESOURCE nullPixelColor{};
+    assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&nullPixelColor)));
+    for(UINT y=0;y<h;++y){
+        const auto* row=reinterpret_cast<const float*>(static_cast<const unsigned char*>(nullPixelColor.pData)+y*nullPixelColor.RowPitch);
+        for(UINT x=0;x<w*4;++x)assert(row[x]==0.f);
+    }
+    c->Unmap(read.Get(),0);
     // A bound RTV with explicit zero write mask is not a color writer.
     // Keep the original attachment and native PS state unchanged.
     D3D11_BLEND_DESC noColor{};noColor.RenderTarget[0].SrcBlend=D3D11_BLEND_ONE;
