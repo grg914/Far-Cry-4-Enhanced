@@ -179,7 +179,7 @@ struct NativeDlaaSession::Binding {
                         // Replay the same deterministic patch on the
                         // captured original camera bytes. This is a
                         // numerical join, not proof of per-draw coverage.
-                        if(b->projectionWitness&&!b->projectionWitness->matchesRasterCamera(interval,b->cameraWords,b->width,b->height))
+                        if(b->projectionWitness&&!b->projectionWitness->matchesPublicationCamera(interval,b->cameraWords,b->width,b->height))
                             return refuse(4,"compose_projection_camera_mismatch");
                         std::array<float,232> patched{};
                         if(!prepareDuniaRasterJitter(b->cameraWords,b->width,b->height,{applied[0],applied[1]},patched,&e.frame.rasterProjection))

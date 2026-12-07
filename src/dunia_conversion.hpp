@@ -104,9 +104,20 @@ public:
 // Render-interval witness for original camera fields used by the patch
 // and decoder. Other material/padding bytes may differ. Owner-thread only.
 class DuniaProjectionWitness {
-    uint64_t interval_{};
-    std::array<float,232> original_{};
+    uint64_t interval_{},temporalInterval_{};
+    std::array<float,232> original_{},temporal_{};
+    bool matchesCurrentRaster(uint64_t,const std::array<float,232>&,
+        uint32_t width,uint32_t height) const noexcept;
+    bool matchesTemporal(uint64_t,const std::array<float,232>&,
+        uint32_t width,uint32_t height) const noexcept;
 public:
+    // Only independently classified depth/material draws may omit the
+    // previous-camera join. The current raster must agree for ALL draws.
+    bool compatibleDraw(uint64_t,const std::array<float,232>&,
+        uint32_t width,uint32_t height,bool temporalConsumer) const noexcept;
+    void recordDraw(uint64_t,const std::array<float,232>&,bool temporalConsumer) noexcept;
+    bool matchesPublicationCamera(uint64_t,const std::array<float,232>&,
+        uint32_t width,uint32_t height) const noexcept;
     bool matches(uint64_t,const std::array<float,232>&) const noexcept;
     // Frame-wide raster join only: redundant inverse projection may
     // differ if independently decoded against the exact same projection.

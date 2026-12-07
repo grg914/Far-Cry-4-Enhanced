@@ -366,6 +366,30 @@ int main(){
     assert(prepareDuniaRasterJitter(redundantInverse,64,36,{.25f,-.375f},redundantPatch));
     assert(prepareDuniaRasterJitter(original,64,36,{.25f,-.375f},referencePatch));
     for(unsigned k=0;k<232;++k)if(k<88||k>=104)assert(redundantPatch[k]==referencePatch[k]);
+    // Real trial class 2 depth draw must not select previous-motion
+    // constants for the entire frame. Current projection is still exact.
+    DuniaProjectionWitness splitWitness;
+    auto depthCamera=original;depthCamera[36]+=1.f;
+    std::array<float,232> depthPatch{};
+    assert(prepareDuniaRasterJitter(depthCamera,64,36,{.25f,-.375f},depthPatch));
+    assert(splitWitness.compatibleDraw(1,depthCamera,64,36,false));
+    splitWitness.recordDraw(1,depthCamera,false);
+    assert(!splitWitness.matchesPublicationCamera(1,depthCamera,64,36));
+    assert(splitWitness.compatibleDraw(1,original,64,36,true));
+    splitWitness.recordDraw(1,original,true);
+    assert(splitWitness.matchesPublicationCamera(1,original,64,36));
+    assert(!splitWitness.matchesPublicationCamera(1,depthCamera,64,36));
+    assert(splitWitness.compatibleDraw(1,depthCamera,64,36,false));
+    assert(!splitWitness.compatibleDraw(1,depthCamera,64,36,true));
+    for(unsigned field:{32u,104u,120u,140u,176u,208u,212u}){
+        auto changed=depthCamera;changed[field]+=1.f;
+        assert(!splitWitness.compatibleDraw(1,changed,64,36,false));
+    }
+    auto malformedPrevious=depthCamera;malformedPrevious[204]=std::numeric_limits<float>::quiet_NaN();
+    assert(!splitWitness.compatibleDraw(1,malformedPrevious,64,36,false));
+    splitWitness.recordDraw(2,depthCamera,false);
+    assert(!splitWitness.matchesPublicationCamera(2,depthCamera,64,36));
+    assert(!splitWitness.compatibleDraw(1,original,64,36,true));
     auto nextCamera=original;nextCamera[36]+=1.f;
     witness.record(2,nextCamera);
     assert(!witness.compatible(1,original)&&!witness.matches(2,original)&&witness.matches(2,nextCamera));

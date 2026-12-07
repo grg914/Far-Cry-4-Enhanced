@@ -367,6 +367,45 @@ bool DuniaProjectionWitness::matchesRasterCamera(uint64_t i,const std::array<flo
     return deriveDuniaNativeCamera(original_,camera,evidence,raw)&&
            deriveDuniaNativeCamera(a,camera,evidence,raw);
 }
+bool DuniaProjectionWitness::matchesCurrentRaster(uint64_t i,const std::array<float,232>& a,
+    uint32_t w,uint32_t h) const noexcept {
+    if(!i||i!=interval_||!w||!h||a[208]!=float(w)||a[209]!=float(h))return false;
+    if(matches(i,a))return true;
+    // Previous origin and previous rotation/projection do not determine
+    // current raster placement. All current camera and viewport words
+    // remain exact except the independently validated inverse projection.
+    auto normalized=a;
+    for(unsigned k=36;k<39;++k)normalized[k]=original_[k];
+    for(unsigned k=88;k<104;++k)normalized[k]=original_[k];
+    for(unsigned k=192;k<208;++k)normalized[k]=original_[k];
+    if(!matches(i,normalized))return false;
+    DuniaFrameEvidence e{};e.nativeResolution=true;
+    e.renderWidth=e.outputWidth=w;e.renderHeight=e.outputHeight=h;
+    CameraTransforms c{};DuniaTemporalRaw raw{};
+    return deriveDuniaNativeCamera(original_,c,e,raw)&&deriveDuniaNativeCamera(a,c,e,raw);
+}
+bool DuniaProjectionWitness::matchesTemporal(uint64_t i,const std::array<float,232>& a,
+    uint32_t w,uint32_t h) const noexcept {
+    if(!i||i!=temporalInterval_)return false;
+    DuniaProjectionWitness reference;
+    reference.record(i,temporal_);
+    return reference.matchesRasterCamera(i,a,w,h);
+}
+bool DuniaProjectionWitness::compatibleDraw(uint64_t i,const std::array<float,232>& a,
+    uint32_t w,uint32_t h,bool temporalConsumer) const noexcept {
+    if(!i||i<interval_||i<temporalInterval_)return false;
+    if(i==interval_&&!matchesCurrentRaster(i,a,w,h))return false;
+    return !temporalConsumer||i>temporalInterval_||matchesTemporal(i,a,w,h);
+}
+void DuniaProjectionWitness::recordDraw(uint64_t i,const std::array<float,232>& a,bool temporalConsumer) noexcept {
+    if(!i||i<interval_||i<temporalInterval_)return;
+    record(i,a);
+    if(temporalConsumer&&i>temporalInterval_){temporal_=a;temporalInterval_=i;}
+}
+bool DuniaProjectionWitness::matchesPublicationCamera(uint64_t i,const std::array<float,232>& a,
+    uint32_t w,uint32_t h) const noexcept {
+    return matchesCurrentRaster(i,a,w,h)&&matchesTemporal(i,a,w,h);
+}
 bool resolveNativeSceneExposure(bool linearNonPreExposedScene,const NativeSceneExposure& e,
     uint32_t frame,float& preExposure) noexcept {
     if(!frame)return false;

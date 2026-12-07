@@ -167,9 +167,12 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     std::array<float,240> words{};UINT64 epoch{};
     if(read(c,source,words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch){invalidate();return reject("upload_freshness");}
     std::array<float,232> original{};
+    const bool temporalConsumer=!allowEquivalentPixelSource||(!depthOnlyVerified&&!materialPixel);
     if(frameInterval){
         std::memcpy(original.data(),words.data(),sizeof(original));
-        if(!witness_.compatibleRasterCamera(frameInterval,original,w,h))return reject("frame_camera_witness");
+        if(!witness_.compatibleDraw(frameInterval,original,w,h,temporalConsumer)||
+           (!allowEquivalentPixelSource&&!witness_.compatibleRasterCamera(frameInterval,original,w,h)))
+            return reject("frame_camera_witness");
     }
     ComPtr<ID3D11Buffer> equivalentPixel;
     std::array<float,240> pixelWords{};UINT64 pixelEpoch{};
@@ -222,7 +225,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
         const auto prepared=prepareCurrent(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true,true);
         const auto hr=prepared==S_OK?drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,true,equivalentPixel.Get(),verifiedGeometry,nullptr,materialPixel,domainProof,coverageOutputProof,materialSlots,materialCameraB0,materialCompensatedXY):prepared;
         invalidate();epoch_=0;
-        if(hr==S_OK&&frameInterval)witness_.record(frameInterval,original);
+        if(hr==S_OK&&frameInterval)witness_.recordDraw(frameInterval,original,temporalConsumer);
         return hr;
     }
     if(epoch==epoch_){
@@ -256,7 +259,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
         }
     }
     const auto hr=drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,false,equivalentPixel.Get(),verifiedGeometry,splitPixel&&patchPixel?pixelScratch_.Get():nullptr,materialPixel,domainProof,coverageOutputProof,materialSlots,materialCameraB0,materialCompensatedXY);
-    if(hr==S_OK&&frameInterval)witness_.record(frameInterval,original);
+    if(hr==S_OK&&frameInterval)witness_.recordDraw(frameInterval,original,temporalConsumer);
     return hr;
 }
 HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDraw* info,
