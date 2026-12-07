@@ -625,6 +625,39 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
        !links.viewportZero(clippedGs.Get())||
        links.addGeometry(clippedGs.Get(),clippedGsBlob->GetBufferPointer(),clippedGsBlob->GetBufferSize()))return 244;
 
+    // Real wide GS and DS output signatures. Their extra ordinary
+    // varyings are irrelevant to viewport routing, not to linkage.
+    std::string wideFields="float4 position:SV_Position;";
+    std::string wideInit="v.position=float4(0,0,0,1);";
+    for(unsigned i=0;i<18;++i){
+        const auto suffix=std::to_string(i);
+        wideFields+="float4 f"+suffix+":TEXCOORD"+suffix+";";
+        wideInit+="v.f"+suffix+"=float4("+suffix+",0,0,1);";
+    }
+    const std::string wideOut="struct Out{"+wideFields+"};";
+    const std::string wideGsText=wideOut+
+        "struct In{float4 p:POSITION;};[maxvertexcount(3)] void main(triangle In q[3],inout TriangleStream<Out> s){Out v;"+
+        wideInit+"for(uint i=0;i<3;++i){v.position=q[i].p;s.Append(v);}}";
+    const std::string wideDsText=wideOut+
+        "struct CP{float4 p:POSITION;};struct PC{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};"
+        "[domain(\"tri\")] Out main(PC f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p){Out v;"+
+        wideInit+"v.position=p[0].p*uv.x+p[1].p*uv.y+p[2].p*uv.z;return v;}";
+    ComPtr<ID3DBlob> wideGsCode,wideDsCode;ComPtr<ID3D11GeometryShader> wideGs;ComPtr<ID3D11DomainShader> wideDs;
+    if(FAILED(D3DCompile(wideGsText.data(),wideGsText.size(),nullptr,nullptr,nullptr,"main","gs_5_0",0,0,wideGsCode.GetAddressOf(),nullptr))||
+       FAILED(D3DCompile(wideDsText.data(),wideDsText.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,wideDsCode.GetAddressOf(),nullptr))||
+       FAILED(d->CreateGeometryShader(wideGsCode->GetBufferPointer(),wideGsCode->GetBufferSize(),nullptr,wideGs.GetAddressOf()))||
+       FAILED(d->CreateDomainShader(wideDsCode->GetBufferPointer(),wideDsCode->GetBufferSize(),nullptr,wideDs.GetAddressOf())))return 353;
+    ComPtr<ID3D11ShaderReflection> wideRef;D3D11_SHADER_DESC wideDesc{};
+    if(FAILED(D3DReflect(wideGsCode->GetBufferPointer(),wideGsCode->GetBufferSize(),IID_PPV_ARGS(wideRef.GetAddressOf())))||
+       FAILED(wideRef->GetDesc(&wideDesc))||wideDesc.OutputParameters<=16||
+       !links.addViewportGeometry(wideGs.Get(),wideGsCode->GetBufferPointer(),wideGsCode->GetBufferSize())||
+       !links.viewportZero(wideGs.Get())||links.addGeometry(wideGs.Get(),wideGsCode->GetBufferPointer(),wideGsCode->GetBufferSize()))return 354;
+    wideRef.Reset();
+    if(FAILED(D3DReflect(wideDsCode->GetBufferPointer(),wideDsCode->GetBufferSize(),IID_PPV_ARGS(wideRef.GetAddressOf())))||
+       FAILED(wideRef->GetDesc(&wideDesc))||wideDesc.OutputParameters<=16||
+       !links.addViewportDomain(wideDs.Get(),wideDsCode->GetBufferPointer(),wideDsCode->GetBufferSize())||
+       !links.viewportZeroDomain(wideDs.Get()))return 355;
+
     const std::string worldVs="float4 main(uint i:SV_VertexID):POSITION{return float4(float(i),0,0,1);}";
     const std::string badVs="float4 main(uint i:SV_VertexID):TEXCOORD0{return float4(float(i),0,0,1);}";
     const std::string rasterPs="float4 main(float4 p:SV_Position):SV_Target{return p;}";

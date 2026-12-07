@@ -66,6 +66,41 @@ inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool outpu
     }
     next.count=count;next.valid=true;result=next;return true;
 }
+// Routing-only reflection is deliberately independent of the 16-entry
+// material linkage table. Multiple scalar semantics may share a register.
+// The bounded scan covers all 32 four-component output registers, without
+// retaining names or widening the much larger stage-link registries.
+inline bool reflectDefaultViewportOutput(ID3D11ShaderReflection* ref,UINT count) noexcept {
+    if(!ref||!count||count>128)return false;
+    std::array<UINT,32> masks{};
+    unsigned positions=0;
+    for(UINT i=0;i<count;++i){
+        D3D11_SIGNATURE_PARAMETER_DESC p{};
+        if(FAILED(ref->GetOutputParameterDesc(i,&p))||!p.SemanticName||!*p.SemanticName||
+           p.Stream||p.Register>=masks.size()||!p.Mask||(p.Mask&~15u)||
+           (masks[p.Register]&p.Mask))return false;
+        masks[p.Register]|=p.Mask;
+        const auto* n=p.SemanticName;
+        const bool systemName=(n[0]=='s'||n[0]=='S')&&(n[1]=='v'||n[1]=='V')&&n[2]=='_';
+        switch(p.SystemValueType){
+        case D3D_NAME_POSITION:
+            if(!systemName||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||p.Mask!=15||p.SemanticIndex)return false;
+            ++positions;break;
+        case D3D_NAME_CLIP_DISTANCE:case D3D_NAME_CULL_DISTANCE:
+            if(!systemName||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
+            break;
+        case D3D_NAME_PRIMITIVE_ID:
+            if(!systemName||p.ComponentType!=D3D_REGISTER_COMPONENT_UINT32)return false;
+            break;
+        case D3D_NAME_UNDEFINED:
+            if(systemName||(p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32&&
+               p.ComponentType!=D3D_REGISTER_COMPONENT_UINT32&&p.ComponentType!=D3D_REGISTER_COMPONENT_SINT32))return false;
+            break;
+        default:return false; // including explicit viewport/RT array routing
+        }
+    }
+    return positions==1;
+}
 inline bool stageLinkCompatible(const StageSignature& producer,const StageSignature& consumer) noexcept {
     if(!producer.valid||!consumer.valid||!producer.count||
        producer.count>producer.parameters.size()||consumer.count>consumer.parameters.size())return false;
@@ -288,13 +323,9 @@ public:
     // ID do not route viewports; they are allowed only in this proof.
     // Viewport/RT array indices and other system outputs remain refused.
     bool addViewportGeometry(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size) noexcept {
-        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature output{};
-        if(!shader||!reflect(bytes,size,D3D11_SHVER_GEOMETRY_SHADER,ref,d)||
-           !readStageSignature(ref.Get(),d.OutputParameters,true,true,output,true))return false;
-        unsigned positions=0;
-        for(UINT i=0;i<output.count;++i)
-            if(output.parameters[i].system==D3D_NAME_POSITION&&output.parameters[i].mask==15)++positions;
-        return positions==1&&viewportZeroGeometries_.add(shader,true);
+        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};
+        return shader&&reflect(bytes,size,D3D11_SHVER_GEOMETRY_SHADER,ref,d)&&
+            reflectDefaultViewportOutput(ref.Get(),d.OutputParameters)&&viewportZeroGeometries_.add(shader,true);
     }
     bool viewportZero(ID3D11GeometryShader* shader) noexcept {
         bool verified=false;return viewportZeroGeometries_.get(shader,verified)&&verified;
@@ -302,13 +333,9 @@ public:
     // A final DS can feed the rasterizer directly without a GS. Its
     // own reflected output signature, not an upstream VS, proves slot zero.
     bool addViewportDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size) noexcept {
-        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature output{};
-        if(!shader||!reflect(bytes,size,D3D11_SHVER_DOMAIN_SHADER,ref,d)||
-           !readStageSignature(ref.Get(),d.OutputParameters,true,true,output,true))return false;
-        unsigned positions=0;
-        for(UINT i=0;i<output.count;++i)
-            if(output.parameters[i].system==D3D_NAME_POSITION&&output.parameters[i].mask==15)++positions;
-        return positions==1&&viewportZeroDomains_.add(shader,true);
+        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};
+        return shader&&reflect(bytes,size,D3D11_SHVER_DOMAIN_SHADER,ref,d)&&
+            reflectDefaultViewportOutput(ref.Get(),d.OutputParameters)&&viewportZeroDomains_.add(shader,true);
     }
     bool viewportZeroDomain(ID3D11DomainShader* shader) noexcept {
         bool verified=false;return viewportZeroDomains_.get(shader,verified)&&verified;
