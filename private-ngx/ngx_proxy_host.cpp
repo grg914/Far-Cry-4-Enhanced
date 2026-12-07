@@ -31,10 +31,14 @@ struct Host {
         auto refuse=[&](unsigned id,const char* reason) noexcept {if(h.trialAssumptions)hostTrace.event(L".ngx-host.log",id,reason,S_FALSE);return S_FALSE;};
         if(h.unjitteredEvaluationOnly||!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
            (info->preflightOnly&&(!h.trialAssumptions||h.admit))||
-           (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3&&info->vertexClass!=4&&info->vertexClass!=5))return refuse(0,"policy_geometry_identity_or_owner");
+           (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3&&info->vertexClass!=4&&info->vertexClass!=5&&info->vertexClass!=7))return refuse(0,"policy_geometry_identity_or_owner");
         if((info->vertexClass==4||info->vertexClass==5)&&(!h.trialAssumptions||h.admit||!info->geometry||
             info->viewportZeroVerified!=TRUE||(info->vertexClass==4?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE)))return refuse(0,"policy_geometry_identity_or_owner");
-        if(h.admit){
+        if(info->vertexClass==7){
+            if(!h.trialAssumptions||h.admit||h.motionInterval!=info->interval||
+               !fc4native::projectionMaterialPair(*info))return refuse(3,"policy_projection_material");
+            // Neither reserve a motion target nor require a PS camera b0.
+        }else if(h.admit){
             if(h.admit(h.user,info)!=S_OK)return S_FALSE;
         }else if(h.trialSealedInterval==info->interval&&info->interval){
             // Late color-only geometry uses the same shader/camera patch

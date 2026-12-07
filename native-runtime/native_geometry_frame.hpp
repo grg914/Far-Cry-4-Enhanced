@@ -434,6 +434,49 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // All other ambiguous states retain the original empty refusal.
     return result.nativeInputReadOnly?result:ViewportPassState{};
 }
+// Immutable shader metadata: ordinary interpolants only, a single
+// floating-point color output and no b0, dynamic linkage or UAV access.
+// Do not infer this from an absent motion attachment or a shader name.
+inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!bytes||size<32||size>1024*1024)return false;
+    ComPtr<ID3D11ShaderReflection> ref;
+    if(FAILED(D3DReflect(bytes,size,IID_PPV_ARGS(ref.GetAddressOf())))||!ref)return false;
+    D3D11_SHADER_DESC d{};
+    if(FAILED(ref->GetDesc(&d))||D3D11_SHVER_GET_TYPE(d.Version)!=D3D11_SHVER_PIXEL_SHADER||
+       ref->GetNumInterfaceSlots()||ref->IsSampleFrequencyShader()||d.OutputParameters!=1)return false;
+    D3D11_SIGNATURE_PARAMETER_DESC p{};
+    if(FAILED(ref->GetOutputParameterDesc(0,&p))||p.SystemValueType!=D3D_NAME_TARGET||
+       p.SemanticIndex||p.Register||p.Stream||!p.Mask||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
+    for(UINT i=0;i<d.InputParameters;++i){
+        if(FAILED(ref->GetInputParameterDesc(i,&p))||p.SystemValueType!=D3D_NAME_UNDEFINED||
+           !p.SemanticName||!p.Mask||p.Stream)return false;
+        const char* n=p.SemanticName;
+        if((n[0]=='S'||n[0]=='s')&&(n[1]=='V'||n[1]=='v')&&n[2]=='_')return false;
+    }
+    for(UINT i=0;i<d.BoundResources;++i){
+        D3D11_SHADER_INPUT_BIND_DESC b{};
+        if(FAILED(ref->GetResourceBindingDesc(i,&b))||!b.BindCount)return false;
+        if(b.Type==D3D_SIT_CBUFFER){if(!b.BindPoint)return false;}
+        else if(b.Type!=D3D_SIT_TEXTURE&&b.Type!=D3D_SIT_SAMPLER)return false;
+    }
+    return true;
+}
+// Class 7 is a private creation-time VS/PS proof, not a motion witness.
+// The host independently rechecks the mutable output and depth state.
+inline bool projectionMaterialColorCandidate(ID3D11DeviceContext* c,ID3D11DepthStencilView* depth,
+    UINT width,UINT height,ID3D11PixelShader* pixel) noexcept {
+    if(!c||!depth||!pixel)return false;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> actual;
+    c->PSGetShader(actual.GetAddressOf(),nullptr,nullptr);
+    return actual.Get()==pixel&&viewportPassState(c,depth,width,height).lateColorOnly();
+}
+inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
+    return info.vertexClass==7&&info.viewportZeroVerified==TRUE&&!info.depthOnlyVerified&&
+        info.vertex&&info.vertexSha256[0]&&!info.vertexSha256[64]&&
+        info.pixelSha256[0]&&!info.pixelSha256[64]&&info.interval&&info.ordinal&&info.elements&&info.instances&&
+        projectionMaterialColorCandidate(info.context,info.depth,info.width,info.height,info.pixel);
+}
 // A late projection draw can use the already audited motion shader pair
 // even when its motion output is not writable. The exact same camera patch
 // is still required; do not admit a new shader or a new motion producer.

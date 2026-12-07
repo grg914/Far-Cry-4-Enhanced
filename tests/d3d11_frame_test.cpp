@@ -372,6 +372,38 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     assert(linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),cp.Get(),dsv.Get(),w,h,{.375f,0},true,coverageDraw,&check,true,true)==S_OK&&check.issued);
     c->OMSetBlendState(nullptr,nullptr,0xffffffff);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+    // An ordinary material can keep an unrelated or absent PS b0.
+    constexpr char materialSource[]="float4 main(float a:TEXCOORD0):SV_Target{return float4(a,0,0,1);}";
+    ComPtr<ID3DBlob> materialCode;ComPtr<ID3D11PixelShader> materialPS;
+    assert(SUCCEEDED(D3DCompile(materialSource,sizeof(materialSource)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,materialCode.GetAddressOf(),nullptr)));
+    assert(fc4native::reflectProjectionMaterialPixel(materialCode->GetBufferPointer(),materialCode->GetBufferSize()));
+    assert(!fc4native::reflectProjectionMaterialPixel(pcode->GetBufferPointer(),pcode->GetBufferSize()));
+    assert(!fc4native::reflectProjectionMaterialPixel(cpb->GetBufferPointer(),cpb->GetBufferSize()));
+    assert(SUCCEEDED(d->CreatePixelShader(materialCode->GetBufferPointer(),materialCode->GetBufferSize(),nullptr,materialPS.GetAddressOf())));
+    D3D11_DEPTH_STENCIL_DESC materialDepth{};materialDepth.DepthEnable=TRUE;
+    materialDepth.DepthFunc=D3D11_COMPARISON_LESS_EQUAL;materialDepth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
+    ComPtr<ID3D11DepthStencilState> materialState;
+    assert(SUCCEEDED(d->CreateDepthStencilState(&materialDepth,materialState.GetAddressOf())));
+    c->OMSetDepthStencilState(materialState.Get(),0);c->PSSetShader(materialPS.Get(),nullptr,0);
+    c->OMSetRenderTargets(1,&out,dsv.Get());c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    ID3D11Buffer* nullPixel=nullptr;c->PSSetConstantBuffers(0,1,&nullPixel);
+    auto materialApply=[&](bool proof,bool preflight){
+        return linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),materialPS.Get(),dsv.Get(),w,h,{.375f,0},true,
+            preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),proof,false,preflight,true,nullptr,0,true);
+    };
+    submitted=false;assert(materialApply(false,true)==E_INVALIDARG&&!submitted);
+    assert(materialApply(true,true)==S_OK&&!submitted);
+    clear();assert(materialApply(true,false)==S_OK);
+    c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE materialMap{};
+    assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&materialMap)));
+    const auto* materialRow=reinterpret_cast<const float*>(static_cast<const unsigned char*>(materialMap.pData)+4*materialMap.RowPitch);
+    assert(materialRow[32*4]==0.f&&materialRow[33*4]==.25f);
+    c->Unmap(read.Get(),0);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&!b);
+    c->OMSetDepthStencilState(nullptr,0);
+    submitted=false;assert(materialApply(true,true)==E_INVALIDARG&&!submitted);
+    c->PSSetConstantBuffers(0,1,&original);
     c->VSSetShader(vs.Get(),nullptr,0);
     c->OMSetDepthStencilState(depthState.Get(),0);c->OMSetRenderTargets(1,&out,dsv.Get());c->PSSetShader(ps.Get(),nullptr,0);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);

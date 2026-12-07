@@ -279,29 +279,30 @@ UINT consumerCount{};
 struct PixelIdentity {
     ComPtr<ID3D11PixelShader> shader;std::array<char,65> digest{};
     FC4ActivePixelRow usage{};
-    bool coverageOnly{};
+    bool coverageOnly{},projectionMaterial{};
     unsigned colorSlots=fc4native::unknownPixelColorSlots;
 };
 constexpr UINT activePixelBudget=100000;
 UINT activePixelDraws{},activePixelUnknown{},activePixelNull{};
 std::array<PixelIdentity,4096> pixelIdentities{};
-void registerPixelIdentity(ID3D11PixelShader* shader,const std::array<char,65>& digest,bool coverageOnly,unsigned colorSlots) noexcept {
+void registerPixelIdentity(ID3D11PixelShader* shader,const std::array<char,65>& digest,bool coverageOnly,unsigned colorSlots,bool projectionMaterial) noexcept {
     const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
     for(std::size_t i=0;i<pixelIdentities.size();++i){
         auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
         if(e.shader.Get()==shader)return;
-        if(!e.shader){e.shader=shader;e.digest=digest;e.coverageOnly=coverageOnly;e.colorSlots=colorSlots;std::memcpy(e.usage.sha256,digest.data(),65);return;}
+        if(!e.shader){e.shader=shader;e.digest=digest;e.coverageOnly=coverageOnly;e.colorSlots=colorSlots;e.projectionMaterial=projectionMaterial;std::memcpy(e.usage.sha256,digest.data(),65);return;}
     }
 }
-std::array<char,65> pixelDigest(ID3D11PixelShader* shader,bool* coverageOnly=nullptr) noexcept {
+std::array<char,65> pixelDigest(ID3D11PixelShader* shader,bool* coverageOnly=nullptr,bool* projectionMaterial=nullptr) noexcept {
     if(coverageOnly)*coverageOnly=false;
+    if(projectionMaterial)*projectionMaterial=false;
     if(!shader)return {};
     std::lock_guard<std::mutex> lock(mutex);
     const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
     for(std::size_t i=0;i<pixelIdentities.size();++i){
         const auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
         if(!e.shader)return {};
-        if(e.shader.Get()==shader){if(coverageOnly)*coverageOnly=e.coverageOnly;return e.digest;}
+        if(e.shader.Get()==shader){if(coverageOnly)*coverageOnly=e.coverageOnly;if(projectionMaterial)*projectionMaterial=e.projectionMaterial;return e.digest;}
     }
     return {};
 }
@@ -472,6 +473,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         if(nativeUploadEnabled&&!l&&candidate.digest[0])geometryStageLinks.addPixel(*out,bytes,size);
         const unsigned colorSlots=nativeUploadEnabled&&!l&&candidate.digest[0]?
             fc4native::reflectPixelColorSlots(bytes,size):fc4native::unknownPixelColorSlots;
+        const bool projectionMaterial=nativeUploadEnabled&&!l&&candidate.digest[0]&&fc4native::reflectProjectionMaterialPixel(bytes,size);
         std::lock_guard<std::mutex> lock(mutex);
         if(prepass)for(auto& e:pixelPrepasses){
             if(e.shader.Get()==*out)break;
@@ -479,7 +481,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         }
         if(candidate.digest[0]){
             passTrace.reflect(bytes,size,candidate.digest,false);
-            registerPixelIdentity(*out,candidate.digest,nativeUploadEnabled&&fc4native::reflectCoverageOnlyPixel(bytes,size),colorSlots);
+            registerPixelIdentity(*out,candidate.digest,nativeUploadEnabled&&!l&&fc4native::reflectCoverageOnlyPixel(bytes,size),colorSlots,projectionMaterial);
             incrementCounter(hashed);
             if(inventoryCount<inventory.size())inventory[inventoryCount++]={candidate.digest,candidate.kind,static_cast<UINT>(size)};
             else ++inventoryDropped;
@@ -1667,8 +1669,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const auto reflected=blitVertices.lookup(vs.Get());
     const bool exactReflection=std::memcmp(reflected.sha.data(),vertexSha,65)==0;
     const bool viewportZero=bool(exactGeometry)||(exactReflection&&reflected.viewportIndex==fc4native::ViewportIndexOutput::absent);
-    bool coverageOnly=false;
-    const auto psSha=pixelDigest(ps.Get(),&coverageOnly);
+    bool coverageOnly=false,materialPixel=false;
+    const auto psSha=pixelDigest(ps.Get(),&coverageOnly,&materialPixel);
     const bool depthOnly=combinedGeometry&&publicationActivationSink&&
         (exactGeometry?(!ps||(psSha[0]&&coverageOnly)):
         fc4native::depthOnlyShaderCandidate(viewportZero,reflected.positionOnly,stableVaryings,
@@ -1677,7 +1679,10 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     // Only the explicit private trial adapter may prove separate b0
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
-    if(!depthOnly&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
+    const bool material=equivalentAllowed&&!exactGeometry&&!depthOnly&&viewportZero&&stableVaryings&&materialPixel&&psSha[0]&&
+        fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get());
+    if(material)vertexClass=7;
+    if(!depthOnly&&!material&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&!late&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
     // Only the private combined CPU mirror can attest a fresh full
@@ -1691,7 +1696,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     info.viewportZeroVerified=viewportZero;
     info.depthOnlyVerified=depthOnly;
     info.geometry=exactGeometry.Get();
-    if(late&&!fc4native::projectionLateColorCandidate(info)){trialHit(TS::binding_rejected);return miss();}
+    if(late&&!material&&!fc4native::projectionLateColorCandidate(info)){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;
         bool called=false;
@@ -1717,7 +1722,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 // shader layout and synchronous jitter submission. Acquire
                 // unmodified CPU camera bytes after the draw restored b0,
                 // on the same committed depth, not an earlier auxiliary pass.
-                if(!late&&!depthOnly&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCamera())
+                if(!late&&!depthOnly&&!material&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCamera())
                     liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,viewportZero,exactGeometry.Get());
             }
         }else geometryFrame.uncovered(depth.Get());

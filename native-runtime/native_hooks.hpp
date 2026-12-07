@@ -199,7 +199,8 @@ struct FC4NativeGeometryDraw {
     BOOL fixedJitter;
     float jitter[2];
     // 1 archived VS, 2 position-only candidate, 3 previous-motion varying
-    // candidate, 4 private GS depth-only, 5 private GS motion candidate. Every class still
+    // candidate, 4 private GS depth-only, 5 private GS motion candidate,
+    // 7 private VS color-only material with unchanged PS bindings. Every class still
     // requires independent field-use approval.
     UINT vertexClass;
     char vertexSha256[65],pixelSha256[65];
