@@ -174,8 +174,9 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     ComPtr<ID3D11Buffer> equivalentPixel;
     std::array<float,240> pixelWords{};UINT64 pixelEpoch{};
     std::array<float,232> pixelPatched{};bool splitPixel=false;
-    // Shared proof for archived motion and reflected camera materials.
-    // The invariant-only material path never substitutes PS b0.
+    // Motion and compensated XY require an equivalent projection source.
+    // Reflected invariant materials retain their own native PS allocation;
+    // its unused decoder fields are not evidence for the raster camera.
     const bool patchPixel=!depthOnlyVerified&&(!materialPixel||materialCompensatedXY);
     if(materialCameraB0||(!depthOnlyVerified&&!materialPixel&&allowEquivalentPixelSource)){
         ComPtr<ID3D11Buffer> boundPixel;UINT first{},range{};
@@ -188,10 +189,12 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
             // use the same mirror contract. Neither descriptor proves freshness.
             if(!allowEquivalentPixelSource||pd.Get()!=cd.Get()||boundPixel.Get()==scratch_.Get()||boundPixel.Get()==pixelScratch_.Get()||
                !fc4native::nativeUploadDescriptor(bd,bytes_,true))return reject("pixel_descriptor");
-            // Revalidate both uploads on every draw. Equal full allocations
-            // can share the scratch; different material/tail bytes cannot.
+            // Keep the fresh full-upload requirement for every distinct b0.
+            // Only a PS actually receiving patched bytes needs decoder
+            // equivalence. An invariant PS cannot read the changed fields
+            // (immutable shader proof) and its original bytes remain bound.
             if(read(c,boundPixel.Get(),pixelWords.data(),UINT(pixelWords.size()),&pixelEpoch)!=S_OK||!pixelEpoch)return reject("pixel_freshness");
-            splitPixel=std::memcmp(words.data(),pixelWords.data(),sizeof(words))!=0;
+            splitPixel=patchPixel&&std::memcmp(words.data(),pixelWords.data(),sizeof(words))!=0;
             if(splitPixel){
                 std::array<float,232> vertexOriginal{},pixelOriginal{};
                 std::memcpy(vertexOriginal.data(),words.data(),sizeof(vertexOriginal));
@@ -201,10 +204,9 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
                 DuniaProjectionWitness sameCamera;
                 sameCamera.record(1,vertexOriginal);
                 if(!sameCamera.matches(1,pixelOriginal)||
-                   (patchPixel&&!prepareDuniaRasterJitter(pixelOriginal,w,h,jitter,pixelPatched)))return reject("pixel_camera_match");
-                // Invariant materials keep the original native PS bytes.
-                // Compensated materials use the separate scratch only when
-                // necessary, preserving every unpatched word.
+                   !prepareDuniaRasterJitter(pixelOriginal,w,h,jitter,pixelPatched))return reject("pixel_camera_match");
+                // Motion/compensated materials use the separate scratch,
+                // preserving every unpatched word.
             }
             equivalentPixel=boundPixel;
         }

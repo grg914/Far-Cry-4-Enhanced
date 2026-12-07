@@ -634,7 +634,8 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
     if(compensatedXY)*compensatedXY=screenXY;
     return true;
 }
-// Require the exact original camera allocation and zero-based full view.
+// Require a zero-based full view and the expected original allocation.
+// A private separate candidate is checked by the synchronous adapter.
 // PS normally remains bound natively. Compensated XY uses the existing
 // full-allocation scratch and therefore requires its full 60-register view.
 inline bool projectionMaterialCameraBinding(ID3D11DeviceContext* c,ID3D11Buffer* source,bool compensatedXY=false,bool allowSeparateCandidate=false) noexcept {
@@ -649,7 +650,8 @@ inline bool projectionMaterialCameraBinding(ID3D11DeviceContext* c,ID3D11Buffer*
     if(pixel.Get()==source)return true;
     ComPtr<ID3D11Device> pd,sd,cd;pixel->GetDevice(pd.GetAddressOf());source->GetDevice(sd.GetAddressOf());c->GetDevice(cd.GetAddressOf());
     // This is structural candidacy ONLY. The synchronous adapter must
-    // independently compare fresh complete uploads before any submission.
+    // independently require fresh complete uploads and compare decoder
+    // fields when the PS receives substituted bytes.
     return cd&&pd.Get()==cd.Get()&&sd.Get()==cd.Get()&&valid(pixel.Get());
 }
 // Class 7 is a private creation-time VS/PS proof, not a motion witness.

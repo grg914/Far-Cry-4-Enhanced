@@ -693,8 +693,8 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
     const auto shiftedZw=zwPixels(true);
     for(unsigned k=0;k<3;++k)assert(std::abs(nativeZw[k]-shiftedZw[k])<.0001f);
     c->PSSetShader(materialPS.Get(),nullptr,0);
-    // Invariant camera b0: the PS retains the same original allocation
-    // during preflight and draw. No separate or unbound PS b0 is accepted.
+    // Invariant camera b0: the PS retains its original allocation during
+    // preflight and draw. Unbound or unwitnessed separate b0 is refused.
     constexpr char cameraMaterial[]="cbuffer CViewportShaderParameterProvider:register(b0){float4 _CameraPosition_DistanceScale:packoffset(c8);float4 tail:packoffset(c57);};float4 main():SV_Target{return _CameraPosition_DistanceScale;}";
     ComPtr<ID3DBlob> cameraMatCode;ComPtr<ID3D11PixelShader> cameraMatPS;bool cameraB0=false;
     assert(SUCCEEDED(D3DCompile(cameraMaterial,sizeof(cameraMaterial)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,cameraMatCode.GetAddressOf(),nullptr)));
@@ -706,7 +706,7 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
     submitted=false;assert(cameraMatApply(true)==E_INVALIDARG&&!submitted);
     c->PSSetConstantBuffers(0,1,&original);
     assert(cameraMatApply(true)==S_OK&&!submitted);
-    // A different allocation or a shifted subrange cannot inherit proof.
+    // An unwitnessed allocation or a shifted subrange cannot inherit proof.
     ComPtr<ID3D11Buffer> unrelatedCamera;assert(SUCCEEDED(d->CreateBuffer(&bd,&init,unrelatedCamera.GetAddressOf())));
     auto* unrelatedRaw=unrelatedCamera.Get();c->PSSetConstantBuffers(0,1,&unrelatedRaw);
     assert(cameraMatApply(true)==E_INVALIDARG&&!submitted);
@@ -786,6 +786,27 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
     differentMaterialCamera[208]+=1.f;uploadMaterialCamera(differentMaterialCamera);
     screenCheck.issued=false;assert(screenApply({.375f,.25f},true)==E_INVALIDARG&&!screenCheck.issued);
     mirror.invalidate(unrelatedCamera.Get());assert(screenApply({.375f,.25f},true)==E_INVALIDARG&&!screenCheck.issued);
+    // The invariant material reads only its native camera-position vector.
+    // A fresh separate allocation can disagree in decoder fields because
+    // it is neither the raster camera nor a substituted motion consumer.
+    c->VSSetShader(materialVS.Get(),nullptr,0);c->PSSetShader(cameraMatPS.Get(),nullptr,0);
+    assert(materialLinks.addPixel(cameraMatPS.Get(),cameraMatCode->GetBufferPointer(),cameraMatCode->GetBufferSize()));
+    assert(materialLinks.matchesProjectionMaterial(materialVS.Get(),cameraMatPS.Get()));
+    submitted=false;assert(cameraMatApply(true)==E_INVALIDARG&&!submitted);
+    auto invariantWords=words;invariantWords[32]=.625f;invariantWords[208]+=1.f;
+    uploadMaterialCamera(invariantWords);
+    assert(cameraMatApply(true)==S_OK&&!submitted);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==unrelatedCamera.Get());
+    clear();assert(cameraMatApply(false)==S_OK);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==unrelatedCamera.Get());
+    c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE invariantRead{};
+    assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&invariantRead)));
+    const auto* invariantRow=reinterpret_cast<const float*>(static_cast<const unsigned char*>(invariantRead.pData)+4*invariantRead.RowPitch);
+    assert(std::abs(invariantRow[33*4]-.625f)<.0001f);
+    c->Unmap(read.Get(),0);
+    mirror.invalidate(unrelatedCamera.Get());assert(cameraMatApply(true)==E_INVALIDARG&&!submitted);
     c->PSSetConstantBuffers(0,1,&original);
     // The next material fixture uses another jitter for the same upload;
     // reset the controlled draw cache without changing original bindings.
