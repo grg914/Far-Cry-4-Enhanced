@@ -699,6 +699,28 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
         ComPtr<ID3D11Buffer> restoredHs,restoredDs;
         c->HSGetConstantBuffers(0,1,restoredHs.GetAddressOf());c->DSGetConstantBuffers(0,1,restoredDs.GetAddressOf());
         assert(restoredHs.Get()==second.Get()&&restoredDs.Get()==second.Get());
+        // Real color-only tessellated draw. A constant material PS does not
+        // consume SV_Position or b0 and needs no PS camera substitution.
+        constexpr char flatMaterial[]="float4 main():SV_Target{return float4(.25,0,0,1);}";
+        ComPtr<ID3DBlob> flatCode;ComPtr<ID3D11PixelShader> flatPS;
+        assert(SUCCEEDED(D3DCompile(flatMaterial,sizeof(flatMaterial)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,flatCode.GetAddressOf(),nullptr)));
+        assert(SUCCEEDED(d->CreatePixelShader(flatCode->GetBufferPointer(),flatCode->GetBufferSize(),nullptr,flatPS.GetAddressOf())));
+        assert(fc4native::reflectProjectionMaterialPixel(flatCode->GetBufferPointer(),flatCode->GetBufferSize()));
+        c->PSSetShader(flatPS.Get(),nullptr,0);c->OMSetRenderTargets(1,&out,dsv.Get());
+        c->OMSetDepthStencilState(materialState.Get(),0);c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,0.f,0);
+        auto colorApply=[&](const DuniaJitterDraw::DomainProof* proof,bool preflight){
+            return gsJitter.drawFromUpload(c,reader,cb.Get(),worldVs.Get(),flatPS.Get(),dsv.Get(),w,h,{.375f,0},true,
+                submitTess,&tessCheck,true,false,preflight,true,projectGs.Get(),0,true,proof);
+        };
+        tessCheck.issued=false;assert(colorApply(nullptr,true)==E_INVALIDARG&&!tessCheck.issued);
+        auto stale=tessProof;stale.domain=nullptr;
+        assert(colorApply(&stale,true)==E_INVALIDARG&&!tessCheck.issued);
+        assert(colorApply(&tessProof,true)==S_OK&&!tessCheck.issued);
+        clear();c->Draw(3,0);materialPixels(false);
+        clear();assert(colorApply(&tessProof,false)==S_OK&&tessCheck.issued);materialPixels(true);
+        restored();restoredHs.Reset();restoredDs.Reset();
+        c->HSGetConstantBuffers(0,1,restoredHs.GetAddressOf());c->DSGetConstantBuffers(0,1,restoredDs.GetAddressOf());
+        assert(restoredHs.Get()==second.Get()&&restoredDs.Get()==second.Get());
         c->PSSetShader(ps.Get(),nullptr,0);c->OMSetRenderTargets(1,&out,dsv.Get());
         c->OMSetDepthStencilState(depthState.Get(),0);
     }

@@ -1680,12 +1680,19 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         }
         if(!geometrySource&&source&&exactGeometry&&
            geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),&exactHull,&exactDomain,&exactTopology)){
-            // Narrow first live route: no PS, no color/motion witness.
+            // Registered final GS guarantees invariant ordinary outputs.
+            // Depth and ordinary material are separate from motion admission.
             const auto vsIdentity=blitVertices.lookup(vs.Get());
             ComPtr<ID3D11PixelShader> pixel;c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
-            if(!pixel&&vsIdentity.sha[0]&&!vsIdentity.sha[64]&&
-               fc4native::depthOnlyRasterState(c,depth.Get())&&nativeUploadMirror.watch(source.Get())){
-                vertexClass=12;geometrySource=source;std::memcpy(vertexSha,vsIdentity.sha.data(),65);
+            if(vsIdentity.sha[0]&&!vsIdentity.sha[64]){
+                bool materialCandidate=false;
+                const auto psIdentity=pixelDigest(pixel.Get(),nullptr,&materialCandidate);
+                if(!pixel&&fc4native::depthOnlyRasterState(c,depth.Get()))vertexClass=12;
+                else if(pixel&&materialCandidate&&psIdentity[0]&&
+                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get()))vertexClass=13;
+                if(vertexClass&&nativeUploadMirror.watch(source.Get())){
+                    geometrySource=source;std::memcpy(vertexSha,vsIdentity.sha.data(),65);
+                }else vertexClass=0;
             }
         }
         if(!geometrySource){exactGeometry.Reset();exactDomain.Reset();exactHull.Reset();exactTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;}
@@ -1805,11 +1812,12 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
     const bool material=equivalentAllowed&&!depthOnly&&viewportZero&&materialPixel&&psSha[0]&&
-        (exactGeometry?(vertexClass==11&&geometryStageLinks.matches(c)):
+        (exactGeometry?((vertexClass==11&&geometryStageLinks.matches(c))||
+            (vertexClass==13&&geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get()))):
             exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):
             (stableVaryings&&geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get())))&&
         fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get());
-    if(((exactDomain&&vertexClass==9)||(exactGeometry&&vertexClass==11))&&!material){trialHit(TS::binding_rejected);return miss();}
+    if(((exactDomain&&vertexClass==9)||(exactGeometry&&(vertexClass==11||vertexClass==13)))&&!material){trialHit(TS::binding_rejected);return miss();}
     if(material&&!exactDomain&&!exactGeometry)vertexClass=7;
     if(!depthOnly&&!material&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&!late&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}

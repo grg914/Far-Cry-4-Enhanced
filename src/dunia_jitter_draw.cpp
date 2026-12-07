@@ -85,7 +85,7 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
         D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
         if(!domainProof->hull||!domainProof->domain||
            domainProof->finalGeometry!=bool(expectedGeometry)||
-           (domainProof->finalGeometry&&(domainProof->motion||materialPixel||ps||!depthOnlyVerified))||
+           (domainProof->finalGeometry&&domainProof->motion)||
            !viewportZeroVerified||(domainProof->motion?(!ps||depthOnlyVerified||materialPixel):
                materialPixel?(!ps||depthOnlyVerified):(!depthOnlyVerified||bool(ps)))||
            hs.Get()!=domainProof->hull||ds.Get()!=domainProof->domain||
@@ -146,7 +146,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
        !verified||bytes_!=960||!submit||(materialPixel&&(!allowEquivalentPixelSource||!viewportZeroVerified||depthOnlyVerified)))return E_INVALIDARG;
     if(domainProof&&(!domainProof->hull||!domainProof->domain||
        domainProof->finalGeometry!=bool(verifiedGeometry)||!viewportZeroVerified||
-       (domainProof->finalGeometry&&(domainProof->motion||materialPixel||ps||!depthOnlyVerified))||
+       (domainProof->finalGeometry&&domainProof->motion)||
        (domainProof->motion?(!ps||depthOnlyVerified||materialPixel||!allowEquivalentPixelSource):
         materialPixel?(!ps||depthOnlyVerified):(ps||!depthOnlyVerified))))return E_INVALIDARG;
     ComPtr<IUnknown> actual,expected;
@@ -242,7 +242,9 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
     // Depth-only and motion-producing policies must never be confused.
     ID3D11GeometryShader* geometry=nullptr;
     const bool tessGeometryDepth=info->vertexClass==12;
-    if(info->vertexClass==4||info->vertexClass==5||info->vertexClass==11||tessGeometryDepth){
+    const bool tessGeometryMaterial=info->vertexClass==13;
+    const bool tessGeometry=tessGeometryDepth||tessGeometryMaterial;
+    if(info->vertexClass==4||info->vertexClass==5||info->vertexClass==11||tessGeometry){
         if(!binding->allowEquivalentPixelSource||!info->geometry||info->viewportZeroVerified!=TRUE||
            ((info->vertexClass==4||tessGeometryDepth)?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE||!info->pixel))return E_INVALIDARG;
         geometry=info->geometry;
@@ -253,22 +255,22 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
     const bool domainDepth=info->vertexClass==8;
     const bool domainMaterial=info->vertexClass==9;
     const bool domainMotion=info->vertexClass==10;
-    if(domainDepth||domainMaterial||domainMotion||tessGeometryDepth){
-        if(!binding->allowEquivalentPixelSource||bool(info->geometry)!=tessGeometryDepth||
+    if(domainDepth||domainMaterial||domainMotion||tessGeometry){
+        if(!binding->allowEquivalentPixelSource||bool(info->geometry)!=tessGeometry||
            info->viewportZeroVerified!=TRUE||
            ((domainDepth||tessGeometryDepth)?(info->pixel||info->depthOnlyVerified!=TRUE):(!info->pixel||info->depthOnlyVerified!=FALSE))||
            !info->projectionHull||!info->projectionDomain||
            info->projectionTopology<D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST||
            info->projectionTopology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return E_INVALIDARG;
-        domain={info->projectionHull,info->projectionDomain,info->projectionTopology,domainMotion,tessGeometryDepth};
+        domain={info->projectionHull,info->projectionDomain,info->projectionTopology,domainMotion,tessGeometry};
     }
-    const bool materialPixel=info->vertexClass==7||info->vertexClass==11||domainMaterial;
+    const bool materialPixel=info->vertexClass==7||info->vertexClass==11||domainMaterial||tessGeometryMaterial;
     if(materialPixel&&(!binding->allowEquivalentPixelSource||!fc4native::projectionMaterialPair(*info)))return E_INVALIDARG;
     sl::float2 offset{};
     if(binding->policy(binding->user,info,&offset)!=S_OK)return S_FALSE;
     if(info->fixedJitter&&(offset.x!=info->jitter[0]||offset.y!=info->jitter[1]))return E_INVALIDARG;
     return binding->draw->drawFromUpload(info->context,binding->read,info->source,info->vertex,
-        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE,binding->allowEquivalentPixelSource,geometry,info->interval,materialPixel,(domainDepth||domainMaterial||domainMotion||tessGeometryDepth)?&domain:nullptr);
+        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE,binding->allowEquivalentPixelSource,geometry,info->interval,materialPixel,(domainDepth||domainMaterial||domainMotion||tessGeometry)?&domain:nullptr);
 }
 }
 #endif

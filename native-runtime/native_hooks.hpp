@@ -203,13 +203,14 @@ struct FC4NativeGeometryDraw {
     // 7 private VS color-only material with unchanged PS bindings,
     // 8 private final DS depth-only, 9 private final DS color-only material,
     // 10 private final DS motion candidate, 11 private GS color-only material,
-    // 12 private final GS after tessellation, null-PS depth-only.
+    // 12 private final GS after tessellation, null-PS depth-only,
+    // 13 private final GS after tessellation, color-only material.
     // Every class still
     // requires independent field-use approval.
     UINT vertexClass;
     char vertexSha256[65],pixelSha256[65];
     // Final raster stage reflected with no viewport-array-index output.
-    // For classes 1-3 HS/DS/GS must be absent. Classes 4-5/11/12 have an exact GS.
+    // For classes 1-3 HS/DS/GS must be absent. Classes 4-5/11-13 have an exact GS.
     // Rebuild all private DLLs together.
     BOOL viewportZeroVerified{};
     // Private trial only: exact reflected position-only VS/null PS or
@@ -219,7 +220,7 @@ struct FC4NativeGeometryDraw {
     // Private built-in host only: validate the same draw without changing
     // GPU state or calling the submit callback. Caller forwards original.
     BOOL preflightOnly{};
-    // Classes 4-6/11/12: exact retained final GS, borrowed during synchronous
+    // Classes 4-6/11-13: exact retained final GS, borrowed during synchronous
     // callback. Older class 1-3 callers never access this appended field.
     ID3D11GeometryShader* geometry{};
     // Class 6, private viewport trial only. Borrowed canonical MRT4
@@ -229,7 +230,7 @@ struct FC4NativeGeometryDraw {
     // Class 6 only: final DS, no GS, complete tessellation pair.
     // Private ABI: rebuild all DLLs together.
     ID3D11DomainShader* viewportDomain{};
-    // Classes 8-10/12 only. Borrowed exact identities, synchronous callback;
+    // Classes 8-10/12-13 only. Borrowed exact identities, synchronous callback;
     // caller established structural linkage and upstream dependency proof.
     ID3D11HullShader* projectionHull{};
     ID3D11DomainShader* projectionDomain{};

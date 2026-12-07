@@ -521,7 +521,10 @@ inline bool projectionMaterialColorCandidate(ID3D11DeviceContext* c,ID3D11DepthS
 }
 inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
     return (info.vertexClass==7||(info.vertexClass==9&&info.projectionHull&&info.projectionDomain&&!info.geometry)||
-        (info.vertexClass==11&&info.geometry&&!info.projectionHull&&!info.projectionDomain))&&
+        (info.vertexClass==11&&info.geometry&&!info.projectionHull&&!info.projectionDomain)||
+        (info.vertexClass==13&&info.geometry&&info.projectionHull&&info.projectionDomain&&
+         info.projectionTopology>=D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST&&
+         info.projectionTopology<=D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST))&&
         info.viewportZeroVerified==TRUE&&!info.depthOnlyVerified&&
         info.vertex&&info.vertexSha256[0]&&!info.vertexSha256[64]&&
         info.pixelSha256[0]&&!info.pixelSha256[64]&&info.interval&&info.ordinal&&info.elements&&info.instances&&
