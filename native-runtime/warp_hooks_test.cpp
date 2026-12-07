@@ -884,6 +884,34 @@ int main(){
     if(actualCount!=2||std::memcmp(actual,layout,sizeof(layout)))return 148;
     ctx->RSSetViewports(1,layout);
     if(checkLayout(true,true)!=S_OK||viewportSubmissions)return 149;
+    {
+        constexpr char vsText[]="float4 main(uint i:SV_VertexID):SV_Position{return float4(float(i),0,0,1);}";
+        ComPtr<ID3DBlob> vsBlob;ComPtr<ID3D11VertexShader> routeVs;
+        if(FAILED(D3DCompile(vsText,sizeof(vsText)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,vsBlob.GetAddressOf(),nullptr))||
+           FAILED(device->CreateVertexShader(vsBlob->GetBufferPointer(),vsBlob->GetBufferSize(),nullptr,routeVs.GetAddressOf())))return 356;
+        auto withProof=[&](bool preflight){
+            return fc4native::scopedViewportJitter(ctx.Get(),stencilView.Get(),128,72,.25f,-.375f,true,
+                viewportSubmit,&viewportSubmissions,preflight,routeVs.Get(),true);
+        };
+        // Stale VS proof is a hard failure even without mixed extents.
+        if(withProof(true)!=E_INVALIDARG||withProof(false)!=E_INVALIDARG||viewportSubmissions)return 357;
+        layout[1]=layout[0];ctx->RSSetViewports(2,layout);
+        if(withProof(true)!=E_INVALIDARG||withProof(false)!=E_INVALIDARG||viewportSubmissions)return 358;
+        ctx->VSSetShader(routeVs.Get(),nullptr,0);
+        if(withProof(true)!=S_OK||viewportSubmissions)return 359;
+        struct ViewportWitness {ID3D11DeviceContext* context;D3D11_VIEWPORT expected[2];unsigned calls{};bool matched{};};
+        ViewportWitness witness{ctx.Get(),{layout[0],layout[1]}};
+        witness.expected[0].TopLeftX=.25f;witness.expected[0].TopLeftY=-.375f;
+        const auto inspect=[](void* user) noexcept {
+            auto& w=*static_cast<ViewportWitness*>(user);++w.calls;
+            UINT count=2;D3D11_VIEWPORT current[2]{};w.context->RSGetViewports(&count,current);
+            w.matched=count==2&&!std::memcmp(current,w.expected,sizeof(current));
+        };
+        if(fc4native::scopedViewportJitter(ctx.Get(),stencilView.Get(),128,72,.25f,-.375f,true,
+            inspect,&witness,false,routeVs.Get(),true)!=S_OK||witness.calls!=1||!witness.matched)return 360;
+        actualCount=2;ctx->RSGetViewports(&actualCount,actual);
+        if(actualCount!=2||std::memcmp(actual,layout,sizeof(layout)))return 361;
+    }
     ctx->ClearState();
     if(!FC4Start(device.Get(),ctx.Get(),report))return 2;
     if(FC4SetNativeGeometryRoute(nullptr,&cb)!=E_INVALIDARG)return 21;

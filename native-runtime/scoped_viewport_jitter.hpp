@@ -77,7 +77,10 @@ inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilVi
     for(UINT i=1;i<count;++i)if(!full(original[i])&&!emptyRasterViewport(original[i]))mixed=true;
     const unsigned proofs=unsigned(bool(verifiedViewportZero))+unsigned(bool(verifiedGeometryZero))+unsigned(bool(verifiedDomainZero));
     if(proofs>1)return E_INVALIDARG;
-    if(mixed||verifiedGeometryZero||verifiedDomainZero){
+    // An explicit final-stage proof is a live identity contract even for
+    // one viewport or homogeneous extents. Without a proof, only the
+    // original homogeneous/empty layout is eligible.
+    if(mixed||proofs){
         if(!proofs)return layoutMiss;
         ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11HullShader> hs;
         ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
@@ -100,7 +103,7 @@ inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilVi
         }
     }
     auto shifted=original;
-    for(UINT i=0;i<((mixed||verifiedGeometryZero||verifiedDomainZero)?1u:count);++i)if(full(original[i])){
+    for(UINT i=0;i<(proofs?1u:count);++i)if(full(original[i])){
         shifted[i].TopLeftX=x;shifted[i].TopLeftY=y;
     }
     if(preflight)return S_OK;
