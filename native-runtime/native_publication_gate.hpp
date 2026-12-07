@@ -196,15 +196,22 @@ public:
 // Only chain references retained, never a backbuffer beyond a draw check.
 class LatePublicationSelection {
     using Chain=Microsoft::WRL::ComPtr<IDXGISwapChain>;
-    struct Candidate {Chain chain;NativePublicationGate gate;bool cameraMatched{};};
+    struct Candidate {Chain chain;NativePublicationGate gate;bool cameraMatched{};UINT renderWidth{},renderHeight{};};
     struct Extent {UINT width{},height{};};
     std::array<Extent,4> cameraExtents_{};
     bool cameraOverflow_{};
     std::array<Candidate,8> candidates_{};
     Chain prior_,selected_;
     UINT count_{},streak_{},inspections_{};
-    bool ambiguous_{},blocked_{};
+    bool ambiguous_{},blocked_{},qualityDiscovery_{};
 public:
+    // Separate read-only startup discovery contract. Only the exact 2:3
+    // route supported by the private blit is considered, never a resize.
+    bool configureQualityDiscovery() noexcept {
+        if(count_||selected_||blocked_||qualityDiscovery_)return false;
+        qualityDiscovery_=true;return true;
+    }
+    bool qualityDiscovery() const noexcept{return qualityDiscovery_;}
     IDXGISwapChain* selected() const noexcept{return selected_.Get();}
     bool blocked() const noexcept{return blocked_;}
     bool inspecting() const noexcept{return !blocked_&&!selected_&&count_!=0;}
@@ -232,8 +239,10 @@ public:
             if(compose){
                 entry.cameraMatched=false;
                 D3D11_TEXTURE2D_DESC d{};back->GetDesc(&d);
+                const UINT w=qualityDiscovery_?entry.renderWidth:d.Width;
+                const UINT h=qualityDiscovery_?entry.renderHeight:d.Height;
                 if(!cameraOverflow_)for(const auto& e:cameraExtents_)
-                    if(e.width&&e.width==d.Width&&e.height==d.Height)entry.cameraMatched=true;
+                    if(e.width&&e.width==w&&e.height==h)entry.cameraMatched=true;
                 entry.gate.compose(c,back.Get(),ordinal);
             }else if(entry.gate.blit(c,back.Get(),ordinal))++matches;
         }
@@ -248,7 +257,7 @@ public:
         for(UINT i=0;i<count_;++i)if(candidates_[i].chain.Get()==chain)candidate=&candidates_[i];
         for(UINT i=0;i<count_;++i)candidates_[i].gate.present(ordinarySuccess&&!ambiguous_&& &candidates_[i]==candidate);
         const bool matched=candidate&&candidate->gate.ready()&&
-            (!requireCamera||(!cameraOverflow_&&candidate->cameraMatched));
+            (!(requireCamera||qualityDiscovery_)||(!cameraOverflow_&&candidate->cameraMatched));
         for(UINT i=0;i<count_;++i)candidates_[i].cameraMatched=false;
         cameraExtents_={};cameraOverflow_=false;
         ambiguous_=false;inspections_=0;
@@ -261,7 +270,19 @@ public:
         }else{prior_.Reset();streak_=0;}
         if(ordinarySuccess&&chain&&!candidate){
             if(count_==candidates_.size()){blocked_=true;candidates_={};count_=0;return nullptr;}
-            candidates_[count_++].chain=chain;
+            Candidate next;next.chain=chain;
+            if(qualityDiscovery_){
+                Microsoft::WRL::ComPtr<ID3D11Texture2D> back;
+                D3D11_TEXTURE2D_DESC d{};
+                if(FAILED(chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf())))||!back)return nullptr;
+                back->GetDesc(&d);
+                if(d.Width>16384||d.Height>16384||d.Width%3||d.Height%3||
+                   d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||d.SampleDesc.Count!=1||d.SampleDesc.Quality)return nullptr;
+                next.renderWidth=d.Width/3*2;next.renderHeight=d.Height/3*2;
+                if(next.renderWidth<64||next.renderHeight<64||
+                   !next.gate.configureSubresolution(next.renderWidth,next.renderHeight,d.Width,d.Height))return nullptr;
+            }
+            candidates_[count_++]=std::move(next);
         }
         return nullptr;
     }

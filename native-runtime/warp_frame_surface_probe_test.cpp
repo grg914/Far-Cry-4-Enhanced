@@ -892,6 +892,36 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
            !resize.suspend(a.Get()))return 79;
     }
     {
+        // Read-only Quality selection with a real 192x108 swapchain,
+        // actual 128x72 compose resources, and same-frame camera evidence.
+        HWND qw=CreateWindowExW(0,L"STATIC",L"FC4 Quality discovery",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,192,108,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(!qw)return 540;
+        auto qdesc=desc;qdesc.OutputWindow=qw;qdesc.BufferDesc.Width=192;qdesc.BufferDesc.Height=108;
+        ComPtr<IDXGISwapChain> q;ComPtr<ID3D11Texture2D> qb;ComPtr<ID3D11RenderTargetView> qr;
+        if(FAILED(factory->CreateSwapChain(d.Get(),&qdesc,q.GetAddressOf()))||
+           FAILED(q->GetBuffer(0,IID_PPV_ARGS(qb.GetAddressOf())))||
+           FAILED(d->CreateRenderTargetView(qb.Get(),nullptr,qr.GetAddressOf())))return 541;
+        fc4native::LatePublicationSelection select;
+        if(!select.configureQualityDiscovery()||select.configureQualityDiscovery()||select.present(q.Get(),true))return 542;
+        auto pair=[&](UINT64 ordinal){
+            c->ClearState();ID3D11RenderTargetView* mrt[]{composed.rtv.Get(),luma.rtv.Get()};
+            c->OMSetRenderTargets(2,mrt,nullptr);select.draw(c.Get(),ordinal,true,false);
+            c->ClearState();auto* input=composed.srv.Get();auto* dest=qr.Get();
+            c->PSSetShaderResources(0,1,&input);c->OMSetRenderTargets(1,&dest,nullptr);
+            select.draw(c.Get(),ordinal+1,false,true);c->ClearState();
+        };
+        if(!select.camera(192,108))return 543;
+        pair(100);if(select.present(q.Get(),true))return 544; // display camera is wrong
+        if(!select.camera(128,72))return 545;
+        pair(102);if(select.present(q.Get(),true))return 546;
+        pair(104);if(select.present(q.Get(),true))return 547; // stale camera
+        if(!select.camera(128,72))return 548;
+        pair(106);if(select.present(q.Get(),true))return 549;
+        if(!select.camera(128,72))return 550;
+        pair(108);if(select.present(q.Get(),true)!=q.Get())return 551;
+        qr.Reset();qb.Reset();q.Reset();DestroyWindow(qw);
+    }
+    {
         // Private selection requires same-interval, pre-compose camera
         // corroboration in addition to the exact publication pair.
         fc4native::LatePublicationSelection select;

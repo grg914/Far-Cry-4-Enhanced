@@ -1626,10 +1626,10 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
 template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind kind,UINT elements,UINT instances,Draw&& original) noexcept {
     // Do not freeze the private chain or create NGX during a mere loading
     // screen publication. Use the archived camera identity before selection.
-    if(publicationActivationSink&&discoverPublication.load()&&active.load()&&
+    if((publicationActivationSink||latePublication.qualityDiscovery())&&discoverPublication.load()&&active.load()&&
        !selectedChain.load()&&captureThread()&&!overlayInternal&&!contextConflict.load()&&
        c==context.Get()&&elements&&instances&&latePublication.inspecting()&&
-       (sharedRasterDiscovery?sharedCameraCandidate(c):cameraCapture.matchesLiveCamera(c))){
+       ((sharedRasterDiscovery||latePublication.qualityDiscovery())?sharedCameraCandidate(c):cameraCapture.matchesLiveCamera(c))){
         ComPtr<ID3D11DepthStencilView> depth;UINT width{},height{};
         if(sceneGeometryDepthExtent(c,depth,width,height)&&latePublication.camera(width,height))
             privateTrialTrace.event(L".ngx-trial.log",22,"native_selection_camera_seen");
@@ -2756,11 +2756,15 @@ extern "C" BOOL WINAPI FC4EnableNativePublicationDiscovery() noexcept {
     // Exclusive startup owner, before observer/chain configuration.
     if(publicationTraceOnly||discoveryTraceEnabled||spatialEnabled||uploadCompareEnabled||
        !FC4EnableRenderDiscovery())return FALSE;
-    latePublication={};discoverPublication.store(true);return TRUE;
+    latePublication={};
+    wchar_t quality[2]{};
+    if(GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_QUALITY_DISCOVERY",quality,2)==1&&quality[0]==L'1')
+        latePublication.configureQualityDiscovery();
+    discoverPublication.store(true);return TRUE;
 }
 extern "C" BOOL WINAPI FC4EnableNativePublicationActivation(FC4NativePublicationActivation callback) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
-    if(!callback||!active.load()||!discoverPublication.load()||GetCurrentThreadId()!=owner||
+    if(!callback||!active.load()||!discoverPublication.load()||latePublication.qualityDiscovery()||GetCurrentThreadId()!=owner||
        presentSink||watchedChain||watchedFactory||publicationActivationSink||selectedChain.load()||
        !publicationActivation.arm())return FALSE;
     auto enabled=[](const wchar_t* name) noexcept {wchar_t value[2]{};return GetEnvironmentVariableW(name,value,2)==1&&value[0]==L'1';};
