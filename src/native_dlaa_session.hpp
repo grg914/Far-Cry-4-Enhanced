@@ -32,6 +32,17 @@ constexpr bool nativeDlaaSceneWriterAllowed(bool isolated,bool privateTrial,bool
 constexpr bool nativeDlaaEvaluationAllowed(bool isolated,bool publicationReady) noexcept {
     return isolated||publicationReady;
 }
+// Functional viewport trials require every publication prerequisite
+// before even an isolated evaluation. Other routes retain their policy.
+constexpr bool nativeDlaaFunctionalEvaluationAllowed(bool viewport,bool isolated,bool publicationReady) noexcept {
+    return publicationReady||(!viewport&&nativeDlaaEvaluationAllowed(isolated,publicationReady));
+}
+static_assert(!nativeDlaaFunctionalEvaluationAllowed(true,true,false));
+static_assert(!nativeDlaaFunctionalEvaluationAllowed(true,false,false));
+static_assert(nativeDlaaFunctionalEvaluationAllowed(true,true,true));
+static_assert(nativeDlaaFunctionalEvaluationAllowed(true,false,true));
+static_assert(nativeDlaaFunctionalEvaluationAllowed(false,true,false));
+static_assert(!nativeDlaaFunctionalEvaluationAllowed(false,false,false));
 // A coverage miss is a usable zero-shift snapshot only for isolated
 // private viewport bring-up. It is never a publication or warmup witness.
 constexpr bool nativeDlaaRasterInputAllowed(HRESULT status,bool viewport,bool isolated,float x,float y) noexcept {

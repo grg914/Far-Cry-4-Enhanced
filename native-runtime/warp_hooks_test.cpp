@@ -86,6 +86,9 @@ int main(){
     if(!frame.seal(viewportCombined,7,depth.Get())||!frame.ready()||frame.coverageReady())return 127;
     // A sealed snapshot may not qualify as a covered publication.
     if(!frame.coverageMiss())return 251;
+    if(fc4native::nativeFunctionalDepthCaptureAllowed(true,frame.coverageReady())||
+       !fc4native::nativeFunctionalDepthCaptureAllowed(false,frame.coverageReady())||
+       !fc4native::nativeFunctionalDepthCaptureAllowed(true,true))return 252;
     automatic.reset();automatic.presentViewport(frame.coverageReady(),true,false);
     if(automatic.armed())return 128;
     frame.viewportClassificationMiss(view.Get(),true);if(!frame.rejected()||frame.ready())return 129;

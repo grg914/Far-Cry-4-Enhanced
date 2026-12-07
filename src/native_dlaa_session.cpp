@@ -174,12 +174,13 @@ struct NativeDlaaSession::Binding {
                 publicationReady=nativeDlaaPublicationReady(rasterCovered,check.outcome==Outcome::ready,!e.privateSceneWriterUnverified);
                 if(check.outcome!=Outcome::ready)note(13,check.stage?check.stage:"compose_publication_preflight",static_cast<HRESULT>(check.outcome));
             }
-            // An isolated zero-shift evaluation does not write the native MRTs.
-            // Keep every input/temporal/SDK gate, but don't require publication
-            // readiness merely to evaluate. Never arm from such an evaluation.
+            // The functional viewport trial no longer evaluates without
+            // complete publication prerequisites. Explicit evaluation-only
+            // mode retains the bounded nonpublishing bring-up exception.
             if(e.privateSceneWriterUnverified)note(20,"compose_isolated_copied_scene_unverified",S_FALSE);
             if(!rasterCovered)note(23,"compose_isolated_raster_uncovered",S_FALSE);
-            if(!nativeDlaaEvaluationAllowed(e.isolatedEvaluationOnly,publicationReady))return refuse(14,"compose_publication_required");
+            if(!nativeDlaaFunctionalEvaluationAllowed(b->viewportTrial,e.isolatedEvaluationOnly,publicationReady))
+                return refuse(14,"compose_publication_required",S_FALSE);
             if(!b->session->setFrameDelta(index,e.frameDeltaMs))return refuse(15,"compose_delta_rejected");
             // Consume the bounded blocked attempt before any GPU submission.
             // A failed stage is not a reason to retry without new proof.

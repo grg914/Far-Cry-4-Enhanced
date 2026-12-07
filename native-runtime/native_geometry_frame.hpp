@@ -730,6 +730,11 @@ inline bool retainViewportMotionCandidate(Microsoft::WRL::ComPtr<IUnknown>& targ
     target=candidate;
     return true;
 }
+// Functional viewport capture may start only after a covered seal.
+// Nonviewport routes (including explicit evaluation-only) are unchanged.
+constexpr bool nativeFunctionalDepthCaptureAllowed(bool viewport,bool covered) noexcept {
+    return !viewport||covered;
+}
 class NativeGeometryWarmup {
     bool armed_{};
 public:

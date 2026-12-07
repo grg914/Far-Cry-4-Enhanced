@@ -720,6 +720,11 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
                 else if(combinedCallbacks.viewportTrial&&!geometryWarmup.armed())privateTrialTrace.event(L".ngx-trial.log",26,"native_viewport_preflight_input_sealed");
                 else if(geometryWarmup.armed())privateTrialTrace.event(L".ngx-trial.log",5,"native_geometry_sealed");
                 else allow=false; // preflight seals only; never capture/evaluate
+                // The first isolated evaluation on CI491 already succeeded.
+                // Do not stage GPU inputs on uncovered functional viewport
+                // intervals. Continue native depth/motion identity discovery.
+                if(!fc4native::nativeFunctionalDepthCaptureAllowed(
+                    combinedCallbacks.viewportTrial==TRUE,geometryFrame.coverageReady()))allow=false;
             }
         }
         if(allow){
