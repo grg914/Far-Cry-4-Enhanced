@@ -358,7 +358,11 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     };
     if(positionReg>=32|| (geometry&&domain))return fail(PositionFailure::signature);
     if(text.empty()||text.size()>1024*1024)return fail(PositionFailure::limit);
-    RegisterState state{};
+    // Shader creation/offline analysis only, never the per-draw path.
+    // Avoid a large register-state allocation on the engine thread stack.
+    std::unique_ptr<RegisterState> registers(new(std::nothrow) RegisterState{});
+    if(!registers)return fail(PositionFailure::limit);
+    auto& state=*registers;
     auto& temp=state.temp;auto& output=state.output;
     constexpr unsigned maxBranchDepth=4;
     // Lazy bounded heap snapshots only during shader analysis.
@@ -647,7 +651,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 previousUnion|=used;previousCommon=emitted==1?used:previousCommon&used;
             }else previousMask=0;
             // Output registers must be defined anew for the next vertex.
-            output={};continue;
+            for(auto& lane:output)lane=Lanes{};
+            continue;
         }
         if(op=="loop"){
             // Restrict the first loop contract to a top-level SM5 VS/DS
@@ -656,7 +661,14 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 return fail(PositionFailure::opcode);
             if(!loop)loop.reset(new(std::nothrow) LoopState{});
             if(!loop)return fail(PositionFailure::limit);
-            *loop=LoopState{};loop->active=true;loop->body=text;
+            // Reset in place: aggregate assignment from LoopState{} can
+            // materialize a second ~34 KiB object on the MSVC stack.
+            // Header is fully replaced by state below. Exit is fully
+            // replaced on the first break; no stale exit can be joined.
+            loop->written.fill(0);
+            loop->control=loop->passControl=0;
+            loop->exitSeen=loop->passBreak=false;
+            loop->active=true;loop->body=text;
             loop->header=state;loop->passes=1;
             continue;
         }

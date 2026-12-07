@@ -781,7 +781,7 @@ inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* 
            rasterTestsRejectAll(d,vd.Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT||vd.Format==DXGI_FORMAT_D24_UNORM_S8_UINT)||
            stencilMayWrite(d,vd.Flags))return false;}
     ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
-    for(auto* b:so)if(b){clean=false;b->Release();}
+    for(auto* streamBuffer:so)if(streamBuffer){clean=false;streamBuffer->Release();}
     if(!clean)return false;
     ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
     if(!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return false;
