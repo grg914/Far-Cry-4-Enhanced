@@ -434,6 +434,17 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // All other ambiguous states retain the original empty refusal.
     return result.nativeInputReadOnly?result:ViewportPassState{};
 }
+// A late projection draw can use the already audited motion shader pair
+// even when its motion output is not writable. The exact same camera patch
+// is still required; do not admit a new shader or a new motion producer.
+// Both hook and private host use the conservative unknown-color-slot mask
+// so neither depends on unshared reflection metadata.
+inline bool projectionLateColorCandidate(const FC4NativeGeometryDraw& info) noexcept {
+    return !info.depthOnlyVerified&&info.context&&info.depth&&info.vertex&&info.pixel&&
+        info.interval&&info.ordinal&&info.elements&&info.instances&&
+        archivedMotionPair(info)&&
+        viewportPassState(info.context,info.depth,info.width,info.height).lateNativeColorOnly();
+}
 // With no PS or stream-output, ordinary user varyings are not consumed.
 // System outputs can affect clipping/rasterization and still require
 // unchanged dependencies. A coverage PS always requires stable varyings.
@@ -867,6 +878,11 @@ public:
     bool viewportClosed() const noexcept {return viewportClosed_;}
     bool canViewportLate(ID3D11DepthStencilView* view) const noexcept {
         if(!viewport_||!sealed_||rejected_||viewportClosed_||!view)return false;
+        Microsoft::WRL::ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
+        return matchesDepth(r.Get());
+    }
+    bool canProjectionLate(ID3D11DepthStencilView* view) const noexcept {
+        if(viewport_||unjittered_||!sealed_||rejected_||viewportClosed_||!view)return false;
         Microsoft::WRL::ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
         return matchesDepth(r.Get());
     }

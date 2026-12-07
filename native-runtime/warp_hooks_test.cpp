@@ -54,7 +54,11 @@ int main(){
     frame.reset();
     if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 28;
     frame.submitted(true,true);frame.submitted(true,true);
+    if(frame.canProjectionLate(view.Get()))return 253;
     if(!frame.seal(combined,7,depth.Get())||!frame.ready())return 29;
+    if(!frame.canProjectionLate(view.Get())||frame.canProjectionLate(otherView.Get())||frame.canViewportLate(view.Get()))return 254;
+    frame.closeViewport();
+    if(frame.canProjectionLate(view.Get())||!frame.ready())return 255;
     if(frame.admit(view.Get())||frame.ready())return 30;
     frame.reset();
     frame.uncovered(view.Get()); // unrecognized draw precedes first approved draw
@@ -68,7 +72,7 @@ int main(){
     frame.reset();auto viewportCombined=combined;viewportCombined.viewportTrial=TRUE;
     if(!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get())||frame.canViewportLate(view.Get()))return 97;
     frame.submitted(true,true);frame.submitted(true,true);
-    if(!frame.seal(viewportCombined,7,depth.Get())||!frame.canViewportLate(view.Get())||frame.canViewportLate(otherView.Get()))return 98;
+    if(!frame.seal(viewportCombined,7,depth.Get())||!frame.canViewportLate(view.Get())||frame.canViewportLate(otherView.Get())||frame.canProjectionLate(view.Get()))return 98;
     frame.closeViewport();if(!frame.ready()||frame.canViewportLate(view.Get())||!frame.viewportClosed())return 99;
     frame.reset();if(frame.viewportClosed())return 100;
     fc4native::NativeGeometryWarmup automatic;
@@ -525,6 +529,31 @@ int main(){
     ctx->OMSetDepthStencilState(testedState.Get(),0);
     if(!pass().lateColorOnly()||fc4native::viewportPassState(ctx.Get(),otherView.Get(),128,72).role!=Role::ambiguous||
        fc4native::viewportPassState(ctx.Get(),stencilView.Get(),127,72).role!=Role::ambiguous)return 90;
+    // Projection late policy needs an already approved pair, a real
+    // depth-tested color-only output and no write to temporal inputs.
+    constexpr char lateVsSource[]="float4 main(uint i:SV_VertexID):SV_Position{return float4(float(i),0,0,1);}";
+    ComPtr<ID3DBlob> lateVsCode;ComPtr<ID3D11VertexShader> lateVs;
+    if(FAILED(D3DCompile(lateVsSource,sizeof(lateVsSource)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,lateVsCode.GetAddressOf(),nullptr))||
+       FAILED(device->CreateVertexShader(lateVsCode->GetBufferPointer(),lateVsCode->GetBufferSize(),nullptr,lateVs.GetAddressOf())))return 256;
+    FC4NativeGeometryDraw lateInfo{};
+    lateInfo.context=ctx.Get();lateInfo.vertex=lateVs.Get();lateInfo.pixel=viewportPS.Get();lateInfo.depth=stencilView.Get();
+    lateInfo.width=128;lateInfo.height=72;lateInfo.interval=7;lateInfo.ordinal=23;lateInfo.elements=3;lateInfo.instances=1;lateInfo.vertexClass=1;
+    std::memcpy(lateInfo.vertexSha256,fc4native::archivedPositionShader.data(),64);
+    std::memcpy(lateInfo.pixelSha256,fc4native::objectShaders[0].data(),64);
+    ctx->VSSetShader(lateVs.Get(),nullptr,0);
+    if(!fc4native::projectionLateColorCandidate(lateInfo))return 257;
+    lateInfo.vertexClass=2;if(fc4native::projectionLateColorCandidate(lateInfo))return 258;
+    lateInfo.vertexClass=1;
+    lateInfo.depth=otherView.Get();if(fc4native::projectionLateColorCandidate(lateInfo))return 259;
+    lateInfo.depth=stencilView.Get();
+    ctx->OMSetDepthStencilState(nullptr,0);
+    if(fc4native::projectionLateColorCandidate(lateInfo))return 260;
+    ctx->OMSetDepthStencilState(testedState.Get(),0);
+    ID3D11RenderTargetView* lateMotionTargets[5]{colorTarget,nullptr,nullptr,nullptr,motionView.Get()};
+    ctx->OMSetRenderTargets(5,lateMotionTargets,stencilView.Get());
+    if(fc4native::projectionLateColorCandidate(lateInfo))return 261;
+    ctx->OMSetRenderTargets(1,&colorTarget,stencilView.Get());
+    ctx->VSSetShader(nullptr,nullptr,0);
     // A native-size RTV mip has the same raster domain even when its
     // parent allocation has more levels or a larger base extent.
     auto mipDesc=colorDesc;mipDesc.Width=256;mipDesc.Height=144;mipDesc.MipLevels=2;

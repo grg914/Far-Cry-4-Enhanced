@@ -1329,7 +1329,8 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         ComPtr<ID3D11Texture2D> back;
         liveDlaaChain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()));
         if(key==fc4native::FrameSurfaceProbe::composeShader){
-            if(combinedGeometry&&combinedCallbacks.viewportTrial)geometryFrame.closeViewport();
+            if(combinedGeometry&&(combinedCallbacks.viewportTrial||
+                (publicationActivationSink&&!combinedCallbacks.unjitteredEvaluationOnly)))geometryFrame.closeViewport();
             if(!livePublication.compose(c,back.Get(),commandOrdinal)){
                 if(trialCompose)trialHit(TS::compose_pub_blocked);
                 if(combinedGeometry)composeClock.reset();
@@ -1652,8 +1653,10 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         geometryFrame.uncovered(depth.Get());return false;
     }
     trialHit(TS::camera_candidate);
-    if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))return false;
+    const bool late=combinedGeometry&&publicationActivationSink&&geometryFrame.ready();
     auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.uncovered(depth.Get());return false;};
+    if(late){if(!geometryFrame.canProjectionLate(depth.Get()))return miss();}
+    else if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))return false;
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11Buffer> vb,pb;
     c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
@@ -1675,7 +1678,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
     if(!depthOnly&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
-    if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
+    if(combinedGeometry&&!late&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
     // Only the private combined CPU mirror can attest a fresh full
     // DEFAULT upload. Preserve the dynamic-only public callback contract.
@@ -1688,13 +1691,14 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     info.viewportZeroVerified=viewportZero;
     info.depthOnlyVerified=depthOnly;
     info.geometry=exactGeometry.Get();
+    if(late&&!fc4native::projectionLateColorCandidate(info)){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;
         bool called=false;
         const auto forbiddenSubmit=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbiddenSubmit,&called);
         if(called){trialHit(TS::preflight_rejected);geometryFault=true;geometryFrame.reject();}
-        else if(hr==S_OK){if(geometryFrame.admit(depth.Get())){trialHit(TS::preflight_ok);geometryFrame.submitted(true,true);}else trialHit(TS::preflight_rejected);}
+        else if(hr==S_OK){if(late||geometryFrame.admit(depth.Get())){trialHit(TS::preflight_ok);if(!late)geometryFrame.submitted(true,true);}else trialHit(TS::preflight_rejected);}
         else {trialHit(TS::preflight_rejected);geometryFrame.uncovered(depth.Get());}
         return false; // hook submits original native draw exactly once
     }
@@ -1705,15 +1709,15 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         trialHit(issued&&consistent?TS::jitter_ok:TS::jitter_rejected);
         if(!consistent)geometryFrame.reject();
         else if(issued){
-            if(geometryFrame.admit(depth.Get())){
-                geometryFrame.submitted(true,true);
+            if(late||geometryFrame.admit(depth.Get())){
+                if(!late)geometryFrame.submitted(true,true);
                 if(!geometryFrame.rejected()&&publicationActivationSink)
                     privateTrialTrace.event(L".ngx-trial.log",4,"native_geometry_submitted");
                 // The combined route already verified the exact b0 bytes,
                 // shader layout and synchronous jitter submission. Acquire
                 // unmodified CPU camera bytes after the draw restored b0,
                 // on the same committed depth, not an earlier auxiliary pass.
-                if(!depthOnly&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCamera())
+                if(!late&&!depthOnly&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCamera())
                     liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,viewportZero,exactGeometry.Get());
             }
         }else geometryFrame.uncovered(depth.Get());
