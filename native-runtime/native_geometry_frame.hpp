@@ -552,8 +552,9 @@ inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHAD
     return used!=0&&(!compensatedXY||(used&(1u<<12)));
 }
 // Immutable shader metadata: ordinary interpolants, scalar front-face
-// orientation and Z/W-only raster position, float MRT outputs including RT0
-// and no dynamic linkage or UAV access; b0 requires an explicit proof.
+// orientation, Z/W-only or proven compensated XY raster position, float
+// MRT outputs including RT0 and no dynamic linkage or UAV access; b0
+// requires an explicit proof.
 // Do not infer this from an absent motion attachment or a shader name.
 inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr,bool* compensatedXY=nullptr) noexcept {
     if(cameraB0)*cameraB0=false;
@@ -625,13 +626,14 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
     return true;
 }
 // Require the exact original camera allocation and zero-based full view.
-// PS remains bound natively; only the final projection stage is substituted.
-inline bool projectionMaterialCameraBinding(ID3D11DeviceContext* c,ID3D11Buffer* source) noexcept {
+// PS normally remains bound natively. Compensated XY uses the existing
+// full-allocation scratch and therefore requires its full 60-register view.
+inline bool projectionMaterialCameraBinding(ID3D11DeviceContext* c,ID3D11Buffer* source,bool compensatedXY=false) noexcept {
     using Microsoft::WRL::ComPtr;
     if(!c||!source)return false;
     ComPtr<ID3D11DeviceContext1> c1;if(FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))||!c1)return false;
     ComPtr<ID3D11Buffer> pixel;UINT first{},count{};c1->PSGetConstantBuffers1(0,1,pixel.GetAddressOf(),&first,&count);
-    if(pixel.Get()!=source||first||count<58)return false;
+    if(pixel.Get()!=source||first||count<(compensatedXY?60u:58u))return false;
     D3D11_BUFFER_DESC d{};source->GetDesc(&d);
     return d.ByteWidth==960&&d.BindFlags==D3D11_BIND_CONSTANT_BUFFER&&!d.MiscFlags;
 }
@@ -662,7 +664,8 @@ inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
         info.viewportZeroVerified==TRUE&&!info.depthOnlyVerified&&
         info.vertex&&info.vertexSha256[0]&&!info.vertexSha256[64]&&
         info.pixelSha256[0]&&!info.pixelSha256[64]&&info.interval&&info.ordinal&&info.elements&&info.instances&&
-        (info.projectionMaterialCameraB0==FALSE||(info.projectionMaterialCameraB0==TRUE&&projectionMaterialCameraBinding(info.context,info.source)))&&
+        (info.projectionMaterialCompensatedXY==FALSE||(info.projectionMaterialCompensatedXY==TRUE&&info.projectionMaterialCameraB0==TRUE))&&
+        (info.projectionMaterialCameraB0==FALSE||(info.projectionMaterialCameraB0==TRUE&&projectionMaterialCameraBinding(info.context,info.source,info.projectionMaterialCompensatedXY==TRUE)))&&
         projectionMaterialColorCandidate(info.context,info.depth,info.width,info.height,info.pixel,info.projectionMaterialSlots);
 }
 // An audited motion shader pair can also be used for ordinary color,

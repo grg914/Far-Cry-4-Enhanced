@@ -58,7 +58,8 @@ struct Host {
         if(info->vertexClass==7||info->vertexClass==9||info->vertexClass==11||info->vertexClass==13){
             if(!h.trialAssumptions||h.admit||h.motionInterval!=info->interval||
                !fc4native::projectionMaterialPair(*info))return refuse(5,"policy_projection_material");
-            // Neither reserve a motion target nor require a PS camera b0.
+            // Never reserve a motion target. A reflected camera b0 is
+            // rechecked above; only exact compensated XY can substitute it.
         }else if(h.admit){
             if(h.admit(h.user,info)!=S_OK)return S_FALSE;
         }else if(h.trialSealedInterval==info->interval&&info->interval){

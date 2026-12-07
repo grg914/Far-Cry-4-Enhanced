@@ -288,3 +288,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## Bounded screen-coordinate subtraction proof
 
 2026-12-07 — Add opt-in reflection proof for exact straight-line PS5.0 subtraction of native _MotionVectorOffsets from SV_Position.xy. All sensitive position and cb0[53] reads must occur together in one signed XY add, reject other reads, relative addressing, unsupported instructions or swizzles, and require the existing named camera layout. Compiled HLSL positive and sign/raw-input/raw-offset/swizzle negatives. No live caller requests this extra proof yet: existing material admission unchanged until a distinct PS scratch substitution and restoration test is wired. No new hook or game mutation. CI592 full Windows adapter had a duplicate test local; corrected in 746f166. New CI pending; no live shader coverage claim.
+
+
+## Exact compensated material transport
+
+2026-12-07 — CI593 run 47909833461 and CI594 run 47910040112 completed 5/5. Wire the bounded exact XY subtraction proof through the creation-time PS identity registry, private draw ABI, live shared original-camera binding check and DuniaJitterDraw. Only this case substitutes the same full projection scratch for the PS; invariant-only materials retain original PS b0. Require full 60-register binding, no split PS allocation and preserve original binding ranges. Existing read-only MRT and motion target guards unchanged. WARP controlled native and four signed two-axis draws verify actual pixel correction, shared scratch and native restoration, and reject missing/wrong original camera binding. No shader replacement, new hook or GPU dispatch. Matching private DLLs require rebuild. Actual FC4 shader coverage, SDK, RTX and both campaigns unverified; new CI pending.

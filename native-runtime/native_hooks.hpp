@@ -247,9 +247,10 @@ struct FC4NativeGeometryDraw {
     // Private material classes 7/9/11/13: exact reflected SV_Target mask.
     // Zero is unproved; rebuild all private DLLs together.
     UINT projectionMaterialSlots{};
-    // Exact reflected invariant camera fields; PS b0 must be the original
-    // full projection source, and remains bound without substitution.
+    // Exact reflected camera fields; PS b0 must be the original full
+    // projection source. Only a proven XY subtraction permits substitution.
     BOOL projectionMaterialCameraB0{};
+    BOOL projectionMaterialCompensatedXY{};
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
 using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;

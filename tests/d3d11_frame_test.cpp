@@ -602,7 +602,45 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
     assert(cameraMatApply(false)==S_OK);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
     assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
-    c->PSSetConstantBuffers(0,1,&nullPixel);c->PSSetShader(materialPS.Get(),nullptr,0);
+    // Actual compensated screen coordinates, both signs and axes. The
+    // exact same scratch supplies the final VS and PS; original bindings
+    // and original offsets are preserved after the synchronous callback.
+    constexpr char screenMaterial[]="cbuffer CViewportShaderParameterProvider:register(b0){float2 _MotionVectorOffsets:packoffset(c53);float4 tail:packoffset(c57);};float4 main(float4 p:SV_Position):SV_Target{return float4(p.xy-_MotionVectorOffsets,0,1);}";
+    ComPtr<ID3DBlob> screenMatCode;ComPtr<ID3D11PixelShader> screenMatPS;bool screenB0=false,screenXY=false;
+    assert(SUCCEEDED(D3DCompile(screenMaterial,sizeof(screenMaterial)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,screenMatCode.GetAddressOf(),nullptr)));
+    assert(fc4native::reflectProjectionMaterialPixel(screenMatCode->GetBufferPointer(),screenMatCode->GetBufferSize(),&screenB0,&screenXY)&&screenB0&&screenXY);
+    assert(SUCCEEDED(d->CreatePixelShader(screenMatCode->GetBufferPointer(),screenMatCode->GetBufferSize(),nullptr,screenMatPS.GetAddressOf())));
+    assert(materialLinks.addProjectionVertex(vs.Get(),vcode->GetBufferPointer(),vcode->GetBufferSize()));
+    assert(materialLinks.addPixel(screenMatPS.Get(),screenMatCode->GetBufferPointer(),screenMatCode->GetBufferSize()));
+    assert(materialLinks.matchesProjectionMaterial(vs.Get(),screenMatPS.Get()));
+    c->VSSetShader(vs.Get(),nullptr,0);c->PSSetShader(screenMatPS.Get(),nullptr,0);
+    struct ScreenCheck{ID3D11DeviceContext* context;ID3D11Buffer* original;bool issued;};
+    ScreenCheck screenCheck{c,cb.Get(),false};
+    auto screenDraw=[](void* user) noexcept {auto& q=*static_cast<ScreenCheck*>(user);ComPtr<ID3D11Buffer> v,p;
+        q.context->VSGetConstantBuffers(0,1,v.GetAddressOf());q.context->PSGetConstantBuffers(0,1,p.GetAddressOf());
+        assert(v&&v.Get()!=q.original&&v.Get()==p.Get());q.context->Draw(3,0);q.issued=true;};
+    auto screenApply=[&](sl::float2 j,bool preflight,bool cameraProof=true){return linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),screenMatPS.Get(),dsv.Get(),w,h,j,true,
+        screenDraw,&screenCheck,true,false,preflight,true,nullptr,0,true,nullptr,false,1u,cameraProof,true);};
+    auto screenPixels=[&](sl::float2 j){c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE m{};
+        assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)));
+        const auto* row=reinterpret_cast<const float*>(static_cast<const unsigned char*>(m.pData)+4*m.RowPitch);
+        assert(row[33*4+3]==1.f&&std::abs(row[33*4]-(33.5f-j.x))<.0001f&&std::abs(row[33*4+1]-(4.5f-j.y))<.0001f);
+        c->Unmap(read.Get(),0);};
+    clear();c->Draw(3,0);screenPixels({0,0});
+    assert(screenApply({.375f,.25f},true,false)==E_INVALIDARG&&!screenCheck.issued);
+    c->PSSetConstantBuffers(0,1,&unrelatedRaw);assert(screenApply({.375f,.25f},true)==E_INVALIDARG&&!screenCheck.issued);
+    c->PSSetConstantBuffers(0,1,&original);
+    for(const sl::float2 j:std::array<sl::float2,4>{{{.375f,.25f},{-.375f,.25f},{.375f,-.25f},{-.375f,-.25f}}}){
+        screenCheck.issued=false;assert(screenApply(j,true)==S_OK&&!screenCheck.issued);
+        clear();assert(screenApply(j,false)==S_OK&&screenCheck.issued);screenPixels(j);
+        a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+        assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+        clear();c->Draw(3,0);screenPixels({0,0});
+    }
+    // The next material fixture uses another jitter for the same upload;
+    // reset the controlled draw cache without changing original bindings.
+    linked.invalidate();
+    c->VSSetShader(materialVS.Get(),nullptr,0);c->PSSetConstantBuffers(0,1,&nullPixel);c->PSSetShader(materialPS.Get(),nullptr,0);
     // A target-zero shader cannot certify a draw to an alternate slot.
     ID3D11RenderTargetView* wrongColorSlot[2]{nullptr,out};
     c->OMSetRenderTargets(2,wrongColorSlot,dsv.Get());
