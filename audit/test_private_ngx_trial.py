@@ -194,6 +194,30 @@ class PrivateTrialTest(unittest.TestCase):
                 self.assertFalse(result['game_verified'])
                 self.assertFalse(result['deployable'])
 
+    @staticmethod
+    def projection_publication_log():
+        # Ten consecutive 60-Present windows (600 images).
+        rows = [f"sample={8+i} present={60*(i+1)} present_join={20+60*i} compose_ok={20+60*i} jitter_ok={100+300*i} geometry_rejected=2 history_discard=0"
+                for i in range(11)]
+        return {"trial.ngx-progress.log": rows}
+
+    def test_projection_600_present_gate(self):
+        logs = self.projection_publication_log()
+        logs["trial.ngx-trial.log"] = ["native_geometry_submitted pid=1 tid=2 value=0x00000000"]
+        record = {"mode":"projection","logs":logs}
+        rows = logs["trial.ngx-progress.log"]
+        self.assertTrue(sustained_projection_publication(record))
+        logs["trial.ngx-progress.log"] = rows[6:]+rows[:6]
+        self.assertTrue(sustained_projection_publication(record))
+        logs["trial.ngx-progress.log"] = rows[:-1]
+        self.assertFalse(sustained_projection_publication(record))
+        logs["trial.ngx-progress.log"] = rows[:5]+rows[6:]
+        self.assertFalse(sustained_projection_publication(record))
+        logs["trial.ngx-progress.log"] = rows+[rows[-1]]
+        self.assertFalse(sustained_projection_publication(record))
+        logs["trial.ngx-progress.log"] = rows[:5]+[row.replace("history_discard=0","history_discard=1") for row in rows[5:]]
+        self.assertFalse(sustained_projection_publication(record))
+
     def test_projection_grouped_functional_gate(self):
         from unittest.mock import patch
         marker = "native_geometry_submitted pid=1 tid=2 value=0x00000000"
@@ -204,7 +228,7 @@ class PrivateTrialTest(unittest.TestCase):
             ("viewport",[marker],False,1),
         ):
             with self.subTest(mode=mode,markers=markers):
-                logs=self.publication_log()
+                logs=self.projection_publication_log()
                 logs["trial.ngx-trial.log"]=markers
                 record={"source_commit":"a"*40,"mode":mode,
                         "game_verified":False,"deployable":False,"process_exit_code":0,

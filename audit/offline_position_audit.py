@@ -13,6 +13,12 @@ import sys
 import zipfile
 
 TARGET = "79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586"
+BLOCKING_VERTICES = {
+    "1f0fbec36bb359d59c67f0cbfe4c36889dbaec4fc47d4d64da214cf030815d27": "rejected_vertex_1",
+    "3f49c39d252c2ce56947d3644c59bb2f38905466753c51776deec07ba0902c3a": "rejected_vertex_5",
+    "e843e8366e02bd75610eeacee9ef1f136ba272e52b4aaea71e4ccbe8347c1889": "rejected_vertex_6",
+    "e7104e529ebf63b1de85dec9ea16b482094f763592097aed4072078c212d091b": "rejected_vertex_7",
+}
 MAX_REPORT = 16 * 1024 * 1024
 MAX_ASSEMBLY = 1024 * 1024
 
@@ -46,18 +52,18 @@ def read_report(path):
     return candidates[0], digest
 
 
-def select_camera(report):
+def select_camera(report, target=TARGET, role="camera"):
     if (not isinstance(report, dict) or report.get("schema") != 1
             or report.get("scope") != "private_exact_temporal_disassembly"
             or report.get("private_original_disassembly") is not True
             or not isinstance(report.get("matches"), list)):
         raise ValueError("unexpected private report format")
     matches = [m for m in report["matches"] if isinstance(m, dict)
-               and m.get("sha256") == TARGET]
+               and m.get("sha256") == target]
     if len(matches) != 1:
         raise ValueError("exact camera identity missing or ambiguous")
     m = matches[0]
-    if m.get("role") != "camera" or m.get("stage") != "vertex" or m.get("status") != "ready":
+    if m.get("role") != role or m.get("stage") != "vertex" or m.get("status") != "ready":
         raise ValueError("camera role/stage/status mismatch")
     a = m.get("assembly")
     if not isinstance(a, str):
@@ -76,13 +82,13 @@ def validate_result(result):
             or type(h) is not int or not 0 <= h <= 4 or not isinstance(rows, list)
             or any(type(i) is not int or not 0 <= i < 58 for i in rows)
             or rows != sorted(set(rows)) or a != (f == 0)
-            or (not a and rows) or (a and h not in (1, 2))):
+            or (not a and rows) or (a and h not in (1, 2, 3))):
         raise ValueError("inconsistent analyzer metadata")
     return result
 
 
-def analyze(report, digest, analyzer):
-    raw = select_camera(report)
+def analyze(report, digest, analyzer, target=TARGET, role="camera"):
+    raw = select_camera(report, target, role)
     run = subprocess.run([str(Path(analyzer).resolve())], input=raw,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                          timeout=20, check=True)
@@ -90,7 +96,7 @@ def analyze(report, digest, analyzer):
         raise ValueError("analyzer output limit")
     result = validate_result(json.loads(run.stdout))
     return {"schema": 1, "scope": "archived_static_position_dependency_only",
-            "source_report_sha256": digest, "shader_sha256_reported": TARGET,
+            "source_report_sha256": digest, "shader_sha256_reported": target,
             "assembly_sha256": hashlib.sha256(raw).hexdigest(),
             "position_dependencies": result,
             "current_projection_rows_all_observed": result["available"] and
@@ -99,14 +105,28 @@ def analyze(report, digest, analyzer):
             "activation_allowed": False}
 
 
+def analyze_blocking(report, digest, analyzer):
+    # Verify every expected original before executing any analyzer.
+    for sha, role in BLOCKING_VERTICES.items():
+        select_camera(report, sha, role)
+    results = [analyze(report, digest, analyzer, sha, role)
+               for sha, role in BLOCKING_VERTICES.items()]
+    return {"schema": 1, "scope": "blocking_vertex_static_replay",
+            "source_report_sha256": digest, "matches": results,
+            "all_projection_rows_observed": all(r["current_projection_rows_all_observed"] for r in results),
+            "actual_raster_projection_verified": False, "activation_allowed": False}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("report", type=Path)
     p.add_argument("--analyzer", required=True, type=Path)
+    p.add_argument("--blocking-vertices", action="store_true", help="Replay the four exact archived projecting vegetation VS")
     args = p.parse_args()
     try:
         report, digest = read_report(args.report)
-        print(json.dumps(analyze(report, digest, args.analyzer), indent=2))
+        run = analyze_blocking if args.blocking_vertices else analyze
+        print(json.dumps(run(report, digest, args.analyzer), indent=2))
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         # Never echo private assembly or arbitrary exception text.
         print("offline position audit failed: " + type(exc).__name__, file=sys.stderr)

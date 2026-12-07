@@ -393,8 +393,8 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
 
 CAMPAIGNS = ("main_campaign", "valley_of_the_yetis")
 
-def sustained_viewport_publication(record):
-    """Require one complete sampled 60-Present window, not mere SDK init.
+def sustained_viewport_publication(record, required_windows=1):
+    """Require contiguous complete sampled 60-Present windows.
     This is a conservative launch gate, not visual/model/release attestation.
     """
     logs = record.get("logs")
@@ -405,23 +405,38 @@ def sustained_viewport_publication(record):
         return False
     keys = ("sample", "present", "present_join", "compose_ok", "jitter_ok",
             "geometry_rejected", "history_discard")
-    previous = None
+    # The retained fixed-size ring is in physical slot order after
+    # wrap, not chronological order. Never bridge a missing sample.
+    if type(required_windows) is not int or not 1 <= required_windows <= 55 or len(lines)>64:
+        return False
+    samples = {}
     for line in lines:
-        if not isinstance(line, str) or not re.fullmatch(r"sample=\d+(?: [a-z_]+=\d+)+", line):
-            previous = None
+        if not isinstance(line, str) or len(line)>3072 or not re.fullmatch(r"sample=\d+(?: [a-z_]+=\d+)+", line):
             continue
         fields = [part.split("=", 1) for part in line.split()]
-        values = {key: int(value) for key, value in fields}
-        if len(values) != len(fields) or any(key not in values for key in keys):
-            previous = None
+        if any(len(value)>20 for _,value in fields):
             continue
+        values = {key: int(value) for key, value in fields}
+        if len(values) != len(fields) or any(key not in values for key in keys) or any(value>2**64-1 for value in values.values()):
+            continue
+        if values["sample"] in samples:
+            return False
+        samples[values["sample"]] = values
+    previous = None
+    streak = 0
+    for index in sorted(samples):
+        values = samples[index]
         if previous is not None:
             delta = {key: values[key] - previous[key] for key in keys}
             if (delta["sample"] == 1 and delta["present"] == 60 and
                 delta["present_join"] == 60 and delta["compose_ok"] == 60 and
                 delta["jitter_ok"] >= 60 and delta["geometry_rejected"] == 0 and
                 delta["history_discard"] == 0):
-                return True
+                streak += 1
+                if streak >= required_windows:
+                    return True
+            else:
+                streak = 0
         previous = values
     return False
 
@@ -438,7 +453,7 @@ def sustained_projection_publication(record):
     actual = any(isinstance(line,str) and re.fullmatch(
         r"native_geometry_submitted pid=\d+ tid=\d+ value=0x00000000",line) for line in lines)
     wrong = any(isinstance(line,str) and line.startswith("native_viewport_geometry_submitted ") for line in lines)
-    return actual and not wrong and sustained_viewport_publication(record)
+    return actual and not wrong and sustained_viewport_publication(record, required_windows=10)
 
 def run_group(folder, build, project, *, projection_trial=False):
     """Two independent trials in the same explicitly selected mode, one build and one bounded report.

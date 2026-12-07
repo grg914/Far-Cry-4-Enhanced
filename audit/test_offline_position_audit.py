@@ -41,6 +41,26 @@ class OfflinePositionAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit.read_report(p)
 
+    def test_blocking_replay_exact_batch(self):
+        r = self.report()
+        r["matches"] = [{"sha256": sha, "role": role, "stage": "vertex",
+                         "status": "ready", "assembly": "synthetic private text "+role}
+                        for sha, role in audit.BLOCKING_VERTICES.items()]
+        result = {"available": True, "failure": 0, "header_class": 2,
+                  "cb0_rows": [8, 39, 44, 45, 46, 47]}
+        with patch("offline_position_audit.subprocess.run") as run:
+            run.return_value.stdout = json.dumps(result).encode()
+            derived = audit.analyze_blocking(r, "a"*64, "analyzer")
+            self.assertEqual(run.call_count, 4)
+            self.assertTrue(derived["all_projection_rows_observed"])
+            self.assertFalse(derived["activation_allowed"])
+            self.assertNotIn("synthetic private text", json.dumps(derived))
+            r["matches"].pop()
+            run.reset_mock()
+            with self.assertRaises(ValueError):
+                audit.analyze_blocking(r, "a"*64, "analyzer")
+            run.assert_not_called()
+
     def test_metadata_only(self):
         result = {"available": True, "failure": 0, "header_class": 2,
                   "cb0_rows": [44, 45, 46, 47]}
