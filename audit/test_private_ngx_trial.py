@@ -56,6 +56,21 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIsNone(report['process_exit_code'])
         with self.assertRaises(FileExistsError):collect_trial_report(self.payload,'a'*40,None)
 
+    def test_expanded_progress_ring_bound(self):
+        # A fully allocated new ring is larger than the legacy 128 KiB cap.
+        for record_bytes in (2048,3072):
+            with self.subTest(record_bytes=record_bytes):
+                session=self.payload/str(record_bytes);session.mkdir()
+                data=b''.join((f'sample={i} present={i*60}'.encode().ljust(record_bytes-1,b' ')+b'\n') for i in range(64))
+                (session/'trial.ngx-progress.log').write_bytes(data)
+                report=json.loads(collect_trial_report(session,'a'*40,None).read_text())
+                self.assertEqual(len(report['logs']['trial.ngx-progress.log']),64)
+                self.assertEqual(report['logs']['trial.ngx-progress.log'][-1],'sample=63 present=3780')
+        session=self.payload/'oversize';session.mkdir()
+        (session/'trial.ngx-progress.log').write_bytes(b'x'*(64*3072+1))
+        report=json.loads(collect_trial_report(session,'a'*40,None).read_text())
+        self.assertIn('trial.ngx-progress.log',report['unavailable'])
+
     def test_evaluation_only_environment(self):
         from unittest.mock import patch
         with patch.dict('os.environ', {'FC4_ENHANCED_NGX_EVALUATION_ONLY':'1'}):

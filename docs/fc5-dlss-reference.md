@@ -323,3 +323,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## Distinguish material candidacy refusals
 
 2026-12-07 — CI598/599 completed 5/5; CI600 Windows jobs pending at inspection. Preserve the short-circuit material admission order and fallback to archived motion; add distinct counters for viewport, reflection, camera binding, reservation, stage linkage and mutable MRT/raster state, plus accepted ordinary/XY candidates. Exclude known motion-only PS from material refusal counters unless material reflection also succeeded. Bounded one example VS/PS digest pair per reason in a separate collected private log; no shader contents, no raw pointers, no per-draw disk writes. These counters are candidacy observations, not frame coverage or actual submissions. Existing gates unchanged; no new test session requested, no RTX or game validation. New CI pending.
+
+
+## Bounded progress record sizing
+
+2026-12-07 — CI600 run 47912865351 completed 5/5. With 63 counters the maximum formatted progress record requires 2287 bytes including terminator; increase each of 64 fixed ring slots to 3072 bytes and statically verify maximum decimal formatting capacity. Keep the bounded report collector backward compatible with 2048-byte records and reject oversized logs. Python regression covers full old/new rings and one-byte oversize. No change to runtime admission, evaluation, publication or GPU work. New CI pending.

@@ -14,7 +14,7 @@ class PrivateTrialProgress {
     bool tried_{};
     UINT64 samples_{};
 public:
-    static constexpr unsigned recordBytes=2048, slots=64, initialSlots=8;
+    static constexpr unsigned recordBytes=3072, slots=64, initialSlots=8;
     void hit(TrialStep step) noexcept {
         const auto i=static_cast<unsigned>(step);
         if(i<count&&totals_[i]!=UINT64(-1))++totals_[i];
@@ -42,6 +42,14 @@ public:
         if(file_==INVALID_HANDLE_VALUE)return;
         constexpr const char* labels[]{"present","publication_ready","depth_shader","depth_candidate","motion_shader","motion_candidate","depth_pair","depth_selected","main_draw","vertex_rejected","binding_rejected","begin_rejected","buffer_rejected","preflight_ok","preflight_rejected","preflight_ready","jitter_ok","jitter_rejected","opaque_draw","geometry_rejected","seal_ok","seal_rejected","depth_route","motion_captured","copy_joined","compose_attempt","compose_ok","present_join","history_discard","alternate_ignored","present_failed","command_list","upload_missing","motion_upload_missing","vs_null","vs_unknown","vs_layout","vs_analysis","vs_projection","vs_extra_rows","vs_no_identity","non_camera_exempt","non_camera_state_rejected","camera_candidate","compose_seen","compose_pub_blocked","compose_route_blocked","compose_geom_blocked","compose_depth_blocked","bind_viewport","bind_source","bind_depth_class","bind_material","bind_pixel","bind_late","material_viewport","material_reflect","material_camera","material_slots","material_link","material_raster","material_ok","material_xy_ok"};
         static_assert(sizeof(labels)/sizeof(labels[0])==count);
+        // Each unsigned 64-bit decimal counter can occupy 20 digits.
+        // Include separators, sample prefix, newline and terminator.
+        constexpr auto worstCase=[](const auto& names) constexpr {
+            unsigned bytes=7+20+2;
+            for(const char* name:names){while(*name++){++bytes;}bytes+=22;}
+            return bytes;
+        };
+        static_assert(worstCase(labels)<=recordBytes,"private progress record too small");
         char line[recordBytes]{};
         int used=std::snprintf(line,sizeof(line),"sample=%llu",static_cast<unsigned long long>(samples_));
         for(unsigned i=0;i<count&&used>0&&used<int(sizeof(line));++i){
