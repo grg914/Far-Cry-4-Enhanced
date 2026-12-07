@@ -1,6 +1,8 @@
 #pragma once
 // Bounded conservative dependency analysis of D3DDisassemble VS 4.0/4.1/5.0 text.
 // Explicit offline GS mode analyzes single-stream, statically indexed emissions.
+// Explicit DS mode initially covers only triangle domain-location inputs;
+// control-point and patch-constant reads remain unsupported.
 // Not a general DXBC interpreter. Unknown syntax/control flow refuses the
 // whole analysis. Bounded structured IF/ELSE/ENDIF is joined
 // conservatively; loops and early returns remain unsupported.
@@ -60,7 +62,7 @@ struct Reg {
     // Keep explicit source swizzle order, not just its set of lanes.
     std::array<unsigned,4> swizzle{0,1,2,3};unsigned components{4};
 };
-inline bool parseReg(S s,Reg& r,bool dest,bool geometry=false) noexcept {
+inline bool parseReg(S s,Reg& r,bool dest,bool geometry=false,bool domain=false) noexcept {
     s=trim(s);
     if(!dest&&!s.empty()&&s.front()=='-')s.remove_prefix(1);
     if(!dest&&s.size()>2&&s.front()=='|'&&s.back()=='|'){s.remove_prefix(1);s.remove_suffix(1);}
@@ -95,6 +97,8 @@ inline bool parseReg(S s,Reg& r,bool dest,bool geometry=false) noexcept {
             }
             r.relative=true;
         }else if(!number(sub,r.index,4095)||!sub.empty())return false;
+    }else if(domain&&!dest&&starts(s,"vDomain")){
+        r.kind='d';s.remove_prefix(7);
     }else if(geometry&&!dest&&starts(s,"v[")){
         // GS input: v[vertex][register]. In declarations the first index
         // is the primitive's vertex count, not an individual vertex.
@@ -105,7 +109,7 @@ inline bool parseReg(S s,Reg& r,bool dest,bool geometry=false) noexcept {
         s.remove_prefix(1);
     }else{
         r.kind=s.front();s.remove_prefix(1);
-        if(r.kind!='r'&&r.kind!='o'&&(!(!dest&&!geometry&&r.kind=='v')))return false;
+        if(r.kind!='r'&&r.kind!='o'&&(!(!dest&&!geometry&&!domain&&r.kind=='v')))return false;
         if(!number(s,r.index,r.kind=='r'?255:31))return false;
     }
     r.mask=15;
@@ -280,10 +284,10 @@ inline unsigned arity(S op) noexcept {
     return 0;
 }
 }
-inline PositionDependencies analyzePositionDependencies(std::string_view text,unsigned positionReg,unsigned previousReg=32,bool geometry=false) noexcept {
+inline PositionDependencies analyzePositionDependencies(std::string_view text,unsigned positionReg,unsigned previousReg=32,bool geometry=false,bool domain=false) noexcept {
     using namespace position_detail;
     auto fail=[](PositionFailure why) noexcept {return PositionDependencies{false,0,why};};
-    if(positionReg>=32)return fail(PositionFailure::signature);
+    if(positionReg>=32|| (geometry&&domain))return fail(PositionFailure::signature);
     if(text.empty()||text.size()>1024*1024)return fail(PositionFailure::limit);
     RegisterState state{};
     auto& temp=state.temp;auto& output=state.output;
@@ -297,6 +301,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     std::array<bool,16> samplers{};
     unsigned primitiveVertices=0,declaredInputVertices=0,maxEmitted=0,emitted=0;
     bool streamZero=false,outputTopology=false,positionDeclared=false;
+    bool triangleDomain=false;unsigned domainMask=0,domainControlPoints=0;
+    std::array<unsigned,32> domainOutputs{};
     std::array<unsigned,32> geometryInputs{},geometryOutputs{};
     std::uint64_t emittedRows=0,commonRows=0,emittedOther=0,previousUnion=0,previousCommon=0;
     unsigned previousMask=15;
@@ -345,14 +351,45 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         if(line.empty())continue;
         if(returned)return fail(PositionFailure::incomplete);
         if(!version){
-            if(geometry?(line!="gs_5_0"&&line!="gs_4_0"&&line!="gs_4_1"):
+            if(domain?line!="ds_5_0":geometry?(line!="gs_5_0"&&line!="gs_4_0"&&line!="gs_4_1"):
                 (line!="vs_5_0"&&line!="vs_4_0"&&line!="vs_4_1"))return fail(PositionFailure::version);
-            version=true;sm5=line=="vs_5_0"||line=="gs_5_0";continue;
+            version=true;sm5=line=="vs_5_0"||line=="gs_5_0"||line=="ds_5_0";continue;
         }
         auto space=line.find_first_of(" \t");S op=line.substr(0,space);
         S args=space==S::npos?S{}:trim(line.substr(space+1));
         if(starts(op,"dcl_")){
             if(started)return fail(PositionFailure::declaration);
+            if(domain){
+                if(op=="dcl_input_control_point_count"||op=="dcl_inputControlPointCount"){
+                    auto count=args;
+                    if(domainControlPoints||!number(count,domainControlPoints,32)||!domainControlPoints||!count.empty())
+                        return fail(PositionFailure::declaration);
+                    continue;
+                }
+                if(op=="dcl_tessellator_domain"||op=="dcl_tessellatorDomain"){
+                    if(triangleDomain||(args!="domain_tri"&&args!="tri"&&args!="triangle"))
+                        return fail(PositionFailure::declaration);
+                    triangleDomain=true;continue;
+                }
+                if(op=="dcl_input"||op=="dcl_input_siv"||op=="dcl_input_sgv"){
+                    Reg reg{};
+                    if(op!="dcl_input"||!parseReg(args,reg,false,false,true)||reg.kind!='d'||
+                       !reg.mask||(reg.mask&~7u)||(domainMask&reg.mask))return fail(PositionFailure::declaration);
+                    domainMask|=reg.mask;continue;
+                }
+                if(op=="dcl_output"||op=="dcl_output_siv"||op=="dcl_output_sgv"){
+                    const auto comma=args.find(',');Reg reg{};
+                    if(!parseReg(args.substr(0,comma),reg,true)||reg.kind!='o'||
+                       (domainOutputs[reg.index]&reg.mask))return fail(PositionFailure::declaration);
+                    if(op=="dcl_output"){
+                        if(comma!=S::npos||reg.index==positionReg)return fail(PositionFailure::declaration);
+                    }else if(op=="dcl_output_siv"&&comma!=S::npos&&trim(args.substr(comma+1))=="position"){
+                        if(positionDeclared||reg.index!=positionReg||reg.mask!=15)return fail(PositionFailure::signature);
+                        positionDeclared=true;
+                    }else return fail(PositionFailure::declaration);
+                    domainOutputs[reg.index]|=reg.mask;continue;
+                }
+            }
             if(geometry){
                 if(op=="dcl_inputprimitive"||op=="dcl_inputPrimitive"){
                     if(primitiveVertices)return fail(PositionFailure::declaration);
@@ -482,6 +519,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         }
         if(geometry&&!started&&(!primitiveVertices||declaredInputVertices!=primitiveVertices||
            !maxEmitted||!outputTopology||!positionDeclared))return fail(PositionFailure::declaration);
+        if(domain&&!started&&(!triangleDomain||!domainMask||!positionDeclared))return fail(PositionFailure::declaration);
         started=true;
         if(++instructions>4096)return fail(PositionFailure::limit);
         if(geometry&&(op=="emit"||op=="emit_stream"||op=="emitThenCut"||
@@ -523,7 +561,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             // SM4 IF tests a scalar component. Non-camera relative
             // predicates retain their index dependency as control flow.
             Reg condition{};
-            if(!parseReg(args,condition,false,geometry)||condition.components!=1)
+            if(!parseReg(args,condition,false,geometry,domain)||condition.components!=1)
                 return fail(PositionFailure::operand);
             std::uint64_t control=0;
             if(condition.kind=='c'||condition.kind=='i'){
@@ -534,6 +572,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                     if(condition.index>=58)return fail(PositionFailure::limit);
                     control=std::uint64_t(1)<<condition.index;
                 }
+            }else if(condition.kind=='d'){
+                if((domainMask&condition.mask)!=condition.mask)return fail(PositionFailure::operand);
             }else if(condition.kind=='g'){
                 if(!geometryInputValid(condition))return fail(PositionFailure::operand);
             }else if(condition.kind!='v'){
@@ -662,10 +702,14 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         for(unsigned i=sourceBegin;i<n;++i){
             if(resourceRead&&(i==resourceOperand||i==samplerOperand))continue;
             if(literal(operands[i]))continue;
-            Reg src{};if(!parseReg(operands[i],src,false,geometry))return fail(PositionFailure::operand);
+            Reg src{};if(!parseReg(operands[i],src,false,geometry,domain))return fail(PositionFailure::operand);
             // Shift count is scalar. Keep the older conservative union
             // for other textual forms rather than assuming lane-wise counts.
             const bool scalarCount=shift&&i==sourceBegin+1;
+            if(src.kind=='d'){
+                if((domainMask&src.mask)!=src.mask)return fail(PositionFailure::operand);
+                continue;
+            }
             if(src.kind=='v')continue;
             if(src.kind=='g'){
                 // Unused source swizzle lanes need not be declared; the
@@ -756,6 +800,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         result.previousVaryingRows=previousUnion;result.commonPreviousEmittedRows=previousCommon;return result;
     }
     if(branchDepth||!returned||output[positionReg].initialized!=15)return fail(PositionFailure::incomplete);
+    if(domain)for(unsigned i=0;i<output.size();++i)
+        if(output[i].initialized!=domainOutputs[i])return fail(PositionFailure::incomplete);
     std::uint64_t rows=0;for(auto d:output[positionReg].deps)rows|=d;
     PositionDependencies result{true,rows,PositionFailure::none};
     for(unsigned i=0;i<output.size();++i)if(i!=positionReg)

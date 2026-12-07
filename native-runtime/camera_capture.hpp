@@ -22,6 +22,9 @@ bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
 // Strict GS candidate only. No runtime binding/VS-GS pairing proof,
 // no motion varying attestation and no permission to modify a draw.
 bool reflectGeometryCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
+// Offline candidate only: triangle domain location, no control-point/patch
+// reads, no draw admission or runtime substitution.
+bool reflectDomainCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
 // Creation-time registry for standard GS objects, never stream-output
 // objects or dynamic linkage. Retains only bounded reflected metadata and
 // exact COM identity. A bound source is a CPU-upload candidate, NOT draw

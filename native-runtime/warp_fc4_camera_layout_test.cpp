@@ -87,6 +87,37 @@ void main(triangle In input[3],inout TriangleStream<Out> output) {
        gsLayout.motionVaryingCandidate||gsLayout.positionDependencies.emittedVertices!=3||
        gsLayout.positionDependencies.commonEmittedRows!=rotRows)return 180;
     auto acceptedGsCode=gsCameraBlob;
+    // Actual compiled DS: location-only triangle projection. This
+    // establishes the parser/reflection contract, NOT live tessellation.
+    const std::string dsBody=R"(
+struct CP{float4 p:POSITION;};
+struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;};
+[domain("tri")]
+float4 main(Factors f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p):SV_Position{
+    return mul(float4(uv.xy,-1,1),_ViewRotProjectionMatrix);
+}
+)";
+    const auto dsCamera=source.substr(0,cameraEnd+2)+"\n"+dsBody;
+    ComPtr<ID3DBlob> dsCode,dsText;
+    if(FAILED(D3DCompile(dsCamera.data(),dsCamera.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,dsCode.GetAddressOf(),nullptr))||
+       FAILED(D3DDisassemble(dsCode->GetBufferPointer(),dsCode->GetBufferSize(),0,nullptr,dsText.GetAddressOf())))return 260;
+    std::string_view dsAsm(static_cast<const char*>(dsText->GetBufferPointer()),dsText->GetBufferSize());
+    if(!dsAsm.empty()&&dsAsm.back()=='\0')dsAsm.remove_suffix(1);
+    auto dsDeps=analyzePositionDependencies(dsAsm,0,32,false,true);
+    if(!dsDeps.available||dsDeps.cb0Rows!=rotRows||dsDeps.otherOutputRows||dsDeps.emittedVertices||
+       analyzePositionDependencies(dsAsm,0).available||analyzePositionDependencies(dsAsm,0,32,true).available)return 261;
+    CameraLayout dsLayout{};
+    if(!reflectDomainCameraProjection(dsCode->GetBufferPointer(),dsCode->GetBufferSize(),dsLayout)||
+       dsLayout.layoutKind!=1||dsLayout.bytes!=928||dsLayout.slot||dsLayout.positionDependencies.cb0Rows!=rotRows)return 262;
+    if(reflectDomainCameraProjection(acceptedGsCode->GetBufferPointer(),acceptedGsCode->GetBufferSize(),dsLayout)||dsLayout.layoutKind)return 263;
+    auto cpBody=dsBody;
+    const auto locationOnly=cpBody.find("float4(uv.xy,-1,1)");
+    if(locationOnly==std::string::npos)return 264;
+    cpBody.replace(locationOnly,std::strlen("float4(uv.xy,-1,1)"),"p[0].p+float4(uv.xy,0,0)");
+    const auto cpCamera=source.substr(0,cameraEnd+2)+"\n"+cpBody;
+    ComPtr<ID3DBlob> cpDs;
+    if(FAILED(D3DCompile(cpCamera.data(),cpCamera.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,cpDs.GetAddressOf(),nullptr))||
+       reflectDomainCameraProjection(cpDs->GetBufferPointer(),cpDs->GetBufferSize(),dsLayout))return 265;
     // Each emitted vertex must carry the stable previous clip x,y,w.
     auto motionGs=gsCamera;
     const std::string outDecl="float4 position:SV_Position;";
