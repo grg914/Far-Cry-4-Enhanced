@@ -120,6 +120,7 @@ struct NativeDlaaSession::Binding {
                 if(!prepareDuniaRasterJitter(b->cameraWords,b->width,b->height,{0,0},centered))return refuse(5,"compose_native_center");
                 if((b->viewportTrial&&!e.isolatedEvaluationOnly)!=(e.incomingMotion.objectConvention==DuniaObjectMotionConvention::currentViewportShifted))return refuse(6,"compose_object_convention");
             }
+            bool rasterCovered=true;
             if(b->incomingMotion){
                 // The original geometry CB is not mutated by the scoped
                 // scratch path. Use independently attested actual raster.
@@ -131,10 +132,13 @@ struct NativeDlaaSession::Binding {
                     // offset with the decoded original projection, not a
                     // second uncorrelated provider-supplied raster matrix.
                     float applied[2]{};
-                    if(b->geometryFrame(ctx,interval,applied)!=S_OK||!std::isfinite(applied[0])||!std::isfinite(applied[1])||
+                    const auto rasterStatus=b->geometryFrame(ctx,interval,applied);
+                    if(!nativeDlaaRasterInputAllowed(rasterStatus,b->viewportTrial,e.isolatedEvaluationOnly,applied[0],applied[1])||
+                       !std::isfinite(applied[0])||!std::isfinite(applied[1])||
                        (e.isolatedEvaluationOnly&&(applied[0]!=0.f||applied[1]!=0.f))||
                        !applyProjectionJitter(camera.viewToClip,b->width,b->height,{applied[0],applied[1]},e.frame.rasterProjection))
                         return refuse(8,"compose_raster_projection");
+                    rasterCovered=rasterStatus==S_OK;
                     e.frame.rasterProjectionFrame=index;
                     e.frame.rasterProjectionVerified=e.frame.jitterAppliedVerified=true;
                     if(!confirmDuniaNativeConvention(temporal,camera,e.frame,e.convention))
@@ -167,13 +171,14 @@ struct NativeDlaaSession::Binding {
             bool publicationReady=false;
             if(vertexReady&&targetsReady){
                 const auto check=b->executor.preflightSplitPostFx(*b->session,index,scene,b->output.Get(),route);
-                publicationReady=check.outcome==Outcome::ready&&!e.privateSceneWriterUnverified;
+                publicationReady=nativeDlaaPublicationReady(rasterCovered,check.outcome==Outcome::ready,!e.privateSceneWriterUnverified);
                 if(check.outcome!=Outcome::ready)note(13,check.stage?check.stage:"compose_publication_preflight",static_cast<HRESULT>(check.outcome));
             }
             // An isolated zero-shift evaluation does not write the native MRTs.
             // Keep every input/temporal/SDK gate, but don't require publication
             // readiness merely to evaluate. Never arm from such an evaluation.
             if(e.privateSceneWriterUnverified)note(20,"compose_isolated_copied_scene_unverified",S_FALSE);
+            if(!rasterCovered)note(23,"compose_isolated_raster_uncovered",S_FALSE);
             if(!nativeDlaaEvaluationAllowed(e.isolatedEvaluationOnly,publicationReady))return refuse(14,"compose_publication_required");
             if(!b->session->setFrameDelta(index,e.frameDeltaMs))return refuse(15,"compose_delta_rejected");
             // Consume the bounded blocked attempt before any GPU submission.

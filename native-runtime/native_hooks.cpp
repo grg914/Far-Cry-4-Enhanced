@@ -2612,7 +2612,12 @@ extern "C" HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext* c,UINT
        captureChain()!=geometryChain||interval!=geometryInterval||geometryFault||!geometryFrame.ready())return E_INVALIDARG;
     // Viewport preflight validates the planned Halton shift but forwards
     // every draw natively. Expose the actual zero shift to NGX.
-    if(combinedCallbacks.viewportTrial&&!geometryWarmup.armed()){jitter[0]=jitter[1]=0.f;return S_OK;}
+    if(combinedCallbacks.viewportTrial&&!geometryWarmup.armed()){
+        jitter[0]=jitter[1]=0.f;
+        // A sealed input join is not a covered raster. S_FALSE explicitly
+        // carries zero-shift input evidence, not publication readiness.
+        return geometryFrame.coverageReady()?S_OK:S_FALSE;
+    }
     const auto* offset=geometryFrame.jitter();jitter[0]=offset[0];jitter[1]=offset[1];return S_OK;
 }
 extern "C" HRESULT WINAPI FC4ReadNativeUploadCandidate(ID3D11DeviceContext* c,ID3D11Buffer* buffer,float* words,UINT count,UINT64* epoch) noexcept {

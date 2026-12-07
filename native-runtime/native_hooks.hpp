@@ -261,6 +261,9 @@ extern "C" FC4_API HRESULT WINAPI FC4ReadNativeFrameDelta(ID3D11DeviceContext*,U
 // Join a retained canonical MRT4 identity to the actual pending incoming
 // motion SRV. Only valid during the sealed combined compose callback.
 extern "C" FC4_API HRESULT WINAPI FC4MatchNativeIncomingMotion(ID3D11DeviceContext*,UINT64,IUnknown*) noexcept;
+// S_OK: sealed raster coverage and actual jitter. S_FALSE is reserved
+// for sealed, unarmed private viewport inputs with incomplete coverage,
+// with both actual jitter components zero. All other failures are errors.
 extern "C" FC4_API HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext*,UINT64,float*) noexcept;
 // Candidate only: no complete writer coverage or GPU trust attestation.
 extern "C" FC4_API HRESULT WINAPI FC4ReadNativeUploadCandidate(ID3D11DeviceContext*,ID3D11Buffer*,float*,UINT,UINT64*) noexcept;

@@ -32,6 +32,23 @@ constexpr bool nativeDlaaSceneWriterAllowed(bool isolated,bool privateTrial,bool
 constexpr bool nativeDlaaEvaluationAllowed(bool isolated,bool publicationReady) noexcept {
     return isolated||publicationReady;
 }
+// A coverage miss is a usable zero-shift snapshot only for isolated
+// private viewport bring-up. It is never a publication or warmup witness.
+constexpr bool nativeDlaaRasterInputAllowed(HRESULT status,bool viewport,bool isolated,float x,float y) noexcept {
+    return status==S_OK||(status==S_FALSE&&viewport&&isolated&&x==0.f&&y==0.f);
+}
+constexpr bool nativeDlaaPublicationReady(bool rasterCovered,bool postFxReady,bool sceneWriterReady) noexcept {
+    return rasterCovered&&postFxReady&&sceneWriterReady;
+}
+static_assert(nativeDlaaRasterInputAllowed(S_OK,false,false,0.25f,0.f));
+static_assert(nativeDlaaRasterInputAllowed(S_FALSE,true,true,0.f,0.f));
+static_assert(!nativeDlaaRasterInputAllowed(S_FALSE,true,false,0.f,0.f));
+static_assert(!nativeDlaaRasterInputAllowed(S_FALSE,false,true,0.f,0.f));
+static_assert(!nativeDlaaRasterInputAllowed(S_FALSE,true,true,.25f,0.f));
+static_assert(!nativeDlaaRasterInputAllowed(E_FAIL,true,true,0.f,0.f));
+static_assert(!nativeDlaaPublicationReady(false,true,true));
+static_assert(!nativeDlaaPublicationReady(true,true,false));
+static_assert(nativeDlaaPublicationReady(true,true,true));
 // One bring-up attempt without publication proof per binding. Do not
 // evaluate and reset history indefinitely while prerequisites are absent.
 // A later positively verified publication candidate remains eligible.
