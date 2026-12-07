@@ -469,7 +469,14 @@ inline bool projectionMaterialColorCandidate(ID3D11DeviceContext* c,ID3D11DepthS
     if(!c||!depth||!pixel)return false;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> actual;
     c->PSGetShader(actual.GetAddressOf(),nullptr,nullptr);
-    return actual.Get()==pixel&&viewportPassState(c,depth,width,height).lateColorOnly();
+    if(actual.Get()!=pixel||!viewportPassState(c,depth,width,height).lateColorOnly())return false;
+    // The reflected shader writes only SV_Target0. A lone writable
+    // attachment at another slot cannot certify a material submission.
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rt0;
+    c->OMGetRenderTargets(1,rt0.GetAddressOf(),nullptr);
+    if(!rt0)return false;
+    RasterColorWriteSnapshot outputs;outputs.capture(c);
+    return outputs.writes(0,true);
 }
 inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
     return info.vertexClass==7&&info.viewportZeroVerified==TRUE&&!info.depthOnlyVerified&&

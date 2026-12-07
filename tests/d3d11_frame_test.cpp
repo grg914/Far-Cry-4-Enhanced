@@ -381,11 +381,12 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     assert(!fc4native::reflectProjectionMaterialPixel(cpb->GetBufferPointer(),cpb->GetBufferSize()));
     assert(SUCCEEDED(d->CreatePixelShader(materialCode->GetBufferPointer(),materialCode->GetBufferSize(),nullptr,materialPS.GetAddressOf())));
     D3D11_DEPTH_STENCIL_DESC materialDepth{};materialDepth.DepthEnable=TRUE;
-    materialDepth.DepthFunc=D3D11_COMPARISON_LESS_EQUAL;materialDepth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
+    // Reverse-Z fixture, matching the decoded camera projection.
+    materialDepth.DepthFunc=D3D11_COMPARISON_GREATER_EQUAL;materialDepth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
     ComPtr<ID3D11DepthStencilState> materialState;
     assert(SUCCEEDED(d->CreateDepthStencilState(&materialDepth,materialState.GetAddressOf())));
     c->OMSetDepthStencilState(materialState.Get(),0);c->PSSetShader(materialPS.Get(),nullptr,0);
-    c->OMSetRenderTargets(1,&out,dsv.Get());c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    c->OMSetRenderTargets(1,&out,dsv.Get());c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,0.f,0);
     ID3D11Buffer* nullPixel=nullptr;c->PSSetConstantBuffers(0,1,&nullPixel);
     auto materialApply=[&](bool proof,bool preflight){
         return linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),materialPS.Get(),dsv.Get(),w,h,{.375f,0},true,
@@ -393,14 +394,27 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     };
     submitted=false;assert(materialApply(false,true)==E_INVALIDARG&&!submitted);
     assert(materialApply(true,true)==S_OK&&!submitted);
-    clear();assert(materialApply(true,false)==S_OK);
-    c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE materialMap{};
-    assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&materialMap)));
-    const auto* materialRow=reinterpret_cast<const float*>(static_cast<const unsigned char*>(materialMap.pData)+4*materialMap.RowPitch);
-    assert(materialRow[32*4]==0.f&&materialRow[33*4]==.25f);
-    c->Unmap(read.Get(),0);
+    // First establish a native baseline with the same material, depth
+    // state and viewport. Coverage uses alpha (exact 0/1), while the
+    // interpolated material value has a floating-point tolerance.
+    auto materialPixels=[&](bool shifted){
+        c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE materialMap{};
+        assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&materialMap)));
+        const auto* materialRow=reinterpret_cast<const float*>(static_cast<const unsigned char*>(materialMap.pData)+4*materialMap.RowPitch);
+        const float edge=materialRow[32*4+3],inside=materialRow[33*4+3],value=materialRow[33*4];
+        c->Unmap(read.Get(),0);
+        assert(edge==(shifted?0.f:1.f)&&inside==1.f);
+        assert(std::abs(value-.25f)<.0001f);
+    };
+    clear();c->Draw(3,0);materialPixels(false);
+    clear();assert(materialApply(true,false)==S_OK);materialPixels(true);
+    clear();c->Draw(3,0);materialPixels(false);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
     assert(a.Get()==cb.Get()&&!b);
+    ID3D11RenderTargetView* wrongColorSlot[2]{nullptr,out};
+    c->OMSetRenderTargets(2,wrongColorSlot,dsv.Get());
+    submitted=false;assert(materialApply(true,true)==E_INVALIDARG&&!submitted);
+    c->OMSetRenderTargets(1,&out,dsv.Get());
     c->OMSetDepthStencilState(nullptr,0);
     submitted=false;assert(materialApply(true,true)==E_INVALIDARG&&!submitted);
     c->PSSetConstantBuffers(0,1,&original);
