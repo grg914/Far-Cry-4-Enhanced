@@ -19,6 +19,13 @@ BLOCKING_VERTICES = {
     "e843e8366e02bd75610eeacee9ef1f136ba272e52b4aaea71e4ccbe8347c1889": "rejected_vertex_6",
     "e7104e529ebf63b1de85dec9ea16b482094f763592097aed4072078c212d091b": "rejected_vertex_7",
 }
+TREE_DOMAINS = {
+    "15eb48286ce4c332ed6c18de2db7db9e33e294074b2891c0effa749f83e18027": "tree_domain_a1",
+    "89e1f93f6b5adb7abc61a311976f9e6efdfa6acf99914902a4f3c23167aecd0c": "tree_domain_a2",
+    "566407b9e9aafe6e121fa964cd0a30940a1e3bf4d04ffa898ee0724e3457753a": "tree_domain_b1",
+    "9f69650b24a415f33a001545e98654fdf22d11cee1700ed78f48439c0b7bac5f": "tree_domain_b2",
+    "d13dc756078d4cda375718e985402cedbcb12913bf691c57447e173922d62426": "tree_domain_b3",
+}
 MAX_REPORT = 16 * 1024 * 1024
 MAX_ASSEMBLY = 1024 * 1024
 
@@ -52,7 +59,7 @@ def read_report(path):
     return candidates[0], digest
 
 
-def select_camera(report, target=TARGET, role="camera"):
+def select_camera(report, target=TARGET, role="camera", *, stage="vertex"):
     if (not isinstance(report, dict) or report.get("schema") != 1
             or report.get("scope") != "private_exact_temporal_disassembly"
             or report.get("private_original_disassembly") is not True
@@ -63,7 +70,7 @@ def select_camera(report, target=TARGET, role="camera"):
     if len(matches) != 1:
         raise ValueError("exact camera identity missing or ambiguous")
     m = matches[0]
-    if m.get("role") != role or m.get("stage") != "vertex" or m.get("status") != "ready":
+    if m.get("role") != role or m.get("stage") != stage or m.get("status") != "ready":
         raise ValueError("camera role/stage/status mismatch")
     a = m.get("assembly")
     if not isinstance(a, str):
@@ -74,7 +81,7 @@ def select_camera(report, target=TARGET, role="camera"):
     return raw
 
 
-def validate_result(result):
+def validate_result(result, *, stage="vertex"):
     if not isinstance(result, dict) or set(result) != {"available", "failure", "header_class", "cb0_rows"}:
         raise ValueError("invalid analyzer schema")
     a, f, h, rows = (result[k] for k in ("available", "failure", "header_class", "cb0_rows"))
@@ -82,16 +89,18 @@ def validate_result(result):
             or type(h) is not int or not 0 <= h <= 4 or not isinstance(rows, list)
             or any(type(i) is not int or not 0 <= i < 58 for i in rows)
             or rows != sorted(set(rows)) or a != (f == 0)
-            or (not a and rows) or (a and h not in (1, 2, 3))):
+            or (not a and rows) or (a and h not in ((4,) if stage == "domain" else (1, 2, 3)))):
         raise ValueError("inconsistent analyzer metadata")
     return result
 
 
-def analyze(report, digest, analyzer, target=TARGET, role="camera", *, details=False):
-    raw = select_camera(report, target, role)
+def analyze(report, digest, analyzer, target=TARGET, role="camera", *, details=False, stage="vertex"):
+    if stage not in ("vertex", "domain") or (stage == "domain" and not details):
+        raise ValueError("unsupported replay stage")
+    raw = select_camera(report, target, role, stage=stage)
     command = [str(Path(analyzer).resolve())]
     if details:
-        command.append("--vertex-details")
+        command.append("--domain-details" if stage == "domain" else "--vertex-details")
     run = subprocess.run(command, input=raw,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                          timeout=20, check=True)
@@ -107,13 +116,18 @@ def analyze(report, digest, analyzer, target=TARGET, role="camera", *, details=F
                 or not isinstance(other, list) or any(type(i) is not int or not 0 <= i < 58 for i in other)
                 or other != sorted(set(other))):
             raise ValueError("invalid detail metadata")
-        result = validate_result(result)
+        reported_invariant = result.pop("other_outputs_invariant", None) if stage == "domain" else None
+        result = validate_result(result, stage=stage)
         if (result["available"] and offset) or (not result["available"] and other):
             raise ValueError("inconsistent detail metadata")
+        changed = {44,45,53} if stage == "domain" else {44,45,46,47,53}
+        invariant = result["available"] and not set(other).intersection(changed)
+        if stage == "domain" and (type(reported_invariant) is not bool or reported_invariant != invariant):
+            raise ValueError("inconsistent domain output dependency verdict")
         result = {**result, "failure_byte_offset": offset,
                   "failure_line": raw[:offset].count(b"\n")+1 if not result["available"] and offset else None,
                   "other_output_rows": other,
-                  "other_outputs_invariant": result["available"] and not set(other).intersection({44,45,46,47,53})}
+                  "other_outputs_invariant": invariant}
     else:
         result = validate_result(result)
     return {"schema": 1, "scope": "archived_static_position_dependency_only",
@@ -138,15 +152,33 @@ def analyze_blocking(report, digest, analyzer):
             "actual_raster_projection_verified": False, "activation_allowed": False}
 
 
+def analyze_tree_domains(report, digest, analyzer):
+    for sha, role in TREE_DOMAINS.items():
+        select_camera(report, sha, role, stage="domain")
+    results = [analyze(report, digest, analyzer, sha, role, details=True, stage="domain")
+               for sha, role in TREE_DOMAINS.items()]
+    return {"schema": 1, "scope": "tree_domain_static_replay",
+            "source_report_sha256": digest, "matches": results,
+            "all_projection_rows_observed": all(r["current_projection_rows_all_observed"] for r in results),
+            "all_other_outputs_invariant": all(r["position_dependencies"]["other_outputs_invariant"] for r in results),
+            "all_position_policies_satisfied": all(r["current_projection_rows_all_observed"] and
+                r["position_dependencies"]["other_outputs_invariant"] and
+                set(r["position_dependencies"]["cb0_rows"]) <= {6,8,44,45,46,47}
+                for r in results),
+            "actual_raster_projection_verified": False, "activation_allowed": False}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("report", type=Path)
     p.add_argument("--analyzer", required=True, type=Path)
-    p.add_argument("--blocking-vertices", action="store_true", help="Replay the four exact archived projecting vegetation VS")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--blocking-vertices", action="store_true", help="Replay the four exact archived projecting vegetation VS")
+    mode.add_argument("--tree-domains", action="store_true", help="Replay the five exact archived projecting tree DS")
     args = p.parse_args()
     try:
         report, digest = read_report(args.report)
-        run = analyze_blocking if args.blocking_vertices else analyze
+        run = analyze_tree_domains if args.tree_domains else analyze_blocking if args.blocking_vertices else analyze
         print(json.dumps(run(report, digest, args.analyzer), indent=2))
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         # Never echo private assembly or arbitrary exception text.
