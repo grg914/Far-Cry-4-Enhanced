@@ -1,5 +1,6 @@
 #include "camera_capture.hpp"
 #include "geometry_stage_links.hpp"
+#include "native_upload_mirror.hpp"
 #include <d3dcompiler.h>
 #include <cstring>
 #include <cstdio>
@@ -230,6 +231,31 @@ void main(triangle In input[3],inout TriangleStream<Out> output) {
     auto* gsRaw=gsBuffer.Get();auto* wrongRaw=wrongGsBuffer.Get();
     c->GSSetShader(registeredGs.Get(),nullptr,0);c->GSSetConstantBuffers(0,1,&gsRaw);
     if(gsRegistry.boundSource(c.Get(),foundDigest).Get()!=gsBuffer.Get()||foundDigest!=gsDigest)return 191;
+    // A DEFAULT allocation is a candidate only, never evidence that a
+    // complete upload happened. Exercise the exact same mirror contract
+    // used by private VS and GS projection submission.
+    auto defaultBd=geometryBd;defaultBd.ByteWidth=960;defaultBd.Usage=D3D11_USAGE_DEFAULT;defaultBd.CPUAccessFlags=0;
+    ComPtr<ID3D11Buffer> gsDefault;
+    if(FAILED(d->CreateBuffer(&defaultBd,nullptr,gsDefault.GetAddressOf())))return 301;
+    if(!nativeUploadDescriptor(defaultBd,960,true)||nativeUploadDescriptor(defaultBd,960,false))return 302;
+    auto* defaultRaw=gsDefault.Get();c->GSSetConstantBuffers(0,1,&defaultRaw);
+    ComPtr<ID3D11GeometryShader> exactGs;
+    if(gsRegistry.boundSource(c.Get(),foundDigest,&exactGs).Get()!=defaultRaw||
+       foundDigest!=gsDigest||exactGs.Get()!=registeredGs.Get())return 303;
+    NativeUploadMirror upload;
+    std::array<float,240> data{},copy{};UINT64 epoch{};
+    if(!upload.watch(defaultRaw)||upload.read(defaultRaw,copy.data(),240,&epoch))return 304;
+    data[208]=128.f;data[209]=72.f;data[239]=9.f;
+    c->UpdateSubresource(defaultRaw,0,nullptr,data.data(),0,0);
+    upload.update(defaultRaw,0,nullptr,data.data(),true);
+    if(!upload.read(defaultRaw,copy.data(),240,&epoch)||!epoch||copy!=data)return 305;
+    upload.invalidate(defaultRaw);
+    if(upload.read(defaultRaw,copy.data(),240,&epoch))return 306;
+    auto immutableBd=defaultBd;immutableBd.Usage=D3D11_USAGE_IMMUTABLE;
+    D3D11_SUBRESOURCE_DATA initial{data.data(),0,0};ComPtr<ID3D11Buffer> immutable;
+    if(FAILED(d->CreateBuffer(&immutableBd,&initial,immutable.GetAddressOf())))return 307;
+    auto* immutableRaw=immutable.Get();c->GSSetConstantBuffers(0,1,&immutableRaw);
+    if(gsRegistry.boundSource(c.Get(),foundDigest,&exactGs)||foundDigest[0]||exactGs||upload.watch(immutableRaw))return 308;
     c->GSSetConstantBuffers(0,1,&wrongRaw);
     if(gsRegistry.boundSource(c.Get(),foundDigest)||foundDigest[0])return 192;
     c->GSSetConstantBuffers(0,1,&gsRaw);c->GSSetShader(unregisteredGs.Get(),nullptr,0);

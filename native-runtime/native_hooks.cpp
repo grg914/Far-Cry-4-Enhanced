@@ -1670,8 +1670,10 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(!depthOnly&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
-    if(bd.ByteWidth!=960||bd.Usage!=D3D11_USAGE_DYNAMIC||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||
-       bd.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||bd.MiscFlags){trialHit(TS::buffer_rejected);return miss();}
+    // Only the private combined CPU mirror can attest a fresh full
+    // DEFAULT upload. Preserve the dynamic-only public callback contract.
+    const bool defaultUpload=combinedGeometry&&publicationActivationSink&&nativeUploadEnabled;
+    if(!fc4native::nativeUploadDescriptor(bd,960,defaultUpload)){trialHit(TS::buffer_rejected);return miss();}
     FC4NativeGeometryDraw info{c,vb.Get(),vs.Get(),ps.Get(),depth.Get(),geometryWidth,geometryHeight,
         geometryInterval,commandOrdinal,kind,elements,instances,combinedGeometry?TRUE:FALSE,
         {geometryFrame.jitter()[0],geometryFrame.jitter()[1]},vertexClass,{},{}};

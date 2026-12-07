@@ -1,4 +1,5 @@
 #include "camera_capture.hpp"
+#include "native_upload_mirror.hpp"
 #include <d3dcompiler.h>
 #include <d3d11shader.h>
 #include <dxgi.h>
@@ -176,8 +177,9 @@ ComPtr<ID3D11Buffer> GeometryCameraRegistry::boundSource(ID3D11DeviceContext* c,
     c1->GSGetConstantBuffers1(0,1,cb.GetAddressOf(),&first,&count);
     if(!cb||first||count<60)return {};
     D3D11_BUFFER_DESC d{};cb->GetDesc(&d);
-    if(d.ByteWidth!=960||d.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||d.Usage!=D3D11_USAGE_DYNAMIC||
-       d.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||d.MiscFlags)return {};
+    // A reflected GS source is only a candidate. The private CPU mirror
+    // must independently attest its fresh full upload before substitution.
+    if(!nativeUploadDescriptor(d,960,true))return {};
     digest=identity;if(exactGeometry)*exactGeometry=gs;return cb;
 }
 void GeometryCameraRegistry::reset() noexcept {
