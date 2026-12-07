@@ -120,15 +120,18 @@ struct Host {
         auto& host=*static_cast<Host*>(p);
         if(!j||host.owner!=GetCurrentThreadId()||w!=host.width||h!=host.height||
            !i||i>UINT64(UINT(-1))-host.frameBase)return E_INVALIDARG;
+        const bool privateProjection=host.trialAssumptions&&!host.viewportTrial&&!host.unjitteredEvaluationOnly;
+        sl::float2 offset{};
+        // Validate the next private projection interval before resetting
+        // any target or seal. Do not reopen a frame that already began.
+        if(privateProjection&&
+           (!nativeDlaaJitter(i,w,h,offset)||!host.projectionPhase.begin(i,w,h,offset.x,offset.y)))return E_INVALIDARG;
         host.motionInterval=i;host.motionTarget.Reset();host.pendingMotionTarget.Reset();host.trialSealedInterval=0;
         host.viewportPhaseKnown=host.viewportPreflight=false;
-        host.projectionPhase.reset();
+        if(!privateProjection)host.projectionPhase.reset();
         if(host.unjitteredEvaluationOnly){j[0]=j[1]=0.f;return S_OK;}
         if(host.begin)return host.begin(host.user,i,w,h,j);
-        sl::float2 offset{};
-        if(!nativeDlaaJitter(i,w,h,offset))return E_INVALIDARG;
-        if(host.trialAssumptions&&!host.viewportTrial&&
-           !host.projectionPhase.begin(i,w,h,offset.x,offset.y))return E_INVALIDARG;
+        if(!privateProjection&&!nativeDlaaJitter(i,w,h,offset))return E_INVALIDARG;
         j[0]=offset.x;j[1]=offset.y;return S_OK;
     }
     static HRESULT WINAPI sealFrame(void* p,UINT64 i,ID3D11Resource* depth,UINT64 draws,const float* j) noexcept {

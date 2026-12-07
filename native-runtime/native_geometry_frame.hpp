@@ -30,27 +30,28 @@ inline bool archivedMotionPixel(std::string_view digest) noexcept {
 // actual jittered submission cannot coexist in the same frame. Failed
 // draws do not change the phase or establish a new interval.
 struct ProjectionDrawPhase {
-    UINT64 interval{};
+    UINT64 interval{},lastOrdinal{};
     UINT width{},height{};
     float x{},y{};
     bool known{},preflight{};
     void reset() noexcept {*this={};}
     bool begin(UINT64 i,UINT w,UINT h,float jx,float jy) noexcept {
-        reset();
-        if(!i||!w||!h||!std::isfinite(jx)||!std::isfinite(jy)||
+        // A failed or repeated begin must not erase a submitted phase.
+        if(!i||i<=interval||!w||!h||!std::isfinite(jx)||!std::isfinite(jy)||
            std::abs(jx)>.5f||std::abs(jy)>.5f)return false;
+        reset();
         interval=i;width=w;height=h;x=jx;y=jy;return true;
     }
     bool matches(const FC4NativeGeometryDraw& info) const noexcept {
         return interval&&info.interval==interval&&info.width==width&&info.height==height&&
-            info.ordinal&&info.fixedJitter==TRUE&&
+            info.ordinal>lastOrdinal&&info.fixedJitter==TRUE&&
             (info.preflightOnly==FALSE||info.preflightOnly==TRUE)&&
             (info.depthOnlyVerified==FALSE||info.depthOnlyVerified==TRUE)&&
             (info.viewportZeroVerified==FALSE||info.viewportZeroVerified==TRUE)&&
             info.jitter[0]==x&&info.jitter[1]==y&&(!known||preflight==(info.preflightOnly==TRUE));
     }
     void submitted(const FC4NativeGeometryDraw& info,HRESULT result) noexcept {
-        if(result==S_OK&&matches(info)){known=true;preflight=info.preflightOnly==TRUE;}
+        if(result==S_OK&&matches(info)){known=true;preflight=info.preflightOnly==TRUE;lastOrdinal=info.ordinal;}
     }
     bool canSeal(UINT64 i,const float* j) const noexcept {
         return known&&interval&&i==interval&&j&&j[0]==x&&j[1]==y;

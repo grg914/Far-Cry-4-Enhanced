@@ -385,8 +385,16 @@ int main(){
         draw.jitter[0]=.25f;draw.preflightOnly=2;if(phase.matches(draw))return 288;
         draw.preflightOnly=TRUE;phase.submitted(draw,S_OK);
         if(!phase.canSeal(7,draw.jitter)||phase.canSeal(8,draw.jitter)||!phase.preflight)return 289;
-        draw.preflightOnly=FALSE;if(phase.matches(draw))return 290;
-        if(!phase.begin(8,128,72,.25f,-.375f)||phase.known||phase.canSeal(8,draw.jitter))return 291;
+        if(phase.matches(draw)||phase.lastOrdinal!=1)return 309;
+        if(phase.begin(7,128,72,.25f,-.375f)||phase.begin(6,128,72,.25f,-.375f)||
+           phase.begin(8,0,72,.25f,-.375f)||!phase.canSeal(7,draw.jitter)||!phase.preflight)return 310;
+        draw.ordinal=2;draw.preflightOnly=FALSE;if(phase.matches(draw))return 290;
+        draw.preflightOnly=TRUE;phase.submitted(draw,S_FALSE);
+        if(!phase.matches(draw)||phase.lastOrdinal!=1)return 311;
+        phase.submitted(draw,S_OK);if(phase.matches(draw)||phase.lastOrdinal!=2)return 312;
+        draw.ordinal=1;if(phase.matches(draw))return 313;
+        draw.preflightOnly=FALSE;
+        if(!phase.begin(8,128,72,.25f,-.375f)||phase.known||phase.lastOrdinal||phase.canSeal(8,draw.jitter))return 291;
         draw.interval=8;phase.submitted(draw,S_OK);
         if(!phase.canSeal(8,draw.jitter)||phase.preflight)return 292;
         phase.reset();if(phase.matches(draw)||phase.canSeal(8,draw.jitter))return 293;
