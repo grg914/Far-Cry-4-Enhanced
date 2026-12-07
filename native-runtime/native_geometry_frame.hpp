@@ -297,6 +297,13 @@ struct RasterColorWriteSnapshot {
             if((boundMask&(1u<<slot))&&writes(slot,singleSample))++n;
         return n;
     }
+    // Extra live MRTs do not change the independent RT0 overwrite
+    // predicate. In the new multi-output case require actual reflected
+    // o0 liveness, not the unknown-signature conservative mask. The caller
+    // still checks typed RT0 identity, full overwrite, raster and no UAV/DSV.
+    bool sceneSlotZeroCandidate(UINT writers) const noexcept {
+        return writes(0,true)&&(writers==1||(writers>1&&colorSlots!=unknownPixelColorSlots));
+    }
 };
 // The raster domain of an ordinary color attachment is its bound mip,
 // not the base allocation. Depth and the actual motion source retain

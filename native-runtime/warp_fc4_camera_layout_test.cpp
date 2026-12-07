@@ -240,6 +240,25 @@ void main(triangle In input[3],inout TriangleStream<Out> output) {
     // Actual compiler-reflected VS -> GS -> PS linkage, including
     // incompatible semantics and missing registration. No draw admission.
     GeometryStageLinks links;
+    // The ordinary GS lacks the audited FC4 camera layout, yet its actual
+    // output signature proves default viewport routing. Do not promote
+    // its camera or stage-link eligibility.
+    if(links.viewportZero(unregisteredGs.Get())||
+       !links.addViewportGeometry(unregisteredGs.Get(),gsBlob->GetBufferPointer(),gsBlob->GetBufferSize())||
+       !links.viewportZero(unregisteredGs.Get())||links.viewportZero(registeredGs.Get())||
+       links.addViewportGeometry(registeredGs.Get(),blob->GetBufferPointer(),blob->GetBufferSize()))return 240;
+    auto indexedGsSource=gsSource;
+    const auto pos=indexedGsSource.find("float4 position:SV_Position;");
+    if(pos==std::string::npos)return 241;
+    indexedGsSource.insert(pos+std::strlen("float4 position:SV_Position;")," uint viewport:SV_ViewportArrayIndex;");
+    const auto initPos=indexedGsSource.find("Out v;");
+    if(initPos==std::string::npos)return 241;
+    indexedGsSource.insert(initPos+std::strlen("Out v;")," v.viewport=1;");
+    ComPtr<ID3DBlob> indexedGsBlob;ComPtr<ID3D11GeometryShader> indexedGs;
+    if(FAILED(D3DCompile(indexedGsSource.data(),indexedGsSource.size(),nullptr,nullptr,nullptr,"main","gs_5_0",0,0,indexedGsBlob.GetAddressOf(),nullptr))||
+       FAILED(d->CreateGeometryShader(indexedGsBlob->GetBufferPointer(),indexedGsBlob->GetBufferSize(),nullptr,indexedGs.GetAddressOf()))||
+       links.addViewportGeometry(indexedGs.Get(),indexedGsBlob->GetBufferPointer(),indexedGsBlob->GetBufferSize())||
+       links.viewportZero(indexedGs.Get()))return 242;
     const std::string worldVs="float4 main(uint i:SV_VertexID):POSITION{return float4(float(i),0,0,1);}";
     const std::string badVs="float4 main(uint i:SV_VertexID):TEXCOORD0{return float4(float(i),0,0,1);}";
     const std::string rasterPs="float4 main(float4 p:SV_Position):SV_Target{return p;}";
@@ -274,7 +293,7 @@ void main(triangle In input[3],inout TriangleStream<Out> output) {
     c->GSSetShader(unregisteredGs.Get(),nullptr,0);
     if(links.matches(c.Get()))return 201;
     c->GSSetShader(registeredGs.Get(),nullptr,0);links.reset();
-    if(links.matches(c.Get()))return 202;
+    if(links.matches(c.Get())||links.viewportZero(unregisteredGs.Get()))return 202;
     c->GSSetShader(nullptr,nullptr,0);
     UINT words[232]{};for(UINT i=0;i<232;++i)words[i]=i+0x3f800000u;
     D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(words);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;

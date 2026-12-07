@@ -631,6 +631,17 @@ int main(){
     signatureOutputs.capture(ctx.Get(),lookup);
     if(!signatureOutputs.writes(4))return 139;
     if(signatureOutputs.boundWriters(0x11u)!=2||signatureOutputs.boundWriters(1u)!=1)return 161;
+    // Unknown signatures cannot qualify the new multi-output RT0 lead.
+    if(signatureOutputs.sceneSlotZeroCandidate(2)||!signatureOutputs.sceneSlotZeroCandidate(1))return 240;
+    static ID3D11PixelShader* exactMulti=nullptr;exactMulti=viewportPS.Get();
+    signatureOutputs.capture(ctx.Get(),[](ID3D11PixelShader* p) noexcept -> unsigned {
+        return p==exactMulti?0x11u:fc4native::unknownPixelColorSlots;
+    });
+    if(!signatureOutputs.sceneSlotZeroCandidate(signatureOutputs.boundWriters(0x11u,true))||
+       signatureOutputs.sceneSlotZeroCandidate(0))return 241;
+    signatureOutputs.colorSlots=0x10u;
+    if(signatureOutputs.sceneSlotZeroCandidate(1)||signatureOutputs.sceneSlotZeroCandidate(2))return 242;
+    exactMulti=nullptr;
     exactColorOnly=nullptr;
     auto maskDesc=blendDesc;maskDesc.RenderTarget[4].RenderTargetWriteMask=0;
     ComPtr<ID3D11BlendState> maskedMrt;

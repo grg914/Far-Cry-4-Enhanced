@@ -436,6 +436,7 @@ HRESULT STDMETHODCALLTYPE hookCreateGeometryShader(ID3D11Device* d,const void* b
     // class linkage. The native result and HRESULT are never altered.
     if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
         std::array<char,65> digest{};
+        geometryStageLinks.addViewportGeometry(*out,bytes,size);
         if(shaDigest(bytes,size,digest)&&geometryCameraRegistry.registerShader(*out,bytes,size,digest))
             geometryStageLinks.addGeometry(*out,bytes,size);
     }
@@ -663,7 +664,8 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         // Other hosts keep their existing candidate policy.
         const bool relevant=!publicationActivationSink||(shared&&writer.pixelSha256[0]&&(count==3||count==4))||
             std::string_view(writer.pixelSha256,64)==fc4native::archivedFp16Writer;
-        writer.fullscreenStateCandidate=relevant&&direct&&!depth&&!outputUav&&index==0&&writers==1&&
+        const bool slotZeroCandidate=shared?outputs.sceneSlotZeroCandidate(writers):writers==1;
+        writer.fullscreenStateCandidate=relevant&&direct&&!depth&&!outputUav&&index==0&&slotZeroCandidate&&
             fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified)?TRUE:FALSE;
         recordSceneView(rt.Get(),direct?&writer:nullptr);
     }
@@ -1451,10 +1453,9 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     ComPtr<ID3D11GeometryShader> viewportGS;
     c->GSGetShader(viewportGS.GetAddressOf(),nullptr,nullptr);
     if(viewportGS){
-        // Only the existing exact camera GS registry guarantees stream
-        // zero and no viewport-array-index output. No guessed GS admission.
-        fc4native::CameraLayout layout{};std::array<char,65> digest{};
-        if(geometryCameraRegistry.lookup(viewportGS.Get(),layout,digest)){
+        // Exact creation-time output reflection proves viewport routing
+        // independently of camera layout. Camera capture/linkage is unchanged.
+        if(geometryStageLinks.viewportZero(viewportGS.Get())){
             info.geometry=viewportGS.Get();info.viewportZeroVerified=TRUE;
         }
     }else if(viewportVS&&blitVertices.lookup(viewportVS.Get()).viewportIndex==fc4native::ViewportIndexOutput::absent){

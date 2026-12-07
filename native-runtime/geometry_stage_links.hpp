@@ -110,6 +110,7 @@ class GeometryStageLinks {
     };
     Registry<ID3D11VertexShader,StageSignature,8192> vertices_;
     Registry<ID3D11GeometryShader,GeometrySignatures,2048> geometries_;
+    Registry<ID3D11GeometryShader,bool,2048> viewportZeroGeometries_;
     Registry<ID3D11PixelShader,StageSignature,4096> pixels_;
     static bool reflect(const void* bytes,SIZE_T size,UINT stage,
                         Microsoft::WRL::ComPtr<ID3D11ShaderReflection>& ref,D3D11_SHADER_DESC& desc) noexcept {
@@ -124,6 +125,23 @@ public:
         // Only non-projecting VS output candidates; system outputs refused.
         return shader&&reflect(bytes,size,D3D11_SHVER_VERTEX_SHADER,ref,d)&&d.OutputParameters&&
             readStageSignature(ref.Get(),d.OutputParameters,true,false,s)&&vertices_.add(shader,s);
+    }
+    // Raster routing is independent of the GS camera constants or its
+    // upstream/downstream user-varying signature compatibility. Register
+    // only standard, non-dynamic-linkage GS objects at the creation hook.
+    // Require stream zero, position and ordinary user outputs; reject
+    // viewport-index (and any other unsupported system output).
+    bool addViewportGeometry(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size) noexcept {
+        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature output{};
+        if(!shader||!reflect(bytes,size,D3D11_SHVER_GEOMETRY_SHADER,ref,d)||
+           !readStageSignature(ref.Get(),d.OutputParameters,true,true,output))return false;
+        unsigned positions=0;
+        for(UINT i=0;i<output.count;++i)
+            if(output.parameters[i].system==D3D_NAME_POSITION&&output.parameters[i].mask==15)++positions;
+        return positions==1&&viewportZeroGeometries_.add(shader,true);
+    }
+    bool viewportZero(ID3D11GeometryShader* shader) noexcept {
+        bool verified=false;return viewportZeroGeometries_.get(shader,verified)&&verified;
     }
     bool addGeometry(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size) noexcept {
         Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};GeometrySignatures s{};
@@ -157,6 +175,6 @@ public:
            !stageLinkCompatible(v,g.input))return false;
         return !ps||(pixels_.get(ps.Get(),p)&&stageLinkCompatible(g.output,p));
     }
-    void reset() noexcept {vertices_.reset();geometries_.reset();pixels_.reset();}
+    void reset() noexcept {vertices_.reset();geometries_.reset();viewportZeroGeometries_.reset();pixels_.reset();}
 };
 }
