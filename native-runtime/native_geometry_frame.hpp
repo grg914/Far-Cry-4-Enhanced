@@ -611,14 +611,16 @@ inline bool depthOnlyShaderCandidate(bool viewportZero,bool positionOnly,bool st
 // Narrow private depth-only candidate: a separately reflected VS,
 // null or separately verified coverage-only PS, no writable RTV/UAV/
 // stream-output, and actual enabled depth writes. Bound RTVs are allowed
-// with a null PS, or with explicit zero color write masks for a coverage PS.
-// This is
-// not a whole-scene or object-motion attestation. Never change OM state.
-inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,ID3D11PixelShader* expectedPixel=nullptr) noexcept {
+// for a null PS or an explicitly attested no-output coverage PS; otherwise
+// retain the conservative zero-color-mask requirement. The caller's
+// immutable reflection and exact linkage proof is independent of OM state.
+// Not a whole-scene or object-motion attestation. Never change OM state.
+inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,ID3D11PixelShader* expectedPixel=nullptr,
+    bool noColorOutputVerified=false) noexcept {
     using Microsoft::WRL::ComPtr;
     if(!c||!expected)return false;
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-    if(ps.Get()!=expectedPixel)return false;
+    if(ps.Get()!=expectedPixel||(noColorOutputVerified&&!ps))return false;
     // On the single-sample scene route, bit zero must be enabled even
     // without a PS. Do not count an occlusion-only/masked draw as depth.
     ComPtr<ID3D11BlendState> blend;UINT mask{};
@@ -630,9 +632,9 @@ inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* 
     c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,rt,depth.GetAddressOf());
     bool clean=depth.Get()==expected;
     for(UINT i=0;i<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;++i)if(rt[i]){
-        // A null pixel shader cannot write RTVs, even when they are
-        // bound with nonzero masks. A coverage PS retains the mask gate.
-        if(ps&&(!blend||b.RenderTarget[b.IndependentBlendEnable?i:0].RenderTargetWriteMask))clean=false;
+        // Neither a null PS nor a proven no-output PS writes an RTV.
+        // Unattested callers retain the original conservative mask gate.
+        if(ps&&!noColorOutputVerified&&(!blend||b.RenderTarget[b.IndependentBlendEnable?i:0].RenderTargetWriteMask))clean=false;
         rt[i]->Release();
     }
     if(!clean)return false;

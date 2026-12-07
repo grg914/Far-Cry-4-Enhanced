@@ -421,6 +421,19 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     c->OMSetBlendState(noColorState.Get(),nullptr,0xffffffff);
     assert(linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),cp.Get(),dsv.Get(),w,h,{.375f,0},true,coverageDraw,&check,true,true)==S_OK&&check.issued);
     c->OMSetBlendState(nullptr,nullptr,0xffffffff);
+    // Explicit private no-output proof admits the bound color attachment;
+    // the generic caller above still fails without it. Verify actual color.
+    check.issued=false;clear();c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    assert(linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),cp.Get(),dsv.Get(),w,h,{.375f,0},true,coverageDraw,&check,true,true,true,true,nullptr,0,false,nullptr,true)==S_OK&&!check.issued);
+    assert(linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),cp.Get(),dsv.Get(),w,h,{.375f,0},true,coverageDraw,&check,true,true,false,false,nullptr,0,false,nullptr,true)==E_INVALIDARG&&!check.issued);
+    assert(linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),cp.Get(),dsv.Get(),w,h,{.375f,0},true,coverageDraw,&check,true,true,false,true,nullptr,0,false,nullptr,true)==S_OK&&check.issued);
+    c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE coverageColor{};
+    assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&coverageColor)));
+    for(UINT y=0;y<h;++y){
+        const auto* row=reinterpret_cast<const float*>(static_cast<const unsigned char*>(coverageColor.pData)+y*coverageColor.RowPitch);
+        for(UINT x=0;x<w*4;++x)assert(row[x]==0.f);
+    }
+    c->Unmap(read.Get(),0);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
     // An ordinary material can keep an unrelated or absent PS b0.
     constexpr char materialSource[]="float4 main(float a:TEXCOORD0):SV_Target{return float4(a,0,0,1);}";
@@ -924,10 +937,19 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
     domainInfo.pixelSha256[0]='b';
     c->OMSetRenderTargets(1,&out,dsv.Get());
+    domainInfo.projectionCoveragePixel=FALSE;
     assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
-    c->OMSetRenderTargets(0,nullptr,dsv.Get());
-    domainInfo.preflightOnly=FALSE;c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    domainInfo.projectionCoveragePixel=TRUE;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&!domainCheck.issued);
+    domainInfo.preflightOnly=FALSE;clear();c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
     assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&domainCheck.issued);dsRestored();
+    c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE dsCoverageColor{};
+    assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&dsCoverageColor)));
+    for(UINT y=0;y<h;++y){
+        const auto* row=reinterpret_cast<const float*>(static_cast<const unsigned char*>(dsCoverageColor.pData)+y*dsCoverageColor.RowPitch);
+        for(UINT x=0;x<w*4;++x)assert(row[x]==0.f);
+    }
+    c->Unmap(read.Get(),0);
     domainInfo.projectionCoveragePixel=FALSE;
     c->DSSetShader(dsMaterial.Get(),nullptr,0);c->PSSetShader(materialPS.Get(),nullptr,0);
     c->OMSetRenderTargets(1,&out,dsv.Get());c->OMSetDepthStencilState(materialState.Get(),0);

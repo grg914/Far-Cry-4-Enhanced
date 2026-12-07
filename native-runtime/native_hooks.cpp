@@ -1669,7 +1669,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             // previous clip varying is proven stable at every emission.
             if(vsIdentity.sha[0]&&!vsIdentity.sha[64]){
                 if((!pixel||(psIdentity[0]&&coverage))&&
-                   fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get()))vertexClass=4;
+                   fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get(),bool(pixel)))vertexClass=4;
                 else if(pixel&&materialCandidate&&psIdentity[0]&&
                     fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get())){
                     // Registered GS analysis already proves other outputs
@@ -1696,7 +1696,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 bool coverage=false,materialCandidate=false;
                 const auto psIdentity=pixelDigest(pixel.Get(),&coverage,&materialCandidate);
                 if((!pixel||(psIdentity[0]&&coverage))&&
-                   fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get()))vertexClass=12;
+                   fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get(),bool(pixel)))vertexClass=12;
                 else if(pixel&&materialCandidate&&psIdentity[0]&&
                     fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get()))vertexClass=13;
                 else if(pixel&&fc4native::archivedMotionPixel(std::string_view(psIdentity.data(),64))){
@@ -1724,7 +1724,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 bool coverage=false,materialCandidate=false;
                 const auto psIdentity=pixelDigest(pixel.Get(),&coverage,&materialCandidate);
                 if((!pixel||(psIdentity[0]&&coverage&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),pixel.Get())))&&
-                   fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get()))vertexClass=8;
+                   fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get(),bool(pixel)))vertexClass=8;
                 else if(pixel&&materialCandidate&&psIdentity[0]&&
                     geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),pixel.Get())&&
                     fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get()))vertexClass=9;
@@ -1828,11 +1828,17 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const bool viewportZero=bool(exactGeometry)||bool(exactDomain)||(exactReflection&&reflected.viewportIndex==fc4native::ViewportIndexOutput::absent);
     bool coverageOnly=false,materialPixel=false;
     const auto psSha=pixelDigest(ps.Get(),&coverageOnly,&materialPixel);
+    const bool coverageOutputProof=combinedGeometry&&publicationActivationSink&&ps&&psSha[0]&&coverageOnly&&
+        (exactGeometry?((exactDomain&&vertexClass==12&&geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),nullptr,nullptr,nullptr,vb.Get()))||
+                         (!exactDomain&&vertexClass==4&&geometryStageLinks.matches(c))):
+         exactDomain?(vertexClass==8&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):
+         (stableVaryings&&geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get())));
     const bool depthOnly=combinedGeometry&&publicationActivationSink&&
-        (exactGeometry?(!ps||(psSha[0]&&coverageOnly)):
-        exactDomain?(!ps||(psSha[0]&&coverageOnly&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get()))):
+        (exactGeometry?(!ps||coverageOutputProof):
+        exactDomain?(!ps||coverageOutputProof):
         fc4native::depthOnlyShaderCandidate(viewportZero,reflected.positionOnly,stableVaryings,
-            bool(ps),psSha[0]!=0,coverageOnly,reflected.onlyUserVaryings))&&fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
+            bool(ps),psSha[0]!=0,coverageOnly,reflected.onlyUserVaryings))&&
+        fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get(),coverageOutputProof);
     if((exactGeometry&&((vertexClass==4||vertexClass==12)!=depthOnly))||
        (!exactGeometry&&exactDomain&&((vertexClass==8)!=depthOnly))){trialHit(TS::binding_rejected);trialHit(TS::bind_depth_class);return miss();}
     // Only the explicit private trial adapter may prove separate b0
@@ -1861,7 +1867,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     info.depthOnlyVerified=depthOnly;
     info.geometry=exactGeometry.Get();
     info.projectionHull=exactHull.Get();info.projectionDomain=exactDomain.Get();info.projectionTopology=exactTopology;
-    info.projectionCoveragePixel=(vertexClass==8||vertexClass==12)&&depthOnly&&ps&&coverageOnly&&psSha[0];
+    info.projectionCoveragePixel=depthOnly&&coverageOutputProof;
     if(late&&!material&&(vertexClass==10||vertexClass==14||!fc4native::projectionLateColorCandidate(info))){trialHit(TS::binding_rejected);trialHit(TS::bind_late);return miss();}
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;

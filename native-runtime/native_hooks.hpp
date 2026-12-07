@@ -236,8 +236,8 @@ struct FC4NativeGeometryDraw {
     ID3D11HullShader* projectionHull{};
     ID3D11DomainShader* projectionDomain{};
     D3D11_PRIMITIVE_TOPOLOGY projectionTopology{};
-    // Classes 8/12 only: registered coverage-only PS, exact stage link,
-    // invariant non-position varyings. Private ABI, rebuild together.
+    // Private depth-only classes 1-4/8/12: registered coverage-only PS,
+    // exact stage link and invariant non-position varyings. Rebuild together.
     BOOL projectionCoveragePixel{};
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;

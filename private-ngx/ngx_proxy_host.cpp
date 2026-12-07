@@ -67,7 +67,10 @@ struct Host {
                !fc4native::projectionLateColorCandidate(*info))return refuse(6,"policy_late_projection_color");
         }else if(info->depthOnlyVerified){
             if(!h.trialAssumptions||!info->viewportZeroVerified||
-               h.motionInterval!=info->interval||!fc4native::depthOnlyRasterState(info->context,info->depth,info->pixel))return refuse(1,"policy_depth_only");
+               h.motionInterval!=info->interval||
+               (info->projectionCoveragePixel!=FALSE&&info->projectionCoveragePixel!=TRUE)||
+               (info->projectionCoveragePixel&&(!info->pixel||!info->pixelSha256[0]||info->pixelSha256[64]))||
+               !fc4native::depthOnlyRasterState(info->context,info->depth,info->pixel,info->projectionCoveragePixel==TRUE))return refuse(1,"policy_depth_only");
             // Depth-only geometry never reserves or proves a motion target.
         }else{
             const auto pairRefusal=fc4native::archivedMotionPairRefusal(*info);
