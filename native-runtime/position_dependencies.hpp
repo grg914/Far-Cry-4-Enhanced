@@ -252,11 +252,12 @@ inline bool immediateRows(S line,S& remaining,unsigned& rows) noexcept {
         }
     }
 }
-// SM5 read-only resource instructions observed in animated vegetation.
+// Bounded read-only resource instructions observed in animated vegetation.
 // Resource operands have their own static register namespace. Reject
 // dynamic resource selectors, undeclared bindings and unrecognized shapes.
-enum class ReadResourceKind : unsigned {none,raw,structured,texture3d,texture2d};
-struct ReadResource {ReadResourceKind kind{};unsigned stride{};};
+enum class ReadResourceKind : unsigned {none,raw,structured,texture3d,texture2d,texture2darray};
+enum class ReadResourceOp : unsigned {sampleOrBuffer,load,dimensions};
+struct ReadResource {ReadResourceKind kind{};unsigned stride{};ReadResourceOp op{};};
 inline unsigned sampledCoordinates(ReadResourceKind kind) noexcept {
     return kind==ReadResourceKind::texture2d?2u:kind==ReadResourceKind::texture3d?3u:0u;
 }
@@ -291,6 +292,16 @@ inline bool resourceInstruction(S line,ReadResource& resource,S& args) noexcept 
     }else if(consume(line,"sample_l_indexable(texture2d)")){
         resource.kind=ReadResourceKind::texture2d;
         if(!consume(line,floats))return false;
+    }else if(consume(line,"ld_indexable(texture2darray)")){
+        resource.kind=ReadResourceKind::texture2darray;resource.op=ReadResourceOp::load;
+        if(!consume(line,floats))return false;
+    }else if(consume(line,"resinfo_indexable(texture2darray)")){
+        resource.kind=ReadResourceKind::texture2darray;resource.op=ReadResourceOp::dimensions;
+        if(!consume(line,floats))return false;
+    }else if(consume(line,"ld")){
+        // Legacy SM4 disassembly leaves the resource type on its declaration.
+        // Only the exact Texture2D shape is supported by this spelling.
+        resource.kind=ReadResourceKind::texture2d;resource.op=ReadResourceOp::load;
     }else return false;
     if(line.empty()||(line.front()!=' '&&line.front()!='\t'))return false;
     args=trim(line);return !args.empty();
@@ -541,8 +552,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 continue;
             }
             if(op=="dcl_resource_raw"||op=="dcl_resource_structured"||
-               op=="dcl_resource_texture3d"||op=="dcl_resource_texture2d"){
-                if(!sm5)return fail(PositionFailure::declaration);
+               op=="dcl_resource_texture3d"||op=="dcl_resource_texture2d"||op=="dcl_resource_texture2darray"){
+                if(!sm5&&op!="dcl_resource_texture2d")return fail(PositionFailure::declaration);
                 ReadResource r{};
                 unsigned slot=0;
                 if(op=="dcl_resource_raw"){
@@ -557,7 +568,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                     if(!number(stride,r.stride,2048)||!r.stride||r.stride%4||!stride.empty())
                         return fail(PositionFailure::declaration);
                 }else{
-                    r.kind=op=="dcl_resource_texture2d"?ReadResourceKind::texture2d:ReadResourceKind::texture3d;
+                    r.kind=op=="dcl_resource_texture2d"?ReadResourceKind::texture2d:
+                        op=="dcl_resource_texture2darray"?ReadResourceKind::texture2darray:ReadResourceKind::texture3d;
                     auto decl=args;
                     if(!consume(decl,"(float,float,float,float)")||
                        !resourceRegister(decl,'t',127,slot,false))return fail(PositionFailure::declaration);
@@ -751,9 +763,9 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             return fail(PositionFailure::opcode);
         ReadResource read{};
         const bool resourceRead=resourceInstruction(line,read,args);
-        if(resourceRead&&!sm5)return fail(PositionFailure::opcode);
+        if(resourceRead&&!sm5&&!(read.op==ReadResourceOp::load&&read.kind==ReadResourceKind::texture2d&&op=="ld"))return fail(PositionFailure::opcode);
         const bool dual=op=="imul"||op=="umul"||op=="udiv"||baseOpcode(op)=="sincos";
-        const unsigned count=resourceRead?(read.kind==ReadResourceKind::raw?2u:
+        const unsigned count=resourceRead?((read.kind==ReadResourceKind::raw||read.op!=ReadResourceOp::sampleOrBuffer)?2u:
             read.kind==ReadResourceKind::structured?3u:4u):
             dual?(baseOpcode(op)=="sincos"?1u:2u):arity(op);
         if(!count)return fail(PositionFailure::opcode);
@@ -774,7 +786,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             if(!resourceRegister(operands[resourceOperand],'t',127,slot,true)||
                resources[slot].kind!=read.kind||resources[slot].stride!=read.stride)
                 return fail(PositionFailure::operand);
-            if(sampledCoordinates(read.kind)){
+            if(read.op==ReadResourceOp::sampleOrBuffer&&sampledCoordinates(read.kind)){
                 samplerOperand=3;
                 if(!resourceRegister(operands[samplerOperand],'s',15,slot,false)||!samplers[slot])
                     return fail(PositionFailure::operand);
@@ -882,7 +894,13 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             // Texture2D/3D use two/three post-swizzle coordinates;
             // the remaining coordinate lanes cannot affect the sample.
             unsigned required=src.mask;
-            const unsigned coords=sampledCoordinates(read.kind);
+            // Texture2D.Load consumes XY and mip (first three post-swizzle
+            // lanes); array loads additionally consume slice and mip.
+            // Resource dimensions consume only the mip operand. All result
+            // lanes conservatively inherit the relevant address dependency.
+            const unsigned coords=read.op==ReadResourceOp::load?
+                (read.kind==ReadResourceKind::texture2darray?4u:3u):
+                read.op==ReadResourceOp::dimensions?1u:sampledCoordinates(read.kind);
             if(resourceRead&&coords&&i==sourceBegin&&src.components==4){
                 required=0;
                 for(unsigned k=0;k<coords;++k)required|=1u<<src.swizzle[k];

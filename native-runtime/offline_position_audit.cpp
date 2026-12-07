@@ -661,6 +661,34 @@ int selfTest(){
             " r1.xyzw, r0.xyzw\nmov o0.xyzw, r1.xxxx\nmov o1.xyzw, r1.yyyy\nret\n",0);
         if(!unary.available||unary.cb0Rows!=(1ull<<44)||unary.otherOutputRows!=(1ull<<53))return 111;
     }
+    // Actual observed resource forms: legacy SM4 2D loads and SM5
+    // float array dimension queries/loads. Keep camera dependencies of
+    // coordinates, slice and mip, reject undeclared/mismatched resources.
+    const std::string load4=prefix+"dcl_resource_texture2d (float,float,float,float) t0\n";
+    auto load=analyzePositionDependencies(load4+
+        "mov r0.xyz, cb0[8].xyz\nld r1.xyzw, r0.xyzw, t0.xyzw\n"
+        "add o0.xyzw, r1.xyzw, cb0[44].xyzw\nret\n",0);
+    if(!load.available||load.cb0Rows!=((1ull<<8)|(1ull<<44)))return 125;
+    load=analyzePositionDependencies(load4+
+        "mov r0.xyzw, cb0[53].xyzw\nmov r0.xyz, cb0[39].xyz\n"
+        "ld r1.xyzw, r0.xyzw, t0.xyzw\nmov o0.xyzw, cb0[44].xyzw\n"
+        "mov o1.xyzw, r1.xyzw\nret\n",0);
+    if(!load.available||load.cb0Rows!=(1ull<<44)||load.otherOutputRows!=(1ull<<39))return 126;
+    const std::string array5="vs_5_0\ndcl_resource_texture2darray (float,float,float,float) t0\n";
+    const std::string query="resinfo_indexable(texture2darray)(float,float,float,float) ";
+    const std::string arrayLoad="ld_indexable(texture2darray)(float,float,float,float) ";
+    load=analyzePositionDependencies(array5+
+        "mov r0.x, cb0[8].x\n"+query+"r1.zw, r0.xyzw, t0.zwxy\n"+
+        "mov r2.xy, r1.zwzz\nmov r2.z, cb0[6].x\nmov r2.w, cb0[39].x\n"+
+        arrayLoad+"r3.xyzw, r2.xyzw, t0.xyzw\nadd o0.xyzw, r3.xyzw, cb0[44].xyzw\nret\n",0);
+    if(!load.available||load.cb0Rows!=((1ull<<6)|(1ull<<8)|(1ull<<39)|(1ull<<44)))return 127;
+    if(analyzePositionDependencies(load4+"ld o0.xyzw, v0.xyzw, t1.xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(load4+"ld o0.xyzw, v0.xyzw, t0[r0.x].xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(load4+"mov r0.xy, v0.xy\nld o0.xyzw, r0.xyzw, t0.xyzw\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies(array5+arrayLoad+"o0.xyzw, v0.xyzw, t1.xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(array5+"mov r0.xyz, v0.xyz\n"+arrayLoad+"o0.xyzw, r0.xyzw, t0.xyzw\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies(array5+"ld o0.xyzw, v0.xyzw, t0.xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(load4+query+"o0.xyzw, l(0), t0.xyzw\nret\n",0).failure!=PositionFailure::opcode)return 128;
     // GS analysis is explicit, samples every emitted vertex, and keeps
     // the intersection separate from the union of dependencies.
     const std::string gs="gs_5_0\n"
