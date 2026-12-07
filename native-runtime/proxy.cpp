@@ -147,7 +147,8 @@ HRESULT privateArmLocked(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* 
     auto rollback=[]() noexcept {if(FC4Stop())privateDiscoveryArmed=false;return E_FAIL;};
     if(!FC4EnableNativePublicationDiscovery())return rollback();
 #ifndef FC4_ISOLATED_TEST_PROXY
-    if(autoTrial&&!FC4EnableNativePublicationActivation(FC4PrivateNgxAutoActivate))return rollback();
+    if(autoTrial&&!FC4EnableNativePublicationActivation(FC4PrivateNgxAutoActivate,
+        privateFlag(L"FC4_ENHANCED_NGX_QUALITY_PREPARE_ONLY")?TRUE:FALSE))return rollback();
 #else
     if(autoTrial)return rollback();
 #endif

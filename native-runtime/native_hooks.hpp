@@ -319,10 +319,13 @@ extern "C" FC4_API BOOL WINAPI FC4EnableNativePublicationDiscovery() noexcept;
 // exact chain selection on successful ordinary Present, on render owner.
 // Callback must establish exclusive graphics access and its own GPU fence.
 using FC4NativePublicationActivation=HRESULT (WINAPI*)(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*) noexcept;
-extern "C" FC4_API BOOL WINAPI FC4EnableNativePublicationActivation(FC4NativePublicationActivation) noexcept;
+extern "C" FC4_API BOOL WINAPI FC4EnableNativePublicationActivation(FC4NativePublicationActivation,BOOL qualityPrepareOnly=FALSE) noexcept;
 // Owning reference on selected render thread; S_FALSE before selection.
 // Do not initialize SDK/reenter rendering inside the Present sink.
 extern "C" FC4_API HRESULT WINAPI FC4ReadSelectedPublicationChain(IDXGISwapChain**) noexcept;
+struct FC4QualityGeometry {UINT renderWidth{},renderHeight{},outputWidth{},outputHeight{};};
+// Observed dimensions, not semantic evidence or SDK optimal settings.
+extern "C" FC4_API HRESULT WINAPI FC4ReadSelectedQualityGeometry(FC4QualityGeometry*) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4EnablePresentObserver(FC4PresentSink) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4PresentWatching() noexcept;
 // One explicit diagnostic capture, exact audited signature and 112-byte buffer only.

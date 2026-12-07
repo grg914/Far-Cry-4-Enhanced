@@ -11,6 +11,9 @@ struct NgxNativeOptions {
     // controlled host only, never auto-enabled by the native DLAA route.
     QualityMode mode{QualityMode::dlaa};
     bool privateTrialStatus{}; // explicit private host opt-in only
+    // Optional previously observed engine extent. Reject mismatch before
+    // allocating parameters or creating an SDK feature.
+    UINT expectedRenderWidth{},expectedRenderHeight{};
 };
 // Explicit private SDK session; no swapchain upgrade, game injection or
 // inferred scene semantics. Caller owns the exclusive graphics boundary.

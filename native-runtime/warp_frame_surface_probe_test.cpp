@@ -949,7 +949,10 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         if(!pair(120,r0,l0,129)||select.present(q.Get(),true))return 556;
         if(!pair(122,r1,l1,128)||select.present(q.Get(),true))return 557;
         if(!pair(124,r0,l0,129)||select.present(q.Get(),true))return 558;
+        UINT rw{},rh{},ow{},oh{};
+        if(select.selectedQualityGeometry(rw,rh,ow,oh))return 560;
         if(!pair(126,r0,l0,129)||select.present(q.Get(),true)!=q.Get())return 559;
+        if(!select.selectedQualityGeometry(rw,rh,ow,oh)||rw!=129||rh!=73||ow!=193||oh!=109)return 561;
         qr.Reset();qb.Reset();q.Reset();DestroyWindow(qw);
     }
     {

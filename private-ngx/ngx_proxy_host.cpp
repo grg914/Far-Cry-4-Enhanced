@@ -276,7 +276,7 @@ std::atomic<bool> hostRetained{false};
 struct AutoTrialConfig {
     wchar_t runtime[1024]{},data[1024]{};
     char guid[37]{};
-    bool ready{};
+    bool ready{},qualityPrepareOnly{};
 };
 AutoTrialConfig autoTrial{};
 bool flag(const wchar_t* name) noexcept {wchar_t v[2]{};return GetEnvironmentVariableW(name,v,2)==1&&v[0]==L'1';}
@@ -332,6 +332,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         NgxNativeOptions opts{};opts.width=extent.width;opts.height=extent.height;opts.depthInverted=true;
         opts.privateTrialStatus=trial; // validated value; temporary owner is out of scope.
         opts.motionJittered=false;opts.motionDilated=false;opts.mode=sr?QualityMode::quality:QualityMode::dlaa;
+        if(sr){opts.expectedRenderWidth=cfg->renderWidth;opts.expectedRenderHeight=cfg->renderHeight;}
         note(27,"host_ngx_start_enter");
         hr=host->ngx.start(c.Get(),cfg->runtimeDirectory,cfg->dataDirectory,cfg->projectGuid,opts,true,true);
         note(28,"host_ngx_start_return",hr);
@@ -355,9 +356,12 @@ bool FC4PrivateNgxConfigureAutoTrial() noexcept {
     // Called exactly once at first forwarded creation, outside loader lock.
     // Explicit acknowledgement of the experimental serialized render-owner
     // assumption; not inferred from multithreaded device creation flags.
-    if(!flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||
-       !flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL"))return false;
-    AutoTrialConfig next{};
+    const bool quality=flag(L"FC4_ENHANCED_NGX_QUALITY_PREPARE_ONLY");
+    if(!flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")||
+       (quality!=flag(L"FC4_ENHANCED_NGX_QUALITY_DISCOVERY"))||
+       (quality? (flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||flag(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")||
+           flag(L"FC4_ENHANCED_NGX_VIEWPORT_TRIAL")):!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")))return false;
+    AutoTrialConfig next{};next.qualityPrepareOnly=quality;
     const auto nr=GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_RUNTIME",next.runtime,1024);
     const auto nd=GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_DATA",next.data,1024);
     wchar_t guid[37]{};
@@ -374,9 +378,14 @@ bool FC4PrivateNgxConfigureAutoTrial() noexcept {
     next.ready=true;autoTrial=next;return true;
 }
 HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain) noexcept {
+    const bool quality=autoTrial.qualityPrepareOnly;
     if(!autoTrial.ready||!d||!c||!chain||hostRetained.load()||
-       !flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||
-       !flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return E_INVALIDARG;
+       !flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")||
+       (quality!=flag(L"FC4_ENHANCED_NGX_QUALITY_PREPARE_ONLY"))||
+       (quality!=flag(L"FC4_ENHANCED_NGX_QUALITY_DISCOVERY"))||
+       (quality? (flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||flag(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")||
+           flag(L"FC4_ENHANCED_NGX_VIEWPORT_TRIAL")):!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL"))||
+       c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return E_INVALIDARG;
     autoTrial.ready=false; // one attempt even if initialization fails
     hostTrace.event(L".ngx-host.log",30,"auto_activation_enter");
     ComPtr<IDXGISwapChain> selected;
@@ -396,6 +405,25 @@ HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device* d,ID3D11DeviceContext* c,
         Sleep(1);
     }
     if(!complete||d->GetDeviceRemovedReason()!=S_OK)return E_FAIL;
+    if(quality){
+        // Prepare only. No geometry callbacks, capture, evaluation, jitter
+        // or publication; selection does not establish those semantics.
+        FC4QualityGeometry observed{};
+        if(FC4ReadSelectedQualityGeometry(&observed)!=S_OK)return E_INVALIDARG;
+        try{
+            auto next=std::make_unique<Host>();next->owner=GetCurrentThreadId();
+            next->width=observed.renderWidth;next->height=observed.renderHeight;
+            next->outputWidth=observed.outputWidth;next->outputHeight=observed.outputHeight;
+            next->nativeResolution=false;
+            NgxNativeOptions opts{};opts.width=observed.outputWidth;opts.height=observed.outputHeight;
+            opts.expectedRenderWidth=observed.renderWidth;opts.expectedRenderHeight=observed.renderHeight;
+            opts.depthInverted=true;opts.mode=QualityMode::quality;opts.privateTrialStatus=true;
+            host=next.release();hostRetained.store(true);
+            // Retain partial or successful SDK state for explicit owner stop.
+            // Never call attachCombined or arm any mutation in this branch.
+            return host->ngx.start(c,autoTrial.runtime,autoTrial.data,autoTrial.guid,opts,true,true);
+        }catch(...){return E_FAIL;}
+    }
     fc4::PrivateNgxHostConfig cfg{};cfg.size=sizeof(cfg);
     cfg.runtimeDirectory=autoTrial.runtime;cfg.dataDirectory=autoTrial.data;cfg.projectGuid=autoTrial.guid;
     cfg.exclusiveSdk=cfg.graphicsQuiescent=TRUE;cfg.archivedTrialAssumptions=fc4::archivedNativeTrialMask;

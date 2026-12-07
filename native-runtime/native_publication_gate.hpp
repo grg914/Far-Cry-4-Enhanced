@@ -213,6 +213,13 @@ public:
         qualityDiscovery_=true;return true;
     }
     bool qualityDiscovery() const noexcept{return qualityDiscovery_;}
+    // Frozen observed geometry only after two successful equal intervals.
+    bool selectedQualityGeometry(UINT& rw,UINT& rh,UINT& ow,UINT& oh) const noexcept {
+        rw=rh=ow=oh=0;
+        if(!selected_||!qualityDiscovery_)return false;
+        rw=priorRenderWidth_;rh=priorRenderHeight_;ow=priorOutputWidth_;oh=priorOutputHeight_;
+        return fc4::qualityRenderGeometry(rw,rh,ow,oh);
+    }
     IDXGISwapChain* selected() const noexcept{return selected_.Get();}
     bool blocked() const noexcept{return blocked_;}
     bool inspecting() const noexcept{return !blocked_&&!selected_&&count_!=0;}

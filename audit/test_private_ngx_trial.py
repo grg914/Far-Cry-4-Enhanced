@@ -212,6 +212,19 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('opts.privateTrialStatus=trial;',tail)
         self.assertIn('} // next cannot be referenced after transferring ownership.',tail)
 
+    def test_quality_prepare_only_boundary(self):
+        root = Path(__file__).resolve().parents[1]
+        source = (root/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
+        backend = (root/'private-ngx/ngx_frame_session.cpp').read_text(encoding='utf-8')
+        branch = source.split('    if(quality){\n        // Prepare only.',1)[1].split('    fc4::PrivateNgxHostConfig cfg{};',1)[0]
+        self.assertIn('FC4ReadSelectedQualityGeometry(&observed)',branch)
+        self.assertIn('opts.expectedRenderWidth=observed.renderWidth',branch)
+        self.assertIn('opts.mode=QualityMode::quality',branch)
+        self.assertNotIn('session.attachCombined(',branch)
+        self.assertNotIn('jitter.initialize(',branch)
+        self.assertLess(backend.index('opts.expectedRenderWidth!=w'),backend.index('NVSDK_NGX_D3D11_AllocateParameters'))
+        self.assertLess(backend.index('opts.expectedRenderWidth!=w'),backend.index('NGX_D3D11_CREATE_DLSS_EXT'))
+
     def test_private_validation_gates(self):
         root = Path(__file__).resolve().parents[1]
         public = (root/'CMakeLists.txt').read_text(encoding='utf-8')

@@ -85,6 +85,9 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
     if(p.leased||!c||!exclusive||!quiet||!ordinaryDirectory(dir)||!ordinaryDirectory(data)||!guid(project)||
        opts.width<64||opts.height<36||opts.width>16384||opts.height>16384||
        (opts.mode!=QualityMode::dlaa&&opts.mode!=QualityMode::quality)||
+       (bool(opts.expectedRenderWidth)!=bool(opts.expectedRenderHeight))||
+       (opts.expectedRenderWidth&&!compatibleModeGeometry(opts.expectedRenderWidth,opts.expectedRenderHeight,
+           opts.width,opts.height,opts.mode==QualityMode::dlaa))||
        // This controlled SR path uses render-size undilated motion only.
        (opts.mode==QualityMode::quality&&opts.motionDilated)||
        c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||GetModuleHandleW(L"sl.interposer.dll")||
@@ -119,6 +122,10 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
            &w,&h,&maxw,&maxh,&minw,&minh,&sharp))||
            !compatibleOptimalGeometry(w,h,opts.width,opts.height,minw,minh,maxw,maxh,dlaa))
             return reject(E_FAIL);
+        if(opts.expectedRenderWidth&&(opts.expectedRenderWidth!=w||opts.expectedRenderHeight!=h)){
+            note(15,"ngx_optimal_render_extent_mismatch",E_INVALIDARG);
+            return reject(E_INVALIDARG);
+        }
         p.optimal.optimalRenderWidth=w;p.optimal.optimalRenderHeight=h;
         p.optimal.renderWidthMin=minw;p.optimal.renderHeightMin=minh;
         p.optimal.renderWidthMax=maxw;p.optimal.renderHeightMax=maxh;

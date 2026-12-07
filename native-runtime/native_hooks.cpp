@@ -2245,8 +2245,11 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                     const auto activation=installPrivateResizeGuard(chosen)?
                         publicationActivationSink(device.Get(),context.Get(),chosen):E_FAIL;
                     inside=false;
-                    privateTrialTrace.event(L".ngx-trial.log",0,activation==S_OK?"fc4_ngx_auto_attach_ready":"fc4_ngx_auto_attach_rejected",activation);
-                    OutputDebugStringA(activation==S_OK?"fc4_ngx_auto_attach_ready":"fc4_ngx_auto_attach_rejected");
+                    const bool quality=latePublication.qualityDiscovery();
+                    const char* label=quality?(activation==S_OK?"fc4_ngx_quality_prepared_only":"fc4_ngx_quality_prepare_rejected"):
+                        (activation==S_OK?"fc4_ngx_auto_attach_ready":"fc4_ngx_auto_attach_rejected");
+                    privateTrialTrace.event(L".ngx-trial.log",0,label,activation);
+                    OutputDebugStringA(label);
                 }
             }
         }else if(hr==S_OK&&ordinary&&chain==selectedChain.load()){
@@ -2762,9 +2765,11 @@ extern "C" BOOL WINAPI FC4EnableNativePublicationDiscovery() noexcept {
         latePublication.configureQualityDiscovery();
     discoverPublication.store(true);return TRUE;
 }
-extern "C" BOOL WINAPI FC4EnableNativePublicationActivation(FC4NativePublicationActivation callback) noexcept {
+extern "C" BOOL WINAPI FC4EnableNativePublicationActivation(FC4NativePublicationActivation callback,BOOL qualityPrepareOnly) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
-    if(!callback||!active.load()||!discoverPublication.load()||latePublication.qualityDiscovery()||GetCurrentThreadId()!=owner||
+    if((qualityPrepareOnly!=FALSE&&qualityPrepareOnly!=TRUE)||
+       !callback||!active.load()||!discoverPublication.load()||
+       latePublication.qualityDiscovery()!=(qualityPrepareOnly==TRUE)||GetCurrentThreadId()!=owner||
        presentSink||watchedChain||watchedFactory||publicationActivationSink||selectedChain.load()||
        !publicationActivation.arm())return FALSE;
     auto enabled=[](const wchar_t* name) noexcept {wchar_t value[2]{};return GetEnvironmentVariableW(name,value,2)==1&&value[0]==L'1';};
@@ -2776,6 +2781,19 @@ extern "C" HRESULT WINAPI FC4ReadSelectedPublicationChain(IDXGISwapChain** out) 
        contextConflict.load())return E_INVALIDARG;
     auto* chain=selectedChain.load();if(!chain)return S_FALSE;
     chain->AddRef();*out=chain;return S_OK;
+}
+extern "C" HRESULT WINAPI FC4ReadSelectedQualityGeometry(FC4QualityGeometry* out) noexcept {
+    if(!out)return E_POINTER;*out={};
+    if(!active.load()||!discoverPublication.load()||!captureThread()||
+       contextConflict.load()||privateResizeGuard.suspended())return E_INVALIDARG;
+    FC4QualityGeometry observed{};
+    if(!selectedChain.load()||latePublication.selected()!=selectedChain.load()||
+       !latePublication.selectedQualityGeometry(observed.renderWidth,observed.renderHeight,observed.outputWidth,observed.outputHeight))
+        return S_FALSE;
+    FC4TargetInfo actual{};
+    if(!FC4ReadBackBuffer(&actual)||actual.width!=observed.outputWidth||actual.height!=observed.outputHeight||
+       actual.samples!=1||actual.format!=DXGI_FORMAT_B8G8R8A8_UNORM)return E_INVALIDARG;
+    *out=observed;return S_OK;
 }
 extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
