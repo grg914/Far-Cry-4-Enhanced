@@ -812,6 +812,22 @@ struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;float4 
         c->DSSetConstantBuffers(0,1,&gsRaw);
         c->DSSetShader(extraCbDs.Get(),nullptr,0);if(sharedGsMatch())return 426;
         c->DSSetShader(texturedProjectionDs.Get(),nullptr,0);if(sharedGsMatch())return 427;
+        // SRV-only intermediate DS has no camera cbuffer dependency.
+        auto srvOnlyText=intermediate;
+        srvOnlyText.replace(offsetPos,std::strlen("+f.offset;"),
+            "+f.offset+heightMap.SampleLevel(heightSampler,uv.xy,0)+weights[0];");
+        srvOnlyText.insert(0,"Texture2D<float4> heightMap:register(t0); SamplerState heightSampler:register(s0); StructuredBuffer<float4> weights:register(t1);\n");
+        ComPtr<ID3DBlob> srvOnlyCode;ComPtr<ID3D11DomainShader> srvOnlyDs;
+        if(!createIntermediate(srvOnlyText,srvOnlyCode,srvOnlyDs)||
+           !links.addUpstreamDomain(srvOnlyDs.Get(),srvOnlyCode->GetBufferPointer(),srvOnlyCode->GetBufferSize()))return 428;
+        c->DSSetShader(srvOnlyDs.Get(),nullptr,0);c->DSSetConstantBuffers(0,1,&noGsBuffer);
+        if(!match()||verifiedDs.Get()!=srvOnlyDs.Get()||!sharedGsMatch())return 429;
+        // With a camera-bearing VS, its exact range remains mandatory,
+        // even though the DS does not consume a camera cbuffer.
+        c->VSSetShader(cameraVertex.Get(),nullptr,0);
+        if(match()||!sharedGsMatch())return 430;
+        c->VSSetConstantBuffers(0,1,&defaultRaw);if(sharedGsMatch())return 431;
+        c->VSSetConstantBuffers(0,1,&gsRaw);c->VSSetShader(world.Get(),nullptr,0);
         c->DSSetShader(intermediateDs.Get(),nullptr,0);
         c->DSSetConstantBuffers(0,1,&noGsBuffer);
         c->VSSetConstantBuffers(0,1,&noGsBuffer);c->HSSetConstantBuffers(0,1,&noGsBuffer);

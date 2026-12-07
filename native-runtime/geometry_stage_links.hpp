@@ -20,7 +20,8 @@ struct StageSignature {
     };
     std::array<Parameter,16> parameters{};
     UINT count{};
-    bool valid{},resourceFree{},cameraOriginOnly{};
+    bool valid{},resourceFree{},cameraOriginOnly{},readOnlyResources{};
+    bool upstreamIndependent() const noexcept {return resourceFree||readOnlyResources;}
 };
 inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool output,
                                bool allowPosition,StageSignature& result,bool routingOnly=false,bool trianglePatch=false) noexcept {
@@ -119,9 +120,9 @@ inline bool stageLinkCompatible(const StageSignature& producer,const StageSignat
 // projection analysis. Additional bounded read-only SRVs and ordinary
 // samplers remain bound natively; no other constant buffer or UAV.
 // This is a binding/dependency contract, not proof of texture contents.
-inline bool reflectUpstreamCameraOrigin(ID3D11ShaderReflection* r,const D3D11_SHADER_DESC& d) noexcept {
+inline bool reflectUpstreamResources(ID3D11ShaderReflection* r,const D3D11_SHADER_DESC& d,bool requireCamera) noexcept {
     constexpr char provider[]="CViewportShaderParameterProvider";
-    if(!r||!d.ConstantBuffers||d.ConstantBuffers>129||!d.BoundResources||d.BoundResources>145||
+    if(!r||d.ConstantBuffers>129||!d.BoundResources||d.BoundResources>145||
        D3D11_SHVER_GET_MAJOR(d.Version)!=5||D3D11_SHVER_GET_MINOR(d.Version)!=0)return false;
     bool camera=false;
     std::array<bool,128> srvs{};
@@ -131,7 +132,7 @@ inline bool reflectUpstreamCameraOrigin(ID3D11ShaderReflection* r,const D3D11_SH
         if(FAILED(r->GetResourceBindingDesc(i,&binding))||!binding.Name||!*binding.Name||
            binding.BindCount!=1)return false;
         if(binding.Type==D3D_SIT_CBUFFER){
-            if(camera||std::strcmp(binding.Name,provider)||binding.BindPoint)return false;
+            if(!requireCamera||camera||std::strcmp(binding.Name,provider)||binding.BindPoint)return false;
             camera=true;continue;
         }
         if(binding.Type==D3D_SIT_SAMPLER){
@@ -149,7 +150,7 @@ inline bool reflectUpstreamCameraOrigin(ID3D11ShaderReflection* r,const D3D11_SH
         }else return false; // unknown, tbuffer, UAV, or writable resources
         srvs[binding.BindPoint]=true;
     }
-    if(!camera)return false;
+    if(camera!=requireCamera)return false;
     // Reflection may include resource element layout records in the
     // ConstantBuffers enumeration. Count real cbuffers separately and
     // allow only layout metadata for an already admitted read-only SRV.
@@ -166,6 +167,7 @@ inline bool reflectUpstreamCameraOrigin(ID3D11ShaderReflection* r,const D3D11_SH
                binding.BindCount!=1||binding.BindPoint>=srvs.size()||!srvs[binding.BindPoint])return false;
         }else return false;
     }
+    if(!requireCamera)return realBuffers==0;
     if(realBuffers!=1)return false;
     auto* cb=r->GetConstantBufferByName(provider);D3D11_SHADER_BUFFER_DESC buffer{};
     if(!cb||FAILED(cb->GetDesc(&buffer))||buffer.Type!=D3D_CT_CBUFFER||buffer.Size!=928||
@@ -192,7 +194,8 @@ inline bool reflectUpstreamCameraOrigin(ID3D11ShaderReflection* r,const D3D11_SH
 struct TessellationStageSignature {
     StageSignature points,patch,hullInput,domainOutput;
     UINT controlPoints{},inputControlPoints{};
-    bool valid{},isHull{},resourceFree{},cameraOriginOnly{};
+    bool valid{},isHull{},resourceFree{},cameraOriginOnly{},readOnlyResources{};
+    bool upstreamIndependent() const noexcept {return resourceFree||readOnlyResources;}
 };
 inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
                                      TessellationStageSignature& result) noexcept {
@@ -233,7 +236,9 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
     }
     next.controlPoints=d.cControlPoints;next.isHull=hull;next.valid=true;
     next.resourceFree=!d.ConstantBuffers&&!d.BoundResources;
-    next.cameraOriginOnly=reflectUpstreamCameraOrigin(r.Get(),d);result=next;return true;
+    next.cameraOriginOnly=reflectUpstreamResources(r.Get(),d,true);
+    next.readOnlyResources=!next.resourceFree&&!next.cameraOriginOnly&&reflectUpstreamResources(r.Get(),d,false);
+    result=next;return true;
 }
 inline bool tessellationLinkCompatible(const TessellationStageSignature& hull,
                                        const TessellationStageSignature& domain) noexcept {
@@ -342,7 +347,8 @@ public:
         // Neither establishes the semantics of CPU-supplied vertices.
         s.resourceFree=!d.ConstantBuffers&&!d.BoundResources&&
             D3D11_SHVER_GET_MAJOR(d.Version)==5&&D3D11_SHVER_GET_MINOR(d.Version)==0;
-        s.cameraOriginOnly=reflectUpstreamCameraOrigin(ref.Get(),d);
+        s.cameraOriginOnly=reflectUpstreamResources(ref.Get(),d,true);
+        s.readOnlyResources=!s.resourceFree&&!s.cameraOriginOnly&&reflectUpstreamResources(ref.Get(),d,false);
         return vertices_.add(shader,s);
     }
     // Separate registry: do not weaken non-projecting VS->GS admission.
@@ -405,13 +411,14 @@ public:
         return shader&&reflectTessellationStage(bytes,size,false,sig)&&domains_.add(shader,sig);
     }
     // An intermediate DS has no raster system outputs. It can be
-    // resource-free or consume the narrowly reflected origin/scale
+    // resource-free, use bounded read-only SRVs without a cbuffer,
+    // or consume the narrowly reflected origin/scale
     // provider; the latter requires a separate live shared-buffer proof.
     // It is not a final camera or viewport candidate.
     bool addUpstreamDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size) noexcept {
         TessellationStageSignature sig{};
         if(!shader||!reflectTessellationStage(bytes,size,false,sig)||
-           (!sig.resourceFree&&!sig.cameraOriginOnly)||
+           (!sig.upstreamIndependent()&&!sig.cameraOriginOnly)||
            !sig.domainOutput.valid||!sig.domainOutput.count)return false;
         for(UINT i=0;i<sig.domainOutput.count;++i)
             if(sig.domainOutput.parameters[i].system!=D3D_NAME_UNDEFINED)return false;
@@ -443,14 +450,14 @@ public:
         if(!vertices_.get(vs.Get(),v)||!hulls_.get(hs.Get(),h)||
            !upstreamDomains_.get(ds.Get(),d)||
            !geometries_.get(gs.Get(),g)||!g.triangleInput)return false;
-        // GS b0 alone is substituted. Each resource-bearing upstream
-        // stage must use only the reflected origin/scale camera fields
-        // from the same original allocation; read-only SRVs/samplers
-        // and all VS/HS/DS bindings remain native.
-        if(!v.resourceFree||!h.resourceFree||!d.resourceFree){
-            if(!sharedCamera||(!v.resourceFree&&!v.cameraOriginOnly)||
-               (!h.resourceFree&&!h.cameraOriginOnly)||
-               (!d.resourceFree&&!d.cameraOriginOnly))return false;
+        // GS b0 alone is substituted. Each upstream cbuffer consumer
+        // must use only reflected origin/scale camera fields from the
+        // same original allocation. Resource-free and SRV-only stages
+        // need no camera binding. All upstream bindings remain native.
+        if(!v.upstreamIndependent()||!h.upstreamIndependent()||!d.upstreamIndependent()){
+            if(!sharedCamera||(!v.upstreamIndependent()&&!v.cameraOriginOnly)||
+               (!h.upstreamIndependent()&&!h.cameraOriginOnly)||
+               (!d.upstreamIndependent()&&!d.cameraOriginOnly))return false;
             D3D11_BUFFER_DESC bd{};sharedCamera->GetDesc(&bd);
             if(bd.ByteWidth!=960||!(bd.BindFlags&D3D11_BIND_CONSTANT_BUFFER))return false;
             Microsoft::WRL::ComPtr<ID3D11DeviceContext1> c1;
@@ -461,17 +468,17 @@ public:
             Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;UINT first{},count{};
             c1->GSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
             if(!full(buffer.Get(),first,count))return false;
-            if(!v.resourceFree){
+            if(!v.upstreamIndependent()){
                 buffer.Reset();first=count=0;
                 c1->VSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
                 if(!full(buffer.Get(),first,count))return false;
             }
-            if(!h.resourceFree){
+            if(!h.upstreamIndependent()){
                 buffer.Reset();first=count=0;
                 c1->HSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
                 if(!full(buffer.Get(),first,count))return false;
             }
-            if(!d.resourceFree){
+            if(!d.upstreamIndependent()){
                 buffer.Reset();first=count=0;
                 c1->DSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
                 if(!full(buffer.Get(),first,count))return false;
@@ -506,11 +513,11 @@ public:
         if(gs||ds.Get()!=expected||!viewportZeroDomain(expected))return false;
         StageSignature v{};TessellationStageSignature h{},d{};
         if(!vertices_.get(vs.Get(),v)||!hulls_.get(hs.Get(),h)||!domains_.get(ds.Get(),d))return false;
-        if(requireResourceFreeUpstream&&(!v.resourceFree||!h.resourceFree)){
+        if(requireResourceFreeUpstream&&(!v.upstreamIndependent()||!h.upstreamIndependent())){
             // Upstream b0 remains bound; substitute only DS b0. Require
             // the same full original allocation, not merely layout/name.
-            if(!sharedCamera||(!v.resourceFree&&!v.cameraOriginOnly)||
-               (!h.resourceFree&&!h.cameraOriginOnly))return false;
+            if(!sharedCamera||(!v.upstreamIndependent()&&!v.cameraOriginOnly)||
+               (!h.upstreamIndependent()&&!h.cameraOriginOnly))return false;
             D3D11_BUFFER_DESC bd{};sharedCamera->GetDesc(&bd);
             if(bd.ByteWidth!=960||!(bd.BindFlags&D3D11_BIND_CONSTANT_BUFFER))return false;
             Microsoft::WRL::ComPtr<ID3D11DeviceContext1> c1;
@@ -521,12 +528,12 @@ public:
             Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;UINT first{},count{};
             c1->DSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
             if(!full(buffer.Get(),first,count))return false;
-            if(!v.resourceFree){
+            if(!v.upstreamIndependent()){
                 buffer.Reset();first=count=0;
                 c1->VSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
                 if(!full(buffer.Get(),first,count))return false;
             }
-            if(!h.resourceFree){
+            if(!h.upstreamIndependent()){
                 buffer.Reset();first=count=0;
                 c1->HSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
                 if(!full(buffer.Get(),first,count))return false;
