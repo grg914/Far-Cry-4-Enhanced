@@ -30,10 +30,10 @@ inline bool archivedMotionPixel(std::string_view digest) noexcept {
 // actual jittered submission cannot coexist in the same frame. Failed
 // draws do not change the phase or establish a new interval.
 struct ProjectionDrawPhase {
-    UINT64 interval{},lastOrdinal{};
+    UINT64 interval{},lastOrdinal{},draws{};
     UINT width{},height{};
     float x{},y{};
-    bool known{},preflight{};
+    bool known{},preflight{},sealed{};
     void reset() noexcept {*this={};}
     bool begin(UINT64 i,UINT w,UINT h,float jx,float jy) noexcept {
         // A failed or repeated begin must not erase a submitted phase.
@@ -43,7 +43,7 @@ struct ProjectionDrawPhase {
         interval=i;width=w;height=h;x=jx;y=jy;return true;
     }
     bool matches(const FC4NativeGeometryDraw& info) const noexcept {
-        return interval&&info.interval==interval&&info.width==width&&info.height==height&&
+        return interval&&(sealed||draws!=UINT64(-1))&&info.interval==interval&&info.width==width&&info.height==height&&
             info.ordinal>lastOrdinal&&info.fixedJitter==TRUE&&
             (info.preflightOnly==FALSE||info.preflightOnly==TRUE)&&
             (info.depthOnlyVerified==FALSE||info.depthOnlyVerified==TRUE)&&
@@ -51,10 +51,20 @@ struct ProjectionDrawPhase {
             info.jitter[0]==x&&info.jitter[1]==y&&(!known||preflight==(info.preflightOnly==TRUE));
     }
     void submitted(const FC4NativeGeometryDraw& info,HRESULT result) noexcept {
-        if(result==S_OK&&matches(info)){known=true;preflight=info.preflightOnly==TRUE;lastOrdinal=info.ordinal;}
+        if(result==S_OK&&matches(info)){
+            known=true;preflight=info.preflightOnly==TRUE;lastOrdinal=info.ordinal;
+            if(!sealed)++draws;
+        }
     }
     bool canSeal(UINT64 i,const float* j) const noexcept {
-        return known&&interval&&i==interval&&j&&j[0]==x&&j[1]==y;
+        return known&&!sealed&&draws&&interval&&i==interval&&j&&j[0]==x&&j[1]==y;
+    }
+    bool seal(UINT64 i,const float* j,UINT64 count) noexcept {
+        if(!canSeal(i,j)||count!=draws)return false;
+        sealed=true;return true;
+    }
+    bool canCompose(UINT64 i) const noexcept {
+        return sealed&&known&&!preflight&&interval&&i==interval;
     }
 };
 inline bool archivedMotionPair(const FC4NativeGeometryDraw& info) noexcept {

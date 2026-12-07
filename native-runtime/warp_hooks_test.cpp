@@ -395,8 +395,24 @@ int main(){
         draw.ordinal=1;if(phase.matches(draw))return 313;
         draw.preflightOnly=FALSE;
         if(!phase.begin(8,128,72,.25f,-.375f)||phase.known||phase.lastOrdinal||phase.canSeal(8,draw.jitter))return 291;
+        // Preflight can seal for warmup but must never compose.
+        fc4native::ProjectionDrawPhase preflight;
+        auto probe=draw;probe.interval=7;probe.preflightOnly=TRUE;
+        if(!preflight.begin(7,128,72,.25f,-.375f))return 314;
+        preflight.submitted(probe,S_OK);
+        if(!preflight.seal(7,probe.jitter,1)||preflight.canCompose(7))return 315;
         draw.interval=8;phase.submitted(draw,S_OK);
-        if(!phase.canSeal(8,draw.jitter)||phase.preflight)return 292;
+        if(!phase.canSeal(8,draw.jitter)||phase.preflight||phase.canCompose(8))return 292;
+        if(phase.seal(8,draw.jitter,0)||phase.seal(8,draw.jitter,2)||
+           phase.seal(7,draw.jitter,1)||phase.sealed||phase.draws!=1)return 316;
+        draw.ordinal=2;phase.submitted(draw,E_FAIL);
+        if(phase.draws!=1||!phase.seal(8,draw.jitter,1)||!phase.canCompose(8)||
+           phase.canCompose(7)||phase.canSeal(8,draw.jitter)||phase.seal(8,draw.jitter,1))return 317;
+        // Existing late color-only policy remains separate; later accepted
+        // draws advance the ordinal but cannot enlarge the sealed count.
+        phase.submitted(draw,S_OK);
+        if(phase.draws!=1||phase.lastOrdinal!=2||!phase.canCompose(8))return 318;
+        if(!phase.begin(9,128,72,.25f,-.375f)||phase.draws||phase.sealed||phase.canCompose(9))return 319;
         phase.reset();if(phase.matches(draw)||phase.canSeal(8,draw.jitter))return 293;
     }
     // Exercise real MRT4 binding with synthetic digest inputs only.

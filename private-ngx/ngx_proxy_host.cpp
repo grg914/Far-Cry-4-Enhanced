@@ -148,8 +148,9 @@ struct Host {
             // Complete geometry/field semantics remain trial hypotheses.
             if(!acceptsArchivedNativeTrial(host.trialAssumptions)||host.motionInterval!=i||
                (!host.unjitteredEvaluationOnly&&!host.motionTarget)||(host.viewportTrial&&!host.viewportPhaseKnown)||
-               (!host.viewportTrial&&!host.unjitteredEvaluationOnly&&!host.projectionPhase.canSeal(i,j))||
                host.trialSealedInterval)return S_FALSE;
+            if(!host.viewportTrial&&!host.unjitteredEvaluationOnly&&
+               !host.projectionPhase.seal(i,j,draws))return S_FALSE;
             host.trialSealedInterval=i;return S_OK;
         }
         return host.seal(host.user,i,depth,draws,j);
@@ -160,6 +161,11 @@ struct Host {
         const UINT64 interval=UINT64(index)-host.frameBase;
         float delta{};
         auto refuse=[&](unsigned id,const char* reason) noexcept {if(host.trialAssumptions)hostTrace.event(L".ngx-host.log",id,reason,S_FALSE);return S_FALSE;};
+        // Reject before querying temporal resources if the independently
+        // counted private projection submissions were not sealed.
+        if(host.trialAssumptions&&!host.viewportTrial&&!host.unjitteredEvaluationOnly&&
+           (!host.projectionPhase.canCompose(interval)||host.trialSealedInterval!=interval))
+            return refuse(23,"compose_projection_phase");
         if(FC4ReadNativeFrameDelta(c,interval,&delta)!=S_OK)return refuse(20,"compose_frame_delta");
         // Unjittered bring-up relies on the existing exact typed depth /
         // incoming / corrected motion resource joins, not a per-draw MRT
@@ -170,11 +176,6 @@ struct Host {
         // scene to its observed last writer. This is only structural
         // provenance; the external provider still attests linear encoding,
         // pre-exposure, full overwrite and semantic correctness.
-        // Projection preflight is coverage-only and must never evaluate
-        // or publish a frame even if an upstream caller violates its gate.
-        if(host.trialAssumptions&&!host.viewportTrial&&!host.unjitteredEvaluationOnly&&
-           (!host.projectionPhase.known||host.projectionPhase.preflight||host.projectionPhase.interval!=interval))
-            return refuse(23,"compose_projection_phase");
         const bool isolated=host.trialAssumptions&&(host.unjitteredEvaluationOnly||
             (host.viewportTrial&&host.viewportPhaseKnown&&host.viewportPreflight));
         const bool privateViewport=host.viewportTrial&&!host.admit&&acceptsArchivedNativeTrial(host.trialAssumptions);
