@@ -1784,11 +1784,7 @@ O main(float4 p:SV_Position){
         }
         c->ClearState();post=std::move(savedMs);
     }
-    setupPost();postFrame.index=13;failEval=true;
-    expected[0]=postFrame.color;expected[1]=postFrame.output;expected[2]=postFrame.depth;expected[3]=postFrame.motion;
-    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==25);
-    checkPost(0,0);failEval=false;c->ClearState();
-
+    auto previousPost=std::move(post);
     post=std::move(single);
     // v0.55 shape: native compose targets remain render-sized. Preserve
     // them, render the same producer into a private display-sized pair,
@@ -1803,7 +1799,7 @@ O main(float4 p:SV_Position){
     c->ClearRenderTargetView(displayPost.luminanceRtv.Get(),black);
     D3DPostFxRoute redirected{postPs.Get(),inputTargets.outputSrv.Get(),&post,3,0,true,true,true,true,postVs.Get(),true,false};
     redirected.privateOutput=&displayPost;
-    postFrame.index=14;postFrame.constants.reset=sl::Boolean::eTrue;
+    postFrame.index=13;postFrame.constants.reset=sl::Boolean::eTrue;
     assert(exec.renderPostFx(isolated,postFrame,redirected).outcome==Outcome::missing_evidence&&evaluated==25);
     redirected.privateOutputVerified=true;
     auto* privateInput=displayPost.colorSrv.Get();c->VSSetShaderResources(7,1,&privateInput);
@@ -1820,5 +1816,12 @@ O main(float4 p:SV_Position){
     checkPost(0,0);
     std::swap(post,displayPost);checkPost(128,64);
     c->ClearState();
+    // SDK failure is terminal for this controlled Session. Keep the
+    // existing failure regression last, after the successful SR redirect.
+    post=std::move(previousPost);
+    setupPost();postFrame.index=14;failEval=true;
+    expected[0]=postFrame.color;expected[1]=postFrame.output;expected[2]=postFrame.depth;expected[3]=postFrame.motion;
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==27);
+    checkPost(0,0);failEval=false;c->ClearState();
     assert(isolated.shutdown().outcome==Outcome::ready);
 }
