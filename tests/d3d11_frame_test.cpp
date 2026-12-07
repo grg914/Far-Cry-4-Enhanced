@@ -624,6 +624,57 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c,false,nullptr,true,nullptr,finalDomain.Get())==S_OK);
     gsCount=2;c->RSGetViewports(&gsCount,gsAfter);
     assert(gsCount==2&&std::memcmp(gsAfter,gsMixed,sizeof(gsMixed))==0);
+    // Controlled DS projection transport. Reuse the existing world VS
+    // and HS, but project only in the final DS. No production hook uses it.
+    auto projectedSource=finalSource;
+    const auto ret=projectedSource.find("return v;");
+    assert(ret!=std::string::npos);
+    projectedSource.insert(ret,"v.p=mul(v.p,M); ");
+    projectedSource.insert(0,"cbuffer Camera:register(b0){column_major float4x4 M:packoffset(c44);};\n");
+    ComPtr<ID3DBlob> projectedCode;ComPtr<ID3D11DomainShader> projectedDs;
+    assert(SUCCEEDED(D3DCompile(projectedSource.data(),projectedSource.size(),nullptr,nullptr,nullptr,"domainMain","ds_5_0",0,0,projectedCode.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(d->CreateDomainShader(projectedCode->GetBufferPointer(),projectedCode->GetBufferSize(),nullptr,projectedDs.GetAddressOf())));
+    c->DSSetShader(projectedDs.Get(),nullptr,0);c->DSSetConstantBuffers(0,1,&original);
+    c->HSSetConstantBuffers(0,1,&secondRaw);
+    c->PSSetShader(nullptr,nullptr,0);c->OMSetRenderTargets(0,nullptr,dsv.Get());
+    c->OMSetDepthStencilState(nullptr,0);
+    DuniaJitterDraw dsJitter;assert(dsJitter.initialize(c,sizeof(words))==S_OK);
+    DuniaJitterDraw::DomainProof domainProof{hull.Get(),projectedDs.Get(),D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST};
+    struct DomainCheck{ID3D11DeviceContext* c;ID3D11Buffer* original;ID3D11Buffer* upstream;bool issued;};
+    DomainCheck domainCheck{c,cb.Get(),second.Get(),false};
+    auto domainDraw=[](void* u) noexcept {
+        auto& q=*static_cast<DomainCheck*>(u);ComPtr<ID3D11Buffer> v,h,d,p;
+        q.c->VSGetConstantBuffers(0,1,v.GetAddressOf());q.c->HSGetConstantBuffers(0,1,h.GetAddressOf());
+        q.c->DSGetConstantBuffers(0,1,d.GetAddressOf());q.c->PSGetConstantBuffers(0,1,p.GetAddressOf());
+        assert(v.Get()==q.upstream&&h.Get()==q.upstream&&d&&d.Get()!=q.original&&p.Get()==q.original);
+        q.c->Draw(3,0);q.issued=true;
+    };
+    auto dsApply=[&](const DuniaJitterDraw::DomainProof* proof,bool preflight=false){
+        return dsJitter.drawFromUpload(c,reader,cb.Get(),worldVs.Get(),nullptr,dsv.Get(),w,h,{.375f,0},true,
+            domainDraw,&domainCheck,true,true,preflight,false,nullptr,0,false,proof);
+    };
+    assert(dsApply(nullptr)==E_INVALIDARG&&!domainCheck.issued);
+    assert(dsApply(&domainProof,true)==S_OK&&!domainCheck.issued);
+    auto dsRestored=[&](){
+        ComPtr<ID3D11Buffer> v,h,d,p;UINT first=999,count=0;
+        c->VSGetConstantBuffers(0,1,v.GetAddressOf());c->HSGetConstantBuffers(0,1,h.GetAddressOf());
+        ComPtr<ID3D11DeviceContext1> rangeContext;assert(SUCCEEDED(c->QueryInterface(IID_PPV_ARGS(rangeContext.GetAddressOf()))));
+        rangeContext->DSGetConstantBuffers1(0,1,d.GetAddressOf(),&first,&count);
+        c->PSGetConstantBuffers(0,1,p.GetAddressOf());
+        assert(v.Get()==second.Get()&&h.Get()==second.Get()&&d.Get()==cb.Get()&&p.Get()==cb.Get()&&first==0&&count>=sizeof(words)/16);
+    };
+    dsRestored();
+    c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    assert(dsApply(&domainProof)==S_OK&&domainCheck.issued);dsRestored();
+    domainCheck.issued=false;c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST);
+    assert(dsApply(&domainProof)==E_INVALIDARG&&!domainCheck.issued);
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST);
+    c->DSSetConstantBuffers(0,1,&secondRaw);assert(dsApply(&domainProof)==E_INVALIDARG&&!domainCheck.issued);
+    c->DSSetConstantBuffers(0,1,&original);c->DSSetShader(finalDomain.Get(),nullptr,0);
+    assert(dsApply(&domainProof)==E_INVALIDARG&&!domainCheck.issued);dsRestored();
+    c->DSSetConstantBuffers(0,1,&secondRaw);c->HSSetConstantBuffers(0,1,&secondRaw);
+    c->PSSetShader(ps.Get(),nullptr,0);c->OMSetRenderTargets(1,&out,dsv.Get());
+    c->OMSetDepthStencilState(depthState.Get(),0);
     c->HSSetShader(nullptr,nullptr,0);
     assert(dsPreflight(finalDomain.Get())==S_FALSE&&!viewportSubmitted);
     routing.reset();assert(!routing.viewportZeroDomain(finalDomain.Get()));

@@ -10,6 +10,16 @@ namespace fc4 {
 // Caller must independently verify all shader uses of the substituted fields,
 // exact fresh CPU mirror, main scene depth, and coverage across the frame.
 class DuniaJitterDraw {
+public:
+    // Explicit caller-attested offline/controlled path. Caller must prove
+    // VS/HS/DS linkage, invariant upstream outputs, patch topology and
+    // exact DS-local camera dependencies; not a native-hook admission.
+    struct DomainProof {
+        ID3D11HullShader* hull{};
+        ID3D11DomainShader* domain{};
+        D3D11_PRIMITIVE_TOPOLOGY topology{};
+    };
+private:
     ComPtr<ID3D11DeviceContext1> context_;
     ComPtr<ID3D11Buffer> scratch_,source_,pixelScratch_;
     UINT64 pixelScratchEpoch_{};
@@ -25,7 +35,7 @@ class DuniaJitterDraw {
     DuniaProjectionWitness witness_;
     HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
         ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool,bool validateOnly=false) noexcept;
-    HRESULT drawCurrent(UINT64,void (*)(void*) noexcept,void*,bool,bool,bool,ID3D11Buffer*,ID3D11GeometryShader* expectedGeometry=nullptr,ID3D11Buffer* pixelReplacement=nullptr,bool materialPixel=false) noexcept;
+    HRESULT drawCurrent(UINT64,void (*)(void*) noexcept,void*,bool,bool,bool,ID3D11Buffer*,ID3D11GeometryShader* expectedGeometry=nullptr,ID3D11Buffer* pixelReplacement=nullptr,bool materialPixel=false,const DomainProof* domainProof=nullptr) noexcept;
 public:
     HRESULT initialize(ID3D11DeviceContext*,UINT allocationBytes) noexcept;
     // CPU mirror is the entire original allocation; no truncated tail.
@@ -47,7 +57,7 @@ public:
     HRESULT drawFromUpload(ID3D11DeviceContext*,UploadRead,ID3D11Buffer*,
         ID3D11VertexShader*,ID3D11PixelShader*,ID3D11DepthStencilView*,UINT,UINT,
         sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*,bool viewportZeroVerified=false,bool depthOnlyVerified=false,bool validateOnly=false,bool allowEquivalentPixelSource=false,
-        ID3D11GeometryShader* verifiedGeometry=nullptr,UINT64 frameInterval=0,bool materialPixel=false) noexcept;
+        ID3D11GeometryShader* verifiedGeometry=nullptr,UINT64 frameInterval=0,bool materialPixel=false,const DomainProof* domainProof=nullptr) noexcept;
     // Nonzero interval enables the frame-wide original camera join.
     const DuniaProjectionWitness& witness() const noexcept{return witness_;}
     void invalidate() noexcept;
