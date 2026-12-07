@@ -982,7 +982,10 @@ Reply D3DFrameExecutor::validatePostFx(FrameSession& session,const D3DFrame& f,c
     context_->RSGetViewports(&count,vps);
     if(!count||count>D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE)
         return reject(Outcome::missing_evidence,"postfx viewport count");
-    if(count>1){
+    // An explicit final-stage attestation is a contract even with one
+    // viewport. A single viewport cannot prove the expected producer or
+    // rule out a downstream stage changing the actual raster geometry.
+    if(count>1||route.viewport0OnlyVerified||route.viewport0Vertex){
         if(!route.viewport0OnlyVerified||!route.viewport0Vertex)
             return reject(Outcome::missing_evidence,"postfx viewport routing");
         ComPtr<ID3D11VertexShader> vs;context_->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
@@ -1043,6 +1046,13 @@ Reply D3DFrameExecutor::renderPostFxImpl(FrameSession& session,const D3DFrame& f
     if(!alreadyEvaluated){
         auto result=renderImpl(session,f,nullptr);
         if(result.outcome!=Outcome::rendered)return result;
+        // The direct route evaluated since its initial validation. Recheck
+        // the attested producer and bindings before any native MRT writes.
+        // The split route already validates after its separate evaluation.
+        if(route.viewport0OnlyVerified){
+            const auto restored=validatePostFx(session,f,route);
+            if(restored.outcome!=Outcome::ready)return restored;
+        }
     }
     if(!session.currentEvaluatedFrame(f.index)||FAILED(device_->GetDeviceRemovedReason()))
         return reject(Outcome::api_failure,"postfx evaluation state");

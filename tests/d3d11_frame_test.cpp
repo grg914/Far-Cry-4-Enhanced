@@ -1257,8 +1257,22 @@ O main(float4 p:SV_Position){
         assert(retained.Get()==inputTargets.colorSrv.Get());
         checkPost(0,0);
     }
+    // A single viewport does not excuse a missing or stale explicit
+    // producer attestation. Refuse before evaluation and retain native t0/MRTs.
     setupPost();
-    assert(exec.renderPostFx(isolated,postFrame,postRoute).outcome==Outcome::rendered&&evaluated==15);
+    auto exactPost=postRoute;exactPost.viewport0OnlyVerified=true;
+    assert(exec.renderPostFx(isolated,postFrame,exactPost).outcome==Outcome::missing_evidence&&evaluated==14);
+    exactPost.viewport0Vertex=postVs.Get();exactPost.viewport0OnlyVerified=false;
+    assert(exec.renderPostFx(isolated,postFrame,exactPost).outcome==Outcome::missing_evidence&&evaluated==14);
+    exactPost.viewport0OnlyVerified=true;
+    c->VSSetShader(nullptr,nullptr,0);
+    assert(exec.renderPostFx(isolated,postFrame,exactPost).outcome==Outcome::missing_evidence&&evaluated==14);
+    ComPtr<ID3D11ShaderResourceView> retainedExactPost;
+    c->PSGetShaderResources(0,1,retainedExactPost.GetAddressOf());
+    assert(retainedExactPost.Get()==inputTargets.colorSrv.Get());
+    checkPost(0,0);
+    setupPost();
+    assert(exec.renderPostFx(isolated,postFrame,exactPost).outcome==Outcome::rendered&&evaluated==15);
     ComPtr<ID3D11ShaderResourceView> restoredPost;c->PSGetShaderResources(0,1,restoredPost.GetAddressOf());
     assert(restoredPost.Get()==inputTargets.colorSrv.Get());
     checkPost(128,64);checkPixel(d.Get(),c.Get(),inputTargets.color.Get(),0);

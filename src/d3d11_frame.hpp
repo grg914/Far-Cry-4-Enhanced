@@ -112,8 +112,9 @@ struct D3DPostFxRoute {
     const D3DPostFxTargets* targets{};
     UINT vertexCount{},startVertex{};
     bool routeVerified{},geometryVerified{},sameColorEncoding{},auxiliaryInputsVerified{};
-    // Optional multi-viewport route: independently audited exact VS and
-    // actual draw proven to route every primitive to viewport 0. In particular
+    // Optional exact viewport-zero route (mandatory for multiple viewports):
+    // independently audited exact VS and actual draw proven to route every
+    // primitive to viewport 0, even when only one viewport is bound. In particular
     // no SV_ViewportArrayIndex override, including on OPTIONS3-capable devices.
     // The bound VS must match and no HS/DS/GS may be active.
     ID3D11VertexShader* viewport0Vertex{};
