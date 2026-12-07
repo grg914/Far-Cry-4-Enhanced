@@ -369,6 +369,11 @@ struct ViewportPassState {
     bool depthWrites{},stencilWrites{},otherMotionFamily{},nativeInputReadOnly{};
     UINT colorCount{};
     Microsoft::WRL::ComPtr<IUnknown> motion;
+    // Projection mode may keep a proven nonwriter native, but must not
+    // borrow the viewport trial's broader screen-space overlay hypothesis.
+    bool noRasterWrites() const noexcept {
+        return role==ViewportPassRole::nativeOverlay&&!colorCount&&!depthWrites&&!stencilWrites&&!motion&&!otherMotionFamily;
+    }
     bool lateNativeColorOnly() const noexcept {
         return role==ViewportPassRole::scene&&!depthWrites&&!stencilWrites&&!motion&&!otherMotionFamily&&colorCount>0;
     }

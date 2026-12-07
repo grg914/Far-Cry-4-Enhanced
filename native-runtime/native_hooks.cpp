@@ -1706,6 +1706,13 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         }
     }
     if(!vertexClass){
+        // A proven nonwriter need not have a projection layout. Keep the
+        // original draw (including query effects), without a coverage or
+        // camera witness. Ordinary color overlays still need exact proof.
+        if(publicationActivationSink&&combinedGeometry&&nativeUploadEnabled&&
+           fc4native::viewportPassState(c,depth.Get(),geometryWidth,geometryHeight,pixelColorSlots).noRasterWrites()){
+            trialHit(TS::non_camera_exempt);return false;
+        }
         // Only the built-in private route has this exact offline evidence.
         // Do not count exempt native passes as preflight/jitter submissions.
         // The draw hook still submits the original and the existing scene
@@ -1856,7 +1863,15 @@ template<class Draw> bool opaqueGeometryDraw(ID3D11DeviceContext* c,Draw&& origi
     if(combinedCallbacks.viewportTrial)return nativeGeometryDraw(c,FC4DrawUnknown,0,0,original);
     if(!geometryReady||geometryFault||!livePublication.ready()||geometryFrame.rejected()||combinedCallbacks.unjitteredEvaluationOnly)return false;
     ComPtr<ID3D11DepthStencilView> depth;
-    if(sceneGeometryDepth(c,depth)&&(!publicationActivationSink||mainDepthSelection.matches(depth.Get()))){trialHit(TS::opaque_draw);geometryFrame.uncovered(depth.Get());}
+    if(sceneGeometryDepth(c,depth)&&(!publicationActivationSink||mainDepthSelection.matches(depth.Get()))){
+        // Counts are opaque, but the absence of possible raster writes
+        // can be proven independently. Never infer a covered submission.
+        if(publicationActivationSink&&nativeUploadEnabled&&
+           fc4native::viewportPassState(c,depth.Get(),geometryWidth,geometryHeight,pixelColorSlots).noRasterWrites()){
+            trialHit(TS::non_camera_exempt);return false;
+        }
+        trialHit(TS::opaque_draw);geometryFrame.uncovered(depth.Get());
+    }
     return false;
 }
 void STDMETHODCALLTYPE hookDrawAuto(ID3D11DeviceContext* c) noexcept {
