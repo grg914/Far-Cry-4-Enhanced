@@ -653,7 +653,8 @@ int main(){
     if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 81;
     using Role=fc4native::ViewportPassRole;
     auto pass=[&](){return fc4native::viewportPassState(ctx.Get(),stencilView.Get(),128,72);};
-    if(pass().role!=Role::ambiguous||pass().noRasterWrites())return 86;
+    auto projectionNonwriter=[&](){return fc4native::projectionNativeNonwriter(ctx.Get(),stencilView.Get(),128,72);};
+    if(pass().role!=Role::ambiguous||pass().noRasterWrites()||projectionNonwriter())return 86;
     ctx->ClearState();
     // Use an actual pixel shader for the positive color/motion candidates;
     // ClearState leaves PS null and cannot witness an RTV producer.
@@ -665,7 +666,7 @@ int main(){
     ctx->OMSetRenderTargets(1,&colorTarget,stencilView.Get());
     if(pass().role!=Role::scene||!pass().depthWrites||pass().colorCount!=1)return 87;
     ctx->OMSetDepthStencilState(readState.Get(),0);
-    if(pass().role!=Role::nativeOverlay||pass().depthWrites||pass().stencilWrites||pass().noRasterWrites())return 88;
+    if(pass().role!=Role::nativeOverlay||pass().depthWrites||pass().stencilWrites||pass().noRasterWrites()||projectionNonwriter())return 88;
     ctx->OMSetDepthStencilState(backWriteState.Get(),0);
     if(pass().role!=Role::nativeOverlay||pass().stencilWrites)return 188;
     ctx->OMSetDepthStencilState(reachableBackState.Get(),0);
@@ -819,7 +820,7 @@ int main(){
     // Stencil fail writes still invalidate geometry, not the color ledger.
     ctx->OMSetDepthStencilState(neverStencilWriter.Get(),0);
     rejectedOutputs.capture(ctx.Get(),nullptr,stencilView.Get());
-    if(rejectedOutputs.writes(0)||pass().role!=Role::ambiguous||pass().noRasterWrites())return 210;
+    if(rejectedOutputs.writes(0)||pass().role!=Role::ambiguous||pass().noRasterWrites()||projectionNonwriter())return 210;
     ctx->OMSetDepthStencilState(mixedStencilState.Get(),0);
     rejectedOutputs.capture(ctx.Get(),nullptr,stencilView.Get());
     if(!rejectedOutputs.writes(0))return 211;
@@ -834,19 +835,19 @@ int main(){
     ctx->OMSetBlendState(nullptr,nullptr,2u);
     rejectedOutputs.capture(ctx.Get(),nullptr,stencilView.Get());
     if(!rejectedOutputs.writes(0)||rejectedOutputs.writes(0,true)||
-       rejectedOutputs.boundWriters(0x11u,true)||pass().role!=Role::nativeOverlay||!pass().noRasterWrites())return 225;
+       rejectedOutputs.boundWriters(0x11u,true)||pass().role!=Role::nativeOverlay||!pass().noRasterWrites()||!projectionNonwriter())return 225;
     if(rejectedOutputs.writes(0,true))writers.record(scene.Get(),128,72,nullptr);
     if(!writers.read(scene.Get(),7,15,found))return 226;
     // Do not use color masking alone to certify a potentially writable
     // depth/stencil draw. Keep the hard rejection for these states.
     ctx->OMSetDepthStencilState(writeState.Get(),0);
-    if(pass().role!=Role::ambiguous||pass().noRasterWrites())return 227;
+    if(pass().role!=Role::ambiguous||pass().noRasterWrites()||projectionNonwriter())return 227;
     ctx->OMSetDepthStencilState(testedState.Get(),0);
     ctx->OMSetBlendState(nullptr,nullptr,0u);
     rejectedOutputs.capture(ctx.Get(),nullptr,stencilView.Get());
-    if(rejectedOutputs.writes(0)||pass().role!=Role::nativeOverlay||!pass().noRasterWrites())return 228;
+    if(rejectedOutputs.writes(0)||pass().role!=Role::nativeOverlay||!pass().noRasterWrites()||!projectionNonwriter())return 228;
     ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
-    if(pass().motion.Get()!=expectedMotion.Get()||pass().noRasterWrites())return 229;
+    if(pass().motion.Get()!=expectedMotion.Get()||pass().noRasterWrites()||projectionNonwriter())return 229;
     writers.reset();
     // Both old and shared routes must use the same actual blend policy.
     auto sharedBlendDesc=blendDesc;sharedBlendDesc.IndependentBlendEnable=FALSE;
@@ -1004,7 +1005,7 @@ int main(){
     if(pass().role!=Role::ambiguous||pass().nativeInputReadOnly)return 194;
     ctx->OMSetRenderTargets(0,nullptr,stencilView.Get());
     ctx->OMSetDepthStencilState(testedState.Get(),0);
-    if(pass().role!=Role::nativeOverlay||pass().depthWrites||pass().stencilWrites||pass().colorCount||!pass().noRasterWrites())return 109;
+    if(pass().role!=Role::nativeOverlay||pass().depthWrites||pass().stencilWrites||pass().colorCount||!pass().noRasterWrites()||!projectionNonwriter())return 109;
     ctx->OMSetDepthStencilState(writeState.Get(),0);
     if(pass().role!=Role::scene||!pass().depthWrites||pass().colorCount)return 95;
     ctx->OMSetDepthStencilState(stencilState.Get(),0);

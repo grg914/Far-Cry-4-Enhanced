@@ -1691,6 +1691,14 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         }
         return false;
     }
+    // Classify proven nonwriters before any camera policy or adapter call.
+    // A recognized shader can still be an occlusion/masked pass; its
+    // invalid or irrelevant camera constants must not veto scene coverage.
+    // No callback, camera witness or coverage count is produced here.
+    if(combinedGeometry&&publicationActivationSink&&nativeUploadEnabled&&
+       fc4native::projectionNativeNonwriter(c,depth.Get(),geometryWidth,geometryHeight,pixelColorSlots)){
+        trialHit(TS::non_camera_exempt);return false;
+    }
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     char vertexSha[65]{};
     bool stableVaryings=false;
@@ -1800,13 +1808,6 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         }
     }
     if(!vertexClass){
-        // A proven nonwriter need not have a projection layout. Keep the
-        // original draw (including query effects), without a coverage or
-        // camera witness. Ordinary color overlays still need exact proof.
-        if(publicationActivationSink&&combinedGeometry&&nativeUploadEnabled&&
-           fc4native::viewportPassState(c,depth.Get(),geometryWidth,geometryHeight,pixelColorSlots).noRasterWrites()){
-            trialHit(TS::non_camera_exempt);return false;
-        }
         // Only the built-in private route has this exact offline evidence.
         // Do not count exempt native passes as preflight/jitter submissions.
         // The draw hook still submits the original and the existing scene
@@ -1857,13 +1858,9 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     trialHit(TS::camera_candidate);
     const bool late=combinedGeometry&&publicationActivationSink&&geometryFrame.ready();
     auto miss=[&]() noexcept {
-        // Positive camera reflection alone does not make a draw a
-        // raster writer. Apply the same proven nonwriter exemption
-        // as the unknown-shader branch, before declaring a coverage miss.
-        if(combinedGeometry&&publicationActivationSink&&nativeUploadEnabled&&
-           fc4native::viewportPassState(c,depth.Get(),geometryWidth,geometryHeight,pixelColorSlots).noRasterWrites()){
-            trialHit(TS::non_camera_exempt);return false;
-        }
+        // Proven nonwriters were handled on the original state before
+        // shader selection. A remaining failure must not be reclassified
+        // using state potentially observed after a callback.
         if(combinedGeometry)geometryFrame.uncovered(depth.Get());
         return false;
     };

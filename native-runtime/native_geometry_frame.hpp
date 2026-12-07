@@ -523,6 +523,15 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // All other ambiguous states retain the original empty refusal.
     return result.nativeInputReadOnly?result:ViewportPassState{};
 }
+// Private projection uses the same positive nonwriter proof regardless of
+// camera shader recognition. The cheap depth/stencil check only rejects
+// possible writers; the full state proof still excludes predication, SO,
+// OM UAVs, and every possible color/motion write.
+inline bool projectionNativeNonwriter(ID3D11DeviceContext* c,ID3D11DepthStencilView* depth,
+    UINT width,UINT height,PixelColorSlotsLookup lookup=nullptr) noexcept {
+    return c&&depth&&!rasterDepthStencilMayWrite(c,depth)&&
+        viewportPassState(c,depth,width,height,lookup).noRasterWrites();
+}
 // Only named, reflected invariant vectors and view-space matrices in
 // the exact Dunia camera layout. Projection matrices, arrays, unknown
 // fields and the patched motion offset remain refused.
