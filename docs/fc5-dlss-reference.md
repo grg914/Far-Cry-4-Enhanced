@@ -298,3 +298,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## Fresh equivalent material camera allocations
 
 2026-12-07 — Permit structurally compatible separate PS camera allocations only as candidates in private projection policy. Adapter rechecks current binding and requires exact full 960-byte equality of independently fresh CPU uploads on each draw. Shared scratch is then safe for proven XY compensation, invariant PS remains native; restores exact original PS identity. Different tail, absent/stale mirror, wrong device/range remain rejected. Register qualifying separate PS buffers using existing mirror; bounded slot budget unchanged. WARP adds distinct equal allocation, actual pixel correction, restore, tail mismatch and invalidation negatives. No ABI change, new hook or GPU pass. Actual FC4 coverage and RTX not verified; new CI pending.
+
+
+## Independent material camera substitutions
+
+2026-12-07 — Extend separate-material b0 support to nonidentical full allocations when both uploads are fresh and exact camera decoder/patch fields agree. Reuse the existing archived-motion split-scratch path. Invariant-only material PS stays native; compensated XY uses its own scratch preserving all unpatched words and tail. Require same device/full range as appropriate, reject incompatible decoder fields and stale data, restore both original bindings. WARP exercises actual color from an independent PS constant, two separate scratch identities, new PS generation with unchanged VS generation/jitter, and viewport mismatch refusal. No new ABI/hook/dispatch or extra allocation. CPU upload cost and real shader coverage unmeasured; no game/RTX validation. New CI pending.
