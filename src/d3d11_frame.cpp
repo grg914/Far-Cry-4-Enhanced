@@ -924,6 +924,15 @@ Reply D3DFrameExecutor::validatePostFx(FrameSession& session,const D3DFrame& f,c
     if(!describe(f.color,device_.Get(),Role::postFxSource,input)||
        !describe(f.output,device_.Get(),Role::output,output)||sameObject(f.color,f.output))
         return reject(Outcome::invalid_resources,"postfx FP16 resources");
+    // A valid output-sized MRT pair does not prove the scene is rendered
+    // at the SDK's input extent. Reject wrong-resolution inputs before
+    // evaluation or publication, for SR as well as native DLAA.
+    sl::DLSSOptimalSettings optimal{};
+    if(!session.preparedSettings(optimal))
+        return reject(Outcome::disabled,"postfx session not prepared");
+    if(input.desc.Width!=optimal.optimalRenderWidth||input.desc.Height!=optimal.optimalRenderHeight||
+       !compatibleModeGeometry(input.desc.Width,input.desc.Height,output.desc.Width,output.desc.Height,session.nativeResolutionMode()))
+        return reject(Outcome::invalid_resources,"postfx render/output extent");
     auto fp16View=[&](ID3D11ShaderResourceView* view,ID3D11Texture2D* expected){
         if(!view)return false;
         D3D11_SHADER_RESOURCE_VIEW_DESC vd{};view->GetDesc(&vd);
@@ -1045,6 +1054,11 @@ Reply D3DFrameExecutor::preflightSplitPostFx(FrameSession& session,uint32_t fram
     if(scene)scene->GetResource(resource.GetAddressOf());
     if(!resource||FAILED(resource.As(&texture))){
         session.invalidateHistory();return {Outcome::invalid_resources,sl::Result::eErrorInvalidParameter,"split scene resource"};
+    }
+    D3D11_TEXTURE2D_DESC sceneDesc{};texture->GetDesc(&sceneDesc);
+    if(sceneDesc.Width!=inputs_.width||sceneDesc.Height!=inputs_.height){
+        session.invalidateHistory();
+        return {Outcome::invalid_resources,sl::Result::eErrorInvalidParameter,"split scene/temporal extent"};
     }
     D3DFrame f{};f.index=frame;f.color=texture.Get();f.output=output;
     f.safeBoundary=f.semanticsVerified=f.resolutionSeparated=f.hudSeparate=true;

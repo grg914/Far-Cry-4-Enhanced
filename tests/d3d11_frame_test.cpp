@@ -1665,6 +1665,16 @@ O main(float4 p:SV_Position){
     assert(exec.splitInputsPending()&&evaluated==20);
     c->OMSetBlendState(nullptr,nullptr,~0u);
     assert(exec.preflightSplitPostFx(isolated,8,inputTargets.colorSrv.Get(),inputTargets.output.Get(),postRoute).outcome==Outcome::api_failure);
+    // Actual wrong-sized scene SRV, still on the same device and with
+    // the correct output-resolution native MRT pair. No SDK evaluation.
+    D3DRenderTargets wrongExtent;
+    assert(SUCCEEDED(createRenderTargets(d.Get(),80,45,96,54,wrongExtent)));
+    auto* wrongExtentSrv=wrongExtent.colorSrv.Get();c->PSSetShaderResources(0,1,&wrongExtentSrv);
+    const auto wrongPreflight=exec.preflightSplitPostFx(isolated,7,wrongExtentSrv,inputTargets.output.Get(),postRoute);
+    assert(wrongPreflight.outcome==Outcome::invalid_resources&&
+        std::strcmp(wrongPreflight.stage,"split scene/temporal extent")==0);
+    assert(exec.splitInputsPending()&&evaluated==20);
+    auto* correctExtentSrv=inputTargets.colorSrv.Get();c->PSSetShaderResources(0,1,&correctExtentSrv);
     assert(exec.preflightSplitPostFx(isolated,7,inputTargets.colorSrv.Get(),inputTargets.output.Get(),postRoute).outcome==Outcome::ready);
     assert(exec.splitInputsPending()&&evaluated==20);
     assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,inputTargets.colorSrv.Get(),isolatedRaw,convention,camera,isolatedEvidence,postPs.Get(),true).outcome==Outcome::ready&&evaluated==21);
