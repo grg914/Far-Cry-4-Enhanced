@@ -968,8 +968,9 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
         }
         if(vb&&pb&&vb.Get()!=pb.Get()&&combinedGeometry&&publicationActivationSink){
             ComPtr<ID3D11PixelShader> p;c->PSGetShader(p.GetAddressOf(),nullptr,nullptr);
-            bool material=false,camera=false;pixelDigest(p.Get(),nullptr,&material,&camera);
-            if(material&&camera)fc4native::watchProjectionUpload(nativeUploadMirror,pb.Get());
+            bool material=false,camera=false;const auto digest=pixelDigest(p.Get(),nullptr,&material,&camera);
+            if((material&&camera)||fc4native::archivedMotionPixel(std::string_view(digest.data(),64)))
+                fc4native::watchProjectionUpload(nativeUploadMirror,pb.Get());
         }
     }
     if(nonempty&&!combinedGeometry&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&liveDlaaRoute.wantsLiveCamera())
@@ -1896,6 +1897,14 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(((exactDomain&&vertexClass==9)||(exactGeometry&&(vertexClass==11||vertexClass==13)))&&!material){trialHit(TS::binding_rejected);trialHit(TS::bind_material);return miss();}
     if(material&&!exactDomain&&!exactGeometry)vertexClass=7;
     if(!depthOnly&&!material&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);trialHit(TS::bind_pixel);return miss();}
+    // The exact archived motion consumer can rotate PS b0 independently
+    // of the projection source. Keep it watched even on a VS-only path,
+    // without attesting a fresh upload or accepting an unproven pair.
+    if(equivalentAllowed&&nativeUploadEnabled&&!depthOnly&&!material&&pb&&vb.Get()!=pb.Get()&&
+       fc4native::archivedMotionPixel(std::string_view(psSha.data(),64))&&
+       !fc4native::watchProjectionUpload(nativeUploadMirror,pb.Get())){
+        trialHit(TS::binding_rejected);trialHit(TS::bind_pixel);return miss();
+    }
     if(combinedGeometry&&!late&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
     // Only the private combined CPU mirror can attest a fresh full

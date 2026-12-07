@@ -313,3 +313,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## Screen-compensated texture materials
 
 2026-12-07 — Extend the bounded straight-line screen proof to static Texture2D sample/sample_l operands and selected ordinary scalar/vector arithmetic, with explicit resource/sampler syntax and all data sources parsed. Raw position or cb0[53] accesses in sample coordinates or LOD still fail; only the previously proved subtraction may read those operands. Dynamic resources, unsupported instructions, branches and other sampling forms remain excluded. Compiled HLSL positive Sample/SampleLevel and negative raw coordinate/LOD cases. No new ABI, GPU allocation, hook or dispatch; actual FC4 shader compatibility not established. New CI pending.
+
+
+## Exact motion consumer upload reservation
+
+2026-12-07 — Close the VS-only gap in private split-camera upload watching: exact archived object-motion PS identities now receive the same reserved-slot promotion as reflected camera materials, both during early observed draws and immediately before the private projection callback. Never infer freshness or motion coverage from registration. Existing adapter validates both uploads, exact motion pair and mutable state; failed reservation is a binding refusal. Public callback and generic early upload discovery unchanged. Reuses the reserve saturation/promotion and existing split-motion WARP fixtures, no new shader allowlist, hook or GPU pass. Actual FC4 benefit remains unverified. New CI pending.
