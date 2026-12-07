@@ -295,7 +295,10 @@ int run(){
         if(cameraFault==2)words[104]=std::numeric_limits<float>::quiet_NaN();
         if(cameraFault==3)words[178]=.1f;
         if(cameraFault==4)words[206]=0.f;
-        *epoch=17;return S_OK;
+        if(cameraFault==5)words[178]=-2.f*.25f/128.f;
+        if(cameraFault==6)words[194]=-2.f*.25f/128.f;
+        if(cameraFault==7)words[0]=42.f;
+        *epoch=17+cameraFault;return S_OK;
     };
     static bool motionFresh=false;
     auto readMotion=[](ID3D11DeviceContext*,ID3D11Buffer*,float* words,UINT count,UINT64* epoch) noexcept -> HRESULT {
@@ -340,8 +343,23 @@ int run(){
     }
     cameraFault=0;
     rawRoute.observeLiveCamera(c.Get(),true,7805);
-    if(rawRoute.wantsLiveCamera())return 226;
-    rawRoute.boundary();mirrorFresh=false;c->ClearState();
+    if(rawRoute.wantsLiveCamera()||!rawRoute.wantsLiveCameraComparison())return 226;
+    // A different material upload is not a jitter conflict; a valid but
+    // different current or previous native raster shift is.
+    cameraFault=7;rawRoute.observeLiveCamera(c.Get(),true,7806,false,nullptr,true);
+    if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),7807))return 228;
+    cameraFault=5;rawRoute.observeLiveCamera(c.Get(),true,7807,false,nullptr,true);
+    if(rawRoute.wantsLiveCameraComparison()||rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),7808))return 229;
+    c->ClearState();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+    rawRoute.depth(c.Get(),P::depthShader,7808,8,5,1);
+    if(rawRoute.liveStage()||rawCheck.capture)return 230;
+    rawRoute.boundary();c->ClearState();
+    c->RSSetViewports(1,&cameraViewport);c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());c->VSSetConstantBuffers(0,1,&rawCameraPtr);
+    cameraFault=0;rawRoute.observeLiveCamera(c.Get(),true,7810,false,nullptr,true);
+    if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),7811))return 231;
+    cameraFault=6;rawRoute.observeLiveCamera(c.Get(),true,7811,false,nullptr,true);
+    if(rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),7812))return 232;
+    rawRoute.boundary();cameraFault=0;mirrorFresh=false;c->ClearState();
     auto rawEarly=[&](UINT64 base,ID3D11Resource* opaqueWrite=nullptr,ID3D11BlendState* blend=nullptr){
         c->ClearState();
         D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);

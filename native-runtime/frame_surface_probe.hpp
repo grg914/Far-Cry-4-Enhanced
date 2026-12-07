@@ -26,7 +26,8 @@ class FrameSurfaceProbe {
     Microsoft::WRL::ComPtr<ID3D11Buffer> liveCameraStaging_;
     Identity liveCameraDepth_;
     UINT liveCameraBytes_{},liveCameraFirst_{},liveCameraInspections_{};
-    UINT64 liveCameraOrdinal_{};bool liveCameraAllocationAttempted_{};
+    UINT64 liveCameraOrdinal_{},liveCameraComparedEpoch_{};
+    bool liveCameraAllocationAttempted_{},liveCameraConflict_{};
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> liveDepthView_;
     bool livePending_{},liveAttempted_{},liveIncoming_{},livePublishedAwaiting_{},liveEvaluated_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
@@ -126,12 +127,16 @@ public:
     bool nativeMatrixAt(UINT64 ordinal)const noexcept{return nativeSplit_&&ordinal&&route_[1]==ordinal;}
     std::string matrixJson() const;
     HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr) noexcept;
-    bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
-    void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal,bool viewportZeroVerified=false,ID3D11GeometryShader* expectedGeometry=nullptr) noexcept;
+    bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraConflict_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
+    // Opt-in CPU comparison used only by the private viewport route.
+    bool wantsLiveCameraComparison()const noexcept {
+        return liveCamera_&&liveUploadRead_&&!step_&&!liveAttempted_&&!liveCameraConflict_;
+    }
+    void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal,bool viewportZeroVerified=false,ID3D11GeometryShader* expectedGeometry=nullptr,bool compare=false) noexcept;
     // The candidate returned by nativeDepthCandidate already owns the
     // canonical IUnknown of the validated source. Do not query CS state again.
     bool matchesLiveCameraDepthIdentity(IUnknown* id,UINT64 before) const noexcept {
-        return liveEnabled()&&id&&liveCameraOrdinal_&&liveCameraOrdinal_<before&&id==liveCameraDepth_.Get();
+        return liveEnabled()&&!liveCameraConflict_&&id&&liveCameraOrdinal_&&liveCameraOrdinal_<before&&id==liveCameraDepth_.Get();
     }
     bool matchesLiveCameraDepth(ID3D11Resource* r,UINT64 before) const noexcept {
         Identity id;

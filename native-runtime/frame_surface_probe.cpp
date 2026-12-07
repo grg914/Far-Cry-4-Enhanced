@@ -84,8 +84,13 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
     context_=c;width_=w;height_=h;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;liveUploadRead_=uploadRead;liveMotionRead_=motionRead;state_=1;
     return S_OK;
 }
-void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal,bool viewportZeroVerified,ID3D11GeometryShader* expectedGeometry) noexcept {
-    if(!wantsLiveCamera()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!ordinal)return;
+void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal,bool viewportZeroVerified,ID3D11GeometryShader* expectedGeometry,bool compare) noexcept {
+    if(GetCurrentThreadId()!=owner_||c!=context_.Get()||!ordinal||
+       !(compare?wantsLiveCameraComparison():wantsLiveCamera()))return;
+    if(liveCameraInspections_>=16384){
+        // Do not certify a partially inspected comparison window.
+        liveCameraConflict_=true;return;
+    }
     ++liveCameraInspections_;
     if(!exactShader||!unpredicated())return;
     // A CPU camera witness from the selected depth must not come from
@@ -140,8 +145,17 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     if(liveUploadRead_){
         if(first||range<60||bd.ByteWidth!=960)return;
         std::array<float,240> words{};UINT64 epoch{};
-        if(liveUploadRead_(c,cb.Get(),words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch||
-           !nativeCameraWordsCandidate(words.data(),width_,height_))return;
+        if(liveCameraOrdinal_&&source.identity.Get()!=liveCameraDepth_.Get())return;
+        if(liveUploadRead_(c,cb.Get(),words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch)return;
+        if(liveCameraOrdinal_&&epoch==liveCameraComparedEpoch_)return;
+        if(!nativeCameraWordsCandidate(words.data(),width_,height_))return;
+        if(liveCameraOrdinal_){
+            if(!nativeCameraShiftsAgree(liveCameraWords_.data(),words.data(),width_,height_))
+                liveCameraConflict_=true;
+            liveCameraComparedEpoch_=epoch;
+            return;
+        }
+        liveCameraComparedEpoch_=epoch;
         std::memcpy(liveCameraWords_.data(),words.data(),sizeof(liveCameraWords_));
         liveCameraDepth_=source.identity;liveCameraFirst_=0;liveCameraOrdinal_=ordinal;
         return;
@@ -185,7 +199,7 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
     // Host still validates constants, viewports, shaders, output state,
     // exposure, color encoding and SDK success. Never infer them here.
     if(liveCamera_){
-        if(!liveCameraOrdinal_||liveCameraOrdinal_>=route_[0]||liveCameraDepth_.Get()!=depthIn_.identity.Get()){reject();return false;}
+        if(liveCameraConflict_||!liveCameraOrdinal_||liveCameraOrdinal_>=route_[0]||liveCameraDepth_.Get()!=depthIn_.identity.Get()){reject();return false;}
         if(liveUploadRead_){
             if(liveCamera_(live_.user,interval_,liveCameraWords_.data())!=S_OK){reject();return false;}
         }else{
@@ -402,7 +416,7 @@ std::string FrameSurfaceProbe::matrixJson() const {
 void FrameSurfaceProbe::boundary() noexcept {
     clearRoute();
     if(nativeSplit_||liveEnabled()){++interval_;geometryIntervalAttempts_=0;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
-    if(liveEnabled()){attempts_=0;liveAttempted_=false;liveEvaluated_=false;liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraInspections_=0;liveCameraFirst_=0;}
+    if(liveEnabled()){attempts_=0;liveAttempted_=false;liveEvaluated_=false;liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraInspections_=0;liveCameraFirst_=0;liveCameraComparedEpoch_=0;liveCameraConflict_=false;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
     if(livePending_){livePending_=false;live_.cancel(live_.user);}
@@ -440,12 +454,13 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     auto in=srv(true,0,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
     ComPtr<ID3D11UnorderedAccessView> u;c->CSGetUnorderedAccessViews(0,1,u.GetAddressOf());
     if(!u||!in.identity){reject();return;}
+    if(liveCamera_&&liveCameraConflict_){reject();return;}
     if(liveCamera_&&(!liveCameraOrdinal_||liveCameraOrdinal_>=ordinal||liveCameraDepth_.Get()!=in.identity.Get())){
         // A full-size camera candidate may belong to another depth pass.
         // Forget it only after an exact depth-shader dispatch fails the join.
         // A later geometry draw can supply a fresh snapshot in this interval;
         // retain both the inspection and depth-attempt budgets.
-        liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraFirst_=0;
+        liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraFirst_=0;liveCameraComparedEpoch_=0;
         reject();return;
     }
     D3D11_UNORDERED_ACCESS_VIEW_DESC d{};u->GetDesc(&d);

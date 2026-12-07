@@ -1416,19 +1416,20 @@ bool sharedCameraCandidate(ID3D11DeviceContext* c) noexcept {
     std::array<char,65> gsSha{};auto source=geometryCameraRegistry.boundSource(c,gsSha);
     return source&&geometryStageLinks.matches(c);
 }
-void observeSharedCamera(ID3D11DeviceContext* c) noexcept {
-    if(!liveDlaaRoute.wantsLiveCamera())return;
+void observeSharedCamera(ID3D11DeviceContext* c,bool compare=false) noexcept {
+    auto wants=[&]() noexcept {return compare?liveDlaaRoute.wantsLiveCameraComparison():liveDlaaRoute.wantsLiveCamera();};
+    if(!wants())return;
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     char sha[65]{};
     if(cameraCapture.geometryCandidateForShader(vs.Get(),sha)){
         const auto reflected=blitVertices.lookup(vs.Get());
         liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,
-            reflected.viewportIndex==fc4native::ViewportIndexOutput::absent);
+            reflected.viewportIndex==fc4native::ViewportIndexOutput::absent,nullptr,compare);
     }
-    if(liveDlaaRoute.wantsLiveCamera()){
+    if(wants()){
         std::array<char,65> gsSha{};ComPtr<ID3D11GeometryShader> gs;
         auto source=geometryCameraRegistry.boundSource(c,gsSha,&gs);
-        if(source&&gs&&geometryStageLinks.matches(c))liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,true,gs.Get());
+        if(source&&gs&&geometryStageLinks.matches(c))liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,true,gs.Get(),compare);
     }
 }
 template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthStencilView* depth,FC4DrawKind kind,UINT elements,UINT instances,Draw& original) noexcept {
@@ -1447,7 +1448,7 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     // The camera observer retains its exact shader/range/viewport/depth
     // and fresh CPU upload checks. Armed draws retain the old ordering.
     const bool nativePreflight=publicationActivationSink&&!geometryWarmup.armed();
-    if(nativePreflight&&!geometryFrame.ready()&&elements&&instances)observeSharedCamera(c);
+    if(nativePreflight&&!geometryFrame.ready()&&elements&&instances)observeSharedCamera(c,true);
     auto pass=fc4native::viewportPassState(c,depth,geometryWidth,geometryHeight,pixelColorSlots);
     if(pass.role==fc4native::ViewportPassRole::nativeOverlay){trialHit(TS::non_camera_exempt);return false;}
     if(pass.role!=fc4native::ViewportPassRole::scene){
@@ -1473,7 +1474,7 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
         }
     }
     else if(!geometryFrame.canAttempt(depth)||!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))return miss();
-    if(!nativePreflight&&!late&&elements&&instances)observeSharedCamera(c);
+    if(!nativePreflight&&!late&&elements&&instances)observeSharedCamera(c,true);
     FC4NativeGeometryDraw info{};info.context=c;info.depth=depth;info.width=geometryWidth;info.height=geometryHeight;
     info.interval=geometryInterval;info.ordinal=commandOrdinal;info.kind=kind;info.elements=elements;info.instances=instances;
     info.fixedJitter=TRUE;info.jitter[0]=geometryFrame.jitter()[0];info.jitter[1]=geometryFrame.jitter()[1];
