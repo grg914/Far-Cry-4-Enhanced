@@ -549,6 +549,30 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
     const auto* multiRow=reinterpret_cast<const float*>(static_cast<const unsigned char*>(multiMap.pData)+4*multiMap.RowPitch);
     assert(multiRow[32*4+3]==0.f&&multiRow[33*4+3]==1.f&&std::abs(multiRow[33*4]-.25f)<.0001f);
     c->Unmap(read.Get(),0);c->PSSetShader(materialPS.Get(),nullptr,0);
+    // Z/W-only screen position is compatible with homogeneous XY shift.
+    // The fixture has constant clip Z/W, so compare actual native and
+    // shifted interior depth/reciprocal-W plus the changed edge coverage.
+    constexpr char zwMaterial[]="float4 main(float a:TEXCOORD0,float4 p:SV_Position):SV_Target{return float4(a,p.z,p.w,1);}";
+    ComPtr<ID3DBlob> zwCode;ComPtr<ID3D11PixelShader> zwPS;
+    assert(SUCCEEDED(D3DCompile(zwMaterial,sizeof(zwMaterial)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,zwCode.GetAddressOf(),nullptr)));
+    assert(fc4native::reflectProjectionMaterialPixel(zwCode->GetBufferPointer(),zwCode->GetBufferSize()));
+    assert(SUCCEEDED(d->CreatePixelShader(zwCode->GetBufferPointer(),zwCode->GetBufferSize(),nullptr,zwPS.GetAddressOf())));
+    assert(materialLinks.addPixel(zwPS.Get(),zwCode->GetBufferPointer(),zwCode->GetBufferSize()));
+    assert(materialLinks.matchesProjectionMaterial(materialVS.Get(),zwPS.Get()));
+    c->PSSetShader(zwPS.Get(),nullptr,0);
+    auto zwPixels=[&](bool shifted){
+        c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE m{};
+        assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)));
+        const auto* row=reinterpret_cast<const float*>(static_cast<const unsigned char*>(m.pData)+4*m.RowPitch);
+        assert(row[32*4+3]==(shifted?0.f:1.f)&&row[33*4+3]==1.f);
+        const std::array<float,3> v{row[33*4],row[33*4+1],row[33*4+2]};c->Unmap(read.Get(),0);return v;
+    };
+    clear();c->Draw(3,0);const auto nativeZw=zwPixels(false);
+    clear();assert(linked.drawFromUpload(c,reader,cb.Get(),materialVS.Get(),zwPS.Get(),dsv.Get(),w,h,{.375f,0},true,
+        draw,c,true,false,false,true,nullptr,0,true,nullptr,false,1u)==S_OK);
+    const auto shiftedZw=zwPixels(true);
+    for(unsigned k=0;k<3;++k)assert(std::abs(nativeZw[k]-shiftedZw[k])<.0001f);
+    c->PSSetShader(materialPS.Get(),nullptr,0);
     // A target-zero shader cannot certify a draw to an alternate slot.
     ID3D11RenderTargetView* wrongColorSlot[2]{nullptr,out};
     c->OMSetRenderTargets(2,wrongColorSlot,dsv.Get());

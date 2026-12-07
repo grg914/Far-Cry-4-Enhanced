@@ -521,8 +521,8 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // All other ambiguous states retain the original empty refusal.
     return result.nativeInputReadOnly?result:ViewportPassState{};
 }
-// Immutable shader metadata: ordinary interpolants and scalar
-// rasterizer-facing orientation only, floating-point MRT outputs including RT0
+// Immutable shader metadata: ordinary interpolants, scalar front-face
+// orientation and Z/W-only raster position, float MRT outputs including RT0
 // and no b0, dynamic linkage or UAV access.
 // Do not infer this from an absent motion attachment or a shader name.
 inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size) noexcept {
@@ -543,15 +543,24 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size) noexce
         const unsigned bit=1u<<p.SemanticIndex;if(slots&bit)return false;slots|=bit;
     }
     if(!(slots&1u))return false;
-    bool facingSeen=false;
+    bool facingSeen=false,positionSeen=false;
     for(UINT i=0;i<d.InputParameters;++i){
         if(FAILED(ref->GetInputParameterDesc(i,&p))||!p.SemanticName||!p.Mask||(p.Mask&~15u)||p.Stream||p.Register>=32)return false;
         if(p.SystemValueType==D3D_NAME_IS_FRONT_FACE){
             // Homogeneous XY translation preserves primitive orientation;
-            // do not generalize this to screen position or sample index.
+            // do not generalize this to screen XY or sample index.
             if(facingSeen||p.SemanticIndex||p.ComponentType!=D3D_REGISTER_COMPONENT_UINT32||
                (p.Mask&(p.Mask-1))||_stricmp(p.SemanticName,"SV_IsFrontFace"))return false;
             facingSeen=true;continue;
+        }
+        if(p.SystemValueType==D3D_NAME_POSITION){
+            // The patch translates clip XY by W; at the corresponding
+            // surface point Z/W and reciprocal W do not change. Do not
+            // admit screen XY consumers or relax the stage linkage proof.
+            if(positionSeen||p.SemanticIndex||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||
+               _stricmp(p.SemanticName,"SV_Position")||!p.ReadWriteMask||
+               (p.ReadWriteMask&~p.Mask)||(p.ReadWriteMask&~0xcu))return false;
+            positionSeen=true;continue;
         }
         if(p.SystemValueType!=D3D_NAME_UNDEFINED)return false;
         const char* n=p.SemanticName;

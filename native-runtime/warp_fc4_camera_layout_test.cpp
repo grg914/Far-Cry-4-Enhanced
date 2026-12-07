@@ -710,8 +710,8 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
     if(links.matches(c.Get()))return 201;
     c->GSSetShader(registeredGs.Get(),nullptr,0);
     // A rasterizer-generated front-face input has no GS output register.
-    // Other user varyings still require exact linkage; SV_Position is
-    // still ineligible for the ordinary projection-material policy.
+    // Other user varyings still require exact linkage; screen XY reads
+    // remain ineligible for the ordinary projection-material policy.
     {
         const std::string facing="float4 main(bool f:SV_IsFrontFace):SV_Target{return f?float4(1,0,0,1):float4(0,1,0,1);}";
         const std::string badFacing="float4 main(float4 v:TEXCOORD0,bool f:SV_IsFrontFace):SV_Target{return f?v:-v;}";
@@ -737,6 +737,13 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
                 fc4native::reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize())==expected&&
                 fc4native::reflectPixelColorSlots(blob->GetBufferPointer(),blob->GetBufferSize())==mask;
         };
+        if(!checkMaterial("float4 main(float4 p:SV_Position):SV_Target{return float4(p.z,p.w,0,1);}",true,1u)||
+           !checkMaterial("float4 main(float4 p:SV_Position):SV_Target{return p.zzzz;}",true,1u)||
+           !checkMaterial("float4 main(float4 p:SV_Position):SV_Target{return p.wwww;}",true,1u)||
+           !checkMaterial("float4 main(float4 p:SV_Position):SV_Target{return p.xxxx;}",false,1u)||
+           !checkMaterial("float4 main(float4 p:SV_Position):SV_Target{return p.yyyy;}",false,1u)||
+           !checkMaterial("float4 main(float4 p:SV_Position,float a:TEXCOORD0):SV_Target{return a>0?p.zzzz:p.xxxx;}",false,1u)||
+           !checkMaterial("cbuffer C:register(b0){float4 k;};float4 main(float4 p:SV_Position):SV_Target{return p.zzzz+k;}",false,1u))return 606;
         if(!checkMaterial("struct O{float4 a:SV_Target0;float4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",true,5u)||
            !checkMaterial("float4 main():SV_Target2{return 1;}",false,4u)||
            !checkMaterial("struct O{float4 a:SV_Target0;uint4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",false,5u)||
