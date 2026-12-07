@@ -9,7 +9,7 @@
 #include <atomic>
 namespace {
 using namespace fc4;
-fc4native::StartupTrace hostTrace;
+fc4native::StartupTrace hostTrace,adapterTrace;
 struct Host {
     NgxFrameSession ngx;
     NativeDlaaSession session;
@@ -138,6 +138,17 @@ struct Host {
         if(hr==S_OK&&h.pendingMotionTarget)h.motionTarget=h.pendingMotionTarget;
         if(h.trialAssumptions&&info)h.projectionPhase.submitted(*info,hr);
         if(h.trialAssumptions&&FAILED(hr))hostTrace.event(L".ngx-host.log",8,"jitter_adapter_failed",hr);
+        // Two bounded examples: first hard adapter failure and first
+        // policy refusal. Preserve the exact identity/class and subguard;
+        // neither changes native fallback or projection coverage.
+        if(h.trialAssumptions&&info&&hr!=S_OK){
+            const char* reason=h.binding.refusal?h.binding.refusal:h.jitter.lastRefusal();
+            char label[208]{};
+            std::snprintf(label,sizeof(label),"j_%s_c%u_p%u_vs_%.64s_ps_%.64s",
+                reason?reason:"other_hresult",info->vertexClass,unsigned(info->preflightOnly==TRUE),
+                info->vertexSha256,info->pixelSha256);
+            adapterTrace.event(L".ngx-jitter.log",FAILED(hr)?0u:1u,label,hr);
+        }
         h.pendingMotionTarget.Reset();return hr;
     }
     static HRESULT WINAPI beginFrame(void* p,UINT64 i,UINT w,UINT h,float* j) noexcept {

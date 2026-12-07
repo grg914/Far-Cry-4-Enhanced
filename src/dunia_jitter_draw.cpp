@@ -37,22 +37,22 @@ HRESULT DuniaJitterDraw::prepare(ID3D11Buffer* source,const float* words,UINT by
 HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,UINT bytes,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,
     UINT w,UINT h,UINT64 epoch,sl::float2 jitter,bool verified,bool validateOnly) noexcept {
-    if(!context_||owner_!=GetCurrentThreadId())return E_INVALIDARG;
+    if(!context_||owner_!=GetCurrentThreadId())return reject("prepare_owner");
     invalidate();
     if(!verified||!source||!words||!vs||!depth||bytes!=bytes_||!epoch||
-       source==scratch_.Get()||source==pixelScratch_.Get())return E_INVALIDARG;
+       source==scratch_.Get()||source==pixelScratch_.Get())return reject("prepare_contract");
     D3D11_BUFFER_DESC bd{};source->GetDesc(&bd);
     ComPtr<ID3D11Device> sourceDevice,device;source->GetDevice(sourceDevice.GetAddressOf());context_->GetDevice(device.GetAddressOf());
-    if(sourceDevice.Get()!=device.Get()||bd.ByteWidth!=bytes_||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||bd.MiscFlags)return E_INVALIDARG;
+    if(sourceDevice.Get()!=device.Get()||bd.ByteWidth!=bytes_||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||bd.MiscFlags)return reject("source_descriptor");
     D3D11_DEPTH_STENCIL_VIEW_DESC dd{};depth->GetDesc(&dd);
     ComPtr<ID3D11Resource> r;depth->GetResource(r.GetAddressOf());ComPtr<ID3D11Texture2D> tex;
     if(dd.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||dd.Texture2D.MipSlice||
-       dd.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||!r||FAILED(r.As(&tex)))return E_INVALIDARG;
+       dd.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||!r||FAILED(r.As(&tex)))return reject("depth_view");
     D3D11_TEXTURE2D_DESC td{};tex->GetDesc(&td);
-    if(td.Width!=w||td.Height!=h||td.MipLevels!=1||td.ArraySize!=1||td.SampleDesc.Count!=1||td.SampleDesc.Quality)return E_INVALIDARG;
+    if(td.Width!=w||td.Height!=h||td.MipLevels!=1||td.ArraySize!=1||td.SampleDesc.Count!=1||td.SampleDesc.Quality)return reject("depth_extent");
     std::array<float,232> original{},patched{};
     std::memcpy(original.data(),words,sizeof(original));
-    if(!prepareDuniaRasterJitter(original,w,h,jitter,patched))return E_INVALIDARG;
+    if(!prepareDuniaRasterJitter(original,w,h,jitter,patched))return reject("projection_math");
     if(!validateOnly){
         D3D11_MAPPED_SUBRESOURCE mapped{};
         const auto hr=context_->Map(scratch_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped);
@@ -69,7 +69,7 @@ HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* 
     return drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,validateOnly,nullptr);
 }
 HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly,ID3D11Buffer* equivalentPixelSource,ID3D11GeometryShader* expectedGeometry,ID3D11Buffer* pixelReplacement,bool materialPixel,const DomainProof* domainProof,bool coverageOutputProof,UINT materialSlots,bool materialCameraB0,bool materialCompensatedXY) noexcept {
-    if(!ready_||owner_!=GetCurrentThreadId()||epoch!=epoch_||!submit)return E_INVALIDARG;
+    if(!ready_||owner_!=GetCurrentThreadId()||epoch!=epoch_||!submit)return reject("draw_epoch");
     auto* c=context_.Get();
     ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
@@ -78,7 +78,7 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
     ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
     ComPtr<ID3D11Predicate> pred;BOOL predValue{};c->GetPredication(pred.GetAddressOf(),&predValue);
     if(vs.Get()!=vertex_.Get()||ps.Get()!=pixel_.Get()||depth.Get()!=depth_.Get()||
-       gs.Get()!=expectedGeometry||pred)return E_INVALIDARG;
+       gs.Get()!=expectedGeometry||pred)return reject("draw_identity");
     if(domainProof){
         // Exact caller-proven HS/DS identities. For a final GS, they
         // are untouched upstream stages, not the camera substitution target.
@@ -92,27 +92,27 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
            hs.Get()!=domainProof->hull||ds.Get()!=domainProof->domain||
            topology!=domainProof->topology||
            topology<D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST||
-           topology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return E_INVALIDARG;
-    }else if(hs||ds)return E_INVALIDARG;
-    if(expectedGeometry&&!viewportZeroVerified)return E_INVALIDARG;
+           topology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return reject("draw_tessellation");
+    }else if(hs||ds)return reject("draw_unexpected_tess");
+    if(expectedGeometry&&!viewportZeroVerified)return reject("draw_gs_viewport");
     // Apply the same no-stream-output guard to both VS and GS consumers,
     // regardless of the cached upload generation or preflight phase.
-    if(!fc4native::noRasterStreamOutput(c))return E_INVALIDARG;
-    if(coverageOutputProof&&(!depthOnlyVerified||!ps||materialPixel))return E_INVALIDARG;
+    if(!fc4native::noRasterStreamOutput(c))return reject("draw_stream_output");
+    if(coverageOutputProof&&(!depthOnlyVerified||!ps||materialPixel))return reject("draw_coverage_proof");
     if(depthOnlyVerified){
-        if(!viewportZeroVerified||!fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get(),coverageOutputProof))return E_INVALIDARG;
-    }else if(!ps)return E_INVALIDARG;
-    if(!materialPixel&&(materialSlots||materialCameraB0||materialCompensatedXY))return E_INVALIDARG;
+        if(!viewportZeroVerified||!fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get(),coverageOutputProof))return reject("draw_depth_raster");
+    }else if(!ps)return reject("draw_missing_ps");
+    if(!materialPixel&&(materialSlots||materialCameraB0||materialCompensatedXY))return reject("draw_material_flags");
     if(materialCompensatedXY&&(!materialCameraB0||
-       (pixelReplacement&&(!equivalentPixelSource||pixelReplacement!=pixelScratch_.Get()))))return E_INVALIDARG;
-    if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,equivalentPixelSource?equivalentPixelSource:source_.Get(),materialCompensatedXY))return E_INVALIDARG;
+       (pixelReplacement&&(!equivalentPixelSource||pixelReplacement!=pixelScratch_.Get()))))return reject("draw_pixel_replacement");
+    if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,equivalentPixelSource?equivalentPixelSource:source_.Get(),materialCompensatedXY))return reject("draw_material_camera");
     if(materialPixel&&(!viewportZeroVerified||depthOnlyVerified||
-       !fc4native::projectionMaterialColorCandidate(c,depth.Get(),width_,height_,ps.Get(),materialSlots)))return E_INVALIDARG;
+       !fc4native::projectionMaterialColorCandidate(c,depth.Get(),width_,height_,ps.Get(),materialSlots)))return reject("draw_material_raster");
     const bool patchPixel=!depthOnlyVerified&&(!materialPixel||materialCompensatedXY);
     UINT n=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     c->RSGetViewports(&n,vp);
-    if(!n||n>D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE)return E_INVALIDARG;
+    if(!n||n>D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE)return reject("draw_viewport_count");
     // The independently checked last raster stage has no viewport-index
     // output. Proof is per draw, never cached by upload.
     for(UINT i=0;i<(viewportZeroVerified?1u:n);++i){
@@ -121,7 +121,7 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
         const bool empty=fc4native::emptyRasterViewport(v);
         // Main viewport must be full; remaining slots must have identical
         // geometry or be unused. Do not touch mixed shadow/atlas extents.
-        if(!full&&(!i||!empty))return E_INVALIDARG;
+        if(!full&&(!i||!empty))return reject("draw_viewport_extent");
     }
     ComPtr<ID3D11Buffer> vb,pb;UINT vf{},vc{},pf{},pc{};
     if(domainProof&&!domainProof->finalGeometry)c->DSGetConstantBuffers1(0,1,vb.GetAddressOf(),&vf,&vc);
@@ -129,7 +129,7 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
     else c->VSGetConstantBuffers1(0,1,vb.GetAddressOf(),&vf,&vc);
     if(patchPixel)c->PSGetConstantBuffers1(0,1,pb.GetAddressOf(),&pf,&pc);
     auto* expectedPixel=equivalentPixelSource?equivalentPixelSource:source_.Get();
-    if(vb.Get()!=source_.Get()||vf||vc<bytes_/16||(patchPixel&&(pb.Get()!=expectedPixel||pf||pc<bytes_/16)))return E_INVALIDARG;
+    if(vb.Get()!=source_.Get()||vf||vc<bytes_/16||(patchPixel&&(pb.Get()!=expectedPixel||pf||pc<bytes_/16)))return reject("draw_cb_range");
     if(validateOnly)return S_OK;
     auto* scratch=scratch_.Get();
     if(domainProof&&!domainProof->finalGeometry)c->DSSetConstantBuffers(0,1,&scratch);
@@ -147,28 +147,29 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
 HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,ID3D11Buffer* source,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,UINT w,UINT h,
     sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly,bool allowEquivalentPixelSource,ID3D11GeometryShader* verifiedGeometry,UINT64 frameInterval,bool materialPixel,const DomainProof* domainProof,bool coverageOutputProof,UINT materialSlots,bool materialCameraB0,bool materialCompensatedXY) noexcept {
+    refusal_=nullptr;
     if(!context_||owner_!=GetCurrentThreadId()||!c||!read||!source||!vs||!depth||
        (!ps&&!depthOnlyVerified)||((depthOnlyVerified||verifiedGeometry)&&!viewportZeroVerified)||
-       !verified||bytes_!=960||!submit||(materialPixel&&(!allowEquivalentPixelSource||!viewportZeroVerified||depthOnlyVerified)))return E_INVALIDARG;
-    if(coverageOutputProof&&(!allowEquivalentPixelSource||!depthOnlyVerified||!ps||materialPixel))return E_INVALIDARG;
-    if(materialPixel?(!materialSlots||(materialSlots&~0xffu)):(materialSlots!=0||materialCameraB0||materialCompensatedXY))return E_INVALIDARG;
-    if(materialCompensatedXY&&!materialCameraB0)return E_INVALIDARG;
-    if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,source,materialCompensatedXY,true))return E_INVALIDARG;
+       !verified||bytes_!=960||!submit||(materialPixel&&(!allowEquivalentPixelSource||!viewportZeroVerified||depthOnlyVerified)))return reject("upload_contract");
+    if(coverageOutputProof&&(!allowEquivalentPixelSource||!depthOnlyVerified||!ps||materialPixel))return reject("upload_coverage");
+    if(materialPixel?(!materialSlots||(materialSlots&~0xffu)):(materialSlots!=0||materialCameraB0||materialCompensatedXY))return reject("upload_material_slots");
+    if(materialCompensatedXY&&!materialCameraB0)return reject("upload_material_xy");
+    if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,source,materialCompensatedXY,true))return reject("upload_material_camera");
     if(domainProof&&(!domainProof->hull||!domainProof->domain||
        domainProof->finalGeometry!=bool(verifiedGeometry)||!viewportZeroVerified||
        
        (domainProof->motion?(!ps||depthOnlyVerified||materialPixel||!allowEquivalentPixelSource):
         materialPixel?(!ps||depthOnlyVerified):(bool(ps)!=domainProof->coveragePixel||!depthOnlyVerified))||
-       (domainProof->coveragePixel&&(domainProof->motion||materialPixel||!depthOnlyVerified||!allowEquivalentPixelSource))))return E_INVALIDARG;
+       (domainProof->coveragePixel&&(domainProof->motion||materialPixel||!depthOnlyVerified||!allowEquivalentPixelSource))))return reject("upload_tessellation");
     ComPtr<IUnknown> actual,expected;
     if(FAILED(c->QueryInterface(IID_PPV_ARGS(actual.GetAddressOf())))||
-       FAILED(context_.As(&expected))||actual.Get()!=expected.Get())return E_INVALIDARG;
+       FAILED(context_.As(&expected))||actual.Get()!=expected.Get())return reject("upload_context");
     std::array<float,240> words{};UINT64 epoch{};
-    if(read(c,source,words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch){invalidate();return E_INVALIDARG;}
+    if(read(c,source,words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch){invalidate();return reject("upload_freshness");}
     std::array<float,232> original{};
     if(frameInterval){
         std::memcpy(original.data(),words.data(),sizeof(original));
-        if(!witness_.compatible(frameInterval,original))return E_INVALIDARG;
+        if(!witness_.compatible(frameInterval,original))return reject("frame_camera_witness");
     }
     ComPtr<ID3D11Buffer> equivalentPixel;
     std::array<float,240> pixelWords{};UINT64 pixelEpoch{};
@@ -179,17 +180,17 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     if(materialCameraB0||(!depthOnlyVerified&&!materialPixel&&allowEquivalentPixelSource)){
         ComPtr<ID3D11Buffer> boundPixel;UINT first{},range{};
         context_->PSGetConstantBuffers1(0,1,boundPixel.GetAddressOf(),&first,&range);
-        if(!boundPixel||first||range<(patchPixel?bytes_/16:58u))return E_INVALIDARG;
+        if(!boundPixel||first||range<(patchPixel?bytes_/16:58u))return reject("pixel_cb_range");
         if(boundPixel.Get()!=source){
             D3D11_BUFFER_DESC bd{};boundPixel->GetDesc(&bd);
             ComPtr<ID3D11Device> pd,cd;boundPixel->GetDevice(pd.GetAddressOf());context_->GetDevice(cd.GetAddressOf());
             // Both full Map/Unmap and full UpdateSubresource uploads
             // use the same mirror contract. Neither descriptor proves freshness.
             if(!allowEquivalentPixelSource||pd.Get()!=cd.Get()||boundPixel.Get()==scratch_.Get()||boundPixel.Get()==pixelScratch_.Get()||
-               !fc4native::nativeUploadDescriptor(bd,bytes_,true))return E_INVALIDARG;
+               !fc4native::nativeUploadDescriptor(bd,bytes_,true))return reject("pixel_descriptor");
             // Revalidate both uploads on every draw. Equal full allocations
             // can share the scratch; different material/tail bytes cannot.
-            if(read(c,boundPixel.Get(),pixelWords.data(),UINT(pixelWords.size()),&pixelEpoch)!=S_OK||!pixelEpoch)return E_INVALIDARG;
+            if(read(c,boundPixel.Get(),pixelWords.data(),UINT(pixelWords.size()),&pixelEpoch)!=S_OK||!pixelEpoch)return reject("pixel_freshness");
             splitPixel=std::memcmp(words.data(),pixelWords.data(),sizeof(words))!=0;
             if(splitPixel){
                 std::array<float,232> vertexOriginal{},pixelOriginal{};
@@ -200,7 +201,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
                 DuniaProjectionWitness sameCamera;
                 sameCamera.record(1,vertexOriginal);
                 if(!sameCamera.matches(1,pixelOriginal)||
-                   (patchPixel&&!prepareDuniaRasterJitter(pixelOriginal,w,h,jitter,pixelPatched)))return E_INVALIDARG;
+                   (patchPixel&&!prepareDuniaRasterJitter(pixelOriginal,w,h,jitter,pixelPatched)))return reject("pixel_camera_match");
                 // Invariant materials keep the original native PS bytes.
                 // Compensated materials use the separate scratch only when
                 // necessary, preserving every unpatched word.
@@ -220,7 +221,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     if(epoch==epoch_){
         // A reused generation cannot silently change its raster contract.
         if(!ready_||source_.Get()!=source||depth_.Get()!=depth||width_!=w||height_!=h||
-           jitter_.x!=jitter.x||jitter_.y!=jitter.y)return E_INVALIDARG;
+           jitter_.x!=jitter.x||jitter_.y!=jitter.y)return reject("upload_epoch_reuse");
         // Freshness is checked above for this exact source on every call.
         // Upload serials order writes, not the subsequent draw order.
         vertex_=vs;pixel_=ps;
@@ -253,8 +254,10 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
 HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDraw* info,
     FC4NativeGeometrySubmit submit,void* submitUser) noexcept {
     auto* binding=static_cast<DuniaNativeJitterBinding*>(u);
+    if(binding)binding->refusal=nullptr;
+    auto reject=[&](const char* reason) noexcept {if(binding)binding->refusal=reason;return E_INVALIDARG;};
     if(!binding||!binding->draw||!binding->read||!binding->policy||!info||!submit||
-       !info->interval||!info->ordinal||!info->elements||!info->instances)return E_INVALIDARG;
+       !info->interval||!info->ordinal||!info->elements||!info->instances)return reject("binding_contract");
     // The appended geometry pointer is read only for private GS classes.
     // Depth-only and motion-producing policies must never be confused.
     ID3D11GeometryShader* geometry=nullptr;
@@ -264,7 +267,7 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
     const bool tessGeometry=tessGeometryDepth||tessGeometryMaterial||tessGeometryMotion;
     if(info->vertexClass==4||info->vertexClass==5||info->vertexClass==11||tessGeometry){
         if(!binding->allowEquivalentPixelSource||!info->geometry||info->viewportZeroVerified!=TRUE||
-           ((info->vertexClass==4||tessGeometryDepth)?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE||!info->pixel))return E_INVALIDARG;
+           ((info->vertexClass==4||tessGeometryDepth)?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE||!info->pixel))return reject("binding_geometry");
         geometry=info->geometry;
     }
     // The appended DS/HS fields are read only for the private class.
@@ -284,21 +287,21 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
               (!info->pixel||info->depthOnlyVerified!=FALSE))||
            !info->projectionHull||!info->projectionDomain||
            info->projectionTopology<D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST||
-           info->projectionTopology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return E_INVALIDARG;
+           info->projectionTopology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return reject("binding_tessellation");
         domain={info->projectionHull,info->projectionDomain,info->projectionTopology,domainMotion||tessGeometryMotion,tessGeometry,
             (domainDepth||tessGeometryDepth)&&info->projectionCoveragePixel==TRUE};
     }
     // Appended proof is only read on the explicit private depth path.
     const bool privateDepth=binding->allowEquivalentPixelSource&&info->depthOnlyVerified==TRUE;
     if(privateDepth&&((info->projectionCoveragePixel!=FALSE&&info->projectionCoveragePixel!=TRUE)||
-       (info->projectionCoveragePixel&&(!info->pixel||!info->pixelSha256[0]||info->pixelSha256[64]))))return E_INVALIDARG;
+       (info->projectionCoveragePixel&&(!info->pixel||!info->pixelSha256[0]||info->pixelSha256[64]))))return reject("binding_coverage");
     const bool coverageOutputProof=privateDepth&&info->projectionCoveragePixel==TRUE;
     const bool materialPixel=info->vertexClass==7||info->vertexClass==11||domainMaterial||tessGeometryMaterial;
-    if(!materialPixel&&info->projectionMaterialCompensatedXY)return E_INVALIDARG;
-    if(materialPixel&&(!binding->allowEquivalentPixelSource||!fc4native::projectionMaterialPair(*info)))return E_INVALIDARG;
+    if(!materialPixel&&info->projectionMaterialCompensatedXY)return reject("binding_material_xy");
+    if(materialPixel&&(!binding->allowEquivalentPixelSource||!fc4native::projectionMaterialPair(*info)))return reject("binding_material_pair");
     sl::float2 offset{};
-    if(binding->policy(binding->user,info,&offset)!=S_OK)return S_FALSE;
-    if(info->fixedJitter&&(offset.x!=info->jitter[0]||offset.y!=info->jitter[1]))return E_INVALIDARG;
+    if(binding->policy(binding->user,info,&offset)!=S_OK){binding->refusal="host_policy";return S_FALSE;}
+    if(info->fixedJitter&&(offset.x!=info->jitter[0]||offset.y!=info->jitter[1]))return reject("binding_fixed_jitter");
     return binding->draw->drawFromUpload(info->context,binding->read,info->source,info->vertex,
         info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE,binding->allowEquivalentPixelSource,geometry,info->interval,materialPixel,(domainDepth||domainMaterial||domainMotion||tessGeometry)?&domain:nullptr,coverageOutputProof,materialPixel?info->projectionMaterialSlots:0u,materialPixel&&info->projectionMaterialCameraB0==TRUE,materialPixel&&info->projectionMaterialCompensatedXY==TRUE);
 }

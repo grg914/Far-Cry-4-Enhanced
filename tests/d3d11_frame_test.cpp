@@ -487,7 +487,10 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
         assert(v&&v.Get()!=q.original&&!b);q.context->Draw(3,0);q.issued=true;
     };
     linked.invalidate();clear();c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    assert(linked.drawFromUpload(c,reader,cb.Get(),cv4.Get(),cp4.Get(),dsv.Get(),w,h,{.375f,0},true,waterDraw,&waterCheck,true,true,true,true,nullptr,0,false,nullptr,false,1)==E_INVALIDARG);
+    assert(linked.lastRefusal()&&!std::strcmp(linked.lastRefusal(),"upload_material_slots")&&!waterCheck.issued);
     assert(linked.drawFromUpload(c,reader,cb.Get(),cv4.Get(),cp4.Get(),dsv.Get(),w,h,{.375f,0},true,waterDraw,&waterCheck,true,true,true,true,nullptr,0,false,nullptr,true)==S_OK&&!waterCheck.issued);
+    assert(!linked.lastRefusal());
     assert(linked.drawFromUpload(c,reader,cb.Get(),cv4.Get(),cp4.Get(),dsv.Get(),w,h,{.375f,0},true,waterDraw,&waterCheck,true,true,false,true,nullptr,0,false,nullptr,true)==S_OK&&waterCheck.issued);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
     assert(a.Get()==cb.Get()&&!b);

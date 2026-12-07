@@ -36,6 +36,8 @@ private:
     bool ready_{};
     sl::float2 jitter_{};
     DuniaProjectionWitness witness_;
+    const char* refusal_{}; // static reason, render owner only; no shader data
+    HRESULT reject(const char* reason) noexcept {refusal_=reason;return E_INVALIDARG;}
     HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
         ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool,bool validateOnly=false) noexcept;
     HRESULT drawCurrent(UINT64,void (*)(void*) noexcept,void*,bool,bool,bool,ID3D11Buffer*,ID3D11GeometryShader* expectedGeometry=nullptr,ID3D11Buffer* pixelReplacement=nullptr,bool materialPixel=false,const DomainProof* domainProof=nullptr,bool coverageOutputProof=false,UINT materialSlots=0,bool materialCameraB0=false,bool materialCompensatedXY=false) noexcept;
@@ -63,6 +65,7 @@ public:
         ID3D11GeometryShader* verifiedGeometry=nullptr,UINT64 frameInterval=0,bool materialPixel=false,const DomainProof* domainProof=nullptr,bool coverageOutputProof=false,UINT materialSlots=0,bool materialCameraB0=false,bool materialCompensatedXY=false) noexcept;
     // Nonzero interval enables the frame-wide original camera join.
     const DuniaProjectionWitness& witness() const noexcept{return witness_;}
+    const char* lastRefusal() const noexcept{return refusal_;}
     void invalidate() noexcept;
 };
 // Host-owned policy must independently certify the exact draw and its
@@ -73,6 +76,7 @@ struct DuniaNativeJitterBinding {
     void* user{};
     HRESULT (WINAPI* policy)(void*,const FC4NativeGeometryDraw*,sl::float2*) noexcept{};
     bool allowEquivalentPixelSource{}; // opt-in private host only
+    const char* refusal{}; // static binding/policy reason, reset per call
     static HRESULT WINAPI apply(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;
 };
 }

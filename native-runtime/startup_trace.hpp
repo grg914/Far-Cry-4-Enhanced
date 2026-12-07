@@ -31,7 +31,9 @@ public:
                 }
             }
             if(file_!=INVALID_HANDLE_VALUE){
-                char line[192]{};
+                // Up to two full SHA-256 identities plus event metadata.
+                // 32 events * 256 bytes <= the report's 8192-byte limit.
+                char line[256]{};
                 FILETIME created{},exited{},kernel{},user{};
                 const bool identified=withProcessIdentity&&GetProcessTimes(GetCurrentProcess(),&created,&exited,&kernel,&user);
                 const auto ticks=(static_cast<unsigned long long>(created.dwHighDateTime)<<32)|created.dwLowDateTime;
