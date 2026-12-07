@@ -116,14 +116,40 @@ inline bool stageLinkCompatible(const StageSignature& producer,const StageSignat
     return true;
 }
 // Only exact named FC4 origin/scale fields already permitted by DS
-// projection analysis. Unknown used variables and other resources fail.
+// projection analysis. Additional bounded read-only SRVs and ordinary
+// samplers remain bound natively; no other constant buffer or UAV.
+// This is a binding/dependency contract, not proof of texture contents.
 inline bool reflectUpstreamCameraOrigin(ID3D11ShaderReflection* r,const D3D11_SHADER_DESC& d) noexcept {
     constexpr char provider[]="CViewportShaderParameterProvider";
-    if(!r||d.ConstantBuffers!=1||d.BoundResources!=1||
+    if(!r||d.ConstantBuffers!=1||!d.BoundResources||d.BoundResources>145||
        D3D11_SHVER_GET_MAJOR(d.Version)!=5||D3D11_SHVER_GET_MINOR(d.Version)!=0)return false;
-    D3D11_SHADER_INPUT_BIND_DESC binding{};
-    if(FAILED(r->GetResourceBindingDesc(0,&binding))||!binding.Name||std::strcmp(binding.Name,provider)||
-       binding.Type!=D3D_SIT_CBUFFER||binding.BindPoint||binding.BindCount!=1)return false;
+    bool camera=false;
+    std::array<bool,128> srvs{};
+    std::array<bool,16> samplers{};
+    for(UINT i=0;i<d.BoundResources;++i){
+        D3D11_SHADER_INPUT_BIND_DESC binding{};
+        if(FAILED(r->GetResourceBindingDesc(i,&binding))||!binding.Name||!*binding.Name||
+           binding.BindCount!=1)return false;
+        if(binding.Type==D3D_SIT_CBUFFER){
+            if(camera||std::strcmp(binding.Name,provider)||binding.BindPoint)return false;
+            camera=true;continue;
+        }
+        if(binding.Type==D3D_SIT_SAMPLER){
+            if(binding.BindPoint>=samplers.size()||samplers[binding.BindPoint]||
+               (binding.uFlags&D3D_SIF_COMPARISON_SAMPLER))return false;
+            samplers[binding.BindPoint]=true;continue;
+        }
+        if(binding.BindPoint>=srvs.size()||srvs[binding.BindPoint])return false;
+        if(binding.Type==D3D_SIT_TEXTURE){
+            if(binding.Dimension!=D3D_SRV_DIMENSION_TEXTURE2D&&
+               binding.Dimension!=D3D_SRV_DIMENSION_TEXTURE3D)return false;
+        }else if(binding.Type==D3D_SIT_STRUCTURED||binding.Type==D3D_SIT_BYTEADDRESS){
+            if(binding.Dimension!=D3D_SRV_DIMENSION_BUFFER&&
+               binding.Dimension!=D3D_SRV_DIMENSION_BUFFEREX)return false;
+        }else return false; // unknown, tbuffer, UAV, or writable resources
+        srvs[binding.BindPoint]=true;
+    }
+    if(!camera)return false;
     auto* cb=r->GetConstantBufferByName(provider);D3D11_SHADER_BUFFER_DESC buffer{};
     if(!cb||FAILED(cb->GetDesc(&buffer))||buffer.Type!=D3D_CT_CBUFFER||buffer.Size!=928||
        !buffer.Variables||buffer.Variables>128)return false;
@@ -295,9 +321,8 @@ public:
         // Only non-projecting VS output candidates; system outputs refused.
         if(!shader||!reflect(bytes,size,D3D11_SHVER_VERTEX_SHADER,ref,d)||!d.OutputParameters||
            !readStageSignature(ref.Get(),d.OutputParameters,true,false,s))return false;
-        // Narrow upstream proof: no shader-visible resources at all.
-        // This excludes camera buffers, textures and dynamic linkage;
-        // it does not establish the semantics of CPU-supplied vertices.
+        // Resource-free and guarded camera-provider paths stay separate.
+        // Neither establishes the semantics of CPU-supplied vertices.
         s.resourceFree=!d.ConstantBuffers&&!d.BoundResources&&
             D3D11_SHVER_GET_MAJOR(d.Version)==5&&D3D11_SHVER_GET_MINOR(d.Version)==0;
         s.cameraOriginOnly=reflectUpstreamCameraOrigin(ref.Get(),d);
@@ -402,8 +427,9 @@ public:
            !upstreamDomains_.get(ds.Get(),d)||
            !geometries_.get(gs.Get(),g)||!g.triangleInput)return false;
         // GS b0 alone is substituted. Each resource-bearing upstream
-        // stage must consume only the reflected origin/scale fields
-        // from the same original allocation; VS/HS/DS remain native.
+        // stage must use only the reflected origin/scale camera fields
+        // from the same original allocation; read-only SRVs/samplers
+        // and all VS/HS/DS bindings remain native.
         if(!v.resourceFree||!h.resourceFree||!d.resourceFree){
             if(!sharedCamera||(!v.resourceFree&&!v.cameraOriginOnly)||
                (!h.resourceFree&&!h.cameraOriginOnly)||

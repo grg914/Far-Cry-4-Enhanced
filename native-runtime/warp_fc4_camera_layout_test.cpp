@@ -783,6 +783,35 @@ struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;float4 
         c->DSSetShader(originDs.Get(),nullptr,0);
         c->VSSetShader(world.Get(),nullptr,0);c->HSSetShader(registeredHs.Get(),nullptr,0);
         if(match()||!sharedGsMatch())return 419;
+        // Shader-visible read-only resources do not change the original
+        // camera range proof. Use real compiled reflection, no mock flags.
+        auto texturedDsText=originDsText;
+        const auto tail=texturedDsText.find("+_CameraPosition_DistanceScale;");
+        if(tail==std::string::npos)return 420;
+        texturedDsText.replace(tail,std::strlen("+_CameraPosition_DistanceScale;"),
+            "+_CameraPosition_DistanceScale+heightMap.SampleLevel(heightSampler,uv.xy,0)+weights[0]+asfloat(rawData.Load4(0));");
+        texturedDsText.insert(0,"Texture2D<float4> heightMap:register(t0); SamplerState heightSampler:register(s0); StructuredBuffer<float4> weights:register(t1); ByteAddressBuffer rawData:register(t2);\n");
+        auto extraCbText=originDsText;
+        extraCbText.replace(tail,std::strlen("+_CameraPosition_DistanceScale;"),"+_CameraPosition_DistanceScale+extraShift;");
+        extraCbText.insert(0,"cbuffer Extra:register(b1){float4 extraShift;};\n");
+        auto texturedProjectionText=texturedDsText;
+        const auto texTail=texturedProjectionText.find("+weights[0]");
+        if(texTail==std::string::npos)return 421;
+        texturedProjectionText.insert(texTail,"+mul(p[0].p,_ViewRotProjectionMatrix)");
+        ComPtr<ID3DBlob> texturedCode,extraCbCode,texturedProjectionCode;
+        ComPtr<ID3D11DomainShader> texturedDs,extraCbDs,texturedProjectionDs;
+        if(!createIntermediate(texturedDsText,texturedCode,texturedDs)||
+           !createIntermediate(extraCbText,extraCbCode,extraCbDs)||
+           !createIntermediate(texturedProjectionText,texturedProjectionCode,texturedProjectionDs))return 422;
+        if(!links.addUpstreamDomain(texturedDs.Get(),texturedCode->GetBufferPointer(),texturedCode->GetBufferSize())||
+           links.addUpstreamDomain(extraCbDs.Get(),extraCbCode->GetBufferPointer(),extraCbCode->GetBufferSize())||
+           links.addUpstreamDomain(texturedProjectionDs.Get(),texturedProjectionCode->GetBufferPointer(),texturedProjectionCode->GetBufferSize()))return 423;
+        c->DSSetShader(texturedDs.Get(),nullptr,0);
+        if(match()||!sharedGsMatch()||verifiedDs.Get()!=texturedDs.Get())return 424;
+        c->DSSetConstantBuffers(0,1,&defaultRaw);if(sharedGsMatch())return 425;
+        c->DSSetConstantBuffers(0,1,&gsRaw);
+        c->DSSetShader(extraCbDs.Get(),nullptr,0);if(sharedGsMatch())return 426;
+        c->DSSetShader(texturedProjectionDs.Get(),nullptr,0);if(sharedGsMatch())return 427;
         c->DSSetShader(intermediateDs.Get(),nullptr,0);
         c->DSSetConstantBuffers(0,1,&noGsBuffer);
         c->VSSetConstantBuffers(0,1,&noGsBuffer);c->HSSetConstantBuffers(0,1,&noGsBuffer);
