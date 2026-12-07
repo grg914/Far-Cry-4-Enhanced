@@ -345,6 +345,27 @@ int main(){
         auto changed=original;changed[field]+=1.f;
         assert(!witness.compatible(1,changed)&&!witness.matches(1,changed)&&witness.compatible(2,changed));
     }
+    // The inverse projection is redundant: independently valid rounding
+    // differences do not change the decoded raster/temporal camera.
+    auto redundantInverse=original;redundantInverse[88]+=1e-6f;
+    assert(redundantInverse[88]!=original[88]);
+    assert(!witness.matches(1,redundantInverse));
+    assert(witness.matchesRasterCamera(1,redundantInverse,64,36));
+    assert(witness.compatibleRasterCamera(1,redundantInverse,64,36));
+    assert(!witness.matchesRasterCamera(1,redundantInverse,65,36));
+    assert(!witness.matchesRasterCamera(2,redundantInverse,64,36));
+    auto malformedInverse=original;malformedInverse[88]+=1.f;
+    assert(!witness.matchesRasterCamera(1,malformedInverse,64,36));
+    malformedInverse=original;malformedInverse[88]=std::numeric_limits<float>::quiet_NaN();
+    assert(!witness.matchesRasterCamera(1,malformedInverse,64,36));
+    for(unsigned field:{32u,36u,104u,120u,140u,176u,192u,208u,212u}){
+        auto changed=redundantInverse;changed[field]+=1.f;
+        assert(!witness.matchesRasterCamera(1,changed,64,36));
+    }
+    std::array<float,232> redundantPatch{},referencePatch{};
+    assert(prepareDuniaRasterJitter(redundantInverse,64,36,{.25f,-.375f},redundantPatch));
+    assert(prepareDuniaRasterJitter(original,64,36,{.25f,-.375f},referencePatch));
+    for(unsigned k=0;k<232;++k)if(k<88||k>=104)assert(redundantPatch[k]==referencePatch[k]);
     auto nextCamera=original;nextCamera[36]+=1.f;
     witness.record(2,nextCamera);
     assert(!witness.compatible(1,original)&&!witness.matches(2,original)&&witness.matches(2,nextCamera));

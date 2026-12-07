@@ -169,7 +169,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     std::array<float,232> original{};
     if(frameInterval){
         std::memcpy(original.data(),words.data(),sizeof(original));
-        if(!witness_.compatible(frameInterval,original))return reject("frame_camera_witness");
+        if(!witness_.compatibleRasterCamera(frameInterval,original,w,h))return reject("frame_camera_witness");
     }
     ComPtr<ID3D11Buffer> equivalentPixel;
     std::array<float,240> pixelWords{};UINT64 pixelEpoch{};

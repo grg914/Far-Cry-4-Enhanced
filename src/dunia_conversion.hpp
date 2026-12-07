@@ -108,6 +108,15 @@ class DuniaProjectionWitness {
     std::array<float,232> original_{};
 public:
     bool matches(uint64_t,const std::array<float,232>&) const noexcept;
+    // Frame-wide raster join only: redundant inverse projection may
+    // differ if independently decoded against the exact same projection.
+    // The distinct motion PS contract still uses strict matches().
+    bool matchesRasterCamera(uint64_t,const std::array<float,232>&,
+        uint32_t width,uint32_t height) const noexcept;
+    bool compatibleRasterCamera(uint64_t i,const std::array<float,232>& a,
+        uint32_t w,uint32_t h) const noexcept {
+        return i&&(i>interval_||matchesRasterCamera(i,a,w,h));
+    }
     bool compatible(uint64_t i,const std::array<float,232>& a) const noexcept {
         return i&&(i>interval_||matches(i,a));
     }

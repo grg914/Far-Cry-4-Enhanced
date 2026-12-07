@@ -348,6 +348,25 @@ bool DuniaProjectionWitness::matches(uint64_t i,const std::array<float,232>& a) 
     };
     return equal(32,35)&&equal(36,39)&&equal(88,136)&&equal(140,156)&&equal(176,214);
 }
+bool DuniaProjectionWitness::matchesRasterCamera(uint64_t i,const std::array<float,232>& a,
+    uint32_t w,uint32_t h) const noexcept {
+    if(!i||i!=interval_||!w||!h||a[208]!=float(w)||a[209]!=float(h))return false;
+    if(matches(i,a))return true;
+    // Inverse projection (88..103) is a redundant consistency check,
+    // not an output of deriveDuniaNativeCamera or a patched field.
+    // All authoritative current/previous camera and viewport words
+    // remain exact, including native offsets. No general float tolerance.
+    auto normalized=a;
+    for(unsigned k=88;k<104;++k)normalized[k]=original_[k];
+    if(!matches(i,normalized))return false;
+    DuniaFrameEvidence evidence{};evidence.nativeResolution=true;
+    evidence.renderWidth=evidence.outputWidth=w;evidence.renderHeight=evidence.outputHeight=h;
+    CameraTransforms camera{};DuniaTemporalRaw raw{};
+    // Validate BOTH independently; a witness recorded by a controlled
+    // caller cannot confer validity on a malformed inverse matrix.
+    return deriveDuniaNativeCamera(original_,camera,evidence,raw)&&
+           deriveDuniaNativeCamera(a,camera,evidence,raw);
+}
 bool resolveNativeSceneExposure(bool linearNonPreExposedScene,const NativeSceneExposure& e,
     uint32_t frame,float& preExposure) noexcept {
     if(!frame)return false;
