@@ -637,6 +637,22 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
         assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
         clear();c->Draw(3,0);screenPixels({0,0});
     }
+    // A distinct PS allocation with fresh identical full bytes is valid.
+    // Missing mirror evidence above was refused; now publish exact bytes.
+    assert(mirror.watch(unrelatedCamera.Get()));
+    auto uploadMaterialCamera=[&](const std::array<float,240>& data){D3D11_MAPPED_SUBRESOURCE m{};
+        assert(c->Map(unrelatedCamera.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)==S_OK);
+        mirror.map(unrelatedCamera.Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);std::memcpy(m.pData,data.data(),sizeof(data));
+        mirror.beforeUnmap(unrelatedCamera.Get(),0,true);c->Unmap(unrelatedCamera.Get(),0);mirror.afterUnmap(unrelatedCamera.Get(),0,true);};
+    uploadMaterialCamera(words);c->PSSetConstantBuffers(0,1,&unrelatedRaw);
+    screenCheck.issued=false;assert(screenApply({.375f,.25f},true)==S_OK&&!screenCheck.issued);
+    clear();assert(screenApply({.375f,.25f},false)==S_OK&&screenCheck.issued);screenPixels({.375f,.25f});
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==unrelatedCamera.Get());
+    auto differentMaterialCamera=words;differentMaterialCamera[239]+=1.f;uploadMaterialCamera(differentMaterialCamera);
+    screenCheck.issued=false;assert(screenApply({.375f,.25f},true)==E_INVALIDARG&&!screenCheck.issued);
+    mirror.invalidate(unrelatedCamera.Get());assert(screenApply({.375f,.25f},true)==E_INVALIDARG&&!screenCheck.issued);
+    c->PSSetConstantBuffers(0,1,&original);
     // The next material fixture uses another jitter for the same upload;
     // reset the controlled draw cache without changing original bindings.
     linked.invalidate();

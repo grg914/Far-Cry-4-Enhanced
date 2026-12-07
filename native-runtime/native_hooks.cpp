@@ -963,6 +963,11 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
     if(nonempty&&nativeUploadEnabled&&captureChain()&&!contextConflict.load()&&cameraCapture.geometryCandidate(c,uploadCandidate)){
         ComPtr<ID3D11Buffer> vb,pb;c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
         if(vb&&(vb.Get()==pb.Get()||(combinedGeometry&&publicationActivationSink)))nativeUploadMirror.watch(vb.Get());
+        if(vb&&pb&&vb.Get()!=pb.Get()&&combinedGeometry&&publicationActivationSink){
+            ComPtr<ID3D11PixelShader> p;c->PSGetShader(p.GetAddressOf(),nullptr,nullptr);
+            bool material=false,camera=false;pixelDigest(p.Get(),nullptr,&material,&camera);
+            if(material&&camera)nativeUploadMirror.watch(pb.Get());
+        }
     }
     if(nonempty&&!combinedGeometry&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&liveDlaaRoute.wantsLiveCamera())
         liveDlaaRoute.observeLiveCamera(c,cameraCapture.matchesLiveCamera(c),commandOrdinal);
@@ -1877,7 +1882,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
     const bool material=equivalentAllowed&&!depthOnly&&viewportZero&&materialPixel&&psSha[0]&&
-        (!materialCameraB0||fc4native::projectionMaterialCameraBinding(c,vb.Get(),materialCompensatedXY))&&
+        (!materialCameraB0||(fc4native::projectionMaterialCameraBinding(c,vb.Get(),materialCompensatedXY,true)&&
+            (vb.Get()==pb.Get()||nativeUploadMirror.watch(pb.Get()))))&&
         (exactGeometry?((vertexClass==11&&geometryStageLinks.matches(c))||
             (vertexClass==13&&geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),nullptr,nullptr,nullptr,vb.Get()))):
             exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):

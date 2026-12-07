@@ -103,8 +103,8 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
         if(!viewportZeroVerified||!fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get(),coverageOutputProof))return E_INVALIDARG;
     }else if(!ps)return E_INVALIDARG;
     if(!materialPixel&&(materialSlots||materialCameraB0||materialCompensatedXY))return E_INVALIDARG;
-    if(materialCompensatedXY&&(!materialCameraB0||equivalentPixelSource||pixelReplacement))return E_INVALIDARG;
-    if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,source_.Get(),materialCompensatedXY))return E_INVALIDARG;
+    if(materialCompensatedXY&&(!materialCameraB0||pixelReplacement))return E_INVALIDARG;
+    if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,equivalentPixelSource?equivalentPixelSource:source_.Get(),materialCompensatedXY))return E_INVALIDARG;
     if(materialPixel&&(!viewportZeroVerified||depthOnlyVerified||
        !fc4native::projectionMaterialColorCandidate(c,depth.Get(),width_,height_,ps.Get(),materialSlots)))return E_INVALIDARG;
     const bool patchPixel=!depthOnlyVerified&&(!materialPixel||materialCompensatedXY);
@@ -152,7 +152,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     if(coverageOutputProof&&(!allowEquivalentPixelSource||!depthOnlyVerified||!ps||materialPixel))return E_INVALIDARG;
     if(materialPixel?(!(materialSlots&1u)||(materialSlots&~0xffu)):(materialSlots!=0||materialCameraB0||materialCompensatedXY))return E_INVALIDARG;
     if(materialCompensatedXY&&!materialCameraB0)return E_INVALIDARG;
-    if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,source,materialCompensatedXY))return E_INVALIDARG;
+    if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,source,materialCompensatedXY,true))return E_INVALIDARG;
     if(domainProof&&(!domainProof->hull||!domainProof->domain||
        domainProof->finalGeometry!=bool(verifiedGeometry)||!viewportZeroVerified||
        
@@ -172,6 +172,20 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     ComPtr<ID3D11Buffer> equivalentPixel;
     std::array<float,240> pixelWords{};UINT64 pixelEpoch{};
     std::array<float,232> pixelPatched{};bool splitPixel=false;
+    if(materialCameraB0){
+        ComPtr<ID3D11Buffer> bound;context_->PSGetConstantBuffers(0,1,bound.GetAddressOf());
+        if(!bound)return E_INVALIDARG;
+        if(bound.Get()!=source){
+            if(!allowEquivalentPixelSource||bound.Get()==scratch_.Get()||bound.Get()==pixelScratch_.Get())return E_INVALIDARG;
+            D3D11_BUFFER_DESC desc{};bound->GetDesc(&desc);
+            if(!fc4native::nativeUploadDescriptor(desc,bytes_,true)||
+               read(c,bound.Get(),pixelWords.data(),UINT(pixelWords.size()),&pixelEpoch)!=S_OK||!pixelEpoch||
+               std::memcmp(words.data(),pixelWords.data(),sizeof(words))!=0)return E_INVALIDARG;
+            // Exact full byte equality, including the material tail, permits
+            // the same scratch for compensated XY or native PS retention.
+            equivalentPixel=bound;
+        }
+    }
     if(!depthOnlyVerified&&!materialPixel&&allowEquivalentPixelSource){
         ComPtr<ID3D11Buffer> boundPixel;UINT first{},range{};
         context_->PSGetConstantBuffers1(0,1,boundPixel.GetAddressOf(),&first,&range);
