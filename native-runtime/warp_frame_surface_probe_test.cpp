@@ -352,8 +352,9 @@ int run(){
     // exhaust the inspection budget after a valid witness is retained.
     // Each still needs a fresh mirror read; no malformed witness is used.
     for(unsigned i=0;i<16400;++i){
-        constexpr unsigned faults[]{0,7,1,2,3,4};
-        cameraFault=faults[i%6];
+        // More than 16384 malformed observations even with occasional
+        // valid generations: the old positive-only cache must fail here.
+        cameraFault=(i%4096==0)?((i/4096)&1?7u:0u):1u+i%4;
         rawRoute.observeLiveCamera(c.Get(),true,7807+i,false,nullptr,true);
     }
     if(!rawRoute.wantsLiveCameraComparison()||!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),25000))return 233;
