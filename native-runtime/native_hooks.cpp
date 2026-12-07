@@ -479,7 +479,9 @@ HRESULT STDMETHODCALLTYPE hookCreateDomainShader(ID3D11Device* d,const void* byt
         geometryStageLinks.addUpstreamDomain(*out,bytes,size);
         std::array<char,65> digest{};
         if(shaDigest(bytes,size,digest)&&domainCameraRegistry.registerShader(*out,bytes,size,digest))
-            geometryStageLinks.addDomain(*out,bytes,size);
+            // Registration proved full DS output dependencies against the
+            // actual projection patch; only now retain clip-distance linkage.
+            geometryStageLinks.addDomain(*out,bytes,size,true);
     }
     return hr;
 }

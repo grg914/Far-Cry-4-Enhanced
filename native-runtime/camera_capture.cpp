@@ -75,7 +75,10 @@ bool reflectCameraProjectionStage(const void* data,SIZE_T bytes,CameraLayout& ou
                 // The narrow GS route must not emit to another stream,
                 // select a viewport/array slice or alter clipping outputs.
                 if((geometry||domain)&&(sig.Stream!=0||
-                   (sig.SystemValueType!=D3D_NAME_POSITION&&sig.SystemValueType!=D3D_NAME_UNDEFINED)||
+                   (sig.SystemValueType!=D3D_NAME_POSITION&&sig.SystemValueType!=D3D_NAME_UNDEFINED&&
+                    !(domain&&sig.SystemValueType==D3D_NAME_CLIP_DISTANCE&&sig.SemanticName&&
+                      !_stricmp(sig.SemanticName,"SV_ClipDistance")&&sig.SemanticIndex<=1&&
+                      sig.ComponentType==D3D_REGISTER_COMPONENT_FLOAT32))||
                    (sig.SystemValueType==D3D_NAME_POSITION&&
                     (sig.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||sig.Mask!=15))))return false;
                 if(sig.SystemValueType==D3D_NAME_POSITION&&sig.Mask==15){
@@ -106,7 +109,7 @@ bool reflectCameraProjectionStage(const void* data,SIZE_T bytes,CameraLayout& ou
             if((proposed.fullPresentMask&fields)!=fields||!deps.available||
                (geometry&&(!deps.emittedVertices||(deps.commonEmittedRows&rows)!=rows))||
                (deps.cb0Rows&rows)!=rows||(deps.cb0Rows&~allowed)||
-               (deps.otherOutputRows&changed))return false;
+               (domain?!invariantDomainOutputs(deps):bool(deps.otherOutputRows&changed)))return false;
         }
         proposed.layoutKind=1;out=proposed;return true;
     }

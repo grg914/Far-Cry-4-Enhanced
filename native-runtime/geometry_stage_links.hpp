@@ -270,7 +270,7 @@ struct TessellationStageSignature {
     bool upstreamIndependent() const noexcept {return resourceFree||readOnlyResources;}
 };
 inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
-                                     TessellationStageSignature& result,bool treeHull=false) noexcept {
+                                     TessellationStageSignature& result,bool treeHull=false,bool stableDomainClip=false) noexcept {
     result={};
     Microsoft::WRL::ComPtr<ID3D11ShaderReflection> r;
     D3D11_SHADER_DESC d{};
@@ -304,7 +304,16 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
     if(!hull){
         // Keep structural-only candidates even if material output reflection
         // fails; only the separate material route requires this signature.
-        readStageSignature(r.Get(),d.OutputParameters,true,true,next.domainOutput);
+        if(readStageSignature(r.Get(),d.OutputParameters,true,true,next.domainOutput,stableDomainClip)){
+            for(UINT i=0;i<next.domainOutput.count;++i){
+                const auto& p=next.domainOutput.parameters[i];
+                if(p.system!=D3D_NAME_UNDEFINED&&p.system!=D3D_NAME_POSITION&&
+                   !(stableDomainClip&&p.system==D3D_NAME_CLIP_DISTANCE&&p.semantic<=1&&
+                     !std::strcmp(p.name.data(),"sv_clipdistance"))){
+                    next.domainOutput={};break;
+                }
+            }
+        }
     }
     next.controlPoints=d.cControlPoints;next.isHull=hull;next.valid=true;
     next.resourceFree=!d.ConstantBuffers&&!d.BoundResources;
@@ -487,9 +496,9 @@ public:
         TessellationStageSignature sig{};
         return shader&&reflectTessellationStage(bytes,size,true,sig,treeHull)&&hulls_.add(shader,sig);
     }
-    bool addDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size) noexcept {
+    bool addDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size,bool stableClip=false) noexcept {
         TessellationStageSignature sig{};
-        return shader&&reflectTessellationStage(bytes,size,false,sig)&&domains_.add(shader,sig);
+        return shader&&reflectTessellationStage(bytes,size,false,sig,false,stableClip)&&domains_.add(shader,sig);
     }
     // An intermediate DS has no raster system outputs. It can be
     // resource-free, use bounded read-only SRVs without a cbuffer,

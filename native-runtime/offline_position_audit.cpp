@@ -7,7 +7,7 @@
 namespace {
 using namespace fc4native;
 constexpr std::size_t limit=1024*1024;
-PositionDependencies offline(std::string_view code,bool geometry=false,std::size_t* failureOffset=nullptr) {
+PositionDependencies offline(std::string_view code,bool geometry=false,std::size_t* failureOffset=nullptr,bool domain=false) {
     if(failureOffset)*failureOffset=0;
     using namespace position_detail;
     if(code.empty()||code.size()>limit)return {false,0,PositionFailure::limit};
@@ -27,7 +27,7 @@ PositionDependencies offline(std::string_view code,bool geometry=false,std::size
         position=reg.index;++found;
     }
     if(found!=1)return {false,0,PositionFailure::signature};
-    auto result=analyzePositionDependencies(code,position,32,geometry,false,failureOffset);
+    auto result=analyzePositionDependencies(code,position,32,geometry,domain,failureOffset);
     result.headerClass=headerClass(code);
     return result;
 }
@@ -48,6 +48,17 @@ int selfTest(){
     if(offline(unsupported,false,&failureOffset).failure!=PositionFailure::opcode||
        failureOffset!=unsupported.find("unknown_opcode"))return 130;
     if(!offline(sample,false,&failureOffset).available||failureOffset)return 131;
+    const std::string dsClip="ds_5_0\ndcl_input_control_point_count 3\ndcl_tessellator_domain domain_tri\n"
+        "dcl_input vDomain.xyz\ndcl_output_siv o0.xyzw, position\ndcl_output_siv o1.x, clip_distance\ndcl_output o2.x\n"
+        "dp4 o0.x, vDomain.xyzx, cb0[44].xyzw\ndp4 o0.y, vDomain.xyzx, cb0[45].xyzw\n"
+        "dp4 o0.z, vDomain.xyzx, cb0[46].xyzw\ndp4 o0.w, vDomain.xyzx, cb0[47].xyzw\n";
+    const auto dsSafe=offline(dsClip+"mov o1.x, cb1[0].x\ndiv o2.x, cb0[46].x, cb0[47].x\nret\n",false,nullptr,true);
+    if(!dsSafe.available||dsSafe.cb0Rows!=(15ull<<44)||dsSafe.otherOutputRows!=(3ull<<46)||!invariantDomainOutputs(dsSafe))return 132;
+    const auto dsUnsafe=offline(dsClip+"mov o1.x, cb0[44].x\nmov o2.x, cb0[53].x\nret\n",false,nullptr,true);
+    if(!dsUnsafe.available||invariantDomainOutputs(dsUnsafe))return 133;
+    if(offline(dsClip+"mov o1.x, cb1[0].x\nret\n",false,nullptr,true).available)return 134;
+    auto dsCull=dsClip;dsCull.replace(dsCull.find("clip_distance"),13,"cull_distance");
+    if(offline(dsCull+"mov o1.x, cb1[0].x\nmov o2.x, l(0)\nret\n",false,nullptr,true).available)return 135;
     if(offline("vs_4_0\ndcl_output_siv o2.xyzw, position\nif_nz v0.x\nret\n").failure!=PositionFailure::opcode)return 6;
     const std::string prefix="vs_4_0\n";
     auto product=analyzePositionDependencies(prefix+
@@ -734,7 +745,8 @@ int selfTest(){
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--self-test")return selfTest();
     const bool geometry=argc==2&&std::string_view(argv[1])=="--geometry";
-    const bool details=argc==2&&std::string_view(argv[1])=="--vertex-details";
+    const bool domain=argc==2&&std::string_view(argv[1])=="--domain-details";
+    const bool details=domain||(argc==2&&std::string_view(argv[1])=="--vertex-details");
     if(argc!=1&&!geometry&&!details)return 2;
     std::string input;char chunk[4096];
     while(std::cin.read(chunk,sizeof chunk)||std::cin.gcount()){
@@ -744,7 +756,7 @@ int main(int argc,char** argv){
     }
     if(std::cin.bad()||!std::cin.eof())return 2;
     std::size_t failureOffset=0;
-    const auto r=offline(input,geometry,details?&failureOffset:nullptr);
+    const auto r=offline(input,geometry,details?&failureOffset:nullptr,domain);
     std::cout<<"{\"available\":"<<(r.available?"true":"false")
              <<",\"failure\":"<<static_cast<unsigned>(r.failure)
              <<",\"header_class\":"<<r.headerClass<<",\"cb0_rows\":[";
@@ -761,6 +773,7 @@ int main(int argc,char** argv){
         }
         std::cout<<"]";
     }
+    if(domain)std::cout<<",\"other_outputs_invariant\":"<<(invariantDomainOutputs(r)?"true":"false");
     if(geometry){
         std::cout<<",\"emitted_vertices\":"<<r.emittedVertices<<",\"common_emitted_rows\":[";
         bool firstCommon=true;

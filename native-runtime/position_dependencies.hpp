@@ -476,7 +476,9 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                     }else if(op=="dcl_output_siv"&&comma!=S::npos&&trim(args.substr(comma+1))=="position"){
                         if(positionDeclared||reg.index!=positionReg||reg.mask!=15)return fail(PositionFailure::signature);
                         positionDeclared=true;
-                    }else return fail(PositionFailure::declaration);
+                    }else if(op!="dcl_output_siv"||comma==S::npos||
+                        trim(args.substr(comma+1))!="clip_distance"||reg.index==positionReg)
+                        return fail(PositionFailure::declaration);
                     domainOutputs[reg.index]|=reg.mask;continue;
                 }
             }
@@ -984,6 +986,14 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             result.previousVaryingRows|=output[previousReg].deps[lane];
     }
     return result;
+}
+// prepareDuniaRasterJitter changes ONLY b0[44], [45] and the XY
+// offset in [53]. DS depth Z/W rows [46], [47] are copied unchanged.
+// All other-output dependencies (including clip) must avoid changed rows.
+// Retain the older conservative mask for the VS/GS and motion policies.
+inline bool invariantDomainOutputs(const PositionDependencies& p) noexcept {
+    constexpr auto changed=(std::uint64_t(3)<<44)|(std::uint64_t(1)<<53);
+    return p.available&&!(p.otherOutputRows&changed);
 }
 // A conservative dependency candidate, not proof of clip-space algebra,
 // exact VS/PS pairing or actual shader execution.

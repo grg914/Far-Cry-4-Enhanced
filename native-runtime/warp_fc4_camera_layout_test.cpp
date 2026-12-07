@@ -137,6 +137,36 @@ float4 main(Factors f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p):SV_
        !reflectDomainCameraProjection(cpDs->GetBufferPointer(),cpDs->GetBufferSize(),dsLayout)||
        dsLayout.layoutKind!=1||dsLayout.positionDependencies.cb0Rows!=rotRows||
        dsLayout.positionDependencies.otherOutputRows)return 265;
+    // Actual compiler-reflected DS with invariant clip and a depth
+    // varying that consumes only unchanged Z/W projection rows.
+    const std::string clippedDsBody=R"(
+struct CP{float4 p:POSITION;};
+struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;};
+struct O{float4 p:SV_Position;float clip:SV_ClipDistance0;float depth:TEXCOORD0;};
+cbuffer SUserClipPlaneParameterProvider:register(b1){float4 _UserClipPlane;};
+[domain("tri")]
+O main(Factors f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p){
+    float4 world=p[0].p+float4(uv.xy,0,0);
+    O o;o.p=mul(world,_ViewRotProjectionMatrix);
+    o.clip=dot(world,_UserClipPlane);o.depth=o.p.z/o.p.w;return o;
+}
+)";
+    const auto clipDsText=source.substr(0,cameraEnd+2)+"\n"+clippedDsBody;
+    ComPtr<ID3DBlob> clipDsCode;TessellationStageSignature clipDsSig{};
+    if(FAILED(D3DCompile(clipDsText.data(),clipDsText.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,clipDsCode.GetAddressOf(),nullptr))||
+       !reflectDomainCameraProjection(clipDsCode->GetBufferPointer(),clipDsCode->GetBufferSize(),dsLayout)||
+       dsLayout.positionDependencies.otherOutputRows!=(3ull<<46)||
+       !reflectTessellationStage(clipDsCode->GetBufferPointer(),clipDsCode->GetBufferSize(),false,clipDsSig,false,true)||
+       !clipDsSig.domainOutput.valid)return 319;
+    if(!reflectTessellationStage(clipDsCode->GetBufferPointer(),clipDsCode->GetBufferSize(),false,clipDsSig)||
+       clipDsSig.domainOutput.valid)return 320;
+    auto badClipDs=clipDsText;
+    const auto clipExpr=badClipDs.find("dot(world,_UserClipPlane)");
+    if(clipExpr==std::string::npos)return 321;
+    badClipDs.replace(clipExpr,std::strlen("dot(world,_UserClipPlane)"),"o.p.x");
+    ComPtr<ID3DBlob> badClipDsCode;
+    if(FAILED(D3DCompile(badClipDs.data(),badClipDs.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,badClipDsCode.GetAddressOf(),nullptr))||
+       reflectDomainCameraProjection(badClipDsCode->GetBufferPointer(),badClipDsCode->GetBufferSize(),dsLayout))return 322;
     // Isolate declaration/operand limits independently of the compiler's
     // register allocation. These are parser fixtures, not live HS/DS links.
     const std::string cpDecl="ds_5_0\ndcl_input_control_point_count 3\n"
