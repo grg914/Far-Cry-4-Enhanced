@@ -121,7 +121,7 @@ inline bool stageLinkCompatible(const StageSignature& producer,const StageSignat
 // This is a binding/dependency contract, not proof of texture contents.
 inline bool reflectUpstreamCameraOrigin(ID3D11ShaderReflection* r,const D3D11_SHADER_DESC& d) noexcept {
     constexpr char provider[]="CViewportShaderParameterProvider";
-    if(!r||d.ConstantBuffers!=1||!d.BoundResources||d.BoundResources>145||
+    if(!r||!d.ConstantBuffers||d.ConstantBuffers>129||!d.BoundResources||d.BoundResources>145||
        D3D11_SHVER_GET_MAJOR(d.Version)!=5||D3D11_SHVER_GET_MINOR(d.Version)!=0)return false;
     bool camera=false;
     std::array<bool,128> srvs{};
@@ -150,6 +150,23 @@ inline bool reflectUpstreamCameraOrigin(ID3D11ShaderReflection* r,const D3D11_SH
         srvs[binding.BindPoint]=true;
     }
     if(!camera)return false;
+    // Reflection may include resource element layout records in the
+    // ConstantBuffers enumeration. Count real cbuffers separately and
+    // allow only layout metadata for an already admitted read-only SRV.
+    unsigned realBuffers=0;
+    for(UINT i=0;i<d.ConstantBuffers;++i){
+        auto* entry=r->GetConstantBufferByIndex(i);D3D11_SHADER_BUFFER_DESC desc{};
+        if(!entry||FAILED(entry->GetDesc(&desc))||!desc.Name||!*desc.Name)return false;
+        if(desc.Type==D3D_CT_CBUFFER){
+            if(std::strcmp(desc.Name,provider)||++realBuffers!=1)return false;
+        }else if(desc.Type==D3D_CT_RESOURCE_BIND_INFO){
+            D3D11_SHADER_INPUT_BIND_DESC binding{};
+            if(FAILED(r->GetResourceBindingDescByName(desc.Name,&binding))||
+               (binding.Type!=D3D_SIT_STRUCTURED&&binding.Type!=D3D_SIT_BYTEADDRESS)||
+               binding.BindCount!=1||binding.BindPoint>=srvs.size()||!srvs[binding.BindPoint])return false;
+        }else return false;
+    }
+    if(realBuffers!=1)return false;
     auto* cb=r->GetConstantBufferByName(provider);D3D11_SHADER_BUFFER_DESC buffer{};
     if(!cb||FAILED(cb->GetDesc(&buffer))||buffer.Type!=D3D_CT_CBUFFER||buffer.Size!=928||
        !buffer.Variables||buffer.Variables>128)return false;
