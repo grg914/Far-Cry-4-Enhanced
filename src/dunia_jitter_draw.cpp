@@ -240,13 +240,25 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
            (info->vertexClass==4?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE||!info->pixel))return E_INVALIDARG;
         geometry=info->geometry;
     }
+    // The appended DS/HS fields are read only for the private class.
+    // Do not reinterpret a viewport proof as a projection proof.
+    DuniaJitterDraw::DomainProof domain{};
+    const bool domainDepth=info->vertexClass==8;
+    if(domainDepth){
+        if(!binding->allowEquivalentPixelSource||info->geometry||info->pixel||
+           info->viewportZeroVerified!=TRUE||info->depthOnlyVerified!=TRUE||
+           !info->projectionHull||!info->projectionDomain||
+           info->projectionTopology<D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST||
+           info->projectionTopology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return E_INVALIDARG;
+        domain={info->projectionHull,info->projectionDomain,info->projectionTopology};
+    }
     const bool materialPixel=info->vertexClass==7;
     if(materialPixel&&(!binding->allowEquivalentPixelSource||!fc4native::projectionMaterialPair(*info)))return E_INVALIDARG;
     sl::float2 offset{};
     if(binding->policy(binding->user,info,&offset)!=S_OK)return S_FALSE;
     if(info->fixedJitter&&(offset.x!=info->jitter[0]||offset.y!=info->jitter[1]))return E_INVALIDARG;
     return binding->draw->drawFromUpload(info->context,binding->read,info->source,info->vertex,
-        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE,binding->allowEquivalentPixelSource,geometry,info->interval,materialPixel);
+        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE,binding->allowEquivalentPixelSource,geometry,info->interval,materialPixel,domainDepth?&domain:nullptr);
 }
 }
 #endif

@@ -1614,6 +1614,9 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(!vertexClass&&!combinedGeometry)return false;
     ComPtr<ID3D11Buffer> geometrySource;
     ComPtr<ID3D11GeometryShader> exactGeometry;
+    ComPtr<ID3D11DomainShader> exactDomain;
+    ComPtr<ID3D11HullShader> exactHull;
+    D3D11_PRIMITIVE_TOPOLOGY exactTopology{};
     if(!vertexClass&&vs&&combinedGeometry&&publicationActivationSink&&nativeUploadEnabled){
         std::array<char,65> geometrySha{};
         auto source=geometryCameraRegistry.boundSource(c,geometrySha,&exactGeometry);
@@ -1639,6 +1642,19 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             }
         }
         if(!geometrySource)exactGeometry.Reset();
+        // Final DS projection is narrower than viewport camera discovery.
+        // Do not infer upstream camera invariance from structural linkage.
+        if(!vertexClass){
+            std::array<char,65> domainSha{};
+            auto dsSource=domainCameraRegistry.boundSource(c,domainSha,&exactDomain);
+            ComPtr<ID3D11PixelShader> pixel;c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
+            const auto vsIdentity=blitVertices.lookup(vs.Get());
+            if(dsSource&&exactDomain&&!pixel&&vsIdentity.sha[0]&&!vsIdentity.sha[64]&&
+               geometryStageLinks.matchesTessellation(c,exactDomain.Get(),&exactHull,&exactTopology,true)&&
+               fc4native::depthOnlyRasterState(c,depth.Get())&&nativeUploadMirror.watch(dsSource.Get())){
+                vertexClass=8;geometrySource=dsSource;std::memcpy(vertexSha,vsIdentity.sha.data(),65);
+            }else{exactDomain.Reset();exactHull.Reset();exactTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;}
+        }
     }
     if(!vertexClass){
         // Only the built-in private route has this exact offline evidence.
@@ -1696,24 +1712,24 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11Buffer> vb,pb;
     c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-    if(exactGeometry)vb=geometrySource;
+    if(exactGeometry||exactDomain)vb=geometrySource;
     else c->VSGetConstantBuffers(0,1,vb.GetAddressOf());
     c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
     if(!vs||!vb){trialHit(TS::binding_rejected);return miss();}
     const auto reflected=blitVertices.lookup(vs.Get());
     const bool exactReflection=std::memcmp(reflected.sha.data(),vertexSha,65)==0;
-    const bool viewportZero=bool(exactGeometry)||(exactReflection&&reflected.viewportIndex==fc4native::ViewportIndexOutput::absent);
+    const bool viewportZero=bool(exactGeometry)||bool(exactDomain)||(exactReflection&&reflected.viewportIndex==fc4native::ViewportIndexOutput::absent);
     bool coverageOnly=false,materialPixel=false;
     const auto psSha=pixelDigest(ps.Get(),&coverageOnly,&materialPixel);
     const bool depthOnly=combinedGeometry&&publicationActivationSink&&
-        (exactGeometry?(!ps||(psSha[0]&&coverageOnly)):
+        (exactDomain?!ps:exactGeometry?(!ps||(psSha[0]&&coverageOnly)):
         fc4native::depthOnlyShaderCandidate(viewportZero,reflected.positionOnly,stableVaryings,
             bool(ps),psSha[0]!=0,coverageOnly,reflected.onlyUserVaryings))&&fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
-    if(exactGeometry&&((vertexClass==4)!=depthOnly)){trialHit(TS::binding_rejected);return miss();}
+    if((exactGeometry&&((vertexClass==4)!=depthOnly))||(exactDomain&&!depthOnly)){trialHit(TS::binding_rejected);return miss();}
     // Only the explicit private trial adapter may prove separate b0
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
-    const bool material=equivalentAllowed&&!exactGeometry&&!depthOnly&&viewportZero&&stableVaryings&&materialPixel&&psSha[0]&&
+    const bool material=equivalentAllowed&&!exactGeometry&&!exactDomain&&!depthOnly&&viewportZero&&stableVaryings&&materialPixel&&psSha[0]&&
         geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get())&&
         fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get());
     if(material)vertexClass=7;
@@ -1731,6 +1747,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     info.viewportZeroVerified=viewportZero;
     info.depthOnlyVerified=depthOnly;
     info.geometry=exactGeometry.Get();
+    info.projectionHull=exactHull.Get();info.projectionDomain=exactDomain.Get();info.projectionTopology=exactTopology;
     if(late&&!material&&!fc4native::projectionLateColorCandidate(info)){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;

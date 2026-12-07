@@ -488,7 +488,30 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
     c->HSSetShader(registeredHs.Get(),nullptr,0);c->VSSetShader(vs.Get(),nullptr,0);
     if(tessMatch())return 326;
     c->VSSetShader(tessVs.Get(),nullptr,0);
-    if(!tessMatch())return 327;
+    if(!tessMatch()||!tessLinks.matchesTessellation(c.Get(),tessDs.Get(),&exactHull,&exactTopology,true))return 327;
+    // Structural linkage alone permits camera/resource-dependent upstream
+    // stages. The separate private projection gate must refuse them.
+    const std::string resourceVs="cbuffer Upstream:register(b0){float4 v;} float4 main(uint i:SV_VertexID):POSITION{return v+float4(float(i),0,0,1);}";
+    ComPtr<ID3DBlob> resourceVsCode;ComPtr<ID3D11VertexShader> resourceVertex;
+    if(FAILED(compile(resourceVs,resourceVsCode))||
+       FAILED(d->CreateVertexShader(resourceVsCode->GetBufferPointer(),resourceVsCode->GetBufferSize(),nullptr,resourceVertex.GetAddressOf()))||
+       !tessLinks.addVertex(resourceVertex.Get(),resourceVsCode->GetBufferPointer(),resourceVsCode->GetBufferSize()))return 329;
+    c->VSSetShader(resourceVertex.Get(),nullptr,0);
+    if(!tessMatch()||tessLinks.matchesTessellation(c.Get(),tessDs.Get(),&exactHull,&exactTopology,true)||exactHull)return 330;
+    c->VSSetShader(tessVs.Get(),nullptr,0);
+    auto resourceHs=linkedHs;
+    const auto factorPos=resourceHs.find("f.offset=p[0].p;");
+    if(factorPos==std::string::npos)return 331;
+    resourceHs.replace(factorPos,std::strlen("f.offset=p[0].p;"),"f.offset=p[0].p+shift;");
+    resourceHs.insert(0,"cbuffer Upstream:register(b0){float4 shift;};\n");
+    ComPtr<ID3DBlob> resourceHsCode;ComPtr<ID3D11HullShader> resourceHull;
+    if(FAILED(D3DCompile(resourceHs.data(),resourceHs.size(),nullptr,nullptr,nullptr,"main","hs_5_0",0,0,resourceHsCode.GetAddressOf(),nullptr))||
+       FAILED(d->CreateHullShader(resourceHsCode->GetBufferPointer(),resourceHsCode->GetBufferSize(),nullptr,resourceHull.GetAddressOf()))||
+       !tessLinks.addHull(resourceHull.Get(),resourceHsCode->GetBufferPointer(),resourceHsCode->GetBufferSize()))return 332;
+    c->HSSetShader(resourceHull.Get(),nullptr,0);
+    if(!tessMatch()||tessLinks.matchesTessellation(c.Get(),tessDs.Get(),&exactHull,&exactTopology,true)||exactHull)return 333;
+    c->HSSetShader(registeredHs.Get(),nullptr,0);
+    if(!tessLinks.matchesTessellation(c.Get(),tessDs.Get(),&exactHull,&exactTopology,true))return 334;
     tessLinks.reset();if(tessMatch()||exactHull)return 328;
     c->VSSetShader(nullptr,nullptr,0);c->HSSetShader(nullptr,nullptr,0);c->DSSetShader(nullptr,nullptr,0);
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED);

@@ -19,7 +19,7 @@ struct StageSignature {
     };
     std::array<Parameter,16> parameters{};
     UINT count{};
-    bool valid{};
+    bool valid{},resourceFree{};
 };
 inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool output,
                                bool allowPosition,StageSignature& result,bool routingOnly=false,bool trianglePatch=false) noexcept {
@@ -85,7 +85,7 @@ inline bool stageLinkCompatible(const StageSignature& producer,const StageSignat
 struct TessellationStageSignature {
     StageSignature points,patch,hullInput;
     UINT controlPoints{},inputControlPoints{};
-    bool valid{},isHull{};
+    bool valid{},isHull{},resourceFree{};
 };
 inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
                                      TessellationStageSignature& result) noexcept {
@@ -119,7 +119,8 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
         }
         if(!next.points.count||edge!=3||inside!=1)return false;
     }
-    next.controlPoints=d.cControlPoints;next.isHull=hull;next.valid=true;result=next;return true;
+    next.controlPoints=d.cControlPoints;next.isHull=hull;next.valid=true;
+    next.resourceFree=!d.ConstantBuffers&&!d.BoundResources;result=next;return true;
 }
 inline bool tessellationLinkCompatible(const TessellationStageSignature& hull,
                                        const TessellationStageSignature& domain) noexcept {
@@ -208,8 +209,14 @@ public:
     bool addVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size) noexcept {
         Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};
         // Only non-projecting VS output candidates; system outputs refused.
-        return shader&&reflect(bytes,size,D3D11_SHVER_VERTEX_SHADER,ref,d)&&d.OutputParameters&&
-            readStageSignature(ref.Get(),d.OutputParameters,true,false,s)&&vertices_.add(shader,s);
+        if(!shader||!reflect(bytes,size,D3D11_SHVER_VERTEX_SHADER,ref,d)||!d.OutputParameters||
+           !readStageSignature(ref.Get(),d.OutputParameters,true,false,s))return false;
+        // Narrow upstream proof: no shader-visible resources at all.
+        // This excludes camera buffers, textures and dynamic linkage;
+        // it does not establish the semantics of CPU-supplied vertices.
+        s.resourceFree=!d.ConstantBuffers&&!d.BoundResources&&
+            D3D11_SHVER_GET_MAJOR(d.Version)==5&&D3D11_SHVER_GET_MINOR(d.Version)==0;
+        return vertices_.add(shader,s);
     }
     // Separate registry: do not weaken non-projecting VS->GS admission.
     bool addProjectionVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size) noexcept {
@@ -281,7 +288,8 @@ public:
     // neither camera freshness, depth coverage nor permission to jitter.
     bool matchesTessellation(ID3D11DeviceContext* c,ID3D11DomainShader* expected,
                             Microsoft::WRL::ComPtr<ID3D11HullShader>* exactHull=nullptr,
-                            D3D11_PRIMITIVE_TOPOLOGY* exactTopology=nullptr) noexcept {
+                            D3D11_PRIMITIVE_TOPOLOGY* exactTopology=nullptr,
+                            bool requireResourceFreeUpstream=false) noexcept {
         if(exactHull)exactHull->Reset();
         if(exactTopology)*exactTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
         if(!c||!expected||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
@@ -296,6 +304,7 @@ public:
         if(gs||ds.Get()!=expected||!viewportZeroDomain(expected))return false;
         StageSignature v{};TessellationStageSignature h{},d{};
         if(!vertices_.get(vs.Get(),v)||!hulls_.get(hs.Get(),h)||!domains_.get(ds.Get(),d))return false;
+        if(requireResourceFreeUpstream&&(!v.resourceFree||!h.resourceFree))return false;
         D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
         if(!tessellationInputCompatible(v,h,topology)||!tessellationLinkCompatible(h,d))return false;
         if(exactHull)*exactHull=hs;

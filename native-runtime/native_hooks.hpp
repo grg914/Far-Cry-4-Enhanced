@@ -200,7 +200,8 @@ struct FC4NativeGeometryDraw {
     float jitter[2];
     // 1 archived VS, 2 position-only candidate, 3 previous-motion varying
     // candidate, 4 private GS depth-only, 5 private GS motion candidate,
-    // 7 private VS color-only material with unchanged PS bindings. Every class still
+    // 7 private VS color-only material with unchanged PS bindings,
+    // 8 private final DS depth-only with resource-free upstream stages. Every class still
     // requires independent field-use approval.
     UINT vertexClass;
     char vertexSha256[65],pixelSha256[65];
@@ -225,6 +226,11 @@ struct FC4NativeGeometryDraw {
     // Class 6 only: final DS, no GS, complete tessellation pair.
     // Private ABI: rebuild all DLLs together.
     ID3D11DomainShader* viewportDomain{};
+    // Class 8 only. Borrowed exact identities, synchronous callback;
+    // caller established structural linkage and resource-free VS/HS.
+    ID3D11HullShader* projectionHull{};
+    ID3D11DomainShader* projectionDomain{};
+    D3D11_PRIMITIVE_TOPOLOGY projectionTopology{};
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
 using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;

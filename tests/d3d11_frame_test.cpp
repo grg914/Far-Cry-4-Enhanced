@@ -672,6 +672,29 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     c->DSSetConstantBuffers(0,1,&secondRaw);assert(dsApply(&domainProof)==E_INVALIDARG&&!domainCheck.issued);
     c->DSSetConstantBuffers(0,1,&original);c->DSSetShader(finalDomain.Get(),nullptr,0);
     assert(dsApply(&domainProof)==E_INVALIDARG&&!domainCheck.issued);dsRestored();
+    // Exercise the real callback ABI as well as direct DS transport.
+    c->DSSetShader(projectedDs.Get(),nullptr,0);
+    DuniaNativeJitterBinding domainBinding{};
+    domainBinding.draw=&dsJitter;domainBinding.read=reader;domainBinding.allowEquivalentPixelSource=true;
+    domainBinding.policy=[](void*,const FC4NativeGeometryDraw*,sl::float2* j) noexcept -> HRESULT {
+        *j={.375f,0};return S_OK;
+    };
+    FC4NativeGeometryDraw domainInfo{};
+    domainInfo.context=c;domainInfo.source=cb.Get();domainInfo.vertex=worldVs.Get();domainInfo.depth=dsv.Get();
+    domainInfo.width=w;domainInfo.height=h;domainInfo.interval=1;domainInfo.ordinal=1;
+    domainInfo.elements=3;domainInfo.instances=1;domainInfo.fixedJitter=TRUE;domainInfo.jitter[0]=.375f;
+    domainInfo.vertexClass=8;domainInfo.viewportZeroVerified=TRUE;domainInfo.depthOnlyVerified=TRUE;
+    domainInfo.projectionHull=hull.Get();domainInfo.projectionDomain=projectedDs.Get();
+    domainInfo.projectionTopology=D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST;domainInfo.preflightOnly=TRUE;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&!domainCheck.issued);
+    domainInfo.projectionHull=nullptr;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    domainInfo.projectionHull=hull.Get();domainBinding.allowEquivalentPixelSource=false;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    domainBinding.allowEquivalentPixelSource=true;domainInfo.pixel=ps.Get();
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    domainInfo.pixel=nullptr;domainInfo.preflightOnly=FALSE;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&domainCheck.issued);dsRestored();
     c->DSSetConstantBuffers(0,1,&secondRaw);c->HSSetConstantBuffers(0,1,&secondRaw);
     c->PSSetShader(ps.Get(),nullptr,0);c->OMSetRenderTargets(1,&out,dsv.Get());
     c->OMSetDepthStencilState(depthState.Get(),0);
