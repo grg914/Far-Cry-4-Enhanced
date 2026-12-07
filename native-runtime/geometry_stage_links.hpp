@@ -190,7 +190,7 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
     }
     next.controlPoints=d.cControlPoints;next.isHull=hull;next.valid=true;
     next.resourceFree=!d.ConstantBuffers&&!d.BoundResources;
-    next.cameraOriginOnly=hull&&reflectUpstreamCameraOrigin(r.Get(),d);result=next;return true;
+    next.cameraOriginOnly=reflectUpstreamCameraOrigin(r.Get(),d);result=next;return true;
 }
 inline bool tessellationLinkCompatible(const TessellationStageSignature& hull,
                                        const TessellationStageSignature& domain) noexcept {
@@ -362,11 +362,14 @@ public:
         TessellationStageSignature sig{};
         return shader&&reflectTessellationStage(bytes,size,false,sig)&&domains_.add(shader,sig);
     }
-    // An intermediate DS has no raster system outputs and no shader
-    // resources. It is not a final camera or viewport candidate.
+    // An intermediate DS has no raster system outputs. It can be
+    // resource-free or consume the narrowly reflected origin/scale
+    // provider; the latter requires a separate live shared-buffer proof.
+    // It is not a final camera or viewport candidate.
     bool addUpstreamDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size) noexcept {
         TessellationStageSignature sig{};
-        if(!shader||!reflectTessellationStage(bytes,size,false,sig)||!sig.resourceFree||
+        if(!shader||!reflectTessellationStage(bytes,size,false,sig)||
+           (!sig.resourceFree&&!sig.cameraOriginOnly)||
            !sig.domainOutput.valid||!sig.domainOutput.count)return false;
         for(UINT i=0;i<sig.domainOutput.count;++i)
             if(sig.domainOutput.parameters[i].system!=D3D_NAME_UNDEFINED)return false;
@@ -396,14 +399,15 @@ public:
         if(gs.Get()!=expected)return false;
         StageSignature v{},p{};TessellationStageSignature h{},d{};GeometrySignatures g{};
         if(!vertices_.get(vs.Get(),v)||!hulls_.get(hs.Get(),h)||
-           !upstreamDomains_.get(ds.Get(),d)||!d.resourceFree||
+           !upstreamDomains_.get(ds.Get(),d)||
            !geometries_.get(gs.Get(),g)||!g.triangleInput)return false;
-        // As for final DS, admit only the exact reflected origin/scale
-        // provider upstream. GS b0 alone is substituted; VS/HS keep
-        // their original allocation. No resource-bearing intermediate DS.
-        if(!v.resourceFree||!h.resourceFree){
+        // GS b0 alone is substituted. Each resource-bearing upstream
+        // stage must consume only the reflected origin/scale fields
+        // from the same original allocation; VS/HS/DS remain native.
+        if(!v.resourceFree||!h.resourceFree||!d.resourceFree){
             if(!sharedCamera||(!v.resourceFree&&!v.cameraOriginOnly)||
-               (!h.resourceFree&&!h.cameraOriginOnly))return false;
+               (!h.resourceFree&&!h.cameraOriginOnly)||
+               (!d.resourceFree&&!d.cameraOriginOnly))return false;
             D3D11_BUFFER_DESC bd{};sharedCamera->GetDesc(&bd);
             if(bd.ByteWidth!=960||!(bd.BindFlags&D3D11_BIND_CONSTANT_BUFFER))return false;
             Microsoft::WRL::ComPtr<ID3D11DeviceContext1> c1;
@@ -422,6 +426,11 @@ public:
             if(!h.resourceFree){
                 buffer.Reset();first=count=0;
                 c1->HSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
+                if(!full(buffer.Get(),first,count))return false;
+            }
+            if(!d.resourceFree){
+                buffer.Reset();first=count=0;
+                c1->DSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
                 if(!full(buffer.Get(),first,count))return false;
             }
         }

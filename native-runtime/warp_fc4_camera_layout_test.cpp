@@ -746,7 +746,45 @@ struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;float4 
         c->PSSetShader(raster.Get(),nullptr,0);if(!sharedGsMatch())return 408;
         c->PSSetShader(badPixel.Get(),nullptr,0);if(sharedGsMatch())return 409;
         c->PSSetShader(nullptr,nullptr,0);
+        // Intermediate DS uses ordinary POSITION, not SV_Position.
+        // The exact origin/scale-only provider is accepted; projection
+        // and arbitrary resource dependencies are not registered.
+        auto originDsText=intermediate;
+        const auto offsetPos=originDsText.find("+f.offset;");
+        if(offsetPos==std::string::npos)return 411;
+        originDsText.replace(offsetPos,std::strlen("+f.offset;"),"+f.offset+_CameraPositionFractions_ZOffsetWS+_CameraPosition_DistanceScale;");
+        originDsText.insert(0,upstreamCamera);
+        auto projectedDsText=intermediate;
+        projectedDsText.replace(offsetPos,std::strlen("+f.offset;"),"+f.offset+mul(p[0].p,_ViewRotProjectionMatrix);");
+        projectedDsText.insert(0,upstreamCamera);
+        auto arbitraryDsText=intermediate;
+        arbitraryDsText.replace(offsetPos,std::strlen("+f.offset;"),"+f.offset+shift;");
+        arbitraryDsText.insert(0,"cbuffer Upstream:register(b0){float4 shift;};\n");
+        auto createIntermediate=[&](const std::string& text,ComPtr<ID3DBlob>& code,ComPtr<ID3D11DomainShader>& shader){
+            return SUCCEEDED(D3DCompile(text.data(),text.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,code.GetAddressOf(),nullptr))&&
+                SUCCEEDED(d->CreateDomainShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,shader.GetAddressOf()));
+        };
+        ComPtr<ID3DBlob> originDsCode,projectedDsCode,arbitraryDsCode;
+        ComPtr<ID3D11DomainShader> originDs,projectedDs,arbitraryDs;
+        if(!createIntermediate(originDsText,originDsCode,originDs)||
+           !createIntermediate(projectedDsText,projectedDsCode,projectedDs)||
+           !createIntermediate(arbitraryDsText,arbitraryDsCode,arbitraryDs))return 412;
+        if(!links.addUpstreamDomain(originDs.Get(),originDsCode->GetBufferPointer(),originDsCode->GetBufferSize())||
+           links.addUpstreamDomain(projectedDs.Get(),projectedDsCode->GetBufferPointer(),projectedDsCode->GetBufferSize())||
+           links.addUpstreamDomain(arbitraryDs.Get(),arbitraryDsCode->GetBufferPointer(),arbitraryDsCode->GetBufferSize()))return 413;
+        c->DSSetShader(originDs.Get(),nullptr,0);c->DSSetConstantBuffers(0,1,&gsRaw);
+        if(match()||!sharedGsMatch()||verifiedDs.Get()!=originDs.Get())return 414;
+        c->DSSetConstantBuffers(0,1,&defaultRaw);
+        if(sharedGsMatch()||verifiedHs||verifiedDs||verifiedTopology!=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED)return 415;
+        c->DSSetConstantBuffers(0,1,&noGsBuffer);if(sharedGsMatch())return 416;
+        c->DSSetConstantBuffers(0,1,&gsRaw);
+        c->DSSetShader(projectedDs.Get(),nullptr,0);if(sharedGsMatch())return 417;
+        c->DSSetShader(arbitraryDs.Get(),nullptr,0);if(sharedGsMatch())return 418;
+        c->DSSetShader(originDs.Get(),nullptr,0);
         c->VSSetShader(world.Get(),nullptr,0);c->HSSetShader(registeredHs.Get(),nullptr,0);
+        if(match()||!sharedGsMatch())return 419;
+        c->DSSetShader(intermediateDs.Get(),nullptr,0);
+        c->DSSetConstantBuffers(0,1,&noGsBuffer);
         c->VSSetConstantBuffers(0,1,&noGsBuffer);c->HSSetConstantBuffers(0,1,&noGsBuffer);
         c->GSSetConstantBuffers(0,1,&noGsBuffer);
         if(!match())return 410;
