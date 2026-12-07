@@ -831,6 +831,25 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
            !checkMaterial("float4 main(float4 p:SV_Position):SV_Target{return p.yyyy;}",false,1u)||
            !checkMaterial("float4 main(float4 p:SV_Position,float a:TEXCOORD0):SV_Target{return a>0?p.zzzz:p.xxxx;}",false,1u)||
            !checkMaterial("cbuffer C:register(b0){float4 k;};float4 main(float4 p:SV_Position):SV_Target{return p.zzzz+k;}",false,1u))return 606;
+        // SM4 preserves unused signature parameters. Zero read mask is
+        // not a screen-position dependency; malformed masks still refuse.
+        {
+            const std::string unused="float4 main(float4 p:SV_Position,float a:TEXCOORD0):SV_Target{return a.xxxx;}";
+            ComPtr<ID3DBlob> ps4;ComPtr<ID3D11ShaderReflection> reflected;
+            if(FAILED(D3DCompile(unused.data(),unused.size(),nullptr,nullptr,nullptr,"main","ps_4_0",0,0,ps4.GetAddressOf(),nullptr))||
+               FAILED(D3DReflect(ps4->GetBufferPointer(),ps4->GetBufferSize(),IID_PPV_ARGS(reflected.GetAddressOf()))))return 611;
+            D3D11_SHADER_DESC desc{};bool unusedPosition=false;
+            if(FAILED(reflected->GetDesc(&desc)))return 612;
+            for(UINT i=0;i<desc.InputParameters;++i){D3D11_SIGNATURE_PARAMETER_DESC input{};
+                if(FAILED(reflected->GetInputParameterDesc(i,&input)))return 612;
+                if(input.SystemValueType==D3D_NAME_POSITION)unusedPosition=!input.ReadWriteMask;
+            }
+            auto reason=MaterialReflectionRefusal::unavailable;
+            if(!unusedPosition||!reflectProjectionMaterialPixel(ps4->GetBufferPointer(),ps4->GetBufferSize(),nullptr,nullptr,&reason)||
+               reason!=MaterialReflectionRefusal::none)return 613;
+            if(reflectProjectionMaterialPixel(screenFaceCode->GetBufferPointer(),screenFaceCode->GetBufferSize(),nullptr,nullptr,&reason)||
+               reason!=MaterialReflectionRefusal::screenMask)return 614;
+        }
         const std::string cameraPrefix="cbuffer CViewportShaderParameterProvider:register(b0){float4 _CameraPosition_DistanceScale:packoffset(c8);float4 _ViewportSize:packoffset(c52);float2 _MotionVectorOffsets:packoffset(c53);float4 tail:packoffset(c57);};";
         auto checkCamera=[&](const std::string& expr,bool expected){
             ComPtr<ID3DBlob> blob;bool cameraB0=true;

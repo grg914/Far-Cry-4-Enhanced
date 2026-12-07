@@ -565,7 +565,11 @@ inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHAD
 // MRT outputs (including sparse nonzero slots) and no dynamic linkage or UAV access; b0
 // requires an explicit proof.
 // Do not infer this from an absent motion attachment or a shader name.
-inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr,bool* compensatedXY=nullptr) noexcept {
+enum class MaterialReflectionRefusal : unsigned { none, unavailable, descriptor, output, input, screenMask, screenProof, resource, cameraBuffer };
+inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr,bool* compensatedXY=nullptr,
+    MaterialReflectionRefusal* refusal=nullptr) noexcept {
+    const auto stage=[&](MaterialReflectionRefusal reason) noexcept {if(refusal)*refusal=reason;};
+    stage(MaterialReflectionRefusal::unavailable);
     if(cameraB0)*cameraB0=false;
     if(compensatedXY)*compensatedXY=false;
     bool screenXY=false;UINT screenRegister=32;
@@ -574,10 +578,12 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
     if(!bytes||size<32||size>1024*1024)return false;
     ComPtr<ID3D11ShaderReflection> ref;
     if(FAILED(D3DReflect(bytes,size,IID_PPV_ARGS(ref.GetAddressOf())))||!ref)return false;
+    stage(MaterialReflectionRefusal::descriptor);
     D3D11_SHADER_DESC d{};
     if(FAILED(ref->GetDesc(&d))||D3D11_SHVER_GET_TYPE(d.Version)!=D3D11_SHVER_PIXEL_SHADER||
        ref->GetNumInterfaceSlots()||ref->IsSampleFrequencyShader()||!d.OutputParameters||
        d.OutputParameters>D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT)return false;
+    stage(MaterialReflectionRefusal::output);
     D3D11_SIGNATURE_PARAMETER_DESC p{};
     unsigned slots=0;
     for(UINT i=0;i<d.OutputParameters;++i){
@@ -587,6 +593,7 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
         const unsigned bit=1u<<p.SemanticIndex;if(slots&bit)return false;slots|=bit;
     }
     if(!slots)return false;
+    stage(MaterialReflectionRefusal::input);
     bool facingSeen=false,positionSeen=false;
     for(UINT i=0;i<d.InputParameters;++i){
         if(FAILED(ref->GetInputParameterDesc(i,&p))||!p.SemanticName||!p.Mask||(p.Mask&~15u)||p.Stream||p.Register>=32)return false;
@@ -602,10 +609,10 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
             // surface point Z/W and reciprocal W do not change. Do not
             // admit screen XY consumers or relax the stage linkage proof.
             if(positionSeen||p.SemanticIndex||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||
-               _stricmp(p.SemanticName,"SV_Position")||!p.ReadWriteMask||
+               _stricmp(p.SemanticName,"SV_Position")||
                (p.ReadWriteMask&~p.Mask))return false;
             if(p.ReadWriteMask&3u){
-                if(!cameraB0||!compensatedXY||p.ReadWriteMask!=3u)return false;
+                if(!cameraB0||!compensatedXY||p.ReadWriteMask!=3u){stage(MaterialReflectionRefusal::screenMask);return false;}
                 screenXY=true;screenRegister=p.Register;
             }
             positionSeen=true;continue;
@@ -615,6 +622,7 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
         if((n[0]=='S'||n[0]=='s')&&(n[1]=='V'||n[1]=='v')&&n[2]=='_')return false;
     }
     if(screenXY){
+        stage(MaterialReflectionRefusal::screenProof);
         for(UINT i=0;i<d.InputParameters;++i){
             if(FAILED(ref->GetInputParameterDesc(i,&p))||(p.Register==screenRegister&&p.SystemValueType!=D3D_NAME_POSITION))return false;
         }
@@ -622,16 +630,18 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
         if(FAILED(D3DDisassemble(bytes,size,0,nullptr,text.GetAddressOf()))||!text||
            !materialScreenSubtraction(std::string_view(static_cast<const char*>(text->GetBufferPointer()),text->GetBufferSize()),screenRegister))return false;
     }
+    stage(MaterialReflectionRefusal::resource);
     for(UINT i=0;i<d.BoundResources;++i){
         D3D11_SHADER_INPUT_BIND_DESC b{};
         if(FAILED(ref->GetResourceBindingDesc(i,&b))||!b.BindCount)return false;
         if(b.Type==D3D_SIT_CBUFFER){
-            if(!b.BindPoint){if(!cameraB0||usesCameraB0||!reflectMaterialCameraB0(ref.Get(),b,screenXY))return false;usesCameraB0=true;}
+            if(!b.BindPoint){if(!cameraB0||usesCameraB0||!reflectMaterialCameraB0(ref.Get(),b,screenXY)){stage(MaterialReflectionRefusal::cameraBuffer);return false;}usesCameraB0=true;}
         }else if(b.Type!=D3D_SIT_TEXTURE&&b.Type!=D3D_SIT_SAMPLER)return false;
     }
-    if(screenXY&&!usesCameraB0)return false;
+    if(screenXY&&!usesCameraB0){stage(MaterialReflectionRefusal::cameraBuffer);return false;}
     if(cameraB0)*cameraB0=usesCameraB0;
     if(compensatedXY)*compensatedXY=screenXY;
+    stage(MaterialReflectionRefusal::none);
     return true;
 }
 // Require a zero-based full view and the expected original allocation.
