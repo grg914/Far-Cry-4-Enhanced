@@ -328,3 +328,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## Bounded progress record sizing
 
 2026-12-07 — CI600 run 47912865351 completed 5/5. With 63 counters the maximum formatted progress record requires 2287 bytes including terminator; increase each of 64 fixed ring slots to 3072 bytes and statically verify maximum decimal formatting capacity. Keep the bounded report collector backward compatible with 2048-byte records and reject oversized logs. Python regression covers full old/new rings and one-byte oversize. No change to runtime admission, evaluation, publication or GPU work. New CI pending.
+
+
+## Sparse nonzero material output slots
+
+2026-12-07 — Allow exact reflected floating-point color outputs without an RT0 declaration. The existing viewport pass predicate already requires at least one live reflected ordinary color writer on the exact depth and extent, no depth/stencil/motion mutation, and excludes UAV/SO/predication. Remove the redundant RT0-only binding query and its mask restriction in the adapter; unknown/unbound outputs still fail. WARP compiles a true RT2-only material, submits with no RT0 and bound unused RG16 motion RT4, verifies shifted coverage and untouched motion sentinel across every pixel. A declared RG16 motion writer is still refused. Shorten bounded material trace labels to fit StartupTrace with process/thread suffix. No new ABI or GPU pass. New CI pending; actual FC4 coverage unverified.

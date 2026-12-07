@@ -151,7 +151,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
        (!ps&&!depthOnlyVerified)||((depthOnlyVerified||verifiedGeometry)&&!viewportZeroVerified)||
        !verified||bytes_!=960||!submit||(materialPixel&&(!allowEquivalentPixelSource||!viewportZeroVerified||depthOnlyVerified)))return E_INVALIDARG;
     if(coverageOutputProof&&(!allowEquivalentPixelSource||!depthOnlyVerified||!ps||materialPixel))return E_INVALIDARG;
-    if(materialPixel?(!(materialSlots&1u)||(materialSlots&~0xffu)):(materialSlots!=0||materialCameraB0||materialCompensatedXY))return E_INVALIDARG;
+    if(materialPixel?(!materialSlots||(materialSlots&~0xffu)):(materialSlots!=0||materialCameraB0||materialCompensatedXY))return E_INVALIDARG;
     if(materialCompensatedXY&&!materialCameraB0)return E_INVALIDARG;
     if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,source,materialCompensatedXY,true))return E_INVALIDARG;
     if(domainProof&&(!domainProof->hull||!domainProof->domain||

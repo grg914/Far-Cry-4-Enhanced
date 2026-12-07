@@ -553,7 +553,7 @@ inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHAD
 }
 // Immutable shader metadata: ordinary interpolants, scalar front-face
 // orientation, Z/W-only or proven compensated XY raster position, float
-// MRT outputs including RT0 and no dynamic linkage or UAV access; b0
+// MRT outputs (including sparse nonzero slots) and no dynamic linkage or UAV access; b0
 // requires an explicit proof.
 // Do not infer this from an absent motion attachment or a shader name.
 inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr,bool* compensatedXY=nullptr) noexcept {
@@ -577,7 +577,7 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
            p.Stream||!p.Mask||(p.Mask&~15u)||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
         const unsigned bit=1u<<p.SemanticIndex;if(slots&bit)return false;slots|=bit;
     }
-    if(!(slots&1u))return false;
+    if(!slots)return false;
     bool facingSeen=false,positionSeen=false;
     for(UINT i=0;i<d.InputParameters;++i){
         if(FAILED(ref->GetInputParameterDesc(i,&p))||!p.SemanticName||!p.Mask||(p.Mask&~15u)||p.Stream||p.Register>=32)return false;
@@ -647,19 +647,16 @@ inline bool projectionMaterialCameraBinding(ID3D11DeviceContext* c,ID3D11Buffer*
 // The host independently rechecks the mutable output and depth state.
 inline bool projectionMaterialColorCandidate(ID3D11DeviceContext* c,ID3D11DepthStencilView* depth,
     UINT width,UINT height,ID3D11PixelShader* pixel,unsigned reflectedSlots) noexcept {
-    if(!c||!depth||!pixel||!(reflectedSlots&1u)||(reflectedSlots&~0xffu))return false;
+    if(!c||!depth||!pixel||!reflectedSlots||(reflectedSlots&~0xffu))return false;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> actual;
     c->PSGetShader(actual.GetAddressOf(),nullptr,nullptr);
     if(actual.Get()!=pixel)return false;
     // Exact creation-time reflected output mask, supplied only by the
     // private material registry. All live MRTs must satisfy the scene
-    // extent and read-only temporal-input policy, not just RT0.
-    if(!viewportPassState(c,depth,width,height,nullptr,reflectedSlots).lateNativeColorOnly())return false;
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rt0;
-    c->OMGetRenderTargets(1,rt0.GetAddressOf(),nullptr);
-    if(!rt0)return false;
-    RasterColorWriteSnapshot outputs;outputs.capture(c,nullptr,nullptr,reflectedSlots);
-    return outputs.writes(0,true);
+    // extent and read-only temporal-input policy. The state predicate
+    // requires at least one actually bound, reflected, writable color
+    // attachment. A material need not write RT0 specifically.
+    return viewportPassState(c,depth,width,height,nullptr,reflectedSlots).lateNativeColorOnly();
 }
 inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
     return (info.vertexClass==7||(info.vertexClass==9&&info.projectionHull&&info.projectionDomain&&!info.geometry)||

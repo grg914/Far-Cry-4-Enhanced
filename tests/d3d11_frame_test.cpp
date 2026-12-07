@@ -548,7 +548,35 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
     assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&multiMap)));
     const auto* multiRow=reinterpret_cast<const float*>(static_cast<const unsigned char*>(multiMap.pData)+4*multiMap.RowPitch);
     assert(multiRow[32*4+3]==0.f&&multiRow[33*4+3]==1.f&&std::abs(multiRow[33*4]-.25f)<.0001f);
-    c->Unmap(read.Get(),0);c->PSSetShader(materialPS.Get(),nullptr,0);
+    c->Unmap(read.Get(),0);
+    // A real shader writing ONLY RT2, with RT0 absent and a bound
+    // but undeclared motion target. No RT0 requirement for color-only.
+    constexpr char sparseSource[]="float4 main(float a:TEXCOORD0):SV_Target2{return float4(a,0,0,1);}";
+    ComPtr<ID3DBlob> sparseCode;ComPtr<ID3D11PixelShader> sparsePS;
+    assert(SUCCEEDED(D3DCompile(sparseSource,sizeof(sparseSource)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,sparseCode.GetAddressOf(),nullptr)));
+    assert(fc4native::reflectProjectionMaterialPixel(sparseCode->GetBufferPointer(),sparseCode->GetBufferSize()));
+    assert(fc4native::reflectPixelColorSlots(sparseCode->GetBufferPointer(),sparseCode->GetBufferSize())==4u);
+    assert(SUCCEEDED(d->CreatePixelShader(sparseCode->GetBufferPointer(),sparseCode->GetBufferSize(),nullptr,sparsePS.GetAddressOf())));
+    assert(materialLinks.addPixel(sparsePS.Get(),sparseCode->GetBufferPointer(),sparseCode->GetBufferSize()));
+    assert(materialLinks.matchesProjectionMaterial(materialVS.Get(),sparsePS.Get()));
+    materialMrt[0]=nullptr;c->OMSetRenderTargets(5,materialMrt,dsv.Get());c->PSSetShader(sparsePS.Get(),nullptr,0);
+    auto sparseApply=[&](bool preflight){return linked.drawFromUpload(c,reader,cb.Get(),materialVS.Get(),sparsePS.Get(),dsv.Get(),w,h,{.375f,0},true,
+        preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),true,false,preflight,true,nullptr,0,true,nullptr,false,4u);};
+    submitted=false;assert(sparseApply(true)==S_OK&&!submitted);
+    c->ClearRenderTargetView(multiView.Get(),multiZero);assert(sparseApply(false)==S_OK);
+    c->OMSetRenderTargets(1,&out,dsv.Get());
+    c->CopyResource(read.Get(),multiTarget.Get());
+    assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&multiMap)));
+    const auto* sparseRow=reinterpret_cast<const float*>(static_cast<const unsigned char*>(multiMap.pData)+4*multiMap.RowPitch);
+    assert(sparseRow[32*4+3]==0.f&&sparseRow[33*4+3]==1.f&&std::abs(sparseRow[33*4]-.25f)<.0001f);
+    c->Unmap(read.Get(),0);
+    c->CopyResource(materialMotionRead.Get(),materialMotion.Get());
+    assert(SUCCEEDED(c->Map(materialMotionRead.Get(),0,D3D11_MAP_READ,0,&motionMaterialMap)));
+    for(UINT y=0;y<h;++y){
+        const auto* row=reinterpret_cast<const unsigned short*>(static_cast<const unsigned char*>(motionMaterialMap.pData)+y*motionMaterialMap.RowPitch);
+        for(UINT x=0;x<w;++x)assert(row[2*x]==0x3400u&&row[2*x+1]==0xb800u);
+    }
+    c->Unmap(materialMotionRead.Get(),0);c->PSSetShader(materialPS.Get(),nullptr,0);
     // Z/W-only screen position is compatible with homogeneous XY shift.
     // The fixture has constant clip Z/W, so compare actual native and
     // shifted interior depth/reciprocal-W plus the changed edge coverage.

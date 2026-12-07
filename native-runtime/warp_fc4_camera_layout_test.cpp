@@ -795,7 +795,7 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
            !screenTexture("tex.Sample(smp,p.xy)+float4(p.xy-_MotionVectorOffsets,0,1)",false)||
            !screenTexture("tex.SampleLevel(smp,(p.xy-_MotionVectorOffsets)*0.01,_MotionVectorOffsets.x)",false))return 610;
         if(!checkMaterial("struct O{float4 a:SV_Target0;float4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",true,5u)||
-           !checkMaterial("float4 main():SV_Target2{return 1;}",false,4u)||
+           !checkMaterial("float4 main():SV_Target2{return 1;}",true,4u)||
            !checkMaterial("struct O{float4 a:SV_Target0;uint4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",false,5u)||
            !checkMaterial("struct O{float4 a:SV_Target0;float b:SV_Depth;};O main(){O o;o.a=1;o.b=0.5;return o;}",false,1u))return 605;
     }

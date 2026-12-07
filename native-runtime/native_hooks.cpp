@@ -1916,7 +1916,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 if(!(reportedMaterialReasons&bit)){
                     reportedMaterialReasons|=bit;
                     char label[160]{};
-                    std::snprintf(label,sizeof(label),"material_reason_%u_vs_%.64s_ps_%.64s",reason,vertexSha,psSha.data());
+                    std::snprintf(label,sizeof(label),"m_%u_vs_%.64s_ps_%.64s",reason,vertexSha,psSha.data());
                     privateMaterialTrace.event(L".ngx-material.log",reason-1,label,S_FALSE);
                 }
             }

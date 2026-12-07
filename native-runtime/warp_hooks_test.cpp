@@ -948,9 +948,9 @@ int main(){
     if(classified.role!=Role::scene||classified.motion||classified.colorCount!=2||classified.lateColorOnly()||!classified.lateNativeColorOnly()||!classified.nativeInputReadOnly)return 94;
     // Test the mutable half separately from material bytecode reflection.
     auto materialMrt=[&](unsigned mask){return fc4native::projectionMaterialColorCandidate(ctx.Get(),stencilView.Get(),128,72,viewportPS.Get(),mask);};
-    if(!materialMrt(0x11u)||materialMrt(0u)||materialMrt(0x10u)||materialMrt(0x111u))return 243;
+    if(!materialMrt(0x11u)||materialMrt(0u)||!materialMrt(0x10u)||materialMrt(0x111u))return 243;
     gbuffer[4]=motionView.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
-    if(materialMrt(0x11u)||!materialMrt(1u))return 244;
+    if(materialMrt(0x11u)||materialMrt(0x10u)||!materialMrt(1u))return 244;
     gbuffer[4]=ordinaryMrt4.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
     // Ambiguous MRT without a depth test can still prove read-only
     // temporal inputs, but must never become an admitted scene draw.
