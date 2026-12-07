@@ -351,3 +351,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 
 
 2026-12-07 — Cross-check the DXBC ld operand definition against Microsoft Learn (ld, SM4 assembly): mip comes from post-swizzle W, not Z; Texture2D ignores Z, Texture2DArray also consumes Z for slice. Correct the initial dependency mask to XYW and add a distinguishing regression with different camera rows for Z and W. No frame admission change.
+
+
+## Exact archived vegetation projection and linkage
+
+2026-12-07 — CI605–607 passed. Independent local inspection of the private FC4-Blocking-Shaders.json (SHA256 ccad52502d93c69f86ebb155d86de591ea22d0523bcc32945d9f8901450579a5) confirms all four projecting vegetation VS have exactly four reads of cb0[44..47], each a terminal DP4 into the corresponding position lane from one common temporary, with no other patched-row reads or position writes. The two grass variants additionally read unchanged cb0[39] and cb0[8]; admit precisely those digests with the complete derived dependency mask, not unknown shaders. Both impostors write constant zero SV_ClipDistance; permit that signature category only when successful dependency analysis proves all other outputs invariant. No cull/viewport/primitive system outputs admitted. Extend exact bounded semantic storage to 35 characters to retain the observed 32-character tree output name (no truncation); actual downstream tree stage remains unidentified. Synthetic WARP tests cover the additional grass row policy, clip signature gating and full-name mismatch. This independent static scan is not a replay of the full C++ parser or runtime binding attestation. No game shader code or SDK included. New CI pending.

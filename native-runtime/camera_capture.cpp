@@ -283,7 +283,16 @@ unsigned CameraCapture::geometryCandidateForShader(ID3D11VertexShader* shader,ch
         constexpr auto waterRows=rotRows|(std::uint64_t(1)<<3)|(std::uint64_t(1)<<8);
         const bool water=std::string_view(e.digest.data(),64)=="131e8014d9cadc879a8360604a022d6f3ff441398b16f7c5ce7c4120bf49073c"&&
             p.cb0Rows==waterRows;
-        if((p.cb0Rows&~allowed)&&!water)return refuse(GeometryRefusal::additionalRows);
+        // Exact grass variants from the private blocking-shader audit:
+        // cb0[39].xyz is the unmodified world-space viewpoint used for
+        // deformation fade. Both finish with the same four projection
+        // dot products. Retain complete parser and digest checks.
+        constexpr auto grassRows=rotRows|(std::uint64_t(1)<<8)|(std::uint64_t(1)<<39);
+        const auto digest=std::string_view(e.digest.data(),64);
+        const bool grass=(digest=="3f49c39d252c2ce56947d3644c59bb2f38905466753c51776deec07ba0902c3a"||
+                          digest=="e843e8366e02bd75610eeacee9ef1f136ba272e52b4aaea71e4ccbe8347c1889")&&
+            p.cb0Rows==grassRows;
+        if((p.cb0Rows&~allowed)&&!water&&!grass)return refuse(GeometryRefusal::additionalRows);
         const bool exact=std::string_view(e.digest.data(),64)=="79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586"&&p.cb0Rows==allowed;
         std::memcpy(sha,e.digest.data(),65);
         constexpr auto patchedRows=(std::uint64_t(15)<<44)|(std::uint64_t(1)<<53);

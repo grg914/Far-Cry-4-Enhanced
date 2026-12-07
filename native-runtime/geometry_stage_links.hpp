@@ -15,7 +15,9 @@ namespace fc4native {
 // topology or coverage attestation. No original bytecode is retained.
 struct StageSignature {
     struct Parameter {
-        std::array<char,32> name{};
+        // Preserve the full 32-character packed tree semantic plus NUL.
+        // Keep exact comparison, never truncate or hash semantic names.
+        std::array<char,36> name{};
         UINT semantic{},reg{},type{},system{},mask{};
     };
     std::array<Parameter,16> parameters{};
@@ -361,13 +363,22 @@ public:
         return vertices_.add(shader,s);
     }
     // Separate registry: do not weaken non-projecting VS->GS admission.
-    bool addProjectionVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size) noexcept {
+    // A clip-distance output may affect coverage, so require the caller's
+    // independent dependency proof that ALL non-position outputs are
+    // unchanged by the projection patch. No cull/viewport/primitive route
+    // is admitted by this exception.
+    bool addProjectionVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size,bool stableClipDistance=false) noexcept {
         Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};
         if(!shader||!reflect(bytes,size,D3D11_SHVER_VERTEX_SHADER,ref,d)||
-           !readStageSignature(ref.Get(),d.OutputParameters,true,true,s))return false;
+           !readStageSignature(ref.Get(),d.OutputParameters,true,true,s,stableClipDistance))return false;
         unsigned positions=0;
-        for(UINT i=0;i<s.count;++i)
-            if(s.parameters[i].system==D3D_NAME_POSITION&&s.parameters[i].mask==15)++positions;
+        for(UINT i=0;i<s.count;++i){
+            const auto& p=s.parameters[i];
+            if(p.system==D3D_NAME_POSITION&&p.mask==15)++positions;
+            else if(p.system==D3D_NAME_CLIP_DISTANCE){
+                if(!stableClipDistance||p.semantic>1||std::strcmp(p.name.data(),"sv_clipdistance"))return false;
+            }else if(p.system!=D3D_NAME_UNDEFINED)return false;
+        }
         return positions==1&&projectionVertices_.add(shader,s);
     }
     bool matchesProjectionMaterial(ID3D11VertexShader* vs,ID3D11PixelShader* ps) noexcept {

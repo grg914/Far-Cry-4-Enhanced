@@ -1015,6 +1015,31 @@ struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;float4 
     candidateRegistry->registerShader(vs.Get(),waterLayout,waterDigest);
     if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||
        refusal!=GeometryRefusal::additionalRows)return 75;
+    // The two exact grass variants read an extra invariant viewpoint
+    // row. Require the full derived mask and never extend unknown shaders.
+    auto grassLayout=candidateLayout;
+    grassLayout.positionDependencies.cb0Rows=rotRows|(1ull<<8)|(1ull<<39);
+    grassLayout.positionDependencies.otherOutputRows=1ull<<39;
+    grassLayout.motionVaryingCandidate=false;
+    for(const char* sha:{"3f49c39d252c2ce56947d3644c59bb2f38905466753c51776deec07ba0902c3a",
+                         "e843e8366e02bd75610eeacee9ef1f136ba272e52b4aaea71e4ccbe8347c1889"}){
+        std::array<char,65> grassDigest{};std::memcpy(grassDigest.data(),sha,65);
+        candidateRegistry->reset();candidateRegistry->registerShader(vs.Get(),grassLayout,grassDigest);
+        stable=false;
+        if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,&stable,&refusal)!=2||
+           !stable||refusal!=GeometryRefusal::none)return 301;
+        auto badGrass=grassLayout;badGrass.positionDependencies.cb0Rows|=1ull<<53;
+        candidateRegistry->reset();candidateRegistry->registerShader(vs.Get(),badGrass,grassDigest);
+        if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||
+           refusal!=GeometryRefusal::additionalRows)return 302;
+        badGrass=grassLayout;badGrass.positionDependencies.available=false;
+        candidateRegistry->reset();candidateRegistry->registerShader(vs.Get(),badGrass,grassDigest);
+        if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||
+           refusal!=GeometryRefusal::dependencyAnalysis)return 303;
+    }
+    candidateRegistry->reset();candidateRegistry->registerShader(vs.Get(),grassLayout,digest);
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||
+       refusal!=GeometryRefusal::additionalRows)return 304;
     // Five bound viewports without an RTV: raw constants remain useful.
     D3D11_VIEWPORT vps[]{vp,vp,{0,0,64,64,0,1},{0,0,256,144,.2f,.8f},vp};c->RSSetViewports(5,vps);
     camera.observe(c.Get(),1);c->RSSetViewports(0,nullptr);camera.observe(c.Get(),2);c->Flush();

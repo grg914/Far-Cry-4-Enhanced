@@ -499,6 +499,31 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     }
     c->Unmap(read.Get(),0);
     c->PSSetConstantBuffers(0,1,&original);linked.invalidate();
+    // Impostor signature shape: ordinary varying + invariant clip
+    // distance. Also exercise the 32-character packed tree semantic,
+    // preserving the exact name rather than truncating the final char.
+    {
+        constexpr char clipSource[]=R"(
+struct V{float4 p:SV_Position;float a:_PackedSyntheticSemanticName0123Z;float clip:SV_ClipDistance0;};
+V vs(uint i:SV_VertexID){V o;o.p=float4(i==2?1:0,i==0?-1:1,0,1);o.a=.25;o.clip=0;return o;}
+float4 ps(float4 p:SV_Position,float a:_PackedSyntheticSemanticName0123Z):SV_Target{return float4(a,0,0,1);}
+float4 bad(float4 p:SV_Position,float a:_PackedSyntheticSemanticName0123Y):SV_Target{return float4(a,0,0,1);}
+)";
+        ComPtr<ID3DBlob> vbClip,pbClip,pbBad;ComPtr<ID3D11VertexShader> clipVS;ComPtr<ID3D11PixelShader> clipPS,clipBad;
+        assert(SUCCEEDED(D3DCompile(clipSource,sizeof(clipSource)-1,nullptr,nullptr,nullptr,"vs","vs_5_0",0,0,vbClip.GetAddressOf(),nullptr)));
+        assert(SUCCEEDED(D3DCompile(clipSource,sizeof(clipSource)-1,nullptr,nullptr,nullptr,"ps","ps_5_0",0,0,pbClip.GetAddressOf(),nullptr)));
+        assert(SUCCEEDED(D3DCompile(clipSource,sizeof(clipSource)-1,nullptr,nullptr,nullptr,"bad","ps_5_0",0,0,pbBad.GetAddressOf(),nullptr)));
+        assert(SUCCEEDED(d->CreateVertexShader(vbClip->GetBufferPointer(),vbClip->GetBufferSize(),nullptr,clipVS.GetAddressOf())));
+        assert(SUCCEEDED(d->CreatePixelShader(pbClip->GetBufferPointer(),pbClip->GetBufferSize(),nullptr,clipPS.GetAddressOf())));
+        assert(SUCCEEDED(d->CreatePixelShader(pbBad->GetBufferPointer(),pbBad->GetBufferSize(),nullptr,clipBad.GetAddressOf())));
+        fc4native::GeometryStageLinks clipLinks;
+        assert(!clipLinks.addProjectionVertex(clipVS.Get(),vbClip->GetBufferPointer(),vbClip->GetBufferSize()));
+        assert(clipLinks.addProjectionVertex(clipVS.Get(),vbClip->GetBufferPointer(),vbClip->GetBufferSize(),true));
+        assert(clipLinks.addPixel(clipPS.Get(),pbClip->GetBufferPointer(),pbClip->GetBufferSize()));
+        assert(clipLinks.addPixel(clipBad.Get(),pbBad->GetBufferPointer(),pbBad->GetBufferSize()));
+        assert(clipLinks.matchesProjectionMaterial(clipVS.Get(),clipPS.Get()));
+        assert(!clipLinks.matchesProjectionMaterial(clipVS.Get(),clipBad.Get()));
+    }
     // An ordinary material can keep an unrelated or absent PS b0.
     constexpr char materialSource[]="float4 main(float a:TEXCOORD0):SV_Target{return float4(a,0,0,1);}";
     ComPtr<ID3DBlob> materialCode;ComPtr<ID3D11PixelShader> materialPS;

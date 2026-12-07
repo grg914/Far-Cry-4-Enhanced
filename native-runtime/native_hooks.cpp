@@ -437,7 +437,12 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
             if(camera)cameraCapture.registerShader(*out,layout,digest);
             if(nativeUploadEnabled&&!l){
                 geometryStageLinks.addVertex(*out,bytes,size);
-                if(camera)geometryStageLinks.addProjectionVertex(*out,bytes,size);
+                if(camera){
+                    constexpr auto patched=(std::uint64_t(15)<<44)|(std::uint64_t(1)<<53);
+                    const auto& dependencies=layout.positionDependencies;
+                    geometryStageLinks.addProjectionVertex(*out,bytes,size,
+                        dependencies.available&&!(dependencies.otherOutputRows&patched));
+                }
             }
             if(discoveryTraceEnabled||publicationTraceOnly||nativeUploadEnabled||std::string_view(digest.data(),64)==fc4native::nativeComposeVertex)
                 blitVertices.add(*out,digest,bytes,size);
