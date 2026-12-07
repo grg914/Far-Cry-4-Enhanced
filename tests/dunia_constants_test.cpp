@@ -157,6 +157,37 @@ int main(){
     assert(liveCamera.previousWorldToView[3].x==-2&&liveEvidence.nearPlane>0);
     assert(assembleDuniaFrameConstants(liveRaw,c,liveCamera,liveEvidence,out)==A::ready);
     assert(out.mvecScale.x==1&&out.mvecScale.y==1&&std::abs(out.jitterOffset.x+.375f)<1e-6f);
+    // Large absolute coordinates must cancel before projection. The engine
+    // matrix is derived analytically from relative translation, independently
+    // of cameraMatrices. The old absolute FP32 intermediates lose precision.
+    {
+        sl::float4x4 p{};
+        p[0]={1.234567f,0,0,0};p[1]={0,2.34567f,0,0};
+        p[2]={0,0,.0000125f,-1};p[3]={0,0,.10000125f,0};
+        auto current=id,previous=id;
+        current[3]={-10000.f,-5000.f,-1000.f,1};
+        previous[3]={-10000.25f,-5000.125f,-1000.5f,1};
+        CameraTransforms distant{p,current,p,previous};
+        auto distantEvidence=liveEvidence;distantEvidence.rasterProjection=p;
+        distantEvidence.rasterProjectionVerified=distantEvidence.jitterAppliedVerified=true;
+        const double a=p[2].z,b=p[3].z,dx=-.25,dy=-.125,dz=-.5;
+        const double x=dx*p[0].x/b,y=dy*p[1].y/b,z=dz*a/b;
+        const std::array<float,16> reference{
+            1,0,float(x),float(x*a),
+            0,1,float(y),float(y*a),
+            0,0,float(1+z),float(z*a),
+            0,0,float(-dz/b),float(1-z)};
+        DuniaTemporalRaw distantRaw{};distantRaw.currentToPrev=reference;
+        DuniaConvention distantConvention{};
+        assert(confirmDuniaNativeConvention(distantRaw,distant,distantEvidence,distantConvention));
+        assert(distantConvention.verified);
+        distantRaw.currentToPrev[2]+=.01f;
+        assert(!confirmDuniaNativeConvention(distantRaw,distant,distantEvidence,distantConvention));
+        distant.worldToView=id;distant.previousWorldToView=id;
+        distant.previousWorldToView[3]={float(dx),float(dy),float(dz),1};
+        distantRaw.currentToPrev=reference;
+        assert(confirmDuniaNativeConvention(distantRaw,distant,distantEvidence,distantConvention));
+    }
     // Resolve the omitted convention only from independent matching data.
     DuniaConvention automatic{};
     assert(confirmDuniaNativeConvention(liveRaw,liveCamera,liveEvidence,automatic));

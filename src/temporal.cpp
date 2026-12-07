@@ -22,8 +22,14 @@ bool invertMatrix(const M& a,M& out) noexcept {
     M tmp{};for(unsigned i=0;i<4;++i){for(unsigned j=4;j<8;++j)if(!ok(v[i][j]))return false;row(tmp,i,&v[i][4]);}out=tmp;return true;
 }
 bool cameraMatrices(const CameraTransforms& c,sl::Constants& out) noexcept {
-    M clipToView{},viewToWorld{},prevVP{},worldFromClip{},toPrev{},toCurrent{},check{};
-    if(!invertMatrix(c.viewToClip,clipToView)||!invertMatrix(c.worldToView,viewToWorld)||!multiply(c.previousWorldToView,c.previousViewToClip,prevVP)||!multiply(clipToView,viewToWorld,worldFromClip)||!multiply(worldFromClip,prevVP,toPrev)||!invertMatrix(toPrev,toCurrent)||!multiply(toPrev,toCurrent,check))return false;
+    M clipToView{},viewToWorld{},relativeView{},previousViewFromClip{},toPrev{},toCurrent{},check{};
+    // Cancel absolute world translation before projection, rather than
+    // rounding large absolute clip/world products to float before cancellation.
+    if(!invertMatrix(c.viewToClip,clipToView)||!invertMatrix(c.worldToView,viewToWorld)||
+       !multiply(viewToWorld,c.previousWorldToView,relativeView)||
+       !multiply(clipToView,relativeView,previousViewFromClip)||
+       !multiply(previousViewFromClip,c.previousViewToClip,toPrev)||
+       !invertMatrix(toPrev,toCurrent)||!multiply(toPrev,toCurrent,check))return false;
     for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)if(std::abs(get(check,i,j)-float(i==j))>1e-3)return false;
     out.cameraViewToClip=c.viewToClip;out.clipToCameraView=clipToView;out.clipToPrevClip=toPrev;out.prevClipToClip=toCurrent;return true;
 }

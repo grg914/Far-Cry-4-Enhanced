@@ -136,9 +136,11 @@ struct NativeDlaaSession::Binding {
                         return refuse(8,"compose_raster_projection");
                     e.frame.rasterProjectionFrame=index;
                     e.frame.rasterProjectionVerified=e.frame.jitterAppliedVerified=true;
-                    if(!confirmDuniaNativeConvention(temporal,camera,e.frame,e.convention)||
-                       !completeDuniaReconstructedMotionContract(e.frame,e.convention,
-                           e.incomingMotion.objectMotionVerified,e.incomingMotion.denseValid))return refuse(9,"compose_temporal_convention");
+                    if(!confirmDuniaNativeConvention(temporal,camera,e.frame,e.convention))
+                        return refuse(9,"compose_temporal_matrix_convention");
+                    if(!completeDuniaReconstructedMotionContract(e.frame,e.convention,
+                           e.incomingMotion.objectMotionVerified,e.incomingMotion.denseValid))
+                        return refuse(21,"compose_temporal_motion_contract");
                 }else{
                     if(verifiedRasterFrame!=index||
                        !measureProjectionJitter(camera.viewToClip,verifiedRaster,b->width,b->height,offset))return reject(E_INVALIDARG);
