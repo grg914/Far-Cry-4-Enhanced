@@ -332,6 +332,7 @@ fc4native::NativePublicationActivationOnce publicationActivation;
 FC4NativePublicationActivation publicationActivationSink{};
 fc4native::NativePublicationResizeGuard privateResizeGuard;
 fc4native::StartupTrace privateTrialTrace;
+fc4native::StartupTrace privateMaterialTrace;
 fc4native::PrivateTrialProgress trialProgress;
 using TS=fc4native::TrialStep;
 void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
@@ -1886,14 +1887,41 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     // Only the explicit private trial adapter may prove separate b0
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
-    const bool material=equivalentAllowed&&!depthOnly&&viewportZero&&materialPixel&&psSha[0]&&
-        (!materialCameraB0||(fc4native::projectionMaterialCameraBinding(c,vb.Get(),materialCompensatedXY,true)&&
-            (vb.Get()==pb.Get()||fc4native::watchProjectionUpload(nativeUploadMirror,pb.Get()))))&&
-        (exactGeometry?((vertexClass==11&&geometryStageLinks.matches(c))||
+    bool material=false;
+    if(equivalentAllowed&&!depthOnly){
+        // Preserve the original short-circuit admission order. This
+        // telemetry describes failed material candidacy, NOT uncovered
+        // draws: an archived motion pair can still succeed afterwards.
+        unsigned reason=0;
+        if(!viewportZero)reason=1;
+        else if(!materialPixel||!psSha[0])reason=2;
+        else if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,vb.Get(),materialCompensatedXY,true))reason=3;
+        else if(materialCameraB0&&vb.Get()!=pb.Get()&&!fc4native::watchProjectionUpload(nativeUploadMirror,pb.Get()))reason=4;
+        else if(!(exactGeometry?((vertexClass==11&&geometryStageLinks.matches(c))||
             (vertexClass==13&&geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),nullptr,nullptr,nullptr,vb.Get()))):
             exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):
-            (stableVaryings&&geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get())))&&
-        fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get(),pixelColorSlots(ps.Get()));
+            (stableVaryings&&geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get()))))reason=5;
+        else if(!fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get(),pixelColorSlots(ps.Get())))reason=6;
+        else material=true;
+        // Do not count ordinary archived motion candidates as material
+        // refusals unless they independently claim material eligibility.
+        if(material)trialHit(materialCompensatedXY?TS::material_xy_ok:TS::material_ok);
+        else if(reason&&(materialPixel||!fc4native::archivedMotionPixel(std::string_view(psSha.data(),64)))){
+            constexpr TS reasons[]{TS::material_viewport,TS::material_reflect,TS::material_camera,TS::material_slots,TS::material_link,TS::material_raster};
+            trialHit(reasons[reason-1]);
+            // One bounded identity example per reason, not a per-draw log.
+            if(psSha[0]&&!psSha[64]&&!vertexSha[64]){
+                static unsigned reportedMaterialReasons=0;
+                const unsigned bit=1u<<(reason-1);
+                if(!(reportedMaterialReasons&bit)){
+                    reportedMaterialReasons|=bit;
+                    char label[160]{};
+                    std::snprintf(label,sizeof(label),"material_reason_%u_vs_%.64s_ps_%.64s",reason,vertexSha,psSha.data());
+                    privateMaterialTrace.event(L".ngx-material.log",reason-1,label,S_FALSE);
+                }
+            }
+        }
+    }
     if(((exactDomain&&vertexClass==9)||(exactGeometry&&(vertexClass==11||vertexClass==13)))&&!material){trialHit(TS::binding_rejected);trialHit(TS::bind_material);return miss();}
     if(material&&!exactDomain&&!exactGeometry)vertexClass=7;
     if(!depthOnly&&!material&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);trialHit(TS::bind_pixel);return miss();}

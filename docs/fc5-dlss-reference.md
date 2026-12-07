@@ -318,3 +318,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## Exact motion consumer upload reservation
 
 2026-12-07 — Close the VS-only gap in private split-camera upload watching: exact archived object-motion PS identities now receive the same reserved-slot promotion as reflected camera materials, both during early observed draws and immediately before the private projection callback. Never infer freshness or motion coverage from registration. Existing adapter validates both uploads, exact motion pair and mutable state; failed reservation is a binding refusal. Public callback and generic early upload discovery unchanged. Reuses the reserve saturation/promotion and existing split-motion WARP fixtures, no new shader allowlist, hook or GPU pass. Actual FC4 benefit remains unverified. New CI pending.
+
+
+## Distinguish material candidacy refusals
+
+2026-12-07 — CI598/599 completed 5/5; CI600 Windows jobs pending at inspection. Preserve the short-circuit material admission order and fallback to archived motion; add distinct counters for viewport, reflection, camera binding, reservation, stage linkage and mutable MRT/raster state, plus accepted ordinary/XY candidates. Exclude known motion-only PS from material refusal counters unless material reflection also succeeded. Bounded one example VS/PS digest pair per reason in a separate collected private log; no shader contents, no raw pointers, no per-draw disk writes. These counters are candidacy observations, not frame coverage or actual submissions. Existing gates unchanged; no new test session requested, no RTX or game validation. New CI pending.
