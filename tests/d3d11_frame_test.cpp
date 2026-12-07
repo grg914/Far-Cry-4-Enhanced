@@ -380,6 +380,24 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     assert(!fc4native::reflectProjectionMaterialPixel(pcode->GetBufferPointer(),pcode->GetBufferSize()));
     assert(!fc4native::reflectProjectionMaterialPixel(cpb->GetBufferPointer(),cpb->GetBufferSize()));
     assert(SUCCEEDED(d->CreatePixelShader(materialCode->GetBufferPointer(),materialCode->GetBufferSize(),nullptr,materialPS.GetAddressOf())));
+    // D3D11 stage linkage requires matching signature register and mask.
+    // Place the user varying first in the material VS output, matching
+    // the standalone PS input register. Keep the coverage fixture intact.
+    constexpr char materialVsSource[]=R"(
+cbuffer Camera:register(b0){column_major float4x4 M:packoffset(c44);};
+struct V{float a:TEXCOORD0;float4 p:SV_Position;};
+V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.5625:.5625,-1,1),M);return o;}
+)";
+    ComPtr<ID3DBlob> materialVsCode;ComPtr<ID3D11VertexShader> materialVS;
+    assert(SUCCEEDED(D3DCompile(materialVsSource,sizeof(materialVsSource)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,materialVsCode.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(d->CreateVertexShader(materialVsCode->GetBufferPointer(),materialVsCode->GetBufferSize(),nullptr,materialVS.GetAddressOf())));
+    fc4native::GeometryStageLinks materialLinks;
+    assert(materialLinks.addProjectionVertex(cv.Get(),cvb->GetBufferPointer(),cvb->GetBufferSize()));
+    assert(materialLinks.addProjectionVertex(materialVS.Get(),materialVsCode->GetBufferPointer(),materialVsCode->GetBufferSize()));
+    assert(materialLinks.addPixel(materialPS.Get(),materialCode->GetBufferPointer(),materialCode->GetBufferSize()));
+    assert(!materialLinks.matchesProjectionMaterial(cv.Get(),materialPS.Get()));
+    assert(materialLinks.matchesProjectionMaterial(materialVS.Get(),materialPS.Get()));
+    c->VSSetShader(materialVS.Get(),nullptr,0);
     D3D11_DEPTH_STENCIL_DESC materialDepth{};materialDepth.DepthEnable=TRUE;
     // Reverse-Z fixture, matching the decoded camera projection.
     materialDepth.DepthFunc=D3D11_COMPARISON_GREATER_EQUAL;materialDepth.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
@@ -389,7 +407,7 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     c->OMSetRenderTargets(1,&out,dsv.Get());c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,0.f,0);
     ID3D11Buffer* nullPixel=nullptr;c->PSSetConstantBuffers(0,1,&nullPixel);
     auto materialApply=[&](bool proof,bool preflight){
-        return linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),materialPS.Get(),dsv.Get(),w,h,{.375f,0},true,
+        return linked.drawFromUpload(c,reader,cb.Get(),materialVS.Get(),materialPS.Get(),dsv.Get(),w,h,{.375f,0},true,
             preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),proof,false,preflight,true,nullptr,0,true);
     };
     submitted=false;assert(materialApply(false,true)==E_INVALIDARG&&!submitted);

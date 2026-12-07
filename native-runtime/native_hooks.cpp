@@ -426,7 +426,10 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
         std::array<char,65> digest{};
         if(shaDigest(bytes,size,digest)){
             if(camera)cameraCapture.registerShader(*out,layout,digest);
-            if(nativeUploadEnabled&&!l)geometryStageLinks.addVertex(*out,bytes,size);
+            if(nativeUploadEnabled&&!l){
+                geometryStageLinks.addVertex(*out,bytes,size);
+                if(camera)geometryStageLinks.addProjectionVertex(*out,bytes,size);
+            }
             if(discoveryTraceEnabled||publicationTraceOnly||nativeUploadEnabled||std::string_view(digest.data(),64)==fc4native::nativeComposeVertex)
                 blitVertices.add(*out,digest,bytes,size);
         }
@@ -1680,6 +1683,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
     const bool material=equivalentAllowed&&!exactGeometry&&!depthOnly&&viewportZero&&stableVaryings&&materialPixel&&psSha[0]&&
+        geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get())&&
         fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get());
     if(material)vertexClass=7;
     if(!depthOnly&&!material&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);return miss();}

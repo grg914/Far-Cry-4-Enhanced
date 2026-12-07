@@ -114,6 +114,7 @@ class GeometryStageLinks {
         void reset() noexcept {std::lock_guard<std::mutex> lock(mutex_);entries_.reset();}
     };
     Registry<ID3D11VertexShader,StageSignature,8192> vertices_;
+    Registry<ID3D11VertexShader,StageSignature,8192> projectionVertices_;
     Registry<ID3D11GeometryShader,GeometrySignatures,2048> geometries_;
     Registry<ID3D11GeometryShader,bool,2048> viewportZeroGeometries_;
     Registry<ID3D11DomainShader,bool,2048> viewportZeroDomains_;
@@ -131,6 +132,20 @@ public:
         // Only non-projecting VS output candidates; system outputs refused.
         return shader&&reflect(bytes,size,D3D11_SHVER_VERTEX_SHADER,ref,d)&&d.OutputParameters&&
             readStageSignature(ref.Get(),d.OutputParameters,true,false,s)&&vertices_.add(shader,s);
+    }
+    // Separate registry: do not weaken non-projecting VS->GS admission.
+    bool addProjectionVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size) noexcept {
+        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};
+        if(!shader||!reflect(bytes,size,D3D11_SHVER_VERTEX_SHADER,ref,d)||
+           !readStageSignature(ref.Get(),d.OutputParameters,true,true,s))return false;
+        unsigned positions=0;
+        for(UINT i=0;i<s.count;++i)
+            if(s.parameters[i].system==D3D_NAME_POSITION&&s.parameters[i].mask==15)++positions;
+        return positions==1&&projectionVertices_.add(shader,s);
+    }
+    bool matchesProjectionMaterial(ID3D11VertexShader* vs,ID3D11PixelShader* ps) noexcept {
+        StageSignature v{},p{};
+        return projectionVertices_.get(vs,v)&&pixels_.get(ps,p)&&stageLinkCompatible(v,p);
     }
     // Raster routing is independent of the GS camera constants or its
     // upstream/downstream user-varying signature compatibility. Register
@@ -196,6 +211,6 @@ public:
            !stageLinkCompatible(v,g.input))return false;
         return !ps||(pixels_.get(ps.Get(),p)&&stageLinkCompatible(g.output,p));
     }
-    void reset() noexcept {vertices_.reset();geometries_.reset();viewportZeroGeometries_.reset();viewportZeroDomains_.reset();pixels_.reset();}
+    void reset() noexcept {vertices_.reset();projectionVertices_.reset();geometries_.reset();viewportZeroGeometries_.reset();viewportZeroDomains_.reset();pixels_.reset();}
 };
 }
