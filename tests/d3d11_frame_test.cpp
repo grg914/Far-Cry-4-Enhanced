@@ -666,6 +666,42 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     restored();
     gsCount=2;c->RSGetViewports(&gsCount,gsAfter);
     assert(gsCount==2&&std::memcmp(gsAfter,gsMixed,sizeof(gsMixed))==0);
+    // Controlled final GS projection after tessellation: only GS b0
+    // changes. Actual HS/DS bindings and IA topology must match the proof.
+    {
+        c->HSSetConstantBuffers(0,1,&secondRaw);c->DSSetConstantBuffers(0,1,&secondRaw);
+        c->PSSetShader(nullptr,nullptr,0);c->OMSetRenderTargets(0,nullptr,dsv.Get());
+        c->OMSetDepthStencilState(nullptr,0);
+        DuniaJitterDraw::DomainProof tessProof{hull.Get(),domain.Get(),D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST,false,true};
+        struct TessCheck {ID3D11DeviceContext* context;ID3D11Buffer* original;ID3D11Buffer* upstream;bool issued{};};
+        TessCheck tessCheck{c,cb.Get(),second.Get()};
+        auto submitTess=[](void* u) noexcept {
+            auto& q=*static_cast<TessCheck*>(u);ComPtr<ID3D11Buffer> v,h,d,g,p;
+            q.context->VSGetConstantBuffers(0,1,v.GetAddressOf());q.context->HSGetConstantBuffers(0,1,h.GetAddressOf());
+            q.context->DSGetConstantBuffers(0,1,d.GetAddressOf());q.context->GSGetConstantBuffers(0,1,g.GetAddressOf());
+            q.context->PSGetConstantBuffers(0,1,p.GetAddressOf());
+            assert(v.Get()==q.upstream&&h.Get()==q.upstream&&d.Get()==q.upstream&&g&&g.Get()!=q.original&&p.Get()==q.original);
+            q.context->Draw(3,0);q.issued=true;
+        };
+        auto tessApply=[&](const DuniaJitterDraw::DomainProof* proof,bool preflight){
+            return gsJitter.drawFromUpload(c,reader,cb.Get(),worldVs.Get(),nullptr,dsv.Get(),w,h,{.375f,0},true,
+                submitTess,&tessCheck,true,true,preflight,true,projectGs.Get(),0,false,proof);
+        };
+        assert(tessApply(nullptr,true)==E_INVALIDARG&&!tessCheck.issued);
+        auto wrongProof=tessProof;wrongProof.topology=D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST;
+        assert(tessApply(&wrongProof,true)==E_INVALIDARG&&!tessCheck.issued);
+        wrongProof=tessProof;wrongProof.finalGeometry=false;
+        assert(tessApply(&wrongProof,true)==E_INVALIDARG&&!tessCheck.issued);
+        assert(tessApply(&tessProof,true)==S_OK&&!tessCheck.issued);
+        c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+        assert(tessApply(&tessProof,false)==S_OK&&tessCheck.issued);
+        restored();
+        ComPtr<ID3D11Buffer> restoredHs,restoredDs;
+        c->HSGetConstantBuffers(0,1,restoredHs.GetAddressOf());c->DSGetConstantBuffers(0,1,restoredDs.GetAddressOf());
+        assert(restoredHs.Get()==second.Get()&&restoredDs.Get()==second.Get());
+        c->PSSetShader(ps.Get(),nullptr,0);c->OMSetRenderTargets(1,&out,dsv.Get());
+        c->OMSetDepthStencilState(depthState.Get(),0);
+    }
     // A separate final DS emits SV_Position instead of world POSITION.
     // The intermediate DS above must not be accepted as a raster proof.
     std::string finalSource=tessSource;

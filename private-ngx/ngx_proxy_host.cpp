@@ -31,9 +31,13 @@ struct Host {
         auto refuse=[&](unsigned id,const char* reason) noexcept {if(h.trialAssumptions)hostTrace.event(L".ngx-host.log",id,reason,S_FALSE);return S_FALSE;};
         if(h.unjitteredEvaluationOnly||!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
            (info->preflightOnly&&(!h.trialAssumptions||h.admit))||
-           (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3&&info->vertexClass!=4&&info->vertexClass!=5&&info->vertexClass!=7&&info->vertexClass!=8&&info->vertexClass!=9&&info->vertexClass!=10&&info->vertexClass!=11))return refuse(0,"policy_geometry_identity_or_owner");
+           (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3&&info->vertexClass!=4&&info->vertexClass!=5&&info->vertexClass!=7&&info->vertexClass!=8&&info->vertexClass!=9&&info->vertexClass!=10&&info->vertexClass!=11&&info->vertexClass!=12))return refuse(0,"policy_geometry_identity_or_owner");
         if((info->vertexClass==4||info->vertexClass==5||info->vertexClass==11)&&(!h.trialAssumptions||h.admit||!info->geometry||
             info->viewportZeroVerified!=TRUE||(info->vertexClass==4?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE)))return refuse(0,"policy_geometry_identity_or_owner");
+        if(info->vertexClass==12&&(!h.trialAssumptions||h.admit||!info->geometry||info->pixel||
+           !info->projectionHull||!info->projectionDomain||info->depthOnlyVerified!=TRUE||
+           info->viewportZeroVerified!=TRUE||h.trialSealedInterval==info->interval))
+            return refuse(0,"policy_tessellated_geometry_depth");
         if(info->vertexClass==8&&(!h.trialAssumptions||h.admit||info->geometry||info->pixel||
            !info->projectionHull||!info->projectionDomain||info->depthOnlyVerified!=TRUE||
            info->viewportZeroVerified!=TRUE||h.trialSealedInterval==info->interval))

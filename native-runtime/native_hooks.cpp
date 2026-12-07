@@ -1678,7 +1678,17 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 if(vertexClass){geometrySource=source;std::memcpy(vertexSha,vsIdentity.sha.data(),65);}
             }
         }
-        if(!geometrySource)exactGeometry.Reset();
+        if(!geometrySource&&source&&exactGeometry&&
+           geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),&exactHull,&exactDomain,&exactTopology)){
+            // Narrow first live route: no PS, no color/motion witness.
+            const auto vsIdentity=blitVertices.lookup(vs.Get());
+            ComPtr<ID3D11PixelShader> pixel;c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
+            if(!pixel&&vsIdentity.sha[0]&&!vsIdentity.sha[64]&&
+               fc4native::depthOnlyRasterState(c,depth.Get())&&nativeUploadMirror.watch(source.Get())){
+                vertexClass=12;geometrySource=source;std::memcpy(vertexSha,vsIdentity.sha.data(),65);
+            }
+        }
+        if(!geometrySource){exactGeometry.Reset();exactDomain.Reset();exactHull.Reset();exactTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;}
         // Final DS projection is narrower than viewport camera discovery.
         // Do not infer upstream camera invariance from structural linkage.
         if(!vertexClass){
@@ -1788,7 +1798,9 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         (exactDomain?!ps:exactGeometry?(!ps||(psSha[0]&&coverageOnly)):
         fc4native::depthOnlyShaderCandidate(viewportZero,reflected.positionOnly,stableVaryings,
             bool(ps),psSha[0]!=0,coverageOnly,reflected.onlyUserVaryings))&&fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
-    if((exactGeometry&&((vertexClass==4)!=depthOnly))||(exactDomain&&((vertexClass==8)!=depthOnly))){trialHit(TS::binding_rejected);return miss();}
+    if((exactGeometry&&((vertexClass==4||vertexClass==12)!=depthOnly))||
+       (!exactGeometry&&exactDomain&&((vertexClass==8)!=depthOnly))||
+       (vertexClass==12&&ps)){trialHit(TS::binding_rejected);return miss();}
     // Only the explicit private trial adapter may prove separate b0
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;

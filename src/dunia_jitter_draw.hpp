@@ -19,6 +19,7 @@ public:
         ID3D11DomainShader* domain{};
         D3D11_PRIMITIVE_TOPOLOGY topology{};
         bool motion{}; // separately verified previous clip and archived PS
+        bool finalGeometry{}; // exact upstream HS/DS; patch GS b0, null PS only
     };
 private:
     ComPtr<ID3D11DeviceContext1> context_;
