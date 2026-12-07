@@ -1,6 +1,7 @@
 #pragma once
 #include "native_hooks.hpp"
 #include "full_scissor.hpp"
+#include "fc4_camera_fields.hpp"
 #include <wrl/client.h>
 #include <cmath>
 #include <array>
@@ -521,11 +522,36 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // All other ambiguous states retain the original empty refusal.
     return result.nativeInputReadOnly?result:ViewportPassState{};
 }
+// Only named, reflected invariant vectors in the exact Dunia camera layout.
+// Refuse matrices, arrays, unknown fields and the patched motion offset.
+inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHADER_INPUT_BIND_DESC& binding) noexcept {
+    constexpr char provider[]="CViewportShaderParameterProvider";
+    if(!ref||binding.BindPoint||binding.BindCount!=1||!binding.Name||std::strcmp(binding.Name,provider))return false;
+    auto* cb=ref->GetConstantBufferByName(provider);D3D11_SHADER_BUFFER_DESC bd{};
+    if(!cb||FAILED(cb->GetDesc(&bd))||bd.Type!=D3D_CT_CBUFFER||bd.Size!=928||!bd.Variables||bd.Variables>128)return false;
+    unsigned used=0;
+    for(UINT i=0;i<bd.Variables;++i){
+        auto* var=cb->GetVariableByIndex(i);D3D11_SHADER_VARIABLE_DESC v{};
+        if(!var||FAILED(var->GetDesc(&v))||!v.Name||!v.Size||v.StartOffset>bd.Size||v.Size>bd.Size-v.StartOffset)return false;
+        if(!(v.uFlags&D3D_SVF_USED))continue;
+        unsigned bit=0;
+        for(unsigned j=3;j<12;++j){const auto& f=fullCameraFields[j];
+            if(!std::strcmp(v.Name,f.name)&&v.StartOffset==f.offset&&v.Size==f.words*4)bit=1u<<j;
+        }
+        auto* type=var->GetType();D3D11_SHADER_TYPE_DESC t{};
+        if(!bit||(used&bit)||!type||FAILED(type->GetDesc(&t))||t.Class!=D3D_SVC_VECTOR||t.Type!=D3D_SVT_FLOAT||
+           t.Rows!=1||t.Columns!=4||t.Elements||t.Members)return false;
+        used|=bit;
+    }
+    return used!=0;
+}
 // Immutable shader metadata: ordinary interpolants, scalar front-face
 // orientation and Z/W-only raster position, float MRT outputs including RT0
-// and no b0, dynamic linkage or UAV access.
+// and no dynamic linkage or UAV access; b0 requires an explicit proof.
 // Do not infer this from an absent motion attachment or a shader name.
-inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size) noexcept {
+inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr) noexcept {
+    if(cameraB0)*cameraB0=false;
+    bool usesCameraB0=false;
     using Microsoft::WRL::ComPtr;
     if(!bytes||size<32||size>1024*1024)return false;
     ComPtr<ID3D11ShaderReflection> ref;
@@ -569,10 +595,23 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size) noexce
     for(UINT i=0;i<d.BoundResources;++i){
         D3D11_SHADER_INPUT_BIND_DESC b{};
         if(FAILED(ref->GetResourceBindingDesc(i,&b))||!b.BindCount)return false;
-        if(b.Type==D3D_SIT_CBUFFER){if(!b.BindPoint)return false;}
-        else if(b.Type!=D3D_SIT_TEXTURE&&b.Type!=D3D_SIT_SAMPLER)return false;
+        if(b.Type==D3D_SIT_CBUFFER){
+            if(!b.BindPoint){if(!cameraB0||usesCameraB0||!reflectMaterialCameraB0(ref.Get(),b))return false;usesCameraB0=true;}
+        }else if(b.Type!=D3D_SIT_TEXTURE&&b.Type!=D3D_SIT_SAMPLER)return false;
     }
+    if(cameraB0)*cameraB0=usesCameraB0;
     return true;
+}
+// Require the exact original camera allocation and zero-based full view.
+// PS remains bound natively; only the final projection stage is substituted.
+inline bool projectionMaterialCameraBinding(ID3D11DeviceContext* c,ID3D11Buffer* source) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||!source)return false;
+    ComPtr<ID3D11DeviceContext1> c1;if(FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))||!c1)return false;
+    ComPtr<ID3D11Buffer> pixel;UINT first{},count{};c1->PSGetConstantBuffers1(0,1,pixel.GetAddressOf(),&first,&count);
+    if(pixel.Get()!=source||first||count<58)return false;
+    D3D11_BUFFER_DESC d{};source->GetDesc(&d);
+    return d.ByteWidth==960&&d.BindFlags==D3D11_BIND_CONSTANT_BUFFER&&!d.MiscFlags;
 }
 // Class 7 is a private creation-time VS/PS proof, not a motion witness.
 // The host independently rechecks the mutable output and depth state.
@@ -601,6 +640,7 @@ inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
         info.viewportZeroVerified==TRUE&&!info.depthOnlyVerified&&
         info.vertex&&info.vertexSha256[0]&&!info.vertexSha256[64]&&
         info.pixelSha256[0]&&!info.pixelSha256[64]&&info.interval&&info.ordinal&&info.elements&&info.instances&&
+        (info.projectionMaterialCameraB0==FALSE||(info.projectionMaterialCameraB0==TRUE&&projectionMaterialCameraBinding(info.context,info.source)))&&
         projectionMaterialColorCandidate(info.context,info.depth,info.width,info.height,info.pixel,info.projectionMaterialSlots);
 }
 // An audited motion shader pair can also be used for ordinary color,

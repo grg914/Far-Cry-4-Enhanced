@@ -573,6 +573,22 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
     const auto shiftedZw=zwPixels(true);
     for(unsigned k=0;k<3;++k)assert(std::abs(nativeZw[k]-shiftedZw[k])<.0001f);
     c->PSSetShader(materialPS.Get(),nullptr,0);
+    // Invariant camera b0: the PS retains the same original allocation
+    // during preflight and draw. No separate or unbound PS b0 is accepted.
+    constexpr char cameraMaterial[]="cbuffer CViewportShaderParameterProvider:register(b0){float4 _CameraPosition_DistanceScale:packoffset(c8);float4 tail:packoffset(c57);};float4 main():SV_Target{return _CameraPosition_DistanceScale;}";
+    ComPtr<ID3DBlob> cameraMatCode;ComPtr<ID3D11PixelShader> cameraMatPS;bool cameraB0=false;
+    assert(SUCCEEDED(D3DCompile(cameraMaterial,sizeof(cameraMaterial)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,cameraMatCode.GetAddressOf(),nullptr)));
+    assert(fc4native::reflectProjectionMaterialPixel(cameraMatCode->GetBufferPointer(),cameraMatCode->GetBufferSize(),&cameraB0)&&cameraB0);
+    assert(SUCCEEDED(d->CreatePixelShader(cameraMatCode->GetBufferPointer(),cameraMatCode->GetBufferSize(),nullptr,cameraMatPS.GetAddressOf())));
+    c->PSSetShader(cameraMatPS.Get(),nullptr,0);
+    auto cameraMatApply=[&](bool preflight){return linked.drawFromUpload(c,reader,cb.Get(),materialVS.Get(),cameraMatPS.Get(),dsv.Get(),w,h,{.375f,0},true,
+        preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),true,false,preflight,true,nullptr,0,true,nullptr,false,1u,true);};
+    submitted=false;assert(cameraMatApply(true)==E_INVALIDARG&&!submitted);
+    c->PSSetConstantBuffers(0,1,&original);
+    assert(cameraMatApply(true)==S_OK&&!submitted);assert(cameraMatApply(false)==S_OK);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+    c->PSSetConstantBuffers(0,1,&nullPixel);c->PSSetShader(materialPS.Get(),nullptr,0);
     // A target-zero shader cannot certify a draw to an alternate slot.
     ID3D11RenderTargetView* wrongColorSlot[2]{nullptr,out};
     c->OMSetRenderTargets(2,wrongColorSlot,dsv.Get());

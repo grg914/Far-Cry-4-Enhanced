@@ -744,6 +744,15 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
            !checkMaterial("float4 main(float4 p:SV_Position):SV_Target{return p.yyyy;}",false,1u)||
            !checkMaterial("float4 main(float4 p:SV_Position,float a:TEXCOORD0):SV_Target{return a>0?p.zzzz:p.xxxx;}",false,1u)||
            !checkMaterial("cbuffer C:register(b0){float4 k;};float4 main(float4 p:SV_Position):SV_Target{return p.zzzz+k;}",false,1u))return 606;
+        const std::string cameraPrefix="cbuffer CViewportShaderParameterProvider:register(b0){float4 _CameraPosition_DistanceScale:packoffset(c8);float4 _ViewportSize:packoffset(c52);float2 _MotionVectorOffsets:packoffset(c53);float4 tail:packoffset(c57);};";
+        auto checkCamera=[&](const std::string& expr,bool expected){
+            ComPtr<ID3DBlob> blob;bool cameraB0=true;
+            if(FAILED(compilePixel(cameraPrefix+"float4 main():SV_Target{return "+expr+";}",blob)))return false;
+            return fc4native::reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&cameraB0)==expected&&cameraB0==expected;
+        };
+        if(!checkCamera("_CameraPosition_DistanceScale",true)||!checkCamera("_ViewportSize",true)||
+           !checkCamera("float4(_MotionVectorOffsets,0,1)",false)||!checkCamera("tail",false)||
+           !checkCamera("_CameraPosition_DistanceScale+float4(_MotionVectorOffsets,0,1)",false))return 607;
         if(!checkMaterial("struct O{float4 a:SV_Target0;float4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",true,5u)||
            !checkMaterial("float4 main():SV_Target2{return 1;}",false,4u)||
            !checkMaterial("struct O{float4 a:SV_Target0;uint4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",false,5u)||
