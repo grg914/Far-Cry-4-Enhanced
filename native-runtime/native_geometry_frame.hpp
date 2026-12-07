@@ -2,6 +2,7 @@
 #include "native_hooks.hpp"
 #include "full_scissor.hpp"
 #include "fc4_camera_fields.hpp"
+#include "material_screen_dependencies.hpp"
 #include <wrl/client.h>
 #include <cmath>
 #include <array>
@@ -525,7 +526,7 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
 // Only named, reflected invariant vectors and view-space matrices in
 // the exact Dunia camera layout. Projection matrices, arrays, unknown
 // fields and the patched motion offset remain refused.
-inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHADER_INPUT_BIND_DESC& binding) noexcept {
+inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHADER_INPUT_BIND_DESC& binding,bool compensatedXY=false) noexcept {
     constexpr char provider[]="CViewportShaderParameterProvider";
     if(!ref||binding.BindPoint||binding.BindCount!=1||!binding.Name||std::strcmp(binding.Name,provider))return false;
     auto* cb=ref->GetConstantBufferByName(provider);D3D11_SHADER_BUFFER_DESC bd{};
@@ -537,7 +538,7 @@ inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHAD
         if(!(v.uFlags&D3D_SVF_USED))continue;
         unsigned bit=0;
         bool matrix=false;
-        for(unsigned j=0;j<12;++j){
+        for(unsigned j=0;j<(compensatedXY?13u:12u);++j){
             if(j==2)continue; // view-projection is not a view-space invariant consumer proof
             const auto& f=fullCameraFields[j];
             if(!std::strcmp(v.Name,f.name)&&v.StartOffset==f.offset&&v.Size==f.words*4){bit=1u<<j;matrix=j<2;}
@@ -545,17 +546,19 @@ inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHAD
         auto* type=var->GetType();D3D11_SHADER_TYPE_DESC t{};
         if(!bit||(used&bit)||!type||FAILED(type->GetDesc(&t))||t.Type!=D3D_SVT_FLOAT||t.Elements||t.Members||
            (matrix?(t.Class!=D3D_SVC_MATRIX_COLUMNS||t.Rows!=4||t.Columns!=4):
-                   (t.Class!=D3D_SVC_VECTOR||t.Rows!=1||t.Columns!=4)))return false;
+                   (t.Class!=D3D_SVC_VECTOR||t.Rows!=1||t.Columns!=((bit==(1u<<12))?2u:4u))))return false;
         used|=bit;
     }
-    return used!=0;
+    return used!=0&&(!compensatedXY||(used&(1u<<12)));
 }
 // Immutable shader metadata: ordinary interpolants, scalar front-face
 // orientation and Z/W-only raster position, float MRT outputs including RT0
 // and no dynamic linkage or UAV access; b0 requires an explicit proof.
 // Do not infer this from an absent motion attachment or a shader name.
-inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr) noexcept {
+inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr,bool* compensatedXY=nullptr) noexcept {
     if(cameraB0)*cameraB0=false;
+    if(compensatedXY)*compensatedXY=false;
+    bool screenXY=false;UINT screenRegister=32;
     bool usesCameraB0=false;
     using Microsoft::WRL::ComPtr;
     if(!bytes||size<32||size>1024*1024)return false;
@@ -590,21 +593,35 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
             // admit screen XY consumers or relax the stage linkage proof.
             if(positionSeen||p.SemanticIndex||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||
                _stricmp(p.SemanticName,"SV_Position")||!p.ReadWriteMask||
-               (p.ReadWriteMask&~p.Mask)||(p.ReadWriteMask&~0xcu))return false;
+               (p.ReadWriteMask&~p.Mask))return false;
+            if(p.ReadWriteMask&3u){
+                if(!cameraB0||!compensatedXY||p.ReadWriteMask!=3u)return false;
+                screenXY=true;screenRegister=p.Register;
+            }
             positionSeen=true;continue;
         }
         if(p.SystemValueType!=D3D_NAME_UNDEFINED)return false;
         const char* n=p.SemanticName;
         if((n[0]=='S'||n[0]=='s')&&(n[1]=='V'||n[1]=='v')&&n[2]=='_')return false;
     }
+    if(screenXY){
+        for(UINT i=0;i<d.InputParameters;++i){
+            if(FAILED(ref->GetInputParameterDesc(i,&p))||(p.Register==screenRegister&&p.SystemValueType!=D3D_NAME_POSITION))return false;
+        }
+        ComPtr<ID3DBlob> text;
+        if(FAILED(D3DDisassemble(bytes,size,0,nullptr,text.GetAddressOf()))||!text||
+           !materialScreenSubtraction(std::string_view(static_cast<const char*>(text->GetBufferPointer()),text->GetBufferSize()),screenRegister))return false;
+    }
     for(UINT i=0;i<d.BoundResources;++i){
         D3D11_SHADER_INPUT_BIND_DESC b{};
         if(FAILED(ref->GetResourceBindingDesc(i,&b))||!b.BindCount)return false;
         if(b.Type==D3D_SIT_CBUFFER){
-            if(!b.BindPoint){if(!cameraB0||usesCameraB0||!reflectMaterialCameraB0(ref.Get(),b))return false;usesCameraB0=true;}
+            if(!b.BindPoint){if(!cameraB0||usesCameraB0||!reflectMaterialCameraB0(ref.Get(),b,screenXY))return false;usesCameraB0=true;}
         }else if(b.Type!=D3D_SIT_TEXTURE&&b.Type!=D3D_SIT_SAMPLER)return false;
     }
+    if(screenXY&&!usesCameraB0)return false;
     if(cameraB0)*cameraB0=usesCameraB0;
+    if(compensatedXY)*compensatedXY=screenXY;
     return true;
 }
 // Require the exact original camera allocation and zero-based full view.

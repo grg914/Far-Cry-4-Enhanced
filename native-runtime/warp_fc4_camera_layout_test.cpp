@@ -768,6 +768,19 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
            !checkMatrix("row_major float4x4 _ViewMatrix:packoffset(c35);\n#define MATRIX _ViewMatrix\n",false)||
            !checkMatrix("column_major float4x4 _ViewMatrix:packoffset(c36);\n#define MATRIX _ViewMatrix\n",false)||
            !checkMatrix("column_major float4x4 _ViewProjectionMatrix:packoffset(c40);\n#define MATRIX _ViewProjectionMatrix\n",false))return 608;
+        const std::string screenPrefix="cbuffer CViewportShaderParameterProvider:register(b0){float2 _MotionVectorOffsets:packoffset(c53);float4 tail:packoffset(c57);};";
+        auto screenProof=[&](const std::string& expr,bool expected){
+            ComPtr<ID3DBlob> blob;bool camera=false,compensation=false;
+            if(FAILED(compilePixel(screenPrefix+"float4 main(float4 p:SV_Position):SV_Target{return "+expr+";}",blob)))return false;
+            const bool valid=fc4native::reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&camera,&compensation);
+            return valid==expected&&camera==expected&&compensation==expected&&
+                !fc4native::reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&camera);
+        };
+        if(!screenProof("float4(p.xy-_MotionVectorOffsets,0,1)",true)||
+           !screenProof("float4(p.xy+_MotionVectorOffsets,0,1)",false)||
+           !screenProof("float4(p.xy-_MotionVectorOffsets,p.x,1)",false)||
+           !screenProof("float4(p.xy-_MotionVectorOffsets,_MotionVectorOffsets.x,1)",false)||
+           !screenProof("float4(p.xy-_MotionVectorOffsets.yx,0,1)",false))return 609;
         if(!checkMaterial("struct O{float4 a:SV_Target0;float4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",true,5u)||
            !checkMaterial("float4 main():SV_Target2{return 1;}",false,4u)||
            !checkMaterial("struct O{float4 a:SV_Target0;uint4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",false,5u)||

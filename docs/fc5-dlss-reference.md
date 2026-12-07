@@ -283,3 +283,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## Invariant camera view matrices
 
 2026-12-07 — CI591 run 47908687380 completed 5/5 on db1ff02. Extend the private material b0 classifier to exact column-major _InvViewMatrix at 416 and _ViewMatrix at 560. Neither lies in the jitter patch ranges; retain the original shared camera binding and refuse view-projection, projection, wrong packing, wrong offset and motion offsets. No change to screen XY admission: native motion variants already compensate using the audited offset, but arbitrary screen-space consumers require semantic proof. WARP compiled reflection positives/negatives and actual wrong-allocation/range rejection fixtures; no new ABI, hook or GPU pass. Actual game coverage and private SDK remain unverified. New CI pending.
+
+
+## Bounded screen-coordinate subtraction proof
+
+2026-12-07 — Add opt-in reflection proof for exact straight-line PS5.0 subtraction of native _MotionVectorOffsets from SV_Position.xy. All sensitive position and cb0[53] reads must occur together in one signed XY add, reject other reads, relative addressing, unsupported instructions or swizzles, and require the existing named camera layout. Compiled HLSL positive and sign/raw-input/raw-offset/swizzle negatives. No live caller requests this extra proof yet: existing material admission unchanged until a distinct PS scratch substitution and restoration test is wired. No new hook or game mutation. CI592 full Windows adapter had a duplicate test local; corrected in 746f166. New CI pending; no live shader coverage claim.
