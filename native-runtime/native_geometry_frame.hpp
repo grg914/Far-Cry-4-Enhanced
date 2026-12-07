@@ -686,12 +686,33 @@ inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
 // before or after the temporal seal. The same camera patch is required.
 // Never reinterpret a writable or ambiguous temporal output as color-only.
 // Keep the conservative unknown-color-slot mask across hook and host.
-inline bool projectionLateColorCandidate(const FC4NativeGeometryDraw& info) noexcept {
-    if(info.vertexClass==10||info.vertexClass==14||info.depthOnlyVerified||!info.context||!info.depth||!info.vertex||!info.pixel||
+inline bool projectionMotionColorCandidate(const FC4NativeGeometryDraw& info,bool beforeSeal) noexcept {
+    if(info.depthOnlyVerified||!info.context||!info.depth||!info.vertex||!info.pixel||
        !info.interval||!info.ordinal||!info.elements||!info.instances||!archivedMotionPair(info))return false;
-    Microsoft::WRL::ComPtr<ID3D11PixelShader> actual;
+    using Microsoft::WRL::ComPtr;
+    if(info.vertexClass==10||info.vertexClass==14){
+        // These classes already prove the complete final-stage linkage
+        // and previous-clip field use. Before the seal, a color-only
+        // invocation can use that same patch without becoming a motion
+        // witness. Keep the existing post-seal exclusion.
+        if(!beforeSeal)return false;
+        ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11HullShader> hs;
+        ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
+        D3D11_PRIMITIVE_TOPOLOGY topology{};
+        info.context->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+        info.context->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+        info.context->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+        info.context->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+        info.context->IAGetPrimitiveTopology(&topology);
+        if(vs.Get()!=info.vertex||hs.Get()!=info.projectionHull||ds.Get()!=info.projectionDomain||
+           gs.Get()!=info.geometry||topology!=info.projectionTopology)return false;
+    }
+    ComPtr<ID3D11PixelShader> actual;
     info.context->PSGetShader(actual.GetAddressOf(),nullptr,nullptr);
     return actual.Get()==info.pixel&&viewportPassState(info.context,info.depth,info.width,info.height).lateNativeColorOnly();
+}
+inline bool projectionLateColorCandidate(const FC4NativeGeometryDraw& info) noexcept {
+    return projectionMotionColorCandidate(info,false);
 }
 struct ProjectionMotionAdmission {
     Microsoft::WRL::ComPtr<IUnknown> target;
@@ -700,7 +721,7 @@ struct ProjectionMotionAdmission {
 inline ProjectionMotionAdmission projectionMotionAdmission(const FC4NativeGeometryDraw& info,bool allowReadOnlyColor) noexcept {
     ProjectionMotionAdmission result{};
     result.target=archivedMotionTarget(info);
-    if(!result.target&&allowReadOnlyColor)result.readOnlyColor=projectionLateColorCandidate(info);
+    if(!result.target&&allowReadOnlyColor)result.readOnlyColor=projectionMotionColorCandidate(info,true);
     return result;
 }
 // With no PS or stream-output, ordinary user varyings are not consumed.

@@ -1265,6 +1265,20 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     assert(fc4native::archivedMotionPair(domainInfo));
     assert(!fc4native::projectionLateColorCandidate(domainInfo));
     assert(!fc4native::archivedMotionTarget(domainInfo)); // no MRT4
+    // Pre-seal color-only use of the same admitted motion class must not
+    // reserve a motion target. Require exact live tessellation identities
+    // and independently read-only temporal output state.
+    assert(!fc4native::projectionMotionAdmission(domainInfo,true).readOnlyColor);
+    c->OMSetDepthStencilState(materialState.Get(),0);
+    const auto domainColorAdmission=fc4native::projectionMotionAdmission(domainInfo,true);
+    assert(!domainColorAdmission.target&&domainColorAdmission.readOnlyColor);
+    assert(!fc4native::projectionMotionAdmission(domainInfo,false).readOnlyColor);
+    assert(!fc4native::projectionLateColorCandidate(domainInfo));
+    auto wrongDomainColor=domainInfo;wrongDomainColor.projectionDomain=dsMaterial.Get();
+    assert(!fc4native::projectionMotionAdmission(wrongDomainColor,true).readOnlyColor);
+    wrongDomainColor=domainInfo;wrongDomainColor.projectionTopology=D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST;
+    assert(!fc4native::projectionMotionAdmission(wrongDomainColor,true).readOnlyColor);
+    c->OMSetDepthStencilState(depthState.Get(),0);
     auto domainMotionDraw=[](void* u) noexcept {
         auto& q=*static_cast<DomainCheck*>(u);ComPtr<ID3D11Buffer> v,h,d,p;
         q.c->VSGetConstantBuffers(0,1,v.GetAddressOf());q.c->HSGetConstantBuffers(0,1,h.GetAddressOf());
