@@ -140,11 +140,18 @@ inline bool archivedTreeUpstream(std::string_view sha) noexcept {
            sha=="3e1c8132e3f4079b21f309bf419f6ededa906d3e495c5fdd26d1997f5f6b957b"||
            sha=="82ff90fa0d9fda3e568fef232fc5c9183df4211c322f546aee30cb4d0c76df3d";
 }
-inline unsigned treeAuxiliaryProvider(ID3D11ShaderReflection* r,const D3D11_SHADER_INPUT_BIND_DESC& binding) noexcept {
+inline bool archivedTreeHull(std::string_view sha) noexcept {
+    return sha=="dc9e132af911da158f07091a2cd256d6a21cefa475ffc6a126b72ab4b6f81cde"||
+           sha=="91a66ea990c060461f1be52d3e69217803fdfa281faf27dcf95a6c5388df2fc4";
+}
+inline unsigned treeAuxiliaryProvider(ID3D11ShaderReflection* r,const D3D11_SHADER_INPUT_BIND_DESC& binding,bool hull=false) noexcept {
     if(!r||!binding.Name||binding.Type!=D3D_SIT_CBUFFER||binding.BindCount!=1)return 0;
     const char* field=nullptr;unsigned bytes=0,offset=0,words=0,bit=0;
     D3D_SHADER_VARIABLE_TYPE type=D3D_SVT_FLOAT;
-    if(!std::strcmp(binding.Name,"CSceneGeometry")&&binding.BindPoint==1){
+    if(hull){
+        if(std::strcmp(binding.Name,"Vegetation")||binding.BindPoint!=1)return 0;
+        field="_DisplaceModifier";bytes=256;offset=80;words=4;bit=8;
+    }else if(!std::strcmp(binding.Name,"CSceneGeometry")&&binding.BindPoint==1){
         field="_MeshDecompression";bytes=48;offset=16;words=4;bit=1;
     }else if(!std::strcmp(binding.Name,"Vegetation")&&binding.BindPoint==2){
         field="_GlobalNrm_ReflOcc_SelfShadow";bytes=256;offset=180;words=3;bit=2;
@@ -166,10 +173,11 @@ inline unsigned treeAuxiliaryProvider(ID3D11ShaderReflection* r,const D3D11_SHAD
     }
     return found?bit:0;
 }
-inline bool reflectUpstreamResources(ID3D11ShaderReflection* r,const D3D11_SHADER_DESC& d,bool requireCamera,bool treeAuxiliary=false) noexcept {
+inline bool reflectUpstreamResources(ID3D11ShaderReflection* r,const D3D11_SHADER_DESC& d,bool requireCamera,bool treeAuxiliary=false,bool treeHull=false) noexcept {
     constexpr char provider[]="CViewportShaderParameterProvider";
     if(!r||d.ConstantBuffers>129||!d.BoundResources||d.BoundResources>145||
        D3D11_SHVER_GET_MAJOR(d.Version)!=5||D3D11_SHVER_GET_MINOR(d.Version)!=0)return false;
+    if(treeHull&&(treeAuxiliary||!requireCamera||D3D11_SHVER_GET_TYPE(d.Version)!=D3D11_SHVER_HULL_SHADER||d.BoundResources!=2))return false;
     bool camera=false;unsigned treeMask=0,treeSlots=0,attachmentSlot=0;
     std::array<bool,128> srvs{};
     std::array<bool,16> samplers{};
@@ -182,8 +190,8 @@ inline bool reflectUpstreamResources(ID3D11ShaderReflection* r,const D3D11_SHADE
                 if(camera||binding.BindPoint)return false;
                 camera=true;continue;
             }
-            if(!requireCamera||!treeAuxiliary)return false;
-            const unsigned bit=treeAuxiliaryProvider(r,binding);
+            if(!requireCamera||(!treeAuxiliary&&!treeHull))return false;
+            const unsigned bit=treeAuxiliaryProvider(r,binding,treeHull);
             if(!bit||(treeMask&bit)||(treeSlots&(1u<<binding.BindPoint)))return false;
             treeMask|=bit;treeSlots|=1u<<binding.BindPoint;
             if(bit==4)attachmentSlot=binding.BindPoint;
@@ -205,7 +213,8 @@ inline bool reflectUpstreamResources(ID3D11ShaderReflection* r,const D3D11_SHADE
         srvs[binding.BindPoint]=true;
     }
     if(camera!=requireCamera)return false;
-    if(treeMask&&((treeMask!=5&&treeMask!=7)||attachmentSlot!=((treeMask&2)?3u:2u)))return false;
+    if(treeHull){if(treeMask!=8||treeSlots!=2)return false;}
+    else if(treeMask&&((treeMask!=5&&treeMask!=7)||attachmentSlot!=((treeMask&2)?3u:2u)))return false;
     // Reflection may include resource element layout records in the
     // ConstantBuffers enumeration. Count real cbuffers separately and
     // allow only layout metadata for an already admitted read-only SRV.
@@ -218,7 +227,7 @@ inline bool reflectUpstreamResources(ID3D11ShaderReflection* r,const D3D11_SHADE
             else{
                 D3D11_SHADER_INPUT_BIND_DESC binding{};
                 if(!treeMask||FAILED(r->GetResourceBindingDescByName(desc.Name,&binding)))return false;
-                const unsigned bit=treeAuxiliaryProvider(r,binding);
+                const unsigned bit=treeAuxiliaryProvider(r,binding,treeHull);
                 if(!bit||!(treeMask&bit)||(reflectedTree&bit))return false;
                 reflectedTree|=bit;
             }
@@ -261,7 +270,7 @@ struct TessellationStageSignature {
     bool upstreamIndependent() const noexcept {return resourceFree||readOnlyResources;}
 };
 inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
-                                     TessellationStageSignature& result) noexcept {
+                                     TessellationStageSignature& result,bool treeHull=false) noexcept {
     result={};
     Microsoft::WRL::ComPtr<ID3D11ShaderReflection> r;
     D3D11_SHADER_DESC d{};
@@ -299,7 +308,7 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
     }
     next.controlPoints=d.cControlPoints;next.isHull=hull;next.valid=true;
     next.resourceFree=!d.ConstantBuffers&&!d.BoundResources;
-    next.cameraOriginOnly=reflectUpstreamResources(r.Get(),d,true);
+    next.cameraOriginOnly=reflectUpstreamResources(r.Get(),d,true,false,hull&&treeHull);
     next.readOnlyResources=!next.resourceFree&&!next.cameraOriginOnly&&reflectUpstreamResources(r.Get(),d,false);
     result=next;return true;
 }
@@ -474,9 +483,9 @@ public:
     }
     // Exact creation-time linkage metadata, separate from viewport routing
     // and camera reflection. Caller excludes dynamic class linkage.
-    bool addHull(ID3D11HullShader* shader,const void* bytes,SIZE_T size) noexcept {
+    bool addHull(ID3D11HullShader* shader,const void* bytes,SIZE_T size,bool treeHull=false) noexcept {
         TessellationStageSignature sig{};
-        return shader&&reflectTessellationStage(bytes,size,true,sig)&&hulls_.add(shader,sig);
+        return shader&&reflectTessellationStage(bytes,size,true,sig,treeHull)&&hulls_.add(shader,sig);
     }
     bool addDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size) noexcept {
         TessellationStageSignature sig{};

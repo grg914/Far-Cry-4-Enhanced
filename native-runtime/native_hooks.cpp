@@ -464,8 +464,11 @@ HRESULT STDMETHODCALLTYPE hookCreateGeometryShader(ID3D11Device* d,const void* b
 }
 HRESULT STDMETHODCALLTYPE hookCreateHullShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11HullShader** out) noexcept {
     const auto hr=origHull(d,bytes,size,l,out);
-    if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out)
-        geometryStageLinks.addHull(*out,bytes,size);
+    if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
+        std::array<char,65> digest{};
+        const bool treeHull=shaDigest(bytes,size,digest)&&fc4native::archivedTreeHull(std::string_view(digest.data(),64));
+        geometryStageLinks.addHull(*out,bytes,size,treeHull);
+    }
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreateDomainShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11DomainShader** out) noexcept {

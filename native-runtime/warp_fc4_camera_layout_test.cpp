@@ -623,6 +623,33 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
     treeReflection.Reset();
     if(FAILED(D3DReflect(badTreeCode->GetBufferPointer(),badTreeCode->GetBufferSize(),IID_PPV_ARGS(treeReflection.GetAddressOf())))||
        FAILED(treeReflection->GetDesc(&treeDesc))||reflectUpstreamResources(treeReflection.Get(),treeDesc,true,true))return 311;
+    // Archived HS use only native camera origin/scale and Vegetation b1
+    // displacement parameters. The fixture uses synthetic equivalent HLSL.
+    auto treeHullSource=cameraHs;
+    treeHullSource.insert(0,"cbuffer Vegetation:register(b1){float4 _DisplaceModifier:packoffset(c5);float4 unusedEnd:packoffset(c15);};\n");
+    const auto hullOffset=treeHullSource.find("f.offset=p[0].p+_CameraPosition_DistanceScale;");
+    if(hullOffset==std::string::npos)return 312;
+    treeHullSource.replace(hullOffset,std::strlen("f.offset=p[0].p+_CameraPosition_DistanceScale;"),
+        "f.offset=p[0].p+_CameraPosition_DistanceScale+_DisplaceModifier;");
+    ComPtr<ID3DBlob> treeHullCode;ComPtr<ID3D11HullShader> treeHullObject;
+    if(FAILED(D3DCompile(treeHullSource.data(),treeHullSource.size(),nullptr,nullptr,nullptr,"main","hs_5_0",0,0,treeHullCode.GetAddressOf(),nullptr))||
+       FAILED(d->CreateHullShader(treeHullCode->GetBufferPointer(),treeHullCode->GetBufferSize(),nullptr,treeHullObject.GetAddressOf())))return 313;
+    TessellationStageSignature treeHullSig{};
+    if(!reflectTessellationStage(treeHullCode->GetBufferPointer(),treeHullCode->GetBufferSize(),true,treeHullSig)||treeHullSig.cameraOriginOnly||
+       !reflectTessellationStage(treeHullCode->GetBufferPointer(),treeHullCode->GetBufferSize(),true,treeHullSig,true)||!treeHullSig.cameraOriginOnly||
+       !tessLinks.addHull(treeHullObject.Get(),treeHullCode->GetBufferPointer(),treeHullCode->GetBufferSize(),true))return 314;
+    c->HSSetShader(treeHullObject.Get(),nullptr,0);
+    if(!sharedMatch())return 315;
+    c->HSSetConstantBuffers(0,1,&defaultRaw);
+    if(sharedMatch()||exactHull)return 316;
+    c->HSSetConstantBuffers(0,1,&gsRaw);
+    auto badHull=treeHullSource;
+    const auto badOffset=badHull.find("packoffset(c5)");
+    if(badOffset==std::string::npos)return 317;
+    badHull.replace(badOffset,std::strlen("packoffset(c5)"),"packoffset(c6)");
+    ComPtr<ID3DBlob> badHullCode;
+    if(FAILED(D3DCompile(badHull.data(),badHull.size(),nullptr,nullptr,nullptr,"main","hs_5_0",0,0,badHullCode.GetAddressOf(),nullptr))||
+       !reflectTessellationStage(badHullCode->GetBufferPointer(),badHullCode->GetBufferSize(),true,treeHullSig,true)||treeHullSig.cameraOriginOnly)return 318;
     tessLinks.reset();if(tessMatch()||exactHull)return 328;
     c->VSSetConstantBuffers(0,1,&noGsBuffer);c->HSSetConstantBuffers(0,1,&noGsBuffer);c->DSSetConstantBuffers(0,1,&noGsBuffer);
     c->VSSetShader(nullptr,nullptr,0);c->HSSetShader(nullptr,nullptr,0);c->DSSetShader(nullptr,nullptr,0);
