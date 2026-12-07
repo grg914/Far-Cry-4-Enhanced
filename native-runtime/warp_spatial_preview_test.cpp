@@ -301,7 +301,50 @@ struct O{float4 p:SV_Position;uint vp:SV_ViewportArrayIndex;};
            fc4native::reflectViewportIndexOutput(nullptr,0)!=fc4native::ViewportIndexOutput::unknown)return 64;
     }
     c->Draw(3,0);c->ClearState();
-    return verify(1.5,true)?0:28;
+    if(!verify(1.5,true))return 28;
+    // A display-sized private composition is distinct from the native
+    // low-resolution source. Publication still joins the exact native t0
+    // and adjacent ordinal, then samples the private image at 1:1.
+    D3D11_TEXTURE2D_DESC pd{};pd.Width=192;pd.Height=108;
+    pd.MipLevels=pd.ArraySize=pd.SampleDesc.Count=1;pd.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    pd.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    std::vector<UINT> privatePixels(192*108);
+    for(UINT y=0;y<108;++y)for(UINT x=0;x<192;++x)
+        privatePixels[y*192+x]=0xff000000u|(x<<16)|(y<<8)|((x+y)&255u);
+    D3D11_SUBRESOURCE_DATA init{privatePixels.data(),192*4,0};
+    ComPtr<ID3D11Texture2D> privateTex;ComPtr<ID3D11ShaderResourceView> privateSrv;
+    if(FAILED(d->CreateTexture2D(&pd,&init,privateTex.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(privateTex.Get(),nullptr,privateSrv.GetAddressOf())))return 93;
+    pass.boundary();
+    auto privateProducer=[&](UINT64 ordinal,ID3D11ShaderResourceView* p,bool proof){
+        c->ClearState();auto* src=source.Get();c->OMSetRenderTargets(1,&src,nullptr);
+        return pass.observePrivateProducer(c,chain.Get(),ordinal,p,proof);
+    };
+    auto privateConsumer=[&](UINT64 ordinal,ID3D11ShaderResourceView* native){
+        c->OMSetRenderTargets(1,&rt,nullptr);c->PSSetShaderResources(0,1,&native);
+        c->RSSetViewports(1,&vp);c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+        return pass.replace(d,c,chain.Get(),ordinal);
+    };
+    if(privateProducer(1000,privateSrv.Get(),false)||privateConsumer(1001,in)!=S_FALSE||
+       privateProducer(1010,srv.Get(),true)||privateConsumer(1011,in)!=S_FALSE)return 94;
+    if(!privateProducer(1020,privateSrv.Get(),true)||privateConsumer(1021,wrong.Get())!=S_FALSE||
+       privateConsumer(1021,in)!=S_FALSE)return 95;
+    if(!privateProducer(1030,privateSrv.Get(),true))return 96;
+    pass.boundary();if(privateConsumer(1031,in)!=S_FALSE)return 97;
+    if(!privateProducer(1040,privateSrv.Get(),true)||privateConsumer(1041,in)!=S_OK)return 98;
+    restoredSrv.Reset();c->PSGetShaderResources(0,1,restoredSrv.GetAddressOf());
+    restored.Reset();c->OMGetRenderTargets(1,restored.GetAddressOf(),nullptr);
+    count=1;c->RSGetViewports(&count,&actual);c->IAGetPrimitiveTopology(&top);
+    if(restoredSrv.Get()!=in||restored.Get()!=rt||count!=1||actual.TopLeftX!=7||
+       top!=D3D11_PRIMITIVE_TOPOLOGY_POINTLIST||privateConsumer(1042,in)!=S_FALSE)return 99;
+    c->ClearState();c->CopyResource(read.Get(),back.Get());D3D11_MAPPED_SUBRESOURCE m{};
+    if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)))return 100;
+    bool all=true;
+    for(UINT y=0;y<108;++y)for(UINT x=0;x<192;++x){
+        UINT value{};std::memcpy(&value,static_cast<const unsigned char*>(m.pData)+y*m.RowPitch+x*4,4);
+        all=all&&value==privatePixels[y*192+x];
+    }
+    c->Unmap(read.Get(),0);return all?0:101;
 }
 
  // Independent synthetic publication test: different values at sample 0/1,

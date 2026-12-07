@@ -1800,12 +1800,13 @@ O main(float4 p:SV_Position){
     D3DPostFxRoute redirected{postPs.Get(),inputTargets.outputSrv.Get(),&post,3,0,true,true,true,true,postVs.Get(),true,false};
     redirected.privateOutput=&displayPost;
     postFrame.index=13;postFrame.constants.reset=sl::Boolean::eTrue;
-    assert(exec.renderPostFx(isolated,postFrame,redirected).outcome==Outcome::missing_evidence&&evaluated==25);
+    expected[0]=postFrame.color;expected[1]=postFrame.output;expected[2]=postFrame.depth;expected[3]=postFrame.motion;
+    assert(exec.renderPostFx(isolated,postFrame,redirected).outcome==Outcome::missing_evidence&&evaluated==24);
     redirected.privateOutputVerified=true;
     auto* privateInput=displayPost.colorSrv.Get();c->VSSetShaderResources(7,1,&privateInput);
-    assert(exec.renderPostFx(isolated,postFrame,redirected).outcome==Outcome::invalid_resources&&evaluated==25);
+    assert(exec.renderPostFx(isolated,postFrame,redirected).outcome==Outcome::invalid_resources&&evaluated==24);
     ID3D11ShaderResourceView* nullInput=nullptr;c->VSSetShaderResources(7,1,&nullInput);
-    assert(exec.renderPostFx(isolated,postFrame,redirected).outcome==Outcome::rendered&&evaluated==26);
+    assert(exec.renderPostFx(isolated,postFrame,redirected).outcome==Outcome::rendered&&evaluated==25);
     ID3D11RenderTargetView* nativeBound[2]{};c->OMGetRenderTargets(2,nativeBound,nullptr);
     assert(nativeBound[0]==post.colorRtv.Get()&&nativeBound[1]==post.luminanceRtv.Get());
     nativeBound[0]->Release();nativeBound[1]->Release();
@@ -1821,7 +1822,7 @@ O main(float4 p:SV_Position){
     post=std::move(previousPost);
     setupPost();postFrame.index=14;failEval=true;
     expected[0]=postFrame.color;expected[1]=postFrame.output;expected[2]=postFrame.depth;expected[3]=postFrame.motion;
-    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==27);
+    assert(exec.renderPostFx(isolated,postFrame,postRoute).result==R::eErrorNGXFailed&&evaluated==26);
     checkPost(0,0);failEval=false;c->ClearState();
     assert(isolated.shutdown().outcome==Outcome::ready);
 }

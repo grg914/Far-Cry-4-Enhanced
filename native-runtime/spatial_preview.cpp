@@ -59,7 +59,7 @@ HRESULT SpatialPreview::initialize(ID3D11Device* d) noexcept {
     failed_=false;return S_OK;
 }
 bool SpatialPreview::observeProducer(ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
-    bump(0);source_.Reset();producerOrdinal_=0;
+    bump(0);source_.Reset();privateSource_.Reset();producerOrdinal_=0;
     if(used_||!c||!chain||!ordinal||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!unpredicated(c))return false;
     ComPtr<ID3D11RenderTargetView> rt;c->OMGetRenderTargets(1,rt.GetAddressOf(),nullptr);
     D3D11_TEXTURE2D_DESC a{},b{};ComPtr<IUnknown> source,back;
@@ -69,11 +69,32 @@ bool SpatialPreview::observeProducer(ID3D11DeviceContext* c,IDXGISwapChain* chai
     if(FAILED(source.As(&dxgi))||FAILED(dxgi->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)){bump(2);return false;}
     source_=source;producerOrdinal_=ordinal;bump(1);return true;
 }
+bool SpatialPreview::observePrivateProducer(ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal,
+    ID3D11ShaderResourceView* privateColor,bool publicationVerified) noexcept {
+    // Consume any prior candidate even when the new explicit contract fails.
+    source_.Reset();privateSource_.Reset();producerOrdinal_=0;
+    if(!publicationVerified||!privateColor||!observeProducer(c,chain,ordinal))return false;
+    auto rejectPrivate=[&]() noexcept {source_.Reset();producerOrdinal_=0;return false;};
+    D3D11_SHADER_RESOURCE_VIEW_DESC sv{};privateColor->GetDesc(&sv);
+    if(sv.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||
+       sv.Texture2D.MostDetailedMip||sv.Texture2D.MipLevels!=1)return rejectPrivate();
+    ComPtr<ID3D11Resource> resource;privateColor->GetResource(resource.GetAddressOf());
+    ComPtr<ID3D11Device> device,owner;c->GetDevice(device.GetAddressOf());privateColor->GetDevice(owner.GetAddressOf());
+    D3D11_TEXTURE2D_DESC a{},b{};ComPtr<IUnknown> id,back;
+    if(!device||device.Get()!=owner.Get()||!describe(resource.Get(),a,id)||!backbuffer(chain,b,back)||
+       a.Width!=b.Width||a.Height!=b.Height||a.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||
+       a.Usage!=D3D11_USAGE_DEFAULT||a.CPUAccessFlags||a.MiscFlags||
+       a.BindFlags!=(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE)||
+       id.Get()==source_.Get()||id.Get()==back.Get())return rejectPrivate();
+    ComPtr<IDXGIResource> dxgi;DXGI_USAGE usage{};
+    if(FAILED(id.As(&dxgi))||FAILED(dxgi->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))return rejectPrivate();
+    privateSource_=privateColor;return true;
+}
 HRESULT SpatialPreview::replace(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
     bump(3);
     // Consume the producer on every attempted publication, including rejects.
     // A later call must never reuse evidence from a rejected consumer.
-    auto sourceIdentity=source_;const auto producerOrdinal=producerOrdinal_;
+    auto sourceIdentity=source_;auto privateSource=std::move(privateSource_);const auto producerOrdinal=producerOrdinal_;
     source_.Reset();producerOrdinal_=0;
     if(!d||!c||!chain||!sourceIdentity||used_||!ordinal||ordinal!=producerOrdinal+1||!unpredicated(c))return reject(4);
     ComPtr<ID3D11DeviceContext1> ctx;ComPtr<ID3D11Device> owner;
@@ -115,6 +136,15 @@ HRESULT SpatialPreview::replace(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwap
     D3D11_TEXTURE2D_DESC a{},b{},actual{};ComPtr<IUnknown> in,out,back;
     if(!describe(resource.Get(),a,in)||!target(targets[0].Get(),b,out)||!backbuffer(chain,actual,back)||
        in.Get()!=sourceIdentity.Get()||out.Get()!=back.Get()||in.Get()==out.Get()||!geometry(a,b))return reject(9);
+    if(privateSource){
+        // Recheck the actual output-sized private source on the consumer.
+        // The native t0 identity/adjacency join above remains mandatory.
+        ComPtr<ID3D11Resource> r;privateSource->GetResource(r.GetAddressOf());
+        D3D11_TEXTURE2D_DESC p{};ComPtr<IUnknown> id;
+        ComPtr<ID3D11Device> owner;privateSource->GetDevice(owner.GetAddressOf());
+        if(owner.Get()!=d||!describe(r.Get(),p,id)||p.Width!=b.Width||p.Height!=b.Height||
+           id.Get()==in.Get()||id.Get()==out.Get())return reject(9);
+    }
     auto hr=initialize(d);if(FAILED(hr)){bump(10);return hr;}
     // No changes until every prerequisite has passed. Restore all game state
     // before returning; the original HUD draws still execute afterwards.
@@ -122,7 +152,7 @@ HRESULT SpatialPreview::replace(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwap
     D3D11_VIEWPORT vp{0,0,float(b.Width),float(b.Height),0,1};ctx->RSSetViewports(1,&vp);ctx->RSSetState(raster_.Get());
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetShader(vs_.Get(),nullptr,0);ctx->PSSetShader(ps_.Get(),nullptr,0);
-    auto* s=srv.Get();ctx->PSSetShaderResources(0,1,&s);
+    auto* s=privateSource?privateSource.Get():srv.Get();ctx->PSSetShaderResources(0,1,&s);
     auto* sampler=sampler_.Get();ctx->PSSetSamplers(0,1,&sampler);
     auto* t=targets[0].Get();ctx->OMSetRenderTargets(1,&t,nullptr);
     ctx->Draw(3,0);used_=true;bump(11);return S_OK;
