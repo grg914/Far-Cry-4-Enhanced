@@ -378,6 +378,26 @@ int main(){
         auto a=replayRaster[i],b=liveEvidence.rasterProjection[i];
         assert(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w);
     }
+    // Pure math cache: exact source and offset key; no acceptance of a
+    // modified camera, extent or stale GPU state follows from a cache hit.
+    DuniaRasterJitterCache cache;
+    std::array<float,232> cached{};bool reused=true;
+    assert(cache.prepare(original,64,36,{.25f,-.375f},cached,&reused)&&!reused&&cached==validPatch);
+    auto distinct=original;distinct[0]+=1.f;
+    std::array<float,232> expectedDistinct{};
+    assert(prepareDuniaRasterJitter(distinct,64,36,{.25f,-.375f},expectedDistinct));
+    assert(cache.prepare(distinct,64,36,{.25f,-.375f},cached,&reused)&&!reused&&cached==expectedDistinct);
+    assert(cache.prepare(original,64,36,{.25f,-.375f},cached,&reused)&&reused&&cached==validPatch);
+    assert(cache.prepare(distinct,64,36,{.25f,-.375f},cached,&reused)&&reused&&cached==expectedDistinct);
+    assert(!cache.prepare(original,65,36,{.25f,-.375f},cached,&reused)&&!reused&&cached==expectedDistinct);
+    assert(!cache.prepare(contradictory,64,36,{.25f,0},cached,&reused)&&!reused&&cached==expectedDistinct);
+    assert(!cache.prepare(original,64,36,{.75f,0},cached,&reused)&&!reused&&cached==expectedDistinct);
+    std::array<float,232> alternate{};
+    assert(prepareDuniaRasterJitter(original,64,36,{-.25f,.375f},alternate));
+    assert(cache.prepare(original,64,36,{-.25f,.375f},cached,&reused)&&!reused&&cached==alternate);
+    assert(cache.prepare(original,64,36,{-.25f,.375f},cached,&reused)&&reused&&cached==alternate);
+    auto alias=distinct;
+    assert(cache.prepare(alias,64,36,{.25f,-.375f},alias,&reused)&&reused&&alias==expectedDistinct);
     cameraWords=original;liveEvidence.rasterProjectionVerified=false;
     assert(deriveDuniaNativeCamera(cameraWords,liveCamera,liveEvidence,liveRaw));
     assert(assembleDuniaFrameConstants(liveRaw,c,liveCamera,liveEvidence,out)==A::missingEvidence);

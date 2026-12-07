@@ -1,6 +1,7 @@
 #include "dunia_conversion.hpp"
 #include <cmath>
 #include <algorithm>
+#include <cstring>
 #include "render_geometry.hpp"
 #include "../native-runtime/fc4_camera_fields.hpp"
 namespace fc4 {
@@ -284,6 +285,27 @@ bool prepareDuniaRasterJitter(const std::array<float,232>& source,uint32_t w,uin
        std::abs(measured.x-proposed[212])>.001f||std::abs(measured.y-proposed[213])>.001f)return false;
     out=proposed;
     if(raster)*raster=check.rasterProjection;
+    return true;
+}
+bool DuniaRasterJitterCache::prepare(const std::array<float,232>& source,uint32_t w,uint32_t h,
+    sl::float2 jitter,std::array<float,232>& out,bool* reused) noexcept {
+    if(reused)*reused=false;
+    for(const auto& entry:entries_){
+        if(entry.valid&&entry.width==w&&entry.height==h&&
+           !std::memcmp(&entry.jitter.x,&jitter.x,sizeof(float))&&
+           !std::memcmp(&entry.jitter.y,&jitter.y,sizeof(float))&&
+           !std::memcmp(entry.source.data(),source.data(),sizeof(source))){
+            out=entry.patched;
+            if(reused)*reused=true;
+            return true;
+        }
+    }
+    std::array<float,232> patched{};
+    if(!prepareDuniaRasterJitter(source,w,h,jitter,patched))return false;
+    // Populate before writing out (source and out may alias).
+    auto& entry=entries_[next_];next_=(next_+1)%unsigned(entries_.size());
+    entry.source=source;entry.patched=patched;entry.width=w;entry.height=h;
+    entry.jitter=jitter;entry.valid=true;out=patched;
     return true;
 }
 bool matchesDuniaCenteredCamera(const std::array<float,232>& words,const std::array<float,16>& motion,uint32_t w,uint32_t h) noexcept {

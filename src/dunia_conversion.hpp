@@ -78,6 +78,22 @@ sl::Boolean nativeDlaaHistoryReset(sl::Boolean requested,bool backendReset,
 // transactional. Does not attest shader coverage, freshness or GPU use.
 bool prepareDuniaRasterJitter(const std::array<float,232>&,uint32_t width,uint32_t height,
     sl::float2 jitter,std::array<float,232>&,sl::float4x4* raster=nullptr) noexcept;
+// Pure math memoization only. No upload generation, binding, depth or
+// coverage witness is retained. Exact source bytes and signed jitter bits
+// are the key; two entries cover alternating projection and PS allocations.
+class DuniaRasterJitterCache {
+    struct Entry {
+        std::array<float,232> source{},patched{};
+        uint32_t width{},height{};
+        sl::float2 jitter{};
+        bool valid{};
+    };
+    std::array<Entry,2> entries_{};
+    unsigned next_{};
+public:
+    bool prepare(const std::array<float,232>&,uint32_t width,uint32_t height,
+        sl::float2,std::array<float,232>&,bool* reused=nullptr) noexcept;
+};
 // Render-interval witness for original camera fields used by the patch
 // and decoder. Other material/padding bytes may differ. Owner-thread only.
 class DuniaProjectionWitness {

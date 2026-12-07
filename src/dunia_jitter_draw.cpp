@@ -52,7 +52,7 @@ HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,
     if(td.Width!=w||td.Height!=h||td.MipLevels!=1||td.ArraySize!=1||td.SampleDesc.Count!=1||td.SampleDesc.Quality)return reject("depth_extent");
     std::array<float,232> original{},patched{};
     std::memcpy(original.data(),words,sizeof(original));
-    if(!prepareDuniaRasterJitter(original,w,h,jitter,patched))return reject("projection_math");
+    if(!projectionMath_.prepare(original,w,h,jitter,patched))return reject("projection_math");
     if(!validateOnly){
         D3D11_MAPPED_SUBRESOURCE mapped{};
         const auto hr=context_->Map(scratch_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped);
@@ -204,7 +204,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
                 DuniaProjectionWitness sameCamera;
                 sameCamera.record(1,vertexOriginal);
                 if(!sameCamera.matches(1,pixelOriginal)||
-                   !prepareDuniaRasterJitter(pixelOriginal,w,h,jitter,pixelPatched))return reject("pixel_camera_match");
+                   !projectionMath_.prepare(pixelOriginal,w,h,jitter,pixelPatched))return reject("pixel_camera_match");
                 // Motion/compensated materials use the separate scratch,
                 // preserving every unpatched word.
             }

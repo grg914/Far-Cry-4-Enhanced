@@ -36,6 +36,7 @@ private:
     bool ready_{};
     sl::float2 jitter_{};
     DuniaProjectionWitness witness_;
+    DuniaRasterJitterCache projectionMath_;
     const char* refusal_{}; // static reason, render owner only; no shader data
     HRESULT reject(const char* reason) noexcept {refusal_=reason;return E_INVALIDARG;}
     HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
