@@ -268,6 +268,51 @@ HRESULT D3DFrameExecutor::normalizeMotion(ID3D11ShaderResourceView* source,ID3D1
     restore();
     return device_->GetDeviceRemovedReason();
 }
+HRESULT D3DFrameExecutor::ensureCameraMotionProgram() noexcept {
+    HRESULT hr=S_OK;
+    if(!cameraMotionShader_||!cameraMotionConstants_){
+        constexpr char code[]=R"(
+Texture2D<float> Depth:register(t0);
+Texture2D<float2> Incoming:register(t1);
+RWTexture2D<float2> Output:register(u0);
+cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Extent;uint CorrectViewport;uint3 Padding;};
+[numthreads(8,8,1)] void main(uint3 id:SV_DispatchThreadID){
+    if(any(id.xy>=Extent))return;
+    float2 v=Incoming.Load(int3(id.xy,0));
+    // Defensive finite fallback for BOTH conventions. An invalid native
+    // vector is not the engine zero sentinel and must not trigger the
+    // camera fallback. This is not proof of dense motion validity.
+    if(!all(isfinite(v))){Output[id.xy]=0;return;}
+    if(any(v!=0)){
+        // Classify the original sentinel BEFORE compensation. A genuine
+        // object vector may become exactly zero after removing the shift.
+        if(CorrectViewport)v+=Jitter/float2(Extent);
+        if(!all(isfinite(v))||any(abs(v)>65504.0))v=0;
+        Output[id.xy]=v;return;
+    }
+    float z=Depth.Load(int3(id.xy,0));
+    float2 uv=(float2(id.xy)+0.5-Jitter)/float2(Extent);
+    float4 clip=float4(2*uv.x-1,1-2*uv.y,z,1);
+    float4 prev=mul(clip,ToPrevious);
+    // Behind the previous camera there is no valid projected
+    // correspondence. Negative W must not be divided into a plausible
+    // screen vector. Keep off-screen projections with positive W.
+    // A defensive finite fallback is not a dense-validity attestation.
+    if(!isfinite(z)||z<0||z>1||!all(isfinite(prev))||prev.w<=1e-8){Output[id.xy]=0;return;}
+    float2 ndc=prev.xy/prev.w;
+    float2 motion=float2(ndc.x*.5+.5,.5-ndc.y*.5)-uv;
+    Output[id.xy]=all(isfinite(motion))&&all(abs(motion)<=65504.0)?motion:float2(0,0);
+}
+)";
+        ComPtr<ID3DBlob> blob;ComPtr<ID3D11ComputeShader> shader;ComPtr<ID3D11Buffer> cb;
+        hr=D3DCompile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,blob.GetAddressOf(),nullptr);if(FAILED(hr))return hr;
+        hr=device_->CreateComputeShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,shader.GetAddressOf());if(FAILED(hr))return hr;
+        D3D11_BUFFER_DESC bd{};bd.ByteWidth=96;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        hr=device_->CreateBuffer(&bd,nullptr,cb.GetAddressOf());if(FAILED(hr))return hr;
+        cameraMotionShader_=shader;cameraMotionConstants_=cb;
+    }
+    return S_OK;
+}
 HRESULT D3DFrameExecutor::reconstructDuniaCameraMotion(ID3D11ShaderResourceView* depth,
     ID3D11ShaderResourceView* incoming,ID3D11Texture2D* destination,const DuniaCameraMotion& e) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
@@ -324,47 +369,7 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotion(ID3D11ShaderResourceView*
     ComPtr<ID3D11UnorderedAccessView> uav;
     if(destination==reconstructedMotion_.Get()&&reconstructedMotionUav_)uav=reconstructedMotionUav_;
     else {hr=device_->CreateUnorderedAccessView(destination,nullptr,uav.GetAddressOf());if(FAILED(hr))return hr;}
-    if(!cameraMotionShader_||!cameraMotionConstants_){
-        constexpr char code[]=R"(
-Texture2D<float> Depth:register(t0);
-Texture2D<float2> Incoming:register(t1);
-RWTexture2D<float2> Output:register(u0);
-cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Extent;uint CorrectViewport;uint3 Padding;};
-[numthreads(8,8,1)] void main(uint3 id:SV_DispatchThreadID){
-    if(any(id.xy>=Extent))return;
-    float2 v=Incoming.Load(int3(id.xy,0));
-    // Defensive finite fallback for BOTH conventions. An invalid native
-    // vector is not the engine zero sentinel and must not trigger the
-    // camera fallback. This is not proof of dense motion validity.
-    if(!all(isfinite(v))){Output[id.xy]=0;return;}
-    if(any(v!=0)){
-        // Classify the original sentinel BEFORE compensation. A genuine
-        // object vector may become exactly zero after removing the shift.
-        if(CorrectViewport)v+=Jitter/float2(Extent);
-        if(!all(isfinite(v))||any(abs(v)>65504.0))v=0;
-        Output[id.xy]=v;return;
-    }
-    float z=Depth.Load(int3(id.xy,0));
-    float2 uv=(float2(id.xy)+0.5-Jitter)/float2(Extent);
-    float4 clip=float4(2*uv.x-1,1-2*uv.y,z,1);
-    float4 prev=mul(clip,ToPrevious);
-    // Behind the previous camera there is no valid projected
-    // correspondence. Negative W must not be divided into a plausible
-    // screen vector. Keep off-screen projections with positive W.
-    // A defensive finite fallback is not a dense-validity attestation.
-    if(!isfinite(z)||z<0||z>1||!all(isfinite(prev))||prev.w<=1e-8){Output[id.xy]=0;return;}
-    float2 ndc=prev.xy/prev.w;
-    float2 motion=float2(ndc.x*.5+.5,.5-ndc.y*.5)-uv;
-    Output[id.xy]=all(isfinite(motion))&&all(abs(motion)<=65504.0)?motion:float2(0,0);
-}
-)";
-        ComPtr<ID3DBlob> blob;ComPtr<ID3D11ComputeShader> shader;ComPtr<ID3D11Buffer> cb;
-        hr=D3DCompile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,blob.GetAddressOf(),nullptr);if(FAILED(hr))return hr;
-        hr=device_->CreateComputeShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,shader.GetAddressOf());if(FAILED(hr))return hr;
-        D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(Params);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
-        hr=device_->CreateBuffer(&bd,nullptr,cb.GetAddressOf());if(FAILED(hr))return hr;
-        cameraMotionShader_=shader;cameraMotionConstants_=cb;
-    }
+    hr=ensureCameraMotionProgram();if(FAILED(hr))return hr;
     if(!save())return E_UNEXPECTED;
     auto* cb=cameraMotionConstants_.Get();auto* dst=uav.Get();
     ID3D11ShaderResourceView* inputs[]{depth,incoming};
@@ -536,6 +541,18 @@ HRESULT D3DFrameExecutor::ensureReconstructedMotion() noexcept {
     }
     reconstructedMotionUav_=std::move(uav);reconstructedMotion_=std::move(motion);incomingDepthSrv_=std::move(depthSrv);incomingMotionSrv_=std::move(motionSrv);
     return S_OK;
+}
+HRESULT D3DFrameExecutor::prepareNativeInputStorage(UINT w,UINT h,bool incomingMotion) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
+    if(w<64||h<36||w>16384||h>16384||
+       (!inputs_.empty()&&(inputs_.width!=w||inputs_.height!=h)))return E_INVALIDARG;
+    auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    hr=ensureInputStorage(w,h,true);if(FAILED(hr))return hr;
+    if(incomingMotion){
+        hr=ensureReconstructedMotion();if(FAILED(hr))return hr;
+        hr=ensureCameraMotionProgram();if(FAILED(hr))return hr;
+    }
+    return device_->GetDeviceRemovedReason();
 }
 HRESULT D3DFrameExecutor::snapshotInputs(const D3DFrameViews& views,UINT w,UINT h,D3DInputSnapshot& out) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;

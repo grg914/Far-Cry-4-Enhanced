@@ -182,6 +182,7 @@ class D3DFrameExecutor {
     } pending_;
     HRESULT ensureInputStorage(UINT width,UINT height,bool needColor=true) noexcept;
     HRESULT ensureReconstructedMotion() noexcept;
+    HRESULT ensureCameraMotionProgram() noexcept;
     bool save() noexcept;
     void restore() noexcept;
     Reply renderImpl(FrameSession&,const D3DFrame&,ID3D11Texture2D* destination);
@@ -195,6 +196,10 @@ public:
     D3DFrameExecutor& operator=(const D3DFrameExecutor&)=delete;
     ~D3DFrameExecutor(){restore();}
     HRESULT initialize(ID3D11DeviceContext*,ID3D11Device* expected) noexcept;
+    // Native attachment preparation: allocate all private inputs and compile
+    // the incoming-motion program before geometry callbacks can arm jitter.
+    // No commands, snapshots or SDK evaluation; only the owner may call.
+    HRESULT prepareNativeInputStorage(UINT width,UINT height,bool incomingMotion) noexcept;
     // Opt-in controlled host measurement, never a game hook or Present wait.
     // GPU segments: before evaluation, evaluation, after evaluation/publication.
     // CPU wall time is not GPU time or application FPS. Single owner thread.

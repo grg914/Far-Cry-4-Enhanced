@@ -208,11 +208,10 @@ struct NativeDlaaSession::Binding {
             D3DFrame frame{};frame.output=b->output.Get();frame.index=index;
             frame.semanticsVerified=frame.safeBoundary=frame.resolutionSeparated=frame.hudSeparate=true;
             frame.hdr=frame.autoExposure=true;frame.preExposure=preExposure;
-            // Only the opted-in archived NGX trial borrows native scene color.
-            // Evaluation and native post-FX publication remain synchronous
-            // on the same owner/context; earlier depth/motion stay isolated.
-            const auto stage=b->executor.stageDuniaSplitPostFx(*b->session,frame,scene,temporal,e.convention,camera,e.frame,producer.Get(),true,b->incomingMotion?&e.incomingMotion:nullptr,
-                b->geometryFrame&&acceptsArchivedNativeTrial(e.experimentalAssumptions)&&!e.privateSceneWriterUnverified);
+            // FC5-style private input ownership: color, depth and motion
+            // are isolated from native resources before SDK evaluation.
+            // Keep the exact native scene solely as the publication join.
+            const auto stage=b->executor.stageDuniaSplitPostFx(*b->session,frame,scene,temporal,e.convention,camera,e.frame,producer.Get(),true,b->incomingMotion?&e.incomingMotion:nullptr,false);
             if(stage.outcome!=Outcome::ready)return refuse(16,stage.stage?stage.stage:"compose_evaluation_stage",E_FAIL);
             // Bring-up is an isolated NGX evaluation, never an image
             // replacement. The original native compose runs once; discard
@@ -277,6 +276,9 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
         next->unjitteredEvaluationOnly=geometry&&geometry->unjitteredEvaluationOnly==TRUE;
         next->viewportTrial=geometry&&geometry->viewportTrial==TRUE;
         auto hr=next->executor.initialize(c,d.Get());if(hr!=S_OK)return hr;
+        // Allocate all reconstruction inputs and compile the camera-motion
+        // program before installing callbacks or admitting geometry.
+        hr=next->executor.prepareNativeInputStorage(desc.Width,desc.Height,incomingMotion);if(hr!=S_OK)return hr;
         hr=createDlssOutput(d.Get(),desc.Width,desc.Height,next->output.GetAddressOf());if(hr!=S_OK)return hr;
         hr=d->CreateShaderResourceView(next->output.Get(),nullptr,next->reconstructed.GetAddressOf());if(FAILED(hr))return hr;
         next->callbacks={next.get(),Binding::capture,Binding::compose,Binding::cancel};

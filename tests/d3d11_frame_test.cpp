@@ -1382,6 +1382,28 @@ O main(float4 p:SV_Position){
             retainedViewport.TopLeftX==vp2.TopLeftX&&retainedViewport.TopLeftY==vp2.TopLeftY);
         assert(split.cancelHandoff(isolated));
     }
+    // Native attachment preallocates the private color/depth/motion and
+    // reconstructed motion before a capture or any geometry submission.
+    {
+        D3DFrameExecutor prepared;
+        assert(prepared.prepareNativeInputStorage(64,36,true)==E_UNEXPECTED);
+        assert(prepared.initialize(c.Get(),d.Get())==S_OK);
+        setupPost();
+        assert(prepared.prepareNativeInputStorage(63,36,true)==E_INVALIDARG);
+        assert(prepared.prepareNativeInputStorage(64,36,true)==S_OK);
+        assert(prepared.inputStorageBytes()==UINT64(64)*36*20&&!prepared.handoffPending());
+        assert(prepared.prepareNativeInputStorage(64,36,true)==S_OK);
+        assert(prepared.prepareNativeInputStorage(96,54,true)==E_INVALIDARG);
+        ComPtr<ID3D11PixelShader> retained;
+        c->PSGetShader(retained.GetAddressOf(),nullptr,nullptr);assert(retained.Get()==postPs.Get());
+        auto* boundMotion=inputTargets.motionSrv.Get();
+        c->PSSetShaderResources(1,1,&boundMotion);
+        assert(prepared.captureDuniaDepthMotion(isolated,6,rawDepthView.Get(),boundMotion,true,true,true,true)==S_OK);
+        assert(prepared.inputStorageBytes()==UINT64(64)*36*20);
+        assert(prepared.prepareNativeInputStorage(64,36,true)==E_UNEXPECTED);
+        assert(prepared.cancelHandoff(isolated));
+        assert(prepared.releaseInputStorage(true)==S_OK&&prepared.inputStorageBytes()==0);
+    }
     // Depth/motion arrive earlier than the color. A stale frame consumes
     // the early snapshot without evaluation; cancel also invalidates it.
     c->ClearState();
