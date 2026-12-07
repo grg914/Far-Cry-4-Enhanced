@@ -308,3 +308,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## Reserved projection upload identities
 
 2026-12-07 — CI597 run 47911734098 completed 5/5 on 7776a93. Add 16 exact-consumer camera slots alongside 64 generic slots using the existing FC5-derived snapshot mirror. Promote known private projection/material consumer identities without losing fresh bytes or serial, fallback to existing generic watch when the reserve is full. No current valid snapshot eviction, no retroactive upload or stale bytes; interval boundary invalidates every slot. WARP saturation, promotion, full reserve fallback and next interval upload tests. Extra bounded memory and lookup cost, no GPU allocation, hook or dispatch. Actual cache saturation in FC4 and game benefit not demonstrated. New CI pending.
+
+
+## Screen-compensated texture materials
+
+2026-12-07 — Extend the bounded straight-line screen proof to static Texture2D sample/sample_l operands and selected ordinary scalar/vector arithmetic, with explicit resource/sampler syntax and all data sources parsed. Raw position or cb0[53] accesses in sample coordinates or LOD still fail; only the previously proved subtraction may read those operands. Dynamic resources, unsupported instructions, branches and other sampling forms remain excluded. Compiled HLSL positive Sample/SampleLevel and negative raw coordinate/LOD cases. No new ABI, GPU allocation, hook or dispatch; actual FC4 shader compatibility not established. New CI pending.
