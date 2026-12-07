@@ -243,6 +243,41 @@ int main(){
     writers.record(scene.Get(),128,72,nullptr);
     if(writers.readSceneInput(ctx.Get(),128,72,7,15,found))return 68;
     ctx->ClearState();writers.reset();
+    // An exact complete FP16 copy transports the original producer, not
+    // a newly invented raster pass. The destination is invalidated first.
+    {
+        auto origin=lead;origin.fullscreenStateCandidate=TRUE;
+        std::memcpy(origin.pixelSha256,fc4native::archivedFp16Writer.data(),64);
+        writers.record(scene.Get(),128,72,&origin);
+        writers.record(alternate.Get(),128,72,nullptr);
+        ctx->CopyResource(alternate.Get(),scene.Get());
+        if(!writers.recoverFullCopy(ctx.Get(),alternate.Get(),scene.Get(),128,72,7,15)||
+           !writers.read(alternate.Get(),7,15,found)||found.ordinal!=origin.ordinal||
+           !fc4native::structuralSceneWriterCandidate(found))return 243;
+        auto* copied=alternateSrv.Get();ctx->PSSetShaderResources(0,1,&copied);
+        if(!writers.readSceneInput(ctx.Get(),128,72,7,15,found)||found.ordinal!=origin.ordinal)return 244;
+        ctx->ClearState();
+        writers.record(scene.Get(),128,72,nullptr);
+        if(writers.read(scene.Get(),7,15,found)||!writers.read(alternate.Get(),7,15,found))return 245;
+        writers.record(scene.Get(),128,72,&origin);
+        writers.record(alternate.Get(),128,72,nullptr);
+        if(writers.recoverFullCopy(ctx.Get(),alternate.Get(),scene.Get(),128,72,8,15)||
+           writers.recoverFullCopy(ctx.Get(),alternate.Get(),scene.Get(),128,72,7,14)||
+           writers.recoverFullCopy(ctx.Get(),scene.Get(),scene.Get(),128,72,7,15)||
+           writers.recoverFullCopy(ctx.Get(),typedTexture.Get(),scene.Get(),128,72,7,15)||
+           writers.recoverFullCopy(ctx.Get(),alternate.Get(),scene.Get(),127,72,7,15)||
+           writers.read(alternate.Get(),7,15,found))return 246;
+        D3D11_QUERY_DESC q{};q.Query=D3D11_QUERY_OCCLUSION_PREDICATE;
+        ComPtr<ID3D11Predicate> predicate;
+        if(FAILED(device->CreatePredicate(&q,predicate.GetAddressOf())))return 247;
+        ctx->Begin(predicate.Get());ctx->End(predicate.Get());
+        ctx->SetPredication(predicate.Get(),TRUE);
+        if(writers.recoverFullCopy(ctx.Get(),alternate.Get(),scene.Get(),128,72,7,15))return 248;
+        ctx->SetPredication(nullptr,FALSE);
+        writers.record(scene.Get(),128,72,nullptr);
+        if(writers.recoverFullCopy(ctx.Get(),alternate.Get(),scene.Get(),128,72,7,15))return 249;
+        writers.reset();
+    }
     // Real OM UAV bindings invalidate only the affected texture identity.
     // No dispatch/draw or readback is needed to exercise the ledger policy.
     auto uavDesc=colorDesc;uavDesc.BindFlags|=D3D11_BIND_UNORDERED_ACCESS;

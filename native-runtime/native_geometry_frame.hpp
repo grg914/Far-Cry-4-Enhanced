@@ -608,6 +608,43 @@ public:
         }
         return false;
     }
+    // The caller already invalidated the destination for the native API
+    // write. A complete, unconditional, bit-preserving copy of a retained
+    // same-interval producer may recover its structural origin. The
+    // original raster ordinal is retained, not a fictitious shader draw.
+    // No GPU work or proof of GPU completion is introduced.
+    bool recoverFullCopy(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Resource* src,
+        UINT w,UINT h,UINT64 interval,UINT64 before) noexcept {
+        using Microsoft::WRL::ComPtr;
+        if(!c||!dst||!src||!w||!h||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+        FC4NativeSceneWriter origin{};
+        if(!read(src,interval,before,origin)||!structuralSceneWriterCandidate(origin))return false;
+        Identity sourceId,destId;
+        if(FAILED(src->QueryInterface(IID_PPV_ARGS(sourceId.GetAddressOf())))||
+           FAILED(dst->QueryInterface(IID_PPV_ARGS(destId.GetAddressOf())))||sourceId.Get()==destId.Get())return false;
+        ComPtr<ID3D11Texture2D> source,dest;
+        if(FAILED(src->QueryInterface(IID_PPV_ARGS(source.GetAddressOf())))||
+           FAILED(dst->QueryInterface(IID_PPV_ARGS(dest.GetAddressOf()))))return false;
+        const auto exact=[&](ID3D11Texture2D* t) noexcept {
+            D3D11_TEXTURE2D_DESC d{};t->GetDesc(&d);
+            if(d.Width!=w||d.Height!=h||d.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
+               d.MipLevels!=1||d.ArraySize!=1||d.SampleDesc.Count!=1||d.SampleDesc.Quality||
+               d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags||d.MiscFlags)return false;
+            ComPtr<IDXGIResource> dx;DXGI_USAGE usage{};
+            return SUCCEEDED(t->QueryInterface(IID_PPV_ARGS(dx.GetAddressOf())))&&
+                SUCCEEDED(dx->GetUsage(&usage))&&!(usage&DXGI_USAGE_BACK_BUFFER);
+        };
+        if(!exact(source.Get())||!exact(dest.Get()))return false;
+        ComPtr<ID3D11Device> owner,sourceDevice,destDevice;
+        c->GetDevice(owner.GetAddressOf());source->GetDevice(sourceDevice.GetAddressOf());dest->GetDevice(destDevice.GetAddressOf());
+        if(!owner||owner.Get()!=sourceDevice.Get()||owner.Get()!=destDevice.Get())return false;
+        ComPtr<ID3D11Predicate> pred;BOOL value{};
+        c->GetPredication(pred.GetAddressOf(),&value);
+        if(pred)return false;
+        record(dst,w,h,&origin);
+        FC4NativeSceneWriter confirmed{};
+        return read(dst,interval,before,confirmed)&&confirmed.ordinal==origin.ordinal;
+    }
     // Join the exact typed, base-mip scene view consumed by composition.
     // Same-sized or differently typed views are not interchangeable.
     bool readSceneInput(ID3D11DeviceContext* c,UINT w,UINT h,UINT64 interval,UINT64 before,
