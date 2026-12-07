@@ -373,7 +373,9 @@ int selfTest(){
         "dcl_indexableTemp x0[2], 4\n"
         "dcl_indexableTemp x0[2], 4\nret\n",0).failure!=PositionFailure::declaration||
        analyzePositionDependencies(prefix+
-        "dcl_indexableTemp x0[2], 2\nret\n",0).failure!=PositionFailure::declaration)return 71;
+        "dcl_indexableTemp x0[2], 0\nret\n",0).failure!=PositionFailure::declaration||
+       analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[2], 5\nret\n",0).failure!=PositionFailure::declaration)return 71;
     // Unrelated lanes may be uninitialized when a complete swizzle reads
     // only initialized components of every possible element.
     ix=analyzePositionDependencies(prefix+
@@ -381,6 +383,41 @@ int selfTest(){
         "mov x0[0].x, cb0[44].x\nmov x0[1].x, cb0[45].x\n"
         "mov r0.x, v0.x\nmov o0.xyzw, x0[r0.x].xxxx\nret\n",0);
     if(!ix.available||ix.cb0Rows!=((1ull<<44)|(1ull<<45)))return 72;
+    // Narrow indexable arrays preserve declared lanes and relative
+    // address dependencies; a weak update never initializes a new lane.
+    const std::string narrow=prefix+
+        "dcl_indexableTemp x0[2], 2\n"
+        "mov x0[0].xy, cb0[44].xy\nmov x0[1].xy, cb0[45].xy\n"
+        "mov r0.x, cb0[8].x\n";
+    ix=analyzePositionDependencies(narrow+
+        "mov o0.xyzw, x0[r0.x].xyxy\nret\n",0);
+    if(!ix.available||ix.cb0Rows!=((1ull<<8)|(1ull<<44)|(1ull<<45)))return 112;
+    ix=analyzePositionDependencies(narrow+
+        "mov x0[r0.x].x, cb0[46].x\n"
+        "mov o0.xyzw, x0[0].yyyy\nmov o1.xyzw, x0[1].xxxx\nret\n",0);
+    if(!ix.available||ix.cb0Rows!=(1ull<<44)||
+       ix.otherOutputRows!=((1ull<<8)|(1ull<<45)|(1ull<<46)))return 113;
+    if(analyzePositionDependencies(narrow+
+        "mov x0[0].z, v0.x\nmov o0.xyzw, v0.xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(narrow+
+        "mov x0[r0.x].w, v0.x\nmov o0.xyzw, v0.xyzw\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(narrow+
+        "mov o0.xyzw, x0[0].zzzz\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(narrow+
+        "if_nz x0[r0.x].z\nendif\nmov o0.xyzw, v0.xyzw\nret\n",0).failure!=PositionFailure::operand)return 114;
+    ix=analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[1], 1\nmov x0[0].x, cb0[44].x\n"
+        "dcl_indexableTemp x1[1], 3\nret\n",0);
+    if(ix.available)return 115; // declarations still precede instructions
+    ix=analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[1], 1\ndcl_indexableTemp x1[1], 3\n"
+        "mov x0[0].x, cb0[44].x\nmov x1[0].xyz, cb0[53].xyz\n"
+        "mov o0.xyzw, x0[0].xxxx\nmov o1.xyzw, x1[0].zzzz\nret\n",0);
+    if(!ix.available||ix.cb0Rows!=(1ull<<44)||ix.otherOutputRows!=(1ull<<53))return 116;
+    if(analyzePositionDependencies(prefix+
+        "dcl_indexableTemp x0[2], 2\nmov x0[0].x, cb0[44].x\n"
+        "mov r0.x, v0.x\nmov x0[r0.x].y, cb0[45].x\n"
+        "mov o0.xyzw, x0[r0.x].yyyy\nret\n",0).failure!=PositionFailure::uninitialized)return 117;
     // Immediate constants never introduce a direct cb0 dependency.
     const std::string icb=prefix+
         "dcl_immediateConstantBuffer { {1, 2, 3, 4},\n"

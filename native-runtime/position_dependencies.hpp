@@ -341,7 +341,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         return primitiveVertices&&declaredInputVertices==primitiveVertices&&
             src.slot<primitiveVertices&&(geometryInputs[src.index]&src.mask)==src.mask;
     };
-    struct TempArray {unsigned base{},rows{};};
+    struct TempArray {unsigned base{},rows{},mask{};};
     std::array<TempArray,16> indexable{};
     unsigned usedIndexable=0,icbRows=0;
     // Resolve a static element or conservatively join EVERY possible
@@ -353,7 +353,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         if(!src.relative){value=temp[a.base+src.index];return PositionFailure::none;}
         const auto& address=temp[src.addressReg];
         if(!(address.initialized&(1u<<src.addressLane)))return PositionFailure::uninitialized;
-        value.initialized=15;
+        value.initialized=a.mask;
         for(unsigned i=0;i<a.rows;++i){
             const auto& element=temp[a.base+i];
             value.initialized&=element.initialized;
@@ -491,8 +491,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 continue;
             }
             if(op=="dcl_indexableTemp"||op=="dcl_indexabletemp"){
-                // Support four-component arrays only. Bound the aggregate
-                // storage; refuse duplicate declarations and unknown shapes.
+                // Support declared widths 1-4. Bound aggregate storage
+                // and keep unused lanes inaccessible, even on relative writes.
                 auto decl=args;
                 if(!starts(decl,"x"))return fail(PositionFailure::declaration);
                 decl.remove_prefix(1);
@@ -505,10 +505,10 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 decl=trim(decl.substr(1));
                 if(decl.empty()||decl.front()!=',')return fail(PositionFailure::declaration);
                 decl=trim(decl.substr(1));
-                if(!number(decl,components,4)||components!=4||!trim(decl).empty()||
+                if(!number(decl,components,4)||!components||!trim(decl).empty()||
                    indexable[slot].rows||rows>indexableTempLimit-usedIndexable)
                     return fail(PositionFailure::declaration);
-                indexable[slot]={ordinaryTemps+usedIndexable,rows};
+                indexable[slot]={ordinaryTemps+usedIndexable,rows,(1u<<components)-1u};
                 usedIndexable+=rows;
                 continue;
             }
@@ -637,6 +637,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                     const auto failure=indexableValue(condition,indexed);
                     if(failure!=PositionFailure::none)return fail(failure);
                 }
+                if(condition.kind=='x'&&(condition.mask&indexable[condition.slot].mask)!=condition.mask)
+                    return fail(PositionFailure::operand);
                 const auto& value=condition.kind=='x'?indexed:
                     condition.kind=='r'?temp[condition.index]:output[condition.index];
                 if((value.initialized&condition.mask)!=condition.mask)return fail(PositionFailure::uninitialized);
@@ -722,6 +724,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 // registers; the target may be any element of this array.
                 const auto& a=indexable[dst.slot];
                 if(!a.rows||dst.index>=a.rows)return fail(PositionFailure::dynamicIndex);
+                if((dst.mask&a.mask)!=dst.mask)return fail(PositionFailure::operand);
                 if(dst.relative){
                     const auto& address=temp[dst.addressReg];
                     if(!(address.initialized&(1u<<dst.addressLane)))
@@ -824,6 +827,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 for(unsigned lane=0;lane<dotWidth;++lane)
                     required|=1u<<src.swizzle[lane];
             }
+            if(src.kind=='x'&&(required&indexable[src.slot].mask)!=required)
+                return fail(PositionFailure::operand);
             if((value.initialized&required)!=required)return fail(PositionFailure::uninitialized);
             std::uint64_t sourceDeps=0;
             for(unsigned lane=0;lane<4;++lane)if(required&(1u<<lane))sourceDeps|=value.deps[lane];
