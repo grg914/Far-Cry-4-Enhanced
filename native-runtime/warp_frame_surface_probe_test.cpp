@@ -25,7 +25,13 @@ struct LiveCheck {
     ID3D11ShaderResourceView* motion{},*color{};
     ID3D11RenderTargetView* sdr{},*luma{};
     UINT capture{},compose{},cancel{};UINT64 interval{};
-    bool accept=true,valid=true,evaluateOnly=false;
+    bool accept=true,valid=true,evaluateOnly=false,privateCompose=false;
+    ID3D11ShaderResourceView* privateSrv{};
+    static HRESULT WINAPI privateColor(void* user,UINT64 frame,ID3D11ShaderResourceView** out) noexcept {
+        auto& x=*static_cast<LiveCheck*>(user);
+        if(!out||*out||frame!=x.interval||!x.privateSrv)return E_INVALIDARG;
+        *out=x.privateSrv;(*out)->AddRef();return S_OK;
+    }
     UINT matrices{},cameras{};
     bool selectCamera{};
     unsigned selectedCameras{};
@@ -52,7 +58,7 @@ struct LiveCheck {
         ID3D11RenderTargetView* sdr,ID3D11RenderTargetView* luma) noexcept {
         auto& x=*static_cast<LiveCheck*>(user);++x.compose;
         x.valid=x.valid&&x.interval==frame&&x.color==color&&x.sdr==sdr&&x.luma==luma;
-        return x.valid&&x.accept?(x.evaluateOnly?FC4_NATIVE_EVALUATED:S_OK):E_FAIL;
+        return x.valid&&x.accept?(x.privateCompose?FC4_NATIVE_PRIVATE_COMPOSED:x.evaluateOnly?FC4_NATIVE_EVALUATED:S_OK):E_FAIL;
     }
     static void WINAPI clear(void* user) noexcept {++static_cast<LiveCheck*>(user)->cancel;}
 };
@@ -271,6 +277,35 @@ int run(){
        srCheck.compose!=1||!srCheck.valid)return 505;
     srRoute.confirmLivePublication(true);srRoute.boundary();
     if(srCheck.cancel!=3)return 506;
+    // Explicit private composition preserves native render-size MRTs.
+    // Callback acknowledgement must never suppress the original draw.
+    {
+        Tex privateColor;
+        if(!make(d.Get(),privateColor,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,rt|srv,4,0,192,108))return 530;
+        LiveCheck v;v.depth=x.depth;v.motion=x.motion;v.color=x.color;
+        v.sdr=sdr.rtv.Get();v.luma=luma.rtv.Get();v.privateCompose=true;v.privateSrv=privateColor.srv.Get();
+        FC4NativeDlaaCallbacks callbacks{&v,LiveCheck::early,LiveCheck::late,LiveCheck::clear,LiveCheck::privateColor};
+        P privateRoute;
+        if(privateRoute.armLive(c.Get(),128,72,callbacks,nullptr,nullptr,false,nullptr,nullptr,false,192,108,true)!=S_OK)return 531;
+        auto composePrivate=[&](UINT64 ordinal){
+            c->ClearState();auto* scene=color.srv.Get();c->PSSetShaderResources(0,1,&scene);
+            ID3D11RenderTargetView* pair[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,pair,nullptr);
+            const bool suppressed=privateRoute.liveDraw(c.Get(),P::composeShader,ordinal,4,0,&composeStatus);
+            c->ClearState();return suppressed;
+        };
+        ComPtr<ID3D11ShaderResourceView> result;
+        if(privateRoute.readPrivateColor(result.GetAddressOf())!=E_INVALIDARG||
+           !earlyFor(privateRoute,7000)||composePrivate(7010)||composeStatus!=FC4_NATIVE_PRIVATE_COMPOSED||
+           v.cancel||v.compose!=1||privateRoute.readPrivateColor(result.GetAddressOf())!=S_OK||
+           result.Get()!=privateColor.srv.Get())return 532;
+        result.Reset();if(privateRoute.readPrivateColor(result.GetAddressOf())!=E_INVALIDARG)return 533;
+        privateRoute.boundary();privateRoute.confirmLivePublication(false);
+        if(v.cancel!=1)return 534;
+        privateRoute.confirmLivePublication(false);if(v.cancel!=1)return 535;
+        if(!earlyFor(privateRoute,7100)||composePrivate(7110)||composeStatus!=FC4_NATIVE_PRIVATE_COMPOSED||
+           privateRoute.readPrivateColor(result.GetAddressOf())!=S_OK)return 536;
+        privateRoute.boundary();privateRoute.confirmLivePublication(true);if(v.cancel!=1)return 537;
+    }
     LiveCheck y;y.depth=x.depth;y.motion=x.motion;y.color=x.color;y.sdr=x.sdr;y.luma=x.luma;
     FC4NativeDlaaCallbacks cbMatrix{&y,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
     P withMatrix;if(withMatrix.armLive(c.Get(),128,72,cbMatrix,LiveCheck::matrix,LiveCheck::camera)!=S_OK)return 38;

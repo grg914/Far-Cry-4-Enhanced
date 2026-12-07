@@ -156,11 +156,16 @@ extern "C" FC4_API BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain*) noexcept;
 // Private isolated NGX evaluation completed; native compose MUST still run.
 // Distinct from S_OK (replacement submitted) and S_FALSE (no success).
 inline constexpr HRESULT FC4_NATIVE_EVALUATED=MAKE_HRESULT(SEVERITY_SUCCESS,FACILITY_ITF,0x201);
+// Private output ready; native compose MUST run, then exact adjacent blit.
+inline constexpr HRESULT FC4_NATIVE_PRIVATE_COMPOSED=MAKE_HRESULT(SEVERITY_SUCCESS,FACILITY_ITF,0x202);
 struct FC4NativeDlaaCallbacks {
     void* user;
     HRESULT (WINAPI* capture)(void*,ID3D11DeviceContext*,UINT64,ID3D11UnorderedAccessView*,ID3D11ShaderResourceView*) noexcept;
     HRESULT (WINAPI* compose)(void*,ID3D11DeviceContext*,UINT64,ID3D11ShaderResourceView*,ID3D11RenderTargetView*,ID3D11RenderTargetView*) noexcept;
     void (WINAPI* cancel)(void*) noexcept;
+    // Only the explicit private SR route uses this appended callback.
+    // Return one owning SRV reference for the just-composed interval.
+    HRESULT (WINAPI* privateColor)(void*,UINT64,ID3D11ShaderResourceView**) noexcept{};
 };
 // Explicit host, after attaching the selected chain, observation paused.
 // Null callbacks detach on render owner. Detach before stopping the hooks.
@@ -268,6 +273,7 @@ struct FC4NativeCombinedGeometry {
     // Exact fixed SDK-optimal render extent, not a resize request.
     // Rebuild all matching modules; not available in archived trials.
     UINT renderWidth{},renderHeight{};
+    BOOL privateSrComposition{};
 };
 extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,
     FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink,const FC4NativeCombinedGeometry*) noexcept;

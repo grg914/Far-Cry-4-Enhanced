@@ -49,6 +49,7 @@ class FrameSurfaceProbe {
     bool liveCameraAllocationAttempted_{},liveCameraConflict_{};
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> liveDepthView_;
     bool livePending_{},liveAttempted_{},liveIncoming_{},livePublishedAwaiting_{},liveEvaluated_{};
+    bool livePrivateComposition_{},livePrivateColorRead_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<ID3D11Query> event_;
     std::array<Texture,4> staging_{};
@@ -147,7 +148,7 @@ public:
     bool nativeSplitEnabled()const noexcept{return nativeSplit_;}
     bool nativeMatrixAt(UINT64 ordinal)const noexcept{return nativeSplit_&&ordinal&&route_[1]==ordinal;}
     std::string matrixJson() const;
-    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr,bool temporalCameraSelection=false,UINT outputWidth=0,UINT outputHeight=0) noexcept;
+    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr,bool temporalCameraSelection=false,UINT outputWidth=0,UINT outputHeight=0,bool privateComposition=false) noexcept;
     // Optional explicit output extent is a controlled-host contract only;
     // existing callers omit it and retain native-resolution behavior.
     bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraConflict_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
@@ -209,6 +210,7 @@ public:
     // Private combined host only: a completed compose may still lose its
     // selected Present. Consume its acknowledgement at most once.
     void confirmLivePublication(bool presented) noexcept;
+    HRESULT readPrivateColor(ID3D11ShaderResourceView**) noexcept;
     bool takeLiveEvaluationOnly() noexcept {const bool evaluated=liveEvaluated_;liveEvaluated_=false;return evaluated;}
     bool wantsDepth()const noexcept{return state_==1&&attempts_<8&&!liveAttempted_;}
     bool wantsPixel()const noexcept{return (state_==1&&step_!=0)||(nativeSplit_&&colorState_==1&&colorAttempts_<8);}

@@ -21,6 +21,9 @@ struct NativeDlaaEvidence {
     // Private copied-input evaluation only: exact compose t0 was found, but
     // its same-interval producer provenance did not qualify. Never arm.
     bool privateSceneWriterUnverified{};
+    // Trusted SR only: output-sized post-FX UV/auxiliary constant contract,
+    // no active queries, verified private publication before native HUD.
+    bool privateSrPublicationVerified{};
 };
 // A missing writer witness is permissible only for the explicit private
 // zero-shift evaluation. Never promote that exception to publication.

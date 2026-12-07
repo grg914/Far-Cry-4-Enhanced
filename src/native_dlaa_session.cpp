@@ -20,6 +20,14 @@ struct NativeDlaaSession::Binding {
     ComPtr<IDXGISwapChain> chain;
     ComPtr<ID3D11Texture2D> output;
     ComPtr<ID3D11ShaderResourceView> reconstructed;
+    D3DPostFxTargets privatePostFx;
+    bool privateSrComposition{};
+    static HRESULT WINAPI privateColor(void* u,UINT64 interval,ID3D11ShaderResourceView** out) noexcept {
+        auto* b=static_cast<Binding*>(u);
+        if(!out||*out||!b||!b->owns()||!b->session||!b->privateSrComposition||
+           !interval||b->published!=interval||!b->privatePostFx.colorSrv)return E_INVALIDARG;
+        *out=b->privatePostFx.colorSrv.Get();(*out)->AddRef();return S_OK;
+    }
     NativeDlaaInstaller install{};
     NativeDlaaCombinedInstaller combinedInstall{};
     NativeDlaaGeometryFrame geometryFrame{};
@@ -202,6 +210,10 @@ struct NativeDlaaSession::Binding {
             const bool targetsReady=cr&&lr&&SUCCEEDED(cr.As(&targets.color))&&SUCCEEDED(lr.As(&targets.luminance));
             if(!targetsReady)note(12,"compose_publication_targets",E_INVALIDARG);
             D3DPostFxRoute route{producer.Get(),b->reconstructed.Get(),&targets,4,0,true,true,true,true,vs.Get(),true,false};
+            if(b->privateSrComposition){
+                if(!e.privateSrPublicationVerified)return refuse(12,"compose_private_sr_contract");
+                route.privateOutput=&b->privatePostFx;route.privateOutputVerified=true;
+            }
             bool publicationReady=false;
             if(vertexReady&&targetsReady){
                 const auto check=b->executor.preflightSplitPostFx(*b->session,index,scene,b->output.Get(),route);
@@ -241,7 +253,7 @@ struct NativeDlaaSession::Binding {
             if(result.outcome!=Outcome::rendered)return refuse(18,result.stage?result.stage:"compose_publish_failed",E_FAIL);
             b->lastPublishedCamera=camera;
             b->pending=b->matrixInterval=b->cameraInterval=0;b->published=interval;
-            return S_OK;
+            return b->privateSrComposition?FC4_NATIVE_PRIVATE_COMPOSED:S_OK;
         }catch(...){return refuse(19,"compose_exception",E_FAIL);}
     }
 };
@@ -297,13 +309,19 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
         next->combinedInstall=combinedInstall;next->geometryFrame=geometryFrame;next->projectionWitness=projectionWitness;
         next->unjitteredEvaluationOnly=geometry&&geometry->unjitteredEvaluationOnly==TRUE;
         next->viewportTrial=geometry&&geometry->viewportTrial==TRUE;
+        next->privateSrComposition=geometry&&geometry->privateSrComposition==TRUE;
+        if(next->privateSrComposition&&native)return E_INVALIDARG;
         auto hr=next->executor.initialize(c,d.Get());if(hr!=S_OK)return hr;
         // Allocate all reconstruction inputs and compile the camera-motion
         // program before installing callbacks or admitting geometry.
         hr=next->executor.prepareNativeInputStorage(next->width,next->height,incomingMotion);if(hr!=S_OK)return hr;
         hr=createDlssOutput(d.Get(),desc.Width,desc.Height,next->output.GetAddressOf());if(hr!=S_OK)return hr;
         hr=d->CreateShaderResourceView(next->output.Get(),nullptr,next->reconstructed.GetAddressOf());if(FAILED(hr))return hr;
-        next->callbacks={next.get(),Binding::capture,Binding::compose,Binding::cancel};
+        if(next->privateSrComposition){
+            hr=createSingleSamplePostFxTargets(d.Get(),desc.Width,desc.Height,next->privatePostFx);if(hr!=S_OK)return hr;
+        }
+        next->callbacks={next.get(),Binding::capture,Binding::compose,Binding::cancel,
+            next->privateSrComposition?Binding::privateColor:nullptr};
         hr=combinedInstall?combinedInstall(chain,&next->callbacks,Binding::matrix,Binding::camera,geometry):
             install(chain,&next->callbacks,Binding::matrix,Binding::camera);
         if(hr!=S_OK)return hr;

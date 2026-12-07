@@ -68,14 +68,15 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     }
     state_=1;return S_OK;
 }
-HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead,bool temporalCameraSelection,UINT ow,UINT oh) noexcept {
+HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead,bool temporalCameraSelection,UINT ow,UINT oh,bool privateComposition) noexcept {
     if(!ow&&!oh){ow=w;oh=h;}
+    if(privateComposition&&(!cb.privateColor||!fc4::compatibleRenderGeometry(w,h,ow,oh)))return E_INVALIDARG;
     if(ow>16384||oh>16384||
        !fc4::compatibleModeGeometry(w,h,ow,oh,w==ow&&h==oh))return E_INVALIDARG;
     if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
        w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel||(camera&&!matrix)||(incomingMotion&&(!matrix||!camera))||(uploadRead&&(!incomingMotion||!camera))||(motionRead&&(!incomingMotion||!matrix||!uploadRead)))return E_INVALIDARG;
     if(temporalCameraSelection&&(!uploadRead||!motionRead||!incomingMotion||!camera||!matrix))return E_INVALIDARG;
-    liveTemporalCameraSelection_=temporalCameraSelection;
+    liveTemporalCameraSelection_=temporalCameraSelection;livePrivateComposition_=privateComposition;
     if(matrix&&!motionRead){
         ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d)return E_INVALIDARG;
@@ -246,7 +247,7 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
     if(sha!=composeShader)return false;
     if(vertices!=4||start||!livePending_||!unpredicated()){reject();return false;}
     const auto scene=srv(false,0,DXGI_FORMAT_R16G16B16A16_FLOAT);
-    const auto target=rtv(0,DXGI_FORMAT_B8G8R8A8_UNORM,true),luma=rtv(1,DXGI_FORMAT_R8_UNORM,true);
+    const auto target=rtv(0,DXGI_FORMAT_B8G8R8A8_UNORM,!livePrivateComposition_),luma=rtv(1,DXGI_FORMAT_R8_UNORM,!livePrivateComposition_);
     if(!scene.identity||!target.identity||!luma.identity||
        scene.identity.Get()==depth_.identity.Get()||scene.identity.Get()==motion_.identity.Get()||
        scene.identity.Get()==corrected_.identity.Get()||target.identity.Get()==luma.identity.Get()){
@@ -304,10 +305,17 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
     }
     const auto outcome=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get());
     if(composeStatus)*composeStatus=outcome;
-    const bool submitted=outcome==S_OK;
+    const bool submitted=outcome==S_OK&&!livePrivateComposition_;
+    const bool privateReady=outcome==FC4_NATIVE_PRIVATE_COMPOSED&&livePrivateComposition_;
     if(outcome==FC4_NATIVE_EVALUATED)liveEvaluated_=true; // never suppress original compose
-    if(submitted){livePending_=false;livePublishedAwaiting_=true;}
+    if(submitted||privateReady){livePending_=false;livePublishedAwaiting_=true;livePrivateColorRead_=false;}
     clearRoute();return submitted;
+}
+HRESULT FrameSurfaceProbe::readPrivateColor(ID3D11ShaderResourceView** out) noexcept {
+    if(!out||*out||!liveEnabled()||GetCurrentThreadId()!=owner_||!livePrivateComposition_||
+       !livePublishedAwaiting_||livePrivateColorRead_||!live_.privateColor)return E_INVALIDARG;
+    livePrivateColorRead_=true;
+    return live_.privateColor(live_.user,interval_,out);
 }
 void FrameSurfaceProbe::confirmLivePublication(bool presented) noexcept {
     if(!liveEnabled()||GetCurrentThreadId()!=owner_||!livePublishedAwaiting_)return;
