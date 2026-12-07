@@ -24,10 +24,10 @@ struct StageSignature {
     bool upstreamIndependent() const noexcept {return resourceFree||readOnlyResources;}
 };
 inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool output,
-                               bool allowPosition,StageSignature& result,bool routingOnly=false,bool trianglePatch=false) noexcept {
+                               bool allowPosition,StageSignature& result,bool routingOnly=false,bool trianglePatch=false,bool pixelInput=false) noexcept {
     result={};
     if(!ref||count>result.parameters.size())return false;
-    StageSignature next{};
+    StageSignature next{};bool facingSeen=false;
     for(UINT i=0;i<count;++i){
         D3D11_SIGNATURE_PARAMETER_DESC p{};
         const auto hr=trianglePatch?ref->GetPatchConstantParameterDesc(i,&p):
@@ -35,7 +35,15 @@ inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool outpu
         if(FAILED(hr)||!p.SemanticName||p.Stream||p.Register>=32||!p.Mask||(p.Mask&~15u)||
            (p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32&&p.ComponentType!=D3D_REGISTER_COMPONENT_UINT32&&
             p.ComponentType!=D3D_REGISTER_COMPONENT_SINT32))return false;
-        auto& q=next.parameters[i];
+        // Rasterizer-provided face orientation is not an upstream
+        // interpolant. Only the PS input registry may omit it from the
+        // interstage linkage comparison. Reject duplicate/malformed input.
+        if(pixelInput&&!output&&p.SystemValueType==D3D_NAME_IS_FRONT_FACE){
+            if(facingSeen||p.SemanticIndex||p.ComponentType!=D3D_REGISTER_COMPONENT_UINT32||
+               (p.Mask&(p.Mask-1))||_stricmp(p.SemanticName,"SV_IsFrontFace"))return false;
+            facingSeen=true;continue;
+        }
+        auto& q=next.parameters[next.count];
         size_t n=0;
         for(;n<q.name.size()-1&&p.SemanticName[n];++n){
             char ch=p.SemanticName[n];
@@ -59,13 +67,14 @@ inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool outpu
         }else if(p.SystemValueType!=D3D_NAME_UNDEFINED||systemName)return false;
         q.semantic=p.SemanticIndex;q.reg=p.Register;q.type=p.ComponentType;
         q.system=p.SystemValueType;q.mask=p.Mask;
-        for(UINT j=0;j<i;++j){
+        for(UINT j=0;j<next.count;++j){
             const auto& prior=next.parameters[j];
             if((prior.name==q.name&&prior.semantic==q.semantic)||
                (prior.reg==q.reg&&(prior.mask&q.mask)))return false;
         }
+        ++next.count;
     }
-    next.count=count;next.valid=true;result=next;return true;
+    next.valid=true;result=next;return true;
 }
 // Routing-only reflection is deliberately independent of the 16-entry
 // material linkage table. Multiple scalar semantics may share a register.
@@ -552,7 +561,7 @@ public:
     bool addPixel(ID3D11PixelShader* shader,const void* bytes,SIZE_T size) noexcept {
         Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};
         return shader&&reflect(bytes,size,D3D11_SHVER_PIXEL_SHADER,ref,d)&&
-            !ref->IsSampleFrequencyShader()&&readStageSignature(ref.Get(),d.InputParameters,false,true,s)&&pixels_.add(shader,s);
+            !ref->IsSampleFrequencyShader()&&readStageSignature(ref.Get(),d.InputParameters,false,true,s,false,false,true)&&pixels_.add(shader,s);
     }
     bool matches(ID3D11DeviceContext* c) noexcept {
         if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;

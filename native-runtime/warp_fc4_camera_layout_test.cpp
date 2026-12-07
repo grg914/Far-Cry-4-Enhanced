@@ -1,3 +1,4 @@
+#include "native_geometry_frame.hpp"
 #include "camera_capture.hpp"
 #include "geometry_stage_links.hpp"
 #include "native_upload_mirror.hpp"
@@ -708,6 +709,28 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
     c->GSSetShader(unregisteredGs.Get(),nullptr,0);
     if(links.matches(c.Get()))return 201;
     c->GSSetShader(registeredGs.Get(),nullptr,0);
+    // A rasterizer-generated front-face input has no GS output register.
+    // Other user varyings still require exact linkage; SV_Position is
+    // still ineligible for the ordinary projection-material policy.
+    {
+        const std::string facing="float4 main(bool f:SV_IsFrontFace):SV_Target{return f?float4(1,0,0,1):float4(0,1,0,1);}";
+        const std::string badFacing="float4 main(float4 v:TEXCOORD0,bool f:SV_IsFrontFace):SV_Target{return f?v:-v;}";
+        const std::string screenFacing="float4 main(float4 v:SV_Position,bool f:SV_IsFrontFace):SV_Target{return f?v:-v;}";
+        ComPtr<ID3DBlob> faceCode,badFaceCode,screenFaceCode;
+        ComPtr<ID3D11PixelShader> face,badFace;
+        if(FAILED(compilePixel(facing,faceCode))||FAILED(compilePixel(badFacing,badFaceCode))||
+           FAILED(compilePixel(screenFacing,screenFaceCode))||
+           FAILED(d->CreatePixelShader(faceCode->GetBufferPointer(),faceCode->GetBufferSize(),nullptr,face.GetAddressOf()))||
+           FAILED(d->CreatePixelShader(badFaceCode->GetBufferPointer(),badFaceCode->GetBufferSize(),nullptr,badFace.GetAddressOf())))return 600;
+        if(!fc4native::reflectProjectionMaterialPixel(faceCode->GetBufferPointer(),faceCode->GetBufferSize())||
+           !fc4native::reflectProjectionMaterialPixel(badFaceCode->GetBufferPointer(),badFaceCode->GetBufferSize())||
+           fc4native::reflectProjectionMaterialPixel(screenFaceCode->GetBufferPointer(),screenFaceCode->GetBufferSize()))return 601;
+        if(!links.addPixel(face.Get(),faceCode->GetBufferPointer(),faceCode->GetBufferSize())||
+           !links.addPixel(badFace.Get(),badFaceCode->GetBufferPointer(),badFaceCode->GetBufferSize()))return 602;
+        c->PSSetShader(face.Get(),nullptr,0);if(!links.matches(c.Get()))return 603;
+        c->PSSetShader(badFace.Get(),nullptr,0);if(links.matches(c.Get()))return 604;
+        c->PSSetShader(nullptr,nullptr,0);
+    }
     // Real VS/HS/DS/GS/PS linkage with a nonprojecting resource-free DS.
     // The HS fixture includes an ordinary patch constant.
     {

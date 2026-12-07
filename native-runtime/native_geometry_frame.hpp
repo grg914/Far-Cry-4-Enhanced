@@ -520,8 +520,9 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // All other ambiguous states retain the original empty refusal.
     return result.nativeInputReadOnly?result:ViewportPassState{};
 }
-// Immutable shader metadata: ordinary interpolants only, a single
-// floating-point color output and no b0, dynamic linkage or UAV access.
+// Immutable shader metadata: ordinary interpolants and scalar
+// rasterizer-facing orientation only, one floating-point color output
+// and no b0, dynamic linkage or UAV access.
 // Do not infer this from an absent motion attachment or a shader name.
 inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size) noexcept {
     using Microsoft::WRL::ComPtr;
@@ -534,9 +535,17 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size) noexce
     D3D11_SIGNATURE_PARAMETER_DESC p{};
     if(FAILED(ref->GetOutputParameterDesc(0,&p))||p.SystemValueType!=D3D_NAME_TARGET||
        p.SemanticIndex||p.Register||p.Stream||!p.Mask||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
+    bool facingSeen=false;
     for(UINT i=0;i<d.InputParameters;++i){
-        if(FAILED(ref->GetInputParameterDesc(i,&p))||p.SystemValueType!=D3D_NAME_UNDEFINED||
-           !p.SemanticName||!p.Mask||p.Stream)return false;
+        if(FAILED(ref->GetInputParameterDesc(i,&p))||!p.SemanticName||!p.Mask||(p.Mask&~15u)||p.Stream||p.Register>=32)return false;
+        if(p.SystemValueType==D3D_NAME_IS_FRONT_FACE){
+            // Homogeneous XY translation preserves primitive orientation;
+            // do not generalize this to screen position or sample index.
+            if(facingSeen||p.SemanticIndex||p.ComponentType!=D3D_REGISTER_COMPONENT_UINT32||
+               (p.Mask&(p.Mask-1))||_stricmp(p.SemanticName,"SV_IsFrontFace"))return false;
+            facingSeen=true;continue;
+        }
+        if(p.SystemValueType!=D3D_NAME_UNDEFINED)return false;
         const char* n=p.SemanticName;
         if((n[0]=='S'||n[0]=='s')&&(n[1]=='V'||n[1]=='v')&&n[2]=='_')return false;
     }
