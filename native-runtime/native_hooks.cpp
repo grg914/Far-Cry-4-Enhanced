@@ -1459,7 +1459,7 @@ bool sharedCameraCandidate(ID3D11DeviceContext* c) noexcept {
     ComPtr<ID3D11GeometryShader> gs;c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
     if(gs){
         std::array<char,65> sha{};auto source=geometryCameraRegistry.boundSource(c,sha);
-        return source&&geometryStageLinks.matches(c);
+        return source&&(geometryStageLinks.matches(c)||geometryStageLinks.matchesTessellatedGeometry(c,gs.Get()));
     }
     ComPtr<ID3D11DomainShader> ds;c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
     if(ds){
@@ -1479,8 +1479,16 @@ void observeSharedCamera(ID3D11DeviceContext* c,bool compare=false) noexcept {
     if(boundGS){
         std::array<char,65> gsSha{};ComPtr<ID3D11GeometryShader> gs;
         auto source=geometryCameraRegistry.boundSource(c,gsSha,&gs);
-        if(source&&gs.Get()==boundGS.Get()&&geometryStageLinks.matches(c))
-            liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,true,gs.Get(),compare);
+        if(source&&gs.Get()==boundGS.Get()){
+            if(geometryStageLinks.matches(c))
+                liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,true,gs.Get(),compare);
+            else{
+                ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
+                D3D11_PRIMITIVE_TOPOLOGY topology{};
+                if(geometryStageLinks.matchesTessellatedGeometry(c,gs.Get(),&hs,&ds,&topology)&&nativeUploadMirror.watch(source.Get()))
+                    liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,true,gs.Get(),compare,ds.Get(),hs.Get(),topology);
+            }
+        }
         return;
     }
     ComPtr<ID3D11DomainShader> boundDS;c->DSGetShader(boundDS.GetAddressOf(),nullptr,nullptr);
@@ -1690,6 +1698,13 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 if(!pixel&&fc4native::depthOnlyRasterState(c,depth.Get()))vertexClass=12;
                 else if(pixel&&materialCandidate&&psIdentity[0]&&
                     fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get()))vertexClass=13;
+                else if(pixel&&fc4native::archivedMotionPixel(std::string_view(psIdentity.data(),64))){
+                    fc4native::CameraLayout layout{};std::array<char,65> verifiedSha{};
+                    if(geometryCameraRegistry.lookup(exactGeometry.Get(),layout,verifiedSha)&&verifiedSha==geometrySha&&layout.motionVaryingCandidate){
+                        ComPtr<ID3D11Buffer> pixelSource;c->PSGetConstantBuffers(0,1,pixelSource.GetAddressOf());
+                        if(nativeUploadMirror.watch(pixelSource.Get()))vertexClass=14;
+                    }
+                }
                 if(vertexClass&&nativeUploadMirror.watch(source.Get())){
                     geometrySource=source;std::memcpy(vertexSha,vsIdentity.sha.data(),65);
                 }else vertexClass=0;
@@ -1834,7 +1849,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     info.depthOnlyVerified=depthOnly;
     info.geometry=exactGeometry.Get();
     info.projectionHull=exactHull.Get();info.projectionDomain=exactDomain.Get();info.projectionTopology=exactTopology;
-    if(late&&!material&&(vertexClass==10||!fc4native::projectionLateColorCandidate(info))){trialHit(TS::binding_rejected);return miss();}
+    if(late&&!material&&(vertexClass==10||vertexClass==14||!fc4native::projectionLateColorCandidate(info))){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;
         bool called=false;

@@ -32,8 +32,8 @@ inline bool archivedMotionPair(const FC4NativeGeometryDraw& info) noexcept {
         if(std::string_view(info.vertexSha256,64)!=archivedPositionShader)return false;
     }else if(info.vertexClass==5){
         if(!info.geometry||info.depthOnlyVerified||info.viewportZeroVerified!=TRUE)return false;
-    }else if(info.vertexClass==10){
-        if(info.geometry||!info.projectionHull||!info.projectionDomain||!info.pixel||
+    }else if(info.vertexClass==10||info.vertexClass==14){
+        if(bool(info.geometry)!=(info.vertexClass==14)||!info.projectionHull||!info.projectionDomain||!info.pixel||
            info.depthOnlyVerified!=FALSE||info.viewportZeroVerified!=TRUE||
            info.projectionTopology<D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST||
            info.projectionTopology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return false;
@@ -536,7 +536,7 @@ inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
 // Both hook and private host use the conservative unknown-color-slot mask
 // so neither depends on unshared reflection metadata.
 inline bool projectionLateColorCandidate(const FC4NativeGeometryDraw& info) noexcept {
-    return info.vertexClass!=10&&!info.depthOnlyVerified&&info.context&&info.depth&&info.vertex&&info.pixel&&
+    return info.vertexClass!=10&&info.vertexClass!=14&&!info.depthOnlyVerified&&info.context&&info.depth&&info.vertex&&info.pixel&&
         info.interval&&info.ordinal&&info.elements&&info.instances&&
         archivedMotionPair(info)&&
         viewportPassState(info.context,info.depth,info.width,info.height).lateNativeColorOnly();

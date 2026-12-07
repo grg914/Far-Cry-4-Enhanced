@@ -723,6 +723,27 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
         assert(restoredHs.Get()==second.Get()&&restoredDs.Get()==second.Get());
         c->PSSetShader(ps.Get(),nullptr,0);c->OMSetRenderTargets(1,&out,dsv.Get());
         c->OMSetDepthStencilState(depthState.Get(),0);
+        // Controlled GS/PS transport with exact pair and motion proof.
+        // The synthetic PS exercises bindings, not the real game's MRT4.
+        tessProof.motion=true;tessCheck.issued=false;
+        auto submitMotion=[](void* u) noexcept {
+            auto& q=*static_cast<TessCheck*>(u);ComPtr<ID3D11Buffer> v,h,d,g,p;
+            q.context->VSGetConstantBuffers(0,1,v.GetAddressOf());q.context->HSGetConstantBuffers(0,1,h.GetAddressOf());
+            q.context->DSGetConstantBuffers(0,1,d.GetAddressOf());q.context->GSGetConstantBuffers(0,1,g.GetAddressOf());
+            q.context->PSGetConstantBuffers(0,1,p.GetAddressOf());
+            assert(v.Get()==q.upstream&&h.Get()==q.upstream&&d.Get()==q.upstream&&g&&g.Get()!=q.original&&p.Get()==g.Get());
+            q.context->Draw(3,0);q.issued=true;
+        };
+        auto motionApply=[&](bool preflight,bool equivalent){
+            return gsJitter.drawFromUpload(c,reader,cb.Get(),worldVs.Get(),ps.Get(),dsv.Get(),w,h,{.375f,0},true,
+                submitMotion,&tessCheck,true,false,preflight,equivalent,projectGs.Get(),0,false,&tessProof);
+        };
+        assert(motionApply(true,false)==E_INVALIDARG&&!tessCheck.issued);
+        assert(motionApply(true,true)==S_OK&&!tessCheck.issued);
+        clear();assert(motionApply(false,true)==S_OK&&tessCheck.issued);
+        restored();restoredHs.Reset();restoredDs.Reset();
+        c->HSGetConstantBuffers(0,1,restoredHs.GetAddressOf());c->DSGetConstantBuffers(0,1,restoredDs.GetAddressOf());
+        assert(restoredHs.Get()==second.Get()&&restoredDs.Get()==second.Get());
     }
     // A separate final DS emits SV_Position instead of world POSITION.
     // The intermediate DS above must not be accepted as a raster proof.

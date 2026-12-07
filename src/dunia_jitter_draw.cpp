@@ -85,7 +85,7 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
         D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
         if(!domainProof->hull||!domainProof->domain||
            domainProof->finalGeometry!=bool(expectedGeometry)||
-           (domainProof->finalGeometry&&domainProof->motion)||
+           
            !viewportZeroVerified||(domainProof->motion?(!ps||depthOnlyVerified||materialPixel):
                materialPixel?(!ps||depthOnlyVerified):(!depthOnlyVerified||bool(ps)))||
            hs.Get()!=domainProof->hull||ds.Get()!=domainProof->domain||
@@ -146,7 +146,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
        !verified||bytes_!=960||!submit||(materialPixel&&(!allowEquivalentPixelSource||!viewportZeroVerified||depthOnlyVerified)))return E_INVALIDARG;
     if(domainProof&&(!domainProof->hull||!domainProof->domain||
        domainProof->finalGeometry!=bool(verifiedGeometry)||!viewportZeroVerified||
-       (domainProof->finalGeometry&&domainProof->motion)||
+       
        (domainProof->motion?(!ps||depthOnlyVerified||materialPixel||!allowEquivalentPixelSource):
         materialPixel?(!ps||depthOnlyVerified):(ps||!depthOnlyVerified))))return E_INVALIDARG;
     ComPtr<IUnknown> actual,expected;
@@ -243,7 +243,8 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
     ID3D11GeometryShader* geometry=nullptr;
     const bool tessGeometryDepth=info->vertexClass==12;
     const bool tessGeometryMaterial=info->vertexClass==13;
-    const bool tessGeometry=tessGeometryDepth||tessGeometryMaterial;
+    const bool tessGeometryMotion=info->vertexClass==14;
+    const bool tessGeometry=tessGeometryDepth||tessGeometryMaterial||tessGeometryMotion;
     if(info->vertexClass==4||info->vertexClass==5||info->vertexClass==11||tessGeometry){
         if(!binding->allowEquivalentPixelSource||!info->geometry||info->viewportZeroVerified!=TRUE||
            ((info->vertexClass==4||tessGeometryDepth)?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE||!info->pixel))return E_INVALIDARG;
@@ -262,7 +263,7 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
            !info->projectionHull||!info->projectionDomain||
            info->projectionTopology<D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST||
            info->projectionTopology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return E_INVALIDARG;
-        domain={info->projectionHull,info->projectionDomain,info->projectionTopology,domainMotion,tessGeometry};
+        domain={info->projectionHull,info->projectionDomain,info->projectionTopology,domainMotion||tessGeometryMotion,tessGeometry};
     }
     const bool materialPixel=info->vertexClass==7||info->vertexClass==11||domainMaterial||tessGeometryMaterial;
     if(materialPixel&&(!binding->allowEquivalentPixelSource||!fc4native::projectionMaterialPair(*info)))return E_INVALIDARG;

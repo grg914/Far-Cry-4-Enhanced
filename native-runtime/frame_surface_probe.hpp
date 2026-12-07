@@ -152,7 +152,8 @@ public:
         return liveCamera_&&liveUploadRead_&&!step_&&!liveAttempted_&&!liveCameraConflict_;
     }
     void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal,bool viewportZeroVerified=false,ID3D11GeometryShader* expectedGeometry=nullptr,bool compare=false,
-                           ID3D11DomainShader* expectedDomain=nullptr,ID3D11HullShader* expectedHull=nullptr) noexcept;
+                           ID3D11DomainShader* expectedDomain=nullptr,ID3D11HullShader* expectedHull=nullptr,
+                           D3D11_PRIMITIVE_TOPOLOGY expectedTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED) noexcept;
     // Called after the synchronous projection draw restored its original
     // bindings. Class selects the exact raster camera stage, never a
     // depth-only or color-only material as the motion-camera witness.
@@ -169,6 +170,15 @@ public:
         case 10:
             if(!info.geometry&&info.projectionDomain&&info.projectionHull&&info.viewportZeroVerified==TRUE)
                 observeLiveCamera(info.context,true,info.ordinal,true,nullptr,compare,info.projectionDomain,info.projectionHull);
+            break;
+        case 14:
+            if(info.geometry&&info.projectionHull&&info.projectionDomain&&info.viewportZeroVerified==TRUE){
+                Microsoft::WRL::ComPtr<ID3D11Buffer> source;
+                info.context->GSGetConstantBuffers(0,1,source.GetAddressOf());
+                if(source.Get()==info.source)
+                    observeLiveCamera(info.context,true,info.ordinal,true,info.geometry,compare,
+                        info.projectionDomain,info.projectionHull,info.projectionTopology);
+            }
             break;
         default:break;
         }

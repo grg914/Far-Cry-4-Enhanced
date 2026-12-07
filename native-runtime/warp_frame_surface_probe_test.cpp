@@ -462,6 +462,30 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),26007))return 241;
     c->DSSetShader(ds.Get(),nullptr,0);dsObserve(26007);
     if(rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),26008)||rawRoute.wantsLiveCameraComparison())return 242;
+    // Final GS after tessellation must read restored GS b0 rather than
+    // the DS or VS allocation; neither structural fixture is a game proof.
+    rawRoute.boundary();cameraFault=0;mirrorFresh=true;
+    constexpr char gsText[]="struct V{float4 p:SV_Position;};[maxvertexcount(3)] void main(triangle V v[3],inout TriangleStream<V> s){s.Append(v[0]);s.Append(v[1]);s.Append(v[2]);}";
+    ComPtr<ID3DBlob> gsCode;ComPtr<ID3D11GeometryShader> finalGs;
+    if(FAILED(D3DCompile(gsText,sizeof(gsText)-1,nullptr,nullptr,nullptr,"main","gs_5_0",0,0,gsCode.GetAddressOf(),nullptr))||
+       FAILED(d->CreateGeometryShader(gsCode->GetBufferPointer(),gsCode->GetBufferSize(),nullptr,finalGs.GetAddressOf())))return 275;
+    c->GSSetShader(finalGs.Get(),nullptr,0);c->GSSetConstantBuffers(0,1,&rawCameraPtr);
+    c->DSSetConstantBuffers(0,1,&cbRaw);c->VSSetConstantBuffers(0,1,&cbRaw);
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST);
+    projection.vertexClass=14;projection.geometry=finalGs.Get();
+    projection.projectionTopology=D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST;
+    dsObserve(26100);if(!rawRoute.wantsLiveCamera())return 276;
+    projection.projectionTopology=D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST;
+    c->HSSetShader(nullptr,nullptr,0);dsObserve(26101);if(!rawRoute.wantsLiveCamera())return 277;
+    c->HSSetShader(hs.Get(),nullptr,0);
+    c->GSSetConstantBuffers(0,1,&cbRaw);dsObserve(26102);if(!rawRoute.wantsLiveCamera())return 278;
+    c->GSSetConstantBuffers(0,1,&rawCameraPtr);
+    projection.vertexClass=13;dsObserve(26103);if(!rawRoute.wantsLiveCamera())return 279;
+    projection.vertexClass=14;dsObserve(26104);if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),26105))return 280;
+    cameraFault=5;c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST);
+    dsObserve(26105);if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),26106))return 281;
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST);
+    dsObserve(26106);if(rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),26107))return 282;
     expectedCameraBuffer=nullptr;rawRoute.boundary();cameraFault=0;mirrorFresh=false;c->ClearState();
     auto computeWrite=[&](ID3D11UnorderedAccessView* view){
         c->CSSetUnorderedAccessViews(3,1,&view,nullptr);

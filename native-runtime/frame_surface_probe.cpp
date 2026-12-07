@@ -87,17 +87,23 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
     return S_OK;
 }
 void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal,bool viewportZeroVerified,ID3D11GeometryShader* expectedGeometry,bool compare,
-    ID3D11DomainShader* expectedDomain,ID3D11HullShader* expectedHull) noexcept {
+    ID3D11DomainShader* expectedDomain,ID3D11HullShader* expectedHull,D3D11_PRIMITIVE_TOPOLOGY expectedTopology) noexcept {
     if(GetCurrentThreadId()!=owner_||c!=context_.Get()||!ordinal||
        !(compare?wantsLiveCameraComparison():wantsLiveCamera()))return;
-    // DS camera witnesses require the caller's exact structural link proof.
-    // Recheck the retained pair before even consulting the generation cache.
+    // Tessellation camera witnesses require exact structural linkage.
+    // A final GS selects GS b0, not the upstream DS. Check the pair
+    // and topology before even consulting the generation cache.
     if(expectedDomain||expectedHull){
-        if(!exactShader||!expectedDomain||!expectedHull||expectedGeometry||!liveUploadRead_||!viewportZeroVerified)return;
+        if(!exactShader||!expectedDomain||!expectedHull||!liveUploadRead_||!viewportZeroVerified)return;
+        if(expectedGeometry){
+            D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
+            if(topology!=expectedTopology||topology<D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST||
+               topology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return;
+        }else if(expectedTopology!=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED)return;
         ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
         c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
         c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
-        if(gs||hs.Get()!=expectedHull||ds.Get()!=expectedDomain)return;
+        if(gs.Get()!=expectedGeometry||hs.Get()!=expectedHull||ds.Get()!=expectedDomain)return;
     }
     // For an already selected camera, a fresh previously inspected
     // generation is either compatible or numerically malformed. It does
@@ -109,7 +115,7 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
         ComPtr<ID3D11DeviceContext1> rangedContext;
         if(SUCCEEDED(context_.As(&rangedContext))){
             UINT first{},range{};
-            if(expectedDomain)rangedContext->DSGetConstantBuffers1(0,1,earlyBuffer.GetAddressOf(),&first,&range);
+            if(expectedDomain&&!expectedGeometry)rangedContext->DSGetConstantBuffers1(0,1,earlyBuffer.GetAddressOf(),&first,&range);
             else if(expectedGeometry)rangedContext->GSGetConstantBuffers1(0,1,earlyBuffer.GetAddressOf(),&first,&range);
             else rangedContext->VSGetConstantBuffers1(0,1,earlyBuffer.GetAddressOf(),&first,&range);
             if(earlyBuffer&&!first&&range>=60&&
@@ -157,7 +163,7 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     auto source=resource(depth.Get(),DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
     if(!source.identity)return;
     ComPtr<ID3D11Buffer> cb;
-    if(expectedDomain)c->DSGetConstantBuffers(0,1,cb.GetAddressOf());
+    if(expectedDomain&&!expectedGeometry)c->DSGetConstantBuffers(0,1,cb.GetAddressOf());
     else if(expectedGeometry)c->GSGetConstantBuffers(0,1,cb.GetAddressOf());
     else c->VSGetConstantBuffers(0,1,cb.GetAddressOf());
     if(!cb)return;
@@ -167,7 +173,7 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     ComPtr<ID3D11DeviceContext1> c1;
     if(SUCCEEDED(context_.As(&c1))){
         ComPtr<ID3D11Buffer> ranged;
-        if(expectedDomain)c1->DSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&range);
+        if(expectedDomain&&!expectedGeometry)c1->DSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&range);
         else if(expectedGeometry)c1->GSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&range);
         else c1->VSGetConstantBuffers1(0,1,ranged.GetAddressOf(),&first,&range);
         if(ranged.Get()!=cb.Get())return;
