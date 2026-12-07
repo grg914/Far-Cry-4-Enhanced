@@ -134,6 +134,48 @@ int selfTest(){
        analyzePositionDependencies(prefix+"if_nz v0.x\nelse\nelse\nendif\nret\n",0).failure!=PositionFailure::opcode||
        analyzePositionDependencies(prefix+"if_nz v0.x\nret\n",0).failure!=PositionFailure::opcode||
        analyzePositionDependencies(prefix+"loop\nendloop\nret\n",0).failure!=PositionFailure::opcode)return 27;
+    // Bounded loop fixed point: dependencies can propagate only after
+    // multiple back-edges. The first possible exit is always included.
+    const std::string loopPrefix=prefix+
+        "mov r0.xyzw, cb0[44].xyzw\nmov r1.xyzw, cb0[45].xyzw\n"
+        "mov r2.xyzw, cb0[46].xyzw\n";
+    auto loopResult=analyzePositionDependencies(loopPrefix+
+        "loop\nbreakc_nz cb0[8].x\nmov r0.xyzw, r1.xyzw\n"
+        "mov r1.xyzw, r2.xyzw\nmov r2.xyzw, cb0[47].xyzw\nendloop\n"
+        "mov o0.xyzw, r0.xyzw\nret\n",0);
+    if(!loopResult.available||loopResult.cb0Rows!=((15ull<<44)|(1ull<<8)))return 118;
+    loopResult=analyzePositionDependencies(loopPrefix+
+        "loop\nmov r0.x, cb0[6].x\nbreakc_z v0.x\nendloop\n"
+        "mov o0.xyzw, r0.xxxx\nmov o1.xyzw, r1.xyzw\nret\n",0);
+    if(!loopResult.available||loopResult.cb0Rows!=(1ull<<6)||loopResult.otherOutputRows!=(1ull<<45))return 119;
+    loopResult=analyzePositionDependencies(loopPrefix+
+        "loop\nbreakc_nz v0.x\nif_nz cb0[53].x\nmov r0.x, cb0[6].x\nendif\nendloop\n"
+        "mov o0.xyzw, r0.yyyy\nmov o1.xyzw, r0.xxxx\nret\n",0);
+    if(!loopResult.available||loopResult.cb0Rows!=(1ull<<44)||
+       loopResult.otherOutputRows!=((1ull<<44)|(1ull<<6)|(1ull<<53)))return 120;
+    // A condition that only becomes camera-dependent on a later
+    // iteration must taint the loop-modified result at its exit.
+    loopResult=analyzePositionDependencies(loopPrefix+
+        "mov r3.x, v0.x\nloop\nbreakc_nz r3.x\nmov r0.x, v1.x\n"
+        "mov r3.x, cb0[53].x\nendloop\nmov o0.xyzw, r0.xxxx\nret\n",0);
+    if(!loopResult.available||loopResult.cb0Rows!=((1ull<<44)|(1ull<<53)))return 121;
+    if(analyzePositionDependencies(prefix+
+        "loop\nbreakc_nz v0.x\nmov r0.x, cb0[44].x\nendloop\n"
+        "mov o0.xyzw, r0.xxxx\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies(prefix+"loop\nbreakc_nz r0.x\nendloop\nret\n",0).failure!=PositionFailure::uninitialized)return 122;
+    for(const char* bad:{"breakc_nz v0.x\n","loop\nloop\nendloop\nendloop\n",
+        "loop\nif_nz v0.x\nbreakc_nz v1.x\nendif\nendloop\n",
+        "loop\nbreakc_nz v0.x\nmov o0.xyzw, v0.xyzw\nendloop\n",
+        "loop\nbreakc_nz v0.x\ncontinue\nendloop\n","loop\nbreak\nendloop\n",
+        "loop\nret\nendloop\n","if_nz v0.x\nloop\nbreakc_nz v1.x\nendloop\nendif\n"})
+        if(analyzePositionDependencies(prefix+bad+"mov o0.xyzw, v0.xyzw\nret\n",0).failure!=PositionFailure::opcode)return 123;
+    // Long chains must fail closed if the fixed-point budget is exceeded.
+    std::string slowLoop=prefix;
+    for(unsigned i=0;i<20;++i)slowLoop+="mov r"+std::to_string(i)+".x, v0.x\n";
+    slowLoop+="loop\nbreakc_nz v0.x\n";
+    for(unsigned i=0;i<19;++i)slowLoop+="mov r"+std::to_string(i)+".x, r"+std::to_string(i+1)+".x\n";
+    slowLoop+="mov r19.x, cb0[44].x\nendloop\nmov o0.xyzw, r0.xxxx\nret\n";
+    if(analyzePositionDependencies(slowLoop,0).failure!=PositionFailure::limit)return 124;
     // A possibly written varying cannot disappear from the dependency set.
     if(analyzePositionDependencies(prefix+
         "mov o0.xyzw, cb0[44].xyzw\n"

@@ -5,7 +5,9 @@
 // and ordinary static patch constants. System patch inputs and dynamic indexing refuse.
 // Not a general DXBC interpreter. Unknown syntax/control flow refuses the
 // whole analysis. Bounded structured IF/ELSE/ENDIF is joined
-// conservatively; loops and early returns remain unsupported.
+// conservatively; a bounded top-level VS/DS loop with conditional exits
+// uses a conservative fixed point. Nested loops, GS loop emissions and
+// early returns remain unsupported.
 // No shader text or bytecode is retained in the registry.
 #include <array>
 #include <cstdint>
@@ -169,6 +171,31 @@ inline void joinLanes(std::array<Lanes,N>& dst,const std::array<Lanes,N>& other)
                 (dst[i].deps[lane]|other[i].deps[lane]):0;
     }
 }
+// Compare only definite lanes; weak updates of undefined lanes are
+// not evidence of a value and must not determine convergence.
+template<std::size_t N>
+inline bool sameLanes(const std::array<Lanes,N>& a,const std::array<Lanes,N>& b) noexcept {
+    for(std::size_t i=0;i<N;++i){
+        if(a[i].initialized!=b[i].initialized)return false;
+        for(unsigned lane=0;lane<4;++lane)
+            if((a[i].initialized&(1u<<lane))&&a[i].deps[lane]!=b[i].deps[lane])return false;
+    }
+    return true;
+}
+struct LoopState {
+    S body{};
+    RegisterState header{},exit{};
+    std::array<unsigned,ordinaryTemps+indexableTempLimit> written{};
+    std::uint64_t control{},passControl{};
+    unsigned passes{};
+    bool active{},exitSeen{},passBreak{};
+    void addControl(RegisterState& s) const noexcept {
+        for(std::size_t i=0;i<written.size();++i)
+            for(unsigned lane=0;lane<4;++lane)
+                if((written[i]&s.temp[i].initialized)&(1u<<lane))
+                    s.temp[i].deps[lane]|=control;
+    }
+};
 inline bool literal(S s) noexcept {
     if(starts(s,"-"))s.remove_prefix(1);
     if(!starts(s,"l(")||s.size()<4||s.back()!=')')return false;
@@ -320,6 +347,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
     constexpr unsigned maxBranchDepth=4;
     // Lazy bounded heap snapshots only during shader analysis.
     std::unique_ptr<BranchState[]> branches;
+    std::unique_ptr<LoopState> loop;
     unsigned branchDepth=0;
     bool version=false,sm5=false,started=false,returned=false;unsigned instructions=0;
     std::array<unsigned,14> relativeRows{};
@@ -601,13 +629,45 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             // Output registers must be defined anew for the next vertex.
             output={};continue;
         }
+        if(op=="loop"){
+            // Restrict the first loop contract to a top-level SM5 VS/DS
+            // temporary-only body. Do not replay GS emission side effects.
+            if(!sm5||geometry||branchDepth||!args.empty()||(loop&&loop->active))
+                return fail(PositionFailure::opcode);
+            if(!loop)loop.reset(new(std::nothrow) LoopState{});
+            if(!loop)return fail(PositionFailure::limit);
+            *loop=LoopState{};loop->active=true;loop->body=text;
+            loop->header=state;loop->passes=1;
+            continue;
+        }
+        if(op=="endloop"){
+            if(!loop||!loop->active||branchDepth||!args.empty()||!loop->passBreak||!loop->exitSeen)
+                return fail(PositionFailure::opcode);
+            // Join the first entry and every back-edge. A break may
+            // precede a write, so only definite header lanes survive.
+            loop->addControl(state);
+            joinLanes(state.temp,loop->header.temp);
+            const bool stable=sameLanes(state.temp,loop->header.temp)&&
+                loop->control==loop->passControl;
+            if(stable){
+                // Only actual conditional exits reach the following code.
+                state=loop->exit;loop->addControl(state);loop->active=false;
+            }else{
+                if(++loop->passes>16)return fail(PositionFailure::limit);
+                loop->header=state;loop->passControl=loop->control;
+                loop->passBreak=false;text=loop->body;
+            }
+            continue;
+        }
         if(op=="ret"){
-            if(branchDepth)return fail(PositionFailure::opcode);
+            if(branchDepth||(loop&&loop->active))return fail(PositionFailure::opcode);
             if(!args.empty())return fail(PositionFailure::operand);
             returned=true;continue;
         }
-        if(op=="if_nz"||op=="if_z"){
-            if(branchDepth==maxBranchDepth)return fail(PositionFailure::limit);
+        const bool loopBreak=op=="breakc_nz"||op=="breakc_z";
+        if(op=="if_nz"||op=="if_z"||loopBreak){
+            if(loopBreak&&(!loop||!loop->active||branchDepth))return fail(PositionFailure::opcode);
+            if(!loopBreak&&branchDepth==maxBranchDepth)return fail(PositionFailure::limit);
             // SM4 IF tests a scalar component. Non-camera relative
             // predicates retain their index dependency as control flow.
             Reg condition{};
@@ -643,6 +703,15 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                     condition.kind=='r'?temp[condition.index]:output[condition.index];
                 if((value.initialized&condition.mask)!=condition.mask)return fail(PositionFailure::uninitialized);
                 control=value.deps[condition.swizzle[0]];
+            }
+            if(loopBreak){
+                // Both exit and back-edge are possible. Retain predicate
+                // dependencies for the iteration count and every modified
+                // lane; join all exit snapshots across fixed-point passes.
+                loop->control|=control;loop->passBreak=true;
+                if(!loop->exitSeen){loop->exit=state;loop->exitSeen=true;}
+                else joinLanes(loop->exit.temp,state.temp);
+                continue;
             }
             if(!branches)branches.reset(new(std::nothrow) BranchState[maxBranchDepth]);
             if(!branches)return fail(PositionFailure::limit);
@@ -840,9 +909,13 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         // Only the explicitly supported componentwise operations may separate
         // lanes. All other operations retain conservative dependencies.
         // Accumulate before writing, including when a source aliases dst.
-        const auto control=branchDepth?branches[branchDepth-1].control:0;
+        const bool inLoop=loop&&loop->active;
+        const auto control=(branchDepth?branches[branchDepth-1].control:0)|(inLoop?loop->control:0);
         for(unsigned i=0;i<destinationCount;++i){
             const auto& dst=destinations[i];
+            // Output initialization across variable iteration counts is
+            // deliberately outside this first temporary-only contract.
+            if(inLoop&&dst.kind=='o')return fail(PositionFailure::opcode);
             if(dst.relative){
                 // Weak update: any element may keep its previous value
                 // or receive the result. Do not mark uninitialized lanes
@@ -851,6 +924,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 const auto& a=indexable[dst.slot];
                 for(unsigned element=0;element<a.rows;++element){
                     auto& out=temp[a.base+element];
+                    if(inLoop)loop->written[a.base+element]|=dst.mask;
                     for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))
                         out.deps[lane]|=(componentwise?laneDeps[lane]:deps)|
                             control|destinationAddressDeps[i];
@@ -858,6 +932,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 continue;
             }
             auto& out=dst.kind=='r'?temp[dst.index]:output[dst.index];
+            if(inLoop)loop->written[dst.index]|=dst.mask;
             for(unsigned lane=0;lane<4;++lane)if(dst.mask&(1u<<lane))
                 out.deps[lane]=(componentwise?laneDeps[lane]:deps)|control;
             out.initialized|=dst.mask;
@@ -870,7 +945,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         result.emittedVertices=emitted;result.previousVaryingMask=previousMask;
         result.previousVaryingRows=previousUnion;result.commonPreviousEmittedRows=previousCommon;return result;
     }
-    if(branchDepth||!returned||output[positionReg].initialized!=15)return fail(PositionFailure::incomplete);
+    if(branchDepth||(loop&&loop->active)||!returned||output[positionReg].initialized!=15)return fail(PositionFailure::incomplete);
     if(domain)for(unsigned i=0;i<output.size();++i)
         if(output[i].initialized!=domainOutputs[i])return fail(PositionFailure::incomplete);
     std::uint64_t rows=0;for(auto d:output[positionReg].deps)rows|=d;
