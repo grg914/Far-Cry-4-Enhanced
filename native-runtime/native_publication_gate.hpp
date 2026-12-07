@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <utility>
+#include "../src/render_geometry.hpp"
 namespace fc4native {
 // A successful canonical device mismatch proves an alternate Present cannot
 // be a boundary of this D3D11 context. Unknown identities remain conservative.
@@ -87,7 +88,16 @@ class NativePublicationGate {
     Identity source_;
     UINT64 ordinal_{};
     UINT inspected_{};
+    UINT renderWidth_{},renderHeight_{},outputWidth_{},outputHeight_{};
     bool ready_{},seenCompose_{},matched_{},ambiguous_{};
+    // Explicit fixed subresolution contract; default stays native-sized.
+    // Never infer a render extent from a bound texture or swapchain alone.
+    bool sourceExtent(const D3D11_TEXTURE2D_DESC& back,D3D11_TEXTURE2D_DESC& wanted) const noexcept {
+        wanted=back;
+        if(!renderWidth_)return true;
+        if(back.Width!=outputWidth_||back.Height!=outputHeight_)return false;
+        wanted.Width=renderWidth_;wanted.Height=renderHeight_;return true;
+    }
     template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
     static bool extent(ID3D11Texture2D* t,D3D11_TEXTURE2D_DESC& d) noexcept {
         if(!t)return false;t->GetDesc(&d);
@@ -132,6 +142,12 @@ class NativePublicationGate {
     }
 public:
     bool ready() const noexcept{return ready_;}
+    // Before first inspection; changing geometry requires a fresh gate.
+    bool configureSubresolution(UINT rw,UINT rh,UINT ow,UINT oh) noexcept {
+        if(renderWidth_||seenCompose_||matched_||ready_||ambiguous_||inspected_||
+           ow>16384||oh>16384||!fc4::compatibleRenderGeometry(rw,rh,ow,oh))return false;
+        renderWidth_=rw;renderHeight_=rh;outputWidth_=ow;outputHeight_=oh;return true;
+    }
     bool inspect() noexcept {
         if(inspected_>=16384){ambiguous_=true;ready_=false;source_.Reset();return false;}
         ++inspected_;return true;
@@ -146,8 +162,10 @@ public:
         std::array<Ptr<ID3D11RenderTargetView>,8> views;
         if(!ordinal||!extent(back,d)||d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||
            FAILED(back->QueryInterface(IID_PPV_ARGS(backId.GetAddressOf())))||!bindings(c,views,2))return false;
-        auto color=rtv(views[0].Get(),d.Format,d,true);
-        auto luma=rtv(views[1].Get(),DXGI_FORMAT_R8_UNORM,d,true);
+        D3D11_TEXTURE2D_DESC wanted{};
+        if(!sourceExtent(d,wanted))return false;
+        auto color=rtv(views[0].Get(),d.Format,wanted,true);
+        auto luma=rtv(views[1].Get(),DXGI_FORMAT_R8_UNORM,wanted,true);
         if(!color||!luma||color.Get()==backId.Get()||luma.Get()==backId.Get()||color.Get()==luma.Get())return false;
         source_=std::move(color);ordinal_=ordinal;return true;
     }
@@ -160,7 +178,9 @@ public:
         if(!extent(back,d)||d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||
            FAILED(back->QueryInterface(IID_PPV_ARGS(backId.GetAddressOf())))||!bindings(c,views,1))return false;
         Ptr<ID3D11ShaderResourceView> input;c->PSGetShaderResources(0,1,input.GetAddressOf());
-        auto from=srv(input.Get(),d);auto to=rtv(views[0].Get(),d.Format,d,false);
+        D3D11_TEXTURE2D_DESC wanted{};
+        if(!sourceExtent(d,wanted))return false;
+        auto from=srv(input.Get(),wanted);auto to=rtv(views[0].Get(),d.Format,d,false);
         matched_=from&&to&&from.Get()==source.Get()&&to.Get()==backId.Get()&&from.Get()!=to.Get();
         return matched_;
     }

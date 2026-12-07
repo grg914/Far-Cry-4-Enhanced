@@ -747,6 +747,44 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     if(!composedPair(8,back.rtv.Get(),9))return 58;
     publication.present(true);if(!publication.ready())return 59;
     publication.present(true);if(publication.ready())return 60;
+    // Observed v0.55 shape: render-sized BGRA8/R8 compose, adjacent
+    // native blit to a distinct display-sized destination. No inference
+    // from a smaller texture; only explicitly configured geometry qualifies.
+    {
+        Tex srBack,srAlternate;
+        if(!make(d.Get(),srBack,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,rt,4,0,192,108)||
+           !make(d.Get(),srAlternate,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,rt,4,0,192,108))return 510;
+        fc4native::NativePublicationGate sr;
+        auto composeSmall=[&](UINT64 ordinal,ID3D11Texture2D* destination,ID3D11RenderTargetView* luminance){
+            c->ClearState();ID3D11RenderTargetView* pair[]{composed.rtv.Get(),luminance};
+            c->OMSetRenderTargets(2,pair,nullptr);
+            return sr.inspect()&&sr.compose(c.Get(),destination,ordinal);
+        };
+        auto blitSmall=[&](UINT64 ordinal,ID3D11Texture2D* destination,ID3D11RenderTargetView* view,ID3D11ShaderResourceView* input){
+            c->ClearState();c->PSSetShaderResources(0,1,&input);c->OMSetRenderTargets(1,&view,nullptr);
+            const bool ok=sr.inspect()&&sr.blit(c.Get(),destination,ordinal);c->ClearState();return ok;
+        };
+        if(composeSmall(1,srBack.t.Get(),luma.rtv.Get()))return 511;
+        sr.present(true);if(sr.ready())return 512;
+        sr={};
+        if(sr.configureSubresolution(128,72,128,72)||sr.configureSubresolution(128,72,192,120)||
+           !sr.configureSubresolution(128,72,192,108)||sr.configureSubresolution(128,72,192,108))return 513;
+        if(composeSmall(10,back.t.Get(),luma.rtv.Get()))return 514;
+        sr.present(true);
+        if(!composeSmall(20,srBack.t.Get(),luma.rtv.Get())||
+           blitSmall(21,srBack.t.Get(),srAlternate.rtv.Get(),composed.srv.Get()))return 515;
+        sr.present(true);if(sr.ready())return 516;
+        if(!composeSmall(30,srBack.t.Get(),luma.rtv.Get())||
+           blitSmall(32,srBack.t.Get(),srBack.rtv.Get(),composed.srv.Get()))return 517;
+        sr.present(true);
+        if(!composeSmall(40,srBack.t.Get(),luma.rtv.Get())||
+           !blitSmall(41,srBack.t.Get(),srBack.rtv.Get(),composed.srv.Get())||sr.ready())return 518;
+        sr.present(false);if(sr.ready())return 519;
+        if(!composeSmall(50,srBack.t.Get(),luma.rtv.Get())||
+           !blitSmall(51,srBack.t.Get(),srBack.rtv.Get(),composed.srv.Get()))return 520;
+        sr.present(true);if(!sr.ready())return 521;
+        sr.present(true);if(sr.ready())return 522;
+    }
     // Two real DXGI swapchains on the same WARP device, equal extent.
     // Exact shader boundaries are injected only in this unit fixture.
     HWND windowA=CreateWindowExW(0,L"STATIC",L"FC4 late chain A",WS_OVERLAPPEDWINDOW,0,0,128,72,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
