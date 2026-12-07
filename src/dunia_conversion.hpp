@@ -46,6 +46,9 @@ struct DuniaFrameEvidence {
 // unchanged depth planes and independent motion-matrix comparison required.
 // No promotion of host verification flags.
 bool deriveDuniaNativeCamera(const std::array<float,232>&,CameraTransforms&,DuniaFrameEvidence&,DuniaTemporalRaw&) noexcept;
+// Private centered viewport route: validate a candidate against the
+// actual same-frame native motion matrix. No resource/raster attestation.
+bool matchesDuniaCenteredCamera(const std::array<float,232>&,const std::array<float,16>&,uint32_t width,uint32_t height) noexcept;
 // Combined native route only: resolve an omitted matrix/raster convention
 // from the independently captured motion matrix and sealed raster projection.
 // Explicit contradictory conventions are rejected; no resource semantics

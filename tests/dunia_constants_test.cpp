@@ -158,6 +158,23 @@ int main(){
     assert(liveCamera.previousWorldToView[3].x==-2&&liveEvidence.nearPlane>0);
     assert(assembleDuniaFrameConstants(liveRaw,c,liveCamera,liveEvidence,out)==A::ready);
     assert(out.mvecScale.x==1&&out.mvecScale.y==1&&std::abs(out.jitterOffset.x+.375f)<1e-6f);
+    // Private viewport candidate selection: the native motion matrix
+    // distinguishes equal-jitter cameras with different previous poses.
+    {
+        auto centered=cameraWords;
+        for(unsigned i=0;i<16;++i){
+            const auto row=rh[i%4];
+            const float v[]{row.x,row.y,row.z,row.w};
+            centered[176+i]=v[i/4];
+        }
+        centered[210]=1.f/64;centered[211]=1.f/36;
+        assert(matchesDuniaCenteredCamera(centered,liveRaw.currentToPrev,64,36));
+        auto wrong=centered;wrong[36]=3.f;
+        assert(!matchesDuniaCenteredCamera(wrong,liveRaw.currentToPrev,64,36));
+        wrong=centered;wrong[212]=.25f;
+        assert(!matchesDuniaCenteredCamera(wrong,liveRaw.currentToPrev,64,36));
+        assert(!matchesDuniaCenteredCamera(cameraWords,liveRaw.currentToPrev,64,36));
+    }
     // Large absolute coordinates must cancel before projection. The engine
     // matrix is derived analytically from relative translation, independently
     // of cameraMatrices. The old absolute FP32 intermediates lose precision.

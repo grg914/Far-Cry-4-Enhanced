@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstring>
 #include "../native-runtime/startup_trace.hpp"
+#include "../native-runtime/fc4_camera_fields.hpp"
 namespace fc4 {
 namespace {
 fc4native::StartupTrace composeTrace;
@@ -70,7 +71,18 @@ struct NativeDlaaSession::Binding {
     }
     static HRESULT WINAPI camera(void* u,UINT64 interval,const float* words) noexcept {
         auto* b=static_cast<Binding*>(u);
-        if(!b||!b->owns()||!words||!interval||b->pending!=interval||b->cameraInterval)return E_INVALIDARG;
+        if(!b||!b->owns()||!words||!interval||b->pending!=interval)return E_INVALIDARG;
+        if(b->viewportTrial){
+            if(b->matrixInterval!=interval)return E_INVALIDARG;
+            std::array<float,232> candidate{};std::memcpy(candidate.data(),words,sizeof(candidate));
+            if(!matchesDuniaCenteredCamera(candidate,b->matrixWords,b->width,b->height))return S_FALSE;
+            if(b->cameraInterval){
+                // Reprojection alone can be identical for different absolute
+                // poses. Never choose arbitrarily among distinct matches.
+                return b->cameraInterval==interval&&fc4native::nativeCameraDecoderWordsAgree(
+                    b->cameraWords.data(),candidate.data())?S_OK:E_INVALIDARG;
+            }
+        }else if(b->cameraInterval)return E_INVALIDARG;
         std::memcpy(b->cameraWords.data(),words,232*sizeof(float));b->cameraInterval=interval;return S_OK;
     }
     static HRESULT WINAPI compose(void* u,ID3D11DeviceContext* ctx,UINT64 interval,

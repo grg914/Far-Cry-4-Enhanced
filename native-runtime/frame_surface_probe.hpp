@@ -23,6 +23,11 @@ class FrameSurfaceProbe {
     LiveUploadRead liveUploadRead_{},liveMotionRead_{};
     std::array<float,16> liveMotionWords_{};
     std::array<float,232> liveCameraWords_{};
+    // Private viewport trial only: keep a bounded set of distinct camera
+    // decoder inputs with the same depth and agreeing native shifts.
+    std::array<std::array<float,232>,7> liveCameraAlternatives_{};
+    unsigned liveCameraAlternativeCount_{};
+    bool liveTemporalCameraSelection_{};
     Microsoft::WRL::ComPtr<ID3D11Buffer> liveCameraStaging_;
     Identity liveCameraDepth_;
     UINT liveCameraBytes_{},liveCameraFirst_{},liveCameraInspections_{};
@@ -140,7 +145,7 @@ public:
     bool nativeSplitEnabled()const noexcept{return nativeSplit_;}
     bool nativeMatrixAt(UINT64 ordinal)const noexcept{return nativeSplit_&&ordinal&&route_[1]==ordinal;}
     std::string matrixJson() const;
-    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr) noexcept;
+    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr,bool temporalCameraSelection=false) noexcept;
     bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraConflict_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
     // Opt-in CPU comparison used by the private combined routes.
     bool wantsLiveCameraComparison()const noexcept {

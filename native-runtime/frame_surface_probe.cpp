@@ -67,9 +67,11 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     }
     state_=1;return S_OK;
 }
-HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead) noexcept {
+HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead,bool temporalCameraSelection) noexcept {
     if(state_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||
        w<64||h<64||w>16384||h>16384||!cb.capture||!cb.compose||!cb.cancel||(camera&&!matrix)||(incomingMotion&&(!matrix||!camera))||(uploadRead&&(!incomingMotion||!camera))||(motionRead&&(!incomingMotion||!matrix||!uploadRead)))return E_INVALIDARG;
+    if(temporalCameraSelection&&(!uploadRead||!motionRead||!incomingMotion||!camera||!matrix))return E_INVALIDARG;
+    liveTemporalCameraSelection_=temporalCameraSelection;
     if(matrix&&!motionRead){
         ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d)return E_INVALIDARG;
@@ -192,6 +194,16 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
         if(liveCameraOrdinal_){
             if(!nativeCameraShiftsAgree(liveCameraWords_.data(),words.data(),width_,height_))
                 liveCameraConflict_=true;
+            if(!liveCameraConflict_&&liveTemporalCameraSelection_&&
+               !nativeCameraDecoderWordsAgree(liveCameraWords_.data(),words.data())){
+                bool duplicate=false;
+                for(unsigned i=0;i<liveCameraAlternativeCount_;++i)
+                    if(nativeCameraDecoderWordsAgree(liveCameraAlternatives_[i].data(),words.data())){duplicate=true;break;}
+                if(!duplicate){
+                    if(liveCameraAlternativeCount_==liveCameraAlternatives_.size())liveCameraConflict_=true;
+                    else std::memcpy(liveCameraAlternatives_[liveCameraAlternativeCount_++].data(),words.data(),sizeof(liveCameraWords_));
+                }
+            }
             if(!liveCameraConflict_)rememberCameraEpoch(epoch);
             return;
         }
@@ -240,7 +252,19 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
     // exposure, color encoding and SDK success. Never infer them here.
     if(liveCamera_){
         if(liveCameraConflict_||!liveCameraOrdinal_||liveCameraOrdinal_>=route_[0]||liveCameraDepth_.Get()!=depthIn_.identity.Get()){reject();return false;}
-        if(liveUploadRead_){
+        if(liveTemporalCameraSelection_){
+            // Only the private CPU route changes callback ordering. Match
+            // against its actual motion matrix, not the first plausible CB.
+            if(!pendingMatrixBytes_||liveMatrix_(live_.user,interval_,liveMotionWords_.data())!=S_OK){reject();return false;}
+            bool accepted=false;
+            for(unsigned i=0;i<=liveCameraAlternativeCount_;++i){
+                const auto* words=i?liveCameraAlternatives_[i-1].data():liveCameraWords_.data();
+                const auto hr=liveCamera_(live_.user,interval_,words);
+                if(hr==S_OK)accepted=true;
+                else if(hr!=S_FALSE){reject();return false;}
+            }
+            if(!accepted){reject();return false;}
+        }else if(liveUploadRead_){
             if(liveCamera_(live_.user,interval_,liveCameraWords_.data())!=S_OK){reject();return false;}
         }else{
             D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -251,7 +275,7 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
             if(!readable||liveCamera_(live_.user,interval_,words.data())!=S_OK){reject();return false;}
         }
     }
-    if(liveMatrix_){
+    if(liveMatrix_&&!liveTemporalCameraSelection_){
         // Copy was enqueued before the exact motion draw. Never flush, wait,
         // spin or reuse a previous frame if the GPU is behind.
         if(!pendingMatrixBytes_){reject();return false;}
@@ -456,7 +480,7 @@ std::string FrameSurfaceProbe::matrixJson() const {
 void FrameSurfaceProbe::boundary() noexcept {
     clearRoute();
     if(nativeSplit_||liveEnabled()){++interval_;geometryIntervalAttempts_=0;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
-    if(liveEnabled()){attempts_=0;liveAttempted_=false;liveEvaluated_=false;liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraInspections_=0;liveCameraFirst_=0;clearCameraEpochs();liveCameraConflict_=false;}
+    if(liveEnabled()){attempts_=0;liveAttempted_=false;liveEvaluated_=false;liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraInspections_=0;liveCameraFirst_=0;liveCameraAlternativeCount_=0;clearCameraEpochs();liveCameraConflict_=false;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
     if(livePending_){livePending_=false;live_.cancel(live_.user);}
@@ -500,7 +524,7 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
         // Forget it only after an exact depth-shader dispatch fails the join.
         // A later geometry draw can supply a fresh snapshot in this interval;
         // retain both the inspection and depth-attempt budgets.
-        liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraFirst_=0;clearCameraEpochs();
+        liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraFirst_=0;liveCameraAlternativeCount_=0;clearCameraEpochs();
         reject();return;
     }
     D3D11_UNORDERED_ACCESS_VIEW_DESC d{};u->GetDesc(&d);

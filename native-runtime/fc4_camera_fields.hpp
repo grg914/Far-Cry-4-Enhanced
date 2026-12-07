@@ -42,6 +42,16 @@ inline bool nativeCameraShiftsAgree(const float* a,const float* b,unsigned w,uns
     }
     return true;
 }
+// Camera decoder/patch inputs only; ignore unrelated material words.
+// Exact equality deliberately refuses uncertain equivalence.
+inline bool nativeCameraDecoderWordsAgree(const float* a,const float* b) noexcept {
+    if(!a||!b)return false;
+    auto equal=[&](unsigned first,unsigned end) noexcept {
+        for(unsigned k=first;k<end;++k)if(!std::isfinite(a[k])||a[k]!=b[k])return false;
+        return true;
+    };
+    return equal(32,35)&&equal(36,39)&&equal(88,136)&&equal(140,156)&&equal(176,214);
+}
 // FC4 candidate prefilter: only necessary conditions of the existing
 // native camera decoder, not camera identity or proof of raster jitter.
 // Reject malformed uploads before they can occupy the one-frame witness.

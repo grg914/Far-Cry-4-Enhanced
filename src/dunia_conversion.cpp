@@ -286,6 +286,18 @@ bool prepareDuniaRasterJitter(const std::array<float,232>& source,uint32_t w,uin
     if(raster)*raster=check.rasterProjection;
     return true;
 }
+bool matchesDuniaCenteredCamera(const std::array<float,232>& words,const std::array<float,16>& motion,uint32_t w,uint32_t h) noexcept {
+    std::array<float,232> centered{};
+    if(!prepareDuniaRasterJitter(words,w,h,{0,0},centered))return false;
+    DuniaFrameEvidence evidence{};evidence.nativeResolution=true;
+    evidence.renderWidth=evidence.outputWidth=w;evidence.renderHeight=evidence.outputHeight=h;
+    CameraTransforms camera{};DuniaTemporalRaw raw{};raw.currentToPrev=motion;
+    if(!deriveDuniaNativeCamera(words,camera,evidence,raw))return false;
+    DuniaConvention c{};c.storage=MatrixStorage::columnMajor;c.jitterUnits=JitterUnits::pixels;
+    c.verified=c.unjitteredMatrix=c.jitterYDown=c.jitterSignMatches=true;
+    sl::Constants constants{};
+    return convertDuniaTemporal(raw,c,camera,w,h,constants);
+}
 bool DuniaProjectionWitness::matches(uint64_t i,const std::array<float,232>& a) const noexcept {
     if(!i||i!=interval_)return false;
     // Precise inputs to the native camera decoder and projection patch,

@@ -252,7 +252,11 @@ struct FC4NativeCombinedGeometry {
     // Built-in private bring-up only: native geometry untouched, evaluate
     // isolated output, never publish it. Rebuild matching DLLs together.
     BOOL unjitteredEvaluationOnly{};
-    BOOL viewportTrial{}; // private state-based shared raster route
+    // Private state-based shared raster route. Matrix sink is called
+    // before camera candidates; camera sink must return S_FALSE for a
+    // nonmatching candidate, S_OK for a match, hard failure on ambiguity.
+    // Only this private flag permits multiple camera sink calls per interval.
+    BOOL viewportTrial{};
 };
 extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,
     FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink,const FC4NativeCombinedGeometry*) noexcept;

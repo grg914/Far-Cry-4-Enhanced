@@ -27,9 +27,16 @@ struct LiveCheck {
     UINT capture{},compose{},cancel{};UINT64 interval{};
     bool accept=true,valid=true,evaluateOnly=false;
     UINT matrices{},cameras{};
+    bool selectCamera{};
+    unsigned selectedCameras{};
     static HRESULT WINAPI camera(void* user,UINT64 interval,const float* words) noexcept {
         auto& x=*static_cast<LiveCheck*>(user);++x.cameras;
         x.valid=x.valid&&x.interval==interval&&words&&words[208]==128.f&&words[209]==72.f;
+        if(x.selectCamera){
+            if(!x.valid||!x.matrices)return E_FAIL;
+            if(words[36]!=2.f)return S_FALSE;
+            ++x.selectedCameras;
+        }
         return x.valid?S_OK:E_FAIL;
     }
     static HRESULT WINAPI matrix(void* user,UINT64 interval,const float* words) noexcept {
@@ -309,6 +316,7 @@ int run(){
         if(cameraFault==11)words[203]*=2.f;
         // Previous FOV can differ during ADS, preserving aspect and depth.
         if(cameraFault==12){words[192]*=1.5f;words[197]*=1.5f;}
+        if(cameraFault==13)words[36]=2.f;
         *epoch=17+cameraFault;return S_OK;
     };
     static bool motionFresh=false;
@@ -619,6 +627,40 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         if(rawRoute.liveStage()!=0||rawCheck.cancel!=14+variant)return 271;
         c->ClearState();rawRoute.boundary();
         if(rawCheck.cancel!=14+variant)return 272;
+    }
+    // Private candidate selection delivers matrix first, rejects an
+    // unmatched first camera, deduplicates equivalent uploads and selects
+    // a later same-depth candidate. The mock selects a marker; full
+    // numerical matching is covered in dunia_constants_test.
+    {
+        LiveCheck choice;choice.depth=x.depth;choice.motion=motion.srv.Get();choice.color=x.color;
+        choice.sdr=x.sdr;choice.luma=x.luma;choice.selectCamera=true;
+        FC4NativeDlaaCallbacks cb{&choice,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P candidate;
+        if(candidate.armLive(c.Get(),128,72,cb,LiveCheck::matrix,LiveCheck::camera,true,readCamera,readMotion,true)!=S_OK)return 275;
+        for(UINT variant=0;variant<2;++variant){
+            const UINT64 base=32000+100*variant;
+            c->ClearState();c->RSSetViewports(1,&cameraViewport);c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());
+            c->VSSetConstantBuffers(0,1,&rawCameraPtr);
+            cameraFault=0;candidate.observeLiveCamera(c.Get(),true,base-4,false,nullptr,true);
+            cameraFault=7;candidate.observeLiveCamera(c.Get(),true,base-3,false,nullptr,true);
+            if(!variant){cameraFault=13;candidate.observeLiveCamera(c.Get(),true,base-2,false,nullptr,true);}
+            c->ClearState();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+            candidate.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
+            r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
+            c->PSSetConstantBuffers(0,1,&matrixRaw);
+            if(candidate.liveDraw(c.Get(),P::motionShader,base+1,4,0)||candidate.liveStage()!=2)return 276;
+            c->ClearState();r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);
+            c->PSSetShaderResources(0,1,&in);
+            if(candidate.liveDraw(c.Get(),P::copyShader,base+2,4,0)||candidate.liveStage()!=3)return 277;
+            c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(2,targets,nullptr);
+            const bool delivered=candidate.liveDraw(c.Get(),P::composeShader,base+10,4,0);
+            if(delivered!=(!variant)||choice.compose!=1||choice.selectedCameras!=1||
+               choice.matrices!=variant+1||choice.cameras!=2+variant||!choice.valid)return 278;
+            candidate.confirmLivePublication(true);c->ClearState();candidate.boundary();
+        }
+        if(choice.cancel!=1)return 279;
+        cameraFault=0;
     }
     // Actual WARP resource identities with a synthetic selected destination.
     // The fixture supplies the known shader boundary; the production caller
