@@ -378,6 +378,19 @@ int main(){
         auto a=replayRaster[i],b=liveEvidence.rasterProjection[i];
         assert(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w);
     }
+    // A distinct compensated material can keep independent view matrices.
+    // Only its two offsets change; the raster camera has its own full proof.
+    auto psSource=original;psSource[104]+=1.f;psSource[176]+=1.f;
+    std::array<float,232> psPatch{};
+    assert(prepareDuniaMaterialPixelOffsets(original,psSource,64,36,{.25f,-.375f},psPatch));
+    for(unsigned k=0;k<232;++k)
+        assert(psPatch[k]==(k==212?.25f:k==213?-.375f:psSource[k]));
+    const auto goodPsPatch=psPatch;
+    psSource[212]=.0005f;
+    assert(!prepareDuniaMaterialPixelOffsets(original,psSource,64,36,{.25f,-.375f},psPatch)&&psPatch==goodPsPatch);
+    psSource[212]=original[212];psSource[208]+=1.f;
+    assert(!prepareDuniaMaterialPixelOffsets(original,psSource,64,36,{.25f,-.375f},psPatch)&&psPatch==goodPsPatch);
+    assert(!prepareDuniaMaterialPixelOffsets(original,original,64,36,{.75f,0},psPatch)&&psPatch==goodPsPatch);
     // Pure math cache: exact source and offset key; no acceptance of a
     // modified camera, extent or stale GPU state follows from a cache hit.
     DuniaRasterJitterCache cache;

@@ -287,6 +287,23 @@ bool prepareDuniaRasterJitter(const std::array<float,232>& source,uint32_t w,uin
     if(raster)*raster=check.rasterProjection;
     return true;
 }
+bool prepareDuniaMaterialPixelOffsets(const std::array<float,232>& rasterSource,
+    const std::array<float,232>& pixelSource,uint32_t w,uint32_t h,
+    sl::float2 jitter,std::array<float,232>& out) noexcept {
+    if(!w||!h||!scalar(jitter.x)||!scalar(jitter.y)||
+       std::abs(jitter.x)>.5f||std::abs(jitter.y)>.5f||
+       pixelSource[208]!=float(w)||pixelSource[209]!=float(h)||
+       !close(pixelSource[210],1./w,1e-7)||!close(pixelSource[211],1./h,1e-7)||
+       !close(pixelSource[212],0,.001)||!close(pixelSource[213],0,.001))return false;
+    // The raster source is still independently validated by the full
+    // projection path before submission. Require the same native offset
+    // baseline, not merely two individually small offsets.
+    for(unsigned k=208;k<214;++k)
+        if(!scalar(pixelSource[k])||pixelSource[k]!=rasterSource[k])return false;
+    auto proposed=pixelSource;
+    proposed[212]+=jitter.x;proposed[213]+=jitter.y;
+    out=proposed;return true;
+}
 bool DuniaRasterJitterCache::prepare(const std::array<float,232>& source,uint32_t w,uint32_t h,
     sl::float2 jitter,std::array<float,232>& out,bool* reused) noexcept {
     if(reused)*reused=false;

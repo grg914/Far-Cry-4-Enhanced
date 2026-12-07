@@ -27,6 +27,7 @@ private:
     ComPtr<ID3D11Buffer> scratch_,source_,pixelScratch_;
     UINT64 pixelScratchEpoch_{};
     sl::float2 pixelScratchJitter_{};
+    bool pixelScratchMaterialXY_{};
     ComPtr<ID3D11VertexShader> vertex_;
     ComPtr<ID3D11PixelShader> pixel_;
     ComPtr<ID3D11DepthStencilView> depth_;

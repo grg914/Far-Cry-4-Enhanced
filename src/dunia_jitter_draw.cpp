@@ -174,9 +174,9 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     ComPtr<ID3D11Buffer> equivalentPixel;
     std::array<float,240> pixelWords{};UINT64 pixelEpoch{};
     std::array<float,232> pixelPatched{};bool splitPixel=false;
-    // Motion and compensated XY require an equivalent projection source.
-    // Reflected invariant materials retain their own native PS allocation;
-    // its unused decoder fields are not evidence for the raster camera.
+    // Motion requires equivalent camera decoder inputs. A compensated
+    // material needs only the native viewport and pixel offset baseline.
+    // Reflected invariant materials keep their original PS allocation.
     const bool patchPixel=!depthOnlyVerified&&(!materialPixel||materialCompensatedXY);
     if(materialCameraB0||(!depthOnlyVerified&&!materialPixel&&allowEquivalentPixelSource)){
         ComPtr<ID3D11Buffer> boundPixel;UINT first{},range{};
@@ -190,23 +190,28 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
             if(!allowEquivalentPixelSource||pd.Get()!=cd.Get()||boundPixel.Get()==scratch_.Get()||boundPixel.Get()==pixelScratch_.Get()||
                !fc4native::nativeUploadDescriptor(bd,bytes_,true))return reject("pixel_descriptor");
             // Keep the fresh full-upload requirement for every distinct b0.
-            // Only a PS actually receiving patched bytes needs decoder
-            // equivalence. An invariant PS cannot read the changed fields
-            // (immutable shader proof) and its original bytes remain bound.
+            // An invariant PS keeps its original allocation. A compensated
+            // material has immutable offset-only field-use proof; a real
+            // motion consumer retains the complete decoder comparison.
             if(read(c,boundPixel.Get(),pixelWords.data(),UINT(pixelWords.size()),&pixelEpoch)!=S_OK||!pixelEpoch)return reject("pixel_freshness");
             splitPixel=patchPixel&&std::memcmp(words.data(),pixelWords.data(),sizeof(words))!=0;
             if(splitPixel){
                 std::array<float,232> vertexOriginal{},pixelOriginal{};
                 std::memcpy(vertexOriginal.data(),words.data(),sizeof(vertexOriginal));
                 std::memcpy(pixelOriginal.data(),pixelWords.data(),sizeof(pixelOriginal));
-                // Require identical decoder/patch inputs, not merely equal
-                // measured jitter. Preserve the pixel stage's other bytes.
-                DuniaProjectionWitness sameCamera;
-                sameCamera.record(1,vertexOriginal);
-                if(!sameCamera.matches(1,pixelOriginal)||
-                   !projectionMath_.prepare(pixelOriginal,w,h,jitter,pixelPatched))return reject("pixel_camera_match");
-                // Motion/compensated materials use the separate scratch,
-                // preserving every unpatched word.
+                if(materialCompensatedXY){
+                    // Reflection excludes the patched projection rows.
+                    // Only the two proven screen-subtraction words change.
+                    if(!prepareDuniaMaterialPixelOffsets(vertexOriginal,pixelOriginal,w,h,jitter,pixelPatched))
+                        return reject("pixel_material_offset_match");
+                }else{
+                    // The archived motion path retains exact decoder/patch
+                    // equality and full projection validation.
+                    DuniaProjectionWitness sameCamera;
+                    sameCamera.record(1,vertexOriginal);
+                    if(!sameCamera.matches(1,pixelOriginal)||
+                       !projectionMath_.prepare(pixelOriginal,w,h,jitter,pixelPatched))return reject("pixel_camera_match");
+                }
             }
             equivalentPixel=boundPixel;
         }
@@ -237,7 +242,8 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     // All validation and uploads precede binding changes or submission.
     if(splitPixel&&patchPixel){
         if(!pixelScratch_)return E_UNEXPECTED;
-        if(pixelScratchEpoch_!=pixelEpoch||pixelScratchJitter_.x!=jitter.x||pixelScratchJitter_.y!=jitter.y){
+        if(pixelScratchEpoch_!=pixelEpoch||pixelScratchJitter_.x!=jitter.x||pixelScratchJitter_.y!=jitter.y||
+           pixelScratchMaterialXY_!=materialCompensatedXY){
             pixelScratchEpoch_=0;
             D3D11_MAPPED_SUBRESOURCE mapped{};
             const auto hr=context_->Map(pixelScratch_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped);
@@ -246,7 +252,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
             std::memcpy(mapped.pData,pixelWords.data(),sizeof(pixelWords));
             std::memcpy(mapped.pData,pixelPatched.data(),sizeof(pixelPatched));
             context_->Unmap(pixelScratch_.Get(),0);
-            pixelScratchEpoch_=pixelEpoch;pixelScratchJitter_=jitter;
+            pixelScratchEpoch_=pixelEpoch;pixelScratchJitter_=jitter;pixelScratchMaterialXY_=materialCompensatedXY;
         }
     }
     const auto hr=drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,false,equivalentPixel.Get(),verifiedGeometry,splitPixel&&patchPixel?pixelScratch_.Get():nullptr,materialPixel,domainProof,coverageOutputProof,materialSlots,materialCameraB0,materialCompensatedXY);

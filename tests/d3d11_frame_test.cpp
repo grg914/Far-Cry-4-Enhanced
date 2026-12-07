@@ -783,8 +783,17 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
     // second scratch instead of reusing a stale material constant.
     differentMaterialCamera[12]=.5f;uploadMaterialCamera(differentMaterialCamera);screenCheck.issued=false;
     clear();assert(screenApply({.375f,.25f},false)==S_OK&&screenCheck.issued);screenPixels({.375f,.25f},.5f);
-    differentMaterialCamera[208]+=1.f;uploadMaterialCamera(differentMaterialCamera);
+    // The reflected PS only subtracts native XY offsets, not projection
+    // rows. Its independent camera bytes must stay native in its scratch.
+    differentMaterialCamera[104]+=1.f;differentMaterialCamera[176]+=1.f;
+    uploadMaterialCamera(differentMaterialCamera);screenCheck.issued=false;
+    assert(screenApply({.375f,.25f},true)==S_OK&&!screenCheck.issued);
+    clear();assert(screenApply({.375f,.25f},false)==S_OK&&screenCheck.issued);screenPixels({.375f,.25f},.5f);
+    differentMaterialCamera[212]=.0005f;uploadMaterialCamera(differentMaterialCamera);
     screenCheck.issued=false;assert(screenApply({.375f,.25f},true)==E_INVALIDARG&&!screenCheck.issued);
+    differentMaterialCamera[212]=words[212];
+    differentMaterialCamera[208]+=1.f;uploadMaterialCamera(differentMaterialCamera);
+    assert(screenApply({.375f,.25f},true)==E_INVALIDARG&&!screenCheck.issued);
     mirror.invalidate(unrelatedCamera.Get());assert(screenApply({.375f,.25f},true)==E_INVALIDARG&&!screenCheck.issued);
     // The invariant material reads only its native camera-position vector.
     // A fresh separate allocation can disagree in decoder fields because
