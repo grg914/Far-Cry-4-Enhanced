@@ -894,16 +894,17 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             // Texture2D/3D use two/three post-swizzle coordinates;
             // the remaining coordinate lanes cannot affect the sample.
             unsigned required=src.mask;
-            // Texture2D.Load consumes XY and mip (first three post-swizzle
-            // lanes); array loads additionally consume slice and mip.
-            // Resource dimensions consume only the mip operand. All result
-            // lanes conservatively inherit the relevant address dependency.
-            const unsigned coords=read.op==ReadResourceOp::load?
-                (read.kind==ReadResourceKind::texture2darray?4u:3u):
-                read.op==ReadResourceOp::dimensions?1u:sampledCoordinates(read.kind);
-            if(resourceRead&&coords&&i==sourceBegin&&src.components==4){
+            // DXBC ld uses post-swizzle X/Y/W for Texture2D: W is
+            // mip and Z is ignored. Texture2DArray additionally uses Z
+            // for the slice. Resource dimensions use the scalar mip.
+            // https://learn.microsoft.com/windows/win32/direct3dhlsl/ld--sm4---asm-
+            const unsigned coordMask=read.op==ReadResourceOp::load?
+                (read.kind==ReadResourceKind::texture2darray?15u:11u):
+                read.op==ReadResourceOp::dimensions?1u:
+                ((1u<<sampledCoordinates(read.kind))-1u);
+            if(resourceRead&&coordMask&&i==sourceBegin&&src.components==4){
                 required=0;
-                for(unsigned k=0;k<coords;++k)required|=1u<<src.swizzle[k];
+                for(unsigned k=0;k<4;++k)if(coordMask&(1u<<k))required|=1u<<src.swizzle[k];
             }
             if(exactLanes){
                 required=0;

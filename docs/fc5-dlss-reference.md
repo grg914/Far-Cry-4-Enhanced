@@ -348,3 +348,6 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## Observed vegetation resource instructions
 
 2026-12-07 — The four refused grass/impostor VS disassemblies contain legacy SM4 Texture2D ld and SM5 Texture2DArray ld_indexable/resinfo_indexable. The existing parser already handles structured if/else, sincos and structured-buffer loads; extend only the missing read-only resource forms, keeping declaration/shape/slot/initialization proofs and conservative address/mip/slice dependency propagation. Synthetic offline self-tests exercise positive dependencies and invalid bindings/addresses. No new camera row or geometry admission policy, no game bytecode committed; actual full-shader replay and RTX validation still needed. CI pending.
+
+
+2026-12-07 — Cross-check the DXBC ld operand definition against Microsoft Learn (ld, SM4 assembly): mip comes from post-swizzle W, not Z; Texture2D ignores Z, Texture2DArray also consumes Z for slice. Correct the initial dependency mask to XYW and add a distinguishing regression with different camera rows for Z and W. No frame admission change.

@@ -666,14 +666,19 @@ int selfTest(){
     // coordinates, slice and mip, reject undeclared/mismatched resources.
     const std::string load4=prefix+"dcl_resource_texture2d (float,float,float,float) t0\n";
     auto load=analyzePositionDependencies(load4+
-        "mov r0.xyz, cb0[8].xyz\nld r1.xyzw, r0.xyzw, t0.xyzw\n"
+        "mov r0.xyw, cb0[8].xyzw\nld r1.xyzw, r0.xyzw, t0.xyzw\n"
         "add o0.xyzw, r1.xyzw, cb0[44].xyzw\nret\n",0);
     if(!load.available||load.cb0Rows!=((1ull<<8)|(1ull<<44)))return 125;
     load=analyzePositionDependencies(load4+
-        "mov r0.xyzw, cb0[53].xyzw\nmov r0.xyz, cb0[39].xyz\n"
+        "mov r0.xyzw, cb0[53].xyzw\nmov r0.xyw, cb0[39].xyzw\n"
         "ld r1.xyzw, r0.xyzw, t0.xyzw\nmov o0.xyzw, cb0[44].xyzw\n"
         "mov o1.xyzw, r1.xyzw\nret\n",0);
     if(!load.available||load.cb0Rows!=(1ull<<44)||load.otherOutputRows!=(1ull<<39))return 126;
+    // Mip W must propagate; the unused Z component must not.
+    load=analyzePositionDependencies(load4+
+        "mov r0.xyz, cb0[8].xyz\nmov r0.z, cb0[53].x\nmov r0.w, cb0[39].x\n"
+        "ld r1.xyzw, r0.xyzw, t0.xyzw\nmov o0.xyzw, r1.xyzw\nret\n",0);
+    if(!load.available||load.cb0Rows!=((1ull<<8)|(1ull<<39)))return 129;
     const std::string array5="vs_5_0\ndcl_resource_texture2darray (float,float,float,float) t0\n";
     const std::string query="resinfo_indexable(texture2darray)(float,float,float,float) ";
     const std::string arrayLoad="ld_indexable(texture2darray)(float,float,float,float) ";
