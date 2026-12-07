@@ -721,6 +721,35 @@ struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;float4 
         c->DSSetShader(tessDs.Get(),nullptr,0);if(match())return 365;
         c->DSSetShader(intermediateDs.Get(),nullptr,0);c->PSSetShader(badPixel.Get(),nullptr,0);if(match())return 366;
         c->PSSetShader(nullptr,nullptr,0);if(!match())return 367;
+        // The same reflected origin/scale provider can be consumed by VS
+        // and HS without modifying either binding for final GS projection.
+        if(!links.addVertex(cameraVertex.Get(),cameraVsCode->GetBufferPointer(),cameraVsCode->GetBufferSize())||
+           !links.addHull(cameraHull.Get(),cameraHsCode->GetBufferPointer(),cameraHsCode->GetBufferSize())||
+           !links.addVertex(projectionVertex.Get(),projectionVsCode->GetBufferPointer(),projectionVsCode->GetBufferSize())||
+           !links.addHull(resourceHull.Get(),resourceHsCode->GetBufferPointer(),resourceHsCode->GetBufferSize()))return 401;
+        c->VSSetShader(cameraVertex.Get(),nullptr,0);c->HSSetShader(cameraHull.Get(),nullptr,0);
+        c->VSSetConstantBuffers(0,1,&gsRaw);c->HSSetConstantBuffers(0,1,&gsRaw);
+        c->GSSetConstantBuffers(0,1,&gsRaw);
+        auto sharedGsMatch=[&](){return links.matchesTessellatedGeometry(c.Get(),registeredGs.Get(),&verifiedHs,&verifiedDs,&verifiedTopology,gsRaw);};
+        if(match()||!sharedGsMatch()||verifiedHs.Get()!=cameraHull.Get()||verifiedDs.Get()!=intermediateDs.Get())return 402;
+        c->VSSetConstantBuffers(0,1,&defaultRaw);
+        if(sharedGsMatch()||verifiedHs||verifiedDs||verifiedTopology!=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED)return 403;
+        c->VSSetConstantBuffers(0,1,&gsRaw);c->HSSetConstantBuffers(0,1,&defaultRaw);
+        if(sharedGsMatch())return 404;
+        c->HSSetConstantBuffers(0,1,&gsRaw);c->GSSetConstantBuffers(0,1,&defaultRaw);
+        if(sharedGsMatch())return 405;
+        c->GSSetConstantBuffers(0,1,&gsRaw);
+        c->VSSetShader(projectionVertex.Get(),nullptr,0);if(sharedGsMatch())return 406;
+        c->VSSetShader(cameraVertex.Get(),nullptr,0);
+        c->HSSetShader(resourceHull.Get(),nullptr,0);if(sharedGsMatch())return 407;
+        c->HSSetShader(cameraHull.Get(),nullptr,0);
+        c->PSSetShader(raster.Get(),nullptr,0);if(!sharedGsMatch())return 408;
+        c->PSSetShader(badPixel.Get(),nullptr,0);if(sharedGsMatch())return 409;
+        c->PSSetShader(nullptr,nullptr,0);
+        c->VSSetShader(world.Get(),nullptr,0);c->HSSetShader(registeredHs.Get(),nullptr,0);
+        c->VSSetConstantBuffers(0,1,&noGsBuffer);c->HSSetConstantBuffers(0,1,&noGsBuffer);
+        c->GSSetConstantBuffers(0,1,&noGsBuffer);
+        if(!match())return 410;
         c->HSSetShader(nullptr,nullptr,0);if(match())return 368;
         c->DSSetShader(nullptr,nullptr,0);c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED);
     }

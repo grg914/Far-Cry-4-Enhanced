@@ -1459,7 +1459,7 @@ bool sharedCameraCandidate(ID3D11DeviceContext* c) noexcept {
     ComPtr<ID3D11GeometryShader> gs;c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
     if(gs){
         std::array<char,65> sha{};auto source=geometryCameraRegistry.boundSource(c,sha);
-        return source&&(geometryStageLinks.matches(c)||geometryStageLinks.matchesTessellatedGeometry(c,gs.Get()));
+        return source&&(geometryStageLinks.matches(c)||geometryStageLinks.matchesTessellatedGeometry(c,gs.Get(),nullptr,nullptr,nullptr,source.Get()));
     }
     ComPtr<ID3D11DomainShader> ds;c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
     if(ds){
@@ -1485,7 +1485,7 @@ void observeSharedCamera(ID3D11DeviceContext* c,bool compare=false) noexcept {
             else{
                 ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
                 D3D11_PRIMITIVE_TOPOLOGY topology{};
-                if(geometryStageLinks.matchesTessellatedGeometry(c,gs.Get(),&hs,&ds,&topology)&&nativeUploadMirror.watch(source.Get()))
+                if(geometryStageLinks.matchesTessellatedGeometry(c,gs.Get(),&hs,&ds,&topology,source.Get())&&nativeUploadMirror.watch(source.Get()))
                     liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,true,gs.Get(),compare,ds.Get(),hs.Get(),topology);
             }
         }
@@ -1687,7 +1687,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             }
         }
         if(!geometrySource&&source&&exactGeometry&&
-           geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),&exactHull,&exactDomain,&exactTopology)){
+           geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),&exactHull,&exactDomain,&exactTopology,source.Get())){
             // Registered final GS guarantees invariant ordinary outputs.
             // Depth and ordinary material are separate from motion admission.
             const auto vsIdentity=blitVertices.lookup(vs.Get());
@@ -1828,7 +1828,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
     const bool material=equivalentAllowed&&!depthOnly&&viewportZero&&materialPixel&&psSha[0]&&
         (exactGeometry?((vertexClass==11&&geometryStageLinks.matches(c))||
-            (vertexClass==13&&geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get()))):
+            (vertexClass==13&&geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),nullptr,nullptr,nullptr,vb.Get()))):
             exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):
             (stableVaryings&&geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get())))&&
         fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get());

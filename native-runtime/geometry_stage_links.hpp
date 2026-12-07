@@ -378,7 +378,7 @@ public:
     bool matchesTessellatedGeometry(ID3D11DeviceContext* c,ID3D11GeometryShader* expected,
         Microsoft::WRL::ComPtr<ID3D11HullShader>* exactHull=nullptr,
         Microsoft::WRL::ComPtr<ID3D11DomainShader>* exactDomain=nullptr,
-        D3D11_PRIMITIVE_TOPOLOGY* exactTopology=nullptr) noexcept {
+        D3D11_PRIMITIVE_TOPOLOGY* exactTopology=nullptr,ID3D11Buffer* sharedCamera=nullptr) noexcept {
         if(exactHull)exactHull->Reset();
         if(exactDomain)exactDomain->Reset();
         if(exactTopology)*exactTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
@@ -395,10 +395,36 @@ public:
         c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
         if(gs.Get()!=expected)return false;
         StageSignature v{},p{};TessellationStageSignature h{},d{};GeometrySignatures g{};
-        if(!vertices_.get(vs.Get(),v)||!v.resourceFree||
-           !hulls_.get(hs.Get(),h)||!h.resourceFree||
+        if(!vertices_.get(vs.Get(),v)||!hulls_.get(hs.Get(),h)||
            !upstreamDomains_.get(ds.Get(),d)||!d.resourceFree||
            !geometries_.get(gs.Get(),g)||!g.triangleInput)return false;
+        // As for final DS, admit only the exact reflected origin/scale
+        // provider upstream. GS b0 alone is substituted; VS/HS keep
+        // their original allocation. No resource-bearing intermediate DS.
+        if(!v.resourceFree||!h.resourceFree){
+            if(!sharedCamera||(!v.resourceFree&&!v.cameraOriginOnly)||
+               (!h.resourceFree&&!h.cameraOriginOnly))return false;
+            D3D11_BUFFER_DESC bd{};sharedCamera->GetDesc(&bd);
+            if(bd.ByteWidth!=960||!(bd.BindFlags&D3D11_BIND_CONSTANT_BUFFER))return false;
+            Microsoft::WRL::ComPtr<ID3D11DeviceContext1> c1;
+            if(FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))||!c1)return false;
+            auto full=[&](ID3D11Buffer* b,UINT first,UINT count) noexcept {
+                return b==sharedCamera&&!first&&count>=60;
+            };
+            Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;UINT first{},count{};
+            c1->GSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
+            if(!full(buffer.Get(),first,count))return false;
+            if(!v.resourceFree){
+                buffer.Reset();first=count=0;
+                c1->VSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
+                if(!full(buffer.Get(),first,count))return false;
+            }
+            if(!h.resourceFree){
+                buffer.Reset();first=count=0;
+                c1->HSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
+                if(!full(buffer.Get(),first,count))return false;
+            }
+        }
         D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
         if(!tessellationInputCompatible(v,h,topology)||!tessellationLinkCompatible(h,d)||
            !stageLinkCompatible(d.domainOutput,g.input)||
