@@ -1650,7 +1650,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             ComPtr<ID3D11PixelShader> pixel;c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
             const auto vsIdentity=blitVertices.lookup(vs.Get());
             if(dsSource&&exactDomain&&!pixel&&vsIdentity.sha[0]&&!vsIdentity.sha[64]&&
-               geometryStageLinks.matchesTessellation(c,exactDomain.Get(),&exactHull,&exactTopology,true)&&
+               geometryStageLinks.matchesTessellation(c,exactDomain.Get(),&exactHull,&exactTopology,true,dsSource.Get())&&
                fc4native::depthOnlyRasterState(c,depth.Get())&&nativeUploadMirror.watch(dsSource.Get())){
                 vertexClass=8;geometrySource=dsSource;std::memcpy(vertexSha,vsIdentity.sha.data(),65);
             }else{exactDomain.Reset();exactHull.Reset();exactTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;}

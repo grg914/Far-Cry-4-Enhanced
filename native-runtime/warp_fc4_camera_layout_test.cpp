@@ -512,7 +512,45 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
     if(!tessMatch()||tessLinks.matchesTessellation(c.Get(),tessDs.Get(),&exactHull,&exactTopology,true)||exactHull)return 333;
     c->HSSetShader(registeredHs.Get(),nullptr,0);
     if(!tessLinks.matchesTessellation(c.Get(),tessDs.Get(),&exactHull,&exactTopology,true))return 334;
+    // The exact Dunia provider may be shared upstream only for origin
+    // and scale fields. The DS substitution leaves these bytes unchanged.
+    const auto upstreamCamera=source.substr(0,cameraEnd+2)+"\n";
+    auto cameraVs=upstreamCamera+"float4 main(uint i:SV_VertexID):POSITION{return float4(float(i),0,0,1)+_CameraPositionFractions_ZOffsetWS;}";
+    auto cameraHs=linkedHs;
+    cameraHs.replace(factorPos,std::strlen("f.offset=p[0].p;"),"f.offset=p[0].p+_CameraPosition_DistanceScale;");
+    cameraHs.insert(0,upstreamCamera);
+    ComPtr<ID3DBlob> cameraVsCode,cameraHsCode;ComPtr<ID3D11VertexShader> cameraVertex;
+    ComPtr<ID3D11HullShader> cameraHull;
+    if(FAILED(compile(cameraVs,cameraVsCode))||
+       FAILED(d->CreateVertexShader(cameraVsCode->GetBufferPointer(),cameraVsCode->GetBufferSize(),nullptr,cameraVertex.GetAddressOf()))||
+       !tessLinks.addVertex(cameraVertex.Get(),cameraVsCode->GetBufferPointer(),cameraVsCode->GetBufferSize())||
+       FAILED(D3DCompile(cameraHs.data(),cameraHs.size(),nullptr,nullptr,nullptr,"main","hs_5_0",0,0,cameraHsCode.GetAddressOf(),nullptr))||
+       FAILED(d->CreateHullShader(cameraHsCode->GetBufferPointer(),cameraHsCode->GetBufferSize(),nullptr,cameraHull.GetAddressOf()))||
+       !tessLinks.addHull(cameraHull.Get(),cameraHsCode->GetBufferPointer(),cameraHsCode->GetBufferSize()))return 335;
+    c->VSSetShader(cameraVertex.Get(),nullptr,0);c->HSSetShader(cameraHull.Get(),nullptr,0);
+    c->VSSetConstantBuffers(0,1,&gsRaw);c->HSSetConstantBuffers(0,1,&gsRaw);c->DSSetConstantBuffers(0,1,&gsRaw);
+    auto sharedMatch=[&](){return tessLinks.matchesTessellation(c.Get(),tessDs.Get(),&exactHull,&exactTopology,true,gsRaw);};
+    if(!tessMatch()||!sharedMatch())return 336;
+    c->VSSetConstantBuffers(0,1,&defaultRaw);
+    if(sharedMatch()||exactHull)return 337;
+    c->VSSetConstantBuffers(0,1,&gsRaw);c->HSSetConstantBuffers(0,1,&defaultRaw);
+    if(sharedMatch()||exactHull)return 338;
+    c->HSSetConstantBuffers(0,1,&gsRaw);c->DSSetConstantBuffers(0,1,&defaultRaw);
+    if(sharedMatch()||exactHull)return 339;
+    c->DSSetConstantBuffers(0,1,&gsRaw);
+    auto projectionVs=upstreamCamera+"float4 main(uint i:SV_VertexID):POSITION{return mul(float4(float(i),0,0,1),_ViewRotProjectionMatrix);}";
+    ComPtr<ID3DBlob> projectionVsCode;ComPtr<ID3D11VertexShader> projectionVertex;
+    if(FAILED(compile(projectionVs,projectionVsCode))||
+       FAILED(d->CreateVertexShader(projectionVsCode->GetBufferPointer(),projectionVsCode->GetBufferSize(),nullptr,projectionVertex.GetAddressOf()))||
+       !tessLinks.addVertex(projectionVertex.Get(),projectionVsCode->GetBufferPointer(),projectionVsCode->GetBufferSize()))return 340;
+    c->VSSetShader(projectionVertex.Get(),nullptr,0);
+    if(!tessMatch()||sharedMatch()||exactHull)return 341;
+    c->VSSetShader(resourceVertex.Get(),nullptr,0);
+    if(!tessMatch()||sharedMatch()||exactHull)return 342;
+    c->VSSetShader(cameraVertex.Get(),nullptr,0);
+    if(!sharedMatch())return 343;
     tessLinks.reset();if(tessMatch()||exactHull)return 328;
+    c->VSSetConstantBuffers(0,1,&noGsBuffer);c->HSSetConstantBuffers(0,1,&noGsBuffer);c->DSSetConstantBuffers(0,1,&noGsBuffer);
     c->VSSetShader(nullptr,nullptr,0);c->HSSetShader(nullptr,nullptr,0);c->DSSetShader(nullptr,nullptr,0);
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED);
     // Actual compiler-reflected VS -> GS -> PS linkage, including

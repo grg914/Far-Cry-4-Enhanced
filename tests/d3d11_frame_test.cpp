@@ -698,6 +698,9 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     c->DSSetConstantBuffers(0,1,&secondRaw);c->HSSetConstantBuffers(0,1,&secondRaw);
     c->PSSetShader(ps.Get(),nullptr,0);c->OMSetRenderTargets(1,&out,dsv.Get());
     c->OMSetDepthStencilState(depthState.Get(),0);
+    // The DS callback fixture left projectedDs bound. Restore the
+    // expected finalDomain before testing the independent missing-HS gate.
+    c->DSSetShader(finalDomain.Get(),nullptr,0);
     c->HSSetShader(nullptr,nullptr,0);
     assert(dsPreflight(finalDomain.Get())==S_FALSE&&!viewportSubmitted);
     routing.reset();assert(!routing.viewportZeroDomain(finalDomain.Get()));

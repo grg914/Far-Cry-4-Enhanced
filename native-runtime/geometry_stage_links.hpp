@@ -1,5 +1,5 @@
 #pragma once
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <cstring>
 
 namespace fc4native {
 // Structural signature compatibility only: never a motion, raster math,
@@ -19,7 +20,7 @@ struct StageSignature {
     };
     std::array<Parameter,16> parameters{};
     UINT count{};
-    bool valid{},resourceFree{};
+    bool valid{},resourceFree{},cameraOriginOnly{};
 };
 inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool output,
                                bool allowPosition,StageSignature& result,bool routingOnly=false,bool trianglePatch=false) noexcept {
@@ -79,13 +80,41 @@ inline bool stageLinkCompatible(const StageSignature& producer,const StageSignat
     }
     return true;
 }
+// Only exact named FC4 origin/scale fields already permitted by DS
+// projection analysis. Unknown used variables and other resources fail.
+inline bool reflectUpstreamCameraOrigin(ID3D11ShaderReflection* r,const D3D11_SHADER_DESC& d) noexcept {
+    constexpr char provider[]="CViewportShaderParameterProvider";
+    if(!r||d.ConstantBuffers!=1||d.BoundResources!=1||
+       D3D11_SHVER_GET_MAJOR(d.Version)!=5||D3D11_SHVER_GET_MINOR(d.Version)!=0)return false;
+    D3D11_SHADER_INPUT_BIND_DESC binding{};
+    if(FAILED(r->GetResourceBindingDesc(0,&binding))||!binding.Name||std::strcmp(binding.Name,provider)||
+       binding.Type!=D3D_SIT_CBUFFER||binding.BindPoint||binding.BindCount!=1)return false;
+    auto* cb=r->GetConstantBufferByName(provider);D3D11_SHADER_BUFFER_DESC buffer{};
+    if(!cb||FAILED(cb->GetDesc(&buffer))||buffer.Type!=D3D_CT_CBUFFER||buffer.Size!=928||
+       !buffer.Variables||buffer.Variables>128)return false;
+    unsigned used=0;
+    for(UINT i=0;i<buffer.Variables;++i){
+        auto* var=cb->GetVariableByIndex(i);D3D11_SHADER_VARIABLE_DESC v{};
+        if(!var||FAILED(var->GetDesc(&v))||!v.Name||!v.Size||
+           v.StartOffset>buffer.Size||v.Size>buffer.Size-v.StartOffset)return false;
+        if(!(v.uFlags&D3D_SVF_USED))continue;
+        unsigned bit=0;
+        if(!std::strcmp(v.Name,"_CameraPositionFractions_ZOffsetWS")&&v.StartOffset==96)bit=1;
+        else if(!std::strcmp(v.Name,"_CameraPosition_DistanceScale")&&v.StartOffset==128)bit=2;
+        auto* type=var->GetType();D3D11_SHADER_TYPE_DESC t{};
+        if(!bit||(used&bit)||v.Size!=16||!type||FAILED(type->GetDesc(&t))||
+           t.Class!=D3D_SVC_VECTOR||t.Type!=D3D_SVT_FLOAT||t.Rows!=1||t.Columns!=4||t.Elements||t.Members)return false;
+        used|=bit;
+    }
+    return used!=0;
+}
 // Offline structural HS->DS contract. Never authorizes a draw: the
 // VS/HS dependencies, actual binding identities and IA topology still need
 // independent checks. Separate patch and control-point namespaces.
 struct TessellationStageSignature {
     StageSignature points,patch,hullInput;
     UINT controlPoints{},inputControlPoints{};
-    bool valid{},isHull{},resourceFree{};
+    bool valid{},isHull{},resourceFree{},cameraOriginOnly{};
 };
 inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
                                      TessellationStageSignature& result) noexcept {
@@ -120,7 +149,8 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
         if(!next.points.count||edge!=3||inside!=1)return false;
     }
     next.controlPoints=d.cControlPoints;next.isHull=hull;next.valid=true;
-    next.resourceFree=!d.ConstantBuffers&&!d.BoundResources;result=next;return true;
+    next.resourceFree=!d.ConstantBuffers&&!d.BoundResources;
+    next.cameraOriginOnly=hull&&reflectUpstreamCameraOrigin(r.Get(),d);result=next;return true;
 }
 inline bool tessellationLinkCompatible(const TessellationStageSignature& hull,
                                        const TessellationStageSignature& domain) noexcept {
@@ -216,6 +246,7 @@ public:
         // it does not establish the semantics of CPU-supplied vertices.
         s.resourceFree=!d.ConstantBuffers&&!d.BoundResources&&
             D3D11_SHVER_GET_MAJOR(d.Version)==5&&D3D11_SHVER_GET_MINOR(d.Version)==0;
+        s.cameraOriginOnly=reflectUpstreamCameraOrigin(ref.Get(),d);
         return vertices_.add(shader,s);
     }
     // Separate registry: do not weaken non-projecting VS->GS admission.
@@ -289,7 +320,7 @@ public:
     bool matchesTessellation(ID3D11DeviceContext* c,ID3D11DomainShader* expected,
                             Microsoft::WRL::ComPtr<ID3D11HullShader>* exactHull=nullptr,
                             D3D11_PRIMITIVE_TOPOLOGY* exactTopology=nullptr,
-                            bool requireResourceFreeUpstream=false) noexcept {
+                            bool requireResourceFreeUpstream=false,ID3D11Buffer* sharedCamera=nullptr) noexcept {
         if(exactHull)exactHull->Reset();
         if(exactTopology)*exactTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
         if(!c||!expected||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
@@ -304,7 +335,32 @@ public:
         if(gs||ds.Get()!=expected||!viewportZeroDomain(expected))return false;
         StageSignature v{};TessellationStageSignature h{},d{};
         if(!vertices_.get(vs.Get(),v)||!hulls_.get(hs.Get(),h)||!domains_.get(ds.Get(),d))return false;
-        if(requireResourceFreeUpstream&&(!v.resourceFree||!h.resourceFree))return false;
+        if(requireResourceFreeUpstream&&(!v.resourceFree||!h.resourceFree)){
+            // Upstream b0 remains bound; substitute only DS b0. Require
+            // the same full original allocation, not merely layout/name.
+            if(!sharedCamera||(!v.resourceFree&&!v.cameraOriginOnly)||
+               (!h.resourceFree&&!h.cameraOriginOnly))return false;
+            D3D11_BUFFER_DESC bd{};sharedCamera->GetDesc(&bd);
+            if(bd.ByteWidth!=960||!(bd.BindFlags&D3D11_BIND_CONSTANT_BUFFER))return false;
+            Microsoft::WRL::ComPtr<ID3D11DeviceContext1> c1;
+            if(FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf()))))return false;
+            auto full=[&](ID3D11Buffer* b,UINT first,UINT count) noexcept {
+                return b==sharedCamera&&!first&&count>=60;
+            };
+            Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;UINT first{},count{};
+            c1->DSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
+            if(!full(buffer.Get(),first,count))return false;
+            if(!v.resourceFree){
+                buffer.Reset();first=count=0;
+                c1->VSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
+                if(!full(buffer.Get(),first,count))return false;
+            }
+            if(!h.resourceFree){
+                buffer.Reset();first=count=0;
+                c1->HSGetConstantBuffers1(0,1,buffer.GetAddressOf(),&first,&count);
+                if(!full(buffer.Get(),first,count))return false;
+            }
+        }
         D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
         if(!tessellationInputCompatible(v,h,topology)||!tessellationLinkCompatible(h,d))return false;
         if(exactHull)*exactHull=hs;
