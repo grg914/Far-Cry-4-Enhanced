@@ -86,9 +86,9 @@ int main(){
     if(!frame.seal(viewportCombined,7,depth.Get())||!frame.ready()||frame.coverageReady())return 127;
     // A sealed snapshot may not qualify as a covered publication.
     if(!frame.coverageMiss())return 251;
-    if(fc4native::nativeFunctionalDepthCaptureAllowed(true,frame.coverageReady())||
-       !fc4native::nativeFunctionalDepthCaptureAllowed(false,frame.coverageReady())||
-       !fc4native::nativeFunctionalDepthCaptureAllowed(true,true))return 252;
+    if(fc4native::nativeFunctionalCaptureAllowed(true,frame.coverageReady())||
+       !fc4native::nativeFunctionalCaptureAllowed(false,frame.coverageReady())||
+       !fc4native::nativeFunctionalCaptureAllowed(true,true))return 252;
     automatic.reset();automatic.presentViewport(frame.coverageReady(),true,false);
     if(automatic.armed())return 128;
     frame.viewportClassificationMiss(view.Get(),true);if(!frame.rejected()||frame.ready())return 129;
@@ -141,8 +141,11 @@ int main(){
     if(!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get()))return 163;
     frame.submitted(true,true);frame.submitted(true,true);
     if(!frame.seal(viewportCombined,7,depth.Get()))return 164;
+    if(!fc4native::nativeFunctionalCaptureAllowed(true,frame.coverageReady()))return 253;
     frame.viewportLatePreflightRefused(view.Get(),S_FALSE,true);
     if(!frame.ready()||frame.coverageReady()||!frame.coverageMiss())return 165;
+    if(fc4native::nativeFunctionalCaptureAllowed(true,frame.coverageReady())||
+       !fc4native::nativeFunctionalCaptureAllowed(false,frame.coverageReady()))return 254;
     automatic.reset();automatic.presentViewport(frame.coverageReady(),true,false);
     if(automatic.armed())return 166;
     frame.viewportLatePreflightRefused(view.Get(),E_INVALIDARG,true);

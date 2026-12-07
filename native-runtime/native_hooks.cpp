@@ -723,7 +723,7 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
                 // The first isolated evaluation on CI491 already succeeded.
                 // Do not stage GPU inputs on uncovered functional viewport
                 // intervals. Continue native depth/motion identity discovery.
-                if(!fc4native::nativeFunctionalDepthCaptureAllowed(
+                if(!fc4native::nativeFunctionalCaptureAllowed(
                     combinedCallbacks.viewportTrial==TRUE,geometryFrame.coverageReady()))allow=false;
             }
         }
@@ -1344,6 +1344,10 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         return false;
     }
     if(combinedGeometry&&(!geometryFrame.ready()||geometryFault||
+        // A native late color-only miss can preserve the seal while revoking
+        // full coverage. Stop further GPU capture before motion/copy/compose.
+        (publicationActivationSink&&!fc4native::nativeFunctionalCaptureAllowed(
+            combinedCallbacks.viewportTrial==TRUE,geometryFrame.coverageReady()))||
         (publicationActivationSink&&!combinedCallbacks.unjitteredEvaluationOnly&&!combinedCallbacks.viewportTrial&&!geometryWarmup.armed()))){
         if(trialCompose)trialHit(TS::compose_geom_blocked);
         return false;

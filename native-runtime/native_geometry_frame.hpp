@@ -730,9 +730,9 @@ inline bool retainViewportMotionCandidate(Microsoft::WRL::ComPtr<IUnknown>& targ
     target=candidate;
     return true;
 }
-// Functional viewport capture may start only after a covered seal.
+// Functional viewport GPU capture requires a covered seal at every stage.
 // Nonviewport routes (including explicit evaluation-only) are unchanged.
-constexpr bool nativeFunctionalDepthCaptureAllowed(bool viewport,bool covered) noexcept {
+constexpr bool nativeFunctionalCaptureAllowed(bool viewport,bool covered) noexcept {
     return !viewport||covered;
 }
 class NativeGeometryWarmup {
