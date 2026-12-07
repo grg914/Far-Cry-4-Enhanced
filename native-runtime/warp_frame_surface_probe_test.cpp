@@ -569,6 +569,40 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     if(!outputWrite(unrelatedCompute.uav.Get())||rawRoute.liveStage()!=2||rawCheck.cancel!=11)return 262;
     if(!outputWrite(depth.uav.Get())||rawRoute.liveStage()!=0||rawCheck.cancel!=12)return 263;
     rawRoute.boundary();if(rawCheck.cancel!=12)return 264;
+    // Real bound RTV identities. Shader digest is supplied by the fixture
+    // as for liveDraw; the native hook obtains it from the bound PS.
+    auto rasterWrite=[&](UINT slot,UINT64 ordinal,std::string_view sha){
+        ID3D11RenderTargetView* views[8]{};
+        c->OMGetRenderTargets(8,views,nullptr);
+        for(UINT i=0;i<8;++i){
+            ComPtr<ID3D11RenderTargetView> view;view.Attach(views[i]);
+            if(i!=slot||!view)continue;
+            ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+            rawRoute.observeLiveRasterWrite(resource.Get(),i,ordinal,sha);
+        }
+    };
+    if(!rawEarly(29000)||rawCheck.capture!=13||!rawRoute.watchesLiveRasterWrites())return 265;
+    r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
+    rasterWrite(0,29002,P::copyShader);
+    if(rawRoute.liveStage()!=2||rawCheck.cancel!=12)return 266;
+    if(rawRoute.liveDraw(c.Get(),P::copyShader,29002,4,0)||rawRoute.liveStage()!=3||rawRoute.watchesLiveRasterWrites())return 267;
+    c->ClearState();r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);
+    rasterWrite(0,29003,{});
+    if(rawRoute.liveStage()!=3||rawCheck.cancel!=12)return 268;
+    c->ClearState();rawRoute.boundary();if(rawCheck.cancel!=13)return 269;
+    // No blanket exemption for RT0, wrong ordinal or other output slots.
+    for(UINT variant=0;variant<4;++variant){
+        const UINT64 base=30000+100*variant;
+        if(!rawEarly(base)||rawRoute.liveStage()!=2)return 270;
+        ID3D11RenderTargetView* views[2]{};
+        const UINT slot=variant==2?1:0;
+        views[slot]=variant==3?corrected.rtv.Get():motion.rtv.Get();
+        c->OMSetRenderTargets(slot+1,views,nullptr);
+        rasterWrite(slot,base+(variant==1?3:2),variant==0?P::motionShader:P::copyShader);
+        if(rawRoute.liveStage()!=0||rawCheck.cancel!=14+variant)return 271;
+        c->ClearState();rawRoute.boundary();
+        if(rawCheck.cancel!=14+variant)return 272;
+    }
     // Actual WARP resource identities with a synthetic selected destination.
     // The fixture supplies the known shader boundary; the production caller
     // hashes actual shaders and gets the real selected chain backbuffer.

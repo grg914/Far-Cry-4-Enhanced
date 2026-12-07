@@ -651,10 +651,6 @@ void recordOpaqueResourceWrite(ID3D11Resource* r) noexcept {
     invalidateOpaqueTemporalWrite(r);
     recordSceneResource(r);
 }
-void recordSceneView(ID3D11View* v,const FC4NativeSceneWriter* writer=nullptr) noexcept {
-    if(!v)return;
-    ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());recordSceneResource(r.Get(),writer);
-}
 void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,UINT start,bool opaque=false) noexcept {
     if(!sceneWriterActive())return;
     ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;
@@ -672,7 +668,13 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     // Keep UAV observation above, even for a null PS or masked RTVs.
     const bool shared=combinedCallbacks.viewportTrial&&publicationActivationSink;
     fc4native::RasterColorWriteSnapshot outputs;
-    if(shared&&bound)outputs.capture(c,pixelColorSlots,depth.Get());
+    const bool temporalWrites=liveDlaaRoute.watchesLiveRasterWrites();
+    if((shared||temporalWrites)&&bound)outputs.capture(c,pixelColorSlots,depth.Get());
+    // Only native Draw(4,0) can qualify for the adjacent copy exemption.
+    // Hash the actual PS once, only during the short pending route.
+    std::array<char,65> copyDigest{};
+    if(temporalWrites&&bound&&!opaque&&kind==FC4DrawDirect&&count==4&&instances==1&&!start)
+        copyDigest=pixelDigest(outputs.pixel.Get());
     // The ledger tracks only 1x textures, so a masked bit zero cannot
     // replace a previous tracked writer. UAVs were handled independently.
     const UINT writers=shared?outputs.boundWriters(boundMask,true):bound;
@@ -681,12 +683,15 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         const auto index=slot++;
         ComPtr<ID3D11RenderTargetView> rt;rt.Attach(view);if(!rt)continue;
         if(shared&&!outputs.writes(index,true))continue;
+        ComPtr<ID3D11Resource> resource;rt->GetResource(resource.GetAddressOf());
+        if(temporalWrites&&outputs.writes(index,true))
+            liveDlaaRoute.observeLiveRasterWrite(resource.Get(),index,commandOrdinal,std::string_view(copyDigest.data(),64));
         D3D11_RENDER_TARGET_VIEW_DESC desc{};rt->GetDesc(&desc);
-        if(desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT){recordSceneView(rt.Get());continue;}
+        if(desc.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT){recordSceneResource(resource.Get());continue;}
         const bool direct=!opaque&&kind==FC4DrawDirect&&instances==1&&desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!desc.Texture2D.MipSlice;
         if(direct&&!hashed){
             ComPtr<ID3D11PixelShader> ps;
-            if(shared)ps=outputs.pixel;else c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+            if(shared||temporalWrites)ps=outputs.pixel;else c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto sha=pixelDigest(ps.Get());std::memcpy(writer.pixelSha256,sha.data(),65);hashed=true;
             if((shared&&sha[0]&&(count==3||count==4))||std::string_view(sha.data(),64)==fc4native::archivedFp16Writer){
                 ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
@@ -701,7 +706,7 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         const bool slotZeroCandidate=shared?outputs.sceneSlotZeroCandidate(writers):writers==1;
         writer.fullscreenStateCandidate=relevant&&direct&&!depth&&!outputUav&&index==0&&slotZeroCandidate&&
             fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified)?TRUE:FALSE;
-        recordSceneView(rt.Get(),direct?&writer:nullptr);
+        recordSceneResource(resource.Get(),direct?&writer:nullptr);
     }
 }
 void recordSceneCompute(ID3D11DeviceContext* c) noexcept {

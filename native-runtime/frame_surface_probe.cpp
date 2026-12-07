@@ -522,6 +522,19 @@ void FrameSurfaceProbe::opaqueLiveWrite(ID3D11Resource* resource) noexcept {
     if(id.Get()==depthIn_.identity.Get()||id.Get()==depth_.identity.Get()||
        id.Get()==motion_.identity.Get()||id.Get()==corrected_.identity.Get())reject();
 }
+void FrameSurfaceProbe::observeLiveRasterWrite(ID3D11Resource* resource,UINT slot,UINT64 ordinal,
+    std::string_view directCopyShader) noexcept {
+    if(!resource||!watchesLiveRasterWrites()||GetCurrentThreadId()!=owner_)return;
+    Identity id;
+    if(FAILED(resource->QueryInterface(IID_PPV_ARGS(id.GetAddressOf())))||!id){reject();return;}
+    // The native adjacent copy is allowed to overwrite its exact incoming
+    // motion destination only. Do not exempt other attachments or shaders.
+    // pixel() independently checks the SRV, RTV, ordinal and output state.
+    if(step_==2&&slot==0&&ordinal>route_[1]&&ordinal-route_[1]==1&&
+       directCopyShader==copyShader&&id.Get()==motion_.identity.Get())return;
+    if(id.Get()==depthIn_.identity.Get()||id.Get()==depth_.identity.Get()||
+       id.Get()==motion_.identity.Get()||id.Get()==corrected_.identity.Get())reject();
+}
 void FrameSurfaceProbe::observeWrites(ID3D11DeviceContext* c,UINT64 ordinal,bool compute) noexcept {
     if(!wantsWrites()||GetCurrentThreadId()!=owner_||c!=context_.Get())return;
     if(ordinal<=route_[0]||ordinal-route_[0]>10002||writes_.draws+writes_.dispatches>=10002){

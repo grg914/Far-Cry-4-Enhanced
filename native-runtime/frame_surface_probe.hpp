@@ -199,6 +199,12 @@ public:
     // Opaque writes between native depth/motion/copy submissions break
     // the identity join even though they do not advance draw ordinals.
     void opaqueLiveWrite(ID3D11Resource*) noexcept;
+    bool watchesLiveRasterWrites() const noexcept {
+        return liveEnabled()&&(step_==1||step_==2);
+    }
+    // A possible RTV write is opaque except the exact adjacent native copy
+    // destination; pixel() still has to validate the actual copy contract.
+    void observeLiveRasterWrite(ID3D11Resource*,UINT slot,UINT64 ordinal,std::string_view directCopyShader={}) noexcept;
     bool wantsGeometry()const noexcept{return nativeSplit_&&state_==1&&geometryInspections_<4096;}
     void observeGeometry(ID3D11DeviceContext*,std::string_view,UINT64) noexcept;
     // Private prior-frame discovery only: actual typed native surfaces,
