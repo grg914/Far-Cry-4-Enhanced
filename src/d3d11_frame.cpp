@@ -781,6 +781,7 @@ HRESULT D3DFrameExecutor::captureDuniaDepthMotion(FrameSession& session,uint32_t
     if(!preserveNativeBindings)restore();
     hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return reject(hr);
     pending_.session=&session;pending_.index=frame;pending_.splitInputs=true;pending_.incomingMotion=incomingMotion;
+    pending_.preserveNativeBindings=preserveNativeBindings;
     pending_.originalDepth=d;pending_.originalMotion=m;return S_OK;
 }
 Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,ID3D11ShaderResourceView* color,
@@ -808,12 +809,13 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
     // and producer at synchronous same-context evaluation. No typeless or
     // incompatible native texture is passed to the SDK. Other hosts retain
     // the isolated copy; an ineligible direct request uses that same fallback.
-    bool direct=false;
-    if(allowDirectScene){
+    bool direct=false,boundSource=false;
+    if(allowDirectScene||p.preserveNativeBindings){
         ComPtr<ID3D11PixelShader> boundPs;context_->PSGetShader(boundPs.GetAddressOf(),nullptr,nullptr);
         ComPtr<ID3D11ShaderResourceView> boundScene;context_->PSGetShaderResources(0,1,boundScene.GetAddressOf());
+        boundSource=sameObject(boundPs.Get(),producer)&&sameObject(boundScene.Get(),color);
         TextureInfo directInfo;
-        direct=sameObject(boundPs.Get(),producer)&&sameObject(boundScene.Get(),color)&&describe(scene.Get(),device_.Get(),Role::color,directInfo)&&
+        direct=allowDirectScene&&boundSource&&describe(scene.Get(),device_.Get(),Role::color,directInfo)&&
             directInfo.desc.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&directInfo.desc.SampleDesc.Quality==0;
     }
     if(!direct&&FAILED(ensureInputStorage(inputs_.width,inputs_.height,true)))
@@ -832,8 +834,14 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
     if(predicate||FAILED(device_->GetDeviceRemovedReason()))
         return reject(Outcome::api_failure,"split snapshot state");
     if(!direct){
-        if(!save())return reject(Outcome::api_failure,"split snapshot state");
-        context_->CopyResource(inputs_.color.Get(),scene.Get());restore();
+        // As for the depth/motion copies, a dedicated native executor owns
+        // the unbound destination. Exact current producer/t0 plus the
+        // descriptor/alias/predication gates permit a read-only native copy.
+        // Default hosts or unmatched bindings keep the isolated copy path.
+        const bool preserve=p.preserveNativeBindings&&boundSource;
+        if(!preserve&&!save())return reject(Outcome::api_failure,"split snapshot state");
+        context_->CopyResource(inputs_.color.Get(),scene.Get());
+        if(!preserve)restore();
         if(FAILED(device_->GetDeviceRemovedReason()))return reject(Outcome::api_failure,"split snapshot copy");
     }
     f.color=direct?scene.Get():inputs_.color.Get();f.depth=inputs_.depth.Get();f.motion=inputs_.motion.Get();

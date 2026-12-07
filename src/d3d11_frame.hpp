@@ -174,7 +174,7 @@ class D3DFrameExecutor {
         FrameSession* session{};
         uint32_t index{};
         UINT slot{};
-        bool postFx{},splitInputs{},incomingMotion{};
+        bool postFx{},splitInputs{},incomingMotion{},preserveNativeBindings{};
         ComPtr<ID3D11Texture2D> originalDepth,originalMotion;
         ComPtr<ID3D11Texture2D> result,nativeOutput,destination;
         ComPtr<ID3D11PixelShader> shader;

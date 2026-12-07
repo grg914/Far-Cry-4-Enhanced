@@ -1069,9 +1069,17 @@ O main(float4 p:SV_Position){
         // Engine overwrite occurs after private incoming capture.
         c->ClearRenderTargetView(inputTargets.motionRtv.Get(),black);
         const bool direct=index==11;
-        if(direct){setupPost();expected[0]=inputTargets.color.Get();}
+        setupPost();
+        if(direct)expected[0]=inputTargets.color.Get();
         assert(exec.stageDuniaSplitPostFx(isolated,isolatedFrame,inputTargets.colorSrv.Get(),isolatedRaw,incomingConvention,camera,isolatedEvidence,postPs.Get(),true,&incomingProof,direct).outcome==Outcome::ready);
-        if(direct){restoredPost.Reset();c->PSGetShaderResources(0,1,restoredPost.GetAddressOf());assert(restoredPost.Get()==inputTargets.colorSrv.Get());}
+        restoredPost.Reset();c->PSGetShaderResources(0,1,restoredPost.GetAddressOf());assert(restoredPost.Get()==inputTargets.colorSrv.Get());
+        ComPtr<ID3D11PixelShader> restoredProducer;c->PSGetShader(restoredProducer.GetAddressOf(),nullptr,nullptr);
+        assert(restoredProducer.Get()==postPs.Get());
+        ID3D11RenderTargetView* restoredTargets[2]{};
+        c->OMGetRenderTargets(2,restoredTargets,nullptr);
+        ComPtr<ID3D11RenderTargetView> restoredColor,restoredLuma;
+        restoredColor.Attach(restoredTargets[0]);restoredLuma.Attach(restoredTargets[1]);
+        assert(restoredColor.Get()==post.colorRtv.Get()&&restoredLuma.Get()==post.luminanceRtv.Get());
         assert(exec.inputStorageBytes()==UINT64(64)*36*20&&observedMotion);
         D3D11_TEXTURE2D_DESC md{};observedMotion->GetDesc(&md);
         md.Usage=D3D11_USAGE_STAGING;md.BindFlags=0;md.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
@@ -1108,7 +1116,7 @@ O main(float4 p:SV_Position){
         ComPtr<ID3D11ShaderResourceView> wrongSrv;assert(SUCCEEDED(d->CreateShaderResourceView(scene.Get(),&sd,wrongSrv.GetAddressOf())));
         auto typedRoute=postRoute;typedRoute.preserveNativeMsaaVerified=false;
         advance(12);c->ClearState();
-        assert(exec.captureDuniaDepthMotion(isolated,12,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true)==S_OK);
+        assert(exec.captureDuniaDepthMotion(isolated,12,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true,false,true)==S_OK);
         setupPost();auto* bound=wrongSrv.Get();c->PSSetShaderResources(0,1,&bound);
         assert(exec.preflightSplitPostFx(isolated,12,wrongSrv.Get(),inputTargets.output.Get(),typedRoute).outcome==Outcome::invalid_resources);
         bound=sceneSrv.Get();c->PSSetShaderResources(0,1,&bound);
