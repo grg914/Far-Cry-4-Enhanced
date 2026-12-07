@@ -80,6 +80,7 @@ static_assert(nativeDlaaPublicationReady(true,true,true));
 // A later positively verified publication candidate remains eligible.
 struct NativeDlaaIsolatedBudget {
     bool blockedAttempted{};
+    constexpr bool canCaptureIsolatedSr() const noexcept {return !blockedAttempted;}
     constexpr bool allow(bool isolated,bool publicationReady) noexcept {
         if(publicationReady)return true;
         if(!isolated||blockedAttempted)return false;
@@ -88,8 +89,8 @@ struct NativeDlaaIsolatedBudget {
 };
 constexpr bool nativeDlaaIsolatedBudgetRegression() noexcept {
     NativeDlaaIsolatedBudget b{};
-    return !b.allow(false,false)&&b.allow(true,false)&&!b.allow(true,false)&&
-        b.allow(true,true)&&b.allow(false,true)&&!b.allow(true,false);
+    return b.canCaptureIsolatedSr()&&!b.allow(false,false)&&b.allow(true,false)&&!b.canCaptureIsolatedSr()&&
+        !b.allow(true,false)&&b.allow(true,true)&&b.allow(false,true)&&!b.allow(true,false);
 }
 static_assert(nativeDlaaIsolatedBudgetRegression(),"bounded isolated evaluation policy");
 constexpr HRESULT nativeDlaaIsolatedResult(bool publicationReady) noexcept {

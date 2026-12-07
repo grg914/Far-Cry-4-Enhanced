@@ -50,6 +50,7 @@ class FrameSurfaceProbe {
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> liveDepthView_;
     bool livePending_{},liveAttempted_{},liveIncoming_{},livePublishedAwaiting_{},liveEvaluated_{};
     bool livePrivateComposition_{},livePrivateColorRead_{};
+    UINT64 livePrivateColorInterval_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     Microsoft::WRL::ComPtr<ID3D11Query> event_;
     std::array<Texture,4> staging_{};

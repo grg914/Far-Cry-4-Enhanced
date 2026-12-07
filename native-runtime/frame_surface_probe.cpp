@@ -308,18 +308,22 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
     const bool submitted=outcome==S_OK&&!livePrivateComposition_;
     const bool privateReady=outcome==FC4_NATIVE_PRIVATE_COMPOSED&&livePrivateComposition_;
     if(outcome==FC4_NATIVE_EVALUATED)liveEvaluated_=true; // never suppress original compose
-    if(submitted||privateReady){livePending_=false;livePublishedAwaiting_=true;livePrivateColorRead_=false;}
+    if(submitted||privateReady){
+        livePending_=false;livePublishedAwaiting_=true;livePrivateColorRead_=false;
+        livePrivateColorInterval_=privateReady?interval_:0;
+    }
     clearRoute();return submitted;
 }
 HRESULT FrameSurfaceProbe::readPrivateColor(ID3D11ShaderResourceView** out) noexcept {
     if(!out||*out||!liveEnabled()||GetCurrentThreadId()!=owner_||!livePrivateComposition_||
-       !livePublishedAwaiting_||livePrivateColorRead_||!live_.privateColor)return E_INVALIDARG;
+       !livePublishedAwaiting_||livePrivateColorRead_||!live_.privateColor||
+       !livePrivateColorInterval_||livePrivateColorInterval_!=interval_)return E_INVALIDARG;
     livePrivateColorRead_=true;
     return live_.privateColor(live_.user,interval_,out);
 }
 void FrameSurfaceProbe::confirmLivePublication(bool presented) noexcept {
     if(!liveEnabled()||GetCurrentThreadId()!=owner_||!livePublishedAwaiting_)return;
-    livePublishedAwaiting_=false;
+    livePublishedAwaiting_=false;livePrivateColorInterval_=0;
     if(!presented)live_.cancel(live_.user);
 }
 FrameSurfaceProbe::Surface FrameSurfaceProbe::resource(ID3D11View* view,DXGI_FORMAT fmt,bool publication)const noexcept {

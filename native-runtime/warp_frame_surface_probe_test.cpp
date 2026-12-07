@@ -305,6 +305,13 @@ int run(){
         if(!earlyFor(privateRoute,7100)||composePrivate(7110)||composeStatus!=FC4_NATIVE_PRIVATE_COMPOSED||
            privateRoute.readPrivateColor(result.GetAddressOf())!=S_OK)return 536;
         privateRoute.boundary();privateRoute.confirmLivePublication(true);if(v.cancel!=1)return 537;
+        result.Reset();
+        // Even an unread private SRV is tied to its compose interval;
+        // a Present boundary cannot make it available for the next image.
+        if(!earlyFor(privateRoute,7200)||composePrivate(7210)||composeStatus!=FC4_NATIVE_PRIVATE_COMPOSED)return 538;
+        privateRoute.boundary();
+        if(privateRoute.readPrivateColor(result.GetAddressOf())!=E_INVALIDARG||result)return 539;
+        privateRoute.confirmLivePublication(false);if(v.cancel!=2)return 562;
     }
     LiveCheck y;y.depth=x.depth;y.motion=x.motion;y.color=x.color;y.sdr=x.sdr;y.luma=x.luma;
     FC4NativeDlaaCallbacks cbMatrix{&y,LiveCheck::early,LiveCheck::late,LiveCheck::clear};

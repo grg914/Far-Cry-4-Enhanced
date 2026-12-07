@@ -66,6 +66,9 @@ struct NativeDlaaSession::Binding {
         auto* b=static_cast<Binding*>(u);
         if(!b||!b->owns()||!b->executor.matches(ctx)||!interval||interval<=b->last||
            interval>UINT64(UINT(-1))-b->frameBase||b->pending)return E_INVALIDARG;
+        // Isolated SR has no publication path, so once its bounded attempt
+        // is consumed there is no reason to copy native inputs again.
+        if(!b->nativeResolution&&b->unjitteredEvaluationOnly&&!b->isolatedBudget.canCaptureIsolatedSr())return S_FALSE;
         if(!b->published||interval!=b->published+1)b->session->invalidateHistory();
         b->last=interval;b->matrixInterval=b->cameraInterval=0;
         const UINT index=b->frameBase+static_cast<UINT>(interval);
@@ -82,7 +85,7 @@ struct NativeDlaaSession::Binding {
     static HRESULT WINAPI camera(void* u,UINT64 interval,const float* words) noexcept {
         auto* b=static_cast<Binding*>(u);
         if(!b||!b->owns()||!words||!interval||b->pending!=interval)return E_INVALIDARG;
-        if(b->viewportTrial){
+        if(b->viewportTrial||(!b->nativeResolution&&b->unjitteredEvaluationOnly)){
             if(b->matrixInterval!=interval)return E_INVALIDARG;
             std::array<float,232> candidate{};std::memcpy(candidate.data(),words,sizeof(candidate));
             if(!matchesDuniaCenteredCamera(candidate,b->matrixWords,b->width,b->height))return S_FALSE;

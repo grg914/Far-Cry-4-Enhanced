@@ -1392,7 +1392,8 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
             const bool joined=livePublication.blit(c,back.Get(),commandOrdinal);
             if(privateSrAwaiting&&!privateSrBlitSubmitted){
                 overlayInternal=true;
-                const auto hr=joined?privateSrPublisher.replace(device.Get(),c,liveDlaaChain,commandOrdinal):S_FALSE;
+                const bool covered=geometryFrame.coverageReady()&&!geometryFault&&geometryReady;
+                const auto hr=joined&&covered?privateSrPublisher.replace(device.Get(),c,liveDlaaChain,commandOrdinal):S_FALSE;
                 overlayInternal=false;
                 if(hr==S_OK){privateSrBlitSubmitted=true;return true;}
                 privateSrPublisher.boundary();privateSrAwaiting=false;
@@ -1652,11 +1653,18 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         // Deliberately leave every native draw unmodified, including
         // unknown shaders. Capture only a fresh exact camera witness on
         // the selected depth; the existing typed route joins at conversion.
-        if(liveDlaaRoute.wantsLiveCamera()){
-            observeSharedCamera(c);
-            ComPtr<ID3D11Resource> resource;depth->GetResource(resource.GetAddressOf());
-            if(liveDlaaRoute.matchesLiveCameraDepth(resource.Get(),commandOrdinal+1)&&
-               geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))geometryFrame.observeNative(depth.Get());
+        const bool compare=combinedCallbacks.privateSrComposition==TRUE;
+        const bool first=liveDlaaRoute.wantsLiveCamera();
+        if(compare?liveDlaaRoute.wantsLiveCameraComparison():first){
+            observeSharedCamera(c,compare);
+            // Only the first accepted witness establishes the native depth
+            // and begin/seal contract. Later candidates are CPU comparisons
+            // on that depth; they may veto or refine, never add coverage.
+            if(first){
+                ComPtr<ID3D11Resource> resource;depth->GetResource(resource.GetAddressOf());
+                if(liveDlaaRoute.matchesLiveCameraDepth(resource.Get(),commandOrdinal+1)&&
+                   geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight))geometryFrame.observeNative(depth.Get());
+            }
         }
         return false;
     }
@@ -2108,7 +2116,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
     };
     if(!independent&&!alternate&&!selectedTest)expireInputs();
-    const bool coveredBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&geometryFrame.coverageReady();
+    const bool coveredBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&
+        (publicationActivationSink||combinedCallbacks.privateSrComposition)&&!geometryFault&&geometryFrame.coverageReady();
     const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&(geometryFrame.rejected()||geometryFrame.coverageMiss());
     const auto hr=origPresent(chain,interval,flags);
     const bool preserveTest=fc4native::privateSelectedTestPreserves(selectedTest,hr,
@@ -2154,7 +2163,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink){
             trialHit(TS::publication_ready);privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");}
         if(privateSrAwaiting){
-            liveDlaaRoute.confirmLivePublication(privateSrBlitSubmitted&&livePublication.ready()&&geometryReady&&
+            liveDlaaRoute.confirmLivePublication(privateSrBlitSubmitted&&livePublication.ready()&&geometryReady&&coveredBeforePresent&&
                 eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
         }
         privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
@@ -2900,7 +2909,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(sr&&((!isolatedSr&&(publicationActivationSink||geometry->unjitteredEvaluationOnly))||geometry->viewportTrial||
         !fc4::compatibleRenderGeometry(geometry->renderWidth,geometry->renderHeight,extent.width,extent.height)))
         return E_INVALIDARG;
-    const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,geometry->viewportTrial==TRUE,
+    const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,geometry->viewportTrial==TRUE||isolatedSr,
         geometry->renderWidth,geometry->renderHeight,geometry->privateSrComposition==TRUE);
     if(hr!=S_OK)return hr;
     combinedCallbacks=*geometry;geometryCallbacks=geometry->draw;geometryChain=primary;
