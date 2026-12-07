@@ -1,5 +1,6 @@
 """One local, read-only audit: no game, SDK, DLL installation or source upload."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,8 @@ import subprocess
 import sys
 import tempfile
 
-from offline_position_audit import read_report, analyze_blocking
+from offline_position_audit import read_report, analyze_blocking, BLOCKING_VERTICES
+from camera_shader_audit import native_temporal_disassembly
 from tree_stage_audit import audit, archive_resources
 
 HERE = Path(__file__).resolve().parent
@@ -49,18 +51,22 @@ def build_analyzer(directory):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--report", type=Path, required=True)
+    p.add_argument("--report", type=Path, help="Optional existing private report; missing file is regenerated from the local archive")
     p.add_argument("--fat", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--analyzer", type=Path)
     args = p.parse_args()
     if args.output.suffix.lower()!=".json" or args.output.resolve() in (
-        args.report.resolve(), args.fat.resolve(), args.fat.with_suffix(".dat").resolve()):
+        args.report.resolve() if args.report else None, args.fat.resolve(), args.fat.with_suffix(".dat").resolve()):
         p.error("use a separate JSON output path")
     result = {"schema": 1, "scope": "private_blocking_shader_audit", "activation_allowed": False}
     failures = []
     try:
-        report, digest = read_report(args.report)
+        if args.report and args.report.is_file():
+            report, digest = read_report(args.report)
+        else:
+            report = native_temporal_disassembly(archive_resources(args.fat), targets={sha:(role,"vertex") for sha,role in BLOCKING_VERTICES.items()})
+            digest = hashlib.sha256(json.dumps(report, sort_keys=True).encode("utf-8")).hexdigest()
         with tempfile.TemporaryDirectory(prefix="fc4-offline-") as tmp:
             exe = args.analyzer.resolve() if args.analyzer else build_analyzer(Path(tmp))
             result["vertex_replay"] = analyze_blocking(report, digest, exe)
