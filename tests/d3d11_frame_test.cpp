@@ -394,6 +394,9 @@ struct V{float4 p:SV_Position;float a:TEXCOORD0;};
 V cv(uint i:SV_VertexID){V o;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.5625:.5625,-1,1),M);o.a=.25;return o;}
 void cp(float a:TEXCOORD0){clip(a-Offset.x);}
 void screen(float4 p:SV_Position){clip(p.x-Offset.x);}
+void cp4(float4 p:SV_Position,float a:TEXCOORD0,bool facing:SV_IsFrontFace){clip(a-.125);}
+void facing4(float4 p:SV_Position,float a:TEXCOORD0,bool facing:SV_IsFrontFace){clip(facing?a:-a);}
+void screen4(float4 p:SV_Position,float a:TEXCOORD0,bool facing:SV_IsFrontFace){clip(p.x+a);}
 struct C{float4 p:SV_Position;float dist:SV_ClipDistance0;};
 C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset.x;return o;}
 )";
@@ -435,6 +438,67 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     }
     c->Unmap(read.Get(),0);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+    // Real SM4 no-output coverage pair, matching the observed water PS
+    // signature shape (unused position and face, consumed TEXCOORD0).
+    // The fixture is original synthetic HLSL, not game bytecode.
+    ComPtr<ID3DBlob> cv4b,cp4b,face4b,screen4b;
+    ComPtr<ID3D11VertexShader> cv4;ComPtr<ID3D11PixelShader> cp4;
+    assert(SUCCEEDED(D3DCompile(coverage,std::strlen(coverage),nullptr,nullptr,nullptr,"cv","vs_4_0",0,0,cv4b.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(D3DCompile(coverage,std::strlen(coverage),nullptr,nullptr,nullptr,"cp4","ps_4_0",0,0,cp4b.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(D3DCompile(coverage,std::strlen(coverage),nullptr,nullptr,nullptr,"facing4","ps_4_0",0,0,face4b.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(D3DCompile(coverage,std::strlen(coverage),nullptr,nullptr,nullptr,"screen4","ps_4_0",0,0,screen4b.GetAddressOf(),nullptr)));
+    ComPtr<ID3D11ShaderReflection> coverageReflection;
+    assert(SUCCEEDED(D3DReflect(cp4b->GetBufferPointer(),cp4b->GetBufferSize(),IID_PPV_ARGS(coverageReflection.GetAddressOf()))));
+    D3D11_SHADER_DESC coverageDesc{};
+    assert(SUCCEEDED(coverageReflection->GetDesc(&coverageDesc))&&!coverageDesc.OutputParameters&&!coverageDesc.BoundResources);
+    bool unusedPosition=false,unusedFace=false,usedVarying=false;
+    for(UINT i=0;i<coverageDesc.InputParameters;++i){
+        D3D11_SIGNATURE_PARAMETER_DESC p{};
+        assert(SUCCEEDED(coverageReflection->GetInputParameterDesc(i,&p)));
+        if(p.SystemValueType==D3D_NAME_POSITION)unusedPosition=p.ReadWriteMask==0;
+        if(p.SystemValueType==D3D_NAME_IS_FRONT_FACE)unusedFace=p.ReadWriteMask==0;
+        if(p.SystemValueType==D3D_NAME_UNDEFINED)usedVarying=p.ReadWriteMask!=0;
+    }
+    assert(unusedPosition&&unusedFace&&usedVarying);
+    assert(fc4native::reflectCoverageOnlyPixel(cp4b->GetBufferPointer(),cp4b->GetBufferSize()));
+    assert(!fc4native::reflectCoverageOnlyPixel(face4b->GetBufferPointer(),face4b->GetBufferSize()));
+    assert(!fc4native::reflectCoverageOnlyPixel(screen4b->GetBufferPointer(),screen4b->GetBufferSize()));
+    assert(!fc4native::reflectProjectionMaterialPixel(cp4b->GetBufferPointer(),cp4b->GetBufferSize()));
+    assert(SUCCEEDED(d->CreateVertexShader(cv4b->GetBufferPointer(),cv4b->GetBufferSize(),nullptr,cv4.GetAddressOf())));
+    assert(SUCCEEDED(d->CreatePixelShader(cp4b->GetBufferPointer(),cp4b->GetBufferSize(),nullptr,cp4.GetAddressOf())));
+    {
+        fc4native::GeometryStageLinks coverageLinks;
+        assert(coverageLinks.addProjectionVertex(cv4.Get(),cv4b->GetBufferPointer(),cv4b->GetBufferSize()));
+        assert(coverageLinks.addPixel(cp4.Get(),cp4b->GetBufferPointer(),cp4b->GetBufferSize()));
+        assert(coverageLinks.matchesProjectionMaterial(cv4.Get(),cp4.Get()));
+    }
+    c->VSSetShader(cv4.Get(),nullptr,0);c->PSSetShader(cp4.Get(),nullptr,0);
+    ID3D11Buffer* absentCoverageB0=nullptr;c->PSSetConstantBuffers(0,1,&absentCoverageB0);
+    assert(fc4native::depthOnlyShaderCandidate(true,false,true,true,true,true));
+    assert(fc4native::depthOnlyRasterState(c,dsv.Get(),cp4.Get(),true));
+    c->OMSetBlendState(nullptr,nullptr,0u);
+    assert(!fc4native::depthOnlyRasterState(c,dsv.Get(),cp4.Get(),true));
+    c->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+    struct WaterCoverageCheck{ID3D11DeviceContext* context;ID3D11Buffer* original;bool issued;};
+    WaterCoverageCheck waterCheck{c,cb.Get(),false};
+    auto waterDraw=[](void* p) noexcept {
+        auto& q=*static_cast<WaterCoverageCheck*>(p);ComPtr<ID3D11Buffer> v,b;
+        q.context->VSGetConstantBuffers(0,1,v.GetAddressOf());q.context->PSGetConstantBuffers(0,1,b.GetAddressOf());
+        assert(v&&v.Get()!=q.original&&!b);q.context->Draw(3,0);q.issued=true;
+    };
+    linked.invalidate();clear();c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    assert(linked.drawFromUpload(c,reader,cb.Get(),cv4.Get(),cp4.Get(),dsv.Get(),w,h,{.375f,0},true,waterDraw,&waterCheck,true,true,true,true,nullptr,0,false,nullptr,true)==S_OK&&!waterCheck.issued);
+    assert(linked.drawFromUpload(c,reader,cb.Get(),cv4.Get(),cp4.Get(),dsv.Get(),w,h,{.375f,0},true,waterDraw,&waterCheck,true,true,false,true,nullptr,0,false,nullptr,true)==S_OK&&waterCheck.issued);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&!b);
+    c->CopyResource(read.Get(),target.Get());
+    assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&coverageColor)));
+    for(UINT y=0;y<h;++y){
+        const auto* row=reinterpret_cast<const float*>(static_cast<const unsigned char*>(coverageColor.pData)+y*coverageColor.RowPitch);
+        for(UINT x=0;x<w*4;++x)assert(row[x]==0.f);
+    }
+    c->Unmap(read.Get(),0);
+    c->PSSetConstantBuffers(0,1,&original);linked.invalidate();
     // An ordinary material can keep an unrelated or absent PS b0.
     constexpr char materialSource[]="float4 main(float a:TEXCOORD0):SV_Target{return float4(a,0,0,1);}";
     ComPtr<ID3DBlob> materialCode;ComPtr<ID3D11PixelShader> materialPS;

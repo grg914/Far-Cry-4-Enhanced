@@ -57,8 +57,8 @@ inline ViewportIndexOutput reflectViewportIndexOutput(const void* bytes,SIZE_T s
     return found?ViewportIndexOutput::present:ViewportIndexOutput::absent;
 }
 // A depth coverage PS may discard fragments but cannot export color,
-// depth, coverage or UAV side effects. Reject system inputs (screen-space
-// dithering, sample masks, front face, etc.), unknown reflection and dynamic
+// depth, coverage or UAV side effects. Reject consumed system inputs
+// (screen-space dithering, sample masks, front face, etc.), unknown reflection and dynamic
 // interfaces. Read-only textures/samplers/CBs retain original bindings.
 inline bool reflectCoverageOnlyPixel(const void* bytes,SIZE_T size) noexcept {
     if(!bytes||size<32||size>1024*1024)return false;
@@ -69,7 +69,14 @@ inline bool reflectCoverageOnlyPixel(const void* bytes,SIZE_T size) noexcept {
        d.OutputParameters||d.InputParameters>32||d.BoundResources>128||ref->GetNumInterfaceSlots()||ref->IsSampleFrequencyShader())return false;
     for(UINT i=0;i<d.InputParameters;++i){
         D3D11_SIGNATURE_PARAMETER_DESC s{};
-        if(FAILED(ref->GetInputParameterDesc(i,&s))||!s.SemanticName||s.SystemValueType!=D3D_NAME_UNDEFINED)return false;
+        if(FAILED(ref->GetInputParameterDesc(i,&s))||!s.SemanticName||!*s.SemanticName||
+           s.Stream||s.Register>=32||!s.Mask||(s.Mask&~15u)||(s.ReadWriteMask&~s.Mask))return false;
+        // DXBC signatures can retain SV_Position and SV_IsFrontFace even
+        // when the executable never reads them (FC4 water coverage PS).
+        // Only actual input reads can affect discard/coverage. Keep all
+        // consumed system semantics refused, including position and face.
+        if(!s.ReadWriteMask)continue;
+        if(s.SystemValueType!=D3D_NAME_UNDEFINED)return false;
         std::string_view n(s.SemanticName);
         if(n.size()>=3&&(n[0]=='s'||n[0]=='S')&&(n[1]=='v'||n[1]=='V')&&n[2]=='_')return false;
     }
