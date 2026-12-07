@@ -345,6 +345,29 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     mirror.beforeUnmap(second.Get(),0,true);c->Unmap(second.Get(),0);mirror.afterUnmap(second.Get(),0,true);
     assert(equivalent(true)==E_INVALIDARG);
     mirror.invalidate(second.Get());assert(equivalent(true)==E_INVALIDARG);
+    // DEFAULT camera constants use the same full-upload contract. A
+    // separate pixel buffer must still match all 960 bytes on this draw.
+    auto defaultDesc=bd;defaultDesc.Usage=D3D11_USAGE_DEFAULT;defaultDesc.CPUAccessFlags=0;
+    ComPtr<ID3D11Buffer> defaultCamera;
+    assert(SUCCEEDED(d->CreateBuffer(&defaultDesc,nullptr,defaultCamera.GetAddressOf())));
+    assert(mirror.watch(defaultCamera.Get()));
+    auto* defaultRaw=defaultCamera.Get();c->PSSetConstantBuffers(0,1,&defaultRaw);
+    assert(equivalent(true)==E_INVALIDARG);
+    c->UpdateSubresource(defaultRaw,0,nullptr,words.data(),0,0);
+    mirror.update(defaultRaw,0,nullptr,words.data(),true);
+    submitted=false;assert(equivalent(true,true)==S_OK&&!submitted);
+    clear();assert(equivalent(true)==S_OK);pixels(true);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==defaultRaw);
+    c->VSSetConstantBuffers(0,1,&defaultRaw);c->PSSetConstantBuffers(0,1,&original);
+    clear();assert(linked.drawFromUpload(c,reader,defaultRaw,vs.Get(),ps.Get(),dsv.Get(),w,h,{.375f,0},true,draw,c,false,false,false,true)==S_OK);pixels(true);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==defaultRaw&&b.Get()==cb.Get());
+    c->VSSetConstantBuffers(0,1,&original);c->PSSetConstantBuffers(0,1,&defaultRaw);
+    c->UpdateSubresource(defaultRaw,0,nullptr,different.data(),0,0);
+    mirror.update(defaultRaw,0,nullptr,different.data(),true);
+    assert(equivalent(true)==E_INVALIDARG);
+    mirror.invalidate(defaultRaw);assert(equivalent(true)==E_INVALIDARG);
     c->PSSetConstantBuffers(0,1,&original);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     assert(apply({.25f,0},true)==E_INVALIDARG);

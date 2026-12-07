@@ -6,6 +6,13 @@
 #include <utility>
 #include "../third_party/fc5-dlss/upload_snapshot.h"
 namespace fc4native {
+// Shared descriptor contract for full CPU uploads and their consumers.
+// This only classifies storage; a current owner-thread upload is still required.
+inline bool nativeUploadDescriptor(const D3D11_BUFFER_DESC& d,UINT bytes,bool allowDefault) noexcept {
+    const bool dynamic=d.Usage==D3D11_USAGE_DYNAMIC&&d.CPUAccessFlags==D3D11_CPU_ACCESS_WRITE;
+    const bool update=allowDefault&&d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags;
+    return d.ByteWidth==bytes&&(dynamic||update)&&d.BindFlags==D3D11_BIND_CONSTANT_BUFFER&&!d.MiscFlags;
+}
 // CPU upload candidate only; not a proof of GPU authority or all writers.
 template<UINT Bytes,bool DefaultUpdates=false,size_t Slots=4,size_t ExactSlots=0> class SizedNativeUploadMirror {
     static_assert(Slots>0);
@@ -24,9 +31,7 @@ template<UINT Bytes,bool DefaultUpdates=false,size_t Slots=4,size_t ExactSlots=0
     }
     static bool eligible(ID3D11Buffer* buffer) noexcept {
         D3D11_BUFFER_DESC d{};buffer->GetDesc(&d);
-        const bool dynamic=d.Usage==D3D11_USAGE_DYNAMIC&&d.CPUAccessFlags==D3D11_CPU_ACCESS_WRITE;
-        const bool update=DefaultUpdates&&d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags;
-        return d.ByteWidth==Bytes&&(dynamic||update)&&d.BindFlags==D3D11_BIND_CONSTANT_BUFFER&&!d.MiscFlags;
+        return nativeUploadDescriptor(d,Bytes,DefaultUpdates);
     }
     static bool reclaimable(const Slot& s) noexcept {
         return !s.serial&&!s.snapshot.valid&&!s.snapshot.pending&&!s.snapshot.awaiting_unmap;
@@ -160,9 +165,8 @@ inline bool watchNativeUploadCandidate(ID3D11Resource* resource,bool update,
     if(kind!=D3D11_RESOURCE_DIMENSION_BUFFER)return false;
     auto* buffer=static_cast<ID3D11Buffer*>(resource);
     D3D11_BUFFER_DESC d{};buffer->GetDesc(&d);
-    if(d.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||d.MiscFlags)return false;
-    if(update?(d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags):
-       (d.Usage!=D3D11_USAGE_DYNAMIC||d.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE))return false;
+    if(!nativeUploadDescriptor(d,d.ByteWidth,update)||
+       d.Usage!=(update?D3D11_USAGE_DEFAULT:D3D11_USAGE_DYNAMIC))return false;
     switch(d.ByteWidth){
         case 960:return camera.watch(buffer);
         case 112:return motion112.watch(buffer);

@@ -2,6 +2,7 @@
 #ifdef _WIN32
 #include <cstring>
 #include "../native-runtime/native_geometry_frame.hpp"
+#include "../native-runtime/native_upload_mirror.hpp"
 namespace fc4 {
 HRESULT DuniaJitterDraw::initialize(ID3D11DeviceContext* c,UINT bytes) noexcept {
     if(context_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||bytes<928||bytes>65536||bytes%16)return E_INVALIDARG;
@@ -135,8 +136,9 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
         if(boundPixel.Get()!=source){
             D3D11_BUFFER_DESC bd{};boundPixel->GetDesc(&bd);
             ComPtr<ID3D11Device> pd,cd;boundPixel->GetDevice(pd.GetAddressOf());context_->GetDevice(cd.GetAddressOf());
-            if(pd.Get()!=cd.Get()||bd.ByteWidth!=bytes_||bd.Usage!=D3D11_USAGE_DYNAMIC||
-               bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||bd.CPUAccessFlags!=D3D11_CPU_ACCESS_WRITE||bd.MiscFlags)return E_INVALIDARG;
+            // Both full Map/Unmap and full UpdateSubresource uploads
+            // use the same mirror contract. Neither descriptor proves freshness.
+            if(pd.Get()!=cd.Get()||!fc4native::nativeUploadDescriptor(bd,bytes_,true))return E_INVALIDARG;
             std::array<float,240> pixelWords{};UINT64 pixelEpoch{};
             // Compare the full allocation including the padding/tail.
             // Revalidate both sources even when the scratch is cached.
