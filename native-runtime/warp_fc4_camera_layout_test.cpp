@@ -691,7 +691,40 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
     if(!links.matches(c.Get()))return 200;
     c->GSSetShader(unregisteredGs.Get(),nullptr,0);
     if(links.matches(c.Get()))return 201;
-    c->GSSetShader(registeredGs.Get(),nullptr,0);links.reset();
+    c->GSSetShader(registeredGs.Get(),nullptr,0);
+    // Real VS/HS/DS/GS/PS linkage with a nonprojecting resource-free DS.
+    // The HS fixture includes an ordinary patch constant.
+    {
+        const std::string intermediate=R"(
+struct CP{float4 p:POSITION;};
+struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;float4 offset:TEXCOORD0;};
+[domain("tri")] float4 main(Factors f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p):POSITION{
+    return p[0].p*uv.x+p[1].p*uv.y+p[2].p*uv.z+f.offset;
+})";
+        ComPtr<ID3DBlob> intermediateCode;ComPtr<ID3D11DomainShader> intermediateDs;
+        if(FAILED(D3DCompile(intermediate.data(),intermediate.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,intermediateCode.GetAddressOf(),nullptr))||
+           FAILED(d->CreateDomainShader(intermediateCode->GetBufferPointer(),intermediateCode->GetBufferSize(),nullptr,intermediateDs.GetAddressOf()))||
+           !links.addHull(registeredHs.Get(),linkedHsCode->GetBufferPointer(),linkedHsCode->GetBufferSize())||
+           !links.addUpstreamDomain(intermediateDs.Get(),intermediateCode->GetBufferPointer(),intermediateCode->GetBufferSize())||
+           links.addUpstreamDomain(tessDs.Get(),linkedDsCode->GetBufferPointer(),linkedDsCode->GetBufferSize()))return 362;
+        c->HSSetShader(registeredHs.Get(),nullptr,0);c->DSSetShader(intermediateDs.Get(),nullptr,0);
+        c->PSSetShader(raster.Get(),nullptr,0);
+        c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST);
+        ComPtr<ID3D11HullShader> verifiedHs;ComPtr<ID3D11DomainShader> verifiedDs;
+        D3D11_PRIMITIVE_TOPOLOGY verifiedTopology{};
+        auto match=[&](){return links.matchesTessellatedGeometry(c.Get(),registeredGs.Get(),&verifiedHs,&verifiedDs,&verifiedTopology);};
+        if(links.matches(c.Get())||!match()||verifiedHs.Get()!=registeredHs.Get()||verifiedDs.Get()!=intermediateDs.Get()||
+           verifiedTopology!=D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST)return 363;
+        c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST);
+        if(match()||verifiedHs||verifiedDs||verifiedTopology!=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED)return 364;
+        c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST);
+        c->DSSetShader(tessDs.Get(),nullptr,0);if(match())return 365;
+        c->DSSetShader(intermediateDs.Get(),nullptr,0);c->PSSetShader(badPixel.Get(),nullptr,0);if(match())return 366;
+        c->PSSetShader(nullptr,nullptr,0);if(!match())return 367;
+        c->HSSetShader(nullptr,nullptr,0);if(match())return 368;
+        c->DSSetShader(nullptr,nullptr,0);c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED);
+    }
+    links.reset();
     if(links.matches(c.Get())||links.viewportZero(unregisteredGs.Get()))return 202;
     c->GSSetShader(nullptr,nullptr,0);
     UINT words[232]{};for(UINT i=0;i<232;++i)words[i]=i+0x3f800000u;

@@ -461,6 +461,8 @@ HRESULT STDMETHODCALLTYPE hookCreateDomainShader(ID3D11Device* d,const void* byt
     const auto hr=origDomain(d,bytes,size,l,out);
     if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
         geometryStageLinks.addViewportDomain(*out,bytes,size);
+        // Metadata only: intermediate resource-free DS, not a raster camera.
+        geometryStageLinks.addUpstreamDomain(*out,bytes,size);
         std::array<char,65> digest{};
         if(shaDigest(bytes,size,digest)&&domainCameraRegistry.registerShader(*out,bytes,size,digest))
             geometryStageLinks.addDomain(*out,bytes,size);
