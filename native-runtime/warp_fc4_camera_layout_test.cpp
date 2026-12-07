@@ -593,6 +593,36 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
     if(!tessMatch()||sharedMatch()||exactHull)return 342;
     c->VSSetShader(cameraVertex.Get(),nullptr,0);
     if(!sharedMatch())return 343;
+    // Exact tree-style auxiliary providers: ordinary nonprojecting VS
+    // still requires the same native camera b0 as the final DS. Unknown
+    // fields/slots or a caller without the archived identity remain refused.
+    const std::string treeAux=
+        "cbuffer CSceneGeometry:register(b1){float4 pad0:packoffset(c0);float4 _MeshDecompression:packoffset(c1);float4 pad2:packoffset(c2);};\n"
+        "cbuffer CTreeBatchRenderProvider_CS:register(b2){int _TreeAttachmentStart:packoffset(c0.x);};\n";
+    const auto treeVs=upstreamCamera+treeAux+
+        "float4 main(uint i:SV_VertexID):POSITION{return float4(float(i+_TreeAttachmentStart),0,0,1)+_CameraPositionFractions_ZOffsetWS+_MeshDecompression;}";
+    ComPtr<ID3DBlob> treeVsCode;ComPtr<ID3D11VertexShader> treeVertex;
+    if(FAILED(compile(treeVs,treeVsCode))||
+       FAILED(d->CreateVertexShader(treeVsCode->GetBufferPointer(),treeVsCode->GetBufferSize(),nullptr,treeVertex.GetAddressOf())))return 305;
+    ComPtr<ID3D11ShaderReflection> treeReflection;D3D11_SHADER_DESC treeDesc{};
+    if(FAILED(D3DReflect(treeVsCode->GetBufferPointer(),treeVsCode->GetBufferSize(),IID_PPV_ARGS(treeReflection.GetAddressOf())))||
+       FAILED(treeReflection->GetDesc(&treeDesc))||reflectUpstreamResources(treeReflection.Get(),treeDesc,true)||
+       !reflectUpstreamResources(treeReflection.Get(),treeDesc,true,true)||
+       !tessLinks.addVertex(treeVertex.Get(),treeVsCode->GetBufferPointer(),treeVsCode->GetBufferSize(),true))return 306;
+    c->VSSetShader(treeVertex.Get(),nullptr,0);
+    if(!sharedMatch())return 307;
+    c->VSSetConstantBuffers(0,1,&defaultRaw);
+    if(sharedMatch()||exactHull)return 308;
+    c->VSSetConstantBuffers(0,1,&gsRaw);
+    auto badTree=treeVs;const auto field=badTree.find("_MeshDecompression");
+    if(field==std::string::npos)return 309;
+    for(auto pos=badTree.find("_MeshDecompression");pos!=std::string::npos;pos=badTree.find("_MeshDecompression",pos+1))
+        badTree.replace(pos,std::strlen("_MeshDecompression"),"_UnknownTreeField");
+    ComPtr<ID3DBlob> badTreeCode;
+    if(FAILED(compile(badTree,badTreeCode)))return 310;
+    treeReflection.Reset();
+    if(FAILED(D3DReflect(badTreeCode->GetBufferPointer(),badTreeCode->GetBufferSize(),IID_PPV_ARGS(treeReflection.GetAddressOf())))||
+       FAILED(treeReflection->GetDesc(&treeDesc))||reflectUpstreamResources(treeReflection.Get(),treeDesc,true,true))return 311;
     tessLinks.reset();if(tessMatch()||exactHull)return 328;
     c->VSSetConstantBuffers(0,1,&noGsBuffer);c->HSSetConstantBuffers(0,1,&noGsBuffer);c->DSSetConstantBuffers(0,1,&noGsBuffer);
     c->VSSetShader(nullptr,nullptr,0);c->HSSetShader(nullptr,nullptr,0);c->DSSetShader(nullptr,nullptr,0);

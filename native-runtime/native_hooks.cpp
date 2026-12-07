@@ -436,7 +436,7 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
         if(shaDigest(bytes,size,digest)){
             if(camera)cameraCapture.registerShader(*out,layout,digest);
             if(nativeUploadEnabled&&!l){
-                geometryStageLinks.addVertex(*out,bytes,size);
+                geometryStageLinks.addVertex(*out,bytes,size,fc4native::archivedTreeUpstream(std::string_view(digest.data(),64)));
                 if(camera){
                     constexpr auto patched=(std::uint64_t(15)<<44)|(std::uint64_t(1)<<53);
                     const auto& dependencies=layout.positionDependencies;

@@ -9,6 +9,7 @@
 #include <mutex>
 #include <new>
 #include <cstring>
+#include <string_view>
 
 namespace fc4native {
 // Structural signature compatibility only: never a motion, raster math,
@@ -131,11 +132,45 @@ inline bool stageLinkCompatible(const StageSignature& producer,const StageSignat
 // projection analysis. Additional bounded read-only SRVs and ordinary
 // samplers remain bound natively; no other constant buffer or UAV.
 // This is a binding/dependency contract, not proof of texture contents.
-inline bool reflectUpstreamResources(ID3D11ShaderReflection* r,const D3D11_SHADER_DESC& d,bool requireCamera) noexcept {
+// Only the three archived tree VS identities may use the separately
+// audited auxiliary constant providers. This is upstream metadata,
+// never proof of the actual final geometry/domain stage.
+inline bool archivedTreeUpstream(std::string_view sha) noexcept {
+    return sha=="6e89ae8344e69d72b06031d69406cfaa6051d1af9676996c4cb8d05e270edef2"||
+           sha=="3e1c8132e3f4079b21f309bf419f6ededa906d3e495c5fdd26d1997f5f6b957b"||
+           sha=="82ff90fa0d9fda3e568fef232fc5c9183df4211c322f546aee30cb4d0c76df3d";
+}
+inline unsigned treeAuxiliaryProvider(ID3D11ShaderReflection* r,const D3D11_SHADER_INPUT_BIND_DESC& binding) noexcept {
+    if(!r||!binding.Name||binding.Type!=D3D_SIT_CBUFFER||binding.BindCount!=1)return 0;
+    const char* field=nullptr;unsigned bytes=0,offset=0,words=0,bit=0;
+    D3D_SHADER_VARIABLE_TYPE type=D3D_SVT_FLOAT;
+    if(!std::strcmp(binding.Name,"CSceneGeometry")&&binding.BindPoint==1){
+        field="_MeshDecompression";bytes=48;offset=16;words=4;bit=1;
+    }else if(!std::strcmp(binding.Name,"Vegetation")&&binding.BindPoint==2){
+        field="_GlobalNrm_ReflOcc_SelfShadow";bytes=256;offset=180;words=3;bit=2;
+    }else if(!std::strcmp(binding.Name,"CTreeBatchRenderProvider_CS")&&(binding.BindPoint==2||binding.BindPoint==3)){
+        field="_TreeAttachmentStart";bytes=16;offset=0;words=1;bit=4;type=D3D_SVT_INT;
+    }else return 0;
+    auto* cb=r->GetConstantBufferByName(binding.Name);D3D11_SHADER_BUFFER_DESC d{};
+    if(!cb||FAILED(cb->GetDesc(&d))||d.Type!=D3D_CT_CBUFFER||d.Size!=bytes||!d.Variables||d.Variables>128)return 0;
+    bool found=false;
+    for(UINT i=0;i<d.Variables;++i){
+        auto* var=cb->GetVariableByIndex(i);D3D11_SHADER_VARIABLE_DESC v{};
+        if(!var||FAILED(var->GetDesc(&v))||!v.Name||!v.Size||v.StartOffset>d.Size||v.Size>d.Size-v.StartOffset)return 0;
+        if(!(v.uFlags&D3D_SVF_USED))continue;
+        auto* t=var->GetType();D3D11_SHADER_TYPE_DESC td{};
+        if(found||std::strcmp(v.Name,field)||v.StartOffset!=offset||v.Size!=words*4||
+           !t||FAILED(t->GetDesc(&td))||td.Type!=type||td.Elements||td.Members||
+           td.Rows!=1||td.Columns!=words||td.Class!=(words==1?D3D_SVC_SCALAR:D3D_SVC_VECTOR))return 0;
+        found=true;
+    }
+    return found?bit:0;
+}
+inline bool reflectUpstreamResources(ID3D11ShaderReflection* r,const D3D11_SHADER_DESC& d,bool requireCamera,bool treeAuxiliary=false) noexcept {
     constexpr char provider[]="CViewportShaderParameterProvider";
     if(!r||d.ConstantBuffers>129||!d.BoundResources||d.BoundResources>145||
        D3D11_SHVER_GET_MAJOR(d.Version)!=5||D3D11_SHVER_GET_MINOR(d.Version)!=0)return false;
-    bool camera=false;
+    bool camera=false;unsigned treeMask=0,treeSlots=0,attachmentSlot=0;
     std::array<bool,128> srvs{};
     std::array<bool,16> samplers{};
     for(UINT i=0;i<d.BoundResources;++i){
@@ -143,8 +178,16 @@ inline bool reflectUpstreamResources(ID3D11ShaderReflection* r,const D3D11_SHADE
         if(FAILED(r->GetResourceBindingDesc(i,&binding))||!binding.Name||!*binding.Name||
            binding.BindCount!=1)return false;
         if(binding.Type==D3D_SIT_CBUFFER){
-            if(!requireCamera||camera||std::strcmp(binding.Name,provider)||binding.BindPoint)return false;
-            camera=true;continue;
+            if(requireCamera&&!std::strcmp(binding.Name,provider)){
+                if(camera||binding.BindPoint)return false;
+                camera=true;continue;
+            }
+            if(!requireCamera||!treeAuxiliary)return false;
+            const unsigned bit=treeAuxiliaryProvider(r,binding);
+            if(!bit||(treeMask&bit)||(treeSlots&(1u<<binding.BindPoint)))return false;
+            treeMask|=bit;treeSlots|=1u<<binding.BindPoint;
+            if(bit==4)attachmentSlot=binding.BindPoint;
+            continue;
         }
         if(binding.Type==D3D_SIT_SAMPLER){
             if(binding.BindPoint>=samplers.size()||samplers[binding.BindPoint]||
@@ -162,15 +205,23 @@ inline bool reflectUpstreamResources(ID3D11ShaderReflection* r,const D3D11_SHADE
         srvs[binding.BindPoint]=true;
     }
     if(camera!=requireCamera)return false;
+    if(treeMask&&((treeMask!=5&&treeMask!=7)||attachmentSlot!=((treeMask&2)?3u:2u)))return false;
     // Reflection may include resource element layout records in the
     // ConstantBuffers enumeration. Count real cbuffers separately and
     // allow only layout metadata for an already admitted read-only SRV.
-    unsigned realBuffers=0;
+    unsigned realBuffers=0,reflectedTree=0;
     for(UINT i=0;i<d.ConstantBuffers;++i){
         auto* entry=r->GetConstantBufferByIndex(i);D3D11_SHADER_BUFFER_DESC desc{};
         if(!entry||FAILED(entry->GetDesc(&desc))||!desc.Name||!*desc.Name)return false;
         if(desc.Type==D3D_CT_CBUFFER){
-            if(std::strcmp(desc.Name,provider)||++realBuffers!=1)return false;
+            if(!std::strcmp(desc.Name,provider)){if(++realBuffers!=1)return false;}
+            else{
+                D3D11_SHADER_INPUT_BIND_DESC binding{};
+                if(!treeMask||FAILED(r->GetResourceBindingDescByName(desc.Name,&binding)))return false;
+                const unsigned bit=treeAuxiliaryProvider(r,binding);
+                if(!bit||!(treeMask&bit)||(reflectedTree&bit))return false;
+                reflectedTree|=bit;
+            }
         }else if(desc.Type==D3D_CT_RESOURCE_BIND_INFO){
             D3D11_SHADER_INPUT_BIND_DESC binding{};
             if(FAILED(r->GetResourceBindingDescByName(desc.Name,&binding))||
@@ -178,6 +229,7 @@ inline bool reflectUpstreamResources(ID3D11ShaderReflection* r,const D3D11_SHADE
                binding.BindCount!=1||binding.BindPoint>=srvs.size()||!srvs[binding.BindPoint])return false;
         }else return false;
     }
+    if(reflectedTree!=treeMask)return false;
     if(!requireCamera)return realBuffers==0;
     if(realBuffers!=1)return false;
     auto* cb=r->GetConstantBufferByName(provider);D3D11_SHADER_BUFFER_DESC buffer{};
@@ -349,7 +401,7 @@ class GeometryStageLinks {
             !ref->GetNumInterfaceSlots();
     }
 public:
-    bool addVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size) noexcept {
+    bool addVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size,bool treeAuxiliary=false) noexcept {
         Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};
         // Only non-projecting VS output candidates; system outputs refused.
         if(!shader||!reflect(bytes,size,D3D11_SHVER_VERTEX_SHADER,ref,d)||!d.OutputParameters||
@@ -358,7 +410,7 @@ public:
         // Neither establishes the semantics of CPU-supplied vertices.
         s.resourceFree=!d.ConstantBuffers&&!d.BoundResources&&
             D3D11_SHVER_GET_MAJOR(d.Version)==5&&D3D11_SHVER_GET_MINOR(d.Version)==0;
-        s.cameraOriginOnly=reflectUpstreamResources(ref.Get(),d,true);
+        s.cameraOriginOnly=reflectUpstreamResources(ref.Get(),d,true,treeAuxiliary);
         s.readOnlyResources=!s.resourceFree&&!s.cameraOriginOnly&&reflectUpstreamResources(ref.Get(),d,false);
         return vertices_.add(shader,s);
     }
