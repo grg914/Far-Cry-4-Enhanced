@@ -109,7 +109,7 @@ bool deriveDuniaNativeCamera(const std::array<float,232>& words,CameraTransforms
     for(const auto* a:{&m,&view,&invView,&invProj,&current,&previous})
         for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)if(!scalar(get(*a,i,j)))return false;
     const auto w=evidence.renderWidth,h=evidence.renderHeight;
-    if(!evidence.nativeResolution||!w||!h||w!=evidence.outputWidth||h!=evidence.outputHeight||
+    if(!compatibleModeGeometry(w,h,evidence.outputWidth,evidence.outputHeight,evidence.nativeResolution)||
        !fc4native::nativeCameraWordsCandidate(words.data(),w,h)||!rigidView(view)||!rigidView(invView))return false;
     const double sx=m[0].x,sy=m[1].y,A=m[2].z,B=m[3].z;
     if(sx<=0||sy<=0||A<=0||B<=0||m[2].w!=-1)return false;
@@ -177,9 +177,9 @@ bool deriveDuniaNativeCamera(const std::array<float,232>& words,CameraTransforms
 }
 bool confirmDuniaNativeConvention(const DuniaTemporalRaw& raw,const CameraTransforms& camera,
     const DuniaFrameEvidence& e,DuniaConvention& out) noexcept {
-    if(!e.nativeResolution||!e.frame||e.temporalFrame!=e.frame||e.cameraFrame!=e.frame||
+    if(!e.frame||e.temporalFrame!=e.frame||e.cameraFrame!=e.frame||
        e.rasterProjectionFrame!=e.frame||!e.rasterProjectionVerified||!e.jitterAppliedVerified||
-       !e.renderWidth||!e.renderHeight||e.renderWidth!=e.outputWidth||e.renderHeight!=e.outputHeight||
+       !compatibleModeGeometry(e.renderWidth,e.renderHeight,e.outputWidth,e.outputHeight,e.nativeResolution)||
        (out.storage!=MatrixStorage::unknown&&out.storage!=MatrixStorage::columnMajor)||
        (out.jitterUnits!=JitterUnits::unknown&&out.jitterUnits!=JitterUnits::verifiedRaster)||
        (out.verified&&!out.unjitteredMatrix))return false;
@@ -197,10 +197,10 @@ bool completeDuniaReconstructedMotionContract(DuniaFrameEvidence& e,const DuniaC
     bool objectMotionVerified,bool denseValid) noexcept {
     using B=sl::Boolean;
     if(!objectMotionVerified||!denseValid||!e.depthVerified||!e.cameraVerified||!e.sameFrameVerified||
-       !e.nativeResolution||!e.frame||e.frame!=e.temporalFrame||e.frame!=e.cameraFrame||
+       !e.frame||e.frame!=e.temporalFrame||e.frame!=e.cameraFrame||
        e.frame!=e.motionFrame||e.frame!=e.depthFrame||e.frame!=e.rasterProjectionFrame||
        !e.rasterProjectionVerified||!e.jitterAppliedVerified||
-       !e.renderWidth||!e.renderHeight||e.renderWidth!=e.outputWidth||e.renderHeight!=e.outputHeight||
+       !compatibleModeGeometry(e.renderWidth,e.renderHeight,e.outputWidth,e.outputHeight,e.nativeResolution)||
        !c.verified||!c.unjitteredMatrix||c.storage!=MatrixStorage::columnMajor||c.jitterUnits!=JitterUnits::verifiedRaster||
        e.depthInverted!=B::eTrue||e.motionUnits!=MotionUnits::normalized||
        (e.motionVerified&&(!e.previousMinusCurrent||!e.motionYDown))||

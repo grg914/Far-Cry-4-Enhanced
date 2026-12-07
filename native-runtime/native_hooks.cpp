@@ -21,6 +21,7 @@
 #include "pass_trace.hpp"
 #include "frame_surface_probe.hpp"
 #include "native_publication_gate.hpp"
+#include "../src/render_geometry.hpp"
 #include <cstring>
 #include <MinHook.h>
 #include <d3d11_1.h>
@@ -337,7 +338,7 @@ IDXGISwapChain* liveDlaaChain{}; // borrowed; selected chain retains ownership
 std::atomic<bool> geometryActive{false};
 FC4NativeGeometryCallbacks geometryCallbacks{};
 IDXGISwapChain* geometryChain{};
-UINT geometryWidth{},geometryHeight{};
+UINT geometryWidth{},geometryHeight{},geometryOutputWidth{},geometryOutputHeight{};
 UINT64 geometryInterval{1};
 bool geometryReady{},geometryFault{}; // render owner only
 bool combinedGeometry{};
@@ -2108,7 +2109,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(eligible&&hr==S_OK&&!contextConflict.load()&&!geometryFault&&
             chain==geometryChain&&!privateResizeGuard.suspended()){
             geometryReady=FC4ReadBackBuffer(&extent)&&extent.samples==1&&
-                extent.width==geometryWidth&&extent.height==geometryHeight;
+                extent.width==geometryOutputWidth&&extent.height==geometryOutputHeight;
             // Secondary check for a change not seen by the legacy resize hook.
             if(!geometryReady&&privateResizeGuard.suspend(chain)){
                 privateTrialTrace.event(L".ngx-trial.log",25,"fc4_ngx_trial_suspended_extent",S_FALSE);
@@ -2329,7 +2330,7 @@ bool cleanup() noexcept {
     if(shaProvider){BCryptCloseAlgorithmProvider(shaProvider,0);shaProvider=nullptr;}
     txaaCallTrace.stop();txaaTraceBound=nullptr;txaaTraceMode=-1;
     nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();domainCameraRegistry.reset();geometryStageLinks.reset();nativeUploadEnabled=false;origGeometry=nullptr;origDomain=nullptr;origHull=nullptr;
-    geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
+    geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
     publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();origResizeBuffers=nullptr;privateTrialComposed=privateTrialEvaluated=false;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
@@ -2765,7 +2766,7 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     }
     return TRUE;
 }
-static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera=nullptr,bool incomingMotion=false,bool cpuCamera=false,bool temporalCameraSelection=false) noexcept {
+static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera=nullptr,bool incomingMotion=false,bool cpuCamera=false,bool temporalCameraSelection=false,UINT renderWidth=0,UINT renderHeight=0) noexcept {
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal||insideDraw||combinedGeometry)return E_UNEXPECTED;
     if(!callbacks){
         if(liveDlaaActive.exchange(false)){liveDlaaRoute.boundary();liveDlaaRoute={};livePublication={};liveDlaaChain=nullptr;}
@@ -2775,7 +2776,8 @@ static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCal
        contextConflict.load()||privateResizeGuard.suspended()||!presentWatching.load()||!primary||primary!=captureChain())return E_INVALIDARG;
     FC4TargetInfo extent{};
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1)return E_INVALIDARG;
-    const auto hr=liveDlaaRoute.armLive(context.Get(),extent.width,extent.height,*callbacks,matrix,camera,incomingMotion,cpuCamera?FC4ReadNativeUploadCandidate:nullptr,cpuCamera?readMotionUpload:nullptr,temporalCameraSelection);
+    if(!renderWidth&&!renderHeight){renderWidth=extent.width;renderHeight=extent.height;}
+    const auto hr=liveDlaaRoute.armLive(context.Get(),renderWidth,renderHeight,*callbacks,matrix,camera,incomingMotion,cpuCamera?FC4ReadNativeUploadCandidate:nullptr,cpuCamera?readMotionUpload:nullptr,temporalCameraSelection,extent.width,extent.height);
     if(hr!=S_OK)return hr;
     livePublication={};liveDlaaChain=primary;liveDlaaActive.store(true);return S_OK;
 }
@@ -2798,7 +2800,7 @@ extern "C" HRESULT WINAPI FC4SetNativeGeometryRoute(IDXGISwapChain* primary,cons
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal||insideDraw||combinedGeometry)return E_UNEXPECTED;
     if(!cb){
         geometryActive=false;geometryCallbacks={};geometryChain=nullptr;
-        geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
+        geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
         return S_OK;
     }
     if(geometryActive.load()||liveDlaaActive.load()||!nativeUploadEnabled||observationEnabled||
@@ -2806,7 +2808,7 @@ extern "C" HRESULT WINAPI FC4SetNativeGeometryRoute(IDXGISwapChain* primary,cons
        !primary||primary!=captureChain()||!cb->apply)return E_INVALIDARG;
     FC4TargetInfo extent{};
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1||!extent.width||!extent.height)return E_INVALIDARG;
-    geometryCallbacks=*cb;geometryChain=primary;geometryWidth=extent.width;geometryHeight=extent.height;
+    geometryCallbacks=*cb;geometryChain=primary;geometryWidth=geometryOutputWidth=extent.width;geometryHeight=geometryOutputHeight=extent.height;
     geometryInterval=1;geometryReady=geometryFault=false;geometryActive=true;
     return S_OK;
 }
@@ -2816,7 +2818,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(!cb){
         if(!combinedGeometry)return S_FALSE;
         combinedGeometry=false;combinedCallbacks={};geometryActive=false;geometryCallbacks={};geometryChain=nullptr;
-        geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
+        geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
         return setNativeDlaaRoute(nullptr,nullptr,nullptr);
     }
     if(!geometry||!geometry->draw.apply||!geometry->begin||!geometry->seal||!matrix||!camera||
@@ -2827,10 +2829,18 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
        ((geometry->unjitteredEvaluationOnly||geometry->viewportTrial)&&(!publicationActivationSink||!sharedRasterDiscovery)))return E_INVALIDARG;
     FC4TargetInfo extent{};
     if(!FC4ReadBackBuffer(&extent)||extent.samples!=1||!extent.width||!extent.height)return E_INVALIDARG;
-    const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,geometry->viewportTrial==TRUE);
+    const bool sr=geometry->renderWidth||geometry->renderHeight;
+    // Explicit SR is distinct from the automated archived hypothesis route.
+    // It requires an external engine host with verified geometry callbacks.
+    if(sr&&(publicationActivationSink||geometry->viewportTrial||geometry->unjitteredEvaluationOnly||
+        !fc4::compatibleRenderGeometry(geometry->renderWidth,geometry->renderHeight,extent.width,extent.height)))
+        return E_INVALIDARG;
+    const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,geometry->viewportTrial==TRUE,
+        geometry->renderWidth,geometry->renderHeight);
     if(hr!=S_OK)return hr;
     combinedCallbacks=*geometry;geometryCallbacks=geometry->draw;geometryChain=primary;
-    geometryWidth=extent.width;geometryHeight=extent.height;geometryInterval=1;
+    geometryWidth=sr?geometry->renderWidth:extent.width;geometryHeight=sr?geometry->renderHeight:extent.height;
+    geometryOutputWidth=extent.width;geometryOutputHeight=extent.height;geometryInterval=1;
     geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();geometryReady=geometryFault=false;combinedGeometry=true;geometryActive=true;
     return S_OK;
 }

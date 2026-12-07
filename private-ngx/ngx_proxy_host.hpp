@@ -37,6 +37,10 @@ struct PrivateNgxHostConfig {
     UINT archivedTrialAssumptions;
     BOOL unjitteredEvaluationOnly{}; // private bring-up, never publish output
     BOOL viewportTrial{}; // explicit private common raster experiment
+    // Nonzero pair requests Quality only for a trusted explicit engine
+    // host with actual fixed internal dimensions and all custom callbacks.
+    // Not a game setting, resize operation or archived trial opt-in.
+    UINT renderWidth{},renderHeight{};
 };
 }
 // Attach only on the actual selected render owner, after native publication

@@ -264,6 +264,10 @@ struct FC4NativeCombinedGeometry {
     // nonmatching candidate, S_OK for a match, hard failure on ambiguity.
     // Only this private flag permits multiple camera sink calls per interval.
     BOOL viewportTrial{};
+    // Explicit trusted SR host only. Both zero retain native resolution.
+    // Exact fixed SDK-optimal render extent, not a resize request.
+    // Rebuild all matching modules; not available in archived trials.
+    UINT renderWidth{},renderHeight{};
 };
 extern "C" FC4_API HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,
     FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink,const FC4NativeCombinedGeometry*) noexcept;

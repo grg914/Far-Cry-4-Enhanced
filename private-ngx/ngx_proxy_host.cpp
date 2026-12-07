@@ -1,5 +1,6 @@
 #include "ngx_proxy_host.hpp"
 #include "ngx_frame_session.hpp"
+#include "../src/render_geometry.hpp"
 #include "../native-runtime/game_build_guard.hpp"
 #include "../native-runtime/native_geometry_frame.hpp"
 #include "../native-runtime/scoped_viewport_jitter.hpp"
@@ -21,7 +22,8 @@ struct Host {
     FC4NativeGeometryBegin begin{};
     FC4NativeGeometrySeal seal{};
     DWORD owner{};
-    UINT frameBase{},width{},height{};
+    UINT frameBase{},width{},height{},outputWidth{},outputHeight{};
+    bool nativeResolution{true};
     UINT64 motionInterval{},trialSealedInterval{};
     UINT trialAssumptions{};
     bool unjitteredEvaluationOnly{},viewportTrial{},viewportPhaseKnown{},viewportPreflight{};
@@ -259,8 +261,9 @@ struct Host {
         if(!match(f.frame,index)||!match(f.temporalFrame,index)||!match(f.cameraFrame,index)||
            !match(f.colorFrame,index)||!match(f.depthFrame,index)||!match(f.motionFrame,index)||
            !match(f.renderWidth,host.width)||!match(f.renderHeight,host.height)||
-           !match(f.outputWidth,host.width)||!match(f.outputHeight,host.height))return E_INVALIDARG;
-        f.nativeResolution=true;
+           !match(f.outputWidth,host.outputWidth)||!match(f.outputHeight,host.outputHeight)||
+           (!host.nativeResolution&&f.nativeResolution))return E_INVALIDARG;
+        f.nativeResolution=host.nativeResolution;
         // Do not set semantic verification or history flags: the external
         // admission/evidence callbacks still own those decisions.
         e->frameDeltaMs=delta;return S_OK;
@@ -285,6 +288,9 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
        flag(L"FC4_ENHANCED_DIAGNOSTICS")||!flag(L"FC4_ENHANCED_NATIVE_UPLOAD_MIRROR")||
        fc4native::checkGameBuild()!=fc4native::BuildCheck::verified)return E_INVALIDARG;
     const bool trial=cfg->archivedTrialAssumptions!=0;
+    const bool sr=cfg->renderWidth||cfg->renderHeight;
+    if(sr&&(!cfg->renderWidth||!cfg->renderHeight||trial||cfg->viewportTrial||cfg->unjitteredEvaluationOnly||
+       !cfg->evidence||!cfg->admit||!cfg->begin||!cfg->seal))return E_INVALIDARG;
     if((cfg->unjitteredEvaluationOnly!=FALSE&&cfg->unjitteredEvaluationOnly!=TRUE)||
        (cfg->viewportTrial!=FALSE&&cfg->viewportTrial!=TRUE)||
        (cfg->viewportTrial&&cfg->unjitteredEvaluationOnly)||
@@ -300,20 +306,23 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         ComPtr<IDXGISwapChain> chain;
         auto hr=FC4ReadSelectedPublicationChain(chain.GetAddressOf());if(hr!=S_OK)return hr;
         FC4TargetInfo extent{};
-        if(!FC4ReadBackBuffer(&extent)||extent.samples!=1||extent.format!=DXGI_FORMAT_B8G8R8A8_UNORM)return E_INVALIDARG;
+        if(!FC4ReadBackBuffer(&extent)||extent.samples!=1||extent.format!=DXGI_FORMAT_B8G8R8A8_UNORM||
+           (sr&&!compatibleRenderGeometry(cfg->renderWidth,cfg->renderHeight,extent.width,extent.height)))return E_INVALIDARG;
         ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
         if(FAILED(chain->GetDevice(IID_PPV_ARGS(d.GetAddressOf()))))return E_INVALIDARG;
         d->GetImmediateContext(c.GetAddressOf());if(!c)return E_INVALIDARG;
         {
             auto next=std::make_unique<Host>();next->owner=GetCurrentThreadId();next->frameBase=cfg->frameBase;
-            next->width=extent.width;next->height=extent.height;
+            next->width=sr?cfg->renderWidth:extent.width;next->height=sr?cfg->renderHeight:extent.height;
+            next->outputWidth=extent.width;next->outputHeight=extent.height;next->nativeResolution=!sr;
             next->trialAssumptions=cfg->archivedTrialAssumptions;
             next->unjitteredEvaluationOnly=cfg->unjitteredEvaluationOnly==TRUE;
             next->viewportTrial=cfg->viewportTrial==TRUE;
             next->user=cfg->user;next->admit=cfg->admit;next->begin=cfg->begin;next->seal=cfg->seal;next->evidence=cfg->evidence;
             if(!next->viewportTrial&&!next->unjitteredEvaluationOnly){hr=next->jitter.initialize(c.Get(),960);if(hr!=S_OK)return hr;}
             next->binding={&next->jitter,FC4ReadNativeUploadCandidate,next.get(),Host::policy,trial};
-            next->geometry={{next.get(),Host::apply},Host::beginFrame,Host::sealFrame,cfg->unjitteredEvaluationOnly,cfg->viewportTrial};
+            next->geometry={{next.get(),Host::apply},Host::beginFrame,Host::sealFrame,cfg->unjitteredEvaluationOnly,cfg->viewportTrial,
+                cfg->renderWidth,cfg->renderHeight};
             // Retain the owner before start: even partial SDK initialization
             // may require an explicit stop on this same graphics owner.
             host=next.release();hostRetained.store(true);
@@ -322,7 +331,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         if(trial)OutputDebugStringA("FC4 NGX PRIVATE TRIAL: unverified archived-route semantic hypotheses enabled; not release evidence");
         NgxNativeOptions opts{};opts.width=extent.width;opts.height=extent.height;opts.depthInverted=true;
         opts.privateTrialStatus=trial; // validated value; temporary owner is out of scope.
-        opts.motionJittered=false;opts.motionDilated=false;opts.mode=QualityMode::dlaa;
+        opts.motionJittered=false;opts.motionDilated=false;opts.mode=sr?QualityMode::quality:QualityMode::dlaa;
         note(27,"host_ngx_start_enter");
         hr=host->ngx.start(c.Get(),cfg->runtimeDirectory,cfg->dataDirectory,cfg->projectGuid,opts,true,true);
         note(28,"host_ngx_start_return",hr);

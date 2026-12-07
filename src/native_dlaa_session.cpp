@@ -1,4 +1,5 @@
 #include "native_dlaa_session.hpp"
+#include "render_geometry.hpp"
 #ifdef _WIN32
 #include <cmath>
 #include <cstring>
@@ -27,7 +28,8 @@ struct NativeDlaaSession::Binding {
     NativeDlaaProvider provider{};
     void* user{};
     DWORD owner{};
-    UINT frameBase{},width{},height{},lastIndex{};
+    UINT frameBase{},width{},height{},outputWidth{},outputHeight{},lastIndex{};
+    bool nativeResolution{};
     UINT64 last{},pending{},matrixInterval{},cameraInterval{},published{};
     std::array<float,16> matrixWords{};
     std::array<float,232> cameraWords{};
@@ -111,9 +113,10 @@ struct NativeDlaaSession::Binding {
                    !e.privateSceneWriterUnverified)||
                !resolveNativeSceneExposure(e.linearNonPreExposedScene,e.exposure,index,preExposure)||!e.safeBoundary||!e.hudSeparate||!e.resolutionSeparated||
                !e.routeVerified||!e.geometryVerified||!e.sameColorEncoding||!e.auxiliaryInputsVerified||
-               !e.frame.nativeResolution||e.frame.frame!=index||
+               e.frame.nativeResolution!=b->nativeResolution||e.frame.frame!=index||
                e.frame.renderWidth!=b->width||e.frame.renderHeight!=b->height||
-               e.frame.outputWidth!=b->width||e.frame.outputHeight!=b->height||
+               e.frame.outputWidth!=b->outputWidth||e.frame.outputHeight!=b->outputHeight||
+               (!b->nativeResolution&&(e.experimentalAssumptions||e.isolatedEvaluationOnly))||
                (!b->geometryFrame&&(e.convention.storage!=MatrixStorage::columnMajor||
                    e.convention.jitterUnits!=JitterUnits::verifiedRaster||
                    !e.frame.rasterProjectionVerified||!e.frame.jitterAppliedVerified)))return refuse(2,"compose_provider_contract");
@@ -271,7 +274,11 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
     UINT base,bool quiet,bool incomingMotion,NativeDlaaCombinedInstaller combinedInstall,
     NativeDlaaGeometryFrame geometryFrame,const FC4NativeCombinedGeometry* geometry,const DuniaProjectionWitness* projectionWitness) noexcept {
     if(binding_||!quiet||!c||!chain||(!install&&!combinedInstall)||!vertex||!provider||base==UINT(-1)||base<highWater_||
-       c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!session.nativeResolutionMode())return E_INVALIDARG;
+       c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return E_INVALIDARG;
+    const bool native=session.nativeResolutionMode();
+    const bool explicitSr=geometry&&(geometry->renderWidth||geometry->renderHeight);
+    if(native==explicitSr||(!native&&(!combinedInstall||!geometryFrame||!incomingMotion||
+        geometry->viewportTrial||geometry->unjitteredEvaluationOnly)))return E_INVALIDARG;
     try{
         sl::DLSSOptimalSettings settings{};
         ComPtr<ID3D11Device> d,chainDevice;c->GetDevice(d.GetAddressOf());
@@ -279,10 +286,13 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
         if(!d||FAILED(chain->GetDevice(IID_PPV_ARGS(chainDevice.GetAddressOf())))||!same(d.Get(),chainDevice.Get())||
            !session.preparedSettings(settings)||FAILED(chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()))))return E_INVALIDARG;
         D3D11_TEXTURE2D_DESC desc{};back->GetDesc(&desc);back.Reset();
-        if(desc.Width!=settings.optimalRenderWidth||desc.Height!=settings.optimalRenderHeight||
+        if(!compatibleModeGeometry(settings.optimalRenderWidth,settings.optimalRenderHeight,desc.Width,desc.Height,native)||
+           (!native&&(geometry->renderWidth!=settings.optimalRenderWidth||geometry->renderHeight!=settings.optimalRenderHeight))||
            desc.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||desc.SampleDesc.Count!=1||desc.SampleDesc.Quality)return E_INVALIDARG;
         auto next=std::make_unique<Binding>();next->session=&session;next->owner=GetCurrentThreadId();
-        next->width=desc.Width;next->height=desc.Height;next->frameBase=base;next->chain=chain;
+        next->width=settings.optimalRenderWidth;next->height=settings.optimalRenderHeight;
+        next->outputWidth=desc.Width;next->outputHeight=desc.Height;next->nativeResolution=native;
+        next->frameBase=base;next->chain=chain;
         next->provider=provider;next->user=user;next->install=install;next->vertex=vertex;next->incomingMotion=incomingMotion;
         next->combinedInstall=combinedInstall;next->geometryFrame=geometryFrame;next->projectionWitness=projectionWitness;
         next->unjitteredEvaluationOnly=geometry&&geometry->unjitteredEvaluationOnly==TRUE;
@@ -290,7 +300,7 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
         auto hr=next->executor.initialize(c,d.Get());if(hr!=S_OK)return hr;
         // Allocate all reconstruction inputs and compile the camera-motion
         // program before installing callbacks or admitting geometry.
-        hr=next->executor.prepareNativeInputStorage(desc.Width,desc.Height,incomingMotion);if(hr!=S_OK)return hr;
+        hr=next->executor.prepareNativeInputStorage(next->width,next->height,incomingMotion);if(hr!=S_OK)return hr;
         hr=createDlssOutput(d.Get(),desc.Width,desc.Height,next->output.GetAddressOf());if(hr!=S_OK)return hr;
         hr=d->CreateShaderResourceView(next->output.Get(),nullptr,next->reconstructed.GetAddressOf());if(FAILED(hr))return hr;
         next->callbacks={next.get(),Binding::capture,Binding::compose,Binding::cancel};

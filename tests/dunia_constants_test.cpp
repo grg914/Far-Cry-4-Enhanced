@@ -256,6 +256,29 @@ int main(){
     assert(!completeDuniaReconstructedMotionContract(invalidContract,automatic,true,true)&&!invalidContract.motionYDown);
     invalidContract=missingMotion;invalidContract.motionInvalidValue=0.f;
     assert(!completeDuniaReconstructedMotionContract(invalidContract,automatic,true,true));
+    // Same actual 64x36 camera and temporal input, independent 96x54
+    // reconstruction extent. Jitter and normalized motion remain in the
+    // render-space convention. No fabricated render-size camera fields.
+    {
+        auto srEvidence=missingMotion;srEvidence.nativeResolution=false;
+        srEvidence.outputWidth=96;srEvidence.outputHeight=54;
+        CameraTransforms srCamera{};auto srRaw=liveRaw;
+        assert(deriveDuniaNativeCamera(cameraWords,srCamera,srEvidence,srRaw));
+        DuniaConvention srConvention{};
+        assert(confirmDuniaNativeConvention(srRaw,srCamera,srEvidence,srConvention));
+        assert(completeDuniaReconstructedMotionContract(srEvidence,srConvention,true,true));
+        assert(assembleDuniaFrameConstants(srRaw,srConvention,srCamera,srEvidence,out)==A::ready);
+        assert(out.mvecScale.x==1&&out.mvecScale.y==1&&std::abs(out.jitterOffset.x+.375f)<1e-6f);
+        auto incompatible=srEvidence;incompatible.nativeResolution=true;
+        assert(!deriveDuniaNativeCamera(cameraWords,srCamera,incompatible,srRaw));
+        assert(!confirmDuniaNativeConvention(srRaw,srCamera,incompatible,srConvention));
+        assert(!completeDuniaReconstructedMotionContract(incompatible,srConvention,true,true));
+        incompatible=srEvidence;incompatible.renderWidth=96;incompatible.renderHeight=54;
+        assert(!deriveDuniaNativeCamera(cameraWords,srCamera,incompatible,srRaw));
+        incompatible=srEvidence;incompatible.outputHeight=80;
+        assert(!confirmDuniaNativeConvention(srRaw,srCamera,incompatible,srConvention));
+        assert(!completeDuniaReconstructedMotionContract(incompatible,srConvention,true,true));
+    }
     // Previous focal scales may differ during aiming. Previous pose is
     // still translated, and the independent motion matrix must agree.
     auto priorProjection=rh;priorProjection[0].x*=1.25f;priorProjection[1].y*=1.25f;
