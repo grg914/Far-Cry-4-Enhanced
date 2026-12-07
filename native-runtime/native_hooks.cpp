@@ -657,6 +657,10 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
     FC4NativeSceneWriter writer{};
     writer.interval=geometryInterval;writer.ordinal=commandOrdinal;writer.vertices=count;writer.instances=instances;writer.depthBound=depth?TRUE:FALSE;
+    if(geometryFrame.observeSealedDepthWrite(c,depth.Get())){
+        ComPtr<ID3D11Resource> resource;depth->GetResource(resource.GetAddressOf());
+        liveDlaaRoute.opaqueLiveWrite(resource.Get());
+    }
     // OM UAVs can overwrite temporal inputs even when no DSV or ordinary
     // RTV is bound. Visit them in the existing ledger scan before the draw.
     const bool outputUav=sceneWriters.recordOutputUavs(c,device->GetFeatureLevel(),geometryWidth,geometryHeight,
@@ -1280,7 +1284,8 @@ void STDMETHODCALLTYPE hookClearRtv(ID3D11DeviceContext* c,ID3D11RenderTargetVie
 }
 void STDMETHODCALLTYPE hookClearDsv(ID3D11DeviceContext* c,ID3D11DepthStencilView* v,UINT flags,FLOAT depth,UINT8 stencil) noexcept {
     checkNativeWriteOwner(c);
-    if((flags&D3D11_CLEAR_DEPTH)&&v&&uploadOwner(c)&&sceneWriterActive()){
+    if(v&&uploadOwner(c)&&sceneWriterActive()&&
+       ((flags&D3D11_CLEAR_DEPTH)||((flags&D3D11_CLEAR_STENCIL)&&geometryFrame.ready()&&!geometryFrame.viewportClosed()))){
         ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());
         if(r){geometryFrame.opaqueDepthWrite(r.Get());liveDlaaRoute.opaqueLiveWrite(r.Get());}
     }

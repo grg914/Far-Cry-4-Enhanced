@@ -207,6 +207,21 @@ inline bool boundRasterTestsRejectAll(ID3D11DeviceContext* c,ID3D11DepthStencilV
     D3D11_DEPTH_STENCIL_DESC ds{};state->GetDesc(&ds);
     return rasterTestsRejectAll(ds,stencil);
 }
+// Depth/stencil side effects are independent of PS color output. Only
+// reachable operations on writable, actually present components count.
+inline bool rasterDepthStencilMayWrite(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) noexcept {
+    if(!c||!view)return false;
+    D3D11_DEPTH_STENCIL_VIEW_DESC dv{};view->GetDesc(&dv);
+    const bool stencil=dv.Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT||dv.Format==DXGI_FORMAT_D24_UNORM_S8_UINT;
+    if(!stencil&&dv.Format!=DXGI_FORMAT_D32_FLOAT&&dv.Format!=DXGI_FORMAT_D16_UNORM)return true;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> state;c->OMGetDepthStencilState(state.GetAddressOf(),nullptr);
+    D3D11_DEPTH_STENCIL_DESC ds{};
+    ds.DepthEnable=TRUE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;ds.DepthFunc=D3D11_COMPARISON_LESS;
+    if(state)state->GetDesc(&ds);
+    const bool depthWrite=ds.DepthEnable&&ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO&&
+        !(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH)&&!rasterTestsRejectAll(ds,stencil);
+    return depthWrite||(stencil&&stencilMayWrite(ds,dv.Flags));
+}
 inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,
     std::string_view sha) noexcept {
     using Microsoft::WRL::ComPtr;
@@ -973,6 +988,15 @@ public:
     // Initial clears and unrelated depth surfaces remain native.
     void opaqueDepthWrite(ID3D11Resource* r) noexcept {
         if(!rejected_&&matchesDepth(r))reject();
+    }
+    // Before native composition, a writable alias of sealed main depth
+    // is a late temporal writer even if no geometry classifier admitted it.
+    // Ordinary pre-seal geometry and post-compose native draws are unchanged.
+    bool observeSealedDepthWrite(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) noexcept {
+        if(!ready()||viewportClosed_||!view)return false;
+        Microsoft::WRL::ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+        if(!matchesDepth(resource.Get())||!rasterDepthStencilMayWrite(c,view))return false;
+        reject();return true;
     }
     // Only a positively validated native conversion candidate may consume
     // the seal. Absent and auxiliary candidates leave the frame untouched.

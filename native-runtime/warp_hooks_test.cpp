@@ -502,6 +502,39 @@ int main(){
     if(FAILED(device->CreateDepthStencilState(&noWrite,stencilState.GetAddressOf())))return 77;
     ctx->OMSetDepthStencilState(stencilState.Get(),0);
     if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 78;
+    // A sealed main-depth alias is not allowed to write even with null
+    // PS. Before seal, after composition and read-only/auxiliary views
+    // must not be rejected by this additional late-write guard.
+    {
+        fc4native::NativeGeometryFrame sealed;
+        auto prepare=[&]() noexcept {
+            sealed.reset();
+            if(!sealed.begin(combined,7,128,72)||!sealed.admit(stencilView.Get()))return false;
+            sealed.submitted(true,true);sealed.submitted(true,true);
+            return true;
+        };
+        ctx->OMSetDepthStencilState(writeState.Get(),0);
+        if(!prepare()||sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||
+           !sealed.seal(combined,7,stencilTex.Get()))return 262;
+        ctx->OMSetDepthStencilState(readState.Get(),0);
+        if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready())return 263;
+        ctx->OMSetDepthStencilState(writeState.Get(),0);
+        if(sealed.observeSealedDepthWrite(ctx.Get(),otherView.Get())||!sealed.ready())return 264;
+        D3D11_DEPTH_STENCIL_VIEW_DESC readOnlyDesc{};stencilView->GetDesc(&readOnlyDesc);
+        readOnlyDesc.Flags=D3D11_DSV_READ_ONLY_DEPTH|D3D11_DSV_READ_ONLY_STENCIL;
+        ComPtr<ID3D11DepthStencilView> readOnlyView;
+        if(FAILED(device->CreateDepthStencilView(stencilTex.Get(),&readOnlyDesc,readOnlyView.GetAddressOf()))||
+           sealed.observeSealedDepthWrite(ctx.Get(),readOnlyView.Get())||!sealed.ready())return 265;
+        if(!sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected())return 266;
+        if(!prepare()||!sealed.seal(combined,7,stencilTex.Get()))return 267;
+        ctx->OMSetDepthStencilState(backWriteState.Get(),0);
+        if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready())return 268;
+        ctx->OMSetDepthStencilState(reachableBackState.Get(),0);
+        if(!sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected())return 269;
+        if(!prepare()||!sealed.seal(combined,7,stencilTex.Get()))return 270;
+        sealed.closeViewport();ctx->OMSetDepthStencilState(nullptr,0);
+        if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready())return 271;
+    }
     ctx->OMSetDepthStencilState(readState.Get(),0);
     ID3D11RenderTargetView* pair[]{colorView.Get(),motionView.Get()};
     ctx->OMSetRenderTargets(2,pair,stencilView.Get());
