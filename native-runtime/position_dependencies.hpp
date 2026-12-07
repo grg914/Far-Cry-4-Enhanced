@@ -228,8 +228,11 @@ inline bool immediateRows(S line,S& remaining,unsigned& rows) noexcept {
 // SM5 read-only resource instructions observed in animated vegetation.
 // Resource operands have their own static register namespace. Reject
 // dynamic resource selectors, undeclared bindings and unrecognized shapes.
-enum class ReadResourceKind : unsigned {none,raw,structured,texture3d};
+enum class ReadResourceKind : unsigned {none,raw,structured,texture3d,texture2d};
 struct ReadResource {ReadResourceKind kind{};unsigned stride{};};
+inline unsigned sampledCoordinates(ReadResourceKind kind) noexcept {
+    return kind==ReadResourceKind::texture2d?2u:kind==ReadResourceKind::texture3d?3u:0u;
+}
 inline bool resourceRegister(S s,char kind,unsigned limit,unsigned& slot,bool swizzle) noexcept {
     s=trim(s);
     if(s.empty()||s.front()!=kind)return false;
@@ -257,6 +260,9 @@ inline bool resourceInstruction(S line,ReadResource& resource,S& args) noexcept 
            resource.stride%4||!consume(line,")")||!consume(line,mixed))return false;
     }else if(consume(line,"sample_l_indexable(texture3d)")){
         resource.kind=ReadResourceKind::texture3d;
+        if(!consume(line,floats))return false;
+    }else if(consume(line,"sample_l_indexable(texture2d)")){
+        resource.kind=ReadResourceKind::texture2d;
         if(!consume(line,floats))return false;
     }else return false;
     if(line.empty()||(line.front()!=' '&&line.front()!='\t'))return false;
@@ -286,7 +292,8 @@ inline bool componentwiseOpcode(S op) noexcept {
         op=="ieq"||op=="ine"||op=="ilt"||op=="ige"||op=="ult"||op=="uge"||
         op=="imin"||op=="imax"||op=="umin"||op=="umax"||op=="ineg"||
         op=="ftoi"||op=="ftou"||op=="itof"||op=="utof"||
-        op=="div"||op=="sqrt"||op=="frc"||op=="round_ne"||op=="round_ni";
+        op=="div"||op=="sqrt"||op=="frc"||op=="round_ne"||op=="round_ni"||
+        op=="rcp"||op=="rsq"||op=="exp"||op=="log"||op=="round_pi"||op=="round_z";
 }
 inline unsigned arity(S op) noexcept {
     op=baseOpcode(op);
@@ -505,7 +512,8 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                 usedIndexable+=rows;
                 continue;
             }
-            if(op=="dcl_resource_raw"||op=="dcl_resource_structured"||op=="dcl_resource_texture3d"){
+            if(op=="dcl_resource_raw"||op=="dcl_resource_structured"||
+               op=="dcl_resource_texture3d"||op=="dcl_resource_texture2d"){
                 if(!sm5)return fail(PositionFailure::declaration);
                 ReadResource r{};
                 unsigned slot=0;
@@ -521,7 +529,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
                     if(!number(stride,r.stride,2048)||!r.stride||r.stride%4||!stride.empty())
                         return fail(PositionFailure::declaration);
                 }else{
-                    r.kind=ReadResourceKind::texture3d;
+                    r.kind=op=="dcl_resource_texture2d"?ReadResourceKind::texture2d:ReadResourceKind::texture3d;
                     auto decl=args;
                     if(!consume(decl,"(float,float,float,float)")||
                        !resourceRegister(decl,'t',127,slot,false))return fail(PositionFailure::declaration);
@@ -695,7 +703,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             if(!resourceRegister(operands[resourceOperand],'t',127,slot,true)||
                resources[slot].kind!=read.kind||resources[slot].stride!=read.stride)
                 return fail(PositionFailure::operand);
-            if(read.kind==ReadResourceKind::texture3d){
+            if(sampledCoordinates(read.kind)){
                 samplerOperand=3;
                 if(!resourceRegister(operands[samplerOperand],'s',15,slot,false)||!samplers[slot])
                     return fail(PositionFailure::operand);
@@ -799,11 +807,13 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
             // Read-only resources add no direct cb0 row, but every loaded
             // lane depends on the address (or texture coordinates and LOD).
             // Scalar byte/index/LOD operands are conservatively unioned;
-            // texture3D uses the first three post-swizzle components.
+            // Texture2D/3D use two/three post-swizzle coordinates;
+            // the remaining coordinate lanes cannot affect the sample.
             unsigned required=src.mask;
-            if(resourceRead&&read.kind==ReadResourceKind::texture3d&&i==sourceBegin&&src.components==4){
+            const unsigned coords=sampledCoordinates(read.kind);
+            if(resourceRead&&coords&&i==sourceBegin&&src.components==4){
                 required=0;
-                for(unsigned k=0;k<3;++k)required|=1u<<src.swizzle[k];
+                for(unsigned k=0;k<coords;++k)required|=1u<<src.swizzle[k];
             }
             if(exactLanes){
                 required=0;

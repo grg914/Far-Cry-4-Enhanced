@@ -72,6 +72,22 @@ void main(triangle In input[3],inout TriangleStream<Out> output) {
     // Real reflected FC4-shaped camera in a geometry stage; the same
     // bytes cannot be registered as a vertex-stage camera.
     const auto cameraEnd=source.find("};");
+    // Compile actual texture-driven vertex displacement with explicit LOD.
+    // This exercises Microsoft's emitted DXBC rather than only text fixtures.
+    const auto textureCamera=source.substr(0,cameraEnd+2)+R"(
+Texture2D<float4> displacement:register(t0);
+SamplerState linearSampler:register(s0);
+float4 main(float2 uv:TEXCOORD0):SV_Position {
+    float3 p=displacement.SampleLevel(linearSampler,uv,0).xyz;
+    return mul(float4(p,1),_ViewRotProjectionMatrix);
+}
+)";
+    ComPtr<ID3DBlob> textureCode;
+    if(FAILED(compile(textureCamera,textureCode)))return 390;
+    CameraLayout textureLayout{};
+    if(!reflectCameraProjection(textureCode->GetBufferPointer(),textureCode->GetBufferSize(),textureLayout)||
+       !textureLayout.positionDependencies.available||
+       textureLayout.positionDependencies.cb0Rows!=rotRows)return 391;
     const auto gsBody=gsSource.find("struct In");
     if(cameraEnd==std::string::npos||gsBody==std::string::npos)return 178;
     std::string gsCamera=source.substr(0,cameraEnd+2)+"\n"+gsSource.substr(gsBody);

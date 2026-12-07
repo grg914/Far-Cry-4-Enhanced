@@ -558,6 +558,29 @@ int selfTest(){
     if(analyzePositionDependencies(reads+"dcl_resource_raw t0\nret\n",0).failure!=PositionFailure::declaration||
        analyzePositionDependencies("vs_4_0\ndcl_resource_raw t0\nret\n",0).failure!=PositionFailure::declaration||
        analyzePositionDependencies(reads+raw+"o0.xyzw, v0.x, t0[r0.x].xyzw\nret\n",0).failure!=PositionFailure::operand)return 104;
+    // 2D explicit-LOD samples keep UV and LOD dependencies, but never
+    // require unused coordinate lanes or allow mismatched resource shapes.
+    const std::string reads2=reads+"dcl_resource_texture2d (float,float,float,float) t3\n";
+    const std::string tex2="sample_l_indexable(texture2d)(float,float,float,float) ";
+    auto uv=analyzePositionDependencies(reads2+
+        "mov r0.xy, cb0[8].xy\n"+tex2+"r1.xyzw, r0.xyzw, t3.xyzw, s0, cb0[6].x\n"+
+        "add o0.xyzw, r1.xyzw, cb0[44].xyzw\nret\n",0);
+    if(!uv.available||uv.cb0Rows!=((1ull<<6)|(1ull<<8)|(1ull<<44)))return 108;
+    uv=analyzePositionDependencies(reads2+
+        "mov r0.xyzw, cb0[53].xyzw\nmov r0.xy, cb0[8].xy\n"+
+        tex2+"r1.xyzw, r0.xyzw, t3.xyzw, s0, l(0)\n"+
+        "mov o0.xyzw, cb0[44].xyzw\nmov o1.xyzw, r1.xyzw\nret\n",0);
+    if(!uv.available||uv.cb0Rows!=(1ull<<44)||uv.otherOutputRows!=(1ull<<8))return 109;
+    if(analyzePositionDependencies(reads2+tex2+"o0.xyzw, v0.xyxx, t2.xyzw, s0, l(0)\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(reads2+tex2+"o0.xyzw, v0.xyxx, t3.xyzw, s1, l(0)\nret\n",0).failure!=PositionFailure::operand||
+       analyzePositionDependencies(reads2+"mov r0.x, v0.x\n"+tex2+"o0.xyzw, r0.xyzw, t3.xyzw, s0, l(0)\nret\n",0).failure!=PositionFailure::uninitialized||
+       analyzePositionDependencies(reads2+tex+"o0.xyzw, v0.xyzx, t3.xyzw, s0, l(0)\nret\n",0).failure!=PositionFailure::operand)return 110;
+    for(auto op:{"rcp","rsq","exp","log","round_pi","round_z"}){
+        auto unary=analyzePositionDependencies(prefix+
+            "mov r0.xyzw, cb0[53].xyzw\nmov r0.x, cb0[44].x\n"+op+
+            " r1.xyzw, r0.xyzw\nmov o0.xyzw, r1.xxxx\nmov o1.xyzw, r1.yyyy\nret\n",0);
+        if(!unary.available||unary.cb0Rows!=(1ull<<44)||unary.otherOutputRows!=(1ull<<53))return 111;
+    }
     // GS analysis is explicit, samples every emitted vertex, and keeps
     // the intersection separate from the union of dependencies.
     const std::string gs="gs_5_0\n"
