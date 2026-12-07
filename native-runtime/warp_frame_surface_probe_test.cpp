@@ -922,6 +922,37 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         qr.Reset();qb.Reset();q.Reset();DestroyWindow(qw);
     }
     {
+        // Rounded Quality extents are observed, never guessed. A different
+        // rounded extent between two frames must restart the selection streak.
+        HWND qw=CreateWindowExW(0,L"STATIC",L"FC4 rounded Quality",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,193,109,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(!qw)return 552;
+        auto qdesc=desc;qdesc.OutputWindow=qw;qdesc.BufferDesc.Width=193;qdesc.BufferDesc.Height=109;
+        ComPtr<IDXGISwapChain> q;ComPtr<ID3D11Texture2D> qb;ComPtr<ID3D11RenderTargetView> qr;
+        if(FAILED(factory->CreateSwapChain(d.Get(),&qdesc,q.GetAddressOf()))||
+           FAILED(q->GetBuffer(0,IID_PPV_ARGS(qb.GetAddressOf())))||
+           FAILED(d->CreateRenderTargetView(qb.Get(),nullptr,qr.GetAddressOf())))return 553;
+        Tex r0,l0,r1,l1;
+        if(!make(d.Get(),r0,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,srv|rt,4,0,129,73)||
+           !make(d.Get(),l0,DXGI_FORMAT_R8_UNORM,DXGI_FORMAT_R8_UNORM,rt,1,0,129,73)||
+           !make(d.Get(),r1,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM,srv|rt,4,0,128,73)||
+           !make(d.Get(),l1,DXGI_FORMAT_R8_UNORM,DXGI_FORMAT_R8_UNORM,rt,1,0,128,73))return 554;
+        fc4native::LatePublicationSelection select;
+        if(!select.configureQualityDiscovery()||select.present(q.Get(),true))return 555;
+        auto pair=[&](UINT64 ordinal,Tex& color,Tex& luminance,UINT w){
+            if(!select.camera(w,73))return false;
+            c->ClearState();ID3D11RenderTargetView* mrt[]{color.rtv.Get(),luminance.rtv.Get()};
+            c->OMSetRenderTargets(2,mrt,nullptr);select.draw(c.Get(),ordinal,true,false);
+            c->ClearState();auto* input=color.srv.Get();auto* dest=qr.Get();
+            c->PSSetShaderResources(0,1,&input);c->OMSetRenderTargets(1,&dest,nullptr);
+            select.draw(c.Get(),ordinal+1,false,true);c->ClearState();return true;
+        };
+        if(!pair(120,r0,l0,129)||select.present(q.Get(),true))return 556;
+        if(!pair(122,r1,l1,128)||select.present(q.Get(),true))return 557;
+        if(!pair(124,r0,l0,129)||select.present(q.Get(),true))return 558;
+        if(!pair(126,r0,l0,129)||select.present(q.Get(),true)!=q.Get())return 559;
+        qr.Reset();qb.Reset();q.Reset();DestroyWindow(qw);
+    }
+    {
         // Private selection requires same-interval, pre-compose camera
         // corroboration in addition to the exact publication pair.
         fc4native::LatePublicationSelection select;

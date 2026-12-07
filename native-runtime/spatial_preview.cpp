@@ -1,4 +1,5 @@
 #include "spatial_preview.hpp"
+#include "../src/render_geometry.hpp"
 #include <d3dcompiler.h>
 using Microsoft::WRL::ComPtr;
 namespace fc4native {
@@ -59,11 +60,15 @@ HRESULT SpatialPreview::initialize(ID3D11Device* d) noexcept {
     failed_=false;return S_OK;
 }
 bool SpatialPreview::observeProducer(ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
+    return observeProducerImpl(c,chain,ordinal,false);
+}
+bool SpatialPreview::observeProducerImpl(ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal,bool privateQuality) noexcept {
     bump(0);source_.Reset();privateSource_.Reset();producerOrdinal_=0;
     if(used_||!c||!chain||!ordinal||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!unpredicated(c))return false;
     ComPtr<ID3D11RenderTargetView> rt;c->OMGetRenderTargets(1,rt.GetAddressOf(),nullptr);
     D3D11_TEXTURE2D_DESC a{},b{};ComPtr<IUnknown> source,back;
-    if(!target(rt.Get(),a,source)||!backbuffer(chain,b,back)||source.Get()==back.Get()||!geometry(a,b)){bump(2);return false;}
+    if(!target(rt.Get(),a,source)||!backbuffer(chain,b,back)||source.Get()==back.Get()||
+       !(privateQuality?fc4::qualityRenderGeometry(a.Width,a.Height,b.Width,b.Height):geometry(a,b))){bump(2);return false;}
     // Ensure the source isn't a different chain's backbuffer.
     ComPtr<IDXGIResource> dxgi;DXGI_USAGE usage=0;
     if(FAILED(source.As(&dxgi))||FAILED(dxgi->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER)){bump(2);return false;}
@@ -73,7 +78,7 @@ bool SpatialPreview::observePrivateProducer(ID3D11DeviceContext* c,IDXGISwapChai
     ID3D11ShaderResourceView* privateColor,bool publicationVerified) noexcept {
     // Consume any prior candidate even when the new explicit contract fails.
     source_.Reset();privateSource_.Reset();producerOrdinal_=0;
-    if(!publicationVerified||!privateColor||!observeProducer(c,chain,ordinal))return false;
+    if(!publicationVerified||!privateColor||!observeProducerImpl(c,chain,ordinal,true))return false;
     auto rejectPrivate=[&]() noexcept {source_.Reset();producerOrdinal_=0;return false;};
     D3D11_SHADER_RESOURCE_VIEW_DESC sv{};privateColor->GetDesc(&sv);
     if(sv.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||sv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||
@@ -135,7 +140,8 @@ HRESULT SpatialPreview::replace(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwap
     ComPtr<ID3D11Resource> resource;srv->GetResource(resource.GetAddressOf());
     D3D11_TEXTURE2D_DESC a{},b{},actual{};ComPtr<IUnknown> in,out,back;
     if(!describe(resource.Get(),a,in)||!target(targets[0].Get(),b,out)||!backbuffer(chain,actual,back)||
-       in.Get()!=sourceIdentity.Get()||out.Get()!=back.Get()||in.Get()==out.Get()||!geometry(a,b))return reject(9);
+       in.Get()!=sourceIdentity.Get()||out.Get()!=back.Get()||in.Get()==out.Get()||
+       !(privateSource?fc4::qualityRenderGeometry(a.Width,a.Height,b.Width,b.Height):geometry(a,b)))return reject(9);
     if(privateSource){
         // Recheck the actual output-sized private source on the consumer.
         // The native t0 identity/adjacency join above remains mandatory.

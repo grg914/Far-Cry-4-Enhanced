@@ -196,17 +196,18 @@ public:
 // Only chain references retained, never a backbuffer beyond a draw check.
 class LatePublicationSelection {
     using Chain=Microsoft::WRL::ComPtr<IDXGISwapChain>;
-    struct Candidate {Chain chain;NativePublicationGate gate;bool cameraMatched{};UINT renderWidth{},renderHeight{};};
+    struct Candidate {Chain chain;NativePublicationGate gate;bool cameraMatched{};UINT renderWidth{},renderHeight{},outputWidth{},outputHeight{};};
     struct Extent {UINT width{},height{};};
     std::array<Extent,4> cameraExtents_{};
     bool cameraOverflow_{};
     std::array<Candidate,8> candidates_{};
     Chain prior_,selected_;
+    UINT priorRenderWidth_{},priorRenderHeight_{},priorOutputWidth_{},priorOutputHeight_{};
     UINT count_{},streak_{},inspections_{};
     bool ambiguous_{},blocked_{},qualityDiscovery_{};
 public:
-    // Separate read-only startup discovery contract. Only the exact 2:3
-    // route supported by the private blit is considered, never a resize.
+    // Separate read-only startup discovery contract. Observe real MRT
+    // dimensions near 2:3; never choose or resize the game allocation.
     bool configureQualityDiscovery() noexcept {
         if(count_||selected_||blocked_||qualityDiscovery_)return false;
         qualityDiscovery_=true;return true;
@@ -233,9 +234,25 @@ public:
         unsigned matches=0;
         for(UINT i=0;i<count_;++i){
             auto& entry=candidates_[i];
-            if(!entry.gate.inspect()){ambiguous_=true;continue;}
             Microsoft::WRL::ComPtr<ID3D11Texture2D> back;
             if(FAILED(entry.chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf()))))continue;
+            if(qualityDiscovery_&&!entry.renderWidth){
+                if(!compose)continue;
+                // Obtain a candidate only from the actual bound native
+                // color resource, then require the gate's full MRT proof.
+                Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rt;
+                Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+                Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+                c->OMGetRenderTargets(1,rt.GetAddressOf(),nullptr);
+                if(!rt)continue;rt->GetResource(resource.GetAddressOf());
+                if(!resource||FAILED(resource.As(&texture)))continue;
+                D3D11_TEXTURE2D_DESC rd{},od{};texture->GetDesc(&rd);back->GetDesc(&od);
+                if(!fc4::qualityRenderGeometry(rd.Width,rd.Height,od.Width,od.Height)||
+                   !entry.gate.configureSubresolution(rd.Width,rd.Height,od.Width,od.Height))continue;
+                entry.renderWidth=rd.Width;entry.renderHeight=rd.Height;
+                entry.outputWidth=od.Width;entry.outputHeight=od.Height;
+            }
+            if(!entry.gate.inspect()){ambiguous_=true;continue;}
             if(compose){
                 entry.cameraMatched=false;
                 D3D11_TEXTURE2D_DESC d{};back->GetDesc(&d);
@@ -262,12 +279,23 @@ public:
         cameraExtents_={};cameraOverflow_=false;
         ambiguous_=false;inspections_=0;
         if(matched){
-            if(prior_.Get()==chain)++streak_;else {prior_=chain;streak_=1;}
+            const bool sameGeometry=!qualityDiscovery_||
+                (candidate->renderWidth==priorRenderWidth_&&candidate->renderHeight==priorRenderHeight_&&
+                 candidate->outputWidth==priorOutputWidth_&&candidate->outputHeight==priorOutputHeight_);
+            if(prior_.Get()==chain&&sameGeometry)++streak_;else {prior_=chain;streak_=1;}
+            priorRenderWidth_=candidate->renderWidth;priorRenderHeight_=candidate->renderHeight;
+            priorOutputWidth_=candidate->outputWidth;priorOutputHeight_=candidate->outputHeight;
             if(streak_>=2){
                 selected_=chain;prior_.Reset();
                 candidates_={};count_=0;return selected_.Get();
             }
         }else{prior_.Reset();streak_=0;}
+        // During read-only discovery, new intervals may observe different
+        // rounding. Require two matching extents, not just chain identity.
+        if(qualityDiscovery_)for(UINT i=0;i<count_;++i){
+            auto& entry=candidates_[i];entry.gate={};
+            entry.renderWidth=entry.renderHeight=entry.outputWidth=entry.outputHeight=0;
+        }
         if(ordinarySuccess&&chain&&!candidate){
             if(count_==candidates_.size()){blocked_=true;candidates_={};count_=0;return nullptr;}
             Candidate next;next.chain=chain;
@@ -276,11 +304,8 @@ public:
                 D3D11_TEXTURE2D_DESC d{};
                 if(FAILED(chain->GetBuffer(0,IID_PPV_ARGS(back.GetAddressOf())))||!back)return nullptr;
                 back->GetDesc(&d);
-                if(d.Width>16384||d.Height>16384||d.Width%3||d.Height%3||
+                if(d.Width>16384||d.Height>16384||d.Width<96||d.Height<96||
                    d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||d.SampleDesc.Count!=1||d.SampleDesc.Quality)return nullptr;
-                next.renderWidth=d.Width/3*2;next.renderHeight=d.Height/3*2;
-                if(next.renderWidth<64||next.renderHeight<64||
-                   !next.gate.configureSubresolution(next.renderWidth,next.renderHeight,d.Width,d.Height))return nullptr;
             }
             candidates_[count_++]=std::move(next);
         }

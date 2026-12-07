@@ -2810,7 +2810,7 @@ static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCal
     if(!renderWidth&&!renderHeight){renderWidth=extent.width;renderHeight=extent.height;}
     fc4native::NativePublicationGate gate;
     if(privateComposition&&(!gate.configureSubresolution(renderWidth,renderHeight,extent.width,extent.height)||
-       UINT64(renderWidth)*3!=UINT64(extent.width)*2||UINT64(renderHeight)*3!=UINT64(extent.height)*2))return E_INVALIDARG;
+       !fc4::qualityRenderGeometry(renderWidth,renderHeight,extent.width,extent.height)))return E_INVALIDARG;
     const auto hr=liveDlaaRoute.armLive(context.Get(),renderWidth,renderHeight,*callbacks,matrix,camera,incomingMotion,cpuCamera?FC4ReadNativeUploadCandidate:nullptr,cpuCamera?readMotionUpload:nullptr,temporalCameraSelection,extent.width,extent.height,privateComposition);
     if(hr!=S_OK)return hr;
     livePublication=std::move(gate);privateSrPublisher={};privateSrAwaiting=privateSrBlitSubmitted=false;

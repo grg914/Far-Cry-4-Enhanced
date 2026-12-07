@@ -23,6 +23,7 @@ class SpatialPreview {
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
     Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster_;
     HRESULT initialize(ID3D11Device*) noexcept;
+    bool observeProducerImpl(ID3D11DeviceContext*,IDXGISwapChain*,UINT64,bool privateQuality) noexcept;
 public:
     static constexpr std::string_view producer="130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5";
     static constexpr std::string_view blit="1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d";

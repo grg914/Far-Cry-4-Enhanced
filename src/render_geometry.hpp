@@ -11,6 +11,14 @@ constexpr bool compatibleRenderGeometry(uint32_t w,uint32_t h,uint32_t ow,uint32
     const auto difference=a>b?a-b:b-a;
     return difference<=b/100;
 }
+// Discovery tolerance only: one pixel of integer rounding per axis
+// around the nominal 2/3 Quality scale. This is NOT an SDK optimal
+// setting; the live session must still match the actual SDK extent exactly.
+constexpr bool qualityRenderGeometry(uint32_t w,uint32_t h,uint32_t ow,uint32_t oh) noexcept {
+    if(w<64||h<64||ow>16384||oh>16384||!compatibleRenderGeometry(w,h,ow,oh))return false;
+    const auto x=uint64_t(w)*3,y=uint64_t(h)*3,ox=uint64_t(ow)*2,oy=uint64_t(oh)*2;
+    return (x>ox?x-ox:ox-x)<=3&&(y>oy?y-oy:oy-y)<=3;
+}
 // Native-resolution DLAA is explicit; the original SR predicate stays strict.
 constexpr bool compatibleModeGeometry(uint32_t w,uint32_t h,uint32_t ow,uint32_t oh,bool dlaa) noexcept {
     return dlaa ? (w&&h&&w==ow&&h==oh) : compatibleRenderGeometry(w,h,ow,oh);
