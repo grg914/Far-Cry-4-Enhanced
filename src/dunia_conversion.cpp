@@ -2,6 +2,7 @@
 #include <cmath>
 #include <algorithm>
 #include "render_geometry.hpp"
+#include "../native-runtime/fc4_camera_fields.hpp"
 namespace fc4 {
 bool convertDuniaTemporal(const DuniaTemporalRaw& raw,const DuniaConvention& c,const CameraTransforms& camera,
     uint32_t w,uint32_t h,sl::Constants& out) noexcept {
@@ -109,7 +110,7 @@ bool deriveDuniaNativeCamera(const std::array<float,232>& words,CameraTransforms
         for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)if(!scalar(get(*a,i,j)))return false;
     const auto w=evidence.renderWidth,h=evidence.renderHeight;
     if(!evidence.nativeResolution||!w||!h||w!=evidence.outputWidth||h!=evidence.outputHeight||
-       words[208]!=float(w)||words[209]!=float(h)||!rigidView(view)||!rigidView(invView))return false;
+       !fc4native::nativeCameraWordsCandidate(words.data(),w,h)||!rigidView(view)||!rigidView(invView))return false;
     const double sx=m[0].x,sy=m[1].y,A=m[2].z,B=m[3].z;
     if(sx<=0||sy<=0||A<=0||B<=0||m[2].w!=-1)return false;
     sl::float2 zero{};

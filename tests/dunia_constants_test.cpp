@@ -1,4 +1,5 @@
 #include "dunia_conversion.hpp"
+#include "../native-runtime/fc4_camera_fields.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -286,6 +287,14 @@ int main(){
     // focal scales preserved. No mutation of inverse/previous projection.
     put(704,rh);put(768,priorProjection);cameraWords[210]=1.f/64;cameraWords[211]=1.f/36;
     const auto original=cameraWords;std::array<float,232> patched{};
+    assert(fc4native::nativeCameraWordsCandidate(original.data(),64,36));
+    assert(!fc4native::nativeCameraWordsCandidate(original.data(),65,36));
+    auto badCandidate=original;badCandidate[104]=std::numeric_limits<float>::quiet_NaN();
+    assert(!fc4native::nativeCameraWordsCandidate(badCandidate.data(),64,36));
+    badCandidate=original;badCandidate[178]=.1f;
+    assert(!fc4native::nativeCameraWordsCandidate(badCandidate.data(),64,36));
+    badCandidate=original;badCandidate[206]=0.f;
+    assert(!fc4native::nativeCameraWordsCandidate(badCandidate.data(),64,36));
     DuniaProjectionWitness witness;
     assert(!witness.matches(1,original)&&!witness.compatible(0,original)&&witness.compatible(1,original));
     witness.record(1,original);

@@ -2,6 +2,7 @@
 #include "native_geometry_frame.hpp"
 #include "scoped_viewport_jitter.hpp"
 #include "constant_layout_policy.hpp"
+#include "fc4_camera_fields.hpp"
 #include <d3d11_1.h>
 #include <cstring>
 #include <cmath>
@@ -139,7 +140,8 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     if(liveUploadRead_){
         if(first||range<60||bd.ByteWidth!=960)return;
         std::array<float,240> words{};UINT64 epoch{};
-        if(liveUploadRead_(c,cb.Get(),words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch)return;
+        if(liveUploadRead_(c,cb.Get(),words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch||
+           !nativeCameraWordsCandidate(words.data(),width_,height_))return;
         std::memcpy(liveCameraWords_.data(),words.data(),sizeof(liveCameraWords_));
         liveCameraDepth_=source.identity;liveCameraFirst_=0;liveCameraOrdinal_=ordinal;
         return;

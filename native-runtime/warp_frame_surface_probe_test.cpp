@@ -1,6 +1,7 @@
 #include "frame_surface_probe.hpp"
 #include "native_publication_gate.hpp"
 #include <vector>
+#include <limits>
 #include <cstdio>
 using Microsoft::WRL::ComPtr;
 using P=fc4native::FrameSurfaceProbe;
@@ -279,10 +280,22 @@ int run(){
     LiveCheck rawCheck;rawCheck.depth=x.depth;rawCheck.motion=motion.srv.Get();rawCheck.color=x.color;rawCheck.sdr=x.sdr;rawCheck.luma=x.luma;
     FC4NativeDlaaCallbacks rawCb{&rawCheck,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
     static bool mirrorFresh=false;
+    static unsigned cameraFault=0;
     auto readCamera=[](ID3D11DeviceContext*,ID3D11Buffer*,float* words,UINT count,UINT64* epoch) noexcept -> HRESULT {
         if(!mirrorFresh||!words||count!=240||!epoch)return S_FALSE;
         for(UINT i=0;i<count;++i)words[i]=0;
-        words[208]=128.f;words[209]=72.f;*epoch=17;return S_OK;
+        words[208]=128.f;words[209]=72.f;
+        // Synthetic RH reverse-Z camera, not the old all-zero matrices.
+        words[120]=1.f;words[125]=128.f/72.f;words[130]=.0001f;words[131]=.1f;words[134]=-1.f;
+        for(unsigned base:{176u,192u}){
+            words[base]=words[120];words[base+5]=words[125];
+            words[base+10]=words[130];words[base+11]=words[131];words[base+14]=-1.f;
+        }
+        if(cameraFault==1)words[208]=64.f;
+        if(cameraFault==2)words[104]=std::numeric_limits<float>::quiet_NaN();
+        if(cameraFault==3)words[178]=.1f;
+        if(cameraFault==4)words[206]=0.f;
+        *epoch=17;return S_OK;
     };
     static bool motionFresh=false;
     auto readMotion=[](ID3D11DeviceContext*,ID3D11Buffer*,float* words,UINT count,UINT64* epoch) noexcept -> HRESULT {
@@ -321,7 +334,12 @@ int run(){
     rawRoute.observeLiveCamera(c.Get(),true,7800);
     if(!rawRoute.wantsLiveCamera())return 225;
     c->SOSetTargets(0,nullptr,nullptr);
-    rawRoute.observeLiveCamera(c.Get(),true,7801);
+    for(cameraFault=1;cameraFault<=4;++cameraFault){
+        rawRoute.observeLiveCamera(c.Get(),true,7800+cameraFault);
+        if(!rawRoute.wantsLiveCamera())return 227;
+    }
+    cameraFault=0;
+    rawRoute.observeLiveCamera(c.Get(),true,7805);
     if(rawRoute.wantsLiveCamera())return 226;
     rawRoute.boundary();mirrorFresh=false;c->ClearState();
     auto rawEarly=[&](UINT64 base,ID3D11Resource* opaqueWrite=nullptr,ID3D11BlendState* blend=nullptr){
