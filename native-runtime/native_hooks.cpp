@@ -58,6 +58,8 @@ using CreateVertex = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE
 CreateVertex origVertex{};
 using CreateGeometry = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3D11ClassLinkage*,ID3D11GeometryShader**);
 CreateGeometry origGeometry{};
+using CreateDomain = HRESULT (STDMETHODCALLTYPE*)(ID3D11Device*,const void*,SIZE_T,ID3D11ClassLinkage*,ID3D11DomainShader**);
+CreateDomain origDomain{};
 using Resolve = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,UINT,ID3D11Resource*,UINT,DXGI_FORMAT);
 Resolve origResolve{};
 using MapFn=HRESULT (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Resource*,UINT,D3D11_MAP,UINT,D3D11_MAPPED_SUBRESOURCE*);
@@ -84,7 +86,7 @@ ClearRtvFn origClearRtv{};ClearUavUintFn origClearUavUint{};ClearUavFloatFn orig
 DispatchIndirectFn origDispatchIndirect{};DiscardViewFn origDiscardView{};ClearViewFn origClearView{};DiscardView1Fn origDiscardView1{};
 ClearDsvFn origClearDsv{};
 constexpr unsigned nativeWriterHookCount=19;
-constexpr unsigned nativeGeometryHookCount=1;
+constexpr unsigned nativeGeometryHookCount=2;
 bool uploadCompareEnabled{},nativeUploadEnabled{};
 fc4native::NativeUploadMirror nativeUploadMirror;
 fc4native::MotionUpload112 motionUpload112;
@@ -440,6 +442,12 @@ HRESULT STDMETHODCALLTYPE hookCreateGeometryShader(ID3D11Device* d,const void* b
         if(shaDigest(bytes,size,digest)&&geometryCameraRegistry.registerShader(*out,bytes,size,digest))
             geometryStageLinks.addGeometry(*out,bytes,size);
     }
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE hookCreateDomainShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11DomainShader** out) noexcept {
+    const auto hr=origDomain(d,bytes,size,l,out);
+    if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out)
+        geometryStageLinks.addViewportDomain(*out,bytes,size);
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11PixelShader** out) noexcept {
@@ -1475,12 +1483,18 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     // if mixed viewport extents require this optional per-draw proof.
     ComPtr<ID3D11VertexShader> viewportVS;c->VSGetShader(viewportVS.GetAddressOf(),nullptr,nullptr);
     ComPtr<ID3D11GeometryShader> viewportGS;
+    ComPtr<ID3D11DomainShader> viewportDS;
     c->GSGetShader(viewportGS.GetAddressOf(),nullptr,nullptr);
+    if(!viewportGS)c->DSGetShader(viewportDS.GetAddressOf(),nullptr,nullptr);
     if(viewportGS){
         // Exact creation-time output reflection proves viewport routing
         // independently of camera layout. Camera capture/linkage is unchanged.
         if(geometryStageLinks.viewportZero(viewportGS.Get())){
             info.geometry=viewportGS.Get();info.viewportZeroVerified=TRUE;
+        }
+    }else if(viewportDS){
+        if(geometryStageLinks.viewportZeroDomain(viewportDS.Get())){
+            info.viewportDomain=viewportDS.Get();info.viewportZeroVerified=TRUE;
         }
     }else if(viewportVS&&blitVertices.lookup(viewportVS.Get()).viewportIndex==fc4native::ViewportIndexOutput::absent){
         info.vertex=viewportVS.Get();info.viewportZeroVerified=TRUE;
@@ -2094,7 +2108,7 @@ bool cleanup() noexcept {
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
     if(shaProvider){BCryptCloseAlgorithmProvider(shaProvider,0);shaProvider=nullptr;}
     txaaCallTrace.stop();txaaTraceBound=nullptr;txaaTraceMode=-1;
-    nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();geometryStageLinks.reset();nativeUploadEnabled=false;origGeometry=nullptr;
+    nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();geometryStageLinks.reset();nativeUploadEnabled=false;origGeometry=nullptr;origDomain=nullptr;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
     publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();origResizeBuffers=nullptr;privateTrialComposed=privateTrialEvaluated=false;
@@ -2154,6 +2168,10 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         // (slot 12). Only the native-upload mode needs this hook.
         targets[installed]=dv[13];
         if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookCreateGeometryShader),reinterpret_cast<void**>(&origGeometry))!=MH_OK){cleanup();return FALSE;}
+        ++installed;
+        // ID3D11Device::CreateDomainShader, COM slot 17.
+        targets[installed]=dv[17];
+        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookCreateDomainShader),reinterpret_cast<void**>(&origDomain))!=MH_OK){cleanup();return FALSE;}
         ++installed;
         const UINT slots[]{46,47,48,58,38,39,40,42,50,51,52,57,53};
         const void* detours[]{reinterpret_cast<void*>(&hookCopyRegion),reinterpret_cast<void*>(&hookCopyResource),

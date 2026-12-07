@@ -1,6 +1,8 @@
 #include "d3d11_frame.hpp"
 #include "dunia_jitter_draw.hpp"
 #include "../native-runtime/scoped_viewport_jitter.hpp"
+#include "../native-runtime/geometry_stage_links.hpp"
+#include <string>
 #include "../native-runtime/native_upload_mirror.hpp"
 #include "../native-runtime/native_geometry_frame.hpp"
 #include "../native-runtime/pass_trace.hpp"
@@ -423,6 +425,41 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     restored();
     gsCount=2;c->RSGetViewports(&gsCount,gsAfter);
     assert(gsCount==2&&std::memcmp(gsAfter,gsMixed,sizeof(gsMixed))==0);
+    // A separate final DS emits SV_Position instead of world POSITION.
+    // The intermediate DS above must not be accepted as a raster proof.
+    std::string finalSource=tessSource;
+    const auto sig=finalSource.find("V domainMain(");
+    const auto body=finalSource.find("V v; v.p=patch[0]");
+    assert(sig!=std::string::npos&&body!=std::string::npos);
+    finalSource.replace(body,2,"R ");
+    finalSource.replace(sig,2,"R ");
+    finalSource.insert(0,"struct R { float4 p:SV_Position; };\n");
+    ComPtr<ID3DBlob> finalCode;
+    ComPtr<ID3D11DomainShader> finalDomain;
+    assert(SUCCEEDED(D3DCompile(finalSource.data(),finalSource.size(),nullptr,nullptr,nullptr,"domainMain","ds_5_0",0,0,finalCode.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(d->CreateDomainShader(finalCode->GetBufferPointer(),finalCode->GetBufferSize(),nullptr,finalDomain.GetAddressOf())));
+    fc4native::GeometryStageLinks routing;
+    assert(!routing.addViewportDomain(domain.Get(),domainCode->GetBufferPointer(),domainCode->GetBufferSize()));
+    assert(!routing.viewportZeroDomain(finalDomain.Get()));
+    assert(routing.addViewportDomain(finalDomain.Get(),finalCode->GetBufferPointer(),finalCode->GetBufferSize()));
+    assert(routing.viewportZeroDomain(finalDomain.Get()));
+    c->GSSetShader(nullptr,nullptr,0);
+    c->DSSetShader(finalDomain.Get(),nullptr,0);
+    auto dsPreflight=[&](ID3D11DomainShader* proof){
+        return fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,true,nullptr,true,nullptr,proof);
+    };
+    assert(dsPreflight(domain.Get())==E_INVALIDARG&&!viewportSubmitted);
+    assert(dsPreflight(nullptr)==S_FALSE&&!viewportSubmitted);
+    assert(dsPreflight(finalDomain.Get())==S_OK&&!viewportSubmitted);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,true,worldVs.Get(),true,nullptr,finalDomain.Get())==E_INVALIDARG&&!viewportSubmitted);
+    clear();
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c,false,nullptr,true,nullptr,finalDomain.Get())==S_OK);
+    gsCount=2;c->RSGetViewports(&gsCount,gsAfter);
+    assert(gsCount==2&&std::memcmp(gsAfter,gsMixed,sizeof(gsMixed))==0);
+    c->HSSetShader(nullptr,nullptr,0);
+    assert(dsPreflight(finalDomain.Get())==S_FALSE&&!viewportSubmitted);
+    routing.reset();assert(!routing.viewportZeroDomain(finalDomain.Get()));
+    c->DSSetShader(domain.Get(),nullptr,0);c->GSSetShader(projectGs.Get(),nullptr,0);
     c->HSSetShader(nullptr,nullptr,0);
     assert(tessPreflight()==S_FALSE&&!viewportSubmitted);
     c->DSSetShader(nullptr,nullptr,0);

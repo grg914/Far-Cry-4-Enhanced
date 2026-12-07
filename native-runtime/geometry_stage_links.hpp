@@ -116,6 +116,7 @@ class GeometryStageLinks {
     Registry<ID3D11VertexShader,StageSignature,8192> vertices_;
     Registry<ID3D11GeometryShader,GeometrySignatures,2048> geometries_;
     Registry<ID3D11GeometryShader,bool,2048> viewportZeroGeometries_;
+    Registry<ID3D11DomainShader,bool,2048> viewportZeroDomains_;
     Registry<ID3D11PixelShader,StageSignature,4096> pixels_;
     static bool reflect(const void* bytes,SIZE_T size,UINT stage,
                         Microsoft::WRL::ComPtr<ID3D11ShaderReflection>& ref,D3D11_SHADER_DESC& desc) noexcept {
@@ -149,6 +150,20 @@ public:
     bool viewportZero(ID3D11GeometryShader* shader) noexcept {
         bool verified=false;return viewportZeroGeometries_.get(shader,verified)&&verified;
     }
+    // A final DS can feed the rasterizer directly without a GS. Its
+    // own reflected output signature, not an upstream VS, proves slot zero.
+    bool addViewportDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size) noexcept {
+        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature output{};
+        if(!shader||!reflect(bytes,size,D3D11_SHVER_DOMAIN_SHADER,ref,d)||
+           !readStageSignature(ref.Get(),d.OutputParameters,true,true,output,true))return false;
+        unsigned positions=0;
+        for(UINT i=0;i<output.count;++i)
+            if(output.parameters[i].system==D3D_NAME_POSITION&&output.parameters[i].mask==15)++positions;
+        return positions==1&&viewportZeroDomains_.add(shader,true);
+    }
+    bool viewportZeroDomain(ID3D11DomainShader* shader) noexcept {
+        bool verified=false;return viewportZeroDomains_.get(shader,verified)&&verified;
+    }
     bool addGeometry(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size) noexcept {
         Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};GeometrySignatures s{};
         if(!shader||!reflect(bytes,size,D3D11_SHVER_GEOMETRY_SHADER,ref,d)||!d.InputParameters||
@@ -181,6 +196,6 @@ public:
            !stageLinkCompatible(v,g.input))return false;
         return !ps||(pixels_.get(ps.Get(),p)&&stageLinkCompatible(g.output,p));
     }
-    void reset() noexcept {vertices_.reset();geometries_.reset();viewportZeroGeometries_.reset();pixels_.reset();}
+    void reset() noexcept {vertices_.reset();geometries_.reset();viewportZeroGeometries_.reset();viewportZeroDomains_.reset();pixels_.reset();}
 };
 }

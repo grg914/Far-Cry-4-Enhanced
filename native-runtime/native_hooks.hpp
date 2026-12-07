@@ -221,6 +221,9 @@ struct FC4NativeGeometryDraw {
     // identity, retained by the synchronous native caller, or null.
     IUnknown* viewportMotionTarget{};
     BOOL viewportLateColorOnly{};
+    // Class 6 only: final DS, no GS, complete tessellation pair.
+    // Private ABI: rebuild all DLLs together.
+    ID3D11DomainShader* viewportDomain{};
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
 using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;
