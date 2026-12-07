@@ -32,6 +32,23 @@ constexpr bool nativeDlaaSceneWriterAllowed(bool isolated,bool privateTrial,bool
 constexpr bool nativeDlaaEvaluationAllowed(bool isolated,bool publicationReady) noexcept {
     return isolated||publicationReady;
 }
+// One bring-up attempt without publication proof per binding. Do not
+// evaluate and reset history indefinitely while prerequisites are absent.
+// A later positively verified publication candidate remains eligible.
+struct NativeDlaaIsolatedBudget {
+    bool blockedAttempted{};
+    constexpr bool allow(bool isolated,bool publicationReady) noexcept {
+        if(publicationReady)return true;
+        if(!isolated||blockedAttempted)return false;
+        blockedAttempted=true;return true;
+    }
+};
+constexpr bool nativeDlaaIsolatedBudgetRegression() noexcept {
+    NativeDlaaIsolatedBudget b{};
+    return !b.allow(false,false)&&b.allow(true,false)&&!b.allow(true,false)&&
+        b.allow(true,true)&&b.allow(false,true)&&!b.allow(true,false);
+}
+static_assert(nativeDlaaIsolatedBudgetRegression(),"bounded isolated evaluation policy");
 constexpr HRESULT nativeDlaaIsolatedResult(bool publicationReady) noexcept {
     return publicationReady?FC4_NATIVE_EVALUATED:S_FALSE;
 }

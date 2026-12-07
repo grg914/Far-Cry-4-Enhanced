@@ -97,6 +97,17 @@ class PrivateTrialTest(unittest.TestCase):
             self.assertEqual(classify_application_errors(bad)['status'],'unavailable')
         self.assertEqual(application_crash_check(None,None)['status'],'unavailable')
 
+    def test_crash_details_are_bounded_and_path_free(self):
+        prefix = '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><EventData>'
+        suffix = '</EventData></Event>'
+        event = prefix + '<Data Name="AppName">FarCry4.exe</Data><Data Name="ModuleName">D3D11.dll</Data><Data Name="ExceptionCode">c0000005</Data><Data Name="FaultingOffset">000012ab</Data><Data Name="AppPath">private-path</Data>' + suffix
+        bad = prefix + '<Data Name="AppName">FarCry4.exe</Data><Data Name="ModuleName">C:/private/file.dll</Data><Data Name="ExceptionCode">bad text</Data>' + suffix
+        other = event.replace('FarCry4.exe','Other.exe')
+        result = classify_application_errors('<Events>'+event*10+bad+other+'</Events>')
+        self.assertEqual(result['matching_events'],11)
+        self.assertEqual(result['details'],[{'module':'D3D11.dll','exception_code':'c0000005','fault_offset':'000012ab'}]*8)
+        self.assertNotIn('details',classify_application_errors('<Events>'+bad+other+'</Events>'))
+
     def test_grouped_crash_or_unavailable_stops_even_on_zero_exit(self):
         from unittest.mock import patch
         for check in (None, {'status':'game_crash_event','matching_events':1},

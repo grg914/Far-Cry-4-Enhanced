@@ -169,6 +169,7 @@ def classify_application_errors(xml_text):
             raise ValueError('invalid or truncated event query')
         ns = {'e': 'http://schemas.microsoft.com/win/2004/08/events/event'}
         count = 0
+        crash_details = []
         for event in root:
             if event.tag != '{'+ns['e']+'}Event':
                 raise ValueError('unexpected event element')
@@ -181,8 +182,23 @@ def classify_application_errors(xml_text):
                 raise ValueError('unknown application error schema')
             if name.casefold() == 'farcry4.exe':
                 count += 1
-        return {'status': 'game_crash_event' if count else 'no_matching_event',
-                'matching_events': count}
+                # Keep only bounded module basenames and hexadecimal codes,
+                # never paths, event messages, user data or other processes.
+                detail = {}
+                module = fields.get('ModuleName', '')
+                if re.fullmatch(r'[A-Za-z0-9_.-]{1,128}', module):
+                    detail['module'] = module
+                for key, name in (('ExceptionCode','exception_code'),('FaultingOffset','fault_offset')):
+                    value = fields.get(key, '')
+                    if re.fullmatch(r'(?:0[xX])?[0-9A-Fa-f]{1,16}', value):
+                        detail[name] = value.lower()
+                if detail and len(crash_details) < 8:
+                    crash_details.append(detail)
+        result = {'status': 'game_crash_event' if count else 'no_matching_event',
+                  'matching_events': count}
+        if crash_details:
+            result['details'] = crash_details
+        return result
     except (ET.ParseError, ValueError):
         return {'status': 'unavailable', 'matching_events': None}
 

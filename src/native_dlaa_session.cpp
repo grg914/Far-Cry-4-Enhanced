@@ -32,6 +32,7 @@ struct NativeDlaaSession::Binding {
     CameraTransforms lastPublishedCamera{};
     FC4NativeDlaaCallbacks callbacks{};
     bool incomingMotion{},unjitteredEvaluationOnly{},viewportTrial{};
+    NativeDlaaIsolatedBudget isolatedBudget{};
     bool owns() const noexcept{return owner==GetCurrentThreadId();}
     void cancelPending() noexcept {
         if(!owns()||!session)return;
@@ -175,6 +176,10 @@ struct NativeDlaaSession::Binding {
             if(e.privateSceneWriterUnverified)note(20,"compose_isolated_copied_scene_unverified",S_FALSE);
             if(!nativeDlaaEvaluationAllowed(e.isolatedEvaluationOnly,publicationReady))return refuse(14,"compose_publication_required");
             if(!b->session->setFrameDelta(index,e.frameDeltaMs))return refuse(15,"compose_delta_rejected");
+            // Consume the bounded blocked attempt before any GPU submission.
+            // A failed stage is not a reason to retry without new proof.
+            if(!b->isolatedBudget.allow(e.isolatedEvaluationOnly,publicationReady))
+                return refuse(22,"compose_isolated_budget_exhausted",S_FALSE);
             D3DFrame frame{};frame.output=b->output.Get();frame.index=index;
             frame.semanticsVerified=frame.safeBoundary=frame.resolutionSeparated=frame.hudSeparate=true;
             frame.hdr=frame.autoExposure=true;frame.preExposure=preExposure;
