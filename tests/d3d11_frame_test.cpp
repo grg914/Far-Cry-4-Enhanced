@@ -582,6 +582,41 @@ void project(triangle V v[3],inout TriangleStream<G> stream){
         assert(a.Get()==second.Get()&&g.Get()==cb.Get()&&b.Get()==cb.Get());
     };
     restored();clear();assert(gsApply(projectGs.Get())==S_OK);pixels(true);restored();
+    // GS color-only route: stable user varying, unrelated VS b0 and
+    // absent PS b0. The native viewport and other stages stay untouched.
+    {
+        constexpr char gsMaterialSource[]=R"(
+cbuffer Camera:register(b0){column_major float4x4 M:packoffset(c44);};
+struct V{float4 p:POSITION;};struct G{float a:TEXCOORD0;float4 p:SV_Position;};
+[maxvertexcount(3)] void main(triangle V v[3],inout TriangleStream<G> s){
+    G o;o.a=.25;o.p=mul(v[0].p,M);s.Append(o);
+    o.a=.25;o.p=mul(v[1].p,M);s.Append(o);
+    o.a=.25;o.p=mul(v[2].p,M);s.Append(o);
+})";
+        ComPtr<ID3DBlob> materialGsCode;ComPtr<ID3D11GeometryShader> materialGs;
+        assert(SUCCEEDED(D3DCompile(gsMaterialSource,sizeof(gsMaterialSource)-1,nullptr,nullptr,nullptr,"main","gs_5_0",0,0,materialGsCode.GetAddressOf(),nullptr)));
+        assert(SUCCEEDED(d->CreateGeometryShader(materialGsCode->GetBufferPointer(),materialGsCode->GetBufferSize(),nullptr,materialGs.GetAddressOf())));
+        assert(materialLinks.addVertex(worldVs.Get(),worldCode->GetBufferPointer(),worldCode->GetBufferSize()));
+        assert(materialLinks.addGeometry(materialGs.Get(),materialGsCode->GetBufferPointer(),materialGsCode->GetBufferSize()));
+        c->GSSetShader(materialGs.Get(),nullptr,0);c->PSSetShader(materialPS.Get(),nullptr,0);
+        c->PSSetConstantBuffers(0,1,&nullPixel);c->OMSetDepthStencilState(materialState.Get(),0);
+        c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,0.f,0);
+        assert(materialLinks.matches(c));
+        auto submitMaterial=[&](ID3D11GeometryShader* proof,bool preflight){
+            return gsJitter.drawFromUpload(c,reader,cb.Get(),worldVs.Get(),materialPS.Get(),dsv.Get(),w,h,{.375f,0},true,
+                preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),
+                true,false,preflight,true,proof,0,true);
+        };
+        submitted=false;assert(submitMaterial(projectGs.Get(),true)==E_INVALIDARG&&!submitted);
+        assert(submitMaterial(materialGs.Get(),true)==S_OK&&!submitted);
+        clear();c->Draw(3,0);materialPixels(false);
+        clear();assert(submitMaterial(materialGs.Get(),false)==S_OK);materialPixels(true);
+        a.Reset();b.Reset();g.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());
+        c->GSGetConstantBuffers(0,1,g.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+        assert(a.Get()==second.Get()&&g.Get()==cb.Get()&&!b);
+        c->GSSetShader(projectGs.Get(),nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);
+        c->PSSetConstantBuffers(0,1,&original);c->OMSetDepthStencilState(depthState.Get(),0);
+    }
     clear();c->Draw(3,0);pixels(false);
     clear();assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c)==S_OK);viewportPixels();restored();
     D3D11_VIEWPORT gsMixed[]{vp,{0,0,float(w)/2,float(h),0,1}};

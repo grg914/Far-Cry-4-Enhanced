@@ -1653,14 +1653,19 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         if(source&&exactGeometry&&geometryStageLinks.matches(c)){
             nativeUploadMirror.watch(source.Get());
             ComPtr<ID3D11PixelShader> pixel;c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
-            bool coverage=false;const auto psIdentity=pixelDigest(pixel.Get(),&coverage);
+            bool coverage=false,materialCandidate=false;const auto psIdentity=pixelDigest(pixel.Get(),&coverage,&materialCandidate);
             const auto vsIdentity=blitVertices.lookup(vs.Get());
             // Depth-only or an archived motion PS linked to a GS whose
             // previous clip varying is proven stable at every emission.
             if(vsIdentity.sha[0]&&!vsIdentity.sha[64]){
                 if((!pixel||(psIdentity[0]&&coverage))&&
                    fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get()))vertexClass=4;
-                else if(pixel&&fc4native::archivedMotionPixel(std::string_view(psIdentity.data(),64))){
+                else if(pixel&&materialCandidate&&psIdentity[0]&&
+                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get())){
+                    // Registered GS analysis already proves other outputs
+                    // invariant at each emission; matches() joins VS->GS->PS.
+                    vertexClass=11;
+                }else if(pixel&&fc4native::archivedMotionPixel(std::string_view(psIdentity.data(),64))){
                     fc4native::CameraLayout layout{};std::array<char,65> verifiedSha{};
                     if(geometryCameraRegistry.lookup(exactGeometry.Get(),layout,verifiedSha)&&verifiedSha==geometrySha&&
                        layout.motionVaryingCandidate){
@@ -1785,12 +1790,13 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     // Only the explicit private trial adapter may prove separate b0
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
-    const bool material=equivalentAllowed&&!exactGeometry&&!depthOnly&&viewportZero&&materialPixel&&psSha[0]&&
-        (exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):
+    const bool material=equivalentAllowed&&!depthOnly&&viewportZero&&materialPixel&&psSha[0]&&
+        (exactGeometry?(vertexClass==11&&geometryStageLinks.matches(c)):
+            exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):
             (stableVaryings&&geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get())))&&
         fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get());
-    if(exactDomain&&vertexClass==9&&!material){trialHit(TS::binding_rejected);return miss();}
-    if(material&&!exactDomain)vertexClass=7;
+    if(((exactDomain&&vertexClass==9)||(exactGeometry&&vertexClass==11))&&!material){trialHit(TS::binding_rejected);return miss();}
+    if(material&&!exactDomain&&!exactGeometry)vertexClass=7;
     if(!depthOnly&&!material&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&!late&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);

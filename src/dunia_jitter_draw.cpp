@@ -98,7 +98,7 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
     if(depthOnlyVerified){
         if(!viewportZeroVerified||!fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get()))return E_INVALIDARG;
     }else if(!ps)return E_INVALIDARG;
-    if(materialPixel&&(!viewportZeroVerified||depthOnlyVerified||expectedGeometry||
+    if(materialPixel&&(!viewportZeroVerified||depthOnlyVerified||
        !fc4native::projectionMaterialColorCandidate(c,depth.Get(),width_,height_,ps.Get())))return E_INVALIDARG;
     const bool patchPixel=!depthOnlyVerified&&!materialPixel;
     UINT n=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
@@ -141,7 +141,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly,bool allowEquivalentPixelSource,ID3D11GeometryShader* verifiedGeometry,UINT64 frameInterval,bool materialPixel,const DomainProof* domainProof) noexcept {
     if(!context_||owner_!=GetCurrentThreadId()||!c||!read||!source||!vs||!depth||
        (!ps&&!depthOnlyVerified)||((depthOnlyVerified||verifiedGeometry)&&!viewportZeroVerified)||
-       !verified||bytes_!=960||!submit||(materialPixel&&(!allowEquivalentPixelSource||!viewportZeroVerified||depthOnlyVerified||verifiedGeometry)))return E_INVALIDARG;
+       !verified||bytes_!=960||!submit||(materialPixel&&(!allowEquivalentPixelSource||!viewportZeroVerified||depthOnlyVerified)))return E_INVALIDARG;
     if(domainProof&&(!domainProof->hull||!domainProof->domain||verifiedGeometry||!viewportZeroVerified||
        (domainProof->motion?(!ps||depthOnlyVerified||materialPixel||!allowEquivalentPixelSource):
         materialPixel?(!ps||depthOnlyVerified):(ps||!depthOnlyVerified))))return E_INVALIDARG;
@@ -237,7 +237,7 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
     // The appended geometry pointer is read only for private GS classes.
     // Depth-only and motion-producing policies must never be confused.
     ID3D11GeometryShader* geometry=nullptr;
-    if(info->vertexClass==4||info->vertexClass==5){
+    if(info->vertexClass==4||info->vertexClass==5||info->vertexClass==11){
         if(!binding->allowEquivalentPixelSource||!info->geometry||info->viewportZeroVerified!=TRUE||
            (info->vertexClass==4?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE||!info->pixel))return E_INVALIDARG;
         geometry=info->geometry;
@@ -257,7 +257,7 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
            info->projectionTopology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return E_INVALIDARG;
         domain={info->projectionHull,info->projectionDomain,info->projectionTopology,domainMotion};
     }
-    const bool materialPixel=info->vertexClass==7||domainMaterial;
+    const bool materialPixel=info->vertexClass==7||info->vertexClass==11||domainMaterial;
     if(materialPixel&&(!binding->allowEquivalentPixelSource||!fc4native::projectionMaterialPair(*info)))return E_INVALIDARG;
     sl::float2 offset{};
     if(binding->policy(binding->user,info,&offset)!=S_OK)return S_FALSE;
