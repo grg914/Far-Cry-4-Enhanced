@@ -87,8 +87,8 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
 void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal,bool viewportZeroVerified,ID3D11GeometryShader* expectedGeometry,bool compare) noexcept {
     if(GetCurrentThreadId()!=owner_||c!=context_.Get()||!ordinal||
        !(compare?wantsLiveCameraComparison():wantsLiveCamera()))return;
-    // For an already selected camera, a fresh previously compared
-    // generation cannot introduce a different numerical shift. It does
+    // For an already selected camera, a fresh previously inspected
+    // generation is either compatible or numerically malformed. It does
     // not establish a new witness or authorize the draw. Query the
     // actual stage binding/range and mirror before this early exit.
     ComPtr<ID3D11Buffer> earlyBuffer;
@@ -101,7 +101,7 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
             else rangedContext->VSGetConstantBuffers1(0,1,earlyBuffer.GetAddressOf(),&first,&range);
             if(earlyBuffer&&!first&&range>=60&&
                liveUploadRead_(c,earlyBuffer.Get(),earlyWords.data(),UINT(earlyWords.size()),&earlyEpoch)==S_OK&&earlyEpoch){
-                if(comparedCameraEpoch(earlyEpoch))return;
+                if(inspectedCameraEpoch(earlyEpoch))return;
             }else earlyEpoch=0;
         }
     }
@@ -167,8 +167,14 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
         if(earlyEpoch&&cb.Get()==earlyBuffer.Get()){
             words=earlyWords;epoch=earlyEpoch;
         }else if(liveUploadRead_(c,cb.Get(),words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch)return;
-        if(liveCameraOrdinal_&&comparedCameraEpoch(epoch))return;
-        if(!nativeCameraWordsCandidate(words.data(),width_,height_))return;
+        if(liveCameraOrdinal_&&inspectedCameraEpoch(epoch))return;
+        if(!nativeCameraWordsCandidate(words.data(),width_,height_)){
+            // Immutable upload generations cannot become numerically valid
+            // without another upload. Cache only after the selected depth
+            // and exact stage/range checks; never cache transient failures.
+            if(compare&&liveCameraOrdinal_)rememberCameraEpoch(epoch);
+            return;
+        }
         if(liveCameraOrdinal_){
             if(!nativeCameraShiftsAgree(liveCameraWords_.data(),words.data(),width_,height_))
                 liveCameraConflict_=true;

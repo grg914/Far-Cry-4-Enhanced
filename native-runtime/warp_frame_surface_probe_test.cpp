@@ -348,10 +348,12 @@ int run(){
     // different current or previous native raster shift is.
     cameraFault=7;rawRoute.observeLiveCamera(c.Get(),true,7806,false,nullptr,true);
     if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),7807))return 228;
-    // Alternating already compared generations must not exhaust the
-    // distinct-inspection budget. Each still needs a fresh mirror read.
+    // Repeated compatible or numerically malformed generations must not
+    // exhaust the inspection budget after a valid witness is retained.
+    // Each still needs a fresh mirror read; no malformed witness is used.
     for(unsigned i=0;i<16400;++i){
-        cameraFault=(i&1)?7:0;
+        constexpr unsigned faults[]{0,7,1,2,3,4};
+        cameraFault=faults[i%6];
         rawRoute.observeLiveCamera(c.Get(),true,7807+i,false,nullptr,true);
     }
     if(!rawRoute.wantsLiveCameraComparison()||!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),25000))return 233;
