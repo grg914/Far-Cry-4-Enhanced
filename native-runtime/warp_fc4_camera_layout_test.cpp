@@ -458,6 +458,40 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
     if(dsRegistry.boundSource(c.Get(),foundDigest,&exactDs)||foundDigest[0]||exactDs)return 318;
     c->DSSetShader(nullptr,nullptr,0);c->HSSetShader(nullptr,nullptr,0);
     c->DSSetConstantBuffers(0,1,&noGsBuffer);
+    // Live structural tessellation linkage with exact retained identities.
+    // Use the matched compiler fixture, not the isolated DS camera tests.
+    ComPtr<ID3D11VertexShader> tessVs;
+    ComPtr<ID3D11DomainShader> tessDs;
+    if(FAILED(d->CreateVertexShader(linkedVsCode->GetBufferPointer(),linkedVsCode->GetBufferSize(),nullptr,tessVs.GetAddressOf()))||
+       FAILED(d->CreateDomainShader(linkedDsCode->GetBufferPointer(),linkedDsCode->GetBufferSize(),nullptr,tessDs.GetAddressOf())))return 320;
+    GeometryStageLinks tessLinks;
+    c->VSSetShader(tessVs.Get(),nullptr,0);c->HSSetShader(registeredHs.Get(),nullptr,0);
+    c->DSSetShader(tessDs.Get(),nullptr,0);
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST);
+    ComPtr<ID3D11HullShader> exactHull;
+    D3D11_PRIMITIVE_TOPOLOGY exactTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+    auto tessMatch=[&](){return tessLinks.matchesTessellation(c.Get(),tessDs.Get(),&exactHull,&exactTopology);};
+    if(tessMatch()||!tessLinks.addVertex(tessVs.Get(),linkedVsCode->GetBufferPointer(),linkedVsCode->GetBufferSize())||
+       !tessLinks.addHull(registeredHs.Get(),linkedHsCode->GetBufferPointer(),linkedHsCode->GetBufferSize())||
+       !tessLinks.addDomain(tessDs.Get(),linkedDsCode->GetBufferPointer(),linkedDsCode->GetBufferSize())||
+       tessMatch()||!tessLinks.addViewportDomain(tessDs.Get(),linkedDsCode->GetBufferPointer(),linkedDsCode->GetBufferSize())||
+       !tessMatch()||exactHull.Get()!=registeredHs.Get()||exactTopology!=D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST)return 321;
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST);
+    if(tessMatch()||exactHull||exactTopology!=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED)return 322;
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST);
+    c->GSSetShader(registeredGs.Get(),nullptr,0);
+    if(tessMatch())return 323;
+    c->GSSetShader(nullptr,nullptr,0);c->DSSetShader(unknownDs.Get(),nullptr,0);
+    if(tessMatch())return 324;
+    c->DSSetShader(tessDs.Get(),nullptr,0);c->HSSetShader(nullptr,nullptr,0);
+    if(tessMatch())return 325;
+    c->HSSetShader(registeredHs.Get(),nullptr,0);c->VSSetShader(vs.Get(),nullptr,0);
+    if(tessMatch())return 326;
+    c->VSSetShader(tessVs.Get(),nullptr,0);
+    if(!tessMatch())return 327;
+    tessLinks.reset();if(tessMatch()||exactHull)return 328;
+    c->VSSetShader(nullptr,nullptr,0);c->HSSetShader(nullptr,nullptr,0);c->DSSetShader(nullptr,nullptr,0);
+    c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED);
     // Actual compiler-reflected VS -> GS -> PS linkage, including
     // incompatible semantics and missing registration. No draw admission.
     GeometryStageLinks links;

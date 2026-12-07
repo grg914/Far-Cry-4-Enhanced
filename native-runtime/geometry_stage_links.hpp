@@ -194,6 +194,8 @@ class GeometryStageLinks {
     Registry<ID3D11GeometryShader,GeometrySignatures,2048> geometries_;
     Registry<ID3D11GeometryShader,bool,2048> viewportZeroGeometries_;
     Registry<ID3D11DomainShader,bool,2048> viewportZeroDomains_;
+    Registry<ID3D11HullShader,TessellationStageSignature,2048> hulls_;
+    Registry<ID3D11DomainShader,TessellationStageSignature,2048> domains_;
     Registry<ID3D11PixelShader,StageSignature,4096> pixels_;
     static bool reflect(const void* bytes,SIZE_T size,UINT stage,
                         Microsoft::WRL::ComPtr<ID3D11ShaderReflection>& ref,D3D11_SHADER_DESC& desc) noexcept {
@@ -265,6 +267,41 @@ public:
             if(s.output.parameters[i].system==D3D_NAME_POSITION&&s.output.parameters[i].mask==15)++positions;
         return positions==1&&geometries_.add(shader,s);
     }
+    // Exact creation-time linkage metadata, separate from viewport routing
+    // and camera reflection. Caller excludes dynamic class linkage.
+    bool addHull(ID3D11HullShader* shader,const void* bytes,SIZE_T size) noexcept {
+        TessellationStageSignature sig{};
+        return shader&&reflectTessellationStage(bytes,size,true,sig)&&hulls_.add(shader,sig);
+    }
+    bool addDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size) noexcept {
+        TessellationStageSignature sig{};
+        return shader&&reflectTessellationStage(bytes,size,false,sig)&&domains_.add(shader,sig);
+    }
+    // Structural check for the exact currently bound final DS. This is
+    // neither camera freshness, depth coverage nor permission to jitter.
+    bool matchesTessellation(ID3D11DeviceContext* c,ID3D11DomainShader* expected,
+                            Microsoft::WRL::ComPtr<ID3D11HullShader>* exactHull=nullptr,
+                            D3D11_PRIMITIVE_TOPOLOGY* exactTopology=nullptr) noexcept {
+        if(exactHull)exactHull->Reset();
+        if(exactTopology)*exactTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
+        if(!c||!expected||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+        Microsoft::WRL::ComPtr<ID3D11VertexShader> vs;
+        Microsoft::WRL::ComPtr<ID3D11HullShader> hs;
+        Microsoft::WRL::ComPtr<ID3D11DomainShader> ds;
+        Microsoft::WRL::ComPtr<ID3D11GeometryShader> gs;
+        c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+        c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+        c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+        c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+        if(gs||ds.Get()!=expected||!viewportZeroDomain(expected))return false;
+        StageSignature v{};TessellationStageSignature h{},d{};
+        if(!vertices_.get(vs.Get(),v)||!hulls_.get(hs.Get(),h)||!domains_.get(ds.Get(),d))return false;
+        D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
+        if(!tessellationInputCompatible(v,h,topology)||!tessellationLinkCompatible(h,d))return false;
+        if(exactHull)*exactHull=hs;
+        if(exactTopology)*exactTopology=topology;
+        return true;
+    }
     bool addPixel(ID3D11PixelShader* shader,const void* bytes,SIZE_T size) noexcept {
         Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};
         return shader&&reflect(bytes,size,D3D11_SHVER_PIXEL_SHADER,ref,d)&&
@@ -287,6 +324,6 @@ public:
            !stageLinkCompatible(v,g.input))return false;
         return !ps||(pixels_.get(ps.Get(),p)&&stageLinkCompatible(g.output,p));
     }
-    void reset() noexcept {vertices_.reset();projectionVertices_.reset();geometries_.reset();viewportZeroGeometries_.reset();viewportZeroDomains_.reset();pixels_.reset();}
+    void reset() noexcept {vertices_.reset();projectionVertices_.reset();geometries_.reset();viewportZeroGeometries_.reset();viewportZeroDomains_.reset();hulls_.reset();domains_.reset();pixels_.reset();}
 };
 }
