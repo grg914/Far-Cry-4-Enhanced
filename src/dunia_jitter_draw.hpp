@@ -20,6 +20,7 @@ public:
         D3D11_PRIMITIVE_TOPOLOGY topology{};
         bool motion{}; // separately verified previous clip and archived PS
         bool finalGeometry{}; // exact upstream HS/DS; patch GS b0
+        bool coveragePixel{}; // exact registered no-output PS and invariant linked varyings
     };
 private:
     ComPtr<ID3D11DeviceContext1> context_;

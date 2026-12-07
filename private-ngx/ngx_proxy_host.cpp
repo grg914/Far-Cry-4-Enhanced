@@ -37,14 +37,19 @@ struct Host {
             return refuse(0,"policy_projection_frame_contract");
         if((info->vertexClass==4||info->vertexClass==5||info->vertexClass==11)&&(!h.trialAssumptions||h.admit||!info->geometry||
             info->viewportZeroVerified!=TRUE||(info->vertexClass==4?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE)))return refuse(0,"policy_geometry_identity_or_owner");
-        if(info->vertexClass==12&&(!h.trialAssumptions||h.admit||!info->geometry||info->pixel||
+        if(info->vertexClass==12&&(!h.trialAssumptions||h.admit||!info->geometry||
            !info->projectionHull||!info->projectionDomain||info->depthOnlyVerified!=TRUE||
            info->viewportZeroVerified!=TRUE||h.trialSealedInterval==info->interval))
             return refuse(0,"policy_tessellated_geometry_depth");
-        if(info->vertexClass==8&&(!h.trialAssumptions||h.admit||info->geometry||info->pixel||
+        if(info->vertexClass==8&&(!h.trialAssumptions||h.admit||info->geometry||
            !info->projectionHull||!info->projectionDomain||info->depthOnlyVerified!=TRUE||
            info->viewportZeroVerified!=TRUE||h.trialSealedInterval==info->interval))
             return refuse(0,"policy_domain_depth_identity_or_owner");
+        if((info->vertexClass==8||info->vertexClass==12)&&
+           ((info->projectionCoveragePixel!=FALSE&&info->projectionCoveragePixel!=TRUE)||
+            bool(info->pixel)!=(info->projectionCoveragePixel==TRUE)||
+            (info->pixel&&(!info->pixelSha256[0]||info->pixelSha256[64]))))
+            return refuse(7,"policy_tessellation_coverage_pixel");
         if((info->vertexClass==10||info->vertexClass==14)&&(!h.trialAssumptions||h.admit||
             h.trialSealedInterval==info->interval||!fc4native::archivedMotionPair(*info)))
             return refuse(0,"policy_domain_motion_identity_or_owner");

@@ -203,7 +203,7 @@ struct FC4NativeGeometryDraw {
     // 7 private VS color-only material with unchanged PS bindings,
     // 8 private final DS depth-only, 9 private final DS color-only material,
     // 10 private final DS motion candidate, 11 private GS color-only material,
-    // 12 private final GS after tessellation, null-PS depth-only,
+    // 12 private final GS after tessellation, verified depth-only,
     // 13 private final GS after tessellation, color-only material,
     // 14 private final GS after tessellation, motion candidate.
     // Every class still
@@ -236,6 +236,9 @@ struct FC4NativeGeometryDraw {
     ID3D11HullShader* projectionHull{};
     ID3D11DomainShader* projectionDomain{};
     D3D11_PRIMITIVE_TOPOLOGY projectionTopology{};
+    // Classes 8/12 only: registered coverage-only PS, exact stage link,
+    // invariant non-position varyings. Private ABI, rebuild together.
+    BOOL projectionCoveragePixel{};
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
 using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;

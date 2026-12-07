@@ -907,6 +907,28 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     assert(routing.addPixel(materialPS.Get(),materialCode->GetBufferPointer(),materialCode->GetBufferSize()));
     assert(routing.matchesDomainMaterial(dsMaterial.Get(),materialPS.Get()));
     assert(!routing.matchesDomainMaterial(projectedDs.Get(),materialPS.Get()));
+    // A coverage-only PS is not a material/motion producer. Its linked
+    // ordinary varying remains unmodified by DS projection substitution.
+    assert(routing.addPixel(cp.Get(),cpb->GetBufferPointer(),cpb->GetBufferSize()));
+    assert(routing.matchesDomainMaterial(dsMaterial.Get(),cp.Get()));
+    assert(!routing.matchesDomainMaterial(projectedDs.Get(),cp.Get()));
+    c->DSSetShader(dsMaterial.Get(),nullptr,0);c->PSSetShader(cp.Get(),nullptr,0);
+    c->OMSetRenderTargets(0,nullptr,dsv.Get());c->OMSetDepthStencilState(nullptr,0);
+    domainInfo.vertexClass=8;domainInfo.pixel=cp.Get();domainInfo.projectionDomain=dsMaterial.Get();
+    domainInfo.depthOnlyVerified=TRUE;domainInfo.preflightOnly=TRUE;
+    domainInfo.pixelSha256[0]='b';domainCheck.issued=false;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    domainInfo.projectionCoveragePixel=TRUE;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&!domainCheck.issued);dsRestored();
+    domainInfo.pixelSha256[0]=0;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    domainInfo.pixelSha256[0]='b';
+    c->OMSetRenderTargets(1,&out,dsv.Get());
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    c->OMSetRenderTargets(0,nullptr,dsv.Get());
+    domainInfo.preflightOnly=FALSE;c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&domainCheck.issued);dsRestored();
+    domainInfo.projectionCoveragePixel=FALSE;
     c->DSSetShader(dsMaterial.Get(),nullptr,0);c->PSSetShader(materialPS.Get(),nullptr,0);
     c->OMSetRenderTargets(1,&out,dsv.Get());c->OMSetDepthStencilState(materialState.Get(),0);
     domainInfo.vertexClass=9;domainInfo.pixel=materialPS.Get();domainInfo.depthOnlyVerified=FALSE;
