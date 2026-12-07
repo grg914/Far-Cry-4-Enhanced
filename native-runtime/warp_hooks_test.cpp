@@ -686,7 +686,35 @@ int main(){
     ID3D11RenderTargetView* lateMotionTargets[5]{colorTarget,nullptr,nullptr,nullptr,motionView.Get()};
     ctx->OMSetRenderTargets(5,lateMotionTargets,stencilView.Get());
     if(fc4native::projectionLateColorCandidate(lateInfo))return 261;
+    // A real typed motion writer wins; a partial motion write is never
+    // treated as color-only. A completely masked slot is different.
+    auto bothWrites=fc4native::projectionMotionAdmission(lateInfo,true);
+    if(bothWrites.target.Get()!=expectedMotion.Get()||bothWrites.readOnlyColor)return 330;
+    ctx->OMSetBlendState(blend.Get(),nullptr,0xffffffffu);
+    auto partial=fc4native::projectionMotionAdmission(lateInfo,true);
+    if(partial.target||partial.readOnlyColor)return 331;
+    auto noMotionMask=blendDesc;noMotionMask.RenderTarget[4].RenderTargetWriteMask=0;
+    ComPtr<ID3D11BlendState> noMotionBlend;
+    if(FAILED(device->CreateBlendState(&noMotionMask,noMotionBlend.GetAddressOf())))return 332;
+    ctx->OMSetBlendState(noMotionBlend.Get(),nullptr,0xffffffffu);
+    auto colorAdmission=fc4native::projectionMotionAdmission(lateInfo,true);
+    if(colorAdmission.target||!colorAdmission.readOnlyColor)return 333;
+    auto strictAdmission=fc4native::projectionMotionAdmission(lateInfo,false);
+    if(strictAdmission.target||strictAdmission.readOnlyColor)return 334;
+    ctx->OMSetDepthStencilState(nullptr,0);
+    auto depthWrite=fc4native::projectionMotionAdmission(lateInfo,true);
+    if(depthWrite.target||depthWrite.readOnlyColor)return 335;
+    ctx->OMSetDepthStencilState(testedState.Get(),0);
+    ctx->PSSetShader(nullptr,nullptr,0);
+    if(fc4native::projectionMotionAdmission(lateInfo,true).readOnlyColor)return 336;
+    ctx->PSSetShader(viewportPS.Get(),nullptr,0);
+    ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
     ctx->OMSetRenderTargets(1,&colorTarget,stencilView.Get());
+    auto unbound=fc4native::projectionMotionAdmission(lateInfo,true);
+    if(unbound.target||!unbound.readOnlyColor)return 337;
+    lateInfo.vertexClass=2;
+    if(fc4native::projectionMotionAdmission(lateInfo,true).readOnlyColor)return 338;
+    lateInfo.vertexClass=1;
     ctx->VSSetShader(nullptr,nullptr,0);
     // A native-size RTV mip has the same raster domain even when its
     // parent allocation has more levels or a larger base extent.

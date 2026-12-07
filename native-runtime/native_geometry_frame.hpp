@@ -580,16 +580,26 @@ inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
         info.pixelSha256[0]&&!info.pixelSha256[64]&&info.interval&&info.ordinal&&info.elements&&info.instances&&
         projectionMaterialColorCandidate(info.context,info.depth,info.width,info.height,info.pixel);
 }
-// A late projection draw can use the already audited motion shader pair
-// even when its motion output is not writable. The exact same camera patch
-// is still required; do not admit a new shader or a new motion producer.
-// Both hook and private host use the conservative unknown-color-slot mask
-// so neither depends on unshared reflection metadata.
+// An audited motion shader pair can also be used for ordinary color,
+// before or after the temporal seal. The same camera patch is required.
+// Never reinterpret a writable or ambiguous temporal output as color-only.
+// Keep the conservative unknown-color-slot mask across hook and host.
 inline bool projectionLateColorCandidate(const FC4NativeGeometryDraw& info) noexcept {
-    return info.vertexClass!=10&&info.vertexClass!=14&&!info.depthOnlyVerified&&info.context&&info.depth&&info.vertex&&info.pixel&&
-        info.interval&&info.ordinal&&info.elements&&info.instances&&
-        archivedMotionPair(info)&&
-        viewportPassState(info.context,info.depth,info.width,info.height).lateNativeColorOnly();
+    if(info.vertexClass==10||info.vertexClass==14||info.depthOnlyVerified||!info.context||!info.depth||!info.vertex||!info.pixel||
+       !info.interval||!info.ordinal||!info.elements||!info.instances||!archivedMotionPair(info))return false;
+    Microsoft::WRL::ComPtr<ID3D11PixelShader> actual;
+    info.context->PSGetShader(actual.GetAddressOf(),nullptr,nullptr);
+    return actual.Get()==info.pixel&&viewportPassState(info.context,info.depth,info.width,info.height).lateNativeColorOnly();
+}
+struct ProjectionMotionAdmission {
+    Microsoft::WRL::ComPtr<IUnknown> target;
+    bool readOnlyColor{};
+};
+inline ProjectionMotionAdmission projectionMotionAdmission(const FC4NativeGeometryDraw& info,bool allowReadOnlyColor) noexcept {
+    ProjectionMotionAdmission result{};
+    result.target=archivedMotionTarget(info);
+    if(!result.target&&allowReadOnlyColor)result.readOnlyColor=projectionLateColorCandidate(info);
+    return result;
 }
 // With no PS or stream-output, ordinary user varyings are not consumed.
 // System outputs can affect clipping/rasterization and still require

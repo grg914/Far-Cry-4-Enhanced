@@ -1874,7 +1874,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                     // validateOnly kept every native binding unchanged.
                     // Observe the same motion-camera candidate before the
                     // original draw; this is not a GPU input capture.
-                    if(!depthOnly&&!material&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCameraComparison())
+                    if(!depthOnly&&!material&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCameraComparison()&&
+                       fc4native::archivedMotionTarget(info))
                         liveDlaaRoute.observeProjectionCamera(info,true);
                 }
             }else trialHit(TS::preflight_rejected);
@@ -1905,7 +1906,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 // on the same committed depth, not an earlier auxiliary pass.
                 const bool compare=publicationActivationSink!=nullptr;
                 if(!late&&!depthOnly&&!material&&!geometryFrame.rejected()&&
-                   (compare?liveDlaaRoute.wantsLiveCameraComparison():liveDlaaRoute.wantsLiveCamera()))
+                   (compare?liveDlaaRoute.wantsLiveCameraComparison():liveDlaaRoute.wantsLiveCamera())&&
+                   (!compare||fc4native::archivedMotionTarget(info)))
                     liveDlaaRoute.observeProjectionCamera(info,compare);
             }
         }else geometryFrame.uncovered(depth.Get());
