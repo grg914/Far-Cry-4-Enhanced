@@ -303,3 +303,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## Independent material camera substitutions
 
 2026-12-07 — Extend separate-material b0 support to nonidentical full allocations when both uploads are fresh and exact camera decoder/patch fields agree. Reuse the existing archived-motion split-scratch path. Invariant-only material PS stays native; compensated XY uses its own scratch preserving all unpatched words and tail. Require same device/full range as appropriate, reject incompatible decoder fields and stale data, restore both original bindings. WARP exercises actual color from an independent PS constant, two separate scratch identities, new PS generation with unchanged VS generation/jitter, and viewport mismatch refusal. No new ABI/hook/dispatch or extra allocation. CPU upload cost and real shader coverage unmeasured; no game/RTX validation. New CI pending.
+
+
+## Reserved projection upload identities
+
+2026-12-07 — CI597 run 47911734098 completed 5/5 on 7776a93. Add 16 exact-consumer camera slots alongside 64 generic slots using the existing FC5-derived snapshot mirror. Promote known private projection/material consumer identities without losing fresh bytes or serial, fallback to existing generic watch when the reserve is full. No current valid snapshot eviction, no retroactive upload or stale bytes; interval boundary invalidates every slot. WARP saturation, promotion, full reserve fallback and next interval upload tests. Extra bounded memory and lookup cost, no GPU allocation, hook or dispatch. Actual cache saturation in FC4 and game benefit not demonstrated. New CI pending.

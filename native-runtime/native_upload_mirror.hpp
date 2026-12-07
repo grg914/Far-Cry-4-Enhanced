@@ -155,7 +155,12 @@ public:
 inline bool fullNativeUpdate1(UINT sub,const D3D11_BOX* box,UINT flags) noexcept {
     return !sub&&!box&&(flags==0||flags==D3D11_COPY_DISCARD);
 }
-using NativeUploadMirror=SizedNativeUploadMirror<960,true,64>;
+using NativeUploadMirror=SizedNativeUploadMirror<960,true,64,16>;
+// A proven consumer promotes a generic identity without losing a fresh
+// snapshot. A full reserve must not reject a still-valid generic entry.
+inline bool watchProjectionUpload(NativeUploadMirror& mirror,ID3D11Buffer* buffer) noexcept {
+    return mirror.watchExact(buffer)||mirror.watch(buffer);
+}
 using MotionUpload112=SizedNativeUploadMirror<112,true,16,4>;
 using MotionUpload128=SizedNativeUploadMirror<128,true,16,4>;
 inline bool watchNativeUploadCandidate(ID3D11Resource* resource,bool update,

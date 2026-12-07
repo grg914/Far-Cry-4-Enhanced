@@ -962,11 +962,14 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
     char uploadCandidate[65]{};
     if(nonempty&&nativeUploadEnabled&&captureChain()&&!contextConflict.load()&&cameraCapture.geometryCandidate(c,uploadCandidate)){
         ComPtr<ID3D11Buffer> vb,pb;c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
-        if(vb&&(vb.Get()==pb.Get()||(combinedGeometry&&publicationActivationSink)))nativeUploadMirror.watch(vb.Get());
+        if(vb&&(vb.Get()==pb.Get()||(combinedGeometry&&publicationActivationSink))){
+            if(combinedGeometry&&publicationActivationSink)fc4native::watchProjectionUpload(nativeUploadMirror,vb.Get());
+            else nativeUploadMirror.watch(vb.Get());
+        }
         if(vb&&pb&&vb.Get()!=pb.Get()&&combinedGeometry&&publicationActivationSink){
             ComPtr<ID3D11PixelShader> p;c->PSGetShader(p.GetAddressOf(),nullptr,nullptr);
             bool material=false,camera=false;pixelDigest(p.Get(),nullptr,&material,&camera);
-            if(material&&camera)nativeUploadMirror.watch(pb.Get());
+            if(material&&camera)fc4native::watchProjectionUpload(nativeUploadMirror,pb.Get());
         }
     }
     if(nonempty&&!combinedGeometry&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&liveDlaaRoute.wantsLiveCamera())
@@ -1717,10 +1720,11 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                     if(geometryCameraRegistry.lookup(exactGeometry.Get(),layout,verifiedSha)&&verifiedSha==geometrySha&&
                        layout.motionVaryingCandidate){
                         ComPtr<ID3D11Buffer> pixelSource;c->PSGetConstantBuffers(0,1,pixelSource.GetAddressOf());
-                        if(nativeUploadMirror.watch(pixelSource.Get()))vertexClass=5;
+                        if(fc4native::watchProjectionUpload(nativeUploadMirror,pixelSource.Get()))vertexClass=5;
                     }
                 }
-                if(vertexClass){geometrySource=source;std::memcpy(vertexSha,vsIdentity.sha.data(),65);}
+                if(vertexClass&&fc4native::watchProjectionUpload(nativeUploadMirror,source.Get())){geometrySource=source;std::memcpy(vertexSha,vsIdentity.sha.data(),65);}
+                else vertexClass=0;
             }
         }
         if(!geometrySource&&source&&exactGeometry&&
@@ -1740,10 +1744,10 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                     fc4native::CameraLayout layout{};std::array<char,65> verifiedSha{};
                     if(geometryCameraRegistry.lookup(exactGeometry.Get(),layout,verifiedSha)&&verifiedSha==geometrySha&&layout.motionVaryingCandidate){
                         ComPtr<ID3D11Buffer> pixelSource;c->PSGetConstantBuffers(0,1,pixelSource.GetAddressOf());
-                        if(nativeUploadMirror.watch(pixelSource.Get()))vertexClass=14;
+                        if(fc4native::watchProjectionUpload(nativeUploadMirror,pixelSource.Get()))vertexClass=14;
                     }
                 }
-                if(vertexClass&&nativeUploadMirror.watch(source.Get())){
+                if(vertexClass&&fc4native::watchProjectionUpload(nativeUploadMirror,source.Get())){
                     geometrySource=source;std::memcpy(vertexSha,vsIdentity.sha.data(),65);
                 }else vertexClass=0;
             }
@@ -1771,12 +1775,12 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                     if(domainCameraRegistry.lookup(exactDomain.Get(),layout,verifiedSha)&&verifiedSha==domainSha&&
                        layout.motionVaryingCandidate){
                         ComPtr<ID3D11Buffer> pixelSource;c->PSGetConstantBuffers(0,1,pixelSource.GetAddressOf());
-                        if(nativeUploadMirror.watch(pixelSource.Get()))vertexClass=10;
+                        if(fc4native::watchProjectionUpload(nativeUploadMirror,pixelSource.Get()))vertexClass=10;
                     }
                 }
                 // DS registration excludes patched-row dependencies in
                 // other outputs; motion additionally requires previous clip.
-                if(vertexClass&&nativeUploadMirror.watch(dsSource.Get())){
+                if(vertexClass&&fc4native::watchProjectionUpload(nativeUploadMirror,dsSource.Get())){
                     geometrySource=dsSource;std::memcpy(vertexSha,vsIdentity.sha.data(),65);
                 }else vertexClass=0;
             }
@@ -1883,7 +1887,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
     const bool material=equivalentAllowed&&!depthOnly&&viewportZero&&materialPixel&&psSha[0]&&
         (!materialCameraB0||(fc4native::projectionMaterialCameraBinding(c,vb.Get(),materialCompensatedXY,true)&&
-            (vb.Get()==pb.Get()||nativeUploadMirror.watch(pb.Get()))))&&
+            (vb.Get()==pb.Get()||fc4native::watchProjectionUpload(nativeUploadMirror,pb.Get()))))&&
         (exactGeometry?((vertexClass==11&&geometryStageLinks.matches(c))||
             (vertexClass==13&&geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),nullptr,nullptr,nullptr,vb.Get()))):
             exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):

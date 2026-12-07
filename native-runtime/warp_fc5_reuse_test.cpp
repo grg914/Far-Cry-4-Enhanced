@@ -323,7 +323,29 @@ int main(){
     CHECK(many.read(rotating[0].Get(),copy.data(),240,&epoch)&&reinterpret_cast<unsigned char*>(copy.data())[959]==1);
     CHECK(many.read(rotating[63].Get(),copy.data(),240,&epoch)&&reinterpret_cast<unsigned char*>(copy.data())[959]==64);
     CHECK(!many.read(rotating[64].Get(),copy.data(),240,&epoch));
+    // A verified projection consumer can reserve a slot even when all
+    // 64 generic slots hold fresh bytes. It does not synthesize an upload.
+    CHECK(fc4native::watchProjectionUpload(many,rotating[64].Get()));
+    CHECK(!many.read(rotating[64].Get(),copy.data(),240,&epoch));
+    CHECK(SUCCEEDED(ctx->Map(rotating[64].Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)));
+    std::memset(m.pData,65,960);many.map(rotating[64].Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);
+    many.beforeUnmap(rotating[64].Get(),0,true);ctx->Unmap(rotating[64].Get(),0);many.afterUnmap(rotating[64].Get(),0,true);
+    CHECK(many.read(rotating[64].Get(),copy.data(),240,&epoch)&&reinterpret_cast<unsigned char*>(copy.data())[959]==65);
+    UINT64 cameraPromotionSerial=0;
+    CHECK(many.read(rotating[0].Get(),copy.data(),240,&cameraPromotionSerial));
+    CHECK(fc4native::watchProjectionUpload(many,rotating[0].Get()));
+    CHECK(many.read(rotating[0].Get(),copy.data(),240,&epoch)&&epoch==cameraPromotionSerial);
+    // Fill the remaining exact slots with current snapshots, then verify
+    // that a generic consumer still succeeds when promotion is impossible.
+    for(unsigned i=1;i<=14;++i)CHECK(fc4native::watchProjectionUpload(many,rotating[i].Get()));
+    CHECK(fc4native::watchProjectionUpload(many,rotating[15].Get()));
+    CHECK(many.read(rotating[15].Get(),copy.data(),240,&epoch)&&reinterpret_cast<unsigned char*>(copy.data())[959]==16);
     many.boundary();CHECK(!many.read(rotating[0].Get(),copy.data(),240,&epoch)&&many.watch(rotating[64].Get()));
+    // A boundary invalidates bytes, not reserved identities.
+    CHECK(SUCCEEDED(ctx->Map(rotating[64].Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)));
+    std::memset(m.pData,77,960);many.map(rotating[64].Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);
+    many.beforeUnmap(rotating[64].Get(),0,true);ctx->Unmap(rotating[64].Get(),0);many.afterUnmap(rotating[64].Get(),0,true);
+    CHECK(many.read(rotating[64].Get(),copy.data(),240,&epoch)&&reinterpret_cast<unsigned char*>(copy.data())[959]==77);
     // Dunia can bind five viewports; absent viewport-index output means
     // viewport zero is the actual raster domain, not the unused slots.
     ctx->ClearState();ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
