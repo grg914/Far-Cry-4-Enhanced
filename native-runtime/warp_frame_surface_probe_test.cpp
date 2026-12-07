@@ -302,6 +302,13 @@ int run(){
         if(cameraFault==5)words[178]=-2.f*.25f/128.f;
         if(cameraFault==6)words[194]=-2.f*.25f/128.f;
         if(cameraFault==7)words[0]=42.f;
+        // Zero apparent jitter alone is insufficient to select a camera.
+        if(cameraFault==8){words[176]*=2.f;words[181]*=2.f;}
+        if(cameraFault==9)words[197]*=2.f;
+        if(cameraFault==10)words[186]*=2.f;
+        if(cameraFault==11)words[203]*=2.f;
+        // Previous FOV can differ during ADS, preserving aspect and depth.
+        if(cameraFault==12){words[192]*=1.5f;words[197]*=1.5f;}
         *epoch=17+cameraFault;return S_OK;
     };
     static bool motionFresh=false;
@@ -345,6 +352,16 @@ int run(){
         rawRoute.observeLiveCamera(c.Get(),true,7800+cameraFault);
         if(!rawRoute.wantsLiveCamera())return 227;
     }
+    for(cameraFault=8;cameraFault<=11;++cameraFault){
+        rawRoute.observeLiveCamera(c.Get(),true,7805+cameraFault);
+        if(!rawRoute.wantsLiveCamera())return 273;
+    }
+    // A legitimate previous-FOV change remains a possible camera
+    // witness; the independent temporal-matrix check still owns admission.
+    cameraFault=12;
+    rawRoute.observeLiveCamera(c.Get(),true,7820);
+    if(rawRoute.wantsLiveCamera()||!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),7821))return 274;
+    rawRoute.boundary();
     cameraFault=0;
     rawRoute.observeLiveCamera(c.Get(),true,7805);
     if(rawRoute.wantsLiveCamera()||!rawRoute.wantsLiveCameraComparison())return 226;

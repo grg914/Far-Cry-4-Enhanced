@@ -55,9 +55,33 @@ inline bool nativeCameraWordsCandidate(const float* words,unsigned w,unsigned h)
     if(!finite(32,35)||!finite(36,39)||!finite(88,136)||!finite(140,156)||!finite(176,208))return false;
     // Centered RH reverse-Z baseline projection (column-major).
     if(words[120]<=0.f||words[125]<=0.f||words[130]<=0.f||words[131]<=0.f||words[134]!=-1.f)return false;
+    const double sx=words[120],sy=words[125],a=words[130],b=words[131],aspect=double(w)/h;
+    if(std::abs(sy/sx-aspect)>1e-4)return false;
     for(unsigned base:{176u,192u}){
         float dx{},dy{};
         if(!nativeCameraPixelShift(words,base,w,h,dx,dy))return false;
+        // Mirror the necessary projection-column checks of the full
+        // Dunia decoder BEFORE retaining the first camera witness.
+        // Remove the measured homogeneous shift in FP64; do not infer
+        // focal changes from the displacement or assume previous FOV.
+        double norm=0,xw=0,yw=0;
+        for(unsigned i=0;i<3;++i){
+            const double q=words[base+12+i];
+            norm+=q*q;xw+=double(words[base+i])*q;yw+=double(words[base+4+i])*q;
+        }
+        const double shiftX=xw/norm,shiftY=yw/norm;
+        double nx=0,ny=0;
+        for(unsigned i=0;i<3;++i){
+            const double q=words[base+12+i];
+            if(std::abs(double(words[base+8+i])+a*q)>std::abs(a)*1e-4)return false;
+            const double x=words[base+i]-shiftX*q,y=words[base+4+i]-shiftY*q;
+            nx+=x*x;ny+=y*y;
+        }
+        const double fx=std::sqrt(nx),fy=std::sqrt(ny);
+        if(!std::isfinite(fx)||!std::isfinite(fy)||fx<=0||fy<=0||
+           std::abs(fy/fx-aspect)>1e-4||
+           std::abs(double(words[base+11])-b)>std::abs(b)*1e-5)return false;
+        if(base==176&&(std::abs(fx-sx)>sx*1e-5||std::abs(fy-sy)>sy*1e-5))return false;
     }
     return true;
 }
