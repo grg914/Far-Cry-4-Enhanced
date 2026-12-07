@@ -426,6 +426,38 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
     c->GSSetShader(registeredGs.Get(),nullptr,0);gsRegistry.reset();
     if(gsRegistry.boundSource(c.Get(),foundDigest)||foundDigest[0])return 194;
     c->GSSetShader(nullptr,nullptr,0);ID3D11Buffer* noGsBuffer=nullptr;c->GSSetConstantBuffers(0,1,&noGsBuffer);
+    // Exact DS creation identity, independent stage binding and reset.
+    // No live draw admission; an upload candidate still needs freshness.
+    ComPtr<ID3D11DomainShader> registeredDs,unknownDs;
+    ComPtr<ID3D11HullShader> registeredHs;
+    if(FAILED(d->CreateDomainShader(cpDs->GetBufferPointer(),cpDs->GetBufferSize(),nullptr,registeredDs.GetAddressOf()))||
+       FAILED(d->CreateDomainShader(patchDs->GetBufferPointer(),patchDs->GetBufferSize(),nullptr,unknownDs.GetAddressOf()))||
+       FAILED(d->CreateHullShader(linkedHsCode->GetBufferPointer(),linkedHsCode->GetBufferSize(),nullptr,registeredHs.GetAddressOf())))return 310;
+    DomainCameraRegistry dsRegistry;
+    CameraLayout foundDs{};ComPtr<ID3D11DomainShader> exactDs;
+    if(dsRegistry.lookup(registeredDs.Get(),foundDs,foundDigest)||foundDigest[0]||
+       !dsRegistry.registerShader(registeredDs.Get(),cpDs->GetBufferPointer(),cpDs->GetBufferSize(),gsDigest)||
+       dsRegistry.registerShader(registeredDs.Get(),cpDs->GetBufferPointer(),cpDs->GetBufferSize(),otherDigest)||
+       dsRegistry.registerShader(unknownDs.Get(),acceptedGsCode->GetBufferPointer(),acceptedGsCode->GetBufferSize(),otherDigest)||
+       !dsRegistry.lookup(registeredDs.Get(),foundDs,foundDigest)||foundDigest!=gsDigest||
+       foundDs.positionDependencies.cb0Rows!=rotRows)return 311;
+    c->DSSetShader(registeredDs.Get(),nullptr,0);c->DSSetConstantBuffers(0,1,&gsRaw);
+    if(dsRegistry.boundSource(c.Get(),foundDigest,&exactDs)||foundDigest[0]||exactDs)return 312;
+    c->HSSetShader(registeredHs.Get(),nullptr,0);
+    if(dsRegistry.boundSource(c.Get(),foundDigest,&exactDs).Get()!=gsRaw||foundDigest!=gsDigest||exactDs.Get()!=registeredDs.Get())return 313;
+    c->GSSetShader(registeredGs.Get(),nullptr,0);
+    if(dsRegistry.boundSource(c.Get(),foundDigest,&exactDs)||foundDigest[0]||exactDs)return 314;
+    c->GSSetShader(nullptr,nullptr,0);
+    c->DSSetConstantBuffers(0,1,&defaultRaw);
+    if(dsRegistry.boundSource(c.Get(),foundDigest,&exactDs).Get()!=defaultRaw||exactDs.Get()!=registeredDs.Get())return 315;
+    c->DSSetConstantBuffers(0,1,&wrongRaw);
+    if(dsRegistry.boundSource(c.Get(),foundDigest,&exactDs)||foundDigest[0]||exactDs)return 316;
+    c->DSSetConstantBuffers(0,1,&gsRaw);c->DSSetShader(unknownDs.Get(),nullptr,0);
+    if(dsRegistry.boundSource(c.Get(),foundDigest,&exactDs)||foundDigest[0]||exactDs)return 317;
+    c->DSSetShader(registeredDs.Get(),nullptr,0);dsRegistry.reset();
+    if(dsRegistry.boundSource(c.Get(),foundDigest,&exactDs)||foundDigest[0]||exactDs)return 318;
+    c->DSSetShader(nullptr,nullptr,0);c->HSSetShader(nullptr,nullptr,0);
+    c->DSSetConstantBuffers(0,1,&noGsBuffer);
     // Actual compiler-reflected VS -> GS -> PS linkage, including
     // incompatible semantics and missing registration. No draw admission.
     GeometryStageLinks links;

@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <string>
 #include <new>
+#include <type_traits>
 using Microsoft::WRL::ComPtr;
 namespace fc4native {
 namespace {
@@ -134,17 +135,21 @@ bool reflectDomainCameraProjection(const void* data,SIZE_T bytes,CameraLayout& o
     out={};
     return reflectCameraProjectionStage(data,bytes,out,false,true);
 }
-size_t GeometryCameraRegistry::bucket(ID3D11GeometryShader* shader) noexcept {
+template<class Shader>
+size_t RasterCameraRegistry<Shader>::bucket(Shader* shader) noexcept {
     auto x=reinterpret_cast<std::uintptr_t>(shader)>>4;
     x^=x>>12;x^=x>>24;
     return static_cast<size_t>(x)&(capacity-1);
 }
-bool GeometryCameraRegistry::registerShader(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size,const Digest& digest) noexcept {
+template<class Shader>
+bool RasterCameraRegistry<Shader>::registerShader(Shader* shader,const void* bytes,SIZE_T size,const Digest& digest) noexcept {
     if(!shader||digest[64])return false;
     for(unsigned i=0;i<64;++i)if(!((digest[i]>='0'&&digest[i]<='9')||
         (digest[i]>='a'&&digest[i]<='f')))return false;
     CameraLayout layout{};
-    if(!reflectGeometryCameraProjection(bytes,size,layout))return false;
+    if constexpr(std::is_same_v<Shader,ID3D11DomainShader>){
+        if(!reflectDomainCameraProjection(bytes,size,layout))return false;
+    }else if(!reflectGeometryCameraProjection(bytes,size,layout))return false;
     std::lock_guard<std::mutex> lock(mutex_);
     if(!entries_)entries_.reset(new(std::nothrow) Registry{});
     if(!entries_)return false;
@@ -156,7 +161,8 @@ bool GeometryCameraRegistry::registerShader(ID3D11GeometryShader* shader,const v
     }
     return false;
 }
-bool GeometryCameraRegistry::lookup(ID3D11GeometryShader* shader,CameraLayout& layout,Digest& digest) noexcept {
+template<class Shader>
+bool RasterCameraRegistry<Shader>::lookup(Shader* shader,CameraLayout& layout,Digest& digest) noexcept {
     layout={};digest={};
     if(!shader)return false;
     std::lock_guard<std::mutex> lock(mutex_);
@@ -169,27 +175,41 @@ bool GeometryCameraRegistry::lookup(ID3D11GeometryShader* shader,CameraLayout& l
     }
     return false;
 }
-ComPtr<ID3D11Buffer> GeometryCameraRegistry::boundSource(ID3D11DeviceContext* c,Digest& digest,ComPtr<ID3D11GeometryShader>* exactGeometry) noexcept {
-    digest={};if(exactGeometry)exactGeometry->Reset();
+template<class Shader>
+ComPtr<ID3D11Buffer> RasterCameraRegistry<Shader>::boundSource(ID3D11DeviceContext* c,Digest& digest,ComPtr<Shader>* exactShader) noexcept {
+    digest={};if(exactShader)exactShader->Reset();
     if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return {};
-    ComPtr<ID3D11GeometryShader> gs;
-    c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+    ComPtr<Shader> shader;
+    if constexpr(std::is_same_v<Shader,ID3D11DomainShader>){
+        // A DS source is relevant to this candidate route only when it
+        // is the final raster stage, with an actual paired HS.
+        ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11GeometryShader> gs;
+        c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+        c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+        if(!hs||gs)return {};
+        c->DSGetShader(shader.GetAddressOf(),nullptr,nullptr);
+    }else c->GSGetShader(shader.GetAddressOf(),nullptr,nullptr);
     CameraLayout layout{};Digest identity{};
-    if(!lookup(gs.Get(),layout,identity))return {};
+    if(!lookup(shader.Get(),layout,identity))return {};
     ComPtr<ID3D11DeviceContext1> c1;
     if(FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf()))))return {};
     ComPtr<ID3D11Buffer> cb;UINT first{},count{};
-    c1->GSGetConstantBuffers1(0,1,cb.GetAddressOf(),&first,&count);
+    if constexpr(std::is_same_v<Shader,ID3D11DomainShader>)
+        c1->DSGetConstantBuffers1(0,1,cb.GetAddressOf(),&first,&count);
+    else c1->GSGetConstantBuffers1(0,1,cb.GetAddressOf(),&first,&count);
     if(!cb||first||count<60)return {};
     D3D11_BUFFER_DESC d{};cb->GetDesc(&d);
-    // A reflected GS source is only a candidate. The private CPU mirror
+    // A reflected raster source is only a candidate. The private CPU mirror
     // must independently attest its fresh full upload before substitution.
     if(!nativeUploadDescriptor(d,960,true))return {};
-    digest=identity;if(exactGeometry)*exactGeometry=gs;return cb;
+    digest=identity;if(exactShader)*exactShader=shader;return cb;
 }
-void GeometryCameraRegistry::reset() noexcept {
+template<class Shader>
+void RasterCameraRegistry<Shader>::reset() noexcept {
     std::lock_guard<std::mutex> lock(mutex_);entries_.reset();
 }
+template class RasterCameraRegistry<ID3D11GeometryShader>;
+template class RasterCameraRegistry<ID3D11DomainShader>;
 size_t CameraCapture::bucket(ID3D11VertexShader* shader) noexcept {
     auto x=reinterpret_cast<std::uintptr_t>(shader)>>4;
     x^=x>>12;x^=x>>24;

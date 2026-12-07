@@ -25,24 +25,26 @@ bool reflectGeometryCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
 // Offline candidate only: triangle domain location, statically indexed
 // control points and ordinary patch constants; no draw admission or substitution.
 bool reflectDomainCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
-// Creation-time registry for standard GS objects, never stream-output
-// objects or dynamic linkage. Retains only bounded reflected metadata and
-// exact COM identity. A bound source is a CPU-upload candidate, NOT draw
-// admission or evidence of a matching upstream VS/motion PS.
-class GeometryCameraRegistry {
+// Creation-time registry for standard GS/DS objects, never dynamic
+// linkage or stream-output GS. Each stage has its own bounded table and
+// retained exact COM identity. A source is a CPU-upload candidate only,
+// not proof of upstream linkage, freshness or draw admission.
+template<class Shader> class RasterCameraRegistry {
     using Digest=std::array<char,65>;
-    struct Entry {Microsoft::WRL::ComPtr<ID3D11GeometryShader> shader;CameraLayout layout;Digest digest;};
+    struct Entry {Microsoft::WRL::ComPtr<Shader> shader;CameraLayout layout;Digest digest;};
     static constexpr size_t capacity=2048;
     using Registry=std::array<Entry,capacity>;
     std::mutex mutex_;
     std::unique_ptr<Registry> entries_;
-    static size_t bucket(ID3D11GeometryShader*) noexcept;
+    static size_t bucket(Shader*) noexcept;
 public:
-    bool registerShader(ID3D11GeometryShader*,const void*,SIZE_T,const Digest&) noexcept;
-    bool lookup(ID3D11GeometryShader*,CameraLayout&,Digest&) noexcept;
-    Microsoft::WRL::ComPtr<ID3D11Buffer> boundSource(ID3D11DeviceContext*,Digest&,Microsoft::WRL::ComPtr<ID3D11GeometryShader>* exactGeometry=nullptr) noexcept;
+    bool registerShader(Shader*,const void*,SIZE_T,const Digest&) noexcept;
+    bool lookup(Shader*,CameraLayout&,Digest&) noexcept;
+    Microsoft::WRL::ComPtr<ID3D11Buffer> boundSource(ID3D11DeviceContext*,Digest&,Microsoft::WRL::ComPtr<Shader>* exactShader=nullptr) noexcept;
     void reset() noexcept;
 };
+using GeometryCameraRegistry=RasterCameraRegistry<ID3D11GeometryShader>;
+using DomainCameraRegistry=RasterCameraRegistry<ID3D11DomainShader>;
 // Classification reason is independent of the caller's eventual admission.
 enum class GeometryRefusal {none, missingShader, unregistered, layout, dependencyAnalysis, missingProjectionRows, additionalRows};
 // Registry is populated at shader creation; capture methods are owner-thread only.
