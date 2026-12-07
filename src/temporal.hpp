@@ -28,5 +28,10 @@ bool applyProjectionJitter(const sl::float4x4&,uint32_t,uint32_t,sl::float2,sl::
 // shader hook, a matrix classifier, or proof of motion consistency.
 // Preserves all Z/W coefficients; transactional and safe for aliasing.
 bool applyCombinedProjectionJitter(const sl::float4x4&,uint32_t,uint32_t,sl::float2,sl::float4x4&) noexcept;
+// Independently measure a uniform homogeneous shift from a known baseline,
+// including an explicitly asymmetric projection or rotation-projection.
+// This does not infer the baseline, authorize an off-axis camera, or certify
+// actual shader use. Z/W and zero-W rows must be identical.
+bool measureCombinedProjectionJitter(const sl::float4x4&,const sl::float4x4&,uint32_t,uint32_t,sl::float2&) noexcept;
 bool measureProjectionJitter(const sl::float4x4&,const sl::float4x4&,uint32_t,uint32_t,sl::float2&) noexcept;
 }

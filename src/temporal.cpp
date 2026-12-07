@@ -126,6 +126,32 @@ bool applyProjectionJitter(const M& base,uint32_t w,uint32_t h,sl::float2 j,M& o
     if(!centeredPerspective(base))return false;
     return applyCombinedProjectionJitter(base,w,h,j,out);
 }
+bool measureCombinedProjectionJitter(const M& base,const M& raster,uint32_t w,uint32_t h,sl::float2& out) noexcept {
+    if(!w||!h||w>16384||h>16384||
+       (base[0].w==0&&base[1].w==0&&base[2].w==0))return false;
+    double norm=0,dx=0,dy=0,maxW=0;
+    for(unsigned i=0;i<4;++i){
+        const auto a=base[i],b=raster[i];
+        for(unsigned j=0;j<4;++j)if(!ok(get(base,i,j))||!ok(get(raster,i,j)))return false;
+        if(a.z!=b.z||a.w!=b.w)return false;
+        if(a.w==0&&(a.x!=b.x||a.y!=b.y))return false;
+        const double q=a.w;
+        norm+=q*q;maxW=std::max(maxW,std::abs(q));
+        dx+=q*(double(b.x)-a.x);dy+=q*(double(b.y)-a.y);
+    }
+    if(!std::isfinite(norm)||norm<=0||maxW<=0)return false;
+    dx/=norm;dy/=norm;
+    const double px=dx*w*.5,py=-dy*h*.5;
+    if(!std::isfinite(px)||!std::isfinite(py)||std::abs(px)>.5000001||std::abs(py)>.5000001)return false;
+    // Check every row, not just the least-squares average. This rejects
+    // nonuniform projection changes masquerading as a small displacement.
+    for(unsigned i=0;i<4;++i){
+        const auto a=base[i],b=raster[i];
+        if(std::abs(double(b.x)-a.x-dx*a.w)*w*.5>maxW*.001||
+           std::abs(double(b.y)-a.y-dy*a.w)*h*.5>maxW*.001)return false;
+    }
+    out={float(std::clamp(px,-.5,.5)),float(std::clamp(py,-.5,.5))};return true;
+}
 bool measureProjectionJitter(const M& base,const M& raster,uint32_t w,uint32_t h,sl::float2& out) noexcept {
     if(!w||!h||w>16384||h>16384||!centeredPerspective(base))return false;
     // Require exact agreement in all non-jitter entries. A FOV, depth or

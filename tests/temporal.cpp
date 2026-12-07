@@ -75,6 +75,9 @@ int main(){auto id=identity();sl::float4x4 inv{};assert(invertMatrix(id,inv)&&in
         expected[2]={-sn*raster[0].x+cs*raster[2].x,cs*raster[2].y,combined[2].z,combined[2].w};
         expected[3]=raster[3];
         assert(applyCombinedProjectionJitter(combined,2560,1440,offset,shifted));
+        sl::float2 combinedMeasured{};
+        assert(measureCombinedProjectionJitter(combined,shifted,2560,1440,combinedMeasured));
+        assert(std::abs(combinedMeasured.x-offset.x)<.001f&&std::abs(combinedMeasured.y-offset.y)<.001f);
         for(unsigned k=0;k<4;++k){
             assert(std::abs(shifted[k].x-expected[k].x)<2e-7f);
             assert(std::abs(shifted[k].y-expected[k].y)<2e-7f);
@@ -99,6 +102,23 @@ int main(){auto id=identity();sl::float4x4 inv{};assert(invertMatrix(id,inv)&&in
         raster[0].x*=1.01f;measured={9,9};
         assert(!measureProjectionJitter(p,raster,2560,1440,measured)&&measured.x==9);
     }
+    // Known off-axis baseline: the existing optical center is not jitter.
+    auto offAxis=p;offAxis[2].x=.125f;offAxis[2].y=-.0625f;
+    sl::float4x4 offShift{};sl::float2 offMeasured{};
+    assert(applyCombinedProjectionJitter(offAxis,3840,2160,{.25f,-.375f},offShift));
+    assert(measureCombinedProjectionJitter(offAxis,offShift,3840,2160,offMeasured));
+    assert(std::abs(offMeasured.x-.25f)<.001f&&std::abs(offMeasured.y+.375f)<.001f);
+    assert(!measureProjectionJitter(offAxis,offShift,3840,2160,offMeasured)); // legacy centered-only contract
+    auto corrupt=offShift;corrupt[0].x*=1.01f;offMeasured={9,9};
+    assert(!measureCombinedProjectionJitter(offAxis,corrupt,3840,2160,offMeasured)&&offMeasured.x==9);
+    corrupt=offShift;corrupt[2].z*=2;
+    assert(!measureCombinedProjectionJitter(offAxis,corrupt,3840,2160,offMeasured)&&offMeasured.x==9);
+    auto rotated=p;rotated[0]={.8f*p[0].x,0,.6f*p[2].z,.6f*p[2].w};
+    rotated[2]={-.6f*p[0].x,0,.8f*p[2].z,.8f*p[2].w};
+    assert(applyCombinedProjectionJitter(rotated,3840,2160,{.25f,-.375f},offShift));
+    corrupt=offShift;corrupt[0].x+=.00002f;
+    assert(!measureCombinedProjectionJitter(rotated,corrupt,3840,2160,offMeasured)&&offMeasured.x==9);
+    assert(!measureCombinedProjectionJitter(id,id,3840,2160,offMeasured)&&offMeasured.x==9);
     auto invalid=p;assert(!applyProjectionJitter(p,2560,1440,{.6f,0},invalid)&&invalid[2].x==0);
     invalid[2].x=.001f;sl::float2 measured{9,9};assert(!measureProjectionJitter(p,invalid,2560,1440,measured)&&measured.x==9);
 }std::cout<<"PASS: matrix inversion, reprojection, singular rejection, motion units/sign, jitter bounds and wrap. Synthetic input only.\n";}

@@ -262,7 +262,10 @@ bool prepareDuniaRasterJitter(const std::array<float,232>& source,uint32_t w,uin
     if(!close(norm,1,1e-4)||std::abs(x/norm*w*.5)>.001||std::abs(y/norm*h*.5)>.001)return false;
     sl::float4x4 combined{},shifted{};
     for(unsigned i=0;i<4;++i)combined[i]={source[176+i],source[180+i],source[184+i],source[188+i]};
-    if(!applyCombinedProjectionJitter(combined,w,h,jitter,shifted))return false;
+    sl::float2 actual{};
+    if(!applyCombinedProjectionJitter(combined,w,h,jitter,shifted)||
+       !measureCombinedProjectionJitter(combined,shifted,w,h,actual)||
+       std::abs(actual.x-jitter.x)>.001f||std::abs(actual.y-jitter.y)>.001f)return false;
     auto proposed=source;
     for(unsigned i=0;i<4;++i){proposed[176+i]=shifted[i].x;proposed[180+i]=shifted[i].y;}
     proposed[212]+=jitter.x;proposed[213]+=jitter.y;
