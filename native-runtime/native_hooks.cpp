@@ -1676,10 +1676,11 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         // Deliberately leave every native draw unmodified, including
         // unknown shaders. Capture only a fresh exact camera witness on
         // the selected depth; the existing typed route joins at conversion.
-        const bool compare=combinedCallbacks.privateSrComposition==TRUE;
+        // Both explicit isolated modes select against the actual native
+        // temporal matrix, rather than retaining the first plausible upload.
         const bool first=liveDlaaRoute.wantsLiveCamera();
-        if(compare?liveDlaaRoute.wantsLiveCameraComparison():first){
-            observeSharedCamera(c,compare);
+        if(liveDlaaRoute.wantsLiveCameraComparison()){
+            observeSharedCamera(c,true);
             // Only the first accepted witness establishes the native depth
             // and begin/seal contract. Later candidates are CPU comparisons
             // on that depth; they may veto or refine, never add coverage.
@@ -2970,7 +2971,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(sr&&((!isolatedSr&&(publicationActivationSink||geometry->unjitteredEvaluationOnly))||geometry->viewportTrial||
         !fc4::compatibleRenderGeometry(geometry->renderWidth,geometry->renderHeight,extent.width,extent.height)))
         return E_INVALIDARG;
-    const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,geometry->viewportTrial==TRUE||isolatedSr,
+    const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,geometry->viewportTrial==TRUE||geometry->unjitteredEvaluationOnly==TRUE,
         geometry->renderWidth,geometry->renderHeight,geometry->privateSrComposition==TRUE,isolatedSr);
     if(hr!=S_OK)return hr;
     combinedCallbacks=*geometry;geometryCallbacks=geometry->draw;geometryChain=primary;
@@ -3019,8 +3020,8 @@ extern "C" HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext* c,UINT
         // carries zero-shift input evidence, not publication readiness.
         return geometryFrame.coverageReady()?S_OK:S_FALSE;
     }
-    if(combinedCallbacks.privateSrComposition&&combinedCallbacks.unjitteredEvaluationOnly){
-        jitter[0]=jitter[1]=0.f;return S_FALSE; // input witness only
+    if(combinedCallbacks.unjitteredEvaluationOnly){
+        jitter[0]=jitter[1]=0.f;return S_FALSE; // input witness only, DLAA or SR
     }
     const auto* offset=geometryFrame.jitter();jitter[0]=offset[0];jitter[1]=offset[1];return S_OK;
 }

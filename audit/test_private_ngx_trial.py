@@ -286,6 +286,16 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(backend.index('opts.expectedRenderWidth!=w'),backend.index('NVSDK_NGX_D3D11_AllocateParameters'))
         self.assertLess(backend.index('opts.expectedRenderWidth!=w'),backend.index('NGX_D3D11_CREATE_DLSS_EXT'))
 
+    def test_explicit_dlaa_and_sr_share_isolated_camera_and_result(self):
+        root = Path(__file__).resolve().parents[1]
+        hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        session = (root/'src/native_dlaa_session.cpp').read_text(encoding='utf-8')
+        self.assertIn('geometry->viewportTrial==TRUE||geometry->unjitteredEvaluationOnly==TRUE,', hooks)
+        self.assertIn('if(b->viewportTrial||b->unjitteredEvaluationOnly){', session)
+        self.assertIn('nativeDlaaIsolatedResult(publicationReady,b->unjitteredEvaluationOnly)', session)
+        self.assertIn('if(b->unjitteredEvaluationOnly&&!b->isolatedBudget.canCaptureIsolatedSr())return S_FALSE;', session)
+        self.assertIn('else if(!combinedCallbacks.unjitteredEvaluationOnly)geometryWarmup.present(', hooks)
+
     def test_private_validation_gates(self):
         root = Path(__file__).resolve().parents[1]
         public = (root/'CMakeLists.txt').read_text(encoding='utf-8')

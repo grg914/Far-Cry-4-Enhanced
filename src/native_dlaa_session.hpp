@@ -81,8 +81,10 @@ static_assert(nativeDlaaPublicationReady(true,true,true));
 struct NativeDlaaIsolatedBudget {
     bool blockedAttempted{};
     constexpr bool canCaptureIsolatedSr() const noexcept {return !blockedAttempted;}
-    constexpr bool allow(bool isolated,bool publicationReady) noexcept {
-        if(publicationReady)return true;
+    constexpr bool allow(bool isolated,bool publicationReady,bool explicitEvaluationOnly=false) noexcept {
+        // Explicit isolated modes never publish, even if post-FX happens
+        // to be ready. Consume the same single-attempt budget in all cases.
+        if(publicationReady&&!explicitEvaluationOnly)return true;
         if(!isolated||blockedAttempted)return false;
         blockedAttempted=true;return true;
     }
@@ -93,9 +95,17 @@ constexpr bool nativeDlaaIsolatedBudgetRegression() noexcept {
         !b.allow(true,false)&&b.allow(true,true)&&b.allow(false,true)&&!b.allow(true,false);
 }
 static_assert(nativeDlaaIsolatedBudgetRegression(),"bounded isolated evaluation policy");
-constexpr HRESULT nativeDlaaIsolatedResult(bool publicationReady) noexcept {
-    return publicationReady?FC4_NATIVE_EVALUATED:S_FALSE;
+constexpr HRESULT nativeDlaaIsolatedResult(bool publicationReady,bool explicitEvaluationOnly=false) noexcept {
+    return (explicitEvaluationOnly||publicationReady)?FC4_NATIVE_EVALUATED:S_FALSE;
 }
+constexpr bool nativeExplicitIsolatedRegression() noexcept {
+    NativeDlaaIsolatedBudget b{};
+    return !b.allow(false,true,true)&&b.canCaptureIsolatedSr()&&
+        b.allow(true,true,true)&&!b.canCaptureIsolatedSr()&&!b.allow(true,false,true)&&
+        !b.allow(true,true,true)&&nativeDlaaIsolatedResult(false,true)==FC4_NATIVE_EVALUATED&&
+        nativeDlaaIsolatedResult(false)==S_FALSE;
+}
+static_assert(nativeExplicitIsolatedRegression(),"explicit isolated result is not a publication witness");
 using NativeDlaaProvider=HRESULT (WINAPI*)(void*,ID3D11DeviceContext*,UINT,NativeDlaaEvidence*) noexcept;
 using NativeDlaaInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink) noexcept;
 using NativeDlaaCombinedInstaller=HRESULT (WINAPI*)(IDXGISwapChain*,const FC4NativeDlaaCallbacks*,FC4NativeDlaaMatrixSink,FC4NativeDlaaCameraSink,const FC4NativeCombinedGeometry*) noexcept;

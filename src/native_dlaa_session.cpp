@@ -66,9 +66,9 @@ struct NativeDlaaSession::Binding {
         auto* b=static_cast<Binding*>(u);
         if(!b||!b->owns()||!b->executor.matches(ctx)||!interval||interval<=b->last||
            interval>UINT64(UINT(-1))-b->frameBase||b->pending)return E_INVALIDARG;
-        // Isolated SR has no publication path, so once its bounded attempt
-        // is consumed there is no reason to copy native inputs again.
-        if(!b->nativeResolution&&b->unjitteredEvaluationOnly&&!b->isolatedBudget.canCaptureIsolatedSr())return S_FALSE;
+        // Explicit isolated DLAA/SR has no publication path. Do not keep
+        // copying native inputs after its bounded attempt was consumed.
+        if(b->unjitteredEvaluationOnly&&!b->isolatedBudget.canCaptureIsolatedSr())return S_FALSE;
         if(!b->published||interval!=b->published+1)b->session->invalidateHistory();
         b->last=interval;b->matrixInterval=b->cameraInterval=0;
         const UINT index=b->frameBase+static_cast<UINT>(interval);
@@ -85,7 +85,7 @@ struct NativeDlaaSession::Binding {
     static HRESULT WINAPI camera(void* u,UINT64 interval,const float* words) noexcept {
         auto* b=static_cast<Binding*>(u);
         if(!b||!b->owns()||!words||!interval||b->pending!=interval)return E_INVALIDARG;
-        if(b->viewportTrial||(!b->nativeResolution&&b->unjitteredEvaluationOnly)){
+        if(b->viewportTrial||b->unjitteredEvaluationOnly){
             if(b->matrixInterval!=interval)return E_INVALIDARG;
             std::array<float,232> candidate{};std::memcpy(candidate.data(),words,sizeof(candidate));
             if(!matchesDuniaCenteredCamera(candidate,b->matrixWords,b->width,b->height))return S_FALSE;
@@ -161,7 +161,7 @@ struct NativeDlaaSession::Binding {
                     // second uncorrelated provider-supplied raster matrix.
                     float applied[2]{};
                     const auto rasterStatus=b->geometryFrame(ctx,interval,applied);
-                    if(!nativeDlaaRasterInputAllowed(rasterStatus,b->viewportTrial||(!b->nativeResolution&&b->unjitteredEvaluationOnly),
+                    if(!nativeDlaaRasterInputAllowed(rasterStatus,b->viewportTrial||b->unjitteredEvaluationOnly,
                            e.isolatedEvaluationOnly,applied[0],applied[1])||
                        !std::isfinite(applied[0])||!std::isfinite(applied[1])||
                        (e.isolatedEvaluationOnly&&(applied[0]!=0.f||applied[1]!=0.f)))
@@ -236,7 +236,7 @@ struct NativeDlaaSession::Binding {
             if(!b->session->setFrameDelta(index,e.frameDeltaMs))return refuse(15,"compose_delta_rejected");
             // Consume the bounded blocked attempt before any GPU submission.
             // A failed stage is not a reason to retry without new proof.
-            if(!b->isolatedBudget.allow(e.isolatedEvaluationOnly,publicationReady))
+            if(!b->isolatedBudget.allow(e.isolatedEvaluationOnly,publicationReady,b->unjitteredEvaluationOnly))
                 return refuse(22,"compose_isolated_budget_exhausted",S_FALSE);
             D3DFrame frame{};frame.output=b->output.Get();frame.index=index;
             frame.semanticsVerified=frame.safeBoundary=frame.resolutionSeparated=frame.hudSeparate=true;
@@ -253,7 +253,7 @@ struct NativeDlaaSession::Binding {
             if(e.isolatedEvaluationOnly){
                 OutputDebugStringA("FC4 native unjittered evaluation succeeded; original composition retained");
                 note(17,publicationReady?"compose_isolated_and_publication_ready":"compose_isolated_publication_blocked",publicationReady?S_OK:S_FALSE);
-                return reject(isolatedSr?FC4_NATIVE_EVALUATED:nativeDlaaIsolatedResult(publicationReady));
+                return reject(nativeDlaaIsolatedResult(publicationReady,b->unjitteredEvaluationOnly));
             }
             const auto result=b->executor.publishPostFx(*b->session,index,route,true,true);
             if(result.outcome!=Outcome::rendered)return refuse(18,result.stage?result.stage:"compose_publish_failed",E_FAIL);
