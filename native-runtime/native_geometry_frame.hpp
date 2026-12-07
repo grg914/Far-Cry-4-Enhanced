@@ -678,7 +678,8 @@ public:
     }
     // Pixel/OM UAV writes are opaque even when a known RTV producer is
     // bound. Inspect the actual bindings at submission, not at bind time.
-    bool recordOutputUavs(ID3D11DeviceContext* c,D3D_FEATURE_LEVEL level,UINT w,UINT h) noexcept {
+    template<class Visitor> bool recordOutputUavs(ID3D11DeviceContext* c,D3D_FEATURE_LEVEL level,
+        UINT w,UINT h,Visitor&& onWrite) noexcept {
         if(!c){overflow_=true;return true;}
         if(level<D3D_FEATURE_LEVEL_11_0)return false;
         ID3D11UnorderedAccessView* raw[D3D11_1_UAV_SLOT_COUNT]{};
@@ -690,9 +691,13 @@ public:
             any=true;
             Microsoft::WRL::ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
             if(!resource){overflow_=true;continue;}
+            onWrite(resource.Get());
             record(resource.Get(),w,h,nullptr);
         }
         return any;
+    }
+    bool recordOutputUavs(ID3D11DeviceContext* c,D3D_FEATURE_LEVEL level,UINT w,UINT h) noexcept {
+        return recordOutputUavs(c,level,w,h,[](ID3D11Resource*) noexcept {});
     }
     bool read(ID3D11Resource* resource,UINT64 interval,UINT64 before,FC4NativeSceneWriter& out) const noexcept {
         if(!resource||overflow_||!interval||!before)return false;

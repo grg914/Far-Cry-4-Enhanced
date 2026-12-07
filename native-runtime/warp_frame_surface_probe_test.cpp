@@ -547,8 +547,8 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     c->OMSetBlendState(nullptr,nullptr,0);
     if(rawRoute.liveDraw(c.Get(),P::copyShader,20002,4,0)||rawRoute.liveStage()!=0||rawCheck.cancel!=10)return 208;
     c->ClearState();rawRoute.boundary();
-    // A compute binding after capture but before the adjacent native copy
-    // must cancel a matching pending resource, not an unrelated UAV.
+    // A compute or OM binding after capture but before the adjacent
+    // native copy must cancel a matching pending resource, not an unrelated UAV.
     Tex unrelatedCompute;
     if(!make(d.Get(),unrelatedCompute,DXGI_FORMAT_R32_TYPELESS,DXGI_FORMAT_R32_FLOAT,
         srv|D3D11_BIND_UNORDERED_ACCESS,4,0))return 256;
@@ -558,6 +558,17 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     computeWrite(depth.uav.Get());
     if(rawRoute.liveStage()!=0||rawCheck.cancel!=11)return 259;
     rawRoute.boundary();if(rawCheck.cancel!=11)return 260;
+    fc4native::NativeSceneWriterLedger omWriters;
+    auto outputWrite=[&](ID3D11UnorderedAccessView* view){
+        c->OMSetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,3,1,&view,nullptr);
+        const bool found=omWriters.recordOutputUavs(c.Get(),d->GetFeatureLevel(),128,72,
+            [&](ID3D11Resource* resource) noexcept {rawRoute.opaqueLiveWrite(resource);});
+        c->ClearState();return found;
+    };
+    if(!rawEarly(28000)||rawCheck.capture!=12||rawRoute.liveStage()!=2)return 261;
+    if(!outputWrite(unrelatedCompute.uav.Get())||rawRoute.liveStage()!=2||rawCheck.cancel!=11)return 262;
+    if(!outputWrite(depth.uav.Get())||rawRoute.liveStage()!=0||rawCheck.cancel!=12)return 263;
+    rawRoute.boundary();if(rawCheck.cancel!=12)return 264;
     // Actual WARP resource identities with a synthetic selected destination.
     // The fixture supplies the known shader boundary; the production caller
     // hashes actual shaders and gets the real selected chain backbuffer.

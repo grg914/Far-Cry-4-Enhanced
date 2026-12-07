@@ -339,10 +339,16 @@ int main(){
         if(!extendedWriters.read(extendedTexture.Get(),7,15,found))return 216;
         auto* high=extendedUav.Get();
         extendedContext->OMSetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,63,1,&high,nullptr);
-        if(!extendedWriters.recordOutputUavs(extendedContext.Get(),actual,128,72)||
-           extendedWriters.read(extendedTexture.Get(),7,15,found))return 217;
+        unsigned visits=0;bool exact=false;
+        auto observeUav=[&](ID3D11Resource* r) noexcept {
+            ++visits;ComPtr<IUnknown> got,expected;
+            exact=SUCCEEDED(r->QueryInterface(IID_PPV_ARGS(got.GetAddressOf())))&&
+                SUCCEEDED(extendedTexture.As(&expected))&&got.Get()==expected.Get();
+        };
+        if(!extendedWriters.recordOutputUavs(extendedContext.Get(),actual,128,72,observeUav)||
+           extendedWriters.read(extendedTexture.Get(),7,15,found)||visits!=1||!exact)return 217;
         extendedContext->ClearState();
-        if(extendedWriters.recordOutputUavs(extendedContext.Get(),actual,128,72))return 218;
+        if(extendedWriters.recordOutputUavs(extendedContext.Get(),actual,128,72,observeUav)||visits!=1)return 218;
     }
     // Exercise real MRT4 binding with synthetic digest inputs only.
     FC4NativeGeometryDraw candidate{};

@@ -636,14 +636,19 @@ bool sceneWriterActive() noexcept {
 void recordSceneResource(ID3D11Resource* r,const FC4NativeSceneWriter* writer=nullptr) noexcept {
     sceneWriters.record(r,geometryWidth,geometryHeight,writer);
 }
-// Only opaque API writes, never ordinary tracked geometry draws.
-void recordOpaqueResourceWrite(ID3D11Resource* r) noexcept {
+// Opaque API writes and unclassified UAV outputs, not ordinary tracked
+// raster attachments. Temporal and color provenance are separate ledgers.
+void invalidateOpaqueTemporalWrite(ID3D11Resource* r) noexcept {
     if(!r)return;
     D3D11_RESOURCE_DIMENSION kind{};r->GetType(&kind);
     if(kind==D3D11_RESOURCE_DIMENSION_TEXTURE2D){
         geometryFrame.opaqueDepthWrite(r);
         liveDlaaRoute.opaqueLiveWrite(r);
     }
+}
+void recordOpaqueResourceWrite(ID3D11Resource* r) noexcept {
+    if(!r)return;
+    invalidateOpaqueTemporalWrite(r);
     recordSceneResource(r);
 }
 void recordSceneView(ID3D11View* v,const FC4NativeSceneWriter* writer=nullptr) noexcept {
@@ -656,7 +661,10 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
     FC4NativeSceneWriter writer{};
     writer.interval=geometryInterval;writer.ordinal=commandOrdinal;writer.vertices=count;writer.instances=instances;writer.depthBound=depth?TRUE:FALSE;
-    const bool outputUav=sceneWriters.recordOutputUavs(c,device->GetFeatureLevel(),geometryWidth,geometryHeight);
+    // OM UAVs can overwrite temporal inputs even when no DSV or ordinary
+    // RTV is bound. Visit them in the existing ledger scan before the draw.
+    const bool outputUav=sceneWriters.recordOutputUavs(c,device->GetFeatureLevel(),geometryWidth,geometryHeight,
+        [](ID3D11Resource* resource) noexcept {invalidateOpaqueTemporalWrite(resource);});
     bool hashed=false,viewportZeroVerified=false;
     UINT bound=0,boundMask=0;
     for(UINT i=0;i<8;++i)if(raw[i]){++bound;boundMask|=1u<<i;}
