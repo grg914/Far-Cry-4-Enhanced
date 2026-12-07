@@ -286,6 +286,19 @@ int main(){
     // focal scales preserved. No mutation of inverse/previous projection.
     put(704,rh);put(768,priorProjection);cameraWords[210]=1.f/64;cameraWords[211]=1.f/36;
     const auto original=cameraWords;std::array<float,232> patched{};
+    DuniaProjectionWitness witness;
+    assert(!witness.matches(1,original)&&!witness.compatible(0,original)&&witness.compatible(1,original));
+    witness.record(1,original);
+    assert(witness.matches(1,original)&&!witness.matches(2,original));
+    auto material=original;material[0]+=1.f;
+    assert(witness.compatible(1,material)&&witness.matches(1,material));
+    for(unsigned field:{32u,36u,88u,104u,120u,140u,176u,192u,208u,212u}){
+        auto changed=original;changed[field]+=1.f;
+        assert(!witness.compatible(1,changed)&&!witness.matches(1,changed)&&witness.compatible(2,changed));
+    }
+    auto nextCamera=original;nextCamera[36]+=1.f;
+    witness.record(2,nextCamera);
+    assert(!witness.compatible(1,original)&&!witness.matches(2,original)&&witness.matches(2,nextCamera));
     sl::float4x4 replayRaster{};
     assert(prepareDuniaRasterJitter(original,64,36,{.25f,-.375f},patched,&replayRaster));
     for(unsigned i=0;i<232;++i)if(!(i>=176&&i<184)&&i!=212&&i!=213)assert(patched[i]==original[i]);

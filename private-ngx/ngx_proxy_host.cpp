@@ -268,7 +268,8 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         note(28,"host_ngx_start_return",hr);
         if(hr!=S_OK)return hr;
         hr=host->session.attachCombined(host->ngx,c.Get(),chain.Get(),FC4SetNativeDlaaCombinedRoute,
-            FC4ReadNativeGeometryFrame,host->geometry,FC4ReadNativeDlaaComposeVertex,host,Host::provide,cfg->frameBase,true);
+            FC4ReadNativeGeometryFrame,host->geometry,FC4ReadNativeDlaaComposeVertex,host,Host::provide,cfg->frameBase,true,
+            host->viewportTrial||host->unjitteredEvaluationOnly?nullptr:&host->jitter.witness());
         note(29,"host_combined_attach_return",hr);
         return hr;
     }catch(...){return E_FAIL;}

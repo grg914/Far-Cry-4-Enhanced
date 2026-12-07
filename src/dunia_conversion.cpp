@@ -285,6 +285,17 @@ bool prepareDuniaRasterJitter(const std::array<float,232>& source,uint32_t w,uin
     if(raster)*raster=check.rasterProjection;
     return true;
 }
+bool DuniaProjectionWitness::matches(uint64_t i,const std::array<float,232>& a) const noexcept {
+    if(!i||i!=interval_)return false;
+    // Precise inputs to the native camera decoder and projection patch,
+    // not unrelated material constants.
+    auto equal=[&](unsigned first,unsigned end) noexcept {
+        for(unsigned k=first;k<end;++k)
+            if(!scalar(a[k])||a[k]!=original_[k])return false;
+        return true;
+    };
+    return equal(32,35)&&equal(36,39)&&equal(88,136)&&equal(140,156)&&equal(176,214);
+}
 bool resolveNativeSceneExposure(bool linearNonPreExposedScene,const NativeSceneExposure& e,
     uint32_t frame,float& preExposure) noexcept {
     if(!frame)return false;

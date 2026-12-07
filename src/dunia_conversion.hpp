@@ -75,6 +75,20 @@ sl::Boolean nativeDlaaHistoryReset(sl::Boolean requested,bool backendReset,
 // transactional. Does not attest shader coverage, freshness or GPU use.
 bool prepareDuniaRasterJitter(const std::array<float,232>&,uint32_t width,uint32_t height,
     sl::float2 jitter,std::array<float,232>&,sl::float4x4* raster=nullptr) noexcept;
+// Render-interval witness for original camera fields used by the patch
+// and decoder. Other material/padding bytes may differ. Owner-thread only.
+class DuniaProjectionWitness {
+    uint64_t interval_{};
+    std::array<float,232> original_{};
+public:
+    bool matches(uint64_t,const std::array<float,232>&) const noexcept;
+    bool compatible(uint64_t i,const std::array<float,232>& a) const noexcept {
+        return i&&(i>interval_||matches(i,a));
+    }
+    void record(uint64_t i,const std::array<float,232>& a) noexcept {
+        if(i>interval_){original_=a;interval_=i;}
+    }
+};
 // Explicit per-frame radiometric evidence. A pre-exposed scene has already
 // been multiplied by preExposure by the engine before SDK evaluation.
 // No inference from FP16, bloom, luminance masks or display exposure.

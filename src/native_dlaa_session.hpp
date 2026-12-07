@@ -93,7 +93,7 @@ class NativeDlaaSession {
     UINT highWater_{};
     HRESULT attachImpl(FrameSession&,ID3D11DeviceContext*,IDXGISwapChain*,NativeDlaaInstaller,
         NativeDlaaVertex,void*,NativeDlaaProvider,UINT,bool,bool,
-        NativeDlaaCombinedInstaller=nullptr,NativeDlaaGeometryFrame=nullptr,const FC4NativeCombinedGeometry* = nullptr) noexcept;
+        NativeDlaaCombinedInstaller=nullptr,NativeDlaaGeometryFrame=nullptr,const FC4NativeCombinedGeometry* = nullptr,const DuniaProjectionWitness* = nullptr) noexcept;
 public:
     NativeDlaaSession();
     ~NativeDlaaSession();
@@ -106,7 +106,7 @@ public:
         NativeDlaaVertex,void*,NativeDlaaProvider,UINT frameBase,bool graphicsQuiescent) noexcept;
     HRESULT attachCombined(FrameSession&,ID3D11DeviceContext*,IDXGISwapChain*,NativeDlaaCombinedInstaller,
         NativeDlaaGeometryFrame,const FC4NativeCombinedGeometry&,NativeDlaaVertex,void*,NativeDlaaProvider,
-        UINT frameBase,bool graphicsQuiescent) noexcept;
+        UINT frameBase,bool graphicsQuiescent,const DuniaProjectionWitness* projectionWitness=nullptr) noexcept;
     HRESULT detach(bool graphicsQuiescent) noexcept;
     bool attached() const noexcept{return bool(binding_);}
 };

@@ -575,6 +575,23 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,draw,c)==S_OK);pixels(true);restored();
     nativeInfo.depthOnlyVerified=TRUE;
     assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,draw,c)==E_INVALIDARG);
+    // A valid upload generation cannot change the previous camera within
+    // the same render interval, even when shader bindings still agree.
+    std::array<float,232> originalCamera{};
+    std::memcpy(originalCamera.data(),words.data(),sizeof(originalCamera));
+    assert(gsJitter.witness().matches(1,originalCamera));
+    auto movedCamera=words;movedCamera[36]+=1.f;
+    assert(c->Map(cb.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&map)==S_OK);
+    mirror.map(cb.Get(),0,D3D11_MAP_WRITE_DISCARD,&map,true);std::memcpy(map.pData,movedCamera.data(),sizeof(movedCamera));
+    mirror.beforeUnmap(cb.Get(),0,true);c->Unmap(cb.Get(),0);mirror.afterUnmap(cb.Get(),0,true);
+    nativeInfo.depthOnlyVerified=FALSE;nativeInfo.preflightOnly=TRUE;submitted=false;
+    assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,forbidden,&submitted)==E_INVALIDARG&&!submitted);
+    assert(gsJitter.witness().matches(1,originalCamera));
+    nativeInfo.interval=2;
+    assert(DuniaNativeJitterBinding::apply(&nativeBinding,&nativeInfo,forbidden,&submitted)==S_OK&&!submitted);
+    std::array<float,232> movedPrefix{};
+    std::memcpy(movedPrefix.data(),movedCamera.data(),sizeof(movedPrefix));
+    assert(gsJitter.witness().matches(2,movedPrefix)&&!gsJitter.witness().matches(2,originalCamera));
     c->GSSetShader(nullptr,nullptr,0);
     c->VSSetShader(vs.Get(),nullptr,0);c->VSSetConstantBuffers(0,1,&original);
     ID3D11Buffer* noGeometryBuffer=nullptr;c->GSSetConstantBuffers(0,1,&noGeometryBuffer);

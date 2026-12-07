@@ -21,6 +21,7 @@ struct NativeDlaaSession::Binding {
     NativeDlaaInstaller install{};
     NativeDlaaCombinedInstaller combinedInstall{};
     NativeDlaaGeometryFrame geometryFrame{};
+    const DuniaProjectionWitness* projectionWitness{}; // borrowed from quiescent host
     NativeDlaaVertex vertex{};
     NativeDlaaProvider provider{};
     void* user{};
@@ -150,6 +151,8 @@ struct NativeDlaaSession::Binding {
                         // Replay the same deterministic patch on the
                         // captured original camera bytes. This is a
                         // numerical join, not proof of per-draw coverage.
+                        if(b->projectionWitness&&!b->projectionWitness->matches(interval,b->cameraWords))
+                            return refuse(4,"compose_projection_camera_mismatch");
                         std::array<float,232> patched{};
                         if(!prepareDuniaRasterJitter(b->cameraWords,b->width,b->height,{applied[0],applied[1]},patched,&e.frame.rasterProjection))
                             return refuse(8,"compose_raster_projection");
@@ -248,14 +251,14 @@ HRESULT NativeDlaaSession::attachIncoming(FrameSession& session,ID3D11DeviceCont
 }
 HRESULT NativeDlaaSession::attachCombined(FrameSession& session,ID3D11DeviceContext* c,IDXGISwapChain* chain,
     NativeDlaaCombinedInstaller install,NativeDlaaGeometryFrame read,const FC4NativeCombinedGeometry& geometry,
-    NativeDlaaVertex vertex,void* user,NativeDlaaProvider provider,UINT base,bool quiet) noexcept {
+    NativeDlaaVertex vertex,void* user,NativeDlaaProvider provider,UINT base,bool quiet,const DuniaProjectionWitness* projectionWitness) noexcept {
     if(!install||!read||!geometry.draw.apply||!geometry.begin||!geometry.seal)return E_INVALIDARG;
-    return attachImpl(session,c,chain,nullptr,vertex,user,provider,base,quiet,true,install,read,&geometry);
+    return attachImpl(session,c,chain,nullptr,vertex,user,provider,base,quiet,true,install,read,&geometry,projectionWitness);
 }
 HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext* c,IDXGISwapChain* chain,
     NativeDlaaInstaller install,NativeDlaaVertex vertex,void* user,NativeDlaaProvider provider,
     UINT base,bool quiet,bool incomingMotion,NativeDlaaCombinedInstaller combinedInstall,
-    NativeDlaaGeometryFrame geometryFrame,const FC4NativeCombinedGeometry* geometry) noexcept {
+    NativeDlaaGeometryFrame geometryFrame,const FC4NativeCombinedGeometry* geometry,const DuniaProjectionWitness* projectionWitness) noexcept {
     if(binding_||!quiet||!c||!chain||(!install&&!combinedInstall)||!vertex||!provider||base==UINT(-1)||base<highWater_||
        c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||!session.nativeResolutionMode())return E_INVALIDARG;
     try{
@@ -270,7 +273,7 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
         auto next=std::make_unique<Binding>();next->session=&session;next->owner=GetCurrentThreadId();
         next->width=desc.Width;next->height=desc.Height;next->frameBase=base;next->chain=chain;
         next->provider=provider;next->user=user;next->install=install;next->vertex=vertex;next->incomingMotion=incomingMotion;
-        next->combinedInstall=combinedInstall;next->geometryFrame=geometryFrame;
+        next->combinedInstall=combinedInstall;next->geometryFrame=geometryFrame;next->projectionWitness=projectionWitness;
         next->unjitteredEvaluationOnly=geometry&&geometry->unjitteredEvaluationOnly==TRUE;
         next->viewportTrial=geometry&&geometry->viewportTrial==TRUE;
         auto hr=next->executor.initialize(c,d.Get());if(hr!=S_OK)return hr;
