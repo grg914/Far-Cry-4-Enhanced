@@ -286,17 +286,36 @@ int main(){
     // focal scales preserved. No mutation of inverse/previous projection.
     put(704,rh);put(768,priorProjection);cameraWords[210]=1.f/64;cameraWords[211]=1.f/36;
     const auto original=cameraWords;std::array<float,232> patched{};
-    assert(prepareDuniaRasterJitter(original,64,36,{.25f,-.375f},patched));
+    sl::float4x4 replayRaster{};
+    assert(prepareDuniaRasterJitter(original,64,36,{.25f,-.375f},patched,&replayRaster));
     for(unsigned i=0;i<232;++i)if(!(i>=176&&i<184)&&i!=212&&i!=213)assert(patched[i]==original[i]);
     assert(patched[212]==.25f&&patched[213]==-.375f);
     assert(deriveDuniaNativeCamera(patched,liveCamera,liveEvidence,liveRaw));
+    for(unsigned i=0;i<4;++i){
+        auto a=replayRaster[i],b=liveEvidence.rasterProjection[i];
+        assert(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w);
+    }
     assert(assembleDuniaFrameConstants(liveRaw,c,liveCamera,liveEvidence,out)==A::ready);
     assert(std::abs(out.jitterOffset.x-.25f)<1e-5f&&std::abs(out.jitterOffset.y+.375f)<1e-5f);
     const auto validPatch=patched;
     assert(!prepareDuniaRasterJitter(validPatch,64,36,{.25f,0},patched)&&patched==validPatch);
     auto invalid=original;invalid[212]=1.f;
     assert(!prepareDuniaRasterJitter(invalid,64,36,{.25f,0},patched)&&patched==validPatch);
-    assert(!prepareDuniaRasterJitter(original,64,36,{.75f,0},patched)&&patched==validPatch);
+    assert(!prepareDuniaRasterJitter(original,64,36,{.75f,0},patched,&replayRaster)&&patched==validPatch);
+    for(unsigned i=0;i<4;++i){
+        auto a=replayRaster[i],b=liveEvidence.rasterProjection[i];
+        assert(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w);
+    }
+    // Native subpixel residual and native motion offset may each be
+    // within tolerance but disagree with one another. Reject their sum.
+    auto contradictory=original;
+    contradictory[178]-=2.f*.00075f/64;
+    contradictory[212]=-.00075f;
+    assert(!prepareDuniaRasterJitter(contradictory,64,36,{.25f,0},patched,&replayRaster)&&patched==validPatch);
+    for(unsigned i=0;i<4;++i){
+        auto a=replayRaster[i],b=liveEvidence.rasterProjection[i];
+        assert(a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w);
+    }
     cameraWords=original;liveEvidence.rasterProjectionVerified=false;
     assert(deriveDuniaNativeCamera(cameraWords,liveCamera,liveEvidence,liveRaw));
     assert(assembleDuniaFrameConstants(liveRaw,c,liveCamera,liveEvidence,out)==A::missingEvidence);

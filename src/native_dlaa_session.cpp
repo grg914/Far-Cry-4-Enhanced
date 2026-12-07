@@ -135,9 +135,25 @@ struct NativeDlaaSession::Binding {
                     const auto rasterStatus=b->geometryFrame(ctx,interval,applied);
                     if(!nativeDlaaRasterInputAllowed(rasterStatus,b->viewportTrial,e.isolatedEvaluationOnly,applied[0],applied[1])||
                        !std::isfinite(applied[0])||!std::isfinite(applied[1])||
-                       (e.isolatedEvaluationOnly&&(applied[0]!=0.f||applied[1]!=0.f))||
-                       !applyProjectionJitter(camera.viewToClip,b->width,b->height,{applied[0],applied[1]},e.frame.rasterProjection))
+                       (e.isolatedEvaluationOnly&&(applied[0]!=0.f||applied[1]!=0.f)))
                         return refuse(8,"compose_raster_projection");
+                    if(b->viewportTrial||b->unjitteredEvaluationOnly){
+                        // These routes never modify the camera CB.
+                        if(!applyProjectionJitter(camera.viewToClip,b->width,b->height,{applied[0],applied[1]},e.frame.rasterProjection))
+                            return refuse(8,"compose_raster_projection");
+                    }else{
+                        // Projection substitution corrects the object PS
+                        // pixel offset itself; do not subtract viewport
+                        // jitter a second time in motion reconstruction.
+                        if(e.incomingMotion.objectConvention!=DuniaObjectMotionConvention::unjittered)
+                            return refuse(6,"compose_object_convention");
+                        // Replay the same deterministic patch on the
+                        // captured original camera bytes. This is a
+                        // numerical join, not proof of per-draw coverage.
+                        std::array<float,232> patched{};
+                        if(!prepareDuniaRasterJitter(b->cameraWords,b->width,b->height,{applied[0],applied[1]},patched,&e.frame.rasterProjection))
+                            return refuse(8,"compose_raster_projection");
+                    }
                     rasterCovered=rasterStatus==S_OK;
                     e.frame.rasterProjectionFrame=index;
                     e.frame.rasterProjectionVerified=e.frame.jitterAppliedVerified=true;

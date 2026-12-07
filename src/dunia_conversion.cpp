@@ -241,7 +241,7 @@ sl::Boolean nativeDlaaHistoryReset(sl::Boolean requested,bool backendReset,
         sl::Boolean::eFalse:sl::Boolean::eTrue;
 }
 bool prepareDuniaRasterJitter(const std::array<float,232>& source,uint32_t w,uint32_t h,
-    sl::float2 jitter,std::array<float,232>& out) noexcept {
+    sl::float2 jitter,std::array<float,232>& out,sl::float4x4* raster) noexcept {
     DuniaFrameEvidence evidence{};evidence.nativeResolution=true;
     evidence.renderWidth=evidence.outputWidth=w;evidence.renderHeight=evidence.outputHeight=h;
     CameraTransforms camera{};DuniaTemporalRaw raw{};
@@ -276,7 +276,14 @@ bool prepareDuniaRasterJitter(const std::array<float,232>& source,uint32_t w,uin
        !measureProjectionJitter(decoded.viewToClip,check.rasterProjection,w,h,measured)||
        std::abs(measured.x-(baseline.x+jitter.x))>.001f||
        std::abs(measured.y-(baseline.y+jitter.y))>.001f)return false;
-    out=proposed;return true;
+    // The SDK consumes the absolute raster offset, while object motion
+    // subtracts the patched pixel offset. Neither may disagree with the
+    // decoded raster by more than the existing numerical tolerance.
+    if(std::abs(measured.x-jitter.x)>.001f||std::abs(measured.y-jitter.y)>.001f||
+       std::abs(measured.x-proposed[212])>.001f||std::abs(measured.y-proposed[213])>.001f)return false;
+    out=proposed;
+    if(raster)*raster=check.rasterProjection;
+    return true;
 }
 bool resolveNativeSceneExposure(bool linearNonPreExposedScene,const NativeSceneExposure& e,
     uint32_t frame,float& preExposure) noexcept {

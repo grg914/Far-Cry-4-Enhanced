@@ -70,9 +70,11 @@ sl::Boolean nativeDlaaHistoryReset(sl::Boolean requested,bool backendReset,
 // Build the exact candidate CPU upload for audited column-major VS b0 and
 // object-motion PS b0 shared layout. Original source must be unjittered.
 // Keeps baseline projection/inverse, previous transforms and all other bytes.
-// Does not attest shader coverage, source freshness or actual GPU use.
+// Optional raster output is decoded from the exact proposed bytes, not
+// independently synthesized from the requested offset. Both outputs are
+// transactional. Does not attest shader coverage, freshness or GPU use.
 bool prepareDuniaRasterJitter(const std::array<float,232>&,uint32_t width,uint32_t height,
-    sl::float2 jitter,std::array<float,232>&) noexcept;
+    sl::float2 jitter,std::array<float,232>&,sl::float4x4* raster=nullptr) noexcept;
 // Explicit per-frame radiometric evidence. A pre-exposed scene has already
 // been multiplied by preExposure by the engine before SDK evaluation.
 // No inference from FP16, bloom, luminance masks or display exposure.
