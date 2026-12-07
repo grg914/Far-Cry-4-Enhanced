@@ -731,7 +731,7 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
         c->PSSetShader(badFace.Get(),nullptr,0);if(links.matches(c.Get()))return 604;
         c->PSSetShader(nullptr,nullptr,0);
         // MRT reflection requires RT0, float targets, no depth output.
-        const auto checkMaterial=[](const std::string& code,bool expected,unsigned mask) {
+        const auto checkMaterial=[&](const std::string& code,bool expected,unsigned mask) {
             ComPtr<ID3DBlob> blob;
             return SUCCEEDED(compilePixel(code,blob))&&
                 fc4native::reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize())==expected&&
