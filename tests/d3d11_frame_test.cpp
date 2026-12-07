@@ -1282,12 +1282,17 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     const auto domainColorAdmission=fc4native::projectionMotionAdmission(domainInfo,true);
     assert(!domainColorAdmission.target&&domainColorAdmission.readOnlyColor);
     assert(!fc4native::projectionMotionAdmission(domainInfo,false).readOnlyColor);
-    assert(!fc4native::projectionLateColorCandidate(domainInfo));
+    // The late path must independently establish exactly the same
+    // temporal read-only state; it cannot reserve or replace MRT4.
+    assert(fc4native::projectionLateColorCandidate(domainInfo));
     auto wrongDomainColor=domainInfo;wrongDomainColor.projectionDomain=dsMaterial.Get();
     assert(!fc4native::projectionMotionAdmission(wrongDomainColor,true).readOnlyColor);
+    assert(!fc4native::projectionLateColorCandidate(wrongDomainColor));
     wrongDomainColor=domainInfo;wrongDomainColor.projectionTopology=D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST;
     assert(!fc4native::projectionMotionAdmission(wrongDomainColor,true).readOnlyColor);
+    assert(!fc4native::projectionLateColorCandidate(wrongDomainColor));
     c->OMSetDepthStencilState(depthState.Get(),0);
+    assert(!fc4native::projectionLateColorCandidate(domainInfo));
     auto domainMotionDraw=[](void* u) noexcept {
         auto& q=*static_cast<DomainCheck*>(u);ComPtr<ID3D11Buffer> v,h,d,p;
         q.c->VSGetConstantBuffers(0,1,v.GetAddressOf());q.c->HSGetConstantBuffers(0,1,h.GetAddressOf());

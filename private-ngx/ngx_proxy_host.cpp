@@ -53,7 +53,7 @@ struct Host {
             (info->pixel&&(!info->pixelSha256[0]||info->pixelSha256[64]))))
             return refuse(7,"policy_tessellation_coverage_pixel");
         if((info->vertexClass==10||info->vertexClass==14)&&(!h.trialAssumptions||h.admit||
-            h.trialSealedInterval==info->interval||!fc4native::archivedMotionPair(*info)))
+            !fc4native::archivedMotionPair(*info)))
             return refuse(0,"policy_domain_motion_identity_or_owner");
         if(info->vertexClass==7||info->vertexClass==9||info->vertexClass==11||info->vertexClass==13){
             if(!h.trialAssumptions||h.admit||h.motionInterval!=info->interval||

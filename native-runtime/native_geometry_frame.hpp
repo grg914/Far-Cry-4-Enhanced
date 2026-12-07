@@ -686,16 +686,15 @@ inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
 // before or after the temporal seal. The same camera patch is required.
 // Never reinterpret a writable or ambiguous temporal output as color-only.
 // Keep the conservative unknown-color-slot mask across hook and host.
-inline bool projectionMotionColorCandidate(const FC4NativeGeometryDraw& info,bool beforeSeal) noexcept {
+inline bool projectionMotionColorCandidate(const FC4NativeGeometryDraw& info) noexcept {
     if(info.depthOnlyVerified||!info.context||!info.depth||!info.vertex||!info.pixel||
        !info.interval||!info.ordinal||!info.elements||!info.instances||!archivedMotionPair(info))return false;
     using Microsoft::WRL::ComPtr;
     if(info.vertexClass==10||info.vertexClass==14){
-        // These classes already prove the complete final-stage linkage
-        // and previous-clip field use. Before the seal, a color-only
-        // invocation can use that same patch without becoming a motion
-        // witness. Keep the existing post-seal exclusion.
-        if(!beforeSeal)return false;
+        // The same final-stage linkage, previous-clip field use and
+        // live identity checks apply before and after the seal. Only the
+        // strictly read-only temporal-output predicate below can admit
+        // this invocation as color-only; it is never a motion witness.
         ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11HullShader> hs;
         ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
         D3D11_PRIMITIVE_TOPOLOGY topology{};
@@ -712,7 +711,7 @@ inline bool projectionMotionColorCandidate(const FC4NativeGeometryDraw& info,boo
     return actual.Get()==info.pixel&&viewportPassState(info.context,info.depth,info.width,info.height).lateNativeColorOnly();
 }
 inline bool projectionLateColorCandidate(const FC4NativeGeometryDraw& info) noexcept {
-    return projectionMotionColorCandidate(info,false);
+    return projectionMotionColorCandidate(info);
 }
 struct ProjectionMotionAdmission {
     Microsoft::WRL::ComPtr<IUnknown> target;
@@ -721,7 +720,7 @@ struct ProjectionMotionAdmission {
 inline ProjectionMotionAdmission projectionMotionAdmission(const FC4NativeGeometryDraw& info,bool allowReadOnlyColor) noexcept {
     ProjectionMotionAdmission result{};
     result.target=archivedMotionTarget(info);
-    if(!result.target&&allowReadOnlyColor)result.readOnlyColor=projectionMotionColorCandidate(info,true);
+    if(!result.target&&allowReadOnlyColor)result.readOnlyColor=projectionMotionColorCandidate(info);
     return result;
 }
 // With no PS or stream-output, ordinary user varyings are not consumed.

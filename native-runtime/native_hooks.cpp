@@ -1959,7 +1959,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     info.projectionMaterialSlots=material?pixelColorSlots(ps.Get()):0u;
     info.projectionMaterialCameraB0=material&&materialCameraB0?TRUE:FALSE;
     info.projectionMaterialCompensatedXY=material&&materialCompensatedXY?TRUE:FALSE;
-    if(late&&!material&&(vertexClass==10||vertexClass==14||!fc4native::projectionLateColorCandidate(info))){trialHit(TS::binding_rejected);trialHit(TS::bind_late);return miss();}
+    if(late&&!material&&!fc4native::projectionLateColorCandidate(info)){trialHit(TS::binding_rejected);trialHit(TS::bind_late);return miss();}
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;
         bool called=false;
