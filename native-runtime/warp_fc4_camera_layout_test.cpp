@@ -214,6 +214,27 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
        !reflectTessellationStage(linkedDsCode->GetBufferPointer(),linkedDsCode->GetBufferSize(),false,dsSig)||
        hsSig.controlPoints!=3||dsSig.controlPoints!=3||!dsSig.points.count||
        !tessellationLinkCompatible(hsSig,dsSig))return 274;
+    // The VS must produce an ordinary position varying, and IA patch
+    // size must match the HS input count, not the DS output count.
+    const std::string linkedVs="float4 main(uint i:SV_VertexID):POSITION{return float4(float(i),0,0,1);}";
+    ComPtr<ID3DBlob> linkedVsCode;
+    StageSignature linkedVertex{};
+    if(FAILED(compile(linkedVs,linkedVsCode))||
+       !reflectTessellationVertex(linkedVsCode->GetBufferPointer(),linkedVsCode->GetBufferSize(),linkedVertex)||
+       hsSig.inputControlPoints!=3||
+       !tessellationInputCompatible(linkedVertex,hsSig,D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST))return 279;
+    if(tessellationInputCompatible(linkedVertex,hsSig,D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST)||
+       tessellationInputCompatible(linkedVertex,hsSig,D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST)||
+       tessellationInputCompatible(linkedVertex,dsSig,D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST)||
+       tessellationLinkCompatible(dsSig,hsSig))return 280;
+    auto wrongVertex=linkedVertex;
+    ++wrongVertex.parameters[0].semantic;
+    if(tessellationInputCompatible(wrongVertex,hsSig,D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST)||
+       reflectTessellationVertex(blob->GetBufferPointer(),blob->GetBufferSize(),wrongVertex)||wrongVertex.valid)return 281;
+    auto differentOutputCount=hsSig;
+    differentOutputCount.controlPoints=4;
+    if(!tessellationInputCompatible(linkedVertex,differentOutputCount,D3D11_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST)||
+       tessellationLinkCompatible(differentOutputCount,dsSig))return 282;
     auto incompatibleDs=dsSig;
     incompatibleDs.controlPoints=4;
     if(tessellationLinkCompatible(hsSig,incompatibleDs))return 275;

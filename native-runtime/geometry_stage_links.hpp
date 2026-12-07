@@ -83,9 +83,9 @@ inline bool stageLinkCompatible(const StageSignature& producer,const StageSignat
 // VS/HS dependencies, actual binding identities and IA topology still need
 // independent checks. Separate patch and control-point namespaces.
 struct TessellationStageSignature {
-    StageSignature points,patch;
-    UINT controlPoints{};
-    bool valid{};
+    StageSignature points,patch,hullInput;
+    UINT controlPoints{},inputControlPoints{};
+    bool valid{},isHull{};
 };
 inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
                                      TessellationStageSignature& result) noexcept {
@@ -104,6 +104,13 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
     if(!readStageSignature(r.Get(),hull?d.OutputParameters:d.InputParameters,hull,false,next.points)||
        !readStageSignature(r.Get(),d.PatchConstantParameters,hull,false,next.patch,false,true))return false;
     if(hull){
+        const UINT primitive=static_cast<UINT>(d.InputPrimitive);
+        constexpr UINT first=static_cast<UINT>(D3D_PRIMITIVE_1_CONTROL_POINT_PATCH);
+        constexpr UINT last=static_cast<UINT>(D3D_PRIMITIVE_32_CONTROL_POINT_PATCH);
+        if(primitive<first||primitive>last||
+           !readStageSignature(r.Get(),d.InputParameters,false,false,next.hullInput)||
+           !next.hullInput.count)return false;
+        next.inputControlPoints=primitive-first+1;
         unsigned edge=0,inside=0;
         for(UINT i=0;i<next.patch.count;++i){
             const auto& p=next.patch.parameters[i];
@@ -112,13 +119,36 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
         }
         if(!next.points.count||edge!=3||inside!=1)return false;
     }
-    next.controlPoints=d.cControlPoints;next.valid=true;result=next;return true;
+    next.controlPoints=d.cControlPoints;next.isHull=hull;next.valid=true;result=next;return true;
 }
 inline bool tessellationLinkCompatible(const TessellationStageSignature& hull,
                                        const TessellationStageSignature& domain) noexcept {
-    return hull.valid&&domain.valid&&hull.controlPoints&&hull.controlPoints<=32&&
+    return hull.valid&&hull.isHull&&domain.valid&&!domain.isHull&&hull.controlPoints&&hull.controlPoints<=32&&
         hull.controlPoints==domain.controlPoints&&
         stageLinkCompatible(hull.points,domain.points)&&stageLinkCompatible(hull.patch,domain.patch);
+}
+// Offline input assembly/VS->HS check. The HS input patch count and
+// output control-point count are independent; the IA must match the former.
+inline bool reflectTessellationVertex(const void* bytes,SIZE_T size,StageSignature& result) noexcept {
+    result={};
+    Microsoft::WRL::ComPtr<ID3D11ShaderReflection> r;
+    D3D11_SHADER_DESC d{};
+    return bytes&&size>=32&&size<=1024*1024&&
+        SUCCEEDED(D3DReflect(bytes,size,IID_PPV_ARGS(r.GetAddressOf())))&&r&&
+        SUCCEEDED(r->GetDesc(&d))&&!r->GetNumInterfaceSlots()&&
+        D3D11_SHVER_GET_TYPE(d.Version)==D3D11_SHVER_VERTEX_SHADER&&
+        D3D11_SHVER_GET_MAJOR(d.Version)==5&&D3D11_SHVER_GET_MINOR(d.Version)==0&&
+        d.OutputParameters&&readStageSignature(r.Get(),d.OutputParameters,true,false,result);
+}
+inline bool tessellationInputCompatible(const StageSignature& vertex,
+                                        const TessellationStageSignature& hull,
+                                        D3D11_PRIMITIVE_TOPOLOGY topology) noexcept {
+    constexpr UINT first=static_cast<UINT>(D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST);
+    constexpr UINT last=static_cast<UINT>(D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST);
+    const UINT value=static_cast<UINT>(topology);
+    return hull.valid&&hull.isHull&&value>=first&&value<=last&&
+        hull.inputControlPoints==value-first+1&&hull.hullInput.count&&
+        stageLinkCompatible(vertex,hull.hullInput);
 }
 class GeometryStageLinks {
     struct GeometrySignatures {StageSignature input,output;};
