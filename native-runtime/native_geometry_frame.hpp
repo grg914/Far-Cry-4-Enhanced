@@ -611,7 +611,9 @@ inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* 
     c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,rt,depth.GetAddressOf());
     bool clean=depth.Get()==expected;
     for(UINT i=0;i<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;++i)if(rt[i]){
-        if(!blend||b.RenderTarget[b.IndependentBlendEnable?i:0].RenderTargetWriteMask)clean=false;
+        // A null pixel shader cannot write RTVs, even when they are
+        // bound with nonzero masks. A coverage PS retains the mask gate.
+        if(ps&&(!blend||b.RenderTarget[b.IndependentBlendEnable?i:0].RenderTargetWriteMask))clean=false;
         rt[i]->Release();
     }
     if(!clean)return false;
@@ -619,7 +621,12 @@ inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* 
     if(vd.Flags&D3D11_DSV_READ_ONLY_DEPTH)return false;
     ComPtr<ID3D11DepthStencilState> ds;UINT ref{};c->OMGetDepthStencilState(ds.GetAddressOf(),&ref);
     if(ds){D3D11_DEPTH_STENCIL_DESC d{};ds->GetDesc(&d);
-        if(!d.DepthEnable||d.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ALL||d.DepthFunc==D3D11_COMPARISON_NEVER||d.StencilEnable)return false;}
+        // Read-only stencil tests and unreachable stencil write ops do
+        // not make a depth-only pass a stencil writer. Reject tests that
+        // unconditionally fail, and every reachable stencil mutation.
+        if(!d.DepthEnable||d.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ALL||
+           rasterTestsRejectAll(d,vd.Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT||vd.Format==DXGI_FORMAT_D24_UNORM_S8_UINT)||
+           stencilMayWrite(d,vd.Flags))return false;}
     ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
     for(auto* b:so)if(b){clean=false;b->Release();}
     if(!clean)return false;

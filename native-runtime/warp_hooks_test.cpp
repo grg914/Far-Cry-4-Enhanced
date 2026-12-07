@@ -531,6 +531,26 @@ int main(){
     if(FAILED(device->CreateDepthStencilState(&noWrite,writeState.GetAddressOf())))return 75;
     ctx->OMSetDepthStencilState(writeState.Get(),0);
     if(fc4native::nonCameraColorPass(ctx.Get(),stencilView.Get(),nonCam))return 76;
+    // Null PS, actual depth writes, bound color with nonzero mask:
+    // the RTV cannot be written, so no artificial mask requirement.
+    ctx->PSSetShader(nullptr,nullptr,0);
+    if(!fc4native::depthOnlyRasterState(ctx.Get(),stencilView.Get()))return 320;
+    auto depthWithStencil=noWrite;depthWithStencil.StencilEnable=TRUE;
+    depthWithStencil.DepthFunc=D3D11_COMPARISON_GREATER_EQUAL;
+    ComPtr<ID3D11DepthStencilState> depthKeep,depthMutate,depthNever;
+    if(FAILED(device->CreateDepthStencilState(&depthWithStencil,depthKeep.GetAddressOf())))return 321;
+    ctx->OMSetDepthStencilState(depthKeep.Get(),0);
+    if(!fc4native::depthOnlyRasterState(ctx.Get(),stencilView.Get()))return 322;
+    depthWithStencil.FrontFace.StencilPassOp=D3D11_STENCIL_OP_REPLACE;
+    if(FAILED(device->CreateDepthStencilState(&depthWithStencil,depthMutate.GetAddressOf())))return 323;
+    ctx->OMSetDepthStencilState(depthMutate.Get(),0);
+    if(fc4native::depthOnlyRasterState(ctx.Get(),stencilView.Get()))return 324;
+    depthWithStencil.FrontFace.StencilPassOp=D3D11_STENCIL_OP_KEEP;
+    depthWithStencil.FrontFace.StencilFunc=depthWithStencil.BackFace.StencilFunc=D3D11_COMPARISON_NEVER;
+    if(FAILED(device->CreateDepthStencilState(&depthWithStencil,depthNever.GetAddressOf())))return 325;
+    ctx->OMSetDepthStencilState(depthNever.Get(),0);
+    if(fc4native::depthOnlyRasterState(ctx.Get(),stencilView.Get()))return 326;
+    ctx->OMSetDepthStencilState(writeState.Get(),0);
     noWrite.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
     noWrite.StencilEnable=TRUE;
     ComPtr<ID3D11DepthStencilState> keepState,backWriteState;

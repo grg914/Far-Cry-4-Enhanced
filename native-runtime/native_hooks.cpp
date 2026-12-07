@@ -1801,7 +1801,17 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     }
     trialHit(TS::camera_candidate);
     const bool late=combinedGeometry&&publicationActivationSink&&geometryFrame.ready();
-    auto miss=[&]() noexcept {if(combinedGeometry)geometryFrame.uncovered(depth.Get());return false;};
+    auto miss=[&]() noexcept {
+        // Positive camera reflection alone does not make a draw a
+        // raster writer. Apply the same proven nonwriter exemption
+        // as the unknown-shader branch, before declaring a coverage miss.
+        if(combinedGeometry&&publicationActivationSink&&nativeUploadEnabled&&
+           fc4native::viewportPassState(c,depth.Get(),geometryWidth,geometryHeight,pixelColorSlots).noRasterWrites()){
+            trialHit(TS::non_camera_exempt);return false;
+        }
+        if(combinedGeometry)geometryFrame.uncovered(depth.Get());
+        return false;
+    };
     if(late){if(!geometryFrame.canProjectionLate(depth.Get()))return miss();}
     else if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))return false;
     ComPtr<ID3D11PixelShader> ps;
@@ -1869,7 +1879,13 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 }
             }else trialHit(TS::preflight_rejected);
         }
-        else {trialHit(TS::preflight_rejected);geometryFrame.uncovered(depth.Get());}
+        else {
+            trialHit(TS::preflight_rejected);
+            // S_FALSE from the built-in validate-only callback did not
+            // submit or mutate native bindings. Hard errors stay hard.
+            if(hr==S_FALSE)return miss();
+            geometryFrame.uncovered(depth.Get());
+        }
         return false; // hook submits original native draw exactly once
     }
     fc4native::NativeDrawSubmission<Draw> submit{original};
