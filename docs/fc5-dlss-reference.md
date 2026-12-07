@@ -333,3 +333,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## Sparse nonzero material output slots
 
 2026-12-07 — Allow exact reflected floating-point color outputs without an RT0 declaration. The existing viewport pass predicate already requires at least one live reflected ordinary color writer on the exact depth and extent, no depth/stencil/motion mutation, and excludes UAV/SO/predication. Remove the redundant RT0-only binding query and its mask restriction in the adapter; unknown/unbound outputs still fail. WARP compiles a true RT2-only material, submits with no RT0 and bound unused RG16 motion RT4, verifies shifted coverage and untouched motion sentinel across every pixel. A declared RG16 motion writer is still refused. Shorten bounded material trace labels to fit StartupTrace with process/thread suffix. No new ABI or GPU pass. New CI pending; actual FC4 coverage unverified.
+
+
+## Automatic sampled trial summary
+
+2026-12-07 — CI602 completed 5/5, CI603 full adapter Windows passed at inspection. Collect a machine-readable progress_summary from existing bounded reports: latest sample totals, observed/missing-zero witnesses, ranked material/binding/vertex candidacy refusals, and deltas only across consecutive complete 60-Present windows with identical nondecreasing counters. Unknown older fields remain absent; duplicate sample IDs are ambiguous, overflow and malformed rows ignored. No extra in-game capture, no acceptance gate change, no GPU work. Use the next exact-build projection report to establish which refusal actually dominates; further static changes cannot establish real FC4 coverage. New CI pending.

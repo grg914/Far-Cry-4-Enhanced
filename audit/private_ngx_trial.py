@@ -237,6 +237,52 @@ foreach ($event in $events) { [Console]::Write($event.ToXml()) }
     except (KeyError, OSError, UnicodeError, subprocess.SubprocessError):
         return unavailable
 
+def summarize_trial_progress(lines):
+    """Observed counters only: no visual, coverage or release attestation."""
+    if not isinstance(lines,list):
+        return {"status":"unavailable"}
+    samples = {}
+    for line in lines:
+        if not isinstance(line,str) or len(line)>3072 or not re.fullmatch(r'sample=\d+(?: [a-z_]+=\d+)+',line):
+            continue
+        fields = [part.split("=",1) for part in line.split()]
+        if any(len(value)>20 for _,value in fields):
+            continue
+        values = {key:int(value) for key,value in fields}
+        if len(values)!=len(fields) or "present" not in values or any(value>2**64-1 for value in values.values()):
+            continue
+        sample = values["sample"]
+        if sample in samples:
+            return {"status":"ambiguous_duplicate_sample"}
+        samples[sample] = values
+    if not samples:
+        return {"status":"unavailable"}
+    ordered = [samples[key] for key in sorted(samples)]
+    latest = ordered[-1]
+    result = {"status":"sampled","sample":latest["sample"],"present":latest["present"],
+              "totals":{key:value for key,value in latest.items() if key!="sample"}}
+    # Do not compare disjoint retained ring slots or counter resets.
+    if len(ordered)>1:
+        prev = ordered[-2]
+        if (latest["sample"]==prev["sample"]+1 and latest["present"]-prev["present"]==60
+            and latest.keys()==prev.keys() and all(latest[key]>=prev[key] for key in latest)):
+            result["recent_60_present_delta"]={key:latest[key]-prev[key] for key in latest if key!="sample"}
+    # These are ordered prerequisites/witnesses in the projection trial.
+    # Missing counters (old log versions) are unknown, never zero.
+    stages = ("publication_ready","depth_selected","preflight_ok","preflight_ready",
+              "jitter_ok","seal_ok","depth_route","motion_captured","copy_joined",
+              "compose_attempt","compose_ok","present_join")
+    result["observed_stage_counts"]={key:latest[key] for key in stages if key in latest}
+    result["unobserved_stages"]=[key for key in stages if key in latest and latest[key]==0]
+    for name,keys in (
+        ("material_candidate_refusals",("material_viewport","material_reflect","material_camera",
+                                         "material_slots","material_link","material_raster")),
+        ("binding_refusals",("bind_viewport","bind_source","bind_depth_class","bind_material","bind_pixel","bind_late")),
+        ("vertex_refusals",("vs_null","vs_unknown","vs_layout","vs_analysis","vs_projection","vs_extra_rows"))):
+        result[name]=dict(sorted(((key,latest[key]) for key in keys if key in latest and latest[key]>0),
+                                 key=lambda item:(-item[1],item[0])))
+    return result
+
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
@@ -262,7 +308,8 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
               "cleanup":cleanup,"process_exit_code":process_exit_code,"mode":mode,"logs":logs,"unavailable":unavailable,
               "application_crash_check":crash_check if crash_check is not None else
                   {"status":"unavailable","matching_events":None},
-              "game_verified":False,"deployable":False}
+              "game_verified":False,"deployable":False,
+              "progress_summary":summarize_trial_progress(logs.get("trial.ngx-progress.log"))}
     output = session/'trial-report.json'
     exclusive_write(output,(json.dumps(report,indent=2)+'\n').encode('utf-8'))
     return output

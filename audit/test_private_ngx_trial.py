@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env, run_group, CAMPAIGNS, sustained_viewport_publication, sustained_projection_publication, classify_application_errors, application_crash_check
 
+from private_ngx_trial import summarize_trial_progress
+
 class PrivateTrialTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -70,6 +72,22 @@ class PrivateTrialTest(unittest.TestCase):
         (session/'trial.ngx-progress.log').write_bytes(b'x'*(64*3072+1))
         report=json.loads(collect_trial_report(session,'a'*40,None).read_text())
         self.assertIn('trial.ngx-progress.log',report['unavailable'])
+
+    def test_progress_summary_is_observational(self):
+        first="sample=8 present=60 preflight_ok=100 jitter_ok=0 material_reflect=7 material_link=3 bind_pixel=2"
+        second="sample=9 present=120 preflight_ok=200 jitter_ok=0 material_reflect=20 material_link=5 bind_pixel=3"
+        result=summarize_trial_progress([second,first])
+        self.assertEqual(result["present"],120)
+        self.assertEqual(result["recent_60_present_delta"]["material_reflect"],13)
+        self.assertEqual(result["material_candidate_refusals"],{"material_reflect":20,"material_link":5})
+        self.assertEqual(result["unobserved_stages"],["jitter_ok"])
+        self.assertNotIn("compose_ok",result["observed_stage_counts"])
+        self.assertNotIn("recent_60_present_delta",summarize_trial_progress([first,second.replace("sample=9","sample=10")]))
+        self.assertNotIn("recent_60_present_delta",summarize_trial_progress([first,second.replace("material_reflect=20","material_reflect=1")]))
+        self.assertEqual(summarize_trial_progress([first,first])["status"],"ambiguous_duplicate_sample")
+        self.assertEqual(summarize_trial_progress(["sample=1 present=1 present=2"])["status"],"unavailable")
+        self.assertEqual(summarize_trial_progress(["sample=1 present=18446744073709551616"])["status"],"unavailable")
+        self.assertEqual(summarize_trial_progress(None)["status"],"unavailable")
 
     def test_evaluation_only_environment(self):
         from unittest.mock import patch
