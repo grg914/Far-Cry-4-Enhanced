@@ -70,7 +70,7 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
 }
 HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead,bool temporalCameraSelection,UINT ow,UINT oh,bool privateComposition,bool privateInputOnly) noexcept {
     if(!ow&&!oh){ow=w;oh=h;}
-    if((privateInputOnly&&(!privateComposition||cb.privateColor))||
+    if((privateInputOnly&&cb.privateColor)||
        (privateComposition&&((!privateInputOnly&&!cb.privateColor)||!fc4::compatibleRenderGeometry(w,h,ow,oh))))return E_INVALIDARG;
     if(ow>16384||oh>16384||
        !fc4::compatibleModeGeometry(w,h,ow,oh,w==ow&&h==oh))return E_INVALIDARG;
@@ -306,7 +306,7 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
         }
     }
     const auto outcome=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get());
-    // Input-only SR cannot acknowledge a functional publication.
+    // Explicit input-only DLAA/SR cannot acknowledge a functional publication.
     if(livePrivateInputOnly_&&(outcome==S_OK||outcome==FC4_NATIVE_PRIVATE_COMPOSED)){
         if(composeStatus)*composeStatus=E_INVALIDARG;
         clearRoute();return false;

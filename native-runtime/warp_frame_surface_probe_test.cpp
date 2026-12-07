@@ -313,13 +313,16 @@ int run(){
         if(privateRoute.readPrivateColor(result.GetAddressOf())!=E_INVALIDARG||result)return 539;
         privateRoute.confirmLivePublication(false);if(v.cancel!=2)return 562;
     }
-    // Input-only Quality accepts no private source callback and refuses
-    // any functional compose status without suppressing the game draw.
-    {
+    // Both input-only DLAA and Quality refuse any functional compose
+    // status without suppressing the game draw or exposing a private image.
+    for(bool subresolution:{false,true}){
         LiveCheck v;v.depth=x.depth;v.motion=x.motion;v.color=x.color;v.sdr=x.sdr;v.luma=x.luma;
         FC4NativeDlaaCallbacks cbInput{&v,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
         P inputRoute;
-        if(inputRoute.armLive(c.Get(),128,72,cbInput,nullptr,nullptr,false,nullptr,nullptr,false,192,108,true,true)!=S_OK)return 563;
+        auto forbiddenSource=cbInput;forbiddenSource.privateColor=LiveCheck::privateColor;
+        const UINT ow=subresolution?192u:128u,oh=subresolution?108u:72u;
+        if(inputRoute.armLive(c.Get(),128,72,forbiddenSource,nullptr,nullptr,false,nullptr,nullptr,false,ow,oh,subresolution,true)!=E_INVALIDARG)return 567;
+        if(inputRoute.armLive(c.Get(),128,72,cbInput,nullptr,nullptr,false,nullptr,nullptr,false,ow,oh,subresolution,true)!=S_OK)return 563;
         for(UINT i=0;i<3;++i){
             v.privateCompose=i==1;v.evaluateOnly=i==2;
             const UINT64 ordinal=7300+100*i;

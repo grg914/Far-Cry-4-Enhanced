@@ -291,6 +291,7 @@ class PrivateTrialTest(unittest.TestCase):
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         session = (root/'src/native_dlaa_session.cpp').read_text(encoding='utf-8')
         self.assertIn('geometry->viewportTrial==TRUE||geometry->unjitteredEvaluationOnly==TRUE,', hooks)
+        self.assertIn('geometry->privateSrComposition==TRUE,geometry->unjitteredEvaluationOnly==TRUE);', hooks)
         self.assertIn('if(b->viewportTrial||b->unjitteredEvaluationOnly){', session)
         self.assertIn('nativeDlaaIsolatedResult(publicationReady,b->unjitteredEvaluationOnly)', session)
         self.assertIn('if(b->unjitteredEvaluationOnly&&!b->isolatedBudget.canCaptureIsolatedSr())return S_FALSE;', session)
