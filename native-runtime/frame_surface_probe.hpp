@@ -155,7 +155,8 @@ public:
                            ID3D11DomainShader* expectedDomain=nullptr,ID3D11HullShader* expectedHull=nullptr,
                            D3D11_PRIMITIVE_TOPOLOGY expectedTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED) noexcept;
     // Called after the synchronous projection draw restored its original
-    // bindings. Class selects the exact raster camera stage, never a
+    // bindings, or after a successful nonmutating validate-only callback.
+    // Class selects the exact raster camera stage, never a
     // depth-only or color-only material as the motion-camera witness.
     void observeProjectionCamera(const FC4NativeGeometryDraw& info,bool compare=false) noexcept {
         if(info.depthOnlyVerified||!info.context||!info.source||!info.vertex||!info.pixel)return;

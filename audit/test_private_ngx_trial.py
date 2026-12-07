@@ -2,7 +2,7 @@ import tempfile
 import json
 import unittest
 from pathlib import Path
-from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env, run_group, CAMPAIGNS, sustained_viewport_publication, classify_application_errors, application_crash_check
+from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env, run_group, CAMPAIGNS, sustained_viewport_publication, sustained_projection_publication, classify_application_errors, application_crash_check
 
 class PrivateTrialTest(unittest.TestCase):
     def setUp(self):
@@ -158,6 +158,39 @@ class PrivateTrialTest(unittest.TestCase):
                 self.assertEqual(result['completed'],completed)
                 self.assertFalse(result['game_verified'])
                 self.assertFalse(result['deployable'])
+
+    def test_projection_grouped_functional_gate(self):
+        from unittest.mock import patch
+        marker = "native_geometry_submitted pid=1 tid=2 value=0x00000000"
+        for mode, markers, expected, calls in (
+            ("projection",[marker],True,2),
+            ("projection",[],False,1),
+            ("projection",[marker,marker.replace("native_geometry","native_viewport_geometry")],False,1),
+            ("viewport",[marker],False,1),
+        ):
+            with self.subTest(mode=mode,markers=markers):
+                logs=self.publication_log()
+                logs["trial.ngx-trial.log"]=markers
+                record={"source_commit":"a"*40,"mode":mode,
+                        "game_verified":False,"deployable":False,"process_exit_code":0,
+                        "application_crash_check":{"status":"no_matching_event","matching_events":0},
+                        "cleanup":{"removed":list(NAMES),"retained":[]},"logs":logs}
+                self.assertEqual(sustained_projection_publication(record),expected)
+                report=self.payload/'session.json'
+                report.write_text(json.dumps(record))
+                with patch('private_ngx_trial.current_source_commit',return_value='a'*40), \
+                     patch('private_ngx_trial.run',return_value=report) as launch, \
+                     patch('private_ngx_trial.require_closed'), \
+                     patch('builtins.input',side_effect=["y","y"]):
+                    if mode!="projection":
+                        with self.assertRaises(ValueError):
+                            run_group(self.folder,self.payload,'guid',projection_trial=True)
+                    else:
+                        self.assertEqual(run_group(self.folder,self.payload,'guid',projection_trial=True),expected)
+                self.assertEqual(launch.call_count,calls)
+                self.assertTrue(all(call.kwargs["projection_trial"] and not call.kwargs["viewport_trial"]
+                                    for call in launch.call_args_list))
+                self.assertEqual([call.kwargs["campaign"] for call in launch.call_args_list],list(CAMPAIGNS[:calls]))
 
     def test_grouped_cancel(self):
         from unittest.mock import patch

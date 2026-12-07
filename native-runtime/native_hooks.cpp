@@ -757,10 +757,10 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
         bool allow=wantsDepth;
         if(allow&&combinedGeometry&&key==fc4native::FrameSurfaceProbe::depthShader){
             const bool shared=combinedCallbacks.viewportTrial||combinedCallbacks.unjitteredEvaluationOnly;
-            // Projection preflight deliberately captures no camera/GPU
-            // inputs. Once armed, require the restored original camera
-            // witness before spending GPU work on the private depth copy.
-            const bool requireCamera=shared||(publicationActivationSink&&geometryWarmup.armed());
+            // Private projection preflight observes only native CPU
+            // camera bytes; require that same depth witness before arming.
+            // No preflight GPU capture or evaluation is introduced.
+            const bool requireCamera=shared||publicationActivationSink;
             allow=geometryReady&&!geometryFault&&candidate&&
                 (!requireCamera||liveDlaaRoute.matchesLiveCameraDepthIdentity(candidate.Get(),commandOrdinal))&&
                 geometryFrame.sealCandidate(combinedCallbacks,geometryInterval,candidate.Get());
@@ -1856,7 +1856,19 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         const auto forbiddenSubmit=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbiddenSubmit,&called);
         if(called){trialHit(TS::preflight_rejected);geometryFault=true;geometryFrame.reject();}
-        else if(hr==S_OK){if(late||geometryFrame.admit(depth.Get())){trialHit(TS::preflight_ok);if(!late)geometryFrame.submitted(true,true);}else trialHit(TS::preflight_rejected);}
+        else if(hr==S_OK){
+            if(late||geometryFrame.admit(depth.Get())){
+                trialHit(TS::preflight_ok);
+                if(!late){
+                    geometryFrame.submitted(true,true);
+                    // validateOnly kept every native binding unchanged.
+                    // Observe the same motion-camera candidate before the
+                    // original draw; this is not a GPU input capture.
+                    if(!depthOnly&&!material&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCameraComparison())
+                        liveDlaaRoute.observeProjectionCamera(info,true);
+                }
+            }else trialHit(TS::preflight_rejected);
+        }
         else {trialHit(TS::preflight_rejected);geometryFrame.uncovered(depth.Get());}
         return false; // hook submits original native draw exactly once
     }
@@ -2823,6 +2835,10 @@ extern "C" HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext* c,UINT
     if(!jitter||!active.load()||!captureThread()||!combinedGeometry||!geometryActive.load()||!liveDlaaActive.load()||
        !overlayInternal||contextConflict.load()||c!=context.Get()||
        captureChain()!=geometryChain||interval!=geometryInterval||geometryFault||!geometryFrame.ready())return E_INVALIDARG;
+    // A coverage-only private projection preflight did not apply its
+    // planned jitter. Never expose that offset as actual raster evidence.
+    if(publicationActivationSink&&!combinedCallbacks.viewportTrial&&
+       !combinedCallbacks.unjitteredEvaluationOnly&&!geometryWarmup.armed())return E_INVALIDARG;
     // Viewport preflight validates the planned Halton shift but forwards
     // every draw natively. Expose the actual zero shift to NGX.
     if(combinedCallbacks.viewportTrial&&!geometryWarmup.armed()){
