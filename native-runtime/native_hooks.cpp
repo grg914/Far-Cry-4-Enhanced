@@ -737,8 +737,12 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
         bool allow=wantsDepth;
         if(allow&&combinedGeometry&&key==fc4native::FrameSurfaceProbe::depthShader){
             const bool shared=combinedCallbacks.viewportTrial||combinedCallbacks.unjitteredEvaluationOnly;
+            // Projection preflight deliberately captures no camera/GPU
+            // inputs. Once armed, require the restored original camera
+            // witness before spending GPU work on the private depth copy.
+            const bool requireCamera=shared||(publicationActivationSink&&geometryWarmup.armed());
             allow=geometryReady&&!geometryFault&&candidate&&
-                (!shared||liveDlaaRoute.matchesLiveCameraDepthIdentity(candidate.Get(),commandOrdinal))&&
+                (!requireCamera||liveDlaaRoute.matchesLiveCameraDepthIdentity(candidate.Get(),commandOrdinal))&&
                 geometryFrame.sealCandidate(combinedCallbacks,geometryInterval,candidate.Get());
             if(publicationActivationSink)trialHit(allow?TS::seal_ok:TS::seal_rejected);
             if(allow&&publicationActivationSink){
@@ -1611,6 +1615,13 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     bool stableVaryings=false;
     fc4native::GeometryRefusal refusal{};
     auto vertexClass=cameraCapture.geometryCandidateForShader(vs.Get(),vertexSha,&stableVaryings,&refusal);
+    // Prefer the actual final raster stage. A positive upstream VS
+    // candidate must not prevent the separately guarded GS/DS route.
+    // Public VS-only callback behavior remains unchanged.
+    if(vertexClass&&combinedGeometry&&publicationActivationSink&&nativeUploadEnabled&&
+       !fc4native::finalVertexProjectionStage(c)){
+        vertexClass=0;stableVaryings=false;std::memset(vertexSha,0,sizeof(vertexSha));
+    }
     if(!vertexClass&&!combinedGeometry)return false;
     ComPtr<ID3D11Buffer> geometrySource;
     ComPtr<ID3D11GeometryShader> exactGeometry;
@@ -1795,8 +1806,10 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 // shader layout and synchronous jitter submission. Acquire
                 // unmodified CPU camera bytes after the draw restored b0,
                 // on the same committed depth, not an earlier auxiliary pass.
-                if(!late&&!depthOnly&&!material&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCamera())
-                    liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,viewportZero,exactGeometry.Get());
+                const bool compare=publicationActivationSink!=nullptr;
+                if(!late&&!depthOnly&&!material&&!geometryFrame.rejected()&&
+                   (compare?liveDlaaRoute.wantsLiveCameraComparison():liveDlaaRoute.wantsLiveCamera()))
+                    liveDlaaRoute.observeProjectionCamera(info,compare);
             }
         }else geometryFrame.uncovered(depth.Get());
     }

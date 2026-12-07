@@ -186,6 +186,19 @@ inline bool tessellationInputCompatible(const StageSignature& vertex,
         hull.inputControlPoints==value-first+1&&hull.hullInput.count&&
         stageLinkCompatible(vertex,hull.hullInput);
 }
+// A reflected VS projection is not necessarily the raster producer.
+inline bool finalVertexProjectionStage(ID3D11DeviceContext* c) noexcept {
+    if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+    Microsoft::WRL::ComPtr<ID3D11GeometryShader> gs;
+    c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+    if(gs)return false;
+    Microsoft::WRL::ComPtr<ID3D11DomainShader> ds;
+    c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+    if(ds)return false;
+    Microsoft::WRL::ComPtr<ID3D11HullShader> hs;
+    c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+    return !hs;
+}
 class GeometryStageLinks {
     struct GeometrySignatures {StageSignature input,output;};
     template<class Shader,class Metadata,size_t Capacity> class Registry {

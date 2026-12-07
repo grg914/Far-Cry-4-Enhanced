@@ -732,6 +732,7 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     assert(!fc4native::archivedMotionPair(domainInfo));
     std::memcpy(domainInfo.pixelSha256,fc4native::objectShaders[0].data(),64);
     assert(fc4native::archivedMotionPair(domainInfo));
+    assert(!fc4native::projectionLateColorCandidate(domainInfo));
     assert(!fc4native::archivedMotionTarget(domainInfo)); // no MRT4
     auto domainMotionDraw=[](void* u) noexcept {
         auto& q=*static_cast<DomainCheck*>(u);ComPtr<ID3D11Buffer> v,h,d,p;

@@ -142,12 +142,32 @@ public:
     std::string matrixJson() const;
     HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr) noexcept;
     bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraConflict_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
-    // Opt-in CPU comparison used only by the private viewport route.
+    // Opt-in CPU comparison used by the private combined routes.
     bool wantsLiveCameraComparison()const noexcept {
         return liveCamera_&&liveUploadRead_&&!step_&&!liveAttempted_&&!liveCameraConflict_;
     }
     void observeLiveCamera(ID3D11DeviceContext*,bool exactShader,UINT64 ordinal,bool viewportZeroVerified=false,ID3D11GeometryShader* expectedGeometry=nullptr,bool compare=false,
                            ID3D11DomainShader* expectedDomain=nullptr,ID3D11HullShader* expectedHull=nullptr) noexcept;
+    // Called after the synchronous projection draw restored its original
+    // bindings. Class selects the exact raster camera stage, never a
+    // depth-only or color-only material as the motion-camera witness.
+    void observeProjectionCamera(const FC4NativeGeometryDraw& info,bool compare=false) noexcept {
+        if(info.depthOnlyVerified||!info.context||!info.source||!info.vertex||!info.pixel)return;
+        switch(info.vertexClass){
+        case 1:case 2:case 3:
+            observeLiveCamera(info.context,true,info.ordinal,info.viewportZeroVerified==TRUE,nullptr,compare);
+            break;
+        case 5:
+            if(info.geometry&&info.viewportZeroVerified==TRUE)
+                observeLiveCamera(info.context,true,info.ordinal,true,info.geometry,compare);
+            break;
+        case 10:
+            if(!info.geometry&&info.projectionDomain&&info.projectionHull&&info.viewportZeroVerified==TRUE)
+                observeLiveCamera(info.context,true,info.ordinal,true,nullptr,compare,info.projectionDomain,info.projectionHull);
+            break;
+        default:break;
+        }
+    }
     // The candidate returned by nativeDepthCandidate already owns the
     // canonical IUnknown of the validated source. Do not query CS state again.
     bool matchesLiveCameraDepthIdentity(IUnknown* id,UINT64 before) const noexcept {

@@ -496,7 +496,7 @@ inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
 // Both hook and private host use the conservative unknown-color-slot mask
 // so neither depends on unshared reflection metadata.
 inline bool projectionLateColorCandidate(const FC4NativeGeometryDraw& info) noexcept {
-    return !info.depthOnlyVerified&&info.context&&info.depth&&info.vertex&&info.pixel&&
+    return info.vertexClass!=10&&!info.depthOnlyVerified&&info.context&&info.depth&&info.vertex&&info.pixel&&
         info.interval&&info.ordinal&&info.elements&&info.instances&&
         archivedMotionPair(info)&&
         viewportPassState(info.context,info.depth,info.width,info.height).lateNativeColorOnly();

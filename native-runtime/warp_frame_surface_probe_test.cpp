@@ -396,7 +396,23 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     c->RSSetViewports(1,&cameraViewport);c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());
     c->DSSetShader(ds.Get(),nullptr,0);c->DSSetConstantBuffers(0,1,&rawCameraPtr);
     expectedCameraBuffer=rawCameraPtr;
-    auto dsObserve=[&](UINT64 ordinal,bool viewport=true){rawRoute.observeLiveCamera(c.Get(),true,ordinal,viewport,nullptr,true,ds.Get(),hs.Get());};
+    // Drive the exact production post-projection class dispatch rather
+    // than calling the DS observer directly. These shaders are synthetic.
+    const char* fixtureText="float4 vs(uint i:SV_VertexID):POSITION{return float4(float(i),0,0,1);} float4 ps():SV_Target{return 1;}";
+    ComPtr<ID3DBlob> fixtureVsCode,fixturePsCode;
+    ComPtr<ID3D11VertexShader> fixtureVs;ComPtr<ID3D11PixelShader> fixturePs;
+    if(FAILED(D3DCompile(fixtureText,std::strlen(fixtureText),nullptr,nullptr,nullptr,"vs","vs_5_0",0,0,fixtureVsCode.GetAddressOf(),nullptr))||
+       FAILED(D3DCompile(fixtureText,std::strlen(fixtureText),nullptr,nullptr,nullptr,"ps","ps_5_0",0,0,fixturePsCode.GetAddressOf(),nullptr))||
+       FAILED(d->CreateVertexShader(fixtureVsCode->GetBufferPointer(),fixtureVsCode->GetBufferSize(),nullptr,fixtureVs.GetAddressOf()))||
+       FAILED(d->CreatePixelShader(fixturePsCode->GetBufferPointer(),fixturePsCode->GetBufferSize(),nullptr,fixturePs.GetAddressOf())))return 243;
+    c->VSSetShader(fixtureVs.Get(),nullptr,0);c->PSSetShader(fixturePs.Get(),nullptr,0);
+    FC4NativeGeometryDraw projection{};
+    projection.context=c.Get();projection.source=rawCameraPtr;projection.vertex=fixtureVs.Get();projection.pixel=fixturePs.Get();
+    projection.vertexClass=10;projection.projectionHull=hs.Get();projection.projectionDomain=ds.Get();
+    auto dsObserve=[&](UINT64 ordinal,bool viewport=true){
+        projection.ordinal=ordinal;projection.viewportZeroVerified=viewport?TRUE:FALSE;
+        rawRoute.observeProjectionCamera(projection,true);
+    };
     dsObserve(26000);if(!rawRoute.wantsLiveCamera())return 235;
     c->HSSetShader(hs.Get(),nullptr,0);
     dsObserve(26001,false);if(!rawRoute.wantsLiveCamera())return 236;
@@ -407,7 +423,14 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     if(!rawRoute.wantsLiveCamera())return 238;
     c->DSSetConstantBuffers(0,1,&rawCameraPtr);mirrorFresh=false;dsObserve(26004);
     if(!rawRoute.wantsLiveCamera())return 239;
-    mirrorFresh=true;dsObserve(26005);
+    mirrorFresh=true;
+    projection.vertexClass=9;dsObserve(26005);
+    if(!rawRoute.wantsLiveCamera())return 244;
+    projection.vertexClass=8;dsObserve(26005);
+    if(!rawRoute.wantsLiveCamera())return 245;
+    projection.vertexClass=10;projection.projectionHull=nullptr;dsObserve(26005);
+    if(!rawRoute.wantsLiveCamera())return 246;
+    projection.projectionHull=hs.Get();dsObserve(26005);
     if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),26006))return 240;
     cameraFault=5;c->DSSetShader(nullptr,nullptr,0);dsObserve(26006);
     if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),26007))return 241;
