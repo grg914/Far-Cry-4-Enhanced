@@ -15,8 +15,10 @@ static HRESULT WINAPI exerciseGeometry(void* u,const FC4NativeGeometryDraw*,FC4N
     if(mode==3)submit(p);
     return mode==1||mode==3||mode==4?S_OK:S_FALSE;
 }
-static HRESULT WINAPI beginGeometry(void*,UINT64,UINT,UINT,float* j) noexcept {j[0]=.25f;j[1]=-.375f;return S_OK;}
+static unsigned beginCalls{},sealCalls{};
+static HRESULT WINAPI beginGeometry(void*,UINT64,UINT,UINT,float* j) noexcept {++beginCalls;j[0]=.25f;j[1]=-.375f;return S_OK;}
 static HRESULT WINAPI sealGeometry(void* u,UINT64 interval,ID3D11Resource*,UINT64 draws,const float* j) noexcept {
+    ++sealCalls;
     return *static_cast<unsigned*>(u)==1&&interval==7&&draws==2&&j[0]==.25f&&j[1]==-.375f?S_OK:S_FALSE;
 }
 int main(){
@@ -48,6 +50,24 @@ int main(){
        FAILED(device->CreateDepthStencilView(depth.Get(),nullptr,view.GetAddressOf()))||
        FAILED(device->CreateDepthStencilView(other.Get(),nullptr,otherView.GetAddressOf())))return 25;
     mode=1;
+    // Hook-side frame identity is checked independently of host policy.
+    const auto priorBegins=beginCalls;
+    if(!frame.begin(combined,7,128,72)||!frame.begin(combined,7,128,72)||
+       beginCalls!=priorBegins+1)return 301;
+    if(frame.begin(combined,8,128,72)||!frame.rejected()||beginCalls!=priorBegins+1)return 302;
+    frame.reset();
+    if(!frame.begin(combined,7,128,72)||frame.begin(combined,7,129,72)||!frame.rejected())return 303;
+    frame.reset();
+    if(!frame.begin(combined,7,128,72)||frame.begin(combined,7,128,73)||!frame.rejected())return 304;
+    frame.reset();
+    if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 305;
+    frame.submitted(true,true);frame.submitted(true,true);
+    const auto priorSeals=sealCalls;
+    if(frame.sealCandidate(combined,8,static_cast<IUnknown*>(nullptr))||frame.rejected()||sealCalls!=priorSeals)return 306;
+    if(frame.seal(combined,8,depth.Get())||!frame.rejected()||sealCalls!=priorSeals)return 307;
+    frame.reset();
+    if(!frame.begin(combined,8,256,144)||!frame.begin(combined,8,256,144)||frame.rejected())return 308;
+    frame.reset();
     if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 26;
     frame.submitted(true,true);frame.submitted(true,true);
     if(frame.seal(combined,7,other.Get())||frame.ready())return 27;

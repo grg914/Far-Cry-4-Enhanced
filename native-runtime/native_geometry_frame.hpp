@@ -902,7 +902,8 @@ class NativeGeometryFrame {
     // Retain canonical identities until the boundary; never infer aliasing
     // from a recycled address. Overflow makes the whole epoch ineligible.
     std::array<Microsoft::WRL::ComPtr<IUnknown>,8> uncovered_{};
-    UINT64 submitted_{},nativeWitnesses_{};
+    UINT64 submitted_{},nativeWitnesses_{},interval_{};
+    UINT width_{},height_{};
     bool missed(IUnknown* id) const noexcept {
         for(const auto& entry:uncovered_)if(entry.Get()==id)return true;
         return false;
@@ -910,18 +911,24 @@ class NativeGeometryFrame {
     bool begun_{},rejected_{},sealed_{},unjittered_{},viewport_{},viewportClosed_{},viewportCoverageMiss_{};
     float jitter_[2]{};
 public:
-    void reset() noexcept {depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=false;jitter_[0]=jitter_[1]=0;}
+    void reset() noexcept {depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=interval_=0;width_=height_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=false;jitter_[0]=jitter_[1]=0;}
     void reject() noexcept {rejected_=true;}
     bool begin(const FC4NativeCombinedGeometry& c,UINT64 interval,UINT w,UINT h) noexcept {
         if(rejected_||sealed_)return false;
-        if(begun_){if(unjittered_!=(c.unjitteredEvaluationOnly==TRUE)||viewport_!=(c.viewportTrial==TRUE))reject();return !rejected_;}
+        if(begun_){
+            // A repeated begin may reuse the cached jitter only for the
+            // exact logical frame and native extent already accepted.
+            if(interval_!=interval||width_!=w||height_!=h||
+               unjittered_!=(c.unjitteredEvaluationOnly==TRUE)||viewport_!=(c.viewportTrial==TRUE))reject();
+            return !rejected_;
+        }
         if((c.viewportTrial&&c.unjitteredEvaluationOnly)||(viewportCoverageMiss_&&!c.viewportTrial)){reject();return false;}
         if(!c.begin||!interval||!w||!h||c.begin(c.draw.user,interval,w,h,jitter_)!=S_OK||
            !std::isfinite(jitter_[0])||!std::isfinite(jitter_[1])||
            std::abs(jitter_[0])>.5f||std::abs(jitter_[1])>.5f){reject();return false;}
         unjittered_=c.unjitteredEvaluationOnly==TRUE;viewport_=c.viewportTrial==TRUE;
         if(unjittered_&&(jitter_[0]!=0.f||jitter_[1]!=0.f)){reject();return false;}
-        begun_=true;return true;
+        interval_=interval;width_=w;height_=h;begun_=true;return true;
     }
     // A classification miss during an entirely native, nonpublishing
     // viewport preflight is a coverage failure, NOT a failed input join.
@@ -1048,7 +1055,7 @@ public:
     bool seal(const FC4NativeCombinedGeometry& c,UINT64 interval,ID3D11Resource* r) noexcept {
         Microsoft::WRL::ComPtr<IUnknown> identity;
         const auto count=unjittered_?nativeWitnesses_:submitted_;
-        if(rejected_||!begun_||sealed_||unjittered_!=(c.unjitteredEvaluationOnly==TRUE)||viewport_!=(c.viewportTrial==TRUE)||!count||!r||FAILED(r->QueryInterface(IID_PPV_ARGS(identity.GetAddressOf())))||
+        if(rejected_||!begun_||sealed_||interval_!=interval||unjittered_!=(c.unjitteredEvaluationOnly==TRUE)||viewport_!=(c.viewportTrial==TRUE)||!count||!r||FAILED(r->QueryInterface(IID_PPV_ARGS(identity.GetAddressOf())))||
            identity.Get()!=depth_.Get()||!c.seal||c.seal(c.draw.user,interval,r,count,jitter_)!=S_OK){reject();return false;}
         sealed_=true;return true;
     }
