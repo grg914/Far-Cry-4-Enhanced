@@ -32,6 +32,11 @@ inline bool archivedMotionPair(const FC4NativeGeometryDraw& info) noexcept {
         if(std::string_view(info.vertexSha256,64)!=archivedPositionShader)return false;
     }else if(info.vertexClass==5){
         if(!info.geometry||info.depthOnlyVerified||info.viewportZeroVerified!=TRUE)return false;
+    }else if(info.vertexClass==10){
+        if(info.geometry||!info.projectionHull||!info.projectionDomain||!info.pixel||
+           info.depthOnlyVerified!=FALSE||info.viewportZeroVerified!=TRUE||
+           info.projectionTopology<D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST||
+           info.projectionTopology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return false;
     }else if(info.vertexClass!=3)return false;
     return archivedMotionPixel(std::string_view(info.pixelSha256,64));
 }

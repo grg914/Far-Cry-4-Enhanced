@@ -188,6 +188,32 @@ float4 main(Factors f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p):SV_
        cpAvailable("dcl_input vicp[3][0].xyzw\n","mov o0.xyzw, vpc[0].xyzw")||
        cpAvailable("dcl_input_siv vpc[0].x, finalTriUEq0EdgeTessFactor\n","mov o0.xyzw, vpc[0].xxxx")||
        cpAvailable("dcl_input vpc[0].x\n","if_nz vpc[0].y\nmov o0.xyzw, l(1,1,1,1)\nelse\nmov o0.xyzw, l(0,0,0,0)\nendif"))return 271;
+    // Real compiled final DS previous-clip proof. A current projection
+    // in the previous varying must not be accepted as a motion candidate.
+    const auto motionDsBody=std::string(R"(
+struct CP{float4 p:POSITION;};
+struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;};
+struct Out{float4 position:SV_Position;float3 previous:TEXCOORD3;};
+[domain("tri")]
+Out main(Factors f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p){
+    Out o;float4 v=p[0].p+float4(uv.xy,0,0);
+    o.position=mul(v,_ViewRotProjectionMatrix);
+    o.previous=mul(v,_ViewRotProjectionMatrix_Previous).xyw;return o;
+}
+)");
+    auto motionDsSource=source.substr(0,cameraEnd+2)+"\n"+motionDsBody;
+    ComPtr<ID3DBlob> motionDsCode;CameraLayout motionDsLayout{};
+    auto compileMotionDs=[&](){return D3DCompile(motionDsSource.data(),motionDsSource.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,motionDsCode.ReleaseAndGetAddressOf(),nullptr);};
+    if(FAILED(compileMotionDs())||!reflectDomainCameraProjection(motionDsCode->GetBufferPointer(),motionDsCode->GetBufferSize(),motionDsLayout)||
+       !motionDsLayout.motionVaryingCandidate)return 344;
+    const std::string previousExpr="mul(v,_ViewRotProjectionMatrix_Previous).xyw";
+    const auto previousPos=motionDsSource.find(previousExpr);
+    if(previousPos==std::string::npos)return 345;
+    motionDsSource.replace(previousPos,previousExpr.size(),"float3(0,0,1)");
+    if(FAILED(compileMotionDs())||!reflectDomainCameraProjection(motionDsCode->GetBufferPointer(),motionDsCode->GetBufferSize(),motionDsLayout)||
+       motionDsLayout.motionVaryingCandidate)return 346;
+    motionDsSource.replace(previousPos,std::strlen("float3(0,0,1)"),"mul(v,_ViewRotProjectionMatrix).xyw");
+    if(FAILED(compileMotionDs())||reflectDomainCameraProjection(motionDsCode->GetBufferPointer(),motionDsCode->GetBufferSize(),motionDsLayout))return 347;
     // Compile a matched HS/DS pair, with both point and ordinary patch
     // varyings. Structural reflection alone cannot establish invariance.
     const std::string linkedHs=R"(

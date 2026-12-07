@@ -1657,8 +1657,17 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 else if(pixel&&materialCandidate&&psIdentity[0]&&
                     geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),pixel.Get())&&
                     fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get()))vertexClass=9;
-                // DS registration already excludes patched-row dependencies
-                // in other outputs. Keep the PS bindings entirely native.
+                else if(pixel&&fc4native::archivedMotionPixel(std::string_view(psIdentity.data(),64))&&
+                    geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),pixel.Get())){
+                    fc4native::CameraLayout layout{};std::array<char,65> verifiedSha{};
+                    if(domainCameraRegistry.lookup(exactDomain.Get(),layout,verifiedSha)&&verifiedSha==domainSha&&
+                       layout.motionVaryingCandidate){
+                        ComPtr<ID3D11Buffer> pixelSource;c->PSGetConstantBuffers(0,1,pixelSource.GetAddressOf());
+                        if(nativeUploadMirror.watch(pixelSource.Get()))vertexClass=10;
+                    }
+                }
+                // DS registration excludes patched-row dependencies in
+                // other outputs; motion additionally requires previous clip.
                 if(vertexClass&&nativeUploadMirror.watch(dsSource.Get())){
                     geometrySource=dsSource;std::memcpy(vertexSha,vsIdentity.sha.data(),65);
                 }else vertexClass=0;
@@ -1760,7 +1769,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     info.depthOnlyVerified=depthOnly;
     info.geometry=exactGeometry.Get();
     info.projectionHull=exactHull.Get();info.projectionDomain=exactDomain.Get();info.projectionTopology=exactTopology;
-    if(late&&!material&&!fc4native::projectionLateColorCandidate(info)){trialHit(TS::binding_rejected);return miss();}
+    if(late&&!material&&(vertexClass==10||!fc4native::projectionLateColorCandidate(info))){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;
         bool called=false;

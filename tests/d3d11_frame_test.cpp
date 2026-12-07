@@ -724,6 +724,32 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
     domainInfo.depthOnlyVerified=FALSE;domainInfo.preflightOnly=FALSE;
     assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&domainCheck.issued);dsRestored();
+    // Synthetic motion policy tests transport only. The real hook separately
+    // verifies previous clip, exact archived PS and actual MRT4 resource.
+    c->DSSetShader(projectedDs.Get(),nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);
+    c->OMSetDepthStencilState(depthState.Get(),0);
+    domainInfo.vertexClass=10;domainInfo.pixel=ps.Get();domainInfo.projectionDomain=projectedDs.Get();
+    assert(!fc4native::archivedMotionPair(domainInfo));
+    std::memcpy(domainInfo.pixelSha256,fc4native::objectShaders[0].data(),64);
+    assert(fc4native::archivedMotionPair(domainInfo));
+    assert(!fc4native::archivedMotionTarget(domainInfo)); // no MRT4
+    auto domainMotionDraw=[](void* u) noexcept {
+        auto& q=*static_cast<DomainCheck*>(u);ComPtr<ID3D11Buffer> v,h,d,p;
+        q.c->VSGetConstantBuffers(0,1,v.GetAddressOf());q.c->HSGetConstantBuffers(0,1,h.GetAddressOf());
+        q.c->DSGetConstantBuffers(0,1,d.GetAddressOf());q.c->PSGetConstantBuffers(0,1,p.GetAddressOf());
+        assert(v.Get()==q.upstream&&h.Get()==q.upstream&&d&&d.Get()!=q.original&&p.Get()==d.Get());
+        q.c->Draw(3,0);q.issued=true;
+    };
+    domainInfo.preflightOnly=TRUE;domainCheck.issued=false;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainMotionDraw,&domainCheck)==S_OK&&!domainCheck.issued);dsRestored();
+    domainInfo.projectionHull=nullptr;
+    assert(!fc4native::archivedMotionPair(domainInfo));
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainMotionDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    domainInfo.projectionHull=hull.Get();domainInfo.depthOnlyVerified=TRUE;
+    assert(!fc4native::archivedMotionPair(domainInfo));
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainMotionDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    domainInfo.depthOnlyVerified=FALSE;domainInfo.preflightOnly=FALSE;
+    clear();assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainMotionDraw,&domainCheck)==S_OK&&domainCheck.issued);dsRestored();
     c->DSSetConstantBuffers(0,1,&secondRaw);c->HSSetConstantBuffers(0,1,&secondRaw);
     c->PSSetShader(ps.Get(),nullptr,0);c->OMSetRenderTargets(1,&out,dsv.Get());
     c->OMSetDepthStencilState(depthState.Get(),0);
