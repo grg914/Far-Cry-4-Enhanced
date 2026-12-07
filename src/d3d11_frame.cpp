@@ -945,6 +945,13 @@ Reply D3DFrameExecutor::validatePostFx(FrameSession& session,const D3DFrame& f,c
     if(!sameObject(ps.Get(),route.producer)||!fp16View(original.Get(),f.color)||!fp16View(route.reconstructed,f.output))
         return reject(Outcome::invalid_resources,"postfx shader or t0 identity");
     const auto& targets=*route.targets;
+    const bool redirect=route.privateOutput!=nullptr;
+    if(redirect!=route.privateOutputVerified||
+       (redirect&&(session.nativeResolutionMode()||route.preserveNativeMsaaVerified||
+          !route.viewport0OnlyVerified||!route.viewport0Vertex)))
+        return reject(Outcome::missing_evidence,"postfx private SR contract");
+    const UINT targetWidth=redirect?input.desc.Width:output.desc.Width;
+    const UINT targetHeight=redirect?input.desc.Height:output.desc.Height;
     const UINT samples=route.preserveNativeMsaaVerified?2u:1u;
     D3D11_TEXTURE2D_DESC nativeColorDesc{};
     if(targets.color)targets.color->GetDesc(&nativeColorDesc);
@@ -954,7 +961,7 @@ Reply D3DFrameExecutor::validatePostFx(FrameSession& session,const D3DFrame& f,c
     context_->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,raw,depth.GetAddressOf());
     ComPtr<ID3D11RenderTargetView> views[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
     unsigned n=0;for(unsigned i=0;i<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;++i){views[i].Attach(raw[i]);if(views[i])++n;}
-    auto attachment=[&](ID3D11RenderTargetView* v,ID3D11RenderTargetView* expected,ID3D11Texture2D* texture,DXGI_FORMAT format){
+    auto attachment=[&](ID3D11RenderTargetView* v,ID3D11RenderTargetView* expected,ID3D11Texture2D* texture,DXGI_FORMAT format,UINT width,UINT height){
         if(!v||!texture||!sameObject(v,expected))return false;
         ComPtr<ID3D11Resource> resource;v->GetResource(resource.GetAddressOf());
         ComPtr<ID3D11Device> owner;texture->GetDevice(owner.GetAddressOf());
@@ -967,15 +974,53 @@ Reply D3DFrameExecutor::validatePostFx(FrameSession& session,const D3DFrame& f,c
             ((format==DXGI_FORMAT_B8G8R8A8_UNORM&&td.Format==DXGI_FORMAT_B8G8R8A8_TYPELESS)||
              (format==DXGI_FORMAT_R8_UNORM&&td.Format==DXGI_FORMAT_R8_TYPELESS)));
         return sameObject(owner.Get(),device_.Get())&&sameObject(resource.Get(),texture)&&
-            td.Width==output.desc.Width&&td.Height==output.desc.Height&&td.MipLevels==1&&td.ArraySize==1&&
+            td.Width==width&&td.Height==height&&td.MipLevels==1&&td.ArraySize==1&&
             td.SampleDesc.Count==samples&&td.SampleDesc.Quality==quality&&compatibleBase&&td.Usage==D3D11_USAGE_DEFAULT&&
             !td.CPUAccessFlags&&!td.MiscFlags&&vd.Format==format&&
             (samples==2?vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS:
                 vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&vd.Texture2D.MipSlice==0);
     };
-    if(depth||n!=2||!attachment(views[0].Get(),targets.colorRtv.Get(),targets.color.Get(),DXGI_FORMAT_B8G8R8A8_UNORM)||
-       !attachment(views[1].Get(),targets.luminanceRtv.Get(),targets.luminance.Get(),DXGI_FORMAT_R8_UNORM))
+    if(depth||n!=2||!attachment(views[0].Get(),targets.colorRtv.Get(),targets.color.Get(),DXGI_FORMAT_B8G8R8A8_UNORM,targetWidth,targetHeight)||
+       !attachment(views[1].Get(),targets.luminanceRtv.Get(),targets.luminance.Get(),DXGI_FORMAT_R8_UNORM,targetWidth,targetHeight))
         return reject(Outcome::invalid_resources,"postfx MRT pair");
+    if(redirect){
+        const auto& dest=*route.privateOutput;
+        if(!attachment(dest.colorRtv.Get(),dest.colorRtv.Get(),dest.color.Get(),DXGI_FORMAT_B8G8R8A8_UNORM,output.desc.Width,output.desc.Height)||
+           !attachment(dest.luminanceRtv.Get(),dest.luminanceRtv.Get(),dest.luminance.Get(),DXGI_FORMAT_R8_UNORM,output.desc.Width,output.desc.Height))
+            return reject(Outcome::invalid_resources,"postfx private MRT pair");
+        for(auto* texture:{dest.color.Get(),dest.luminance.Get()}){
+            if(sameObject(texture,targets.color.Get())||sameObject(texture,targets.luminance.Get())||
+               sameObject(texture,f.color)||sameObject(texture,f.output))
+                return reject(Outcome::invalid_resources,"postfx private MRT alias");
+            ComPtr<IDXGIResource> dx;DXGI_USAGE usage{};
+            if(FAILED(texture->QueryInterface(IID_PPV_ARGS(dx.GetAddressOf())))||FAILED(dx->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))
+                return reject(Outcome::invalid_resources,"postfx private backbuffer");
+        }
+        // Binding a private RTV must not implicitly unbind a game SRV.
+        // Inspect all shader stages, only on this explicit redirected path.
+        auto aliases=[&](auto getter){
+            ID3D11ShaderResourceView* bound[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT]{};
+            (context_.Get()->*getter)(0,D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT,bound);
+            bool alias=false;
+            for(auto* raw:bound)if(raw){
+                ComPtr<ID3D11ShaderResourceView> view;view.Attach(raw);
+                ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+                if(sameObject(resource.Get(),dest.color.Get())||sameObject(resource.Get(),dest.luminance.Get()))alias=true;
+            }
+            return alias;
+        };
+        if(aliases(&ID3D11DeviceContext::VSGetShaderResources)||aliases(&ID3D11DeviceContext::HSGetShaderResources)||
+           aliases(&ID3D11DeviceContext::DSGetShaderResources)||aliases(&ID3D11DeviceContext::GSGetShaderResources)||
+           aliases(&ID3D11DeviceContext::PSGetShaderResources)||aliases(&ID3D11DeviceContext::CSGetShaderResources))
+            return reject(Outcome::invalid_resources,"postfx private MRT bound as input");
+        // No UAV alias: private attachments must be conventional RTV/SRV
+        // allocations, not UAV-capable resources.
+        for(auto* texture:{dest.color.Get(),dest.luminance.Get()}){
+            D3D11_TEXTURE2D_DESC td{};texture->GetDesc(&td);
+            if(td.BindFlags!=(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE))
+                return reject(Outcome::invalid_resources,"postfx private MRT bind flags");
+        }
+    }
     // Full overwrite is required for both the native 1x DLAA route and the
     // preserved 2x MSAA route. Never override the engine's OM state.
     {
@@ -1022,8 +1067,8 @@ Reply D3DFrameExecutor::validatePostFx(FrameSession& session,const D3DFrame& f,c
             return reject(Outcome::missing_evidence,"postfx viewport shader stages");
     }
     const auto& vp=vps[0];
-    if(vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=float(output.desc.Width)||
-       vp.Height!=float(output.desc.Height)||vp.MinDepth!=0||vp.MaxDepth!=1)
+    if(vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=float(targetWidth)||
+       vp.Height!=float(targetHeight)||vp.MinDepth!=0||vp.MaxDepth!=1)
         return reject(Outcome::missing_evidence,"postfx viewport");
     // This route expects full target coverage. Do not accept a clipped or
     // wireframe draw just because the selected viewport has full extent.
@@ -1031,7 +1076,7 @@ Reply D3DFrameExecutor::validatePostFx(FrameSession& session,const D3DFrame& f,c
     if(raster){
         D3D11_RASTERIZER_DESC rd{};raster->GetDesc(&rd);
         if(rd.FillMode!=D3D11_FILL_SOLID||
-           (rd.ScissorEnable&&(samples!=1||!fc4native::fullScissorRects(context_.Get(),output.desc.Width,output.desc.Height,1))))
+           (rd.ScissorEnable&&(redirect||samples!=1||!fc4native::fullScissorRects(context_.Get(),targetWidth,targetHeight,1))))
             return reject(Outcome::missing_evidence,"postfx scissor or wireframe");
     }
     ComPtr<ID3D11Predicate> predicate;BOOL value=FALSE;context_->GetPredication(predicate.GetAddressOf(),&value);
@@ -1092,6 +1137,30 @@ Reply D3DFrameExecutor::renderPostFxImpl(FrameSession& session,const D3DFrame& f
     if(!sameObject(bound.Get(),replacement)){
         auto* restore=original.Get();context_->PSSetShaderResources(0,1,&restore);
         return reject(Outcome::invalid_resources,"postfx SRV binding conflict");
+    }
+    if(route.privateOutput){
+        // The original render-sized targets must remain available for the
+        // real native compose. Temporarily redirect the same verified draw
+        // to private output-sized MRTs and viewport 0. Preserve the entire
+        // viewport array, rasterizer, samplers, shaders and other inputs.
+        D3D11_VIEWPORT saved[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+        UINT count=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+        context_->RSGetViewports(&count,saved);
+        D3D11_TEXTURE2D_DESC extent{};f.output->GetDesc(&extent);
+        const D3D11_VIEWPORT full{0,0,float(extent.Width),float(extent.Height),0,1};
+        ID3D11RenderTargetView* privateViews[]{route.privateOutput->colorRtv.Get(),route.privateOutput->luminanceRtv.Get()};
+        ID3D11RenderTargetView* nativeViews[]{route.targets->colorRtv.Get(),route.targets->luminanceRtv.Get()};
+        context_->OMSetRenderTargets(2,privateViews,nullptr);
+        context_->RSSetViewports(1,&full);
+        ID3D11RenderTargetView* raw[2]{};context_->OMGetRenderTargets(2,raw,nullptr);
+        ComPtr<ID3D11RenderTargetView> a,b;a.Attach(raw[0]);b.Attach(raw[1]);
+        const bool bound=sameObject(a.Get(),privateViews[0])&&sameObject(b.Get(),privateViews[1]);
+        if(bound)context_->Draw(route.vertexCount,route.startVertex);
+        context_->OMSetRenderTargets(2,nativeViews,nullptr);
+        context_->RSSetViewports(count,saved);
+        auto* restore=original.Get();context_->PSSetShaderResources(0,1,&restore);
+        if(!bound)return reject(Outcome::invalid_resources,"postfx private MRT binding");
+        return {Outcome::rendered}; // only private draw submitted
     }
     // No CopyResource, new shader, viewport change or override of other inputs.
     context_->Draw(route.vertexCount,route.startVertex);

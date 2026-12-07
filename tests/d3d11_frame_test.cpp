@@ -1790,5 +1790,35 @@ O main(float4 p:SV_Position){
     checkPost(0,0);failEval=false;c->ClearState();
 
     post=std::move(single);
+    // v0.55 shape: native compose targets remain render-sized. Preserve
+    // them, render the same producer into a private display-sized pair,
+    // and restore native OM, all viewports and t0 for original compose.
+    D3DPostFxTargets nativeSmall;
+    assert(SUCCEEDED(createSingleSamplePostFxTargets(d.Get(),64,36,nativeSmall)));
+    auto displayPost=std::move(post);post=std::move(nativeSmall);
+    setupPost();
+    D3D11_VIEWPORT smallVps[]{{0,0,64,36,0,1},{0,0,32,18,0,1}};
+    c->RSSetViewports(2,smallVps);
+    c->ClearRenderTargetView(displayPost.colorRtv.Get(),black);
+    c->ClearRenderTargetView(displayPost.luminanceRtv.Get(),black);
+    D3DPostFxRoute redirected{postPs.Get(),inputTargets.outputSrv.Get(),&post,3,0,true,true,true,true,postVs.Get(),true,false};
+    redirected.privateOutput=&displayPost;
+    postFrame.index=14;postFrame.constants.reset=sl::Boolean::eTrue;
+    assert(exec.renderPostFx(isolated,postFrame,redirected).outcome==Outcome::missing_evidence&&evaluated==25);
+    redirected.privateOutputVerified=true;
+    auto* privateInput=displayPost.colorSrv.Get();c->VSSetShaderResources(7,1,&privateInput);
+    assert(exec.renderPostFx(isolated,postFrame,redirected).outcome==Outcome::invalid_resources&&evaluated==25);
+    ID3D11ShaderResourceView* nullInput=nullptr;c->VSSetShaderResources(7,1,&nullInput);
+    assert(exec.renderPostFx(isolated,postFrame,redirected).outcome==Outcome::rendered&&evaluated==26);
+    ID3D11RenderTargetView* nativeBound[2]{};c->OMGetRenderTargets(2,nativeBound,nullptr);
+    assert(nativeBound[0]==post.colorRtv.Get()&&nativeBound[1]==post.luminanceRtv.Get());
+    nativeBound[0]->Release();nativeBound[1]->Release();
+    UINT vpCount=2;D3D11_VIEWPORT restoredVps[2]{};c->RSGetViewports(&vpCount,restoredVps);
+    assert(vpCount==2&&std::memcmp(restoredVps,smallVps,sizeof(smallVps))==0);
+    ComPtr<ID3D11ShaderResourceView> nativeScene;c->PSGetShaderResources(0,1,nativeScene.GetAddressOf());
+    assert(nativeScene.Get()==inputTargets.colorSrv.Get());
+    checkPost(0,0);
+    std::swap(post,displayPost);checkPost(128,64);
+    c->ClearState();
     assert(isolated.shutdown().outcome==Outcome::ready);
 }

@@ -124,6 +124,14 @@ struct D3DPostFxRoute {
     // complete overwrite and safety; no allocation interception or AA override.
     // The default remains the original controlled single-sample route.
     bool preserveNativeMsaaVerified{};
+    // Explicit controlled SR route for a render-sized native compose pair.
+    // The caller owns preallocated, distinct display-sized private MRTs,
+    // attests normalized fullscreen UV/constant semantics at the larger
+    // viewport, no active queries and no native bindings of private MRTs.
+    // A successful draw writes ONLY private targets. Native compose must
+    // still execute once; the host must separately join final publication.
+    const D3DPostFxTargets* privateOutput{};
+    bool privateOutputVerified{};
 };
 
 
