@@ -117,7 +117,28 @@ float4 main(Factors f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p):SV_
     const auto cpCamera=source.substr(0,cameraEnd+2)+"\n"+cpBody;
     ComPtr<ID3DBlob> cpDs;
     if(FAILED(D3DCompile(cpCamera.data(),cpCamera.size(),nullptr,nullptr,nullptr,"main","ds_5_0",0,0,cpDs.GetAddressOf(),nullptr))||
-       reflectDomainCameraProjection(cpDs->GetBufferPointer(),cpDs->GetBufferSize(),dsLayout))return 265;
+       !reflectDomainCameraProjection(cpDs->GetBufferPointer(),cpDs->GetBufferSize(),dsLayout)||
+       dsLayout.layoutKind!=1||dsLayout.positionDependencies.cb0Rows!=rotRows||
+       dsLayout.positionDependencies.otherOutputRows)return 265;
+    // Isolate declaration/operand limits independently of the compiler's
+    // register allocation. These are parser fixtures, not live HS/DS links.
+    const std::string cpDecl="ds_5_0\ndcl_input_control_point_count 3\n"
+        "dcl_tessellator_domain domain_tri\ndcl_input vDomain.xyz\n";
+    const std::string cpOutput="dcl_output_siv o0.xyzw, position\n";
+    auto cpAvailable=[&](const std::string& decl,const std::string& code){
+        return analyzePositionDependencies(cpDecl+decl+cpOutput+code+"\nret\n",0,32,false,true).available;
+    };
+    if(!cpAvailable("dcl_input vicp[3][0].xyzw\n","mov o0.xyzw, vicp[2][0].xyzw")||
+       !cpAvailable("dcl_input vcp[3][0].xyzw\n","mov o0.xyzw, vcp[0][0].xyzw"))return 266;
+    if(cpAvailable("dcl_input vicp[3][0].xyzw\n","mov o0.xyzw, vicp[3][0].xyzw")||
+       cpAvailable("dcl_input vicp[4][0].xyzw\n","mov o0.xyzw, vicp[0][0].xyzw")||
+       cpAvailable("dcl_input vicp[3][0].xyz\n","mov o0.xyzw, vicp[0][0].xyzw")||
+       cpAvailable("dcl_input vicp[3][0].xyzw\n","mov o0.xyzw, vicp[0][1].xyzw")||
+       cpAvailable("dcl_input vicp[3][0].xyzw\n","mov o0.xyzw, vicp[r0.x][0].xyzw")||
+       cpAvailable("dcl_input vicp[2][0].xyzw\n","mov o0.xyzw, vicp[2][0].xyzw")||
+       cpAvailable("dcl_input vicp[0][0].xyzw\n","mov o0.xyzw, vicp[0][0].xyzw")||
+       cpAvailable("dcl_input vicp[3][0].xyzw\ndcl_input vicp[3][0].x\n","mov o0.xyzw, vicp[0][0].xyzw")||
+       cpAvailable("dcl_input vpc[0].xyzw\n","mov o0.xyzw, vpc[0].xyzw"))return 267;
     // Each emitted vertex must carry the stable previous clip x,y,w.
     auto motionGs=gsCamera;
     const std::string outDecl="float4 position:SV_Position;";
