@@ -220,7 +220,9 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('FC4ReadSelectedQualityGeometry(&observed)',branch)
         self.assertIn('opts.expectedRenderWidth=observed.renderWidth',branch)
         self.assertIn('opts.mode=QualityMode::quality',branch)
-        self.assertNotIn('session.attachCombined(',branch)
+        self.assertLess(branch.index('if(hr!=S_OK||!autoTrial.qualityEvaluationOnly)return hr;'),
+                        branch.index('session.attachCombined('))
+        self.assertIn('host->unjitteredEvaluationOnly=true;',branch)
         self.assertNotIn('jitter.initialize(',branch)
         self.assertLess(backend.index('opts.expectedRenderWidth!=w'),backend.index('NVSDK_NGX_D3D11_AllocateParameters'))
         self.assertLess(backend.index('opts.expectedRenderWidth!=w'),backend.index('NGX_D3D11_CREATE_DLSS_EXT'))

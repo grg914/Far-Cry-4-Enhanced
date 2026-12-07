@@ -24,7 +24,7 @@ struct NativeDlaaSession::Binding {
     bool privateSrComposition{};
     static HRESULT WINAPI privateColor(void* u,UINT64 interval,ID3D11ShaderResourceView** out) noexcept {
         auto* b=static_cast<Binding*>(u);
-        if(!out||*out||!b||!b->owns()||!b->session||!b->privateSrComposition||
+        if(!out||*out||!b||!b->owns()||!b->session||!b->privateSrComposition||b->unjitteredEvaluationOnly||
            !interval||b->published!=interval||!b->privatePostFx.colorSrv)return E_INVALIDARG;
         *out=b->privatePostFx.colorSrv.Get();(*out)->AddRef();return S_OK;
     }
@@ -124,7 +124,8 @@ struct NativeDlaaSession::Binding {
                e.frame.nativeResolution!=b->nativeResolution||e.frame.frame!=index||
                e.frame.renderWidth!=b->width||e.frame.renderHeight!=b->height||
                e.frame.outputWidth!=b->outputWidth||e.frame.outputHeight!=b->outputHeight||
-               (!b->nativeResolution&&(e.experimentalAssumptions||e.isolatedEvaluationOnly))||
+               (!b->nativeResolution&&!nativeSrEvidenceAllowed(b->privateSrComposition,b->unjitteredEvaluationOnly,
+                   e.isolatedEvaluationOnly,e.experimentalAssumptions))||
                (!b->geometryFrame&&(e.convention.storage!=MatrixStorage::columnMajor||
                    e.convention.jitterUnits!=JitterUnits::verifiedRaster||
                    !e.frame.rasterProjectionVerified||!e.frame.jitterAppliedVerified)))return refuse(2,"compose_provider_contract");
@@ -210,12 +211,13 @@ struct NativeDlaaSession::Binding {
             const bool targetsReady=cr&&lr&&SUCCEEDED(cr.As(&targets.color))&&SUCCEEDED(lr.As(&targets.luminance));
             if(!targetsReady)note(12,"compose_publication_targets",E_INVALIDARG);
             D3DPostFxRoute route{producer.Get(),b->reconstructed.Get(),&targets,4,0,true,true,true,true,vs.Get(),true,false};
-            if(b->privateSrComposition){
+            const bool isolatedSr=!b->nativeResolution&&b->unjitteredEvaluationOnly;
+            if(b->privateSrComposition&&!isolatedSr){
                 if(!e.privateSrPublicationVerified)return refuse(12,"compose_private_sr_contract");
                 route.privateOutput=&b->privatePostFx;route.privateOutputVerified=true;
             }
             bool publicationReady=false;
-            if(vertexReady&&targetsReady){
+            if(!isolatedSr&&vertexReady&&targetsReady){
                 const auto check=b->executor.preflightSplitPostFx(*b->session,index,scene,b->output.Get(),route);
                 publicationReady=nativeDlaaPublicationReady(rasterCovered,check.outcome==Outcome::ready,!e.privateSceneWriterUnverified);
                 if(check.outcome!=Outcome::ready)note(13,check.stage?check.stage:"compose_publication_preflight",static_cast<HRESULT>(check.outcome));
@@ -247,7 +249,7 @@ struct NativeDlaaSession::Binding {
             if(e.isolatedEvaluationOnly){
                 OutputDebugStringA("FC4 native unjittered evaluation succeeded; original composition retained");
                 note(17,publicationReady?"compose_isolated_and_publication_ready":"compose_isolated_publication_blocked",publicationReady?S_OK:S_FALSE);
-                return reject(nativeDlaaIsolatedResult(publicationReady));
+                return reject(isolatedSr?FC4_NATIVE_EVALUATED:nativeDlaaIsolatedResult(publicationReady));
             }
             const auto result=b->executor.publishPostFx(*b->session,index,route,true,true);
             if(result.outcome!=Outcome::rendered)return refuse(18,result.stage?result.stage:"compose_publish_failed",E_FAIL);
@@ -290,7 +292,7 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
     const bool native=session.nativeResolutionMode();
     const bool explicitSr=geometry&&(geometry->renderWidth||geometry->renderHeight);
     if(native==explicitSr||(!native&&(!combinedInstall||!geometryFrame||!incomingMotion||
-        geometry->viewportTrial||geometry->unjitteredEvaluationOnly)))return E_INVALIDARG;
+        geometry->viewportTrial||(geometry->unjitteredEvaluationOnly&&!geometry->privateSrComposition))))return E_INVALIDARG;
     try{
         sl::DLSSOptimalSettings settings{};
         ComPtr<ID3D11Device> d,chainDevice;c->GetDevice(d.GetAddressOf());
@@ -317,7 +319,7 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
         hr=next->executor.prepareNativeInputStorage(next->width,next->height,incomingMotion);if(hr!=S_OK)return hr;
         hr=createDlssOutput(d.Get(),desc.Width,desc.Height,next->output.GetAddressOf());if(hr!=S_OK)return hr;
         hr=d->CreateShaderResourceView(next->output.Get(),nullptr,next->reconstructed.GetAddressOf());if(FAILED(hr))return hr;
-        if(next->privateSrComposition){
+        if(next->privateSrComposition&&!next->unjitteredEvaluationOnly){
             hr=createSingleSamplePostFxTargets(d.Get(),desc.Width,desc.Height,next->privatePostFx);if(hr!=S_OK)return hr;
         }
         next->callbacks={next.get(),Binding::capture,Binding::compose,Binding::cancel,

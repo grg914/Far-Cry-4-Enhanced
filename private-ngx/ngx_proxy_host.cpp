@@ -276,7 +276,7 @@ std::atomic<bool> hostRetained{false};
 struct AutoTrialConfig {
     wchar_t runtime[1024]{},data[1024]{};
     char guid[37]{};
-    bool ready{},qualityPrepareOnly{};
+    bool ready{},qualityPrepareOnly{},qualityEvaluationOnly{};
 };
 AutoTrialConfig autoTrial{};
 bool flag(const wchar_t* name) noexcept {wchar_t v[2]{};return GetEnvironmentVariableW(name,v,2)==1&&v[0]==L'1';}
@@ -357,11 +357,12 @@ bool FC4PrivateNgxConfigureAutoTrial() noexcept {
     // Explicit acknowledgement of the experimental serialized render-owner
     // assumption; not inferred from multithreaded device creation flags.
     const bool quality=flag(L"FC4_ENHANCED_NGX_QUALITY_PREPARE_ONLY");
-    if(!flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")||
+    const bool evaluate=flag(L"FC4_ENHANCED_NGX_QUALITY_EVALUATION_ONLY");
+    if((evaluate&&!quality)||!flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")||
        (quality!=flag(L"FC4_ENHANCED_NGX_QUALITY_DISCOVERY"))||
        (quality? (flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||flag(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")||
            flag(L"FC4_ENHANCED_NGX_VIEWPORT_TRIAL")):!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")))return false;
-    AutoTrialConfig next{};next.qualityPrepareOnly=quality;
+    AutoTrialConfig next{};next.qualityPrepareOnly=quality;next.qualityEvaluationOnly=evaluate;
     const auto nr=GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_RUNTIME",next.runtime,1024);
     const auto nd=GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_DATA",next.data,1024);
     wchar_t guid[37]{};
@@ -382,6 +383,7 @@ HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device* d,ID3D11DeviceContext* c,
     if(!autoTrial.ready||!d||!c||!chain||hostRetained.load()||
        !flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")||
        (quality!=flag(L"FC4_ENHANCED_NGX_QUALITY_PREPARE_ONLY"))||
+       (autoTrial.qualityEvaluationOnly!=flag(L"FC4_ENHANCED_NGX_QUALITY_EVALUATION_ONLY"))||
        (quality!=flag(L"FC4_ENHANCED_NGX_QUALITY_DISCOVERY"))||
        (quality? (flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||flag(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")||
            flag(L"FC4_ENHANCED_NGX_VIEWPORT_TRIAL")):!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL"))||
@@ -420,8 +422,17 @@ HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device* d,ID3D11DeviceContext* c,
             opts.depthInverted=true;opts.mode=QualityMode::quality;opts.privateTrialStatus=true;
             host=next.release();hostRetained.store(true);
             // Retain partial or successful SDK state for explicit owner stop.
-            // Never call attachCombined or arm any mutation in this branch.
-            return host->ngx.start(c,autoTrial.runtime,autoTrial.data,autoTrial.guid,opts,true,true);
+            const auto hr=host->ngx.start(c,autoTrial.runtime,autoTrial.data,autoTrial.guid,opts,true,true);
+            if(hr!=S_OK||!autoTrial.qualityEvaluationOnly)return hr;
+            // Separate private zero-jitter experiment. All native draws
+            // remain untouched; the archived semantics are hypotheses.
+            // No private publication targets or functional warmup.
+            host->trialAssumptions=fc4::archivedNativeTrialMask;
+            host->unjitteredEvaluationOnly=true;
+            host->geometry={{host,Host::apply},Host::beginFrame,Host::sealFrame,TRUE,FALSE,
+                observed.renderWidth,observed.renderHeight,TRUE};
+            return host->session.attachCombined(host->ngx,c,chain,FC4SetNativeDlaaCombinedRoute,
+                FC4ReadNativeGeometryFrame,host->geometry,FC4ReadNativeDlaaComposeVertex,host,Host::provide,0,true,nullptr);
         }catch(...){return E_FAIL;}
     }
     fc4::PrivateNgxHostConfig cfg{};cfg.size=sizeof(cfg);

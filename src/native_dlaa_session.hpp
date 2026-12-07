@@ -25,6 +25,18 @@ struct NativeDlaaEvidence {
     // no active queries, verified private publication before native HUD.
     bool privateSrPublicationVerified{};
 };
+// SR hypotheses are admitted ONLY by the separately opted-in, zero-jitter
+// isolated binding. Functional SR still requires independent verified evidence.
+constexpr bool nativeSrEvidenceAllowed(bool privateComposition,bool isolatedBinding,bool isolatedEvidence,uint32_t assumptions) noexcept {
+    return isolatedBinding?(privateComposition&&isolatedEvidence&&assumptions!=0):
+        (!isolatedEvidence&&!assumptions);
+}
+static_assert(nativeSrEvidenceAllowed(true,true,true,1));
+static_assert(!nativeSrEvidenceAllowed(true,true,false,1));
+static_assert(!nativeSrEvidenceAllowed(true,false,true,1));
+static_assert(!nativeSrEvidenceAllowed(true,false,false,1));
+static_assert(!nativeSrEvidenceAllowed(false,true,true,1));
+static_assert(nativeSrEvidenceAllowed(true,false,false,0));
 // A missing writer witness is permissible only for the explicit private
 // zero-shift evaluation. Never promote that exception to publication.
 constexpr bool nativeDlaaSceneWriterAllowed(bool isolated,bool privateTrial,bool writerReady) noexcept {

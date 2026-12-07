@@ -1445,7 +1445,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(evaluated&&combinedGeometry&&publicationActivationSink&&
        (combinedCallbacks.unjitteredEvaluationOnly||(combinedCallbacks.viewportTrial&&!geometryWarmup.armed()))){
         privateTrialEvaluated=true;
-        privateTrialTrace.event(L".ngx-trial.log",27,"native_isolated_evaluation_succeeded");
+        privateTrialTrace.event(L".ngx-trial.log",27,privateSr?"native_quality_isolated_evaluation_succeeded":"native_isolated_evaluation_succeeded");
     }
     if(combinedGeometry&&publicationActivationSink){
         const auto stage=liveDlaaRoute.liveStage();
@@ -2773,7 +2773,8 @@ extern "C" BOOL WINAPI FC4EnableNativePublicationActivation(FC4NativePublication
        presentSink||watchedChain||watchedFactory||publicationActivationSink||selectedChain.load()||
        !publicationActivation.arm())return FALSE;
     auto enabled=[](const wchar_t* name) noexcept {wchar_t value[2]{};return GetEnvironmentVariableW(name,value,2)==1&&value[0]==L'1';};
-    sharedRasterDiscovery=enabled(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")||enabled(L"FC4_ENHANCED_NGX_VIEWPORT_TRIAL");
+    sharedRasterDiscovery=enabled(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")||enabled(L"FC4_ENHANCED_NGX_VIEWPORT_TRIAL")||
+        (qualityPrepareOnly==TRUE&&enabled(L"FC4_ENHANCED_NGX_QUALITY_EVALUATION_ONLY"));
     publicationActivationSink=callback;return TRUE;
 }
 extern "C" HRESULT WINAPI FC4ReadSelectedPublicationChain(IDXGISwapChain** out) noexcept {
@@ -2887,7 +2888,16 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     // It requires an external engine host with verified geometry callbacks.
     if((geometry->privateSrComposition!=FALSE&&geometry->privateSrComposition!=TRUE)||
        (geometry->privateSrComposition&&!sr))return E_INVALIDARG;
-    if(sr&&(publicationActivationSink||geometry->viewportTrial||geometry->unjitteredEvaluationOnly||
+    // The sole automatic SR exception is a bounded, explicitly opted-in
+    // zero-jitter isolated evaluation. It never supplies a private image.
+    wchar_t isolatedFlag[2]{};
+    const bool isolatedSr=sr&&geometry->privateSrComposition&&geometry->unjitteredEvaluationOnly&&
+        !geometry->viewportTrial&&publicationActivationSink&&latePublication.qualityDiscovery()&&sharedRasterDiscovery&&
+        GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_QUALITY_EVALUATION_ONLY",isolatedFlag,2)==1&&isolatedFlag[0]==L'1';
+    FC4QualityGeometry observed{};
+    if(isolatedSr&&(FC4ReadSelectedQualityGeometry(&observed)!=S_OK||
+       observed.renderWidth!=geometry->renderWidth||observed.renderHeight!=geometry->renderHeight))return E_INVALIDARG;
+    if(sr&&((!isolatedSr&&(publicationActivationSink||geometry->unjitteredEvaluationOnly))||geometry->viewportTrial||
         !fc4::compatibleRenderGeometry(geometry->renderWidth,geometry->renderHeight,extent.width,extent.height)))
         return E_INVALIDARG;
     const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,geometry->viewportTrial==TRUE,
