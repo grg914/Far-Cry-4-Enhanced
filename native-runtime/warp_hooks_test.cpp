@@ -350,6 +350,27 @@ int main(){
         extendedContext->ClearState();
         if(extendedWriters.recordOutputUavs(extendedContext.Get(),actual,128,72,observeUav)||visits!=1)return 218;
     }
+    // Shared private projection interval contract: failure is not a
+    // submission, and no late or mismatched draw may replace the phase.
+    {
+        fc4native::ProjectionDrawPhase phase;
+        FC4NativeGeometryDraw draw{};draw.interval=7;draw.ordinal=1;draw.width=128;draw.height=72;
+        draw.fixedJitter=TRUE;draw.jitter[0]=.25f;draw.jitter[1]=-.375f;draw.preflightOnly=TRUE;
+        if(phase.matches(draw)||!phase.begin(7,128,72,.25f,-.375f)||!phase.matches(draw)||
+           phase.canSeal(7,draw.jitter))return 283;
+        phase.submitted(draw,S_FALSE);if(phase.known)return 284;
+        draw.interval=8;if(phase.matches(draw))return 285;
+        draw.interval=7;draw.width=129;if(phase.matches(draw))return 286;
+        draw.width=128;draw.jitter[0]=0;if(phase.matches(draw))return 287;
+        draw.jitter[0]=.25f;draw.preflightOnly=2;if(phase.matches(draw))return 288;
+        draw.preflightOnly=TRUE;phase.submitted(draw,S_OK);
+        if(!phase.canSeal(7,draw.jitter)||phase.canSeal(8,draw.jitter)||!phase.preflight)return 289;
+        draw.preflightOnly=FALSE;if(phase.matches(draw))return 290;
+        if(!phase.begin(8,128,72,.25f,-.375f)||phase.known||phase.canSeal(8,draw.jitter))return 291;
+        draw.interval=8;phase.submitted(draw,S_OK);
+        if(!phase.canSeal(8,draw.jitter)||phase.preflight)return 292;
+        phase.reset();if(phase.matches(draw)||phase.canSeal(8,draw.jitter))return 293;
+    }
     // Exercise real MRT4 binding with synthetic digest inputs only.
     FC4NativeGeometryDraw candidate{};
     candidate.context=ctx.Get();candidate.width=128;candidate.height=72;

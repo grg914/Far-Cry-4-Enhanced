@@ -26,12 +26,15 @@ struct Host {
     UINT trialAssumptions{};
     bool unjitteredEvaluationOnly{},viewportTrial{},viewportPhaseKnown{},viewportPreflight{};
     ComPtr<IUnknown> motionTarget,pendingMotionTarget;
+    fc4native::ProjectionDrawPhase projectionPhase;
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
         auto refuse=[&](unsigned id,const char* reason) noexcept {if(h.trialAssumptions)hostTrace.event(L".ngx-host.log",id,reason,S_FALSE);return S_FALSE;};
         if(h.unjitteredEvaluationOnly||!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
            (info->preflightOnly&&(!h.trialAssumptions||h.admit))||
            (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3&&info->vertexClass!=4&&info->vertexClass!=5&&info->vertexClass!=7&&info->vertexClass!=8&&info->vertexClass!=9&&info->vertexClass!=10&&info->vertexClass!=11&&info->vertexClass!=12&&info->vertexClass!=13&&info->vertexClass!=14))return refuse(0,"policy_geometry_identity_or_owner");
+        if(h.trialAssumptions&&(!h.projectionPhase.matches(*info)||h.motionInterval!=info->interval))
+            return refuse(0,"policy_projection_frame_contract");
         if((info->vertexClass==4||info->vertexClass==5||info->vertexClass==11)&&(!h.trialAssumptions||h.admit||!info->geometry||
             info->viewportZeroVerified!=TRUE||(info->vertexClass==4?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE)))return refuse(0,"policy_geometry_identity_or_owner");
         if(info->vertexClass==12&&(!h.trialAssumptions||h.admit||!info->geometry||info->pixel||
@@ -109,6 +112,7 @@ struct Host {
         h.pendingMotionTarget.Reset();
         const auto hr=DuniaNativeJitterBinding::apply(&h.binding,info,submit,u);
         if(hr==S_OK&&h.pendingMotionTarget)h.motionTarget=h.pendingMotionTarget;
+        if(h.trialAssumptions&&info)h.projectionPhase.submitted(*info,hr);
         if(h.trialAssumptions&&FAILED(hr))hostTrace.event(L".ngx-host.log",8,"jitter_adapter_failed",hr);
         h.pendingMotionTarget.Reset();return hr;
     }
@@ -118,10 +122,13 @@ struct Host {
            !i||i>UINT64(UINT(-1))-host.frameBase)return E_INVALIDARG;
         host.motionInterval=i;host.motionTarget.Reset();host.pendingMotionTarget.Reset();host.trialSealedInterval=0;
         host.viewportPhaseKnown=host.viewportPreflight=false;
+        host.projectionPhase.reset();
         if(host.unjitteredEvaluationOnly){j[0]=j[1]=0.f;return S_OK;}
         if(host.begin)return host.begin(host.user,i,w,h,j);
         sl::float2 offset{};
         if(!nativeDlaaJitter(i,w,h,offset))return E_INVALIDARG;
+        if(host.trialAssumptions&&!host.viewportTrial&&
+           !host.projectionPhase.begin(i,w,h,offset.x,offset.y))return E_INVALIDARG;
         j[0]=offset.x;j[1]=offset.y;return S_OK;
     }
     static HRESULT WINAPI sealFrame(void* p,UINT64 i,ID3D11Resource* depth,UINT64 draws,const float* j) noexcept {
@@ -137,7 +144,9 @@ struct Host {
             // refused uncovered draws, and checked submitted jitter.
             // Complete geometry/field semantics remain trial hypotheses.
             if(!acceptsArchivedNativeTrial(host.trialAssumptions)||host.motionInterval!=i||
-               (!host.unjitteredEvaluationOnly&&!host.motionTarget)||(host.viewportTrial&&!host.viewportPhaseKnown)||host.trialSealedInterval)return S_FALSE;
+               (!host.unjitteredEvaluationOnly&&!host.motionTarget)||(host.viewportTrial&&!host.viewportPhaseKnown)||
+               (!host.viewportTrial&&!host.unjitteredEvaluationOnly&&!host.projectionPhase.canSeal(i,j))||
+               host.trialSealedInterval)return S_FALSE;
             host.trialSealedInterval=i;return S_OK;
         }
         return host.seal(host.user,i,depth,draws,j);
@@ -158,6 +167,11 @@ struct Host {
         // scene to its observed last writer. This is only structural
         // provenance; the external provider still attests linear encoding,
         // pre-exposure, full overwrite and semantic correctness.
+        // Projection preflight is coverage-only and must never evaluate
+        // or publish a frame even if an upstream caller violates its gate.
+        if(host.trialAssumptions&&!host.viewportTrial&&!host.unjitteredEvaluationOnly&&
+           (!host.projectionPhase.known||host.projectionPhase.preflight||host.projectionPhase.interval!=interval))
+            return refuse(23,"compose_projection_phase");
         const bool isolated=host.trialAssumptions&&(host.unjitteredEvaluationOnly||
             (host.viewportTrial&&host.viewportPhaseKnown&&host.viewportPreflight));
         const bool privateViewport=host.viewportTrial&&!host.admit&&acceptsArchivedNativeTrial(host.trialAssumptions);
