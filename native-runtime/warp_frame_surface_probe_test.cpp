@@ -313,6 +313,28 @@ int run(){
         if(privateRoute.readPrivateColor(result.GetAddressOf())!=E_INVALIDARG||result)return 539;
         privateRoute.confirmLivePublication(false);if(v.cancel!=2)return 562;
     }
+    // Input-only Quality accepts no private source callback and refuses
+    // any functional compose status without suppressing the game draw.
+    {
+        LiveCheck v;v.depth=x.depth;v.motion=x.motion;v.color=x.color;v.sdr=x.sdr;v.luma=x.luma;
+        FC4NativeDlaaCallbacks cbInput{&v,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P inputRoute;
+        if(inputRoute.armLive(c.Get(),128,72,cbInput,nullptr,nullptr,false,nullptr,nullptr,false,192,108,true,true)!=S_OK)return 563;
+        for(UINT i=0;i<3;++i){
+            v.privateCompose=i==1;v.evaluateOnly=i==2;
+            const UINT64 ordinal=7300+100*i;
+            if(!earlyFor(inputRoute,ordinal))return 564;
+            c->ClearState();auto* scene=color.srv.Get();c->PSSetShaderResources(0,1,&scene);
+            ID3D11RenderTargetView* pair[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,pair,nullptr);
+            if(inputRoute.liveDraw(c.Get(),P::composeShader,ordinal+10,4,0,&composeStatus)||
+               composeStatus!=(i==2?FC4_NATIVE_EVALUATED:E_INVALIDARG)||
+               inputRoute.takeLiveEvaluationOnly()!=(i==2))return 565;
+            ComPtr<ID3D11ShaderResourceView> result;
+            if(inputRoute.readPrivateColor(result.GetAddressOf())!=E_INVALIDARG||result||v.cancel!=i+1)return 566;
+            inputRoute.confirmLivePublication(true);inputRoute.boundary();
+        }
+        c->ClearState();
+    }
     LiveCheck y;y.depth=x.depth;y.motion=x.motion;y.color=x.color;y.sdr=x.sdr;y.luma=x.luma;
     FC4NativeDlaaCallbacks cbMatrix{&y,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
     P withMatrix;if(withMatrix.armLive(c.Get(),128,72,cbMatrix,LiveCheck::matrix,LiveCheck::camera)!=S_OK)return 38;

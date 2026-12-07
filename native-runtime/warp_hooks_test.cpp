@@ -21,6 +21,10 @@ static HRESULT WINAPI sealGeometry(void* u,UINT64 interval,ID3D11Resource*,UINT6
     ++sealCalls;
     return *static_cast<unsigned*>(u)==1&&interval==7&&draws==2&&j[0]==.25f&&j[1]==-.375f?S_OK:S_FALSE;
 }
+static HRESULT WINAPI beginNativeOnly(void*,UINT64,UINT,UINT,float* j) noexcept {j[0]=j[1]=0.f;return S_OK;}
+static HRESULT WINAPI sealNativeOnly(void*,UINT64,ID3D11Resource*,UINT64 count,const float* j) noexcept {
+    return count==1&&j[0]==0.f&&j[1]==0.f?S_OK:S_FALSE;
+}
 int main(){
     unsigned count=0,mode=0;
     auto original=[&]() noexcept {++count;};
@@ -207,6 +211,15 @@ int main(){
     frame.reset();
     viewportCombined.unjitteredEvaluationOnly=TRUE;
     if(frame.begin(viewportCombined,7,128,72)||!frame.rejected())return 101;
+    {
+        auto nativeOnly=combined;nativeOnly.unjitteredEvaluationOnly=TRUE;
+        nativeOnly.begin=beginNativeOnly;nativeOnly.seal=sealNativeOnly;
+        fc4native::NativeGeometryFrame nativeFrame;
+        if(!nativeFrame.begin(nativeOnly,7,128,72)||!nativeFrame.observeNative(view.Get())||
+           !nativeFrame.seal(nativeOnly,7,depth.Get())||!nativeFrame.ready()||nativeFrame.coverageReady())return 600;
+        fc4native::NativeGeometryWarmup warmup;warmup.presentViewport(nativeFrame.coverageReady(),true,false);
+        if(warmup.armed())return 601;
+    }
     frame.reset();if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 35;
     frame.uncovered(view.Get());
     if(!frame.rejected()||frame.seal(combined,7,depth.Get()))return 36;

@@ -1434,7 +1434,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     HRESULT composeStatus=E_UNEXPECTED;
     const bool privateSr=combinedGeometry&&combinedCallbacks.privateSrComposition;
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start,(composeAttempt||privateSr)?&composeStatus:nullptr);
-    if(privateSr&&composeStatus==FC4_NATIVE_PRIVATE_COMPOSED){
+    if(privateSr&&!combinedCallbacks.unjitteredEvaluationOnly&&composeStatus==FC4_NATIVE_PRIVATE_COMPOSED){
         ComPtr<ID3D11ShaderResourceView> privateColor;
         if(liveDlaaRoute.readPrivateColor(privateColor.GetAddressOf())==S_OK&&
            privateSrPublisher.observePrivateProducer(c,liveDlaaChain,commandOrdinal,privateColor.Get(),true)){
@@ -2824,7 +2824,7 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     }
     return TRUE;
 }
-static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera=nullptr,bool incomingMotion=false,bool cpuCamera=false,bool temporalCameraSelection=false,UINT renderWidth=0,UINT renderHeight=0,bool privateComposition=false) noexcept {
+static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera=nullptr,bool incomingMotion=false,bool cpuCamera=false,bool temporalCameraSelection=false,UINT renderWidth=0,UINT renderHeight=0,bool privateComposition=false,bool privateInputOnly=false) noexcept {
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal||insideDraw||combinedGeometry)return E_UNEXPECTED;
     if(!callbacks){
         if(liveDlaaActive.exchange(false)){liveDlaaRoute.boundary();liveDlaaRoute.confirmLivePublication(false);liveDlaaRoute={};livePublication={};liveDlaaChain=nullptr;}
@@ -2839,7 +2839,7 @@ static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCal
     fc4native::NativePublicationGate gate;
     if(privateComposition&&(!gate.configureSubresolution(renderWidth,renderHeight,extent.width,extent.height)||
        !fc4::qualityRenderGeometry(renderWidth,renderHeight,extent.width,extent.height)))return E_INVALIDARG;
-    const auto hr=liveDlaaRoute.armLive(context.Get(),renderWidth,renderHeight,*callbacks,matrix,camera,incomingMotion,cpuCamera?FC4ReadNativeUploadCandidate:nullptr,cpuCamera?readMotionUpload:nullptr,temporalCameraSelection,extent.width,extent.height,privateComposition);
+    const auto hr=liveDlaaRoute.armLive(context.Get(),renderWidth,renderHeight,*callbacks,matrix,camera,incomingMotion,cpuCamera?FC4ReadNativeUploadCandidate:nullptr,cpuCamera?readMotionUpload:nullptr,temporalCameraSelection,extent.width,extent.height,privateComposition,privateInputOnly);
     if(hr!=S_OK)return hr;
     livePublication=std::move(gate);privateSrPublisher={};privateSrAwaiting=privateSrBlitSubmitted=false;
     liveDlaaChain=primary;liveDlaaActive.store(true);return S_OK;
@@ -2910,7 +2910,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
         !fc4::compatibleRenderGeometry(geometry->renderWidth,geometry->renderHeight,extent.width,extent.height)))
         return E_INVALIDARG;
     const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,geometry->viewportTrial==TRUE||isolatedSr,
-        geometry->renderWidth,geometry->renderHeight,geometry->privateSrComposition==TRUE);
+        geometry->renderWidth,geometry->renderHeight,geometry->privateSrComposition==TRUE,isolatedSr);
     if(hr!=S_OK)return hr;
     combinedCallbacks=*geometry;geometryCallbacks=geometry->draw;geometryChain=primary;
     geometryWidth=sr?geometry->renderWidth:extent.width;geometryHeight=sr?geometry->renderHeight:extent.height;
@@ -2957,6 +2957,9 @@ extern "C" HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext* c,UINT
         // A sealed input join is not a covered raster. S_FALSE explicitly
         // carries zero-shift input evidence, not publication readiness.
         return geometryFrame.coverageReady()?S_OK:S_FALSE;
+    }
+    if(combinedCallbacks.privateSrComposition&&combinedCallbacks.unjitteredEvaluationOnly){
+        jitter[0]=jitter[1]=0.f;return S_FALSE; // input witness only
     }
     const auto* offset=geometryFrame.jitter();jitter[0]=offset[0];jitter[1]=offset[1];return S_OK;
 }

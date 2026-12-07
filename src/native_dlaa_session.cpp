@@ -161,7 +161,8 @@ struct NativeDlaaSession::Binding {
                     // second uncorrelated provider-supplied raster matrix.
                     float applied[2]{};
                     const auto rasterStatus=b->geometryFrame(ctx,interval,applied);
-                    if(!nativeDlaaRasterInputAllowed(rasterStatus,b->viewportTrial,e.isolatedEvaluationOnly,applied[0],applied[1])||
+                    if(!nativeDlaaRasterInputAllowed(rasterStatus,b->viewportTrial||(!b->nativeResolution&&b->unjitteredEvaluationOnly),
+                           e.isolatedEvaluationOnly,applied[0],applied[1])||
                        !std::isfinite(applied[0])||!std::isfinite(applied[1])||
                        (e.isolatedEvaluationOnly&&(applied[0]!=0.f||applied[1]!=0.f)))
                         return refuse(8,"compose_raster_projection");
@@ -326,7 +327,7 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
             hr=createSingleSamplePostFxTargets(d.Get(),desc.Width,desc.Height,next->privatePostFx);if(hr!=S_OK)return hr;
         }
         next->callbacks={next.get(),Binding::capture,Binding::compose,Binding::cancel,
-            next->privateSrComposition?Binding::privateColor:nullptr};
+            next->privateSrComposition&&!next->unjitteredEvaluationOnly?Binding::privateColor:nullptr};
         hr=combinedInstall?combinedInstall(chain,&next->callbacks,Binding::matrix,Binding::camera,geometry):
             install(chain,&next->callbacks,Binding::matrix,Binding::camera);
         if(hr!=S_OK)return hr;

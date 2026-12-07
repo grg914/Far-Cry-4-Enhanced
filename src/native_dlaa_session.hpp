@@ -58,10 +58,10 @@ static_assert(nativeDlaaFunctionalEvaluationAllowed(true,true,true));
 static_assert(nativeDlaaFunctionalEvaluationAllowed(true,false,true));
 static_assert(nativeDlaaFunctionalEvaluationAllowed(false,true,false));
 static_assert(!nativeDlaaFunctionalEvaluationAllowed(false,false,false));
-// A coverage miss is a usable zero-shift snapshot only for isolated
-// private viewport bring-up. It is never a publication or warmup witness.
-constexpr bool nativeDlaaRasterInputAllowed(HRESULT status,bool viewport,bool isolated,float x,float y) noexcept {
-    return status==S_OK||(status==S_FALSE&&viewport&&isolated&&x==0.f&&y==0.f);
+// S_FALSE is a usable zero-shift snapshot only for isolated private
+// viewport or SR input-only bring-up. Never a publication/warmup witness.
+constexpr bool nativeDlaaRasterInputAllowed(HRESULT status,bool zeroShiftInputOnlyAllowed,bool isolated,float x,float y) noexcept {
+    return status==S_OK||(status==S_FALSE&&zeroShiftInputOnlyAllowed&&isolated&&x==0.f&&y==0.f);
 }
 constexpr bool nativeDlaaPublicationReady(bool rasterCovered,bool postFxReady,bool sceneWriterReady) noexcept {
     return rasterCovered&&postFxReady&&sceneWriterReady;

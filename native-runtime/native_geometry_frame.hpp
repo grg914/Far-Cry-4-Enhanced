@@ -1006,7 +1006,8 @@ public:
         viewportCoverageMiss_=true;return true;
     }
     bool coverageMiss()const noexcept{return viewportCoverageMiss_;}
-    bool coverageReady()const noexcept{return ready()&&!viewportCoverageMiss_;}
+    // A native camera witness seals an unshifted snapshot, not full-scene raster coverage.
+    bool coverageReady()const noexcept{return ready()&&!unjittered_&&!viewportCoverageMiss_;}
     void uncovered(ID3D11DepthStencilView* view) noexcept {
         if(rejected_)return;
         Microsoft::WRL::ComPtr<ID3D11Resource> r;
