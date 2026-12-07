@@ -12,7 +12,13 @@ HRESULT DuniaJitterDraw::initialize(ID3D11DeviceContext* c,UINT bytes) noexcept 
     if(!d||d->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return E_NOTIMPL;
     D3D11_BUFFER_DESC bd{};bd.ByteWidth=bytes;bd.Usage=D3D11_USAGE_DYNAMIC;
     bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;bd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
-    auto hr=d->CreateBuffer(&bd,nullptr,scratch_.GetAddressOf());if(FAILED(hr))return hr;
+    // Reserve both independent camera substitutions before attaching.
+    // A failed second allocation leaves the object completely uninitialized.
+    ComPtr<ID3D11Buffer> vertexScratch,pixelScratch;
+    auto hr=d->CreateBuffer(&bd,nullptr,vertexScratch.GetAddressOf());if(hr!=S_OK)return hr;
+    hr=d->CreateBuffer(&bd,nullptr,pixelScratch.GetAddressOf());if(hr!=S_OK)return hr;
+    if(!vertexScratch||!pixelScratch||vertexScratch.Get()==pixelScratch.Get())return E_FAIL;
+    scratch_=vertexScratch;pixelScratch_=pixelScratch;
     context_=c1;owner_=GetCurrentThreadId();bytes_=bytes;return S_OK;
 }
 void DuniaJitterDraw::invalidate() noexcept {
@@ -203,17 +209,10 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
         const auto hr=prepareCurrent(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true);
         if(hr!=S_OK)return hr;
     }
-    // Lazily allocate a second scratch only for differing private uploads.
+    // The second scratch was reserved atomically at initialize().
     // All validation and uploads precede binding changes or submission.
     if(splitPixel){
-        if(!pixelScratch_){
-            ComPtr<ID3D11Device> device;context_->GetDevice(device.GetAddressOf());
-            if(!device)return E_INVALIDARG;
-            D3D11_BUFFER_DESC bd{};bd.ByteWidth=bytes_;bd.Usage=D3D11_USAGE_DYNAMIC;
-            bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;bd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
-            const auto hr=device->CreateBuffer(&bd,nullptr,pixelScratch_.GetAddressOf());
-            if(FAILED(hr))return hr;
-        }
+        if(!pixelScratch_)return E_UNEXPECTED;
         if(pixelScratchEpoch_!=pixelEpoch||pixelScratchJitter_.x!=jitter.x||pixelScratchJitter_.y!=jitter.y){
             pixelScratchEpoch_=0;
             D3D11_MAPPED_SUBRESOURCE mapped{};

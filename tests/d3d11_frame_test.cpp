@@ -221,6 +221,44 @@ float4 ps(float4 p:SV_Position):SV_Target {
     assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
     clear();c->Draw(3,0);pixels(false);
     jitter.invalidate();assert(jitter.draw(1,draw,c)==E_INVALIDARG);
+    // Oversized geometry intersects all clip planes. Unlike shifting
+    // the viewport, shifting its projection retains the integer scissor.
+    {
+        constexpr char edgeVS[]=R"(
+cbuffer Camera : register(b0) { column_major float4x4 ViewRotProjection:packoffset(c44); };
+float4 main(uint i:SV_VertexID):SV_Position {
+    float x=i==2?8.0:-4.0;
+    float y=i==1?8.0:-4.0;
+    return mul(float4(x,y*(36.0/64.0),-1,1),ViewRotProjection);
+})";
+        ComPtr<ID3DBlob> edgeCode;ComPtr<ID3D11VertexShader> edgeVertex;
+        assert(SUCCEEDED(D3DCompile(edgeVS,sizeof(edgeVS)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,edgeCode.GetAddressOf(),nullptr)));
+        assert(SUCCEEDED(d->CreateVertexShader(edgeCode->GetBufferPointer(),edgeCode->GetBufferSize(),nullptr,edgeVertex.GetAddressOf())));
+        c->VSSetShader(edgeVertex.Get(),nullptr,0);
+        auto fullPixels=[&](){
+            c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE mapped{};
+            assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)));
+            for(UINT y=0;y<h;++y){
+                const auto* row=reinterpret_cast<const float*>(static_cast<const unsigned char*>(mapped.pData)+y*mapped.RowPitch);
+                for(UINT x=0;x<w;++x)assert(row[x*4]==1.f);
+            }
+            c->Unmap(read.Get(),0);
+        };
+        clear();c->Draw(3,0);fullPixels();
+        DuniaJitterDraw edgeJitter;
+        assert(edgeJitter.initialize(c,927)==E_INVALIDARG);
+        assert(edgeJitter.initialize(c,sizeof(words))==S_OK);
+        assert(edgeJitter.initialize(c,sizeof(words))==E_INVALIDARG);
+        UINT64 edgeEpoch=0;
+        for(float x:{-.375f,.375f})for(float y:{-.375f,.375f}){
+            ++edgeEpoch;
+            assert(edgeJitter.prepare(cb.Get(),words.data(),sizeof(words),edgeVertex.Get(),ps.Get(),dsv.Get(),w,h,edgeEpoch,{x,y},true)==S_OK);
+            clear();assert(edgeJitter.draw(edgeEpoch,draw,c)==S_OK);fullPixels();
+            UINT count=1;D3D11_VIEWPORT unchanged{};c->RSGetViewports(&count,&unchanged);
+            assert(count==1&&!std::memcmp(&unchanged,&vp,sizeof(vp)));
+        }
+        c->VSSetShader(vs.Get(),nullptr,0);
+    }
     // Real Map/Unmap upload -> exact mirror ABI -> scoped GPU jitter.
     fc4native::NativeUploadMirror mirror;assert(mirror.watch(cb.Get()));
     static fc4native::NativeUploadMirror* activeMirror=nullptr;activeMirror=&mirror;
