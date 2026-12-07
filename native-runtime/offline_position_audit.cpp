@@ -136,7 +136,8 @@ int selfTest(){
        analyzePositionDependencies(prefix+"loop\nendloop\nret\n",0).failure!=PositionFailure::opcode)return 27;
     // Bounded loop fixed point: dependencies can propagate only after
     // multiple back-edges. The first possible exit is always included.
-    const std::string loopPrefix=prefix+
+    const std::string loopSm5="vs_5_0\n";
+    const std::string loopPrefix=loopSm5+
         "mov r0.xyzw, cb0[44].xyzw\nmov r1.xyzw, cb0[45].xyzw\n"
         "mov r2.xyzw, cb0[46].xyzw\n";
     auto loopResult=analyzePositionDependencies(loopPrefix+
@@ -159,18 +160,18 @@ int selfTest(){
         "mov r3.x, v0.x\nloop\nbreakc_nz r3.x\nmov r0.x, v1.x\n"
         "mov r3.x, cb0[53].x\nendloop\nmov o0.xyzw, r0.xxxx\nret\n",0);
     if(!loopResult.available||loopResult.cb0Rows!=((1ull<<44)|(1ull<<53)))return 121;
-    if(analyzePositionDependencies(prefix+
+    if(analyzePositionDependencies(loopSm5+
         "loop\nbreakc_nz v0.x\nmov r0.x, cb0[44].x\nendloop\n"
         "mov o0.xyzw, r0.xxxx\nret\n",0).failure!=PositionFailure::uninitialized||
-       analyzePositionDependencies(prefix+"loop\nbreakc_nz r0.x\nendloop\nret\n",0).failure!=PositionFailure::uninitialized)return 122;
+       analyzePositionDependencies(loopSm5+"loop\nbreakc_nz r0.x\nendloop\nret\n",0).failure!=PositionFailure::uninitialized)return 122;
     for(const char* bad:{"breakc_nz v0.x\n","loop\nloop\nendloop\nendloop\n",
         "loop\nif_nz v0.x\nbreakc_nz v1.x\nendif\nendloop\n",
         "loop\nbreakc_nz v0.x\nmov o0.xyzw, v0.xyzw\nendloop\n",
         "loop\nbreakc_nz v0.x\ncontinue\nendloop\n","loop\nbreak\nendloop\n",
         "loop\nret\nendloop\n","if_nz v0.x\nloop\nbreakc_nz v1.x\nendloop\nendif\n"})
-        if(analyzePositionDependencies(prefix+bad+"mov o0.xyzw, v0.xyzw\nret\n",0).failure!=PositionFailure::opcode)return 123;
+        if(analyzePositionDependencies(loopSm5+bad+"mov o0.xyzw, v0.xyzw\nret\n",0).failure!=PositionFailure::opcode)return 123;
     // Long chains must fail closed if the fixed-point budget is exceeded.
-    std::string slowLoop=prefix;
+    std::string slowLoop=loopSm5;
     for(unsigned i=0;i<20;++i)slowLoop+="mov r"+std::to_string(i)+".x, v0.x\n";
     slowLoop+="loop\nbreakc_nz v0.x\n";
     for(unsigned i=0;i<19;++i)slowLoop+="mov r"+std::to_string(i)+".x, r"+std::to_string(i+1)+".x\n";

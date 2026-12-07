@@ -152,3 +152,7 @@ Use AA Off, native resolution, offline solo. Load the requested campaign in each
 
 ### Campaign-first functional gate
 Use `--viewport-trial` for the main campaign until DLAA publication and visual stability are established. The grouped option stops before the DLC unless the main session has a 60-Present sampled window with sustained joined publication, no new geometry rejection or history discard, complete rollback and positive visual observation. This is a procedural prerequisite, not independent verification of scene/model quality. No extra capture.
+
+## Playable DLSS Super Resolution acceptance boundary (2026-12-07)
+
+The requested deliverable is actual SR on both the main campaign and Valley of the Yetis, not a renamed native DLAA trial. The current private proxy is still native-only. Do not bypass NativeDlaaSession's native-mode guard or infer a low-resolution scene from backbuffer dimensions. A separate engine-resolution contract must establish actual NGX optimal render extent, matching live scene/depth/motion inputs, full output-resolution post-FX targets, stable render/output coordinate transforms and unchanged HUD. Root console-derived subresolution profile fields remain quarantined; no automatic edits. The existing controlled Quality backend and post-FX executor are reusable after those facts are proven. A green CI, SDK feature creation or native DLAA publication alone does not satisfy the SR acceptance criterion. No release or redistribution of the private SDK payload.
