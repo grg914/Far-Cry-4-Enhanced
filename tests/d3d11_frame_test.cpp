@@ -695,6 +695,35 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
     domainInfo.pixel=nullptr;domainInfo.preflightOnly=FALSE;
     assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&domainCheck.issued);dsRestored();
+    // Controlled DS material: interpolate an unmodified user varying,
+    // patch only DS position and keep VS/HS/PS constants unchanged.
+    auto dsMaterialSource=projectedSource;
+    const auto structPos=dsMaterialSource.find("struct R { float4 p:SV_Position; };");
+    assert(structPos!=std::string::npos);
+    dsMaterialSource.replace(structPos,std::strlen("struct R { float4 p:SV_Position; };"),
+        "struct R { float a:TEXCOORD0; float4 p:SV_Position; };");
+    const auto assignPos=dsMaterialSource.find("v.p=mul(v.p,M);");
+    assert(assignPos!=std::string::npos);
+    dsMaterialSource.insert(assignPos,"v.a=b.x; ");
+    ComPtr<ID3DBlob> dsMaterialCode;ComPtr<ID3D11DomainShader> dsMaterial;
+    assert(SUCCEEDED(D3DCompile(dsMaterialSource.data(),dsMaterialSource.size(),nullptr,nullptr,nullptr,"domainMain","ds_5_0",0,0,dsMaterialCode.GetAddressOf(),nullptr)));
+    assert(SUCCEEDED(d->CreateDomainShader(dsMaterialCode->GetBufferPointer(),dsMaterialCode->GetBufferSize(),nullptr,dsMaterial.GetAddressOf())));
+    assert(routing.addDomain(dsMaterial.Get(),dsMaterialCode->GetBufferPointer(),dsMaterialCode->GetBufferSize()));
+    assert(routing.addPixel(materialPS.Get(),materialCode->GetBufferPointer(),materialCode->GetBufferSize()));
+    assert(routing.matchesDomainMaterial(dsMaterial.Get(),materialPS.Get()));
+    assert(!routing.matchesDomainMaterial(projectedDs.Get(),materialPS.Get()));
+    c->DSSetShader(dsMaterial.Get(),nullptr,0);c->PSSetShader(materialPS.Get(),nullptr,0);
+    c->OMSetRenderTargets(1,&out,dsv.Get());c->OMSetDepthStencilState(materialState.Get(),0);
+    domainInfo.vertexClass=9;domainInfo.pixel=materialPS.Get();domainInfo.depthOnlyVerified=FALSE;
+    domainInfo.projectionDomain=dsMaterial.Get();domainInfo.vertexSha256[0]='a';domainInfo.pixelSha256[0]='b';
+    domainInfo.preflightOnly=TRUE;domainCheck.issued=false;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&!domainCheck.issued);
+    domainInfo.projectionDomain=projectedDs.Get();
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    domainInfo.projectionDomain=dsMaterial.Get();domainInfo.depthOnlyVerified=TRUE;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    domainInfo.depthOnlyVerified=FALSE;domainInfo.preflightOnly=FALSE;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&domainCheck.issued);dsRestored();
     c->DSSetConstantBuffers(0,1,&secondRaw);c->HSSetConstantBuffers(0,1,&secondRaw);
     c->PSSetShader(ps.Get(),nullptr,0);c->OMSetRenderTargets(1,&out,dsv.Get());
     c->OMSetDepthStencilState(depthState.Get(),0);

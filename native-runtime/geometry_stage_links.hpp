@@ -112,7 +112,7 @@ inline bool reflectUpstreamCameraOrigin(ID3D11ShaderReflection* r,const D3D11_SH
 // VS/HS dependencies, actual binding identities and IA topology still need
 // independent checks. Separate patch and control-point namespaces.
 struct TessellationStageSignature {
-    StageSignature points,patch,hullInput;
+    StageSignature points,patch,hullInput,domainOutput;
     UINT controlPoints{},inputControlPoints{};
     bool valid{},isHull{},resourceFree{},cameraOriginOnly{};
 };
@@ -147,6 +147,11 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
             if(p.system==D3D_NAME_FINAL_TRI_INSIDE_TESSFACTOR)++inside;
         }
         if(!next.points.count||edge!=3||inside!=1)return false;
+    }
+    if(!hull){
+        // Keep structural-only candidates even if material output reflection
+        // fails; only the separate material route requires this signature.
+        readStageSignature(r.Get(),d.OutputParameters,true,true,next.domainOutput);
     }
     next.controlPoints=d.cControlPoints;next.isHull=hull;next.valid=true;
     next.resourceFree=!d.ConstantBuffers&&!d.BoundResources;
@@ -366,6 +371,10 @@ public:
         if(exactHull)*exactHull=hs;
         if(exactTopology)*exactTopology=topology;
         return true;
+    }
+    bool matchesDomainMaterial(ID3D11DomainShader* ds,ID3D11PixelShader* ps) noexcept {
+        TessellationStageSignature d{};StageSignature p{};
+        return domains_.get(ds,d)&&pixels_.get(ps,p)&&stageLinkCompatible(d.domainOutput,p);
     }
     bool addPixel(ID3D11PixelShader* shader,const void* bytes,SIZE_T size) noexcept {
         Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};

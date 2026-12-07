@@ -74,11 +74,11 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
     if(vs.Get()!=vertex_.Get()||ps.Get()!=pixel_.Get()||depth.Get()!=depth_.Get()||
        gs.Get()!=expectedGeometry||pred)return E_INVALIDARG;
     if(domainProof){
-        // Restrict to depth-only, null PS, final DS and exact caller-proven
-        // HS/DS identities. Recheck actual IA topology on every invocation.
+        // Final DS with exact caller-proven HS/DS identities. Permit only
+        // null-PS depth or separately proven color-only material.
         D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
-        if(!domainProof->hull||!domainProof->domain||expectedGeometry||materialPixel||
-           !depthOnlyVerified||!viewportZeroVerified||ps||
+        if(!domainProof->hull||!domainProof->domain||expectedGeometry||
+           !viewportZeroVerified||(materialPixel?(!ps||depthOnlyVerified):(!depthOnlyVerified||bool(ps)))||
            hs.Get()!=domainProof->hull||ds.Get()!=domainProof->domain||
            topology!=domainProof->topology||
            topology<D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST||
@@ -135,7 +135,8 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     if(!context_||owner_!=GetCurrentThreadId()||!c||!read||!source||!vs||!depth||
        (!ps&&!depthOnlyVerified)||((depthOnlyVerified||verifiedGeometry)&&!viewportZeroVerified)||
        !verified||bytes_!=960||!submit||(materialPixel&&(!allowEquivalentPixelSource||!viewportZeroVerified||depthOnlyVerified||verifiedGeometry)))return E_INVALIDARG;
-    if(domainProof&&(!domainProof->hull||!domainProof->domain||verifiedGeometry||materialPixel||ps||!depthOnlyVerified||!viewportZeroVerified))return E_INVALIDARG;
+    if(domainProof&&(!domainProof->hull||!domainProof->domain||verifiedGeometry||!viewportZeroVerified||
+       (materialPixel?(!ps||depthOnlyVerified):(ps||!depthOnlyVerified))))return E_INVALIDARG;
     ComPtr<IUnknown> actual,expected;
     if(FAILED(c->QueryInterface(IID_PPV_ARGS(actual.GetAddressOf())))||
        FAILED(context_.As(&expected))||actual.Get()!=expected.Get())return E_INVALIDARG;
@@ -244,21 +245,23 @@ HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDr
     // Do not reinterpret a viewport proof as a projection proof.
     DuniaJitterDraw::DomainProof domain{};
     const bool domainDepth=info->vertexClass==8;
-    if(domainDepth){
-        if(!binding->allowEquivalentPixelSource||info->geometry||info->pixel||
-           info->viewportZeroVerified!=TRUE||info->depthOnlyVerified!=TRUE||
+    const bool domainMaterial=info->vertexClass==9;
+    if(domainDepth||domainMaterial){
+        if(!binding->allowEquivalentPixelSource||info->geometry||
+           info->viewportZeroVerified!=TRUE||
+           (domainDepth?(info->pixel||info->depthOnlyVerified!=TRUE):(!info->pixel||info->depthOnlyVerified!=FALSE))||
            !info->projectionHull||!info->projectionDomain||
            info->projectionTopology<D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST||
            info->projectionTopology>D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST)return E_INVALIDARG;
         domain={info->projectionHull,info->projectionDomain,info->projectionTopology};
     }
-    const bool materialPixel=info->vertexClass==7;
+    const bool materialPixel=info->vertexClass==7||domainMaterial;
     if(materialPixel&&(!binding->allowEquivalentPixelSource||!fc4native::projectionMaterialPair(*info)))return E_INVALIDARG;
     sl::float2 offset{};
     if(binding->policy(binding->user,info,&offset)!=S_OK)return S_FALSE;
     if(info->fixedJitter&&(offset.x!=info->jitter[0]||offset.y!=info->jitter[1]))return E_INVALIDARG;
     return binding->draw->drawFromUpload(info->context,binding->read,info->source,info->vertex,
-        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE,binding->allowEquivalentPixelSource,geometry,info->interval,materialPixel,domainDepth?&domain:nullptr);
+        info->pixel,info->depth,info->width,info->height,offset,true,submit,submitUser,info->viewportZeroVerified==TRUE,info->depthOnlyVerified==TRUE,info->preflightOnly==TRUE,binding->allowEquivalentPixelSource,geometry,info->interval,materialPixel,(domainDepth||domainMaterial)?&domain:nullptr);
 }
 }
 #endif

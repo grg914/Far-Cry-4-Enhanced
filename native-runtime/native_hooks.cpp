@@ -1649,11 +1649,21 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             auto dsSource=domainCameraRegistry.boundSource(c,domainSha,&exactDomain);
             ComPtr<ID3D11PixelShader> pixel;c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
             const auto vsIdentity=blitVertices.lookup(vs.Get());
-            if(dsSource&&exactDomain&&!pixel&&vsIdentity.sha[0]&&!vsIdentity.sha[64]&&
-               geometryStageLinks.matchesTessellation(c,exactDomain.Get(),&exactHull,&exactTopology,true,dsSource.Get())&&
-               fc4native::depthOnlyRasterState(c,depth.Get())&&nativeUploadMirror.watch(dsSource.Get())){
-                vertexClass=8;geometrySource=dsSource;std::memcpy(vertexSha,vsIdentity.sha.data(),65);
-            }else{exactDomain.Reset();exactHull.Reset();exactTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;}
+            if(dsSource&&exactDomain&&vsIdentity.sha[0]&&!vsIdentity.sha[64]&&
+               geometryStageLinks.matchesTessellation(c,exactDomain.Get(),&exactHull,&exactTopology,true,dsSource.Get())){
+                bool materialCandidate=false;
+                const auto psIdentity=pixelDigest(pixel.Get(),nullptr,&materialCandidate);
+                if(!pixel&&fc4native::depthOnlyRasterState(c,depth.Get()))vertexClass=8;
+                else if(pixel&&materialCandidate&&psIdentity[0]&&
+                    geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),pixel.Get())&&
+                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get()))vertexClass=9;
+                // DS registration already excludes patched-row dependencies
+                // in other outputs. Keep the PS bindings entirely native.
+                if(vertexClass&&nativeUploadMirror.watch(dsSource.Get())){
+                    geometrySource=dsSource;std::memcpy(vertexSha,vsIdentity.sha.data(),65);
+                }else vertexClass=0;
+            }
+            if(!geometrySource){exactDomain.Reset();exactHull.Reset();exactTopology=D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;}
         }
     }
     if(!vertexClass){
@@ -1725,14 +1735,16 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         (exactDomain?!ps:exactGeometry?(!ps||(psSha[0]&&coverageOnly)):
         fc4native::depthOnlyShaderCandidate(viewportZero,reflected.positionOnly,stableVaryings,
             bool(ps),psSha[0]!=0,coverageOnly,reflected.onlyUserVaryings))&&fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get());
-    if((exactGeometry&&((vertexClass==4)!=depthOnly))||(exactDomain&&!depthOnly)){trialHit(TS::binding_rejected);return miss();}
+    if((exactGeometry&&((vertexClass==4)!=depthOnly))||(exactDomain&&((vertexClass==8)!=depthOnly))){trialHit(TS::binding_rejected);return miss();}
     // Only the explicit private trial adapter may prove separate b0
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
-    const bool material=equivalentAllowed&&!exactGeometry&&!exactDomain&&!depthOnly&&viewportZero&&stableVaryings&&materialPixel&&psSha[0]&&
-        geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get())&&
+    const bool material=equivalentAllowed&&!exactGeometry&&!depthOnly&&viewportZero&&materialPixel&&psSha[0]&&
+        (exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):
+            (stableVaryings&&geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get())))&&
         fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get());
-    if(material)vertexClass=7;
+    if(exactDomain&&vertexClass==9&&!material){trialHit(TS::binding_rejected);return miss();}
+    if(material&&!exactDomain)vertexClass=7;
     if(!depthOnly&&!material&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);return miss();}
     if(combinedGeometry&&!late&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);

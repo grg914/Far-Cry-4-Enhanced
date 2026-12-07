@@ -31,14 +31,14 @@ struct Host {
         auto refuse=[&](unsigned id,const char* reason) noexcept {if(h.trialAssumptions)hostTrace.event(L".ngx-host.log",id,reason,S_FALSE);return S_FALSE;};
         if(h.unjitteredEvaluationOnly||!info||!offset||!info->fixedJitter||h.owner!=GetCurrentThreadId()||
            (info->preflightOnly&&(!h.trialAssumptions||h.admit))||
-           (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3&&info->vertexClass!=4&&info->vertexClass!=5&&info->vertexClass!=7&&info->vertexClass!=8))return refuse(0,"policy_geometry_identity_or_owner");
+           (info->vertexClass!=1&&info->vertexClass!=2&&info->vertexClass!=3&&info->vertexClass!=4&&info->vertexClass!=5&&info->vertexClass!=7&&info->vertexClass!=8&&info->vertexClass!=9))return refuse(0,"policy_geometry_identity_or_owner");
         if((info->vertexClass==4||info->vertexClass==5)&&(!h.trialAssumptions||h.admit||!info->geometry||
             info->viewportZeroVerified!=TRUE||(info->vertexClass==4?info->depthOnlyVerified!=TRUE:info->depthOnlyVerified!=FALSE)))return refuse(0,"policy_geometry_identity_or_owner");
         if(info->vertexClass==8&&(!h.trialAssumptions||h.admit||info->geometry||info->pixel||
            !info->projectionHull||!info->projectionDomain||info->depthOnlyVerified!=TRUE||
            info->viewportZeroVerified!=TRUE||h.trialSealedInterval==info->interval))
             return refuse(0,"policy_domain_depth_identity_or_owner");
-        if(info->vertexClass==7){
+        if(info->vertexClass==7||info->vertexClass==9){
             if(!h.trialAssumptions||h.admit||h.motionInterval!=info->interval||
                !fc4native::projectionMaterialPair(*info))return refuse(3,"policy_projection_material");
             // Neither reserve a motion target nor require a PS camera b0.
