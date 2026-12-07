@@ -17,7 +17,7 @@ HRESULT DuniaJitterDraw::initialize(ID3D11DeviceContext* c,UINT bytes) noexcept 
 }
 void DuniaJitterDraw::invalidate() noexcept {
     if(owner_!=GetCurrentThreadId())return;
-    ready_=false;source_.Reset();vertex_.Reset();pixel_.Reset();depth_.Reset();
+    ready_=false;pixelScratchEpoch_=0;source_.Reset();vertex_.Reset();pixel_.Reset();depth_.Reset();
 }
 HRESULT DuniaJitterDraw::prepare(ID3D11Buffer* source,const float* words,UINT bytes,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,
@@ -34,7 +34,7 @@ HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,
     if(!context_||owner_!=GetCurrentThreadId())return E_INVALIDARG;
     invalidate();
     if(!verified||!source||!words||!vs||!depth||bytes!=bytes_||!epoch||
-       source==scratch_.Get())return E_INVALIDARG;
+       source==scratch_.Get()||source==pixelScratch_.Get())return E_INVALIDARG;
     D3D11_BUFFER_DESC bd{};source->GetDesc(&bd);
     ComPtr<ID3D11Device> sourceDevice,device;source->GetDevice(sourceDevice.GetAddressOf());context_->GetDevice(device.GetAddressOf());
     if(sourceDevice.Get()!=device.Get()||bd.ByteWidth!=bytes_||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||bd.MiscFlags)return E_INVALIDARG;
@@ -62,7 +62,7 @@ HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,
 HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly) noexcept {
     return drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,validateOnly,nullptr);
 }
-HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly,ID3D11Buffer* equivalentPixelSource,ID3D11GeometryShader* expectedGeometry) noexcept {
+HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly,ID3D11Buffer* equivalentPixelSource,ID3D11GeometryShader* expectedGeometry,ID3D11Buffer* pixelReplacement) noexcept {
     if(!ready_||owner_!=GetCurrentThreadId()||epoch!=epoch_||!submit)return E_INVALIDARG;
     auto* c=context_.Get();
     ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
@@ -104,7 +104,7 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
     auto* scratch=scratch_.Get();
     if(expectedGeometry)c->GSSetConstantBuffers(0,1,&scratch);
     else c->VSSetConstantBuffers(0,1,&scratch);
-    if(!depthOnlyVerified)c->PSSetConstantBuffers(0,1,&scratch);
+    if(!depthOnlyVerified){auto* pixelScratch=pixelReplacement?pixelReplacement:scratch;c->PSSetConstantBuffers(0,1,&pixelScratch);}
     submit(user);
     auto* original=source_.Get();
     if(expectedGeometry)c->GSSetConstantBuffers1(0,1,&original,&vf,&vc);
@@ -129,6 +129,8 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
         if(!witness_.compatible(frameInterval,original))return E_INVALIDARG;
     }
     ComPtr<ID3D11Buffer> equivalentPixel;
+    std::array<float,240> pixelWords{};UINT64 pixelEpoch{};
+    std::array<float,232> pixelPatched{};bool splitPixel=false;
     if(!depthOnlyVerified&&allowEquivalentPixelSource){
         ComPtr<ID3D11Buffer> boundPixel;UINT first{},range{};
         context_->PSGetConstantBuffers1(0,1,boundPixel.GetAddressOf(),&first,&range);
@@ -138,12 +140,23 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
             ComPtr<ID3D11Device> pd,cd;boundPixel->GetDevice(pd.GetAddressOf());context_->GetDevice(cd.GetAddressOf());
             // Both full Map/Unmap and full UpdateSubresource uploads
             // use the same mirror contract. Neither descriptor proves freshness.
-            if(pd.Get()!=cd.Get()||!fc4native::nativeUploadDescriptor(bd,bytes_,true))return E_INVALIDARG;
-            std::array<float,240> pixelWords{};UINT64 pixelEpoch{};
-            // Compare the full allocation including the padding/tail.
-            // Revalidate both sources even when the scratch is cached.
-            if(read(c,boundPixel.Get(),pixelWords.data(),UINT(pixelWords.size()),&pixelEpoch)!=S_OK||!pixelEpoch||
-               std::memcmp(words.data(),pixelWords.data(),sizeof(words)))return E_INVALIDARG;
+            if(pd.Get()!=cd.Get()||boundPixel.Get()==scratch_.Get()||boundPixel.Get()==pixelScratch_.Get()||
+               !fc4native::nativeUploadDescriptor(bd,bytes_,true))return E_INVALIDARG;
+            // Revalidate both uploads on every draw. Equal full allocations
+            // can share the scratch; different material/tail bytes cannot.
+            if(read(c,boundPixel.Get(),pixelWords.data(),UINT(pixelWords.size()),&pixelEpoch)!=S_OK||!pixelEpoch)return E_INVALIDARG;
+            splitPixel=std::memcmp(words.data(),pixelWords.data(),sizeof(words))!=0;
+            if(splitPixel){
+                std::array<float,232> vertexOriginal{},pixelOriginal{};
+                std::memcpy(vertexOriginal.data(),words.data(),sizeof(vertexOriginal));
+                std::memcpy(pixelOriginal.data(),pixelWords.data(),sizeof(pixelOriginal));
+                // Require identical decoder/patch inputs, not merely equal
+                // measured jitter. Preserve the pixel stage's other bytes.
+                DuniaProjectionWitness sameCamera;
+                sameCamera.record(1,vertexOriginal);
+                if(!sameCamera.matches(1,pixelOriginal)||
+                   !prepareDuniaRasterJitter(pixelOriginal,w,h,jitter,pixelPatched))return E_INVALIDARG;
+            }
             equivalentPixel=boundPixel;
         }
     }
@@ -169,7 +182,30 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
         const auto hr=prepareCurrent(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true);
         if(hr!=S_OK)return hr;
     }
-    const auto hr=drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,false,equivalentPixel.Get(),verifiedGeometry);
+    // Lazily allocate a second scratch only for differing private uploads.
+    // All validation and uploads precede binding changes or submission.
+    if(splitPixel){
+        if(!pixelScratch_){
+            ComPtr<ID3D11Device> device;context_->GetDevice(device.GetAddressOf());
+            if(!device)return E_INVALIDARG;
+            D3D11_BUFFER_DESC bd{};bd.ByteWidth=bytes_;bd.Usage=D3D11_USAGE_DYNAMIC;
+            bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;bd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+            const auto hr=device->CreateBuffer(&bd,nullptr,pixelScratch_.GetAddressOf());
+            if(FAILED(hr))return hr;
+        }
+        if(pixelScratchEpoch_!=pixelEpoch||pixelScratchJitter_.x!=jitter.x||pixelScratchJitter_.y!=jitter.y){
+            pixelScratchEpoch_=0;
+            D3D11_MAPPED_SUBRESOURCE mapped{};
+            const auto hr=context_->Map(pixelScratch_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped);
+            if(hr!=S_OK)return hr;
+            if(!mapped.pData){context_->Unmap(pixelScratch_.Get(),0);return E_FAIL;}
+            std::memcpy(mapped.pData,pixelWords.data(),sizeof(pixelWords));
+            std::memcpy(mapped.pData,pixelPatched.data(),sizeof(pixelPatched));
+            context_->Unmap(pixelScratch_.Get(),0);
+            pixelScratchEpoch_=pixelEpoch;pixelScratchJitter_=jitter;
+        }
+    }
+    const auto hr=drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,false,equivalentPixel.Get(),verifiedGeometry,splitPixel?pixelScratch_.Get():nullptr);
     if(hr==S_OK&&frameInterval)witness_.record(frameInterval,original);
     return hr;
 }

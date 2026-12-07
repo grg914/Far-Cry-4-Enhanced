@@ -11,7 +11,9 @@ namespace fc4 {
 // exact fresh CPU mirror, main scene depth, and coverage across the frame.
 class DuniaJitterDraw {
     ComPtr<ID3D11DeviceContext1> context_;
-    ComPtr<ID3D11Buffer> scratch_,source_;
+    ComPtr<ID3D11Buffer> scratch_,source_,pixelScratch_;
+    UINT64 pixelScratchEpoch_{};
+    sl::float2 pixelScratchJitter_{};
     ComPtr<ID3D11VertexShader> vertex_;
     ComPtr<ID3D11PixelShader> pixel_;
     ComPtr<ID3D11DepthStencilView> depth_;
@@ -23,7 +25,7 @@ class DuniaJitterDraw {
     DuniaProjectionWitness witness_;
     HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
         ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool,bool validateOnly=false) noexcept;
-    HRESULT drawCurrent(UINT64,void (*)(void*) noexcept,void*,bool,bool,bool,ID3D11Buffer*,ID3D11GeometryShader* expectedGeometry=nullptr) noexcept;
+    HRESULT drawCurrent(UINT64,void (*)(void*) noexcept,void*,bool,bool,bool,ID3D11Buffer*,ID3D11GeometryShader* expectedGeometry=nullptr,ID3D11Buffer* pixelReplacement=nullptr) noexcept;
 public:
     HRESULT initialize(ID3D11DeviceContext*,UINT allocationBytes) noexcept;
     // CPU mirror is the entire original allocation; no truncated tail.

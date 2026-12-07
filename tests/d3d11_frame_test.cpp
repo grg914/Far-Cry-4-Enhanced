@@ -129,12 +129,12 @@ float4 ps(float4 p:SV_Position):SV_Target {
     c->VSSetShader(vs.Get(),nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);
     auto* original=cb.Get();c->VSSetConstantBuffers(0,1,&original);c->PSSetConstantBuffers(0,1,&original);
     auto clear=[&](){const float zero[4]{};c->ClearRenderTargetView(rtv.Get(),zero);};
-    auto pixels=[&](bool jittered){
+    auto pixels=[&](bool jittered,float tail=7.f){
         c->CopyResource(read.Get(),target.Get());D3D11_MAPPED_SUBRESOURCE m{};
         assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&m)));
         const auto* row=reinterpret_cast<const float*>(static_cast<const unsigned char*>(m.pData)+4*m.RowPitch);
         assert(row[32*4]==(jittered?0.f:1.f));
-        assert(row[33*4]==1.f&&row[33*4+1]==(jittered?.375f:0.f)&&row[33*4+3]==7.f);
+        assert(row[33*4]==1.f&&row[33*4+1]==(jittered?.375f:0.f)&&row[33*4+3]==tail);
         assert(std::abs(row[33*4+2]-(33.5f-(jittered?.375f:0.f)))<.0001f);
         c->Unmap(read.Get(),0);
     };
@@ -362,15 +362,19 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     clear();assert(equivalent(true)==S_OK);pixels(true);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
     assert(a.Get()==cb.Get()&&b.Get()==second.Get());
-    // Change only the pixel allocation tail: cached scratch may not hide it.
+    // Distinct pixel material/tail bytes require independent scratch data.
     auto different=words;different.back()+=1.f;
     assert(c->Map(second.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&map)==S_OK);
     mirror.map(second.Get(),0,D3D11_MAP_WRITE_DISCARD,&map,true);std::memcpy(map.pData,different.data(),sizeof(different));
     mirror.beforeUnmap(second.Get(),0,true);c->Unmap(second.Get(),0);mirror.afterUnmap(second.Get(),0,true);
-    assert(equivalent(true)==E_INVALIDARG);
+    submitted=false;assert(equivalent(true,true)==S_OK&&!submitted);
+    clear();assert(equivalent(true)==S_OK);pixels(true,8.f);
+    clear();assert(equivalent(true)==S_OK);pixels(true,8.f);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==second.Get());
     mirror.invalidate(second.Get());assert(equivalent(true)==E_INVALIDARG);
-    // DEFAULT camera constants use the same full-upload contract. A
-    // separate pixel buffer must still match all 960 bytes on this draw.
+    // DEFAULT camera constants use the same full-upload contract. Separate
+    // pixel material bytes are preserved; different camera fields are refused.
     auto defaultDesc=bd;defaultDesc.Usage=D3D11_USAGE_DEFAULT;defaultDesc.CPUAccessFlags=0;
     ComPtr<ID3D11Buffer> defaultCamera;
     assert(SUCCEEDED(d->CreateBuffer(&defaultDesc,nullptr,defaultCamera.GetAddressOf())));
@@ -390,7 +394,14 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     c->VSSetConstantBuffers(0,1,&original);c->PSSetConstantBuffers(0,1,&defaultRaw);
     c->UpdateSubresource(defaultRaw,0,nullptr,different.data(),0,0);
     mirror.update(defaultRaw,0,nullptr,different.data(),true);
+    clear();assert(equivalent(true)==S_OK);pixels(true,8.f);
+    auto conflict=different;conflict[32]+=1.f;
+    c->UpdateSubresource(defaultRaw,0,nullptr,conflict.data(),0,0);
+    mirror.update(defaultRaw,0,nullptr,conflict.data(),true);
+    submitted=false;assert(equivalent(true,true)==E_INVALIDARG&&!submitted);
     assert(equivalent(true)==E_INVALIDARG);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==defaultRaw);
     mirror.invalidate(defaultRaw);assert(equivalent(true)==E_INVALIDARG);
     c->PSSetConstantBuffers(0,1,&original);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
