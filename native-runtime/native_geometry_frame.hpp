@@ -442,31 +442,36 @@ inline bool depthOnlyShaderCandidate(bool viewportZero,bool positionOnly,bool st
     return viewportZero&&(!hasPixel?(positionOnly||stableVaryings||onlyUserVaryings):(pixelIdentity&&coverageOnly&&stableVaryings));
 }
 // Narrow private depth-only candidate: a separately reflected VS,
-// null or separately verified coverage-only PS, no RTV/UAV/stream-output,
-// and actual enabled depth writes. This is
+// null or separately verified coverage-only PS, no writable RTV/UAV/
+// stream-output, and actual enabled depth writes. Bound RTVs are allowed
+// only with explicit zero color write masks, independent of PS reflection.
+// This is
 // not a whole-scene or object-motion attestation. Never change OM state.
 inline bool depthOnlyRasterState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,ID3D11PixelShader* expectedPixel=nullptr) noexcept {
     using Microsoft::WRL::ComPtr;
     if(!c||!expected)return false;
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     if(ps.Get()!=expectedPixel)return false;
-    if(ps){
-        ComPtr<ID3D11BlendState> blend;FLOAT factors[4]{};UINT mask{};
-        c->OMGetBlendState(blend.GetAddressOf(),factors,&mask);
-        if(!(mask&1))return false;
-        if(blend){D3D11_BLEND_DESC b{};blend->GetDesc(&b);if(b.AlphaToCoverageEnable)return false;}
-    }
+    // On the single-sample scene route, bit zero must be enabled even
+    // without a PS. Do not count an occlusion-only/masked draw as depth.
+    ComPtr<ID3D11BlendState> blend;UINT mask{};
+    c->OMGetBlendState(blend.GetAddressOf(),nullptr,&mask);
+    D3D11_BLEND_DESC b{};if(blend)blend->GetDesc(&b);
+    if(!(mask&1)||(blend&&b.AlphaToCoverageEnable))return false;
     ComPtr<ID3D11DepthStencilView> depth;
     ID3D11RenderTargetView* rt[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
     c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,rt,depth.GetAddressOf());
     bool clean=depth.Get()==expected;
-    for(auto* v:rt)if(v){clean=false;v->Release();}
+    for(UINT i=0;i<D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;++i)if(rt[i]){
+        if(!blend||b.RenderTarget[b.IndependentBlendEnable?i:0].RenderTargetWriteMask)clean=false;
+        rt[i]->Release();
+    }
     if(!clean)return false;
     D3D11_DEPTH_STENCIL_VIEW_DESC vd{};depth->GetDesc(&vd);
     if(vd.Flags&D3D11_DSV_READ_ONLY_DEPTH)return false;
     ComPtr<ID3D11DepthStencilState> ds;UINT ref{};c->OMGetDepthStencilState(ds.GetAddressOf(),&ref);
     if(ds){D3D11_DEPTH_STENCIL_DESC d{};ds->GetDesc(&d);
-        if(!d.DepthEnable||d.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ALL||d.StencilEnable)return false;}
+        if(!d.DepthEnable||d.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ALL||d.DepthFunc==D3D11_COMPARISON_NEVER||d.StencilEnable)return false;}
     ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
     for(auto* b:so)if(b){clean=false;b->Release();}
     if(!clean)return false;

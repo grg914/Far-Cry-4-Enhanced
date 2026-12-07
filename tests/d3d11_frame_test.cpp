@@ -304,7 +304,34 @@ float4 ps(float4 p:SV_Position):SV_Target {
     c->OMSetDepthStencilState(nullptr,0);
     assert(fc4native::depthOnlyRasterState(c,dsv.Get()));
     c->OMSetRenderTargets(1,&out,dsv.Get());assert(depthApply(true)==E_INVALIDARG);
+    // A bound RTV with explicit zero write mask is not a color writer.
+    // Keep the original attachment and native PS state unchanged.
+    D3D11_BLEND_DESC noColor{};noColor.RenderTarget[0].SrcBlend=D3D11_BLEND_ONE;
+    noColor.RenderTarget[0].DestBlend=D3D11_BLEND_ZERO;noColor.RenderTarget[0].BlendOp=D3D11_BLEND_OP_ADD;
+    noColor.RenderTarget[0].SrcBlendAlpha=D3D11_BLEND_ONE;
+    noColor.RenderTarget[0].DestBlendAlpha=D3D11_BLEND_ZERO;noColor.RenderTarget[0].BlendOpAlpha=D3D11_BLEND_OP_ADD;
+    ComPtr<ID3D11BlendState> noColorState;
+    assert(SUCCEEDED(d->CreateBlendState(&noColor,noColorState.GetAddressOf())));
+    c->OMSetBlendState(noColorState.Get(),nullptr,0xffffffff);
+    assert(fc4native::depthOnlyRasterState(c,dsv.Get()));
+    clear();c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
+    assert(depthApply(true)==S_OK);
+    ComPtr<ID3D11RenderTargetView> retainedTarget;
+    c->OMGetRenderTargets(1,retainedTarget.GetAddressOf(),nullptr);assert(retainedTarget.Get()==out);
+    c->CopyResource(read.Get(),target.Get());
+    D3D11_MAPPED_SUBRESOURCE untouchedColor{};
+    assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&untouchedColor)));
+    const auto* untouchedRow=reinterpret_cast<const float*>(static_cast<const unsigned char*>(untouchedColor.pData)+4*untouchedColor.RowPitch);
+    for(unsigned i=0;i<w*4;++i)assert(untouchedRow[i]==0.f);
+    c->Unmap(read.Get(),0);
+    c->OMSetBlendState(noColorState.Get(),nullptr,2u);
+    assert(depthApply(true)==E_INVALIDARG);
+    c->OMSetBlendState(nullptr,nullptr,0xffffffff);
+    assert(depthApply(true)==E_INVALIDARG);
     c->OMSetRenderTargets(0,nullptr,dsv.Get());
+    c->OMSetBlendState(nullptr,nullptr,0u);
+    assert(depthApply(true)==E_INVALIDARG);
+    c->OMSetBlendState(nullptr,nullptr,0xffffffff);
     c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,1.f,0);
     assert(depthApply(true)==S_OK);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
@@ -339,6 +366,11 @@ C clipv(uint i:SV_VertexID){C o;o.p=mul(float4(float(i),0,-1,1),M);o.dist=Offset
     struct CoverageCheck{ID3D11DeviceContext* c;ID3D11Buffer* b;bool issued;};CoverageCheck check{c,cb.Get(),false};
     auto coverageDraw=[](void* p) noexcept {auto& q=*static_cast<CoverageCheck*>(p);ComPtr<ID3D11Buffer> v,b;q.c->VSGetConstantBuffers(0,1,v.GetAddressOf());q.c->PSGetConstantBuffers(0,1,b.GetAddressOf());assert(v&&v.Get()!=q.b&&b.Get()==q.b);q.c->Draw(3,0);q.issued=true;};
     assert(linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),cp.Get(),dsv.Get(),w,h,{.375f,0},true,coverageDraw,&check,true,true)==S_OK&&check.issued);
+    c->OMSetRenderTargets(1,&out,dsv.Get());check.issued=false;
+    assert(linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),cp.Get(),dsv.Get(),w,h,{.375f,0},true,coverageDraw,&check,true,true)==E_INVALIDARG&&!check.issued);
+    c->OMSetBlendState(noColorState.Get(),nullptr,0xffffffff);
+    assert(linked.drawFromUpload(c,reader,cb.Get(),cv.Get(),cp.Get(),dsv.Get(),w,h,{.375f,0},true,coverageDraw,&check,true,true)==S_OK&&check.issued);
+    c->OMSetBlendState(nullptr,nullptr,0xffffffff);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
     c->VSSetShader(vs.Get(),nullptr,0);
     c->OMSetDepthStencilState(depthState.Get(),0);c->OMSetRenderTargets(1,&out,dsv.Get());c->PSSetShader(ps.Get(),nullptr,0);
