@@ -247,6 +247,22 @@ float4 ps(float4 p:SV_Position):SV_Target {
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     assert(apply({.25f,0},true)==E_INVALIDARG);
+    // A bound stream-output target blocks both preflight and submission
+    // even on the VS route and with an already cached scratch generation.
+    D3D11_BUFFER_DESC streamDesc{};streamDesc.ByteWidth=256;streamDesc.BindFlags=D3D11_BIND_STREAM_OUTPUT;
+    ComPtr<ID3D11Buffer> jitterStream;
+    assert(SUCCEEDED(d->CreateBuffer(&streamDesc,nullptr,jitterStream.GetAddressOf())));
+    auto* streamRaw=jitterStream.Get();UINT streamOffset=0;
+    c->SOSetTargets(1,&streamRaw,&streamOffset);
+    assert(!fc4native::noRasterStreamOutput(c));
+    submitted=false;
+    assert(linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),ps.Get(),dsv.Get(),w,h,{.375f,0},true,forbidden,&submitted)==E_INVALIDARG&&!submitted);
+    assert(linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),ps.Get(),dsv.Get(),w,h,{.375f,0},true,forbidden,&submitted,false,false,true)==E_INVALIDARG&&!submitted);
+    ComPtr<ID3D11Buffer> observedStream;c->SOGetTargets(1,observedStream.GetAddressOf());
+    assert(observedStream.Get()==streamRaw);
+    c->SOSetTargets(0,nullptr,nullptr);
+    assert(fc4native::noRasterStreamOutput(c));
+    clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
     // A second independently approved PS consumes the same patched bytes.
     // Reuse the upload generation without requiring an extra Map.
     ComPtr<ID3D11PixelShader> otherPs;
@@ -254,6 +270,14 @@ float4 ps(float4 p:SV_Position):SV_Target {
     c->PSSetShader(otherPs.Get(),nullptr,0);
     clear();assert(linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),otherPs.Get(),dsv.Get(),w,h,{.375f,0},true,draw,c)==S_OK);pixels(true);
     c->PSSetShader(ps.Get(),nullptr,0);
+    // Reuse the same zero-area secondary viewport contract as the
+    // viewport translation route, including origin and depth interval.
+    c->RSSetViewports(3,emptySlots);
+    submitted=false;
+    assert(linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),ps.Get(),dsv.Get(),w,h,{.375f,0},true,forbidden,&submitted,false,false,true)==S_OK&&!submitted);
+    clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
+    vpCount=3;c->RSGetViewports(&vpCount,restoredVp);
+    assert(vpCount==3&&!std::memcmp(restoredVp,emptySlots,sizeof(emptySlots)));
     D3D11_VIEWPORT multiple[]{vp,vp,{},{},{}};
     c->RSSetViewports(5,multiple);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);

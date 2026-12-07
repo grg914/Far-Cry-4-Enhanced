@@ -3,6 +3,7 @@
 #include <cstring>
 #include "../native-runtime/native_geometry_frame.hpp"
 #include "../native-runtime/native_upload_mirror.hpp"
+#include "../native-runtime/scoped_viewport_jitter.hpp"
 namespace fc4 {
 HRESULT DuniaJitterDraw::initialize(ID3D11DeviceContext* c,UINT bytes) noexcept {
     if(context_||!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||bytes<928||bytes>65536||bytes%16)return E_INVALIDARG;
@@ -72,16 +73,10 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
     ComPtr<ID3D11Predicate> pred;BOOL predValue{};c->GetPredication(pred.GetAddressOf(),&predValue);
     if(vs.Get()!=vertex_.Get()||ps.Get()!=pixel_.Get()||depth.Get()!=depth_.Get()||
        hs||ds||gs.Get()!=expectedGeometry||pred)return E_INVALIDARG;
-    if(expectedGeometry){
-        if(!viewportZeroVerified)return E_INVALIDARG;
-        // The caller has verified the exact raster-stage shader. Never
-        // alter a stream-output producer, even when its raster output fits.
-        ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
-        c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
-        bool clean=true;
-        for(auto* buffer:so)if(buffer){clean=false;buffer->Release();}
-        if(!clean)return E_INVALIDARG;
-    }
+    if(expectedGeometry&&!viewportZeroVerified)return E_INVALIDARG;
+    // Apply the same no-stream-output guard to both VS and GS consumers,
+    // regardless of the cached upload generation or preflight phase.
+    if(!fc4native::noRasterStreamOutput(c))return E_INVALIDARG;
     if(depthOnlyVerified){
         if(!viewportZeroVerified||!fc4native::depthOnlyRasterState(c,depth.Get(),ps.Get()))return E_INVALIDARG;
     }else if(!ps)return E_INVALIDARG;
@@ -94,7 +89,7 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
     for(UINT i=0;i<(viewportZeroVerified?1u:n);++i){
         const auto& v=vp[i];
         const bool full=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==width_&&v.Height==height_&&v.MinDepth==0&&v.MaxDepth==1;
-        const bool empty=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==0&&v.Height==0&&v.MinDepth==0&&v.MaxDepth==0;
+        const bool empty=fc4native::emptyRasterViewport(v);
         // Main viewport must be full; remaining slots must have identical
         // geometry or be unused. Do not touch mixed shadow/atlas extents.
         if(!full&&(!i||!empty))return E_INVALIDARG;

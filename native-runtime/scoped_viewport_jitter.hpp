@@ -5,6 +5,15 @@
 #include <cmath>
 
 namespace fc4native {
+// Both jitter routes reject bound stream-output targets before submission.
+// SOGetTargets returns retained interfaces; release every nonnull result.
+inline bool noRasterStreamOutput(ID3D11DeviceContext* c) noexcept {
+    if(!c)return false;
+    ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
+    c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+    bool clean=true;for(auto* buffer:so)if(buffer){clean=false;buffer->Release();}
+    return clean;
+}
 // The implicit scissor floors both edges. Equal edges on either axis
 // cover no pixels, independently of the valid depth interval or origin.
 inline bool emptyRasterViewport(const D3D11_VIEWPORT& v) noexcept {
@@ -52,10 +61,7 @@ inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilVi
        desc.SampleDesc.Count!=1||desc.SampleDesc.Quality)return E_INVALIDARG;
     ComPtr<ID3D11Predicate> predicate;BOOL predicateValue{};c->GetPredication(predicate.GetAddressOf(),&predicateValue);
     if(predicate)return E_INVALIDARG;
-    ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
-    c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
-    bool clean=true;for(auto* buffer:so)if(buffer){clean=false;buffer->Release();}
-    if(!clean)return E_INVALIDARG;
+    if(!noRasterStreamOutput(c))return E_INVALIDARG;
     constexpr UINT capacity=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     std::array<D3D11_VIEWPORT,capacity> original{};UINT count=capacity;
     c->RSGetViewports(&count,original.data());
