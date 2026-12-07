@@ -376,7 +376,8 @@ float4 main(uint i:SV_VertexID):SV_Position {
     c->OMSetBlendState(noColorState.Get(),nullptr,2u);
     assert(depthApply(true)==E_INVALIDARG);
     c->OMSetBlendState(nullptr,nullptr,0xffffffff);
-    assert(depthApply(true)==E_INVALIDARG);
+    // The same null PS remains a nonwriter after restoring normal masks.
+    assert(depthApply(true)==S_OK);
     c->OMSetRenderTargets(0,nullptr,dsv.Get());
     c->OMSetBlendState(nullptr,nullptr,0u);
     assert(depthApply(true)==E_INVALIDARG);
@@ -478,6 +479,37 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
     clear();c->Draw(3,0);materialPixels(false);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
     assert(a.Get()==cb.Get()&&!b);
+    // Native G-buffer attachments can remain bound although this proven
+    // material PS declares only SV_Target0. Verify actual motion storage
+    // remains unchanged and that the ordinary color edge is jittered.
+    D3D11_TEXTURE2D_DESC motionMaterialDesc{};
+    motionMaterialDesc.Width=w;motionMaterialDesc.Height=h;
+    motionMaterialDesc.MipLevels=motionMaterialDesc.ArraySize=motionMaterialDesc.SampleDesc.Count=1;
+    motionMaterialDesc.Format=DXGI_FORMAT_R16G16_FLOAT;
+    motionMaterialDesc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> materialMotion,materialMotionRead;
+    ComPtr<ID3D11RenderTargetView> materialMotionRTV;
+    assert(SUCCEEDED(d->CreateTexture2D(&motionMaterialDesc,nullptr,materialMotion.GetAddressOf())));
+    assert(SUCCEEDED(d->CreateRenderTargetView(materialMotion.Get(),nullptr,materialMotionRTV.GetAddressOf())));
+    motionMaterialDesc.BindFlags=0;motionMaterialDesc.Usage=D3D11_USAGE_STAGING;
+    motionMaterialDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    assert(SUCCEEDED(d->CreateTexture2D(&motionMaterialDesc,nullptr,materialMotionRead.GetAddressOf())));
+    const float sentinel[4]{.25f,-.5f,0.f,0.f};
+    c->ClearRenderTargetView(materialMotionRTV.Get(),sentinel);
+    ID3D11RenderTargetView* materialMrt[5]{out,nullptr,nullptr,nullptr,materialMotionRTV.Get()};
+    c->OMSetRenderTargets(5,materialMrt,dsv.Get());
+    submitted=false;assert(materialApply(true,true)==S_OK&&!submitted);
+    clear();assert(materialApply(true,false)==S_OK);materialPixels(true);
+    c->OMSetRenderTargets(1,&out,dsv.Get());
+    c->CopyResource(materialMotionRead.Get(),materialMotion.Get());
+    D3D11_MAPPED_SUBRESOURCE motionMaterialMap{};
+    assert(SUCCEEDED(c->Map(materialMotionRead.Get(),0,D3D11_MAP_READ,0,&motionMaterialMap)));
+    for(UINT y=0;y<h;++y){
+        const auto* row=reinterpret_cast<const unsigned short*>(static_cast<const unsigned char*>(motionMaterialMap.pData)+y*motionMaterialMap.RowPitch);
+        for(UINT x=0;x<w;++x)assert(row[2*x]==0x3400u&&row[2*x+1]==0xb800u);
+    }
+    c->Unmap(materialMotionRead.Get(),0);
+    // A target-zero shader cannot certify a draw to an alternate slot.
     ID3D11RenderTargetView* wrongColorSlot[2]{nullptr,out};
     c->OMSetRenderTargets(2,wrongColorSlot,dsv.Get());
     submitted=false;assert(materialApply(true,true)==E_INVALIDARG&&!submitted);

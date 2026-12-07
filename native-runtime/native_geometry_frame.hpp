@@ -555,13 +555,18 @@ inline bool projectionMaterialColorCandidate(ID3D11DeviceContext* c,ID3D11DepthS
     if(!c||!depth||!pixel)return false;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> actual;
     c->PSGetShader(actual.GetAddressOf(),nullptr,nullptr);
-    if(actual.Get()!=pixel||!viewportPassState(c,depth,width,height).lateColorOnly())return false;
-    // The reflected shader writes only SV_Target0. A lone writable
-    // attachment at another slot cannot certify a material submission.
+    if(actual.Get()!=pixel)return false;
+    // Caller already proved the immutable PS signature is exactly SV_Target0
+    // (reflectProjectionMaterialPixel). Apply that same contract when the
+    // hook and private host inspect the mutable raster state. An attachment
+    // bound at an undeclared output is not a writer, including native MRT4.
+    // This is not permission to infer the signature from OM state alone.
+    const auto targetZero=[](ID3D11PixelShader*) noexcept -> unsigned {return 1u;};
+    if(!viewportPassState(c,depth,width,height,targetZero).lateColorOnly())return false;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rt0;
     c->OMGetRenderTargets(1,rt0.GetAddressOf(),nullptr);
     if(!rt0)return false;
-    RasterColorWriteSnapshot outputs;outputs.capture(c);
+    RasterColorWriteSnapshot outputs;outputs.capture(c,targetZero);
     return outputs.writes(0,true);
 }
 inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
