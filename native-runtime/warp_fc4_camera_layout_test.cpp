@@ -730,6 +730,17 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
         c->PSSetShader(face.Get(),nullptr,0);if(!links.matches(c.Get()))return 603;
         c->PSSetShader(badFace.Get(),nullptr,0);if(links.matches(c.Get()))return 604;
         c->PSSetShader(nullptr,nullptr,0);
+        // MRT reflection requires RT0, float targets, no depth output.
+        const auto checkMaterial=[](const std::string& code,bool expected,unsigned mask) {
+            ComPtr<ID3DBlob> blob;
+            return SUCCEEDED(compilePixel(code,blob))&&
+                fc4native::reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize())==expected&&
+                fc4native::reflectPixelColorSlots(blob->GetBufferPointer(),blob->GetBufferSize())==mask;
+        };
+        if(!checkMaterial("struct O{float4 a:SV_Target0;float4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",true,5u)||
+           !checkMaterial("float4 main():SV_Target2{return 1;}",false,4u)||
+           !checkMaterial("struct O{float4 a:SV_Target0;uint4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",false,5u)||
+           !checkMaterial("struct O{float4 a:SV_Target0;float b:SV_Depth;};O main(){O o;o.a=1;o.b=0.5;return o;}",false,1u))return 605;
     }
     // Real VS/HS/DS/GS/PS linkage with a nonprojecting resource-free DS.
     // The HS fixture includes an ordinary patch constant.

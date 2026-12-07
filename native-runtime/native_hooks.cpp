@@ -1700,7 +1700,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 if((!pixel||(psIdentity[0]&&coverage))&&
                    fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get(),bool(pixel)))vertexClass=4;
                 else if(pixel&&materialCandidate&&psIdentity[0]&&
-                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get())){
+                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get(),pixelColorSlots(pixel.Get()))){
                     // Registered GS analysis already proves other outputs
                     // invariant at each emission; matches() joins VS->GS->PS.
                     vertexClass=11;
@@ -1727,7 +1727,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 if((!pixel||(psIdentity[0]&&coverage))&&
                    fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get(),bool(pixel)))vertexClass=12;
                 else if(pixel&&materialCandidate&&psIdentity[0]&&
-                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get()))vertexClass=13;
+                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get(),pixelColorSlots(pixel.Get())))vertexClass=13;
                 else if(pixel&&fc4native::archivedMotionPixel(std::string_view(psIdentity.data(),64))){
                     fc4native::CameraLayout layout{};std::array<char,65> verifiedSha{};
                     if(geometryCameraRegistry.lookup(exactGeometry.Get(),layout,verifiedSha)&&verifiedSha==geometrySha&&layout.motionVaryingCandidate){
@@ -1756,7 +1756,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                    fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get(),bool(pixel)))vertexClass=8;
                 else if(pixel&&materialCandidate&&psIdentity[0]&&
                     geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),pixel.Get())&&
-                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get()))vertexClass=9;
+                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get(),pixelColorSlots(pixel.Get())))vertexClass=9;
                 else if(pixel&&fc4native::archivedMotionPixel(std::string_view(psIdentity.data(),64))&&
                     geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),pixel.Get())){
                     fc4native::CameraLayout layout{};std::array<char,65> verifiedSha{};
@@ -1878,7 +1878,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             (vertexClass==13&&geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),nullptr,nullptr,nullptr,vb.Get()))):
             exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):
             (stableVaryings&&geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get())))&&
-        fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get());
+        fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get(),pixelColorSlots(ps.Get()));
     if(((exactDomain&&vertexClass==9)||(exactGeometry&&(vertexClass==11||vertexClass==13)))&&!material){trialHit(TS::binding_rejected);trialHit(TS::bind_material);return miss();}
     if(material&&!exactDomain&&!exactGeometry)vertexClass=7;
     if(!depthOnly&&!material&&(!ps||!pb||(!equivalentAllowed&&vb.Get()!=pb.Get())||!psSha[0])){trialHit(TS::binding_rejected);trialHit(TS::bind_pixel);return miss();}
@@ -1897,6 +1897,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     info.geometry=exactGeometry.Get();
     info.projectionHull=exactHull.Get();info.projectionDomain=exactDomain.Get();info.projectionTopology=exactTopology;
     info.projectionCoveragePixel=depthOnly&&coverageOutputProof;
+    info.projectionMaterialSlots=material?pixelColorSlots(ps.Get()):0u;
     if(late&&!material&&(vertexClass==10||vertexClass==14||!fc4native::projectionLateColorCandidate(info))){trialHit(TS::binding_rejected);trialHit(TS::bind_late);return miss();}
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;

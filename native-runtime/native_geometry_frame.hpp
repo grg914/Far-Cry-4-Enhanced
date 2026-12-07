@@ -354,10 +354,11 @@ struct RasterColorWriteSnapshot {
     UINT sampleMask{};
     unsigned colorSlots=unknownPixelColorSlots;
     void capture(ID3D11DeviceContext* c,PixelColorSlotsLookup lookup=nullptr,
-        ID3D11DepthStencilView* boundDepth=nullptr) noexcept {
+        ID3D11DepthStencilView* boundDepth=nullptr,unsigned reflectedSlots=0) noexcept {
         pixel.Reset();blend.Reset();desc={};sampleMask=0;colorSlots=unknownPixelColorSlots;
         c->PSGetShader(pixel.GetAddressOf(),nullptr,nullptr);
-        if(pixel&&lookup)colorSlots=lookup(pixel.Get());
+        if(pixel&&reflectedSlots)colorSlots=reflectedSlots;
+        else if(pixel&&lookup)colorSlots=lookup(pixel.Get());
         c->OMGetBlendState(blend.GetAddressOf(),nullptr,&sampleMask);
         if(blend)blend->GetDesc(&desc);
         // Applies to RTV writes only: UAV and stencil side effects are
@@ -427,7 +428,7 @@ struct ViewportPassState {
     }
 };
 inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,UINT width,UINT height,
-    PixelColorSlotsLookup lookup=nullptr) noexcept {
+    PixelColorSlotsLookup lookup=nullptr,unsigned reflectedSlots=0) noexcept {
     using Microsoft::WRL::ComPtr;
     if(!c||!expected||!width||!height||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return {};
     ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
@@ -474,7 +475,7 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // color writers need the format/extent contract; masked or undeclared
     // outputs cannot affect the raster color or the typed motion input.
     // Depth/stencil, predication, SO and UAV guards remain independent.
-    RasterColorWriteSnapshot outputs;outputs.capture(c,lookup);
+    RasterColorWriteSnapshot outputs;outputs.capture(c,lookup,nullptr,reflectedSlots);
     ViewportPassState result{};
     for(UINT i=0;i<rt.size();++i)if(rt[i]&&outputs.writes(i,true)){
         D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
@@ -521,7 +522,7 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     return result.nativeInputReadOnly?result:ViewportPassState{};
 }
 // Immutable shader metadata: ordinary interpolants and scalar
-// rasterizer-facing orientation only, one floating-point color output
+// rasterizer-facing orientation only, floating-point MRT outputs including RT0
 // and no b0, dynamic linkage or UAV access.
 // Do not infer this from an absent motion attachment or a shader name.
 inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size) noexcept {
@@ -531,10 +532,17 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size) noexce
     if(FAILED(D3DReflect(bytes,size,IID_PPV_ARGS(ref.GetAddressOf())))||!ref)return false;
     D3D11_SHADER_DESC d{};
     if(FAILED(ref->GetDesc(&d))||D3D11_SHVER_GET_TYPE(d.Version)!=D3D11_SHVER_PIXEL_SHADER||
-       ref->GetNumInterfaceSlots()||ref->IsSampleFrequencyShader()||d.OutputParameters!=1)return false;
+       ref->GetNumInterfaceSlots()||ref->IsSampleFrequencyShader()||!d.OutputParameters||
+       d.OutputParameters>D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT)return false;
     D3D11_SIGNATURE_PARAMETER_DESC p{};
-    if(FAILED(ref->GetOutputParameterDesc(0,&p))||p.SystemValueType!=D3D_NAME_TARGET||
-       p.SemanticIndex||p.Register||p.Stream||!p.Mask||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
+    unsigned slots=0;
+    for(UINT i=0;i<d.OutputParameters;++i){
+        if(FAILED(ref->GetOutputParameterDesc(i,&p))||p.SystemValueType!=D3D_NAME_TARGET||
+           p.SemanticIndex>=D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT||p.Register!=p.SemanticIndex||
+           p.Stream||!p.Mask||(p.Mask&~15u)||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
+        const unsigned bit=1u<<p.SemanticIndex;if(slots&bit)return false;slots|=bit;
+    }
+    if(!(slots&1u))return false;
     bool facingSeen=false;
     for(UINT i=0;i<d.InputParameters;++i){
         if(FAILED(ref->GetInputParameterDesc(i,&p))||!p.SemanticName||!p.Mask||(p.Mask&~15u)||p.Stream||p.Register>=32)return false;
@@ -560,22 +568,19 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size) noexce
 // Class 7 is a private creation-time VS/PS proof, not a motion witness.
 // The host independently rechecks the mutable output and depth state.
 inline bool projectionMaterialColorCandidate(ID3D11DeviceContext* c,ID3D11DepthStencilView* depth,
-    UINT width,UINT height,ID3D11PixelShader* pixel) noexcept {
-    if(!c||!depth||!pixel)return false;
+    UINT width,UINT height,ID3D11PixelShader* pixel,unsigned reflectedSlots) noexcept {
+    if(!c||!depth||!pixel||!(reflectedSlots&1u)||(reflectedSlots&~0xffu))return false;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> actual;
     c->PSGetShader(actual.GetAddressOf(),nullptr,nullptr);
     if(actual.Get()!=pixel)return false;
-    // Caller already proved the immutable PS signature is exactly SV_Target0
-    // (reflectProjectionMaterialPixel). Apply that same contract when the
-    // hook and private host inspect the mutable raster state. An attachment
-    // bound at an undeclared output is not a writer, including native MRT4.
-    // This is not permission to infer the signature from OM state alone.
-    const auto targetZero=[](ID3D11PixelShader*) noexcept -> unsigned {return 1u;};
-    if(!viewportPassState(c,depth,width,height,targetZero).lateColorOnly())return false;
+    // Exact creation-time reflected output mask, supplied only by the
+    // private material registry. All live MRTs must satisfy the scene
+    // extent and read-only temporal-input policy, not just RT0.
+    if(!viewportPassState(c,depth,width,height,nullptr,reflectedSlots).lateNativeColorOnly())return false;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rt0;
     c->OMGetRenderTargets(1,rt0.GetAddressOf(),nullptr);
     if(!rt0)return false;
-    RasterColorWriteSnapshot outputs;outputs.capture(c,targetZero);
+    RasterColorWriteSnapshot outputs;outputs.capture(c,nullptr,nullptr,reflectedSlots);
     return outputs.writes(0,true);
 }
 inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
@@ -587,7 +592,7 @@ inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
         info.viewportZeroVerified==TRUE&&!info.depthOnlyVerified&&
         info.vertex&&info.vertexSha256[0]&&!info.vertexSha256[64]&&
         info.pixelSha256[0]&&!info.pixelSha256[64]&&info.interval&&info.ordinal&&info.elements&&info.instances&&
-        projectionMaterialColorCandidate(info.context,info.depth,info.width,info.height,info.pixel);
+        projectionMaterialColorCandidate(info.context,info.depth,info.width,info.height,info.pixel,info.projectionMaterialSlots);
 }
 // An audited motion shader pair can also be used for ordinary color,
 // before or after the temporal seal. The same camera patch is required.

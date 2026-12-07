@@ -244,6 +244,9 @@ struct FC4NativeGeometryDraw {
     // Private depth-only classes 1-4/8/12: registered coverage-only PS,
     // exact stage link and invariant non-position varyings. Rebuild together.
     BOOL projectionCoveragePixel{};
+    // Private material classes 7/9/11/13: exact reflected SV_Target mask.
+    // Zero is unproved; rebuild all private DLLs together.
+    UINT projectionMaterialSlots{};
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
 using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;
