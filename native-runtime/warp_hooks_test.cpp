@@ -246,6 +246,18 @@ int main(){
     // An exact complete FP16 copy transports the original producer, not
     // a newly invented raster pass. The destination is invalidated first.
     {
+        const D3D11_BOX full{0,0,0,128,72,1};
+        auto partial=full;partial.right=127;
+        auto shifted=full;shifted.left=1;
+        auto badSlice=full;badSlice.back=2;
+        if(!fc4native::fullSceneCopyRegion(128,72,0,0,0,0,0,nullptr)||
+           !fc4native::fullSceneCopyRegion(128,72,0,0,0,0,0,&full)||
+           fc4native::fullSceneCopyRegion(128,72,0,0,0,0,0,&partial)||
+           fc4native::fullSceneCopyRegion(128,72,0,0,0,0,0,&shifted)||
+           fc4native::fullSceneCopyRegion(128,72,0,0,0,0,0,&badSlice)||
+           fc4native::fullSceneCopyRegion(128,72,1,0,0,0,0,nullptr)||
+           fc4native::fullSceneCopyRegion(128,72,0,1,0,0,0,nullptr)||
+           fc4native::fullSceneCopyRegion(128,72,0,0,0,0,1,nullptr))return 250;
         auto origin=lead;origin.fullscreenStateCandidate=TRUE;
         std::memcpy(origin.pixelSha256,fc4native::archivedFp16Writer.data(),64);
         writers.record(scene.Get(),128,72,&origin);

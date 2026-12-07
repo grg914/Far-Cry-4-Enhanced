@@ -1146,16 +1146,14 @@ void publishNativeUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,con
     nativeUploadMirror.update(dst,sub,box,data,own);
     motionUpload112.update(dst,sub,box,data,own);motionUpload128.update(dst,sub,box,data,own);
 }
-bool fullSceneCopyRegion(UINT sub,UINT x,UINT y,UINT z,UINT srcSub,const D3D11_BOX* box) noexcept {
-    return !sub&&!x&&!y&&!z&&!srcSub&&(!box||
-        (!box->left&&!box->top&&!box->front&&box->right==geometryWidth&&box->bottom==geometryHeight&&box->back==1));
-}
-void recoverNativeSceneCopy(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Resource* src) noexcept {
+void recoverNativeSceneCopy(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Resource* src,
+    UINT sub=0,UINT x=0,UINT y=0,UINT z=0,UINT srcSub=0,const D3D11_BOX* box=nullptr) noexcept {
     // Only the explicit shared private trial uses copied origin evidence.
     // Copy commands do not advance the draw/dispatch ordinal: preserve
     // the original producer and allow the immediately preceding draw.
     if(uploadOwner(c)&&sceneWriterActive()&&combinedCallbacks.viewportTrial&&publicationActivationSink&&
-       !insideDraw&&commandOrdinal!=UINT64(-1))
+       !insideDraw&&commandOrdinal!=UINT64(-1)&&
+       fc4native::fullSceneCopyRegion(geometryWidth,geometryHeight,sub,x,y,z,srcSub,box))
         sceneWriters.recoverFullCopy(c,dst,src,geometryWidth,geometryHeight,geometryInterval,commandOrdinal+1);
 }
 void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box) noexcept {
@@ -1164,7 +1162,7 @@ void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
     origCopyRegion(c,dst,sub,x,y,z,src,srcSub,box);
-    if(scope.outer&&fullSceneCopyRegion(sub,x,y,z,srcSub,box))recoverNativeSceneCopy(c,dst,src);
+    if(scope.outer)recoverNativeSceneCopy(c,dst,src,sub,x,y,z,srcSub,box);
 }
 void STDMETHODCALLTYPE hookCopyResource(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Resource* src) noexcept {
     checkNativeWriteOwner(c);
@@ -1189,7 +1187,7 @@ void STDMETHODCALLTYPE hookCopyRegion1(ID3D11DeviceContext1* c,ID3D11Resource* d
     if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
     origCopyRegion1(c,dst,sub,x,y,z,src,srcSub,box,flags);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(scope.outer&&!flags&&fullSceneCopyRegion(sub,x,y,z,srcSub,box))recoverNativeSceneCopy(c,dst,src);
+    if(scope.outer&&!flags)recoverNativeSceneCopy(c,dst,src,sub,x,y,z,srcSub,box);
 }
 void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice,UINT flags) noexcept {
     checkNativeWriteOwner(c);

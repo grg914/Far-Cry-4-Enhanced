@@ -535,6 +535,13 @@ inline bool sceneWriterRasterState(ID3D11DeviceContext* c,UINT w,UINT h,UINT ver
     }
     return true;
 }
+// For a one-mip, one-array-slice surface (validated independently),
+// only an exact whole base-subresource copy can transport provenance.
+inline bool fullSceneCopyRegion(UINT w,UINT h,UINT sub,UINT x,UINT y,UINT z,UINT srcSub,
+    const D3D11_BOX* box) noexcept {
+    return w&&h&&!sub&&!x&&!y&&!z&&!srcSub&&(!box||
+        (!box->left&&!box->top&&!box->front&&box->right==w&&box->bottom==h&&box->back==1));
+}
 // Bounded same-interval output-binding provenance. Eviction removes all
 // evidence for that identity; a later actual write can establish a new row.
 // Missing or opaque rows never qualify. A candidate is not a full-write proof.
