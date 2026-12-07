@@ -278,3 +278,8 @@ Follow-up: the controlled Session transitions to failed on mocked NGX evaluation
 ## MRT transport and depth-only screen position reads
 
 2026-12-07 — CI589 run 47906943324 on 61f77db completed 5/5. The MRT mask is propagated through the private draw ABI and adapter, and WARP exercises sparse RT0/2 coverage. New material reflection permits only SV_Position Z/W reads, using the input ReadWriteMask (Microsoft D3D11_SIGNATURE_PARAMETER_DESC). Screen XY, b0, UAV, depth outputs, sample frequency and exact upstream linkage guards remain unchanged. Homogeneous XY translation preserves clip Z and W at corresponding surface points; actual clipping and material behavior remain game-dependent. Compiled PS fixtures include conditional XY rejection and real WARP native/shifted interior Z/W comparison. New CI pending; no game or RTX trial performed.
+
+
+## Invariant camera view matrices
+
+2026-12-07 — CI591 run 47908687380 completed 5/5 on db1ff02. Extend the private material b0 classifier to exact column-major _InvViewMatrix at 416 and _ViewMatrix at 560. Neither lies in the jitter patch ranges; retain the original shared camera binding and refuse view-projection, projection, wrong packing, wrong offset and motion offsets. No change to screen XY admission: native motion variants already compensate using the audited offset, but arbitrary screen-space consumers require semantic proof. WARP compiled reflection positives/negatives and actual wrong-allocation/range rejection fixtures; no new ABI, hook or GPU pass. Actual game coverage and private SDK remain unverified. New CI pending.

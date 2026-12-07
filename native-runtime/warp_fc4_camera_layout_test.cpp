@@ -753,6 +753,21 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
         if(!checkCamera("_CameraPosition_DistanceScale",true)||!checkCamera("_ViewportSize",true)||
            !checkCamera("float4(_MotionVectorOffsets,0,1)",false)||!checkCamera("tail",false)||
            !checkCamera("_CameraPosition_DistanceScale+float4(_MotionVectorOffsets,0,1)",false))return 607;
+        // The jitter patch changes neither view nor inverse view. Require
+        // the exact name, matrix packing and offset; do not admit a VP.
+        auto checkMatrix=[&](const std::string& declaration,bool expected){
+            ComPtr<ID3DBlob> blob;bool cameraB0=true;
+            const std::string code="cbuffer CViewportShaderParameterProvider:register(b0){"+declaration+
+                "float4 tail:packoffset(c57);};float4 main():SV_Target{return mul(float4(1,2,3,1),MATRIX);}";
+            if(FAILED(compilePixel(code,blob)))return false;
+            return fc4native::reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&cameraB0)==expected&&cameraB0==expected;
+        };
+        // Use a preprocessor alias to retain the actual reflected field name.
+        if(!checkMatrix("column_major float4x4 _InvViewMatrix:packoffset(c26);\n#define MATRIX _InvViewMatrix\n",true)||
+           !checkMatrix("column_major float4x4 _ViewMatrix:packoffset(c35);\n#define MATRIX _ViewMatrix\n",true)||
+           !checkMatrix("row_major float4x4 _ViewMatrix:packoffset(c35);\n#define MATRIX _ViewMatrix\n",false)||
+           !checkMatrix("column_major float4x4 _ViewMatrix:packoffset(c36);\n#define MATRIX _ViewMatrix\n",false)||
+           !checkMatrix("column_major float4x4 _ViewProjectionMatrix:packoffset(c40);\n#define MATRIX _ViewProjectionMatrix\n",false))return 608;
         if(!checkMaterial("struct O{float4 a:SV_Target0;float4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",true,5u)||
            !checkMaterial("float4 main():SV_Target2{return 1;}",false,4u)||
            !checkMaterial("struct O{float4 a:SV_Target0;uint4 b:SV_Target2;};O main(){O o;o.a=1;o.b=2;return o;}",false,5u)||

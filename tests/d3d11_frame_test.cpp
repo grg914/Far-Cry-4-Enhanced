@@ -585,7 +585,21 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
         preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),true,false,preflight,true,nullptr,0,true,nullptr,false,1u,true);};
     submitted=false;assert(cameraMatApply(true)==E_INVALIDARG&&!submitted);
     c->PSSetConstantBuffers(0,1,&original);
-    assert(cameraMatApply(true)==S_OK&&!submitted);assert(cameraMatApply(false)==S_OK);
+    assert(cameraMatApply(true)==S_OK&&!submitted);
+    // A different allocation or a shifted subrange cannot inherit proof.
+    ComPtr<ID3D11Buffer> unrelatedCamera;assert(SUCCEEDED(d->CreateBuffer(&bd,&init,unrelatedCamera.GetAddressOf())));
+    auto* unrelatedRaw=unrelatedCamera.Get();c->PSSetConstantBuffers(0,1,&unrelatedRaw);
+    assert(cameraMatApply(true)==E_INVALIDARG&&!submitted);
+    ComPtr<ID3D11DeviceContext1> cameraContext;assert(SUCCEEDED(c->QueryInterface(IID_PPV_ARGS(cameraContext.GetAddressOf()))));
+    UINT cameraFirst=16,cameraCount=32;
+    cameraContext->PSSetConstantBuffers1(0,1,&original,&cameraFirst,&cameraCount);
+    // Context emulation may normalize unsupported range bindings. Check
+    // the actual returned range, rather than assuming driver behavior.
+    ComPtr<ID3D11Buffer> cameraBound;UINT actualFirst{},actualCount{};
+    cameraContext->PSGetConstantBuffers1(0,1,cameraBound.GetAddressOf(),&actualFirst,&actualCount);
+    if(cameraBound.Get()!=cb.Get()||actualFirst||actualCount<58)assert(cameraMatApply(true)==E_INVALIDARG&&!submitted);
+    c->PSSetConstantBuffers(0,1,&original);
+    assert(cameraMatApply(false)==S_OK);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
     assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
     c->PSSetConstantBuffers(0,1,&nullPixel);c->PSSetShader(materialPS.Get(),nullptr,0);

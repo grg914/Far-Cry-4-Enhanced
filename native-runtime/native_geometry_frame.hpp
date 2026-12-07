@@ -522,8 +522,9 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // All other ambiguous states retain the original empty refusal.
     return result.nativeInputReadOnly?result:ViewportPassState{};
 }
-// Only named, reflected invariant vectors in the exact Dunia camera layout.
-// Refuse matrices, arrays, unknown fields and the patched motion offset.
+// Only named, reflected invariant vectors and view-space matrices in
+// the exact Dunia camera layout. Projection matrices, arrays, unknown
+// fields and the patched motion offset remain refused.
 inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHADER_INPUT_BIND_DESC& binding) noexcept {
     constexpr char provider[]="CViewportShaderParameterProvider";
     if(!ref||binding.BindPoint||binding.BindCount!=1||!binding.Name||std::strcmp(binding.Name,provider))return false;
@@ -535,12 +536,16 @@ inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHAD
         if(!var||FAILED(var->GetDesc(&v))||!v.Name||!v.Size||v.StartOffset>bd.Size||v.Size>bd.Size-v.StartOffset)return false;
         if(!(v.uFlags&D3D_SVF_USED))continue;
         unsigned bit=0;
-        for(unsigned j=3;j<12;++j){const auto& f=fullCameraFields[j];
-            if(!std::strcmp(v.Name,f.name)&&v.StartOffset==f.offset&&v.Size==f.words*4)bit=1u<<j;
+        bool matrix=false;
+        for(unsigned j=0;j<12;++j){
+            if(j==2)continue; // view-projection is not a view-space invariant consumer proof
+            const auto& f=fullCameraFields[j];
+            if(!std::strcmp(v.Name,f.name)&&v.StartOffset==f.offset&&v.Size==f.words*4){bit=1u<<j;matrix=j<2;}
         }
         auto* type=var->GetType();D3D11_SHADER_TYPE_DESC t{};
-        if(!bit||(used&bit)||!type||FAILED(type->GetDesc(&t))||t.Class!=D3D_SVC_VECTOR||t.Type!=D3D_SVT_FLOAT||
-           t.Rows!=1||t.Columns!=4||t.Elements||t.Members)return false;
+        if(!bit||(used&bit)||!type||FAILED(type->GetDesc(&t))||t.Type!=D3D_SVT_FLOAT||t.Elements||t.Members||
+           (matrix?(t.Class!=D3D_SVC_MATRIX_COLUMNS||t.Rows!=4||t.Columns!=4):
+                   (t.Class!=D3D_SVC_VECTOR||t.Rows!=1||t.Columns!=4)))return false;
         used|=bit;
     }
     return used!=0;
