@@ -85,6 +85,22 @@ inline UINT readOutputUavs(ID3D11DeviceContext* c,D3D_FEATURE_LEVEL level,
     c->OMGetRenderTargetsAndUnorderedAccessViews(0,nullptr,nullptr,0,D3D11_PS_CS_UAV_REGISTER_COUNT,views);
     return D3D11_PS_CS_UAV_REGISTER_COUNT;
 }
+// Visit the same feature-level-gated compute UAV bindings for both
+// scene provenance and pending temporal input invalidation. The retained
+// view and resource stay alive across the synchronous visitor call.
+template<class Visitor> void visitComputeUavResources(ID3D11DeviceContext* c,
+    D3D_FEATURE_LEVEL level,Visitor&& visitor) noexcept {
+    if(!c||level<D3D_FEATURE_LEVEL_11_0)return;
+    const UINT slots=level>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
+    ID3D11UnorderedAccessView* raw[D3D11_1_UAV_SLOT_COUNT]{};
+    c->CSGetUnorderedAccessViews(0,slots,raw);
+    for(UINT i=0;i<slots;++i){
+        Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> view;view.Attach(raw[i]);
+        if(!view)continue;
+        Microsoft::WRL::ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
+        if(resource)visitor(resource.Get());
+    }
+}
 // Private temporal fullscreen outputs: exact RT0, no other RTV, DSV or
 // OM UAV. This attests only bound output state, not actual pixel coverage.
 inline bool nativeMotionOutputState(ID3D11DeviceContext* c) noexcept {

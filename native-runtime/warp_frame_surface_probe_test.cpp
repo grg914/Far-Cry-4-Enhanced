@@ -1,5 +1,6 @@
 #include "frame_surface_probe.hpp"
 #include "native_publication_gate.hpp"
+#include "native_geometry_frame.hpp"
 #include <vector>
 #include <d3dcompiler.h>
 #include <cstring>
@@ -437,7 +438,14 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     c->DSSetShader(ds.Get(),nullptr,0);dsObserve(26007);
     if(rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),26008)||rawRoute.wantsLiveCameraComparison())return 242;
     expectedCameraBuffer=nullptr;rawRoute.boundary();cameraFault=0;mirrorFresh=false;c->ClearState();
-    auto rawEarly=[&](UINT64 base,ID3D11Resource* opaqueWrite=nullptr,ID3D11BlendState* blend=nullptr){
+    auto computeWrite=[&](ID3D11UnorderedAccessView* view){
+        c->CSSetUnorderedAccessViews(3,1,&view,nullptr);
+        fc4native::visitComputeUavResources(c.Get(),d->GetFeatureLevel(),
+            [&](ID3D11Resource* resource) noexcept {rawRoute.opaqueLiveWrite(resource);});
+        c->ClearState();
+    };
+    auto rawEarly=[&](UINT64 base,ID3D11Resource* opaqueWrite=nullptr,ID3D11BlendState* blend=nullptr,
+        ID3D11UnorderedAccessView* compute=nullptr){
         c->ClearState();
         D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);
         c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());c->VSSetConstantBuffers(0,1,&rawCameraPtr);
@@ -445,6 +453,7 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
         rawRoute.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
         if(opaqueWrite)rawRoute.opaqueLiveWrite(opaqueWrite);
+        if(compute)computeWrite(compute);
         r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
         c->PSSetConstantBuffers(0,1,&matrixRaw);
         if(blend)c->OMSetBlendState(blend,nullptr,0xffffffff);
@@ -486,7 +495,7 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     // An opaque API write has no draw ordinal. It must nevertheless break
     // the pending native depth/motion/copy join, without a second cancel.
     motionFresh=true;
-    if(!rawEarly(11000,depth.t.Get())||rawCheck.capture!=3||rawRoute.liveStage()!=0)return 186;
+    if(!rawEarly(11000,nullptr,nullptr,depth.uav.Get())||rawCheck.capture!=3||rawRoute.liveStage()!=0)return 186;
     rawRoute.boundary();
     if(!rawEarly(12000,input.t.Get())||rawCheck.capture!=3||rawRoute.liveStage()!=0)return 187;
     rawRoute.boundary();
@@ -504,7 +513,7 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     if(!rawEarly(15000)||rawCheck.capture!=6)return 194;
     r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
     if(rawRoute.liveDraw(c.Get(),P::copyShader,15002,4,0)||rawRoute.liveStage()!=3)return 195;
-    c->ClearState();rawRoute.opaqueLiveWrite(corrected.t.Get());
+    c->ClearState();computeWrite(depth.uav.Get());
     if(rawRoute.liveStage()!=3||rawCheck.cancel!=5)return 196;
     rawRoute.boundary();if(rawCheck.cancel!=6)return 197;
     // An RG target with a partial write mask or blending is not a copy.
@@ -538,6 +547,17 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     c->OMSetBlendState(nullptr,nullptr,0);
     if(rawRoute.liveDraw(c.Get(),P::copyShader,20002,4,0)||rawRoute.liveStage()!=0||rawCheck.cancel!=10)return 208;
     c->ClearState();rawRoute.boundary();
+    // A compute binding after capture but before the adjacent native copy
+    // must cancel a matching pending resource, not an unrelated UAV.
+    Tex unrelatedCompute;
+    if(!make(d.Get(),unrelatedCompute,DXGI_FORMAT_R32_TYPELESS,DXGI_FORMAT_R32_FLOAT,
+        srv|D3D11_BIND_UNORDERED_ACCESS,4,0))return 256;
+    if(!rawEarly(27000)||rawCheck.capture!=11||rawRoute.liveStage()!=2)return 257;
+    computeWrite(unrelatedCompute.uav.Get());
+    if(rawRoute.liveStage()!=2||rawCheck.cancel!=10)return 258;
+    computeWrite(depth.uav.Get());
+    if(rawRoute.liveStage()!=0||rawCheck.cancel!=11)return 259;
+    rawRoute.boundary();if(rawCheck.cancel!=11)return 260;
     // Actual WARP resource identities with a synthetic selected destination.
     // The fixture supplies the known shader boundary; the production caller
     // hashes actual shaders and gets the real selected chain backbuffer.

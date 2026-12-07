@@ -698,11 +698,12 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
 }
 void recordSceneCompute(ID3D11DeviceContext* c) noexcept {
     if(!sceneWriterActive())return;
-    // Feature level 11.0 has eight UAV slots; FL11.1 extends to 64.
-    const UINT slots=device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_1?D3D11_1_UAV_SLOT_COUNT:D3D11_PS_CS_UAV_REGISTER_COUNT;
-    ID3D11UnorderedAccessView* raw[D3D11_1_UAV_SLOT_COUNT]{};
-    c->CSGetUnorderedAccessViews(0,slots,raw);
-    for(UINT i=0;i<slots;++i){ComPtr<ID3D11UnorderedAccessView> u;u.Attach(raw[i]);recordSceneView(u.Get());}
+    // An unclassified compute output may overwrite a pending native
+    // depth/motion input as well as scene color. Reuse the opaque write
+    // invalidation before dispatch; stage 3 private snapshots stay valid.
+    // The known depth conversion is learned only afterwards.
+    fc4native::visitComputeUavResources(c,device->GetFeatureLevel(),
+        [](ID3D11Resource* resource) noexcept {recordOpaqueResourceWrite(resource);});
 }
 void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) noexcept {
     if(overlayInternal){origDispatch(c,x,y,z);return;}
