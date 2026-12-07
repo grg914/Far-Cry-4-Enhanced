@@ -1419,17 +1419,23 @@ bool sharedCameraCandidate(ID3D11DeviceContext* c) noexcept {
 void observeSharedCamera(ID3D11DeviceContext* c,bool compare=false) noexcept {
     auto wants=[&]() noexcept {return compare?liveDlaaRoute.wantsLiveCameraComparison():liveDlaaRoute.wantsLiveCamera();};
     if(!wants())return;
+    // Select the final raster stage first. A VS-only camera witness
+    // cannot pass observeLiveCamera while a GS is bound; avoid the
+    // doomed inspection and duplicate stage/viewport/CB queries.
+    ComPtr<ID3D11GeometryShader> boundGS;c->GSGetShader(boundGS.GetAddressOf(),nullptr,nullptr);
+    if(boundGS){
+        std::array<char,65> gsSha{};ComPtr<ID3D11GeometryShader> gs;
+        auto source=geometryCameraRegistry.boundSource(c,gsSha,&gs);
+        if(source&&gs.Get()==boundGS.Get()&&geometryStageLinks.matches(c))
+            liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,true,gs.Get(),compare);
+        return;
+    }
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     char sha[65]{};
     if(cameraCapture.geometryCandidateForShader(vs.Get(),sha)){
         const auto reflected=blitVertices.lookup(vs.Get());
         liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,
             reflected.viewportIndex==fc4native::ViewportIndexOutput::absent,nullptr,compare);
-    }
-    if(wants()){
-        std::array<char,65> gsSha{};ComPtr<ID3D11GeometryShader> gs;
-        auto source=geometryCameraRegistry.boundSource(c,gsSha,&gs);
-        if(source&&gs&&geometryStageLinks.matches(c))liveDlaaRoute.observeLiveCamera(c,true,commandOrdinal,true,gs.Get(),compare);
     }
 }
 template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthStencilView* depth,FC4DrawKind kind,UINT elements,UINT instances,Draw& original) noexcept {

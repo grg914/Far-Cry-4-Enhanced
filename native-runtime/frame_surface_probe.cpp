@@ -87,8 +87,26 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
 void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal,bool viewportZeroVerified,ID3D11GeometryShader* expectedGeometry,bool compare) noexcept {
     if(GetCurrentThreadId()!=owner_||c!=context_.Get()||!ordinal||
        !(compare?wantsLiveCameraComparison():wantsLiveCamera()))return;
+    // For an already selected camera, a fresh previously compared
+    // generation cannot introduce a different numerical shift. It does
+    // not establish a new witness or authorize the draw. Query the
+    // actual stage binding/range and mirror before this early exit.
+    ComPtr<ID3D11Buffer> earlyBuffer;
+    std::array<float,240> earlyWords{};UINT64 earlyEpoch{};
+    if(compare&&liveCameraOrdinal_&&exactShader){
+        ComPtr<ID3D11DeviceContext1> rangedContext;
+        if(SUCCEEDED(context_.As(&rangedContext))){
+            UINT first{},range{};
+            if(expectedGeometry)rangedContext->GSGetConstantBuffers1(0,1,earlyBuffer.GetAddressOf(),&first,&range);
+            else rangedContext->VSGetConstantBuffers1(0,1,earlyBuffer.GetAddressOf(),&first,&range);
+            if(earlyBuffer&&!first&&range>=60&&
+               liveUploadRead_(c,earlyBuffer.Get(),earlyWords.data(),UINT(earlyWords.size()),&earlyEpoch)==S_OK&&earlyEpoch){
+                if(comparedCameraEpoch(earlyEpoch))return;
+            }else earlyEpoch=0;
+        }
+    }
     if(liveCameraInspections_>=16384){
-        // Do not certify a partially inspected comparison window.
+        // Never silently accept an uninspected new candidate.
         liveCameraConflict_=true;return;
     }
     ++liveCameraInspections_;
@@ -146,16 +164,18 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
         if(first||range<60||bd.ByteWidth!=960)return;
         std::array<float,240> words{};UINT64 epoch{};
         if(liveCameraOrdinal_&&source.identity.Get()!=liveCameraDepth_.Get())return;
-        if(liveUploadRead_(c,cb.Get(),words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch)return;
-        if(liveCameraOrdinal_&&epoch==liveCameraComparedEpoch_)return;
+        if(earlyEpoch&&cb.Get()==earlyBuffer.Get()){
+            words=earlyWords;epoch=earlyEpoch;
+        }else if(liveUploadRead_(c,cb.Get(),words.data(),UINT(words.size()),&epoch)!=S_OK||!epoch)return;
+        if(liveCameraOrdinal_&&comparedCameraEpoch(epoch))return;
         if(!nativeCameraWordsCandidate(words.data(),width_,height_))return;
         if(liveCameraOrdinal_){
             if(!nativeCameraShiftsAgree(liveCameraWords_.data(),words.data(),width_,height_))
                 liveCameraConflict_=true;
-            liveCameraComparedEpoch_=epoch;
+            if(!liveCameraConflict_)rememberCameraEpoch(epoch);
             return;
         }
-        liveCameraComparedEpoch_=epoch;
+        rememberCameraEpoch(epoch);
         std::memcpy(liveCameraWords_.data(),words.data(),sizeof(liveCameraWords_));
         liveCameraDepth_=source.identity;liveCameraFirst_=0;liveCameraOrdinal_=ordinal;
         return;
@@ -416,7 +436,7 @@ std::string FrameSurfaceProbe::matrixJson() const {
 void FrameSurfaceProbe::boundary() noexcept {
     clearRoute();
     if(nativeSplit_||liveEnabled()){++interval_;geometryIntervalAttempts_=0;if(colorState_==1)provisionalLuminanceOrdinal_=0;}
-    if(liveEnabled()){attempts_=0;liveAttempted_=false;liveEvaluated_=false;liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraInspections_=0;liveCameraFirst_=0;liveCameraComparedEpoch_=0;liveCameraConflict_=false;}
+    if(liveEnabled()){attempts_=0;liveAttempted_=false;liveEvaluated_=false;liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraInspections_=0;liveCameraFirst_=0;clearCameraEpochs();liveCameraConflict_=false;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
     if(livePending_){livePending_=false;live_.cancel(live_.user);}
@@ -460,7 +480,7 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
         // Forget it only after an exact depth-shader dispatch fails the join.
         // A later geometry draw can supply a fresh snapshot in this interval;
         // retain both the inspection and depth-attempt budgets.
-        liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraFirst_=0;liveCameraComparedEpoch_=0;
+        liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraFirst_=0;clearCameraEpochs();
         reject();return;
     }
     D3D11_UNORDERED_ACCESS_VIEW_DESC d{};u->GetDesc(&d);

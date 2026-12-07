@@ -348,10 +348,17 @@ int run(){
     // different current or previous native raster shift is.
     cameraFault=7;rawRoute.observeLiveCamera(c.Get(),true,7806,false,nullptr,true);
     if(!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),7807))return 228;
-    cameraFault=5;rawRoute.observeLiveCamera(c.Get(),true,7807,false,nullptr,true);
-    if(rawRoute.wantsLiveCameraComparison()||rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),7808))return 229;
+    // Alternating already compared generations must not exhaust the
+    // distinct-inspection budget. Each still needs a fresh mirror read.
+    for(unsigned i=0;i<16400;++i){
+        cameraFault=(i&1)?7:0;
+        rawRoute.observeLiveCamera(c.Get(),true,7807+i,false,nullptr,true);
+    }
+    if(!rawRoute.wantsLiveCameraComparison()||!rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),25000))return 233;
+    cameraFault=5;rawRoute.observeLiveCamera(c.Get(),true,25001,false,nullptr,true);
+    if(rawRoute.wantsLiveCameraComparison()||rawRoute.matchesLiveCameraDepthIdentity(canonicalDepth.Get(),25002))return 229;
     c->ClearState();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
-    rawRoute.depth(c.Get(),P::depthShader,7808,8,5,1);
+    rawRoute.depth(c.Get(),P::depthShader,25002,8,5,1);
     if(rawRoute.liveStage()||rawCheck.capture)return 230;
     rawRoute.boundary();c->ClearState();
     c->RSSetViewports(1,&cameraViewport);c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());c->VSSetConstantBuffers(0,1,&rawCameraPtr);

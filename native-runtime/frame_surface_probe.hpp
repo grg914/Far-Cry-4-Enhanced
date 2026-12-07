@@ -26,7 +26,20 @@ class FrameSurfaceProbe {
     Microsoft::WRL::ComPtr<ID3D11Buffer> liveCameraStaging_;
     Identity liveCameraDepth_;
     UINT liveCameraBytes_{},liveCameraFirst_{},liveCameraInspections_{};
-    UINT64 liveCameraOrdinal_{},liveCameraComparedEpoch_{};
+    UINT64 liveCameraOrdinal_{};
+    // Mirror serials are globally unique per attachment, never per buffer.
+    // Remember only successfully compared generations on the retained depth.
+    std::array<UINT64,64> liveCameraComparedEpochs_{};
+    unsigned liveCameraEpochCursor_{};
+    bool comparedCameraEpoch(UINT64 epoch)const noexcept {
+        if(!epoch)return false;
+        for(auto seen:liveCameraComparedEpochs_)if(seen==epoch)return true;
+        return false;
+    }
+    void rememberCameraEpoch(UINT64 epoch) noexcept {
+        liveCameraComparedEpochs_[liveCameraEpochCursor_++%liveCameraComparedEpochs_.size()]=epoch;
+    }
+    void clearCameraEpochs() noexcept {liveCameraComparedEpochs_={};liveCameraEpochCursor_=0;}
     bool liveCameraAllocationAttempted_{},liveCameraConflict_{};
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> liveDepthView_;
     bool livePending_{},liveAttempted_{},liveIncoming_{},livePublishedAwaiting_{},liveEvaluated_{};
