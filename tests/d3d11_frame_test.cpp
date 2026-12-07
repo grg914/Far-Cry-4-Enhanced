@@ -469,11 +469,14 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
     c->OMSetDepthStencilState(materialState.Get(),0);c->PSSetShader(materialPS.Get(),nullptr,0);
     c->OMSetRenderTargets(1,&out,dsv.Get());c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,0.f,0);
     ID3D11Buffer* nullPixel=nullptr;c->PSSetConstantBuffers(0,1,&nullPixel);
-    auto materialApply=[&](bool proof,bool preflight){
+    auto materialApply=[&](bool proof,bool preflight,UINT slots=1u){
         return linked.drawFromUpload(c,reader,cb.Get(),materialVS.Get(),materialPS.Get(),dsv.Get(),w,h,{.375f,0},true,
-            preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),proof,false,preflight,true,nullptr,0,true);
+            preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),proof,false,preflight,true,nullptr,0,true,nullptr,false,slots);
     };
     submitted=false;assert(materialApply(false,true)==E_INVALIDARG&&!submitted);
+    assert(materialApply(true,true,0)==E_INVALIDARG&&!submitted);
+    assert(materialApply(true,true,0x10u)==E_INVALIDARG&&!submitted);
+    assert(materialApply(true,true,0x101u)==E_INVALIDARG&&!submitted);
     assert(materialApply(true,true)==S_OK&&!submitted);
     // First establish a native baseline with the same material, depth
     // state and viewport. Coverage uses alpha (exact 0/1), while the
@@ -522,6 +525,30 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
         for(UINT x=0;x<w;++x)assert(row[2*x]==0x3400u&&row[2*x+1]==0xb800u);
     }
     c->Unmap(materialMotionRead.Get(),0);
+    // Real sparse MRT0/2 raster submission: identical color in both targets
+    // must show the same shifted edge, without a write to bound motion RT4.
+    constexpr char multiSource[]="struct O{float4 a:SV_Target0;float4 b:SV_Target2;};O main(float a:TEXCOORD0){O o;o.a=float4(a,0,0,1);o.b=o.a;return o;}";
+    ComPtr<ID3DBlob> multiCode;ComPtr<ID3D11PixelShader> multiPS;
+    assert(SUCCEEDED(D3DCompile(multiSource,sizeof(multiSource)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,multiCode.GetAddressOf(),nullptr)));
+    assert(fc4native::reflectProjectionMaterialPixel(multiCode->GetBufferPointer(),multiCode->GetBufferSize()));
+    assert(fc4native::reflectPixelColorSlots(multiCode->GetBufferPointer(),multiCode->GetBufferSize())==5u);
+    assert(SUCCEEDED(d->CreatePixelShader(multiCode->GetBufferPointer(),multiCode->GetBufferSize(),nullptr,multiPS.GetAddressOf())));
+    D3D11_TEXTURE2D_DESC multiDesc{};target->GetDesc(&multiDesc);
+    ComPtr<ID3D11Texture2D> multiTarget;ComPtr<ID3D11RenderTargetView> multiView;
+    assert(SUCCEEDED(d->CreateTexture2D(&multiDesc,nullptr,multiTarget.GetAddressOf())));
+    assert(SUCCEEDED(d->CreateRenderTargetView(multiTarget.Get(),nullptr,multiView.GetAddressOf())));
+    c->PSSetShader(multiPS.Get(),nullptr,0);materialMrt[2]=multiView.Get();c->OMSetRenderTargets(5,materialMrt,dsv.Get());
+    auto multiApply=[&](bool preflight){return linked.drawFromUpload(c,reader,cb.Get(),materialVS.Get(),multiPS.Get(),dsv.Get(),w,h,{.375f,0},true,
+        preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),true,false,preflight,true,nullptr,0,true,nullptr,false,5u);};
+    submitted=false;assert(multiApply(true)==S_OK&&!submitted);
+    const float multiZero[4]{};clear();c->ClearRenderTargetView(multiView.Get(),multiZero);
+    assert(multiApply(false)==S_OK);
+    c->OMSetRenderTargets(1,&out,dsv.Get());materialPixels(true);
+    c->CopyResource(read.Get(),multiTarget.Get());D3D11_MAPPED_SUBRESOURCE multiMap{};
+    assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&multiMap)));
+    const auto* multiRow=reinterpret_cast<const float*>(static_cast<const unsigned char*>(multiMap.pData)+4*multiMap.RowPitch);
+    assert(multiRow[32*4+3]==0.f&&multiRow[33*4+3]==1.f&&std::abs(multiRow[33*4]-.25f)<.0001f);
+    c->Unmap(read.Get(),0);c->PSSetShader(materialPS.Get(),nullptr,0);
     // A target-zero shader cannot certify a draw to an alternate slot.
     ID3D11RenderTargetView* wrongColorSlot[2]{nullptr,out};
     c->OMSetRenderTargets(2,wrongColorSlot,dsv.Get());
@@ -661,7 +688,7 @@ struct V{float4 p:POSITION;};struct G{float a:TEXCOORD0;float4 p:SV_Position;};
         auto submitMaterial=[&](ID3D11GeometryShader* proof,bool preflight){
             return gsJitter.drawFromUpload(c,reader,cb.Get(),worldVs.Get(),materialPS.Get(),dsv.Get(),w,h,{.375f,0},true,
                 preflight?+forbidden:+draw,preflight?static_cast<void*>(&submitted):static_cast<void*>(c),
-                true,false,preflight,true,proof,0,true);
+                true,false,preflight,true,proof,0,true,nullptr,false,1u);
         };
         submitted=false;assert(submitMaterial(projectGs.Get(),true)==E_INVALIDARG&&!submitted);
         assert(submitMaterial(materialGs.Get(),true)==S_OK&&!submitted);
@@ -766,7 +793,7 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
         c->OMSetDepthStencilState(materialState.Get(),0);c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH,0.f,0);
         auto colorApply=[&](const DuniaJitterDraw::DomainProof* proof,bool preflight){
             return gsJitter.drawFromUpload(c,reader,cb.Get(),worldVs.Get(),flatPS.Get(),dsv.Get(),w,h,{.375f,0},true,
-                submitTess,&tessCheck,true,false,preflight,true,projectGs.Get(),0,true,proof);
+                submitTess,&tessCheck,true,false,preflight,true,projectGs.Get(),0,true,proof,false,1u);
         };
         tessCheck.issued=false;assert(colorApply(nullptr,true)==E_INVALIDARG&&!tessCheck.issued);
         auto stale=tessProof;stale.domain=nullptr;
@@ -956,6 +983,8 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     domainInfo.vertexClass=9;domainInfo.pixel=materialPS.Get();domainInfo.depthOnlyVerified=FALSE;
     domainInfo.projectionDomain=dsMaterial.Get();domainInfo.vertexSha256[0]='a';domainInfo.pixelSha256[0]='b';
     domainInfo.preflightOnly=TRUE;domainCheck.issued=false;
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    domainInfo.projectionMaterialSlots=1u;
     assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&!domainCheck.issued);
     domainInfo.projectionDomain=projectedDs.Get();
     assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
@@ -967,7 +996,7 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     // verifies previous clip, exact archived PS and actual MRT4 resource.
     c->DSSetShader(projectedDs.Get(),nullptr,0);c->PSSetShader(ps.Get(),nullptr,0);
     c->OMSetDepthStencilState(depthState.Get(),0);
-    domainInfo.vertexClass=10;domainInfo.pixel=ps.Get();domainInfo.projectionDomain=projectedDs.Get();
+    domainInfo.vertexClass=10;domainInfo.pixel=ps.Get();domainInfo.projectionDomain=projectedDs.Get();domainInfo.projectionMaterialSlots=0;
     assert(!fc4native::archivedMotionPair(domainInfo));
     std::memcpy(domainInfo.pixelSha256,fc4native::objectShaders[0].data(),64);
     assert(fc4native::archivedMotionPair(domainInfo));
