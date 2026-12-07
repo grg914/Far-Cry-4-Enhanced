@@ -47,12 +47,15 @@ class OfflinePositionAuditTests(unittest.TestCase):
                          "status": "ready", "assembly": "synthetic private text "+role}
                         for sha, role in audit.BLOCKING_VERTICES.items()]
         result = {"available": True, "failure": 0, "header_class": 2,
-                  "cb0_rows": [8, 39, 44, 45, 46, 47]}
+                  "cb0_rows": [8, 39, 44, 45, 46, 47],
+                  "failure_byte_offset": 0, "other_output_rows": [39]}
         with patch("offline_position_audit.subprocess.run") as run:
             run.return_value.stdout = json.dumps(result).encode()
             derived = audit.analyze_blocking(r, "a"*64, "analyzer")
             self.assertEqual(run.call_count, 4)
             self.assertTrue(derived["all_projection_rows_observed"])
+            self.assertTrue(all(x["position_dependencies"]["other_outputs_invariant"] for x in derived["matches"]))
+            self.assertTrue(all(c.args[0][-1]=="--vertex-details" for c in run.call_args_list))
             self.assertFalse(derived["activation_allowed"])
             self.assertNotIn("synthetic private text", json.dumps(derived))
             r["matches"].pop()

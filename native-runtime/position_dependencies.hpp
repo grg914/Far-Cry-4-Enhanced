@@ -348,9 +348,14 @@ inline unsigned arity(S op) noexcept {
     return 0;
 }
 }
-inline PositionDependencies analyzePositionDependencies(std::string_view text,unsigned positionReg,unsigned previousReg=32,bool geometry=false,bool domain=false) noexcept {
+inline PositionDependencies analyzePositionDependencies(std::string_view text,unsigned positionReg,unsigned previousReg=32,bool geometry=false,bool domain=false,std::size_t* failureOffset=nullptr) noexcept {
     using namespace position_detail;
-    auto fail=[](PositionFailure why) noexcept {return PositionDependencies{false,0,why};};
+    const auto* original=text.data();std::size_t offset=0;
+    if(failureOffset)*failureOffset=0;
+    auto fail=[&](PositionFailure why) noexcept {
+        if(failureOffset)*failureOffset=offset;
+        return PositionDependencies{false,0,why};
+    };
     if(positionReg>=32|| (geometry&&domain))return fail(PositionFailure::signature);
     if(text.empty()||text.size()>1024*1024)return fail(PositionFailure::limit);
     RegisterState state{};
@@ -419,6 +424,7 @@ inline PositionDependencies analyzePositionDependencies(std::string_view text,un
         if(nl==S::npos)text={};else text.remove_prefix(nl+1);
         auto comment=line.find("//");if(comment!=S::npos)line=trim(line.substr(0,comment));
         if(line.empty())continue;
+        if(failureOffset)offset=static_cast<std::size_t>(line.data()-original);
         if(returned)return fail(PositionFailure::incomplete);
         if(!version){
             if(domain?line!="ds_5_0":geometry?(line!="gs_5_0"&&line!="gs_4_0"&&line!="gs_4_1"):

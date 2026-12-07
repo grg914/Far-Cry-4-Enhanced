@@ -87,14 +87,35 @@ def validate_result(result):
     return result
 
 
-def analyze(report, digest, analyzer, target=TARGET, role="camera"):
+def analyze(report, digest, analyzer, target=TARGET, role="camera", *, details=False):
     raw = select_camera(report, target, role)
-    run = subprocess.run([str(Path(analyzer).resolve())], input=raw,
+    command = [str(Path(analyzer).resolve())]
+    if details:
+        command.append("--vertex-details")
+    run = subprocess.run(command, input=raw,
                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                          timeout=20, check=True)
     if len(run.stdout) > 4096:
         raise ValueError("analyzer output limit")
-    result = validate_result(json.loads(run.stdout))
+    result = json.loads(run.stdout)
+    if details:
+        if not isinstance(result, dict):
+            raise ValueError("invalid detail metadata")
+        offset = result.pop("failure_byte_offset", None)
+        other = result.pop("other_output_rows", None)
+        if (type(offset) is not int or not 0 <= offset < len(raw)
+                or not isinstance(other, list) or any(type(i) is not int or not 0 <= i < 58 for i in other)
+                or other != sorted(set(other))):
+            raise ValueError("invalid detail metadata")
+        result = validate_result(result)
+        if (result["available"] and offset) or (not result["available"] and other):
+            raise ValueError("inconsistent detail metadata")
+        result = {**result, "failure_byte_offset": offset,
+                  "failure_line": raw[:offset].count(b"\n")+1 if not result["available"] and offset else None,
+                  "other_output_rows": other,
+                  "other_outputs_invariant": result["available"] and not set(other).intersection({44,45,46,47,53})}
+    else:
+        result = validate_result(result)
     return {"schema": 1, "scope": "archived_static_position_dependency_only",
             "source_report_sha256": digest, "shader_sha256_reported": target,
             "assembly_sha256": hashlib.sha256(raw).hexdigest(),
@@ -109,7 +130,7 @@ def analyze_blocking(report, digest, analyzer):
     # Verify every expected original before executing any analyzer.
     for sha, role in BLOCKING_VERTICES.items():
         select_camera(report, sha, role)
-    results = [analyze(report, digest, analyzer, sha, role)
+    results = [analyze(report, digest, analyzer, sha, role, details=True)
                for sha, role in BLOCKING_VERTICES.items()]
     return {"schema": 1, "scope": "blocking_vertex_static_replay",
             "source_report_sha256": digest, "matches": results,

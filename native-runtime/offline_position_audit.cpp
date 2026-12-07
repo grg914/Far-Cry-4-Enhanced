@@ -7,7 +7,8 @@
 namespace {
 using namespace fc4native;
 constexpr std::size_t limit=1024*1024;
-PositionDependencies offline(std::string_view code,bool geometry=false) {
+PositionDependencies offline(std::string_view code,bool geometry=false,std::size_t* failureOffset=nullptr) {
+    if(failureOffset)*failureOffset=0;
     using namespace position_detail;
     if(code.empty()||code.size()>limit)return {false,0,PositionFailure::limit};
     unsigned position=32,found=0;
@@ -26,7 +27,7 @@ PositionDependencies offline(std::string_view code,bool geometry=false) {
         position=reg.index;++found;
     }
     if(found!=1)return {false,0,PositionFailure::signature};
-    auto result=analyzePositionDependencies(code,position,32,geometry);
+    auto result=analyzePositionDependencies(code,position,32,geometry,false,failureOffset);
     result.headerClass=headerClass(code);
     return result;
 }
@@ -42,6 +43,11 @@ int selfTest(){
     if(offline("dcl_output_siv o0.xyzw, position\n"+sample).failure!=PositionFailure::signature)return 3;
     if(offline("vs_4_0\ndcl_output_siv o0.xyz, position\nret\n").failure!=PositionFailure::signature)return 4;
     if(offline(std::string(limit+1,' ')).failure!=PositionFailure::limit)return 5;
+    const std::string unsupported="vs_4_0\ndcl_output_siv o0.xyzw, position\n  unknown_opcode o0.xyzw, v0.xyzw\nret\n";
+    std::size_t failureOffset=0;
+    if(offline(unsupported,false,&failureOffset).failure!=PositionFailure::opcode||
+       failureOffset!=unsupported.find("unknown_opcode"))return 130;
+    if(!offline(sample,false,&failureOffset).available||failureOffset)return 131;
     if(offline("vs_4_0\ndcl_output_siv o2.xyzw, position\nif_nz v0.x\nret\n").failure!=PositionFailure::opcode)return 6;
     const std::string prefix="vs_4_0\n";
     auto product=analyzePositionDependencies(prefix+
@@ -728,7 +734,8 @@ int selfTest(){
 int main(int argc,char** argv){
     if(argc==2&&std::string_view(argv[1])=="--self-test")return selfTest();
     const bool geometry=argc==2&&std::string_view(argv[1])=="--geometry";
-    if(argc!=1&&!geometry)return 2;
+    const bool details=argc==2&&std::string_view(argv[1])=="--vertex-details";
+    if(argc!=1&&!geometry&&!details)return 2;
     std::string input;char chunk[4096];
     while(std::cin.read(chunk,sizeof chunk)||std::cin.gcount()){
         const auto n=static_cast<std::size_t>(std::cin.gcount());
@@ -736,7 +743,8 @@ int main(int argc,char** argv){
         input.append(chunk,n);
     }
     if(std::cin.bad()||!std::cin.eof())return 2;
-    const auto r=offline(input,geometry);
+    std::size_t failureOffset=0;
+    const auto r=offline(input,geometry,details?&failureOffset:nullptr);
     std::cout<<"{\"available\":"<<(r.available?"true":"false")
              <<",\"failure\":"<<static_cast<unsigned>(r.failure)
              <<",\"header_class\":"<<r.headerClass<<",\"cb0_rows\":[";
@@ -745,6 +753,14 @@ int main(int argc,char** argv){
         if(!first)std::cout<<',';first=false;std::cout<<i;
     }
     std::cout<<"]";
+    if(details){
+        std::cout<<",\"failure_byte_offset\":"<<failureOffset<<",\"other_output_rows\":[";
+        bool firstOther=true;
+        for(unsigned i=0;i<58;++i)if(r.otherOutputRows&(std::uint64_t(1)<<i)){
+            if(!firstOther)std::cout<<',';firstOther=false;std::cout<<i;
+        }
+        std::cout<<"]";
+    }
     if(geometry){
         std::cout<<",\"emitted_vertices\":"<<r.emittedVertices<<",\"common_emitted_rows\":[";
         bool firstCommon=true;
