@@ -5,6 +5,19 @@
 #include <cmath>
 
 namespace fc4native {
+// The implicit scissor floors both edges. Equal edges on either axis
+// cover no pixels, independently of the valid depth interval or origin.
+inline bool emptyRasterViewport(const D3D11_VIEWPORT& v) noexcept {
+    return std::isfinite(v.TopLeftX)&&std::isfinite(v.TopLeftY)&&
+        std::isfinite(v.Width)&&std::isfinite(v.Height)&&
+        v.Width>=0.f&&v.Height>=0.f&&(v.Width==0.f||v.Height==0.f)&&
+        v.TopLeftX>=D3D11_VIEWPORT_BOUNDS_MIN&&v.TopLeftY>=D3D11_VIEWPORT_BOUNDS_MIN&&
+        v.TopLeftX<=D3D11_VIEWPORT_BOUNDS_MAX&&v.TopLeftY<=D3D11_VIEWPORT_BOUNDS_MAX&&
+        double(v.TopLeftX)+v.Width<=D3D11_VIEWPORT_BOUNDS_MAX&&
+        double(v.TopLeftY)+v.Height<=D3D11_VIEWPORT_BOUNDS_MAX&&
+        std::isfinite(v.MinDepth)&&std::isfinite(v.MaxDepth)&&
+        v.MinDepth>=0.f&&v.MinDepth<=v.MaxDepth&&v.MaxDepth<=1.f;
+}
 // Controlled-host raster translation, not scene classification or a motion
 // contract. Caller must establish owner, exact scene/depth/color phase and
 // motion convention independently. Never shift post-FX/UI or shadow maps.
@@ -53,12 +66,9 @@ inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilVi
     const auto full=[&](const D3D11_VIEWPORT& v) noexcept {
         return v.TopLeftX==0&&v.TopLeftY==0&&v.Width==float(width)&&v.Height==float(height)&&v.MinDepth==0&&v.MaxDepth==1;
     };
-    const auto empty=[](const D3D11_VIEWPORT& v) noexcept {
-        return v.TopLeftX==0&&v.TopLeftY==0&&v.Width==0&&v.Height==0&&v.MinDepth==0&&v.MaxDepth==0;
-    };
     if(!full(original[0]))return layoutMiss;
     bool mixed=false;
-    for(UINT i=1;i<count;++i)if(!full(original[i])&&!empty(original[i]))mixed=true;
+    for(UINT i=1;i<count;++i)if(!full(original[i])&&!emptyRasterViewport(original[i]))mixed=true;
     const unsigned proofs=unsigned(bool(verifiedViewportZero))+unsigned(bool(verifiedGeometryZero))+unsigned(bool(verifiedDomainZero));
     if(proofs>1)return E_INVALIDARG;
     if(mixed||verifiedGeometryZero||verifiedDomainZero){

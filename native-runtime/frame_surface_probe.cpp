@@ -1,5 +1,6 @@
 #include "frame_surface_probe.hpp"
 #include "native_geometry_frame.hpp"
+#include "scoped_viewport_jitter.hpp"
 #include "constant_layout_policy.hpp"
 #include <d3d11_1.h>
 #include <cstring>
@@ -106,7 +107,7 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     for(UINT i=0;i<(viewportZeroVerified?1u:count);++i){
         const auto& v=vp[i];
         const bool same=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==width_&&v.Height==height_&&v.MinDepth==0&&v.MaxDepth==1;
-        const bool empty=v.TopLeftX==0&&v.TopLeftY==0&&v.Width==0&&v.Height==0&&v.MinDepth==0&&v.MaxDepth==0;
+        const bool empty=emptyRasterViewport(v);
         if(!same&&!empty)return;
         full=full||same;
     }

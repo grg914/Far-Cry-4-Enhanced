@@ -186,6 +186,20 @@ float4 ps(float4 p:SV_Position):SV_Target {
     clear();assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c)==S_OK);viewportPixels();
     D3D11_VIEWPORT restoredVp[3]{};UINT vpCount=3;c->RSGetViewports(&vpCount,restoredVp);
     assert(vpCount==3&&!std::memcmp(restoredVp,vpList,sizeof(vpList)));
+    // Empty implicit scissors do not require a shader routing proof.
+    // Preserve all native fields, including legal nondefault depth ranges.
+    D3D11_VIEWPORT emptySlots[3]{vp,{3.25f,2.f,0.f,float(h),.125f,.75f},
+        {1.f,4.5f,float(w),0.f,0.f,1.f}};
+    assert(fc4native::emptyRasterViewport(emptySlots[1])&&fc4native::emptyRasterViewport(emptySlots[2]));
+    auto invalidEmpty=emptySlots[1];invalidEmpty.MaxDepth=2.f;
+    assert(!fc4native::emptyRasterViewport(invalidEmpty));
+    auto activeSlot=emptySlots[1];activeSlot.Width=1.f;
+    assert(!fc4native::emptyRasterViewport(activeSlot));
+    c->RSSetViewports(3,emptySlots);
+    assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted,true)==S_OK&&!viewportSubmitted);
+    clear();assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,draw,c)==S_OK);viewportPixels();
+    vpCount=3;c->RSGetViewports(&vpCount,restoredVp);
+    assert(vpCount==3&&!std::memcmp(restoredVp,emptySlots,sizeof(emptySlots)));
     vpList[1].Width=float(w)/2;c->RSSetViewports(3,vpList);
     assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,.375f,0,true,markViewport,&viewportSubmitted)==E_INVALIDARG&&!viewportSubmitted);
     assert(fc4native::reflectViewportIndexOutput(vcode->GetBufferPointer(),vcode->GetBufferSize())==fc4native::ViewportIndexOutput::absent);
