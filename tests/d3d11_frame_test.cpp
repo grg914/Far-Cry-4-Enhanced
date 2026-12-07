@@ -595,9 +595,9 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
     cameraContext->PSSetConstantBuffers1(0,1,&original,&cameraFirst,&cameraCount);
     // Context emulation may normalize unsupported range bindings. Check
     // the actual returned range, rather than assuming driver behavior.
-    ComPtr<ID3D11Buffer> cameraBound;UINT actualFirst{},actualCount{};
-    cameraContext->PSGetConstantBuffers1(0,1,cameraBound.GetAddressOf(),&actualFirst,&actualCount);
-    if(cameraBound.Get()!=cb.Get()||actualFirst||actualCount<58)assert(cameraMatApply(true)==E_INVALIDARG&&!submitted);
+    ComPtr<ID3D11Buffer> cameraBound;UINT materialFirst{},materialCount{};
+    cameraContext->PSGetConstantBuffers1(0,1,cameraBound.GetAddressOf(),&materialFirst,&materialCount);
+    if(cameraBound.Get()!=cb.Get()||materialFirst||materialCount<58)assert(cameraMatApply(true)==E_INVALIDARG&&!submitted);
     c->PSSetConstantBuffers(0,1,&original);
     assert(cameraMatApply(false)==S_OK);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
