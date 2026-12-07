@@ -8,30 +8,79 @@ using M=sl::float4x4;
 float get(const M& a,unsigned i,unsigned j) noexcept { auto r=a[i];switch(j){case 0:return r.x;case 1:return r.y;case 2:return r.z;default:return r.w;} }
 void row(M& a,unsigned i,const double* r) noexcept {a[i]={float(r[0]),float(r[1]),float(r[2]),float(r[3])};}
 bool ok(double x) noexcept {return std::isfinite(x)&&std::abs(x)<double(std::numeric_limits<float>::max());}
-bool multiply(const M&a,const M&b,M&out) noexcept {M tmp{};for(unsigned i=0;i<4;++i){double r[4]{};for(unsigned j=0;j<4;++j){for(unsigned k=0;k<4;++k)r[j]+=double(get(a,i,k))*get(b,k,j);if(!ok(r[j]))return false;}row(tmp,i,r);}out=tmp;return true;}
+// Keep all intermediate camera matrices in double precision. Inverting
+// a rotated, translated view into FP32 before multiplying can introduce
+// false motion even when the current and previous views are identical.
+struct WideMatrix {double v[4][4]{};};
+bool widen(const M& a,WideMatrix& out) noexcept {
+    WideMatrix tmp{};
+    for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j){
+        tmp.v[i][j]=get(a,i,j);if(!ok(tmp.v[i][j]))return false;
+    }
+    out=tmp;return true;
+}
+bool narrow(const WideMatrix& a,M& out) noexcept {
+    M tmp{};
+    for(unsigned i=0;i<4;++i){
+        for(unsigned j=0;j<4;++j)if(!ok(a.v[i][j]))return false;
+        row(tmp,i,a.v[i]);
+    }
+    out=tmp;return true;
+}
+bool multiplyWide(const WideMatrix& a,const WideMatrix& b,WideMatrix& out) noexcept {
+    WideMatrix tmp{};
+    for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j){
+        for(unsigned k=0;k<4;++k)tmp.v[i][j]+=a.v[i][k]*b.v[k][j];
+        if(!ok(tmp.v[i][j]))return false;
+    }
+    out=tmp;return true;
+}
+bool invertWide(const WideMatrix& a,WideMatrix& out) noexcept {
+    double v[4][8]{};double norm=0;
+    for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j){
+        v[i][j]=a.v[i][j];if(!ok(v[i][j]))return false;
+        norm=std::max(norm,std::abs(v[i][j]));v[i][j+4]=(i==j);
+    }
+    if(norm==0)return false;
+    for(unsigned i=0;i<4;++i){
+        unsigned p=i;for(unsigned k=i+1;k<4;++k)if(std::abs(v[k][i])>std::abs(v[p][i]))p=k;
+        if(std::abs(v[p][i])<=norm*1e-12)return false;
+        for(unsigned j=0;j<8;++j)std::swap(v[i][j],v[p][j]);
+        const double d=v[i][i];for(auto& x:v[i])x/=d;
+        for(unsigned k=0;k<4;++k)if(k!=i){
+            const double f=v[k][i];for(unsigned j=0;j<8;++j)v[k][j]-=f*v[i][j];
+        }
+    }
+    WideMatrix tmp{};
+    for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j){
+        tmp.v[i][j]=v[i][j+4];if(!ok(tmp.v[i][j]))return false;
+    }
+    out=tmp;return true;
+}
 double radical(uint64_t x,unsigned base) noexcept {double sum=0,f=1.;while(x){f/=base;sum+=f*(x%base);x/=base;}return sum;}
 }
 bool invertMatrix(const M& a,M& out) noexcept {
-    double v[4][8]{};double norm=0;
-    for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j){v[i][j]=get(a,i,j);if(!ok(v[i][j]))return false;norm=std::max(norm,std::abs(v[i][j]));v[i][j+4]=(i==j);}
-    if(norm==0)return false;
-    for(unsigned i=0;i<4;++i){unsigned p=i;for(unsigned k=i+1;k<4;++k)if(std::abs(v[k][i])>std::abs(v[p][i]))p=k;
-      if(std::abs(v[p][i])<=norm*1e-12)return false;
-      for(unsigned j=0;j<8;++j)std::swap(v[i][j],v[p][j]);double d=v[i][i];for(auto& x:v[i])x/=d;
-      for(unsigned k=0;k<4;++k)if(k!=i){double f=v[k][i];for(unsigned j=0;j<8;++j)v[k][j]-=f*v[i][j];}}
-    M tmp{};for(unsigned i=0;i<4;++i){for(unsigned j=4;j<8;++j)if(!ok(v[i][j]))return false;row(tmp,i,&v[i][4]);}out=tmp;return true;
+    WideMatrix input{},inverse{};
+    return widen(a,input)&&invertWide(input,inverse)&&narrow(inverse,out);
 }
 bool cameraMatrices(const CameraTransforms& c,sl::Constants& out) noexcept {
-    M clipToView{},viewToWorld{},relativeView{},previousViewFromClip{},toPrev{},toCurrent{},check{};
-    // Cancel absolute world translation before projection, rather than
-    // rounding large absolute clip/world products to float before cancellation.
-    if(!invertMatrix(c.viewToClip,clipToView)||!invertMatrix(c.worldToView,viewToWorld)||
-       !multiply(viewToWorld,c.previousWorldToView,relativeView)||
-       !multiply(clipToView,relativeView,previousViewFromClip)||
-       !multiply(previousViewFromClip,c.previousViewToClip,toPrev)||
-       !invertMatrix(toPrev,toCurrent)||!multiply(toPrev,toCurrent,check))return false;
-    for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)if(std::abs(get(check,i,j)-float(i==j))>1e-3)return false;
-    out.cameraViewToClip=c.viewToClip;out.clipToCameraView=clipToView;out.clipToPrevClip=toPrev;out.prevClipToClip=toCurrent;return true;
+    WideMatrix p{},v{},priorP{},priorV{},clipToView{},viewToWorld{},relativeView{},previousViewFromClip{},toPrev{},toCurrent{};
+    if(!widen(c.viewToClip,p)||!widen(c.worldToView,v)||!widen(c.previousViewToClip,priorP)||
+       !widen(c.previousWorldToView,priorV)||!invertWide(p,clipToView)||!invertWide(v,viewToWorld)||
+       !multiplyWide(viewToWorld,priorV,relativeView)||!multiplyWide(clipToView,relativeView,previousViewFromClip)||
+       !multiplyWide(previousViewFromClip,priorP,toPrev))return false;
+    M inverseProjection{},previous{},current{};
+    // Preserve the original inverse and residual checks on the actual FP32
+    // matrices delivered to the SDK, not just on the wide intermediates.
+    if(!narrow(clipToView,inverseProjection)||!narrow(toPrev,previous)||
+       !widen(previous,toPrev)||!invertWide(toPrev,toCurrent)||!narrow(toCurrent,current)||
+       !widen(current,toCurrent))return false;
+    WideMatrix check{};
+    if(!multiplyWide(toPrev,toCurrent,check))return false;
+    for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)
+        if(std::abs(check.v[i][j]-double(i==j))>1e-3)return false;
+    out.cameraViewToClip=c.viewToClip;out.clipToCameraView=inverseProjection;
+    out.clipToPrevClip=previous;out.prevClipToClip=current;return true;
 }
 bool motionScale(MotionUnits units,uint32_t rw,uint32_t rh,uint32_t ow,uint32_t oh,bool previousMinusCurrent,bool yDown,sl::float2& out) noexcept {
     if(!rw||!rh||!ow||!oh)return false;float x=1,y=1;

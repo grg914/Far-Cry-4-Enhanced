@@ -181,6 +181,11 @@ int main(){
         DuniaConvention distantConvention{};
         assert(confirmDuniaNativeConvention(distantRaw,distant,distantEvidence,distantConvention));
         assert(distantConvention.verified);
+        // Equal rotations cancel; the analytical relative translation is
+        // unchanged even at this distant world origin.
+        distant.worldToView[0]=distant.previousWorldToView[0]={.8f,0,.6f,0};
+        distant.worldToView[2]=distant.previousWorldToView[2]={-.6f,0,.8f,0};
+        assert(confirmDuniaNativeConvention(distantRaw,distant,distantEvidence,distantConvention));
         distantRaw.currentToPrev[2]+=.01f;
         assert(!confirmDuniaNativeConvention(distantRaw,distant,distantEvidence,distantConvention));
         distant.worldToView=id;distant.previousWorldToView=id;

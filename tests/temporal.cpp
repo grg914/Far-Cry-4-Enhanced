@@ -6,6 +6,34 @@ using namespace fc4;
 static sl::float4x4 identity(){sl::float4x4 m{};for(unsigned i=0;i<4;++i)m[i]={float(i==0),float(i==1),float(i==2),float(i==3)};return m;}
 static bool eq(float x,float y){return std::abs(x-y)<1e-5f;}
 int main(){auto id=identity();sl::float4x4 inv{};assert(invertMatrix(id,inv)&&inv[3].w==1);auto singular=id;singular[1]=singular[0];assert(!invertMatrix(singular,inv));assert(inv[3].w==1);auto projection=id;projection[0].x=2;projection[1].y=3;auto previous=id;previous[3].x=4;CameraTransforms t{projection,id,projection,previous};sl::Constants c{};assert(cameraMatrices(t,c));assert(eq(c.clipToCameraView[0].x,.5f));assert(eq(c.clipToPrevClip[3].x,8));assert(eq(c.prevClipToClip[3].x,-8));t.previousWorldToView=singular;assert(!cameraMatrices(t,c)&&eq(c.clipToPrevClip[3].x,8));sl::float2 s{};assert(motionScale(MotionUnits::render_pixels,2560,1440,3840,2160,true,true,s));assert(eq(s.x,1.f/2560)&&eq(s.y,1.f/1440));assert(motionScale(MotionUnits::ndc,2560,1440,3840,2160,false,false,s)&&eq(s.x,-.5f)&&eq(s.y,.5f));assert(!motionScale(MotionUnits::render_pixels,0,1440,3840,2160,true,true,s));auto j=referenceJitter(0,8);assert(eq(j.x,0)&&eq(j.y,-1.f/6));assert(eq(referenceJitter(8,8).y,j.y));assert(referenceJitter(0,0).x==sl::INVALID_FLOAT);
+    // Stationary rotated view at a distant origin. Rounding its inverse
+    // translation to FP32 introduces artificial motion in reverse-Z.
+    {
+        sl::float4x4 p{};
+        p[0]={1.234567f,0,0,0};p[1]={0,2.34567f,0,0};
+        p[2]={0,0,.0000125f,-1};p[3]={0,0,.10000125f,0};
+        auto v=id;v[0]={.8f,0,.6f,0};v[2]={-.6f,0,.8f,0};
+        v[3]={-12345.25f,4567.125f,-7890.5f,1};
+        CameraTransforms stationary{p,v,p,v};sl::Constants result{};
+        assert(cameraMatrices(stationary,result));
+        for(unsigned i=0;i<4;++i){
+            const auto r=result.clipToPrevClip[i],q=result.prevClipToClip[i],expected=id[i];
+            assert(eq(r.x,expected.x)&&eq(r.y,expected.y)&&eq(r.z,expected.z)&&eq(r.w,expected.w));
+            assert(eq(q.x,expected.x)&&eq(q.y,expected.y)&&eq(q.z,expected.z)&&eq(q.w,expected.w));
+        }
+        stationary.previousWorldToView[3].x+=.25f;
+        stationary.previousWorldToView[3].z+=.5f;
+        assert(cameraMatrices(stationary,result));
+        const auto moved=result.clipToPrevClip;
+        // Reference in camera-relative coordinates has the same translation.
+        auto delta=id;delta[3]={.25f,0,.5f,1};
+        stationary.worldToView=id;stationary.previousWorldToView=delta;
+        assert(cameraMatrices(stationary,result));
+        for(unsigned i=0;i<4;++i){
+            const auto r=moved[i],q=result.clipToPrevClip[i];
+            assert(eq(r.x,q.x)&&eq(r.y,q.y)&&eq(r.z,q.z)&&eq(r.w,q.w));
+        }
+    }
     sl::float2 scheduled{9,9};
     assert(!nativeDlaaJitter(0,3840,2160,scheduled)&&scheduled.x==9);
     assert(!nativeDlaaJitter(1,0,2160,scheduled)&&scheduled.x==9);
