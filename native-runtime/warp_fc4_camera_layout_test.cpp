@@ -259,6 +259,21 @@ void main(triangle In input[3],inout TriangleStream<Out> output) {
        FAILED(d->CreateGeometryShader(indexedGsBlob->GetBufferPointer(),indexedGsBlob->GetBufferSize(),nullptr,indexedGs.GetAddressOf()))||
        links.addViewportGeometry(indexedGs.Get(),indexedGsBlob->GetBufferPointer(),indexedGsBlob->GetBufferSize())||
        links.viewportZero(indexedGs.Get()))return 242;
+    // System outputs independent of viewport routing must not inherit the
+    // stricter camera linkage restrictions. Compile an actual GS.
+    auto clippedGsSource=gsSource;
+    clippedGsSource.insert(pos+std::strlen("float4 position:SV_Position;"),
+        " float clip:SV_ClipDistance0; float cull:SV_CullDistance0; uint primitive:SV_PrimitiveID;");
+    const auto clippedInit=clippedGsSource.find("Out v;");
+    if(clippedInit==std::string::npos)return 243;
+    clippedGsSource.insert(clippedInit+std::strlen("Out v;")," v.clip=1.0; v.cull=1.0; v.primitive=0;");
+    ComPtr<ID3DBlob> clippedGsBlob;ComPtr<ID3D11GeometryShader> clippedGs;
+    if(FAILED(D3DCompile(clippedGsSource.data(),clippedGsSource.size(),nullptr,nullptr,nullptr,"main","gs_5_0",0,0,clippedGsBlob.GetAddressOf(),nullptr))||
+       FAILED(d->CreateGeometryShader(clippedGsBlob->GetBufferPointer(),clippedGsBlob->GetBufferSize(),nullptr,clippedGs.GetAddressOf()))||
+       !links.addViewportGeometry(clippedGs.Get(),clippedGsBlob->GetBufferPointer(),clippedGsBlob->GetBufferSize())||
+       !links.viewportZero(clippedGs.Get())||
+       links.addGeometry(clippedGs.Get(),clippedGsBlob->GetBufferPointer(),clippedGsBlob->GetBufferSize()))return 244;
+
     const std::string worldVs="float4 main(uint i:SV_VertexID):POSITION{return float4(float(i),0,0,1);}";
     const std::string badVs="float4 main(uint i:SV_VertexID):TEXCOORD0{return float4(float(i),0,0,1);}";
     const std::string rasterPs="float4 main(float4 p:SV_Position):SV_Target{return p;}";

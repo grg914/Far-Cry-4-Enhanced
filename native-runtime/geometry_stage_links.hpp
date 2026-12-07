@@ -22,7 +22,7 @@ struct StageSignature {
     bool valid{};
 };
 inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool output,
-                               bool allowPosition,StageSignature& result) noexcept {
+                               bool allowPosition,StageSignature& result,bool routingOnly=false) noexcept {
     result={};
     if(!ref||count>result.parameters.size())return false;
     StageSignature next{};
@@ -44,6 +44,11 @@ inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool outpu
         const bool systemName=n>=3&&q.name[0]=='s'&&q.name[1]=='v'&&q.name[2]=='_';
         if(p.SystemValueType==D3D_NAME_POSITION){
             if(!allowPosition||!systemName||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
+        }else if(routingOnly&&systemName&&
+            (p.SystemValueType==D3D_NAME_CLIP_DISTANCE||p.SystemValueType==D3D_NAME_CULL_DISTANCE)){
+            if(!output||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
+        }else if(routingOnly&&systemName&&p.SystemValueType==D3D_NAME_PRIMITIVE_ID){
+            if(!output||p.ComponentType!=D3D_REGISTER_COMPONENT_UINT32)return false;
         }else if(p.SystemValueType!=D3D_NAME_UNDEFINED||systemName)return false;
         q.semantic=p.SemanticIndex;q.reg=p.Register;q.type=p.ComponentType;
         q.system=p.SystemValueType;q.mask=p.Mask;
@@ -129,12 +134,13 @@ public:
     // Raster routing is independent of the GS camera constants or its
     // upstream/downstream user-varying signature compatibility. Register
     // only standard, non-dynamic-linkage GS objects at the creation hook.
-    // Require stream zero, position and ordinary user outputs; reject
-    // viewport-index (and any other unsupported system output).
+    // Require stream zero and position. Clip/cull distances and primitive
+    // ID do not route viewports; they are allowed only in this proof.
+    // Viewport/RT array indices and other system outputs remain refused.
     bool addViewportGeometry(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size) noexcept {
         Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature output{};
         if(!shader||!reflect(bytes,size,D3D11_SHVER_GEOMETRY_SHADER,ref,d)||
-           !readStageSignature(ref.Get(),d.OutputParameters,true,true,output))return false;
+           !readStageSignature(ref.Get(),d.OutputParameters,true,true,output,true))return false;
         unsigned positions=0;
         for(UINT i=0;i<output.count;++i)
             if(output.parameters[i].system==D3D_NAME_POSITION&&output.parameters[i].mask==15)++positions;
