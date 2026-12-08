@@ -1,0 +1,36 @@
+import unittest
+import coverage_campaign_audit as audit
+
+
+def fixture(sealed=594,commit="d"*40):
+    zeros=" ".join(k+"=0" for k in audit.NO_MUTATION)
+    return {"schema":1,"source_commit":commit,"mode":"coverage_only","process_exit_code":0,
+            "application_crash_check":{"status":"no_matching_event"},
+            "logs":{"trial.ngx-trial.log":["native_projection_coverage_only pid=1 tid=2 value=0x00000000"],
+                    "trial.ngx-progress.log":[f"sample=20 present=700 coverage_scene_present=600 coverage_sealed_present={sealed} "+zeros]}}
+
+
+class CampaignTests(unittest.TestCase):
+    def test_threshold_and_missing(self):
+        a=audit.aggregate([("base_water",fixture(),"a"*64),("valley_of_the_yetis",fixture(593),"b"*64)])
+        self.assertTrue(a["scenes"]["base_water"]["target_met_numeric"])
+        self.assertFalse(a["scenes"]["valley_of_the_yetis"]["target_met_numeric"])
+        self.assertEqual(a["scenes"]["base_menus_map"]["status"],"not_tested")
+        self.assertFalse(a["activation_allowed"])
+    def test_mixed_and_duplicate(self):
+        for other,digest in ((fixture(commit="e"*40),"b"*64),(fixture(),"a"*64)):
+            with self.assertRaises(ValueError):
+                audit.aggregate([("base_water",fixture(),"a"*64),("base_combat",other,digest)])
+    def test_refusal_union(self):
+        record=fixture()
+        record["logs"]["trial.ngx-refusals.log"]=["present=700 total=5 overflow=0",
+            f"vs={'a'*64} ps={'b'*64} class=2 depthOnly=0 material=0 materialReason=2 materialRefusal=screenProof hr=0x00000001 stage=0 count=5"]
+        corpus={"scope":"private_installed_archive_shader_metadata","source_commit":"d"*40,"shaders":[{"sha256":"a"*64}]}
+        result=audit.aggregate([("base_water",record,"c"*64)],corpus)
+        self.assertEqual(result["refused_shaders_absent_from_corpus"],["b"*64])
+        self.assertEqual(result["refusal_pairs"][0]["count"],5)
+        self.assertFalse(result["all_pairs_observed"])
+
+
+if __name__=="__main__":
+    unittest.main()

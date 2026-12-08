@@ -70,8 +70,13 @@ class Analyzer:
         finally:
             self.process.stdout.close()
     def abort(self):
-        self.process.kill()
-        self.process.communicate()
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait()
+        if not self.process.stdin.closed:
+            self.process.stdin.close()
+        if not self.process.stdout.closed:
+            self.process.stdout.close()
 
 
 def scan(root,analyzer,paths=None):
