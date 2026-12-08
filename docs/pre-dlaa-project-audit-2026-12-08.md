@@ -114,3 +114,14 @@ Baseline `23e9f21f6fc5aad8cf7c0c21d927d0019f09f863`; CI668 completed 5/5. A13 pa
 References: https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-setpredication ; https://learn.microsoft.com/en-us/windows/win32/api/d3d11_1/nf-d3d11_1-id3d11devicecontext1-swapdevicecontextstate .
 
 WARP smoke regression: real MSAA texture, refusal for both predicate values preserving output and predicate, unpredicated resolve and readback, scratch-state predicate and CS UAV binding restoration with idempotent restore. Does not prove UAV hidden counter preservation or actual SDK behavior. One GetPredication per eligible resolve, no added GPU submission/wait; actual call frequency and overhead unmeasured. No local Windows test or private SDK/game validation; public CI pending. GitHub indexed code search returned no resolveColor matches, so actual production callers not established. Continue active-query boundary proof (including deferred commands), stream-output and UAV counters, SDK lifecycle and remaining full-project audit. No promotion.
+
+## Pass 09 — hidden UAV counters, active query witness and SDK exclusion
+
+Baseline `f77f12713d7440d2bfa624b18da500ac60640835`; CI669 completed 5/5. A14 and previous binding-restoration tests pass public CI.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A15 | High (open boundary proof) | Add WARP regression of StateScope with caller pipeline-statistics query active during isolated compute dispatch. Read back actual append UAV counters seeded at 7 and 11; expect 7 and 12 and restored original binding, plus nonzero caller CSInvocations. This tests independent counters and demonstrates query non-isolation, not a general guarantee for aliasing, SO or opaque SDK work. |
+| A16 | High (SDK exclusivity) | private-ngx/ngx_frame_session.cpp startup excluded three Streamline DLLs but render checked only interposer. Share the complete predicate, reject before save/evaluate, retain terminal fallback. No claim of atomic loader exclusion or full module enumeration. |
+
+Microsoft references: https://learn.microsoft.com/en-us/windows/win32/api/d3d11_1/nf-d3d11_1-id3d11devicecontext1-swapdevicecontextstate ; https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-copystructurecount . WARP readback and bounded query poll are test-only; no additional production GPU command/wait. Two additional module lookups on eligible NGX render; performance unmeasured. Source regression is not private SDK execution. NGX release/shutdown requires caller quiescence, not demonstrated; deferred query tracking and SO offsets remain open. No local Windows/private SDK/game validation; public CI pending. No activation or promotion.

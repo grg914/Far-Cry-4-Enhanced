@@ -3,6 +3,62 @@
 #include "d3d11_bridge.hpp"
 #include <cassert>
 #include <initializer_list>
+#include <d3dcompiler.h>
+// The game counter and the scratch counter belong to distinct views.
+static void testScratchSideEffects(ID3D11Device* dev,ID3D11DeviceContext* ctx){
+    using namespace fc4;
+    D3D11_BUFFER_DESC bd{};bd.ByteWidth=64;bd.Usage=D3D11_USAGE_DEFAULT;
+    bd.BindFlags=D3D11_BIND_UNORDERED_ACCESS;bd.MiscFlags=D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+    bd.StructureByteStride=sizeof(UINT);
+    D3D11_UNORDERED_ACCESS_VIEW_DESC vd{};vd.Format=DXGI_FORMAT_UNKNOWN;
+    vd.ViewDimension=D3D11_UAV_DIMENSION_BUFFER;vd.Buffer.NumElements=16;
+    vd.Buffer.Flags=D3D11_BUFFER_UAV_FLAG_APPEND;
+    ComPtr<ID3D11Buffer> gameBuffer,scratchBuffer;
+    ComPtr<ID3D11UnorderedAccessView> game,scratch;
+    assert(SUCCEEDED(dev->CreateBuffer(&bd,nullptr,gameBuffer.GetAddressOf())));
+    assert(SUCCEEDED(dev->CreateBuffer(&bd,nullptr,scratchBuffer.GetAddressOf())));
+    assert(SUCCEEDED(dev->CreateUnorderedAccessView(gameBuffer.Get(),&vd,game.GetAddressOf())));
+    assert(SUCCEEDED(dev->CreateUnorderedAccessView(scratchBuffer.Get(),&vd,scratch.GetAddressOf())));
+    constexpr char source[]="AppendStructuredBuffer<uint> items:register(u0);"
+        "[numthreads(1,1,1)] void main(){items.Append(123u);}";
+    ComPtr<ID3DBlob> code;
+    assert(SUCCEEDED(D3DCompile(source,sizeof(source)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,code.GetAddressOf(),nullptr)));
+    ComPtr<ID3D11ComputeShader> shader;
+    assert(SUCCEEDED(dev->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,shader.GetAddressOf())));
+    D3D11_QUERY_DESC qd{D3D11_QUERY_PIPELINE_STATISTICS,0};
+    ComPtr<ID3D11Query> query;assert(SUCCEEDED(dev->CreateQuery(&qd,query.GetAddressOf())));
+    UINT initial=7;auto* view=game.Get();ctx->CSSetUnorderedAccessViews(0,1,&view,&initial);
+    ctx->Begin(query.Get());
+    StateScope scope;assert(scope.enter(ctx)==S_OK);
+    initial=11;view=scratch.Get();ctx->CSSetUnorderedAccessViews(0,1,&view,&initial);
+    ctx->CSSetShader(shader.Get(),nullptr,0);ctx->Dispatch(1,1,1);
+    ctx->ClearState();scope.restore();
+    ctx->End(query.Get()); // query was active across the isolated dispatch
+    ComPtr<ID3D11UnorderedAccessView> restored;
+    ctx->CSGetUnorderedAccessViews(0,1,restored.GetAddressOf());assert(restored.Get()==game.Get());
+    ctx->ClearState();
+    D3D11_BUFFER_DESC countsDesc{};countsDesc.ByteWidth=2*sizeof(UINT);countsDesc.Usage=D3D11_USAGE_DEFAULT;
+    ComPtr<ID3D11Buffer> counts,read;
+    assert(SUCCEEDED(dev->CreateBuffer(&countsDesc,nullptr,counts.GetAddressOf())));
+    countsDesc.Usage=D3D11_USAGE_STAGING;countsDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    assert(SUCCEEDED(dev->CreateBuffer(&countsDesc,nullptr,read.GetAddressOf())));
+    ctx->CopyStructureCount(counts.Get(),0,game.Get());
+    ctx->CopyStructureCount(counts.Get(),sizeof(UINT),scratch.Get());
+    ctx->CopyResource(read.Get(),counts.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped{};assert(SUCCEEDED(ctx->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)));
+    const auto* values=static_cast<const UINT*>(mapped.pData);
+    const bool correct=values[0]==7&&values[1]==12;
+    ctx->Unmap(read.Get(),0);assert(correct);
+    // A nonzero statistic is intentionally expected: switching context state
+    // does not suspend a query already begun by the caller.
+    D3D11_QUERY_DATA_PIPELINE_STATISTICS stats{};
+    HRESULT status=S_FALSE;const ULONGLONG deadline=GetTickCount64()+5000;
+    do {
+        status=ctx->GetData(query.Get(),&stats,sizeof(stats),0);
+        if(status==S_FALSE)Sleep(1);
+    } while(status==S_FALSE&&GetTickCount64()<deadline);
+    assert(status==S_OK&&stats.CSInvocations>0);
+}
 int main(){
     using namespace fc4;
     ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
@@ -59,6 +115,7 @@ int main(){
     const auto* pixel=static_cast<const unsigned char*>(mapped.pData);
     assert(pixel[0]==255&&pixel[1]==0&&pixel[2]==0&&pixel[3]==255);
     ctx->Unmap(read.Get(),0);
+    testScratchSideEffects(dev.Get(),ctx.Get());
     TemporalShaderProbe probe;TemporalObservation o;assert(!probe.identify(nullptr,nullptr,0));assert(probe.observe(ctx.Get(),o)==ObservationStatus::UnknownShader);
 }
 #endif

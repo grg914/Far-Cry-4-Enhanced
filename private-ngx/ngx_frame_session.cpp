@@ -43,6 +43,10 @@ HMODULE exactModule(const std::wstring& path) noexcept {
     const auto m=GetFullPathNameW(path.c_str(),capacity,expected.get(),nullptr);
     return n&&n<capacity&&m&&m<capacity&&_wcsicmp(actual.get(),expected.get())==0?h:nullptr;
 }
+bool streamlineLoaded() noexcept {
+    return GetModuleHandleW(L"sl.interposer.dll")||GetModuleHandleW(L"sl.common.dll")||
+        GetModuleHandleW(L"sl.dlss.dll");
+}
 bool same(IUnknown* a,IUnknown* b) noexcept {
     ComPtr<IUnknown> x,y;
     return a&&b&&SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(x.GetAddressOf())))&&
@@ -90,8 +94,7 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
            opts.width,opts.height,opts.mode==QualityMode::dlaa))||
        // This controlled SR path uses render-size undilated motion only.
        (opts.mode==QualityMode::quality&&opts.motionDilated)||
-       c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||GetModuleHandleW(L"sl.interposer.dll")||
-       GetModuleHandleW(L"sl.common.dll")||GetModuleHandleW(L"sl.dlss.dll")||GetModuleHandleW(L"nvngx_dlss.dll"))return E_INVALIDARG;
+       c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||streamlineLoaded()||GetModuleHandleW(L"nvngx_dlss.dll"))return E_INVALIDARG;
     bool no=false;if(!occupied.compare_exchange_strong(no,true))return HRESULT_FROM_WIN32(ERROR_BUSY);
     p.leased=true;p.owner=GetCurrentThreadId();
     auto note=[&](unsigned id,const char* label,HRESULT value=S_OK) noexcept {if(opts.privateTrialStatus)evalTrace.event(L".ngx-eval.log",id,label,value);};
@@ -214,7 +217,9 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     // Common constants normalize UV displacement, NGX uses render pixels.
     const float sx=k.mvecScale.x*rw,sy=k.mvecScale.y*rh;
     if(!std::isfinite(sx)||!std::isfinite(sy)||sx==0||sy==0)return reject({Outcome::invalid_constants});
-    if(GetModuleHandleW(L"nvngx_dlss.dll")!=p.module||GetModuleHandleW(L"sl.interposer.dll")){
+    // Apply the same SDK exclusion at evaluation as at startup. A late
+    // common or DLSS plugin load is also a conflict; no SDK work on refusal.
+    if(GetModuleHandleW(L"nvngx_dlss.dll")!=p.module||streamlineLoaded()){
         p.failed=true;return reject(failure("NGX module identity or SDK conflict"));
     }
     NVSDK_NGX_D3D11_DLSS_Eval_Params eval{};

@@ -325,6 +325,19 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('opts.privateTrialStatus=trial;',tail)
         self.assertIn('} // next cannot be referenced after transferring ownership.',tail)
 
+    def test_ngx_streamline_exclusion_at_start_and_evaluation(self):
+        source = (Path(__file__).resolve().parents[1]/'private-ngx/ngx_frame_session.cpp').read_text(encoding='utf-8')
+        predicate = source.split('bool streamlineLoaded() noexcept {',1)[1].split('}',1)[0]
+        for name in ('sl.interposer.dll','sl.common.dll','sl.dlss.dll'):
+            self.assertIn('GetModuleHandleW(L"'+name+'")',predicate)
+        start = source.split('HRESULT NgxFrameSession::start(',1)[1].split('HRESULT NgxFrameSession::frameDelta(',1)[0]
+        self.assertLess(start.index('streamlineLoaded()'),start.index('occupied.compare_exchange_strong'))
+        render = source.split('Reply NgxFrameSession::render(',1)[1].split('HRESULT NgxFrameSession::stop(',1)[0]
+        self.assertLess(render.index('streamlineLoaded()'),render.index('if(!h.save(h.user))'))
+        self.assertLess(render.index('streamlineLoaded()'),render.index('NGX_D3D11_EVALUATE_DLSS_EXT'))
+        conflict = render.split('||streamlineLoaded()){',1)[1].split('}',1)[0]
+        self.assertIn('p.failed=true;return reject(',conflict)
+
     def test_quality_prepare_only_boundary(self):
         root = Path(__file__).resolve().parents[1]
         source = (root/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
