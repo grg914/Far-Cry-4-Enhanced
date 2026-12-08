@@ -554,9 +554,25 @@ inline bool projectionNativeNonwriter(ID3D11DeviceContext* c,ID3D11DepthStencilV
     return c&&depth&&!rasterDepthStencilMayWrite(c,depth)&&
         viewportPassState(c,depth,width,height,lookup).noRasterWrites();
 }
-// Only named, reflected invariant vectors and view-space matrices in
-// the exact Dunia camera layout. Projection matrices, arrays, unknown
-// fields and the patched motion offset remain refused.
+// Owner corpus 4867ded: these exact ancillary vectors are widespread
+// in PS b0 and lie outside every projection/offset word changed by
+// prepareDuniaRasterJitter. No reconstruction matrices or unknown
+// fields are admitted. Type, name, offset and size are checked below.
+inline constexpr FullCameraField invariantMaterialFields[]{
+    {"_AmbientColorMultiplier",0,4},
+    {"_BloomAdaptationFactor",32,4},
+    {"_FogParams",272,4},
+    {"_FogSHB",288,4},
+    {"_FogSHG",304,4},
+    {"_FogSHR",320,4},
+    {"_HeightFogParams",336,4},
+    {"_EnvironmentMapColorOffset",896,3},
+    {"_EnvironmentMapColorScale",912,3},
+};
+static_assert(fullCameraFieldCount+sizeof(invariantMaterialFields)/sizeof(invariantMaterialFields[0])<=32);
+// Only exact reflected invariant vectors and view-space matrices.
+// Projection matrices, arrays, unknown fields and unproven motion
+// offset consumers remain refused.
 inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHADER_INPUT_BIND_DESC& binding,bool compensatedXY=false) noexcept {
     constexpr char provider[]="CViewportShaderParameterProvider";
     if(!ref||binding.BindPoint||binding.BindCount!=1||!binding.Name||std::strcmp(binding.Name,provider))return false;
@@ -567,17 +583,25 @@ inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHAD
         auto* var=cb->GetVariableByIndex(i);D3D11_SHADER_VARIABLE_DESC v{};
         if(!var||FAILED(var->GetDesc(&v))||!v.Name||!v.Size||v.StartOffset>bd.Size||v.Size>bd.Size-v.StartOffset)return false;
         if(!(v.uFlags&D3D_SVF_USED))continue;
-        unsigned bit=0;
+        unsigned bit=0,components=0;
         bool matrix=false;
         for(unsigned j=0;j<(compensatedXY?13u:12u);++j){
             if(j==2)continue; // view-projection is not a view-space invariant consumer proof
             const auto& f=fullCameraFields[j];
-            if(!std::strcmp(v.Name,f.name)&&v.StartOffset==f.offset&&v.Size==f.words*4){bit=1u<<j;matrix=j<2;}
+            if(!std::strcmp(v.Name,f.name)&&v.StartOffset==f.offset&&v.Size==f.words*4){
+                bit=1u<<j;matrix=j<2;components=f.words;
+            }
+        }
+        for(unsigned j=0;j<sizeof(invariantMaterialFields)/sizeof(invariantMaterialFields[0]);++j){
+            const auto& f=invariantMaterialFields[j];
+            if(!std::strcmp(v.Name,f.name)&&v.StartOffset==f.offset&&v.Size==f.words*4){
+                bit=1u<<(fullCameraFieldCount+j);components=f.words;
+            }
         }
         auto* type=var->GetType();D3D11_SHADER_TYPE_DESC t{};
         if(!bit||(used&bit)||!type||FAILED(type->GetDesc(&t))||t.Type!=D3D_SVT_FLOAT||t.Elements||t.Members||
            (matrix?(t.Class!=D3D_SVC_MATRIX_COLUMNS||t.Rows!=4||t.Columns!=4):
-                   (t.Class!=D3D_SVC_VECTOR||t.Rows!=1||t.Columns!=((bit==(1u<<12))?2u:4u))))return false;
+                   (t.Class!=D3D_SVC_VECTOR||t.Rows!=1||t.Columns!=components)))return false;
         used|=bit;
     }
     return used!=0&&(!compensatedXY||(used&(1u<<12)));

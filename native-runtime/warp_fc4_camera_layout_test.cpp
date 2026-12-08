@@ -927,6 +927,24 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
         if(!checkCamera("_CameraPosition_DistanceScale",true)||!checkCamera("_ViewportSize",true)||
            !checkCamera("float4(_MotionVectorOffsets,0,1)",false)||!checkCamera("tail",false)||
            !checkCamera("_CameraPosition_DistanceScale+float4(_MotionVectorOffsets,0,1)",false))return 607;
+        // Corpus-driven invariant ancillary fields: check every exact
+        // vector shape and reject a displaced, resized or renamed field.
+        for(const auto& field:invariantMaterialFields){
+            const auto test=[&](unsigned offset,unsigned words,const char* name,bool expected){
+                ComPtr<ID3DBlob> blob;bool cameraB0=false;
+                const std::string vectorType="float"+std::to_string(words);
+                const std::string expr=words==3?"float4("+std::string(name)+",1)":std::string(name);
+                const std::string tail=offset==912?(words==3?"float tail:packoffset(c57.w);":""):"float4 tail:packoffset(c57);";
+                const std::string code="cbuffer CViewportShaderParameterProvider:register(b0){"+vectorType+" "+name+
+                    ":packoffset(c"+std::to_string(offset/16)+");"+tail+"};float4 main():SV_Target{return "+expr+";}";
+                return SUCCEEDED(compilePixel(code,blob))&&
+                    reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&cameraB0)==expected&&cameraB0==expected;
+            };
+            if(!test(field.offset,field.words,field.name,true)||
+               !test(field.offset==0?16:field.offset-16,field.words,field.name,false)||
+               !test(field.offset,field.words==3?4:3,field.name,false)||
+               !test(field.offset,field.words,"unknownField",false))return 633;
+        }
         // The jitter patch changes neither view nor inverse view. Require
         // the exact name, matrix packing and offset; do not admit a VP.
         auto checkMatrix=[&](const std::string& declaration,bool expected){
@@ -941,7 +959,9 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
            !checkMatrix("column_major float4x4 _ViewMatrix:packoffset(c35);\n#define MATRIX _ViewMatrix\n",true)||
            !checkMatrix("row_major float4x4 _ViewMatrix:packoffset(c35);\n#define MATRIX _ViewMatrix\n",false)||
            !checkMatrix("column_major float4x4 _ViewMatrix:packoffset(c36);\n#define MATRIX _ViewMatrix\n",false)||
-           !checkMatrix("column_major float4x4 _ViewProjectionMatrix:packoffset(c40);\n#define MATRIX _ViewProjectionMatrix\n",false))return 608;
+           !checkMatrix("column_major float4x4 _ViewProjectionMatrix:packoffset(c40);\n#define MATRIX _ViewProjectionMatrix\n",false)||
+           !checkMatrix("column_major float4x4 _InvProjectionMatrix:packoffset(c22);\n#define MATRIX _InvProjectionMatrix\n",false)||
+           !checkMatrix("column_major float4x4 _ViewRotProjectionMatrix:packoffset(c44);\n#define MATRIX _ViewRotProjectionMatrix\n",false))return 608;
         const std::string screenPrefix="cbuffer CViewportShaderParameterProvider:register(b0){float2 _MotionVectorOffsets:packoffset(c53);float4 tail:packoffset(c57);};";
         auto screenProof=[&](const std::string& expr,bool expected){
             ComPtr<ID3DBlob> blob;bool camera=false,compensation=false;
