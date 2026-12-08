@@ -14,6 +14,20 @@ bool sameObject(IUnknown* a,IUnknown* b) noexcept {
     ComPtr<IUnknown> x,y;
     return a&&b&&SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(x.GetAddressOf())))&&SUCCEEDED(b->QueryInterface(IID_PPV_ARGS(y.GetAddressOf())))&&x.Get()==y.Get();
 }
+// Validate a bounded resource set without repeating QueryInterface for
+// every pair. Null entries represent optional resources; a non-null
+// resource whose canonical identity cannot be obtained is not admissible.
+template<size_t N>
+bool distinctResources(ID3D11Texture2D* const (&resources)[N]) noexcept {
+    ComPtr<IUnknown> identities[N];
+    for(size_t i=0;i<N;++i){
+        if(!resources[i])continue;
+        if(FAILED(resources[i]->QueryInterface(IID_PPV_ARGS(identities[i].GetAddressOf())))||!identities[i])return false;
+        for(size_t j=0;j<i;++j)
+            if(identities[i].Get()==identities[j].Get())return false;
+    }
+    return true;
+}
 enum class Role { color,output,depth,motion,exposure,destination,postFxSource };
 bool describe(ID3D11Texture2D* texture,ID3D11Device* device,Role role,TextureInfo& out) noexcept {
     if(!texture||!describeTexture(texture,out))return false;
@@ -659,7 +673,7 @@ Reply D3DFrameExecutor::stageHandoff(FrameSession& session,const D3DFrame& f,con
        !compatibleModeGeometry(native.desc.Width,native.desc.Height,destination.desc.Width,destination.desc.Height,session.nativeResolutionMode()))
         return reject(Outcome::invalid_resources,"handoff geometry or format");
     ID3D11Texture2D* resources[]{f.color,f.output,f.depth,f.motion,f.autoExposure?nullptr:f.exposure,route.nativeTemporalOutput,route.destination};
-    for(unsigned i=0;i<7;++i)for(unsigned j=i+1;j<7;++j)if(sameObject(resources[i],resources[j]))
+    if(!distinctResources(resources))
         return reject(Outcome::invalid_resources,"handoff resource alias");
     auto r=renderImpl(session,f,nullptr);
     if(r.outcome!=Outcome::rendered)return r;
@@ -844,8 +858,7 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
     // the private copies themselves would not alias the supplied output.
     ID3D11Texture2D* resources[]{scene.Get(),p.originalDepth.Get(),p.originalMotion.Get(),
         inputs_.color.Get(),inputs_.depth.Get(),inputs_.motion.Get(),f.output,f.exposure};
-    for(unsigned i=0;i<8;++i)for(unsigned j=i+1;j<8;++j)
-        if(sameObject(resources[i],resources[j]))return reject(Outcome::invalid_resources,"split snapshot alias");
+    if(!distinctResources(resources))return reject(Outcome::invalid_resources,"split snapshot alias");
     ComPtr<IDXGIResource> outputResource;DXGI_USAGE usage=0;
     if(FAILED(f.output->QueryInterface(IID_PPV_ARGS(outputResource.GetAddressOf())))||
        FAILED(outputResource->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))
@@ -1176,7 +1189,7 @@ Reply D3DFrameExecutor::renderImpl(FrameSession& session,const D3DFrame& f,ID3D1
        !describe(f.depth,device_.Get(),Role::depth,depth)||!describe(f.motion,device_.Get(),Role::motion,motion)||
        (!f.autoExposure&&!describe(f.exposure,device_.Get(),Role::exposure,exposure)))return reject(Outcome::invalid_resources,"D3D11 descriptors");
     ID3D11Texture2D* textures[]{f.color,f.output,f.depth,f.motion,f.autoExposure?nullptr:f.exposure};
-    for(unsigned i=0;i<5;++i)for(unsigned j=i+1;j<5;++j)if(sameObject(textures[i],textures[j]))return reject(Outcome::invalid_resources,"resource alias");
+    if(!distinctResources(textures))return reject(Outcome::invalid_resources,"resource alias");
     if(destination){
         TextureInfo target;
         if(!describe(destination,device_.Get(),Role::destination,target)||

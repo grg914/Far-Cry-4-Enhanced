@@ -1525,6 +1525,12 @@ int main(){
     auto checkState=[&](){D3D11_PRIMITIVE_TOPOLOGY t{};c->IAGetPrimitiveTopology(&t);assert(t==D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);};
     auto invalid=f;invalid.safeBoundary=false;assert(exec.render(session,invalid).outcome==Outcome::missing_evidence);
     invalid=f;invalid.motion=color.Get();assert(exec.render(session,invalid).outcome==Outcome::invalid_resources);
+    // Both color and output roles accept the output's FP16 descriptor,
+    // so this must fail the canonical identity set, not format validation.
+    invalid=f;invalid.color=f.output;
+    const auto duplicateColor=exec.render(session,invalid);
+    assert(duplicateColor.outcome==Outcome::invalid_resources&&
+        std::strcmp(duplicateColor.stage,"resource alias")==0);
     assert(evaluated==0&&tagged==0);checkState();
     auto destination=texture(d.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,96,54);
     auto wrongFormat=texture(d.Get(),DXGI_FORMAT_R8G8B8A8_UNORM,96,54);
@@ -1698,6 +1704,10 @@ int main(){
     c->ClearState();c->ClearRenderTargetView(fr2.Get(),black);
     auto alias=r2;alias.nativeTemporalOutput=nt.color.Get();
     assert(exec.stageHandoff(dlaa,f,alias).outcome==Outcome::invalid_resources&&evaluated==12);
+    alias=r2;alias.destination=alias.nativeTemporalOutput;
+    const auto duplicateHandoff=exec.stageHandoff(dlaa,f,alias);
+    assert(duplicateHandoff.outcome==Outcome::invalid_resources&&
+        std::strcmp(duplicateHandoff.stage,"handoff resource alias")==0&&evaluated==12&&!exec.handoffPending());
     assert(exec.stageHandoff(dlaa,f,r2).outcome==Outcome::ready&&evaluated==13);
     checkPixel(d.Get(),c.Get(),final2.Get(),0);
     auto* tr2=fr2.Get();auto* sr2=ns2.Get();c->OMSetRenderTargets(1,&tr2,nullptr);
