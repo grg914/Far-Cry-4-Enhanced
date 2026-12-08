@@ -1218,12 +1218,14 @@ class NativeGeometryFrame {
         return false;
     }
     bool begun_{},rejected_{},sealed_{},unjittered_{},viewport_{},viewportClosed_{},viewportCoverageMiss_{};
+    bool observationOnly_{},observationMiss_{};
     float jitter_[2]{};
 public:
-    void reset() noexcept {depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=interval_=0;width_=height_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=false;jitter_[0]=jitter_[1]=0;}
+    void reset(bool observationOnly=false) noexcept {depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=interval_=0;width_=height_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=observationMiss_=false;observationOnly_=observationOnly;jitter_[0]=jitter_[1]=0;}
     void reject() noexcept {rejected_=true;}
     bool begin(const FC4NativeCombinedGeometry& c,UINT64 interval,UINT w,UINT h) noexcept {
         if(rejected_||sealed_)return false;
+        if(observationOnly_&&(c.viewportTrial||c.unjitteredEvaluationOnly||c.privateSrComposition)){reject();return false;}
         if(begun_){
             // A repeated begin may reuse the cached jitter only for the
             // exact logical frame and native extent already accepted.
@@ -1275,15 +1277,20 @@ public:
         if(!nativePreflight||!inputsIsolated||!canViewportLate(view))return false;
         viewportCoverageMiss_=true;return true;
     }
-    bool coverageMiss()const noexcept{return viewportCoverageMiss_;}
+    bool coverageMiss()const noexcept{return viewportCoverageMiss_||observationMiss_;}
     // A native camera witness seals an unshifted snapshot, not full-scene raster coverage.
-    bool coverageReady()const noexcept{return ready()&&!unjittered_&&!viewportCoverageMiss_;}
+    bool coverageReady()const noexcept{return ready()&&!unjittered_&&!coverageMiss();}
     void uncovered(ID3D11DepthStencilView* view) noexcept {
         if(rejected_)return;
         Microsoft::WRL::ComPtr<ID3D11Resource> r;
         if(view)view->GetResource(r.GetAddressOf());
         Microsoft::WRL::ComPtr<IUnknown> id;
-        if(!r||FAILED(r.As(&id))||!id||id.Get()==depth_.Get()){reject();return;}
+        if(!r||FAILED(r.As(&id))||!id){reject();return;}
+        // Only selected-depth, nonpublishing Stage A invokes this path.
+        // A refusal remains sticky for coverage but must not prevent
+        // subsequent validate-only callbacks on the same allocation.
+        if(observationOnly_){observationMiss_=true;return;}
+        if(id.Get()==depth_.Get()){reject();return;}
         if(missed(id.Get()))return;
         for(auto& entry:uncovered_)if(!entry){entry=id;return;}
         reject();
@@ -1363,6 +1370,10 @@ public:
         return seal(c,interval,resource.Get());
     }
     bool seal(const FC4NativeCombinedGeometry& c,UINT64 interval,ID3D11Resource* r) noexcept {
+        // Never call the host seal on an incompletely observed frame.
+        // Keep inspecting the remaining native draws without claiming
+        // that they belong to a sealed/publishable interval.
+        if(observationOnly_&&observationMiss_)return false;
         Microsoft::WRL::ComPtr<IUnknown> identity;
         const auto count=unjittered_?nativeWitnesses_:submitted_;
         if(rejected_||!begun_||sealed_||interval_!=interval||unjittered_!=(c.unjitteredEvaluationOnly==TRUE)||viewport_!=(c.viewportTrial==TRUE)||!count||!r||FAILED(r->QueryInterface(IID_PPV_ARGS(identity.GetAddressOf())))||

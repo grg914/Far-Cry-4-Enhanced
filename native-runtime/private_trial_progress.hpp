@@ -18,7 +18,7 @@ class PrivatePreflightRefusals {
         HRESULT hr{};
         UINT64 count{};
     };
-    std::array<Entry,32> entries_{};
+    std::array<Entry,256> entries_{};
     UINT used_{};
     UINT64 total_{},overflow_{};
     HANDLE file_=INVALID_HANDLE_VALUE;

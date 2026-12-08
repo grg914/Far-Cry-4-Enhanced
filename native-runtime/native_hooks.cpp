@@ -1866,11 +1866,23 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 }
             }
         }
+        if(privateCoverageOnly){
+            const auto identity=blitVertices.lookup(vs.Get());
+            ComPtr<ID3D11PixelShader> rejectedPixel;c->PSGetShader(rejectedPixel.GetAddressOf(),nullptr,nullptr);
+            const auto rejectedPs=pixelDigest(rejectedPixel.Get());
+            privatePreflightRefusals.hit(identity.sha.data(),rejectedPs.data(),0,false,false,0,0,S_FALSE,3);
+        }
         geometryFrame.uncovered(depth.Get());return false;
     }
     trialHit(TS::camera_candidate);
     const bool late=combinedGeometry&&publicationActivationSink&&geometryFrame.ready();
+    bool callbackRefusalRecorded=false;
     auto miss=[&]() noexcept {
+        if(privateCoverageOnly&&!callbackRefusalRecorded){
+            ComPtr<ID3D11PixelShader> rejectedPixel;c->PSGetShader(rejectedPixel.GetAddressOf(),nullptr,nullptr);
+            const auto rejectedPs=pixelDigest(rejectedPixel.Get());
+            privatePreflightRefusals.hit(vertexSha,rejectedPs.data(),vertexClass,false,false,0,0,S_FALSE,4);
+        }
         // Proven nonwriters were handled on the original state before
         // shader selection. A remaining failure must not be reclassified
         // using state potentially observed after a callback.
@@ -1970,7 +1982,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
        !fc4native::watchProjectionUpload(nativeUploadMirror,pb.Get())){
         trialHit(TS::binding_rejected);trialHit(TS::bind_pixel);return miss();
     }
-    if(combinedGeometry&&!late&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return false;}
+    if(combinedGeometry&&!late&&!geometryFrame.begin(combinedCallbacks,geometryInterval,geometryWidth,geometryHeight)){trialHit(TS::begin_rejected);return miss();}
     D3D11_BUFFER_DESC bd{};vb->GetDesc(&bd);
     // Only the private combined CPU mirror can attest a fresh full
     // DEFAULT upload. Preserve the dynamic-only public callback contract.
@@ -1995,6 +2007,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         const auto forbiddenSubmit=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbiddenSubmit,&called);
         const auto rejectedCallback=[&](unsigned stage) noexcept {
+            callbackRefusalRecorded=true;
             privatePreflightRefusals.hit(vertexSha,psSha.data(),vertexClass,depthOnly,material,materialReason,
                 static_cast<unsigned>(materialRefusal),hr,stage);
         };
@@ -2254,7 +2267,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         OutputDebugStringA("fc4_ngx_trial_suspended_device_lost");
     }
     if(!ignoreBoundary&&geometryActive.load()&&captureThread()){
-        geometryFrame.reset();sceneWriters.reset();
+        geometryFrame.reset(privateCoverageOnly);sceneWriters.reset();
         FC4TargetInfo extent{};
         geometryReady=false;
         if(eligible&&hr==S_OK&&!contextConflict.load()&&!geometryFault&&
@@ -3110,7 +3123,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(privateCoverageOnly)privateTrialTrace.event(L".ngx-trial.log",29,"native_projection_coverage_only");
     geometryWidth=sr?geometry->renderWidth:extent.width;geometryHeight=sr?geometry->renderHeight:extent.height;
     geometryOutputWidth=extent.width;geometryOutputHeight=extent.height;geometryInterval=1;
-    geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();geometryReady=geometryFault=false;combinedGeometry=true;geometryActive=true;
+    geometryFrame.reset(privateCoverageOnly);mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();geometryReady=geometryFault=false;combinedGeometry=true;geometryActive=true;
     return S_OK;
 }
 extern "C" HRESULT WINAPI FC4ReadNativeSceneWriter(ID3D11DeviceContext* c,FC4NativeSceneWriter* out) noexcept {

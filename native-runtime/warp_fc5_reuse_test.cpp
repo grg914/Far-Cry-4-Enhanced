@@ -190,6 +190,27 @@ int main(){
     frame.opaqueDepthWrite(nullptr);frame.opaqueDepthWrite(aux.Get());CHECK(frame.ready());
     frame.opaqueDepthWrite(mainDepth.Get());CHECK(frame.rejected()&&!frame.ready());
     frame.reset();CHECK(!frame.rejected()&&!frame.ready());
+    // Observer misses before and after a valid draw remain sticky, but
+    // must not suppress later preflight or permit a seal. Hard faults
+    // still stop observation, and reset restores the functional policy.
+    frame.reset(true);
+    frame.uncovered(mainView.Get());
+    CHECK(frame.coverageMiss()&&!frame.rejected()&&frame.canAttempt(mainView.Get()));
+    CHECK(frame.begin(policy,4,64,64)&&frame.admit(mainView.Get()));
+    frame.submitted(true,true);
+    CHECK(!frame.seal(policy,4,mainDepth.Get())&&!frame.rejected()&&!frame.coverageReady());
+    CHECK(frame.canAttempt(mainView.Get())&&frame.admit(mainView.Get()));
+    frame.submitted(true,true);frame.uncovered(mainView.Get());
+    CHECK(frame.coverageMiss()&&!frame.rejected()&&frame.canAttempt(mainView.Get()));
+    frame.reject();CHECK(frame.rejected()&&!frame.canAttempt(mainView.Get()));
+    frame.reset(true);
+    CHECK(!frame.coverageMiss()&&frame.begin(policy,5,64,64)&&frame.admit(mainView.Get()));
+    frame.submitted(true,true);
+    CHECK(frame.seal(policy,5,mainDepth.Get())&&frame.coverageReady());
+    frame.uncovered(mainView.Get());CHECK(frame.coverageMiss()&&!frame.coverageReady());
+    frame.reset();
+    CHECK(frame.begin(policy,6,64,64)&&frame.admit(mainView.Get()));
+    frame.submitted(true,true);frame.uncovered(mainView.Get());CHECK(frame.rejected());
     fc4native::MotionUpload128 motionMirror;
     D3D11_BUFFER_DESC md{};md.ByteWidth=128;md.Usage=D3D11_USAGE_DEFAULT;md.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     ComPtr<ID3D11Buffer> matrix;CHECK(SUCCEEDED(device->CreateBuffer(&md,nullptr,&matrix)));

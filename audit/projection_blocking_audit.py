@@ -23,7 +23,8 @@ TARGETS = {
 
 def report_targets(record):
     """Read only bounded exact identities from an actual trial report.
-    Refusal counts are sampled first-blocker observations, not all draws.
+    Refusal counts are sampled observations; old trials stopped at the first blocker.
+    Stages 3/4 describe vertex and other pre-callback classification misses.
     """
     if not isinstance(record, dict) or record.get("schema") != 1 or record.get("mode") not in ("coverage_only", "projection"):
         raise ValueError("expected projection trial report")
@@ -33,7 +34,7 @@ def report_targets(record):
         raise ValueError("invalid trial identity")
     rows = logs.get("trial.ngx-refusals.log")
     markers = logs.get("trial.ngx-trial.log")
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 33 or not isinstance(markers, list) or len(markers) > 32:
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 257 or not isinstance(markers, list) or len(markers) > 32:
         raise ValueError("missing or oversized refusal trace")
     header = re.fullmatch(r"present=(\d{1,20}) total=(\d{1,20}) overflow=(\d{1,20})", rows[0]) if isinstance(rows[0],str) else None
     if not header:
@@ -41,7 +42,7 @@ def report_targets(record):
     present,total,overflow=map(int,header.groups())
     if max(present,total,overflow)>2**64-1 or overflow>total:
         raise ValueError("invalid refusal totals")
-    pattern = re.compile(r"vs=([0-9a-f]{64}) ps=([0-9a-f]{64}|) class=(\d{1,3}) depthOnly=([01]) material=([01]) materialReason=(\d{1,2}) materialRefusal=([A-Za-z]+) hr=(0x[0-9a-fA-F]{8}) stage=([012]) count=(\d{1,20})")
+    pattern = re.compile(r"vs=([0-9a-f]{64}|) ps=([0-9a-f]{64}|) class=(\d{1,3}) depthOnly=([01]) material=([01]) materialReason=(\d{1,2}) materialRefusal=([A-Za-z]+) hr=(0x[0-9a-fA-F]{8}) stage=([01234]) count=(\d{1,20})")
     targets,counts = {},{}
     seen=set()
     observed=0
@@ -73,7 +74,7 @@ def report_targets(record):
         match=re.fullmatch(r"rejected_vs_reason_\d+_sha_([0-9a-f]{64}) pid=\d+ tid=\d+ value=0x[0-9a-fA-F]{8}",marker)
         if match:
             add(match.group(1),"vertex",0)
-    if not targets or len(targets)>72:
+    if not targets or len(targets)>520:
         raise ValueError("invalid target count")
     return source,targets,{"present":present,"total":total,"overflow":overflow,"sampled_refusal_counts_by_shader":counts}
 

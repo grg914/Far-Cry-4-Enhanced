@@ -16,6 +16,10 @@ class ProjectionBlockingAuditTests(unittest.TestCase):
         self.assertEqual(source,"d"*40)
         self.assertEqual({k:v[1] for k,v in targets.items()},{vs:"vertex",ps:"pixel",unknown:"vertex"})
         self.assertEqual(evidence["sampled_refusal_counts_by_shader"],{vs:7,ps:7,unknown:0})
+        early=f"vs={unknown} ps={ps} class=0 depthOnly=0 material=0 materialReason=0 materialRefusal=none hr=0x00000001 stage=3 count=5"
+        record["logs"]["trial.ngx-refusals.log"]=["present=60 total=14 overflow=2",line,early]
+        _,_,evidence=audit.report_targets(record)
+        self.assertEqual(evidence["sampled_refusal_counts_by_shader"],{vs:7,ps:12,unknown:5})
         record["logs"]["trial.ngx-refusals.log"].append(line)
         with self.assertRaises(ValueError):audit.report_targets(record)
 
