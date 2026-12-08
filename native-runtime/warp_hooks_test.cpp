@@ -2,6 +2,7 @@
 #include "native_draw_submission.hpp"
 #include "native_geometry_frame.hpp"
 #include "scoped_viewport_jitter.hpp"
+#include "single_viewport.hpp"
 #include "pass_trace.hpp"
 #include <d3dcompiler.h>
 #include <memory>
@@ -1077,6 +1078,20 @@ int main(){
         if(actualCount!=2||std::memcmp(actual,layout,sizeof(layout)))return 361;
     }
     ctx->ClearState();
+    // A bounded single read must not confuse zero/multiple viewports with one.
+    {
+        D3D11_VIEWPORT expected{0,0,128,72,0,1},actual{1,2,3,4,0,1};
+        if(fc4native::singleViewport(nullptr,actual)||fc4native::singleViewport(ctx.Get(),actual)||actual.Width!=3)return 960;
+        ctx->RSSetViewports(1,&expected);
+        if(!fc4native::singleViewport(ctx.Get(),actual)||std::memcmp(&expected,&actual,sizeof(expected)))return 961;
+        D3D11_VIEWPORT multiple[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+        for(auto& v:multiple)v=expected;
+        ctx->RSSetViewports(2,multiple);
+        if(fc4native::singleViewport(ctx.Get(),actual)||actual.Width!=128)return 962;
+        ctx->RSSetViewports(static_cast<UINT>(std::size(multiple)),multiple);
+        if(fc4native::singleViewport(ctx.Get(),actual)||actual.Width!=128)return 963;
+        ctx->ClearState();
+    }
     if(!FC4Start(device.Get(),ctx.Get(),report))return 2;
     if(FC4SetNativeGeometryRoute(nullptr,&cb)!=E_INVALIDARG)return 21;
     ComPtr<ID3DBlob> code;ComPtr<ID3D11PixelShader> ps;

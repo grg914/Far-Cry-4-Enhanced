@@ -2,6 +2,7 @@
 #include "render_geometry.hpp"
 #ifdef _WIN32
 #include "../native-runtime/full_scissor.hpp"
+#include "../native-runtime/single_viewport.hpp"
 #endif
 #ifdef _WIN32
 #include <d3dcompiler.h>
@@ -746,10 +747,9 @@ Reply D3DFrameExecutor::publishHandoff(FrameSession& session,uint32_t index,bool
        tv.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||tv.Texture2D.MipSlice)
         return reject(Outcome::invalid_resources,"handoff consumer target");
     D3D11_TEXTURE2D_DESC d{};p.destination->GetDesc(&d);
-    UINT count=0;context_->RSGetViewports(&count,nullptr);
-    if(count!=1)return reject(Outcome::invalid_resources,"handoff viewport count");
-    D3D11_VIEWPORT viewport{};context_->RSGetViewports(&count,&viewport);
-    if(count!=1||viewport.TopLeftX!=0||viewport.TopLeftY!=0||viewport.Width!=float(d.Width)||viewport.Height!=float(d.Height)||
+    D3D11_VIEWPORT viewport{};
+    if(!fc4native::singleViewport(context_.Get(),viewport))return reject(Outcome::invalid_resources,"handoff viewport count");
+    if(viewport.TopLeftX!=0||viewport.TopLeftY!=0||viewport.Width!=float(d.Width)||viewport.Height!=float(d.Height)||
        viewport.MinDepth!=0||viewport.MaxDepth!=1)
         return reject(Outcome::invalid_resources,"handoff viewport");
     if(FAILED(device_->GetDeviceRemovedReason())||!save())return reject(Outcome::api_failure,"handoff state");

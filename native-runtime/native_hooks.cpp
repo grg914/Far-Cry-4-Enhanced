@@ -12,6 +12,7 @@
 #include "temporal_registry.hpp"
 #include "reflection.hpp"
 #include "sampled_view.hpp"
+#include "single_viewport.hpp"
 #include "hdr_dxgi.hpp"
 #include "constant_capture.hpp"
 #include "camera_capture.hpp"
@@ -677,8 +678,7 @@ void observeActivePixel(ID3D11DeviceContext* c,UINT count,UINT instances) noexce
     if(surfaceProbe.wantsGeometry())surfaceProbe.observeGeometry(c,std::string_view(row->sha256,64),commandOrdinal);
     if(row->fullscreenOrdinal||count>6||instances!=1)return;
     // A small draw and full viewport are merely a possible postprocess pass.
-    UINT n=0;c->RSGetViewports(&n,nullptr);if(n!=1)return;
-    D3D11_VIEWPORT vp{};c->RSGetViewports(&n,&vp);
+    D3D11_VIEWPORT vp{};if(!fc4native::singleViewport(c,vp))return;
     if(vp.TopLeftX!=0||vp.TopLeftY!=0||vp.MinDepth!=0||vp.MaxDepth!=1)return;
     ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;
     c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
@@ -691,7 +691,12 @@ void observeActivePixel(ID3D11DeviceContext* c,UINT count,UINT instances) noexce
     const auto output=targetInfo(targets[0].Get(),vd.Format);
     if(!output.width||!output.height||vp.Width!=output.width||vp.Height!=output.height)return;
     FC4TargetInfo inputs[8]{};bool found=false;
-    for(unsigned i=0;i<8;++i){inputs[i]=sampledInfo(c,i);found=found||inputs[i].width!=0;}
+    ID3D11ShaderResourceView* rawInputs[8]{};
+    c->PSGetShaderResources(0,8,rawInputs);
+    for(unsigned i=0;i<8;++i){
+        ComPtr<ID3D11ShaderResourceView> view;view.Attach(rawInputs[i]);
+        inputs[i]=fc4native::describeSampledView(view.Get());found=found||inputs[i].width!=0;
+    }
     if(!found)return;
     row->fullscreenOrdinal=commandOrdinal;row->output=output;row->depthBound=depth?TRUE:FALSE;
     std::memcpy(row->inputs,inputs,sizeof(inputs));
@@ -946,10 +951,8 @@ void observeConsumer(ID3D11DeviceContext* c) noexcept {
     auto identity=wholeTextureIdentity(targets[0].Get(),false);
     if(!identity||identity.Get()==pendingOutput.identity.Get()){expire();return;}
     const auto target=targetInfo(targets[0].Get(),td.Format);
-    UINT n=0;c->RSGetViewports(&n,nullptr);
-    if(n!=1){expire();return;}
-    D3D11_VIEWPORT vp{};c->RSGetViewports(&n,&vp);
-    if(n!=1||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=target.width||vp.Height!=target.height||vp.MinDepth!=0||vp.MaxDepth!=1){expire();return;}
+    D3D11_VIEWPORT vp{};
+    if(!fc4native::singleViewport(c,vp)||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=target.width||vp.Height!=target.height||vp.MinDepth!=0||vp.MaxDepth!=1){expire();return;}
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     const auto digest=pixelDigest(ps.Get());
     if(!digest[0]){expire();return;}
@@ -1005,10 +1008,8 @@ void observePixelPrepass(ID3D11DeviceContext* c) noexcept {
     p.output=wholeTextureIdentity(views[0].Get());
     if(!p.output||p.output.Get()==p.depth.Get()||p.output.Get()==motion.Get())return;
     const auto info=targetInfo(views[0].Get(),d.Format);
-    UINT count=0;c->RSGetViewports(&count,nullptr);
-    if(count!=1)return;
-    D3D11_VIEWPORT vp{};c->RSGetViewports(&count,&vp);
-    if(count!=1||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=info.width||vp.Height!=info.height||vp.MinDepth!=0||vp.MaxDepth!=1)return;
+    D3D11_VIEWPORT vp{};
+    if(!fc4native::singleViewport(c,vp)||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=info.width||vp.Height!=info.height||vp.MinDepth!=0||vp.MaxDepth!=1)return;
     p.depthInfo=sampledInfo(c,prepassBound.depth);p.motionInfo=sampledInfo(c,prepassBound.motion);p.outputInfo=info;
     p.digest=prepassBound.digest;p.ordinal=commandOrdinal;
     for(auto& prior:pixelProducers)if(prior.output.Get()==p.output.Get()){prior=std::move(p);return;}
@@ -1202,16 +1203,16 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
     std::array<ComPtr<ID3D11RenderTargetView>,D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> rtvs;
     for(unsigned i=0;i<rtvs.size();++i){rtvs[i].Attach(rawRtv[i]);if(rtvs[i])++o.renderTargetCount;}
     auto& rtv=rtvs[0];
-    if(rtv){D3D11_RENDER_TARGET_VIEW_DESC d{};rtv->GetDesc(&d);
-        if((d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0)||d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)o.output=targetInfo(rtv.Get(),static_cast<UINT>(d.Format));}
+    D3D11_RENDER_TARGET_VIEW_DESC outputView{};
+    if(rtv){rtv->GetDesc(&outputView);
+        if((outputView.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&outputView.Texture2D.MipSlice==0)||outputView.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2DMS)o.output=targetInfo(rtv.Get(),static_cast<UINT>(outputView.Format));}
     if(dsv){D3D11_DEPTH_STENCIL_VIEW_DESC d{};dsv->GetDesc(&d);
         if((d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0)||d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DMS)o.depth=targetInfo(dsv.Get(),static_cast<UINT>(d.Format));}
     // A pending producer is replaced only by another eligible accepted draw.
     if(nonempty&&o.renderTargetCount==1&&rtv&&o.output.samples==1&&o.viewportValid&&
        o.viewport[0]==0&&o.viewport[1]==0&&o.viewport[2]==o.output.width&&o.viewport[3]==o.output.height&&
        o.viewport[4]==0&&o.viewport[5]==1){
-        D3D11_RENDER_TARGET_VIEW_DESC d{};rtv->GetDesc(&d);
-        if(d.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&d.Texture2D.MipSlice==0){
+        if(outputView.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&outputView.Texture2D.MipSlice==0){
             auto identity=wholeTextureIdentity(rtv.Get());
             if(identity){pendingOutput.identity=std::move(identity);pendingOutput.ordinal=commandOrdinal;
                 pendingOutput.target=o.output;pendingOutput.remaining=64;}
