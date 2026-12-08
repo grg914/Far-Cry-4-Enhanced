@@ -455,52 +455,58 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
 
 CAMPAIGNS = ("main_campaign", "valley_of_the_yetis")
 
+def strict_progress_rows(lines, keys):
+    """Qualification-only parser of a bounded cumulative progress ring.
+    Physical slot order is irrelevant; missing windows never bridge.
+    Unlike the diagnostic summary, malformed/duplicate/reset records
+    invalidate qualification rather than being silently skipped.
+    """
+    if not isinstance(lines,list) or not 1<=len(lines)<=64:
+        return None
+    rows={}
+    for line in lines:
+        if not isinstance(line,str) or len(line)>3072 or not re.fullmatch(r"sample=\d+(?: [a-z_]+=\d+)+",line):
+            return None
+        pairs=[x.split("=",1) for x in line.split()]
+        if any(len(v)>20 for _,v in pairs):
+            return None
+        row={k:int(v) for k,v in pairs}
+        if len(row)!=len(pairs) or any(v>2**64-1 for v in row.values()) or any(k not in row for k in keys):
+            return None
+        if row["sample"] in rows:
+            return None
+        rows[row["sample"]]=row
+    ordered=[rows[k] for k in sorted(rows)]
+    for previous,current in zip(ordered,ordered[1:]):
+        if current["present"]<=previous["present"] or any(current[k]<previous[k] for k in keys):
+            return None
+    return ordered
+
+
 def sustained_viewport_publication(record, required_windows=1):
-    """Require contiguous complete sampled 60-Present windows.
+    """Require the latest contiguous complete sampled 60-Present windows.
     This is a conservative launch gate, not visual/model/release attestation.
     """
-    logs = record.get("logs")
-    if not isinstance(logs, dict):
+    logs=record.get("logs")
+    if not isinstance(logs,dict) or type(required_windows) is not int or not 1<=required_windows<=55:
         return False
-    lines = logs.get("trial.ngx-progress.log")
-    if not isinstance(lines, list):
+    keys=("sample","present","present_join","compose_ok","jitter_ok",
+          "geometry_rejected","history_discard")
+    rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys)
+    if rows is None:
         return False
-    keys = ("sample", "present", "present_join", "compose_ok", "jitter_ok",
-            "geometry_rejected", "history_discard")
-    # The retained fixed-size ring is in physical slot order after
-    # wrap, not chronological order. Never bridge a missing sample.
-    if type(required_windows) is not int or not 1 <= required_windows <= 55 or len(lines)>64:
-        return False
-    samples = {}
-    for line in lines:
-        if not isinstance(line, str) or len(line)>3072 or not re.fullmatch(r"sample=\d+(?: [a-z_]+=\d+)+", line):
-            continue
-        fields = [part.split("=", 1) for part in line.split()]
-        if any(len(value)>20 for _,value in fields):
-            continue
-        values = {key: int(value) for key, value in fields}
-        if len(values) != len(fields) or any(key not in values for key in keys) or any(value>2**64-1 for value in values.values()):
-            continue
-        if values["sample"] in samples:
-            return False
-        samples[values["sample"]] = values
-    previous = None
-    streak = 0
-    for index in sorted(samples):
-        values = samples[index]
-        if previous is not None:
-            delta = {key: values[key] - previous[key] for key in keys}
-            if (delta["sample"] == 1 and delta["present"] == 60 and
-                delta["present_join"] == 60 and delta["compose_ok"] == 60 and
-                delta["jitter_ok"] >= 60 and delta["geometry_rejected"] == 0 and
-                delta["history_discard"] == 0):
-                streak += 1
-                if streak >= required_windows:
-                    return True
-            else:
-                streak = 0
-        previous = values
-    return False
+    streak=0
+    for previous,values in zip(rows,rows[1:]):
+        delta={key:values[key]-previous[key] for key in keys}
+        if (delta["sample"]==1 and delta["present"]==60 and
+            delta["present_join"]==60 and delta["compose_ok"]==60 and
+            delta["jitter_ok"]>=60 and delta["geometry_rejected"]==0 and
+            delta["history_discard"]==0):
+            streak+=1
+        else:
+            streak=0
+    return streak>=required_windows
+
 
 def sustained_jitter_only(record):
     # Completion marker is emitted only by the 600+600 runtime gate.
@@ -515,11 +521,13 @@ def sustained_jitter_only(record):
         return False
     if any(isinstance(x,str) and x.startswith("native_jitter_only_aborted ") for x in markers):
         return False
-    progress=summarize_trial_progress(logs.get("trial.ngx-progress.log"))
-    t=progress.get("totals",{})
-    return (t.get("jitter_only_native_frames")==600 and t.get("jitter_only_shifted_frames")==600 and
-            t.get("jitter_only_failed")==0 and t.get("jitter_ok",0)>=600 and
-            all(t.get(k)==0 for k in ("jitter_rejected","depth_route","motion_captured","copy_joined","compose_attempt","compose_ok","present_join")))
+    zero=("jitter_only_failed","jitter_rejected","depth_route","motion_captured","copy_joined","compose_attempt","compose_ok","present_join")
+    keys=("sample","present","jitter_only_native_frames","jitter_only_shifted_frames","jitter_ok")+zero
+    rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys)
+    if rows is None or any(any(row[k] for k in zero) for row in rows):
+        return False
+    t=rows[-1]
+    return (t["jitter_only_native_frames"]==600 and t["jitter_only_shifted_frames"]==600 and t["jitter_ok"]>=600)
 
 def sustained_coverage_preflight(record):
     """600 contiguous selected ordinary Presents, all with observed scene
@@ -537,23 +545,15 @@ def sustained_coverage_preflight(record):
         return False
     keys=("sample","present","coverage_scene_present","coverage_sealed_present","jitter_ok",
           "jitter_rejected","depth_route","motion_captured","compose_attempt","compose_ok","present_join")
-    rows={}
-    for line in lines:
-        if not isinstance(line,str) or len(line)>3072 or not re.fullmatch(r"sample=\d+(?: [a-z_]+=\d+)+",line):
-            continue
-        pairs=[x.split("=",1) for x in line.split()]
-        if any(len(v)>20 for _,v in pairs):
-            return False
-        v={k:int(n) for k,n in pairs}
-        if len(v)!=len(pairs) or any(k not in v or v[k]>2**64-1 for k in keys) or v["sample"] in rows:
-            return False
-        if any(v[k] for k in keys[4:]) or v["coverage_sealed_present"]>v["coverage_scene_present"] or v["coverage_scene_present"]>v["present"]:
-            return False
-        rows[v["sample"]]=v
+    rows=strict_progress_rows(lines,keys)
+    if rows is None or any(any(v[k] for k in keys[4:]) or
+        v["coverage_sealed_present"]>v["coverage_scene_present"] or
+        v["coverage_scene_present"]>v["present"] for v in rows):
+        return False
     window=[]
     prev=None
     passed=False
-    for v in (rows[k] for k in sorted(rows)):
+    for v in rows:
         if prev is not None:
             d={k:v[k]-prev[k] for k in keys}
             if d["sample"]==1 and d["present"]==60 and d["coverage_scene_present"]==60 and 0<=d["coverage_sealed_present"]<=60:

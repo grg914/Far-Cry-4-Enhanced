@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import sys
 
-from private_ngx_trial import summarize_trial_progress, sustained_coverage_preflight
+from private_ngx_trial import strict_progress_rows, sustained_coverage_preflight
 from projection_blocking_audit import report_targets
 
 SCENES = ("base_day", "base_night_weather", "base_interiors", "base_vehicles",
@@ -96,10 +96,13 @@ def aggregate(sessions, corpus=None):
         markers=logs.get("trial.ngx-trial.log",[])
         if not any(isinstance(x,str) and re.fullmatch(r"native_projection_coverage_only pid=\d+ tid=\d+ value=0x00000000",x) for x in markers):
             raise ValueError("missing native-only runtime witness")
-        summary=summarize_trial_progress(logs.get("trial.ngx-progress.log"))
-        t=summary.get("totals",{})
-        if any(t.get(k)!=0 for k in NO_MUTATION):
+        keys=("sample","present","coverage_scene_present","coverage_sealed_present")+NO_MUTATION
+        progress=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys)
+        if progress is None or any(any(row[k] for k in NO_MUTATION) or
+            not 0<=row["coverage_sealed_present"]<=row["coverage_scene_present"]<=row["present"]
+            for row in progress):
             raise ValueError("missing or inconsistent native-only counters")
+        t=progress[-1]
         present=t.get("present",-1)
         observed=t.get("coverage_scene_present",-1)
         sealed=t.get("coverage_sealed_present",-1)

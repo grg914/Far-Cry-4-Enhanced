@@ -31,6 +31,14 @@ class CampaignTests(unittest.TestCase):
         record["logs"]["trial.ngx-pairs.log"].append(row)
         with self.assertRaises(ValueError):audit.aggregate([("base_water",record,"c"*64)])
 
+    def test_counter_reset_or_malformed_ring_cannot_qualify(self):
+        for bad in ("truncated",fixture()["logs"]["trial.ngx-progress.log"][0],
+                    fixture()["logs"]["trial.ngx-progress.log"][0].replace("sample=20","sample=19").replace("present=700","present=640").replace("jitter_ok=0","jitter_ok=1")):
+            record=fixture()
+            record["logs"]["trial.ngx-progress.log"].append(bad)
+            with self.assertRaises(ValueError):
+                audit.aggregate([("base_water",record,"c"*64)])
+
     def test_mixed_and_duplicate(self):
         for other,digest in ((fixture(commit="e"*40),"b"*64),(fixture(),"a"*64)):
             with self.assertRaises(ValueError):

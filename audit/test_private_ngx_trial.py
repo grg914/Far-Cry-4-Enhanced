@@ -147,6 +147,18 @@ class PrivateTrialTest(unittest.TestCase):
             modified["trial.ngx-progress.log"][1] = modified["trial.ngx-progress.log"][1].replace(old,new)
             self.assertFalse(sustained_viewport_publication({"logs":modified}))
 
+    def test_publication_requires_latest_clean_window_and_valid_ring(self):
+        logs=self.publication_log()
+        rows=logs["trial.ngx-progress.log"]
+        failed="sample=10 present=180 present_join=139 compose_ok=140 jitter_ok=700 geometry_rejected=3 history_discard=1"
+        self.assertFalse(sustained_viewport_publication({"logs":{"trial.ngx-progress.log":rows+[failed]}}))
+        recovered="sample=11 present=240 present_join=199 compose_ok=200 jitter_ok=1000 geometry_rejected=3 history_discard=1"
+        self.assertTrue(sustained_viewport_publication({"logs":{"trial.ngx-progress.log":rows+[failed,recovered]}}))
+        for invalid in ("truncated",rows[-1],rows[-1].replace("sample=9","sample=10"),
+                        failed.replace("geometry_rejected=3","geometry_rejected=0"),
+                        failed.replace("present=180","present=18446744073709551616")):
+            self.assertFalse(sustained_viewport_publication({"logs":{"trial.ngx-progress.log":rows+[invalid]}}))
+
     def test_application_crash_event_classification(self):
         def event(name):
             return ('<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">'
@@ -238,6 +250,8 @@ class PrivateTrialTest(unittest.TestCase):
         for changed in (row.replace("jitter_only_shifted_frames=600","jitter_only_shifted_frames=599"),row.replace("jitter_rejected=0","jitter_rejected=1"),row.replace("compose_attempt=0","compose_attempt=1")):
             rec["logs"]["trial.ngx-progress.log"]=[changed]
             self.assertFalse(sustained_jitter_only(rec))
+        rec["logs"]["trial.ngx-progress.log"]=[row.replace("sample=25","sample=24").replace("present=1260","present=1200").replace("compose_attempt=0","compose_attempt=1"),row]
+        self.assertFalse(sustained_jitter_only(rec))
         self.assertEqual(trial_env("r","d","g","t",jitter_only=True)["FC4_ENHANCED_NGX_JITTER_ONLY"],"1")
         with self.assertRaises(ValueError):trial_env("r","d","g","t",coverage_only=True,jitter_only=True)
 
