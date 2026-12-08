@@ -51,7 +51,8 @@ class PrivateTrialTest(unittest.TestCase):
         (self.payload/'secret-sdk-data.txt').write_text('not included')
         output = collect_trial_report(self.payload,'a'*40,{'removed':list(NAMES),'retained':[]})
         report = json.loads(output.read_text())
-        self.assertEqual(report['logs']['trial.ngx-progress.log'],['sample=2 present=3','sample=8 present=60'])
+        self.assertEqual(report['logs']['trial.ngx-progress.log'],['sample=8 present=60','partial','sample=2 present=3'])
+        self.assertFalse(sustained_viewport_publication(report))
         self.assertIn('trial.ngx-host.log',report['unavailable'])
         self.assertEqual(report['logs']['trial.ngx-eval.log'],['ngx_evaluate_succeeded'])
         self.assertEqual(report['logs']['trial.ngx-material.log'],['m_5_vs_'+'a'*64+'_ps_'+'b'*64])
@@ -100,6 +101,26 @@ class PrivateTrialTest(unittest.TestCase):
         (session/'trial.ngx-progress.log').write_bytes(b'x'*(64*3072+1))
         report=json.loads(collect_trial_report(session,'a'*40,None).read_text())
         self.assertIn('trial.ngx-progress.log',report['unavailable'])
+
+    def test_collected_progress_preserves_failed_qualification(self):
+        rows=self.publication_log()['trial.ngx-progress.log']
+        valid=('\n'.join(reversed(rows))+'\n').encode('ascii')
+        variants=(
+            (valid,True),
+            (valid.replace(b'\n',b'\r\n'),True),
+            (valid+b'partial\n',False),
+            (valid+b'\n',False),
+            (valid[:-1],False),
+            (valid+b'\xff\n',False),
+            (valid+b'sample='+b'9'*5000+b' present=180\n',False),
+        )
+        for index,(data,expected) in enumerate(variants):
+            session=self.payload/f'progress-{index}';session.mkdir()
+            (session/'trial.ngx-progress.log').write_bytes(data)
+            report=json.loads(collect_trial_report(session,'a'*40,None).read_text())
+            self.assertIn('trial.ngx-progress.log',report['logs'])
+            self.assertEqual(sustained_viewport_publication(report),expected)
+            self.assertEqual(report['progress_summary']['present'],120)
 
     def test_progress_summary_is_observational(self):
         first="sample=8 present=60 preflight_ok=100 jitter_ok=0 material_reflect=7 material_link=3 bind_pixel=2"

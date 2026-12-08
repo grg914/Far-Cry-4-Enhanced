@@ -350,10 +350,19 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                 data = f.read(limit+1)
             if len(data) > limit:
                 raise ValueError("oversize log")
-            lines = [line.rstrip() for line in data.decode('ascii',errors='replace').splitlines() if line.strip()]
             if name == 'trial.ngx-progress.log':
-                lines = [line for line in lines if re.fullmatch(r'sample=\d+(?: [a-z_]+=\d+)+',line)]
-                lines.sort(key=lambda line:int(line.split(' ',1)[0].split('=')[1]))
+                # Keep physical ring order and every record, including
+                # malformed/blank records. Qualification sorts only after
+                # strict validation. Do not turn a torn final record into
+                # a valid sample by stripping the missing terminator.
+                raw = data.decode('ascii',errors='replace').split('\n')
+                if data.endswith(b'\n'):
+                    raw.pop()
+                else:
+                    raw.append('') # invalid framing, including empty file
+                lines = [line.removesuffix('\r').rstrip(' ') for line in raw]
+            else:
+                lines = [line.rstrip() for line in data.decode('ascii',errors='replace').splitlines() if line.strip()]
             logs[name] = lines
         except (OSError,ValueError):
             unavailable.append(name)
