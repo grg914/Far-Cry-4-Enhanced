@@ -34,7 +34,7 @@ private:
     DWORD owner_{};
     UINT width_{},height_{},bytes_{};
     UINT64 epoch_{},explicitHighWater_{};
-    bool ready_{};
+    bool ready_{},submitting_{}; // render-owner only, synchronous substitution scope
     sl::float2 jitter_{};
     DuniaProjectionWitness witness_;
     DuniaRasterJitterCache projectionMath_;

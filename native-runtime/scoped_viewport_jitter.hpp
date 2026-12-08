@@ -42,6 +42,10 @@ inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilVi
     ID3D11GeometryShader* verifiedGeometryZero=nullptr,
     ID3D11DomainShader* verifiedDomainZero=nullptr) noexcept {
     using Microsoft::WRL::ComPtr;
+    // A zero offset still constitutes a scoped substitution; reject nested
+    // viewport invocations before inspecting or altering the outer state.
+    static thread_local bool submitting=false;
+    if(submitting)return E_UNEXPECTED;
     if(!c||!expectedDepth||!sceneVerified||!submit||!width||!height||
        width>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||height>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||
        !std::isfinite(x)||!std::isfinite(y)||std::abs(x)>.5f||std::abs(y)>.5f||
@@ -109,6 +113,7 @@ inline HRESULT scopedViewportJitter(ID3D11DeviceContext* c, ID3D11DepthStencilVi
     if(preflight)return S_OK;
     // The synchronous callback submits exactly one original draw, without
     // changing raster state or reentrancy. Restore every viewport afterwards.
+    struct SubmissionScope {bool& active;explicit SubmissionScope(bool& a) noexcept:active(a){active=true;}~SubmissionScope(){active=false;}} scope{submitting};
     c->RSSetViewports(count,shifted.data());
     submit(user);
     c->RSSetViewports(count,original.data());

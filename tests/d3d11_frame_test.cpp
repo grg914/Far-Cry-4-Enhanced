@@ -219,6 +219,37 @@ float4 ps(float4 p:SV_Position):SV_Target {
     clear();assert(jitter.draw(1,draw,c)==S_OK);pixels(true);
     ComPtr<ID3D11Buffer> a,b;c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
     assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+    // Deliberate reentrant adapter misuse during a synchronous draw:
+    // nested operations must not clear or replace the outer saved binding.
+    struct ReentrantProjection {
+        DuniaJitterDraw* jitter;ID3D11DeviceContext* c;ID3D11Buffer* source;
+        const float* words;UINT bytes;ID3D11VertexShader* vs;ID3D11PixelShader* ps;
+        ID3D11DepthStencilView* depth;UINT w,h;unsigned calls{};
+    } reentry{&jitter,c,cb.Get(),words.data(),sizeof(words),vs.Get(),ps.Get(),dsv.Get(),w,h};
+    const auto reentrantDraw=[](void* p) noexcept {
+        auto& r=*static_cast<ReentrantProjection*>(p);++r.calls;
+        r.jitter->invalidate();
+        const auto forbidden=[](void*) noexcept {assert(false);};
+        assert(r.jitter->draw(1,forbidden,nullptr)==E_UNEXPECTED);
+        assert(r.jitter->prepare(r.source,r.words,r.bytes,r.vs,r.ps,r.depth,r.w,r.h,2,{.25f,0},true)==E_UNEXPECTED);
+        assert(r.jitter->drawFromUpload(r.c,nullptr,r.source,r.vs,r.ps,r.depth,r.w,r.h,{.25f,0},true,forbidden,nullptr)==E_UNEXPECTED);
+        r.c->Draw(3,0);
+    };
+    clear();assert(jitter.draw(1,reentrantDraw,&reentry)==S_OK&&reentry.calls==1);pixels(true);
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+    clear();assert(jitter.draw(1,draw,c)==S_OK);pixels(true);
+    // Zero-offset nested viewport submissions previously passed the layout
+    // checks. The outer viewport and native draw must remain unchanged.
+    struct ReentrantViewport {ID3D11DeviceContext* c;ID3D11DepthStencilView* depth;UINT w,h;unsigned calls{};} rv{c,dsv.Get(),w,h};
+    const auto nestedViewport=[](void* p) noexcept {
+        auto& r=*static_cast<ReentrantViewport*>(p);++r.calls;
+        const auto forbidden=[](void*) noexcept {assert(false);};
+        assert(fc4native::scopedViewportJitter(r.c,r.depth,r.w,r.h,0,0,true,forbidden,nullptr)==E_UNEXPECTED);
+        r.c->Draw(3,0);
+    };
+    clear();assert(fc4native::scopedViewportJitter(c,dsv.Get(),w,h,0,0,true,nestedViewport,&rv)==S_OK&&rv.calls==1);pixels(false);
+    vpCount=3;c->RSGetViewports(&vpCount,restoredVp);assert(vpCount==1&&!std::memcmp(restoredVp,&vp,sizeof(vp)));
     clear();c->Draw(3,0);pixels(false);
     jitter.invalidate();assert(jitter.draw(1,draw,c)==E_INVALIDARG);
     // Oversized geometry intersects all clip planes. Unlike shifting

@@ -22,13 +22,14 @@ HRESULT DuniaJitterDraw::initialize(ID3D11DeviceContext* c,UINT bytes) noexcept 
     context_=c1;owner_=GetCurrentThreadId();bytes_=bytes;return S_OK;
 }
 void DuniaJitterDraw::invalidate() noexcept {
-    if(owner_!=GetCurrentThreadId())return;
+    if(owner_!=GetCurrentThreadId()||submitting_)return;
     ready_=false;pixelScratchEpoch_=0;source_.Reset();vertex_.Reset();pixel_.Reset();depth_.Reset();
 }
 HRESULT DuniaJitterDraw::prepare(ID3D11Buffer* source,const float* words,UINT bytes,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,
     UINT w,UINT h,UINT64 epoch,sl::float2 jitter,bool verified) noexcept {
     if(!context_||owner_!=GetCurrentThreadId()||!ps)return E_INVALIDARG;
+    if(submitting_)return E_UNEXPECTED;
     if(!epoch||epoch<=explicitHighWater_||epoch<=epoch_){invalidate();return E_INVALIDARG;}
     const auto hr=prepareCurrent(source,words,bytes,vs,ps,depth,w,h,epoch,jitter,verified);
     if(hr==S_OK)explicitHighWater_=epoch;
@@ -69,7 +70,9 @@ HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* 
     return drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,validateOnly,nullptr);
 }
 HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly,ID3D11Buffer* equivalentPixelSource,ID3D11GeometryShader* expectedGeometry,ID3D11Buffer* pixelReplacement,bool materialPixel,const DomainProof* domainProof,bool coverageOutputProof,UINT materialSlots,bool materialCameraB0,bool materialCompensatedXY) noexcept {
-    if(!ready_||owner_!=GetCurrentThreadId()||epoch!=epoch_||!submit)return reject("draw_epoch");
+    if(owner_!=GetCurrentThreadId())return E_INVALIDARG;
+    if(submitting_)return E_UNEXPECTED;
+    if(!ready_||epoch!=epoch_||!submit)return reject("draw_epoch");
     auto* c=context_.Get();
     ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
@@ -131,13 +134,17 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
     auto* expectedPixel=equivalentPixelSource?equivalentPixelSource:source_.Get();
     if(vb.Get()!=source_.Get()||vf||vc<bytes_/16||(patchPixel&&(pb.Get()!=expectedPixel||pf||pc<bytes_/16)))return reject("draw_cb_range");
     if(validateOnly)return S_OK;
+    // No nested preparation, draw or invalidation may mutate the active
+    // substitution. The callback remains synchronous and draw-only.
+    struct SubmissionScope {bool& active;explicit SubmissionScope(bool& a) noexcept:active(a){active=true;}~SubmissionScope(){active=false;}} scope{submitting_};
     auto* scratch=scratch_.Get();
     if(domainProof&&!domainProof->finalGeometry)c->DSSetConstantBuffers(0,1,&scratch);
     else if(expectedGeometry)c->GSSetConstantBuffers(0,1,&scratch);
     else c->VSSetConstantBuffers(0,1,&scratch);
     if(patchPixel){auto* pixelScratch=pixelReplacement?pixelReplacement:scratch;c->PSSetConstantBuffers(0,1,&pixelScratch);}
     submit(user);
-    auto* original=source_.Get();
+    // Restore the exact retained pre-draw binding, not mutable cache state.
+    auto* original=vb.Get();
     if(domainProof&&!domainProof->finalGeometry)c->DSSetConstantBuffers1(0,1,&original,&vf,&vc);
     else if(expectedGeometry)c->GSSetConstantBuffers1(0,1,&original,&vf,&vc);
     else c->VSSetConstantBuffers1(0,1,&original,&vf,&vc);
@@ -147,8 +154,10 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
 HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,ID3D11Buffer* source,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,UINT w,UINT h,
     sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly,bool allowEquivalentPixelSource,ID3D11GeometryShader* verifiedGeometry,UINT64 frameInterval,bool materialPixel,const DomainProof* domainProof,bool coverageOutputProof,UINT materialSlots,bool materialCameraB0,bool materialCompensatedXY,bool readOnlyMotionColor,bool captureCameraPair) noexcept {
+    if(!context_||owner_!=GetCurrentThreadId())return E_INVALIDARG;
+    if(submitting_)return E_UNEXPECTED;
     refusal_=nullptr;mismatch_={};cameraPair_.interval=0;
-    if(!context_||owner_!=GetCurrentThreadId()||!c||!read||!source||!vs||!depth||
+    if(!c||!read||!source||!vs||!depth||
        (!ps&&!depthOnlyVerified)||((depthOnlyVerified||verifiedGeometry)&&!viewportZeroVerified)||
        !verified||bytes_!=960||!submit||(materialPixel&&(!allowEquivalentPixelSource||!viewportZeroVerified||depthOnlyVerified)))return reject("upload_contract");
     if(coverageOutputProof&&(!allowEquivalentPixelSource||!depthOnlyVerified||!ps||materialPixel))return reject("upload_coverage");
