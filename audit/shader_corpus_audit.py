@@ -79,10 +79,12 @@ class Analyzer:
             self.process.stdout.close()
 
 
-def scan(root,analyzer,paths=None):
+def scan(root,analyzer,paths=None,progress=None):
     entries,archives,errors={},[],[]
     for fat in discover(root) if paths is None else paths:
         relative=fat.relative_to(root).as_posix()
+        if progress is not None:
+            progress(relative)
         count=hits=0
         identities=set()
         try:
@@ -144,12 +146,68 @@ def compare(previous,current):
             "changed":[{"sha256":k,"before":before[k],"after":after[k]} for k in sorted(before.keys()&after.keys()) if before[k]!=after[k]]}
 
 
+def read_blocker_identities(path):
+    # The previous exact-disassembly report remains private. Import only
+    # its bounded requested digest list, never its assembly or bytecode.
+    with path.open("rb") as f:
+        data=f.read(32*1024*1024+1)
+    if len(data)>32*1024*1024:
+        raise ValueError("blocker report size limit")
+    report=json.loads(data)
+    if not isinstance(report,dict) or report.get("scope")!="private_exact_temporal_disassembly":
+        raise ValueError("expected exact-disassembly report")
+    targets=report.get("requested_sha256")
+    if not isinstance(targets,list) or not 1<=len(targets)<=520 or any(
+            not isinstance(k,str) or not re.fullmatch(r"[0-9a-f]{64}",k) for k in targets) or len(set(targets))!=len(targets):
+        raise ValueError("invalid requested digests")
+    return sorted(targets)
+
+
+def compact_summary(report,targets=()):
+    # Preserve the classification distinction: a parity candidate is
+    # not runtime admission; no full reflection layout in this report.
+    grouped={}
+    selected=set(targets)
+    matches=[]
+    for row in report["shaders"]:
+        c=row["classification"]
+        stage=row["stage"] or "unknown"
+        group=grouped.setdefault(stage,{"total":0,"classes":Counter(),
+            "material_refusals":Counter(),"dependency_failures":Counter(),"native_parity_candidates":0})
+        group["total"]+=1
+        group["classes"][c["class"]]+=1
+        for source,key in (("material_refusal","material_refusals"),("dependency_failure","dependency_failures")):
+            if source in c:
+                group[key][str(c[source])]+=1
+        group["native_parity_candidates"]+=int(c.get("native_parity_structural_candidate") is True)
+        if row["sha256"] in selected:
+            fields=("class","reflection","major","minor","camera_layout","generic_camera_rows",
+                    "dependency_failure","position_rows","other_rows","tessellation_reflection",
+                    "material_generic","material_with_digest","material_refusal","material_refusal_with_digest",
+                    "native_parity_structural_candidate")
+            matches.append({"sha256":row["sha256"],"stage":row["stage"],"bytes":row["bytes"],
+                "classification":{k:c[k] for k in fields if k in c},"archives":row["archives"]})
+    summary={k:v for k,v in report.items() if k not in ("shaders","unknown_sha256","comparison")}
+    summary["scope"]="private_installed_archive_shader_summary"
+    summary["by_stage"]=grouped
+    summary["requested_blockers"]=len(selected)
+    summary["blocker_matches"]=matches
+    summary["missing_blockers"]=sorted(selected-{x["sha256"] for x in matches})
+    if "comparison" in report:
+        d=report["comparison"]
+        summary["comparison_counts"]={"previous_source_commit":d["previous_source_commit"],
+            **{k:len(d[k]) for k in ("added","removed","changed")}}
+    return summary
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--game",type=Path,required=True)
     p.add_argument("--analyzer",type=Path,required=True)
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--previous",type=Path)
+    p.add_argument("--summary",type=Path,help="write a separate compact metadata report for review")
+    p.add_argument("--blockers",type=Path,help="optional earlier exact-disassembly report; use requested digests only")
     args=p.parse_args()
     repo=Path(__file__).resolve().parent.parent
     root=args.game.resolve()
@@ -158,11 +216,18 @@ def main():
     try:
         if not root.is_dir() or output.suffix.lower()!=".json" or output.exists() or repo in output.parents or root in output.parents:
             raise ValueError("output must be a new JSON outside game and repository")
+        summary=args.summary.resolve() if args.summary else None
+        if summary is not None and (summary==output or summary.suffix.lower()!=".json" or summary.exists()
+                or repo in summary.parents or root in summary.parents):
+            raise ValueError("summary must be a separate new JSON outside game and repository")
+        if args.blockers and summary is None:
+            raise ValueError("blocker comparison requires --summary")
+        targets=read_blocker_identities(args.blockers) if args.blockers else []
         commit=subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"],text=True).strip()
         if not re.fullmatch(r"[0-9a-f]{40}",commit):
             raise ValueError("source commit")
         worker=Analyzer(args.analyzer)
-        report=scan(root,worker)
+        report=scan(root,worker,progress=lambda archive:print("Scanning:",archive,flush=True))
         worker.close();worker=None
         report["source_commit"]=commit
         report["analyzer_sha256"]=hashlib.sha256(args.analyzer.read_bytes()).hexdigest()
@@ -173,6 +238,10 @@ def main():
             report["comparison"]=compare(previous,report)
         with output.open("x",encoding="utf-8") as f:
             json.dump(report,f,indent=2,allow_nan=False);f.write("\n")
+        if summary is not None:
+            with summary.open("x",encoding="utf-8") as f:
+                json.dump(compact_summary(report,targets),f,indent=2,allow_nan=False);f.write("\n")
+            print("Compact summary:",summary)
         print("Archives:",len(report["archives"]),"Incomplete:",len(report["errors"]))
         print("Unique shaders:",report["unique_shaders"],"Unproven:",report["unknown_or_unproven"],"Hash-dependent:",report["hash_dependent"])
         print(output)
