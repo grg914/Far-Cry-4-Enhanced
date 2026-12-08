@@ -142,8 +142,8 @@ def sdk_runtime(build):
         raise ValueError("NGX runtime blob mismatch")
     return runtime
 
-def trial_env(runtime, data, guid, trace, evaluation_only=False, viewport_trial=False):
-    if evaluation_only and viewport_trial:
+def trial_env(runtime, data, guid, trace, evaluation_only=False, viewport_trial=False, coverage_only=False):
+    if sum(map(bool,(evaluation_only,viewport_trial,coverage_only)))>1:
         raise ValueError('experimental modes are mutually exclusive')
     # No inherited FC4 diagnostic/preview/FPS configuration.
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith("FC4_ENHANCED_")}
@@ -157,6 +157,8 @@ def trial_env(runtime, data, guid, trace, evaluation_only=False, viewport_trial=
         env['FC4_ENHANCED_NGX_EVALUATION_ONLY']='1'
     if viewport_trial:
         env['FC4_ENHANCED_NGX_VIEWPORT_TRIAL']='1'
+    if coverage_only:
+        env['FC4_ENHANCED_NGX_COVERAGE_ONLY']='1'
     return env
 
 # Local Windows Application Error 1000 is independent of the launcher's
@@ -311,12 +313,14 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                   {"status":"unavailable","matching_events":None},
               "game_verified":False,"deployable":False,
               "progress_summary":summarize_trial_progress(logs.get("trial.ngx-progress.log"))}
+    if mode == 'coverage_only':
+        report['coverage_stage_a_numeric_pass'] = sustained_coverage_preflight(report)
     output = session/'trial-report.json'
     exclusive_write(output,(json.dumps(report,indent=2)+'\n').encode('utf-8'))
     return output
 
-def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, campaign=None, projection_trial=False):
-    if sum(map(bool, (evaluation_only, viewport_trial, projection_trial))) > 1:
+def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, campaign=None, projection_trial=False, coverage_only=False):
+    if sum(map(bool, (evaluation_only, viewport_trial, projection_trial, coverage_only))) > 1:
         raise ValueError('experimental modes are mutually exclusive')
     require_closed()
     payload = directory(build/"proxy/Release")
@@ -340,6 +344,8 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
         print("Isolated unjittered NGX evaluation only; original image and geometry retained. Not DLAA quality validation.")
     elif viewport_trial:
         print("Experimental shared viewport DLAA; native isolated evaluation must succeed before jitter. Pass and motion conventions remain hypotheses.")
+    elif coverage_only:
+        print("Stage A: projection preflight and seal only; native geometry/image, no jitter submission or NGX evaluation.")
     elif projection_trial:
         print("Experimental native projection DLAA; exact main-depth and motion joins, coverage-only preflight, native fallback.")
     else:
@@ -361,7 +367,7 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
                 raise ValueError("installed proxy changed")
         launch_start = datetime.now(timezone.utc)
         process = subprocess.Popen([str(folder/"FarCry4.exe")],cwd=folder,
-                                   env=trial_env(runtime,data,guid,trace,evaluation_only,viewport_trial))
+                                   env=trial_env(runtime,data,guid,trace,evaluation_only,viewport_trial,coverage_only))
         if campaign:
             print("Load the offline save for:", campaign)
             print("Inspect movement, foliage, HUD/menu, bands and display mode. Do not resize or change AA.")
@@ -379,7 +385,7 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
         else:
             print("Files may remain; use uninstall after closing the game.")
         print("Local trial logs:",session)
-        mode = 'evaluation_only' if evaluation_only else 'viewport' if viewport_trial else 'projection' if projection_trial else 'legacy_shader'
+        mode = 'coverage_only' if coverage_only else 'evaluation_only' if evaluation_only else 'viewport' if viewport_trial else 'projection' if projection_trial else 'legacy_shader'
         crash_check = application_crash_check(launch_start, datetime.now(timezone.utc))
         print("Windows application crash check:", crash_check["status"])
         report = collect_trial_report(session,source_commit,cleanup,process_exit_code,mode,crash_check=crash_check)
@@ -440,6 +446,51 @@ def sustained_viewport_publication(record, required_windows=1):
                 streak = 0
         previous = values
     return False
+
+def sustained_coverage_preflight(record):
+    """600 contiguous selected ordinary Presents, all with observed scene
+    activity, >=570 covered seals. Numeric evidence only, not visual proof.
+    """
+    logs=record.get("logs")
+    if record.get("mode")!="coverage_only" or not isinstance(logs,dict):
+        return False
+    markers=logs.get("trial.ngx-trial.log",[])
+    if not isinstance(markers,list) or not any(isinstance(x,str) and re.fullmatch(
+            r"native_projection_coverage_only pid=\d+ tid=\d+ value=0x00000000",x) for x in markers):
+        return False
+    lines=logs.get("trial.ngx-progress.log")
+    if not isinstance(lines,list) or len(lines)>64:
+        return False
+    keys=("sample","present","coverage_scene_present","coverage_sealed_present","jitter_ok",
+          "jitter_rejected","depth_route","motion_captured","compose_attempt","compose_ok","present_join")
+    rows={}
+    for line in lines:
+        if not isinstance(line,str) or len(line)>3072 or not re.fullmatch(r"sample=\d+(?: [a-z_]+=\d+)+",line):
+            continue
+        pairs=[x.split("=",1) for x in line.split()]
+        if any(len(v)>20 for _,v in pairs):
+            return False
+        v={k:int(n) for k,n in pairs}
+        if len(v)!=len(pairs) or any(k not in v or v[k]>2**64-1 for k in keys) or v["sample"] in rows:
+            return False
+        if any(v[k] for k in keys[4:]) or v["coverage_sealed_present"]>v["coverage_scene_present"] or v["coverage_scene_present"]>v["present"]:
+            return False
+        rows[v["sample"]]=v
+    window=[]
+    prev=None
+    passed=False
+    for v in (rows[k] for k in sorted(rows)):
+        if prev is not None:
+            d={k:v[k]-prev[k] for k in keys}
+            if d["sample"]==1 and d["present"]==60 and d["coverage_scene_present"]==60 and 0<=d["coverage_sealed_present"]<=60:
+                window.append(d["coverage_sealed_present"])
+                window=window[-10:]
+                if len(window)==10 and sum(window)>=570:
+                    passed=True
+            else:
+                window=[]
+        prev=v
+    return passed
 
 def sustained_projection_publication(record):
     """A projection-specific actual submission witness plus sustained joins.
@@ -521,6 +572,7 @@ def main():
     parser.add_argument("--build",type=Path)
     parser.add_argument("--confirm-experimental",action="store_true")
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--coverage-only",action="store_true",help="Stage A: native projection preflight and seal; never arm jitter or publish DLAA")
     modes.add_argument("--evaluation-only",action="store_true",help="evaluate isolated unjittered inputs; keep native image")
     modes.add_argument("--viewport-trial",action="store_true",help="experimental shared viewport DLAA")
     modes.add_argument("--campaign-and-dlc",action="store_true",help="two separate viewport trials, campaign and Valley of the Yetis")
@@ -544,7 +596,7 @@ def main():
         project = input("Your own authorized NGX project GUID (same as isolated probe): ").strip()
         if args.campaign_and_dlc or args.projection_campaign_and_dlc:
             return 0 if run_group(folder,build,project,projection_trial=args.projection_campaign_and_dlc) else 2
-        run(folder,build,project,args.evaluation_only,args.viewport_trial)
+        run(folder,build,project,args.evaluation_only,args.viewport_trial,coverage_only=args.coverage_only)
         return 0
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         print("Private trial stopped:",exc,file=sys.stderr)

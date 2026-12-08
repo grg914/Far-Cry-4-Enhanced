@@ -206,6 +206,20 @@ class PrivateTrialTest(unittest.TestCase):
                 for i in range(11)]
         return {"trial.ngx-progress.log": rows}
 
+    def test_coverage_only_numeric_gate(self):
+        from private_ngx_trial import sustained_coverage_preflight
+        marker="native_projection_coverage_only pid=1 tid=2 value=0x00000000"
+        zeros=" jitter_ok=0 jitter_rejected=0 depth_route=0 motion_captured=0 compose_attempt=0 compose_ok=0 present_join=0"
+        rows=[f"sample={8+i} present={60*(i+1)} coverage_scene_present={60*i} coverage_sealed_present={57*i}"+zeros for i in range(11)]
+        rec={"mode":"coverage_only","logs":{"trial.ngx-trial.log":[marker],"trial.ngx-progress.log":rows}}
+        self.assertTrue(sustained_coverage_preflight(rec))
+        for modified in (rows[:-1],rows[:4]+rows[5:],rows[:-1]+[rows[-1].replace("coverage_sealed_present=570","coverage_sealed_present=569")],
+                         rows[:-1]+[rows[-1].replace("jitter_ok=0","jitter_ok=1")]):
+            rec["logs"]["trial.ngx-progress.log"]=modified
+            self.assertFalse(sustained_coverage_preflight(rec))
+        self.assertEqual(trial_env("r","d","g","t",coverage_only=True)["FC4_ENHANCED_NGX_COVERAGE_ONLY"],"1")
+        with self.assertRaises(ValueError):trial_env("r","d","g","t",True,coverage_only=True)
+
     def test_projection_600_present_gate(self):
         logs = self.projection_publication_log()
         logs["trial.ngx-trial.log"] = ["native_geometry_submitted pid=1 tid=2 value=0x00000000"]
