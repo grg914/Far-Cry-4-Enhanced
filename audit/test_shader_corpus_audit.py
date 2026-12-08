@@ -1,0 +1,43 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import shader_corpus_audit as audit
+
+
+class CorpusTests(unittest.TestCase):
+    def test_base_patch_dlc_dedup_and_incomplete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            paths=[root/"base.fat",root/"patch.fat",root/"dlc"/"yetis.fat"]
+            for p in paths:
+                p.parent.mkdir(exist_ok=True)
+                p.touch()
+            rows=[{"sha256":"a"*64,"stage":"vertex","size":32},{"sha256":"b"*64,"stage":"pixel","size":32}]
+            class Analyzer:
+                def classify(self,row,raw):
+                    return {"class":"camera_projection_candidate" if row["stage"]=="vertex" else "unknown","reflection":True}
+            def resources(path):
+                if path.name=="patch.fat":
+                    raise ValueError("unsupported")
+                yield "key",path.name
+            def shaders(data):
+                yield rows[0],b""
+                if data=="yetis.fat":
+                    yield rows[1],b""
+            with patch.object(audit,"archive_resources",side_effect=resources),patch.object(audit,"shaders",side_effect=shaders):
+                report=audit.scan(root,Analyzer())
+            self.assertEqual(report["unique_shaders"],2)
+            self.assertEqual(report["unknown_or_unproven"],1)
+            self.assertEqual(report["candidate_classified_pct"],50)
+            self.assertFalse(report["complete_supported_archive_scan"])
+            self.assertEqual(report["shaders"][0]["archives"],["base.fat","dlc/yetis.fat"])
+            self.assertFalse(report["activation_allowed"])
+            changed={**report,"shaders":[{**report["shaders"][0],"classification":{"class":"unknown"}}]}
+            delta=audit.compare(report,changed)
+            self.assertEqual(delta["removed"],["b"*64])
+            self.assertEqual(delta["changed"][0]["after"],"unknown")
+
+
+if __name__=="__main__":
+    unittest.main()

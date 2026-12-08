@@ -1,0 +1,182 @@
+"""Private local FAT/DAT corpus audit. No shader bytecode or assembly is written.
+All readable installed archives are inspected, not just shadersobj.fat.
+Classification is static evidence, not actual pair/raster compatibility.
+"""
+import argparse
+from collections import Counter
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+
+from camera_shader_audit import archive_resources, inspector, MAX_ENTRY
+
+MAX_SHADERS = 200000
+MAX_LINE = 8 * 1024 * 1024
+MAX_ARCHIVES = 2048
+CLASSES = {"unknown", "tessellation_upstream_candidate", "primitive_2d_candidate",
+           "tessellation_candidate", "invariant_material_candidate",
+           "compensated_xy_material_candidate", "hash_dependent_material_candidate",
+           "no_color_output_candidate", "hash_dependent_motion_candidate",
+           "compute_not_raster", "camera_projection_candidate", "camera_layout_unproven"}
+UNPROVEN = {"unknown", "camera_layout_unproven"}
+HASH_DEPENDENT = {x for x in CLASSES if x.startswith("hash_dependent_")}
+STAGES = {"pixel":0, "vertex":1, "geometry":2, "hull":3, "domain":4, "compute":5}
+
+
+def discover(root):
+    # Case-insensitive suffix matching, including DLC directories. Explicit
+    # archive inventory; does not infer which optional DLC are installed.
+    candidates = sorted((p for p in root.rglob("*") if p.suffix.lower() == ".fat"), key=lambda p: str(p).lower())
+    if not candidates or len(candidates)>MAX_ARCHIVES:
+        raise ValueError("archive inventory limits")
+    return candidates
+
+
+def shaders(data):
+    for row in inspector.inspect(data):
+        start=int(row["file_offset"],16)
+        raw=data[start:start+row["size"]]
+        if len(raw)!=row["size"] or hashlib.sha256(raw).hexdigest()!=row["sha256"]:
+            raise ValueError("container digest mismatch")
+        yield row,raw
+
+
+class Analyzer:
+    def __init__(self,path):
+        self.process=subprocess.Popen([str(path.resolve())],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    def classify(self,row,raw):
+        if len(raw)>16*1024*1024:
+            return {"class":"unknown","reflection":False,"reason":"analyzer_size_limit"}
+        self.process.stdin.write(struct.pack("<I",len(raw))+row["sha256"].encode("ascii")+raw)
+        self.process.stdin.flush()
+        line=self.process.stdout.readline(MAX_LINE+1)
+        if not line or len(line)>MAX_LINE or not line.endswith(b"\n"):
+            raise RuntimeError("analyzer protocol failure")
+        result=json.loads(line)
+        if not isinstance(result,dict) or result.get("class") not in CLASSES or type(result.get("reflection")) is not bool:
+            raise ValueError("analyzer schema")
+        if result["reflection"] and result.get("stage")!=STAGES.get(row["stage"],-1):
+            raise ValueError("analyzer stage mismatch")
+        return result
+    def close(self):
+        self.process.stdin.close()
+        try:
+            if self.process.wait(timeout=20)!=0:
+                raise RuntimeError("analyzer failed")
+        finally:
+            self.process.stdout.close()
+    def abort(self):
+        self.process.kill()
+        self.process.communicate()
+
+
+def scan(root,analyzer,paths=None):
+    entries,archives,errors={},[],[]
+    for fat in discover(root) if paths is None else paths:
+        relative=fat.relative_to(root).as_posix()
+        count=hits=0
+        identities=set()
+        try:
+            if fat.is_symlink() or not fat.is_file() or fat.with_suffix(".dat").is_symlink():
+                raise ValueError("unsupported archive path")
+            for _,data in archive_resources(fat):
+                count+=1
+                for row,raw in shaders(data):
+                    sha=row["sha256"];hits+=1
+                    identities.add(sha)
+                    if sha not in entries:
+                        if len(entries)>=MAX_SHADERS:
+                            raise RuntimeError("corpus size limit")
+                        meta=analyzer.classify(row,raw)
+                        entries[sha]={"sha256":sha,"stage":row["stage"],"bytes":row["size"],"classification":meta,"archives":[]}
+                    if entries[sha]["stage"]!=row["stage"]:
+                        raise ValueError("inconsistent stage")
+            status="scanned"
+        except (OSError,ValueError,struct.error) as exc:
+            status="incomplete"
+            errors.append({"archive":relative,"error":type(exc).__name__})
+        for sha in identities:
+            if sha in entries:
+                entries[sha]["archives"].append(relative)
+        archives.append({"archive":relative,"status":status,"resources_scanned":count,"shader_occurrences":hits,"unique_shaders":len(identities)})
+    rows=sorted(entries.values(),key=lambda x:x["sha256"])
+    classes=Counter(x["classification"]["class"] for x in rows)
+    unknown=sum(classes[k] for k in UNPROVEN)
+    hash_count=sum(classes[k] for k in HASH_DEPENDENT)
+    return {"schema":1,"scope":"private_installed_archive_shader_metadata",
+            "archives":archives,"errors":errors,"complete_supported_archive_scan":bool(archives) and not errors,
+            "installed_dlc_presence_verified":False,"engine_archive_precedence_verified":False,
+            "unique_shaders":len(rows),"classes":dict(sorted(classes.items())),
+            "unknown_or_unproven":unknown,"hash_dependent":hash_count,
+            "candidate_classified_pct":round(100*(len(rows)-unknown)/len(rows),4) if rows else None,
+            "unknown_sha256":[x["sha256"] for x in rows if x["classification"]["class"] in UNPROVEN],
+            "runtime_pairs_verified":False,"raster_admission_verified":False,"activation_allowed":False,"shaders":rows}
+
+
+def compare(previous,current):
+    if previous.get("schema")!=1 or previous.get("scope")!=current["scope"]:
+        raise ValueError("previous report schema")
+    def table(report):
+        rows=report["shaders"]
+        if not isinstance(rows,list) or len(rows)>MAX_SHADERS:
+            raise ValueError("previous report limits")
+        result={}
+        for row in rows:
+            sha=row["sha256"];cls=row["classification"]["class"]
+            if not re.fullmatch(r"[0-9a-f]{64}",sha) or sha in result or cls not in CLASSES:
+                raise ValueError("invalid comparison row")
+            result[sha]=cls
+        return result
+    before,after=table(previous),table(current)
+    return {"previous_source_commit":previous.get("source_commit"),
+            "added":sorted(after.keys()-before.keys()),"removed":sorted(before.keys()-after.keys()),
+            "changed":[{"sha256":k,"before":before[k],"after":after[k]} for k in sorted(before.keys()&after.keys()) if before[k]!=after[k]]}
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--game",type=Path,required=True)
+    p.add_argument("--analyzer",type=Path,required=True)
+    p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--previous",type=Path)
+    args=p.parse_args()
+    repo=Path(__file__).resolve().parent.parent
+    root=args.game.resolve()
+    output=args.output.resolve()
+    worker=None
+    try:
+        if not root.is_dir() or output.suffix.lower()!=".json" or output.exists() or repo in output.parents or root in output.parents:
+            raise ValueError("output must be a new JSON outside game and repository")
+        commit=subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"],text=True).strip()
+        if not re.fullmatch(r"[0-9a-f]{40}",commit):
+            raise ValueError("source commit")
+        worker=Analyzer(args.analyzer)
+        report=scan(root,worker)
+        worker.close();worker=None
+        report["source_commit"]=commit
+        report["analyzer_sha256"]=hashlib.sha256(args.analyzer.read_bytes()).hexdigest()
+        report["analyzer_source_match_verified"]=False
+        if args.previous:
+            with args.previous.open("rb") as f:
+                previous=json.load(f)
+            report["comparison"]=compare(previous,report)
+        with output.open("x",encoding="utf-8") as f:
+            json.dump(report,f,indent=2,allow_nan=False);f.write("\n")
+        print("Archives:",len(report["archives"]),"Incomplete:",len(report["errors"]))
+        print("Unique shaders:",report["unique_shaders"],"Unproven:",report["unknown_or_unproven"],"Hash-dependent:",report["hash_dependent"])
+        print(output)
+        return 0 if report["complete_supported_archive_scan"] and report["unique_shaders"] else 1
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError,KeyError,TypeError) as exc:
+        print("Corpus audit failed: "+type(exc).__name__,file=sys.stderr)
+        return 1
+    finally:
+        if worker is not None:
+            worker.abort()
+
+
+if __name__=="__main__":
+    sys.exit(main())
