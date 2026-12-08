@@ -850,6 +850,27 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
             if(reflectProjectionMaterialPixel(screenFaceCode->GetBufferPointer(),screenFaceCode->GetBufferSize(),nullptr,nullptr,&reason)||
                reason!=MaterialReflectionRefusal::screenMask)return 614;
         }
+        // Synthetic SM4 reflection/transport contract for the archived
+        // checkerboard proof. This is NOT a replay of the original DXBC:
+        // pass the proof identity only in this controlled fixture.
+        {
+            const std::string prefix="cbuffer Metal:register(b0){float4 a:packoffset(c0);float4 tail:packoffset(c16);};";
+            const std::string sig="struct O{float4 a:SV_Target0;float4 b:SV_Target1;float4 c:SV_Target2;float4 d:SV_Target3;}; O main(float4 p:SV_Position,float clip:SV_ClipDistance0){O o;";
+            const std::string body="int2 xy=int2(p.xy)&1;o.a=float4(a.x,xy.x==xy.y?a.y:a.z,0,1);o.b=tail;o.c=a;o.d=0;return o;}";
+            auto code=prefix+sig+body;
+            ComPtr<ID3DBlob> blob;bool camera=true,xy=true;
+            auto reason=MaterialReflectionRefusal::unavailable;
+            if(FAILED(D3DCompile(code.data(),code.size(),nullptr,nullptr,nullptr,"main","ps_4_0",0,0,blob.GetAddressOf(),nullptr)))return 615;
+            if(reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&camera,&xy,&reason)||
+               reason!=MaterialReflectionRefusal::screenProof)return 616;
+            if(!reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&camera,&xy,&reason,auditedMetalCheckerboard)||
+               camera||xy||reason!=MaterialReflectionRefusal::none)return 617;
+            code=prefix+sig+body;
+            code.replace(code.find("o.c=a;"),6,"o.c=a+clip;");
+            blob.Reset();
+            if(FAILED(D3DCompile(code.data(),code.size(),nullptr,nullptr,nullptr,"main","ps_4_0",0,0,blob.GetAddressOf(),nullptr))||
+               reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&camera,&xy,&reason,auditedMetalCheckerboard))return 618;
+        }
         const std::string cameraPrefix="cbuffer CViewportShaderParameterProvider:register(b0){float4 _CameraPosition_DistanceScale:packoffset(c8);float4 _ViewportSize:packoffset(c52);float2 _MotionVectorOffsets:packoffset(c53);float4 tail:packoffset(c57);};";
         auto checkCamera=[&](const std::string& expr,bool expected){
             ComPtr<ID3DBlob> blob;bool cameraB0=true;

@@ -511,7 +511,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
             fc4native::reflectPixelColorSlots(bytes,size):fc4native::unknownPixelColorSlots;
         bool materialCameraB0=false,materialCompensatedXY=false;
         auto materialRefusal=fc4native::MaterialReflectionRefusal::unavailable;
-        const bool projectionMaterial=nativeUploadEnabled&&!l&&candidate.digest[0]&&fc4native::reflectProjectionMaterialPixel(bytes,size,&materialCameraB0,&materialCompensatedXY,&materialRefusal);
+        const bool projectionMaterial=nativeUploadEnabled&&!l&&candidate.digest[0]&&fc4native::reflectProjectionMaterialPixel(bytes,size,&materialCameraB0,&materialCompensatedXY,&materialRefusal,std::string_view(candidate.digest.data(),64));
         std::lock_guard<std::mutex> lock(mutex);
         if(prepass)for(auto& e:pixelPrepasses){
             if(e.shader.Get()==*out)break;

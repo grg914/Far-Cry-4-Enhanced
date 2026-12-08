@@ -566,14 +566,22 @@ inline bool reflectMaterialCameraB0(ID3D11ShaderReflection* ref,const D3D11_SHAD
 // requires an explicit proof.
 // Do not infer this from an absent motion attachment or a shader name.
 enum class MaterialReflectionRefusal : unsigned { none, unavailable, descriptor, output, input, screenMask, screenProof, resource, cameraBuffer };
+// The owner's exact private archive analysis proves that this SM4 PS
+// uses screen XY exclusively for native G-buffer chroma parity. Leave
+// screen coordinates and Metal b0 untouched: subtracting jitter here
+// would break the pixel-addressed decoder. Identity is supplied only by
+// the shader creation hook after hashing the actual bytecode. This is
+// immutable shader evidence, never an exemption from live OM validation.
+inline constexpr std::string_view auditedMetalCheckerboard="f20a17bae73ec31e6daa728faa2dbd1b21d858ac682202f3d9adaaba1c7d425c";
 inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr,bool* compensatedXY=nullptr,
-    MaterialReflectionRefusal* refusal=nullptr) noexcept {
+    MaterialReflectionRefusal* refusal=nullptr,std::string_view digest={}) noexcept {
     const auto stage=[&](MaterialReflectionRefusal reason) noexcept {if(refusal)*refusal=reason;};
     stage(MaterialReflectionRefusal::unavailable);
     if(cameraB0)*cameraB0=false;
     if(compensatedXY)*compensatedXY=false;
     bool screenXY=false;UINT screenRegister=32;
-    bool usesCameraB0=false;
+    bool usesCameraB0=false,metalB0=false;
+    const bool checkerboard=digest==auditedMetalCheckerboard;
     using Microsoft::WRL::ComPtr;
     if(!bytes||size<32||size>1024*1024)return false;
     ComPtr<ID3D11ShaderReflection> ref;
@@ -592,9 +600,10 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
            p.Stream||!p.Mask||(p.Mask&~15u)||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
         const unsigned bit=1u<<p.SemanticIndex;if(slots&bit)return false;slots|=bit;
     }
-    if(!slots)return false;
+    if(!slots||(checkerboard&&(slots!=15u||D3D11_SHVER_GET_MAJOR(d.Version)!=4||
+       D3D11_SHVER_GET_MINOR(d.Version)!=0)))return false;
     stage(MaterialReflectionRefusal::input);
-    bool facingSeen=false,positionSeen=false;
+    bool facingSeen=false,positionSeen=false;unsigned unusedClip=0;
     for(UINT i=0;i<d.InputParameters;++i){
         if(FAILED(ref->GetInputParameterDesc(i,&p))||!p.SemanticName||!p.Mask||(p.Mask&~15u)||p.Stream||p.Register>=32)return false;
         if(p.SystemValueType==D3D_NAME_IS_FRONT_FACE){
@@ -604,6 +613,12 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
                (p.Mask&(p.Mask-1))||_stricmp(p.SemanticName,"SV_IsFrontFace"))return false;
             facingSeen=true;continue;
         }
+        if(p.SystemValueType==D3D_NAME_CLIP_DISTANCE){
+            if(p.SemanticIndex>1||(unusedClip&(1u<<p.SemanticIndex))||
+               p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||p.ReadWriteMask||
+               _stricmp(p.SemanticName,"SV_ClipDistance"))return false;
+            unusedClip|=1u<<p.SemanticIndex;continue;
+        }
         if(p.SystemValueType==D3D_NAME_POSITION){
             // The patch translates clip XY by W; at the corresponding
             // surface point Z/W and reciprocal W do not change. Do not
@@ -612,7 +627,8 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
                _stricmp(p.SemanticName,"SV_Position")||
                (p.ReadWriteMask&~p.Mask))return false;
             if(p.ReadWriteMask&3u){
-                if(!cameraB0||!compensatedXY||p.ReadWriteMask!=3u){stage(MaterialReflectionRefusal::screenMask);return false;}
+                if(p.ReadWriteMask!=3u||(!checkerboard&&(!cameraB0||!compensatedXY))||
+                   (checkerboard&&(p.Register!=0||p.Mask!=15u))){stage(MaterialReflectionRefusal::screenMask);return false;}
                 screenXY=true;screenRegister=p.Register;
             }
             positionSeen=true;continue;
@@ -621,26 +637,44 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
         const char* n=p.SemanticName;
         if((n[0]=='S'||n[0]=='s')&&(n[1]=='V'||n[1]=='v')&&n[2]=='_')return false;
     }
+    if(checkerboard&&(!screenXY||unusedClip!=1u))return false;
     if(screenXY){
         stage(MaterialReflectionRefusal::screenProof);
         for(UINT i=0;i<d.InputParameters;++i){
             if(FAILED(ref->GetInputParameterDesc(i,&p))||(p.Register==screenRegister&&p.SystemValueType!=D3D_NAME_POSITION))return false;
         }
-        ComPtr<ID3DBlob> text;
-        if(FAILED(D3DDisassemble(bytes,size,0,nullptr,text.GetAddressOf()))||!text||
-           !materialScreenSubtraction(std::string_view(static_cast<const char*>(text->GetBufferPointer()),text->GetBufferSize()),screenRegister))return false;
+        if(!checkerboard){
+            ComPtr<ID3DBlob> text;
+            if(FAILED(D3DDisassemble(bytes,size,0,nullptr,text.GetAddressOf()))||!text||
+               !materialScreenSubtraction(std::string_view(static_cast<const char*>(text->GetBufferPointer()),text->GetBufferSize()),screenRegister))return false;
+        }
     }
     stage(MaterialReflectionRefusal::resource);
     for(UINT i=0;i<d.BoundResources;++i){
         D3D11_SHADER_INPUT_BIND_DESC b{};
         if(FAILED(ref->GetResourceBindingDesc(i,&b))||!b.BindCount)return false;
         if(b.Type==D3D_SIT_CBUFFER){
-            if(!b.BindPoint){if(!cameraB0||usesCameraB0||!reflectMaterialCameraB0(ref.Get(),b,screenXY)){stage(MaterialReflectionRefusal::cameraBuffer);return false;}usesCameraB0=true;}
+            if(!b.BindPoint){
+                stage(MaterialReflectionRefusal::cameraBuffer);
+                if(checkerboard){
+                    D3D11_SHADER_BUFFER_DESC bd{};
+                    auto* cb=b.Name?ref->GetConstantBufferByName(b.Name):nullptr;
+                    if(metalB0||b.BindCount!=1||!b.Name||std::strcmp(b.Name,"Metal")||
+                       !cb||FAILED(cb->GetDesc(&bd))||bd.Type!=D3D_CT_CBUFFER||bd.Size!=272)return false;
+                    metalB0=true;
+                }else{
+                    if(!cameraB0||usesCameraB0||!reflectMaterialCameraB0(ref.Get(),b,screenXY))return false;
+                    usesCameraB0=true;
+                }
+                stage(MaterialReflectionRefusal::resource);
+            }else if(checkerboard)return false;
         }else if(b.Type!=D3D_SIT_TEXTURE&&b.Type!=D3D_SIT_SAMPLER)return false;
     }
-    if(screenXY&&!usesCameraB0){stage(MaterialReflectionRefusal::cameraBuffer);return false;}
+    if((checkerboard&&!metalB0)||(!checkerboard&&screenXY&&!usesCameraB0)){
+        stage(MaterialReflectionRefusal::cameraBuffer);return false;
+    }
     if(cameraB0)*cameraB0=usesCameraB0;
-    if(compensatedXY)*compensatedXY=screenXY;
+    if(compensatedXY)*compensatedXY=screenXY&&!checkerboard;
     stage(MaterialReflectionRefusal::none);
     return true;
 }

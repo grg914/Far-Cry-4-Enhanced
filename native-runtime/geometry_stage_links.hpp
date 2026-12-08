@@ -62,6 +62,12 @@ inline bool readStageSignature(ID3D11ShaderReflection* ref,UINT count,bool outpu
                (p.Mask&(p.Mask-1)))return false;
         }else if(p.SystemValueType==D3D_NAME_POSITION){
             if(!allowPosition||!systemName||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
+        }else if(pixelInput&&!output&&p.SystemValueType==D3D_NAME_CLIP_DISTANCE){
+            // A declared but unused clip input still participates in the
+            // exact VS/PS linkage. Producer clip invariance is separately
+            // proved by the final-stage dependency analyzer.
+            if(!systemName||std::strcmp(q.name.data(),"sv_clipdistance")||p.SemanticIndex>1||
+               p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||p.ReadWriteMask)return false;
         }else if(routingOnly&&systemName&&
             (p.SystemValueType==D3D_NAME_CLIP_DISTANCE||p.SystemValueType==D3D_NAME_CULL_DISTANCE)){
             if(!output||p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32)return false;
