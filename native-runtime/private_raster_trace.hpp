@@ -62,20 +62,14 @@ struct PrivateRasterBindings {
         return surfaces==b.surfaces&&state==b.state;
     }
 };
-inline PrivateRasterBindings observeRasterBindings(ID3D11DeviceContext* c,
-    ID3D11DepthStencilView* expected,bool selected) noexcept {
+inline PrivateRasterBindings observeRasterBindingsFromViews(ID3D11DeviceContext* c,
+    ID3D11DepthStencilView* depth,ID3D11RenderTargetView* const (&raw)[8],bool selected) noexcept {
     PrivateRasterBindings b{};
     if(!c)return b;
     using Microsoft::WRL::ComPtr;
-    ComPtr<ID3D11DepthStencilView> depth;
-    ID3D11RenderTargetView* raw[8]{};
-    c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
     std::array<ComPtr<IUnknown>,9> ids{};
-    b.surfaces[0]=rasterDepthWords(depth.Get(),ids[0]);
-    for(unsigned i=0;i<8;++i){
-        ComPtr<ID3D11RenderTargetView> view;view.Attach(raw[i]);
-        b.surfaces[i+1]=rasterColorWords(view.Get(),ids[i+1]);
-    }
+    b.surfaces[0]=rasterDepthWords(depth,ids[0]);
+    for(unsigned i=0;i<8;++i)b.surfaces[i+1]=rasterColorWords(raw[i],ids[i+1]);
     // Alias IDs are exact within THIS snapshot only, not persistent
     // resource IDs. Aggregate by descriptors and canonical alias pattern.
     for(unsigned i=0;i<ids.size();++i)if(ids[i]){
@@ -83,7 +77,7 @@ inline PrivateRasterBindings observeRasterBindings(ID3D11DeviceContext* c,
         for(unsigned j=0;j<i;++j)if(ids[j].Get()==ids[i].Get()){first=j;break;}
         b.surfaces[i][0]=first+1;
     }
-    b.state[0]=selected&&expected&&depth.Get()==expected?1u:0u;
+    b.state[0]=selected&&depth?1u:0u;
     D3D11_DEPTH_STENCIL_DESC ds{};ds.DepthEnable=TRUE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;
     ds.DepthFunc=D3D11_COMPARISON_LESS;ds.StencilWriteMask=D3D11_DEFAULT_STENCIL_WRITE_MASK;
     ComPtr<ID3D11DepthStencilState> depthState;c->OMGetDepthStencilState(depthState.GetAddressOf(),nullptr);
@@ -98,34 +92,62 @@ inline PrivateRasterBindings observeRasterBindings(ID3D11DeviceContext* c,
     for(unsigned i=0;i<8;++i)b.state[7+i]=bd.RenderTarget[bd.IndependentBlendEnable?i:0].RenderTargetWriteMask;
     return b;
 }
+inline PrivateRasterBindings observeRasterBindings(ID3D11DeviceContext* c,
+    ID3D11DepthStencilView* expected,bool selected) noexcept {
+    if(!c)return {};
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;
+    ID3D11RenderTargetView* raw[8]{};
+    c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
+    const auto result=observeRasterBindingsFromViews(c,depth.Get(),raw,selected&&depth.Get()==expected);
+    for(auto* v:raw)if(v)v->Release();
+    return result;
+}
 inline void saturatingRasterCount(UINT64& n)noexcept{if(n!=UINT64(-1))++n;}
-class PrivateRasterRefusals {
+template<unsigned Capacity=128> class PrivateRasterAggregate {
+    static_assert(Capacity>0&&(Capacity&(Capacity-1))==0,"power-of-two capacity");
     struct Entry {char vs[65]{},ps[65]{};unsigned stage{};PrivateRasterBindings bindings{};UINT64 count{};};
-    std::array<Entry,128> entries_{};
+    std::array<Entry,Capacity> entries_{};
+    // Index table stores insertion index+1. Keep report ordering and exact
+    // comparison; hash collisions are never treated as equal evidence.
+    std::array<unsigned,Capacity*2> index_{};
     unsigned used_{};UINT64 total_{},overflow_{};
     HANDLE file_=INVALID_HANDLE_VALUE;bool tried_{};
+    static UINT64 key(const char* vs,const char* ps,unsigned stage,const PrivateRasterBindings& b)noexcept{
+        UINT64 h=14695981039346656037ull;
+        const auto mix=[&](UINT n)noexcept{h=(h^n)*1099511628211ull;};
+        for(unsigned i=0;i<65;++i){mix(static_cast<unsigned char>(vs[i]));mix(static_cast<unsigned char>(ps[i]));}
+        mix(stage);for(auto n:b.state)mix(n);for(const auto& surface:b.surfaces)for(auto n:surface)mix(n);
+        return h;
+    }
 public:
     void hit(const char* vs,const char* ps,unsigned stage,const PrivateRasterBindings& b)noexcept{
         saturatingRasterCount(total_);
-        for(unsigned i=0;i<used_;++i){auto& e=entries_[i];
+        auto slot=unsigned(key(vs,ps,stage,b))&unsigned(index_.size()-1);
+        for(unsigned probe=0;probe<index_.size();++probe,slot=(slot+1)&unsigned(index_.size()-1)){
+            const auto i=index_[slot];
+            if(!i){
+                if(used_==entries_.size())break;
+                auto& e=entries_[used_];std::memcpy(e.vs,vs,65);std::memcpy(e.ps,ps,65);
+                e.stage=stage;e.bindings=b;e.count=1;index_[slot]=++used_;return;
+            }
+            auto& e=entries_[i-1];
             if(e.stage==stage&&!std::memcmp(e.vs,vs,65)&&!std::memcmp(e.ps,ps,65)&&e.bindings==b){
                 saturatingRasterCount(e.count);return;
             }
         }
-        if(used_==entries_.size()){saturatingRasterCount(overflow_);return;}
-        auto& e=entries_[used_++];std::memcpy(e.vs,vs,65);std::memcpy(e.ps,ps,65);
-        e.stage=stage;e.bindings=b;e.count=1;
+        saturatingRasterCount(overflow_);
     }
     UINT64 countAt(unsigned i)const noexcept{return i<used_?entries_[i].count:0;}
     UINT64 overflow()const noexcept{return overflow_;}
-    void snapshot(UINT64 present)noexcept{
+    void snapshot(UINT64 present,bool census=false)noexcept{
         if(!total_)return;
         if(!tried_){
             tried_=true;wchar_t path[1024]{};
             const auto len=GetEnvironmentVariableW(L"FC4_ENHANCED_TRACE",path,1024);
-            constexpr wchar_t suffix[]=L".ngx-raster.log";
-            if(len>=4&&len<1024&&len+sizeof(suffix)/sizeof(wchar_t)<=1024&&path[1]==L':'&&path[2]==L'\\'){
-                std::wmemcpy(path+len,suffix,sizeof(suffix)/sizeof(wchar_t));
+            const wchar_t* suffix=census?L".ngx-pairs.log":L".ngx-raster.log";
+            const auto suffixLength=std::wcslen(suffix)+1;
+            if(len>=4&&len<1024&&len+suffixLength<=1024&&path[1]==L':'&&path[2]==L'\\'){
+                std::wmemcpy(path+len,suffix,suffixLength);
                 file_=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
             }
         }
@@ -156,6 +178,8 @@ public:
         SetEndOfFile(file_);
     }
 };
+using PrivateRasterRefusals=PrivateRasterAggregate<128>;
+using PrivateRasterCensus=PrivateRasterAggregate<512>;
 // Per-frame depth frequency is diagnostic, never an admission rule.
 // Retain at most 16 canonical resource identities within the interval.
 class PrivateDepthUsage {

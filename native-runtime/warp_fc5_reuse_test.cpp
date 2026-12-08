@@ -134,6 +134,10 @@ int main(){
         const char v[65]="abc",p[65]="def";
         raster->hit(v,p,0,b);raster->hit(v,p,0,b);
         raster->hit(v,p,1,b);CHECK(raster->countAt(0)==2&&raster->countAt(1)==1);
+        fc4native::PrivateRasterAggregate<2> small;
+        small.hit(v,p,5,b);small.hit(v,p,6,b);small.hit(v,p,7,b);
+        small.hit(v,p,5,b);
+        CHECK(small.countAt(0)==2&&small.countAt(1)==1&&small.overflow()==1);
         ctx->OMSetRenderTargets(0,nullptr,nullptr);
     }
     FC4NativeCombinedGeometry policy{};

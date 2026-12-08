@@ -338,6 +338,7 @@ fc4native::StartupTrace privateTrialTrace;
 fc4native::StartupTrace privateMaterialTrace;
 fc4native::PrivatePreflightRefusals privatePreflightRefusals;
 fc4native::PrivateRasterRefusals privateRasterRefusals;
+fc4native::PrivateRasterCensus privateRasterCensus;
 fc4native::PrivateDepthUsage privateDepthUsage;
 fc4native::PrivateDepthUsage::Report stallDepthUsage{};
 fc4native::StartupTrace privateStallTrace,privatePresentCallerTrace;
@@ -708,7 +709,17 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     if(!sceneWriterActive())return;
     ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;
     c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
-    if(privateCoverageOnly&&depth)privateDepthUsage.observe(depth.Get(),mainDepthSelection.matches(depth.Get()));
+    if(privateCoverageOnly){
+        const bool selected=mainDepthSelection.matches(depth.Get());
+        if(depth)privateDepthUsage.observe(depth.Get(),selected);
+        ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
+        c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+        const auto vertex=blitVertices.lookup(vs.Get());const auto pixel=pixelDigest(ps.Get());
+        // Stage 5 = observed ordinary draw, 7 = opaque-count draw.
+        // This is NOT a coverage/admission claim. Empty identities stay empty.
+        privateRasterCensus.hit(vertex.sha.data(),pixel.data(),opaque?7u:5u,
+            fc4native::observeRasterBindingsFromViews(c,depth.Get(),raw,selected));
+    }
     FC4NativeSceneWriter writer{};
     writer.interval=geometryInterval;writer.ordinal=commandOrdinal;writer.vertices=count;writer.instances=instances;writer.depthBound=depth?TRUE:FALSE;
     if(geometryFrame.observeSealedDepthWrite(c,depth.Get())){
@@ -2042,6 +2053,14 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         else if(hr==S_OK){
             if(late||geometryFrame.admit(depth.Get())){
                 trialHit(TS::preflight_ok);
+                if(privateCoverageOnly){
+                    // Stage 6 = successful validate-only callback. Record
+                    // the real bound upstream VS identity, not the final
+                    // stage digest selected by the projection adapter.
+                    const auto observedVertex=blitVertices.lookup(vs.Get());
+                    privateRasterCensus.hit(observedVertex.sha.data(),psSha.data(),6,
+                        fc4native::observeRasterBindings(c,depth.Get(),mainDepthSelection.matches(depth.Get())));
+                }
                 if(!late){
                     geometryFrame.submitted(true,true);
                     // validateOnly kept every native binding unchanged.
@@ -2421,7 +2440,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 trialProgress.sampleAbsolute(TS::jitter_only_failed,privateJitterGate.failed()?1:0);
             }
             privatePreflightRefusals.snapshot(presents);
-            if(privateCoverageOnly)privateRasterRefusals.snapshot(presents);
+            if(privateCoverageOnly){
+                privateRasterRefusals.snapshot(presents);
+                privateRasterCensus.snapshot(presents,true);
+            }
         }
         trialProgress.snapshot();
     }

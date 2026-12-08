@@ -17,6 +17,20 @@ class CampaignTests(unittest.TestCase):
         self.assertFalse(a["scenes"]["valley_of_the_yetis"]["target_met_numeric"])
         self.assertEqual(a["scenes"]["base_menus_map"]["status"],"not_tested")
         self.assertFalse(a["activation_allowed"])
+    def test_raster_census(self):
+        state=",".join(["0"]*15)
+        slots="".join(" slot"+str(i)+"="+",".join(["0"]*12) for i in range(9))
+        row=f"vs={'a'*64} ps={'b'*64} stage=5 count=7 state={state}"+slots
+        record=fixture()
+        record["logs"]["trial.ngx-pairs.log"]=["present=700 total=9 overflow=2",row]
+        result=audit.aggregate([("base_water",record,"c"*64)])
+        self.assertEqual(result["census_shader_union"],["a"*64,"b"*64])
+        self.assertEqual(result["census_overflow"],2)
+        self.assertEqual(result["census_pairs"][0]["count"],7)
+        self.assertEqual(result["sessions_without_census"],0)
+        record["logs"]["trial.ngx-pairs.log"].append(row)
+        with self.assertRaises(ValueError):audit.aggregate([("base_water",record,"c"*64)])
+
     def test_mixed_and_duplicate(self):
         for other,digest in ((fixture(commit="e"*40),"b"*64),(fixture(),"a"*64)):
             with self.assertRaises(ValueError):

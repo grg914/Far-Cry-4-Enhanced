@@ -290,7 +290,7 @@ def summarize_trial_progress(lines):
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
-              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":257*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":129*2048, "trial.ngx-present-callers.log":8192,
+              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":257*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":129*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable = {}, []
     for name, limit in limits.items():

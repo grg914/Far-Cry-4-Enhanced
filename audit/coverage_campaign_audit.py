@@ -17,7 +17,7 @@ SCENES = ("base_day", "base_night_weather", "base_interiors", "base_vehicles",
           "base_water", "base_combat", "base_cinematics", "base_menus_map",
           "base_minigames", "valley_of_the_yetis", "escape_from_durgesh",
           "hurk_missions")
-MAX_SESSION = 2 * 1024 * 1024
+MAX_SESSION = 4 * 1024 * 1024
 TARGET = 99
 SHA = re.compile(r"[0-9a-f]{64}")
 NO_MUTATION = ("jitter_ok","jitter_rejected","depth_route","motion_captured","compose_attempt","compose_ok","present_join")
@@ -31,6 +31,44 @@ def read_json(path,limit):
     return json.loads(data),hashlib.sha256(data).hexdigest()
 
 
+def census_rows(lines):
+    """Strict bounded parser of sampled raster census, no raw addresses."""
+    if not isinstance(lines,list) or not 1<=len(lines)<=513:
+        raise ValueError("invalid pair census")
+    header=re.fullmatch(r"present=(\d{1,20}) total=(\d{1,20}) overflow=(\d{1,20})",lines[0])
+    if not header:
+        raise ValueError("pair census header")
+    present,total,overflow=map(int,header.groups())
+    if max(present,total,overflow)>2**64-1 or overflow>total:
+        raise ValueError("pair census totals")
+    keys=["vs","ps","stage","count","state"]+[f"slot{i}" for i in range(9)]
+    result=[];seen=set()
+    for line in lines[1:]:
+        if not isinstance(line,str) or len(line)>2048:
+            raise ValueError("pair census row")
+        parts=[x.split("=",1) for x in line.split()]
+        if len(parts)!=len(keys) or any(len(x)!=2 for x in parts) or [x[0] for x in parts]!=keys:
+            raise ValueError("pair census fields")
+        row=dict(parts)
+        if any(row[k] and not SHA.fullmatch(row[k]) for k in ("vs","ps")) or row["stage"] not in ("5","6","7") or not re.fullmatch(r"\d{1,20}",row["count"]):
+            raise ValueError("pair census identity")
+        count=int(row["count"])
+        if not 0<count<=2**64-1:
+            raise ValueError("pair census count")
+        for k in keys[4:]:
+            nums=row[k].split(",")
+            if len(nums)!=(15 if k=="state" else 12) or any(not re.fullmatch(r"\d{1,10}",v) or int(v)>2**32-1 for v in nums):
+                raise ValueError("pair census raster metadata")
+        key=tuple(row[k] for k in keys if k!="count")
+        if key in seen:
+            raise ValueError("duplicate pair census row")
+        seen.add(key)
+        result.append((row,count))
+    if sum(n for _,n in result)+overflow!=total:
+        raise ValueError("pair census inconsistent total")
+    return result,overflow
+
+
 def aggregate(sessions, corpus=None):
     source=None
     seen=set()
@@ -40,6 +78,10 @@ def aggregate(sessions, corpus=None):
     pair_counts=Counter()
     overflow=0
     no_trace=0
+    census_missing=0
+    census_overflow=0
+    census_pairs=Counter()
+    census_ids=set()
     for scene,record,digest in sessions:
         if scene not in SCENES or digest in seen or not SHA.fullmatch(digest):
             raise ValueError("invalid scene or duplicate session")
@@ -74,6 +116,15 @@ def aggregate(sessions, corpus=None):
         data["sessions"]+=1
         data["numeric_600_pass_sessions"]+=int(sustained_coverage_preflight(record))
         data["clean_exit_no_crash_sessions"]+=int(clean)
+        census=logs.get("trial.ngx-pairs.log")
+        if census:
+            entries,dropped=census_rows(census)
+            census_overflow+=dropped
+            for row,n in entries:
+                census_pairs[(scene,row["vs"],row["ps"],row["stage"],row["state"],*(row[f"slot{i}"] for i in range(9)))]+=n
+                census_ids.update(row[k] for k in ("vs","ps") if row[k])
+        else:
+            census_missing+=1
         rows=logs.get("trial.ngx-refusals.log")
         if not rows:
             no_trace+=1
@@ -86,6 +137,7 @@ def aggregate(sessions, corpus=None):
             pair_counts[(fields["vs"],fields["ps"],fields["stage"])]+=int(fields["count"])
     if not source:
         raise ValueError("no sessions")
+    census_absent=None
     if corpus is not None:
         if corpus.get("scope")!="private_installed_archive_shader_metadata" or corpus.get("source_commit")!=source:
             raise ValueError("corpus and trial source mismatch")
@@ -96,6 +148,7 @@ def aggregate(sessions, corpus=None):
                 raise ValueError("invalid corpus identity")
             known.add(sha)
         unknown_union=observed_union-known
+        census_absent=sorted(census_ids-known)
     scenes={}
     for scene in SCENES:
         if scene not in counts:
@@ -115,6 +168,10 @@ def aggregate(sessions, corpus=None):
             "refused_shaders_absent_from_corpus":sorted(unknown_union) if corpus is not None else None,
             "refusal_pairs":[{"vs":v,"ps":p,"stage":int(s),"count":n} for (v,p,s),n in sorted(pair_counts.items())],
             "refusal_overflow":overflow,"sessions_without_refusal_trace":no_trace,
+            "census_shader_union":sorted(census_ids),"census_shaders_absent_from_corpus":census_absent,
+            "census_overflow":census_overflow,"sessions_without_census":census_missing,
+            "census_pairs":[{"scene":k[0],"vs":k[1],"ps":k[2],"stage":int(k[3]),"state":k[4],
+                              "slots":list(k[5:]),"count":n} for k,n in sorted(census_pairs.items())],
             "all_pairs_observed":False,"automatic_scene_detection":False,"verified_in_game":False,
             "activation_allowed":False}
 
