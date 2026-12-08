@@ -196,7 +196,7 @@ def compact_summary(report,targets=()):
         stage=row["stage"] or "unknown"
         group=grouped.setdefault(stage,{"total":0,"classes":Counter(),
             "material_refusals":Counter(),"dependency_failures":Counter(),"native_parity_candidates":0,
-            "parity_attempts":0,"parity_failure_opcodes":Counter(),"parity_structured_loop_candidates":0})
+            "parity_attempts":0,"parity_failure_opcodes":Counter(),"parity_structured_loop_candidates":0,"mixed_motion_current_isolated_candidates":0})
         group["total"]+=1
         group["classes"][c["class"]]+=1
         for source,key in (("material_refusal","material_refusals"),("dependency_failure","dependency_failures")):
@@ -205,6 +205,7 @@ def compact_summary(report,targets=()):
         group["native_parity_candidates"]+=int(c.get("native_parity_structural_candidate") is True)
         group["parity_structured_loop_candidates"]+=int(
             c.get("native_parity_structural_candidate") is True and c.get("native_parity_structured_loop") is True)
+        group["mixed_motion_current_isolated_candidates"]+=int(c.get("mixed_motion_current_isolated") is True)
         if c.get("native_parity_attempted") is True:
             group["parity_attempts"]+=1
             if c.get("native_parity_structural_candidate") is not True:
@@ -214,7 +215,7 @@ def compact_summary(report,targets=()):
                     "dependency_failure","position_rows","other_rows","tessellation_reflection",
                     "material_generic","material_with_digest","material_refusal","material_refusal_with_digest",
                     "native_parity_structural_candidate","native_parity_attempted","native_parity_failure_line","native_parity_failure_opcode",
-                    "native_parity_requires_single_sample","native_parity_centroid","native_parity_dither","native_parity_structured_loop")
+                    "native_parity_requires_single_sample","native_parity_centroid","native_parity_dither","native_parity_structured_loop","mixed_motion_current_isolated")
             matches.append({"sha256":row["sha256"],"stage":row["stage"],"bytes":row["bytes"],
                 "classification":{k:c[k] for k in fields if k in c},"archives":row["archives"]})
     summary={k:v for k,v in report.items() if k not in ("shaders","unknown_sha256","comparison")}

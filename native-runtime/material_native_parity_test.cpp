@@ -93,6 +93,31 @@ int main(){
         if(materialNativeParity(decl+"loop\n"+grid+typed+operands+"break\nendloop\n"+rest,0))return 69;
         if(!materialNativeParity(h+p+f,0,&d)||d.structuredLoop)return 70;
     }
+    {
+        const std::string h="ps_4_0\ndcl_input_ps_siv linear noperspective centroid v0.xy, position\ndcl_input_ps linear v5.xy\ndcl_constantbuffer CB0[54], immediateIndexed\ndcl_temps 5\ndcl_output o0.xyzw\ndcl_output o4.xy\n";
+        const std::string p="ftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r2.x, r1.x, r1.y\nmovc o0.xyzw, r2.xxxx, l(1, 1, 1, 1), l(0, 0, 0, 0)\n";
+        const std::string sub="add r3.xy, v0.xyxx, -cb0[53].xyxx\n";
+        const std::string norm="mul r3.xy, r3.xyxx, cb0[52].zwzz\n";
+        const std::string term="add o4.xy, v5.xyxx, -r3.xyxx\n";
+        const std::string f="ret\n";
+        auto mixed=[&](const std::string& code){return materialNativeParity(code,0,&d,true);};
+        if(!mixed(h+p+sub+norm+term+f)||!d.motionCurrentIsolated||!d.centroid)return 80;
+        if(!mixed(h+sub+norm+"add r4.xy, -r3.xyxx, v5.xyxx\nmov o4.xy, r4.xyxx\n"+p+f))return 81;
+        if(materialNativeParity(h+p+sub+norm+term+f,0))return 82;
+        if(mixed(h+p+sub+norm+"add o4.xy, v5.xyxx, r3.xyxx\n"+f))return 83;
+        if(mixed(h+p+"add r3.xy, v0.xyxx, cb0[53].xyxx\n"+norm+term+f))return 84;
+        if(mixed(h+p+sub+"mul r3.xy, r3.xyxx, cb0[52].xyxx\n"+term+f))return 85;
+        if(mixed(h+p+sub+norm+"add o3.xy, v5.xyxx, -r3.xyxx\n"+f))return 86;
+        if(mixed(h+p+sub+norm+"mov o0.xy, r3.xyxx\n"+term+f))return 87;
+        if(mixed(h+p+sub+norm+term+"mov o4.x, l(0)\n"+f))return 88;
+        if(mixed(h+p+sub+norm+"discard_nz r3.x\n"+term+f))return 89;
+        if(mixed(h+p+sub+norm+"add o4.xy, r1.xyxx, -r3.xyxx\n"+f))return 90;
+        if(mixed(h+p+sub+norm+"add r4.xy, v5.xyxx, -r3.xyxx\nmov o0.xy, r4.xyxx\nmov o4.xy, r4.xyxx\n"+f))return 91;
+        if(mixed(h+p+sub+norm+"add o4.xy, v5.xyxx, -r3.yxxx\n"+f))return 92;
+        if(mixed(h+p+sub+norm+term+"mov r4.x, cb0[53].x\n"+f))return 93;
+        if(mixed(h+p+sub+norm+term+"loop\nbreak\nendloop\n"+f))return 94;
+        if(mixed(h+p+sub+norm+f)||mixed(h+p+term+f)||mixed(h+p+f))return 95;
+    }
     std::puts("material_native_parity: all fixtures passed");
     return 0;
 }

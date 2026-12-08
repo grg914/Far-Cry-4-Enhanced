@@ -99,9 +99,9 @@ inline bool materialScreenSubtraction(std::string_view code,unsigned position) n
 struct NativeParityDiagnostic {
     unsigned line{};
     std::array<char,64> opcode{};
-    bool centroid{},dither{},structuredLoop{};
+    bool centroid{},dither{},structuredLoop{},motionCurrentIsolated{};
 };
-inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr) noexcept {
+inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr,bool mixedMotion=false) noexcept {
     using namespace position_detail;
     if(diagnostic)*diagnostic={};
     if(position>=32||code.empty()||code.size()>1024*1024)return false;
@@ -112,6 +112,10 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
     bool header=false,body=false,returned=false,positionDecl=false;
     unsigned lines=0,conversions=0,equalities=0,noiseSamples=0;
     bool centroid=false,structuredLoop=false;
+    unsigned motionSubtracts=0,motionNormalizes=0,motionTerms=0,motionWrites=0;
+    // Mixed mode is separately selected by offline reflection. Tags 9/10
+    // are compensated current pixel XY, 11/12 normalized XY, 13/14
+    // the candidate previous-minus-current result (previous term unproven).
     // Exact loop invariant, not a widened union of conflicting tags.
     // A tag denotes an exact coordinate expression, so neither an
     // arbitrary replacement nor an unknown value can inherit that tag.
@@ -201,7 +205,7 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         body=true;
         if(unconditionalExit&&op!="endloop")return false;
         if(op=="loop"){
-            if(inLoop||!args.empty())return false;
+            if(mixedMotion||inLoop||!args.empty())return false;
             inLoop=true;exitSeen=false;unconditionalExit=false;loopEntry=tags;
             continue;
         }
@@ -269,14 +273,50 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
             if(literal(parts[i]))continue;
             if(!parseReg(parts[i],reg[i],false)||reg[i].relative||
                 (reg[i].kind!='v'&&reg[i].kind!='r'&&reg[i].kind!='c'))return false;
-            // No access to the patched motion offset in the parity proof.
-            if(reg[i].kind=='c'&&!reg[i].slot&&reg[i].index==53)return false;
-            used|=sensitive(i);
+            // Offset reads are sensitive only in the separately selected
+            // mixed diagnostic; ordinary parity retains its original refusal.
+            const bool offset=reg[i].kind=='c'&&!reg[i].slot&&reg[i].index==53;
+            if(offset&&!mixedMotion)return false;
+            used|=offset||sensitive(i);
         }
         std::array<unsigned char,4> next{};
+        const auto& dst=reg[0];
+        const auto isOffset=[&](unsigned i)noexcept{return reg[i].kind=='c'&&!reg[i].slot&&reg[i].index==53;};
+        const auto isPosition=[&](unsigned i)noexcept{return reg[i].kind=='v'&&reg[i].index==position;};
+        const auto xyTags=[&](unsigned i,unsigned first)noexcept{
+            const auto& q=reg[i];
+            return q.kind=='r'&&lane(q,0)<4&&lane(q,1)<4&&
+                tags[q.index][lane(q,0)]==first&&tags[q.index][lane(q,1)]==first+1;
+        };
+        const auto negPlain=[&](S s)noexcept{return starts(s,"-")&&plain(s.substr(1));};
+        const bool motionOutput=mixedMotion&&dst.kind=='o'&&dst.index==4;
+        bool writesMotion=false;
         if(used){
-            const auto& dst=reg[0];
-            if(op=="ftoi"&&dst.kind=='r'&&reg[1].kind=='v'&&reg[1].index==position&&plain(parts[1])){
+            if(mixedMotion&&op=="add"&&dst.kind=='r'&&dst.mask==3&&(isOffset(1)||isOffset(2))){
+                const unsigned k=isOffset(1)?1:2,p=k==1?2:1;
+                if(!isPosition(p)||!plain(parts[p])||!negPlain(parts[k])||
+                   lane(reg[p],0)!=0||lane(reg[p],1)!=1||lane(reg[k],0)!=0||lane(reg[k],1)!=1||
+                   ++motionSubtracts!=1)return false;
+                next[0]=9;next[1]=10;
+            }else if(mixedMotion&&op=="mul"&&dst.kind=='r'&&dst.mask==3&&(xyTags(1,9)||xyTags(2,9))){
+                const unsigned p=xyTags(1,9)?1:2,k=p==1?2:1;
+                const auto& q=reg[k];
+                if(!plain(parts[p])||!plain(parts[k])||q.kind!='c'||q.slot||q.index!=52||
+                   lane(q,0)!=2||lane(q,1)!=3||++motionNormalizes!=1)return false;
+                next[0]=11;next[1]=12;
+            }else if(mixedMotion&&op=="add"&&dst.mask==3&&(xyTags(1,11)||xyTags(2,11))){
+                const unsigned p=xyTags(1,11)?1:2,k=p==1?2:1;
+                // Only prove the current term and its destination. The
+                // other operand still needs independent previous-clip proof.
+                if(!negPlain(parts[p])||!plain(parts[k])||isOffset(k)||sensitive(k)||
+                   (reg[k].kind!='r'&&reg[k].kind!='v')||lane(reg[k],0)>=4||lane(reg[k],1)>=4||
+                   ++motionTerms!=1)return false;
+                if(motionOutput)writesMotion=true;
+                else if(dst.kind=='r'){next[0]=13;next[1]=14;}
+                else return false;
+            }else if(motionOutput&&op=="mov"&&dst.mask==3&&xyTags(1,13)&&plain(parts[1])){
+                writesMotion=true;
+            }else if(op=="ftoi"&&dst.kind=='r'&&reg[1].kind=='v'&&reg[1].index==position&&plain(parts[1])){
                 unsigned axes=0;
                 for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k)){
                     const auto src=lane(reg[1],k);if(src>1||(axes&(1u<<src)))return false;
@@ -334,11 +374,13 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 ++noiseSamples;
             }else return false;
         }
+        if(motionOutput&&(!writesMotion||++motionWrites!=1))return false;
         if(reg[0].kind=='r')for(unsigned k=0;k<4;++k)
             if(reg[0].mask&(1u<<k))tags[reg[0].index][k]=next[k];
     }
-    const bool complete=header&&positionDecl&&returned&&!inLoop&&conversions&&equalities;
-    if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;diagnostic->structuredLoop=structuredLoop;}
+    const bool complete=header&&positionDecl&&returned&&!inLoop&&conversions&&equalities&&
+        (!mixedMotion||(motionSubtracts==1&&motionNormalizes==1&&motionTerms==1&&motionWrites==1));
+    if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;diagnostic->structuredLoop=structuredLoop;diagnostic->motionCurrentIsolated=mixedMotion;}
     return complete;
 }
 }
