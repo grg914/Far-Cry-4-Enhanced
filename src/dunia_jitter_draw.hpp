@@ -39,6 +39,7 @@ private:
     DuniaProjectionWitness witness_;
     DuniaRasterJitterCache projectionMath_;
     const char* refusal_{}; // static reason, render owner only; no shader data
+    DuniaProjectionMismatch mismatch_{};
     HRESULT reject(const char* reason) noexcept {refusal_=reason;return E_INVALIDARG;}
     HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
         ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool,bool validateOnly=false) noexcept;
@@ -68,6 +69,7 @@ public:
     // Nonzero interval enables the frame-wide original camera join.
     const DuniaProjectionWitness& witness() const noexcept{return witness_;}
     const char* lastRefusal() const noexcept{return refusal_;}
+    const DuniaProjectionMismatch& lastMismatch() const noexcept{return mismatch_;}
     void invalidate() noexcept;
 };
 // Host-owned policy must independently certify the exact draw and its

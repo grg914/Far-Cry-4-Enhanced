@@ -147,7 +147,7 @@ HRESULT DuniaJitterDraw::drawCurrent(UINT64 epoch,void (*submit)(void*) noexcept
 HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,ID3D11Buffer* source,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,UINT w,UINT h,
     sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly,bool allowEquivalentPixelSource,ID3D11GeometryShader* verifiedGeometry,UINT64 frameInterval,bool materialPixel,const DomainProof* domainProof,bool coverageOutputProof,UINT materialSlots,bool materialCameraB0,bool materialCompensatedXY,bool readOnlyMotionColor) noexcept {
-    refusal_=nullptr;
+    refusal_=nullptr;mismatch_={};
     if(!context_||owner_!=GetCurrentThreadId()||!c||!read||!source||!vs||!depth||
        (!ps&&!depthOnlyVerified)||((depthOnlyVerified||verifiedGeometry)&&!viewportZeroVerified)||
        !verified||bytes_!=960||!submit||(materialPixel&&(!allowEquivalentPixelSource||!viewportZeroVerified||depthOnlyVerified)))return reject("upload_contract");
@@ -174,8 +174,10 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     const bool temporalConsumer=!allowEquivalentPixelSource||(!depthOnlyVerified&&!materialPixel&&!readOnlyMotionColor);
     if(frameInterval){
         std::memcpy(original.data(),words.data(),sizeof(original));
-        if(const auto* reason=witness_.drawRefusal(frameInterval,original,w,h,temporalConsumer))
+        if(const auto* reason=witness_.drawRefusal(frameInterval,original,w,h,temporalConsumer)){
+            mismatch_=witness_.describeMismatch(frameInterval,original,temporalConsumer);
             return reject(reason);
+        }
         if(!allowEquivalentPixelSource&&!witness_.compatibleRasterCamera(frameInterval,original,w,h))
             return reject("frame_camera_strict");
     }

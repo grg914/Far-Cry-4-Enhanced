@@ -416,6 +416,20 @@ int main(){
         auto changed=depthCamera;changed[field]+=1.f;
         assert(!splitWitness.compatibleDraw(1,changed,64,36,false));
     }
+    // Report simultaneous differences instead of hiding a changed
+    // combined raster behind the first standalone projection failure.
+    auto diagnostic=original;
+    diagnostic[120]+=1.f;diagnostic[131]+=1.f;diagnostic[88]+=1.f;
+    diagnostic[183]+=1.f;diagnostic[192]+=1.f;diagnostic[212]+=1.f;
+    diagnostic[32]+=1.f;diagnostic[36]+=1.f;diagnostic[140]+=1.f;diagnostic[104]+=1.f;
+    const auto mismatch=splitWitness.describeMismatch(1,diagnostic,true);
+    assert(mismatch.available&&mismatch.temporalConsumer&&mismatch.projection==0x801u&&
+        mismatch.inverseProjection==1u&&mismatch.combined==0x80u&&mismatch.previousCombined==1u&&
+        mismatch.viewport==16u&&mismatch.origin==1u&&mismatch.priorOrigin==1u&&
+        mismatch.view==1u&&mismatch.inverseView==1u);
+    assert(!splitWitness.describeMismatch(2,diagnostic,true).available);
+    const auto clean=splitWitness.describeMismatch(1,original,true);
+    assert(clean.available&&!clean.projection&&!clean.combined&&!clean.previousCombined&&!clean.priorOrigin);
     auto malformedPrevious=depthCamera;malformedPrevious[204]=std::numeric_limits<float>::quiet_NaN();
     assert(!splitWitness.compatibleDraw(1,malformedPrevious,64,36,false));
     assert(std::string_view(splitWitness.drawRefusal(1,malformedPrevious,64,36,false))=="frame_camera_decode");

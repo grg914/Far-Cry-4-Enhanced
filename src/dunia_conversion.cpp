@@ -423,6 +423,19 @@ const char* DuniaProjectionWitness::drawRefusal(uint64_t i,const std::array<floa
     }
     return nullptr;
 }
+DuniaProjectionMismatch DuniaProjectionWitness::describeMismatch(uint64_t i,const std::array<float,232>& a,
+    bool temporalConsumer) const noexcept {
+    if(!i||i!=interval_)return {};
+    const auto& previous=temporalConsumer&&i==temporalInterval_?temporal_:original_;
+    const auto mask=[&](const std::array<float,232>& reference,unsigned first,unsigned count) noexcept {
+        uint32_t bits=0;
+        for(unsigned k=0;k<count;++k)if(!scalar(a[first+k])||a[first+k]!=reference[first+k])bits|=uint32_t(1)<<k;
+        return bits;
+    };
+    return {true,temporalConsumer,mask(original_,120,16),mask(original_,88,16),
+        mask(original_,176,16),mask(previous,192,16),mask(original_,208,6),
+        mask(original_,32,3),mask(previous,36,3),mask(original_,140,16),mask(original_,104,16)};
+}
 bool DuniaProjectionWitness::compatibleDraw(uint64_t i,const std::array<float,232>& a,
     uint32_t w,uint32_t h,bool temporalConsumer) const noexcept {
     return !drawRefusal(i,a,w,h,temporalConsumer);

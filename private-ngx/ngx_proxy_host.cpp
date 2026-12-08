@@ -150,6 +150,18 @@ struct Host {
                 reason?reason:"other_hresult",info->vertexClass,unsigned(info->preflightOnly==TRUE),
                 info->vertexSha256,info->pixelSha256);
             adapterTrace.event(L".ngx-jitter.log",FAILED(hr)?0u:1u,label,hr);
+            // Only transport-owned camera refusal: a binding failure did
+            // not enter drawFromUpload and may leave its prior diagnostics.
+            const auto& m=h.jitter.lastMismatch();
+            if(!h.binding.refusal&&m.available){
+                std::snprintf(label,sizeof(label),
+                    "cw_p%04x_i%04x_c%04x_t%04x_v%02x_o%x_r%x_w%04x_n%04x_f%u_vs_%.64s_ps_%.64s",
+                    unsigned(m.projection),unsigned(m.inverseProjection),unsigned(m.combined),
+                    unsigned(m.previousCombined),unsigned(m.viewport),unsigned(m.origin),unsigned(m.priorOrigin),
+                    unsigned(m.view),unsigned(m.inverseView),unsigned(m.temporalConsumer),
+                    info->vertexSha256,info->pixelSha256);
+                adapterTrace.event(L".ngx-jitter.log",2,label,hr);
+            }
         }
         h.pendingMotionTarget.Reset();return hr;
     }

@@ -103,6 +103,10 @@ public:
 };
 // Render-interval witness for original camera fields used by the patch
 // and decoder. Other material/padding bytes may differ. Owner-thread only.
+struct DuniaProjectionMismatch {
+    bool available{},temporalConsumer{};
+    uint32_t projection{},inverseProjection{},combined{},previousCombined{},viewport{},origin{},priorOrigin{},view{},inverseView{};
+};
 class DuniaProjectionWitness {
     uint64_t interval_{},temporalInterval_{};
     std::array<float,232> original_{},temporal_{};
@@ -116,6 +120,9 @@ public:
     // Static diagnostic reason, nullptr on acceptance. No raw camera data.
     const char* drawRefusal(uint64_t,const std::array<float,232>&,
         uint32_t width,uint32_t height,bool temporalConsumer) const noexcept;
+    // Bit i denotes a differing/nonfinite word at the group's base+i.
+    // For diagnostics only, never an admission predicate.
+    DuniaProjectionMismatch describeMismatch(uint64_t,const std::array<float,232>&,bool temporalConsumer) const noexcept;
     bool compatibleDraw(uint64_t,const std::array<float,232>&,
         uint32_t width,uint32_t height,bool temporalConsumer) const noexcept;
     void recordDraw(uint64_t,const std::array<float,232>&,bool temporalConsumer) noexcept;
