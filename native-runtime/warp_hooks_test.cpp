@@ -97,7 +97,41 @@ int main(){
     if(!frame.seal(combined,7,depth.Get())||!frame.ready())return 33;
     frame.uncovered(view.Get()); // late unrecognized draw invalidates the seal
     if(frame.ready()||!frame.rejected())return 34;
-    frame.reset();auto viewportCombined=combined;viewportCombined.viewportTrial=TRUE;
+    frame.reset();
+    // Tickets retain the exact depth identity before callback, but never
+    // establish a coverage witness until a successful submission/validation.
+    {
+        using Ticket=fc4native::NativeGeometryFrame::PreparedRaster;
+        Ticket refused;
+        frame.uncovered(view.Get());
+        if(!frame.begin(combined,7,128,72)||frame.prepareRaster(view.Get(),false,refused)||!frame.rejected())return 1000;
+        frame.reset();
+        if(!frame.begin(combined,7,128,72))return 1001;
+        {
+            Ticket abandoned;
+            if(!frame.prepareRaster(otherView.Get(),false,abandoned)||frame.ready())return 1002;
+            // Callback declined; no commit or depth witness.
+        }
+        Ticket first,second;
+        if(!frame.prepareRaster(view.Get(),false,first)||!frame.commitRaster(first)||
+           !frame.prepareRaster(view.Get(),false,second)||!frame.commitRaster(second)||
+           !frame.seal(combined,7,depth.Get()))return 1003;
+        Ticket lateTicket;
+        if(!frame.prepareRaster(view.Get(),true,lateTicket)||!frame.commitRaster(lateTicket)||!frame.ready())return 1004;
+        if(frame.commitRaster(lateTicket)||!frame.rejected())return 1005;
+        frame.reset();
+        Ticket stale;
+        if(!frame.begin(combined,7,128,72)||!frame.prepareRaster(view.Get(),false,stale))return 1006;
+        frame.reject();
+        if(frame.commitRaster(stale)||frame.ready())return 1007;
+        frame.reset();
+        Ticket old;
+        if(!frame.begin(combined,7,128,72)||!frame.prepareRaster(view.Get(),false,old))return 1008;
+        frame.reset();
+        if(!frame.begin(combined,8,128,72)||frame.commitRaster(old)||!frame.rejected())return 1009;
+        frame.reset();
+    }
+    auto viewportCombined=combined;viewportCombined.viewportTrial=TRUE;
     if(!frame.begin(viewportCombined,7,128,72)||!frame.admit(view.Get())||frame.canViewportLate(view.Get()))return 97;
     frame.submitted(true,true);frame.submitted(true,true);
     if(!frame.seal(viewportCombined,7,depth.Get())||!frame.canViewportLate(view.Get())||frame.canViewportLate(otherView.Get())||frame.canProjectionLate(view.Get()))return 98;

@@ -394,6 +394,17 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(hooks.count('nativeQueries.reset()'),1)
         self.assertIn('53,27,28};',hooks)
 
+    def test_raster_identity_prepared_before_callback_and_committed_after(self):
+        root = Path(__file__).resolve().parents[1]
+        hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        viewport = hooks.split('bool nativeViewportDraw(',1)[1].split('bool nativeGeometryDraw(',1)[0]
+        projection = hooks.split('bool nativeGeometryDraw(',1)[1].split('void STDMETHODCALLTYPE hookDraw(',1)[0]
+        for body in (viewport,projection):
+            self.assertLess(body.index('geometryFrame.prepareRaster('),body.index('geometryCallbacks.apply('))
+            self.assertLess(body.index('submit.apply('),body.rindex('geometryFrame.commitRaster(prepared)'))
+            self.assertIn('trialHit(committed?TS::jitter_ok:TS::jitter_rejected)',body)
+            self.assertNotIn('late||geometryFrame.admit(',body)
+
     def test_query_raster_refusal_is_sticky_before_callbacks(self):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')

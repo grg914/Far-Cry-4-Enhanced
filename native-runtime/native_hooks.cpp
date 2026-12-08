@@ -1740,12 +1740,14 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     }else if(viewportVS&&blitVertices.lookup(viewportVS.Get()).viewportIndex==fc4native::ViewportIndexOutput::absent){
         info.vertex=viewportVS.Get();info.viewportZeroVerified=TRUE;
     }
+    fc4native::NativeGeometryFrame::PreparedRaster prepared;
+    if(!geometryFrame.prepareRaster(depth,late,prepared))return miss();
     if(!geometryWarmup.armed()){
         info.preflightOnly=TRUE;bool called=false;
         const auto forbidden=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbidden,&called);
         if(called){geometryFault=true;geometryFrame.reject();trialHit(TS::preflight_rejected);}
-        else if(hr==S_OK&&(late||geometryFrame.admit(depth))){if(!late)geometryFrame.submitted(true,true);trialHit(TS::preflight_ok);}
+        else if(hr==S_OK&&geometryFrame.commitRaster(prepared)){trialHit(TS::preflight_ok);}
         else {
             trialHit(TS::preflight_rejected);
             // Layout refusal before seal does not block isolated native
@@ -1757,14 +1759,13 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     }
     fc4native::NativeDrawSubmission<Draw> submit{original};bool consistent=false;
     const bool issued=submit.apply(geometryCallbacks,info,consistent);
+    bool committed=false;
     if(!consistent){geometryFault=true;geometryFrame.reject();}
     else if(issued){
-        if(late||geometryFrame.admit(depth)){
-            if(!late)geometryFrame.submitted(true,true);
-            if(!geometryFrame.rejected())privateTrialTrace.event(L".ngx-trial.log",4,"native_viewport_geometry_submitted");
-        }
+        committed=geometryFrame.commitRaster(prepared);
+        if(committed)privateTrialTrace.event(L".ngx-trial.log",4,"native_viewport_geometry_submitted");
     }else geometryFrame.uncovered(depth);
-    trialHit(issued&&consistent?TS::jitter_ok:TS::jitter_rejected);return issued;
+    trialHit(committed?TS::jitter_ok:TS::jitter_rejected);return issued;
 }
 template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind kind,UINT elements,UINT instances,Draw&& original) noexcept {
     // Do not freeze the private chain or create NGX during a mere loading
@@ -2116,6 +2117,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     info.projectionMaterialCameraB0=material&&materialCameraB0?TRUE:FALSE;
     info.projectionMaterialCompensatedXY=material&&materialCompensatedXY?TRUE:FALSE;
     if(late&&!material&&!fc4native::projectionLateColorCandidate(info)){trialHit(TS::binding_rejected);trialHit(TS::bind_late);return miss();}
+    fc4native::NativeGeometryFrame::PreparedRaster prepared;
+    if(combinedGeometry&&!geometryFrame.prepareRaster(depth.Get(),late,prepared))return miss();
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;
         bool called=false;
@@ -2130,7 +2133,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         };
         if(called){rejectedCallback(1);trialHit(TS::preflight_rejected);geometryFault=true;geometryFrame.reject();}
         else if(hr==S_OK){
-            if(late||geometryFrame.admit(depth.Get())){
+            if(geometryFrame.commitRaster(prepared)){
                 trialHit(TS::preflight_ok);
                 if(privateCoverageOnly){
                     // Stage 6 = successful validate-only callback. Record
@@ -2141,7 +2144,6 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                         fc4native::observeRasterBindings(c,depth.Get(),mainDepthSelection.matches(depth.Get())));
                 }
                 if(!late){
-                    geometryFrame.submitted(true,true);
                     // validateOnly kept every native binding unchanged.
                     // Observe the same motion-camera candidate before the
                     // original draw; this is not a GPU input capture.
@@ -2177,11 +2179,11 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     bool consistent=false;const bool issued=submit.apply(geometryCallbacks,info,consistent);
     if(!consistent)geometryFault=true;
     if(combinedGeometry){
-        trialHit(issued&&consistent?TS::jitter_ok:TS::jitter_rejected);
+        const bool committed=issued&&consistent&&geometryFrame.commitRaster(prepared);
+        trialHit(committed?TS::jitter_ok:TS::jitter_rejected);
         if(!consistent)geometryFrame.reject();
         else if(issued){
-            if(late||geometryFrame.admit(depth.Get())){
-                if(!late)geometryFrame.submitted(true,true);
+            if(committed){
                 if(!geometryFrame.rejected()&&publicationActivationSink)
                     privateTrialTrace.event(L".ngx-trial.log",4,"native_geometry_submitted");
                 // The combined route already verified the exact b0 bytes,

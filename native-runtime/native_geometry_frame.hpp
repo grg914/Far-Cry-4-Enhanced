@@ -1333,6 +1333,44 @@ public:
         if(!r||FAILED(r.As(&identity))||!identity||missed(identity.Get())||(depth_&&depth_.Get()!=identity.Get())){reject();return false;}
         depth_=identity;return true;
     }
+    // Stack-local ticket for the synchronous adapter callback. Resolve and
+    // retain the identity before submission, commit only on success.
+    // Not transferable across intervals or reusable after commit.
+    class PreparedRaster {
+        friend class NativeGeometryFrame;
+        Microsoft::WRL::ComPtr<IUnknown> identity_;
+        const NativeGeometryFrame* owner_{};
+        UINT64 interval_{},count_{};
+        bool late_{};
+    public:
+        PreparedRaster() noexcept=default;
+        PreparedRaster(const PreparedRaster&)=delete;
+        PreparedRaster& operator=(const PreparedRaster&)=delete;
+    };
+    bool prepareRaster(ID3D11DepthStencilView* view,bool late,PreparedRaster& ticket) noexcept {
+        if(ticket.identity_||!begun_||rejected_||unjittered_||!view||
+           (late?(!sealed_||viewportClosed_||!depth_):(sealed_||submitted_==UINT64(-1)))){
+            reject();return false;
+        }
+        Microsoft::WRL::ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
+        Microsoft::WRL::ComPtr<IUnknown> id;
+        if(!r||FAILED(r.As(&id))||!id||missed(id.Get())||(depth_&&depth_.Get()!=id.Get())){
+            reject();return false;
+        }
+        ticket.identity_=id;ticket.owner_=this;ticket.interval_=interval_;
+        ticket.count_=submitted_;ticket.late_=late;return true;
+    }
+    bool commitRaster(PreparedRaster& ticket) noexcept {
+        auto id=std::move(ticket.identity_);
+        if(!id||ticket.owner_!=this||ticket.interval_!=interval_||ticket.count_!=submitted_||
+           !begun_||rejected_||unjittered_||
+           (ticket.late_?(!sealed_||viewportClosed_||!depth_):(sealed_||submitted_==UINT64(-1)))||
+           missed(id.Get())||(depth_&&depth_.Get()!=id.Get())){
+            reject();return false;
+        }
+        if(!ticket.late_){depth_=std::move(id);++submitted_;}
+        return true;
+    }
     void submitted(bool issued,bool consistent) noexcept {
         if(unjittered_||!issued||!consistent||!begun_||sealed_||!depth_||submitted_==UINT64(-1)){reject();return;}
         ++submitted_;
