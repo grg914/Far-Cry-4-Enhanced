@@ -15,6 +15,10 @@ class NativeActiveQueries {
     std::mutex mutex_;
     std::atomic<bool> blocked_{false};
     bool unknown_{};
+    std::atomic<unsigned> lossMask_{0};
+    void lose(unsigned reason) noexcept {
+        unknown_=true;lossMask_.fetch_or(reason);blocked_.store(true);
+    }
     void refresh() noexcept {
         bool blocked=unknown_;
         for(const auto& q:active_)if(q){blocked=true;break;}
@@ -27,16 +31,18 @@ class NativeActiveQueries {
         return d.Query==D3D11_QUERY_EVENT||d.Query==D3D11_QUERY_TIMESTAMP;
     }
 public:
+    enum Loss : unsigned {invalidBegin=1,duplicateBegin=2,capacityExceeded=4,unknownEnd=8,opaqueList=16};
     bool clear()const noexcept{return !blocked_.load();}
+    unsigned lossMask()const noexcept{return lossMask_.load();}
     // Observe BEFORE original Begin. End is observed AFTER forwarding.
     void begin(ID3D11Asynchronous* a) noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
         blocked_.store(true);
         Identity id;
-        if(!a||FAILED(a->QueryInterface(IID_PPV_ARGS(id.GetAddressOf())))||!id){unknown_=true;return;}
-        for(const auto& q:active_)if(q.Get()==id.Get()){unknown_=true;return;}
+        if(!a||FAILED(a->QueryInterface(IID_PPV_ARGS(id.GetAddressOf())))||!id){lose(invalidBegin);return;}
+        for(const auto& q:active_)if(q.Get()==id.Get()){lose(duplicateBegin);return;}
         for(auto& q:active_)if(!q){q=std::move(id);return;}
-        unknown_=true;
+        lose(capacityExceeded);
     }
     void end(ID3D11Asynchronous* a) noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -45,20 +51,20 @@ public:
             for(auto& q:active_)if(q.Get()==id.Get()){q.Reset();refresh();return;}
             if(endOnly(a))return;
         }
-        unknown_=true;blocked_.store(true);
+        lose(unknownEnd);
     }
     // No query inventory is exposed by ID3D11CommandList. Do not infer
     // that its playback is query-free or that later End proves recovery.
     void opaqueExecution() noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
-        unknown_=true;blocked_.store(true);
+        lose(opaqueList);
     }
     // Never reset at Present or route attachment. Only after quiescent
     // hook teardown; retained identities cannot be reused while tracked.
     void reset() noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
         for(auto& q:active_)q.Reset();
-        unknown_=false;refresh();
+        unknown_=false;lossMask_.store(0);refresh();
     }
 };
 }

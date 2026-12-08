@@ -33,15 +33,15 @@ int main(){
         ctx->End(stamp.Get());queries.end(stamp.Get());CHECK(queries.clear());
         // Unknown paired End, duplicate Begin and capacity overflow are
         // synthetic observer faults, not invalid GPU API submissions.
-        queries.end(stats.Get());CHECK(!queries.clear());
-        queries.begin(occlusion.Get());queries.end(occlusion.Get());CHECK(!queries.clear());
+        queries.end(stats.Get());CHECK(!queries.clear()&&queries.lossMask()==fc4native::NativeActiveQueries::unknownEnd);
+        queries.begin(occlusion.Get());queries.end(occlusion.Get());CHECK(!queries.clear()&&queries.lossMask()==fc4native::NativeActiveQueries::unknownEnd);
         queries.reset();CHECK(queries.clear());
-        queries.begin(stats.Get());queries.begin(stats.Get());queries.end(stats.Get());CHECK(!queries.clear());
+        queries.begin(stats.Get());queries.begin(stats.Get());queries.end(stats.Get());CHECK(!queries.clear()&&queries.lossMask()==fc4native::NativeActiveQueries::duplicateBegin);
         queries.reset();CHECK(queries.clear());
         std::array<ComPtr<ID3D11Query>,65> many;
         for(auto& q:many){CHECK(makeQuery(D3D11_QUERY_OCCLUSION,q));queries.begin(q.Get());}
         for(auto& q:many)queries.end(q.Get());
-        CHECK(!queries.clear());queries.reset();CHECK(queries.clear());
+        CHECK(!queries.clear()&&queries.lossMask()==fc4native::NativeActiveQueries::capacityExceeded);queries.reset();CHECK(queries.clear()&&!queries.lossMask());
         // Real deferred playback with a valid paired query. Even this
         // benign list is opaque to the immediate-context observer.
         ComPtr<ID3D11DeviceContext> deferred;
@@ -55,8 +55,10 @@ int main(){
         queries.begin(occlusion.Get());ctx->Begin(occlusion.Get());
         ctx->End(occlusion.Get());queries.end(occlusion.Get());
         CHECK(!queries.clear());
-        queries.opaqueExecution();CHECK(!queries.clear());
-        queries.reset();CHECK(queries.clear());
+        queries.opaqueExecution();CHECK(!queries.clear()&&queries.lossMask()==fc4native::NativeActiveQueries::opaqueList);
+        queries.begin(nullptr);
+        CHECK(queries.lossMask()==(fc4native::NativeActiveQueries::opaqueList|fc4native::NativeActiveQueries::invalidBegin));
+        queries.reset();CHECK(queries.clear()&&!queries.lossMask());
     }
     fc4native::PrivateTrialProgress progress;
     using Step=fc4native::TrialStep;

@@ -663,6 +663,28 @@ def run_group(folder, build, project, *, projection_trial=False):
         exclusive_write(output,(json.dumps(summary,indent=2)+'\n').encode('utf-8'))
         print("Return only this grouped functional report:",output)
 
+# Sticky bits are evidence loss, not a statement that a GPU query
+# actually remained active. Blocked samples are sampled observations.
+_QUERY_LOSS_BITS=((1,"invalid_begin"),(2,"duplicate_begin"),(4,"capacity_exceeded"),
+                  (8,"unknown_end"),(16,"opaque_command_list"))
+
+
+def qualification_blockers(record):
+    logs=record.get("logs")
+    keys=("sample","present","query_loss","query_blocked_samples","raster_abort")
+    rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys) if isinstance(logs,dict) else None
+    if rows is None or any(r["query_loss"]>31 or r["raster_abort"]>1 for r in rows):
+        return {"status":"unavailable_or_invalid"}
+    for before,after in zip(rows,rows[1:]):
+        if before["query_loss"] & ~after["query_loss"]:
+            return {"status":"unavailable_or_invalid"}
+    latest=rows[-1]
+    return {"status":"sampled","query_loss_mask":latest["query_loss"],
+            "query_loss_reasons":[name for bit,name in _QUERY_LOSS_BITS if latest["query_loss"]&bit],
+            "query_blocked_samples":latest["query_blocked_samples"],
+            "raster_abort":bool(latest["raster_abort"])}
+
+
 BASE_QUALIFICATION_STAGES=("coverage_only","jitter_only","projection")
 
 
@@ -704,6 +726,7 @@ def run_base_qualification(folder,build,project):
                 record.get("deployable") is not False):
                 raise ValueError("qualification session report identity mismatch")
             row={"stage":stage,"report":record,"numeric_pass":check(record),
+                 "blockers":qualification_blockers(record),
                  "owner_visual_observation":"not_confirmed"}
             summary["sessions"].append(row)
             cleanup=record.get("cleanup")
@@ -728,8 +751,15 @@ def run_base_qualification(folder,build,project):
             row["camera_pair_analysis"]=camera
             if camera["status"]!="unavailable":
                 summary["stop_reason"]="camera_pair_requires_offline_review";break
+            blockers=row["blockers"]
+            if blockers.get("query_loss_mask",0):
+                summary["stop_reason"]="query_proof_lost";break
+            if blockers.get("raster_abort"):
+                summary["stop_reason"]="shifted_raster_aborted";break
             if not row["numeric_pass"]:
                 summary["stop_reason"]="numeric_gate_failed";break
+            if blockers["status"]!="sampled":
+                summary["stop_reason"]="blocker_evidence_unavailable";break
             answer=input("Requested base-game scene tested without new visible anomaly? [y/N] ").strip().lower()
             if answer!="y":
                 summary["stop_reason"]="owner_visual_not_confirmed";break

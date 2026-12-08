@@ -2564,6 +2564,11 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             trialProgress.sampleAbsolute(TS::present_selected_chain_mismatch,trialChainMismatch.load(std::memory_order_relaxed));
             trialProgress.sampleAbsolute(TS::present_legacy_thread_mismatch,trialLegacyThreadMismatch.load(std::memory_order_relaxed));
             trialProgress.sampleAbsolute(TS::present_legacy_chain_mismatch,trialLegacyChainMismatch.load(std::memory_order_relaxed));
+            // Sample owner-safe observer state even when a deferred list
+            // invalidated the proof before geometry attachment.
+            trialProgress.sampleAbsolute(TS::query_loss,nativeQueries.lossMask());
+            if(!nativeQueries.clear())trialProgress.hit(TS::query_blocked_samples);
+            trialProgress.sampleAbsolute(TS::raster_abort,geometryWarmup.experimentalFailed()?1:0);
             if(privateJitterOnly){
                 trialProgress.sampleAbsolute(TS::jitter_only_native_frames,privateJitterGate.nativeFrames());
                 trialProgress.sampleAbsolute(TS::jitter_only_shifted_frames,privateJitterGate.shiftedFrames());

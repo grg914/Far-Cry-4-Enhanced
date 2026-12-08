@@ -356,7 +356,8 @@ class PrivateTrialTest(unittest.TestCase):
             ("projection","numeric_gate_failed",3),("crash","crash_check_failed",1),
             ("cleanup","exit_or_rollback_failed",1),("water","camera_pair_requires_offline_review",1),
             ("visual","owner_visual_not_confirmed",1),("cancel","owner_cancelled",1),
-            ("build","build_identity_changed",1)):
+            ("build","build_identity_changed",1),("query","query_proof_lost",1),
+            ("abort","shifted_raster_aborted",1),("missing","blocker_evidence_unavailable",1)):
             with self.subTest(failure=failure):
                 records=[]
                 for i,(mode,logs) in enumerate(zip(BASE_QUALIFICATION_STAGES,(coverage,jitter,projection))):
@@ -365,6 +366,12 @@ class PrivateTrialTest(unittest.TestCase):
                         "cleanup":{"removed":list(NAMES),"retained":[]},
                         "application_crash_check":{"status":"no_matching_event","matching_events":0},
                         "logs":dict(logs)}
+                    if not (i==0 and failure=="missing"):
+                        loss=16 if i==0 and failure=="query" else 0
+                        abort=1 if i==0 and failure=="abort" else 0
+                        record["logs"]["trial.ngx-progress.log"]=[
+                            line+f" query_loss={loss} query_blocked_samples=0 raster_abort={abort}"
+                            for line in logs["trial.ngx-progress.log"]]
                     if failure==("coverage","jitter","projection")[i]:record["logs"]={}
                     if i==0 and failure=="crash":record["application_crash_check"]={"status":"unavailable"}
                     if i==0 and failure=="cleanup":record["cleanup"]["removed"]=[]
@@ -389,6 +396,21 @@ class PrivateTrialTest(unittest.TestCase):
                 self.assertEqual(result["stop_reason"],reason)
                 self.assertFalse(result["activation_allowed"])
                 self.assertFalse(result["game_verified"])
+
+    def test_qualification_blocker_diagnostics(self):
+        from private_ngx_trial import qualification_blockers
+        def row(sample,present,mask,blocked,abort):
+            return f"sample={sample} present={present} query_loss={mask} query_blocked_samples={blocked} raster_abort={abort}"
+        first=row(8,60,1,1,0);second=row(9,120,17,2,1)
+        def parse(lines):
+            return qualification_blockers({"logs":{"trial.ngx-progress.log":lines}})
+        result=parse([second,first])
+        self.assertEqual(result["query_loss_reasons"],["invalid_begin","opaque_command_list"])
+        self.assertEqual(result["query_blocked_samples"],2)
+        self.assertTrue(result["raster_abort"])
+        for bad in (row(9,120,16,2,1),row(9,120,32,2,1),row(9,120,17,2,2),second+" partial"):
+            self.assertEqual(parse([first,bad])["status"],"unavailable_or_invalid")
+        self.assertEqual(parse(["sample=8 present=60"])["status"],"unavailable_or_invalid")
 
     def test_grouped_cancel(self):
         from unittest.mock import patch
