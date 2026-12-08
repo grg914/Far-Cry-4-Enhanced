@@ -112,11 +112,13 @@ def scan(root,analyzer,paths=None):
     classes=Counter(x["classification"]["class"] for x in rows)
     unknown=sum(classes[k] for k in UNPROVEN)
     hash_count=sum(classes[k] for k in HASH_DEPENDENT)
+    parity_count=sum(x["classification"].get("native_parity_structural_candidate") is True for x in rows)
     return {"schema":1,"scope":"private_installed_archive_shader_metadata",
             "archives":archives,"errors":errors,"complete_supported_archive_scan":bool(archives) and not errors,
             "installed_dlc_presence_verified":False,"engine_archive_precedence_verified":False,
             "unique_shaders":len(rows),"classes":dict(sorted(classes.items())),
             "unknown_or_unproven":unknown,"hash_dependent":hash_count,
+            "native_parity_structural_candidates":parity_count,
             "candidate_classified_pct":round(100*(len(rows)-unknown)/len(rows),4) if rows else None,
             "unknown_sha256":[x["sha256"] for x in rows if x["classification"]["class"] in UNPROVEN],
             "runtime_pairs_verified":False,"raster_admission_verified":False,"activation_allowed":False,"shaders":rows}
