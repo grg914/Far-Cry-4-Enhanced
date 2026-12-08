@@ -1196,6 +1196,10 @@ struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;float4 
     candidateRegistry->reset();
     if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||candidateSha[0]||
        refusal!=GeometryRefusal::unregistered)return 62;
+    candidateRegistry->registerShader(vs.Get(),candidateLayout,changedDigest);
+    if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha)!=2||
+       std::memcmp(candidateSha,changedDigest.data(),65))return 749;
+    candidateRegistry->reset();
     auto badLayout=candidateLayout;badLayout.fullPresentMask=0;
     candidateRegistry->registerShader(vs.Get(),badLayout,digest);
     if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,nullptr,&refusal)||refusal!=GeometryRefusal::layout)return 65;

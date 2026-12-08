@@ -2,6 +2,7 @@
 #include "native_hooks.hpp"
 #include "sampled_view.hpp"
 #include "shader_reflection_scope.hpp"
+#include "paged_shader_rows.hpp"
 #include <array>
 #include <cstring>
 #include <mutex>
@@ -95,32 +96,28 @@ public:
 private:
     struct Entry {Microsoft::WRL::ComPtr<ID3D11VertexShader> shader;Identity identity;};
     static constexpr size_t capacity=8192;
-    std::array<Entry,capacity> entries_{};
+    PagedShaderRows<Entry,capacity> entries_;
     std::mutex mutex_;
-    // Open addressing, no deletion until quiescent reset. Retained COM
-    // objects prevent pointer reuse. Mix aligned pointer bits before lookup.
-    static size_t bucket(ID3D11VertexShader* shader) noexcept {
-        auto x=reinterpret_cast<std::uintptr_t>(shader)>>4;
-        x^=x>>12;x^=x>>24;
-        return static_cast<size_t>(x)&(capacity-1);
+    // Exact retained identity, no deletion until quiescent reset.
+    static std::uintptr_t keyOf(const Entry& e) noexcept {
+        return reinterpret_cast<std::uintptr_t>(e.shader.Get());
     }
 public:
     void add(ID3D11VertexShader* shader,const std::array<char,65>& sha,const void* bytes=nullptr,SIZE_T size=0,ShaderReflectionScope* shared=nullptr) noexcept {
         if(!shader||!sha[0])return;
         std::lock_guard<std::mutex> lock(mutex_);
-        const auto start=bucket(shader);
-        for(size_t i=0;i<entries_.size();++i){
-            auto& e=entries_[(start+i)&(entries_.size()-1)];
-            if(e.shader.Get()==shader)return;
-            if(!e.shader){e.shader=shader;e.identity.sha=sha;e.identity.viewportIndex=reflectViewportIndexOutput(bytes,size,&e.identity.positionOnly,&e.identity.onlyUserVaryings,shared);return;}
-        }
+        // Allocation failure leaves this shader unregistered; never infer
+        // absence of viewport routing from missing metadata.
+        entries_.add(reinterpret_cast<std::uintptr_t>(shader),keyOf,[&](Entry& e) noexcept {
+            e.shader=shader;e.identity.sha=sha;
+            e.identity.viewportIndex=reflectViewportIndexOutput(bytes,size,&e.identity.positionOnly,&e.identity.onlyUserVaryings,shared);
+        });
     }
     Identity lookup(ID3D11VertexShader* shader) noexcept {
         if(!shader)return {};
         std::lock_guard<std::mutex> lock(mutex_);
-        const auto start=bucket(shader);
-        for(size_t i=0;i<entries_.size();++i){const auto& e=entries_[(start+i)&(entries_.size()-1)];if(!e.shader)break;if(e.shader.Get()==shader)return e.identity;}
-        return {};
+        const auto* e=entries_.find(reinterpret_cast<std::uintptr_t>(shader),keyOf);
+        return e?e->identity:Identity{};
     }
     // Same exact archived shader signature and runtime stage checks.
     // Borrowed context; caller receives one owning VS reference.
@@ -149,7 +146,7 @@ public:
            v.MinDepth!=0||v.MaxDepth!=1)return E_INVALIDARG;
         *out=vs.Detach();return S_OK;
     }
-    void reset() noexcept {std::lock_guard<std::mutex> lock(mutex_);for(auto& e:entries_)e={};}
+    void reset() noexcept {std::lock_guard<std::mutex> lock(mutex_);entries_.reset();}
 };
 // Original direct/instanced Draw arguments; diagnostic-only.
 struct TraceDraw {FC4DrawKind kind{};UINT elements{},instances{},start{};INT base{};UINT firstInstance{};};

@@ -139,12 +139,6 @@ bool reflectDomainCameraProjection(const void* data,SIZE_T bytes,CameraLayout& o
     return reflectCameraProjectionStage(data,bytes,out,false,true,shared);
 }
 template<class Shader>
-size_t RasterCameraRegistry<Shader>::bucket(Shader* shader) noexcept {
-    auto x=reinterpret_cast<std::uintptr_t>(shader)>>4;
-    x^=x>>12;x^=x>>24;
-    return static_cast<size_t>(x)&(capacity-1);
-}
-template<class Shader>
 bool RasterCameraRegistry<Shader>::registerShader(Shader* shader,const void* bytes,SIZE_T size,const Digest& digest,ShaderReflectionScope* shared) noexcept {
     if(!shader||digest[64])return false;
     for(unsigned i=0;i<64;++i)if(!((digest[i]>='0'&&digest[i]<='9')||
@@ -154,29 +148,20 @@ bool RasterCameraRegistry<Shader>::registerShader(Shader* shader,const void* byt
         if(!reflectDomainCameraProjection(bytes,size,layout,shared))return false;
     }else if(!reflectGeometryCameraProjection(bytes,size,layout,shared))return false;
     std::lock_guard<std::mutex> lock(mutex_);
-    if(!entries_)entries_.reset(new(std::nothrow) Registry{});
-    if(!entries_)return false;
-    const auto start=bucket(shader);
-    for(size_t i=0;i<capacity;++i){
-        auto& e=(*entries_)[(start+i)&(capacity-1)];
-        if(e.shader.Get()==shader)return e.digest==digest;
-        if(!e.shader){e.shader=shader;e.layout=layout;e.digest=digest;return true;}
-    }
-    return false;
+    const auto key=reinterpret_cast<std::uintptr_t>(shader);
+    if(const auto* existing=entries_.find(key,keyOf))return existing->digest==digest;
+    return entries_.add(key,keyOf,[&](Entry& e) noexcept {
+        e.shader=shader;e.layout=layout;e.digest=digest;
+    });
 }
 template<class Shader>
 bool RasterCameraRegistry<Shader>::lookup(Shader* shader,CameraLayout& layout,Digest& digest) noexcept {
     layout={};digest={};
     if(!shader)return false;
     std::lock_guard<std::mutex> lock(mutex_);
-    if(!entries_)return false;
-    const auto start=bucket(shader);
-    for(size_t i=0;i<capacity;++i){
-        const auto& e=(*entries_)[(start+i)&(capacity-1)];
-        if(!e.shader)return false;
-        if(e.shader.Get()==shader){layout=e.layout;digest=e.digest;return true;}
-    }
-    return false;
+    const auto* e=entries_.find(reinterpret_cast<std::uintptr_t>(shader),keyOf);
+    if(!e)return false;
+    layout=e->layout;digest=e->digest;return true;
 }
 template<class Shader>
 ComPtr<ID3D11Buffer> RasterCameraRegistry<Shader>::boundSource(ID3D11DeviceContext* c,Digest& digest,ComPtr<Shader>* exactShader) noexcept {
@@ -213,33 +198,17 @@ void RasterCameraRegistry<Shader>::reset() noexcept {
 }
 template class RasterCameraRegistry<ID3D11GeometryShader>;
 template class RasterCameraRegistry<ID3D11DomainShader>;
-size_t CameraCapture::bucket(ID3D11VertexShader* shader) noexcept {
-    auto x=reinterpret_cast<std::uintptr_t>(shader)>>4;
-    x^=x>>12;x^=x>>24;
-    return static_cast<size_t>(x)&(registryCapacity-1);
-}
 const CameraCapture::Entry* CameraCapture::findLocked(ID3D11VertexShader* shader) const noexcept {
-    if(!shader||!registry_)return nullptr;
-    const auto start=bucket(shader);
-    for(size_t i=0;i<registryCapacity;++i){
-        const auto& e=(*registry_)[(start+i)&(registryCapacity-1)];
-        if(!e.shader)return nullptr;
-        if(e.shader.Get()==shader)return &e;
-    }
-    return nullptr;
+    return registry_.find(reinterpret_cast<std::uintptr_t>(shader),keyOf);
 }
 void CameraCapture::registerShader(ID3D11VertexShader* shader,CameraLayout layout,const Digest& digest) noexcept {
     if(!shader||!digest[0])return;
     std::lock_guard<std::mutex> lock(mutex_);
-    if(!registry_)registry_.reset(new(std::nothrow) Registry{});
-    if(!registry_){++registryDropped_;return;}
-    const auto start=bucket(shader);
-    for(size_t i=0;i<registryCapacity;++i){
-        auto& e=(*registry_)[(start+i)&(registryCapacity-1)];
-        if(e.shader.Get()==shader)return;
-        if(!e.shader){e.shader=shader;e.layout=layout;e.digest=digest;++registered_;return;}
-    }
-    ++registryDropped_;
+    if(findLocked(shader))return;
+    if(registry_.add(reinterpret_cast<std::uintptr_t>(shader),keyOf,[&](Entry& e) noexcept {
+        e.shader=shader;e.layout=layout;e.digest=digest;
+    }))++registered_;
+    else ++registryDropped_;
 }
 bool CameraCapture::matchesLiveCamera(ID3D11DeviceContext* c) noexcept {
     if(!c)return false;

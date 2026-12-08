@@ -1,6 +1,7 @@
 #pragma once
 #include "native_hooks.hpp"
 #include "shader_reflection_scope.hpp"
+#include "paged_shader_rows.hpp"
 #include "fc4_camera_fields.hpp"
 #include "position_dependencies.hpp"
 #include <d3d11_1.h>
@@ -34,10 +35,11 @@ template<class Shader> class RasterCameraRegistry {
     using Digest=std::array<char,65>;
     struct Entry {Microsoft::WRL::ComPtr<Shader> shader;CameraLayout layout;Digest digest;};
     static constexpr size_t capacity=2048;
-    using Registry=std::array<Entry,capacity>;
     std::mutex mutex_;
-    std::unique_ptr<Registry> entries_;
-    static size_t bucket(Shader*) noexcept;
+    PagedShaderRows<Entry,capacity> entries_;
+    static std::uintptr_t keyOf(const Entry& e) noexcept {
+        return reinterpret_cast<std::uintptr_t>(e.shader.Get());
+    }
 public:
     bool registerShader(Shader*,const void*,SIZE_T,const Digest&,ShaderReflectionScope* shared=nullptr) noexcept;
     bool lookup(Shader*,CameraLayout&,Digest&) noexcept;
@@ -79,9 +81,10 @@ class CameraCapture {
     // camera layout candidates). Keep bounded headroom without placing
     // a multi-megabyte registry on a test or worker stack.
     static constexpr size_t registryCapacity=8192;
-    using Registry=std::array<Entry,registryCapacity>;
-    std::unique_ptr<Registry> registry_;
-    static size_t bucket(ID3D11VertexShader*) noexcept;
+    PagedShaderRows<Entry,registryCapacity> registry_;
+    static std::uintptr_t keyOf(const Entry& e) noexcept {
+        return reinterpret_cast<std::uintptr_t>(e.shader.Get());
+    }
     const Entry* findLocked(ID3D11VertexShader*) const noexcept;
     std::array<Sample,8> samples_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;

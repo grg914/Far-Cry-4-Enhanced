@@ -176,3 +176,13 @@ Baseline `c68e107a872e51797596667331a4e9c7df6b2833`; CI674 4/5 at inspection, na
 | A22 | Optimization | GeometryStageLinks nine bounded registries were already lazy but allocated a full metadata array on first accepted shader. Allocate dense pages of 64 rows on demand, use the existing exact-key dense index with 16-bit row identifiers, retain first metadata and COM identity. Capacity and mutex contract unchanged, no eviction. |
 
 For occupancy n and capacity C, requested heap storage (excluding allocator overhead) is ceil(n/64)*64*sizeof(Entry)+4*C bytes once initialized, vs C*sizeof(Entry). The fixed page directory is additional object storage; full occupancy costs more than the old table, especially bool metadata. No allocation on lookup or duplicate; no per-draw GPU work. Nothrow allocation refusal and mismatch rollback, reset releases all pages and owners. Portable fake-owner tests and WARP reset/re-register tests. No measured process memory, VRAM or FPS gain, private SDK/game validation. Public CI pending; partial raster and active GPU queries remain open. No activation.
+
+## Pass 15 — paged camera and vertex identity registries
+
+Baseline `90511205cc711b5e4172d2e579e8f880006527ab`; CI675 completed 5/5. A22 passed public tests. CI674 also confirmed 5/5.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A23 | Optimization | CameraCapture and raster camera registries allocated full arrays on first accepted shader; VertexIdentityRegistry embedded all 8192 rows. Use the tested 64-row paged store for all four, preserving capacity, exact retained identity, first-write semantics, conflicting GS/DS digest rejection, counters and reset. Allocation failure remains conservative. |
+
+WARP real VS identity fixture tests unknown, duplicate, reset and re-registration; camera fixture exercises reuse after reset with a new digest, existing GS/DS tests preserved. No new GPU operations or bytecode retention. Page/index overhead remains a tradeoff, particularly at full capacity; no measured process-memory or FPS gain. Initial review of D3DFrameExecutor storage reuse shows existing mechanisms; no texture mutation in this pass. Public CI pending. Private SDK/game, partial raster and active-query boundary proof, packaging/security remain open. No promotion.

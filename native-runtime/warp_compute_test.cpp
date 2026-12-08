@@ -75,6 +75,23 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
        FAILED(d->CreateVertexShader(vb->GetBufferPointer(),vb->GetBufferSize(),nullptr,vs.GetAddressOf()))||
        FAILED(D3DCompile(consumer,sizeof(consumer)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,cb.GetAddressOf(),nullptr))||
        FAILED(d->CreatePixelShader(cb->GetBufferPointer(),cb->GetBufferSize(),nullptr,cp.GetAddressOf())))return 16;
+    // Exact retained VS identity is immutable and absent after reset.
+    {
+        fc4native::VertexIdentityRegistry ids;
+        std::array<char,65> sha{},other{};sha.fill('a');sha[64]=0;other=sha;other[0]='b';
+        if(ids.lookup(vs.Get()).sha[0]||ids.lookup(nullptr).sha[0])return 62;
+        ids.add(vs.Get(),sha,vb->GetBufferPointer(),vb->GetBufferSize());
+        auto first=ids.lookup(vs.Get());
+        if(first.sha!=sha||first.viewportIndex!=fc4native::ViewportIndexOutput::absent||!first.positionOnly)return 63;
+        ids.add(vs.Get(),other);
+        if(ids.lookup(vs.Get()).sha!=sha)return 64;
+        ids.reset();
+        auto missing=ids.lookup(vs.Get());
+        if(missing.sha[0]||missing.viewportIndex!=fc4native::ViewportIndexOutput::unknown||missing.positionOnly)return 65;
+        ids.add(vs.Get(),other,vb->GetBufferPointer(),vb->GetBufferSize());
+        if(ids.lookup(vs.Get()).sha!=other)return 66;
+        ids.reset();
+    }
     desc.Width=4;desc.Height=4;desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
     ComPtr<ID3D11Texture2D> temp,final;ComPtr<ID3D11RenderTargetView> tr,fr;ComPtr<ID3D11ShaderResourceView> ts;
     if(FAILED(d->CreateTexture2D(&desc,nullptr,temp.GetAddressOf()))||FAILED(d->CreateRenderTargetView(temp.Get(),nullptr,tr.GetAddressOf()))||
