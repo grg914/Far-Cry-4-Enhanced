@@ -624,6 +624,7 @@ inline constexpr AuditedNativeChroma nativeChromaShaders[]{
     {"287354f3f0c3c92bd3f13c458fee21c8946f4b019d7e9a767e1be2ebba4fe1ec","Simple",96,true},
     {"51d8dc1cd6c4c392dfdf8a119234c73f4c58e1febb9caeec2f6def539fc8ff54","Simple",96,true},
     {"900b7fb775f57fbfe70d1be0c825955ca354b8e927ec7ef7d9a58f9b1d5bd9f5","Generic_FC3",304,true},
+    {"f0320e5a1a4f2bc9d000d8fc48e5d85455776224004ff99c346483302fdd4e08","Simple",96,true},
 };
 inline const AuditedNativeChroma* nativeChromaProof(std::string_view sha) noexcept {
     for(const auto& entry:nativeChromaShaders)if(entry.sha==sha)return &entry;

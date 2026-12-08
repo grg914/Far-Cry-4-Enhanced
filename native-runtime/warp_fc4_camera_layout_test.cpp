@@ -16,7 +16,7 @@ int runTest(){
             if(nativeChromaProof(entry.sha)!=&entry||entry.sha.size()!=64||!entry.material||!entry.bytes)return 626;
             if(entry.dither)++dither;else ++plain;
         }
-        if(plain!=14||dither!=4||nativeChromaProof("d4b8beca58a0")||nativeChromaProof("unknown"))return 627;
+        if(plain!=14||dither!=5||nativeChromaProof("d4b8beca58a0")||nativeChromaProof("unknown"))return 627;
     }
     {
         NativeJitterOnlyGate gate;
