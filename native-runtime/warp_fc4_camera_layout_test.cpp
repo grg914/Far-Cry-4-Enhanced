@@ -29,6 +29,17 @@ int runTest(){
         if(materialNativeParity(sampleHeader+parity+finish,0))return 631;
         auto sm41=header;sm41.replace(0,6,"ps_4_1");
         if(!materialNativeParity(sm41+parity+finish,0))return 632;
+        auto centroidHeader=header;centroidHeader.insert(centroidHeader.find(" v0.xy")," centroid");
+        if(!materialNativeParity(centroidHeader+parity+finish,0,&parityDiagnostic)||!parityDiagnostic.centroid)return 635;
+        const std::string lanes="ftoi r0.yw, v0.xxxy\nand r1.yw, r0.yyyw, l(0, 1, 0, 1)\nieq r2.x, r1.y, r1.w\n";
+        if(!materialNativeParity(centroidHeader+lanes+finish,0))return 636;
+        const std::string badLanes="ftoi r0.yw, v0.xxxy\nand r1.yw, r0.yyyw, l(1, 0, 1, 1)\nieq r2.x, r1.y, r1.w\n";
+        if(materialNativeParity(centroidHeader+badLanes+finish,0))return 637;
+        const std::string noiseDecl="dcl_constantbuffer CB0[53], immediateIndexed\ndcl_resource_texture2d (float,float,float,float) t0\ndcl_sampler s0, mode_default\n";
+        const std::string noise="mul r3.xy, v0.xyxx, cb0[52].zwzz\nmul r3.xy, r3.xyxx, l(12.000000, 8.000000, 0.000000, 0.000000)\nsample r3.xyzw, r3.xyxx, t0.xyzw, s0\ndiscard_nz r3.x\n";
+        if(!materialNativeParity(centroidHeader+noiseDecl+noise+parity+finish,0,&parityDiagnostic)||!parityDiagnostic.dither)return 638;
+        if(materialNativeParity(centroidHeader+noiseDecl+"mul r3.xy, v0.xyxx, cb0[52].zwzz\nmov o0.xy, r3.xyxx\n"+parity+finish,0))return 639;
+        if(materialNativeParity(centroidHeader+noiseDecl+"mul r3.xy, v0.xyxx, cb0[53].zwzz\n"+noise+parity+finish,0))return 640;
     }
     {
         unsigned plain=0,dither=0;

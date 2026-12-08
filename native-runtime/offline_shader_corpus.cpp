@@ -109,6 +109,9 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
         <<",\"tessellation_reflection\":"<<(tess?"true":"false")<<",\"material_generic\":"<<(material?"true":"false")
         <<",\"native_parity_structural_candidate\":"<<(nativeParity?"true":"false")
         <<",\"native_parity_attempted\":"<<(parityAttempted?"true":"false")
+        <<",\"native_parity_requires_single_sample\":"<<(nativeParity?"true":"false")
+        <<",\"native_parity_centroid\":"<<(parityDiagnostic.centroid?"true":"false")
+        <<",\"native_parity_dither\":"<<(parityDiagnostic.dither?"true":"false")
         <<",\"native_parity_failure_line\":"<<parityDiagnostic.line
         <<",\"native_parity_failure_opcode\":";
     quoted(std::cout,parityDiagnostic.opcode.data());

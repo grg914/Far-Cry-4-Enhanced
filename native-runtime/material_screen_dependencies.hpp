@@ -99,6 +99,7 @@ inline bool materialScreenSubtraction(std::string_view code,unsigned position) n
 struct NativeParityDiagnostic {
     unsigned line{};
     std::array<char,64> opcode{};
+    bool centroid{},dither{};
 };
 inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr) noexcept {
     using namespace position_detail;
@@ -109,23 +110,30 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
     // the boolean after an exact equality. No indirect registers.
     std::array<std::array<unsigned char,4>,256> tags{};
     bool header=false,body=false,returned=false,positionDecl=false;
-    unsigned lines=0,conversions=0,equalities=0;
+    unsigned lines=0,conversions=0,equalities=0,noiseSamples=0;
+    bool centroid=false;
+    std::array<bool,128> texture2d{};
+    std::array<bool,16> normalSampler{};
     const auto plain=[](S s)noexcept{return !s.empty()&&s.front()!='-'&&s.find('|')==S::npos;};
-    const auto ones=[](S s)noexcept{
+    // Scalar literals broadcast; four-component immediates use the
+    // actual destination lane (DXBC write masks need not be XY).
+    const auto literalLanes=[](S s,std::array<S,4>& values)noexcept{
         if(!starts(s,"l(")||s.back()!=')')return false;
-        s.remove_prefix(2);s.remove_suffix(1);
-        unsigned n=0;
+        s.remove_prefix(2);s.remove_suffix(1);unsigned n=0;
         while(!s.empty()){
             auto comma=s.find(',');auto x=trim(s.substr(0,comma));
-            if(++n>4)return false;
-            const bool one=x=="1"||x=="0x00000001"||x=="0x1";
-            if(n<=2&&!one)return false;
-            if(n>2&&!one&&x!="0"&&x!="0x00000000"&&x!="0x0")return false;
+            if(n>=4||x.empty())return false;
+            values[n++]=x;
             if(comma==S::npos){s={};break;}s.remove_prefix(comma+1);
             if(s.empty())return false;
         }
+        if(n==1)values.fill(values[0]);
         return n==1||n==4;
     };
+    const auto lane=[](const Reg& q,unsigned k)noexcept{
+        return q.components==1?q.swizzle[0]:k<q.components?q.swizzle[k]:4u;
+    };
+    const auto isOne=[](S x)noexcept{return x=="1"||x=="0x00000001"||x=="0x1";};
     while(!code.empty()){
         if(++lines>8192)return false;
         auto nl=code.find('\n');auto line=trim(code.substr(0,nl));
@@ -154,7 +162,10 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
             if(op=="dcl_input_ps_siv"&&args.find(", position")!=S::npos){
                 constexpr S prefix="linear noperspective ";
                 if(positionDecl||!starts(args,prefix))return false;
-                auto operand=args.substr(prefix.size());const auto comma=operand.find(',');
+                auto operand=args.substr(prefix.size());
+                constexpr S centroidPrefix="centroid ";
+                if(starts(operand,centroidPrefix)){centroid=true;operand.remove_prefix(centroidPrefix.size());}
+                const auto comma=operand.find(',');
                 Reg input{};
                 if(comma==S::npos||trim(operand.substr(comma+1))!="position"||
                     !parseReg(trim(operand.substr(0,comma)),input,false)||input.kind!='v'||input.index!=position||
@@ -164,14 +175,34 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 if(args.find("dynamicIndexed")!=S::npos||args.find("immediateIndexed")==S::npos)return false;
             }else if(op!="dcl_globalFlags"&&op!="dcl_globalflags"&&op!="dcl_temps"&&op!="dcl_output"&&
                 !starts(op,"dcl_input_ps")&&!starts(op,"dcl_resource")&&op!="dcl_sampler")return false;
-            // Reject sample/centroid input modes in this narrow proof.
-            if(starts(op,"dcl_input_ps")&&(args.find("sample")!=S::npos||args.find("centroid")!=S::npos))return false;
+            // Centroid interpolation is only a candidate for a later
+            // single-sample OM proof; sample-frequency remains unsupported.
+            if(starts(op,"dcl_input_ps")&&args.find("sample")!=S::npos)return false;
+            if(starts(op,"dcl_input_ps")&&args.find("centroid")!=S::npos)centroid=true;
+            if(op=="dcl_resource_texture2d"){
+                constexpr S fmt="(float,float,float,float)";
+                if(starts(args,fmt)){
+                    auto reg=trim(args.substr(fmt.size()));unsigned slot{};
+                    if(starts(reg,"t")){reg.remove_prefix(1);if(number(reg,slot,127)&&reg.empty())texture2d[slot]=true;}
+                }
+            }
+            if(op=="dcl_sampler"){
+                auto reg=args;unsigned slot{};
+                if(starts(reg,"s")){reg.remove_prefix(1);if(number(reg,slot,15)&&trim(reg)==", mode_default")normalSampler[slot]=true;}
+            }
             continue;
         }
         body=true;
         if(op=="ret"){if(!args.empty())return false;returned=true;continue;}
         const bool sample=op=="sample"||op=="sample_indexable(texture2d)(float,float,float,float)";
         const bool sampleL=op=="sample_l"||op=="sample_l_indexable(texture2d)(float,float,float,float)";
+        if(op=="discard_nz"||op=="discard_z"){
+            Reg q{};
+            if(!parseReg(args,q,false)||q.relative||(q.kind!='r'&&q.kind!='v'&&q.kind!='c')||
+                (q.kind=='v'&&q.index==position)||(q.kind=='c'&&!q.slot&&q.index==53))return false;
+            if(q.kind=='r')for(unsigned k=0;k<4;++k)if((q.mask&(1u<<k))&&tags[q.index][k])return false;
+            continue;
+        }
         const auto a=arity(op);
         const unsigned count=sample?4u:sampleL?5u:a?a+1:0u;
         if(!count||count>5)return false;
@@ -209,15 +240,25 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         std::array<unsigned char,4> next{};
         if(used){
             const auto& dst=reg[0];
-            if(op=="ftoi"&&dst.kind=='r'&&dst.mask==3&&reg[1].kind=='v'&&reg[1].index==position&&
-                plain(parts[1])&&reg[1].components>=2&&reg[1].swizzle[0]==0&&reg[1].swizzle[1]==1){
-                next[0]=1;next[1]=2;++conversions;
-            }else if(op=="and"&&dst.kind=='r'&&dst.mask==3){
+            if(op=="ftoi"&&dst.kind=='r'&&reg[1].kind=='v'&&reg[1].index==position&&plain(parts[1])){
+                unsigned axes=0;
+                for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k)){
+                    const auto src=lane(reg[1],k);if(src>1||(axes&(1u<<src)))return false;
+                    axes|=1u<<src;next[k]=static_cast<unsigned char>(1+src);
+                }
+                if(axes!=3)return false;
+                ++conversions;
+            }else if(op=="and"&&dst.kind=='r'){
                 const unsigned t=reg[1].kind=='r'?1:2,l=t==1?2:1;
-                const auto& q=reg[t];
-                if(q.kind!='r'||!plain(parts[t])||q.components<2||!ones(parts[l])||
-                    tags[q.index][q.swizzle[0]]!=1||tags[q.index][q.swizzle[1]]!=2)return false;
-                next[0]=3;next[1]=4;
+                const auto& q=reg[t];std::array<S,4> masks{};
+                if(q.kind!='r'||!plain(parts[t])||!literalLanes(parts[l],masks))return false;
+                unsigned axes=0;
+                for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k)){
+                    const auto src=lane(q,k);if(src>=4||!isOne(masks[k]))return false;
+                    const auto tag=tags[q.index][src];if(tag<1||tag>2||(axes&(1u<<(tag-1))))return false;
+                    axes|=1u<<(tag-1);next[k]=static_cast<unsigned char>(tag+2);
+                }
+                if(axes!=3)return false;
             }else if(op=="ieq"&&dst.kind=='r'&&dst.mask&&!(dst.mask&(dst.mask-1))){
                 const auto& x=reg[1];const auto& y=reg[2];
                 if(x.kind!='r'||y.kind!='r'||!plain(parts[1])||!plain(parts[2])||
@@ -225,13 +266,40 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 const auto tx=tags[x.index][x.swizzle[0]],ty=tags[y.index][y.swizzle[0]];
                 if(!((tx==3&&ty==4)||(tx==4&&ty==3)))return false;
                 ++equalities;
+            }else if(op=="mul"&&dst.kind=='r'&&dst.mask==3){
+                // Separate native-grid dither path: position.xy *
+                // viewport reciprocal.zw, then fixed tile frequency.
+                // A reflection/OM proof of the actual buffer and viewport
+                // is still necessary before these candidates can be used.
+                const unsigned t=sensitive(1)?1:2,l=t==1?2:1;
+                const auto& q=reg[t];const auto& k=reg[l];
+                if(!plain(parts[t])||!plain(parts[l]))return false;
+                if(q.kind=='v'&&q.index==position&&lane(q,0)==0&&lane(q,1)==1&&
+                    k.kind=='c'&&!k.slot&&k.index==52&&lane(k,0)==2&&lane(k,1)==3){
+                    next[0]=5;next[1]=6;
+                }else if(q.kind=='r'&&lane(q,0)<4&&lane(q,1)<4&&
+                    tags[q.index][lane(q,0)]==5&&tags[q.index][lane(q,1)]==6){
+                    std::array<S,4> scale{};
+                    if(!literalLanes(parts[l],scale)||
+                       (scale[0]!="12.000000"&&scale[0]!="12.0")||
+                       (scale[1]!="8.000000"&&scale[1]!="8.0"))return false;
+                    next[0]=7;next[1]=8;
+                }else return false;
+            }else if(sample&&dst.kind=='r'&&op=="sample"){
+                const auto& q=reg[1];
+                if(q.kind!='r'||!plain(parts[1])||lane(q,0)>=4||lane(q,1)>=4||
+                    tags[q.index][lane(q,0)]!=7||tags[q.index][lane(q,1)]!=8)return false;
+                auto t=parts[2],sam=parts[3];unsigned ti{},si{};
+                t.remove_prefix(1);sam.remove_prefix(1);
+                if(!number(t,ti,127)||!number(sam,si,15)||!texture2d[ti]||!normalSampler[si])return false;
+                ++noiseSamples;
             }else return false;
         }
         if(reg[0].kind=='r')for(unsigned k=0;k<4;++k)
             if(reg[0].mask&(1u<<k))tags[reg[0].index][k]=next[k];
     }
     const bool complete=header&&positionDecl&&returned&&conversions&&equalities;
-    if(complete&&diagnostic)*diagnostic={};
+    if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;}
     return complete;
 }
 }

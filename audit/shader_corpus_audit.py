@@ -202,7 +202,8 @@ def compact_summary(report,targets=()):
             fields=("class","reflection","major","minor","camera_layout","generic_camera_rows",
                     "dependency_failure","position_rows","other_rows","tessellation_reflection",
                     "material_generic","material_with_digest","material_refusal","material_refusal_with_digest",
-                    "native_parity_structural_candidate","native_parity_attempted","native_parity_failure_line","native_parity_failure_opcode")
+                    "native_parity_structural_candidate","native_parity_attempted","native_parity_failure_line","native_parity_failure_opcode",
+                    "native_parity_requires_single_sample","native_parity_centroid","native_parity_dither")
             matches.append({"sha256":row["sha256"],"stage":row["stage"],"bytes":row["bytes"],
                 "classification":{k:c[k] for k in fields if k in c},"archives":row["archives"]})
     summary={k:v for k,v in report.items() if k not in ("shaders","unknown_sha256","comparison")}
