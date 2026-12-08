@@ -595,6 +595,47 @@ enum class MaterialReflectionRefusal : unsigned { none, unavailable, descriptor,
 // the shader creation hook after hashing the actual bytecode. This is
 // immutable shader evidence, never an exemption from live OM validation.
 inline constexpr std::string_view auditedMetalCheckerboard="f20a17bae73ec31e6daa728faa2dbd1b21d858ac682202f3d9adaaba1c7d425c";
+// Owner cf8935a exact disassembly: same pixel-addressed chroma encoder
+// across four material layouts. Dither variants additionally sample a
+// screen-fixed noise mask using the invariant viewport reciprocal.
+// Do not apply this contract to the distinct five-output motion shader.
+struct AuditedNativeChroma {
+    std::string_view sha;
+    const char* material;
+    UINT bytes;
+    bool dither;
+};
+inline constexpr AuditedNativeChroma nativeChromaShaders[]{
+    {"008bf4a2695e64389f1b3fc36cda932d687ceaf7efe01f54660556a988bcd86e","Generic_FC3",304,false},
+    {"664f8ae6a46bbd1c9db23407380d1e6db1e3c3313482bb0c43fd062646570dd9","Metal",272,false},
+    {"6967227beeea76eafa7140d2708f104f1bf0ae91dee115fa848392bb91924359","Generic_FC3",304,false},
+    {"6c902c7fd0614d37b32a33f29f48cd68bc1407722d99def88e99bf916ee3ccb7","Metal",272,false},
+    {"9afde4dd72602a280462cd4ebbbe563a0370ccebdf7b04036b7b527451275a6a","Metal",272,false},
+    {"abcd073284a6ec26e1b826930a9279d15aef8456ab5b95ac50e903d02b15d8e9","Metal",272,false},
+    {"b1b47742591bc40f1f3ce238674971c8ab8646138977988902df8c54b8ec761b","Simple",96,false},
+    {"b4aecb84b87429d874c62a02e519a37e63d79c2d29375bb0f7ed1b00d62b9feb","Cloth_FC3",192,false},
+    {"cd5c736dc19a6de0f59fb437ee3ebed94ff38dd4a1ecff224b4014e002aa4267","Simple",96,false},
+    {"d057d35714ae40e1b78d72bb05730794ef3239cc4bc187640cc418aaaf3840d5","Generic_FC3",304,false},
+    {"d6cf42d4437b08561afddd924d9114bcf993d18322498a5f0b4c10c0939afc9b","Simple",96,false},
+    {"e9f1f52521a6aca36a4ba5134ab13ea20e2325450d5053126bf8b9f296116486","Generic_FC3",304,false},
+    {"f01f046dfb2f72c96555218eb6265770341590c1b9a0770b90ce66676f7bf259","Generic_FC3",304,false},
+    {"f20a17bae73ec31e6daa728faa2dbd1b21d858ac682202f3d9adaaba1c7d425c","Metal",272,false},
+    {"17672ccf02f099be0ad411a09b3a5f7eab56cb9b4772118b16fdcc6ec0bf427c","Simple",96,true},
+    {"287354f3f0c3c92bd3f13c458fee21c8946f4b019d7e9a767e1be2ebba4fe1ec","Simple",96,true},
+    {"51d8dc1cd6c4c392dfdf8a119234c73f4c58e1febb9caeec2f6def539fc8ff54","Simple",96,true},
+    {"900b7fb775f57fbfe70d1be0c825955ca354b8e927ec7ef7d9a58f9b1d5bd9f5","Generic_FC3",304,true},
+};
+inline const AuditedNativeChroma* nativeChromaProof(std::string_view sha) noexcept {
+    for(const auto& entry:nativeChromaShaders)if(entry.sha==sha)return &entry;
+    return nullptr;
+}
+inline bool nativeChromaBuffer(ID3D11ShaderReflection* ref,const D3D11_SHADER_INPUT_BIND_DESC& b,
+    const char* name,UINT bytes) noexcept {
+    D3D11_SHADER_BUFFER_DESC bd{};
+    auto* cb=b.Name?ref->GetConstantBufferByName(b.Name):nullptr;
+    return b.BindCount==1&&b.Name&&!std::strcmp(b.Name,name)&&cb&&SUCCEEDED(cb->GetDesc(&bd))&&
+        bd.Type==D3D_CT_CBUFFER&&bd.Size==bytes;
+}
 inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr,bool* compensatedXY=nullptr,
     MaterialReflectionRefusal* refusal=nullptr,std::string_view digest={}) noexcept {
     const auto stage=[&](MaterialReflectionRefusal reason) noexcept {if(refusal)*refusal=reason;};
@@ -602,8 +643,10 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
     if(cameraB0)*cameraB0=false;
     if(compensatedXY)*compensatedXY=false;
     bool screenXY=false;UINT screenRegister=32;
-    bool usesCameraB0=false,metalB0=false;
-    const bool checkerboard=digest==auditedMetalCheckerboard;
+    bool usesCameraB0=false;
+    unsigned chromaBuffers=0;
+    const auto* chroma=nativeChromaProof(digest);
+    const bool checkerboard=chroma!=nullptr;
     using Microsoft::WRL::ComPtr;
     if(!bytes||size<32||size>1024*1024)return false;
     ComPtr<ID3D11ShaderReflection> ref;
@@ -676,23 +719,26 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
         D3D11_SHADER_INPUT_BIND_DESC b{};
         if(FAILED(ref->GetResourceBindingDesc(i,&b))||!b.BindCount)return false;
         if(b.Type==D3D_SIT_CBUFFER){
-            if(!b.BindPoint){
+            if(chroma){
                 stage(MaterialReflectionRefusal::cameraBuffer);
-                if(checkerboard){
-                    D3D11_SHADER_BUFFER_DESC bd{};
-                    auto* cb=b.Name?ref->GetConstantBufferByName(b.Name):nullptr;
-                    if(metalB0||b.BindCount!=1||!b.Name||std::strcmp(b.Name,"Metal")||
-                       !cb||FAILED(cb->GetDesc(&bd))||bd.Type!=D3D_CT_CBUFFER||bd.Size!=272)return false;
-                    metalB0=true;
-                }else{
-                    if(!cameraB0||usesCameraB0||!reflectMaterialCameraB0(ref.Get(),b,screenXY))return false;
+                if(b.BindPoint>(chroma->dither?2u:0u)||(chromaBuffers&(1u<<b.BindPoint)))return false;
+                if(chroma->dither&&!b.BindPoint){
+                    if(!cameraB0||!reflectMaterialCameraB0(ref.Get(),b,false))return false;
                     usesCameraB0=true;
-                }
+                }else if(chroma->dither&&b.BindPoint==2){
+                    if(!nativeChromaBuffer(ref.Get(),b,"CDitheringEffect",16))return false;
+                }else if(!nativeChromaBuffer(ref.Get(),b,chroma->material,chroma->bytes))return false;
+                chromaBuffers|=1u<<b.BindPoint;
                 stage(MaterialReflectionRefusal::resource);
-            }else if(checkerboard)return false;
+            }else if(!b.BindPoint){
+                stage(MaterialReflectionRefusal::cameraBuffer);
+                if(!cameraB0||usesCameraB0||!reflectMaterialCameraB0(ref.Get(),b,screenXY))return false;
+                usesCameraB0=true;
+                stage(MaterialReflectionRefusal::resource);
+            }
         }else if(b.Type!=D3D_SIT_TEXTURE&&b.Type!=D3D_SIT_SAMPLER)return false;
     }
-    if((checkerboard&&!metalB0)||(!checkerboard&&screenXY&&!usesCameraB0)){
+    if((chroma&&chromaBuffers!=(chroma->dither?7u:1u))||(!checkerboard&&screenXY&&!usesCameraB0)){
         stage(MaterialReflectionRefusal::cameraBuffer);return false;
     }
     if(cameraB0)*cameraB0=usesCameraB0;

@@ -11,6 +11,14 @@ using Microsoft::WRL::ComPtr;
 using namespace fc4native;
 int runTest(){
     {
+        unsigned plain=0,dither=0;
+        for(const auto& entry:nativeChromaShaders){
+            if(nativeChromaProof(entry.sha)!=&entry||entry.sha.size()!=64||!entry.material||!entry.bytes)return 626;
+            if(entry.dither)++dither;else ++plain;
+        }
+        if(plain!=14||dither!=4||nativeChromaProof("d4b8beca58a0")||nativeChromaProof("unknown"))return 627;
+    }
+    {
         NativeJitterOnlyGate gate;
         for(unsigned i=0;i<599;++i)gate.present(true,false,false);
         if(gate.armed())return 619;
@@ -884,6 +892,9 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
                reason!=MaterialReflectionRefusal::screenProof)return 616;
             if(!reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&camera,&xy,&reason,auditedMetalCheckerboard)||
                camera||xy||reason!=MaterialReflectionRefusal::none)return 617;
+            // Common family metadata is not a bypass of buffer identity.
+            if(reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&camera,&xy,&reason,nativeChromaShaders[0].sha)||
+               reason!=MaterialReflectionRefusal::cameraBuffer)return 628;
             code=prefix+sig+body;
             code.replace(code.find("o.c=a;"),6,"o.c=a+clip;");
             blob.Reset();
