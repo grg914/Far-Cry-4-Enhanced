@@ -43,7 +43,8 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
     const auto stage=D3D11_SHVER_GET_TYPE(d.Version);
     CameraLayout layout{};
     bool camera=false,tess=false,material=false,materialExact=false,cameraB0=false,xy=false;
-    bool position=false,scenePrimitive=false,nativeParity=false;
+    bool position=false,scenePrimitive=false,nativeParity=false,parityAttempted=false;
+    NativeParityDiagnostic parityDiagnostic{};
     unsigned materialReason=0,exactReason=0;
     for(UINT i=0;i<d.OutputParameters;++i){
         D3D11_SIGNATURE_PARAMETER_DESC p{};
@@ -71,8 +72,9 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
             if(SUCCEEDED(ref->GetInputParameterDesc(i,&p))&&p.SystemValueType==D3D_NAME_POSITION&&
                p.ComponentType==D3D_REGISTER_COMPONENT_FLOAT32&&p.ReadWriteMask==3u&&!ref->IsSampleFrequencyShader()){
                 ComPtr<ID3DBlob> text;
+                parityAttempted=true;
                 if(SUCCEEDED(D3DDisassemble(bytes,size,0,nullptr,text.GetAddressOf()))&&text)
-                    nativeParity=materialNativeParity(std::string_view(static_cast<const char*>(text->GetBufferPointer()),text->GetBufferSize()),p.Register);
+                    nativeParity=materialNativeParity(std::string_view(static_cast<const char*>(text->GetBufferPointer()),text->GetBufferSize()),p.Register,&parityDiagnostic);
             }
         }
         MaterialReflectionRefusal reason{},exact{};
@@ -106,7 +108,11 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
         <<",\"dependency_failure\":"<<unsigned(dep.failure)<<",\"position_rows\":"<<dep.cb0Rows<<",\"other_rows\":"<<dep.otherOutputRows
         <<",\"tessellation_reflection\":"<<(tess?"true":"false")<<",\"material_generic\":"<<(material?"true":"false")
         <<",\"native_parity_structural_candidate\":"<<(nativeParity?"true":"false")
-        <<",\"material_with_digest\":"<<(materialExact?"true":"false")<<",\"material_refusal\":"<<materialReason
+        <<",\"native_parity_attempted\":"<<(parityAttempted?"true":"false")
+        <<",\"native_parity_failure_line\":"<<parityDiagnostic.line
+        <<",\"native_parity_failure_opcode\":";
+    quoted(std::cout,parityDiagnostic.opcode.data());
+    std::cout<<",\"material_with_digest\":"<<(materialExact?"true":"false")<<",\"material_refusal\":"<<materialReason
         <<",\"material_refusal_with_digest\":"<<exactReason<<",\"inputs\":";
     signature(ref.Get(),d.InputParameters,false);std::cout<<",\"outputs\":";
     signature(ref.Get(),d.OutputParameters,true);std::cout<<",\"buffers\":[";

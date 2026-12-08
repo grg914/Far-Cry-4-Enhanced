@@ -105,7 +105,15 @@ def scan(root,analyzer,paths=None,progress=None):
             status="scanned"
         except (OSError,ValueError,struct.error) as exc:
             status="incomplete"
-            errors.append({"archive":relative,"error":type(exc).__name__})
+            error={"archive":relative,"error":type(exc).__name__}
+            # Preserve fixed decoder failure messages (not OS paths or
+            # arbitrary exception strings) for unreadable archive triage.
+            if isinstance(exc,ValueError) and str(exc) in {
+                "unsupported archive path","FAT size limit","unsupported FAT","invalid FAT entry",
+                "oversized FAT entry; incomplete inventory","truncated DAT","LZO decoded length mismatch",
+                "container digest mismatch","inconsistent stage","analyzer schema","analyzer stage mismatch"}:
+                error["reason"]=str(exc)
+            errors.append(error)
         for sha in identities:
             if sha in entries:
                 entries[sha]["archives"].append(relative)
@@ -116,7 +124,9 @@ def scan(root,analyzer,paths=None,progress=None):
     hash_count=sum(classes[k] for k in HASH_DEPENDENT)
     parity_count=sum(x["classification"].get("native_parity_structural_candidate") is True for x in rows)
     return {"schema":1,"scope":"private_installed_archive_shader_metadata",
-            "archives":archives,"errors":errors,"complete_supported_archive_scan":bool(archives) and not errors,
+            "archives":archives,"errors":errors,"complete_supported_archive_scan":paths is None and bool(archives) and not errors,
+            "archive_scope":"all_installed_fat" if paths is None else "selected_archives_only",
+            "selected_archives_scan_complete":bool(archives) and not errors,
             "installed_dlc_presence_verified":False,"engine_archive_precedence_verified":False,
             "unique_shaders":len(rows),"classes":dict(sorted(classes.items())),
             "unknown_or_unproven":unknown,"hash_dependent":hash_count,
@@ -129,6 +139,9 @@ def scan(root,analyzer,paths=None,progress=None):
 def compare(previous,current):
     if previous.get("schema")!=1 or previous.get("scope")!=current["scope"]:
         raise ValueError("previous report schema")
+    # Full vs partial comparison is descriptive only; never imply removals
+    # when the archive scopes differ.
+    same_archives={x["archive"] for x in previous.get("archives",[])}=={x["archive"] for x in current.get("archives",[])} and previous.get("archive_scope","all_installed_fat")==current.get("archive_scope","all_installed_fat")
     def table(report):
         rows=report["shaders"]
         if not isinstance(rows,list) or len(rows)>MAX_SHADERS:
@@ -141,7 +154,7 @@ def compare(previous,current):
             result[sha]=cls
         return result
     before,after=table(previous),table(current)
-    return {"previous_source_commit":previous.get("source_commit"),
+    return {"previous_source_commit":previous.get("source_commit"),"same_archive_scope":same_archives,
             "added":sorted(after.keys()-before.keys()),"removed":sorted(before.keys()-after.keys()),
             "changed":[{"sha256":k,"before":before[k],"after":after[k]} for k in sorted(before.keys()&after.keys()) if before[k]!=after[k]]}
 
@@ -173,18 +186,23 @@ def compact_summary(report,targets=()):
         c=row["classification"]
         stage=row["stage"] or "unknown"
         group=grouped.setdefault(stage,{"total":0,"classes":Counter(),
-            "material_refusals":Counter(),"dependency_failures":Counter(),"native_parity_candidates":0})
+            "material_refusals":Counter(),"dependency_failures":Counter(),"native_parity_candidates":0,
+            "parity_attempts":0,"parity_failure_opcodes":Counter()})
         group["total"]+=1
         group["classes"][c["class"]]+=1
         for source,key in (("material_refusal","material_refusals"),("dependency_failure","dependency_failures")):
             if source in c:
                 group[key][str(c[source])]+=1
         group["native_parity_candidates"]+=int(c.get("native_parity_structural_candidate") is True)
+        if c.get("native_parity_attempted") is True:
+            group["parity_attempts"]+=1
+            if c.get("native_parity_structural_candidate") is not True:
+                group["parity_failure_opcodes"][c.get("native_parity_failure_opcode") or "unavailable"]+=1
         if row["sha256"] in selected:
             fields=("class","reflection","major","minor","camera_layout","generic_camera_rows",
                     "dependency_failure","position_rows","other_rows","tessellation_reflection",
                     "material_generic","material_with_digest","material_refusal","material_refusal_with_digest",
-                    "native_parity_structural_candidate")
+                    "native_parity_structural_candidate","native_parity_attempted","native_parity_failure_line","native_parity_failure_opcode")
             matches.append({"sha256":row["sha256"],"stage":row["stage"],"bytes":row["bytes"],
                 "classification":{k:c[k] for k in fields if k in c},"archives":row["archives"]})
     summary={k:v for k,v in report.items() if k not in ("shaders","unknown_sha256","comparison")}
@@ -195,7 +213,7 @@ def compact_summary(report,targets=()):
     summary["missing_blockers"]=sorted(selected-{x["sha256"] for x in matches})
     if "comparison" in report:
         d=report["comparison"]
-        summary["comparison_counts"]={"previous_source_commit":d["previous_source_commit"],
+        summary["comparison_counts"]={"previous_source_commit":d["previous_source_commit"],"same_archive_scope":d["same_archive_scope"],
             **{k:len(d[k]) for k in ("added","removed","changed")}}
     return summary
 
@@ -206,6 +224,7 @@ def main():
     p.add_argument("--analyzer",type=Path,required=True)
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--previous",type=Path)
+    p.add_argument("--archive",action="append",help="relative FAT path; explicitly incomplete installation scope")
     p.add_argument("--summary",type=Path,help="write a separate compact metadata report for review")
     p.add_argument("--blockers",type=Path,help="optional earlier exact-disassembly report; use requested digests only")
     args=p.parse_args()
@@ -226,8 +245,21 @@ def main():
         commit=subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"],text=True).strip()
         if not re.fullmatch(r"[0-9a-f]{40}",commit):
             raise ValueError("source commit")
+        paths=None
+        if args.archive:
+            paths=[]
+            for name in args.archive:
+                path=Path(name)
+                candidate=(root/path).resolve()
+                if path.is_absolute() or ".." in path.parts or root not in candidate.parents or candidate.suffix.lower()!=".fat" or not candidate.is_file():
+                    raise ValueError("invalid selected archive path")
+                if candidate in paths:
+                    raise ValueError("duplicate selected archive")
+                paths.append(candidate)
+            if len(paths)>MAX_ARCHIVES:
+                raise ValueError("archive inventory limits")
         worker=Analyzer(args.analyzer)
-        report=scan(root,worker,progress=lambda archive:print("Scanning:",archive,flush=True))
+        report=scan(root,worker,paths=paths,progress=lambda archive:print("Scanning:",archive,flush=True))
         worker.close();worker=None
         report["source_commit"]=commit
         report["analyzer_sha256"]=hashlib.sha256(args.analyzer.read_bytes()).hexdigest()
@@ -245,7 +277,7 @@ def main():
         print("Archives:",len(report["archives"]),"Incomplete:",len(report["errors"]))
         print("Unique shaders:",report["unique_shaders"],"Unproven:",report["unknown_or_unproven"],"Hash-dependent:",report["hash_dependent"])
         print(output)
-        return 0 if report["complete_supported_archive_scan"] and report["unique_shaders"] else 1
+        return 0 if report["selected_archives_scan_complete"] and report["unique_shaders"] else 1
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError,KeyError,TypeError) as exc:
         print("Corpus audit failed: "+type(exc).__name__,file=sys.stderr)
         return 1

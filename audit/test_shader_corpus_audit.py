@@ -41,6 +41,12 @@ class CorpusTests(unittest.TestCase):
             self.assertNotIn("shaders",summary)
             self.assertNotIn("unknown_sha256",summary)
             self.assertFalse(summary["activation_allowed"])
+            with patch.object(audit,"archive_resources",side_effect=resources),patch.object(audit,"shaders",side_effect=shaders):
+                subset=audit.scan(root,Analyzer(),paths=[paths[0]])
+            self.assertTrue(subset["selected_archives_scan_complete"])
+            self.assertFalse(subset["complete_supported_archive_scan"])
+            self.assertEqual(subset["archive_scope"],"selected_archives_only")
+            self.assertFalse(audit.compare(report,subset)["same_archive_scope"])
             changed={**report,"shaders":[{**report["shaders"][0],"classification":{"class":"unknown"}}]}
             delta=audit.compare(report,changed)
             self.assertEqual(delta["removed"],["b"*64])

@@ -14,7 +14,10 @@ int runTest(){
         const std::string header="ps_4_0\ndcl_input_ps_siv linear noperspective v0.xy, position\ndcl_temps 4\ndcl_output o0.xyzw\n";
         const std::string parity="ftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r2.x, r1.x, r1.y\n";
         const std::string finish="movc o0.xyzw, r2.xxxx, l(1, 1, 1, 1), l(0, 0, 0, 0)\nret\n";
-        if(!materialNativeParity(header+parity+finish,0))return 629;
+        NativeParityDiagnostic parityDiagnostic{};
+        if(!materialNativeParity(header+parity+finish,0,&parityDiagnostic)||parityDiagnostic.line)return 629;
+        if(materialNativeParity(header+parity+"mov o0.xy, v0.xyxx\n"+finish,0,&parityDiagnostic)||
+           !parityDiagnostic.line||std::string_view(parityDiagnostic.opcode.data())!="mov")return 634;
         if(materialNativeParity(header+parity+"mov o0.xy, v0.xyxx\n"+finish,0)||
            materialNativeParity(header+parity+"itof o0.xy, r0.xyxx\n"+finish,0)||
            materialNativeParity(header+parity+"mov o0.xy, r1.xyxx\n"+finish,0)||

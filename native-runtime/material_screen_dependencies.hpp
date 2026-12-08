@@ -95,8 +95,14 @@ inline bool materialScreenSubtraction(std::string_view code,unsigned position) n
 // Track temporary lanes until the equality collapses them to a stable
 // pixel-grid predicate. Unknown operations/flow fail closed. This is not
 // a general interpreter or proof of material/raster admission.
-inline bool materialNativeParity(std::string_view code,unsigned position) noexcept {
+// Failure metadata is a line number and opcode token only, never operands.
+struct NativeParityDiagnostic {
+    unsigned line{};
+    std::array<char,64> opcode{};
+};
+inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr) noexcept {
     using namespace position_detail;
+    if(diagnostic)*diagnostic={};
     if(position>=32||code.empty()||code.size()>1024*1024)return false;
     if(code.back()=='\0')code.remove_suffix(1);
     // 1/2 integer X/Y, 3/4 parity X/Y. Zero is untracked, including
@@ -126,12 +132,22 @@ inline bool materialNativeParity(std::string_view code,unsigned position) noexce
         if(nl==S::npos)code={};else code.remove_prefix(nl+1);
         auto comment=line.find("//");if(comment!=S::npos)line=trim(line.substr(0,comment));
         if(line.empty())continue;
+        const auto ws=line.find_first_of(" \t");const auto op=line.substr(0,ws);
+        if(diagnostic){
+            diagnostic->line=lines;diagnostic->opcode={};
+            // Restrict to opcode spelling, with no arbitrary token text.
+            const auto token=op.substr(0,op.find('('));
+            if(!token.empty()&&token.size()<diagnostic->opcode.size()){
+                bool valid=true;
+                for(char ch:token)valid&=(ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='_';
+                if(valid)for(size_t i=0;i<token.size();++i)diagnostic->opcode[i]=token[i];
+            }
+        }
         if(!header){
             if(line!="ps_4_0"&&line!="ps_4_1"&&line!="ps_5_0")return false;
             header=true;continue;
         }
         if(returned)return false;
-        const auto ws=line.find_first_of(" \t");const auto op=line.substr(0,ws);
         auto args=ws==S::npos?S{}:trim(line.substr(ws+1));
         if(starts(op,"dcl_")){
             if(body)return false;
@@ -214,6 +230,8 @@ inline bool materialNativeParity(std::string_view code,unsigned position) noexce
         if(reg[0].kind=='r')for(unsigned k=0;k<4;++k)
             if(reg[0].mask&(1u<<k))tags[reg[0].index][k]=next[k];
     }
-    return header&&positionDecl&&returned&&conversions&&equalities;
+    const bool complete=header&&positionDecl&&returned&&conversions&&equalities;
+    if(complete&&diagnostic)*diagnostic={};
+    return complete;
 }
 }
