@@ -101,3 +101,16 @@ Baseline `05a1f1bacb23ea51b477c8ad1a32ca06c9ed0ea7`; CI667 completed 5/5. A11/A1
 | A13 | High (pipeline/device ownership) | FpsOverlay::initialize and SpatialPreview::initialize returned S_OK on any subsequent device after successful initialization; draw/replace validated the supplied context/device pairing but not the owner of cached scratch state, shaders or views. Retain the initial device on successful initialization and reject a different device before any state swap, allocation or draw. SpatialPreview still consumes attempted producer provenance. Explicit object reset is the recreation boundary; no extra healthy-frame COM query or GPU work. |
 
 WARP tests use two independent devices and real chains, check rejected foreign-device use, preserved primitive topology and counters; FPS fresh object on second device must succeed. Python source ordering checks. Existing HdrPass/D3DFrameExecutor bind their original context/device; no claim of full state restoration, query-side-effect or thread safety audit. Legacy Present/ResizeBuffers are the hooked DXGI methods; Present1/ResizeBuffers1 and actual concurrent resize remain open. No actual hardware device removal, private SDK build or gameplay validation. No quantitative performance claim; public CI pending.
+
+## Pass 08 — predicated resolve and query isolation
+
+Baseline `23e9f21f6fc5aad8cf7c0c21d927d0019f09f863`; CI668 completed 5/5. A13 passes public CI.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A14 | High (resource validity) | src/d3d11_bridge.cpp:15–26 issued ResolveSubresource without GetPredication, then checked only device removal. D3D11 SetPredication explicitly covers Resolve; the void command can be skipped without a device error. Reject a bound predicate before allocation/submission, preserve caller state and output. |
+| A15 | High (open boundary proof) | Microsoft SwapDeviceContextState explicitly leaves asynchronous objects unaffected, including active queries. StateScope header already requires a safe boundary; FPS, spatial/HDR and executor/NGX scratch scopes are not proof of query exclusion. Document limitation; no speculative hook or false closure. |
+
+References: https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-setpredication ; https://learn.microsoft.com/en-us/windows/win32/api/d3d11_1/nf-d3d11_1-id3d11devicecontext1-swapdevicecontextstate .
+
+WARP smoke regression: real MSAA texture, refusal for both predicate values preserving output and predicate, unpredicated resolve and readback, scratch-state predicate and CS UAV binding restoration with idempotent restore. Does not prove UAV hidden counter preservation or actual SDK behavior. One GetPredication per eligible resolve, no added GPU submission/wait; actual call frequency and overhead unmeasured. No local Windows test or private SDK/game validation; public CI pending. GitHub indexed code search returned no resolveColor matches, so actual production callers not established. Continue active-query boundary proof (including deferred commands), stream-output and UAV counters, SDK lifecycle and remaining full-project audit. No promotion.

@@ -22,6 +22,12 @@ HRESULT resolveColor(ID3D11DeviceContext* ctx,const TextureInfo& src,TextureInfo
     ComPtr<IUnknown> a,b;if(FAILED(dev.As(&a))||FAILED(owner.As(&b))||a.Get()!=b.Get())return E_INVALIDARG;
     UINT support=0;HRESULT hr=dev->CheckFormatSupport(d.Format,&support);if(FAILED(hr))return hr;
     if(!(support&D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE)||!(support&D3D11_FORMAT_SUPPORT_SHADER_SAMPLE))return E_NOTIMPL;
+    // ResolveSubresource is subject to predication. A void GPU command can
+    // be skipped without a device error; never publish an uninitialized
+    // destination as a successful resolve. Leave the caller's state intact.
+    ComPtr<ID3D11Predicate> predicate;BOOL predicateValue=FALSE;
+    ctx->GetPredication(predicate.GetAddressOf(),&predicateValue);
+    if(predicate)return E_INVALIDARG;
     d.SampleDesc={1,0};d.Usage=D3D11_USAGE_DEFAULT;d.CPUAccessFlags=0;d.MiscFlags=0;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     TextureInfo tmp;hr=dev->CreateTexture2D(&d,nullptr,tmp.resource.GetAddressOf());if(FAILED(hr))return hr;
     tmp.resource->GetDesc(&tmp.desc);ctx->ResolveSubresource(tmp.resource.Get(),0,src.resource.Get(),0,d.Format);hr=dev->GetDeviceRemovedReason();if(FAILED(hr))return hr;out=tmp;return S_OK;
