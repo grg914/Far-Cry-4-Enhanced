@@ -472,23 +472,24 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
     const auto hr=origVertex(d,bytes,size,l,out);
     if(!overlayInternal&&active.load()&&d==device.Get()&&SUCCEEDED(hr)&&out&&*out){
         fc4native::CameraLayout layout{};
-        const bool camera=fc4native::reflectCameraProjection(bytes,size,layout);
+        fc4native::ShaderReflectionScope reflection(bytes,size);
+        const bool camera=fc4native::reflectCameraProjection(bytes,size,layout,&reflection);
         // Normal selected startup also needs the exact compose VS, even
         // when diagnostic observation is disabled. Retain no other new VS.
         std::array<char,65> digest{};
         if(shaDigest(bytes,size,digest)){
             if(camera)cameraCapture.registerShader(*out,layout,digest);
             if(nativeUploadEnabled&&!l){
-                geometryStageLinks.addVertex(*out,bytes,size,fc4native::archivedTreeUpstream(std::string_view(digest.data(),64)));
+                geometryStageLinks.addVertex(*out,bytes,size,fc4native::archivedTreeUpstream(std::string_view(digest.data(),64)),&reflection);
                 if(camera){
                     constexpr auto patched=(std::uint64_t(15)<<44)|(std::uint64_t(1)<<53);
                     const auto& dependencies=layout.positionDependencies;
                     geometryStageLinks.addProjectionVertex(*out,bytes,size,
-                        dependencies.available&&!(dependencies.otherOutputRows&patched));
+                        dependencies.available&&!(dependencies.otherOutputRows&patched),&reflection);
                 }
             }
             if(discoveryTraceEnabled||publicationTraceOnly||nativeUploadEnabled||std::string_view(digest.data(),64)==fc4native::nativeComposeVertex)
-                blitVertices.add(*out,digest,bytes,size);
+                blitVertices.add(*out,digest,bytes,size,&reflection);
         }
     }
     return hr;
@@ -499,9 +500,10 @@ HRESULT STDMETHODCALLTYPE hookCreateGeometryShader(ID3D11Device* d,const void* b
     // class linkage. The native result and HRESULT are never altered.
     if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
         std::array<char,65> digest{};
-        geometryStageLinks.addViewportGeometry(*out,bytes,size);
-        if(shaDigest(bytes,size,digest)&&geometryCameraRegistry.registerShader(*out,bytes,size,digest))
-            geometryStageLinks.addGeometry(*out,bytes,size);
+        fc4native::ShaderReflectionScope reflection(bytes,size);
+        geometryStageLinks.addViewportGeometry(*out,bytes,size,&reflection);
+        if(shaDigest(bytes,size,digest)&&geometryCameraRegistry.registerShader(*out,bytes,size,digest,&reflection))
+            geometryStageLinks.addGeometry(*out,bytes,size,&reflection);
     }
     return hr;
 }
@@ -517,14 +519,15 @@ HRESULT STDMETHODCALLTYPE hookCreateHullShader(ID3D11Device* d,const void* bytes
 HRESULT STDMETHODCALLTYPE hookCreateDomainShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11DomainShader** out) noexcept {
     const auto hr=origDomain(d,bytes,size,l,out);
     if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
-        geometryStageLinks.addViewportDomain(*out,bytes,size);
+        fc4native::ShaderReflectionScope reflection(bytes,size);
+        geometryStageLinks.addViewportDomain(*out,bytes,size,&reflection);
         // Metadata only: intermediate DS with bounded upstream dependencies, not a raster camera.
-        geometryStageLinks.addUpstreamDomain(*out,bytes,size);
+        geometryStageLinks.addUpstreamDomain(*out,bytes,size,&reflection);
         std::array<char,65> digest{};
-        if(shaDigest(bytes,size,digest)&&domainCameraRegistry.registerShader(*out,bytes,size,digest))
+        if(shaDigest(bytes,size,digest)&&domainCameraRegistry.registerShader(*out,bytes,size,digest,&reflection))
             // Registration proved full DS output dependencies against the
             // actual projection patch; only now retain clip-distance linkage.
-            geometryStageLinks.addDomain(*out,bytes,size,true);
+            geometryStageLinks.addDomain(*out,bytes,size,true,&reflection);
     }
     return hr;
 }

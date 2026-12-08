@@ -12,10 +12,10 @@
 using Microsoft::WRL::ComPtr;
 namespace fc4native {
 namespace {
-bool reflectCameraProjectionStage(const void* data,SIZE_T bytes,CameraLayout& out,bool geometry,bool domain=false) noexcept {
-    if(!data||bytes<32||bytes>16*1024*1024)return false;
-    ComPtr<ID3D11ShaderReflection> r;
-    if(FAILED(D3DReflect(data,bytes,IID_PPV_ARGS(r.GetAddressOf()))))return false;
+bool reflectCameraProjectionStage(const void* data,SIZE_T bytes,CameraLayout& out,bool geometry,bool domain,ShaderReflectionScope* shared) noexcept {
+    ShaderReflectionScope local(data,bytes);
+    auto* r=shaderReflection(data,bytes,16*1024*1024,shared,local);
+    if(!r)return false;
     D3D11_SHADER_DESC sd{};D3D11_SHADER_INPUT_BIND_DESC bd{};
     constexpr char provider[]="CViewportShaderParameterProvider";
     if(FAILED(r->GetDesc(&sd))||D3D11_SHVER_GET_TYPE(sd.Version)!=(domain?D3D11_SHVER_DOMAIN_SHADER:geometry?D3D11_SHVER_GEOMETRY_SHADER:D3D11_SHVER_VERTEX_SHADER)||
@@ -126,17 +126,17 @@ bool reflectCameraProjectionStage(const void* data,SIZE_T bytes,CameraLayout& ou
     out=proposed;return true;
 }
 }
-bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) noexcept {
-    return reflectCameraProjectionStage(data,bytes,out,false);
+bool reflectCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out,ShaderReflectionScope* shared) noexcept {
+    return reflectCameraProjectionStage(data,bytes,out,false,false,shared);
 }
-bool reflectGeometryCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) noexcept {
+bool reflectGeometryCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out,ShaderReflectionScope* shared) noexcept {
     // Never leave stale positive metadata on a failed stage analysis.
     out={};
-    return reflectCameraProjectionStage(data,bytes,out,true);
+    return reflectCameraProjectionStage(data,bytes,out,true,false,shared);
 }
-bool reflectDomainCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out) noexcept {
+bool reflectDomainCameraProjection(const void* data,SIZE_T bytes,CameraLayout& out,ShaderReflectionScope* shared) noexcept {
     out={};
-    return reflectCameraProjectionStage(data,bytes,out,false,true);
+    return reflectCameraProjectionStage(data,bytes,out,false,true,shared);
 }
 template<class Shader>
 size_t RasterCameraRegistry<Shader>::bucket(Shader* shader) noexcept {
@@ -145,14 +145,14 @@ size_t RasterCameraRegistry<Shader>::bucket(Shader* shader) noexcept {
     return static_cast<size_t>(x)&(capacity-1);
 }
 template<class Shader>
-bool RasterCameraRegistry<Shader>::registerShader(Shader* shader,const void* bytes,SIZE_T size,const Digest& digest) noexcept {
+bool RasterCameraRegistry<Shader>::registerShader(Shader* shader,const void* bytes,SIZE_T size,const Digest& digest,ShaderReflectionScope* shared) noexcept {
     if(!shader||digest[64])return false;
     for(unsigned i=0;i<64;++i)if(!((digest[i]>='0'&&digest[i]<='9')||
         (digest[i]>='a'&&digest[i]<='f')))return false;
     CameraLayout layout{};
     if constexpr(std::is_same_v<Shader,ID3D11DomainShader>){
-        if(!reflectDomainCameraProjection(bytes,size,layout))return false;
-    }else if(!reflectGeometryCameraProjection(bytes,size,layout))return false;
+        if(!reflectDomainCameraProjection(bytes,size,layout,shared))return false;
+    }else if(!reflectGeometryCameraProjection(bytes,size,layout,shared))return false;
     std::lock_guard<std::mutex> lock(mutex_);
     if(!entries_)entries_.reset(new(std::nothrow) Registry{});
     if(!entries_)return false;

@@ -21,12 +21,12 @@ namespace fc4native {
 enum class ViewportIndexOutput {unknown,absent,present};
 // Reflect only the output signature; never retain or export original DXBC.
 // A failed or incomplete reflection is unknown, not absence.
-inline ViewportIndexOutput reflectViewportIndexOutput(const void* bytes,SIZE_T size,bool* positionOnly=nullptr,bool* onlyUserVaryings=nullptr) noexcept {
+inline ViewportIndexOutput reflectViewportIndexOutput(const void* bytes,SIZE_T size,bool* positionOnly=nullptr,bool* onlyUserVaryings=nullptr,ShaderReflectionScope* shared=nullptr) noexcept {
     if(positionOnly)*positionOnly=false;
     if(onlyUserVaryings)*onlyUserVaryings=false;
-    if(!bytes||size<32||size>16*1024*1024)return ViewportIndexOutput::unknown;
-    Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;
-    if(FAILED(D3DReflect(bytes,size,__uuidof(ID3D11ShaderReflection),reinterpret_cast<void**>(ref.GetAddressOf()))))return ViewportIndexOutput::unknown;
+    ShaderReflectionScope local(bytes,size);
+    auto* ref=shaderReflection(bytes,size,16*1024*1024,shared,local);
+    if(!ref)return ViewportIndexOutput::unknown;
     D3D11_SHADER_DESC desc{};
     if(FAILED(ref->GetDesc(&desc))||!desc.OutputParameters||desc.OutputParameters>64)return ViewportIndexOutput::unknown;
     bool found=false,onlyPosition=desc.OutputParameters==1;
@@ -105,14 +105,14 @@ private:
         return static_cast<size_t>(x)&(capacity-1);
     }
 public:
-    void add(ID3D11VertexShader* shader,const std::array<char,65>& sha,const void* bytes=nullptr,SIZE_T size=0) noexcept {
+    void add(ID3D11VertexShader* shader,const std::array<char,65>& sha,const void* bytes=nullptr,SIZE_T size=0,ShaderReflectionScope* shared=nullptr) noexcept {
         if(!shader||!sha[0])return;
         std::lock_guard<std::mutex> lock(mutex_);
         const auto start=bucket(shader);
         for(size_t i=0;i<entries_.size();++i){
             auto& e=entries_[(start+i)&(entries_.size()-1)];
             if(e.shader.Get()==shader)return;
-            if(!e.shader){e.shader=shader;e.identity.sha=sha;e.identity.viewportIndex=reflectViewportIndexOutput(bytes,size,&e.identity.positionOnly,&e.identity.onlyUserVaryings);return;}
+            if(!e.shader){e.shader=shader;e.identity.sha=sha;e.identity.viewportIndex=reflectViewportIndexOutput(bytes,size,&e.identity.positionOnly,&e.identity.onlyUserVaryings,shared);return;}
         }
     }
     Identity lookup(ID3D11VertexShader* shader) noexcept {

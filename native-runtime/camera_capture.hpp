@@ -1,5 +1,6 @@
 #pragma once
 #include "native_hooks.hpp"
+#include "shader_reflection_scope.hpp"
 #include "fc4_camera_fields.hpp"
 #include "position_dependencies.hpp"
 #include <d3d11_1.h>
@@ -18,13 +19,13 @@ struct CameraLayout {
     bool fullLayout{},motionVaryingCandidate{};
     PositionDependencies positionDependencies{};
 };
-bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
+bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&,ShaderReflectionScope* shared=nullptr) noexcept;
 // Strict GS candidate only. No runtime binding/VS-GS pairing proof,
 // no motion varying attestation and no permission to modify a draw.
-bool reflectGeometryCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
+bool reflectGeometryCameraProjection(const void*,SIZE_T,CameraLayout&,ShaderReflectionScope* shared=nullptr) noexcept;
 // Offline candidate only: triangle domain location, statically indexed
 // control points and ordinary patch constants; no draw admission or substitution.
-bool reflectDomainCameraProjection(const void*,SIZE_T,CameraLayout&) noexcept;
+bool reflectDomainCameraProjection(const void*,SIZE_T,CameraLayout&,ShaderReflectionScope* shared=nullptr) noexcept;
 // Creation-time registry for standard GS/DS objects, never dynamic
 // linkage or stream-output GS. Each stage has its own bounded table and
 // retained exact COM identity. A source is a CPU-upload candidate only,
@@ -38,7 +39,7 @@ template<class Shader> class RasterCameraRegistry {
     std::unique_ptr<Registry> entries_;
     static size_t bucket(Shader*) noexcept;
 public:
-    bool registerShader(Shader*,const void*,SIZE_T,const Digest&) noexcept;
+    bool registerShader(Shader*,const void*,SIZE_T,const Digest&,ShaderReflectionScope* shared=nullptr) noexcept;
     bool lookup(Shader*,CameraLayout&,Digest&) noexcept;
     Microsoft::WRL::ComPtr<ID3D11Buffer> boundSource(ID3D11DeviceContext*,Digest&,Microsoft::WRL::ComPtr<Shader>* exactShader=nullptr) noexcept;
     void reset() noexcept;

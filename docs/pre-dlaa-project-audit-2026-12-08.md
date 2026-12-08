@@ -156,3 +156,13 @@ Baseline `245d5c480936cd655bdeaae73cadea0cf391bba9`; CI672 completed 5/5. A19 in
 | A20 | Optimization | PS creation classified the same bytecode through independent D3DReflect calls for temporal, depth/prepass, geometry linkage, color slots, material, coverage and selected trace layout. CS creation reflected for candidate and trace. Share a lazy synchronous creation-local object, retaining the original per-consumer size cap and exact pointer/size binding. No persistent cache or new admission rule. Failed reflection is cached only for that call and stays conservative. |
 
 Static cost: up to seven PS calls (temporal reflection, depth/prepass, geometry linkage, color slots, material, coverage, trace) and two CS calls become at most one in these hook paths. Material disassembly and descriptor queries remain. No GPU command, new retained identity, persistent allocation or extra per-draw work. WARP equivalence and wrong-input tests plus existing integration fixtures; Windows validation pending. No measured startup or FPS gain, private SDK/game validation or activation. Vertex/GS/DS reflection, A04/A15, security and packaging remain open.
+
+## Pass 13 — creation-local reflection across raster and tessellation stages
+
+Baseline `afcdf7904a9328295220401f1b489dfe4693acf1`; CI673 completed 5/5, A20 public Windows tests passed.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A21 | Optimization | VS creation called camera, upstream link, projection link and viewport output reflection independently; GS used viewport, camera and link; DS used viewport, upstream tessellation, camera and final link. Reuse one lazy reflection across each creation while retaining all original size/stage/resource/dependency policies. HS already reflects once; no extra call eliminated. |
+
+Static maxima on eligible hooks: VS 4→1; GS 3→1; DS 4→1; HS unchanged at 1. Disassembly and per-policy reflection queries remain separate. No persistent cache, per-draw work or GPU submission. WARP camera-layout fixtures compare shared VS/GS/DS metadata, reject wrong stage and bytecode, and prove stable-clip vs strict DS policy stays independent on a shared object. No measured startup/FPS benefit or private SDK/game validation. Public CI pending. Registry memory, partial raster (A04), active GPU queries (A15), packaging/security remain open. No promotion.

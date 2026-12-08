@@ -68,6 +68,15 @@ float4 main(uint i:SV_VertexID):SV_Position{return mul(float4(float(i),0,0,1),_V
     CameraLayout layout{};
     if(!reflectCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),layout)||layout.layoutKind!=1||layout.bytes!=928||
        layout.slot!=0||layout.offset!=480||layout.storage!=3||layout.usedMask!=4||layout.extraOffset[0]!=352||layout.extraOffset[1]!=704||layout.extraOffset[2]!=768||!layout.fullLayout||layout.fullUsedMask!=(1u<<11)||layout.fullPresentMask!=fullCameraMask)return 2;
+    {
+        const auto* bytes=blob->GetBufferPointer();const auto size=blob->GetBufferSize();
+        ShaderReflectionScope scope(bytes,size);CameraLayout shared{};
+        if(!reflectCameraProjection(bytes,size,shared,&scope)||shared.bytes!=layout.bytes||
+           shared.offset!=layout.offset||shared.usedMask!=layout.usedMask||
+           shared.fullPresentMask!=layout.fullPresentMask||
+           shared.positionDependencies.cb0Rows!=layout.positionDependencies.cb0Rows)return 745;
+        if(reflectGeometryCameraProjection(bytes,size,shared,&scope)||shared.layoutKind)return 746;
+    }
     // Actual compiler/disassembler integration. Projection and inverse
     // are declared but not in the synthetic position dependency chain.
     const auto rotRows=(std::uint64_t(15)<<44);
@@ -130,6 +139,17 @@ float4 main(float2 uv:TEXCOORD0):SV_Position {
        gsLayout.layoutKind!=1||gsLayout.bytes!=928||gsLayout.slot||
        gsLayout.motionVaryingCandidate||gsLayout.positionDependencies.emittedVertices!=3||
        gsLayout.positionDependencies.commonEmittedRows!=rotRows)return 180;
+    {
+        const auto* bytes=gsCameraBlob->GetBufferPointer();const auto size=gsCameraBlob->GetBufferSize();
+        ShaderReflectionScope scope(bytes,size);
+        CameraLayout shared{};
+        if(!reflectGeometryCameraProjection(bytes,size,shared,&scope)||
+           shared.layoutKind!=gsLayout.layoutKind||shared.bytes!=gsLayout.bytes||
+           shared.positionDependencies.emittedVertices!=gsLayout.positionDependencies.emittedVertices||
+           shared.positionDependencies.commonEmittedRows!=gsLayout.positionDependencies.commonEmittedRows)return 740;
+        if(reflectDomainCameraProjection(bytes,size,shared,&scope)||shared.layoutKind||
+           reflectGeometryCameraProjection(blob->GetBufferPointer(),blob->GetBufferSize(),shared,&scope))return 741;
+    }
     auto acceptedGsCode=gsCameraBlob;
     // Actual compiled DS: location-only triangle projection. This
     // establishes the parser/reflection contract, NOT live tessellation.
@@ -185,6 +205,20 @@ O main(Factors f,float3 uv:SV_DomainLocation,const OutputPatch<CP,3> p){
        dsLayout.positionDependencies.otherOutputRows!=(3ull<<46)||
        !reflectTessellationStage(clipDsCode->GetBufferPointer(),clipDsCode->GetBufferSize(),false,clipDsSig,false,true)||
        !clipDsSig.domainOutput.valid)return 319;
+    // Reuse one reflection across different policies. The stable-clip
+    // result must never be cached as admission to the stricter route.
+    {
+        const auto* bytes=clipDsCode->GetBufferPointer();const auto size=clipDsCode->GetBufferSize();
+        ShaderReflectionScope scope(bytes,size);
+        CameraLayout shared{};
+        if(!reflectDomainCameraProjection(bytes,size,shared,&scope)||
+           shared.positionDependencies.otherOutputRows!=dsLayout.positionDependencies.otherOutputRows||
+           !reflectTessellationStage(bytes,size,false,clipDsSig,false,true,&scope)||
+           !clipDsSig.domainOutput.valid)return 742;
+        if(!reflectTessellationStage(bytes,size,false,clipDsSig,false,false,&scope)||
+           clipDsSig.domainOutput.valid)return 743;
+        if(reflectTessellationStage(bytes,size,true,clipDsSig,false,false,&scope)||clipDsSig.valid)return 744;
+    }
     if(!reflectTessellationStage(clipDsCode->GetBufferPointer(),clipDsCode->GetBufferSize(),false,clipDsSig)||
        clipDsSig.domainOutput.valid)return 320;
     auto badClipDs=clipDsText;

@@ -277,12 +277,12 @@ struct TessellationStageSignature {
     bool upstreamIndependent() const noexcept {return resourceFree||readOnlyResources;}
 };
 inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
-                                     TessellationStageSignature& result,bool treeHull=false,bool stableDomainClip=false) noexcept {
+                                     TessellationStageSignature& result,bool treeHull=false,bool stableDomainClip=false,ShaderReflectionScope* shared=nullptr) noexcept {
     result={};
-    Microsoft::WRL::ComPtr<ID3D11ShaderReflection> r;
+    ShaderReflectionScope local(bytes,size);
+    auto* r=shaderReflection(bytes,size,1024*1024,shared,local);
     D3D11_SHADER_DESC d{};
-    if(!bytes||size<32||size>1024*1024||
-       FAILED(D3DReflect(bytes,size,IID_PPV_ARGS(r.GetAddressOf())))||!r||
+    if(!r||
        FAILED(r->GetDesc(&d))||r->GetNumInterfaceSlots()||
        D3D11_SHVER_GET_TYPE(d.Version)!=(hull?D3D11_SHVER_HULL_SHADER:D3D11_SHVER_DOMAIN_SHADER)||
        D3D11_SHVER_GET_MAJOR(d.Version)!=5||D3D11_SHVER_GET_MINOR(d.Version)!=0||
@@ -290,14 +290,14 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
     if(hull&&d.HSOutputPrimitive!=D3D_TESSELLATOR_OUTPUT_TRIANGLE_CW&&
        d.HSOutputPrimitive!=D3D_TESSELLATOR_OUTPUT_TRIANGLE_CCW)return false;
     TessellationStageSignature next{};
-    if(!readStageSignature(r.Get(),hull?d.OutputParameters:d.InputParameters,hull,false,next.points)||
-       !readStageSignature(r.Get(),d.PatchConstantParameters,hull,false,next.patch,false,true))return false;
+    if(!readStageSignature(r,hull?d.OutputParameters:d.InputParameters,hull,false,next.points)||
+       !readStageSignature(r,d.PatchConstantParameters,hull,false,next.patch,false,true))return false;
     if(hull){
         const UINT primitive=static_cast<UINT>(d.InputPrimitive);
         constexpr UINT first=static_cast<UINT>(D3D_PRIMITIVE_1_CONTROL_POINT_PATCH);
         constexpr UINT last=static_cast<UINT>(D3D_PRIMITIVE_32_CONTROL_POINT_PATCH);
         if(primitive<first||primitive>last||
-           !readStageSignature(r.Get(),d.InputParameters,false,false,next.hullInput)||
+           !readStageSignature(r,d.InputParameters,false,false,next.hullInput)||
            !next.hullInput.count)return false;
         next.inputControlPoints=primitive-first+1;
         unsigned edge=0,inside=0;
@@ -311,7 +311,7 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
     if(!hull){
         // Keep structural-only candidates even if material output reflection
         // fails; only the separate material route requires this signature.
-        if(readStageSignature(r.Get(),d.OutputParameters,true,true,next.domainOutput,stableDomainClip)){
+        if(readStageSignature(r,d.OutputParameters,true,true,next.domainOutput,stableDomainClip)){
             for(UINT i=0;i<next.domainOutput.count;++i){
                 const auto& p=next.domainOutput.parameters[i];
                 if(p.system!=D3D_NAME_UNDEFINED&&p.system!=D3D_NAME_POSITION&&
@@ -324,8 +324,8 @@ inline bool reflectTessellationStage(const void* bytes,SIZE_T size,bool hull,
     }
     next.controlPoints=d.cControlPoints;next.isHull=hull;next.valid=true;
     next.resourceFree=!d.ConstantBuffers&&!d.BoundResources;
-    next.cameraOriginOnly=reflectUpstreamResources(r.Get(),d,true,false,hull&&treeHull);
-    next.readOnlyResources=!next.resourceFree&&!next.cameraOriginOnly&&reflectUpstreamResources(r.Get(),d,false);
+    next.cameraOriginOnly=reflectUpstreamResources(r,d,true,false,hull&&treeHull);
+    next.readOnlyResources=!next.resourceFree&&!next.cameraOriginOnly&&reflectUpstreamResources(r,d,false);
     result=next;return true;
 }
 inline bool tessellationLinkCompatible(const TessellationStageSignature& hull,
@@ -418,25 +418,25 @@ class GeometryStageLinks {
     Registry<ID3D11DomainShader,TessellationStageSignature,2048> domains_;
     Registry<ID3D11DomainShader,TessellationStageSignature,2048> upstreamDomains_;
     Registry<ID3D11PixelShader,StageSignature,4096> pixels_;
-    static bool reflect(const void* bytes,SIZE_T size,UINT stage,
-                        Microsoft::WRL::ComPtr<ID3D11ShaderReflection>& ref,D3D11_SHADER_DESC& desc) noexcept {
-        return bytes&&size>=32&&size<=1024*1024&&
-            SUCCEEDED(D3DReflect(bytes,size,IID_PPV_ARGS(ref.GetAddressOf())))&&ref&&
-            SUCCEEDED(ref->GetDesc(&desc))&&D3D11_SHVER_GET_TYPE(desc.Version)==stage&&
+    static bool reflect(ID3D11ShaderReflection* ref,UINT stage,D3D11_SHADER_DESC& desc) noexcept {
+        return ref&&SUCCEEDED(ref->GetDesc(&desc))&&D3D11_SHVER_GET_TYPE(desc.Version)==stage&&
             !ref->GetNumInterfaceSlots();
     }
 public:
-    bool addVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size,bool treeAuxiliary=false) noexcept {
-        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};
+    bool addVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size,bool treeAuxiliary=false,ShaderReflectionScope* shared=nullptr) noexcept {
+        if(!shader)return false;
+        ShaderReflectionScope local(bytes,size);
+        auto* ref=shaderReflection(bytes,size,1024*1024,shared,local);
+        D3D11_SHADER_DESC d{};StageSignature s{};
         // Only non-projecting VS output candidates; system outputs refused.
-        if(!shader||!reflect(bytes,size,D3D11_SHVER_VERTEX_SHADER,ref,d)||!d.OutputParameters||
-           !readStageSignature(ref.Get(),d.OutputParameters,true,false,s))return false;
+        if(!shader||!reflect(ref,D3D11_SHVER_VERTEX_SHADER,d)||!d.OutputParameters||
+           !readStageSignature(ref,d.OutputParameters,true,false,s))return false;
         // Resource-free and guarded camera-provider paths stay separate.
         // Neither establishes the semantics of CPU-supplied vertices.
         s.resourceFree=!d.ConstantBuffers&&!d.BoundResources&&
             D3D11_SHVER_GET_MAJOR(d.Version)==5&&D3D11_SHVER_GET_MINOR(d.Version)==0;
-        s.cameraOriginOnly=reflectUpstreamResources(ref.Get(),d,true,treeAuxiliary);
-        s.readOnlyResources=!s.resourceFree&&!s.cameraOriginOnly&&reflectUpstreamResources(ref.Get(),d,false);
+        s.cameraOriginOnly=reflectUpstreamResources(ref,d,true,treeAuxiliary);
+        s.readOnlyResources=!s.resourceFree&&!s.cameraOriginOnly&&reflectUpstreamResources(ref,d,false);
         return vertices_.add(shader,s);
     }
     // Separate registry: do not weaken non-projecting VS->GS admission.
@@ -444,10 +444,13 @@ public:
     // independent dependency proof that ALL non-position outputs are
     // unchanged by the projection patch. No cull/viewport/primitive route
     // is admitted by this exception.
-    bool addProjectionVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size,bool stableClipDistance=false) noexcept {
-        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};
-        if(!shader||!reflect(bytes,size,D3D11_SHVER_VERTEX_SHADER,ref,d)||
-           !readStageSignature(ref.Get(),d.OutputParameters,true,true,s,stableClipDistance))return false;
+    bool addProjectionVertex(ID3D11VertexShader* shader,const void* bytes,SIZE_T size,bool stableClipDistance=false,ShaderReflectionScope* shared=nullptr) noexcept {
+        if(!shader)return false;
+        ShaderReflectionScope local(bytes,size);
+        auto* ref=shaderReflection(bytes,size,1024*1024,shared,local);
+        D3D11_SHADER_DESC d{};StageSignature s{};
+        if(!shader||!reflect(ref,D3D11_SHVER_VERTEX_SHADER,d)||
+           !readStageSignature(ref,d.OutputParameters,true,true,s,stableClipDistance))return false;
         unsigned positions=0;
         for(UINT i=0;i<s.count;++i){
             const auto& p=s.parameters[i];
@@ -468,29 +471,38 @@ public:
     // Require stream zero and position. Clip/cull distances and primitive
     // ID do not route viewports; they are allowed only in this proof.
     // Viewport/RT array indices and other system outputs remain refused.
-    bool addViewportGeometry(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size) noexcept {
-        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};
-        return shader&&reflect(bytes,size,D3D11_SHVER_GEOMETRY_SHADER,ref,d)&&
-            reflectDefaultViewportOutput(ref.Get(),d.OutputParameters)&&viewportZeroGeometries_.add(shader,true);
+    bool addViewportGeometry(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size,ShaderReflectionScope* shared=nullptr) noexcept {
+        if(!shader)return false;
+        ShaderReflectionScope local(bytes,size);
+        auto* ref=shaderReflection(bytes,size,1024*1024,shared,local);
+        D3D11_SHADER_DESC d{};
+        return shader&&reflect(ref,D3D11_SHVER_GEOMETRY_SHADER,d)&&
+            reflectDefaultViewportOutput(ref,d.OutputParameters)&&viewportZeroGeometries_.add(shader,true);
     }
     bool viewportZero(ID3D11GeometryShader* shader) noexcept {
         bool verified=false;return viewportZeroGeometries_.get(shader,verified)&&verified;
     }
     // A final DS can feed the rasterizer directly without a GS. Its
     // own reflected output signature, not an upstream VS, proves slot zero.
-    bool addViewportDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size) noexcept {
-        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};
-        return shader&&reflect(bytes,size,D3D11_SHVER_DOMAIN_SHADER,ref,d)&&
-            reflectDefaultViewportOutput(ref.Get(),d.OutputParameters)&&viewportZeroDomains_.add(shader,true);
+    bool addViewportDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size,ShaderReflectionScope* shared=nullptr) noexcept {
+        if(!shader)return false;
+        ShaderReflectionScope local(bytes,size);
+        auto* ref=shaderReflection(bytes,size,1024*1024,shared,local);
+        D3D11_SHADER_DESC d{};
+        return shader&&reflect(ref,D3D11_SHVER_DOMAIN_SHADER,d)&&
+            reflectDefaultViewportOutput(ref,d.OutputParameters)&&viewportZeroDomains_.add(shader,true);
     }
     bool viewportZeroDomain(ID3D11DomainShader* shader) noexcept {
         bool verified=false;return viewportZeroDomains_.get(shader,verified)&&verified;
     }
-    bool addGeometry(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size) noexcept {
-        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};GeometrySignatures s{};
-        if(!shader||!reflect(bytes,size,D3D11_SHVER_GEOMETRY_SHADER,ref,d)||!d.InputParameters||
-           !readStageSignature(ref.Get(),d.InputParameters,false,false,s.input)||
-           !readStageSignature(ref.Get(),d.OutputParameters,true,true,s.output))return false;
+    bool addGeometry(ID3D11GeometryShader* shader,const void* bytes,SIZE_T size,ShaderReflectionScope* shared=nullptr) noexcept {
+        if(!shader)return false;
+        ShaderReflectionScope local(bytes,size);
+        auto* ref=shaderReflection(bytes,size,1024*1024,shared,local);
+        D3D11_SHADER_DESC d{};GeometrySignatures s{};
+        if(!shader||!reflect(ref,D3D11_SHVER_GEOMETRY_SHADER,d)||!d.InputParameters||
+           !readStageSignature(ref,d.InputParameters,false,false,s.input)||
+           !readStageSignature(ref,d.OutputParameters,true,true,s.output))return false;
         unsigned positions=0;
         for(UINT i=0;i<s.output.count;++i)
             if(s.output.parameters[i].system==D3D_NAME_POSITION&&s.output.parameters[i].mask==15)++positions;
@@ -499,22 +511,22 @@ public:
     }
     // Exact creation-time linkage metadata, separate from viewport routing
     // and camera reflection. Caller excludes dynamic class linkage.
-    bool addHull(ID3D11HullShader* shader,const void* bytes,SIZE_T size,bool treeHull=false) noexcept {
+    bool addHull(ID3D11HullShader* shader,const void* bytes,SIZE_T size,bool treeHull=false,ShaderReflectionScope* shared=nullptr) noexcept {
         TessellationStageSignature sig{};
-        return shader&&reflectTessellationStage(bytes,size,true,sig,treeHull)&&hulls_.add(shader,sig);
+        return shader&&reflectTessellationStage(bytes,size,true,sig,treeHull,false,shared)&&hulls_.add(shader,sig);
     }
-    bool addDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size,bool stableClip=false) noexcept {
+    bool addDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size,bool stableClip=false,ShaderReflectionScope* shared=nullptr) noexcept {
         TessellationStageSignature sig{};
-        return shader&&reflectTessellationStage(bytes,size,false,sig,false,stableClip)&&domains_.add(shader,sig);
+        return shader&&reflectTessellationStage(bytes,size,false,sig,false,stableClip,shared)&&domains_.add(shader,sig);
     }
     // An intermediate DS has no raster system outputs. It can be
     // resource-free, use bounded read-only SRVs without a cbuffer,
     // or consume the narrowly reflected origin/scale
     // provider; the latter requires a separate live shared-buffer proof.
     // It is not a final camera or viewport candidate.
-    bool addUpstreamDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size) noexcept {
+    bool addUpstreamDomain(ID3D11DomainShader* shader,const void* bytes,SIZE_T size,ShaderReflectionScope* shared=nullptr) noexcept {
         TessellationStageSignature sig{};
-        if(!shader||!reflectTessellationStage(bytes,size,false,sig)||
+        if(!shader||!reflectTessellationStage(bytes,size,false,sig,false,false,shared)||
            (!sig.upstreamIndependent()&&!sig.cameraOriginOnly)||
            !sig.domainOutput.valid||!sig.domainOutput.count)return false;
         for(UINT i=0;i<sig.domainOutput.count;++i)
