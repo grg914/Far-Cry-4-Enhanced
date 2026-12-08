@@ -1087,6 +1087,31 @@ inline bool retainViewportMotionCandidate(Microsoft::WRL::ComPtr<IUnknown>& targ
 constexpr bool nativeFunctionalCaptureAllowed(bool viewport,bool covered) noexcept {
     return !viewport||covered;
 }
+// Explicit jitter-only trial: do not reuse a single successful preflight
+// as a sustained safety gate. No retry after a shifted interval fails.
+// Submissions already executed cannot be rolled back within that frame.
+class NativeJitterOnlyGate {
+    unsigned nativeFrames_{},shiftedFrames_{};
+    bool failed_{};
+public:
+    static constexpr unsigned required=600;
+    bool armed()const noexcept{return !failed_&&nativeFrames_==required&&shiftedFrames_<required;}
+    bool completed()const noexcept{return !failed_&&shiftedFrames_==required;}
+    bool failed()const noexcept{return failed_;}
+    unsigned nativeFrames()const noexcept{return nativeFrames_;}
+    unsigned shiftedFrames()const noexcept{return shiftedFrames_;}
+    void reset()noexcept{*this={};}
+    void present(bool covered,bool submitted,bool refused)noexcept{
+        if(failed_||completed())return;
+        if(armed()){
+            if(!covered||!submitted||refused){failed_=true;return;}
+            ++shiftedFrames_;return;
+        }
+        if(submitted){failed_=true;return;}
+        if(!covered||refused){nativeFrames_=0;return;}
+        if(nativeFrames_<required)++nativeFrames_;
+    }
+};
 class NativeGeometryWarmup {
     bool armed_{};
 public:

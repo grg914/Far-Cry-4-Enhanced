@@ -142,8 +142,8 @@ def sdk_runtime(build):
         raise ValueError("NGX runtime blob mismatch")
     return runtime
 
-def trial_env(runtime, data, guid, trace, evaluation_only=False, viewport_trial=False, coverage_only=False):
-    if sum(map(bool,(evaluation_only,viewport_trial,coverage_only)))>1:
+def trial_env(runtime, data, guid, trace, evaluation_only=False, viewport_trial=False, coverage_only=False, jitter_only=False):
+    if sum(map(bool,(evaluation_only,viewport_trial,coverage_only,jitter_only)))>1:
         raise ValueError('experimental modes are mutually exclusive')
     # No inherited FC4 diagnostic/preview/FPS configuration.
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith("FC4_ENHANCED_")}
@@ -159,6 +159,8 @@ def trial_env(runtime, data, guid, trace, evaluation_only=False, viewport_trial=
         env['FC4_ENHANCED_NGX_VIEWPORT_TRIAL']='1'
     if coverage_only:
         env['FC4_ENHANCED_NGX_COVERAGE_ONLY']='1'
+    if jitter_only:
+        env['FC4_ENHANCED_NGX_JITTER_ONLY']='1'
     return env
 
 # Local Windows Application Error 1000 is independent of the launcher's
@@ -315,12 +317,14 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
               "progress_summary":summarize_trial_progress(logs.get("trial.ngx-progress.log"))}
     if mode == 'coverage_only':
         report['coverage_stage_a_numeric_pass'] = sustained_coverage_preflight(report)
+    if mode == 'jitter_only':
+        report['jitter_stage_b_numeric_pass'] = sustained_jitter_only(report)
     output = session/'trial-report.json'
     exclusive_write(output,(json.dumps(report,indent=2)+'\n').encode('utf-8'))
     return output
 
-def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, campaign=None, projection_trial=False, coverage_only=False):
-    if sum(map(bool, (evaluation_only, viewport_trial, projection_trial, coverage_only))) > 1:
+def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, campaign=None, projection_trial=False, coverage_only=False, jitter_only=False):
+    if sum(map(bool, (evaluation_only, viewport_trial, projection_trial, coverage_only,jitter_only))) > 1:
         raise ValueError('experimental modes are mutually exclusive')
     require_closed()
     payload = directory(build/"proxy/Release")
@@ -344,6 +348,8 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
         print("Isolated unjittered NGX evaluation only; original image and geometry retained. Not DLAA quality validation.")
     elif viewport_trial:
         print("Experimental shared viewport DLAA; native isolated evaluation must succeed before jitter. Pass and motion conventions remain hypotheses.")
+    elif jitter_only:
+        print("Stage B: 600 clean native preflight frames before up to 600 shifted frames; no NGX evaluation. A late rejection cannot undo earlier draws in that frame.")
     elif coverage_only:
         print("Stage A: projection preflight and seal only; native geometry/image, no jitter submission or NGX evaluation.")
     elif projection_trial:
@@ -367,7 +373,7 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
                 raise ValueError("installed proxy changed")
         launch_start = datetime.now(timezone.utc)
         process = subprocess.Popen([str(folder/"FarCry4.exe")],cwd=folder,
-                                   env=trial_env(runtime,data,guid,trace,evaluation_only,viewport_trial,coverage_only))
+                                   env=trial_env(runtime,data,guid,trace,evaluation_only,viewport_trial,coverage_only,jitter_only))
         if campaign:
             print("Load the offline save for:", campaign)
             print("Inspect movement, foliage, HUD/menu, bands and display mode. Do not resize or change AA.")
@@ -385,7 +391,7 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
         else:
             print("Files may remain; use uninstall after closing the game.")
         print("Local trial logs:",session)
-        mode = 'coverage_only' if coverage_only else 'evaluation_only' if evaluation_only else 'viewport' if viewport_trial else 'projection' if projection_trial else 'legacy_shader'
+        mode = 'jitter_only' if jitter_only else 'coverage_only' if coverage_only else 'evaluation_only' if evaluation_only else 'viewport' if viewport_trial else 'projection' if projection_trial else 'legacy_shader'
         crash_check = application_crash_check(launch_start, datetime.now(timezone.utc))
         print("Windows application crash check:", crash_check["status"])
         report = collect_trial_report(session,source_commit,cleanup,process_exit_code,mode,crash_check=crash_check)
@@ -446,6 +452,25 @@ def sustained_viewport_publication(record, required_windows=1):
                 streak = 0
         previous = values
     return False
+
+def sustained_jitter_only(record):
+    # Completion marker is emitted only by the 600+600 runtime gate.
+    # Require sampled counters too; a run exited before the next snapshot
+    # is deliberately not accepted.
+    logs=record.get("logs")
+    if record.get("mode")!="jitter_only" or not isinstance(logs,dict):
+        return False
+    markers=logs.get("trial.ngx-trial.log",[])
+    if not isinstance(markers,list) or not any(isinstance(x,str) and re.fullmatch(
+            r"native_jitter_only_completed pid=\d+ tid=\d+ value=0x00000000",x) for x in markers):
+        return False
+    if any(isinstance(x,str) and x.startswith("native_jitter_only_aborted ") for x in markers):
+        return False
+    progress=summarize_trial_progress(logs.get("trial.ngx-progress.log"))
+    t=progress.get("totals",{})
+    return (t.get("jitter_only_native_frames")==600 and t.get("jitter_only_shifted_frames")==600 and
+            t.get("jitter_only_failed")==0 and t.get("jitter_ok",0)>=600 and
+            all(t.get(k)==0 for k in ("jitter_rejected","depth_route","motion_captured","copy_joined","compose_attempt","compose_ok","present_join")))
 
 def sustained_coverage_preflight(record):
     """600 contiguous selected ordinary Presents, all with observed scene
@@ -572,6 +597,7 @@ def main():
     parser.add_argument("--build",type=Path)
     parser.add_argument("--confirm-experimental",action="store_true")
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--jitter-only",action="store_true",help="Stage B: 600 covered native frames, then bounded jitter-only experiment without evaluation")
     modes.add_argument("--coverage-only",action="store_true",help="Stage A: native projection preflight and seal; never arm jitter or publish DLAA")
     modes.add_argument("--evaluation-only",action="store_true",help="evaluate isolated unjittered inputs; keep native image")
     modes.add_argument("--viewport-trial",action="store_true",help="experimental shared viewport DLAA")
@@ -596,7 +622,7 @@ def main():
         project = input("Your own authorized NGX project GUID (same as isolated probe): ").strip()
         if args.campaign_and_dlc or args.projection_campaign_and_dlc:
             return 0 if run_group(folder,build,project,projection_trial=args.projection_campaign_and_dlc) else 2
-        run(folder,build,project,args.evaluation_only,args.viewport_trial,coverage_only=args.coverage_only)
+        run(folder,build,project,args.evaluation_only,args.viewport_trial,coverage_only=args.coverage_only,jitter_only=args.jitter_only)
         return 0
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         print("Private trial stopped:",exc,file=sys.stderr)

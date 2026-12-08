@@ -206,6 +206,18 @@ class PrivateTrialTest(unittest.TestCase):
                 for i in range(11)]
         return {"trial.ngx-progress.log": rows}
 
+    def test_jitter_only_numeric_gate(self):
+        from private_ngx_trial import sustained_jitter_only
+        marker="native_jitter_only_completed pid=1 tid=2 value=0x00000000"
+        row="sample=25 present=1260 jitter_only_native_frames=600 jitter_only_shifted_frames=600 jitter_only_failed=0 jitter_ok=600 jitter_rejected=0 depth_route=0 motion_captured=0 copy_joined=0 compose_attempt=0 compose_ok=0 present_join=0"
+        rec={"mode":"jitter_only","logs":{"trial.ngx-trial.log":[marker],"trial.ngx-progress.log":[row]}}
+        self.assertTrue(sustained_jitter_only(rec))
+        for changed in (row.replace("jitter_only_shifted_frames=600","jitter_only_shifted_frames=599"),row.replace("jitter_rejected=0","jitter_rejected=1"),row.replace("compose_attempt=0","compose_attempt=1")):
+            rec["logs"]["trial.ngx-progress.log"]=[changed]
+            self.assertFalse(sustained_jitter_only(rec))
+        self.assertEqual(trial_env("r","d","g","t",jitter_only=True)["FC4_ENHANCED_NGX_JITTER_ONLY"],"1")
+        with self.assertRaises(ValueError):trial_env("r","d","g","t",coverage_only=True,jitter_only=True)
+
     def test_coverage_only_numeric_gate(self):
         from private_ngx_trial import sustained_coverage_preflight
         marker="native_projection_coverage_only pid=1 tid=2 value=0x00000000"

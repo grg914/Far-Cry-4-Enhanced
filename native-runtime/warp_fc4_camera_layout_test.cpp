@@ -10,6 +10,25 @@
 using Microsoft::WRL::ComPtr;
 using namespace fc4native;
 int runTest(){
+    {
+        NativeJitterOnlyGate gate;
+        for(unsigned i=0;i<599;++i)gate.present(true,false,false);
+        if(gate.armed())return 619;
+        gate.present(false,false,false);
+        if(gate.nativeFrames()!=0||gate.armed())return 620;
+        for(unsigned i=0;i<600;++i)gate.present(true,false,false);
+        if(!gate.armed()||gate.completed())return 621;
+        gate.present(true,true,true);
+        if(!gate.failed()||gate.armed())return 622;
+        for(unsigned i=0;i<1200;++i)gate.present(true,false,false);
+        if(gate.armed()||!gate.failed())return 623;
+        gate.reset();
+        for(unsigned i=0;i<600;++i)gate.present(true,false,false);
+        for(unsigned i=0;i<600;++i)gate.present(true,true,false);
+        if(!gate.completed()||gate.armed()||gate.shiftedFrames()!=600)return 624;
+        gate.reset();gate.present(true,true,false);
+        if(!gate.failed())return 625;
+    }
     const std::string source=R"(
 cbuffer CViewportShaderParameterProvider:register(b0){
 float4 _CameraDirection_FOVDeg:packoffset(c3);
