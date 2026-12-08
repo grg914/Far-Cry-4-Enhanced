@@ -86,11 +86,12 @@ def scan(root,analyzer,paths=None,progress=None):
         if progress is not None:
             progress(relative)
         count=hits=0
+        skipped=Counter()
         identities=set()
         try:
             if fat.is_symlink() or not fat.is_file() or fat.with_suffix(".dat").is_symlink():
                 raise ValueError("unsupported archive path")
-            for _,data in archive_resources(fat):
+            for _,data in archive_resources(fat,on_entry_error=lambda reason:skipped.update([reason])):
                 count+=1
                 for row,raw in shaders(data):
                     sha=row["sha256"];hits+=1
@@ -102,7 +103,9 @@ def scan(root,analyzer,paths=None,progress=None):
                         entries[sha]={"sha256":sha,"stage":row["stage"],"bytes":row["size"],"classification":meta,"archives":[]}
                     if entries[sha]["stage"]!=row["stage"]:
                         raise ValueError("inconsistent stage")
-            status="scanned"
+            status="incomplete" if skipped else "scanned"
+            if skipped:
+                errors.append({"archive":relative,"error":"entry_errors","reasons":dict(sorted(skipped.items()))})
         except (OSError,ValueError,struct.error) as exc:
             status="incomplete"
             error={"archive":relative,"error":type(exc).__name__}
@@ -110,6 +113,10 @@ def scan(root,analyzer,paths=None,progress=None):
             # arbitrary exception strings) for unreadable archive triage.
             if isinstance(exc,ValueError) and str(exc) in {
                 "unsupported archive path","FAT size limit","unsupported FAT","invalid FAT entry",
+                "duplicate FAT identity","FAT entry outside DAT","unsupported FAT entry compression",
+                "resource decompression failed","invalid LZO bounds","truncated LZO input",
+                "LZO literal bounds","LZO length bounds","LZO match bounds",
+                "invalid LZO end marker or output size","missing LZO end marker",
                 "oversized FAT entry; incomplete inventory","truncated DAT","LZO decoded length mismatch",
                 "container digest mismatch","inconsistent stage","analyzer schema","analyzer stage mismatch"}:
                 error["reason"]=str(exc)
@@ -117,7 +124,9 @@ def scan(root,analyzer,paths=None,progress=None):
         for sha in identities:
             if sha in entries:
                 entries[sha]["archives"].append(relative)
-        archives.append({"archive":relative,"status":status,"resources_scanned":count,"shader_occurrences":hits,"unique_shaders":len(identities)})
+        archives.append({"archive":relative,"status":status,"resources_scanned":count,"shader_occurrences":hits,
+                         "unique_shaders":len(identities),"skipped_entries":sum(skipped.values()),
+                         "entry_error_reasons":dict(sorted(skipped.items()))})
     rows=sorted(entries.values(),key=lambda x:x["sha256"])
     classes=Counter(x["classification"]["class"] for x in rows)
     unknown=sum(classes[k] for k in UNPROVEN)

@@ -17,7 +17,7 @@ class CorpusTests(unittest.TestCase):
             class Analyzer:
                 def classify(self,row,raw):
                     return {"class":"camera_projection_candidate" if row["stage"]=="vertex" else "unknown","reflection":True}
-            def resources(path):
+            def resources(path,on_entry_error=None):
                 if path.name=="patch.fat":
                     raise ValueError("unsupported")
                 yield "key",path.name
@@ -47,6 +47,15 @@ class CorpusTests(unittest.TestCase):
             self.assertFalse(subset["complete_supported_archive_scan"])
             self.assertEqual(subset["archive_scope"],"selected_archives_only")
             self.assertFalse(audit.compare(report,subset)["same_archive_scope"])
+            def recovered(path,on_entry_error=None):
+                on_entry_error("unsupported FAT entry compression")
+                yield "key","base.fat"
+            with patch.object(audit,"archive_resources",side_effect=recovered),patch.object(audit,"shaders",side_effect=shaders):
+                partial=audit.scan(root,Analyzer(),paths=[paths[0]])
+            self.assertEqual(partial["unique_shaders"],1)
+            self.assertFalse(partial["selected_archives_scan_complete"])
+            self.assertEqual(partial["archives"][0]["skipped_entries"],1)
+            self.assertEqual(partial["errors"][0]["reasons"],{"unsupported FAT entry compression":1})
             changed={**report,"shaders":[{**report["shaders"][0],"classification":{"class":"unknown"}}]}
             delta=audit.compare(report,changed)
             self.assertEqual(delta["removed"],["b"*64])

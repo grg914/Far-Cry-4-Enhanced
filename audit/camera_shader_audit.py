@@ -160,7 +160,13 @@ def portable_lzo1x(raw, size):
         match(q,n);literal(next_n);state=next_n
     raise ValueError("missing LZO end marker")
 
-def archive_resources(fat, selected=None):
+def archive_resources(fat, selected=None, on_entry_error=None):
+    # Only the corpus census opts into recovery. Exact identity and
+    # disassembly callers retain their strict whole-archive contract.
+    def reject_entry(reason):
+        if on_entry_error is None:
+            raise ValueError(reason)
+        on_entry_error(reason)
     # Preserve the faster installed liblzo2 path. Windows or environments
     # without it can read the same original resources using stdlib only.
     try:
@@ -179,18 +185,27 @@ def archive_resources(fat, selected=None):
     with dat.open("rb") as f:
         for a,h,x,o,z in struct.iter_unpack("<5I",b[24:-8]):
             key=f"{a:08x}{h:08x}";off=(o<<2)|(z>>30);length=z&0x3fffffff
-            if key in seen or off+length>size or x&3 not in (0,1):
-                raise ValueError("invalid FAT entry")
+            if key in seen:
+                reject_entry("duplicate FAT identity");continue
             seen.add(key)
+            if off+length>size:
+                reject_entry("FAT entry outside DAT");continue
+            if x&3 not in (0,1):
+                reject_entry("unsupported FAT entry compression");continue
             if not 0<length<=MAX_ENTRY or x>>2>MAX_ENTRY or (x&3 and not x>>2):
-                raise ValueError("oversized FAT entry; incomplete inventory")
+                reject_entry("oversized FAT entry; incomplete inventory");continue
             if selected is not None and key not in selected:continue
             f.seek(off);data=f.read(length)
             if len(data)!=length:
-                raise ValueError("truncated DAT")
+                reject_entry("truncated DAT");continue
             if x&3:
-                data=decode(data,x>>2)
-                if len(data)!=x>>2:raise ValueError("LZO decoded length mismatch")
+                try:
+                    data=decode(data,x>>2)
+                except ValueError:
+                    if on_entry_error is None:raise
+                    reject_entry("resource decompression failed");continue
+                if len(data)!=x>>2:
+                    reject_entry("LZO decoded length mismatch");continue
             yield key,data
 
 def inventory(resources):

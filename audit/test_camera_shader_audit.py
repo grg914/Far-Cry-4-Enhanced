@@ -175,6 +175,24 @@ class CameraAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):read_active_pixels(p)
     def test_bad_table(self):
         with self.assertRaises(ValueError):reflection(b"\0"*4,[])
+    def test_corpus_entry_recovery_is_opt_in(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from camera_shader_audit import archive_resources
+        with tempfile.TemporaryDirectory() as d:
+            fat=Path(d)/"fixture.fat"
+            fat.with_suffix(".dat").write_bytes(b"abcdwxyz")
+            # Three flat records, middle uses unsupported compression.
+            entries=[(1,0,0,0,4),(2,0,2,0,4),(3,0,0,1,4)]
+            fat.write_bytes(struct.pack("<6I",0x46415432,9,0,0,0,len(entries))+
+                b"".join(struct.pack("<5I",*e) for e in entries)+bytes(8))
+            with patch("camera_shader_audit.runpy.run_path",return_value={"decompress":lambda data,size:data}):
+                with self.assertRaises(ValueError):list(archive_resources(fat))
+                reasons=[]
+                rows=list(archive_resources(fat,on_entry_error=reasons.append))
+                self.assertEqual([data for _,data in rows],[b"abcd",b"wxyz"])
+                self.assertEqual(reasons,["unsupported FAT entry compression"])
     def test_portable_lzo(self):
         # 4 literals followed by length-3 overlapping M2 backreference.
         raw=bytes([21])+b"abcd"+bytes([64,0,17,0,0])
