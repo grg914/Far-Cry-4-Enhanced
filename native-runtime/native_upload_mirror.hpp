@@ -20,6 +20,7 @@ template<UINT Bytes,bool DefaultUpdates=false,size_t Slots=4,size_t ExactSlots=0
         Microsoft::WRL::ComPtr<ID3D11Buffer> buffer;
         FC5::UploadSnapshot<Bytes> snapshot;
         UINT64 serial{};
+        bool defaultUsage{}; // immutable descriptor of the retained buffer
     };
     std::mutex mutex_;
     std::array<Slot,Slots+ExactSlots> slots_{};
@@ -29,9 +30,10 @@ template<UINT Bytes,bool DefaultUpdates=false,size_t Slots=4,size_t ExactSlots=0
         for(auto& s:slots_)if(s.buffer&&static_cast<ID3D11Resource*>(s.buffer.Get())==r)return &s;
         return nullptr;
     }
-    static bool eligible(ID3D11Buffer* buffer) noexcept {
+    static bool eligible(ID3D11Buffer* buffer,bool& defaultUsage) noexcept {
         D3D11_BUFFER_DESC d{};buffer->GetDesc(&d);
-        return nativeUploadDescriptor(d,Bytes,DefaultUpdates);
+        if(!nativeUploadDescriptor(d,Bytes,DefaultUpdates))return false;
+        defaultUsage=d.Usage==D3D11_USAGE_DEFAULT;return true;
     }
     static bool reclaimable(const Slot& s) noexcept {
         return !s.serial&&!s.snapshot.valid&&!s.snapshot.pending&&!s.snapshot.awaiting_unmap;
@@ -43,8 +45,8 @@ public:
         // of the same identity need no driver descriptor query.
         std::lock_guard<std::mutex> lock(mutex_);
         if(find(buffer))return true;
-        if(!eligible(buffer))return false;
-        for(size_t i=0;i<Slots;++i)if(!slots_[i].buffer){slots_[i].buffer=buffer;return true;}
+        bool defaultUsage{};if(!eligible(buffer,defaultUsage))return false;
+        for(size_t i=0;i<Slots;++i)if(!slots_[i].buffer){slots_[i].buffer=buffer;slots_[i].defaultUsage=defaultUsage;return true;}
         // The initial identities may belong to a loading/menu scene.
         // Reclaim only an invalid, unmapped slot. Never evict a current
         // upload, publish old bytes, or capture an already completed map.
@@ -52,7 +54,7 @@ public:
             const size_t index=(replacement_+i)%Slots;
             auto& s=slots_[index];
             if(reclaimable(s)){
-                s={};s.buffer=buffer;replacement_=(index+1)%Slots;return true;
+                s={};s.buffer=buffer;s.defaultUsage=defaultUsage;replacement_=(index+1)%Slots;return true;
             }
         }
         return false;
@@ -67,7 +69,7 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             auto* existing=find(buffer);
             if(existing&&existing>=slots_.data()+Slots)return true;
-            if(!existing&&!eligible(buffer))return false;
+            bool defaultUsage{};if(!existing&&!eligible(buffer,defaultUsage))return false;
             if(existing&&(existing->snapshot.pending||existing->snapshot.awaiting_unmap))return false;
             Slot* target=nullptr;
             for(size_t i=0;i<ExactSlots;++i)
@@ -83,7 +85,7 @@ public:
             }
             if(!target)return false;
             if(existing){*target=std::move(*existing);*existing={};}
-            else{*target={};target->buffer=buffer;}
+            else{*target={};target->buffer=buffer;target->defaultUsage=defaultUsage;}
             return true;
         }
     }
@@ -122,8 +124,9 @@ public:
             std::lock_guard<std::mutex> lock(mutex_);
             auto* s=find(r);if(!s)return;
             s->snapshot.Invalidate();s->serial=0;
-            D3D11_BUFFER_DESC d{};s->buffer->GetDesc(&d);
-            if(!owner||sub||box||!data||d.Usage!=D3D11_USAGE_DEFAULT||serial_==UINT64(-1))return;
+            // The slot retains the exact COM object and its immutable
+            // descriptor classification through promotion and replacement.
+            if(!owner||sub||box||!data||!s->defaultUsage||serial_==UINT64(-1))return;
             const auto thread=GetCurrentThreadId();
             s->snapshot.Begin(data,0,Bytes,Bytes,true,thread,interval_,true);
             if(s->snapshot.End(thread,interval_)&&s->snapshot.Publish(thread,interval_))s->serial=++serial_;

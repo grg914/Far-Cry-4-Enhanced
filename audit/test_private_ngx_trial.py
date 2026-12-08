@@ -355,6 +355,17 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent);', hooks)
         self.assertIn('const bool retainHistory=joined&&exactGeometryPublication;', hooks)
 
+    def test_present_combined_state_requires_render_owner(self):
+        root = Path(__file__).resolve().parents[1]
+        hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        present = hooks.split('HRESULT STDMETHODCALLTYPE hookPresent(', 1)[1].split('bool installPresent()', 1)[0]
+        # Source-level wiring regression; WARP cannot prove the absence of races.
+        self.assertIn('const bool alternate=captureThread()&&!independent&&combinedGeometry&&publicationActivationSink&&', present)
+        self.assertIn('if(captureThread()&&publicationActivationSink&&liveDlaaActive.load())', present)
+        self.assertIn('if(captureThread()&&combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&chain==captureChain()&&ordinary)', present)
+        self.assertNotIn('const bool alternate=!independent&&combinedGeometry', present)
+        self.assertNotIn('if(combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&captureThread()', present)
+
     def test_private_validation_gates(self):
         root = Path(__file__).resolve().parents[1]
         public = (root/'CMakeLists.txt').read_text(encoding='utf-8')

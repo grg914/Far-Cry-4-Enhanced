@@ -32,3 +32,16 @@ Baseline: `7460c82b1c6e38bb1eaad19cfeacc435000e2143`. [CI661](https://github.com
 | Hot-path costs, memory, GPU/CPU and regression profiling | Open; no hardware measurement yet |
 
 Acceptance remains blocked until full offline audit, correction of blocking findings, applicable public/private regression builds and justified optimization are complete. Base campaign DLAA first, DLC second, DLSS 4.5 last. No new user diagnostic or gameplay activation.
+
+## Pass 02 — owner-only Present reads and upload mirror cost
+
+Baseline `a4e1608f39c24ce48bd4ed162bcb7b78287d6d0a`; CI662 completed 5/5, including Windows native and both adapter jobs. A01–A03 corrections pass public CI.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A05a | High (concurrency) | hookPresent baseline lines 2288, 2313 and 2389 read owner-only route state before the ownership predicate; combinedGeometry is changed by the active route attach/detach functions. Evaluate captureThread first in these branches. This removes those unsynchronized foreign-thread reads; no race reproduction or full race-freedom proof. |
+| A06 | Optimization | SizedNativeUploadMirror::update queried immutable buffer descriptor on every matching observation, after watch had validated it. Cache defaultUsage in the retained slot; preserve exact identity and transfer cached metadata with the snapshot on promotion; initialize both empty and replacement slots. Removes one GetDesc per matching update, no new GPU work or allocation; memory layout impact and FPS unmeasured. |
+
+Tests added: Python source-order regression (not a concurrency stress test); native WARP dynamic-buffer synthetic invalid update after exact promotion and DEFAULT upload after promotion. Existing partial, foreign, boundary, eviction and reset checks retained. No new tests executed locally; public CI pending. Windows SDK/private NGX and game not available in this session.
+
+Remaining: quiescence contract during MinHook cleanup/owner transfer and resize, concurrent driver work, deferred command list invalidation, partially shifted raster, other modules. The three mutex-protected upload mirrors still invalidate conservatively on unknown boundaries; no change to their policy. No feature promotion.

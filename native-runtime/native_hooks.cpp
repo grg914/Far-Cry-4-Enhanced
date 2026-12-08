@@ -2285,7 +2285,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // All actual immediate-context writes remain tracked; no skipped draw.
     const bool independent=(liveDlaaActive.load()||geometryActive.load())&&captureChain()&&
         chain!=captureChain()&&fc4native::independentPresentDevice(chain,device.Get());
-    const bool alternate=!independent&&combinedGeometry&&publicationActivationSink&&
+    // The combined route is render-owner state, mutable while hooks are
+    // installed. Do not read it from a foreign Present thread, even when
+    // the helper below would eventually reject that thread.
+    const bool alternate=captureThread()&&!independent&&combinedGeometry&&publicationActivationSink&&
         liveDlaaActive.load()&&!contextConflict.load()&&!privateResizeGuard.suspended()&&
         fc4native::privateAlternatePresent(chain,captureChain(),device.Get(),flags,captureThread());
     // TEST is not a frame boundary. Preserve an already qualified viewport
@@ -2310,7 +2313,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         !contextConflict.load()&&!privateResizeGuard.suspended()&&chain==captureChain());
     const bool ignoreBoundary=independent||(alternate&&hr==S_OK)||preserveTest;
     if((alternate&&hr!=S_OK)||(selectedTest&&!preserveTest))expireInputs();
-    if(publicationActivationSink&&captureThread()&&liveDlaaActive.load()){
+    if(captureThread()&&publicationActivationSink&&liveDlaaActive.load()){
         if(alternate&&hr==S_OK)trialHit(TS::alternate_ignored);
         if(hr!=S_OK)trialHit(TS::present_failed);
     }
@@ -2386,7 +2389,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         privateTrialComposed=privateTrialEvaluated=false;
         if(combinedGeometry&&!livePublication.ready())composeClock.reset();
     }
-    if(combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&captureThread()&&chain==captureChain()&&ordinary){
+    if(captureThread()&&combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&chain==captureChain()&&ordinary){
         trialHit(TS::present);
         const auto presents=trialProgress.value(TS::present),mainDraw=trialProgress.value(TS::main_draw);
         if(privateCoverageOnly&&hr==S_OK&&mainDraw!=previousMainDraw){

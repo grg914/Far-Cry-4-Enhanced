@@ -286,6 +286,12 @@ int main(){
     ctx->Unmap(native.Get(),0);earlyCamera.afterUnmap(native.Get(),0,true);
     CHECK(earlyCamera.read(native.Get(),copy.data(),240,&epoch)&&epoch==1);
     CHECK(reinterpret_cast<unsigned char*>(copy.data())[959]==0x27);
+    // A DYNAMIC descriptor stays DYNAMIC when promoted into the exact pool.
+    // Synthetic invalid update observation only: never issue an illegal GPU update.
+    CHECK(earlyCamera.watchExact(native.Get()));
+    CHECK(earlyCamera.read(native.Get(),copy.data(),240,&epoch)&&epoch==1);
+    earlyCamera.update(native.Get(),0,nullptr,copy.data(),true);
+    CHECK(!earlyCamera.read(native.Get(),copy.data(),240,&epoch));
     CHECK(fc4native::watchNativeUploadCandidate(matrix.Get(),true,earlyCamera,early112,early128));
     ctx->UpdateSubresource(matrix.Get(),0,nullptr,matrixWords.data(),0,0);
     early128.update(matrix.Get(),0,nullptr,matrixWords.data(),true);
@@ -338,6 +344,9 @@ int main(){
     CHECK(reserved.read(motionGeneric[0].Get(),matrixCopy.data(),32,&beforePromotion));
     CHECK(reserved.watchExact(motionGeneric[0].Get()));
     CHECK(reserved.read(motionGeneric[0].Get(),matrixCopy.data(),32,&epoch)&&epoch==beforePromotion);
+    ctx->UpdateSubresource(motionGeneric[0].Get(),0,nullptr,matrixWords.data(),0,0);
+    reserved.update(motionGeneric[0].Get(),0,nullptr,matrixWords.data(),true);
+    CHECK(reserved.read(motionGeneric[0].Get(),matrixCopy.data(),32,&epoch)&&epoch>beforePromotion&&matrixCopy==matrixWords);
     CHECK(reserved.watch(motionGeneric[16].Get()));
     reserved.boundary();
     CHECK(!reserved.read(matrix.Get(),matrixCopy.data(),32,&epoch));
