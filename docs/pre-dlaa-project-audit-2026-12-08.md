@@ -57,3 +57,14 @@ Baseline `bfc529f4212b45c52334b2c08454061121ca9659`; CI663 completed 5/5. A05a a
 | A09 | Open (lifecycle recovery) | FC4Start failure invokes cleanup whose failure may retain native hooks; review callers, especially early selected startup where early.nativeHooks is set only on successful FC4Start. Do not claim quiescence or module unload safety from a failed start alone. |
 
 Regression fixtures: WARP pending capture cancellation, idempotence, exact next interval, unpublished SR result invalidation, publication poisoning after matched compose/blit and before a new pair, recovery after actual boundary; Python checks source wiring. These exercise internal transitions, not a real game command list or concurrent teardown. No local tests executed; public CI pending. No extra GPU operations or allocations. Partial-frame raster cannot be reversed and full coverage of deferred writers is not established. Private NGX build and game verification remain outstanding.
+
+## Pass 04 — failed start ownership and rollback
+
+Baseline `113d4cd08ef8b8959e6bfc27029218aba2e4dee9`; CI664 completed 5/5. A07 and A08 pass public CI.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A09a | High (lifecycle) | FC4Start baseline initializes MinHook, then calls cleanup on partial hook failures; cleanup can fail. Selected bridge baseline bootstrap.cpp:293–294 sets early.nativeHooks only after successful start, losing cleanup responsibility on failed rollback. BCrypt failure also directly ignored MH_Uninitialize status. FC4StartTracked now reports ownership of this attempt separately, acquires it immediately after MH_Initialize, routes BCrypt and 12 partial failures through common rollback; retained remains true on cleanup failure. Selected bridge records output before checking start status. |
+| A09b | High (session isolation) | Diagnostic bootstrap baseline tryAttach sets FC4AttachFailed on refused start; FC4BridgeStop calls FC4Stop even if native session pre-existed. Track bridgeNativeHooks from this attempt and stop only that session. WARP regression proves old owner still receives shader creation after refused bridge start and bridge stop. |
+
+Preserved old FC4Start ABI as wrapper, new tracked export for the bridge (rebuild both DLLs together). No changes to per-draw hot path or external quiescence requirement. WARP tests for pre-acquisition refusal, duplicate start and session isolation; Python source regression for rollback ordering. No direct injection of MinHook disable/remove failure yet, no local Windows tests, no private/game validation. Public CI pending. Other direct start callers, presentation-only failed rollback and host module unload contracts remain open; search index returned no matches and is not evidence of completeness. Continue full audit before feature promotion.

@@ -53,6 +53,10 @@ extern "C" FC4_API void WINAPI FC4RecordStartupCreation(ID3D11Device*,ID3D11Devi
 // Explicit host only: call on the render thread, before creating shaders, while
 // all D3D calls are quiescent. No automatic injection or loader-lock work.
 extern "C" FC4_API BOOL WINAPI FC4Start(ID3D11Device*, ID3D11DeviceContext*, FC4Sink) noexcept;
+// Same serialized start contract. A TRUE retained output means this call
+// acquired ownership and the caller must successfully FC4Stop before unload,
+// even if start returned FALSE. A refused start never owns an older session.
+extern "C" FC4_API BOOL WINAPI FC4StartTracked(ID3D11Device*,ID3D11DeviceContext*,FC4Sink,BOOL* retained) noexcept;
 // Minimal explicit-host path: install only legacy Present for the supplied
 // primary swapchain, already created, before use. FPS starts Off. The host
 // guarantees all context work and Present on this same owner thread and

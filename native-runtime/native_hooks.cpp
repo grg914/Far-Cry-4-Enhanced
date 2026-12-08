@@ -2670,13 +2670,22 @@ extern "C" void WINAPI FC4RecordStartupCreation(ID3D11Device* d,ID3D11DeviceCont
     startupIdentity.record(combined?"combined_device":"device_create",d,nullptr);
     if(combined&&chain)startupIdentity.record("combined_chain",d,chain);
 }
-extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
+extern "C" BOOL WINAPI FC4StartTracked(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out,BOOL* retained) noexcept {
+    if(!retained)return FALSE;
+    *retained=FALSE;
     if(initialized||!d||!c||!out||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return FALSE;
     ComPtr<ID3D11Device> actual;c->GetDevice(actual.GetAddressOf());if(actual.Get()!=d)return FALSE;
     // Reject a shared MinHook instance; do not manipulate another mod's hooks.
     if(MH_Initialize()!=MH_OK)return FALSE;
+    // Ownership begins at successful MinHook initialization, not at the
+    // final enable. Report a failed rollback to the requesting host only.
+    initialized=true;owner=GetCurrentThreadId();*retained=TRUE;
+    const auto rollback=[&]() noexcept -> BOOL {
+        if(cleanup())*retained=FALSE;
+        return FALSE;
+    };
     if(BCryptOpenAlgorithmProvider(&shaProvider,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0){
-        shaProvider=nullptr;MH_Uninitialize();return FALSE;
+        shaProvider=nullptr;return rollback();
     }
     presentIntervals.reset();publicationInterruptedBoundaries=0;
     txaaTraceBound=nullptr;txaaTraceMode=-1;
@@ -2685,7 +2694,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         const bool ready=txaaCallTrace.prepare();
         note(29,ready?"txaa_provenance_ready":"txaa_provenance_unavailable",ready?S_OK:E_FAIL);
     }
-    initialized=true;prePresentationTransferred=false;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();blitVertices.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';wchar_t publicationFlag[2]{};publicationTraceOnly=GetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publicationFlag,2)==1&&publicationFlag[0]==L'1';if(publicationTraceOnly)discoveryTraceEnabled=false;wchar_t spatialFlag[2]{};spatialEnabled=!publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_SPATIAL_PREVIEW",spatialFlag,2)==1&&spatialFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
+    prePresentationTransferred=false;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();blitVertices.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';wchar_t publicationFlag[2]{};publicationTraceOnly=GetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publicationFlag,2)==1&&publicationFlag[0]==L'1';if(publicationTraceOnly)discoveryTraceEnabled=false;wchar_t spatialFlag[2]{};spatialEnabled=!publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_SPATIAL_PREVIEW",spatialFlag,2)==1&&spatialFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],dv[12],nullptr,nullptr};
@@ -2694,11 +2703,11 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     void** originals[]{reinterpret_cast<void**>(&origCreate),reinterpret_cast<void**>(&origBind),reinterpret_cast<void**>(&origDraw),reinterpret_cast<void**>(&origIndexed),
         reinterpret_cast<void**>(&origInstanced),reinterpret_cast<void**>(&origIndexedInstanced),reinterpret_cast<void**>(&origCompute),reinterpret_cast<void**>(&origDispatch),reinterpret_cast<void**>(&origVertex)};
     static_assert(std::size(hooks)==baseHookCount&&std::size(originals)==baseHookCount);
-    for(unsigned i=0;i<baseHookCount;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){cleanup();return FALSE;}++installed;}
+    for(unsigned i=0;i<baseHookCount;++i){if(MH_CreateHook(targets[i],const_cast<void*>(hooks[i]),originals[i])!=MH_OK){return rollback();}++installed;}
     if(publicationTraceOnly){
         // ID3D11DeviceContext::ResolveSubresource, documented COM slot 57.
         targets[installed]=cv[57];
-        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookResolve),reinterpret_cast<void**>(&origResolve))!=MH_OK){cleanup();return FALSE;}
+        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookResolve),reinterpret_cast<void**>(&origResolve))!=MH_OK){return rollback();}
         ++installed;
     }
     wchar_t uploadFlag[2]{};
@@ -2707,24 +2716,24 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
     nativeUploadEnabled=!publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_NATIVE_UPLOAD_MIRROR",nativeUploadFlag,2)==1&&nativeUploadFlag[0]==L'1';
     if(uploadCompareEnabled||nativeUploadEnabled){
         targets[installed]=cv[14];
-        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookMap),reinterpret_cast<void**>(&origMap))!=MH_OK){cleanup();return FALSE;}++installed;
+        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookMap),reinterpret_cast<void**>(&origMap))!=MH_OK){return rollback();}++installed;
         targets[installed]=cv[15];
-        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookUnmap),reinterpret_cast<void**>(&origUnmap))!=MH_OK){cleanup();return FALSE;}++installed;
+        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookUnmap),reinterpret_cast<void**>(&origUnmap))!=MH_OK){return rollback();}++installed;
     }
     if(nativeUploadEnabled){
         // ID3D11Device::CreateGeometryShader follows CreateVertexShader
         // (slot 12). Only the native-upload mode needs this hook.
         targets[installed]=dv[13];
-        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookCreateGeometryShader),reinterpret_cast<void**>(&origGeometry))!=MH_OK){cleanup();return FALSE;}
+        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookCreateGeometryShader),reinterpret_cast<void**>(&origGeometry))!=MH_OK){return rollback();}
         ++installed;
         // ID3D11Device::CreateHullShader, COM slot 16. Same opt-in
         // creation scope and rollback accounting as GS/DS.
         targets[installed]=dv[16];
-        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookCreateHullShader),reinterpret_cast<void**>(&origHull))!=MH_OK){cleanup();return FALSE;}
+        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookCreateHullShader),reinterpret_cast<void**>(&origHull))!=MH_OK){return rollback();}
         ++installed;
         // ID3D11Device::CreateDomainShader, COM slot 17.
         targets[installed]=dv[17];
-        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookCreateDomainShader),reinterpret_cast<void**>(&origDomain))!=MH_OK){cleanup();return FALSE;}
+        if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookCreateDomainShader),reinterpret_cast<void**>(&origDomain))!=MH_OK){return rollback();}
         ++installed;
         const UINT slots[]{46,47,48,58,38,39,40,42,50,51,52,57,53};
         const void* detours[]{reinterpret_cast<void*>(&hookCopyRegion),reinterpret_cast<void*>(&hookCopyResource),
@@ -2740,7 +2749,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         static_assert(std::size(slots)==std::size(detours)&&std::size(slots)==std::size(originals));
         for(unsigned i=0;i<std::size(slots);++i){
             targets[installed]=cv[slots[i]];
-            if(MH_CreateHook(targets[installed],const_cast<void*>(detours[i]),originals[i])!=MH_OK){cleanup();return FALSE;}
+            if(MH_CreateHook(targets[installed],const_cast<void*>(detours[i]),originals[i])!=MH_OK){return rollback();}
             ++installed;
         }
     }
@@ -2748,7 +2757,7 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         ComPtr<ID3D11DeviceContext1> extended;
         // Scoped jitter already requires Context1. Do not silently leave
         // its resource writers unobserved when native upload mode is armed.
-        if(FAILED(c->QueryInterface(IID_PPV_ARGS(extended.GetAddressOf())))){cleanup();return FALSE;}
+        if(FAILED(c->QueryInterface(IID_PPV_ARGS(extended.GetAddressOf())))){return rollback();}
         auto v1=*reinterpret_cast<void***>(extended.Get());
         // ID3D11DeviceContext1 extends the 115-slot base interface.
         const UINT slots[]{115,116,117,118,132,133};
@@ -2759,18 +2768,21 @@ extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink o
         static_assert(std::size(slots)==std::size(detours)&&std::size(slots)==std::size(originals));
         for(unsigned i=0;i<std::size(slots);++i){
             targets[installed]=v1[slots[i]];
-            if(MH_CreateHook(targets[installed],const_cast<void*>(detours[i]),originals[i])!=MH_OK){cleanup();return FALSE;}
+            if(MH_CreateHook(targets[installed],const_cast<void*>(detours[i]),originals[i])!=MH_OK){return rollback();}
             ++installed;
         }
     }
-    for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){cleanup();return FALSE;}
-    if(MH_ApplyQueued()!=MH_OK){cleanup();return FALSE;}
+    for(unsigned i=0;i<installed;++i)if(MH_QueueEnableHook(targets[i])!=MH_OK){return rollback();}
+    if(MH_ApplyQueued()!=MH_OK){return rollback();}
     wchar_t fps[2]{};
     const bool fpsConfigured=GetEnvironmentVariableW(L"FC4_ENHANCED_FPS",fps,2)==1;
     fpsRequested=fpsConfigured&&fps[0]==L'1'?FC4FpsDiagnosticFrameTime:
                  fpsConfigured&&fps[0]==L'2'?FC4FpsOnly:FC4FpsOff;
     fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);
     active=true;note(8,"draw_hooks_ready");return TRUE;
+}
+extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
+    BOOL retained=FALSE;return FC4StartTracked(d,c,out,&retained);
 }
 extern "C" BOOL WINAPI FC4StartPresentationOnly(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain) noexcept {
     // An explicit host supplies the actual already-created primary chain.

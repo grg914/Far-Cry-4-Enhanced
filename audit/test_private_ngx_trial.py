@@ -376,6 +376,19 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertNotIn('livePublication.present(', execute)
         self.assertIn('liveDlaaActive.load()&&!insideDraw&&!overlayInternal', execute)
 
+    def test_start_rollback_tracks_ownership_separately(self):
+        root = Path(__file__).resolve().parents[1]
+        hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        bridge = (root/'native-runtime/bootstrap.cpp').read_text(encoding='utf-8')
+        start = hooks.split('BOOL WINAPI FC4StartTracked(', 1)[1].split('BOOL WINAPI FC4Start(', 1)[0]
+        self.assertLess(start.index('*retained=FALSE;'), start.index('if(initialized'))
+        self.assertLess(start.index('if(MH_Initialize()!=MH_OK)return FALSE;'), start.index('*retained=TRUE;'))
+        self.assertIn('if(cleanup())*retained=FALSE;', start)
+        self.assertNotIn('cleanup();return FALSE;', start)
+        self.assertNotIn('MH_Uninitialize();return FALSE;', start)
+        self.assertIn('early.nativeHooks=retained!=FALSE;\n        if(!started)', bridge)
+        self.assertIn('if(bridgeNativeHooks&&!FC4Stop())return FALSE;', bridge)
+
     def test_private_validation_gates(self):
         root = Path(__file__).resolve().parents[1]
         public = (root/'CMakeLists.txt').read_text(encoding='utf-8')

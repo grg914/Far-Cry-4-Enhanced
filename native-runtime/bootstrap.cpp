@@ -123,6 +123,7 @@ bool discoverRender{};
 std::atomic<DWORD> captureOwner{0};
 std::array<FC4FrameEvidence,32> samples{};
 bool factoryWatching{};
+bool bridgeNativeHooks{}; // ownership acquired by this bridge, not another host
 UINT used{};
 UINT presentationInterval{}; // 0 = no observed starting Present
 fc4native::ReportSchedule schedule;
@@ -204,7 +205,10 @@ void tryAttach(HRESULT hr, ID3D11Device** d, ID3D11DeviceContext** c) noexcept {
     if(!dev&&ctx)ctx->GetDevice(dev.GetAddressOf());
     if(dev&&!ctx)dev->GetImmediateContext(ctx.GetAddressOf());
     if(!dev||!ctx){note(7,"missing_device_context",E_FAIL);return;}
-    state=FC4Start(dev.Get(),ctx.Get(),record)?FC4Attached:FC4AttachFailed;
+    BOOL retained=FALSE;
+    const BOOL started=FC4StartTracked(dev.Get(),ctx.Get(),record,&retained);
+    bridgeNativeHooks=retained!=FALSE;
+    state=started?FC4Attached:FC4AttachFailed;
     note(8,"attach_result",state.load()==FC4Attached?S_OK:E_FAIL);
     if(state.load()==FC4Attached){
         if(schedule.pending()){
@@ -243,7 +247,8 @@ extern "C" BOOL WINAPI FC4BridgeStop() noexcept {
     if(early.phase!=FC4EarlyIdle)return FALSE;
     if(current==FC4Idle)return TRUE;
     if(!sameThread())return FALSE;
-    if((current==FC4Attached||current==FC4AttachFailed)&&!FC4Stop())return FALSE;
+    if(bridgeNativeHooks&&!FC4Stop())return FALSE;
+    bridgeNativeHooks=false;
     owner=0;used=0;factoryWatching=false;state=FC4Idle;return TRUE;
 }
 extern "C" HRESULT WINAPI FC4BridgeArmEarlyStartup(FC4SlHandle* handle,const FC4EarlyStartupApi* api,
@@ -290,8 +295,11 @@ extern "C" HRESULT WINAPI FC4BridgeBindSelectedDevice(ID3D11Device* device,BOOL 
         if(!nativeDlaaEnvironment()){earlyFail(E_INVALIDARG);return early.result;}
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
         device->GetImmediateContext(ctx.GetAddressOf());
-        if(!ctx||!FC4Start(device,ctx.Get(),discardObservation)){earlyFail(E_FAIL);return early.result;}
-        early.nativeHooks=true;
+        if(!ctx){earlyFail(E_FAIL);return early.result;}
+        BOOL retained=FALSE;
+        const BOOL started=FC4StartTracked(device,ctx.Get(),discardObservation,&retained);
+        early.nativeHooks=retained!=FALSE;
+        if(!started){earlyFail(E_FAIL);return early.result;}
         // Shader registration must start before scene creation, not after
         // the first Present. No factory discovery or diagnostic report.
         if(!FC4SetObservationEnabled(FALSE)||!FC4EnablePresentObserver(selectedPresent)){
