@@ -1,6 +1,7 @@
 // Controlled WARP validation of vendored HenDGS/Luma components, not a game hook.
 #include "../third_party/fc5-dlss/upload_snapshot.h"
 #include "native_upload_mirror.hpp"
+#include "native_active_queries.hpp"
 #include "native_geometry_frame.hpp"
 #include "private_trial_progress.hpp"
 #include "private_raster_trace.hpp"
@@ -12,6 +13,35 @@ using Microsoft::WRL::ComPtr;
 int main(){
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> ctx;
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&ctx)));
+    // Real immediate-context queries; only the tracker is under test.
+    // Begin/End hooks use the same ordering in native upload mode.
+    {
+        fc4native::NativeActiveQueries queries;
+        auto makeQuery=[&](D3D11_QUERY type,ComPtr<ID3D11Query>& out){
+            D3D11_QUERY_DESC desc{type,0};return SUCCEEDED(device->CreateQuery(&desc,out.GetAddressOf()));
+        };
+        ComPtr<ID3D11Query> stats,occlusion,event,stamp;
+        CHECK(makeQuery(D3D11_QUERY_PIPELINE_STATISTICS,stats)&&makeQuery(D3D11_QUERY_OCCLUSION,occlusion)&&
+              makeQuery(D3D11_QUERY_EVENT,event)&&makeQuery(D3D11_QUERY_TIMESTAMP,stamp));
+        CHECK(queries.clear());
+        queries.begin(stats.Get());ctx->Begin(stats.Get());CHECK(!queries.clear());
+        queries.begin(occlusion.Get());ctx->Begin(occlusion.Get());CHECK(!queries.clear());
+        ctx->End(event.Get());queries.end(event.Get());CHECK(!queries.clear());
+        ctx->End(occlusion.Get());queries.end(occlusion.Get());CHECK(!queries.clear());
+        ctx->End(stats.Get());queries.end(stats.Get());CHECK(queries.clear());
+        ctx->End(stamp.Get());queries.end(stamp.Get());CHECK(queries.clear());
+        // Unknown paired End, duplicate Begin and capacity overflow are
+        // synthetic observer faults, not invalid GPU API submissions.
+        queries.end(stats.Get());CHECK(!queries.clear());
+        queries.begin(occlusion.Get());queries.end(occlusion.Get());CHECK(!queries.clear());
+        queries.reset();CHECK(queries.clear());
+        queries.begin(stats.Get());queries.begin(stats.Get());queries.end(stats.Get());CHECK(!queries.clear());
+        queries.reset();CHECK(queries.clear());
+        std::array<ComPtr<ID3D11Query>,65> many;
+        for(auto& q:many){CHECK(makeQuery(D3D11_QUERY_OCCLUSION,q));queries.begin(q.Get());}
+        for(auto& q:many)queries.end(q.Get());
+        CHECK(!queries.clear());queries.reset();CHECK(queries.clear());
+    }
     fc4native::PrivateTrialProgress progress;
     using Step=fc4native::TrialStep;
     progress.hit(Step::main_draw);progress.hit(Step::main_draw);progress.hit(Step::vertex_rejected);

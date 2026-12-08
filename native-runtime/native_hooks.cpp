@@ -18,6 +18,7 @@
 #include "camera_capture.hpp"
 #include "geometry_stage_links.hpp"
 #include "native_upload_mirror.hpp"
+#include "native_active_queries.hpp"
 #include "native_draw_submission.hpp"
 #include "native_geometry_frame.hpp"
 #include "fps_overlay.hpp"
@@ -92,7 +93,10 @@ using DiscardView1Fn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext1*,ID3D11View*
 ClearRtvFn origClearRtv{};ClearUavUintFn origClearUavUint{};ClearUavFloatFn origClearUavFloat{};
 DispatchIndirectFn origDispatchIndirect{};DiscardViewFn origDiscardView{};ClearViewFn origClearView{};DiscardView1Fn origDiscardView1{};
 ClearDsvFn origClearDsv{};
-constexpr unsigned nativeWriterHookCount=19;
+using QueryBoundaryFn=void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*,ID3D11Asynchronous*);
+QueryBoundaryFn origBegin{},origEnd{};
+fc4native::NativeActiveQueries nativeQueries;
+constexpr unsigned nativeWriterHookCount=21;
 constexpr unsigned nativeGeometryHookCount=3;
 bool uploadCompareEnabled{},nativeUploadEnabled{};
 fc4native::NativeUploadMirror nativeUploadMirror;
@@ -139,7 +143,7 @@ bool captureThread() noexcept {
 IDXGISwapChain* captureChain() noexcept {
     return discoverRender.load()?selectedChain.load():publishedChain.load();
 }
-std::array<void*,baseHookCount+25+nativeGeometryHookCount> targets{}; unsigned installed{};
+std::array<void*,baseHookCount+27+nativeGeometryHookCount> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
@@ -866,7 +870,7 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
                     combinedCallbacks.viewportTrial==TRUE,geometryFrame.coverageReady()))allow=false;
             }
         }
-        if(allow&&!privateNoEvaluation()){
+        if(allow&&!privateNoEvaluation()&&(!nativeUploadEnabled||nativeQueries.clear())){
             liveDlaaRoute.depth(c,key,commandOrdinal,x,y,z);
             if(combinedGeometry&&publicationActivationSink&&key==fc4native::FrameSurfaceProbe::depthShader&&
                liveDlaaRoute.liveStage()==1){
@@ -1367,6 +1371,16 @@ void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resourc
     origDiscardResource(c,dst);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
 }
+void STDMETHODCALLTYPE hookBegin(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
+    checkNativeWriteOwner(c);
+    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal)nativeQueries.begin(a);
+    origBegin(c,a);
+}
+void STDMETHODCALLTYPE hookEnd(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
+    checkNativeWriteOwner(c);
+    origEnd(c,a);
+    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal)nativeQueries.end(a);
+}
 void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* list,BOOL restore) noexcept {
     checkNativeWriteOwner(c);
     if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
@@ -1457,6 +1471,8 @@ HRESULT WINAPI readMotionUpload(ID3D11DeviceContext* c,ID3D11Buffer* cb,float* w
 bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||privateResizeGuard.suspended()||
        c!=context.Get()||captureChain()!=liveDlaaChain)return false;
+    const bool querySafe=!nativeUploadEnabled||nativeQueries.clear();
+    if(!querySafe)liveDlaaRoute.validatePendingGeometry(false);
     // A known failed geometry interval cannot resume a pending temporal
     // acquisition. Cancel before any further motion/copy/compose inspection,
     // but keep observing the native publication pair for future recovery.
@@ -1470,7 +1486,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     // including the initial native-only interval. Only bounded Draw(4,0)
     // inspection; no readback, trace export or additional GPU work.
     if(n!=4||start){
-        if(!privateNoEvaluation()&&livePublication.ready()&&liveDlaaRoute.wantsPixel())liveDlaaRoute.liveDraw(c,{},commandOrdinal,n,start);
+        if(querySafe&&!privateNoEvaluation()&&livePublication.ready()&&liveDlaaRoute.wantsPixel())liveDlaaRoute.liveDraw(c,{},commandOrdinal,n,start);
         return false;
     }
     if(!livePublication.inspect())return false;
@@ -1511,7 +1527,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
             if(privateSrAwaiting&&!privateSrBlitSubmitted){
                 overlayInternal=true;
                 const bool covered=geometryFrame.coverageReady()&&!geometryFault&&geometryReady;
-                const auto hr=joined&&covered?privateSrPublisher.replace(device.Get(),c,liveDlaaChain,commandOrdinal):S_FALSE;
+                const auto hr=querySafe&&joined&&covered?privateSrPublisher.replace(device.Get(),c,liveDlaaChain,commandOrdinal):S_FALSE;
                 overlayInternal=false;
                 if(hr==S_OK){privateSrBlitSubmitted=true;return true;}
                 privateSrPublisher.boundary();privateSrAwaiting=false;
@@ -1523,7 +1539,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         if(trialCompose)trialHit(TS::compose_pub_blocked);
         return false;
     }
-    if(!liveDlaaRoute.wantsPixel()){
+    if(!querySafe||!liveDlaaRoute.wantsPixel()){
         if(trialCompose)trialHit(TS::compose_route_blocked);
         return false;
     }
@@ -2344,7 +2360,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             fpsOverlay.showFrameTime(requested==FC4FpsDiagnosticFrameTime);
             fpsApplied=requested;
         }
-        if(fpsApplied!=FC4FpsOff){
+        if(fpsApplied!=FC4FpsOff&&(!nativeUploadEnabled||nativeQueries.clear())){
             overlayInternal=true;
             overlayResult=fpsOverlay.draw(device.Get(),context.Get(),chain);
             overlayInternal=false;
@@ -2723,6 +2739,7 @@ bool cleanup() noexcept {
     // These traces retain canonical texture identities until a boundary.
     // Release them at confirmed teardown, even if there is no later start.
     passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();
+    nativeQueries.reset();origBegin=origEnd=nullptr;
     nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();domainCameraRegistry.reset();geometryStageLinks.reset();nativeUploadEnabled=false;origGeometry=nullptr;origDomain=nullptr;origHull=nullptr;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
@@ -2803,17 +2820,21 @@ extern "C" BOOL WINAPI FC4StartTracked(ID3D11Device* d,ID3D11DeviceContext* c,FC
         targets[installed]=dv[17];
         if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookCreateDomainShader),reinterpret_cast<void**>(&origDomain))!=MH_OK){return rollback();}
         ++installed;
-        const UINT slots[]{46,47,48,58,38,39,40,42,50,51,52,57,53};
+        // Begin/End are base context slots 27/28. Same startup rollback
+        // and capacity accounting as the other private native hooks.
+        const UINT slots[]{46,47,48,58,38,39,40,42,50,51,52,57,53,27,28};
         const void* detours[]{reinterpret_cast<void*>(&hookCopyRegion),reinterpret_cast<void*>(&hookCopyResource),
             reinterpret_cast<void*>(&hookUpdate),reinterpret_cast<void*>(&hookExecute),
             reinterpret_cast<void*>(&hookDrawAuto),reinterpret_cast<void*>(&hookIndexedIndirect),reinterpret_cast<void*>(&hookIndirect),
             reinterpret_cast<void*>(&hookDispatchIndirect),reinterpret_cast<void*>(&hookClearRtv),reinterpret_cast<void*>(&hookClearUavUint),
-            reinterpret_cast<void*>(&hookClearUavFloat),reinterpret_cast<void*>(&hookResolve),reinterpret_cast<void*>(&hookClearDsv)};
+            reinterpret_cast<void*>(&hookClearUavFloat),reinterpret_cast<void*>(&hookResolve),reinterpret_cast<void*>(&hookClearDsv),
+            reinterpret_cast<void*>(&hookBegin),reinterpret_cast<void*>(&hookEnd)};
         void** originals[]{reinterpret_cast<void**>(&origCopyRegion),reinterpret_cast<void**>(&origCopyResource),
             reinterpret_cast<void**>(&origUpdate),reinterpret_cast<void**>(&origExecute),
             reinterpret_cast<void**>(&origDrawAuto),reinterpret_cast<void**>(&origIndexedIndirect),reinterpret_cast<void**>(&origIndirect),
             reinterpret_cast<void**>(&origDispatchIndirect),reinterpret_cast<void**>(&origClearRtv),reinterpret_cast<void**>(&origClearUavUint),
-            reinterpret_cast<void**>(&origClearUavFloat),reinterpret_cast<void**>(&origResolve),reinterpret_cast<void**>(&origClearDsv)};
+            reinterpret_cast<void**>(&origClearUavFloat),reinterpret_cast<void**>(&origResolve),reinterpret_cast<void**>(&origClearDsv),
+            reinterpret_cast<void**>(&origBegin),reinterpret_cast<void**>(&origEnd)};
         static_assert(std::size(slots)==std::size(detours)&&std::size(slots)==std::size(originals));
         for(unsigned i=0;i<std::size(slots);++i){
             targets[installed]=cv[slots[i]];

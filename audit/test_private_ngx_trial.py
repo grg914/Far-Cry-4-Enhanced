@@ -378,6 +378,22 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(retainHistory){trialHit(TS::present_join);', hooks)
         self.assertNotIn('if(joined){trialHit(TS::present_join);', hooks)
 
+    def test_observed_gpu_queries_block_private_extra_commands(self):
+        root = Path(__file__).resolve().parents[1]
+        hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        begin = hooks.split('void STDMETHODCALLTYPE hookBegin(',1)[1].split('void STDMETHODCALLTYPE hookEnd(',1)[0]
+        end = hooks.split('void STDMETHODCALLTYPE hookEnd(',1)[1].split('void STDMETHODCALLTYPE hookExecute(',1)[0]
+        self.assertLess(begin.index('nativeQueries.begin(a)'),begin.index('origBegin(c,a)'))
+        self.assertLess(end.index('origEnd(c,a)'),end.index('nativeQueries.end(a)'))
+        self.assertIn('c==context.Get()&&!overlayInternal',begin)
+        self.assertIn('c==context.Get()&&!overlayInternal',end)
+        self.assertIn('if(allow&&!privateNoEvaluation()&&(!nativeUploadEnabled||nativeQueries.clear()))',hooks)
+        self.assertIn('if(!querySafe)liveDlaaRoute.validatePendingGeometry(false);',hooks)
+        self.assertIn('if(!querySafe||!liveDlaaRoute.wantsPixel())',hooks)
+        self.assertIn('querySafe&&joined&&covered?privateSrPublisher.replace',hooks)
+        self.assertEqual(hooks.count('nativeQueries.reset()'),1)
+        self.assertIn('53,27,28};',hooks)
+
     def test_pending_geometry_refusal_precedes_temporal_work(self):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
