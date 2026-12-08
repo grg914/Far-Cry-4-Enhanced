@@ -136,3 +136,13 @@ Baseline `1bd20d68e80a68d7ca9d4a1b0ad62364a4eb6b94`; CI670 4/5 at inspection, na
 | A18 | High (temporal correctness) | Streamline Session checked monotonically increasing IDs but not missing intervals; reject gap without explicit reset before save. Missing native callback returned without invalidating prior publication; invalidate on Streamline and NGX owner paths, without calling absent callback or mutating foreign-owner NGX state. |
 
 Portable mock regressions: cleanup exceptions at resize/shutdown, no subsequent rendering, retry retains ownership, completed release not repeated, gap reset and consecutive frame success, missing fallback invalidates prior evaluation. NGX source ordering regression. SDK exception side effects unknown; retry behavior is a host-state contract, not proof of idempotent vendor cleanup. No new GPU operations/allocations/COM calls. No measured performance gain, no local SDK/game validation. Active GPU queries, SO offsets, hardware/private quiescence proof and other audit areas remain open. Public CI pending. No activation.
+
+## Pass 11 — compute shader registry lookup
+
+Baseline `082b2e0bc134ba11dddeef3f3cab635dc45c947e`; CI671 completed 5/5, CI670 also confirmed 5/5. A17/A18 public tests pass.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A19 | Optimization | native_hooks.cpp:593,806,861 performed linear scans of up to 1024 retained compute entries, under mutex. Keep dense rows/report indices and add a bounded 2048-slot uint16_t index; hash only selects a bucket, equality always checks the retained shader pointer. No extra retained identity, heap allocation or GPU operation. Reset alongside rows before reuse. |
+
+Static tradeoff: 4096 bytes fixed CPU storage, at most 50% occupancy, bounded probing; worst-case clustered probes still linear. Portable capacity/collision/duplicate/null/miss/reset fixture and synthetic comparison count; WARP checks alternate or deduplicated shader creation, null dispatch and stable report indices. No runtime reflection cache change, no measured performance benefit or VRAM savings, no private SDK/game execution. Public CI pending. No activation; partial raster and query boundary proof remain open.

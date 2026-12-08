@@ -118,6 +118,16 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     auto* ub=uav2.Get();c->CSSetShader(mc.Get(),nullptr,0);c->CSSetShaderResources(7,1,&sr);c->CSSetUnorderedAccessViews(0,1,&ua,nullptr);c->CSSetUnorderedAccessViews(2,1,&ub,nullptr);c->Dispatch(2,2,1);
     FC4ComputeRow multiRow{};if(!FC4ReadComputeRow(1,&multiRow)||multiRow.uavSlot!=-2||multiRow.depthSlot!=-1||multiRow.output.width||
        multiRow.threads[0]!=2||multiRow.threads[1]!=2||multiRow.threads[2]!=1||multiRow.boundSrvs[7].width!=4||multiRow.boundUavs[0].width!=4||multiRow.boundUavs[2].width!=4)return 39;
+    // Keep dense public row ordering when switching shaders and when the
+    // driver deduplicates an identical creation (or returns a new object).
+    ComPtr<ID3D11ComputeShader> again;
+    if(FAILED(d->CreateComputeShader(mb->GetBufferPointer(),mb->GetBufferSize(),nullptr,again.GetAddressOf())))return 58;
+    const bool same=again.Get()==mc.Get();
+    c->CSSetShader(nullptr,nullptr,0);c->Dispatch(1,1,1);
+    c->CSSetShader(again.Get(),nullptr,0);c->Dispatch(1,1,1);
+    if(!FC4ReadComputeStats(&stats)||stats.registryCount!=(same?2u:3u)||stats.unknownDispatches!=1)return 59;
+    if(!FC4ReadComputeRow(same?1:2,&multiRow)||multiRow.dispatches!=(same?2u:1u))return 60;
+    if(!FC4ReadComputeRow(0,&row)||row.dispatches!=2)return 61;
     // Actual WARP bound resources: the two UAVs have distinct identities;
     // same resource as PS input links across view types, but not boundaries.
     // PassTrace contains bounded but large event/layout arrays. Keep test

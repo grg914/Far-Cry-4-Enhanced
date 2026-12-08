@@ -3,6 +3,7 @@
 #include "txaa_usage.hpp"
 #include "txaa_call_trace.hpp"
 #include "candidate_usage.hpp"
+#include "dense_shader_index.hpp"
 #include "startup_trace.hpp"
 #include "private_trial_progress.hpp"
 #include "private_raster_trace.hpp"
@@ -243,6 +244,14 @@ struct ComputeEntry {
     FC4TargetInfo boundSrvs[16]{},boundUavs[8]{};
 };
 std::array<ComputeEntry,1024> computeEntries{};
+fc4native::DenseShaderIndex<computeEntries.size()> computeIndex;
+// Caller holds mutex (or confirmed hook quiescence at reset).
+std::uintptr_t computeKeyAt(std::size_t i) noexcept {
+    return reinterpret_cast<std::uintptr_t>(computeEntries[i].shader.Get());
+}
+std::size_t computeRow(ID3D11ComputeShader* shader) noexcept {
+    return computeIndex.find(reinterpret_cast<std::uintptr_t>(shader),computeKeyAt);
+}
 UINT computeCount{},computeDropped{},computeCreated{},computeHashFailed{};
 UINT computeSubmissions{},computeUnknown{};
 constexpr UINT computeBudget=100000;
@@ -590,9 +599,13 @@ HRESULT STDMETHODCALLTYPE hookCreateComputeShader(ID3D11Device* d,const void* by
     ++computeCreated;
     if(!hashed){++computeHashFailed;return hr;}
     passTrace.reflect(bytes,size,row.digest,true);
-    for(unsigned i=0;i<computeCount;++i)if(computeEntries[i].shader.Get()==*out)return hr;
+    if(computeRow(*out)!=computeEntries.size())return hr;
     if(computeCount>=computeEntries.size()){++computeDropped;return hr;}
-    row.shader=*out;computeEntries[computeCount++]=std::move(row);
+    row.shader=*out;computeEntries[computeCount]=std::move(row);
+    if(!computeIndex.insert(computeKeyAt(computeCount),computeCount,computeKeyAt)){
+        computeEntries[computeCount]={};++computeDropped;return hr;
+    }
+    ++computeCount;
     return hr;
 }
 bool onOwner(ID3D11DeviceContext* c) noexcept {
@@ -803,9 +816,9 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
         ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
         std::array<char,65> digest{};
         {std::lock_guard<std::mutex> lock(mutex);
-            if(shader)for(unsigned i=0;i<computeCount;++i)if(computeEntries[i].shader.Get()==shader.Get()){
-                digest=computeEntries[i].digest;break;
-            }}
+            const auto i=computeRow(shader.Get());
+            if(i!=computeEntries.size())digest=computeEntries[i].digest;
+        }
         const std::string_view key(digest.data(),64);
         // Validate the complete typed conversion candidate before consuming
         // the geometry seal. A matching CS t0 resource alone is insufficient:
@@ -858,9 +871,10 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
         std::array<char,65> dispatchDigest{};
         {
             std::lock_guard<std::mutex> lock(mutex);
-            if(shader)for(unsigned i=0;i<computeCount;++i)if(computeEntries[i].shader.Get()==shader.Get()){
-                index=i;auto& row=computeEntries[i];sample=++row.dispatches==1;
-                depthSlot=row.depthSlot;uavSlot=row.uavSlot;dispatchDigest=row.digest;break;
+            const auto i=computeRow(shader.Get());
+            if(i!=computeEntries.size()){
+                index=static_cast<unsigned>(i);auto& row=computeEntries[i];sample=++row.dispatches==1;
+                depthSlot=row.depthSlot;uavSlot=row.uavSlot;dispatchDigest=row.digest;
             }
             if(index==computeEntries.size())++computeUnknown;
         }
@@ -2688,7 +2702,7 @@ bool cleanup() noexcept {
     privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
     publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();origResizeBuffers=nullptr;privateTrialComposed=privateTrialEvaluated=false;
-    initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;computeIndex.reset();for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" void WINAPI FC4RecordStartupCreation(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,BOOL combined) noexcept {
@@ -2722,7 +2736,7 @@ extern "C" BOOL WINAPI FC4StartTracked(ID3D11Device* d,ID3D11DeviceContext* c,FC
         const bool ready=txaaCallTrace.prepare();
         note(29,ready?"txaa_provenance_ready":"txaa_provenance_unavailable",ready?S_OK:E_FAIL);
     }
-    prePresentationTransferred=false;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();blitVertices.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';wchar_t publicationFlag[2]{};publicationTraceOnly=GetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publicationFlag,2)==1&&publicationFlag[0]==L'1';if(publicationTraceOnly)discoveryTraceEnabled=false;wchar_t spatialFlag[2]{};spatialEnabled=!publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_SPATIAL_PREVIEW",spatialFlag,2)==1&&spatialFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
+    prePresentationTransferred=false;++generation;device=d;context=c;multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;owner=GetCurrentThreadId();sink=out;gate={};selectedDrawOrdinal=0;commandOrdinal=0;prepassBound={};prepassPending=false;clearProducers();passTrace.reset();discoveryTrace.reset();lateTrace.reset();blitVertices.reset();lateAnchor=false;lateInspections=0;discoveryPixelInspections=0;wchar_t discoveryFlag[2]{};discoveryTraceEnabled=GetEnvironmentVariableW(L"FC4_ENHANCED_DISCOVERY_TRACE",discoveryFlag,2)==1&&discoveryFlag[0]==L'1';wchar_t publicationFlag[2]{};publicationTraceOnly=GetEnvironmentVariableW(L"FC4_ENHANCED_PUBLICATION_TRACE",publicationFlag,2)==1&&publicationFlag[0]==L'1';if(publicationTraceOnly)discoveryTraceEnabled=false;wchar_t spatialFlag[2]{};spatialEnabled=!publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_SPATIAL_PREVIEW",spatialFlag,2)==1&&spatialFlag[0]==L'1';consumerCount=0;consumerLinks={};observationEnabled=true;created=0;inventoryCount=0;inventoryDropped=0;txaaCreated={};txaaDropped=0;txaaUsage={};txaaBound=nullptr;candidateCreated={};candidateDropped=0;candidateUsage={};candidateBound=nullptr;activePixelDraws=activePixelUnknown=activePixelNull=0;computeIndex.reset();computeCount=computeDropped=computeCreated=computeHashFailed=computeSubmissions=computeUnknown=0;for(auto& c:counters)c.store(0);
     auto dv=*reinterpret_cast<void***>(d);auto cv=*reinterpret_cast<void***>(c);
     // ID3D11Device / ID3D11DeviceContext COM ABI, including IUnknown slots.
     targets={dv[15],cv[9],cv[13],cv[12],cv[21],cv[20],dv[18],cv[41],dv[12],nullptr,nullptr};
