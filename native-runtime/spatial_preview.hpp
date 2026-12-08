@@ -17,6 +17,8 @@ class SpatialPreview {
     std::array<UINT64,12> stats_{};
     void bump(unsigned i) noexcept {if(stats_[i]<0xffffffffffffffffull)++stats_[i];}
     HRESULT reject(unsigned i) noexcept {bump(i);return S_FALSE;}
+    // Cached scratch state and all shaders/views belong to one device.
+    Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3DDeviceContextState> scratch_;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;

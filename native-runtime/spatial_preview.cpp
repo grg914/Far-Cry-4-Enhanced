@@ -41,6 +41,7 @@ struct Restore {
 };
 }
 HRESULT SpatialPreview::initialize(ID3D11Device* d) noexcept {
+    if(device_&&device_.Get()!=d)return E_INVALIDARG;
     if(attempted_)return failed_?E_FAIL:S_OK;
     attempted_=failed_=true;ComPtr<ID3D11Device1> d1;
     if(FAILED(d->QueryInterface(IID_PPV_ARGS(d1.GetAddressOf()))))return E_NOINTERFACE;
@@ -57,7 +58,7 @@ HRESULT SpatialPreview::initialize(ID3D11Device* d) noexcept {
     if(FAILED(hr=d->CreateSamplerState(&sd,sampler_.GetAddressOf())))return hr;
     D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;
     if(FAILED(hr=d->CreateRasterizerState(&rd,raster_.GetAddressOf())))return hr;
-    failed_=false;return S_OK;
+    device_=d;failed_=false;return S_OK;
 }
 bool SpatialPreview::observeProducer(ID3D11DeviceContext* c,IDXGISwapChain* chain,UINT64 ordinal) noexcept {
     return observeProducerImpl(c,chain,ordinal,false);
@@ -101,6 +102,7 @@ HRESULT SpatialPreview::replace(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwap
     // A later call must never reuse evidence from a rejected consumer.
     auto sourceIdentity=source_;auto privateSource=std::move(privateSource_);const auto producerOrdinal=producerOrdinal_;
     source_.Reset();producerOrdinal_=0;
+    if(device_&&device_.Get()!=d)return E_INVALIDARG;
     if(!d||!c||!chain||!sourceIdentity||used_||!ordinal||ordinal!=producerOrdinal+1||!unpredicated(c))return reject(4);
     ComPtr<ID3D11DeviceContext1> ctx;ComPtr<ID3D11Device> owner;
     c->GetDevice(owner.GetAddressOf());if(owner.Get()!=d||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE||FAILED(c->QueryInterface(IID_PPV_ARGS(ctx.GetAddressOf()))))return reject(5);

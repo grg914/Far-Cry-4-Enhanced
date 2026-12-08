@@ -418,6 +418,14 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(present.index('const auto hr=origPresent('), present.index('suspendLostDevice(chain,hr,alternate)'))
         self.assertLess(present.index('suspendLostDevice(chain,hr,alternate)'), present.index('livePublication.present('))
 
+    def test_scratch_state_device_affinity(self):
+        root = Path(__file__).resolve().parents[1]
+        for name, method in [('fps_overlay', 'FpsOverlay::draw'), ('spatial_preview', 'SpatialPreview::replace')]:
+            source = (root/f'native-runtime/{name}.cpp').read_text(encoding='utf-8')
+            use = source.split(method, 1)[1]
+            self.assertLess(use.index('if(device_&&device_.Get()!=d)return E_INVALIDARG;'), use.index('Restore restore('))
+            self.assertIn('device_=d;failed_=false;return S_OK;', source)
+
     def test_private_validation_gates(self):
         root = Path(__file__).resolve().parents[1]
         public = (root/'CMakeLists.txt').read_text(encoding='utf-8')

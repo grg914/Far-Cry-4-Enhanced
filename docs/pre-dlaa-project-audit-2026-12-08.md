@@ -91,3 +91,13 @@ Baseline `b2beba87ef57e48fca5a24557caba9b3272623a0`; CI666 completed 5/5. A09c/A
 | A12 | Medium (temporal lifecycle) | Legacy selected ResizeBuffers incremented FrameSurfaceProbe interval via boundary before original resize despite no Present. Replace with invalidateLiveInterval, clear trial flags, retain pre-call suspension, check returned terminal loss without changing HRESULT. |
 
 Regression: WARP same/different canonical device identity and synthetic terminal/recoverable HRESULT classification; Python verifies ordering of suspend, original call, cancellation and publication. Existing resize guard fixture retained. No actual device removal, no simulated hook failure, no Windows local or private NGX/game validation. No additional GPU command/wait; no quantified performance gain. Unknown-device failures are not attributed to selected device without proof. Scope is observed legacy Present/ResizeBuffers, not Present1/ResizeBuffers1, all D3D API failures or concurrent resize safety; these and A04 remain open. No feature promotion.
+
+## Pass 07 — cached scratch state device affinity
+
+Baseline `05a1f1bacb23ea51b477c8ad1a32ca06c9ed0ea7`; CI667 completed 5/5. A11/A12 pass public CI.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A13 | High (pipeline/device ownership) | FpsOverlay::initialize and SpatialPreview::initialize returned S_OK on any subsequent device after successful initialization; draw/replace validated the supplied context/device pairing but not the owner of cached scratch state, shaders or views. Retain the initial device on successful initialization and reject a different device before any state swap, allocation or draw. SpatialPreview still consumes attempted producer provenance. Explicit object reset is the recreation boundary; no extra healthy-frame COM query or GPU work. |
+
+WARP tests use two independent devices and real chains, check rejected foreign-device use, preserved primitive topology and counters; FPS fresh object on second device must succeed. Python source ordering checks. Existing HdrPass/D3DFrameExecutor bind their original context/device; no claim of full state restoration, query-side-effect or thread safety audit. Legacy Present/ResizeBuffers are the hooked DXGI methods; Present1/ResizeBuffers1 and actual concurrent resize remain open. No actual hardware device removal, private SDK build or gameplay validation. No quantitative performance claim; public CI pending.

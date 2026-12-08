@@ -48,6 +48,7 @@ void FpsOverlay::presented() noexcept {
     }else resetTiming(); // no stale measurement after a failed clock query
 }
 HRESULT FpsOverlay::initialize(ID3D11Device* d) noexcept {
+    if(device_&&device_.Get()!=d)return E_INVALIDARG;
     if(attempted_)return failed_?E_FAIL:S_OK;
     attempted_=failed_=true;
     ComPtr<ID3D11Device1> d1;if(FAILED(d->QueryInterface(IID_PPV_ARGS(d1.GetAddressOf()))))return E_NOINTERFACE;
@@ -65,10 +66,11 @@ HRESULT FpsOverlay::initialize(ID3D11Device* d) noexcept {
        FAILED(hr=d->CreateShaderResourceView(mask_.Get(),nullptr,srv_.GetAddressOf())))return hr;
     D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;
     if(FAILED(hr=d->CreateRasterizerState(&rd,raster_.GetAddressOf())))return hr;
-    failed_=false;return S_OK;
+    device_=d;failed_=false;return S_OK;
 }
 HRESULT FpsOverlay::draw(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain) noexcept {
     if(!d||!c||!chain||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return E_INVALIDARG;
+    if(device_&&device_.Get()!=d)return E_INVALIDARG;
     if(failed_)return S_FALSE;
     ComPtr<ID3D11DeviceContext1> ctx;if(FAILED(c->QueryInterface(IID_PPV_ARGS(ctx.GetAddressOf()))))return E_NOINTERFACE;
     ComPtr<ID3D11Device> owner;c->GetDevice(owner.GetAddressOf());if(owner.Get()!=d)return E_INVALIDARG;

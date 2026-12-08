@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 using Microsoft::WRL::ComPtr;
-int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
+int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window,fc4native::SpatialPreview& pass,bool foreign=false){
     ComPtr<IDXGIDevice> dx;ComPtr<IDXGIAdapter> a;ComPtr<IDXGIFactory> f;
     if(FAILED(d->QueryInterface(IID_PPV_ARGS(dx.GetAddressOf())))||FAILED(dx->GetAdapter(a.GetAddressOf()))||FAILED(a->GetParent(IID_PPV_ARGS(f.GetAddressOf()))))return 2;
     DXGI_SWAP_CHAIN_DESC sd{};sd.BufferDesc.Width=192;sd.BufferDesc.Height=108;sd.BufferDesc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;sd.SampleDesc.Count=1;sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;sd.BufferCount=1;sd.OutputWindow=window;sd.Windowed=TRUE;
@@ -26,8 +26,23 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
        FAILED(d->CreateTexture2D(&td,&data,scene.GetAddressOf()))||FAILED(d->CreateRenderTargetView(scene.Get(),&rv,source.GetAddressOf()))||
        FAILED(d->CreateShaderResourceView(scene.Get(),&sv,srv.GetAddressOf()))||FAILED(d->CreateTexture2D(&td,nullptr,other.GetAddressOf()))||
        FAILED(d->CreateShaderResourceView(other.Get(),&sv,wrong.GetAddressOf())))return 4;
-    fc4native::SpatialPreview pass;auto* rt=output.Get();c->OMSetRenderTargets(1,&rt,nullptr);
+    auto* rt=output.Get();c->OMSetRenderTargets(1,&rt,nullptr);
     auto* in=srv.Get();c->PSSetShaderResources(0,1,&in);
+    if(foreign){
+        pass.boundary();auto* producer=source.Get();c->PSSetShaderResources(0,0,nullptr);
+        c->OMSetRenderTargets(1,&producer,nullptr);
+        // Clear the real SRV slot before binding it as an output.
+        ID3D11ShaderResourceView* none=nullptr;c->PSSetShaderResources(0,1,&none);
+        if(!pass.observeProducer(c,chain.Get(),9000))return 102;
+        c->OMSetRenderTargets(1,&rt,nullptr);c->PSSetShaderResources(0,1,&in);
+        c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+        const auto drawn=pass.drawnCount();
+        if(pass.replace(d,c,chain.Get(),9001)!=E_INVALIDARG||pass.drawnCount()!=drawn)return 103;
+        D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
+        ComPtr<ID3D11RenderTargetView> bound;c->OMGetRenderTargets(1,bound.GetAddressOf(),nullptr);
+        if(topology!=D3D11_PRIMITIVE_TOPOLOGY_LINELIST||bound.Get()!=rt)return 104;
+        c->ClearState();return 0;
+    }
     if(pass.replace(d,c,chain.Get(),11)!=S_FALSE)return 5;
     auto bindProducer=[&](UINT64 ordinal){auto* s=source.Get();c->PSSetShaderResources(0,0,nullptr);c->OMSetRenderTargets(1,&s,nullptr);return pass.observeProducer(c,chain.Get(),ordinal);};
     if(!bindProducer(10))return 6;c->OMSetRenderTargets(1,&rt,nullptr);auto* w=wrong.Get();c->PSSetShaderResources(0,1,&w);
@@ -458,5 +473,14 @@ int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
     HWND w=CreateWindowExW(0,L"STATIC",L"Spatial preview",WS_OVERLAPPEDWINDOW,0,0,320,180,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
-    if(!w)return 17;int rc=run(d.Get(),c.Get(),w);DestroyWindow(w);return rc?rc:publicationResolveTest(d.Get(),c.Get());
+    if(!w)return 17;
+    fc4native::SpatialPreview pass;
+    int rc=run(d.Get(),c.Get(),w,pass);
+    if(!rc){
+        ComPtr<ID3D11Device> second;ComPtr<ID3D11DeviceContext> secondContext;
+        if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,
+            second.GetAddressOf(),nullptr,secondContext.GetAddressOf())))rc=105;
+        else rc=run(second.Get(),secondContext.Get(),w,pass,true);
+    }
+    DestroyWindow(w);return rc?rc:publicationResolveTest(d.Get(),c.Get());
 }

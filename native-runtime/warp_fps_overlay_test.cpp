@@ -48,7 +48,25 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c,HWND window){
     if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=2)return 16;
     overlay.showFrameTime(true);
     if(overlay.draw(d,c,chain.Get())!=S_OK||overlay.maskUploads()!=3)return 17;
-    c->ClearState();return 0;
+    c->ClearState();
+    // A new device can have a valid chain and context, but must never reuse
+    // the first device's scratch state or cached shader/mask resources.
+    ComPtr<ID3D11Device> second;ComPtr<ID3D11DeviceContext> secondContext;
+    if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,
+        second.GetAddressOf(),nullptr,secondContext.GetAddressOf())))return 18;
+    ComPtr<IDXGIDevice> secondDx;ComPtr<IDXGIAdapter> secondAdapter;ComPtr<IDXGIFactory> secondFactory;
+    if(FAILED(second.As(&secondDx))||FAILED(secondDx->GetAdapter(secondAdapter.GetAddressOf()))||
+       FAILED(secondAdapter->GetParent(IID_PPV_ARGS(secondFactory.GetAddressOf()))))return 19;
+    chain.Reset();
+    ComPtr<IDXGISwapChain> secondChain;
+    if(FAILED(secondFactory->CreateSwapChain(second.Get(),&desc,secondChain.GetAddressOf())))return 20;
+    secondContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+    if(overlay.draw(second.Get(),secondContext.Get(),secondChain.Get())!=E_INVALIDARG||overlay.maskUploads()!=3)return 21;
+    D3D11_PRIMITIVE_TOPOLOGY after{};secondContext->IAGetPrimitiveTopology(&after);
+    if(after!=D3D11_PRIMITIVE_TOPOLOGY_LINELIST)return 22;
+    secondContext->ClearState();
+    fc4native::FpsOverlay fresh;
+    return fresh.draw(second.Get(),secondContext.Get(),secondChain.Get())==S_OK?0:23;
 }
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;

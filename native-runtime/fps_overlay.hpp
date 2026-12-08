@@ -11,6 +11,8 @@ class FpsOverlay {
     bool labelDirty_{true};
     char uploadedLabel_[32]{};
     UINT64 maskUploads_{};
+    // Cached scratch state and all shaders/views belong to one device.
+    Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3DDeviceContextState> scratch_;
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
