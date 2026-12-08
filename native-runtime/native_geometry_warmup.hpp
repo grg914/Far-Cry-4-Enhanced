@@ -9,9 +9,10 @@ constexpr bool nativeGeometryPublicationVerified(bool coveredPublication,bool se
 // No grace period on failure. This is a liveness filter, not admission.
 class NativeGeometryWarmup {
     unsigned streak_{};
-    bool armed_{};
+    bool armed_{},experimentalIssued_{},experimentalFailed_{};
+    void disarm() noexcept {streak_=0;armed_=false;}
     void advance(bool covered,bool nativeProof,bool composed) noexcept {
-        if(!covered||(armed_?!composed:!nativeProof)){reset();return;}
+        if(experimentalFailed_||!covered||(armed_?!composed:!nativeProof)){disarm();return;}
         if(armed_)return;
         if(streak_<required)++streak_;
         armed_=streak_==required;
@@ -21,7 +22,20 @@ public:
     static constexpr unsigned required=8;
     bool armed()const noexcept{return armed_;}
     unsigned streak()const noexcept{return streak_;}
-    void reset()noexcept{streak_=0;armed_=false;}
+    void reset()noexcept{disarm();experimentalIssued_=experimentalFailed_=false;}
+    bool experimentalFailed()const noexcept{return experimentalFailed_;}
+    // Track actual invocation of the synchronous original draw, not only
+    // successful admission/counters. An inconsistent issued draw can
+    // already have changed the raster and cannot be rolled back.
+    void noteExperimentalSubmission(bool issued) noexcept {
+        experimentalIssued_=experimentalIssued_||issued;
+    }
+    void presentExperimental(bool covered,bool evaluated,bool composed,bool viewport) noexcept {
+        if(experimentalIssued_&&(!covered||!composed))experimentalFailed_=true;
+        experimentalIssued_=false;
+        if(viewport)presentViewport(covered,evaluated,composed);
+        else present(covered,composed);
+    }
     void present(bool coveredPublication,bool composed)noexcept{
         // Native projection preflight never composes a replacement.
         advance(coveredPublication,!composed,composed);
@@ -34,7 +48,7 @@ public:
     // Only the disjoint diagnostic route invokes this, with its independent
     // 600-frame gate. Do not impose the functional threshold a second time.
     void followJitterOnly(bool armed)noexcept{
-        streak_=0;armed_=armed;
+        streak_=0;armed_=armed&&!experimentalFailed_;
     }
 };
 }

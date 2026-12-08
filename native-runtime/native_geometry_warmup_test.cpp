@@ -1,5 +1,6 @@
 #include "native_geometry_warmup.hpp"
 #include <cstdio>
+#include <initializer_list>
 using fc4native::NativeGeometryWarmup;
 int main(){
     NativeGeometryWarmup w;
@@ -39,6 +40,33 @@ int main(){
         for(unsigned i=0;i<candidate.required;++i)candidate.present(true,false);
         candidate.present(exact,true);
         if(candidate.armed()!=exact||candidate.streak()!=(exact?candidate.required:0))return 19;
+    }
+    for(bool viewport:{false,true}){
+        NativeGeometryWarmup trial;
+        auto boundary=[&](bool covered,bool composed){trial.presentExperimental(covered,true,composed,viewport);};
+        for(unsigned i=0;i<trial.required;++i)boundary(true,false);
+        if(!trial.armed())return 20;
+        // Native-only failure can still requalify.
+        trial.noteExperimentalSubmission(false);boundary(false,false);
+        if(trial.experimentalFailed()||trial.armed())return 21;
+        for(unsigned i=0;i<trial.required;++i)boundary(true,false);
+        if(!trial.armed())return 22;
+        trial.noteExperimentalSubmission(true);trial.noteExperimentalSubmission(false);boundary(true,true);
+        if(!trial.armed()||trial.experimentalFailed())return 23;
+        // Earlier successful submission does not poison the next interval.
+        boundary(false,false);
+        if(trial.experimentalFailed()||trial.armed())return 24;
+        for(unsigned i=0;i<trial.required;++i)boundary(true,false);
+        trial.noteExperimentalSubmission(true);boundary(false,true);
+        if(!trial.experimentalFailed()||trial.armed())return 25;
+        for(unsigned i=0;i<100;++i)boundary(true,false);
+        if(!trial.experimentalFailed()||trial.armed()||trial.streak())return 26;
+        trial.followJitterOnly(true);if(trial.armed())return 27;
+        trial.reset();
+        for(unsigned i=0;i<trial.required;++i)boundary(true,false);
+        trial.noteExperimentalSubmission(true);boundary(true,false);
+        if(!trial.experimentalFailed()||trial.armed())return 28;
+        trial.reset();if(trial.experimentalFailed())return 29;
     }
     std::puts("native_geometry_warmup: all fixtures passed");
 }

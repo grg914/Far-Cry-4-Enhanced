@@ -384,7 +384,7 @@ bool privateTrialComposed{},privateTrialEvaluated{}; // selected render owner on
 bool privateCoverageOnly{},privateJitterOnly{}; // immutable for the selected combined route
 fc4native::NativeJitterOnlyGate privateJitterGate;
 UINT64 priorJitterOk{},priorJitterRejected{}; // selected owner, per logical Present
-bool privateNoEvaluation() noexcept {return privateCoverageOnly||privateJitterOnly;}
+bool privateNoEvaluation() noexcept;
 bool sharedRasterDiscovery{}; // fixed at private activation registration
 std::atomic<bool> liveDlaaActive{false};
 IDXGISwapChain* liveDlaaChain{}; // borrowed; selected chain retains ownership
@@ -399,6 +399,7 @@ FC4NativeCombinedGeometry combinedCallbacks{};
 fc4native::NativeGeometryFrame geometryFrame;
 fc4native::NativeMainDepthSelection mainDepthSelection;
 fc4native::NativeGeometryWarmup geometryWarmup;
+bool privateNoEvaluation() noexcept {return privateCoverageOnly||privateJitterOnly||geometryWarmup.experimentalFailed();}
 fc4native::NativeSceneWriterLedger sceneWriters;
 fc4native::ComposeFrameClock composeClock;
 fc4native::PassTrace passTrace,discoveryTrace,lateTrace;
@@ -1477,7 +1478,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     // acquisition. Cancel before any further motion/copy/compose inspection,
     // but keep observing the native publication pair for future recovery.
     if(combinedGeometry&&liveDlaaRoute.liveStage()){
-        const bool valid=geometryReady&&!geometryFault&&geometryFrame.ready()&&
+        const bool valid=geometryReady&&!geometryFault&&!geometryWarmup.experimentalFailed()&&geometryFrame.ready()&&
             (!publicationActivationSink||fc4native::nativeFunctionalCaptureAllowed(
                 combinedCallbacks.viewportTrial==TRUE,geometryFrame.coverageReady()));
         liveDlaaRoute.validatePendingGeometry(valid);
@@ -1759,6 +1760,7 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     }
     fc4native::NativeDrawSubmission<Draw> submit{original};bool consistent=false;
     const bool issued=submit.apply(geometryCallbacks,info,consistent);
+    if(publicationActivationSink&&!privateJitterOnly)geometryWarmup.noteExperimentalSubmission(issued);
     bool committed=false;
     if(!consistent){geometryFault=true;geometryFrame.reject();}
     else if(issued){
@@ -1780,7 +1782,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     }
     if(!geometryActive.load()||!active.load()||overlayInternal||!captureThread()||privateResizeGuard.suspended()||
        contextConflict.load()||c!=context.Get()||captureChain()!=geometryChain||
-       !geometryReady||geometryFault||((!elements||!instances)&&!(combinedGeometry&&combinedCallbacks.viewportTrial&&kind==FC4DrawUnknown))||
+       !geometryReady||geometryFault||geometryWarmup.experimentalFailed()||((!elements||!instances)&&!(combinedGeometry&&combinedCallbacks.viewportTrial&&kind==FC4DrawUnknown))||
        (combinedGeometry&&(!livePublication.ready()||geometryFrame.rejected())))return false;
     // Private discovery intervals remain entirely native. Once learned,
     // never jitter auxiliary depth or ignore an unknown main-depth draw.
@@ -2177,6 +2179,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     }
     fc4native::NativeDrawSubmission<Draw> submit{original};
     bool consistent=false;const bool issued=submit.apply(geometryCallbacks,info,consistent);
+    if(combinedGeometry&&publicationActivationSink&&!privateJitterOnly)geometryWarmup.noteExperimentalSubmission(issued);
     if(!consistent)geometryFault=true;
     if(combinedGeometry){
         const bool committed=issued&&consistent&&geometryFrame.commitRaster(prepared);
@@ -2473,8 +2476,15 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             else if(!combinedCallbacks.unjitteredEvaluationOnly){
                 // Requalify on actual selected main-depth joins, never on
                 // a merely learned replacement or an uncovered interval.
-                if(combinedCallbacks.viewportTrial)geometryWarmup.presentViewport(exactGeometryPublication,privateTrialEvaluated,privateTrialComposed);
-                else geometryWarmup.present(exactGeometryPublication,privateTrialComposed);
+                const bool failed=geometryWarmup.experimentalFailed();
+                geometryWarmup.presentExperimental(exactGeometryPublication,privateTrialEvaluated,
+                    privateTrialComposed,combinedCallbacks.viewportTrial==TRUE);
+                if(!failed&&geometryWarmup.experimentalFailed()){
+                    // The next logical interval stays native even if
+                    // eight (or more) new native intervals qualify.
+                    if(!rejectedBeforePresent)trialHit(TS::geometry_rejected);
+                    OutputDebugStringA("fc4_ngx_trial_aborted_after_shifted_interval");
+                }
             }
             if(!prior&&geometryWarmup.armed()){trialHit(TS::preflight_ready);privateTrialTrace.event(L".ngx-trial.log",10,"native_geometry_preflight_ready");}
         }

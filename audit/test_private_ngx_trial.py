@@ -503,6 +503,15 @@ class PrivateTrialTest(unittest.TestCase):
         for body in (viewport,projection):
             self.assertIn('liveDlaaRoute.validatePendingGeometry(false);return false;',body)
 
+    def test_failed_shifted_interval_disables_private_raster_and_evaluation(self):
+        root = Path(__file__).resolve().parents[1]
+        hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        self.assertEqual(hooks.count('geometryWarmup.noteExperimentalSubmission(issued)'),2)
+        self.assertIn('return privateCoverageOnly||privateJitterOnly||geometryWarmup.experimentalFailed();',hooks)
+        self.assertIn('!geometryReady||geometryFault||geometryWarmup.experimentalFailed()',hooks)
+        self.assertIn('geometryWarmup.presentExperimental(exactGeometryPublication,privateTrialEvaluated,',hooks)
+        self.assertIn('!failed&&geometryWarmup.experimentalFailed()',hooks)
+
     def test_pending_geometry_refusal_precedes_temporal_work(self):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
