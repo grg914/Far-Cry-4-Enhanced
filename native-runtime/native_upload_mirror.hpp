@@ -166,6 +166,26 @@ inline bool watchProjectionUpload(NativeUploadMirror& mirror,ID3D11Buffer* buffe
 }
 using MotionUpload112=SizedNativeUploadMirror<112,true,16,4>;
 using MotionUpload128=SizedNativeUploadMirror<128,true,16,4>;
+// Buffer extent and resource dimension are immutable. Route invalidation
+// by size ONLY: even a failed/foreign/partial write must reach the mirror
+// that could hold this exact identity. Never use eligibility as a filter.
+inline UINT nativeUploadSize(ID3D11Resource* resource) noexcept {
+    if(!resource)return 0;
+    D3D11_RESOURCE_DIMENSION kind{};resource->GetType(&kind);
+    if(kind!=D3D11_RESOURCE_DIMENSION_BUFFER)return 0;
+    D3D11_BUFFER_DESC d{};static_cast<ID3D11Buffer*>(resource)->GetDesc(&d);
+    return d.ByteWidth;
+}
+template<class Visit>
+inline bool visitNativeUploadMirror(UINT bytes,NativeUploadMirror& camera,
+    MotionUpload112& motion112,MotionUpload128& motion128,Visit&& visit) noexcept {
+    switch(bytes){
+    case 960:visit(camera);return true;
+    case 112:visit(motion112);return true;
+    case 128:visit(motion128);return true;
+    default:return false;
+    }
+}
 inline bool watchNativeUploadCandidate(ID3D11Resource* resource,bool update,
     NativeUploadMirror& camera,MotionUpload112& motion112,MotionUpload128& motion128) noexcept {
     if(!resource)return false;

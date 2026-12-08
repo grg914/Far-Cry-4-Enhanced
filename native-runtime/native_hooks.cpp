@@ -1267,9 +1267,8 @@ HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT 
             if(own&&liveDlaaActive.load()&&!insideDraw&&!overlayInternal&&
                !sub&&type==D3D11_MAP_WRITE_DISCARD&&hr==S_OK&&mapped&&mapped->pData)
                 fc4native::watchNativeUploadCandidate(r,false,nativeUploadMirror,motionUpload112,motionUpload128);
-            nativeUploadMirror.map(r,sub,type,hr==S_OK?mapped:nullptr,own);
-            motionUpload112.map(r,sub,type,hr==S_OK?mapped:nullptr,own);
-            motionUpload128.map(r,sub,type,hr==S_OK?mapped:nullptr,own);
+            fc4native::visitNativeUploadMirror(fc4native::nativeUploadSize(r),nativeUploadMirror,motionUpload112,motionUpload128,
+                [&](auto& mirror) noexcept {mirror.map(r,sub,type,hr==S_OK?mapped:nullptr,own);});
         }
     }
     return hr;
@@ -1278,23 +1277,31 @@ void STDMETHODCALLTYPE hookUnmap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT s
     checkNativeWriteOwner(c);
     UploadScope scope;
     const bool observe=scope.outer&&active.load();
+    // Reuse only immutable resource size across the original call; owner
+    // authorization is rechecked after Unmap, as before.
+    const UINT bytes=observe&&nativeUploadEnabled?fc4native::nativeUploadSize(r):0;
     if(observe){cameraCapture.uploadBeforeUnmap(r,sub,uploadOwner(c));
-        if(nativeUploadEnabled){const bool own=uploadOwner(c);nativeUploadMirror.beforeUnmap(r,sub,own);motionUpload112.beforeUnmap(r,sub,own);motionUpload128.beforeUnmap(r,sub,own);}}
+        if(bytes){const bool own=uploadOwner(c);
+            fc4native::visitNativeUploadMirror(bytes,nativeUploadMirror,motionUpload112,motionUpload128,
+                [&](auto& mirror) noexcept {mirror.beforeUnmap(r,sub,own);});}}
     origUnmap(c,r,sub);
     if(observe){cameraCapture.uploadAfterUnmap(r,sub,uploadOwner(c));
-        if(nativeUploadEnabled){const bool own=uploadOwner(c);nativeUploadMirror.afterUnmap(r,sub,own);motionUpload112.afterUnmap(r,sub,own);motionUpload128.afterUnmap(r,sub,own);}}
+        if(bytes){const bool own=uploadOwner(c);
+            fc4native::visitNativeUploadMirror(bytes,nativeUploadMirror,motionUpload112,motionUpload128,
+                [&](auto& mirror) noexcept {mirror.afterUnmap(r,sub,own);});}}
 }
 // Invalidate before native writes. Never publish a nested legacy update
 // reached through an extended API with different copy flags.
 void invalidateNativeUpload(ID3D11Resource* dst) noexcept {
-    nativeUploadMirror.invalidate(dst);motionUpload112.invalidate(dst);motionUpload128.invalidate(dst);
+    fc4native::visitNativeUploadMirror(fc4native::nativeUploadSize(dst),nativeUploadMirror,motionUpload112,motionUpload128,
+        [&](auto& mirror) noexcept {mirror.invalidate(dst);});
 }
 void publishNativeUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data) noexcept {
     const bool own=uploadOwner(c)&&!overlayInternal;
     if(own&&liveDlaaActive.load()&&!insideDraw&&!sub&&!box&&data)
         fc4native::watchNativeUploadCandidate(dst,true,nativeUploadMirror,motionUpload112,motionUpload128);
-    nativeUploadMirror.update(dst,sub,box,data,own);
-    motionUpload112.update(dst,sub,box,data,own);motionUpload128.update(dst,sub,box,data,own);
+    fc4native::visitNativeUploadMirror(fc4native::nativeUploadSize(dst),nativeUploadMirror,motionUpload112,motionUpload128,
+        [&](auto& mirror) noexcept {mirror.update(dst,sub,box,data,own);});
 }
 void recoverNativeSceneCopy(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Resource* src,
     UINT sub=0,UINT x=0,UINT y=0,UINT z=0,UINT srcSub=0,const D3D11_BOX* box=nullptr) noexcept {

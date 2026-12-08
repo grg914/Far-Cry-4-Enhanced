@@ -320,7 +320,40 @@ int main(){
     ctx->UpdateSubresource(cameraDefault.Get(),0,nullptr,cameraWords.data(),0,0);
     earlyCamera.update(cameraDefault.Get(),0,nullptr,cameraWords.data(),true);
     CHECK(earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch)&&epoch==4);
-    earlyCamera.boundary();early128.boundary();
+    // Route every actual resource by immutable size, not usage or owner.
+    // Unknown sizes and nonbuffers must not visit any mirror.
+    auto m112Desc=md;m112Desc.ByteWidth=112;
+    ComPtr<ID3D11Buffer> m112;CHECK(SUCCEEDED(device->CreateBuffer(&m112Desc,nullptr,m112.GetAddressOf())));
+    CHECK(early112.watch(m112.Get()));
+    std::array<float,28> words112{},read112{};words112[27]=4.f;
+    ctx->UpdateSubresource(m112.Get(),0,nullptr,words112.data(),0,0);
+    auto route=[&](ID3D11Resource* r,auto&& fn) noexcept {
+        return fc4native::visitNativeUploadMirror(fc4native::nativeUploadSize(r),earlyCamera,early112,early128,fn);
+    };
+    unsigned visits=0;
+    CHECK(!route(nullptr,[&](auto&) noexcept {++visits;}));
+    CHECK(!route(scene.Get(),[&](auto&) noexcept {++visits;}));
+    CHECK(!route(cb.Get(),[&](auto&) noexcept {++visits;}));
+    CHECK(visits==0);
+    CHECK(route(m112.Get(),[&](auto& m) noexcept {++visits;m.update(m112.Get(),0,nullptr,words112.data(),true);}));
+    CHECK(visits==1&&early112.read(m112.Get(),read112.data(),28,&epoch)&&read112==words112);
+    CHECK(route(matrix.Get(),[&](auto& m) noexcept {++visits;m.invalidate(matrix.Get());}));
+    CHECK(visits==2&&!early128.read(matrix.Get(),matrixCopy.data(),32,&epoch));
+    CHECK(earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch)&&early112.read(m112.Get(),read112.data(),28,&epoch));
+    CHECK(route(cameraDefault.Get(),[&](auto& m) noexcept {++visits;m.update(cameraDefault.Get(),0,nullptr,cameraWords.data(),false);}));
+    CHECK(visits==3&&!earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch));
+    // A failed/foreign Map must still invalidate the selected mirror.
+    CHECK(route(m112.Get(),[&](auto& m) noexcept {++visits;m.map(m112.Get(),0,D3D11_MAP_WRITE_DISCARD,nullptr,false);}));
+    CHECK(visits==4&&!early112.read(m112.Get(),read112.data(),28,&epoch));
+    CHECK(SUCCEEDED(ctx->Map(native.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&m)));
+    std::memset(m.pData,0x42,960);
+    CHECK(route(native.Get(),[&](auto& mirror) noexcept {mirror.map(native.Get(),0,D3D11_MAP_WRITE_DISCARD,&m,true);}));
+    CHECK(route(native.Get(),[&](auto& mirror) noexcept {mirror.beforeUnmap(native.Get(),0,true);}));
+    CHECK(!earlyCamera.read(native.Get(),copy.data(),240,&epoch));
+    ctx->Unmap(native.Get(),0);
+    CHECK(route(native.Get(),[&](auto& mirror) noexcept {mirror.afterUnmap(native.Get(),0,true);}));
+    CHECK(earlyCamera.read(native.Get(),copy.data(),240,&epoch)&&reinterpret_cast<unsigned char*>(copy.data())[959]==0x42);
+    earlyCamera.boundary();early128.boundary();early112.boundary();
     CHECK(!earlyCamera.read(cameraDefault.Get(),copy.data(),240,&epoch)&&
        !earlyCamera.read(native.Get(),copy.data(),240,&epoch)&&!early128.read(matrix.Get(),matrixCopy.data(),32,&epoch));
     // Exact consuming motion identity must survive saturation and generic
