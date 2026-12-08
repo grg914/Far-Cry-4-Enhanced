@@ -349,7 +349,11 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(b->viewportTrial||b->unjitteredEvaluationOnly){', session)
         self.assertIn('nativeDlaaIsolatedResult(publicationReady,b->unjitteredEvaluationOnly)', session)
         self.assertIn('if(b->unjitteredEvaluationOnly&&!b->isolatedBudget.canCaptureIsolatedSr())return S_FALSE;', session)
-        self.assertIn('else if(!combinedCallbacks.unjitteredEvaluationOnly)geometryWarmup.present(', hooks)
+        branch = hooks.split('else if(!combinedCallbacks.unjitteredEvaluationOnly){', 1)[1].split('if(!prior&&geometryWarmup.armed())', 1)[0]
+        self.assertIn('geometryWarmup.presentViewport(exactGeometryPublication,privateTrialEvaluated,privateTrialComposed)', branch)
+        self.assertIn('else geometryWarmup.present(exactGeometryPublication,privateTrialComposed);', branch)
+        self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent);', hooks)
+        self.assertIn('const bool retainHistory=joined&&exactGeometryPublication;', hooks)
 
     def test_private_validation_gates(self):
         root = Path(__file__).resolve().parents[1]

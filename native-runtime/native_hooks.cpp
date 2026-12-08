@@ -2338,19 +2338,21 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     if(!ignoreBoundary&&liveDlaaActive.load()&&captureThread()){
         livePublication.present(eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
+        bool exactGeometryPublication=false;
         if(combinedGeometry&&publicationActivationSink){
             mainDepthSelection.present(geometryReady&&livePublication.ready());
             if(mainDepthSelection.ready()){trialHit(TS::depth_selected);privateTrialTrace.event(L".ngx-trial.log",11,"native_main_depth_selected");}
             if(rejectedBeforePresent){trialHit(TS::geometry_rejected);privateTrialTrace.event(L".ngx-trial.log",12,"native_geometry_coverage_rejected",S_FALSE);}
             const bool prior=geometryWarmup.armed();
             const bool covered=coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready();
+            exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent);
             if(privateCoverageOnly)geometryWarmup.reset();
             else if(privateJitterOnly){
                 const auto submitted=trialProgress.value(TS::jitter_ok);
                 const auto refused=trialProgress.value(TS::jitter_rejected);
                 const bool actual=submitted>priorJitterOk;
                 const bool rejected=refused>priorJitterRejected||rejectedBeforePresent;
-                const bool exact=covered&&selectedDepthBeforePresent&&eligible&&hr==S_OK&&
+                const bool exact=exactGeometryPublication&&eligible&&hr==S_OK&&
                     trialProgress.value(TS::main_draw)>previousMainDraw;
                 privateJitterGate.present(exact,actual,rejected);
                 priorJitterOk=submitted;priorJitterRejected=refused;
@@ -2362,9 +2364,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             else if(!combinedCallbacks.unjitteredEvaluationOnly){
                 // Requalify on actual selected main-depth joins, never on
                 // a merely learned replacement or an uncovered interval.
-                const bool exact=covered&&selectedDepthBeforePresent&&!rejectedBeforePresent;
-                if(combinedCallbacks.viewportTrial)geometryWarmup.presentViewport(exact,privateTrialEvaluated,privateTrialComposed);
-                else geometryWarmup.present(exact,privateTrialComposed);
+                if(combinedCallbacks.viewportTrial)geometryWarmup.presentViewport(exactGeometryPublication,privateTrialEvaluated,privateTrialComposed);
+                else geometryWarmup.present(exactGeometryPublication,privateTrialComposed);
             }
             if(!prior&&geometryWarmup.armed()){trialHit(TS::preflight_ready);privateTrialTrace.event(L".ngx-trial.log",10,"native_geometry_preflight_ready");}
         }
@@ -2377,7 +2378,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
         if(privateTrialComposed){
             const bool joined=livePublication.ready()&&eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended();
-            const bool retainHistory=joined&&coveredBeforePresent&&geometryReady&&mainDepthSelection.ready();
+            const bool retainHistory=joined&&exactGeometryPublication;
             liveDlaaRoute.confirmLivePublication(retainHistory);
             if(joined){trialHit(TS::present_join);privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");}
             if(!retainHistory){trialHit(TS::history_discard);privateTrialTrace.event(L".ngx-trial.log",13,"native_dlaa_history_discarded",S_FALSE);}

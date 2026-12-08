@@ -30,5 +30,15 @@ int main(){
     w.followJitterOnly(true);if(!w.armed()||w.streak())return 15;
     w.followJitterOnly(false);if(w.armed()||w.streak())return 16;
     w.present(true,false);w.reset();if(w.armed()||w.streak())return 17;
+    // Exhaustively exercise the shared final-interval predicate. A newly
+    // learned depth after Present is not proof of the previously selected depth.
+    for(unsigned mask=0;mask<8;++mask){
+        const bool exact=fc4native::nativeGeometryPublicationVerified((mask&1)!=0,(mask&2)!=0,(mask&4)!=0);
+        if(exact!=(mask==3))return 18;
+        NativeGeometryWarmup candidate;
+        for(unsigned i=0;i<candidate.required;++i)candidate.present(true,false);
+        candidate.present(exact,true);
+        if(candidate.armed()!=exact||candidate.streak()!=(exact?candidate.required:0))return 19;
+    }
     std::puts("native_geometry_warmup: all fixtures passed");
 }

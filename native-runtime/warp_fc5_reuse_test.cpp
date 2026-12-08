@@ -181,12 +181,18 @@ int main(){
     CHECK(!fc4native::depthOnlyShaderCandidate(false,false,false,false,false,false,true));
     fc4native::NativeGeometryWarmup warmup;
     CHECK(!warmup.armed());warmup.present(false,false);CHECK(!warmup.armed());
-    warmup.present(true,false);CHECK(warmup.armed());
+    for(unsigned i=0;i<fc4native::NativeGeometryWarmup::required;++i){
+        warmup.present(true,false);
+        CHECK(warmup.armed()==(i+1==fc4native::NativeGeometryWarmup::required));
+    }
     warmup.present(true,true);CHECK(warmup.armed());
-    warmup.present(true,false);CHECK(!warmup.armed());
-    warmup.present(true,false);CHECK(warmup.armed());
-    warmup.present(false,true);CHECK(!warmup.armed());
-    warmup.present(true,false);warmup.reset();CHECK(!warmup.armed());
+    warmup.present(true,false);CHECK(!warmup.armed()&&!warmup.streak());
+    for(unsigned i=0;i<fc4native::NativeGeometryWarmup::required;++i){
+        warmup.present(true,false);
+        CHECK(warmup.armed()==(i+1==fc4native::NativeGeometryWarmup::required));
+    }
+    warmup.present(false,true);CHECK(!warmup.armed()&&!warmup.streak());
+    warmup.present(true,false);warmup.reset();CHECK(!warmup.armed()&&!warmup.streak());
     fc4native::NativeGeometryFrame frame;
     CHECK(frame.canAttempt(auxView.Get()));frame.uncovered(auxView.Get());
     CHECK(!frame.canAttempt(auxView.Get())&&!frame.rejected());

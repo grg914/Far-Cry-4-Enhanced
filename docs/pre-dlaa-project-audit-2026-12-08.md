@@ -1,0 +1,34 @@
+# Mandatory pre-DLAA project audit — pass 01 (2026-12-08)
+
+Baseline: `7460c82b1c6e38bb1eaad19cfeacc435000e2143`. [CI661](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48021859371) completed 3/5: gate Python failed, Windows native 54/55 (native_warp_fc5_reuse failed at line 184), both full-adapter jobs and AVM1 passed. Last fully green CI660. This is a partial audit, not an acceptance report.
+
+## Findings and changes
+
+| ID | Severity | Evidence at baseline | Correction / evidence |
+|---|---|---|---|
+| A01 | High (temporal correctness) | native-runtime/native_hooks.cpp:2339–2385; NativeMainDepthSelection::present/currentMatchesSelection in native_geometry_frame.hpp:1154–1167. Post-Present readiness alone does not explicitly establish the pre-Present selected-depth join; rearming and history retention use different predicates. | Shared exactGeometryPublication, including coverage, pre-Present selected-depth match and absence of rejection. History confirmation requires it plus existing selected Present success; jitter-only remains on its independent 600+600 threshold. No new admission or GPU work. |
+| A02 | Medium (CI regression) | audit/test_private_ngx_trial.py:352 asserts obsolete one-line branch. | Assert the isolated mode exclusion, both dispatches, exact proof wiring and history retention. Source test is not runtime proof. |
+| A03 | Medium (CI regression) | native-runtime/warp_fc5_reuse_test.cpp:184,187 expects one native frame to arm. | Check every intermediate frame up to required, immediate reset and eight-frame reacquisition. Keep existing failure assertions; do not lower threshold. |
+| A04 | High (open design limitation) | Native draw submissions happen before final coverage/publication proof. | Already submitted shifted draws cannot be undone by Present-time disarming. Audit actual ordering, partial-frame visibility, possible pre-admission and native fallback; no speculative replay or claim of rollback. |
+| A05 | Open (thread safety review) | hookPresent computes independent/alternate chain conditions and expires upload mirror inputs around foreign/non-selected Present paths. | Audit ownership, synchronization and lifetime across context, resize, stop and factory adoption. This is a review target, not a demonstrated race. |
+
+## Validation
+
+- Exact local header and test Git blobs `b2a7aa03a8aaaa40bbaa6d237fa3d5f611cd19e5` and `4432f70a0956246e3757b871c6259d3337deb5f7`; GCC C++17 with -Wall -Wextra -Werror -pedantic -O2 passed, UBSan build passed.
+- Exhaustive eight boolean combinations of final geometry proof, and warmup transitions; WARP and Python source regressions changed but not executed locally. Full public CI required on new commit. Private NGX SDK compilation/link and target gameplay not performed.
+- No new allocation, COM call, resource copy or GPU pass in the change. No measured CPU/GPU or memory gains.
+
+## Audit coverage register (open)
+
+| Area | Status |
+|---|---|
+| D3D11 hooks, render ownership, resource lifetime, temporal history | Partial: Present/warmup slice only |
+| Geometry, shader dependency proof, motion/exposure, water | Open; original exact corpus replay and original water matrices unresolved |
+| Adapter/NGX/Streamline, Reflex, HDR, FPS | Open |
+| Native UI/Scaleform, Lua, settings and feature availability | Open |
+| Native builder, installer, rollback, archive integrity | Open |
+| Startup safety, confirmed crash recovery, release separation | Open |
+| Dependencies, licenses, security, CI and artifacts | Open |
+| Hot-path costs, memory, GPU/CPU and regression profiling | Open; no hardware measurement yet |
+
+Acceptance remains blocked until full offline audit, correction of blocking findings, applicable public/private regression builds and justified optimization are complete. Base campaign DLAA first, DLC second, DLSS 4.5 last. No new user diagnostic or gameplay activation.
