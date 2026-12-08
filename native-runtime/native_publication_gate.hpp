@@ -17,6 +17,22 @@ inline bool independentPresentDevice(IDXGISwapChain* chain,ID3D11Device* expecte
         SUCCEEDED(device.As(&actual))&&SUCCEEDED(expected->QueryInterface(IID_PPV_ARGS(wanted.GetAddressOf())))&&
         actual&&wanted&&actual.Get()!=wanted.Get();
 }
+// Only terminal device failures; ordinary presentation interruptions are
+// not a reason to permanently poison a session.
+inline bool terminalDeviceFailure(HRESULT hr) noexcept {
+    return hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_RESET||
+        hr==DXGI_ERROR_DEVICE_HUNG||hr==DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+}
+// Used only on a terminal failure, never as another per-frame COM query.
+// Unknown identity does not prove that a different chain lost our device.
+inline bool samePresentDevice(IDXGISwapChain* chain,ID3D11Device* expected) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!chain||!expected)return false;
+    ComPtr<ID3D11Device> device;ComPtr<IUnknown> actual,wanted;
+    return SUCCEEDED(chain->GetDevice(IID_PPV_ARGS(device.GetAddressOf())))&&device&&
+        SUCCEEDED(device.As(&actual))&&SUCCEEDED(expected->QueryInterface(IID_PPV_ARGS(wanted.GetAddressOf())))&&
+        actual&&wanted&&actual.Get()==wanted.Get();
+}
 // In the explicit private trial, a positively distinct same-device
 // swapchain/backbuffer on the selected owner is not the selected frame
 // boundary. Only ordinary or TEST calls qualify; caller must still forward

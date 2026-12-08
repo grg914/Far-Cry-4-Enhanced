@@ -80,3 +80,14 @@ Baseline `c2db1c058581e4711d53ab3bba8dd38a9146d59d`; CI665 completed 5/5. A09a/A
 | A10 | Medium (COM lifetime) | PassTrace::ids_ retains up to maxIds canonical texture references; three global traces were reset only on next full start, not confirmed cleanup. Call boundary() on each after successful MH_Uninitialize, before device/context release; no per-frame overhead, no full trace table clearing and no guessed memory savings. |
 
 WARP fixtures: generic private proxy stop refusal then explicit private stop, minimal tracked invalid/success/duplicate startup. Python checks ownership transitions and release ordering, not actual COM refcounts. Existing isolated proxy fixture remains distinct from private SDK build. No local tests executed, public CI pending. Actual MinHook failure injection, concurrent ResizeBuffers versus callbacks, external host quiescence and full COM/VRAM verification remain open. No gameplay activation or release promotion.
+
+## Pass 06 — terminal DXGI failure and resize interval
+
+Baseline `b2beba87ef57e48fca5a24557caba9b3272623a0`; CI666 completed 5/5. A09c/A09d/A10 pass public CI.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A11 | High (device lifetime) | hookPresent previously suspended only on REMOVED/RESET and on selected or positively classified alternate chain; a same-device secondary failure with nonqualifying flags or failed alternate proof could evade suspension. Terminal HRESULT classification includes HUNG/DRIVER_INTERNAL_ERROR; selected chain or proven canonical same-device loss latches session conflict and selected guard. Pre-Present positive alternate proof is reused even if device queries fail after loss. No new healthy-frame COM query. Owner cancels live interval and unpublished results; foreign thread only latches atomics and logs. Legacy owner work and observer sink now honor sticky context conflict even without active geometry; minimal mode records actual device threading flag. |
+| A12 | Medium (temporal lifecycle) | Legacy selected ResizeBuffers incremented FrameSurfaceProbe interval via boundary before original resize despite no Present. Replace with invalidateLiveInterval, clear trial flags, retain pre-call suspension, check returned terminal loss without changing HRESULT. |
+
+Regression: WARP same/different canonical device identity and synthetic terminal/recoverable HRESULT classification; Python verifies ordering of suspend, original call, cancellation and publication. Existing resize guard fixture retained. No actual device removal, no simulated hook failure, no Windows local or private NGX/game validation. No additional GPU command/wait; no quantified performance gain. Unknown-device failures are not attributed to selected device without proof. Scope is observed legacy Present/ResizeBuffers, not Present1/ResizeBuffers1, all D3D API failures or concurrent resize safety; these and A04 remain open. No feature promotion.

@@ -605,7 +605,7 @@ bool onOwner(ID3D11DeviceContext* c) noexcept {
         if(!contextConflict.exchange(true))note(13,"context_used_by_second_thread",E_FAIL);
         return false;
     }
-    if(GetCurrentThreadId()==owner)return !(liveDlaaActive.load()||geometryActive.load())||!contextConflict.load();
+    if(GetCurrentThreadId()==owner)return !contextConflict.load();
     if(liveDlaaActive.load()||geometryActive.load())contextConflict.store(true);
     static std::atomic<bool> noted{false};
     if(!noted.exchange(true,std::memory_order_relaxed))note(9,"context_thread_mismatch",E_FAIL);
@@ -2203,12 +2203,36 @@ bool validPresentChain(IDXGISwapChain* chain) noexcept {
     }
     return true;
 }
+// Device failure is a session-wide condition, not a property of one
+// swapchain. A positively independent device must not poison this session.
+// Lifecycle still requires external serialization; foreign threads latch
+// only atomics and never release render-owned resources.
+void suspendLostDevice(IDXGISwapChain* chain,HRESULT hr,bool priorSameDevice=false) noexcept {
+    if(!fc4native::terminalDeviceFailure(hr)||!active.load())return;
+    auto* selected=captureChain();
+    if(!chain||(chain!=selected&&!priorSameDevice&&
+       ((GetCurrentThreadId()!=owner&&!captureThread()&&!multithreadedDevice)||
+        !fc4native::samePresentDevice(chain,device.Get()))))return;
+    contextConflict.store(true);
+    const bool suspended=privateResizeGuard.suspend(selected);
+    if(suspended){
+        privateTrialTrace.event(L".ngx-trial.log",24,"fc4_ngx_trial_suspended_device_lost",hr);
+        OutputDebugStringA("fc4_ngx_trial_suspended_device_lost");
+    }
+    if(captureThread()&&!insideDraw&&!overlayInternal&&liveDlaaActive.load()){
+        liveDlaaRoute.invalidateLiveInterval();
+        livePublication.invalidateInterval();
+        privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
+        privateTrialEvaluated=false;geometryReady=false;composeClock.reset();
+    }
+}
 HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags) noexcept {
     if(active.load()&&privateResizeGuard.suspend(chain)){
         // Suspend BEFORE forwarding. Never stop NGX or wait for the GPU in
         // ResizeBuffers. On another thread no render-owned state is touched.
         if(captureThread()&&!insideDraw&&!overlayInternal){
-            if(liveDlaaActive.load()){liveDlaaRoute.boundary();liveDlaaRoute.confirmLivePublication(false);}
+            if(liveDlaaActive.load())liveDlaaRoute.invalidateLiveInterval();
+            privateTrialComposed=privateTrialEvaluated=false;
             privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
             geometryReady=false;privateDepthUsage.finish();geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
             livePublication={};
@@ -2216,7 +2240,9 @@ HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT co
         privateTrialTrace.event(L".ngx-trial.log",23,"fc4_ngx_trial_suspended_resize",S_FALSE);
         OutputDebugStringA("fc4_ngx_trial_suspended_resize");
     }
-    return origResizeBuffers(chain,count,width,height,format,flags);
+    const auto hr=origResizeBuffers(chain,count,width,height,format,flags);
+    suspendLostDevice(chain,hr);
+    return hr;
 }
 bool installPrivateResizeGuard(IDXGISwapChain* chain) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
@@ -2327,10 +2353,9 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(alternate&&hr==S_OK)trialHit(TS::alternate_ignored);
         if(hr!=S_OK)trialHit(TS::present_failed);
     }
-    if((hr==DXGI_ERROR_DEVICE_REMOVED||hr==DXGI_ERROR_DEVICE_RESET)&&privateResizeGuard.suspend(alternate?captureChain():chain)){
-        privateTrialTrace.event(L".ngx-trial.log",24,"fc4_ngx_trial_suspended_device_lost",hr);
-        OutputDebugStringA("fc4_ngx_trial_suspended_device_lost");
-    }
+    // The alternate proof was obtained before Present; reuse it if the
+    // failed device no longer answers COM queries.
+    suspendLostDevice(chain,hr,alternate);
     fc4native::PrivateDepthUsage::Report finishedDepthUsage{};
     if(!ignoreBoundary&&geometryActive.load()&&captureThread()){
         if(privateCoverageOnly)finishedDepthUsage=privateDepthUsage.finish();
@@ -2558,7 +2583,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     if(hr!=S_OK||!ordinary||!active.load()||!presentWatching||!presentSink)return hr;
     if(!discoverRender.load()){
-        if(GetCurrentThreadId()==owner&&chain==publishedChain.load()){clearProducers();cameraCapture.present();presentSink();}
+        if(!contextConflict.load()&&GetCurrentThreadId()==owner&&chain==publishedChain.load()){clearProducers();cameraCapture.present();presentSink();}
         return hr;
     }
     // Only a thread already observed using the exact immediate context may
@@ -2802,6 +2827,7 @@ extern "C" BOOL WINAPI FC4StartPresentationOnlyTracked(ID3D11Device* d,ID3D11Dev
     if(FAILED(chain->GetDesc(&desc))||!desc.OutputWindow)return FALSE;
     if(MH_Initialize()!=MH_OK)return FALSE;
     initialized=true;presentationOnly=true;owner=GetCurrentThreadId();*retained=TRUE;device=d;context=c;
+    multithreadedDevice=(d->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED)==0;
     observationEnabled=false;created=0;fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;
     fpsLast=fpsStatus(FC4FpsOff,E_PENDING);contextConflict=false;
     active=true;

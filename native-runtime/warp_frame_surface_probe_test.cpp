@@ -895,6 +895,13 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     if(fc4native::independentPresentDevice(a.Get(),d.Get())||fc4native::independentPresentDevice(b.Get(),d.Get())||
        fc4native::independentPresentDevice(nullptr,d.Get())||fc4native::independentPresentDevice(a.Get(),nullptr)||
        !fc4native::independentPresentDevice(a.Get(),unrelated.Get()))return 81;
+    if(!fc4native::samePresentDevice(a.Get(),d.Get())||!fc4native::samePresentDevice(b.Get(),d.Get())||
+       fc4native::samePresentDevice(a.Get(),unrelated.Get())||fc4native::samePresentDevice(nullptr,d.Get())||
+       fc4native::samePresentDevice(a.Get(),nullptr))return 596;
+    for(auto hr:{DXGI_ERROR_DEVICE_REMOVED,DXGI_ERROR_DEVICE_RESET,DXGI_ERROR_DEVICE_HUNG,DXGI_ERROR_DRIVER_INTERNAL_ERROR})
+        if(!fc4native::terminalDeviceFailure(hr))return 597;
+    for(HRESULT hr:{S_OK,DXGI_STATUS_OCCLUDED,DXGI_ERROR_WAS_STILL_DRAWING,DXGI_ERROR_INVALID_CALL,E_FAIL})
+        if(fc4native::terminalDeviceFailure(hr))return 598;
     if(!fc4native::privateAlternatePresent(a.Get(),b.Get(),d.Get(),0,true)||
        !fc4native::privateAlternatePresent(a.Get(),b.Get(),d.Get(),DXGI_PRESENT_TEST,true)||
        fc4native::privateAlternatePresent(a.Get(),a.Get(),d.Get(),0,true)||

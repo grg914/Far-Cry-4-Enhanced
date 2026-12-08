@@ -402,6 +402,22 @@ class PrivateTrialTest(unittest.TestCase):
         cleanup = hooks.split('bool cleanup() noexcept {', 1)[1].split('extern "C" void WINAPI FC4RecordStartupCreation', 1)[0]
         self.assertLess(cleanup.index('MH_Uninitialize()!=MH_OK'), cleanup.index('passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();'))
 
+    def test_device_loss_and_resize_invalidate_without_fake_frame(self):
+        root = Path(__file__).resolve().parents[1]
+        hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        lost = hooks.split('void suspendLostDevice(', 1)[1].split('HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(', 1)[0]
+        self.assertLess(lost.index('terminalDeviceFailure(hr)'), lost.index('samePresentDevice(chain,device.Get())'))
+        self.assertLess(lost.index('samePresentDevice(chain,device.Get())'), lost.index('contextConflict.store(true)'))
+        self.assertLess(lost.index('captureThread()&&!insideDraw&&!overlayInternal'), lost.index('liveDlaaRoute.invalidateLiveInterval()'))
+        resize = hooks.split('HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(', 1)[1].split('bool installPrivateResizeGuard(', 1)[0]
+        self.assertLess(resize.index('privateResizeGuard.suspend(chain)'), resize.index('origResizeBuffers('))
+        self.assertLess(resize.index('origResizeBuffers('), resize.index('suspendLostDevice(chain,hr)'))
+        self.assertIn('liveDlaaRoute.invalidateLiveInterval()', resize)
+        self.assertNotIn('liveDlaaRoute.boundary()', resize)
+        present = hooks.split('HRESULT STDMETHODCALLTYPE hookPresent(', 1)[1].split('bool installPresent(', 1)[0]
+        self.assertLess(present.index('const auto hr=origPresent('), present.index('suspendLostDevice(chain,hr,alternate)'))
+        self.assertLess(present.index('suspendLostDevice(chain,hr,alternate)'), present.index('livePublication.present('))
+
     def test_private_validation_gates(self):
         root = Path(__file__).resolve().parents[1]
         public = (root/'CMakeLists.txt').read_text(encoding='utf-8')
