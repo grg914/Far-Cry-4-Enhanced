@@ -661,6 +661,62 @@ inline bool nativeChromaBuffer(ID3D11ShaderReflection* ref,const D3D11_SHADER_IN
     return b.BindCount==1&&b.Name&&!std::strcmp(b.Name,name)&&cb&&SUCCEEDED(cb->GetDesc(&bd))&&
         bd.Type==D3D_CT_CBUFFER&&bd.Size==bytes;
 }
+// Independent offline buffer-layout qualification. Match the already
+// audited material families without using their shader digests. This is
+// NOT an admission predicate: reflection cannot establish actual bindings,
+// aliasing, viewport reciprocity or chroma/dither semantics.
+enum class ChromaBufferProof : unsigned {
+    notAttempted, passed, descriptor, resource, material, camera, dither, missing
+};
+inline ChromaBufferProof reflectNativeChromaBuffers(ID3D11ShaderReflection* ref,bool dither) noexcept {
+    using R=ChromaBufferProof;
+    D3D11_SHADER_DESC d{};
+    if(!ref||FAILED(ref->GetDesc(&d))||D3D11_SHVER_GET_TYPE(d.Version)!=D3D11_SHVER_PIXEL_SHADER||
+       ref->GetNumInterfaceSlots()||ref->IsSampleFrequencyShader()||
+       d.OutputParameters!=4||d.BoundResources>128)return R::descriptor;
+    unsigned outputs=0;
+    for(UINT i=0;i<d.OutputParameters;++i){
+        D3D11_SIGNATURE_PARAMETER_DESC p{};
+        if(FAILED(ref->GetOutputParameterDesc(i,&p))||p.SystemValueType!=D3D_NAME_TARGET||
+           p.SemanticIndex>=4||p.Register!=p.SemanticIndex||p.Mask!=15||p.Stream||
+           p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||(outputs&(1u<<p.SemanticIndex)))return R::descriptor;
+        outputs|=1u<<p.SemanticIndex;
+    }
+    unsigned seen=0;
+    for(UINT i=0;i<d.BoundResources;++i){
+        D3D11_SHADER_INPUT_BIND_DESC b{};
+        if(FAILED(ref->GetResourceBindingDesc(i,&b))||!b.BindCount)return R::resource;
+        if(b.Type==D3D_SIT_TEXTURE||b.Type==D3D_SIT_SAMPLER){
+            const UINT limit=b.Type==D3D_SIT_TEXTURE?128u:16u;
+            if(b.BindPoint>=limit||b.BindCount!=1)return R::resource;
+            continue;
+        }
+        if(b.Type!=D3D_SIT_CBUFFER||b.BindCount!=1||b.BindPoint>(dither?2u:0u)||
+           (seen&(1u<<b.BindPoint)))return R::resource;
+        if(dither&&b.BindPoint==0){
+            if(!reflectMaterialCameraB0(ref,b,false))return R::camera;
+            // The screen-grid proof reads cb0[52].zw. Require reflection
+            // to identify that precise used field, not just another invariant.
+            auto* cb=ref->GetConstantBufferByName(b.Name);
+            auto* v=cb?cb->GetVariableByName("_ViewportSize"):nullptr;
+            D3D11_SHADER_VARIABLE_DESC vd{};
+            if(!v||FAILED(v->GetDesc(&vd))||vd.StartOffset!=832||vd.Size!=16||
+               !(vd.uFlags&D3D_SVF_USED))return R::camera;
+        }else if(dither&&b.BindPoint==2){
+            if(!nativeChromaBuffer(ref,b,"CDitheringEffect",16))return R::dither;
+        }else{
+            bool known=false;
+            for(const auto& family:nativeChromaShaders){
+                if(family.dither==dither&&nativeChromaBuffer(ref,b,family.material,family.bytes)){
+                    known=true;break;
+                }
+            }
+            if(!known)return R::material;
+        }
+        seen|=1u<<b.BindPoint;
+    }
+    return seen==(dither?7u:1u)?R::passed:R::missing;
+}
 inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr,bool* compensatedXY=nullptr,
     MaterialReflectionRefusal* refusal=nullptr,std::string_view digest={},ShaderReflectionScope* shared=nullptr) noexcept {
     const auto stage=[&](MaterialReflectionRefusal reason) noexcept {if(refusal)*refusal=reason;};

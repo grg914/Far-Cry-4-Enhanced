@@ -103,6 +103,23 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(group["unclassified_parity_refusals"],{"6":4})
         self.assertFalse(summary["activation_allowed"])
 
+    def test_mrt4_buffers_require_full_joined_proof(self):
+        rows=[]
+        for i,(n,sink,proof) in enumerate(((4,True,1),(4,True,5),(4,True,None),
+                                           (5,True,1),(4,False,1),(4,True,True),(4,True,99))):
+            meta={"class":"unknown","native_parity_structural_candidate":True,"native_parity_chroma_sink":sink,
+                  "outputs":[{"index":j,"register":j,"mask":15,"system":64,"type":3,"stream":0} for j in range(n)]}
+            if proof is not None:
+                meta["native_parity_chroma_buffers"]=proof
+            rows.append({"sha256":str(i)*64,"stage":"pixel","bytes":32,"archives":[],"classification":meta})
+        summary=audit.compact_summary({"shaders":rows,"activation_allowed":False},["0"*64])
+        group=summary["by_stage"]["pixel"]
+        self.assertEqual(group["parity_mrt4_chroma_sink_candidates"],5)
+        self.assertEqual(group["parity_mrt4_buffer_candidates"],1)
+        self.assertEqual(group["parity_mrt4_buffer_results"],{"passed":1,"camera":1,"unavailable":3})
+        self.assertEqual(summary["blocker_matches"][0]["classification"]["native_parity_chroma_buffers"],1)
+        self.assertFalse(summary["activation_allowed"])
+
     def test_mrt4_chroma_sink_requires_full_signature(self):
         rows=[]
         for sha,n,structural,sink in (("a",4,True,True),("b",5,True,True),("c",4,False,True),("d",4,True,False)):

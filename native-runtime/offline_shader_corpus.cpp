@@ -93,6 +93,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
     bool camera=false,tess=false,material=false,materialExact=false,cameraB0=false,xy=false;
     bool position=false,scenePrimitive=false,nativeParity=false,parityAttempted=false,chromaSink=false;
     NativeParityDiagnostic parityDiagnostic{},mixedDiagnostic{};
+    auto chromaBuffers=ChromaBufferProof::notAttempted;
     bool mixedMotion=false,mixedPreviousUv=false,mixedConstantZw=false;
     unsigned mixedMask=0;
     unsigned materialReason=0,exactReason=0;
@@ -128,8 +129,10 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
                     nativeParity=materialNativeParity(assembly,p.Register,&parityDiagnostic);
                     // The strict proof is offline only and never substitutes
                     // for the generic or digest-specific material policy.
-                    if(nativeParity&&d.OutputParameters==4)
+                    if(nativeParity&&d.OutputParameters==4){
                         chromaSink=materialNativeParity(assembly,p.Register,nullptr,false,32,3,true);
+                        if(chromaSink)chromaBuffers=reflectNativeChromaBuffers(ref.Get(),parityDiagnostic.dither);
+                    }
                     if(!nativeParity&&(mixedMask=mixedMotionSignature(ref.Get(),d))){
                         mixedMotion=materialNativeParity(assembly,p.Register,&mixedDiagnostic,true,32,mixedMask);
                         mixedConstantZw=mixedMotion&&mixedDiagnostic.motionConstantZw;
@@ -182,6 +185,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
         <<",\"native_parity_structural_candidate\":"<<(nativeParity?"true":"false")
         <<",\"native_parity_attempted\":"<<(parityAttempted?"true":"false")
         <<",\"native_parity_chroma_sink\":"<<(chromaSink?"true":"false")
+        <<",\"native_parity_chroma_buffers\":"<<unsigned(chromaBuffers)
         <<",\"native_parity_requires_single_sample\":"<<(nativeParity?"true":"false")
         <<",\"native_parity_centroid\":"<<(parityDiagnostic.centroid?"true":"false")
         <<",\"native_parity_dither\":"<<(parityDiagnostic.dither?"true":"false")

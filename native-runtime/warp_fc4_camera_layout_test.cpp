@@ -926,6 +926,11 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
                reason!=MaterialReflectionRefusal::screenProof)return 616;
             if(!reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&camera,&xy,&reason,auditedMetalCheckerboard)||
                camera||xy||reason!=MaterialReflectionRefusal::none)return 617;
+            ComPtr<ID3D11ShaderReflection> chromaRef;
+            if(FAILED(D3DReflect(blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(chromaRef.GetAddressOf())))||
+               reflectNativeChromaBuffers(chromaRef.Get(),false)!=ChromaBufferProof::passed||
+               reflectNativeChromaBuffers(chromaRef.Get(),true)==ChromaBufferProof::passed||
+               reflectNativeChromaBuffers(nullptr,false)!=ChromaBufferProof::descriptor)return 751;
             // Common family metadata is not a bypass of buffer identity.
             if(reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&camera,&xy,&reason,nativeChromaShaders[0].sha)||
                reason!=MaterialReflectionRefusal::cameraBuffer)return 628;
@@ -934,6 +939,36 @@ CP main(InputPatch<CP,3> p,uint i:SV_OutputControlPointID){return p[i];}
             blob.Reset();
             if(FAILED(D3DCompile(code.data(),code.size(),nullptr,nullptr,nullptr,"main","ps_4_0",0,0,blob.GetAddressOf(),nullptr))||
                reflectProjectionMaterialPixel(blob->GetBufferPointer(),blob->GetBufferSize(),&camera,&xy,&reason,auditedMetalCheckerboard))return 618;
+        }
+        // Compiled reflection fixtures for the independent layout proof.
+        // These do not assert that the synthetic shader encodes chroma.
+        {
+            using R=ChromaBufferProof;
+            const std::string sig="struct O{float4 a:SV_Target0;float4 b:SV_Target1;float4 c:SV_Target2;float4 d:SV_Target3;};";
+            const std::string material="cbuffer Simple:register(b1){float4 m:packoffset(c0);float4 tailM:packoffset(c5);};";
+            const std::string camera="cbuffer CViewportShaderParameterProvider:register(b0){float4 _ViewportSize:packoffset(c52);float2 _MotionVectorOffsets:packoffset(c53);float4 tailC:packoffset(c57);};";
+            const std::string dith="cbuffer CDitheringEffect:register(b2){float4 noise;};";
+            const std::string body="O main(){O o;o.a=_ViewportSize;o.b=m;o.c=tailM;o.d=noise;return o;}";
+            auto check=[&](const std::string& code,bool dither,R expected){
+                ComPtr<ID3DBlob> blob;ComPtr<ID3D11ShaderReflection> ref;
+                return SUCCEEDED(compilePixel(code,blob))&&
+                    SUCCEEDED(D3DReflect(blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(ref.GetAddressOf())))&&
+                    reflectNativeChromaBuffers(ref.Get(),dither)==expected;
+            };
+            if(!check(camera+material+dith+sig+body,true,R::passed))return 752;
+            auto changed=body;changed.replace(changed.find("_ViewportSize"),13,"float4(_MotionVectorOffsets,0,1)");
+            if(!check(camera+material+dith+sig+changed,true,R::camera))return 753;
+            auto wrongCamera=camera;wrongCamera.replace(wrongCamera.find("c52"),3,"c51");
+            if(!check(wrongCamera+material+dith+sig+body,true,R::camera))return 754;
+            auto wrongMaterial=material;wrongMaterial.replace(wrongMaterial.find("Simple"),6,"OtherMaterial");
+            if(!check(camera+wrongMaterial+dith+sig+body,true,R::material))return 755;
+            auto wrongDith=dith;wrongDith.replace(wrongDith.find("CDitheringEffect"),16,"UnknownEffect");
+            if(!check(camera+material+wrongDith+sig+body,true,R::dither))return 756;
+            if(!check(camera+material+sig+"O main(){O o;o.a=_ViewportSize;o.b=m;o.c=tailM;o.d=0;return o;}",true,R::missing))return 757;
+            auto wrongSize=material;wrongSize.replace(wrongSize.find("c5"),2,"c6");
+            if(!check(camera+wrongSize+dith+sig+body,true,R::material))return 758;
+            if(!check("cbuffer OtherMaterial:register(b0){float4 m;};"+sig+
+                "O main(){O o;o.a=m;o.b=m;o.c=m;o.d=m;return o;}",false,R::material))return 759;
         }
         const std::string cameraPrefix="cbuffer CViewportShaderParameterProvider:register(b0){float4 _CameraPosition_DistanceScale:packoffset(c8);float4 _ViewportSize:packoffset(c52);float2 _MotionVectorOffsets:packoffset(c53);float4 tail:packoffset(c57);};";
         auto checkCamera=[&](const std::string& expr,bool expected){
