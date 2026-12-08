@@ -99,7 +99,7 @@ inline bool materialScreenSubtraction(std::string_view code,unsigned position) n
 struct NativeParityDiagnostic {
     unsigned line{};
     std::array<char,64> opcode{};
-    bool centroid{},dither{};
+    bool centroid{},dither{},structuredLoop{};
 };
 inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr) noexcept {
     using namespace position_detail;
@@ -111,7 +111,13 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
     std::array<std::array<unsigned char,4>,256> tags{};
     bool header=false,body=false,returned=false,positionDecl=false;
     unsigned lines=0,conversions=0,equalities=0,noiseSamples=0;
-    bool centroid=false;
+    bool centroid=false,structuredLoop=false;
+    // Exact loop invariant, not a widened union of conflicting tags.
+    // A tag denotes an exact coordinate expression, so neither an
+    // arbitrary replacement nor an unknown value can inherit that tag.
+    decltype(tags) loopEntry{};
+    bool inLoop=false,exitSeen=false,unconditionalExit=false;
+    unsigned exitConversions=0,exitEqualities=0;
     std::array<bool,128> texture2d{};
     std::array<bool,16> normalSampler{};
     const auto plain=[](S s)noexcept{return !s.empty()&&s.front()!='-'&&s.find('|')==S::npos;};
@@ -193,7 +199,37 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
             continue;
         }
         body=true;
-        if(op=="ret"){if(!args.empty())return false;returned=true;continue;}
+        if(unconditionalExit&&op!="endloop")return false;
+        if(op=="loop"){
+            if(inLoop||!args.empty())return false;
+            inLoop=true;exitSeen=false;unconditionalExit=false;loopEntry=tags;
+            continue;
+        }
+        if(op=="break"||op=="breakc_nz"||op=="breakc_z"){
+            if(!inLoop||tags!=loopEntry)return false;
+            if(op=="break"){
+                if(!args.empty())return false;
+                unconditionalExit=true;
+            }else{
+                Reg q{};
+                if(!parseReg(args,q,false)||q.relative||q.components!=1||!plain(args)||
+                   (q.kind!='r'&&q.kind!='v'&&q.kind!='c')||
+                   (q.kind=='v'&&q.index==position)||(q.kind=='c'&&!q.slot&&q.index==53)||
+                   (q.kind=='r'&&tags[q.index][q.swizzle[0]]))return false;
+            }
+            // Every syntactically reachable exit must independently
+            // preserve the exact state. Retain only evidence present on
+            // all exits (including an early exit in the first iteration).
+            if(!exitSeen||conversions<exitConversions)exitConversions=conversions;
+            if(!exitSeen||equalities<exitEqualities)exitEqualities=equalities;
+            exitSeen=true;continue;
+        }
+        if(op=="endloop"){
+            if(!inLoop||!args.empty()||!exitSeen||tags!=loopEntry)return false;
+            conversions=exitConversions;equalities=exitEqualities;
+            inLoop=false;unconditionalExit=false;structuredLoop=true;continue;
+        }
+        if(op=="ret"){if(inLoop||!args.empty())return false;returned=true;continue;}
         const bool sample=op=="sample"||op=="sample_indexable(texture2d)(float,float,float,float)";
         const bool sampleL=op=="sample_l"||op=="sample_l_indexable(texture2d)(float,float,float,float)";
         if(op=="discard_nz"||op=="discard_z"){
@@ -285,8 +321,9 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                        (scale[1]!="8.000000"&&scale[1]!="8.0"))return false;
                     next[0]=7;next[1]=8;
                 }else return false;
-            }else if(sample&&dst.kind=='r'){
-                // Both legacy and typed Texture2D SAMPLE spellings have
+            }else if(sample&&dst.kind=='r'&&!inLoop){
+                // Native-grid implicit derivatives inside a loop are not
+                // covered by this proof. Both legacy and typed Texture2D SAMPLE spellings have
                 // the same coordinate proof; explicit LOD remains separate.
                 const auto& q=reg[1];
                 if(q.kind!='r'||!plain(parts[1])||lane(q,0)>=4||lane(q,1)>=4||
@@ -300,8 +337,8 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         if(reg[0].kind=='r')for(unsigned k=0;k<4;++k)
             if(reg[0].mask&(1u<<k))tags[reg[0].index][k]=next[k];
     }
-    const bool complete=header&&positionDecl&&returned&&conversions&&equalities;
-    if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;}
+    const bool complete=header&&positionDecl&&returned&&!inLoop&&conversions&&equalities;
+    if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;diagnostic->structuredLoop=structuredLoop;}
     return complete;
 }
 }

@@ -61,6 +61,38 @@ int main(){
     if(materialNativeParity(decl+grid+"sample_indexable(texture3d)(float,float,float,float)"+operands+rest,0))return 39;
     if(materialNativeParity(decl+grid+typed+" r3.xyzw, r3.xyxx, t2[r0.x].xyzw, s3\n"+rest,0))return 40;
     if(materialNativeParity(decl+grid+typed+operands+"mov r0.x, cb0[53].x\n"+rest,0))return 41;
+    {
+        const std::string h="ps_4_1\ndcl_input_ps_siv linear noperspective centroid v0.xy, position\ndcl_temps 5\ndcl_output o0.xyzw\n";
+        const std::string p="ftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r2.x, r1.x, r1.y\n";
+        const std::string f="movc o0.xyzw, r2.xxxx, l(1, 1, 1, 1), l(0, 0, 0, 0)\nret\n";
+        const std::string init="mov r4.x, l(2)\n";
+        const std::string loop="loop\niadd r4.x, r4.x, l(-1)\nbreakc_z r4.x\nendloop\n";
+        const std::string clear="mov r0.xy, l(0)\nmov r1.xy, l(0)\n";
+        if(!materialNativeParity(h+p+init+loop+f,0,&d)||!d.structuredLoop||d.line)return 50;
+        if(!materialNativeParity(h+init+loop+p+f,0,&d)||!d.structuredLoop)return 51;
+        if(!materialNativeParity(h+"loop\n"+p+clear+"break\nendloop\n"+f,0,&d)||!d.structuredLoop)return 52;
+        if(!materialNativeParity(h+p+"loop\nbreakc_nz r2.x\nbreak\nendloop\n"+f,0))return 53;
+        // Early exit must not lend evidence from a later path.
+        if(materialNativeParity(h+init+"loop\nbreakc_z r4.x\n"+p+clear+"break\nendloop\n"+f,0))return 54;
+        // A changed tag cannot cross an exit or a backedge. A second
+        // iteration must never see a raw value as an untracked value.
+        if(materialNativeParity(h+p+init+"loop\nbreakc_z r4.x\nftoi r3.xy, v0.xyxx\nendloop\n"+f,0))return 55;
+        if(materialNativeParity(h+p+init+"loop\nmov o0.x, r3.x\nftoi r3.xy, v0.xyxx\nbreakc_z r4.x\nendloop\n"+f,0))return 56;
+        if(materialNativeParity(h+p+init+"loop\nmov r0.x, l(0)\nbreakc_z r4.x\nendloop\n"+f,0))return 57;
+        if(materialNativeParity(h+p+"loop\nbreakc_nz r0.x\nendloop\n"+f,0))return 58;
+        if(materialNativeParity(h+p+"loop\nbreakc_nz v0.x\nendloop\n"+f,0))return 59;
+        if(materialNativeParity(h+p+"loop\nbreakc_nz cb0[53].x\nendloop\n"+f,0))return 60;
+        if(materialNativeParity(h+p+"loop\nbreakc_nz r2.xx\nendloop\n"+f,0))return 61;
+        if(materialNativeParity(h+p+"loop\nloop\nbreak\nendloop\nbreak\nendloop\n"+f,0))return 62;
+        if(materialNativeParity(h+p+"loop\nendloop\n"+f,0))return 63;
+        if(materialNativeParity(h+p+"loop\nbreak\nmov r3.x, l(0)\nendloop\n"+f,0))return 64;
+        if(materialNativeParity(h+p+"loop\n"+f,0))return 65;
+        if(materialNativeParity(h+p+"break\n"+f,0)||materialNativeParity(h+p+"endloop\n"+f,0))return 66;
+        if(materialNativeParity(h+p+"loop\nif_nz r2.x\nbreak\nendif\nendloop\n"+f,0))return 67;
+        if(materialNativeParity(h+p+"loop\ncontinue\nbreak\nendloop\n"+f,0))return 68;
+        if(materialNativeParity(decl+"loop\n"+grid+typed+operands+"break\nendloop\n"+rest,0))return 69;
+        if(!materialNativeParity(h+p+f,0,&d)||d.structuredLoop)return 70;
+    }
     std::puts("material_native_parity: all fixtures passed");
     return 0;
 }

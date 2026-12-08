@@ -112,6 +112,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
         <<",\"native_parity_requires_single_sample\":"<<(nativeParity?"true":"false")
         <<",\"native_parity_centroid\":"<<(parityDiagnostic.centroid?"true":"false")
         <<",\"native_parity_dither\":"<<(parityDiagnostic.dither?"true":"false")
+        <<",\"native_parity_structured_loop\":"<<(parityDiagnostic.structuredLoop?"true":"false")
         <<",\"native_parity_failure_line\":"<<parityDiagnostic.line
         <<",\"native_parity_failure_opcode\":";
     quoted(std::cout,parityDiagnostic.opcode.data());

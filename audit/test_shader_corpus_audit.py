@@ -62,5 +62,19 @@ class CorpusTests(unittest.TestCase):
             self.assertEqual(delta["changed"][0]["after"],"unknown")
 
 
+    def test_structured_loop_metadata(self):
+        rows=[]
+        for sha,candidate,loop in (("a",True,True),("b",True,False),("c",False,True)):
+            rows.append({"sha256":sha*64,"stage":"pixel","bytes":32,"archives":["base.fat"],
+                         "classification":{"class":"unknown","native_parity_structural_candidate":candidate,
+                                           "native_parity_structured_loop":loop,"native_parity_attempted":True}})
+        report={"shaders":rows,"activation_allowed":False}
+        summary=audit.compact_summary(report,["a"*64])
+        self.assertEqual(summary["by_stage"]["pixel"]["native_parity_candidates"],2)
+        self.assertEqual(summary["by_stage"]["pixel"]["parity_structured_loop_candidates"],1)
+        self.assertTrue(summary["blocker_matches"][0]["classification"]["native_parity_structured_loop"])
+        self.assertFalse(summary["activation_allowed"])
+
+
 if __name__=="__main__":
     unittest.main()
