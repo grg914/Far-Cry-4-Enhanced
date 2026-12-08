@@ -246,25 +246,11 @@ unsigned CameraCapture::geometryCandidateForShader(ID3D11VertexShader* shader,ch
         if(l.layoutKind!=1||l.slot||l.bytes!=928||(l.fullPresentMask&fields)!=fields)return refuse(GeometryRefusal::layout);
         if(!p.available)return refuse(GeometryRefusal::dependencyAnalysis);
         if((p.cb0Rows&rotRows)!=rotRows)return refuse(GeometryRefusal::missingProjectionRows);
-        // Exact CI434 water candidate: row 3 is camera direction/FOV,
-        // not a projection coefficient. The jitter upload changes only
-        // rows 44/45 and 53; row 3 and all other source fields stay intact.
-        // Require the complete audited row set and digest. Other shaders
-        // with additional dependencies still fail closed. This only
-        // admits a VS candidate, not a new motion-pair or raster policy.
-        constexpr auto waterRows=rotRows|(std::uint64_t(1)<<3)|(std::uint64_t(1)<<8);
-        const bool water=std::string_view(e.digest.data(),64)=="131e8014d9cadc879a8360604a022d6f3ff441398b16f7c5ce7c4120bf49073c"&&
-            p.cb0Rows==waterRows;
-        // Exact grass variants from the private blocking-shader audit:
-        // cb0[39].xyz is the unmodified world-space viewpoint used for
-        // deformation fade. Both finish with the same four projection
-        // dot products. Retain complete parser and digest checks.
-        constexpr auto grassRows=rotRows|(std::uint64_t(1)<<8)|(std::uint64_t(1)<<39);
-        const auto digest=std::string_view(e.digest.data(),64);
-        const bool grass=(digest=="3f49c39d252c2ce56947d3644c59bb2f38905466753c51776deec07ba0902c3a"||
-                          digest=="e843e8366e02bd75610eeacee9ef1f136ba272e52b4aaea71e4ccbe8347c1889")&&
-            p.cb0Rows==grassRows;
-        if((p.cb0Rows&~allowed)&&!water&&!grass)return refuse(GeometryRefusal::additionalRows);
+        // CI434 water and exact grass variants use additional invariant
+        // rows. The shared predicate preserves the original digest and
+        // complete row-set checks; no new raster or motion permission.
+        if((p.cb0Rows&~allowed)&&!exactVertexCameraRows(std::string_view(e.digest.data(),64),p.cb0Rows))
+            return refuse(GeometryRefusal::additionalRows);
         const bool exact=std::string_view(e.digest.data(),64)=="79df77a96ab80b1af5b9df89c96079a8047dea9b46cc7dd6e30848f255396586"&&p.cb0Rows==allowed;
         std::memcpy(sha,e.digest.data(),65);
         constexpr auto patchedRows=(std::uint64_t(15)<<44)|(std::uint64_t(1)<<53);

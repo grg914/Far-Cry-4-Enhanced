@@ -1224,6 +1224,10 @@ struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;float4 
     waterLayout.motionVaryingCandidate=false;
     std::array<char,65> waterDigest{};
     std::memcpy(waterDigest.data(),"131e8014d9cadc879a8360604a022d6f3ff441398b16f7c5ce7c4120bf49073c",65);
+    if(!exactVertexCameraRows(std::string_view(waterDigest.data(),64),waterLayout.positionDependencies.cb0Rows)||
+       exactVertexCameraRows(std::string_view(digest.data(),64),waterLayout.positionDependencies.cb0Rows)||
+       exactVertexCameraRows(std::string_view(waterDigest.data(),64),waterLayout.positionDependencies.cb0Rows|(1ull<<53))||
+       exactVertexCameraRows(std::string_view(waterDigest.data(),64),rotRows))return 750;
     candidateRegistry->registerShader(vs.Get(),waterLayout,waterDigest);
     bool stable=false;
     if(candidateRegistry->geometryCandidateForShader(vs.Get(),candidateSha,&stable,&refusal)!=2||

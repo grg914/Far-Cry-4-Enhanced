@@ -21,7 +21,8 @@ CLASSES = {"unknown", "tessellation_upstream_candidate", "primitive_2d_candidate
            "tessellation_candidate", "invariant_material_candidate",
            "compensated_xy_material_candidate", "hash_dependent_material_candidate",
            "no_color_output_candidate", "hash_dependent_motion_candidate",
-           "compute_not_raster", "camera_projection_candidate", "camera_layout_unproven"}
+           "compute_not_raster", "camera_projection_candidate", "hash_dependent_camera_candidate",
+           "camera_layout_unproven"}
 UNPROVEN = {"unknown", "camera_layout_unproven"}
 HASH_DEPENDENT = {x for x in CLASSES if x.startswith("hash_dependent_")}
 STAGES = {"pixel":0, "vertex":1, "geometry":2, "hull":3, "domain":4, "compute":5}
@@ -216,7 +217,7 @@ def compact_summary(report,targets=()):
             if c.get("native_parity_structural_candidate") is not True:
                 group["parity_failure_opcodes"][c.get("native_parity_failure_opcode") or "unavailable"]+=1
         if row["sha256"] in selected:
-            fields=("class","reflection","major","minor","camera_layout","generic_camera_rows",
+            fields=("class","reflection","major","minor","camera_layout","generic_camera_rows","hash_dependent_camera_rows",
                     "dependency_failure","position_rows","other_rows","tessellation_reflection",
                     "material_generic","material_with_digest","material_refusal","material_refusal_with_digest",
                     "native_parity_structural_candidate","native_parity_attempted","native_parity_failure_line","native_parity_failure_opcode",

@@ -62,6 +62,30 @@ class CorpusTests(unittest.TestCase):
             self.assertEqual(delta["changed"][0]["after"],"unknown")
 
 
+    def test_exact_camera_candidate_is_counted_separately(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            fat=root/"base.fat"
+            fat.touch()
+            row={"sha256":"a"*64,"stage":"vertex","size":32}
+            meta={"class":"hash_dependent_camera_candidate","reflection":True,
+                  "generic_camera_rows":False,"hash_dependent_camera_rows":True}
+            class Analyzer:
+                def classify(self,row,raw):
+                    return meta
+            with patch.object(audit,"archive_resources",return_value=[("key",b"")]),patch.object(audit,"shaders",return_value=[(row,b"")]):
+                report=audit.scan(root,Analyzer())
+            self.assertIn(meta["class"],audit.CLASSES)
+            self.assertEqual(report["hash_dependent"],1)
+            self.assertEqual(report["unknown_or_unproven"],0)
+            self.assertEqual(report["candidate_classified_pct"],100)
+            self.assertFalse(report["raster_admission_verified"])
+            self.assertFalse(report["activation_allowed"])
+            summary=audit.compact_summary(report,[row["sha256"]])
+            self.assertEqual(summary["by_stage"]["vertex"]["classes"][meta["class"]],1)
+            self.assertTrue(summary["blocker_matches"][0]["classification"]["hash_dependent_camera_rows"])
+            self.assertFalse(summary["blocker_matches"][0]["classification"]["generic_camera_rows"])
+
     def test_structured_loop_metadata(self):
         rows=[]
         for sha,candidate,loop in (("a",True,True),("b",True,False),("c",False,True)):

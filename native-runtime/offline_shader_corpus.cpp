@@ -160,13 +160,19 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
     constexpr auto rot=std::uint64_t(15)<<44;
     constexpr auto allowed=rot|(std::uint64_t(1)<<6)|(std::uint64_t(1)<<8);
     constexpr unsigned fields=(1u<<0)|(1u<<1)|(1u<<8)|(1u<<9)|(1u<<11);
-    const bool genericCamera=camera&&layout.layoutKind==1&&!layout.slot&&layout.bytes==928&&
-        (layout.fullPresentMask&fields)==fields&&dep.available&&(dep.cb0Rows&rot)==rot&&!(dep.cb0Rows&~allowed);
+    const bool cameraRows=camera&&layout.layoutKind==1&&!layout.slot&&layout.bytes==928&&
+        (layout.fullPresentMask&fields)==fields&&dep.available&&(dep.cb0Rows&rot)==rot;
+    const bool genericCamera=cameraRows&&!(dep.cb0Rows&~allowed);
+    // The additional-row exceptions apply to VS only, never GS/DS.
+    const bool exactCamera=cameraRows&&!genericCamera&&stage==D3D11_SHVER_VERTEX_SHADER&&
+        exactVertexCameraRows(digest,dep.cb0Rows);
     if(genericCamera)cls="camera_projection_candidate";
+    else if(exactCamera)cls="hash_dependent_camera_candidate";
     else if(camera&&std::string_view(cls)=="unknown")cls="camera_layout_unproven";
     std::cout<<"{\"class\":\""<<cls<<"\",\"reflection\":true,\"stage\":"<<unsigned(stage)
         <<",\"major\":"<<D3D11_SHVER_GET_MAJOR(d.Version)<<",\"minor\":"<<D3D11_SHVER_GET_MINOR(d.Version)
         <<",\"camera_layout\":"<<(camera?"true":"false")<<",\"generic_camera_rows\":"<<(genericCamera?"true":"false")
+        <<",\"hash_dependent_camera_rows\":"<<(exactCamera?"true":"false")
         <<",\"dependency_failure\":"<<unsigned(dep.failure)<<",\"position_rows\":"<<dep.cb0Rows<<",\"other_rows\":"<<dep.otherOutputRows
         <<",\"tessellation_reflection\":"<<(tess?"true":"false")<<",\"material_generic\":"<<(material?"true":"false")
         <<",\"native_parity_structural_candidate\":"<<(nativeParity?"true":"false")

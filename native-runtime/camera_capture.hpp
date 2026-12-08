@@ -10,6 +10,7 @@
 #include <mutex>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <atomic>
 #include "../third_party/fc5-dlss/upload_snapshot.h"
 namespace fc4native {
@@ -20,6 +21,16 @@ struct CameraLayout {
     bool fullLayout{},motionVaryingCandidate{};
     PositionDependencies positionDependencies{};
 };
+// Exact additional-row exceptions shared by the VS registry and offline
+// inventory. This is not a generic projection or runtime draw proof.
+inline bool exactVertexCameraRows(std::string_view digest,std::uint64_t rows) noexcept {
+    constexpr auto rot=std::uint64_t(15)<<44;
+    constexpr auto water=rot|(std::uint64_t(1)<<3)|(std::uint64_t(1)<<8);
+    constexpr auto grass=rot|(std::uint64_t(1)<<8)|(std::uint64_t(1)<<39);
+    return (rows==water&&digest=="131e8014d9cadc879a8360604a022d6f3ff441398b16f7c5ce7c4120bf49073c")||
+        (rows==grass&&(digest=="3f49c39d252c2ce56947d3644c59bb2f38905466753c51776deec07ba0902c3a"||
+                       digest=="e843e8366e02bd75610eeacee9ef1f136ba272e52b4aaea71e4ccbe8347c1889"));
+}
 bool reflectCameraProjection(const void*,SIZE_T,CameraLayout&,ShaderReflectionScope* shared=nullptr) noexcept;
 // Strict GS candidate only. No runtime binding/VS-GS pairing proof,
 // no motion varying attestation and no permission to modify a draw.
