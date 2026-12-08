@@ -1,3 +1,4 @@
+#include <string_view>
 #include "dunia_conversion.hpp"
 #include "../native-runtime/fc4_camera_fields.hpp"
 #include <cassert>
@@ -381,12 +382,22 @@ int main(){
     assert(!splitWitness.matchesPublicationCamera(1,depthCamera,64,36));
     assert(splitWitness.compatibleDraw(1,depthCamera,64,36,false));
     assert(!splitWitness.compatibleDraw(1,depthCamera,64,36,true));
+    assert(std::string_view(splitWitness.drawRefusal(1,depthCamera,64,36,true))=="frame_camera_prior_origin");
+    assert(!splitWitness.drawRefusal(1,depthCamera,64,36,false));
+    const std::array<unsigned,7> fields{32,104,120,140,176,208,212};
+    const std::array<std::string_view,7> reasons{"frame_camera_origin","frame_camera_view","frame_camera_projection",
+        "frame_camera_view","frame_camera_current_vp","frame_camera_viewport","frame_camera_viewport"};
+    for(unsigned n=0;n<fields.size();++n){
+        auto changed=depthCamera;changed[fields[n]]+=1.f;
+        assert(std::string_view(splitWitness.drawRefusal(1,changed,64,36,false))==reasons[n]);
+    }
     for(unsigned field:{32u,104u,120u,140u,176u,208u,212u}){
         auto changed=depthCamera;changed[field]+=1.f;
         assert(!splitWitness.compatibleDraw(1,changed,64,36,false));
     }
     auto malformedPrevious=depthCamera;malformedPrevious[204]=std::numeric_limits<float>::quiet_NaN();
     assert(!splitWitness.compatibleDraw(1,malformedPrevious,64,36,false));
+    assert(std::string_view(splitWitness.drawRefusal(1,malformedPrevious,64,36,false))=="frame_camera_decode");
     splitWitness.recordDraw(2,depthCamera,false);
     assert(!splitWitness.matchesPublicationCamera(2,depthCamera,64,36));
     assert(!splitWitness.compatibleDraw(1,original,64,36,true));

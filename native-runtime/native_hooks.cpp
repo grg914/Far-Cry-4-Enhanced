@@ -1900,11 +1900,12 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     // identities equivalent using their complete fresh CPU snapshots.
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
     bool material=false;
+    unsigned materialReason=0;
     if(equivalentAllowed&&!depthOnly){
         // Preserve the original short-circuit admission order. This
         // telemetry describes failed material candidacy, NOT uncovered
         // draws: an archived motion pair can still succeed afterwards.
-        unsigned reason=0;
+        auto& reason=materialReason;
         if(!viewportZero)reason=1;
         else if(!materialPixel||!psSha[0])reason=2;
         else if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,vb.Get(),materialCompensatedXY,true))reason=3;
@@ -1994,7 +1995,19 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             trialHit(TS::preflight_rejected);
             // S_FALSE from the built-in validate-only callback did not
             // submit or mutate native bindings. Hard errors stay hard.
-            if(hr==S_FALSE)return miss();
+            if(hr==S_FALSE){
+                // Correlate the actual rejected class-2 pair with its own
+                // creation-time reflection and mutable material refusal.
+                // Earlier successful motion passes can consume the
+                // generic material trace slots, so reserve a separate ID.
+                if(vertexClass==2&&!depthOnly&&!material&&psSha[0]&&!psSha[64]&&!vertexSha[64]){
+                    char detail[192]{};
+                    std::snprintf(detail,sizeof(detail),"blocked_c2_m%u_mr%u_vs_%.64s_ps_%.64s",
+                        materialReason,static_cast<unsigned>(materialRefusal),vertexSha,psSha.data());
+                    privateMaterialTrace.event(L".ngx-material.log",20,detail,S_FALSE);
+                }
+                return miss();
+            }
             geometryFrame.uncovered(depth.Get());
         }
         return false; // hook submits original native draw exactly once

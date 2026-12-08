@@ -174,9 +174,10 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     const bool temporalConsumer=!allowEquivalentPixelSource||(!depthOnlyVerified&&!materialPixel&&!readOnlyMotionColor);
     if(frameInterval){
         std::memcpy(original.data(),words.data(),sizeof(original));
-        if(!witness_.compatibleDraw(frameInterval,original,w,h,temporalConsumer)||
-           (!allowEquivalentPixelSource&&!witness_.compatibleRasterCamera(frameInterval,original,w,h)))
-            return reject("frame_camera_witness");
+        if(const auto* reason=witness_.drawRefusal(frameInterval,original,w,h,temporalConsumer))
+            return reject(reason);
+        if(!allowEquivalentPixelSource&&!witness_.compatibleRasterCamera(frameInterval,original,w,h))
+            return reject("frame_camera_strict");
     }
     ComPtr<ID3D11Buffer> equivalentPixel;
     std::array<float,240> pixelWords{};UINT64 pixelEpoch{};

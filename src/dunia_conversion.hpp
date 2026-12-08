@@ -111,8 +111,11 @@ class DuniaProjectionWitness {
     bool matchesTemporal(uint64_t,const std::array<float,232>&,
         uint32_t width,uint32_t height) const noexcept;
 public:
-    // Only independently classified depth/material draws may omit the
-    // previous-camera join. The current raster must agree for ALL draws.
+    // Only independently classified depth/material/read-only color
+    // draws may omit the previous-camera join. Current raster is common.
+    // Static diagnostic reason, nullptr on acceptance. No raw camera data.
+    const char* drawRefusal(uint64_t,const std::array<float,232>&,
+        uint32_t width,uint32_t height,bool temporalConsumer) const noexcept;
     bool compatibleDraw(uint64_t,const std::array<float,232>&,
         uint32_t width,uint32_t height,bool temporalConsumer) const noexcept;
     void recordDraw(uint64_t,const std::array<float,232>&,bool temporalConsumer) noexcept;

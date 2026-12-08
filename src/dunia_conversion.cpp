@@ -391,11 +391,36 @@ bool DuniaProjectionWitness::matchesTemporal(uint64_t i,const std::array<float,2
     reference.record(i,temporal_);
     return reference.matchesRasterCamera(i,a,w,h);
 }
+const char* DuniaProjectionWitness::drawRefusal(uint64_t i,const std::array<float,232>& a,
+    uint32_t w,uint32_t h,bool temporalConsumer) const noexcept {
+    if(!i||i<interval_||i<temporalInterval_)return "frame_camera_interval";
+    auto differs=[&](const std::array<float,232>& reference,unsigned first,unsigned end) noexcept {
+        for(unsigned k=first;k<end;++k)
+            if(!scalar(a[k])||a[k]!=reference[k])return true;
+        return false;
+    };
+    if(i==interval_&&!matchesCurrentRaster(i,a,w,h)){
+        if(!w||!h||a[208]!=float(w)||a[209]!=float(h)||differs(original_,208,214))
+            return "frame_camera_viewport";
+        if(differs(original_,32,35))return "frame_camera_origin";
+        if(differs(original_,104,120)||differs(original_,140,156))return "frame_camera_view";
+        if(differs(original_,120,136))return "frame_camera_projection";
+        if(differs(original_,176,192))return "frame_camera_current_vp";
+        // Remaining mismatch is an independently decoded redundant
+        // inverse or a malformed previous camera, not permission to
+        // relax numeric validation.
+        return "frame_camera_decode";
+    }
+    if(temporalConsumer&&i==temporalInterval_&&!matchesTemporal(i,a,w,h)){
+        if(differs(temporal_,36,39))return "frame_camera_prior_origin";
+        if(differs(temporal_,192,208))return "frame_camera_prior_vp";
+        return "frame_camera_temporal";
+    }
+    return nullptr;
+}
 bool DuniaProjectionWitness::compatibleDraw(uint64_t i,const std::array<float,232>& a,
     uint32_t w,uint32_t h,bool temporalConsumer) const noexcept {
-    if(!i||i<interval_||i<temporalInterval_)return false;
-    if(i==interval_&&!matchesCurrentRaster(i,a,w,h))return false;
-    return !temporalConsumer||i>temporalInterval_||matchesTemporal(i,a,w,h);
+    return !drawRefusal(i,a,w,h,temporalConsumer);
 }
 void DuniaProjectionWitness::recordDraw(uint64_t i,const std::array<float,232>& a,bool temporalConsumer) noexcept {
     if(!i||i<interval_||i<temporalInterval_)return;
