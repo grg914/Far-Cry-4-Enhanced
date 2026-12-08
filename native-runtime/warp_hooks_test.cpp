@@ -1,6 +1,7 @@
 #include "native_hooks.hpp"
 #include "native_draw_submission.hpp"
 #include "native_geometry_frame.hpp"
+#include "native_active_queries.hpp"
 #include "scoped_viewport_jitter.hpp"
 #include "single_viewport.hpp"
 #include "pass_trace.hpp"
@@ -102,6 +103,39 @@ int main(){
     if(!frame.seal(viewportCombined,7,depth.Get())||!frame.canViewportLate(view.Get())||frame.canViewportLate(otherView.Get())||frame.canProjectionLate(view.Get()))return 98;
     frame.closeViewport();if(!frame.ready()||frame.canViewportLate(view.Get())||!frame.viewportClosed())return 99;
     frame.reset();if(frame.viewportClosed())return 100;
+    // A real active query on selected raster must poison the whole
+    // interval, not just the draw during which Begin/End overlaps.
+    {
+        D3D11_QUERY_DESC desc{D3D11_QUERY_OCCLUSION,0};
+        ComPtr<ID3D11Query> query;
+        if(FAILED(device->CreateQuery(&desc,query.GetAddressOf())))return 990;
+        fc4native::NativeActiveQueries queries;
+        for(const auto* route:{&combined,&viewportCombined}){
+            // Before any accepted draw, no callback/coverage is admitted.
+            frame.reset();
+            queries.begin(query.Get());ctx->Begin(query.Get());
+            if(frame.requireRasterBoundary(queries.clear())||!frame.rejected())return 991;
+            ctx->End(query.Get());queries.end(query.Get());
+            if(!queries.clear()||frame.requireRasterBoundary(queries.clear())||
+               frame.begin(*route,7,128,72)||frame.canAttempt(view.Get()))return 992;
+            // A failure after earlier submissions cannot undo those draws,
+            // but must invalidate an already sealed temporal interval.
+            frame.reset();
+            if(!frame.requireRasterBoundary(queries.clear())||!frame.begin(*route,7,128,72)||!frame.admit(view.Get()))return 993;
+            frame.submitted(true,true);frame.submitted(true,true);
+            if(!frame.seal(*route,7,depth.Get())||!frame.coverageReady())return 994;
+            queries.begin(query.Get());ctx->Begin(query.Get());
+            if(frame.requireRasterBoundary(queries.clear())||frame.coverageReady())return 995;
+            ctx->End(query.Get());queries.end(query.Get());
+            if(frame.requireRasterBoundary(queries.clear())||frame.canViewportLate(view.Get())||
+               frame.canProjectionLate(view.Get())||frame.ready())return 996;
+            fc4native::NativeGeometryWarmup warm;
+            for(unsigned i=0;i<warm.required;++i)warm.present(true,false);
+            warm.present(frame.coverageReady(),true);
+            if(warm.armed()||warm.streak())return 997;
+            frame.reset();if(!frame.requireRasterBoundary(queries.clear()))return 998;
+        }
+    }
     fc4native::NativeGeometryWarmup automatic;
     automatic.presentViewport(true,false,false);if(automatic.armed())return 102;
     automatic.presentViewport(false,true,false);if(automatic.armed())return 103;

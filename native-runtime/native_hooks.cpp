@@ -1684,6 +1684,13 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     if(nativePreflight&&!geometryFrame.ready()&&elements&&instances)observeSharedCamera(c,true);
     auto pass=fc4native::viewportPassState(c,depth,geometryWidth,geometryHeight,pixelColorSlots);
     if(pass.role==fc4native::ViewportPassRole::nativeOverlay){trialHit(TS::non_camera_exempt);return false;}
+    // A query may end before compose. Do not shift subsequent selected
+    // scene draws after forwarding an unsafe one, or count this interval
+    // as a successful native preflight. Native overlays stay exempt.
+    if(publicationActivationSink&&nativeUploadEnabled&&
+       !geometryFrame.requireRasterBoundary(nativeQueries.clear())){
+        liveDlaaRoute.validatePendingGeometry(false);return false;
+    }
     if(pass.role!=fc4native::ViewportPassRole::scene){
         trialHit(TS::binding_rejected);trialHit(TS::bind_viewport);
         // On an unarmed private interval no draw has been shifted. Continue
@@ -1811,6 +1818,12 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(combinedGeometry&&publicationActivationSink&&nativeUploadEnabled&&
        fc4native::projectionNativeNonwriter(c,depth.Get(),geometryWidth,geometryHeight,pixelColorSlots)){
         trialHit(TS::non_camera_exempt);return false;
+    }
+    // Same rule for projection preflight and actual shifted raster. Keep
+    // coverage-only census inspecting native shaders without injection.
+    if(combinedGeometry&&publicationActivationSink&&nativeUploadEnabled&&!privateCoverageOnly&&
+       !geometryFrame.requireRasterBoundary(nativeQueries.clear())){
+        liveDlaaRoute.validatePendingGeometry(false);return false;
     }
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     char vertexSha[65]{};

@@ -394,6 +394,19 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(hooks.count('nativeQueries.reset()'),1)
         self.assertIn('53,27,28};',hooks)
 
+    def test_query_raster_refusal_is_sticky_before_callbacks(self):
+        root = Path(__file__).resolve().parents[1]
+        hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        viewport = hooks.split('bool nativeViewportDraw(',1)[1].split('bool nativeGeometryDraw(',1)[0]
+        projection = hooks.split('bool nativeGeometryDraw(',1)[1].split('void STDMETHODCALLTYPE hookDraw(',1)[0]
+        check = 'geometryFrame.requireRasterBoundary(nativeQueries.clear())'
+        self.assertLess(viewport.index('ViewportPassRole::nativeOverlay'),viewport.index(check))
+        self.assertLess(viewport.index(check),viewport.index('geometryCallbacks.apply('))
+        self.assertLess(projection.index('projectionNativeNonwriter('),projection.index(check))
+        self.assertLess(projection.index(check),projection.index('geometryCallbacks.apply('))
+        for body in (viewport,projection):
+            self.assertIn('liveDlaaRoute.validatePendingGeometry(false);return false;',body)
+
     def test_pending_geometry_refusal_precedes_temporal_work(self):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')

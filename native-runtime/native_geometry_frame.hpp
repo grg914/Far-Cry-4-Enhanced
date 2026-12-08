@@ -1233,6 +1233,13 @@ class NativeGeometryFrame {
 public:
     void reset(bool observationOnly=false) noexcept {depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=interval_=0;width_=height_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=observationMiss_=false;observationOnly_=observationOnly;jitter_[0]=jitter_[1]=0;}
     void reject() noexcept {rejected_=true;}
+    // A selected scene raster boundary must remain admissible for the
+    // entire interval. A later safe observation cannot undo a refusal
+    // or repair a native draw that has already been forwarded.
+    bool requireRasterBoundary(bool safe) noexcept {
+        if(!safe)reject();
+        return !rejected_;
+    }
     bool begin(const FC4NativeCombinedGeometry& c,UINT64 interval,UINT w,UINT h) noexcept {
         if(rejected_||sealed_)return false;
         if(observationOnly_&&(c.viewportTrial||c.unjitteredEvaluationOnly||c.privateSrComposition)){reject();return false;}
