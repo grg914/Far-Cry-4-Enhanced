@@ -1,6 +1,7 @@
 #pragma once
 #include "native_hooks.hpp"
 #include "sampled_view.hpp"
+#include "shader_reflection_scope.hpp"
 #include <array>
 #include <cstring>
 #include <mutex>
@@ -60,10 +61,10 @@ inline ViewportIndexOutput reflectViewportIndexOutput(const void* bytes,SIZE_T s
 // depth, coverage or UAV side effects. Reject consumed system inputs
 // (screen-space dithering, sample masks, front face, etc.), unknown reflection and dynamic
 // interfaces. Read-only textures/samplers/CBs retain original bindings.
-inline bool reflectCoverageOnlyPixel(const void* bytes,SIZE_T size) noexcept {
-    if(!bytes||size<32||size>1024*1024)return false;
-    Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;
-    if(FAILED(D3DReflect(bytes,size,IID_PPV_ARGS(ref.GetAddressOf()))))return false;
+inline bool reflectCoverageOnlyPixel(const void* bytes,SIZE_T size,ShaderReflectionScope* shared=nullptr) noexcept {
+    ShaderReflectionScope local(bytes,size);
+    auto* ref=shaderReflection(bytes,size,1024*1024,shared,local);
+    if(!ref)return false;
     D3D11_SHADER_DESC d{};
     if(FAILED(ref->GetDesc(&d))||D3D11_SHVER_GET_TYPE(d.Version)!=D3D11_SHVER_PIXEL_SHADER||
        d.OutputParameters||d.InputParameters>32||d.BoundResources>128||ref->GetNumInterfaceSlots()||ref->IsSampleFrequencyShader())return false;
@@ -273,13 +274,14 @@ public:
     unsigned layoutCount()const noexcept{return layoutCount_;}
     const Layout& layout(unsigned i)const noexcept{return layouts_[i];}
     // Call with the registry mutex held at shader creation; no bytecode retained.
-    void reflect(const void* bytes,SIZE_T size,const std::array<char,65>& sha,bool compute) noexcept {
+    void reflect(const void* bytes,SIZE_T size,const std::array<char,65>& sha,bool compute,ShaderReflectionScope* shared=nullptr) noexcept {
         if(!selected(std::string_view(sha.data(),64),compute)||!bytes||size<32||size>16*1024*1024)return;
         for(unsigned i=0;i<layoutCount_;++i)if(layouts_[i].sha==sha)return;
         if(layoutCount_>=layouts_.size())return;
         auto& row=layouts_[layoutCount_++];row.sha=sha;row.compute=compute;
-        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;
-        if(FAILED(D3DReflect(bytes,size,__uuidof(ID3D11ShaderReflection),reinterpret_cast<void**>(ref.GetAddressOf()))))return;
+        ShaderReflectionScope local(bytes,size);
+        auto* ref=shaderReflection(bytes,size,16*1024*1024,shared,local);
+        if(!ref)return;
         D3D11_SHADER_DESC desc{};if(FAILED(ref->GetDesc(&desc)))return;
         const auto stage=D3D11_SHVER_GET_TYPE(desc.Version);
         if(stage!=(compute?D3D11_SHVER_COMPUTE_SHADER:D3D11_SHVER_PIXEL_SHADER))return;

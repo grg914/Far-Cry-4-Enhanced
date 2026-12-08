@@ -1,4 +1,5 @@
 #pragma once
+#include "shader_reflection_scope.hpp"
 #include <d3d11_1.h>
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
@@ -645,10 +646,14 @@ public:
         TessellationStageSignature d{};StageSignature p{};
         return domains_.get(ds,d)&&pixels_.get(ps,p)&&stageLinkCompatible(d.domainOutput,p);
     }
-    bool addPixel(ID3D11PixelShader* shader,const void* bytes,SIZE_T size) noexcept {
-        Microsoft::WRL::ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};StageSignature s{};
-        return shader&&reflect(bytes,size,D3D11_SHVER_PIXEL_SHADER,ref,d)&&
-            !ref->IsSampleFrequencyShader()&&readStageSignature(ref.Get(),d.InputParameters,false,true,s,false,false,true)&&pixels_.add(shader,s);
+    bool addPixel(ID3D11PixelShader* shader,const void* bytes,SIZE_T size,ShaderReflectionScope* shared=nullptr) noexcept {
+        if(!shader)return false;
+        ShaderReflectionScope local(bytes,size);
+        auto* ref=shaderReflection(bytes,size,1024*1024,shared,local);
+        D3D11_SHADER_DESC d{};StageSignature s{};
+        return ref&&SUCCEEDED(ref->GetDesc(&d))&&D3D11_SHVER_GET_TYPE(d.Version)==D3D11_SHVER_PIXEL_SHADER&&
+            !ref->GetNumInterfaceSlots()&&!ref->IsSampleFrequencyShader()&&
+            readStageSignature(ref,d.InputParameters,false,true,s,false,false,true)&&pixels_.add(shader,s);
     }
     bool matches(ID3D11DeviceContext* c) noexcept {
         if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;

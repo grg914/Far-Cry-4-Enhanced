@@ -146,3 +146,13 @@ Baseline `082b2e0bc134ba11dddeef3f3cab635dc45c947e`; CI671 completed 5/5, CI670 
 | A19 | Optimization | native_hooks.cpp:593,806,861 performed linear scans of up to 1024 retained compute entries, under mutex. Keep dense rows/report indices and add a bounded 2048-slot uint16_t index; hash only selects a bucket, equality always checks the retained shader pointer. No extra retained identity, heap allocation or GPU operation. Reset alongside rows before reuse. |
 
 Static tradeoff: 4096 bytes fixed CPU storage, at most 50% occupancy, bounded probing; worst-case clustered probes still linear. Portable capacity/collision/duplicate/null/miss/reset fixture and synthetic comparison count; WARP checks alternate or deduplicated shader creation, null dispatch and stable report indices. No runtime reflection cache change, no measured performance benefit or VRAM savings, no private SDK/game execution. Public CI pending. No activation; partial raster and query boundary proof remain open.
+
+## Pass 12 — creation-local DXBC reflection reuse
+
+Baseline `245d5c480936cd655bdeaae73cadea0cf391bba9`; CI672 completed 5/5. A19 index tests pass public CI.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A20 | Optimization | PS creation classified the same bytecode through independent D3DReflect calls for temporal, depth/prepass, geometry linkage, color slots, material, coverage and selected trace layout. CS creation reflected for candidate and trace. Share a lazy synchronous creation-local object, retaining the original per-consumer size cap and exact pointer/size binding. No persistent cache or new admission rule. Failed reflection is cached only for that call and stays conservative. |
+
+Static cost: up to seven PS calls (temporal reflection, depth/prepass, geometry linkage, color slots, material, coverage, trace) and two CS calls become at most one in these hook paths. Material disassembly and descriptor queries remain. No GPU command, new retained identity, persistent allocation or extra per-draw work. WARP equivalence and wrong-input tests plus existing integration fixtures; Windows validation pending. No measured startup or FPS gain, private SDK/game validation or activation. Vertex/GS/DS reflection, A04/A15, security and packaging remain open.

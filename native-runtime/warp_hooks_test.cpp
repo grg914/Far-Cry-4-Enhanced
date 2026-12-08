@@ -875,6 +875,23 @@ int main(){
     if(FAILED(D3DCompile(colorOnlyShader,sizeof(colorOnlyShader)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,colorOnlyCode.GetAddressOf(),nullptr))||
        FAILED(device->CreatePixelShader(colorOnlyCode->GetBufferPointer(),colorOnlyCode->GetBufferSize(),nullptr,colorOnlyPS.GetAddressOf())))return 134;
     const auto colorOnlyMask=fc4native::reflectPixelColorSlots(colorOnlyCode->GetBufferPointer(),colorOnlyCode->GetBufferSize());
+    {
+        const auto* bytes=colorOnlyCode->GetBufferPointer();const auto size=colorOnlyCode->GetBufferSize();
+        fc4native::ShaderReflectionScope scope(bytes,size);
+        if(scope.get(bytes,size,31)||scope.get(nullptr,size,16*1024*1024))return 710;
+        auto* reflected=scope.get(bytes,size,16*1024*1024);
+        if(!reflected||scope.get(bytes,size,16*1024*1024)!=reflected||
+           scope.get(bytes,size-1,16*1024*1024)||scope.get(bytes,size,size-1))return 711;
+        if(fc4native::reflectPixelColorSlots(bytes,size,&scope)!=colorOnlyMask||
+           fc4native::reflectCoverageOnlyPixel(bytes,size,&scope)!=fc4native::reflectCoverageOnlyPixel(bytes,size))return 712;
+        bool cameraA=false,cameraB=false,xyA=false,xyB=false;
+        fc4native::MaterialReflectionRefusal a{},b{};
+        const bool ordinary=fc4native::reflectProjectionMaterialPixel(bytes,size,&cameraA,&xyA,&a);
+        const bool shared=fc4native::reflectProjectionMaterialPixel(bytes,size,&cameraB,&xyB,&b,{},&scope);
+        if(ordinary!=shared||cameraA!=cameraB||xyA!=xyB||a!=b)return 713;
+        if(fc4native::reflectPixelColorSlots(viewportCode->GetBufferPointer(),viewportCode->GetBufferSize(),&scope)!=
+           fc4native::unknownPixelColorSlots)return 714;
+    }
     if(colorOnlyMask!=1u)return 135;
     static ID3D11PixelShader* exactColorOnly=nullptr;
     exactColorOnly=colorOnlyPS.Get();

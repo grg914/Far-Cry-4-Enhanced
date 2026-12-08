@@ -457,7 +457,7 @@ bool shaDigest(const void* bytes,SIZE_T size,std::array<char,65>& digest) noexce
     for(size_t i=0;i<hash.size();++i){digest[i*2]=digits[hash[i]>>4];digest[i*2+1]=digits[hash[i]&15];}
     return true;
 }
-bool identify(const void* bytes,SIZE_T size,Entry& entry) noexcept {
+bool identify(const void* bytes,SIZE_T size,Entry& entry,fc4native::ShaderReflectionScope& reflection) noexcept {
     if(!shaDigest(bytes,size,entry.digest))return false;
     if(auto slots=fc4::findTemporalShader(std::string_view(entry.digest.data(),64))){
         entry.slots=*slots;entry.kind=FC4MatchSignature;return true;
@@ -465,7 +465,7 @@ bool identify(const void* bytes,SIZE_T size,Entry& entry) noexcept {
     if(auto slots=fc4::findPartialTemporalShader(std::string_view(entry.digest.data(),64))){
         entry.slots=*slots;entry.kind=FC4MatchSignature;return true;
     }
-    if(reflectTemporalCandidate(bytes,size,entry.slots)){entry.kind=FC4MatchReflection;return true;}
+    if(reflectTemporalCandidate(bytes,size,entry.slots,&reflection)){entry.kind=FC4MatchReflection;return true;}
     return false;
 }
 HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11VertexShader** out) noexcept {
@@ -533,9 +533,10 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
     if (!overlayInternal && active.load() && d==device.Get() && SUCCEEDED(hr) && out && *out) {
         ++created;
         Entry candidate;
-        const bool matched=identify(bytes,size,candidate);
+        fc4native::ShaderReflectionScope reflection(bytes,size);
+        const bool matched=identify(bytes,size,candidate,reflection);
         if(matched){
-            candidate.sampledDepthSlot=reflectDepthCandidate(bytes,size);
+            candidate.sampledDepthSlot=reflectDepthCandidate(bytes,size,&reflection);
             const auto& x=candidate.slots;
             for(int slot:{x.motion,x.motionHistory,x.color,x.colorHistory,x.accumulation})
                 if(slot>=0&&slot==candidate.sampledDepthSlot)candidate.sampledDepthSlot=-2;
@@ -546,21 +547,21 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         // discovery accepts only the exact audited single-sample digest.
         const bool prepass=!matched&&candidate.digest[0]&&
             (!discoverRender.load()||std::string_view(candidate.digest.data(),64)==auditedPrepass)&&
-            reflectPixelPrepass(bytes,size,preDepth,preMotion);
-        if(nativeUploadEnabled&&!l&&candidate.digest[0])geometryStageLinks.addPixel(*out,bytes,size);
+            reflectPixelPrepass(bytes,size,preDepth,preMotion,&reflection);
+        if(nativeUploadEnabled&&!l&&candidate.digest[0])geometryStageLinks.addPixel(*out,bytes,size,&reflection);
         const unsigned colorSlots=nativeUploadEnabled&&!l&&candidate.digest[0]?
-            fc4native::reflectPixelColorSlots(bytes,size):fc4native::unknownPixelColorSlots;
+            fc4native::reflectPixelColorSlots(bytes,size,&reflection):fc4native::unknownPixelColorSlots;
         bool materialCameraB0=false,materialCompensatedXY=false;
         auto materialRefusal=fc4native::MaterialReflectionRefusal::unavailable;
-        const bool projectionMaterial=nativeUploadEnabled&&!l&&candidate.digest[0]&&fc4native::reflectProjectionMaterialPixel(bytes,size,&materialCameraB0,&materialCompensatedXY,&materialRefusal,std::string_view(candidate.digest.data(),64));
+        const bool projectionMaterial=nativeUploadEnabled&&!l&&candidate.digest[0]&&fc4native::reflectProjectionMaterialPixel(bytes,size,&materialCameraB0,&materialCompensatedXY,&materialRefusal,std::string_view(candidate.digest.data(),64),&reflection);
         std::lock_guard<std::mutex> lock(mutex);
         if(prepass)for(auto& e:pixelPrepasses){
             if(e.shader.Get()==*out)break;
             if(!e.shader){e.shader=*out;e.digest=candidate.digest;e.depth=preDepth;e.motion=preMotion;break;}
         }
         if(candidate.digest[0]){
-            passTrace.reflect(bytes,size,candidate.digest,false);
-            registerPixelIdentity(*out,candidate.digest,nativeUploadEnabled&&!l&&fc4native::reflectCoverageOnlyPixel(bytes,size),colorSlots,projectionMaterial,materialCameraB0,materialCompensatedXY,materialRefusal);
+            passTrace.reflect(bytes,size,candidate.digest,false,&reflection);
+            registerPixelIdentity(*out,candidate.digest,nativeUploadEnabled&&!l&&fc4native::reflectCoverageOnlyPixel(bytes,size,&reflection),colorSlots,projectionMaterial,materialCameraB0,materialCompensatedXY,materialRefusal);
             incrementCounter(hashed);
             if(inventoryCount<inventory.size())inventory[inventoryCount++]={candidate.digest,candidate.kind,static_cast<UINT>(size)};
             else ++inventoryDropped;
@@ -593,12 +594,13 @@ HRESULT STDMETHODCALLTYPE hookCreateComputeShader(ID3D11Device* d,const void* by
     const auto hr=origCompute(d,bytes,size,l,out);
     if(!active.load()||d!=device.Get()||FAILED(hr)||!out||!*out)return hr;
     ComputeEntry row{};
+    fc4native::ShaderReflectionScope reflection(bytes,size);
     const bool hashed=shaDigest(bytes,size,row.digest);
-    if(hashed){row.bytes=static_cast<UINT>(size);reflectComputeCandidate(bytes,size,row.depthSlot,row.uavSlot,row.threads);}
+    if(hashed){row.bytes=static_cast<UINT>(size);reflectComputeCandidate(bytes,size,row.depthSlot,row.uavSlot,row.threads,&reflection);}
     std::lock_guard<std::mutex> lock(mutex);
     ++computeCreated;
     if(!hashed){++computeHashFailed;return hr;}
-    passTrace.reflect(bytes,size,row.digest,true);
+    passTrace.reflect(bytes,size,row.digest,true,&reflection);
     if(computeRow(*out)!=computeEntries.size())return hr;
     if(computeCount>=computeEntries.size()){++computeDropped;return hr;}
     row.shader=*out;computeEntries[computeCount]=std::move(row);

@@ -1,5 +1,6 @@
 #pragma once
 #include "native_hooks.hpp"
+#include "shader_reflection_scope.hpp"
 #include "full_scissor.hpp"
 #include "fc4_camera_fields.hpp"
 #include "material_screen_dependencies.hpp"
@@ -322,12 +323,10 @@ inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* ex
 // cannot modify its RTV. Do not infer anything about individual missing
 // components of a declared register. Unknown reflection stays conservative.
 inline constexpr unsigned unknownPixelColorSlots=0xffu;
-inline unsigned reflectPixelColorSlots(const void* bytes,SIZE_T size) noexcept {
-    using Microsoft::WRL::ComPtr;
-    if(!bytes||size<32||size>16*1024*1024)return unknownPixelColorSlots;
-    ComPtr<ID3D11ShaderReflection> reflection;
-    if(FAILED(D3DReflect(bytes,size,__uuidof(ID3D11ShaderReflection),
-        reinterpret_cast<void**>(reflection.GetAddressOf())))||!reflection)return unknownPixelColorSlots;
+inline unsigned reflectPixelColorSlots(const void* bytes,SIZE_T size,ShaderReflectionScope* shared=nullptr) noexcept {
+    ShaderReflectionScope local(bytes,size);
+    auto* reflection=shaderReflection(bytes,size,16*1024*1024,shared,local);
+    if(!reflection)return unknownPixelColorSlots;
     D3D11_SHADER_DESC desc{};
     if(FAILED(reflection->GetDesc(&desc))||D3D11_SHVER_GET_TYPE(desc.Version)!=D3D11_SHVER_PIXEL_SHADER)
         return unknownPixelColorSlots;
@@ -663,7 +662,7 @@ inline bool nativeChromaBuffer(ID3D11ShaderReflection* ref,const D3D11_SHADER_IN
         bd.Type==D3D_CT_CBUFFER&&bd.Size==bytes;
 }
 inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr,bool* compensatedXY=nullptr,
-    MaterialReflectionRefusal* refusal=nullptr,std::string_view digest={}) noexcept {
+    MaterialReflectionRefusal* refusal=nullptr,std::string_view digest={},ShaderReflectionScope* shared=nullptr) noexcept {
     const auto stage=[&](MaterialReflectionRefusal reason) noexcept {if(refusal)*refusal=reason;};
     stage(MaterialReflectionRefusal::unavailable);
     if(cameraB0)*cameraB0=false;
@@ -674,9 +673,9 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
     const auto* chroma=nativeChromaProof(digest);
     const bool checkerboard=chroma!=nullptr;
     using Microsoft::WRL::ComPtr;
-    if(!bytes||size<32||size>1024*1024)return false;
-    ComPtr<ID3D11ShaderReflection> ref;
-    if(FAILED(D3DReflect(bytes,size,IID_PPV_ARGS(ref.GetAddressOf())))||!ref)return false;
+    ShaderReflectionScope local(bytes,size);
+    auto* ref=shaderReflection(bytes,size,1024*1024,shared,local);
+    if(!ref)return false;
     stage(MaterialReflectionRefusal::descriptor);
     D3D11_SHADER_DESC d{};
     if(FAILED(ref->GetDesc(&d))||D3D11_SHVER_GET_TYPE(d.Version)!=D3D11_SHVER_PIXEL_SHADER||
@@ -749,16 +748,16 @@ inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* c
                 stage(MaterialReflectionRefusal::cameraBuffer);
                 if(b.BindPoint>(chroma->dither?2u:0u)||(chromaBuffers&(1u<<b.BindPoint)))return false;
                 if(chroma->dither&&!b.BindPoint){
-                    if(!cameraB0||!reflectMaterialCameraB0(ref.Get(),b,false))return false;
+                    if(!cameraB0||!reflectMaterialCameraB0(ref,b,false))return false;
                     usesCameraB0=true;
                 }else if(chroma->dither&&b.BindPoint==2){
-                    if(!nativeChromaBuffer(ref.Get(),b,"CDitheringEffect",16))return false;
-                }else if(!nativeChromaBuffer(ref.Get(),b,chroma->material,chroma->bytes))return false;
+                    if(!nativeChromaBuffer(ref,b,"CDitheringEffect",16))return false;
+                }else if(!nativeChromaBuffer(ref,b,chroma->material,chroma->bytes))return false;
                 chromaBuffers|=1u<<b.BindPoint;
                 stage(MaterialReflectionRefusal::resource);
             }else if(!b.BindPoint){
                 stage(MaterialReflectionRefusal::cameraBuffer);
-                if(!cameraB0||usesCameraB0||!reflectMaterialCameraB0(ref.Get(),b,screenXY))return false;
+                if(!cameraB0||usesCameraB0||!reflectMaterialCameraB0(ref,b,screenXY))return false;
                 usesCameraB0=true;
                 stage(MaterialReflectionRefusal::resource);
             }
