@@ -338,6 +338,14 @@ class PrivateTrialTest(unittest.TestCase):
         conflict = render.split('||streamlineLoaded()){',1)[1].split('}',1)[0]
         self.assertIn('p.failed=true;return reject(',conflict)
 
+    def test_ngx_missing_fallback_invalidates_only_on_owner(self):
+        source = (Path(__file__).resolve().parents[1]/'private-ngx/ngx_frame_session.cpp').read_text(encoding='utf-8')
+        render = source.split('Reply NgxFrameSession::render(',1)[1].split('HRESULT NgxFrameSession::stop(',1)[0]
+        self.assertLess(render.index('if(!p.owns())return failure('),
+                        render.index('if(!h.native){invalidateHistory();return failure('))
+        self.assertLess(render.index('if(!h.native){invalidateHistory();return failure('),
+                        render.index('NGX_D3D11_EVALUATE_DLSS_EXT'))
+
     def test_quality_prepare_only_boundary(self):
         root = Path(__file__).resolve().parents[1]
         source = (root/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')

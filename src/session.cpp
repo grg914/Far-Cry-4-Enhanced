@@ -84,9 +84,14 @@ Reply Session::beginResize(bool graphicsQuiescent){
     if(phase_!=Phase::prepared||!adapter_||!graphicsQuiescent)
         return error(R::eErrorInvalidState,"resize prerequisites");
     historyResetRequired_=true;reflex_.invalidate();
-    auto r=adapter_->release();
-    if(r.outcome!=Outcome::ready)return reject(r.result,"resize release");
-    adapter_.reset();phase_=Phase::resize_pending;return {Outcome::ready};
+    // Fail closed before SDK teardown; an exception must not leave an
+    // apparently prepared session whose feature is partially released.
+    phase_=Phase::failed;
+    try{
+        auto r=adapter_->release();
+        if(r.outcome!=Outcome::ready)return reject(r.result,"resize release");
+        adapter_.reset();phase_=Phase::resize_pending;return {Outcome::ready};
+    }catch(...){return reject(R::eErrorInvalidState,"resize release exception");}
 }
 Reply Session::finishResize(uint32_t w,uint32_t h,bool hdr,bool automatic,float exposure){
     return finishResizeMode(w,h,cfg_.mode,hdr,automatic,exposure);
@@ -123,13 +128,17 @@ Reply Session::prepare(bool hdr,bool autoExposure,float preExposure){
     phase_=Phase::prepared;return reply;
 }
 Reply Session::render(const Frame& f,const FrameHooks& h){
-    if(!h.native)return error(R::eErrorInvalidParameter,"native fallback missing");
+    if(!h.native){invalidateHistory();return error(R::eErrorInvalidParameter,"native fallback missing");}
     auto fallback=[&](Reply r){historyResetRequired_=true;h.native(h.user);return r;};
     if(phase_!=Phase::prepared||!adapter_)return fallback({Outcome::disabled});
     if(!h.save||!h.restore||!h.publish)return fallback(error(R::eErrorInvalidParameter,"frame callbacks"));
     auto v=validate(cfg_,f,adapter_->settings());if(v.outcome!=Outcome::ready)return fallback(v);
-    if(historyResetRequired_&&f.constants.reset!=sl::Boolean::eTrue)return fallback(error(R::eErrorInvalidParameter,"temporal history reset required"));
     if(submitted_&&f.index<=lastSubmitted_)return fallback(error(R::eErrorInvalidParameter,"session frame order"));
+    // Even a host that omits the skipped-frame callback cannot reuse
+    // temporal history across a gap without explicitly resetting it.
+    const bool discontinuity=submitted_&&f.index-lastSubmitted_>1;
+    if((historyResetRequired_||discontinuity)&&f.constants.reset!=sl::Boolean::eTrue)
+        return fallback(error(R::eErrorInvalidParameter,"temporal history reset required"));
     const auto* shared=reflex_.currentToken(f.index);
     if(reflex_.active()&&!shared){reflex_.invalidate();return fallback(error(R::eErrorInvalidState,"Reflex frame or render boundary mismatch"));}
     if(!h.save(h.user))return fallback(error(R::eErrorInvalidState,"state save failed"));
@@ -143,9 +152,14 @@ Reply Session::render(const Frame& f,const FrameHooks& h){
 }
 Reply Session::shutdown(){
     if(phase_==Phase::stopped)return {Outcome::disabled};
-    if(adapter_){auto r=adapter_->release();if(r.outcome==Outcome::api_failure)return reject(r.result,"free resources before shutdown");adapter_.reset();}
-    if(initialized_&&!reflex_.stop())return reject(R::eErrorInvalidState,"Reflex stop");
-    if(initialized_){auto r=api_.core.shutdown();if(r!=R::eOk)return reject(r,"slShutdown");initialized_=false;}
-    phase_=Phase::stopped;return {Outcome::ready};
+    // Poison publication and render eligibility before the first SDK call.
+    // Keep each remaining owner until that cleanup step reports success.
+    historyResetRequired_=true;reflex_.invalidate();phase_=Phase::failed;
+    try{
+        if(adapter_){auto r=adapter_->release();if(r.outcome==Outcome::api_failure)return reject(r.result,"free resources before shutdown");adapter_.reset();}
+        if(initialized_&&!reflex_.stop())return reject(R::eErrorInvalidState,"Reflex stop");
+        if(initialized_){auto r=api_.core.shutdown();if(r!=R::eOk)return reject(r,"slShutdown");initialized_=false;}
+        phase_=Phase::stopped;return {Outcome::ready};
+    }catch(...){return reject(R::eErrorInvalidState,"shutdown exception");}
 }
 }

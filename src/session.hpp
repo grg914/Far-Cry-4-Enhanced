@@ -58,6 +58,8 @@ public:
     bool preparedSceneMipBias(float nativeBias,float& out) const noexcept;
     bool nativeResolutionMode() const noexcept override {return cfg_.mode==QualityMode::dlaa;}
     Reply render(const Frame&,const FrameHooks&) override;
+    // Caller must first finish GPU work and stop submissions. On cleanup
+    // failure, rendering stays disabled and remaining cleanup is retryable.
     Reply shutdown();
     void invalidateHistory() noexcept override {historyResetRequired_=true;}
     bool historyResetRequired() const noexcept override {return historyResetRequired_;}

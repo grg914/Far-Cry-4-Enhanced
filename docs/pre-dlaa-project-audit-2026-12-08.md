@@ -125,3 +125,14 @@ Baseline `f77f12713d7440d2bfa624b18da500ac60640835`; CI669 completed 5/5. A14 an
 | A16 | High (SDK exclusivity) | private-ngx/ngx_frame_session.cpp startup excluded three Streamline DLLs but render checked only interposer. Share the complete predicate, reject before save/evaluate, retain terminal fallback. No claim of atomic loader exclusion or full module enumeration. |
 
 Microsoft references: https://learn.microsoft.com/en-us/windows/win32/api/d3d11_1/nf-d3d11_1-id3d11devicecontext1-swapdevicecontextstate ; https://learn.microsoft.com/en-us/windows/win32/api/d3d11/nf-d3d11-id3d11devicecontext-copystructurecount . WARP readback and bounded query poll are test-only; no additional production GPU command/wait. Two additional module lookups on eligible NGX render; performance unmeasured. Source regression is not private SDK execution. NGX release/shutdown requires caller quiescence, not demonstrated; deferred query tracking and SO offsets remain open. No local Windows/private SDK/game validation; public CI pending. No activation or promotion.
+
+## Pass 10 — exception-safe teardown and temporal discontinuities
+
+Baseline `1bd20d68e80a68d7ca9d4a1b0ad62364a4eb6b94`; CI670 4/5 at inspection, native Windows still running. CI669 last fully green.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A17 | High (SDK lifecycle) | Session::beginResize and shutdown previously did not set a terminal phase before release; thrown SDK callbacks could escape while phase remained prepared. Poison phase/history before teardown; catch exceptions and retain pending owners, no duplicate release after a successful step. Caller quiescence contract unchanged. |
+| A18 | High (temporal correctness) | Streamline Session checked monotonically increasing IDs but not missing intervals; reject gap without explicit reset before save. Missing native callback returned without invalidating prior publication; invalidate on Streamline and NGX owner paths, without calling absent callback or mutating foreign-owner NGX state. |
+
+Portable mock regressions: cleanup exceptions at resize/shutdown, no subsequent rendering, retry retains ownership, completed release not repeated, gap reset and consecutive frame success, missing fallback invalidates prior evaluation. NGX source ordering regression. SDK exception side effects unknown; retry behavior is a host-state contract, not proof of idempotent vendor cleanup. No new GPU operations/allocations/COM calls. No measured performance gain, no local SDK/game validation. Active GPU queries, SO offsets, hardware/private quiescence proof and other audit areas remain open. Public CI pending. No activation.

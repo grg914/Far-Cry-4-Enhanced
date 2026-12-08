@@ -18,20 +18,21 @@ static Frame frame(){Frame f;f.color={&handles[0],2560,1440,1};f.output={&handle
 #include "session.hpp"
 #include <string>
 #include <stdexcept>
+#include <initializer_list>
 static std::string trace; static bool failSupport=false, failSave=false, failPublish=false, failFree=false, throwEval=false;
-static bool expectProject=false;
+static bool expectProject=false,throwFree=false,throwShutdown=false;
 static constexpr char project[]="e86ff07d-5c71-4016-9195-54c21d097336";
 static R init(const sl::Preferences& p,uint64_t version){trace+='I';assert(version==sl::kSDKVersion&&p.numPathsToPlugins==1);
     if(expectProject)assert(p.applicationId==0&&p.projectId&&std::string(p.projectId)==project&&p.engineVersion&&std::string(p.engineVersion)=="FC4Enhanced-Smoke/1.0"&&p.engine==sl::EngineType::eCustom);
     else assert(p.applicationId==1&&!p.projectId&&!p.engineVersion);
     return R::eOk;}
-static R shutdownSDK(){trace+='X';return R::eOk;}
+static R shutdownSDK(){trace+='X';if(throwShutdown)throw std::runtime_error("mock shutdown exception");return R::eOk;}
 static R device(void* p){trace+='D';assert(p);return R::eOk;}
 static R supported(sl::Feature f,const sl::AdapterInfo& i){trace+='S';assert(f==sl::kFeatureDLSS&&i.deviceLUIDSizeInBytes==8);return failSupport?R::eErrorAdapterNotSupported:R::eOk;}
 static R upgrade(void** p){trace+='U';assert(*p);*p=&handles[1];return R::eOk;}
 static R feature(sl::Feature f,const char* name,void*& ptr){trace+='F';assert(f==sl::kFeatureDLSS);std::string n(name);if(n=="slDLSSGetOptimalSettings")ptr=reinterpret_cast<void*>(optimal);else if(n=="slDLSSSetOptions")ptr=reinterpret_cast<void*>(opts);else return R::eErrorFeatureMissing;return R::eOk;}
 static R trackedEvaluate(sl::Feature f,const sl::FrameToken& t,const sl::BaseStructure** s,uint32_t n,sl::CommandBuffer* c){trace+='E';if(throwEval)throw std::runtime_error("mock SDK exception");return evaluate(f,t,s,n,c);}
-static R trackedFree(sl::Feature f,const sl::ViewportHandle& v){trace+='R';return failFree?R::eErrorInvalidState:freeR(f,v);}
+static R trackedFree(sl::Feature f,const sl::ViewportHandle& v){trace+='R';if(throwFree)throw std::runtime_error("mock free exception");return failFree?R::eErrorInvalidState:freeR(f,v);}
 static bool save(void*) noexcept{trace+='A';return !failSave;}
 static void restore(void*) noexcept{trace+='B';}
 static bool publish(void*) noexcept{trace+='P';return !failPublish;}
@@ -187,6 +188,39 @@ int main(){Config cfg;FrameHooks hooks{nullptr,save,restore,publish,native};auto
      failFree=true;assert(s.shutdown().outcome==Outcome::api_failure&&trace=="R");trace.clear();
      failFree=false;assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();
      s.invalidatePresentation();assert(s.phase()==Phase::stopped&&trace.empty());}
+    // Skipped frame IDs require an explicit reset, even without a prior
+    // host fallback. An invalid fallback callback poisons publication too.
+    {Session s(sessionApi(),cfg);setup(s);auto input=frame();input.index=300;
+     assert(s.render(input,hooks).outcome==Outcome::rendered&&s.currentEvaluatedFrame(300));trace.clear();
+     input.index=302;input.constants.reset=sl::Boolean::eFalse;
+     assert(s.render(input,hooks).outcome==Outcome::api_failure&&trace=="N"&&s.historyResetRequired()&&!s.currentEvaluatedFrame(300));trace.clear();
+     input.constants.reset=sl::Boolean::eTrue;
+     assert(s.render(input,hooks).outcome==Outcome::rendered&&trace=="AEBP");trace.clear();
+     input.index=303;input.constants.reset=sl::Boolean::eFalse;
+     assert(s.render(input,hooks).outcome==Outcome::rendered&&s.currentEvaluatedFrame(303)&&trace=="AEBP");trace.clear();
+     auto broken=hooks;broken.native=nullptr;input.index=304;
+     assert(s.render(input,broken).outcome==Outcome::api_failure&&trace.empty()&&s.historyResetRequired()&&!s.currentEvaluatedFrame(303));
+     assert(s.render(input,hooks).outcome==Outcome::api_failure&&trace=="N");trace.clear();
+     input.constants.reset=sl::Boolean::eTrue;
+     assert(s.render(input,hooks).outcome==Outcome::rendered&&trace=="AEBP");trace.clear();
+     assert(s.shutdown().outcome==Outcome::ready&&trace=="RX");trace.clear();}
+    // An exception during teardown must leave no renderable session. Retry
+    // only unfinished steps, and do not free a successfully released feature twice.
+    for(bool resize:{false,true}){
+        Session s(sessionApi(),cfg);setup(s);auto input=frame();input.index=400;
+        assert(s.render(input,hooks).outcome==Outcome::rendered);trace.clear();
+        throwFree=true;
+        auto result=resize?s.beginResize(true):s.shutdown();
+        assert(result.outcome==Outcome::api_failure&&s.phase()==Phase::failed&&trace=="R");
+        assert(s.historyResetRequired()&&!s.currentEvaluatedFrame(400));trace.clear();
+        throwFree=false;input.index=401;
+        assert(s.render(input,hooks).outcome==Outcome::disabled&&trace=="N");trace.clear();
+        throwShutdown=true;
+        assert(s.shutdown().outcome==Outcome::api_failure&&s.phase()==Phase::failed&&trace=="RX");trace.clear();
+        throwShutdown=false;
+        assert(s.shutdown().outcome==Outcome::ready&&s.phase()==Phase::stopped&&trace=="X");trace.clear();
+        assert(s.shutdown().outcome==Outcome::disabled&&trace.empty());
+    }
     sharedReflexTest(cfg,hooks);
     std::cout<<"PASS session: lifecycle, disabled mode, GPU support, callback ordering, native fallback, failed release retry. MOCK ONLY\n";
 }

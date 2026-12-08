@@ -180,7 +180,8 @@ bool NgxFrameSession::currentEvaluatedFrame(uint32_t index) const noexcept {
 }
 Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     auto& p=*impl_;
-    if(!p.owns()||!h.native)return failure("NGX owner/fallback");
+    if(!p.owns())return failure("NGX owner/fallback");
+    if(!h.native){invalidateHistory();return failure("NGX owner/fallback");}
     auto note=[&](unsigned id,const char* label,HRESULT value=S_OK) noexcept {if(p.options.privateTrialStatus)evalTrace.event(L".ngx-eval.log",id,label,value);};
     auto reject=[&](Reply r){note(0,"ngx_frame_rejected",static_cast<HRESULT>(r.outcome));invalidateHistory();h.native(h.user);return r;};
     if(!p.prepared||p.failed)return reject({Outcome::disabled});
