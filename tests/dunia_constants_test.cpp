@@ -384,6 +384,27 @@ int main(){
     assert(!splitWitness.compatibleDraw(1,depthCamera,64,36,true));
     assert(std::string_view(splitWitness.drawRefusal(1,depthCamera,64,36,true))=="frame_camera_prior_origin");
     assert(!splitWitness.drawRefusal(1,depthCamera,64,36,false));
+    // A separately stored focal scale can round differently even when
+    // the actual combined raster and all depth coefficients are exact.
+    auto roundedFocal=original;
+    roundedFocal[120]=std::nextafter(roundedFocal[120],std::numeric_limits<float>::infinity());
+    roundedFocal[125]=std::nextafter(roundedFocal[125],std::numeric_limits<float>::infinity());
+    std::array<float,232> roundedPatch{};
+    assert(prepareDuniaRasterJitter(roundedFocal,64,36,{.25f,-.375f},roundedPatch));
+    assert(splitWitness.compatibleDraw(1,roundedFocal,64,36,false));
+    assert(!splitWitness.compatibleDraw(1,roundedFocal,64,36,true));
+    for(unsigned k=176;k<192;++k)assert(roundedPatch[k]==referencePatch[k]);
+    DuniaProjectionWitness focalFirst;
+    focalFirst.recordDraw(1,roundedFocal,false);
+    assert(focalFirst.compatibleDraw(1,original,64,36,true));
+    focalFirst.recordDraw(1,original,true);
+    assert(focalFirst.matchesPublicationCamera(1,original,64,36));
+    assert(!focalFirst.matchesPublicationCamera(1,roundedFocal,64,36));
+    for(unsigned field:{130u,131u,176u,180u,184u,188u}){
+        auto changed=roundedFocal;
+        changed[field]=std::nextafter(changed[field],std::numeric_limits<float>::infinity());
+        assert(!focalFirst.compatibleDraw(1,changed,64,36,false));
+    }
     const std::array<unsigned,7> fields{32,104,120,140,176,208,212};
     const std::array<std::string_view,7> reasons{"frame_camera_origin","frame_camera_view","frame_camera_projection",
         "frame_camera_view","frame_camera_current_vp","frame_camera_viewport","frame_camera_viewport"};

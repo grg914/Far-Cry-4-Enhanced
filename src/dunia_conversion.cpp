@@ -372,11 +372,16 @@ bool DuniaProjectionWitness::matchesCurrentRaster(uint64_t i,const std::array<fl
     if(!i||i!=interval_||!w||!h||a[208]!=float(w)||a[209]!=float(h))return false;
     if(matches(i,a))return true;
     // Previous origin and previous rotation/projection do not determine
-    // current raster placement. All current camera and viewport words
-    // remain exact except the independently validated inverse projection.
+    // current raster placement. The independently decoded focal scales
+    // in the standalone projection may have rounding differences, but
+    // ONLY with identical authoritative current combined raster matrix,
+    // exact depth coefficients, view, origin and viewport. Both complete
+    // decoders below must still validate against that exact raster.
+    // Temporal consumers retain their own strict standalone projection.
     auto normalized=a;
     for(unsigned k=36;k<39;++k)normalized[k]=original_[k];
     for(unsigned k=88;k<104;++k)normalized[k]=original_[k];
+    normalized[120]=original_[120];normalized[125]=original_[125];
     for(unsigned k=192;k<208;++k)normalized[k]=original_[k];
     if(!matches(i,normalized))return false;
     DuniaFrameEvidence e{};e.nativeResolution=true;
