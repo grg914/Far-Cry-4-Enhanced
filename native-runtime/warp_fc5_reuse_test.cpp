@@ -7,6 +7,7 @@
 #include "private_raster_trace.hpp"
 #include "../third_party/fc5-dlss/gpu_probe.h"
 #include <cstdio>
+#include <d3dcompiler.h>
 #include <memory>
 using Microsoft::WRL::ComPtr;
 #define CHECK(expr) do { if(!(expr)){std::fprintf(stderr,"Failed at %d: %s\n",__LINE__,#expr);return 1;} } while(0)
@@ -473,6 +474,20 @@ int main(){
     D3D11_VIEWPORT full{0,0,64,64,0,1};
     D3D11_VIEWPORT views[]{full,full,{},{},{}};
     ctx->RSSetViewports(5,views);
+    CHECK(!fc4native::sceneWriterRasterState(ctx.Get(),64,64,4,0,true));
+    // A38 requires actual raster stages in addition to the viewport
+    // contract. Compile a minimal VS with no viewport-index output and PS.
+    constexpr char writerVS[]="float4 main(uint id:SV_VertexID):SV_Position{return float4((id&1)?1:-1,(id&2)?1:-1,0,1);}";
+    constexpr char writerPS[]="float4 main():SV_Target{return float4(1,1,1,1);}";
+    ComPtr<ID3DBlob> writerVC,writerPC;
+    ComPtr<ID3D11VertexShader> writerVertex;ComPtr<ID3D11PixelShader> writerPixel;
+    CHECK(SUCCEEDED(D3DCompile(writerVS,sizeof(writerVS)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,writerVC.GetAddressOf(),nullptr)));
+    CHECK(SUCCEEDED(D3DCompile(writerPS,sizeof(writerPS)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,writerPC.GetAddressOf(),nullptr)));
+    CHECK(SUCCEEDED(device->CreateVertexShader(writerVC->GetBufferPointer(),writerVC->GetBufferSize(),nullptr,writerVertex.GetAddressOf())));
+    CHECK(SUCCEEDED(device->CreatePixelShader(writerPC->GetBufferPointer(),writerPC->GetBufferSize(),nullptr,writerPixel.GetAddressOf())));
+    ctx->VSSetShader(writerVertex.Get(),nullptr,0);
+    CHECK(!fc4native::sceneWriterRasterState(ctx.Get(),64,64,4,0,true));
+    ctx->PSSetShader(writerPixel.Get(),nullptr,0);
     CHECK(fc4native::sceneWriterRasterState(ctx.Get(),64,64,4,0,true));
     CHECK(!fc4native::sceneWriterRasterState(ctx.Get(),64,64,4,0,false));
     ctx->RSSetViewports(2,views);

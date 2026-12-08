@@ -314,3 +314,21 @@ Baseline `33c561a5e7387cd5736af2c812c4004dd8a5eb2d`; CI689 4/5 at inspection, na
 ## Pass 25.6 — structural color-writer stage requirements (A38)
 
 Baseline `530cb20e57a23b945efdb835bf7ec30f07fd43c6`; CI690 5/5. Secondary/no-main-depth draws already contribute last-writer records through recordSceneDraw, and opaque API/UAV writes invalidate provenance. Found a narrow structural false positive: sceneWriterRasterState accepted fullscreen-shaped topology/viewport/overwrite state even with no bound VS or PS or with SO targets. Require both raster shaders and no stream-output bindings (release every returned reference). Existing caller still requires exact typed HDR output, writer digest, no DSV/UAV, slot and extent conditions. WARP fixture now binds actual compiled VS/PS, rejects both missing stages, each separately absent stage and bound stream output, then rechecks existing scissor/viewport/topology behavior after unbinding. No change to shader allowlists, secondary geometry admission or SDK activation. Adds three state queries on the structural candidate path (not every draw), no GPU submission/wait; no performance measurement. Structural last-writer evidence is not full raster coverage, shader discard/vertex-position proof, upstream color dependency proof or transparent/particle/water motion proof. A04/A15 remain open. No real game or private SDK execution; CI pending.
+
+## Pass 26.1 — correct A38 regression before functional qualification
+
+Baseline `362fc6874a875d238bcbe803830d8b160cbd8329`; CI691 run 48052267815 completed 4/5. Native Windows compiled, 56/57 CTest passed; native_warp_fc5_reuse failed at line 476 (sceneWriterRasterState with five viewports after ClearState and no shaders), while native_warp_hooks passed. A39 updates the independent FC5-reuse fixture with actual compiled VS/PS, adds negative missing-stage checks and links d3dcompiler for that test. The existing five/two viewport checks remain; no relaxation of A38 and no production source change. CI pending.
+
+### Base campaign DLAA readiness checkpoint (not acceptance)
+
+| Evidence | Status / boundary |
+|---|---|
+| Public regression baseline | CI690 5/5; CI691 4/5; fix A39 pending. |
+| Standalone RTX DLAA | Historical audit/rtx-hardware-validation.json: dlaa_k, 16 evaluations, 14 publications, 2 native fallbacks, finite RGB, 1080p and 720p, resize/shutdown. Synthetic host only; CI228 artifact hashes not independently compared. |
+| Actual game projection | docs/private-ngx-validation-gates.md CI560 owner trial: 3720 Presents, 20864 preflight successes, 2501 seal refusals, zero seals/jitter/evaluation/compose; no DLC launched. Historical build, not proof of current coverage. |
+| Raster coverage, motion, original water matrices | A04 and A15 partial, no complete proof of every contributing pass or pre-install/deferred query isolation; original water pair remains unresolved. |
+| Private build | Current private SDK compilation/link and exact artifact/runtime verification not performed in this session. |
+| Grouped campaign | Owner requires one comprehensive guided run/return ZIP, after offline gates; existing coverage, jitter-only and publication validators are not visual acceptance. No new user launch requested. |
+| Hardware acceptance | Need actual base-game visual/stability evidence (static/moving camera, foliage/water/transparency, motion, UI, resize and fallback) plus measured timings/memory and exact commit/binary provenance. No FPS improvement claimed. |
+
+Do not mark offline audit complete solely because public CI becomes green; open evidence and lifecycle constraints remain. Do not promote native-menu availability, DLC, DLSS SR or release. Distribution security work deferred per owner. Next: check all CI692 jobs, then audit remaining evidence gates and archived exact corpus before grouping a private build/test plan.
