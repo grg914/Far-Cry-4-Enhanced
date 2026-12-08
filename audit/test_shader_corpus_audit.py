@@ -86,6 +86,23 @@ class CorpusTests(unittest.TestCase):
             self.assertTrue(summary["blocker_matches"][0]["classification"]["hash_dependent_camera_rows"])
             self.assertFalse(summary["blocker_matches"][0]["classification"]["generic_camera_rows"])
 
+    def test_unclassified_parity_output_shapes(self):
+        def row(sha,n,cls="unknown"):
+            return {"sha256":sha*64,"stage":"pixel","bytes":32,"archives":[],
+                    "classification":{"class":cls,"native_parity_structural_candidate":True,
+                        "material_refusal":6,"outputs":[{"index":i,"register":i,"mask":15,"system":64,
+                                                         "type":3,"stream":0} for i in range(n)]}}
+        four,five,other,known=row("a",4),row("b",5),row("c",4),row("d",4,"hash_dependent_material_candidate")
+        other["classification"]["outputs"][3]["index"]=2
+        missing=row("e",4)
+        del missing["classification"]["outputs"]
+        summary=audit.compact_summary({"shaders":[four,five,other,known,missing],"activation_allowed":False})
+        group=summary["by_stage"]["pixel"]
+        self.assertEqual(group["native_parity_candidates"],5)
+        self.assertEqual(group["unclassified_parity_output_shapes"],{"mrt4_float4":1,"mrt5_float4":1,"other_or_unavailable":2})
+        self.assertEqual(group["unclassified_parity_refusals"],{"6":4})
+        self.assertFalse(summary["activation_allowed"])
+
     def test_structured_loop_metadata(self):
         rows=[]
         for sha,candidate,loop in (("a",True,True),("b",True,False),("c",False,True)):

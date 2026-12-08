@@ -272,8 +272,12 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
             if(q.kind=='r')for(unsigned k=0;k<4;++k)if((q.mask&(1u<<k))&&tags[q.index][k])return false;
             continue;
         }
+        // SM4.1 parallax materials query texture LOD before the native
+        // grid encoder. Only an independent, declared Texture2D/default
+        // sampler query is supported here. No native-grid LOD proof.
+        const bool lod=!mixedMotion&&op=="lod";
         const auto a=arity(op);
-        const unsigned count=sample?4u:sampleL?5u:a?a+1:0u;
+        const unsigned count=(sample||lod)?4u:sampleL?5u:a?a+1:0u;
         if(!count||count>5)return false;
         std::array<S,5> parts{};unsigned n=0,depth=0;size_t start=0;
         for(size_t i=0;i<=args.size();++i){
@@ -295,6 +299,17 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         };
         bool used=false;
         for(unsigned i=1;i<n;++i){
+            if(lod&&(i==2||i==3)){
+                auto operand=parts[i];unsigned slot{};
+                if(i==2){
+                    if(!starts(operand,"t"))return false;operand.remove_prefix(1);
+                    if(!number(operand,slot,127)||operand!=".x"||!texture2d[slot])return false;
+                }else{
+                    if(!starts(operand,"s"))return false;operand.remove_prefix(1);
+                    if(!number(operand,slot,15)||!operand.empty()||!normalSampler[slot])return false;
+                }
+                continue;
+            }
             if((sample||sampleL)&&(i==2||i==3)){
                 if(!materialSampleOperand(parts[i],i==2?'t':'s',i==2?127u:15u))return false;
                 continue;
@@ -310,6 +325,11 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         }
         std::array<unsigned char,4> next{};
         const auto& dst=reg[0];
+        // Neither a raw position nor an intermediate tagged coordinate
+        // may reach LOD. Keep it outside control flow and out of outputs.
+        if(lod&&(used||inLoop||dst.kind!='r'||!dst.mask||(dst.mask&(dst.mask-1))||
+                 (reg[1].kind!='r'&&reg[1].kind!='v')||!plain(parts[1])||
+                 lane(reg[1],0)>=4||lane(reg[1],1)>=4))return false;
         const auto isOffset=[&](unsigned i)noexcept{return reg[i].kind=='c'&&!reg[i].slot&&reg[i].index==53;};
         const auto isPosition=[&](unsigned i)noexcept{return reg[i].kind=='v'&&reg[i].index==position;};
         const auto xyTags=[&](unsigned i,unsigned first)noexcept{

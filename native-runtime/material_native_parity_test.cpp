@@ -44,8 +44,9 @@ int main(){
         if(materialNativeParity(centroidHeader+noiseDecl+"mul r3.xy, v0.xyxx, cb0[52].zwzz\nmov o0.xy, r3.xyxx\n"+parity+finish,0))return 19;
         if(materialNativeParity(centroidHeader+noiseDecl+"mul r3.xy, v0.xyxx, cb0[53].zwzz\n"+noise+parity+finish,0))return 20;
     }
-    // Match the exact two supported opcode spellings, without allowing
-    // LOD, alternate dimensions, comparison samplers or raw position escape.
+    // Match the exact two supported sampling opcode spellings, without
+    // allowing native-grid LOD, alternate dimensions, comparison samplers
+    // or raw position escape.
     const std::string decl="ps_5_0\ndcl_input_ps_siv linear noperspective centroid v0.xy, position\ndcl_constantbuffer CB0[53], immediateIndexed\ndcl_resource_texture2d (float,float,float,float) t2\ndcl_sampler s3, mode_default\ndcl_temps 4\ndcl_output o0.xyzw\n";
     const std::string grid="mul r3.xy, v0.xyxx, cb0[52].zwzz\nmul r3.xy, r3.xyxx, l(12.000000, 8.000000, 0.000000, 0.000000)\n";
     const std::string rest="discard_nz r3.x\nftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r2.x, r1.x, r1.y\nmovc o0.xyzw, r2.xxxx, l(1, 1, 1, 1), l(0, 0, 0, 0)\nret\n";
@@ -70,6 +71,28 @@ int main(){
     if(materialNativeParity(decl+grid+"sample_indexable(texture3d)(float,float,float,float)"+operands+rest,0))return 39;
     if(materialNativeParity(decl+grid+typed+" r3.xyzw, r3.xyxx, t2[r0.x].xyzw, s3\n"+rest,0))return 40;
     if(materialNativeParity(decl+grid+typed+operands+"mov r0.x, cb0[53].x\n"+rest,0))return 41;
+    {
+        // Independent parallax LOD motif from the owner's SM4.1 blocker.
+        // Synthetic regression only: the original also contains branches.
+        const std::string h="ps_4_1\ndcl_input_ps_siv linear noperspective centroid v0.xy, position\ndcl_input_ps linear v2.xy\ndcl_resource_texture2d (float,float,float,float) t3\ndcl_sampler s3, mode_default\ndcl_temps 6\ndcl_output o0.xyzw\n";
+        const std::string prep="mov r0.xy, v2.xyxx\n";
+        const std::string p="ftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r2.x, r1.x, r1.y\n";
+        const std::string f="movc o0.xyzw, r2.xxxx, l(1, 1, 1, 1), l(0, 0, 0, 0)\nret\n";
+        const std::string lod="lod r0.z, r0.xyxx, t3.x, s3\n";
+        if(!materialNativeParity(h+prep+lod+p+f,0,&d)||d.dither||d.line)return 140;
+        if(materialNativeParity(h+prep+"lod r0.z, v0.xyxx, t3.x, s3\n"+p+f,0,&d)||
+           std::string_view(d.opcode.data())!="lod")return 141;
+        if(materialNativeParity(h+p+lod+f,0))return 142;
+        if(materialNativeParity(h+prep+"lod r0.z, r0.xyxx, t2.x, s3\n"+p+f,0)||
+           materialNativeParity(h+prep+"lod r0.z, r0.xyxx, t3.x, s2\n"+p+f,0)||
+           materialNativeParity(h+prep+"lod r0.z, r0.xyxx, t3[r0.x].x, s3\n"+p+f,0))return 143;
+        if(materialNativeParity(h+prep+"lod o0.z, r0.xyxx, t3.x, s3\n"+p+f,0)||
+           materialNativeParity(h+prep+"lod r0.zw, r0.xyxx, t3.x, s3\n"+p+f,0))return 144;
+        if(materialNativeParity(h+prep+"loop\n"+lod+"break\nendloop\n"+p+f,0))return 145;
+        auto comparison=h;comparison.replace(comparison.find("mode_default"),12,"mode_comparison");
+        if(materialNativeParity(comparison+prep+lod+p+f,0))return 146;
+        if(materialNativeParity(decl+grid+"lod r0.z, r3.xyxx, t2.x, s3\n"+rest,0))return 147;
+    }
     {
         const std::string h="ps_4_1\ndcl_input_ps_siv linear noperspective centroid v0.xy, position\ndcl_temps 5\ndcl_output o0.xyzw\n";
         const std::string p="ftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r2.x, r1.x, r1.y\n";

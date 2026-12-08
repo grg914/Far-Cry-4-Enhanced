@@ -186,6 +186,20 @@ def read_blocker_identities(path):
     return sorted(targets)
 
 
+def parity_output_shape(classification):
+    # Exact full float MRT signature only. No inferred motion semantics.
+    outputs=classification.get("outputs")
+    if not isinstance(outputs,list) or len(outputs) not in (4,5):
+        return "other_or_unavailable"
+    if not all(isinstance(o,dict) and o.get("system")==64 and o.get("type")==3
+               and o.get("mask")==15 and o.get("stream")==0 and
+               type(o.get("index")) is int and o.get("index")==o.get("register") for o in outputs):
+        return "other_or_unavailable"
+    if sorted(o["index"] for o in outputs)!=list(range(len(outputs))):
+        return "other_or_unavailable"
+    return f"mrt{len(outputs)}_float4"
+
+
 def compact_summary(report,targets=()):
     # Preserve the classification distinction: a parity candidate is
     # not runtime admission; no full reflection layout in this report.
@@ -197,13 +211,17 @@ def compact_summary(report,targets=()):
         stage=row["stage"] or "unknown"
         group=grouped.setdefault(stage,{"total":0,"classes":Counter(),
             "material_refusals":Counter(),"dependency_failures":Counter(),"native_parity_candidates":0,
-            "parity_attempts":0,"parity_failure_opcodes":Counter(),"parity_structured_loop_candidates":0,"mixed_motion_current_isolated_candidates":0,"mixed_motion_previous_uv_candidates":0,"mixed_motion_constant_zw_candidates":0,"mixed_motion_failure_opcodes":Counter()})
+            "parity_attempts":0,"parity_failure_opcodes":Counter(),"unclassified_parity_output_shapes":Counter(),"unclassified_parity_refusals":Counter(),"parity_structured_loop_candidates":0,"mixed_motion_current_isolated_candidates":0,"mixed_motion_previous_uv_candidates":0,"mixed_motion_constant_zw_candidates":0,"mixed_motion_failure_opcodes":Counter()})
         group["total"]+=1
         group["classes"][c["class"]]+=1
         for source,key in (("material_refusal","material_refusals"),("dependency_failure","dependency_failures")):
             if source in c:
                 group[key][str(c[source])]+=1
         group["native_parity_candidates"]+=int(c.get("native_parity_structural_candidate") is True)
+        if c["class"] in UNPROVEN and c.get("native_parity_structural_candidate") is True:
+            group["unclassified_parity_output_shapes"][parity_output_shape(c)]+=1
+            reason=c.get("material_refusal")
+            group["unclassified_parity_refusals"][str(reason) if type(reason) is int else "unavailable"]+=1
         group["parity_structured_loop_candidates"]+=int(
             c.get("native_parity_structural_candidate") is True and c.get("native_parity_structured_loop") is True)
         group["mixed_motion_current_isolated_candidates"]+=int(c.get("mixed_motion_current_isolated") is True)
