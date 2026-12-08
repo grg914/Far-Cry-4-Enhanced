@@ -416,6 +416,54 @@ class TestSession(unittest.TestCase):
         (self.kit/NAMES[0]).write_bytes(b"bad")
         with self.assertRaises(ValueError): self.install()
         self.assertFalse((self.bin/RECEIPT).exists())
+    def test_invalid_metadata(self):
+        p=self.kit/"manifest.json"
+        original=p.read_text()
+        for raw in ("[]","null","{}",original.replace('"schema": 1','"schema": true'),
+                    original.replace('"schema": 1','"schema": 1, "schema": 1'),
+                    " "*4097+original):
+            p.write_text(raw)
+            with self.assertRaises(ValueError):self.install()
+            self.assertFalse((self.bin/RECEIPT).exists())
+        p.write_text(original)
+        self.install()
+        receipt=self.bin/RECEIPT
+        receipt.write_text("[]")
+        with self.assertRaises(ValueError):uninstall(self.bin)
+        self.assertTrue(all((self.bin/n).exists() for n in NAMES))
+
+    def test_linked_package_and_installed_files(self):
+        source=self.kit/NAMES[0]
+        alias=self.kit/"alias"
+        try:os.link(source,alias)
+        except OSError:self.skipTest("hardlinks unavailable")
+        with self.assertRaises(ValueError):self.install()
+        self.assertFalse((self.bin/RECEIPT).exists())
+        alias.unlink()
+        self.install()
+        installed=self.bin/NAMES[0]
+        os.link(installed,alias)
+        self.assertEqual(uninstall(self.bin)["retained"],[NAMES[0]])
+        self.assertTrue(installed.exists())
+        self.assertEqual(alias.read_bytes(),source.read_bytes())
+
+    def test_second_read_is_bounded_and_rollback_preserves_changed_file(self):
+        from diagnostic_session import read_regular
+        from unittest.mock import patch
+        original=read_regular
+        calls=[]
+        def change(path,limit):
+            if path.name==NAMES[1] and path.parent==self.kit:
+                calls.append(path)
+                if len(calls)==2:
+                    (self.bin/NAMES[0]).unlink()
+                    raise ValueError("package changed")
+            return original(path,limit)
+        with patch("diagnostic_session.read_regular",side_effect=change):
+            with self.assertRaisesRegex(ValueError,"package changed"):self.install()
+        self.assertTrue((self.bin/RECEIPT).exists())
+        self.assertEqual(uninstall(self.bin)["retained"],[])
+
     def test_trigger(self):
         output=self.bin/"capture.json"
         trigger(output)

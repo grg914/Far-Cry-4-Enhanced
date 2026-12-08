@@ -12,6 +12,7 @@ import time
 import ntpath
 import re
 import math
+import stat
 import xml.etree.ElementTree as ET
 from game_preflight import engine_linkage, inventory, read_txaa_coverage, read_txaa_stack, read_startup_rvas, summarize_txaa_coverage, read_txaa_views, summarize_txaa_views
 
@@ -19,10 +20,51 @@ NAMES = ("FC4Enhanced.dll", "FC4D3D11Bridge.dll", "d3d11.dll")
 RECEIPT = "FC4Enhanced-diagnostic-receipt.json"
 MAX_DLL = 64 * 1024 * 1024
 
-def hash_file(path):
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_DLL:
+def regular_file(path, limit):
+    s=path.lstat()
+    if (not stat.S_ISREG(s.st_mode) or getattr(s,"st_file_attributes",0)&0x400
+        or s.st_nlink!=1 or not 0<s.st_size<=limit):
         raise ValueError(f"invalid file: {path.name}")
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return s
+
+def read_regular(path, limit):
+    before=regular_file(path,limit)
+    with path.open("rb") as f:
+        opened=os.fstat(f.fileno())
+        if (not os.path.samestat(before,opened) or opened.st_size!=before.st_size
+            or opened.st_nlink!=1):
+            raise ValueError(f"file identity changed: {path.name}")
+        data=f.read(limit+1)
+        after=os.fstat(f.fileno())
+    current=regular_file(path,limit)
+    if (len(data)!=before.st_size or after.st_size!=before.st_size
+        or after.st_mtime_ns!=before.st_mtime_ns or current.st_mtime_ns!=after.st_mtime_ns
+        or not os.path.samestat(after,current)):
+        raise ValueError(f"file changed: {path.name}")
+    return data
+
+def hash_file(path):
+    return hashlib.sha256(read_regular(path,MAX_DLL)).hexdigest()
+
+def unique_json(pairs):
+    result={}
+    for key,value in pairs:
+        if key in result:raise ValueError("duplicate JSON key")
+        result[key]=value
+    return result
+
+def read_metadata(path):
+    data=json.loads(read_regular(path,4096).decode("utf-8"),object_pairs_hook=unique_json)
+    if (not isinstance(data,dict) or type(data.get("schema")) is not int
+        or data["schema"]!=1 or data.get("diagnostic_only") is not True):
+        raise ValueError("invalid diagnostic metadata")
+    hashes=data.get("files")
+    if not isinstance(hashes,dict) or set(hashes)!=set(NAMES):
+        raise ValueError("unexpected package files")
+    for digest in hashes.values():
+        if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
+            raise ValueError("invalid digest")
+    return hashes
 
 def exclusive_write(path, data):
     with path.open("xb") as f:
@@ -34,28 +76,14 @@ def matching_names(folder):
     return {p.name.casefold() for p in folder.iterdir()}
 
 def load_manifest(kit):
-    data = json.loads((kit/"manifest.json").read_text(encoding="utf-8"))
-    if data.get("schema") != 1 or data.get("diagnostic_only") is not True:
-        raise ValueError("invalid package manifest")
-    hashes = data["files"]
-    if set(hashes) != set(NAMES):
-        raise ValueError("unexpected package files")
+    hashes=read_metadata(kit/"manifest.json")
     for name in NAMES:
         if hash_file(kit/name) != hashes[name]:
             raise ValueError(f"package hash mismatch: {name}")
     return hashes
 
 def read_receipt(folder):
-    path = folder/RECEIPT
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
-        raise ValueError("missing or invalid diagnostic receipt")
-    r = json.loads(path.read_text(encoding="utf-8"))
-    if r.get("schema") != 1 or r.get("diagnostic_only") is not True or set(r.get("files", {})) != set(NAMES):
-        raise ValueError("invalid diagnostic receipt")
-    for digest in r["files"].values():
-        if not isinstance(digest,str) or len(digest)!=64 or any(c not in "0123456789abcdef" for c in digest):
-            raise ValueError("invalid digest")
-    return r["files"]
+    return read_metadata(folder/RECEIPT)
 
 def install(folder, kit, check=inventory):
     hashes = load_manifest(kit)
@@ -71,7 +99,7 @@ def install(folder, kit, check=inventory):
     copied=[]
     try:
         for name in NAMES:
-            data=(kit/name).read_bytes()
+            data=read_regular(kit/name,MAX_DLL)
             if hashlib.sha256(data).hexdigest()!=hashes[name]:
                 raise ValueError("package changed")
             exclusive_write(folder/name,data)
@@ -80,8 +108,11 @@ def install(folder, kit, check=inventory):
         # Never delete a file created by another process or a changed file.
         for name in copied:
             p=folder/name
-            if hash_file(p)==hashes[name]:
-                p.unlink()
+            try:
+                if hash_file(p)==hashes[name]:
+                    p.unlink()
+            except (OSError,ValueError):
+                pass # Preserve changed, missing or non-regular files; keep receipt.
         # Keep receipt for manual recovery if any file remains.
         raise
     return hashes
