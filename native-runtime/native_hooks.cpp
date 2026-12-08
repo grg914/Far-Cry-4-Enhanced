@@ -2354,13 +2354,18 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                     trialProgress.value(TS::main_draw)>previousMainDraw;
                 privateJitterGate.present(exact,actual,rejected);
                 priorJitterOk=submitted;priorJitterRejected=refused;
-                if(privateJitterGate.armed())geometryWarmup.present(true,true);
-                else geometryWarmup.reset();
+                // The dedicated 600+600 diagnostic owns its own threshold.
+                geometryWarmup.followJitterOnly(privateJitterGate.armed());
                 if(privateJitterGate.failed())privateTrialTrace.event(L".ngx-trial.log",30,"native_jitter_only_aborted",S_FALSE);
                 if(privateJitterGate.completed())privateTrialTrace.event(L".ngx-trial.log",31,"native_jitter_only_completed");
             }
-            else if(combinedCallbacks.viewportTrial)geometryWarmup.presentViewport(covered,privateTrialEvaluated,privateTrialComposed);
-            else if(!combinedCallbacks.unjitteredEvaluationOnly)geometryWarmup.present(covered,privateTrialComposed);
+            else if(!combinedCallbacks.unjitteredEvaluationOnly){
+                // Requalify on actual selected main-depth joins, never on
+                // a merely learned replacement or an uncovered interval.
+                const bool exact=covered&&selectedDepthBeforePresent&&!rejectedBeforePresent;
+                if(combinedCallbacks.viewportTrial)geometryWarmup.presentViewport(exact,privateTrialEvaluated,privateTrialComposed);
+                else geometryWarmup.present(exact,privateTrialComposed);
+            }
             if(!prior&&geometryWarmup.armed()){trialHit(TS::preflight_ready);privateTrialTrace.event(L".ngx-trial.log",10,"native_geometry_preflight_ready");}
         }
         if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink){

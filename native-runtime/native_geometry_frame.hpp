@@ -3,6 +3,7 @@
 #include "full_scissor.hpp"
 #include "fc4_camera_fields.hpp"
 #include "material_screen_dependencies.hpp"
+#include "native_geometry_warmup.hpp"
 #include <wrl/client.h>
 #include <cmath>
 #include <array>
@@ -1213,20 +1214,6 @@ public:
         if(submitted){failed_=true;return;}
         if(!covered||refused){nativeFrames_=0;return;}
         if(nativeFrames_<required)++nativeFrames_;
-    }
-};
-class NativeGeometryWarmup {
-    bool armed_{};
-public:
-    bool armed()const noexcept{return armed_;}
-    void reset()noexcept{armed_=false;}
-    void present(bool coveredPublication,bool composed)noexcept {
-        armed_=coveredPublication&&(!armed_||composed);
-    }
-    // The new viewport route must evaluate real unmodified inputs before
-    // arming. An ordinary preflight/seal is not an evaluation witness.
-    void presentViewport(bool coveredPublication,bool evaluated,bool composed) noexcept {
-        armed_=coveredPublication&&(armed_?composed:evaluated);
     }
 };
 class NativeGeometryFrame {

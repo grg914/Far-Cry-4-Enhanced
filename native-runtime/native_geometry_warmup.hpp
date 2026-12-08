@@ -1,0 +1,36 @@
+#pragma once
+namespace fc4native {
+// Render-owner only. Every qualifying native interval must have completed
+// an actual selected Present, exact coverage and selected main-depth join.
+// No grace period on failure. This is a liveness filter, not admission.
+class NativeGeometryWarmup {
+    unsigned streak_{};
+    bool armed_{};
+    void advance(bool covered,bool nativeProof,bool composed) noexcept {
+        if(!covered||(armed_?!composed:!nativeProof)){reset();return;}
+        if(armed_)return;
+        if(streak_<required)++streak_;
+        armed_=streak_==required;
+    }
+public:
+    // Conservative initial and recovery threshold. Not measured in game.
+    static constexpr unsigned required=8;
+    bool armed()const noexcept{return armed_;}
+    unsigned streak()const noexcept{return streak_;}
+    void reset()noexcept{streak_=0;armed_=false;}
+    void present(bool coveredPublication,bool composed)noexcept{
+        // Native projection preflight never composes a replacement.
+        advance(coveredPublication,!composed,composed);
+    }
+    void presentViewport(bool coveredPublication,bool evaluated,bool composed)noexcept{
+        // An isolated unmodified evaluation is needed on EACH qualifying
+        // viewport preflight. Never count a replacement as native proof.
+        advance(coveredPublication,evaluated&&!composed,composed);
+    }
+    // Only the disjoint diagnostic route invokes this, with its independent
+    // 600-frame gate. Do not impose the functional threshold a second time.
+    void followJitterOnly(bool armed)noexcept{
+        streak_=0;armed_=armed;
+    }
+};
+}

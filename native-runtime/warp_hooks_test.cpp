@@ -102,7 +102,10 @@ int main(){
     fc4native::NativeGeometryWarmup automatic;
     automatic.presentViewport(true,false,false);if(automatic.armed())return 102;
     automatic.presentViewport(false,true,false);if(automatic.armed())return 103;
-    automatic.presentViewport(true,true,false);if(!automatic.armed())return 104;
+    for(unsigned i=0;i<fc4native::NativeGeometryWarmup::required;++i){
+        automatic.presentViewport(true,true,false);
+        if(automatic.armed()!=(i+1==fc4native::NativeGeometryWarmup::required))return 104;
+    }
     automatic.presentViewport(true,false,true);if(!automatic.armed())return 105;
     automatic.presentViewport(true,false,false);if(automatic.armed())return 106;
     // A native preflight classification miss no longer prevents isolated
