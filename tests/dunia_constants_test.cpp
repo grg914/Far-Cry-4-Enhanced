@@ -463,7 +463,17 @@ int main(){
     assert(!witness.compatible(1,original)&&!witness.matches(2,original)&&witness.matches(2,nextCamera));
     sl::float4x4 replayRaster{};
     assert(prepareDuniaRasterJitter(original,64,36,{.25f,-.375f},patched,&replayRaster));
-    for(unsigned i=0;i<232;++i)if(!(i>=176&&i<184)&&i!=212&&i!=213)assert(patched[i]==original[i]);
+    // Float equality would miss +0/-0 changes. All nonpatched words
+    // must retain their exact IEEE754 representation, not merely value.
+    for(unsigned i=0;i<232;++i)if(!(i>=176&&i<184)&&i!=212&&i!=213)
+        assert(std::memcmp(&patched[i],&original[i],sizeof(float))==0);
+    auto signedZero=original;signedZero[0]=-0.0f;
+    for(const sl::float2 shift: {sl::float2{0.f,0.f},sl::float2{.25f,-.375f},sl::float2{-.5f,.5f}}){
+        std::array<float,232> candidate{};
+        assert(prepareDuniaRasterJitter(signedZero,64,36,shift,candidate));
+        for(unsigned i=0;i<232;++i)if(!(i>=176&&i<184)&&i!=212&&i!=213)
+            assert(std::memcmp(&candidate[i],&signedZero[i],sizeof(float))==0);
+    }
     assert(patched[212]==.25f&&patched[213]==-.375f);
     assert(deriveDuniaNativeCamera(patched,liveCamera,liveEvidence,liveRaw));
     for(unsigned i=0;i<4;++i){

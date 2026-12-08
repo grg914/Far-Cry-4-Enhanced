@@ -16,3 +16,6 @@
 *.a3
 *.log
 __pycache__/
+
+# Local game corpus and compact summaries (never commit installation metadata)
+FC4-Corpus*.json

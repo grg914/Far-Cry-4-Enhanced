@@ -25,6 +25,15 @@ int main(){
         if(!materialNativeParity(sm41+parity+finish,0))return 12;
         auto centroidHeader=header;centroidHeader.insert(centroidHeader.find(" v0.xy")," centroid");
         if(!materialNativeParity(centroidHeader+parity+finish,0,&parityDiagnostic)||!parityDiagnostic.centroid)return 15;
+        // Metal motif reported by the owner: both the AND and IEQ
+        // overwrite their input registers. Read the old lanes before
+        // writing the destination. This is a synthetic motif, not the
+        // complete original f20a17ba DXBC or a raster admission.
+        const std::string metalMotif="ftoi r0.xy, v0.xyxx\nand r0.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r0.x, r0.x, r0.y\n";
+        const std::string metalFinish="movc o0.y, r0.x, l(1), l(0)\nret\n";
+        if(!materialNativeParity(centroidHeader+metalMotif+metalFinish,0,&parityDiagnostic)||parityDiagnostic.line)return 21;
+        if(materialNativeParity(centroidHeader+metalMotif+"itof o0.x, r0.y\n"+metalFinish,0,&parityDiagnostic)||
+           std::string_view(parityDiagnostic.opcode.data())!="itof")return 22;
         const std::string lanes="ftoi r0.yw, v0.xxxy\nand r1.yw, r0.yyyw, l(0, 1, 0, 1)\nieq r2.x, r1.y, r1.w\n";
         if(!materialNativeParity(centroidHeader+lanes+finish,0))return 16;
         const std::string badLanes="ftoi r0.yw, v0.xxxy\nand r1.yw, r0.yyyw, l(1, 0, 1, 1)\nieq r2.x, r1.y, r1.w\n";

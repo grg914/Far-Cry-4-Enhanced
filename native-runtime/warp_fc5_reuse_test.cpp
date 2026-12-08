@@ -40,8 +40,10 @@ int main(){
         queries.reset();CHECK(queries.clear());
         std::array<ComPtr<ID3D11Query>,65> many;
         for(auto& q:many){CHECK(makeQuery(D3D11_QUERY_OCCLUSION,q));queries.begin(q.Get());}
+        CHECK(!queries.clear()&&queries.lossMask()==fc4native::NativeActiveQueries::capacityExceeded);
         for(auto& q:many)queries.end(q.Get());
-        CHECK(!queries.clear()&&queries.lossMask()==fc4native::NativeActiveQueries::capacityExceeded);queries.reset();CHECK(queries.clear()&&!queries.lossMask());
+        CHECK(!queries.clear()&&queries.lossMask()==(fc4native::NativeActiveQueries::capacityExceeded|fc4native::NativeActiveQueries::unknownEnd));
+        queries.reset();CHECK(queries.clear()&&!queries.lossMask());
         // Real deferred playback with a valid paired query. Even this
         // benign list is opaque to the immediate-context observer.
         ComPtr<ID3D11DeviceContext> deferred;
