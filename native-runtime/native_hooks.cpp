@@ -558,6 +558,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         bool materialCameraB0=false,materialCompensatedXY=false;
         auto materialRefusal=fc4native::MaterialReflectionRefusal::unavailable;
         const bool projectionMaterial=nativeUploadEnabled&&!l&&candidate.digest[0]&&fc4native::reflectProjectionMaterialPixel(bytes,size,&materialCameraB0,&materialCompensatedXY,&materialRefusal,std::string_view(candidate.digest.data(),64),&reflection);
+        const bool coverageOnly=nativeUploadEnabled&&!l&&candidate.digest[0]&&fc4native::reflectCoverageOnlyPixel(bytes,size,&reflection);
         std::lock_guard<std::mutex> lock(mutex);
         if(prepass)for(auto& e:pixelPrepasses){
             if(e.shader.Get()==*out)break;
@@ -565,7 +566,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         }
         if(candidate.digest[0]){
             passTrace.reflect(bytes,size,candidate.digest,false,&reflection);
-            registerPixelIdentity(*out,candidate.digest,nativeUploadEnabled&&!l&&fc4native::reflectCoverageOnlyPixel(bytes,size,&reflection),colorSlots,projectionMaterial,materialCameraB0,materialCompensatedXY,materialRefusal);
+            registerPixelIdentity(*out,candidate.digest,coverageOnly,colorSlots,projectionMaterial,materialCameraB0,materialCompensatedXY,materialRefusal);
             incrementCounter(hashed);
             if(inventoryCount<inventory.size())inventory[inventoryCount++]={candidate.digest,candidate.kind,static_cast<UINT>(size)};
             else ++inventoryDropped;
@@ -670,9 +671,16 @@ void observeActivePixel(ID3D11DeviceContext* c,UINT count,UINT instances) noexce
     ++activePixelDraws;
     ComPtr<ID3D11PixelShader> shader;c->PSGetShader(shader.GetAddressOf(),nullptr,nullptr);
     if(!shader){++activePixelNull;return;}
-    std::lock_guard<std::mutex> lock(mutex);
-    auto* entry=pixelIdentities.findMutable(reinterpret_cast<std::uintptr_t>(shader.Get()),pixelKey);
+    PixelIdentity* entry=nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        entry=pixelIdentities.findMutable(reinterpret_cast<std::uintptr_t>(shader.Get()),pixelKey);
+    }
     if(!entry){++activePixelUnknown;return;}
+    // Paged rows never relocate or erase until exclusive, quiescent cleanup.
+    // Creation threads only append new rows and read existing immutable keys.
+    // Usage is written/read on the selected capture owner (including exports).
+    // No registry lock across D3D getters or geometry diagnostic GPU copies.
     auto* row=&entry->usage;
     if(!row->draws++)row->firstOrdinal=commandOrdinal;
     if(surfaceProbe.wantsGeometry())surfaceProbe.observeGeometry(c,std::string_view(row->sha256,64),commandOrdinal);

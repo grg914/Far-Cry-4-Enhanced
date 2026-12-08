@@ -6,6 +6,8 @@
 #include "pass_trace.hpp"
 #include <d3dcompiler.h>
 #include <memory>
+#include <thread>
+#include <atomic>
 #include <wrl/client.h>
 using Microsoft::WRL::ComPtr;
 static unsigned observations;
@@ -1114,8 +1116,31 @@ int main(){
         FC4ActivePixelRow denseFirst{},unused{};
         if(!FC4ReadActivePixelRow(0,&denseFirst)||denseFirst.draws!=2||
            FC4ReadActivePixelRow(1,&unused)||FC4ReadActivePixelRow(4096,&unused))return 14;
+        // Device creation is permitted on another thread; only the owner
+        // touches the immediate context or active-pixel usage payload.
+        constexpr char otherShader[]="float4 main():SV_Target{return float4(0,1,0,1);}";
+        ComPtr<ID3DBlob> otherCode;
+        if(FAILED(D3DCompile(otherShader,sizeof(otherShader)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,otherCode.GetAddressOf(),nullptr)))return 970;
+        std::atomic<bool> ready{false},go{false},workerOk{true};
+        std::thread worker([&]{
+            ready.store(true);
+            while(!go.load())std::this_thread::yield();
+            for(unsigned i=0;i<128;++i){
+                ComPtr<ID3D11PixelShader> other;
+                if(FAILED(device->CreatePixelShader(otherCode->GetBufferPointer(),otherCode->GetBufferSize(),nullptr,other.GetAddressOf()))||!other){workerOk=false;break;}
+                FC4ActivePixelRow refused{};
+                if(FC4ReadActivePixelRow(0,&refused)){workerOk=false;break;}
+            }
+        });
+        while(!ready.load())std::this_thread::yield();
+        ctx->PSSetShader(ps.Get(),nullptr,0);go.store(true);
+        for(unsigned i=0;i<128;++i)ctx->Draw(3,0);
+        worker.join();
+        if(!workerOk.load()||!FC4ReadActivePixelStats(&stats)||stats.draws!=131||stats.nullShader!=1||stats.unknown||
+           !FC4ReadActivePixelRow(0,&denseFirst)||denseFirst.draws!=130)return 971;
+        ctx->PSSetShader(nullptr,nullptr,0);
         if(!FC4SetObservationEnabled(FALSE))return 11;
-        ctx->Draw(3,0);if(!FC4ReadActivePixelStats(&stats)||stats.draws!=3)return 12;
+        ctx->Draw(3,0);if(!FC4ReadActivePixelStats(&stats)||stats.draws!=131)return 12;
     }
     if(!result){
         // Synthetic shader only, label with the audited digest in this
