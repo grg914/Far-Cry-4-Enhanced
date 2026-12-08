@@ -285,7 +285,9 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                        (scale[1]!="8.000000"&&scale[1]!="8.0"))return false;
                     next[0]=7;next[1]=8;
                 }else return false;
-            }else if(sample&&dst.kind=='r'&&op=="sample"){
+            }else if(sample&&dst.kind=='r'){
+                // Both legacy and typed Texture2D SAMPLE spellings have
+                // the same coordinate proof; explicit LOD remains separate.
                 const auto& q=reg[1];
                 if(q.kind!='r'||!plain(parts[1])||lane(q,0)>=4||lane(q,1)>=4||
                     tags[q.index][lane(q,0)]!=7||tags[q.index][lane(q,1)]!=8)return false;

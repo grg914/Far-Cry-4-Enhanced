@@ -1,0 +1,66 @@
+#include "material_screen_dependencies.hpp"
+#include <string>
+#include <cstdio>
+using namespace fc4native;
+
+int main(){
+    {
+        const std::string header="ps_4_0\ndcl_input_ps_siv linear noperspective v0.xy, position\ndcl_temps 4\ndcl_output o0.xyzw\n";
+        const std::string parity="ftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r2.x, r1.x, r1.y\n";
+        const std::string finish="movc o0.xyzw, r2.xxxx, l(1, 1, 1, 1), l(0, 0, 0, 0)\nret\n";
+        NativeParityDiagnostic parityDiagnostic{};
+        if(!materialNativeParity(header+parity+finish,0,&parityDiagnostic)||parityDiagnostic.line)return 9;
+        if(materialNativeParity(header+parity+"mov o0.xy, v0.xyxx\n"+finish,0,&parityDiagnostic)||
+           !parityDiagnostic.line||std::string_view(parityDiagnostic.opcode.data())!="mov")return 14;
+        if(materialNativeParity(header+parity+"mov o0.xy, v0.xyxx\n"+finish,0)||
+           materialNativeParity(header+parity+"itof o0.xy, r0.xyxx\n"+finish,0)||
+           materialNativeParity(header+parity+"mov o0.xy, r1.xyxx\n"+finish,0)||
+           materialNativeParity(header+"ftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(3, 1, 0, 0)\nieq r2.x, r1.x, r1.y\n"+finish,0)||
+           materialNativeParity(header+"ftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r2.x, r1.x, r1.x\n"+finish,0)||
+           materialNativeParity(header+parity+"mov r3.x, cb0[53].x\n"+finish,0)||
+           materialNativeParity(header+parity+"if_nz r2.x\nendif\n"+finish,0))return 10;
+        auto sampleHeader=header;sampleHeader.replace(sampleHeader.find("noperspective"),13,"noperspective sample");
+        if(materialNativeParity(sampleHeader+parity+finish,0))return 11;
+        auto sm41=header;sm41.replace(0,6,"ps_4_1");
+        if(!materialNativeParity(sm41+parity+finish,0))return 12;
+        auto centroidHeader=header;centroidHeader.insert(centroidHeader.find(" v0.xy")," centroid");
+        if(!materialNativeParity(centroidHeader+parity+finish,0,&parityDiagnostic)||!parityDiagnostic.centroid)return 15;
+        const std::string lanes="ftoi r0.yw, v0.xxxy\nand r1.yw, r0.yyyw, l(0, 1, 0, 1)\nieq r2.x, r1.y, r1.w\n";
+        if(!materialNativeParity(centroidHeader+lanes+finish,0))return 16;
+        const std::string badLanes="ftoi r0.yw, v0.xxxy\nand r1.yw, r0.yyyw, l(1, 0, 1, 1)\nieq r2.x, r1.y, r1.w\n";
+        if(materialNativeParity(centroidHeader+badLanes+finish,0))return 17;
+        const std::string noiseDecl="dcl_constantbuffer CB0[53], immediateIndexed\ndcl_resource_texture2d (float,float,float,float) t0\ndcl_sampler s0, mode_default\n";
+        const std::string noise="mul r3.xy, v0.xyxx, cb0[52].zwzz\nmul r3.xy, r3.xyxx, l(12.000000, 8.000000, 0.000000, 0.000000)\nsample r3.xyzw, r3.xyxx, t0.xyzw, s0\ndiscard_nz r3.x\n";
+        if(!materialNativeParity(centroidHeader+noiseDecl+noise+parity+finish,0,&parityDiagnostic)||!parityDiagnostic.dither)return 18;
+        if(materialNativeParity(centroidHeader+noiseDecl+"mul r3.xy, v0.xyxx, cb0[52].zwzz\nmov o0.xy, r3.xyxx\n"+parity+finish,0))return 19;
+        if(materialNativeParity(centroidHeader+noiseDecl+"mul r3.xy, v0.xyxx, cb0[53].zwzz\n"+noise+parity+finish,0))return 20;
+    }
+    // Match the exact two supported opcode spellings, without allowing
+    // LOD, alternate dimensions, comparison samplers or raw position escape.
+    const std::string decl="ps_5_0\ndcl_input_ps_siv linear noperspective centroid v0.xy, position\ndcl_constantbuffer CB0[53], immediateIndexed\ndcl_resource_texture2d (float,float,float,float) t2\ndcl_sampler s3, mode_default\ndcl_temps 4\ndcl_output o0.xyzw\n";
+    const std::string grid="mul r3.xy, v0.xyxx, cb0[52].zwzz\nmul r3.xy, r3.xyxx, l(12.000000, 8.000000, 0.000000, 0.000000)\n";
+    const std::string rest="discard_nz r3.x\nftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r2.x, r1.x, r1.y\nmovc o0.xyzw, r2.xxxx, l(1, 1, 1, 1), l(0, 0, 0, 0)\nret\n";
+    const std::string typed="sample_indexable(texture2d)(float,float,float,float)";
+    const std::string operands=" r3.xyzw, r3.xyxx, t2.xyzw, s3\n";
+    NativeParityDiagnostic d{};
+    for(const auto& op:{std::string("sample"),typed}){
+        if(!materialNativeParity(decl+grid+op+operands+rest,0,&d)||!d.centroid||!d.dither||d.line)return 30;
+        if(materialNativeParity(decl+grid+op+" r3.xyzw, r3.yxxx, t2.xyzw, s3\n"+rest,0))return 31;
+        if(materialNativeParity(decl+grid+op+" r3.xyzw, r3.xyxx, t1.xyzw, s3\n"+rest,0))return 32;
+        if(materialNativeParity(decl+grid+op+" r3.xyzw, r3.xyxx, t2.xyzw, s2\n"+rest,0))return 33;
+        if(materialNativeParity(decl+grid+op+" r3.xyzw, v0.xyxx, t2.xyzw, s3\n"+rest,0))return 34;
+        if(materialNativeParity(decl+grid+"mov o0.xy, r3.xyxx\n"+op+operands+rest,0))return 35;
+        auto comparison=decl;
+        comparison.replace(comparison.find("mode_default"),12,"mode_comparison");
+        if(materialNativeParity(comparison+grid+op+operands+rest,0))return 36;
+        auto wrongType=decl;
+        wrongType.replace(wrongType.find("dcl_resource_texture2d"),22,"dcl_resource_texture3d");
+        if(materialNativeParity(wrongType+grid+op+operands+rest,0))return 37;
+    }
+    if(materialNativeParity(decl+grid+"sample_l_indexable(texture2d)(float,float,float,float) r3.xyzw, r3.xyxx, t2.xyzw, s3, l(0.0)\n"+rest,0))return 38;
+    if(materialNativeParity(decl+grid+"sample_indexable(texture3d)(float,float,float,float)"+operands+rest,0))return 39;
+    if(materialNativeParity(decl+grid+typed+" r3.xyzw, r3.xyxx, t2[r0.x].xyzw, s3\n"+rest,0))return 40;
+    if(materialNativeParity(decl+grid+typed+operands+"mov r0.x, cb0[53].x\n"+rest,0))return 41;
+    std::puts("material_native_parity: all fixtures passed");
+    return 0;
+}
