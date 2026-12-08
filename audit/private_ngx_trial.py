@@ -336,7 +336,7 @@ def parse_camera_pair(lines):
 
 
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
-                         *, crash_check=None):
+                         *, crash_check=None, build_identity=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
               "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":257*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":129*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
@@ -372,6 +372,8 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                   {"status":"unavailable","matching_events":None},
               "game_verified":False,"deployable":False,
               "progress_summary":summarize_trial_progress(logs.get("trial.ngx-progress.log"))}
+    if build_identity is not None:
+        report["build_identity"]=build_identity
     report["camera_pair"]=parse_camera_pair(logs.get("trial.ngx-camera-pair.log"))
     if mode == 'coverage_only':
         report['coverage_stage_a_numeric_pass'] = sustained_coverage_preflight(report)
@@ -381,14 +383,23 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     exclusive_write(output,(json.dumps(report,indent=2)+'\n').encode('utf-8'))
     return output
 
-def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, campaign=None, projection_trial=False, coverage_only=False, jitter_only=False):
+def trial_build_identity(build,source):
+    payload=directory(build/"proxy/Release")
+    hashes=load_build_receipt(build,payload,source)
+    runtime=sdk_runtime(build)
+    return payload,runtime,{"source_commit":source,"proxy_sha256":hashes,
+                            "ngx_runtime_sha256":digest(runtime/"nvngx_dlss.dll")}
+
+
+def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, campaign=None, projection_trial=False, coverage_only=False, jitter_only=False, expected_identity=None):
     if sum(map(bool, (evaluation_only, viewport_trial, projection_trial, coverage_only,jitter_only))) > 1:
         raise ValueError('experimental modes are mutually exclusive')
     require_closed()
-    payload = directory(build/"proxy/Release")
     source_commit = current_source_commit()
-    hashes = load_build_receipt(build,payload,source_commit)
-    runtime = sdk_runtime(build)
+    payload,runtime,build_identity=trial_build_identity(build,source_commit)
+    if expected_identity is not None and build_identity!=expected_identity:
+        raise ValueError("private qualification build identity changed")
+    hashes=build_identity["proxy_sha256"]
     if folder == build or folder in build.parents or build in folder.parents:
         raise ValueError("private build must be outside game folder")
     guid = uuid.UUID(project)
@@ -418,6 +429,10 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
     if input("Game and launcher closed, AA Off already set, authorized SDK use, proceed? [y/N] ").strip().lower() != "y":
         return
     require_closed()
+    if expected_identity is not None:
+        _,_,confirmed=trial_build_identity(build,current_source_commit())
+        if confirmed!=expected_identity:
+            raise ValueError("private qualification build changed before installation")
     hashes = install(folder,payload,expected_hashes=hashes)
     print("Private trial installed. Recovery: rerun with uninstall and the same game folder.",flush=True)
     process_exit_code = None
@@ -452,7 +467,7 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
         mode = 'jitter_only' if jitter_only else 'coverage_only' if coverage_only else 'evaluation_only' if evaluation_only else 'viewport' if viewport_trial else 'projection' if projection_trial else 'legacy_shader'
         crash_check = application_crash_check(launch_start, datetime.now(timezone.utc))
         print("Windows application crash check:", crash_check["status"])
-        report = collect_trial_report(session,source_commit,cleanup,process_exit_code,mode,crash_check=crash_check)
+        report = collect_trial_report(session,source_commit,cleanup,process_exit_code,mode,crash_check=crash_check,build_identity=build_identity)
         if not campaign:
             print("Return only this diagnostic report:",report)
         log = trace.with_name(trace.name+".ngx-trial.log")
@@ -648,6 +663,86 @@ def run_group(folder, build, project, *, projection_trial=False):
         exclusive_write(output,(json.dumps(summary,indent=2)+'\n').encode('utf-8'))
         print("Return only this grouped functional report:",output)
 
+BASE_QUALIFICATION_STAGES=("coverage_only","jitter_only","projection")
+
+
+def run_base_qualification(folder,build,project):
+    """Explicit experimental base-game sequence, never a release gate.
+    No DLC, no automatic shader admission, no skipping failed stages.
+    Each launch retains the ordinary private-trial confirmation/rollback.
+    """
+    from camera_pair_audit import analyze
+    source=current_source_commit()
+    output=build/("base-qualification-"+uuid.uuid4().hex+".json")
+    summary={"schema":1,"scope":"private base campaign staged qualification",
+             "source_commit":source,"sessions":[],"completed":False,
+             "stop_reason":"preflight_failed","game_verified":False,
+             "deployable":False,"activation_allowed":False}
+    try:
+        _,_,identity=trial_build_identity(build,source)
+        summary["build_identity"]=identity
+        for stage,check in zip(BASE_QUALIFICATION_STAGES,
+                               (sustained_coverage_preflight,sustained_jitter_only,sustained_projection_publication)):
+            summary["stop_reason"]="build_identity_changed"
+            _,_,current=trial_build_identity(build,current_source_commit())
+            if current!=identity:
+                break
+            summary["stop_reason"]="stage_interrupted"
+            print("Base campaign qualification stage:",stage,flush=True)
+            report=run(folder,build,project,campaign="main_campaign",
+                       coverage_only=stage=="coverage_only",jitter_only=stage=="jitter_only",
+                       projection_trial=stage=="projection",expected_identity=identity)
+            if report is None:
+                summary["stop_reason"]="owner_cancelled"
+                break
+            if not 0<regular(report).st_size<=4*1024*1024:
+                raise ValueError("invalid qualification session report size")
+            record=json.loads(report.read_text(encoding="utf-8"))
+            if (not isinstance(record,dict) or record.get("schema")!=1 or
+                record.get("source_commit")!=source or record.get("mode")!=stage or
+                record.get("build_identity")!=identity or record.get("game_verified") is not False or
+                record.get("deployable") is not False):
+                raise ValueError("qualification session report identity mismatch")
+            row={"stage":stage,"report":record,"numeric_pass":check(record),
+                 "owner_visual_observation":"not_confirmed"}
+            summary["sessions"].append(row)
+            cleanup=record.get("cleanup")
+            crash=record.get("application_crash_check")
+            if (type(record.get("process_exit_code")) is not int or record["process_exit_code"]!=0 or
+                not isinstance(cleanup,dict) or cleanup.get("retained")!=[] or
+                not isinstance(cleanup.get("removed"),list) or sorted(cleanup["removed"])!=sorted(NAMES)):
+                summary["stop_reason"]="exit_or_rollback_failed";break
+            if (not isinstance(crash,dict) or crash.get("status")!="no_matching_event" or
+                type(crash.get("matching_events")) is not int or crash["matching_events"]!=0):
+                summary["stop_reason"]="crash_check_failed";break
+            require_closed()
+            if matching_names(folder)&CONFLICTS:
+                summary["stop_reason"]="remaining_conflict";break
+            _,_,current=trial_build_identity(build,current_source_commit())
+            if current!=identity:
+                summary["stop_reason"]="build_identity_changed";break
+            # Derive from raw logs, never from a caller's asserted pair status.
+            # A captured pair is a real preflight refusal, not permission to
+            # experiment with that water draw. Missing evidence is not proof.
+            camera=analyze(record)
+            row["camera_pair_analysis"]=camera
+            if camera["status"]!="unavailable":
+                summary["stop_reason"]="camera_pair_requires_offline_review";break
+            if not row["numeric_pass"]:
+                summary["stop_reason"]="numeric_gate_failed";break
+            answer=input("Requested base-game scene tested without new visible anomaly? [y/N] ").strip().lower()
+            if answer!="y":
+                summary["stop_reason"]="owner_visual_not_confirmed";break
+            row["owner_visual_observation"]="no_anomaly_reported"
+        else:
+            summary["completed"]=True
+            summary["stop_reason"]="all_experimental_stages_passed"
+        return summary["completed"]
+    finally:
+        exclusive_write(output,(json.dumps(summary,indent=2,allow_nan=False)+'\n').encode("utf-8"))
+        print("Return only this base qualification report:",output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action",choices=("run","uninstall"))
@@ -660,12 +755,14 @@ def main():
     modes.add_argument("--evaluation-only",action="store_true",help="evaluate isolated unjittered inputs; keep native image")
     modes.add_argument("--viewport-trial",action="store_true",help="experimental shared viewport DLAA")
     modes.add_argument("--campaign-and-dlc",action="store_true",help="two separate viewport trials, campaign and Valley of the Yetis")
+    modes.add_argument("--base-dlaa-qualification",action="store_true",
+                       help="staged base campaign only: native coverage, jitter-only, projection publication")
     modes.add_argument("--projection-campaign-and-dlc",action="store_true",
                        help="native projection DLAA: main campaign first, DLC only after stable publication and rollback")
     args = parser.parse_args()
     if os.name != "nt" or not args.confirm_experimental:
         parser.error("Windows and explicit --confirm-experimental required")
-    if (args.campaign_and_dlc or args.projection_campaign_and_dlc) and args.action != "run":
+    if (args.campaign_and_dlc or args.projection_campaign_and_dlc or args.base_dlaa_qualification) and args.action != "run":
         parser.error("grouped functional trial requires run")
     try:
         folder = directory(args.game_bin)
@@ -678,6 +775,8 @@ def main():
             parser.error("--build required for run")
         build = directory(args.build)
         project = input("Your own authorized NGX project GUID (same as isolated probe): ").strip()
+        if args.base_dlaa_qualification:
+            return 0 if run_base_qualification(folder,build,project) else 2
         if args.campaign_and_dlc or args.projection_campaign_and_dlc:
             return 0 if run_group(folder,build,project,projection_trial=args.projection_campaign_and_dlc) else 2
         run(folder,build,project,args.evaluation_only,args.viewport_trial,coverage_only=args.coverage_only,jitter_only=args.jitter_only)

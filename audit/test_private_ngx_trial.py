@@ -340,6 +340,56 @@ class PrivateTrialTest(unittest.TestCase):
                                     for call in launch.call_args_list))
                 self.assertEqual([call.kwargs["campaign"] for call in launch.call_args_list],list(CAMPAIGNS[:calls]))
 
+    def test_base_qualification_stage_sequence_and_stops(self):
+        from unittest.mock import patch
+        from private_ngx_trial import run_base_qualification, BASE_QUALIFICATION_STAGES
+        identity={"source_commit":"a"*40,"proxy_sha256":{n:"b"*64 for n in NAMES},"ngx_runtime_sha256":"c"*64}
+        zeros=" jitter_ok=0 jitter_rejected=0 depth_route=0 motion_captured=0 compose_attempt=0 compose_ok=0 present_join=0"
+        coverage={"trial.ngx-trial.log":["native_projection_coverage_only pid=1 tid=2 value=0x00000000"],
+            "trial.ngx-progress.log":[f"sample={8+i} present={60*(i+1)} coverage_scene_present={60*i} coverage_sealed_present={57*i}"+zeros for i in range(11)]}
+        jitter={"trial.ngx-trial.log":["native_jitter_only_completed pid=1 tid=2 value=0x00000000"],
+            "trial.ngx-progress.log":["sample=25 present=1260 jitter_only_native_frames=600 jitter_only_shifted_frames=600 jitter_only_failed=0 jitter_ok=600 jitter_rejected=0 depth_route=0 motion_captured=0 copy_joined=0 compose_attempt=0 compose_ok=0 present_join=0"]}
+        projection=self.projection_publication_log()
+        projection["trial.ngx-trial.log"]=["native_geometry_submitted pid=1 tid=2 value=0x00000000"]
+        for failure,reason,calls in ((None,"all_experimental_stages_passed",3),
+            ("coverage","numeric_gate_failed",1),("jitter","numeric_gate_failed",2),
+            ("projection","numeric_gate_failed",3),("crash","crash_check_failed",1),
+            ("cleanup","exit_or_rollback_failed",1),("water","camera_pair_requires_offline_review",1),
+            ("visual","owner_visual_not_confirmed",1),("cancel","owner_cancelled",1),
+            ("build","build_identity_changed",1)):
+            with self.subTest(failure=failure):
+                records=[]
+                for i,(mode,logs) in enumerate(zip(BASE_QUALIFICATION_STAGES,(coverage,jitter,projection))):
+                    record={"schema":1,"mode":mode,"source_commit":"a"*40,"build_identity":identity,
+                        "game_verified":False,"deployable":False,"process_exit_code":0,
+                        "cleanup":{"removed":list(NAMES),"retained":[]},
+                        "application_crash_check":{"status":"no_matching_event","matching_events":0},
+                        "logs":dict(logs)}
+                    if failure==("coverage","jitter","projection")[i]:record["logs"]={}
+                    if i==0 and failure=="crash":record["application_crash_check"]={"status":"unavailable"}
+                    if i==0 and failure=="cleanup":record["cleanup"]["removed"]=[]
+                    if i==0 and failure=="water":record["logs"]["trial.ngx-camera-pair.log"]=["partial"]
+                    path=self.payload/f"base-{i}.json";path.write_text(json.dumps(record));records.append(path)
+                if failure=="cancel":records[0]=None
+                before=set(self.payload.glob("base-qualification-*.json"))
+                changed={**identity,"ngx_runtime_sha256":"d"*64}
+                identities=[(None,None,identity)]*2+[(None,None,changed)] if failure=="build" else None
+                with patch('private_ngx_trial.current_source_commit',return_value="a"*40), \
+                     patch('private_ngx_trial.trial_build_identity',return_value=(None,None,identity),side_effect=identities), \
+                     patch('private_ngx_trial.run',side_effect=records) as launch, \
+                     patch('private_ngx_trial.require_closed'), \
+                     patch('builtins.input',return_value="n" if failure=="visual" else "y"):
+                    self.assertEqual(run_base_qualification(self.folder,self.payload,"guid"),failure is None)
+                self.assertEqual(launch.call_count,calls)
+                for i,call in enumerate(launch.call_args_list):
+                    self.assertEqual(call.kwargs["campaign"],"main_campaign")
+                    self.assertEqual(call.kwargs["expected_identity"],identity)
+                    self.assertTrue(call.kwargs[("coverage_only","jitter_only","projection_trial")[i]])
+                result=json.loads((set(self.payload.glob("base-qualification-*.json"))-before).pop().read_text())
+                self.assertEqual(result["stop_reason"],reason)
+                self.assertFalse(result["activation_allowed"])
+                self.assertFalse(result["game_verified"])
+
     def test_grouped_cancel(self):
         from unittest.mock import patch
         with patch('private_ngx_trial.current_source_commit',return_value='a'*40), \
