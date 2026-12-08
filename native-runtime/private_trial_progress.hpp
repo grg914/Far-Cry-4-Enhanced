@@ -7,6 +7,78 @@
 namespace fc4native {
 // Private trial, selected owner only. Fixed memory and bounded disk use.
 enum class TrialStep { present, publication_ready, depth_shader, depth_candidate, motion_shader, motion_candidate, depth_pair, depth_selected, main_draw, vertex_rejected, binding_rejected, begin_rejected, buffer_rejected, preflight_ok, preflight_rejected, preflight_ready, jitter_ok, jitter_rejected, opaque_draw, geometry_rejected, seal_ok, seal_rejected, depth_route, motion_captured, copy_joined, compose_attempt, compose_ok, present_join, history_discard, alternate_ignored, present_failed, command_list, upload_missing, motion_upload_missing, vs_null, vs_unknown, vs_layout, vs_analysis, vs_projection, vs_extra_rows, vs_no_identity, non_camera_exempt, non_camera_state_rejected, camera_candidate, compose_seen, compose_pub_blocked, compose_route_blocked, compose_geom_blocked, compose_depth_blocked, bind_viewport, bind_source, bind_depth_class, bind_material, bind_pixel, bind_late, material_viewport, material_reflect, material_camera, material_slots, material_link, material_raster, material_ok, material_xy_ok, count };
+// Aggregate EVERY rejected projection preflight callback, not disk I/O
+// per draw. Fixed capacity, saturating counts and explicit overflow.
+// The owner render thread is the only caller.
+class PrivatePreflightRefusals {
+    struct Entry {
+        char vs[65]{},ps[65]{};
+        unsigned vertexClass{},materialReason{},materialRefusal{},stage{};
+        bool depthOnly{},material{};
+        HRESULT hr{};
+        UINT64 count{};
+    };
+    std::array<Entry,32> entries_{};
+    UINT used_{};
+    UINT64 total_{},overflow_{};
+    HANDLE file_=INVALID_HANDLE_VALUE;
+    bool tried_{};
+    static void inc(UINT64& n) noexcept {if(n!=UINT64(-1))++n;}
+    static const char* name(unsigned r) noexcept {
+        constexpr const char* names[]{"none","unavailable","descriptor","output","input","screenMask","screenProof","resource","cameraBuffer"};
+        return r<sizeof(names)/sizeof(names[0])?names[r]:"unknown";
+    }
+public:
+    void hit(const char* vs,const char* ps,unsigned cls,bool depthOnly,bool material,
+        unsigned materialReason,unsigned materialRefusal,HRESULT hr,unsigned stage) noexcept {
+        inc(total_);
+        for(UINT i=0;i<used_;++i){
+            auto& e=entries_[i];
+            if(e.vertexClass==cls&&e.depthOnly==depthOnly&&e.material==material&&
+               e.materialReason==materialReason&&e.materialRefusal==materialRefusal&&
+               e.hr==hr&&e.stage==stage&&!std::memcmp(e.vs,vs,65)&&!std::memcmp(e.ps,ps,65)){
+                inc(e.count);return;
+            }
+        }
+        if(used_==entries_.size()){inc(overflow_);return;}
+        auto& e=entries_[used_++];
+        std::memcpy(e.vs,vs,65);std::memcpy(e.ps,ps,65);
+        e.vertexClass=cls;e.depthOnly=depthOnly;e.material=material;
+        e.materialReason=materialReason;e.materialRefusal=materialRefusal;e.hr=hr;e.stage=stage;e.count=1;
+    }
+    UINT64 total()const noexcept{return total_;}
+    UINT64 overflow()const noexcept{return overflow_;}
+    UINT64 countAt(unsigned i)const noexcept{return i<used_?entries_[i].count:0;}
+    void snapshot(UINT64 present) noexcept {
+        if(!total_)return;
+        if(!tried_){
+            tried_=true;
+            wchar_t path[1024]{};
+            const DWORD len=GetEnvironmentVariableW(L"FC4_ENHANCED_TRACE",path,1024);
+            constexpr wchar_t suffix[]=L".ngx-refusals.log";
+            if(len>=4&&len<1024&&len+sizeof(suffix)/sizeof(wchar_t)<=1024&&path[1]==L':'&&path[2]==L'\\'){
+                std::wmemcpy(path+len,suffix,sizeof(suffix)/sizeof(wchar_t));
+                file_=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+            }
+        }
+        if(file_==INVALID_HANDLE_VALUE)return;
+        LARGE_INTEGER zero{};if(!SetFilePointerEx(file_,zero,nullptr,FILE_BEGIN))return;
+        char line[384]{};
+        const auto write=[&](int n) noexcept {
+            DWORD written=0;
+            return n>0&&n<int(sizeof(line))&&WriteFile(file_,line,static_cast<DWORD>(n),&written,nullptr)&&written==static_cast<DWORD>(n);
+        };
+        if(!write(std::snprintf(line,sizeof(line),"present=%llu total=%llu overflow=%llu\n",
+            static_cast<unsigned long long>(present),static_cast<unsigned long long>(total_),static_cast<unsigned long long>(overflow_))))return;
+        for(UINT i=0;i<used_;++i){
+            const auto& e=entries_[i];
+            if(!write(std::snprintf(line,sizeof(line),"vs=%.64s ps=%.64s class=%u depthOnly=%u material=%u materialReason=%u materialRefusal=%s hr=0x%08lx stage=%u count=%llu\n",
+                e.vs,e.ps,e.vertexClass,unsigned(e.depthOnly),unsigned(e.material),e.materialReason,name(e.materialRefusal),
+                static_cast<unsigned long>(e.hr),e.stage,static_cast<unsigned long long>(e.count))))return;
+        }
+        SetEndOfFile(file_);
+    }
+};
 class PrivateTrialProgress {
     static constexpr unsigned count=static_cast<unsigned>(TrialStep::count);
     std::array<UINT64,count> totals_{};

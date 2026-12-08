@@ -335,6 +335,7 @@ FC4NativePublicationActivation publicationActivationSink{};
 fc4native::NativePublicationResizeGuard privateResizeGuard;
 fc4native::StartupTrace privateTrialTrace;
 fc4native::StartupTrace privateMaterialTrace;
+fc4native::PrivatePreflightRefusals privatePreflightRefusals;
 fc4native::PrivateTrialProgress trialProgress;
 using TS=fc4native::TrialStep;
 void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
@@ -1976,7 +1977,11 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         bool called=false;
         const auto forbiddenSubmit=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbiddenSubmit,&called);
-        if(called){trialHit(TS::preflight_rejected);geometryFault=true;geometryFrame.reject();}
+        const auto rejectedCallback=[&](unsigned stage) noexcept {
+            privatePreflightRefusals.hit(vertexSha,psSha.data(),vertexClass,depthOnly,material,materialReason,
+                static_cast<unsigned>(materialRefusal),hr,stage);
+        };
+        if(called){rejectedCallback(1);trialHit(TS::preflight_rejected);geometryFault=true;geometryFrame.reject();}
         else if(hr==S_OK){
             if(late||geometryFrame.admit(depth.Get())){
                 trialHit(TS::preflight_ok);
@@ -1989,9 +1994,10 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                        fc4native::archivedMotionTarget(info))
                         liveDlaaRoute.observeProjectionCamera(info,true);
                 }
-            }else trialHit(TS::preflight_rejected);
+            }else {rejectedCallback(2);trialHit(TS::preflight_rejected);}
         }
         else {
+            rejectedCallback(0);
             trialHit(TS::preflight_rejected);
             // S_FALSE from the built-in validate-only callback did not
             // submit or mutate native bindings. Hard errors stay hard.
@@ -2262,7 +2268,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         privateTrialComposed=privateTrialEvaluated=false;
         if(combinedGeometry&&!livePublication.ready())composeClock.reset();
     }
-    if(combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&captureThread()&&chain==captureChain()&&ordinary){trialHit(TS::present);trialProgress.snapshot();}
+    if(combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&captureThread()&&chain==captureChain()&&ordinary){trialHit(TS::present);trialProgress.snapshot();
+        const auto presents=trialProgress.value(TS::present);
+        if(fc4native::PrivateTrialProgress::due(presents))privatePreflightRefusals.snapshot(presents);
+    }
     if(traceIdentity&&hr==S_OK&&!test&&identitySeen.first(chain,ordinary?2u:16u))
         startupIdentity.record(ordinary?"present_success":"present_special_success",nullptr,chain,flags,_ReturnAddress());
     if(eligible){
