@@ -68,6 +68,7 @@ struct Host {
             // a new depth witness. Recheck current OM state here.
             if(!h.trialAssumptions||h.motionInterval!=info->interval||!h.motionTarget||
                !fc4native::projectionLateColorCandidate(*info))return refuse(6,"policy_late_projection_color");
+            h.binding.readOnlyMotionColor=true;
         }else if(info->depthOnlyVerified){
             if(!h.trialAssumptions||!info->viewportZeroVerified||
                h.motionInterval!=info->interval||
@@ -93,6 +94,7 @@ struct Host {
                 if(h.motionTarget&&h.motionTarget.Get()!=admission.target.Get())return refuse(4,"policy_motion_target_changed");
                 h.pendingMotionTarget=admission.target;
             }else if(!admission.readOnlyColor)return refuse(3,"policy_motion_mrt_or_raster");
+            else h.binding.readOnlyMotionColor=true;
             // A color-only submission can count for geometry, not for
             // motion provenance. The seal still requires a real target.
         }

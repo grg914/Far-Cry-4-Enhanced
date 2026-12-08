@@ -1291,8 +1291,26 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     wrongDomainColor=domainInfo;wrongDomainColor.projectionTopology=D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST;
     assert(!fc4native::projectionMotionAdmission(wrongDomainColor,true).readOnlyColor);
     assert(!fc4native::projectionLateColorCandidate(wrongDomainColor));
+    // The host's color-only admission is not a motion-camera witness.
+    // Use the actual callback and reject a forged read-only role when
+    // depth writes are restored. The flag must be consumed per call.
+    const auto ordinaryDomainPolicy=domainBinding.policy;
+    domainBinding.user=&domainBinding;
+    domainBinding.policy=[](void* u,const FC4NativeGeometryDraw*,sl::float2* j) noexcept -> HRESULT {
+        static_cast<DuniaNativeJitterBinding*>(u)->readOnlyMotionColor=true;
+        *j={.375f,0};return S_OK;
+    };
+    domainInfo.preflightOnly=TRUE;domainCheck.issued=false;
+    std::array<float,232> colorCamera{};
+    std::memcpy(colorCamera.data(),words.data(),sizeof(colorCamera));
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==S_OK&&!domainCheck.issued);
+    assert(!domainBinding.readOnlyMotionColor);
+    assert(!dsJitter.witness().matchesPublicationCamera(domainInfo.interval,colorCamera,w,h));
     c->OMSetDepthStencilState(depthState.Get(),0);
     assert(!fc4native::projectionLateColorCandidate(domainInfo));
+    assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);
+    assert(!domainBinding.readOnlyMotionColor);
+    domainBinding.policy=ordinaryDomainPolicy;domainBinding.user=nullptr;
     auto domainMotionDraw=[](void* u) noexcept {
         auto& q=*static_cast<DomainCheck*>(u);ComPtr<ID3D11Buffer> v,h,d,p;
         q.c->VSGetConstantBuffers(0,1,v.GetAddressOf());q.c->HSGetConstantBuffers(0,1,h.GetAddressOf());
@@ -1302,6 +1320,7 @@ V domainMain(Factors f,float3 b:SV_DomainLocation,const OutputPatch<V,3> patch) 
     };
     domainInfo.preflightOnly=TRUE;domainCheck.issued=false;
     assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainMotionDraw,&domainCheck)==S_OK&&!domainCheck.issued);dsRestored();
+    assert(dsJitter.witness().matchesPublicationCamera(domainInfo.interval,colorCamera,w,h));
     domainInfo.projectionHull=nullptr;
     assert(!fc4native::archivedMotionPair(domainInfo));
     assert(DuniaNativeJitterBinding::apply(&domainBinding,&domainInfo,domainMotionDraw,&domainCheck)==E_INVALIDARG&&!domainCheck.issued);

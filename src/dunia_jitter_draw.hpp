@@ -64,7 +64,7 @@ public:
     HRESULT drawFromUpload(ID3D11DeviceContext*,UploadRead,ID3D11Buffer*,
         ID3D11VertexShader*,ID3D11PixelShader*,ID3D11DepthStencilView*,UINT,UINT,
         sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*,bool viewportZeroVerified=false,bool depthOnlyVerified=false,bool validateOnly=false,bool allowEquivalentPixelSource=false,
-        ID3D11GeometryShader* verifiedGeometry=nullptr,UINT64 frameInterval=0,bool materialPixel=false,const DomainProof* domainProof=nullptr,bool coverageOutputProof=false,UINT materialSlots=0,bool materialCameraB0=false,bool materialCompensatedXY=false) noexcept;
+        ID3D11GeometryShader* verifiedGeometry=nullptr,UINT64 frameInterval=0,bool materialPixel=false,const DomainProof* domainProof=nullptr,bool coverageOutputProof=false,UINT materialSlots=0,bool materialCameraB0=false,bool materialCompensatedXY=false,bool readOnlyMotionColor=false) noexcept;
     // Nonzero interval enables the frame-wide original camera join.
     const DuniaProjectionWitness& witness() const noexcept{return witness_;}
     const char* lastRefusal() const noexcept{return refusal_;}
@@ -79,6 +79,9 @@ struct DuniaNativeJitterBinding {
     HRESULT (WINAPI* policy)(void*,const FC4NativeGeometryDraw*,sl::float2*) noexcept{};
     bool allowEquivalentPixelSource{}; // opt-in private host only
     const char* refusal{}; // static binding/policy reason, reset per call
+    // Set only by the synchronous private host policy after positive
+    // color-only admission; reset at entry and consumed before transport.
+    bool readOnlyMotionColor{};
     static HRESULT WINAPI apply(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;
 };
 }
