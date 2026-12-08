@@ -429,20 +429,29 @@ struct ViewportPassState {
         return lateNativeColorOnly()&&colorCount==1;
     }
 };
+// Optional diagnostic: identifies the last validation stage reached.
+// A complete state can still refuse the narrower material policy.
+enum class RasterProofStage:unsigned { contract,device,predication,streamOutput,uav,depthIdentity,depthView,depthExtent,tests,rtView,motionView,motionBlend,motionIdentity,rtExtent,sampleMask,complete };
 inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,UINT width,UINT height,
-    PixelColorSlotsLookup lookup=nullptr,unsigned reflectedSlots=0) noexcept {
+    PixelColorSlotsLookup lookup=nullptr,unsigned reflectedSlots=0,RasterProofStage* proof=nullptr) noexcept {
+    const auto stage=[&](RasterProofStage s)noexcept{if(proof)*proof=s;};
+    stage(RasterProofStage::contract);
     using Microsoft::WRL::ComPtr;
     if(!c||!expected||!width||!height||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return {};
+    stage(RasterProofStage::device);
     ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
     if(!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return {};
+    stage(RasterProofStage::predication);
     ComPtr<ID3D11Predicate> pred;BOOL predValue{};c->GetPredication(pred.GetAddressOf(),&predValue);
     if(pred)return {};
+    stage(RasterProofStage::streamOutput);
     ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
     c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
     bool clean=true;for(auto* b:so)if(b){clean=false;b->Release();}
     if(!clean)return {};
     // Preserve the existing feature-level UAV observation contract; no
     // output-UAV pass is classified as ordinary scene rasterization.
+    stage(RasterProofStage::uav);
     ID3D11UnorderedAccessView* uavs[D3D11_1_UAV_SLOT_COUNT]{};
     const UINT slots=readOutputUavs(c,device->GetFeatureLevel(),uavs);
     for(UINT i=0;i<slots;++i)if(uavs[i]){clean=false;uavs[i]->Release();}
@@ -451,7 +460,9 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,raw,depth.GetAddressOf());
     std::array<ComPtr<ID3D11RenderTargetView>,D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> rt;
     for(UINT i=0;i<rt.size();++i)rt[i].Attach(raw[i]);
+    stage(RasterProofStage::depthIdentity);
     if(depth.Get()!=expected)return {};
+    stage(RasterProofStage::depthView);
     D3D11_DEPTH_STENCIL_VIEW_DESC dv{};depth->GetDesc(&dv);
     if(dv.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||dv.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||dv.Texture2D.MipSlice)return {};
     auto full=[&](ID3D11View* v,UINT mip,bool strict) noexcept {
@@ -460,7 +471,9 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
         D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
         return (!strict||(mip==0&&d.MipLevels==1))&&viewportColorExtent(d,mip,width,height);
     };
+    stage(RasterProofStage::depthExtent);
     if(!full(depth.Get(),0,true))return {};
+    stage(RasterProofStage::tests);
     D3D11_DEPTH_STENCIL_DESC ds{};ds.DepthEnable=TRUE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;ds.DepthFunc=D3D11_COMPARISON_LESS;
     ComPtr<ID3D11DepthStencilState> state;UINT ref{};c->OMGetDepthStencilState(state.GetAddressOf(),&ref);
     if(state)state->GetDesc(&ds);
@@ -471,6 +484,7 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     if(rasterTestsRejectAll(ds,true)){
         if(stencilMayWrite(ds,dv.Flags))return {};
         ViewportPassState noOutput{};noOutput.role=ViewportPassRole::nativeOverlay;
+        stage(RasterProofStage::complete);
         return noOutput; // preserve original draw, including query effects
     }
     // A bound attachment is not necessarily writable. Only actual possible
@@ -481,18 +495,23 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     ViewportPassState result{};
     for(UINT i=0;i<rt.size();++i)if(rt[i]&&outputs.writes(i,true)){
         D3D11_RENDER_TARGET_VIEW_DESC v{};rt[i]->GetDesc(&v);
+        stage(RasterProofStage::rtView);
         if(v.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D)return {};
         if(i==4&&motionFormatFamily(v.Format)){
+            stage(RasterProofStage::motionView);
             if(v.Texture2D.MipSlice)return {};
             // The motion resource predicate already includes every full()
             // extent/sample check. Reuse the current view and blend snapshots.
+            stage(RasterProofStage::motionBlend);
             if(!motionRgOverwriteSnapshot(outputs.blend.Get(),outputs.desc,outputs.sampleMask,4))return {};
+            stage(RasterProofStage::motionIdentity);
             result.motion=motionTargetResourceIdentity(rt[i].Get(),v,width,height);
             if(!result.motion)return {};
         }else{
             // A non-RG16 typed RTV at slot four is an ordinary color
             // attachment, not a witness for the audited motion texture.
             // Other RG16 writers cannot qualify as late native overlays.
+            stage(RasterProofStage::rtExtent);
             if(!full(rt[i].Get(),v.Texture2D.MipSlice,false))return {};
             if(motionFormatFamily(v.Format))result.otherMotionFamily=true;
         }
@@ -507,8 +526,11 @@ inline ViewportPassState viewportPassState(ID3D11DeviceContext* c,ID3D11DepthSte
     // A depth-tested draw with no writable color/depth/stencil has no
     // scene output to jitter (for example an occlusion query draw).
     // Keep it native; do not reject the whole frame for an absent writer.
+    stage(RasterProofStage::complete);
     if(!result.colorCount&&!result.depthWrites&&!result.stencilWrites){result.role=ViewportPassRole::nativeOverlay;return result;}
-    if(!(outputs.sampleMask&1u))return {}; // do not infer coverage from a masked sample
+    stage(RasterProofStage::sampleMask);
+    if(!(outputs.sampleMask&1u))return {};
+    stage(RasterProofStage::complete); // do not infer coverage from a masked sample
     const bool depthTest=ds.DepthEnable&&ds.DepthFunc!=D3D11_COMPARISON_ALWAYS;
     if(result.depthWrites||depthTest){
         result.role=ViewportPassRole::scene;return result;
@@ -700,8 +722,14 @@ inline bool projectionMaterialCameraBinding(ID3D11DeviceContext* c,ID3D11Buffer*
 }
 // Class 7 is a private creation-time VS/PS proof, not a motion witness.
 // The host independently rechecks the mutable output and depth state.
+struct MaterialRasterEvidence {
+    RasterProofStage stage{};
+    unsigned role{},colors{};
+    bool depthWrites{},stencilWrites{},motion{},otherMotion{},nativeReadOnly{};
+};
 inline bool projectionMaterialColorCandidate(ID3D11DeviceContext* c,ID3D11DepthStencilView* depth,
-    UINT width,UINT height,ID3D11PixelShader* pixel,unsigned reflectedSlots) noexcept {
+    UINT width,UINT height,ID3D11PixelShader* pixel,unsigned reflectedSlots,MaterialRasterEvidence* evidence=nullptr) noexcept {
+    if(evidence)*evidence={};
     if(!c||!depth||!pixel||!reflectedSlots||(reflectedSlots&~0xffu))return false;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> actual;
     c->PSGetShader(actual.GetAddressOf(),nullptr,nullptr);
@@ -711,7 +739,11 @@ inline bool projectionMaterialColorCandidate(ID3D11DeviceContext* c,ID3D11DepthS
     // extent and read-only temporal-input policy. The state predicate
     // requires at least one actually bound, reflected, writable color
     // attachment. A material need not write RT0 specifically.
-    return viewportPassState(c,depth,width,height,nullptr,reflectedSlots).lateNativeColorOnly();
+    RasterProofStage proof{};
+    const auto pass=viewportPassState(c,depth,width,height,nullptr,reflectedSlots,evidence?&proof:nullptr);
+    if(evidence)*evidence={proof,unsigned(pass.role),pass.colorCount,pass.depthWrites,pass.stencilWrites,
+        bool(pass.motion),pass.otherMotionFamily,pass.nativeInputReadOnly};
+    return pass.lateNativeColorOnly();
 }
 inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
     return (info.vertexClass==7||(info.vertexClass==9&&info.projectionHull&&info.projectionDomain&&!info.geometry)||

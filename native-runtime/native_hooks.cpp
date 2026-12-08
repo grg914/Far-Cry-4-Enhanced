@@ -1910,6 +1910,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const bool equivalentAllowed=combinedGeometry&&publicationActivationSink;
     bool material=false;
     unsigned materialReason=0;
+    fc4native::MaterialRasterEvidence materialRaster{};
     if(equivalentAllowed&&!depthOnly){
         // Preserve the original short-circuit admission order. This
         // telemetry describes failed material candidacy, NOT uncovered
@@ -1923,7 +1924,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             (vertexClass==13&&geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),nullptr,nullptr,nullptr,vb.Get()))):
             exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):
             (stableVaryings&&geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get()))))reason=5;
-        else if(!fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get(),pixelColorSlots(ps.Get())))reason=6;
+        else if(!fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get(),pixelColorSlots(ps.Get()),&materialRaster))reason=6;
         else material=true;
         // Do not count ordinary archived motion candidates as material
         // refusals unless they independently claim material eligibility.
@@ -1933,6 +1934,14 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             trialHit(reasons[reason-1]);
             // One bounded identity example per reason, not a per-draw log.
             if(psSha[0]&&!psSha[64]&&!vertexSha[64]){
+                if(reason==6&&std::string_view(psSha.data(),64)==fc4native::auditedMetalCheckerboard){
+                    char detail[208]{};
+                    std::snprintf(detail,sizeof(detail),"metal_raster_stage_%u_role_%u_colors_%u_depth_%u_stencil_%u_motion_%u_othermotion_%u_readonly_%u_vs_%.64s",
+                        unsigned(materialRaster.stage),materialRaster.role,materialRaster.colors,unsigned(materialRaster.depthWrites),
+                        unsigned(materialRaster.stencilWrites),unsigned(materialRaster.motion),unsigned(materialRaster.otherMotion),
+                        unsigned(materialRaster.nativeReadOnly),vertexSha);
+                    privateMaterialTrace.event(L".ngx-material.log",21,detail,S_FALSE);
+                }
                 if(reason==2){
                     const auto sub=static_cast<unsigned>(materialRefusal);
                     char detail[160]{};

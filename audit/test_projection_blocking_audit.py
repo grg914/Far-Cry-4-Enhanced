@@ -6,6 +6,19 @@ import projection_blocking_audit as audit
 
 
 class ProjectionBlockingAuditTests(unittest.TestCase):
+    def test_report_targets(self):
+        vs,ps,unknown="a"*64,"b"*64,"c"*64
+        line=f"vs={vs} ps={ps} class=2 depthOnly=0 material=0 materialReason=2 materialRefusal=screenProof hr=0x00000001 stage=0 count=7"
+        record={"schema":1,"mode":"coverage_only","source_commit":"d"*40,"logs":{
+            "trial.ngx-refusals.log":["present=60 total=9 overflow=2",line],
+            "trial.ngx-trial.log":[f"rejected_vs_reason_2_sha_{unknown} pid=1 tid=2 value=0x00000001"]}}
+        source,targets,evidence=audit.report_targets(record)
+        self.assertEqual(source,"d"*40)
+        self.assertEqual({k:v[1] for k,v in targets.items()},{vs:"vertex",ps:"pixel",unknown:"vertex"})
+        self.assertEqual(evidence["sampled_refusal_counts_by_shader"],{vs:7,ps:7,unknown:0})
+        record["logs"]["trial.ngx-refusals.log"].append(line)
+        with self.assertRaises(ValueError):audit.report_targets(record)
+
     def test_exact_stage_target_set_and_provenance(self):
         self.assertEqual(len(audit.TARGETS), 5)
         self.assertEqual(sum(stage == "pixel" for _, stage in audit.TARGETS.values()), 2)
