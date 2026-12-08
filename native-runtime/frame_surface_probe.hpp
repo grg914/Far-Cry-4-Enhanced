@@ -211,6 +211,9 @@ public:
     // Private combined host only: a completed compose may still lose its
     // selected Present. Consume its acknowledgement at most once.
     void confirmLivePublication(bool presented) noexcept;
+    // Opaque GPU work: cancel pending and unpublished inputs, and block
+    // further acquisitions until the next actual boundary on the owner.
+    void invalidateLiveInterval() noexcept;
     HRESULT readPrivateColor(ID3D11ShaderResourceView**) noexcept;
     bool takeLiveEvaluationOnly() noexcept {const bool evaluated=liveEvaluated_;liveEvaluated_=false;return evaluated;}
     bool wantsDepth()const noexcept{return state_==1&&attempts_<8&&!liveAttempted_;}

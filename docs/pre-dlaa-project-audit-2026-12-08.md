@@ -45,3 +45,15 @@ Baseline `a4e1608f39c24ce48bd4ed162bcb7b78287d6d0a`; CI662 completed 5/5, includ
 Tests added: Python source-order regression (not a concurrency stress test); native WARP dynamic-buffer synthetic invalid update after exact promotion and DEFAULT upload after promotion. Existing partial, foreign, boundary, eviction and reset checks retained. No new tests executed locally; public CI pending. Windows SDK/private NGX and game not available in this session.
 
 Remaining: quiescence contract during MinHook cleanup/owner transfer and resize, concurrent driver work, deferred command list invalidation, partially shifted raster, other modules. The three mutex-protected upload mirrors still invalidate conservatively on unknown boundaries; no change to their policy. No feature promotion.
+
+## Pass 03 — opaque command lists and route lifetime
+
+Baseline `bfc529f4212b45c52334b2c08454061121ca9659`; CI663 completed 5/5. A05a and A06 pass public CI.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A07 | High (temporal integrity) | hookExecute baseline 1340–1346 only invalidates upload mirrors and rejects combined geometry. FrameSurfaceProbe may still retain pending inputs or an unpublished result, and NativePublicationGate may retain a matched pair. Invalidate on owner immediate-context execution outside draw/SDK callbacks, cancel pending and unpublished work once, block reacquisition, poison publication until actual Present. No interval increment, no change to original D3D call or mirror invalidation. |
+| A08 | Medium (route lifetime) | Combined attach/detach did not clear privateTrialComposed/privateTrialEvaluated. Reset both at each route transition so a new binding cannot inherit a prior acknowledgement. |
+| A09 | Open (lifecycle recovery) | FC4Start failure invokes cleanup whose failure may retain native hooks; review callers, especially early selected startup where early.nativeHooks is set only on successful FC4Start. Do not claim quiescence or module unload safety from a failed start alone. |
+
+Regression fixtures: WARP pending capture cancellation, idempotence, exact next interval, unpublished SR result invalidation, publication poisoning after matched compose/blit and before a new pair, recovery after actual boundary; Python checks source wiring. These exercise internal transitions, not a real game command list or concurrent teardown. No local tests executed; public CI pending. No extra GPU operations or allocations. Partial-frame raster cannot be reversed and full coverage of deferred writers is not established. Private NGX build and game verification remain outstanding.

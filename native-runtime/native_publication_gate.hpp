@@ -156,6 +156,7 @@ public:
     // borrowed for this call only. Never retain a backbuffer reference.
     bool compose(ID3D11DeviceContext* c,ID3D11Texture2D* back,UINT64 ordinal) noexcept {
         source_.Reset();ordinal_=0;
+        if(ambiguous_)return false;
         if(seenCompose_){ambiguous_=true;ready_=false;return false;}
         seenCompose_=true;
         D3D11_TEXTURE2D_DESC d{};Identity backId;
@@ -183,6 +184,11 @@ public:
         auto from=srv(input.Get(),wanted);auto to=rtv(views[0].Get(),d.Format,d,false);
         matched_=from&&to&&from.Get()==source.Get()&&to.Get()==backId.Get()&&from.Get()!=to.Get();
         return matched_;
+    }
+    // Opaque work invalidates even a previously matched compose/blit. Keep
+    // the interval poisoned until Present; do not reset fixed geometry.
+    void invalidateInterval() noexcept {
+        ready_=false;ambiguous_=true;source_.Reset();ordinal_=0;
     }
     void present(bool selectedOrdinarySuccess) noexcept {
         ready_=selectedOrdinarySuccess&&matched_&&!ambiguous_;

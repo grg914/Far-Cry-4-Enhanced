@@ -366,6 +366,16 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertNotIn('const bool alternate=!independent&&combinedGeometry', present)
         self.assertNotIn('if(combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&captureThread()', present)
 
+    def test_opaque_command_list_invalidates_without_fake_present(self):
+        root = Path(__file__).resolve().parents[1]
+        hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        execute = hooks.split('void STDMETHODCALLTYPE hookExecute(', 1)[1].split('void opaqueViewWrite(', 1)[0]
+        for marker in ('geometryFrame.reject()', 'liveDlaaRoute.invalidateLiveInterval()', 'livePublication.invalidateInterval()', 'privateSrPublisher.boundary()'):
+            self.assertLess(execute.index(marker), execute.index('origExecute(c,list,restore)'))
+        self.assertNotIn('liveDlaaRoute.boundary()', execute)
+        self.assertNotIn('livePublication.present(', execute)
+        self.assertIn('liveDlaaActive.load()&&!insideDraw&&!overlayInternal', execute)
+
     def test_private_validation_gates(self):
         root = Path(__file__).resolve().parents[1]
         public = (root/'CMakeLists.txt').read_text(encoding='utf-8')

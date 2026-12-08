@@ -243,6 +243,20 @@ int run(){
     live.boundary();x.accept=true;
     if(!early(5000)||!late(5010,true)||composeStatus!=S_OK||late(5011,true)||composeStatus!=E_UNEXPECTED||x.capture!=4||x.compose!=2||x.cancel!=3||!x.valid)return 36;
     live.boundary();if(x.cancel!=3)return 37;
+    // Independent fixture: opaque work cancels pending work, does not
+    // advance the logical interval, and cannot permit a second capture.
+    {
+        LiveCheck opaque;opaque.depth=x.depth;opaque.motion=x.motion;opaque.color=x.color;opaque.sdr=x.sdr;opaque.luma=x.luma;
+        FC4NativeDlaaCallbacks cbOpaque{&opaque,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P route;if(route.armLive(c.Get(),128,72,cbOpaque)!=S_OK)return 580;
+        if(!earlyFor(route,5100)||opaque.capture!=1||!route.wantsPixel())return 581;
+        const auto priorInterval=opaque.interval;
+        route.invalidateLiveInterval();route.invalidateLiveInterval();
+        if(opaque.cancel!=1||route.wantsDepth()||route.wantsPixel()||route.takeLiveEvaluationOnly())return 582;
+        if(!earlyFor(route,5200)||opaque.capture!=1)return 583;
+        route.boundary();if(!route.wantsDepth()||!earlyFor(route,5300)||opaque.capture!=2||opaque.interval!=priorInterval+1)return 584;
+        route.invalidateLiveInterval();if(opaque.cancel!=2)return 585;
+    }
     // Controlled SR: 128x72 temporal inputs, separate 192x108
     // publication targets. The game still has to establish this geometry.
     Tex srSdr,srLuma,srWrongScene;
@@ -312,6 +326,10 @@ int run(){
         privateRoute.boundary();
         if(privateRoute.readPrivateColor(result.GetAddressOf())!=E_INVALIDARG||result)return 539;
         privateRoute.confirmLivePublication(false);if(v.cancel!=2)return 562;
+        if(!earlyFor(privateRoute,7300)||composePrivate(7310)||composeStatus!=FC4_NATIVE_PRIVATE_COMPOSED)return 586;
+        privateRoute.invalidateLiveInterval();privateRoute.invalidateLiveInterval();
+        if(v.cancel!=3||privateRoute.wantsDepth()||privateRoute.readPrivateColor(result.GetAddressOf())!=E_INVALIDARG||result)return 587;
+        privateRoute.boundary();if(!privateRoute.wantsDepth())return 588;
     }
     // Both input-only DLAA and Quality refuse any functional compose
     // status without suppressing the game draw or exposing a private image.
@@ -814,6 +832,14 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
     if(!composedPair(8,back.rtv.Get(),9))return 58;
     publication.present(true);if(!publication.ready())return 59;
     publication.present(true);if(publication.ready())return 60;
+    if(!composedPair(10,back.rtv.Get(),11))return 589;
+    publication.invalidateInterval();publication.invalidateInterval();
+    if(publication.ready()||composedPair(12,back.rtv.Get(),13))return 590;
+    publication.present(true);if(publication.ready())return 591;
+    if(!composedPair(14,back.rtv.Get(),15))return 592;
+    publication.present(true);if(!publication.ready())return 593;
+    publication.invalidateInterval();if(publication.ready()||composedPair(16,back.rtv.Get(),17))return 594;
+    publication.present(true);if(publication.ready())return 595;
     // Observed v0.55 shape: render-sized BGRA8/R8 compose, adjacent
     // native blit to a distinct display-sized destination. No inference
     // from a smaller texture; only explicitly configured geometry qualifies.

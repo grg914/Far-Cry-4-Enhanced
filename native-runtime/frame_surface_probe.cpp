@@ -507,6 +507,13 @@ std::string FrameSurfaceProbe::matrixJson() const {
     }
     return s+"}";
 }
+void FrameSurfaceProbe::invalidateLiveInterval() noexcept {
+    if(!liveEnabled()||GetCurrentThreadId()!=owner_)return;
+    clearRoute();confirmLivePublication(false);
+    liveAttempted_=true;liveEvaluated_=false;liveCameraConflict_=true;
+    liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraFirst_=0;
+    liveCameraAlternativeCount_=0;clearCameraEpochs();
+}
 void FrameSurfaceProbe::boundary() noexcept {
     clearRoute();
     if(nativeSplit_||liveEnabled()){++interval_;geometryIntervalAttempts_=0;if(colorState_==1)provisionalLuminanceOrdinal_=0;}

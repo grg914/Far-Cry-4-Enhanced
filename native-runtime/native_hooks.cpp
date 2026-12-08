@@ -1340,7 +1340,17 @@ void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resourc
 void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* list,BOOL restore) noexcept {
     checkNativeWriteOwner(c);
     if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
-    if(geometryActive.load()&&captureThread()&&c==context.Get()&&combinedGeometry){trialHit(TS::command_list);geometryFrame.reject();}
+    if(captureThread()&&c==context.Get()){
+        if(geometryActive.load()&&combinedGeometry){trialHit(TS::command_list);geometryFrame.reject();}
+        // An opaque command list may write any previously joined resource.
+        // Cancel outside SDK/draw callbacks; do not invent a Present boundary.
+        if(liveDlaaActive.load()&&!insideDraw&&!overlayInternal){
+            liveDlaaRoute.invalidateLiveInterval();
+            livePublication.invalidateInterval();
+            privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
+            privateTrialEvaluated=false;composeClock.reset();
+        }
+    }
     origExecute(c,list,restore);
     if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
 }
@@ -3160,6 +3170,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(!cb){
         if(!combinedGeometry)return S_FALSE;
         privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
+        privateTrialComposed=privateTrialEvaluated=false;
         combinedGeometry=false;combinedCallbacks={};geometryActive=false;geometryCallbacks={};geometryChain=nullptr;
         geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
         return setNativeDlaaRoute(nullptr,nullptr,nullptr);
@@ -3197,6 +3208,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
         geometry->renderWidth,geometry->renderHeight,geometry->privateSrComposition==TRUE,geometry->unjitteredEvaluationOnly==TRUE);
     if(hr!=S_OK)return hr;
     privateCoverageOnly=coverageOnly;privateJitterOnly=jitterOnly;
+    privateTrialComposed=privateTrialEvaluated=false;
     privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedCallbacks=*geometry;geometryCallbacks=geometry->draw;geometryChain=primary;
     if(privateCoverageOnly)privateTrialTrace.event(L".ngx-trial.log",29,"native_projection_coverage_only");
