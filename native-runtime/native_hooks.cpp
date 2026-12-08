@@ -4,6 +4,7 @@
 #include "txaa_call_trace.hpp"
 #include "candidate_usage.hpp"
 #include "dense_shader_index.hpp"
+#include "paged_shader_rows.hpp"
 #include "startup_trace.hpp"
 #include "private_trial_progress.hpp"
 #include "private_raster_trace.hpp"
@@ -299,14 +300,17 @@ struct PixelIdentity {
 };
 constexpr UINT activePixelBudget=100000;
 UINT activePixelDraws{},activePixelUnknown{},activePixelNull{};
-std::array<PixelIdentity,4096> pixelIdentities{};
+constexpr std::size_t pixelIdentityCapacity=4096;
+fc4native::PagedShaderRows<PixelIdentity,pixelIdentityCapacity> pixelIdentities;
+std::uintptr_t pixelKey(const PixelIdentity& e) noexcept {return reinterpret_cast<std::uintptr_t>(e.shader.Get());}
 void registerPixelIdentity(ID3D11PixelShader* shader,const std::array<char,65>& digest,bool coverageOnly,unsigned colorSlots,bool projectionMaterial,bool materialCameraB0,bool materialCompensatedXY,fc4native::MaterialReflectionRefusal materialRefusal) noexcept {
-    const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
-    for(std::size_t i=0;i<pixelIdentities.size();++i){
-        auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
-        if(e.shader.Get()==shader)return;
-        if(!e.shader){e.shader=shader;e.digest=digest;e.coverageOnly=coverageOnly;e.colorSlots=colorSlots;e.projectionMaterial=projectionMaterial;e.materialCameraB0=materialCameraB0;e.materialCompensatedXY=materialCompensatedXY;e.materialRefusal=materialRefusal;std::memcpy(e.usage.sha256,digest.data(),65);return;}
-    }
+    // Caller holds mutex. Allocation is confined to successful shader creation.
+    pixelIdentities.add(reinterpret_cast<std::uintptr_t>(shader),pixelKey,[&](PixelIdentity& e) noexcept {
+        e.shader=shader;e.digest=digest;e.coverageOnly=coverageOnly;e.colorSlots=colorSlots;
+        e.projectionMaterial=projectionMaterial;e.materialCameraB0=materialCameraB0;
+        e.materialCompensatedXY=materialCompensatedXY;e.materialRefusal=materialRefusal;
+        std::memcpy(e.usage.sha256,digest.data(),65);
+    });
 }
 std::array<char,65> pixelDigest(ID3D11PixelShader* shader,bool* coverageOnly=nullptr,bool* projectionMaterial=nullptr,bool* materialCameraB0=nullptr,bool* materialCompensatedXY=nullptr,fc4native::MaterialReflectionRefusal* materialRefusal=nullptr) noexcept {
     if(coverageOnly)*coverageOnly=false;
@@ -316,24 +320,20 @@ std::array<char,65> pixelDigest(ID3D11PixelShader* shader,bool* coverageOnly=nul
     if(materialRefusal)*materialRefusal=fc4native::MaterialReflectionRefusal::unavailable;
     if(!shader)return {};
     std::lock_guard<std::mutex> lock(mutex);
-    const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
-    for(std::size_t i=0;i<pixelIdentities.size();++i){
-        const auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
-        if(!e.shader)return {};
-        if(e.shader.Get()==shader){if(coverageOnly)*coverageOnly=e.coverageOnly;if(projectionMaterial)*projectionMaterial=e.projectionMaterial;if(materialCameraB0)*materialCameraB0=e.materialCameraB0;if(materialCompensatedXY)*materialCompensatedXY=e.materialCompensatedXY;if(materialRefusal)*materialRefusal=e.materialRefusal;return e.digest;}
-    }
-    return {};
+    const auto* e=pixelIdentities.find(reinterpret_cast<std::uintptr_t>(shader),pixelKey);
+    if(!e)return {};
+    if(coverageOnly)*coverageOnly=e->coverageOnly;
+    if(projectionMaterial)*projectionMaterial=e->projectionMaterial;
+    if(materialCameraB0)*materialCameraB0=e->materialCameraB0;
+    if(materialCompensatedXY)*materialCompensatedXY=e->materialCompensatedXY;
+    if(materialRefusal)*materialRefusal=e->materialRefusal;
+    return e->digest;
 }
 unsigned pixelColorSlots(ID3D11PixelShader* shader) noexcept {
     if(!shader)return fc4native::unknownPixelColorSlots;
     std::lock_guard<std::mutex> lock(mutex);
-    const auto start=(reinterpret_cast<std::uintptr_t>(shader)>>4)&(pixelIdentities.size()-1);
-    for(std::size_t i=0;i<pixelIdentities.size();++i){
-        const auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
-        if(!e.shader)break;
-        if(e.shader.Get()==shader)return e.colorSlots;
-    }
-    return fc4native::unknownPixelColorSlots;
+    const auto* e=pixelIdentities.find(reinterpret_cast<std::uintptr_t>(shader),pixelKey);
+    return e?e->colorSlots:fc4native::unknownPixelColorSlots;
 }
 fc4native::FrameSurfaceProbe liveDlaaRoute;
 fc4native::NativePublicationGate livePublication;
@@ -670,14 +670,9 @@ void observeActivePixel(ID3D11DeviceContext* c,UINT count,UINT instances) noexce
     ComPtr<ID3D11PixelShader> shader;c->PSGetShader(shader.GetAddressOf(),nullptr,nullptr);
     if(!shader){++activePixelNull;return;}
     std::lock_guard<std::mutex> lock(mutex);
-    const auto start=(reinterpret_cast<std::uintptr_t>(shader.Get())>>4)&(pixelIdentities.size()-1);
-    FC4ActivePixelRow* row=nullptr;
-    for(std::size_t i=0;i<pixelIdentities.size();++i){
-        auto& e=pixelIdentities[(start+i)&(pixelIdentities.size()-1)];
-        if(!e.shader)break;
-        if(e.shader.Get()==shader.Get()){row=&e.usage;break;}
-    }
-    if(!row){++activePixelUnknown;return;}
+    auto* entry=pixelIdentities.findMutable(reinterpret_cast<std::uintptr_t>(shader.Get()),pixelKey);
+    if(!entry){++activePixelUnknown;return;}
+    auto* row=&entry->usage;
     if(!row->draws++)row->firstOrdinal=commandOrdinal;
     if(surfaceProbe.wantsGeometry())surfaceProbe.observeGeometry(c,std::string_view(row->sha256,64),commandOrdinal);
     if(row->fullscreenOrdinal||count>6||instances!=1)return;
@@ -2707,7 +2702,7 @@ bool cleanup() noexcept {
     privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
     publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();origResizeBuffers=nullptr;privateTrialComposed=privateTrialEvaluated=false;
-    initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;computeIndex.reset();for(auto& e:computeEntries)e={};for(auto& e:pixelIdentities)e={};for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
+    initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;computeIndex.reset();for(auto& e:computeEntries)e={};pixelIdentities.reset();for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
 extern "C" void WINAPI FC4RecordStartupCreation(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,BOOL combined) noexcept {
@@ -3022,9 +3017,10 @@ extern "C" BOOL WINAPI FC4ReadActivePixelStats(FC4ActivePixelStats* out) noexcep
     *out={activePixelBudget,activePixelDraws,activePixelUnknown,activePixelNull};return TRUE;
 }
 extern "C" BOOL WINAPI FC4ReadActivePixelRow(UINT index,FC4ActivePixelRow* out) noexcept {
-    if(!out||presentationOnly||!active.load()||!captureThread()||index>=pixelIdentities.size())return FALSE;
+    if(!out||presentationOnly||!active.load()||!captureThread()||index>=pixelIdentityCapacity)return FALSE;
     std::lock_guard<std::mutex> lock(mutex);
-    *out=pixelIdentities[index].usage;return out->draws!=0;
+    const auto* e=pixelIdentities.at(index);
+    *out=e?e->usage:FC4ActivePixelRow{};return out->draws!=0;
 }
 extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noexcept {
     if(!path||presentationOnly||!active.load()||!captureThread())return E_INVALIDARG;
@@ -3042,7 +3038,9 @@ extern "C" HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t* path) noex
             data+="["+std::to_string(t.width)+","+std::to_string(t.height)+","+
                   std::to_string(t.samples)+","+std::to_string(t.format)+"]";
         };
-        for(UINT i=0;i<pixelIdentities.size();++i){
+        UINT rowCount=0;
+        {std::lock_guard<std::mutex> lock(mutex);rowCount=static_cast<UINT>(pixelIdentities.size());}
+        for(UINT i=0;i<rowCount;++i){
             FC4ActivePixelRow row{};if(!FC4ReadActivePixelRow(i,&row))continue;
             if(!first)data+=',';first=false;
             data+="{\"sha256\":\""+std::string(row.sha256)+"\",\"draws\":"+std::to_string(row.draws)+

@@ -135,6 +135,8 @@ struct FC4ActivePixelRow {
     BOOL depthBound;FC4TargetInfo output,inputs[8];
 };
 extern "C" FC4_API BOOL WINAPI FC4ReadActivePixelStats(FC4ActivePixelStats*) noexcept;
+// Dense creation-order row index, not a shader ID. FALSE for unused or
+// unobserved rows; indices are local to the current runtime generation.
 extern "C" FC4_API BOOL WINAPI FC4ReadActivePixelRow(UINT,FC4ActivePixelRow*) noexcept;
 extern "C" FC4_API HRESULT WINAPI FC4WriteActivePixelInventory(const wchar_t*) noexcept;
 // SHA-256 only, no shader bytecode, pointers or game assets. CREATE_NEW.

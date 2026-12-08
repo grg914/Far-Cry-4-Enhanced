@@ -26,8 +26,13 @@ int main(){
         if(!r||r->value!=i)return 8;
     }
     if(rows.find(0xabcdef0,keyOf)||rows.find(16,keyOf)!=first)return 9;
+    if(rows.at(0)!=first||rows.at(64)!=rows.find(16*257,keyOf)||rows.at(128))return 15;
+    auto* mutableFirst=rows.findMutable(16,keyOf);
+    if(mutableFirst!=first||rows.findMutable(0xabcdef0,keyOf))return 16;
+    mutableFirst->value=123;
+    if(rows.at(0)->value!=123||!insert(16,999)||rows.at(0)->value!=123||fills!=128)return 17;
     rows.reset();
-    if(rows.allocatedBytes()||rows.size()||owner.use_count()!=1||rows.find(16,keyOf))return 10;
+    if(rows.allocatedBytes()||rows.size()||owner.use_count()!=1||rows.find(16,keyOf)||rows.at(0)||rows.findMutable(16,keyOf))return 10;
     if(!insert(16,77)||rows.find(16,keyOf)->value!=77)return 11;
     rows.reset();rows.reset();
     if(owner.use_count()!=1||rows.allocatedBytes())return 12;

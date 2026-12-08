@@ -1096,6 +1096,9 @@ int main(){
             ++rows;if(row.draws!=2||!row.firstOrdinal||row.fullscreenOrdinal)return 9;
         }}
         if(rows!=1||observations!=0)return 10;
+        FC4ActivePixelRow denseFirst{},unused{};
+        if(!FC4ReadActivePixelRow(0,&denseFirst)||denseFirst.draws!=2||
+           FC4ReadActivePixelRow(1,&unused)||FC4ReadActivePixelRow(4096,&unused))return 14;
         if(!FC4SetObservationEnabled(FALSE))return 11;
         ctx->Draw(3,0);if(!FC4ReadActivePixelStats(&stats)||stats.draws!=3)return 12;
     }

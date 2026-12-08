@@ -24,6 +24,12 @@ public:
         const auto i=index_->find(key,[&](std::size_t n) noexcept{return keyOf(row(n));});
         return i==Index::missing?nullptr:&row(i);
     }
+    // Mutable access is for payload updates only: keys must stay immutable.
+    template<class KeyOf>
+    Row* findMutable(std::uintptr_t key,KeyOf keyOf) noexcept {
+        return const_cast<Row*>(static_cast<const PagedShaderRows&>(*this).find(key,keyOf));
+    }
+    const Row* at(std::size_t i) const noexcept {return i<count_?&row(i):nullptr;}
     // Fill is called only for a genuinely new row after storage exists.
     // On duplicate, preserve the first immutable metadata and reference.
     template<class KeyOf,class Fill>
