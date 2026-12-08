@@ -375,6 +375,17 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('else geometryWarmup.present(exactGeometryPublication,privateTrialComposed);', branch)
         self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent);', hooks)
         self.assertIn('const bool retainHistory=joined&&exactGeometryPublication;', hooks)
+        self.assertIn('if(retainHistory){trialHit(TS::present_join);', hooks)
+        self.assertNotIn('if(joined){trialHit(TS::present_join);', hooks)
+
+    def test_pending_geometry_refusal_precedes_temporal_work(self):
+        root = Path(__file__).resolve().parents[1]
+        hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        draw = hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
+        self.assertIn('const bool valid=geometryReady&&!geometryFault&&geometryFrame.ready()&&', draw)
+        self.assertLess(draw.index('liveDlaaRoute.validatePendingGeometry(valid);'), draw.index('if(n!=4||start)'))
+        self.assertIn('geometryFrame.reject();\n        liveDlaaRoute.validatePendingGeometry(false);', draw)
+        self.assertLess(draw.index('liveDlaaRoute.validatePendingGeometry(false);'), draw.index('const auto priorStage='))
 
     def test_present_combined_state_requires_render_owner(self):
         root = Path(__file__).resolve().parents[1]

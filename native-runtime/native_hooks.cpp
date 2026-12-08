@@ -1457,6 +1457,15 @@ HRESULT WINAPI readMotionUpload(ID3D11DeviceContext* c,ID3D11Buffer* cb,float* w
 bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||privateResizeGuard.suspended()||
        c!=context.Get()||captureChain()!=liveDlaaChain)return false;
+    // A known failed geometry interval cannot resume a pending temporal
+    // acquisition. Cancel before any further motion/copy/compose inspection,
+    // but keep observing the native publication pair for future recovery.
+    if(combinedGeometry&&liveDlaaRoute.liveStage()){
+        const bool valid=geometryReady&&!geometryFault&&geometryFrame.ready()&&
+            (!publicationActivationSink||fc4native::nativeFunctionalCaptureAllowed(
+                combinedCallbacks.viewportTrial==TRUE,geometryFrame.coverageReady()));
+        liveDlaaRoute.validatePendingGeometry(valid);
+    }
     // Corroborate the preselected chain using the native compose/blit pair,
     // including the initial native-only interval. Only bounded Draw(4,0)
     // inspection; no readback, trace export or additional GPU work.
@@ -1533,6 +1542,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
        !mainDepthSelection.currentMatchesSelection()){
         if(trialCompose)trialHit(TS::compose_depth_blocked);
         geometryFrame.reject();
+        liveDlaaRoute.validatePendingGeometry(false);
         return false;
     }
     const auto priorStage=liveDlaaRoute.liveStage();
@@ -2448,7 +2458,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             const bool joined=livePublication.ready()&&eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended();
             const bool retainHistory=joined&&exactGeometryPublication;
             liveDlaaRoute.confirmLivePublication(retainHistory);
-            if(joined){trialHit(TS::present_join);privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");}
+            if(retainHistory){trialHit(TS::present_join);privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");}
             if(!retainHistory){trialHit(TS::history_discard);privateTrialTrace.event(L".ngx-trial.log",13,"native_dlaa_history_discarded",S_FALSE);}
         }
         privateTrialComposed=privateTrialEvaluated=false;

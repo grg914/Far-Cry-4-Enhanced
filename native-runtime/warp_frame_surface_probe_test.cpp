@@ -285,6 +285,24 @@ int run(){
         if(!earlyFor(route,5200)||opaque.capture!=1)return 583;
         route.boundary();if(!route.wantsDepth()||!earlyFor(route,5300)||opaque.capture!=2||opaque.interval!=priorInterval+1)return 584;
         route.invalidateLiveInterval();if(opaque.cancel!=2)return 585;
+        route.boundary();
+        // A coverage refusal after the adjacent copy cancels the pending
+        // snapshot once, never invokes compose, and cannot reacquire until
+        // a genuine boundary. A valid geometry check leaves it untouched.
+        if(!earlyFor(route,5400)||route.liveStage()!=3||opaque.capture!=3)return 980;
+        route.validatePendingGeometry(true);
+        if(route.liveStage()!=3||opaque.cancel!=2)return 981;
+        route.validatePendingGeometry(false);route.validatePendingGeometry(false);
+        if(opaque.cancel!=3||route.liveStage()||route.wantsDepth()||route.wantsPixel())return 982;
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* outputs[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,outputs,nullptr);
+        if(route.liveDraw(c.Get(),P::composeShader,5410,4,0)||opaque.compose)return 983;
+        c->ClearState();
+        if(!earlyFor(route,5500)||opaque.capture!=3)return 984;
+        route.boundary();
+        if(!earlyFor(route,5600)||opaque.capture!=4||opaque.interval!=priorInterval+3)return 985;
+        route.validatePendingGeometry(false);
+        if(opaque.cancel!=4)return 986;
     }
     // Controlled SR: 128x72 temporal inputs, separate 192x108
     // publication targets. The game still has to establish this geometry.

@@ -216,6 +216,11 @@ public:
     // Opaque GPU work: cancel pending and unpublished inputs, and block
     // further acquisitions until the next actual boundary on the owner.
     void invalidateLiveInterval() noexcept;
+    // Only an in-flight acquisition is retired here. Completed publication
+    // remains subject to the separate final Present/history proof.
+    void validatePendingGeometry(bool valid) noexcept {
+        if(!valid&&liveStage())invalidateLiveInterval();
+    }
     HRESULT readPrivateColor(ID3D11ShaderResourceView**) noexcept;
     bool takeLiveEvaluationOnly() noexcept {const bool evaluated=liveEvaluated_;liveEvaluated_=false;return evaluated;}
     bool wantsDepth()const noexcept{return state_==1&&attempts_<depthAttemptBudget&&!liveAttempted_;}
