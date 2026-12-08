@@ -107,6 +107,16 @@ struct DuniaProjectionMismatch {
     bool available{},temporalConsumer{};
     uint32_t projection{},inverseProjection{},combined{},previousCombined{},viewport{},origin{},priorOrigin{},view{},inverseView{};
 };
+// Diagnostic fields only; copy exact IEEE-754 words, never arbitrary CB
+// padding or addresses. The reference is the first accepted raster
+// witness, not necessarily the main temporal camera.
+struct DuniaCameraWordGroup {unsigned offset,count;};
+inline constexpr DuniaCameraWordGroup duniaCameraWordGroups[]{
+    {88,16},{104,16},{120,16},{140,16},{176,16},{192,16},{208,6},{32,3},{36,3}};
+struct DuniaCameraPair {
+    uint64_t interval{},candidateUpload{};
+    std::array<uint32_t,108> reference{},candidate{};
+};
 class DuniaProjectionWitness {
     uint64_t interval_{},temporalInterval_{};
     std::array<float,232> original_{},temporal_{};
@@ -123,6 +133,9 @@ public:
     // Bit i denotes a differing/nonfinite word at the group's base+i.
     // For diagnostics only, never an admission predicate.
     DuniaProjectionMismatch describeMismatch(uint64_t,const std::array<float,232>&,bool temporalConsumer) const noexcept;
+    // Only after an actual same-interval camera refusal. Output unchanged
+    // when the requested interval does not match the retained witness.
+    bool captureCurrentPair(uint64_t,const std::array<float,232>&,DuniaCameraPair&) const noexcept;
     bool compatibleDraw(uint64_t,const std::array<float,232>&,
         uint32_t width,uint32_t height,bool temporalConsumer) const noexcept;
     void recordDraw(uint64_t,const std::array<float,232>&,bool temporalConsumer) noexcept;

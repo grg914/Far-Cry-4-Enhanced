@@ -287,9 +287,57 @@ def summarize_trial_progress(lines):
                                  key=lambda item:(-item[1],item[0])))
     return result
 
+# Private exact original camera words, not a functional validation.
+_CAMERA_PAIR_GROUPS={88:16,104:16,120:16,140:16,176:16,192:16,208:6,32:3,36:3}
+_WATER_VS="131e8014d9cadc879a8360604a022d6f3ff441398b16f7c5ce7c4120bf49073c"
+_WATER_PS="89dc982887cfe6bb1f73fef0e83fcbbc8316cd425065619e2b138c87db881ba0"
+
+
+def parse_camera_pair(lines):
+    if lines is None:
+        return {"status":"unavailable","activation_allowed":False}
+    def invalid():
+        return {"status":"incomplete_or_invalid","activation_allowed":False}
+    if not isinstance(lines,list) or len(lines)!=21:
+        return invalid()
+    labels=[]
+    identity=None
+    for line in lines:
+        m=re.fullmatch(r"(.+) pid=(\d{1,10}) tid=(\d{1,10}) value=0x00000000",line) if isinstance(line,str) and len(line)<=255 else None
+        if not m or not all(0<int(x)<=0xffffffff for x in m.groups()[1:]):
+            return invalid()
+        if identity is None:
+            identity=m.groups()[1:]
+        elif identity!=m.groups()[1:]:
+            return invalid()
+        labels.append(m.group(1))
+    header=re.fullmatch(r"pair interval=(\d{1,20}) reference_ordinal=(\d{1,20}) candidate_ordinal=(\d{1,20}) upload=(\d{1,20}) width=(\d{1,5}) height=(\d{1,5})",labels[0])
+    ref=re.fullmatch(r"reference_vs_([0-9a-f]{64})_ps_([0-9a-f]{64}|)",labels[1])
+    if not header or not ref or labels[2]!=f"candidate_vs_{_WATER_VS}_ps_{_WATER_PS}":
+        return invalid()
+    interval,reference,candidate,upload,width,height=map(int,header.groups())
+    if not all(0<x<=2**64-1 for x in (interval,reference,candidate,upload)) or reference>=candidate or not (1<=width<=16384 and 1<=height<=16384):
+        return invalid()
+    values={"reference":{},"candidate":{}}
+    index=3
+    for side in values:
+        for offset,count in _CAMERA_PAIR_GROUPS.items():
+            m=re.fullmatch(rf"{side}_{offset}((?:_[0-9a-f]{{8}}){{{count}}})",labels[index])
+            if not m:
+                return invalid()
+            values[side][str(offset)]=m.group(1)[1:].split("_")
+            index+=1
+    return {"status":"captured","interval":interval,"reference_ordinal":reference,
+        "candidate_ordinal":candidate,"candidate_upload":upload,"width":width,"height":height,
+        "reference_vs":ref.group(1),"reference_ps":ref.group(2),"candidate_vs":_WATER_VS,
+        "candidate_ps":_WATER_PS,"encoding":"ieee754_binary32_hex_words",
+        "reference_kind":"first_accepted_raster_witness_not_necessarily_temporal_camera",
+        "words":values,"activation_allowed":False}
+
+
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None):
-    limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
+    limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
               "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":257*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":129*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable = {}, []
@@ -315,6 +363,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                   {"status":"unavailable","matching_events":None},
               "game_verified":False,"deployable":False,
               "progress_summary":summarize_trial_progress(logs.get("trial.ngx-progress.log"))}
+    report["camera_pair"]=parse_camera_pair(logs.get("trial.ngx-camera-pair.log"))
     if mode == 'coverage_only':
         report['coverage_stage_a_numeric_pass'] = sustained_coverage_preflight(report)
     if mode == 'jitter_only':

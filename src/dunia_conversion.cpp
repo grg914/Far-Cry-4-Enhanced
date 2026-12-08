@@ -439,6 +439,19 @@ DuniaProjectionMismatch DuniaProjectionWitness::describeMismatch(uint64_t i,cons
         mask(original_,176,16),mask(previous,192,16),mask(original_,208,6),
         mask(original_,32,3),mask(previous,36,3),mask(original_,140,16),mask(original_,104,16)};
 }
+bool DuniaProjectionWitness::captureCurrentPair(uint64_t i,const std::array<float,232>& a,DuniaCameraPair& out) const noexcept {
+    if(!i||i!=interval_)return false;
+    static_assert(sizeof(float)==sizeof(uint32_t),"camera word width");
+    DuniaCameraPair pair{};pair.interval=i;
+    unsigned k=0;
+    for(const auto& group:duniaCameraWordGroups){
+        for(unsigned j=0;j<group.count;++j,++k){
+            std::memcpy(&pair.reference[k],&original_[group.offset+j],sizeof(uint32_t));
+            std::memcpy(&pair.candidate[k],&a[group.offset+j],sizeof(uint32_t));
+        }
+    }
+    out=pair;return true;
+}
 bool DuniaProjectionWitness::compatibleDraw(uint64_t i,const std::array<float,232>& a,
     uint32_t w,uint32_t h,bool temporalConsumer) const noexcept {
     return !drawRefusal(i,a,w,h,temporalConsumer);

@@ -63,6 +63,29 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIsNone(report['process_exit_code'])
         with self.assertRaises(FileExistsError):collect_trial_report(self.payload,'a'*40,None)
 
+    def test_camera_pair_report(self):
+        from private_ngx_trial import parse_camera_pair,_CAMERA_PAIR_GROUPS,_WATER_VS,_WATER_PS
+        labels=["pair interval=2 reference_ordinal=5 candidate_ordinal=9 upload=7 width=3840 height=2160",
+                "reference_vs_"+"a"*64+"_ps_"+"b"*64,
+                f"candidate_vs_{_WATER_VS}_ps_{_WATER_PS}"]
+        for side in ("reference","candidate"):
+            for offset,count in _CAMERA_PAIR_GROUPS.items():
+                labels.append(f"{side}_{offset}"+"_80000000"*count)
+        lines=[s+" pid=1 tid=2 value=0x00000000" for s in labels]
+        parsed=parse_camera_pair(lines)
+        self.assertEqual(parsed["status"],"captured")
+        self.assertEqual(parsed["words"]["candidate"]["176"],["80000000"]*16)
+        self.assertFalse(parsed["activation_allowed"])
+        self.assertEqual(parse_camera_pair(None)["status"],"unavailable")
+        for bad in (lines[:-1],lines+lines[:1],lines[:3]+[lines[3].replace("tid=2","tid=3")]+lines[4:],
+                    [lines[0].replace("candidate_ordinal=9","candidate_ordinal=4")]+lines[1:],
+                    lines[:3]+[lines[3].replace("80000000","xxxxxxxx",1)]+lines[4:]):
+            self.assertEqual(parse_camera_pair(bad)["status"],"incomplete_or_invalid")
+        (self.payload/"trial.ngx-camera-pair.log").write_text("\n".join(lines)+"\n",encoding="ascii")
+        report=json.loads(collect_trial_report(self.payload,"a"*40,None).read_text())
+        self.assertEqual(report["camera_pair"],parsed)
+        self.assertFalse(report["game_verified"])
+
     def test_expanded_progress_ring_bound(self):
         # A fully allocated new ring is larger than the legacy 128 KiB cap.
         for record_bytes in (2048,3072):

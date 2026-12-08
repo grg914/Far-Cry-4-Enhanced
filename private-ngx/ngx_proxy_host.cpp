@@ -9,7 +9,35 @@
 #include <atomic>
 namespace {
 using namespace fc4;
-fc4native::StartupTrace hostTrace,adapterTrace;
+fc4native::StartupTrace hostTrace,adapterTrace,cameraPairTrace;
+// Private trace: one bounded pair per process; no additional GPU access.
+void traceCameraPair(const DuniaCameraPair& pair,const FC4NativeGeometryDraw& info,
+    UINT64 referenceOrdinal,const char* referenceVs,const char* referencePs) noexcept {
+    char label[208]{};
+    std::snprintf(label,sizeof(label),"pair interval=%llu reference_ordinal=%llu candidate_ordinal=%llu upload=%llu width=%u height=%u",
+        static_cast<unsigned long long>(pair.interval),static_cast<unsigned long long>(referenceOrdinal),
+        static_cast<unsigned long long>(info.ordinal),static_cast<unsigned long long>(pair.candidateUpload),info.width,info.height);
+    cameraPairTrace.event(L".ngx-camera-pair.log",0,label);
+    std::snprintf(label,sizeof(label),"reference_vs_%.64s_ps_%.64s",referenceVs,referencePs);
+    cameraPairTrace.event(L".ngx-camera-pair.log",1,label);
+    std::snprintf(label,sizeof(label),"candidate_vs_%.64s_ps_%.64s",info.vertexSha256,info.pixelSha256);
+    cameraPairTrace.event(L".ngx-camera-pair.log",2,label);
+    unsigned id=3;
+    for(unsigned side=0;side<2;++side){
+        const auto& words=side?pair.candidate:pair.reference;
+        unsigned k=0;
+        for(const auto& group:duniaCameraWordGroups){
+            int n=std::snprintf(label,sizeof(label),"%s_%u",side?"candidate":"reference",group.offset);
+            for(unsigned j=0;j<group.count;++j,++k){
+                if(n<0||static_cast<size_t>(n)>=sizeof(label))return;
+                const int added=std::snprintf(label+n,sizeof(label)-static_cast<size_t>(n),"_%08x",unsigned(words[k]));
+                if(added!=9)return;
+                n+=added;
+            }
+            cameraPairTrace.event(L".ngx-camera-pair.log",id++,label);
+        }
+    }
+}
 struct Host {
     NgxFrameSession ngx;
     NativeDlaaSession session;
@@ -29,6 +57,15 @@ struct Host {
     bool unjitteredEvaluationOnly{},viewportTrial{},viewportPhaseKnown{},viewportPreflight{};
     ComPtr<IUnknown> motionTarget,pendingMotionTarget;
     fc4native::ProjectionDrawPhase projectionPhase;
+    UINT64 referenceInterval{},referenceOrdinal{};
+    std::array<char,65> referenceVs{},referencePs{};
+    bool cameraPairWritten{};
+    static bool exactWaterPair(const FC4NativeGeometryDraw& info) noexcept {
+        return info.vertexClass==2&&info.depthOnlyVerified==TRUE&&info.preflightOnly==TRUE&&
+            !info.vertexSha256[64]&&!info.pixelSha256[64]&&
+            std::string_view(info.vertexSha256,64)=="131e8014d9cadc879a8360604a022d6f3ff441398b16f7c5ce7c4120bf49073c"&&
+            std::string_view(info.pixelSha256,64)=="89dc982887cfe6bb1f73fef0e83fcbbc8316cd425065619e2b138c87db881ba0";
+    }
     static HRESULT WINAPI policy(void* p,const FC4NativeGeometryDraw* info,sl::float2* offset) noexcept {
         auto& h=*static_cast<Host*>(p);
         auto refuse=[&](unsigned id,const char* reason) noexcept {if(h.trialAssumptions)hostTrace.event(L".ngx-host.log",id,reason,S_FALSE);return S_FALSE;};
@@ -136,7 +173,25 @@ struct Host {
         // A failed candidate must not reserve MRT4 for this entire interval.
         // Commit the exact identity only after the synchronous draw succeeds.
         h.pendingMotionTarget.Reset();
+        const bool privatePreflight=h.trialAssumptions&&!h.admit&&info&&
+            h.owner==GetCurrentThreadId()&&info->preflightOnly==TRUE;
+        h.binding.captureCameraPair=privatePreflight&&!h.cameraPairWritten&&
+            h.referenceInterval==info->interval&&h.referenceOrdinal&&h.referenceOrdinal<info->ordinal&&exactWaterPair(*info);
         const auto hr=DuniaNativeJitterBinding::apply(&h.binding,info,submit,u);
+        const bool capture=h.binding.captureCameraPair;
+        h.binding.captureCameraPair=false;
+        if(privatePreflight&&hr==S_OK&&h.referenceInterval!=info->interval){
+            h.referenceInterval=info->interval;h.referenceOrdinal=info->ordinal;
+            std::memcpy(h.referenceVs.data(),info->vertexSha256,65);
+            std::memcpy(h.referencePs.data(),info->pixelSha256,65);
+        }
+        if(capture&&FAILED(hr)&&!h.binding.refusal){
+            const auto& pair=h.jitter.lastCameraPair();
+            if(pair.interval==info->interval&&pair.candidateUpload){
+                h.cameraPairWritten=true;
+                traceCameraPair(pair,*info,h.referenceOrdinal,h.referenceVs.data(),h.referencePs.data());
+            }
+        }
         if(hr==S_OK&&h.pendingMotionTarget)h.motionTarget=h.pendingMotionTarget;
         if(h.trialAssumptions&&info)h.projectionPhase.submitted(*info,hr);
         if(h.trialAssumptions&&FAILED(hr))hostTrace.event(L".ngx-host.log",8,"jitter_adapter_failed",hr);

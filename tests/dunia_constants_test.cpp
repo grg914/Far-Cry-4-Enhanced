@@ -436,6 +436,20 @@ int main(){
         mismatch.viewport==16u&&mismatch.origin==1u&&mismatch.priorOrigin==1u&&
         mismatch.view==1u&&mismatch.inverseView==1u);
     assert(!splitWitness.describeMismatch(2,diagnostic,true).available);
+    // Exact original float words, including negative zero, retained
+    // independently of any patch and never from another interval.
+    DuniaCameraPair captured{};captured.interval=99;
+    assert(!splitWitness.captureCurrentPair(2,diagnostic,captured)&&captured.interval==99);
+    auto rawCandidate=diagnostic;rawCandidate[88]=-0.f;
+    assert(splitWitness.captureCurrentPair(1,rawCandidate,captured)&&captured.interval==1);
+    unsigned word=0;
+    for(const auto& group:duniaCameraWordGroups)for(unsigned j=0;j<group.count;++j,++word){
+        uint32_t expectedRef{},expectedCandidate{};
+        std::memcpy(&expectedRef,&depthCamera[group.offset+j],4);
+        std::memcpy(&expectedCandidate,&rawCandidate[group.offset+j],4);
+        assert(captured.reference[word]==expectedRef&&captured.candidate[word]==expectedCandidate);
+    }
+    assert(word==108&&captured.candidate[0]==0x80000000u);
     const auto clean=splitWitness.describeMismatch(1,original,true);
     assert(clean.available&&!clean.projection&&!clean.combined&&!clean.previousCombined&&!clean.priorOrigin);
     auto malformedPrevious=depthCamera;malformedPrevious[204]=std::numeric_limits<float>::quiet_NaN();
