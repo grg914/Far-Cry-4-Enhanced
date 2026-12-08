@@ -1155,7 +1155,14 @@ struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;float4 
         c->DSSetShader(nullptr,nullptr,0);c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED);
     }
     links.reset();
-    if(links.matches(c.Get())||links.viewportZero(unregisteredGs.Get()))return 202;
+    if(links.matches(c.Get())||links.viewportZero(unregisteredGs.Get())||
+       links.viewportZeroDomain(wideDs.Get()))return 202;
+    // Re-register the still-live exact identities after clearing all pages.
+    if(!links.addViewportGeometry(wideGs.Get(),wideGsCode->GetBufferPointer(),wideGsCode->GetBufferSize())||
+       !links.addViewportDomain(wideDs.Get(),wideDsCode->GetBufferPointer(),wideDsCode->GetBufferSize())||
+       !links.viewportZero(wideGs.Get())||!links.viewportZeroDomain(wideDs.Get()))return 747;
+    links.reset();
+    if(links.viewportZero(wideGs.Get())||links.viewportZeroDomain(wideDs.Get()))return 748;
     c->GSSetShader(nullptr,nullptr,0);
     UINT words[232]{};for(UINT i=0;i<232;++i)words[i]=i+0x3f800000u;
     D3D11_BUFFER_DESC bd{};bd.ByteWidth=sizeof(words);bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;

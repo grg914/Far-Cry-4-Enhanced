@@ -166,3 +166,13 @@ Baseline `afcdf7904a9328295220401f1b489dfe4693acf1`; CI673 completed 5/5, A20 pu
 | A21 | Optimization | VS creation called camera, upstream link, projection link and viewport output reflection independently; GS used viewport, camera and link; DS used viewport, upstream tessellation, camera and final link. Reuse one lazy reflection across each creation while retaining all original size/stage/resource/dependency policies. HS already reflects once; no extra call eliminated. |
 
 Static maxima on eligible hooks: VS 4→1; GS 3→1; DS 4→1; HS unchanged at 1. Disassembly and per-policy reflection queries remain separate. No persistent cache, per-draw work or GPU submission. WARP camera-layout fixtures compare shared VS/GS/DS metadata, reject wrong stage and bytecode, and prove stable-clip vs strict DS policy stays independent on a shared object. No measured startup/FPS benefit or private SDK/game validation. Public CI pending. Registry memory, partial raster (A04), active GPU queries (A15), packaging/security remain open. No promotion.
+
+## Pass 14 — paged geometry metadata storage
+
+Baseline `c68e107a872e51797596667331a4e9c7df6b2833`; CI674 4/5 at inspection, native Windows still running. CI673 last fully green.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A22 | Optimization | GeometryStageLinks nine bounded registries were already lazy but allocated a full metadata array on first accepted shader. Allocate dense pages of 64 rows on demand, use the existing exact-key dense index with 16-bit row identifiers, retain first metadata and COM identity. Capacity and mutex contract unchanged, no eviction. |
+
+For occupancy n and capacity C, requested heap storage (excluding allocator overhead) is ceil(n/64)*64*sizeof(Entry)+4*C bytes once initialized, vs C*sizeof(Entry). The fixed page directory is additional object storage; full occupancy costs more than the old table, especially bool metadata. No allocation on lookup or duplicate; no per-draw GPU work. Nothrow allocation refusal and mismatch rollback, reset releases all pages and owners. Portable fake-owner tests and WARP reset/re-register tests. No measured process memory, VRAM or FPS gain, private SDK/game validation. Public CI pending; partial raster and active GPU queries remain open. No activation.

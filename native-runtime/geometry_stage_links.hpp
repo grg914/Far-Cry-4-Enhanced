@@ -1,5 +1,6 @@
 #pragma once
 #include "shader_reflection_scope.hpp"
+#include "paged_shader_rows.hpp"
 #include <d3d11_1.h>
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
@@ -374,38 +375,25 @@ class GeometryStageLinks {
     struct GeometrySignatures {StageSignature input,output;bool triangleInput{};};
     template<class Shader,class Metadata,size_t Capacity> class Registry {
         struct Entry {Microsoft::WRL::ComPtr<Shader> shader;Metadata value;};
-        using Entries=std::array<Entry,Capacity>;
-        std::unique_ptr<Entries> entries_;
+        PagedShaderRows<Entry,Capacity> entries_;
         std::mutex mutex_;
-        static size_t bucket(Shader* s) noexcept {
-            auto x=reinterpret_cast<std::uintptr_t>(s)>>4;x^=x>>12;x^=x>>24;
-            return static_cast<size_t>(x)&(Capacity-1);
+        static std::uintptr_t keyOf(const Entry& e) noexcept {
+            return reinterpret_cast<std::uintptr_t>(e.shader.Get());
         }
     public:
         bool add(Shader* s,const Metadata& value) noexcept {
             if(!s)return false;
             std::lock_guard<std::mutex> lock(mutex_);
-            if(!entries_)entries_.reset(new(std::nothrow) Entries{});
-            if(!entries_)return false;
-            const auto start=bucket(s);
-            for(size_t i=0;i<Capacity;++i){
-                auto& e=(*entries_)[(start+i)&(Capacity-1)];
-                if(e.shader.Get()==s)return true; // immutable creation metadata
-                if(!e.shader){e.shader=s;e.value=value;return true;}
-            }
-            return false;
+            return entries_.add(reinterpret_cast<std::uintptr_t>(s),keyOf,[&](Entry& e) noexcept {
+                e.shader=s;e.value=value;
+            });
         }
         bool get(Shader* s,Metadata& value) noexcept {
             value={};if(!s)return false;
             std::lock_guard<std::mutex> lock(mutex_);
-            if(!entries_)return false;
-            const auto start=bucket(s);
-            for(size_t i=0;i<Capacity;++i){
-                const auto& e=(*entries_)[(start+i)&(Capacity-1)];
-                if(!e.shader)return false;
-                if(e.shader.Get()==s){value=e.value;return true;}
-            }
-            return false;
+            const auto* e=entries_.find(reinterpret_cast<std::uintptr_t>(s),keyOf);
+            if(!e)return false;
+            value=e->value;return true;
         }
         void reset() noexcept {std::lock_guard<std::mutex> lock(mutex_);entries_.reset();}
     };
