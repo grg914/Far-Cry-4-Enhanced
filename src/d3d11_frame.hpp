@@ -191,6 +191,10 @@ class D3DFrameExecutor {
     HRESULT ensureInputStorage(UINT width,UINT height,bool needColor=true) noexcept;
     HRESULT ensureReconstructedMotion() noexcept;
     HRESULT ensureCameraMotionProgram() noexcept;
+    // Optional matrix is private to a successful same-frame assembly.
+    // The public reconstruction API always derives it independently.
+    HRESULT reconstructDuniaCameraMotionImpl(ID3D11ShaderResourceView*,ID3D11ShaderResourceView*,
+        ID3D11Texture2D*,const DuniaCameraMotion&,const sl::float4x4* assembled) noexcept;
     bool save() noexcept;
     void restore() noexcept;
     Reply renderImpl(FrameSession&,const D3DFrame&,ID3D11Texture2D* destination);

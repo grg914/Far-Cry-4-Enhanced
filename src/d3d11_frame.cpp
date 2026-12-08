@@ -330,6 +330,11 @@ cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Ex
 }
 HRESULT D3DFrameExecutor::reconstructDuniaCameraMotion(ID3D11ShaderResourceView* depth,
     ID3D11ShaderResourceView* incoming,ID3D11Texture2D* destination,const DuniaCameraMotion& e) noexcept {
+    return reconstructDuniaCameraMotionImpl(depth,incoming,destination,e,nullptr);
+}
+HRESULT D3DFrameExecutor::reconstructDuniaCameraMotionImpl(ID3D11ShaderResourceView* depth,
+    ID3D11ShaderResourceView* incoming,ID3D11Texture2D* destination,const DuniaCameraMotion& e,
+    const sl::float4x4* assembled) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
     if(!depth||!incoming||!destination||!e.routeVerified||!e.rasterVerified||!e.objectMotionVerified||
        !e.depthVerified||!e.denseValid||!e.safeBoundary||e.frame!=e.depthFrame||e.frame!=e.motionFrame)return E_INVALIDARG;
@@ -339,15 +344,18 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotion(ID3D11ShaderResourceView*
     if((!viewportShifted&&e.objectConvention!=DuniaObjectMotionConvention::unjittered)||
        (viewportShifted&&!e.zeroSentinelPreserved))return E_INVALIDARG;
     sl::Constants constants{};
-    if(!cameraMatrices(e.camera,constants))return E_INVALIDARG;
+    if(!assembled){
+        if(!cameraMatrices(e.camera,constants))return E_INVALIDARG;
+        assembled=&constants.clipToPrevClip;
+    }
     struct alignas(16) Params {float matrix[16];float jitter[2];UINT width,height;UINT correctViewport,padding[3];};
     static_assert(sizeof(Params)==96,"camera fallback constant layout");
     Params p{};
     for(unsigned i=0;i<4;++i){
-        auto row=constants.clipToPrevClip[i];const float values[]{row.x,row.y,row.z,row.w};
+        auto row=(*assembled)[i];const float values[]{row.x,row.y,row.z,row.w};
         for(unsigned j=0;j<4;++j){
             const float observed=e.nativeMatrixColumnMajor[4*j+i];
-            if(!std::isfinite(observed)||std::abs(observed-values[j])>1e-4f*(std::max)(1.f,std::abs(values[j])))return E_INVALIDARG;
+            if(!std::isfinite(values[j])||!std::isfinite(observed)||std::abs(observed-values[j])>1e-4f*(std::max)(1.f,std::abs(values[j])))return E_INVALIDARG;
             p.matrix[4*i+j]=values[j];
         }
     }
@@ -896,8 +904,11 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
         proof.objectMotionVerified=incoming->objectMotionVerified;proof.depthVerified=evidence.depthVerified;
         proof.denseValid=incoming->denseValid;proof.safeBoundary=f.safeBoundary;
         proof.objectConvention=incoming->objectConvention;proof.zeroSentinelPreserved=incoming->zeroSentinelPreserved;
-        if(reconstructDuniaCameraMotion(incomingDepthSrv_.Get(),incomingMotionSrv_.Get(),
-             reconstructedMotion_.Get(),proof)!=S_OK)
+        // assembleDunia above derived and verified this exact FP32 matrix
+        // from the same camera and raw column-major witness. Reuse it only
+        // for this synchronous reconstruction, never across frames.
+        if(reconstructDuniaCameraMotionImpl(incomingDepthSrv_.Get(),incomingMotionSrv_.Get(),
+             reconstructedMotion_.Get(),proof,&f.constants.clipToPrevClip)!=S_OK)
             return reject(Outcome::api_failure,"incoming motion reconstruction");
         f.motion=reconstructedMotion_.Get();
     }

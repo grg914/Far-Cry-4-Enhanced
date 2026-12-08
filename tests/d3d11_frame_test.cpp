@@ -2051,9 +2051,18 @@ O main(float4 p:SV_Position){
     assert(!exec.handoffPending()&&evaluated==21);
     expected[0]=cached.color.Get();expected[1]=inputTargets.output.Get();expected[2]=cached.depth.Get();expected[3]=cached.motion.Get();
     expectReconstructedMotion=true;
+    D3DFrameExecutor referenceMotion;
+    assert(referenceMotion.initialize(c.Get(),d.Get())==S_OK);
+    ComPtr<ID3D11ShaderResourceView> referenceDepth,referenceIncoming;
+    assert(SUCCEEDED(d->CreateShaderResourceView(cached.depth.Get(),nullptr,referenceDepth.GetAddressOf())));
+    assert(SUCCEEDED(d->CreateShaderResourceView(cached.motion.Get(),nullptr,referenceIncoming.GetAddressOf())));
     for(UINT index=10;index<=11;++index){
         advance(index);c->ClearState();
         c->ClearRenderTargetView(inputTargets.motionRtv.Get(),motionValue);
+        // Include a native zero sentinel, exercising the camera fallback
+        // rather than only the object-vector preservation branch.
+        const D3D11_BOX zeroBox{63,35,0,64,36,1};const UINT zero=0;
+        c->UpdateSubresource(inputTargets.motion.Get(),0,&zeroBox,&zero,4,0);
         assert(exec.captureDuniaDepthMotion(isolated,index,rawDepthView.Get(),inputTargets.motionSrv.Get(),true,true,true,true)==S_OK);
         // Engine overwrite occurs after private incoming capture.
         c->ClearRenderTargetView(inputTargets.motionRtv.Get(),black);
@@ -2071,11 +2080,33 @@ O main(float4 p:SV_Position){
         assert(restoredColor.Get()==post.colorRtv.Get()&&restoredLuma.Get()==post.luminanceRtv.Get());
         assert(exec.inputStorageBytes()==UINT64(64)*36*20&&observedMotion);
         D3D11_TEXTURE2D_DESC md{};observedMotion->GetDesc(&md);
+        ComPtr<ID3D11Texture2D> referenceOutput;
+        assert(SUCCEEDED(d->CreateTexture2D(&md,nullptr,referenceOutput.GetAddressOf())));
+        sl::Constants referenceConstants{};
+        assert(assembleDuniaFrameConstants(isolatedRaw,incomingConvention,camera,isolatedEvidence,referenceConstants)==TemporalAssembly::ready);
+        DuniaCameraMotion referenceProof{};
+        referenceProof.camera=camera;referenceProof.nativeMatrixColumnMajor=isolatedRaw.currentToPrev;
+        referenceProof.rasterJitter=referenceConstants.jitterOffset;
+        referenceProof.frame=referenceProof.depthFrame=referenceProof.motionFrame=index;
+        referenceProof.routeVerified=referenceProof.rasterVerified=referenceProof.objectMotionVerified=
+            referenceProof.depthVerified=referenceProof.denseValid=referenceProof.safeBoundary=true;
+        referenceProof.objectConvention=incomingProof.objectConvention;referenceProof.zeroSentinelPreserved=incomingProof.zeroSentinelPreserved;
+        // Public entry independently recomputes cameraMatrices. Require
+        // exact full-surface FP16 agreement with the same-frame reuse path.
+        assert(referenceMotion.reconstructDuniaCameraMotion(referenceDepth.Get(),referenceIncoming.Get(),referenceOutput.Get(),referenceProof)==S_OK);
         md.Usage=D3D11_USAGE_STAGING;md.BindFlags=0;md.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-        ComPtr<ID3D11Texture2D> read;assert(SUCCEEDED(d->CreateTexture2D(&md,nullptr,read.GetAddressOf())));
-        c->CopyResource(read.Get(),observedMotion.Get());D3D11_MAPPED_SUBRESOURCE mapped{};
+        ComPtr<ID3D11Texture2D> read,referenceRead;
+        assert(SUCCEEDED(d->CreateTexture2D(&md,nullptr,read.GetAddressOf())));
+        assert(SUCCEEDED(d->CreateTexture2D(&md,nullptr,referenceRead.GetAddressOf())));
+        c->CopyResource(read.Get(),observedMotion.Get());c->CopyResource(referenceRead.Get(),referenceOutput.Get());
+        D3D11_MAPPED_SUBRESOURCE mapped{},referenceMapped{};
         assert(SUCCEEDED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)));
-        UINT16 pair[2]{};std::memcpy(pair,mapped.pData,sizeof(pair));c->Unmap(read.Get(),0);
+        assert(SUCCEEDED(c->Map(referenceRead.Get(),0,D3D11_MAP_READ,0,&referenceMapped)));
+        for(UINT y=0;y<md.Height;++y)
+            assert(!std::memcmp(static_cast<const unsigned char*>(mapped.pData)+size_t(y)*mapped.RowPitch,
+                static_cast<const unsigned char*>(referenceMapped.pData)+size_t(y)*referenceMapped.RowPitch,size_t(md.Width)*4));
+        UINT16 pair[2]{};std::memcpy(pair,mapped.pData,sizeof(pair));
+        c->Unmap(referenceRead.Get(),0);c->Unmap(read.Get(),0);
         assert(pair[0]==0xb000&&pair[1]==0x3400); // -.125 and +.25, exact native FP16
         assert(exec.cancelHandoff(isolated));
     }
