@@ -144,6 +144,34 @@ int main(){
         if(materialNativeParity(h+p+current+divide+uv+end,0,&d,true,4))return 112;
         if(!materialNativeParity(h+p+current+divide+uv+end,0,&d,true)||d.motionPreviousUv)return 113;
     }
+    {
+        const std::string h="ps_4_0\ndcl_input_ps_siv linear noperspective centroid v0.xy, position\ndcl_input_ps linear v5.xyz\ndcl_constantbuffer CB0[54], immediateIndexed\ndcl_temps 8\ndcl_output o0.xyzw\ndcl_output o4.xyzw\n";
+        const std::string p="ftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r2.x, r1.x, r1.y\nmovc o0.xyzw, r2.xxxx, l(1, 1, 1, 1), l(0, 0, 0, 0)\n";
+        const std::string current="add r3.xy, v0.xyxx, -cb0[53].xyxx\nmul r3.xy, r3.xyxx, cb0[52].zwzz\n";
+        const std::string prior="div r6.xy, v5.xyxx, v5.zzzz\nmad r6.xy, r6.xyxx, l(0.5, -0.5, 0, 0), l(0.5)\n";
+        const std::string direct="add o4.xy, r6.xyxx, -r3.xyxx\n";
+        const std::string packed="add r4.xy, r6.xyxx, -r3.xyxx\n";
+        const std::string zw="mov o4.zw, l(0, 0, 0.0, 1.0)\n";
+        const std::string init="mov r4.zw, l(0, 0, 0.0, 1.0)\n";
+        const std::string write="mov o4.xyzw, r4.xyzw\n";
+        const std::string base=h+p+current+prior;
+        auto strict=[&](const std::string& tail){return materialNativeParity(base+tail+"ret\n",0,&d,true,5,15);};
+        if(!strict(direct+zw)||!d.motionConstantZw||!d.motionPreviousUv)return 120;
+        if(!strict(zw+direct)||!strict(direct+"mov o4.z, l(0.0)\nmov o4.w, l(1.0)\n"))return 121;
+        if(!strict(packed+init+write)||!strict(init+packed+write))return 122;
+        if(strict(direct)||strict(zw)||strict(direct+zw+zw))return 123;
+        if(strict(direct+"mov o4.zw, v5.zzzz\n"))return 124;
+        if(strict(direct+"mov o4.zw, r3.xyxy\n"))return 125;
+        if(strict(direct+"mov o4.zw, l(0, 0, 0.0, 2.0)\n"))return 126;
+        if(strict(packed+write)||strict(packed+init+"mov r4.w, v6.x\n"+write))return 127;
+        if(strict(packed+init+"mov o4.xyzw, r4.xyxy\n"))return 128;
+        if(strict(packed+init+"mov o4.xyzw, -r4.xyzw\n"))return 129;
+        if(strict(packed+init+write+"mov o4.y, l(0)\n"))return 130;
+        if(materialNativeParity(base+direct+zw+"ret\n",0,&d,true,5,3))return 131;
+        auto wrong=base;wrong.replace(wrong.find("dcl_output o4.xyzw"),18,"dcl_output o4.xy");
+        if(materialNativeParity(wrong+direct+zw+"ret\n",0,&d,true,5,15))return 132;
+        if(materialNativeParity(base+direct+zw+"ret\n",0,&d,true,5,7))return 133;
+    }
     std::puts("material_native_parity: all fixtures passed");
     return 0;
 }

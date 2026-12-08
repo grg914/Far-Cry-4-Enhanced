@@ -78,10 +78,15 @@ class CorpusTests(unittest.TestCase):
     def test_mixed_motion_is_separate(self):
         row={"sha256":"a"*64,"stage":"pixel","bytes":32,"archives":["base.fat"],
              "classification":{"class":"unknown","native_parity_structural_candidate":False,
-                               "mixed_motion_current_isolated":True,"mixed_motion_previous_uv":True,"native_parity_attempted":True}}
+                               "mixed_motion_current_isolated":True,"mixed_motion_previous_uv":True,"mixed_motion_output_mask":15,"mixed_motion_constant_zw":True,"native_parity_attempted":True}}
         summary=audit.compact_summary({"shaders":[row],"activation_allowed":False},["a"*64])
         self.assertEqual(summary["by_stage"]["pixel"]["mixed_motion_current_isolated_candidates"],1)
         self.assertEqual(summary["by_stage"]["pixel"]["mixed_motion_previous_uv_candidates"],1)
+        self.assertEqual(summary["by_stage"]["pixel"]["mixed_motion_constant_zw_candidates"],1)
+        failed={**row,"sha256":"b"*64,"classification":{"class":"unknown","mixed_motion_output_mask":15,"mixed_motion_failure_opcode":"mov"}}
+        groups=audit.compact_summary({"shaders":[row,failed]})["by_stage"]["pixel"]
+        self.assertEqual(groups["mixed_motion_failure_opcodes"],{"mov":1})
+        self.assertEqual(groups["mixed_motion_constant_zw_candidates"],1)
         self.assertTrue(summary["blocker_matches"][0]["classification"]["mixed_motion_previous_uv"])
         self.assertEqual(summary["by_stage"]["pixel"]["native_parity_candidates"],0)
         self.assertTrue(summary["blocker_matches"][0]["classification"]["mixed_motion_current_isolated"])

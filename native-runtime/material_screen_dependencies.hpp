@@ -99,16 +99,22 @@ inline bool materialScreenSubtraction(std::string_view code,unsigned position) n
 struct NativeParityDiagnostic {
     unsigned line{};
     std::array<char,64> opcode{};
-    bool centroid{},dither{},structuredLoop{},motionCurrentIsolated{},motionPreviousUv{};
+    bool centroid{},dither{},structuredLoop{},motionCurrentIsolated{},motionPreviousUv{},motionConstantZw{};
 };
-inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr,bool mixedMotion=false,unsigned previous=32) noexcept {
+inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr,bool mixedMotion=false,unsigned previous=32,unsigned motionMask=3) noexcept {
     using namespace position_detail;
     if(diagnostic)*diagnostic={};
     if(position>=32||code.empty()||code.size()>1024*1024)return false;
     if(code.back()=='\0')code.remove_suffix(1);
     const bool provePrevious=previous<32;
     if(previous>32||(provePrevious&&(!mixedMotion||previous==position)))return false;
-    bool previousDecl=false,previousUv=false;
+    if((motionMask!=3&&motionMask!=15)||(!mixedMotion&&motionMask!=3))return false;
+    const bool proveZw=mixedMotion&&motionMask==15;
+    bool previousDecl=false,previousUv=false,motionDecl=false;
+    unsigned motionWritten=0;
+    // Only exact literal zero/one MOVs establish a constant lane fact.
+    // Any subsequent write kills it; never inferred from untracked data.
+    std::array<unsigned char,256> constantLanes{};
     // 1/2 integer X/Y, 3/4 parity X/Y. Zero is untracked, including
     // the boolean after an exact equality. No indirect registers.
     std::array<std::array<unsigned char,4>,256> tags{};
@@ -200,6 +206,14 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 if(parseReg(arg,input,false)&&input.kind=='v'&&input.index==previous){
                     if(!linear||previousDecl||input.mask!=7u||arg.find('|')!=S::npos)return false;
                     previousDecl=true;
+                }
+            }
+            if(mixedMotion&&op=="dcl_output"){
+                Reg out{};
+                if(!parseReg(args,out,true)||out.kind!='o')return false;
+                if(out.index==4){
+                    if(motionDecl||out.mask!=motionMask)return false;
+                    motionDecl=true;
                 }
             }
             if(starts(op,"dcl_input_ps")&&args.find("sample")!=S::npos)return false;
@@ -317,7 +331,18 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         const auto half=[](S v)noexcept{return v=="0.5"||v=="0.500000"||v=="0x3f000000";};
         const auto minusHalf=[](S v)noexcept{return v=="-0.5"||v=="-0.500000"||v=="0xbf000000";};
         const bool motionOutput=mixedMotion&&dst.kind=='o'&&dst.index==4;
+        const auto fixedFloat=[](S s)noexcept{
+            return s=="0"||s=="0.0"||s=="0.000000"||s=="0x00000000"||
+                s=="1.0"||s=="1.000000"||s=="0x3f800000";
+        };
+        unsigned fixedMask=0;
+        if(proveZw&&op=="mov"){
+            std::array<S,4> values{};
+            if(literalLanes(parts[1],values))for(unsigned k=0;k<4;++k)
+                if((dst.mask&(1u<<k))&&fixedFloat(values[k]))fixedMask|=1u<<k;
+        }
         bool writesMotion=false;
+        unsigned writesZw=0;
         if(used){
             if(mixedMotion&&op=="add"&&dst.kind=='r'&&dst.mask==3&&(isOffset(1)||isOffset(2))){
                 const unsigned k=isOffset(1)?1:2,p=k==1?2:1;
@@ -366,7 +391,18 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 if(motionOutput)writesMotion=true;
                 else if(dst.kind=='r'){next[0]=13;next[1]=14;}
                 else return false;
-            }else if(motionOutput&&op=="mov"&&dst.mask==3&&xyTags(1,13)&&plain(parts[1])){
+            }else if(motionOutput&&op=="mov"&&xyTags(1,13)&&plain(parts[1])&&
+                (dst.mask==3||(proveZw&&dst.mask==15))){
+                if(dst.mask==15){
+                    const auto& q=reg[1];
+                    // The packed Z/W lanes must be separately initialized
+                    // by exact literal MOVs, with no motion-tag alias.
+                    for(unsigned k=2;k<4;++k){
+                        const auto source=lane(q,k);
+                        if(source>=4||!(constantLanes[q.index]&(1u<<source))||tags[q.index][source])return false;
+                    }
+                    writesZw=12;
+                }
                 writesMotion=true;
             }else if(op=="ftoi"&&dst.kind=='r'&&reg[1].kind=='v'&&reg[1].index==position&&plain(parts[1])){
                 unsigned axes=0;
@@ -426,14 +462,22 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 ++noiseSamples;
             }else return false;
         }
-        if(motionOutput&&(!writesMotion||++motionWrites!=1))return false;
-        if(reg[0].kind=='r')for(unsigned k=0;k<4;++k)
-            if(reg[0].mask&(1u<<k))tags[reg[0].index][k]=next[k];
+        if(motionOutput){
+            if(proveZw&&!used&&op=="mov"&&!(dst.mask&3u)&&fixedMask==dst.mask)writesZw=dst.mask;
+            const unsigned proven=(writesMotion?3u:0u)|writesZw;
+            if(!proven||proven!=dst.mask||(proven&~motionMask)||(motionWritten&proven))return false;
+            motionWritten|=proven;
+            if(writesMotion&&++motionWrites!=1)return false;
+        }
+        if(reg[0].kind=='r'){
+            if(proveZw)constantLanes[dst.index]=static_cast<unsigned char>((constantLanes[dst.index]&~dst.mask)|fixedMask);
+            for(unsigned k=0;k<4;++k)if(reg[0].mask&(1u<<k))tags[reg[0].index][k]=next[k];
+        }
     }
     const bool complete=header&&positionDecl&&returned&&!inLoop&&conversions&&equalities&&
-        (!mixedMotion||(motionSubtracts==1&&motionNormalizes==1&&motionTerms==1&&motionWrites==1))&&
+        (!mixedMotion||(motionDecl&&motionWritten==motionMask&&motionSubtracts==1&&motionNormalizes==1&&motionTerms==1&&motionWrites==1))&&
         (!provePrevious||(previousDecl&&previousUv));
-    if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;diagnostic->structuredLoop=structuredLoop;diagnostic->motionCurrentIsolated=mixedMotion;diagnostic->motionPreviousUv=previousUv;}
+    if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;diagnostic->structuredLoop=structuredLoop;diagnostic->motionCurrentIsolated=mixedMotion;diagnostic->motionPreviousUv=previousUv;diagnostic->motionConstantZw=proveZw;}
     return complete;
 }
 }

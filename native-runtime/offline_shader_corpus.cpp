@@ -35,15 +35,16 @@ void signature(ID3D11ShaderReflection* ref,UINT count,bool output){
     std::cout<<']';
 }
 // Candidate signature and named b0 fields only, not a runtime binding proof.
-bool mixedMotionSignature(ID3D11ShaderReflection* ref,const D3D11_SHADER_DESC& d){
+unsigned mixedMotionSignature(ID3D11ShaderReflection* ref,const D3D11_SHADER_DESC& d){
     if(d.OutputParameters!=5||ref->GetNumInterfaceSlots())return false;
-    unsigned slots=0;
+    unsigned slots=0,motionMask=0;
     for(UINT i=0;i<d.OutputParameters;++i){
         D3D11_SIGNATURE_PARAMETER_DESC p{};
         if(FAILED(ref->GetOutputParameterDesc(i,&p))||p.SystemValueType!=D3D_NAME_TARGET||
            p.Register!=p.SemanticIndex||p.Register>4||p.Stream||
            p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||!p.Mask||(p.Mask&~15u)||
-           (p.Register==4&&p.Mask!=3u)||(slots&(1u<<p.Register)))return false;
+           (p.Register==4&&p.Mask!=3u&&p.Mask!=15u)||(slots&(1u<<p.Register)))return false;
+        if(p.Register==4)motionMask=p.Mask;
         slots|=1u<<p.Register;
     }
     if(slots!=31)return false;
@@ -59,7 +60,7 @@ bool mixedMotionSignature(ID3D11ShaderReflection* ref,const D3D11_SHADER_DESC& d
             (vd.uFlags&D3D_SVF_USED)&&v->GetType()&&SUCCEEDED(v->GetType()->GetDesc(&t))&&
             t.Type==D3D_SVT_FLOAT&&t.Class==D3D_SVC_VECTOR&&t.Rows==1&&t.Columns==components&&!t.Elements&&!t.Members;
     };
-    return field("_ViewportSize",832,4)&&field("_MotionVectorOffsets",848,2);
+    return field("_ViewportSize",832,4)&&field("_MotionVectorOffsets",848,2)?motionMask:0u;
 }
 // Resolve the previous varying from reflection rather than assuming v5.
 unsigned mixedPreviousRegister(ID3D11ShaderReflection* ref,const D3D11_SHADER_DESC& d,unsigned position){
@@ -92,7 +93,8 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
     bool camera=false,tess=false,material=false,materialExact=false,cameraB0=false,xy=false;
     bool position=false,scenePrimitive=false,nativeParity=false,parityAttempted=false;
     NativeParityDiagnostic parityDiagnostic{},mixedDiagnostic{};
-    bool mixedMotion=false,mixedPreviousUv=false;
+    bool mixedMotion=false,mixedPreviousUv=false,mixedConstantZw=false;
+    unsigned mixedMask=0;
     unsigned materialReason=0,exactReason=0;
     for(UINT i=0;i<d.OutputParameters;++i){
         D3D11_SIGNATURE_PARAMETER_DESC p{};
@@ -124,12 +126,13 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
                 if(SUCCEEDED(D3DDisassemble(bytes,size,0,nullptr,text.GetAddressOf()))&&text){
                     const std::string_view assembly(static_cast<const char*>(text->GetBufferPointer()),text->GetBufferSize());
                     nativeParity=materialNativeParity(assembly,p.Register,&parityDiagnostic);
-                    if(!nativeParity&&mixedMotionSignature(ref.Get(),d)){
-                        mixedMotion=materialNativeParity(assembly,p.Register,&mixedDiagnostic,true);
+                    if(!nativeParity&&(mixedMask=mixedMotionSignature(ref.Get(),d))){
+                        mixedMotion=materialNativeParity(assembly,p.Register,&mixedDiagnostic,true,32,mixedMask);
+                        mixedConstantZw=mixedMotion&&mixedDiagnostic.motionConstantZw;
                         const auto prev=mixedPreviousRegister(ref.Get(),d,p.Register);
                         if(mixedMotion&&prev<32){
                             NativeParityDiagnostic previousDiagnostic{};
-                            mixedPreviousUv=materialNativeParity(assembly,p.Register,&previousDiagnostic,true,prev)&&
+                            mixedPreviousUv=materialNativeParity(assembly,p.Register,&previousDiagnostic,true,prev,mixedMask)&&
                                 previousDiagnostic.motionPreviousUv;
                         }
                     }
@@ -174,6 +177,12 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
         <<",\"native_parity_structured_loop\":"<<(parityDiagnostic.structuredLoop?"true":"false")
         <<",\"mixed_motion_current_isolated\":"<<(mixedMotion?"true":"false")
         <<",\"mixed_motion_previous_uv\":"<<(mixedPreviousUv?"true":"false")
+        <<",\"mixed_motion_output_mask\":"<<mixedMask
+        <<",\"mixed_motion_constant_zw\":"<<(mixedConstantZw?"true":"false")
+        <<",\"mixed_motion_failure_line\":"<<mixedDiagnostic.line
+        <<",\"mixed_motion_failure_opcode\":";
+    quoted(std::cout,mixedDiagnostic.opcode.data());
+    std::cout
         <<",\"native_parity_failure_line\":"<<parityDiagnostic.line
         <<",\"native_parity_failure_opcode\":";
     quoted(std::cout,parityDiagnostic.opcode.data());
