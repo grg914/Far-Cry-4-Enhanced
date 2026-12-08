@@ -99,13 +99,16 @@ inline bool materialScreenSubtraction(std::string_view code,unsigned position) n
 struct NativeParityDiagnostic {
     unsigned line{};
     std::array<char,64> opcode{};
-    bool centroid{},dither{},structuredLoop{},motionCurrentIsolated{};
+    bool centroid{},dither{},structuredLoop{},motionCurrentIsolated{},motionPreviousUv{};
 };
-inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr,bool mixedMotion=false) noexcept {
+inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr,bool mixedMotion=false,unsigned previous=32) noexcept {
     using namespace position_detail;
     if(diagnostic)*diagnostic={};
     if(position>=32||code.empty()||code.size()>1024*1024)return false;
     if(code.back()=='\0')code.remove_suffix(1);
+    const bool provePrevious=previous<32;
+    if(previous>32||(provePrevious&&(!mixedMotion||previous==position)))return false;
+    bool previousDecl=false,previousUv=false;
     // 1/2 integer X/Y, 3/4 parity X/Y. Zero is untracked, including
     // the boolean after an exact equality. No indirect registers.
     std::array<std::array<unsigned char,4>,256> tags{};
@@ -187,6 +190,18 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 !starts(op,"dcl_input_ps")&&!starts(op,"dcl_resource")&&op!="dcl_sampler")return false;
             // Centroid interpolation is only a candidate for a later
             // single-sample OM proof; sample-frequency remains unsupported.
+            // Previous clip coordinates must be perspective interpolated.
+            // TEXCOORD3 and its exclusive register are checked by reflection.
+            if(provePrevious&&op=="dcl_input_ps"){
+                auto arg=args;
+                bool linear=starts(arg,"linear ");
+                if(linear){arg.remove_prefix(7);if(starts(arg,"centroid "))arg.remove_prefix(9);}
+                Reg input{};
+                if(parseReg(arg,input,false)&&input.kind=='v'&&input.index==previous){
+                    if(!linear||previousDecl||input.mask!=7u||arg.find('|')!=S::npos)return false;
+                    previousDecl=true;
+                }
+            }
             if(starts(op,"dcl_input_ps")&&args.find("sample")!=S::npos)return false;
             if(starts(op,"dcl_input_ps")&&args.find("centroid")!=S::npos)centroid=true;
             if(op=="dcl_resource_texture2d"){
@@ -239,7 +254,7 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         if(op=="discard_nz"||op=="discard_z"){
             Reg q{};
             if(!parseReg(args,q,false)||q.relative||(q.kind!='r'&&q.kind!='v'&&q.kind!='c')||
-                (q.kind=='v'&&q.index==position)||(q.kind=='c'&&!q.slot&&q.index==53))return false;
+                (q.kind=='v'&&(q.index==position||(provePrevious&&q.index==previous)))||(q.kind=='c'&&!q.slot&&q.index==53))return false;
             if(q.kind=='r')for(unsigned k=0;k<4;++k)if((q.mask&(1u<<k))&&tags[q.index][k])return false;
             continue;
         }
@@ -260,7 +275,7 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         if(!parseReg(parts[0],reg[0],true)||(reg[0].kind!='r'&&reg[0].kind!='o'))return false;
         auto sensitive=[&](unsigned i)noexcept{
             const auto& q=reg[i];
-            if(q.kind=='v'&&q.index==position)return true;
+            if(q.kind=='v'&&(q.index==position||(provePrevious&&q.index==previous)))return true;
             if(q.kind=='r')for(unsigned k=0;k<4;++k)if((q.mask&(1u<<k))&&tags[q.index][k])return true;
             return false;
         };
@@ -289,6 +304,18 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 tags[q.index][lane(q,0)]==first&&tags[q.index][lane(q,1)]==first+1;
         };
         const auto negPlain=[&](S s)noexcept{return starts(s,"-")&&plain(s.substr(1));};
+        // 15 reciprocal W, 16/17 previous NDC XY, 18/19 previous
+        // UV XY, 20/21 scaled NDC before the half-texel-range bias.
+        const auto prevInput=[&](unsigned i)noexcept{return provePrevious&&reg[i].kind=='v'&&reg[i].index==previous;};
+        const auto prevXY=[&](unsigned i)noexcept{return prevInput(i)&&plain(parts[i])&&lane(reg[i],0)==0&&lane(reg[i],1)==1;};
+        const auto prevW=[&](unsigned i)noexcept{return prevInput(i)&&plain(parts[i])&&lane(reg[i],0)==2;};
+        const auto reciprocal=[&](unsigned i)noexcept{
+            const auto& q=reg[i];
+            return q.kind=='r'&&plain(parts[i])&&lane(q,0)<4&&lane(q,1)<4&&
+                tags[q.index][lane(q,0)]==15&&tags[q.index][lane(q,1)]==15;
+        };
+        const auto half=[](S v)noexcept{return v=="0.5"||v=="0.500000"||v=="0x3f000000";};
+        const auto minusHalf=[](S v)noexcept{return v=="-0.5"||v=="-0.500000"||v=="0xbf000000";};
         const bool motionOutput=mixedMotion&&dst.kind=='o'&&dst.index==4;
         bool writesMotion=false;
         if(used){
@@ -304,13 +331,38 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 if(!plain(parts[p])||!plain(parts[k])||q.kind!='c'||q.slot||q.index!=52||
                    lane(q,0)!=2||lane(q,1)!=3||++motionNormalizes!=1)return false;
                 next[0]=11;next[1]=12;
+            }else if(provePrevious&&op=="rcp"&&dst.kind=='r'&&dst.mask==1&&prevW(1)){
+                next[0]=15;
+            }else if(provePrevious&&op=="div"&&dst.kind=='r'&&dst.mask==3&&prevXY(1)&&prevW(2)&&lane(reg[2],1)==2){
+                next[0]=16;next[1]=17;
+            }else if(provePrevious&&op=="mul"&&dst.kind=='r'&&dst.mask==3&&
+                ((prevXY(1)&&reciprocal(2))||(prevXY(2)&&reciprocal(1)))){
+                next[0]=16;next[1]=17;
+            }else if(provePrevious&&op=="mad"&&dst.kind=='r'&&dst.mask==3&&(xyTags(1,16)||xyTags(2,16))){
+                const unsigned p=xyTags(1,16)?1:2,k=p==1?2:1;
+                std::array<S,4> scale{},bias{};
+                if(!plain(parts[p])||!literalLanes(parts[k],scale)||!literalLanes(parts[3],bias)||
+                    !half(scale[0])||!minusHalf(scale[1])||!half(bias[0])||!half(bias[1]))return false;
+                next[0]=18;next[1]=19;
+            }else if(provePrevious&&op=="mul"&&dst.kind=='r'&&dst.mask==3&&(xyTags(1,16)||xyTags(2,16))){
+                const unsigned p=xyTags(1,16)?1:2,k=p==1?2:1;
+                std::array<S,4> scale{};
+                if(!plain(parts[p])||!literalLanes(parts[k],scale)||!half(scale[0])||!minusHalf(scale[1]))return false;
+                next[0]=20;next[1]=21;
+            }else if(provePrevious&&op=="add"&&dst.kind=='r'&&dst.mask==3&&(xyTags(1,20)||xyTags(2,20))){
+                const unsigned p=xyTags(1,20)?1:2,k=p==1?2:1;
+                std::array<S,4> bias{};
+                if(!plain(parts[p])||!literalLanes(parts[k],bias)||!half(bias[0])||!half(bias[1]))return false;
+                next[0]=18;next[1]=19;
             }else if(mixedMotion&&op=="add"&&dst.mask==3&&(xyTags(1,11)||xyTags(2,11))){
                 const unsigned p=xyTags(1,11)?1:2,k=p==1?2:1;
                 // Only prove the current term and its destination. The
                 // other operand still needs independent previous-clip proof.
-                if(!negPlain(parts[p])||!plain(parts[k])||isOffset(k)||sensitive(k)||
+                if(!negPlain(parts[p])||!plain(parts[k])||isOffset(k)||
+                   (provePrevious?!xyTags(k,18):sensitive(k))||
                    (reg[k].kind!='r'&&reg[k].kind!='v')||lane(reg[k],0)>=4||lane(reg[k],1)>=4||
                    ++motionTerms!=1)return false;
+                previousUv=provePrevious;
                 if(motionOutput)writesMotion=true;
                 else if(dst.kind=='r'){next[0]=13;next[1]=14;}
                 else return false;
@@ -379,8 +431,9 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
             if(reg[0].mask&(1u<<k))tags[reg[0].index][k]=next[k];
     }
     const bool complete=header&&positionDecl&&returned&&!inLoop&&conversions&&equalities&&
-        (!mixedMotion||(motionSubtracts==1&&motionNormalizes==1&&motionTerms==1&&motionWrites==1));
-    if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;diagnostic->structuredLoop=structuredLoop;diagnostic->motionCurrentIsolated=mixedMotion;}
+        (!mixedMotion||(motionSubtracts==1&&motionNormalizes==1&&motionTerms==1&&motionWrites==1))&&
+        (!provePrevious||(previousDecl&&previousUv));
+    if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;diagnostic->structuredLoop=structuredLoop;diagnostic->motionCurrentIsolated=mixedMotion;diagnostic->motionPreviousUv=previousUv;}
     return complete;
 }
 }

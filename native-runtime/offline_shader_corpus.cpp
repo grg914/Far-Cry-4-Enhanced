@@ -61,6 +61,26 @@ bool mixedMotionSignature(ID3D11ShaderReflection* ref,const D3D11_SHADER_DESC& d
     };
     return field("_ViewportSize",832,4)&&field("_MotionVectorOffsets",848,2);
 }
+// Resolve the previous varying from reflection rather than assuming v5.
+unsigned mixedPreviousRegister(ID3D11ShaderReflection* ref,const D3D11_SHADER_DESC& d,unsigned position){
+    unsigned previous=32;
+    for(UINT i=0;i<d.InputParameters;++i){
+        D3D11_SIGNATURE_PARAMETER_DESC p{};
+        if(FAILED(ref->GetInputParameterDesc(i,&p)))return 32;
+        if(!p.SemanticName||_stricmp(p.SemanticName,"TEXCOORD")||p.SemanticIndex!=3)continue;
+        if(previous!=32||p.Register>=32||p.Register==position||p.Stream||p.SystemValueType!=D3D_NAME_UNDEFINED||
+           p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||p.Mask!=7u||p.ReadWriteMask!=7u)return 32;
+        previous=p.Register;
+    }
+    if(previous==32)return 32;
+    unsigned aliases=0;
+    for(UINT i=0;i<d.InputParameters;++i){
+        D3D11_SIGNATURE_PARAMETER_DESC p{};
+        if(FAILED(ref->GetInputParameterDesc(i,&p)))return 32;
+        if(p.Register==previous)++aliases;
+    }
+    return aliases==1?previous:32;
+}
 bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
     ComPtr<ID3D11ShaderReflection> ref;D3D11_SHADER_DESC d{};
     if(FAILED(D3DReflect(bytes,size,IID_PPV_ARGS(ref.GetAddressOf())))||!ref||FAILED(ref->GetDesc(&d))||
@@ -72,7 +92,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
     bool camera=false,tess=false,material=false,materialExact=false,cameraB0=false,xy=false;
     bool position=false,scenePrimitive=false,nativeParity=false,parityAttempted=false;
     NativeParityDiagnostic parityDiagnostic{},mixedDiagnostic{};
-    bool mixedMotion=false;
+    bool mixedMotion=false,mixedPreviousUv=false;
     unsigned materialReason=0,exactReason=0;
     for(UINT i=0;i<d.OutputParameters;++i){
         D3D11_SIGNATURE_PARAMETER_DESC p{};
@@ -104,8 +124,15 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
                 if(SUCCEEDED(D3DDisassemble(bytes,size,0,nullptr,text.GetAddressOf()))&&text){
                     const std::string_view assembly(static_cast<const char*>(text->GetBufferPointer()),text->GetBufferSize());
                     nativeParity=materialNativeParity(assembly,p.Register,&parityDiagnostic);
-                    if(!nativeParity&&mixedMotionSignature(ref.Get(),d))
+                    if(!nativeParity&&mixedMotionSignature(ref.Get(),d)){
                         mixedMotion=materialNativeParity(assembly,p.Register,&mixedDiagnostic,true);
+                        const auto prev=mixedPreviousRegister(ref.Get(),d,p.Register);
+                        if(mixedMotion&&prev<32){
+                            NativeParityDiagnostic previousDiagnostic{};
+                            mixedPreviousUv=materialNativeParity(assembly,p.Register,&previousDiagnostic,true,prev)&&
+                                previousDiagnostic.motionPreviousUv;
+                        }
+                    }
                 }
             }
         }
@@ -146,6 +173,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
         <<",\"native_parity_dither\":"<<(parityDiagnostic.dither?"true":"false")
         <<",\"native_parity_structured_loop\":"<<(parityDiagnostic.structuredLoop?"true":"false")
         <<",\"mixed_motion_current_isolated\":"<<(mixedMotion?"true":"false")
+        <<",\"mixed_motion_previous_uv\":"<<(mixedPreviousUv?"true":"false")
         <<",\"native_parity_failure_line\":"<<parityDiagnostic.line
         <<",\"native_parity_failure_opcode\":";
     quoted(std::cout,parityDiagnostic.opcode.data());

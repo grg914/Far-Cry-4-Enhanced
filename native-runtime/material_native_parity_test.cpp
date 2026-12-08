@@ -118,6 +118,32 @@ int main(){
         if(mixed(h+p+sub+norm+term+"loop\nbreak\nendloop\n"+f))return 94;
         if(mixed(h+p+sub+norm+f)||mixed(h+p+term+f)||mixed(h+p+f))return 95;
     }
+    {
+        const std::string h="ps_4_0\ndcl_input_ps_siv linear noperspective centroid v0.xy, position\ndcl_input_ps linear v5.xyz\ndcl_constantbuffer CB0[54], immediateIndexed\ndcl_temps 8\ndcl_output o0.xyzw\ndcl_output o4.xy\n";
+        const std::string p="ftoi r0.xy, v0.xyxx\nand r1.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r2.x, r1.x, r1.y\nmovc o0.xyzw, r2.xxxx, l(1, 1, 1, 1), l(0, 0, 0, 0)\n";
+        const std::string current="add r3.xy, v0.xyxx, -cb0[53].xyxx\nmul r3.xy, r3.xyxx, cb0[52].zwzz\n";
+        const std::string divide="div r6.xy, v5.xyxx, v5.zzzz\n";
+        const std::string reciprocal="rcp r7.x, v5.z\nmul r6.xy, v5.xyxx, r7.xxxx\n";
+        const std::string uv="mad r6.xy, r6.xyxx, l(0.5, -0.5, 0, 0), l(0.5)\n";
+        const std::string split="mul r6.xy, r6.xyxx, l(0.5, -0.5, 0, 0)\nadd r6.xy, r6.xyxx, l(0.5)\n";
+        const std::string end="add o4.xy, r6.xyxx, -r3.xyxx\nret\n";
+        auto strict=[&](const std::string& code){return materialNativeParity(code,0,&d,true,5);};
+        if(!strict(h+p+current+divide+uv+end)||!d.motionPreviousUv||!d.motionCurrentIsolated)return 100;
+        if(!strict(h+p+current+reciprocal+uv+end)||!strict(h+p+current+divide+split+end))return 101;
+        if(strict(h+p+current+"add o4.xy, v5.xyxx, -r3.xyxx\nret\n"))return 102;
+        if(strict(h+p+current+"div r6.xy, v5.xyxx, v5.xxxx\n"+uv+end))return 103;
+        if(strict(h+p+current+"div r6.xy, v5.xyxx, v5.zyzz\n"+uv+end))return 104;
+        if(strict(h+p+current+divide+"mad r6.xy, r6.xyxx, l(0.5, 0.5, 0, 0), l(0.5)\n"+end))return 105;
+        if(strict(h+p+current+divide+"mad r6.xy, r6.xyxx, l(0.5, -0.5, 0, 0), l(0.0)\n"+end))return 106;
+        if(strict(h+p+current+divide+uv+"mov o0.xy, r6.xyxx\n"+end))return 107;
+        if(strict(h+p+current+divide+uv+"mov r6.x, l(0)\n"+end))return 108;
+        if(strict(h+p+current+divide+uv+"add o4.xy, r6.yxxx, -r3.xyxx\nret\n"))return 109;
+        if(strict(h+p+current+divide+uv+"discard_nz v5.z\n"+end))return 110;
+        auto wrong=h;wrong.replace(wrong.find("linear v5"),9,"linear noperspective v5");
+        if(strict(wrong+p+current+divide+uv+end))return 111;
+        if(materialNativeParity(h+p+current+divide+uv+end,0,&d,true,4))return 112;
+        if(!materialNativeParity(h+p+current+divide+uv+end,0,&d,true)||d.motionPreviousUv)return 113;
+    }
     std::puts("material_native_parity: all fixtures passed");
     return 0;
 }
