@@ -91,7 +91,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
     const auto stage=D3D11_SHVER_GET_TYPE(d.Version);
     CameraLayout layout{};
     bool camera=false,tess=false,material=false,materialExact=false,cameraB0=false,xy=false;
-    bool position=false,scenePrimitive=false,nativeParity=false,parityAttempted=false;
+    bool position=false,scenePrimitive=false,nativeParity=false,parityAttempted=false,chromaSink=false;
     NativeParityDiagnostic parityDiagnostic{},mixedDiagnostic{};
     bool mixedMotion=false,mixedPreviousUv=false,mixedConstantZw=false;
     unsigned mixedMask=0;
@@ -126,6 +126,10 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
                 if(SUCCEEDED(D3DDisassemble(bytes,size,0,nullptr,text.GetAddressOf()))&&text){
                     const std::string_view assembly(static_cast<const char*>(text->GetBufferPointer()),text->GetBufferSize());
                     nativeParity=materialNativeParity(assembly,p.Register,&parityDiagnostic);
+                    // The strict proof is offline only and never substitutes
+                    // for the generic or digest-specific material policy.
+                    if(nativeParity&&d.OutputParameters==4)
+                        chromaSink=materialNativeParity(assembly,p.Register,nullptr,false,32,3,true);
                     if(!nativeParity&&(mixedMask=mixedMotionSignature(ref.Get(),d))){
                         mixedMotion=materialNativeParity(assembly,p.Register,&mixedDiagnostic,true,32,mixedMask);
                         mixedConstantZw=mixedMotion&&mixedDiagnostic.motionConstantZw;
@@ -177,6 +181,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
         <<",\"tessellation_reflection\":"<<(tess?"true":"false")<<",\"material_generic\":"<<(material?"true":"false")
         <<",\"native_parity_structural_candidate\":"<<(nativeParity?"true":"false")
         <<",\"native_parity_attempted\":"<<(parityAttempted?"true":"false")
+        <<",\"native_parity_chroma_sink\":"<<(chromaSink?"true":"false")
         <<",\"native_parity_requires_single_sample\":"<<(nativeParity?"true":"false")
         <<",\"native_parity_centroid\":"<<(parityDiagnostic.centroid?"true":"false")
         <<",\"native_parity_dither\":"<<(parityDiagnostic.dither?"true":"false")

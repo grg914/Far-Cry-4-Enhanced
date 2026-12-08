@@ -103,6 +103,17 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(group["unclassified_parity_refusals"],{"6":4})
         self.assertFalse(summary["activation_allowed"])
 
+    def test_mrt4_chroma_sink_requires_full_signature(self):
+        rows=[]
+        for sha,n,structural,sink in (("a",4,True,True),("b",5,True,True),("c",4,False,True),("d",4,True,False)):
+            meta={"class":"unknown","native_parity_structural_candidate":structural,"native_parity_chroma_sink":sink,
+                  "outputs":[{"index":i,"register":i,"mask":15,"system":64,"type":3,"stream":0} for i in range(n)]}
+            rows.append({"sha256":sha*64,"stage":"pixel","bytes":32,"archives":[],"classification":meta})
+        summary=audit.compact_summary({"shaders":rows,"activation_allowed":False},["a"*64])
+        self.assertEqual(summary["by_stage"]["pixel"]["parity_mrt4_chroma_sink_candidates"],1)
+        self.assertTrue(summary["blocker_matches"][0]["classification"]["native_parity_chroma_sink"])
+        self.assertFalse(summary["activation_allowed"])
+
     def test_structured_branch_metadata(self):
         rows=[]
         for sha,passed,branch in (("a",True,True),("b",True,False),("c",False,True),("d",True,None)):

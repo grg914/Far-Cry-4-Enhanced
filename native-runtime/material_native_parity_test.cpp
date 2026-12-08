@@ -32,6 +32,21 @@ int main(){
         const std::string metalMotif="ftoi r0.xy, v0.xyxx\nand r0.xy, r0.xyxx, l(1, 1, 0, 0)\nieq r0.x, r0.x, r0.y\n";
         const std::string metalFinish="movc o0.y, r0.x, l(1), l(0)\nret\n";
         if(!materialNativeParity(centroidHeader+metalMotif+metalFinish,0,&parityDiagnostic)||parityDiagnostic.line)return 21;
+        auto strictChroma=[&](const std::string& code){return materialNativeParity(code,0,&parityDiagnostic,false,32,3,true);};
+        if(!strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\n"+metalFinish))return 160;
+        // Original Metal's in-place IEQ is followed by a Y overwrite
+        // before MOVC. Test scalar and broadcast selector spelling.
+        if(!strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\nmovc o0.y, r0.xxxx, l(1), l(0)\nret\n"))return 161;
+        if(strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\nmov o0.y, l(0)\nret\n")||
+           strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\nmovc o1.y, r0.x, l(1), l(0)\nret\n")||
+           strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\nmovc o0.y, r1.x, l(1), l(0)\nret\n"))return 162;
+        if(strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\nitof o1.x, r0.x\n"+metalFinish)||
+           strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\nmovc o0.y, r0.x, r0.x, l(0)\nret\n")||
+           strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\ndiscard_nz r0.x\n"+metalFinish))return 163;
+        if(strictChroma(centroidHeader+"mov o0.y, l(0)\n"+metalMotif+"mov r0.y, l(0)\n"+metalFinish)||
+           strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\nmovc o0.y, r0.x, l(1), l(0)\nmov o0.xy, l(0)\nret\n"))return 164;
+        if(strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\nmov r0.x, l(0)\n"+metalFinish)||
+           strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\n"+metalMotif+"mov r0.y, l(0)\n"+metalFinish))return 165;
         if(materialNativeParity(centroidHeader+metalMotif+"itof o0.x, r0.y\n"+metalFinish,0,&parityDiagnostic)||
            std::string_view(parityDiagnostic.opcode.data())!="itof")return 22;
         const std::string lanes="ftoi r0.yw, v0.xxxy\nand r1.yw, r0.yyyw, l(0, 1, 0, 1)\nieq r2.x, r1.y, r1.w\n";

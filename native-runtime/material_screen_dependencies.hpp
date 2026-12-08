@@ -101,7 +101,7 @@ struct NativeParityDiagnostic {
     std::array<char,64> opcode{};
     bool centroid{},dither{},structuredLoop{},structuredBranch{},motionCurrentIsolated{},motionPreviousUv{},motionConstantZw{};
 };
-inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr,bool mixedMotion=false,unsigned previous=32,unsigned motionMask=3) noexcept {
+inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr,bool mixedMotion=false,unsigned previous=32,unsigned motionMask=3,bool proveChromaSink=false) noexcept {
     using namespace position_detail;
     if(diagnostic)*diagnostic={};
     if(position>=32||code.empty()||code.size()>1024*1024)return false;
@@ -110,13 +110,20 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
     if(previous>32||(provePrevious&&(!mixedMotion||previous==position)))return false;
     if((motionMask!=3&&motionMask!=15)||(!mixedMotion&&motionMask!=3))return false;
     const bool proveZw=mixedMotion&&motionMask==15;
+    if(proveChromaSink&&mixedMotion)return false;
+    // Stricter offline-only proof: exactly one parity equality, consumed
+    // only as the selector of the sole SV_Target0.y write. It is not a
+    // proof of the selected chroma values, resource layout or live OM.
+    constexpr unsigned char parityPredicate=22;
+    unsigned chromaWrites=0,selectorUses=0;
     bool previousDecl=false,previousUv=false,motionDecl=false;
     unsigned motionWritten=0;
     // Only exact literal zero/one MOVs establish a constant lane fact.
     // Any subsequent write kills it; never inferred from untracked data.
     std::array<unsigned char,256> constantLanes{};
-    // 1/2 integer X/Y, 3/4 parity X/Y. Zero is untracked, including
-    // the boolean after an exact equality. No indirect registers.
+    // 1/2 integer X/Y, 3/4 parity X/Y. Zero is untracked; in the
+    // stricter offline mode retain the equality predicate as tag 22.
+    // No indirect registers.
     std::array<std::array<unsigned char,4>,256> tags{};
     bool header=false,body=false,returned=false,positionDecl=false;
     unsigned lines=0,conversions=0,equalities=0,noiseSamples=0;
@@ -353,6 +360,14 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         }
         std::array<unsigned char,4> next{};
         const auto& dst=reg[0];
+        if(proveChromaSink){
+            // A write before or after the proven MOVC could mask its
+            // result. Refuse every other writer, including wider masks.
+            if(dst.kind=='o'&&dst.index==0&&(dst.mask&2u)){
+                if(inLoop||branchOpen||op!="movc"||dst.mask!=2u||++chromaWrites!=1)return false;
+            }
+            if(inLoop&&used)return false;
+        }
         // Neither a raw position nor an intermediate tagged coordinate
         // may reach LOD. Keep it outside control flow and out of outputs.
         // No screen-sensitive operation, implicit-derivative sample or
@@ -395,7 +410,18 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         bool writesMotion=false;
         unsigned writesZw=0;
         if(used){
-            if(mixedMotion&&op=="add"&&dst.kind=='r'&&dst.mask==3&&(isOffset(1)||isOffset(2))){
+            if(proveChromaSink&&op=="movc"&&dst.kind=='o'&&dst.index==0&&dst.mask==2u){
+                const auto& q=reg[1];
+                // Scalar broadcast or a swizzle selecting the predicate
+                // for destination Y; forbid tags in either data operand.
+                const auto src=lane(q,1);
+                if(q.kind!='r'||!plain(parts[1])||src>=4||
+                   tags[q.index][src]!=parityPredicate||sensitive(2)||sensitive(3)||
+                   ++selectorUses!=1)return false;
+                // Reject any additional raw tag in the selector operand.
+                for(unsigned k=0;k<4;++k)if((q.mask&(1u<<k))&&
+                    tags[q.index][k]&&tags[q.index][k]!=parityPredicate)return false;
+            }else if(mixedMotion&&op=="add"&&dst.kind=='r'&&dst.mask==3&&(isOffset(1)||isOffset(2))){
                 const unsigned k=isOffset(1)?1:2,p=k==1?2:1;
                 if(!isPosition(p)||!plain(parts[p])||!negPlain(parts[k])||
                    lane(reg[p],0)!=0||lane(reg[p],1)!=1||lane(reg[k],0)!=0||lane(reg[k],1)!=1||
@@ -481,6 +507,10 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 const auto tx=tags[x.index][x.swizzle[0]],ty=tags[y.index][y.swizzle[0]];
                 if(!((tx==3&&ty==4)||(tx==4&&ty==3)))return false;
                 ++equalities;
+                if(proveChromaSink){
+                    if(equalities!=1||inLoop)return false;
+                    for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k))next[k]=parityPredicate;
+                }
             }else if(op=="mul"&&dst.kind=='r'&&dst.mask==3){
                 // Separate native-grid dither path: position.xy *
                 // viewport reciprocal.zw, then fixed tile frequency.
@@ -527,7 +557,8 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
     }
     const bool complete=header&&positionDecl&&returned&&!inLoop&&!branchOpen&&conversions&&equalities&&
         (!mixedMotion||(motionDecl&&motionWritten==motionMask&&motionSubtracts==1&&motionNormalizes==1&&motionTerms==1&&motionWrites==1))&&
-        (!provePrevious||(previousDecl&&previousUv));
+        (!provePrevious||(previousDecl&&previousUv))&&
+        (!proveChromaSink||(equalities==1&&chromaWrites==1&&selectorUses==1));
     if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;diagnostic->structuredLoop=structuredLoop;diagnostic->structuredBranch=structuredBranch;diagnostic->motionCurrentIsolated=mixedMotion;diagnostic->motionPreviousUv=previousUv;diagnostic->motionConstantZw=proveZw;}
     return complete;
 }
