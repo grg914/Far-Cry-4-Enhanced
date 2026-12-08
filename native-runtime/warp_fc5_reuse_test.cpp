@@ -3,8 +3,10 @@
 #include "native_upload_mirror.hpp"
 #include "native_geometry_frame.hpp"
 #include "private_trial_progress.hpp"
+#include "private_raster_trace.hpp"
 #include "../third_party/fc5-dlss/gpu_probe.h"
 #include <cstdio>
+#include <memory>
 using Microsoft::WRL::ComPtr;
 #define CHECK(expr) do { if(!(expr)){std::fprintf(stderr,"Failed at %d: %s\n",__LINE__,#expr);return 1;} } while(0)
 int main(){
@@ -118,6 +120,22 @@ int main(){
     CHECK(SUCCEEDED(device->CreateTexture2D(&dd,nullptr,mainDepth.GetAddressOf())));
     CHECK(SUCCEEDED(device->CreateDepthStencilView(aux.Get(),nullptr,auxView.GetAddressOf())));
     CHECK(SUCCEEDED(device->CreateDepthStencilView(mainDepth.Get(),nullptr,mainView.GetAddressOf())));
+    {
+        ctx->OMSetRenderTargets(0,nullptr,mainView.Get());
+        const auto b=fc4native::observeRasterBindings(ctx.Get(),mainView.Get(),true);
+        CHECK(b.state[0]==1&&b.surfaces[0][0]==1&&b.surfaces[0][1]==DXGI_FORMAT_D32_FLOAT&&b.surfaces[0][7]==64&&b.surfaces[0][9]==1);
+        CHECK(fc4native::observeRasterBindings(ctx.Get(),auxView.Get(),true).state[0]==0);
+        fc4native::PrivateDepthUsage usage;
+        usage.observe(auxView.Get(),false);usage.observe(mainView.Get(),true);usage.observe(mainView.Get(),true);
+        const auto result=usage.finish();
+        CHECK(result.top[0].selected&&result.top[0].count==2&&result.top[1].count==1&&!result.top[1].selected);
+        CHECK(result.top[0].words[0]!=result.top[1].words[0]&&usage.finish().top[0].count==0);
+        auto raster=std::make_unique<fc4native::PrivateRasterRefusals>();
+        const char v[65]="abc",p[65]="def";
+        raster->hit(v,p,0,b);raster->hit(v,p,0,b);
+        raster->hit(v,p,1,b);CHECK(raster->countAt(0)==2&&raster->countAt(1)==1);
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+    }
     FC4NativeCombinedGeometry policy{};
     struct Callbacks {
         static HRESULT WINAPI begin(void*,UINT64,UINT,UINT,float* j) noexcept {j[0]=.25f;j[1]=0;return S_OK;}
