@@ -103,6 +103,18 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(group["unclassified_parity_refusals"],{"6":4})
         self.assertFalse(summary["activation_allowed"])
 
+    def test_structured_branch_metadata(self):
+        rows=[]
+        for sha,passed,branch in (("a",True,True),("b",True,False),("c",False,True),("d",True,None)):
+            meta={"class":"unknown","native_parity_structural_candidate":passed}
+            if branch is not None:
+                meta["native_parity_structured_branch"]=branch
+            rows.append({"sha256":sha*64,"stage":"pixel","bytes":32,"archives":[],"classification":meta})
+        summary=audit.compact_summary({"shaders":rows,"activation_allowed":False},["a"*64])
+        self.assertEqual(summary["by_stage"]["pixel"]["parity_structured_branch_candidates"],1)
+        self.assertTrue(summary["blocker_matches"][0]["classification"]["native_parity_structured_branch"])
+        self.assertFalse(summary["activation_allowed"])
+
     def test_structured_loop_metadata(self):
         rows=[]
         for sha,candidate,loop in (("a",True,True),("b",True,False),("c",False,True)):

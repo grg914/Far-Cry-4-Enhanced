@@ -123,7 +123,30 @@ int main(){
         if(materialNativeParity(h+p+"loop\nif_nz r2.x\nbreak\nendif\nendloop\n"+f,0))return 67;
         if(materialNativeParity(h+p+"loop\ncontinue\nbreak\nendloop\n"+f,0))return 68;
         if(materialNativeParity(decl+"loop\n"+grid+typed+operands+"break\nendloop\n"+rest,0))return 69;
-        if(!materialNativeParity(h+p+f,0,&d)||d.structuredLoop)return 70;
+        if(!materialNativeParity(h+p+f,0,&d)||d.structuredLoop||d.structuredBranch)return 70;
+        // Parallax-style conditional break before any grid conversion.
+        const std::string conditional="loop\niadd r4.x, r4.x, l(-1)\nif_nz r4.x\nmov r3.x, r4.x\nbreak\nendif\nmov r3.x, r4.x\nendloop\n";
+        if(!materialNativeParity(h+init+conditional+p+f,0,&d)||!d.structuredLoop||!d.structuredBranch||d.line)return 150;
+        const std::string arms="if_z r4.x\nmov r3.x, l(1)\nelse\nmov r3.x, l(0)\nendif\n";
+        if(!materialNativeParity(h+init+arms+p+f,0,&d)||d.structuredLoop||!d.structuredBranch)return 151;
+        if(materialNativeParity(h+init+"if_nz v0.x\nendif\n"+p+f,0)||
+           materialNativeParity(h+init+"if_nz cb0[53].x\nendif\n"+p+f,0)||
+           materialNativeParity(h+init+"if_nz r4.xx\nendif\n"+p+f,0))return 152;
+        if(materialNativeParity(h+init+"if_nz r4.x\n"+p+"endif\n"+p+f,0)||
+           materialNativeParity(h+init+"if_nz r4.x\nelse\nmov r3.xy, v0.xyxx\nendif\n"+p+f,0))return 153;
+        if(materialNativeParity(h+init+"if_nz r4.x\nif_z r4.x\nendif\nendif\n"+p+f,0)||
+           materialNativeParity(h+init+"if_nz r4.x\nelse\nelse\nendif\n"+p+f,0)||
+           materialNativeParity(h+init+"else\n"+p+f,0)||
+           materialNativeParity(h+init+"endif\n"+p+f,0))return 154;
+        if(materialNativeParity(h+init+"loop\nif_nz r4.x\nbreak\nmov r3.x, l(0)\nendif\nendloop\n"+p+f,0)||
+           materialNativeParity(h+init+"loop\nif_nz r4.x\nbreak\nendloop\nendif\n"+p+f,0)||
+           materialNativeParity(h+init+"loop\nif_nz r4.x\nbreakc_z r4.x\nendif\nendloop\n"+p+f,0))return 155;
+        if(materialNativeParity(h+init+"if_nz r4.x\nbreak\nendif\n"+p+f,0)||
+           materialNativeParity(h+init+"if_nz r4.x\nret\nendif\n"+p+f,0)||
+           materialNativeParity(h+init+"if_nz r4.x\n"+f,0))return 156;
+        if(materialNativeParity(h+p+clear+init+arms+f,0))return 157;
+        if(materialNativeParity(decl+grid+"if_nz r0.x\nendif\n"+typed+operands+rest,0)||
+           materialNativeParity(decl+grid+typed+operands+"if_nz r0.x\nendif\n"+rest,0))return 158;
     }
     {
         const std::string h="ps_4_0\ndcl_input_ps_siv linear noperspective centroid v0.xy, position\ndcl_input_ps linear v5.xy\ndcl_constantbuffer CB0[54], immediateIndexed\ndcl_temps 5\ndcl_output o0.xyzw\ndcl_output o4.xy\n";

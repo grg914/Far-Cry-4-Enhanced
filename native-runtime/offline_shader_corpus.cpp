@@ -181,6 +181,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
         <<",\"native_parity_centroid\":"<<(parityDiagnostic.centroid?"true":"false")
         <<",\"native_parity_dither\":"<<(parityDiagnostic.dither?"true":"false")
         <<",\"native_parity_structured_loop\":"<<(parityDiagnostic.structuredLoop?"true":"false")
+        <<",\"native_parity_structured_branch\":"<<(parityDiagnostic.structuredBranch?"true":"false")
         <<",\"mixed_motion_current_isolated\":"<<(mixedMotion?"true":"false")
         <<",\"mixed_motion_previous_uv\":"<<(mixedPreviousUv?"true":"false")
         <<",\"mixed_motion_output_mask\":"<<mixedMask

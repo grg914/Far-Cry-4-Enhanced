@@ -99,7 +99,7 @@ inline bool materialScreenSubtraction(std::string_view code,unsigned position) n
 struct NativeParityDiagnostic {
     unsigned line{};
     std::array<char,64> opcode{};
-    bool centroid{},dither{},structuredLoop{},motionCurrentIsolated{},motionPreviousUv{},motionConstantZw{};
+    bool centroid{},dither{},structuredLoop{},structuredBranch{},motionCurrentIsolated{},motionPreviousUv{},motionConstantZw{};
 };
 inline bool materialNativeParity(std::string_view code,unsigned position,NativeParityDiagnostic* diagnostic=nullptr,bool mixedMotion=false,unsigned previous=32,unsigned motionMask=3) noexcept {
     using namespace position_detail;
@@ -120,7 +120,10 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
     std::array<std::array<unsigned char,4>,256> tags{};
     bool header=false,body=false,returned=false,positionDecl=false;
     unsigned lines=0,conversions=0,equalities=0,noiseSamples=0;
-    bool centroid=false,structuredLoop=false;
+    bool centroid=false,structuredLoop=false,structuredBranch=false;
+    // A single independent conditional region before any screen-derived
+    // evidence. Both arms carry empty tags; no widening at the join.
+    bool branchOpen=false,branchElse=false,branchBreak=false;
     unsigned motionSubtracts=0,motionNormalizes=0,motionTerms=0,motionWrites=0;
     // Mixed mode is separately selected by offline reflection. Tags 9/10
     // are compensated current pixel XY, 11/12 normalized XY, 13/14
@@ -233,8 +236,28 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         }
         body=true;
         if(unconditionalExit&&op!="endloop")return false;
+        if(branchBreak&&op!="endif")return false;
+        if(op=="if_nz"||op=="if_z"){
+            // Deliberately exclude branches after any grid evidence,
+            // including predicates collapsed by IEQ or a dither sample.
+            if(mixedMotion||branchOpen||conversions||equalities||noiseSamples)return false;
+            for(const auto& row:tags)for(auto tag:row)if(tag)return false;
+            Reg q{};
+            if(!parseReg(args,q,false)||q.relative||q.components!=1||!plain(args)||
+               (q.kind!='r'&&q.kind!='v'&&q.kind!='c')||
+               (q.kind=='v'&&q.index==position)||(q.kind=='c'&&!q.slot&&q.index==53))return false;
+            branchOpen=true;branchElse=false;continue;
+        }
+        if(op=="else"){
+            if(!branchOpen||branchElse||!args.empty())return false;
+            branchElse=true;continue;
+        }
+        if(op=="endif"){
+            if(!branchOpen||!args.empty())return false;
+            branchOpen=false;branchElse=false;branchBreak=false;structuredBranch=true;continue;
+        }
         if(op=="loop"){
-            if(mixedMotion||inLoop||!args.empty())return false;
+            if(mixedMotion||inLoop||branchOpen||!args.empty())return false;
             inLoop=true;exitSeen=false;unconditionalExit=false;loopEntry=tags;
             continue;
         }
@@ -242,8 +265,12 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
             if(!inLoop||tags!=loopEntry)return false;
             if(op=="break"){
                 if(!args.empty())return false;
-                unconditionalExit=true;
+                // Inside a conditional, only that arm exits the loop.
+                // Its sibling/fallthrough remains reachable after ENDIF.
+                if(branchOpen)branchBreak=true;
+                else unconditionalExit=true;
             }else{
+                if(branchOpen)return false;
                 Reg q{};
                 if(!parseReg(args,q,false)||q.relative||q.components!=1||!plain(args)||
                    (q.kind!='r'&&q.kind!='v'&&q.kind!='c')||
@@ -258,14 +285,15 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
             exitSeen=true;continue;
         }
         if(op=="endloop"){
-            if(!inLoop||!args.empty()||!exitSeen||tags!=loopEntry)return false;
+            if(!inLoop||branchOpen||!args.empty()||!exitSeen||tags!=loopEntry)return false;
             conversions=exitConversions;equalities=exitEqualities;
             inLoop=false;unconditionalExit=false;structuredLoop=true;continue;
         }
-        if(op=="ret"){if(inLoop||!args.empty())return false;returned=true;continue;}
+        if(op=="ret"){if(inLoop||branchOpen||!args.empty())return false;returned=true;continue;}
         const bool sample=op=="sample"||op=="sample_indexable(texture2d)(float,float,float,float)";
         const bool sampleL=op=="sample_l"||op=="sample_l_indexable(texture2d)(float,float,float,float)";
         if(op=="discard_nz"||op=="discard_z"){
+            if(branchOpen)return false;
             Reg q{};
             if(!parseReg(args,q,false)||q.relative||(q.kind!='r'&&q.kind!='v'&&q.kind!='c')||
                 (q.kind=='v'&&(q.index==position||(provePrevious&&q.index==previous)))||(q.kind=='c'&&!q.slot&&q.index==53))return false;
@@ -327,6 +355,9 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         const auto& dst=reg[0];
         // Neither a raw position nor an intermediate tagged coordinate
         // may reach LOD. Keep it outside control flow and out of outputs.
+        // No screen-sensitive operation, implicit-derivative sample or
+        // LOD query within the independent conditional region.
+        if(branchOpen&&(used||sample||lod))return false;
         if(lod&&(used||inLoop||dst.kind!='r'||!dst.mask||(dst.mask&(dst.mask-1))||
                  (reg[1].kind!='r'&&reg[1].kind!='v')||!plain(parts[1])||
                  lane(reg[1],0)>=4||lane(reg[1],1)>=4))return false;
@@ -494,10 +525,10 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
             for(unsigned k=0;k<4;++k)if(reg[0].mask&(1u<<k))tags[reg[0].index][k]=next[k];
         }
     }
-    const bool complete=header&&positionDecl&&returned&&!inLoop&&conversions&&equalities&&
+    const bool complete=header&&positionDecl&&returned&&!inLoop&&!branchOpen&&conversions&&equalities&&
         (!mixedMotion||(motionDecl&&motionWritten==motionMask&&motionSubtracts==1&&motionNormalizes==1&&motionTerms==1&&motionWrites==1))&&
         (!provePrevious||(previousDecl&&previousUv));
-    if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;diagnostic->structuredLoop=structuredLoop;diagnostic->motionCurrentIsolated=mixedMotion;diagnostic->motionPreviousUv=previousUv;diagnostic->motionConstantZw=proveZw;}
+    if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;diagnostic->structuredLoop=structuredLoop;diagnostic->structuredBranch=structuredBranch;diagnostic->motionCurrentIsolated=mixedMotion;diagnostic->motionPreviousUv=previousUv;diagnostic->motionConstantZw=proveZw;}
     return complete;
 }
 }
