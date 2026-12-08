@@ -6,7 +6,7 @@
 #include <cwchar>
 namespace fc4native {
 // Private trial, selected owner only. Fixed memory and bounded disk use.
-enum class TrialStep { present, publication_ready, depth_shader, depth_candidate, motion_shader, motion_candidate, depth_pair, depth_selected, main_draw, vertex_rejected, binding_rejected, begin_rejected, buffer_rejected, preflight_ok, preflight_rejected, preflight_ready, jitter_ok, jitter_rejected, opaque_draw, geometry_rejected, seal_ok, seal_rejected, depth_route, motion_captured, copy_joined, compose_attempt, compose_ok, present_join, history_discard, alternate_ignored, present_failed, command_list, upload_missing, motion_upload_missing, vs_null, vs_unknown, vs_layout, vs_analysis, vs_projection, vs_extra_rows, vs_no_identity, non_camera_exempt, non_camera_state_rejected, camera_candidate, compose_seen, compose_pub_blocked, compose_route_blocked, compose_geom_blocked, compose_depth_blocked, bind_viewport, bind_source, bind_depth_class, bind_material, bind_pixel, bind_late, material_viewport, material_reflect, material_camera, material_slots, material_link, material_raster, material_ok, material_xy_ok, count };
+enum class TrialStep { present, publication_ready, depth_shader, depth_candidate, motion_shader, motion_candidate, depth_pair, depth_selected, main_draw, vertex_rejected, binding_rejected, begin_rejected, buffer_rejected, preflight_ok, preflight_rejected, preflight_ready, jitter_ok, jitter_rejected, opaque_draw, geometry_rejected, seal_ok, seal_rejected, depth_route, motion_captured, copy_joined, compose_attempt, compose_ok, present_join, history_discard, alternate_ignored, present_failed, command_list, upload_missing, motion_upload_missing, vs_null, vs_unknown, vs_layout, vs_analysis, vs_projection, vs_extra_rows, vs_no_identity, non_camera_exempt, non_camera_state_rejected, camera_candidate, compose_seen, compose_pub_blocked, compose_route_blocked, compose_geom_blocked, compose_depth_blocked, bind_viewport, bind_source, bind_depth_class, bind_material, bind_pixel, bind_late, material_viewport, material_reflect, material_camera, material_slots, material_link, material_raster, material_ok, material_xy_ok, hooked_draw_immediate, hooked_draw_other, present_owner_mismatch, present_selected_chain_mismatch, present_legacy_thread_mismatch, present_legacy_chain_mismatch, count };
 // Aggregate EVERY rejected projection preflight callback, not disk I/O
 // per draw. Fixed capacity, saturating counts and explicit overflow.
 // The owner render thread is the only caller.
@@ -91,6 +91,10 @@ public:
         const auto i=static_cast<unsigned>(step);
         if(i<count&&totals_[i]!=UINT64(-1))++totals_[i];
     }
+    void sampleAbsolute(TrialStep step,UINT64 value) noexcept {
+        const auto i=static_cast<unsigned>(step);
+        if(i<count)totals_[i]=value;
+    }
     UINT64 value(TrialStep step)const noexcept {
         const auto i=static_cast<unsigned>(step);
         return i<count?totals_[i]:0;
@@ -112,7 +116,7 @@ public:
             }
         }
         if(file_==INVALID_HANDLE_VALUE)return;
-        constexpr const char* labels[]{"present","publication_ready","depth_shader","depth_candidate","motion_shader","motion_candidate","depth_pair","depth_selected","main_draw","vertex_rejected","binding_rejected","begin_rejected","buffer_rejected","preflight_ok","preflight_rejected","preflight_ready","jitter_ok","jitter_rejected","opaque_draw","geometry_rejected","seal_ok","seal_rejected","depth_route","motion_captured","copy_joined","compose_attempt","compose_ok","present_join","history_discard","alternate_ignored","present_failed","command_list","upload_missing","motion_upload_missing","vs_null","vs_unknown","vs_layout","vs_analysis","vs_projection","vs_extra_rows","vs_no_identity","non_camera_exempt","non_camera_state_rejected","camera_candidate","compose_seen","compose_pub_blocked","compose_route_blocked","compose_geom_blocked","compose_depth_blocked","bind_viewport","bind_source","bind_depth_class","bind_material","bind_pixel","bind_late","material_viewport","material_reflect","material_camera","material_slots","material_link","material_raster","material_ok","material_xy_ok"};
+        constexpr const char* labels[]{"present","publication_ready","depth_shader","depth_candidate","motion_shader","motion_candidate","depth_pair","depth_selected","main_draw","vertex_rejected","binding_rejected","begin_rejected","buffer_rejected","preflight_ok","preflight_rejected","preflight_ready","jitter_ok","jitter_rejected","opaque_draw","geometry_rejected","seal_ok","seal_rejected","depth_route","motion_captured","copy_joined","compose_attempt","compose_ok","present_join","history_discard","alternate_ignored","present_failed","command_list","upload_missing","motion_upload_missing","vs_null","vs_unknown","vs_layout","vs_analysis","vs_projection","vs_extra_rows","vs_no_identity","non_camera_exempt","non_camera_state_rejected","camera_candidate","compose_seen","compose_pub_blocked","compose_route_blocked","compose_geom_blocked","compose_depth_blocked","bind_viewport","bind_source","bind_depth_class","bind_material","bind_pixel","bind_late","material_viewport","material_reflect","material_camera","material_slots","material_link","material_raster","material_ok","material_xy_ok","hooked_draw_immediate","hooked_draw_other","present_owner_mismatch","present_selected_chain_mismatch","present_legacy_thread_mismatch","present_legacy_chain_mismatch"};
         static_assert(sizeof(labels)/sizeof(labels[0])==count);
         // Each unsigned 64-bit decimal counter can occupy 20 digits.
         // Include separators, sample prefix, newline and terminator.

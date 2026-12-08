@@ -336,6 +336,10 @@ fc4native::NativePublicationResizeGuard privateResizeGuard;
 fc4native::StartupTrace privateTrialTrace;
 fc4native::StartupTrace privateMaterialTrace;
 fc4native::PrivatePreflightRefusals privatePreflightRefusals;
+fc4native::StartupTrace privateStallTrace;
+std::atomic<UINT64> trialOwnerMismatch{},trialChainMismatch{},trialLegacyThreadMismatch{},trialLegacyChainMismatch{};
+UINT64 previousMainDraw{},noMainDrawPresents{}; // selected owner only
+bool sceneDrawPreviouslySeen{};
 fc4native::PrivateTrialProgress trialProgress;
 using TS=fc4native::TrialStep;
 void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
@@ -2058,6 +2062,7 @@ void STDMETHODCALLTYPE hookDrawIndexedInstanced(ID3D11DeviceContext* c,UINT n,UI
 // GPU-generated draw counts are not mapped/read back. Forward untouched,
 // invalidate geometry if these opaque submissions target the scene depth.
 template<class Draw> bool opaqueGeometryDraw(ID3D11DeviceContext* c,Draw&& original) noexcept {
+    if(!overlayInternal&&active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(overlayInternal||!active.load()||!geometryActive.load()||!combinedGeometry||c!=context.Get())return false;
     if(!onOwner(c))return false;
     ++commandOrdinal;
@@ -2159,6 +2164,16 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // and other special calls have independent bounded identity slots.
     const bool ordinary=flags==0;
     const bool test=(flags&DXGI_PRESENT_TEST)!=0;
+    // Count the original hook-log predicates as well as the selected
+    // publication owner predicates. No D3D state reads on foreign threads.
+    if(active.load()&&ordinary){
+        if(GetCurrentThreadId()!=owner)trialLegacyThreadMismatch.fetch_add(1,std::memory_order_relaxed);
+        if(chain!=publishedChain.load())trialLegacyChainMismatch.fetch_add(1,std::memory_order_relaxed);
+        if(captureChain()){
+            if(!captureThread())trialOwnerMismatch.fetch_add(1,std::memory_order_relaxed);
+            if(chain!=captureChain())trialChainMismatch.fetch_add(1,std::memory_order_relaxed);
+        }
+    }
     if(traceIdentity&&identitySeen.first(chain,test?4u:ordinary?1u:8u))
         startupIdentity.record(test?"present_test_enter":ordinary?"present_enter":"present_special_enter",nullptr,chain,flags,_ReturnAddress());
     // A different presenting thread invalidates the explicit owner contract.
@@ -2268,9 +2283,46 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         privateTrialComposed=privateTrialEvaluated=false;
         if(combinedGeometry&&!livePublication.ready())composeClock.reset();
     }
-    if(combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&captureThread()&&chain==captureChain()&&ordinary){trialHit(TS::present);trialProgress.snapshot();
-        const auto presents=trialProgress.value(TS::present);
-        if(fc4native::PrivateTrialProgress::due(presents))privatePreflightRefusals.snapshot(presents);
+    if(combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&captureThread()&&chain==captureChain()&&ordinary){
+        trialHit(TS::present);
+        const auto presents=trialProgress.value(TS::present),mainDraw=trialProgress.value(TS::main_draw);
+        if(mainDraw!=previousMainDraw){sceneDrawPreviouslySeen=true;noMainDrawPresents=0;}
+        else if(sceneDrawPreviouslySeen&&hr==S_OK&&noMainDrawPresents!=UINT64(-1))++noMainDrawPresents;
+        else if(hr!=S_OK)noMainDrawPresents=0;
+        previousMainDraw=mainDraw;
+        if(noMainDrawPresents==60){
+            // Only the selected owner samples window/context state, once
+            // per trial via the bounded startup trace; no pointers logged.
+            DXGI_SWAP_CHAIN_DESC desc{};
+            const bool windowKnown=SUCCEEDED(chain->GetDesc(&desc))&&desc.OutputWindow;
+            const bool foreground=windowKnown&&GetForegroundWindow()==desc.OutputWindow;
+            const bool iconic=windowKnown&&IsIconic(desc.OutputWindow);
+            const bool focus=windowKnown&&GetFocus()==desc.OutputWindow;
+            char detail[224]{};
+            std::snprintf(detail,sizeof(detail),
+                "stall_present_%llu_main_%llu_owner_%lu_context_type_%u_chain_selected_1_window_%u_foreground_%u_focus_%u_iconic_%u",
+                static_cast<unsigned long long>(presents),static_cast<unsigned long long>(mainDraw),
+                static_cast<unsigned long>(GetCurrentThreadId()),context?unsigned(context->GetType()):99u,
+                unsigned(windowKnown),unsigned(foreground),unsigned(focus),unsigned(iconic));
+            privateStallTrace.event(L".ngx-stall.log",0,detail,S_FALSE);
+            std::snprintf(detail,sizeof(detail),
+                "stall_gate_ready_%u_publication_%u_depth_%u_conflict_%u_resize_%u_fault_%u_draw_immediate_%llu_draw_other_%llu",
+                unsigned(geometryReady),unsigned(livePublication.ready()),unsigned(mainDepthSelection.ready()),
+                unsigned(contextConflict.load()),unsigned(privateResizeGuard.suspended()),unsigned(geometryFault),
+                static_cast<unsigned long long>(counters[drawsImmediate].load()),
+                static_cast<unsigned long long>(counters[drawsOther].load()));
+            privateStallTrace.event(L".ngx-stall.log",1,detail,S_FALSE);
+        }
+        if(fc4native::PrivateTrialProgress::due(presents)){
+            trialProgress.sampleAbsolute(TS::hooked_draw_immediate,counters[drawsImmediate].load());
+            trialProgress.sampleAbsolute(TS::hooked_draw_other,counters[drawsOther].load());
+            trialProgress.sampleAbsolute(TS::present_owner_mismatch,trialOwnerMismatch.load(std::memory_order_relaxed));
+            trialProgress.sampleAbsolute(TS::present_selected_chain_mismatch,trialChainMismatch.load(std::memory_order_relaxed));
+            trialProgress.sampleAbsolute(TS::present_legacy_thread_mismatch,trialLegacyThreadMismatch.load(std::memory_order_relaxed));
+            trialProgress.sampleAbsolute(TS::present_legacy_chain_mismatch,trialLegacyChainMismatch.load(std::memory_order_relaxed));
+            privatePreflightRefusals.snapshot(presents);
+        }
+        trialProgress.snapshot();
     }
     if(traceIdentity&&hr==S_OK&&!test&&identitySeen.first(chain,ordinary?2u:16u))
         startupIdentity.record(ordinary?"present_success":"present_special_success",nullptr,chain,flags,_ReturnAddress());
