@@ -1,6 +1,7 @@
 #include "constant_capture.hpp"
 #include "dunia_constants.hpp"
 #include <cstring>
+#include <initializer_list>
 using Microsoft::WRL::ComPtr;
 using namespace fc4native;
 int main(){
@@ -14,6 +15,18 @@ int main(){
     constexpr char sha[]="0512721bb227d75f92113cc1cd2f873ff268d2fc6a7dbe6adc2f60f6b63cd696";
     if(cap.submit(source.Get(),sha,1,7)||cap.submit(source.Get(),sha,0,6))return 4;
     unsigned char bytes[112]{};char digest[65]{};
+    D3D11_QUERY_DESC pd{D3D11_QUERY_OCCLUSION_PREDICATE,0};
+    ComPtr<ID3D11Predicate> predicate;
+    if(FAILED(d->CreatePredicate(&pd,predicate.GetAddressOf())))return 16;
+    c->Begin(predicate.Get());c->End(predicate.Get());
+    for(BOOL value:{FALSE,TRUE}){
+        c->SetPredication(predicate.Get(),value);
+        if(cap.submit(source.Get(),sha,0,7)||cap.poll()!=CaptureState::armed||cap.read(bytes,digest))return 17;
+        ComPtr<ID3D11Predicate> retained;BOOL actual=FALSE;
+        c->GetPredication(retained.GetAddressOf(),&actual);
+        if(retained.Get()!=predicate.Get()||actual!=value)return 18;
+    }
+    c->SetPredication(nullptr,FALSE);
     if(cap.read(bytes,digest)||!cap.submit(source.Get(),sha,0,7)||cap.submit(source.Get(),sha,0,7))return 5;
     // Only the test host flushes to guarantee completion; production poll never flushes.
     c->Flush();

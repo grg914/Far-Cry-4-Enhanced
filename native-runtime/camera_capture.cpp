@@ -435,6 +435,11 @@ void CameraCapture::observe(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
         if(ranged.Get()!=cb.Get()){++bufferRejected_;return;}
     }
     if(UINT64(first)*16+layout.bytes>desc.ByteWidth||UINT64(range)*16<layout.bytes){++bufferRejected_;return;}
+    // A predicated CopyResource may be skipped although the event completes.
+    // Reject before consuming a sample, touching staging or watching uploads.
+    ComPtr<ID3D11Predicate> predicate;BOOL predicateValue=FALSE;
+    c->GetPredication(predicate.GetAddressOf(),&predicateValue);
+    if(predicate)return;
     // Bounded whole-buffer copy avoids partial constant buffer copy limitations.
     // Only the reflected projection bytes are ever read into CPU storage.
     auto& sample=samples_[count_++];++inInterval_;

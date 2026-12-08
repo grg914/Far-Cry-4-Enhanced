@@ -18,8 +18,13 @@ bool ConstantCapture::submit(ID3D11Buffer* source,const char* sha,UINT first,UIN
     if(state_!=CaptureState::armed||GetCurrentThreadId()!=owner_||!source||!sha||std::strlen(sha)!=64||first!=0||count<7)return false;
     D3D11_BUFFER_DESC d{};source->GetDesc(&d);
     if(!supportedConstantAllocation(d.ByteWidth,sha)||!(d.BindFlags&D3D11_BIND_CONSTANT_BUFFER))return false;
-    padded_=d.ByteWidth==128;
     ComPtr<ID3D11Device> a,b;context_->GetDevice(a.GetAddressOf());source->GetDevice(b.GetAddressOf());if(a.Get()!=b.Get())return false;
+    // An event query completing does not prove a predicated copy executed.
+    // Leave the capture armed and the game's predicate unchanged.
+    ComPtr<ID3D11Predicate> predicate;BOOL value=FALSE;
+    context_->GetPredication(predicate.GetAddressOf(),&value);
+    if(predicate)return false;
+    padded_=d.ByteWidth==128;
     std::memcpy(digest_.data(),sha,65);
     context_->CopyResource(padded_?paddedStaging_.Get():staging_.Get(),source);context_->End(event_.Get());state_=CaptureState::pending;return true;
 }

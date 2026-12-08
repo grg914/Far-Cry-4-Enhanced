@@ -2,6 +2,7 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <cstring>
+#include <initializer_list>
 using Microsoft::WRL::ComPtr;
 void WINAPI discard(const FC4Observation*) noexcept {}
 int run(ID3D11Device* d,ID3D11DeviceContext* c){
@@ -31,6 +32,19 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
        FAILED(d->CreateShaderResourceView(scene.Get(),nullptr,srv.GetAddressOf()))||
        FAILED(d->CreateShaderResourceView(other.Get(),nullptr,unrelated.GetAddressOf())))return 15;
     auto* target=rtv.Get();c->OMSetRenderTargets(1,&target,nullptr);
+    D3D11_QUERY_DESC pd{D3D11_QUERY_OCCLUSION_PREDICATE,0};
+    ComPtr<ID3D11Predicate> predicate;
+    if(FAILED(d->CreatePredicate(&pd,predicate.GetAddressOf())))return 21;
+    c->Begin(predicate.Get());c->End(predicate.Get());
+    for(BOOL value:{FALSE,TRUE}){
+        c->SetPredication(predicate.Get(),value);
+        c->Draw(3,0);
+        if(FC4CameraSampleCount()!=0)return 22;
+        ComPtr<ID3D11Predicate> retained;BOOL actual=FALSE;
+        c->GetPredication(retained.GetAddressOf(),&actual);
+        if(retained.Get()!=predicate.Get()||actual!=value)return 23;
+    }
+    c->SetPredication(nullptr,FALSE);
     c->Draw(3,0);c->Draw(3,0);
     if(FC4CameraSampleCount()!=1)return 8;
     c->OMSetRenderTargets(0,nullptr,nullptr);
