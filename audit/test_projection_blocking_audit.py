@@ -23,6 +23,34 @@ class ProjectionBlockingAuditTests(unittest.TestCase):
         record["logs"]["trial.ngx-refusals.log"].append(line)
         with self.assertRaises(ValueError):audit.report_targets(record)
 
+    def test_archived_water_mask(self):
+        vs="131e8014d9cadc879a8360604a022d6f3ff441398b16f7c5ce7c4120bf49073c"
+        ps="89dc982887cfe6bb1f73fef0e83fcbbc8316cd425065619e2b138c87db881ba0"
+        marker=f"cw_p0021_i0021_c0077_t0077_v00_o0_r0_w0000_n0000_f0_vs_{vs}_ps_{ps} pid=1 tid=2 value=0x80070057"
+        record={"schema":1,"mode":"coverage_only","source_commit":"d"*40,"logs":{
+            "trial.ngx-refusals.log":["present=60 total=0 overflow=0"],
+            "trial.ngx-trial.log":[],"trial.ngx-jitter.log":[marker]}}
+        _,targets,evidence=audit.report_targets(record)
+        self.assertEqual(set(targets),{vs,ps})
+        example=evidence["camera_witness_examples"][0]
+        self.assertEqual(example["category"],"combined_xy_difference")
+        self.assertEqual(example["differing_word_indices"]["projection"],[120,125])
+        self.assertEqual(example["differing_word_indices"]["combined"],[176,177,178,180,181,182])
+        self.assertFalse(example["combined_zw_difference"])
+        self.assertFalse(example["equivalence_proven"])
+        self.assertFalse(example["temporal_consumer"])
+        for old,new,category in [
+            ("c0077","c0100","depth_w_or_other_projection_difference"),
+            ("v00","v01","viewport_origin_or_view_difference"),
+            ("c0077","c0000","standalone_projection_or_inverse_difference")]:
+            e=audit.camera_witness_examples({"trial.ngx-jitter.log":[marker.replace(old,new)]})[0]
+            self.assertEqual(e["category"],category)
+            self.assertFalse(e["equivalence_proven"])
+        for bad in [marker.replace("v00","v40"),marker.replace("o0","o8"),marker.replace("c0077","czzzz")]:
+            with self.assertRaises(ValueError):
+                audit.camera_witness_examples({"trial.ngx-jitter.log":[bad]})
+        self.assertEqual(audit.camera_witness_examples({}),[])
+
     def test_exact_stage_target_set_and_provenance(self):
         self.assertEqual(len(audit.TARGETS), 5)
         self.assertEqual(sum(stage == "pixel" for _, stage in audit.TARGETS.values()), 2)

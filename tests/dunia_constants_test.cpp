@@ -422,6 +422,14 @@ int main(){
     diagnostic[120]+=1.f;diagnostic[131]+=1.f;diagnostic[88]+=1.f;
     diagnostic[183]+=1.f;diagnostic[192]+=1.f;diagnostic[212]+=1.f;
     diagnostic[32]+=1.f;diagnostic[36]+=1.f;diagnostic[140]+=1.f;diagnostic[104]+=1.f;
+    // CI638 water-shaped mismatch: combined XY and focal changes
+    // with otherwise unchanged current view/depth. Do not mask the
+    // authoritative raster difference behind the standalone projection.
+    auto waterMismatch=original;
+    waterMismatch[120]*=1.01f;waterMismatch[125]*=1.01f;
+    waterMismatch[176]*=1.01f;waterMismatch[181]*=1.01f;
+    assert(!splitWitness.compatibleDraw(1,waterMismatch,64,36,false));
+    assert(std::string_view(splitWitness.drawRefusal(1,waterMismatch,64,36,false))=="frame_camera_current_vp");
     const auto mismatch=splitWitness.describeMismatch(1,diagnostic,true);
     assert(mismatch.available&&mismatch.temporalConsumer&&mismatch.projection==0x801u&&
         mismatch.inverseProjection==1u&&mismatch.combined==0x80u&&mismatch.previousCombined==1u&&

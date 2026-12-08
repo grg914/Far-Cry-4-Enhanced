@@ -21,6 +21,62 @@ TARGETS = {
 }
 
 
+# Exact bit layout from DuniaProjectionWitness::describeMismatch.
+# Masks mean unequal OR nonfinite, never a magnitude or a cause.
+_CAMERA_GROUPS = (("projection",120,16),("inverse_projection",88,16),
+    ("combined",176,16),("previous_combined",192,16),("viewport",208,6),
+    ("origin",32,3),("prior_origin",36,3),("view",140,16),("inverse_view",104,16))
+_CAMERA_MARKER = re.compile(
+    r"cw_p([0-9a-f]{4})_i([0-9a-f]{4})_c([0-9a-f]{4})_t([0-9a-f]{4})"
+    r"_v([0-9a-f]{2})_o([0-9a-f])_r([0-9a-f])_w([0-9a-f]{4})_n([0-9a-f]{4})"
+    r"_f([01])_vs_([0-9a-f]{64}|)_ps_([0-9a-f]{64}|)"
+    r" pid=\d{1,10} tid=\d{1,10} value=0x[0-9a-fA-F]{8}")
+
+
+def camera_witness_examples(logs):
+    """Interpret sampled mismatch masks without claiming camera equivalence."""
+    rows=logs.get("trial.ngx-jitter.log",[])
+    if not isinstance(rows,list) or len(rows)>32:
+        raise ValueError("invalid camera witness trace")
+    examples=[]
+    for row in rows:
+        if not isinstance(row,str) or len(row)>256:
+            raise ValueError("invalid camera witness line")
+        if not row.startswith("cw_"):
+            continue
+        m=_CAMERA_MARKER.fullmatch(row)
+        if not m:
+            raise ValueError("malformed camera witness marker")
+        masks={name:int(raw,16) for (name,_,_),raw in zip(_CAMERA_GROUPS,m.groups()[:9])}
+        words={}
+        for name,base,count in _CAMERA_GROUPS:
+            if masks[name]>>count:
+                raise ValueError("camera witness mask out of range")
+            words[name]=[base+i for i in range(count) if masks[name]&(1<<i)]
+        temporal=m.group(10)=="1"
+        combined=masks["combined"]
+        # Focal-only standalone changes are NOT equivalent to equal
+        # combined XY, and an XY-only difference does not prove jitter.
+        if masks["viewport"] or masks["origin"] or masks["view"] or masks["inverse_view"]:
+            category="viewport_origin_or_view_difference"
+        elif combined&0xff00 or masks["projection"]&~0x21:
+            category="depth_w_or_other_projection_difference"
+        elif combined&0xff:
+            category="combined_xy_difference"
+        elif masks["projection"] or masks["inverse_projection"]:
+            category="standalone_projection_or_inverse_difference"
+        elif masks["previous_combined"] or masks["prior_origin"]:
+            category="previous_only_difference"
+        else:
+            category="no_mask_difference"
+        examples.append({"vs":m.group(11),"ps":m.group(12),"temporal_consumer":temporal,
+            "category":category,"masks":masks,"differing_word_indices":words,
+            "combined_xy_difference":bool(combined&0xff),
+            "combined_zw_difference":bool(combined&0xff00),
+            "equivalence_proven":False})
+    return examples
+
+
 def report_targets(record):
     """Read only bounded exact identities from an actual trial report.
     Refusal counts are sampled observations; old trials stopped at the first blocker.
@@ -74,9 +130,14 @@ def report_targets(record):
         match=re.fullmatch(r"rejected_vs_reason_\d+_sha_([0-9a-f]{64}) pid=\d+ tid=\d+ value=0x[0-9a-fA-F]{8}",marker)
         if match:
             add(match.group(1),"vertex",0)
+    examples=camera_witness_examples(logs)
+    for example in examples:
+        add(example["vs"],"vertex",0)
+        add(example["ps"],"pixel",0)
     if not targets or len(targets)>520:
         raise ValueError("invalid target count")
-    return source,targets,{"present":present,"total":total,"overflow":overflow,"sampled_refusal_counts_by_shader":counts}
+    return source,targets,{"present":present,"total":total,"overflow":overflow,
+        "sampled_refusal_counts_by_shader":counts,"camera_witness_examples":examples}
 
 
 def extract(fat, record=None):

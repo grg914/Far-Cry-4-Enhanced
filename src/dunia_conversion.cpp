@@ -409,8 +409,11 @@ const char* DuniaProjectionWitness::drawRefusal(uint64_t i,const std::array<floa
             return "frame_camera_viewport";
         if(differs(original_,32,35))return "frame_camera_origin";
         if(differs(original_,104,120)||differs(original_,140,156))return "frame_camera_view";
-        if(differs(original_,120,136))return "frame_camera_projection";
+        // Report the authoritative combined raster mismatch first.
+        // Standalone focal rounding alone is potentially redundant;
+        // changed combined coefficients are not. No admission change.
         if(differs(original_,176,192))return "frame_camera_current_vp";
+        if(differs(original_,120,136))return "frame_camera_projection";
         // Remaining mismatch is an independently decoded redundant
         // inverse or a malformed previous camera, not permission to
         // relax numeric validation.
