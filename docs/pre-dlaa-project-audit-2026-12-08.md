@@ -68,3 +68,15 @@ Baseline `113d4cd08ef8b8959e6bfc27029218aba2e4dee9`; CI664 completed 5/5. A07 an
 | A09b | High (session isolation) | Diagnostic bootstrap baseline tryAttach sets FC4AttachFailed on refused start; FC4BridgeStop calls FC4Stop even if native session pre-existed. Track bridgeNativeHooks from this attempt and stop only that session. WARP regression proves old owner still receives shader creation after refused bridge start and bridge stop. |
 
 Preserved old FC4Start ABI as wrapper, new tracked export for the bridge (rebuild both DLLs together). No changes to per-draw hot path or external quiescence requirement. WARP tests for pre-acquisition refusal, duplicate start and session isolation; Python source regression for rollback ordering. No direct injection of MinHook disable/remove failure yet, no local Windows tests, no private/game validation. Public CI pending. Other direct start callers, presentation-only failed rollback and host module unload contracts remain open; search index returned no matches and is not evidence of completeness. Continue full audit before feature promotion.
+
+## Pass 05 — remaining startup paths and diagnostic COM retention
+
+Baseline `c2db1c058581e4711d53ab3bba8dd38a9146d59d`; CI665 completed 5/5. A09a/A09b pass public CI.
+
+| ID | Severity | Evidence and change |
+|---|---|---|
+| A09c | High (private proxy lifecycle) | proxy.cpp:145–147 set privateDiscoveryArmed only after successful FC4Start; generic FC4ProxyStop returned diagnostic bridge status alone even while private hooks were retained. Adopt FC4StartTracked output and refuse generic stop under private lock while private hooks or SDK host are retained. Explicit private stop remains required. |
+| A09d | Medium (minimal host lifecycle) | FC4StartPresentationOnly called cleanup on failure but offered no retained-ownership result. Add tracked presentation-only variant with identical ownership semantics; preserve existing ABI wrapper. |
+| A10 | Medium (COM lifetime) | PassTrace::ids_ retains up to maxIds canonical texture references; three global traces were reset only on next full start, not confirmed cleanup. Call boundary() on each after successful MH_Uninitialize, before device/context release; no per-frame overhead, no full trace table clearing and no guessed memory savings. |
+
+WARP fixtures: generic private proxy stop refusal then explicit private stop, minimal tracked invalid/success/duplicate startup. Python checks ownership transitions and release ordering, not actual COM refcounts. Existing isolated proxy fixture remains distinct from private SDK build. No local tests executed, public CI pending. Actual MinHook failure injection, concurrent ResizeBuffers versus callbacks, external host quiescence and full COM/VRAM verification remain open. No gameplay activation or release promotion.

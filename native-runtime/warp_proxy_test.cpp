@@ -86,6 +86,8 @@ int wmain(int argc,wchar_t** argv){
         if(privatePassive){if(discovery||end)return 24;}
         else {
             if(!discovery||!end||!discovery())return 25;
+            // Generic stop must not claim the private proxy is safe to unload.
+            if(stop()||!discovery())return 38;
             // Exercise the actual extended detours in the existing isolated
             // WARP proxy; validate forwarding with a fixture-only readback.
             ComPtr<ID3D11DeviceContext1> extended;

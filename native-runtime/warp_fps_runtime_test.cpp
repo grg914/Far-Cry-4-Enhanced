@@ -68,8 +68,11 @@ int exercise(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,bool m
     if(FC4RequestFpsOverlayMode(FC4FpsOnly)!=E_UNEXPECTED||
        FC4FpsMenuOpen(731,10,20,&unavailable)!=E_FAIL||unavailable)return 3;
     if(minimal){
-        if(FC4StartPresentationOnly(d,c,nullptr))return 17;
-        if(!FC4StartPresentationOnly(d,c,chain)||!FC4PresentWatching())return 4;
+        BOOL retained=TRUE;
+        if(FC4StartPresentationOnlyTracked(d,c,nullptr,&retained)||retained)return 17;
+        if(!FC4StartPresentationOnlyTracked(d,c,chain,&retained)||!retained||!FC4PresentWatching())return 4;
+        retained=TRUE;
+        if(FC4StartPresentationOnlyTracked(d,c,chain,&retained)||retained||!FC4PresentWatching())return 29;
         if(FC4Start(d,c,discard)||FC4EnablePresentObserver(afterPresent)||
            FC4EnableRenderDiscovery()||FC4SetObservationEnabled(TRUE)||
            FC4ArmCamera()!=E_INVALIDARG||FC4ArmConstants()!=E_INVALIDARG)return 18;

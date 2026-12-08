@@ -64,6 +64,8 @@ extern "C" FC4_API BOOL WINAPI FC4StartTracked(ID3D11Device*,ID3D11DeviceContext
 // shader/draw hooks, diagnostic evidence, or Streamline integration.
 // Stop before replacing the chain; same-chain resize remains supported.
 extern "C" FC4_API BOOL WINAPI FC4StartPresentationOnly(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*) noexcept;
+// Same retained-ownership result and serialized contract as FC4StartTracked.
+extern "C" FC4_API BOOL WINAPI FC4StartPresentationOnlyTracked(ID3D11Device*,ID3D11DeviceContext*,IDXGISwapChain*,BOOL* retained) noexcept;
 // Same quiescent render thread; on failure retain module and retry. Do not unload.
 extern "C" FC4_API BOOL WINAPI FC4Stop() noexcept;
 // Host-synchronized one-time pre-presentation transfer, retaining shader

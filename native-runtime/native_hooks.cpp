@@ -2655,6 +2655,9 @@ bool cleanup() noexcept {
     if(initialized && MH_Uninitialize()!=MH_OK)return false;
     if(shaProvider){BCryptCloseAlgorithmProvider(shaProvider,0);shaProvider=nullptr;}
     txaaCallTrace.stop();txaaTraceBound=nullptr;txaaTraceMode=-1;
+    // These traces retain canonical texture identities until a boundary.
+    // Release them at confirmed teardown, even if there is no later start.
+    passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();
     nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();domainCameraRegistry.reset();geometryStageLinks.reset();nativeUploadEnabled=false;origGeometry=nullptr;origDomain=nullptr;origHull=nullptr;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
@@ -2784,7 +2787,9 @@ extern "C" BOOL WINAPI FC4StartTracked(ID3D11Device* d,ID3D11DeviceContext* c,FC
 extern "C" BOOL WINAPI FC4Start(ID3D11Device* d,ID3D11DeviceContext* c,FC4Sink out) noexcept {
     BOOL retained=FALSE;return FC4StartTracked(d,c,out,&retained);
 }
-extern "C" BOOL WINAPI FC4StartPresentationOnly(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain) noexcept {
+extern "C" BOOL WINAPI FC4StartPresentationOnlyTracked(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain,BOOL* retained) noexcept {
+    if(!retained)return FALSE;
+    *retained=FALSE;
     // An explicit host supplies the actual already-created primary chain.
     // No guessing, factory interception, shader hashing or draw hooks.
     if(initialized||!d||!c||!chain||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return FALSE;
@@ -2796,14 +2801,18 @@ extern "C" BOOL WINAPI FC4StartPresentationOnly(ID3D11Device* d,ID3D11DeviceCont
     DXGI_SWAP_CHAIN_DESC desc{};
     if(FAILED(chain->GetDesc(&desc))||!desc.OutputWindow)return FALSE;
     if(MH_Initialize()!=MH_OK)return FALSE;
-    initialized=true;presentationOnly=true;owner=GetCurrentThreadId();device=d;context=c;
+    initialized=true;presentationOnly=true;owner=GetCurrentThreadId();*retained=TRUE;device=d;context=c;
     observationEnabled=false;created=0;fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;
     fpsLast=fpsStatus(FC4FpsOff,E_PENDING);contextConflict=false;
     active=true;
     if(!adoptChain(chain)||!presentWatching.load()){
-        cleanup();return FALSE;
+        if(cleanup())*retained=FALSE;
+        return FALSE;
     }
     return TRUE;
+}
+extern "C" BOOL WINAPI FC4StartPresentationOnly(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain) noexcept {
+    BOOL retained=FALSE;return FC4StartPresentationOnlyTracked(d,c,chain,&retained);
 }
 extern "C" BOOL WINAPI FC4Stop() noexcept {if(!initialized)return TRUE;if(GetCurrentThreadId()!=owner||liveDlaaActive.load()||geometryActive.load())return FALSE;return cleanup()?TRUE:FALSE;}
 extern "C" HRESULT WINAPI FC4TransferPrePresentationOwner(DWORD target,BOOL quiescent,

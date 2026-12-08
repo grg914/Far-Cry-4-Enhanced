@@ -389,6 +389,19 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('early.nativeHooks=retained!=FALSE;\n        if(!started)', bridge)
         self.assertIn('if(bridgeNativeHooks&&!FC4Stop())return FALSE;', bridge)
 
+    def test_proxy_and_minimal_start_retain_cleanup_ownership(self):
+        root = Path(__file__).resolve().parents[1]
+        hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        proxy = (root/'native-runtime/proxy.cpp').read_text(encoding='utf-8')
+        start = hooks.split('BOOL WINAPI FC4StartPresentationOnlyTracked(', 1)[1].split('BOOL WINAPI FC4StartPresentationOnly(', 1)[0]
+        self.assertLess(start.index('*retained=FALSE;'), start.index('if(initialized'))
+        self.assertLess(start.index('if(MH_Initialize()!=MH_OK)return FALSE;'), start.index('*retained=TRUE;'))
+        self.assertIn('if(cleanup())*retained=FALSE;', start)
+        self.assertIn('privateDiscoveryArmed=retained!=FALSE;\n    if(!started)return E_FAIL;', proxy)
+        self.assertIn('if(privateDiscoveryArmed)return FALSE;', proxy)
+        cleanup = hooks.split('bool cleanup() noexcept {', 1)[1].split('extern "C" void WINAPI FC4RecordStartupCreation', 1)[0]
+        self.assertLess(cleanup.index('MH_Uninitialize()!=MH_OK'), cleanup.index('passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();'))
+
     def test_private_validation_gates(self):
         root = Path(__file__).resolve().parents[1]
         public = (root/'CMakeLists.txt').read_text(encoding='utf-8')

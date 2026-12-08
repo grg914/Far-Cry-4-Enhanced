@@ -111,7 +111,9 @@ extern "C" HRESULT WINAPI ProxyCreateDeviceAndSwapChain(IDXGIAdapter* a,D3D_DRIV
     return hr;
 }
 extern "C" UINT WINAPI FC4ProxyStatus() noexcept {return FC4BridgeStatus();}
+#ifndef FC4_PRIVATE_NGX_PROXY
 extern "C" BOOL WINAPI FC4ProxyStop() noexcept {return FC4BridgeStop();}
+#endif
 extern "C" HRESULT WINAPI FC4ProxyArmConstants() noexcept {return FC4BridgeArmConstants();}
 extern "C" HRESULT WINAPI FC4ProxyWriteReport(const wchar_t* path) noexcept {return FC4BridgeWriteReport(path);}
 
@@ -142,8 +144,11 @@ HRESULT privateArmLocked(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* 
        !privateEnvironment()||!privateBuildAllowed())return E_INVALIDARG;
     // One attempt per process, including partial startup failure.
     privateAttempted=true;
-    if(!FC4Start(d,c,privateObserve))return E_FAIL;
-    privateDiscoveryArmed=true;
+    BOOL retained=FALSE;
+    const BOOL started=FC4StartTracked(d,c,privateObserve,&retained);
+    // This is also a retained-cleanup obligation on a failed rollback.
+    privateDiscoveryArmed=retained!=FALSE;
+    if(!started)return E_FAIL;
     auto rollback=[]() noexcept {if(FC4Stop())privateDiscoveryArmed=false;return E_FAIL;};
     if(!FC4EnableNativePublicationDiscovery())return rollback();
 #ifndef FC4_ISOLATED_TEST_PROXY
@@ -198,6 +203,16 @@ void tryPrivateCandidate(HRESULT hr,D3D_DRIVER_TYPE driver,ID3D11Device** d,
     OutputDebugStringA(armed==S_OK?"fc4_ngx_candidate_discovery_armed":"fc4_ngx_candidate_discovery_rejected");
     // Never change the original creation HRESULT or its output pointers.
 }
+}
+// A successful diagnostic stop alone cannot authorize unloading a private
+// proxy with live hooks or a retained SDK host. Stop that route explicitly.
+extern "C" BOOL WINAPI FC4ProxyStop() noexcept {
+    PrivateLock lock;
+    if(privateDiscoveryArmed)return FALSE;
+#ifndef FC4_ISOLATED_TEST_PROXY
+    if(FC4PrivateNgxHostRetained())return FALSE;
+#endif
+    return FC4BridgeStop();
 }
 extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxArmDiscovery(ID3D11Device* d,ID3D11DeviceContext* c,
     IDXGISwapChain* initial,FC4PresentSink sink,BOOL quiet) noexcept {
