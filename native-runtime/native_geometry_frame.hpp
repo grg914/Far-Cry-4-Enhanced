@@ -969,6 +969,17 @@ inline bool sceneWriterRasterState(ID3D11DeviceContext* c,UINT w,UINT h,UINT ver
     ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
     c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
     if(pred||hs||ds||gs)return false;
+    // A fullscreen-shaped submission is not a structural color producer
+    // with an absent shader or stream-output state. These checks still do
+    // not prove that the actual shader covers every pixel.
+    ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
+    c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+    c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    if(!vs||!ps)return false;
+    ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
+    c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+    bool noSO=true;for(auto* b:so)if(b){noSO=false;b->Release();}
+    if(!noSO)return false;
     ComPtr<ID3D11RasterizerState> raster;c->RSGetState(raster.GetAddressOf());
     if(raster){
         D3D11_RASTERIZER_DESC d{};raster->GetDesc(&d);

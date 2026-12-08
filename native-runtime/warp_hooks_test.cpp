@@ -556,6 +556,28 @@ int main(){
     if(fc4native::archivedSceneWriterCandidate(fp16))return 52;
     D3D11_VIEWPORT vp{0,0,128,72,0,1};ctx->RSSetViewports(1,&vp);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0))return 1010;
+    constexpr char writerVS[]="float4 main(uint id:SV_VertexID):SV_Position{return float4((id&1)?1:-1,(id&2)?1:-1,0,1);}";
+    constexpr char writerPS[]="float4 main():SV_Target{return float4(1,1,1,1);}";
+    ComPtr<ID3DBlob> writerVC,writerPC;
+    ComPtr<ID3D11VertexShader> writerVertex;ComPtr<ID3D11PixelShader> writerPixel;
+    if(FAILED(D3DCompile(writerVS,sizeof(writerVS)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,writerVC.GetAddressOf(),nullptr))||
+       FAILED(D3DCompile(writerPS,sizeof(writerPS)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,writerPC.GetAddressOf(),nullptr))||
+       FAILED(device->CreateVertexShader(writerVC->GetBufferPointer(),writerVC->GetBufferSize(),nullptr,writerVertex.GetAddressOf()))||
+       FAILED(device->CreatePixelShader(writerPC->GetBufferPointer(),writerPC->GetBufferSize(),nullptr,writerPixel.GetAddressOf())))return 1011;
+    ctx->VSSetShader(writerVertex.Get(),nullptr,0);
+    if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0))return 1012;
+    ctx->PSSetShader(writerPixel.Get(),nullptr,0);
+    ctx->VSSetShader(nullptr,nullptr,0);
+    if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0))return 1013;
+    ctx->VSSetShader(writerVertex.Get(),nullptr,0);
+    D3D11_BUFFER_DESC streamDesc{};streamDesc.ByteWidth=256;streamDesc.Usage=D3D11_USAGE_DEFAULT;streamDesc.BindFlags=D3D11_BIND_STREAM_OUTPUT;
+    ComPtr<ID3D11Buffer> streamBuffer;
+    if(FAILED(device->CreateBuffer(&streamDesc,nullptr,streamBuffer.GetAddressOf())))return 1014;
+    auto* streamTarget=streamBuffer.Get();UINT streamOffset=0;
+    ctx->SOSetTargets(1,&streamTarget,&streamOffset);
+    if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0))return 1015;
+    ctx->SOSetTargets(0,nullptr,nullptr);
     if(!fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0)||
        fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,1)||
        fc4native::sceneWriterRasterState(ctx.Get(),128,71,4,0))return 53;
