@@ -456,8 +456,11 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('nativeDlaaIsolatedResult(publicationReady,b->unjitteredEvaluationOnly)', session)
         self.assertIn('if(b->unjitteredEvaluationOnly&&!b->isolatedBudget.canCaptureIsolatedSr())return S_FALSE;', session)
         branch = hooks.split('else if(!combinedCallbacks.unjitteredEvaluationOnly){', 1)[1].split('if(!prior&&geometryWarmup.armed())', 1)[0]
-        self.assertIn('geometryWarmup.presentViewport(exactGeometryPublication,privateTrialEvaluated,privateTrialComposed)', branch)
-        self.assertIn('else geometryWarmup.present(exactGeometryPublication,privateTrialComposed);', branch)
+        self.assertIn('geometryWarmup.presentExperimental(exactGeometryPublication,privateTrialEvaluated,', branch)
+        self.assertIn('privateTrialComposed,combinedCallbacks.viewportTrial==TRUE);', branch)
+        warmup = (root/'native-runtime/native_geometry_warmup.hpp').read_text(encoding='utf-8')
+        self.assertIn('if(viewport)presentViewport(covered,evaluated,composed);',warmup)
+        self.assertIn('else present(covered,composed);',warmup)
         self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent);', hooks)
         self.assertIn('const bool retainHistory=joined&&exactGeometryPublication;', hooks)
         self.assertIn('if(retainHistory){trialHit(TS::present_join);', hooks)
@@ -516,7 +519,7 @@ class PrivateTrialTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         draw = hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
-        self.assertIn('const bool valid=geometryReady&&!geometryFault&&geometryFrame.ready()&&', draw)
+        self.assertIn('const bool valid=geometryReady&&!geometryFault&&!geometryWarmup.experimentalFailed()&&geometryFrame.ready()&&', draw)
         self.assertLess(draw.index('liveDlaaRoute.validatePendingGeometry(valid);'), draw.index('if(n!=4||start)'))
         self.assertIn('geometryFrame.reject();\n        liveDlaaRoute.validatePendingGeometry(false);', draw)
         self.assertLess(draw.index('liveDlaaRoute.validatePendingGeometry(false);'), draw.index('const auto priorStage='))
@@ -536,7 +539,8 @@ class PrivateTrialTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         execute = hooks.split('void STDMETHODCALLTYPE hookExecute(', 1)[1].split('void opaqueViewWrite(', 1)[0]
-        for marker in ('geometryFrame.reject()', 'liveDlaaRoute.invalidateLiveInterval()', 'livePublication.invalidateInterval()', 'privateSrPublisher.boundary()'):
+        self.assertIn('if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal)\n        nativeQueries.opaqueExecution();',execute)
+        for marker in ('nativeQueries.opaqueExecution()', 'geometryFrame.reject()', 'liveDlaaRoute.invalidateLiveInterval()', 'livePublication.invalidateInterval()', 'privateSrPublisher.boundary()'):
             self.assertLess(execute.index(marker), execute.index('origExecute(c,list,restore)'))
         self.assertNotIn('liveDlaaRoute.boundary()', execute)
         self.assertNotIn('livePublication.present(', execute)

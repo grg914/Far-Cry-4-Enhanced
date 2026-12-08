@@ -42,6 +42,21 @@ int main(){
         for(auto& q:many){CHECK(makeQuery(D3D11_QUERY_OCCLUSION,q));queries.begin(q.Get());}
         for(auto& q:many)queries.end(q.Get());
         CHECK(!queries.clear());queries.reset();CHECK(queries.clear());
+        // Real deferred playback with a valid paired query. Even this
+        // benign list is opaque to the immediate-context observer.
+        ComPtr<ID3D11DeviceContext> deferred;
+        CHECK(SUCCEEDED(device->CreateDeferredContext(0,deferred.GetAddressOf())));
+        deferred->Begin(stats.Get());deferred->End(stats.Get());
+        ComPtr<ID3D11CommandList> list;
+        CHECK(SUCCEEDED(deferred->FinishCommandList(FALSE,list.GetAddressOf())));
+        queries.opaqueExecution();CHECK(!queries.clear());
+        ctx->ExecuteCommandList(list.Get(),TRUE);
+        CHECK(!queries.clear());
+        queries.begin(occlusion.Get());ctx->Begin(occlusion.Get());
+        ctx->End(occlusion.Get());queries.end(occlusion.Get());
+        CHECK(!queries.clear());
+        queries.opaqueExecution();CHECK(!queries.clear());
+        queries.reset();CHECK(queries.clear());
     }
     fc4native::PrivateTrialProgress progress;
     using Step=fc4native::TrialStep;

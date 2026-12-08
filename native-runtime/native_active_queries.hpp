@@ -6,7 +6,8 @@
 #include <mutex>
 namespace fc4native {
 // Observed immediate-context Begin/End pairs. Not a proof of queries
-// predating installation or opaque deferred command lists. Caller must
+// predating installation. Opaque deferred playback invalidates the
+// observed-query proof, not the application's D3D state. Caller must
 // serialize D3D submissions. No GPU queries, polling or waits are issued.
 class NativeActiveQueries {
     using Identity=Microsoft::WRL::ComPtr<IUnknown>;
@@ -44,6 +45,12 @@ public:
             for(auto& q:active_)if(q.Get()==id.Get()){q.Reset();refresh();return;}
             if(endOnly(a))return;
         }
+        unknown_=true;blocked_.store(true);
+    }
+    // No query inventory is exposed by ID3D11CommandList. Do not infer
+    // that its playback is query-free or that later End proves recovery.
+    void opaqueExecution() noexcept {
+        std::lock_guard<std::mutex> lock(mutex_);
         unknown_=true;blocked_.store(true);
     }
     // Never reset at Present or route attachment. Only after quiescent

@@ -1384,6 +1384,11 @@ void STDMETHODCALLTYPE hookEnd(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noe
 }
 void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* list,BOOL restore) noexcept {
     checkNativeWriteOwner(c);
+    // The native-upload observer has no proof of the contents of an
+    // opaque deferred list. Lose query qualification before forwarding,
+    // even before geometry attachment; do not reset it at Present.
+    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal)
+        nativeQueries.opaqueExecution();
     if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
     if(captureThread()&&c==context.Get()){
         if(geometryActive.load()&&combinedGeometry){trialHit(TS::command_list);geometryFrame.reject();}
