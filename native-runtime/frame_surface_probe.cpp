@@ -526,6 +526,23 @@ void FrameSurfaceProbe::clearRoute() noexcept {
     if(nativeSplit_&&state_==1&&step_)++expired_;
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
     if(state_==1){route_={};writes_={};}
+    retireExhaustedCapture();
+}
+void FrameSurfaceProbe::retireExhaustedCapture() noexcept {
+    // A live route renews its budget at Present. A one-shot diagnostic
+    // cannot start again once the last attempt has been rejected/expired.
+    // Successful submission enters pending before clearRoute.
+    if(liveEnabled()||state_!=1||attempts_<depthAttemptBudget)return;
+    state_=4;
+    if(denseState_==1)denseState_=4;
+    if(nativePairState_==1)nativePairState_=4;
+    denseStaging_={};
+    event_.Reset();
+    for(unsigned i=0;i<staging_.size();++i)
+        if(!nativeSplit_||i!=2)staging_[i].Reset();
+    matrixStaging_={};geometryConstantsStaging_.Reset();
+    if(nativeSplit_){matrixState_=4;geometryConstantState_=4;}
+    // Color/luminance use an independent event and staging slot; keep them.
 }
 ComPtr<IUnknown> FrameSurfaceProbe::nativeDepthCandidate(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) const noexcept {
     if(!liveEnabled()||GetCurrentThreadId()!=owner_||c!=context_.Get()||

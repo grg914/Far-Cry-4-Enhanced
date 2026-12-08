@@ -76,6 +76,7 @@ class FrameSurfaceProbe {
     // boundaries advance the counter; internal route cleanup never does.
     UINT64 interval_{1},pairInterval_{},colorInterval_{};
     void clearRoute() noexcept;
+    void retireExhaustedCapture() noexcept;
     // Exact bloom shader, two raw 16-byte windows at audited b0 offsets.
     // No assumption about their interpretation as SDK exposure.
     Microsoft::WRL::ComPtr<ID3D11Buffer> luminanceStaging_;
@@ -131,6 +132,7 @@ class FrameSurfaceProbe {
     UINT width_{},height_{},state_{},step_{},owner_{};
     // Live route only. Render inputs and camera remain width_/height_.
     UINT outputWidth_{},outputHeight_{};
+    static constexpr UINT depthAttemptBudget=8;
     UINT attempts_{},rejections_{};
     Surface resource(ID3D11View*,DXGI_FORMAT,bool publication=false)const noexcept;
     Surface srv(bool compute,UINT slot,DXGI_FORMAT)const noexcept;
@@ -216,7 +218,7 @@ public:
     void invalidateLiveInterval() noexcept;
     HRESULT readPrivateColor(ID3D11ShaderResourceView**) noexcept;
     bool takeLiveEvaluationOnly() noexcept {const bool evaluated=liveEvaluated_;liveEvaluated_=false;return evaluated;}
-    bool wantsDepth()const noexcept{return state_==1&&attempts_<8&&!liveAttempted_;}
+    bool wantsDepth()const noexcept{return state_==1&&attempts_<depthAttemptBudget&&!liveAttempted_;}
     bool wantsPixel()const noexcept{return (state_==1&&step_!=0)||(nativeSplit_&&colorState_==1&&colorAttempts_<8);}
     bool wantsWrites()const noexcept{return trackWrites_&&wantsPixel();}
     // Before selected direct nonempty Draw/Dispatch, before pixel()/depth().

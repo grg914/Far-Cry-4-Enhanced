@@ -107,7 +107,12 @@ int run(){
     };
     cs(10);pixels(10,true);if(p.json().find("\"rejections\":1")==std::string::npos)return 4;
     cs(100);p.boundary();pixels(100,false);if(p.json().find("\"state\":1")==std::string::npos)return 5;
-    cs(200);pixels(200,false);c->Flush();
+    // Seven rejected/expired attempts must not retire the eighth before
+    // its accepted route can finish.
+    for(unsigned i=0;i<5;++i)p.depth(c.Get(),P::depthShader,150+i,0,0,0);
+    if(!p.wantsDepth())return 950;
+    cs(200);if(p.wantsDepth()||!p.wantsPixel())return 951;
+    pixels(200,false);c->Flush();
     for(unsigned i=0;i<2000;++i){p.poll();if(p.json().find("\"dense\":{\"state\":3")!=std::string::npos)break;Sleep(1);}
     auto json=p.json();std::string depthHex,motionHex,colorHex;
     for(unsigned i=0;i<9;++i){depthHex+="0000003f";motionHex+="00b40038";colorHex+="003400380040003c";}
@@ -115,6 +120,30 @@ int run(){
        json.find(depthHex)==std::string::npos||json.find(motionHex)==std::string::npos||json.find(colorHex)==std::string::npos)return 6;
     if(json.find("\"dense\":{\"state\":3,\"pixels\":9216,\"depth_nonfinite\":1,\"depth_out_of_range\":1,\"depth_zero\":1,\"motion_nonfinite\":1,\"motion_zero\":1,\"motion_half_max\":1}")==std::string::npos)return 7;
     if(json.find("\"write_leads\":{\"draws\":5,\"dispatches\":1,\"depth\":1,\"motion\":1,\"color\":0,\"expected_copy\":1,\"truncated\":false}")==std::string::npos)return 10;
+    // Failed one-shot probes retire their dense staging even when no
+    // completion event was submitted. Split color observation is separate.
+    for(unsigned mode=0;mode<2;++mode){
+        P exhausted;
+        if(FAILED(exhausted.arm(c.Get(),128,72,mode==0,mode==1)))return 952;
+        for(unsigned i=0;i<7;++i)exhausted.depth(c.Get(),P::depthShader,300+i,0,0,0);
+        if(!exhausted.wantsDepth()||exhausted.json().find("\"state\":1")!=1)return 953;
+        exhausted.depth(c.Get(),P::depthShader,307,0,0,0);
+        const auto failed=exhausted.json();
+        if(exhausted.wantsDepth()||exhausted.wantsPixel()!=(mode==1)||
+           failed.find("\"state\":4")!=1||
+           failed.find(mode?"\"native_motion_pair\":{\"state\":4}":"\"dense\":{\"state\":4}")==std::string::npos)return 954;
+        exhausted.boundary();
+        if(exhausted.wantsDepth()||exhausted.json().find("\"attempts\":8")==std::string::npos)return 955;
+    }
+    P expired;
+    if(FAILED(expired.arm(c.Get(),128,72,true)))return 956;
+    for(unsigned i=0;i<7;++i)expired.depth(c.Get(),P::depthShader,320+i,0,0,0);
+    c->ClearState();auto* expiredIn=input.srv.Get();auto* expiredUav=depth.uav.Get();
+    c->CSSetShaderResources(0,1,&expiredIn);c->CSSetUnorderedAccessViews(0,1,&expiredUav,nullptr);
+    expired.depth(c.Get(),P::depthShader,330,8,5,1);c->ClearState();
+    if(expired.wantsDepth()||!expired.wantsPixel())return 957;
+    expired.boundary();
+    if(expired.wantsPixel()||expired.json().find("\"dense\":{\"state\":4}")==std::string::npos)return 958;
     P bounded;
     if(FAILED(bounded.arm(c.Get(),4096,4096,true))||
        bounded.json().find("\"dense\":{\"state\":4}")==std::string::npos)return 8;
