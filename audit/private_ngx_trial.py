@@ -1026,9 +1026,13 @@ def qualification_installation_binding(folder):
     return hashlib.sha256(os.path.normcase(str(folder)).encode("utf-8")).hexdigest()
 
 
-def load_pre_dlaa_resume(path,build,source,identity,installation):
-    # Only deliberately paused runs, in this exact local build directory.
-    # Never trust stored numeric_pass: reread and revalidate each original.
+def load_pre_dlaa_evidence(path,build,source,identity,installation,*,completed):
+    # Both resume and functional handoff re-read original local reports.
+    # Completion requires the entire exact ordered plan, not a prefix.
+    if type(completed) is not bool:
+        raise ValueError("invalid qualification evidence purpose")
+    expected_reason=("base_A61_A62_numeric_and_owner_observation_complete" if completed
+                     else "owner_paused_after_validated_scene")
     if path.parent.resolve()!=build or not re.fullmatch(r"pre-dlaa-qualification-[0-9a-f]{32}\.json",path.name):
         raise ValueError("resume report must belong to this private build")
     saved=read_local_qualification_json(path,128*1024*1024)
@@ -1036,14 +1040,14 @@ def load_pre_dlaa_resume(path,build,source,identity,installation):
         any(saved.get(k)!=v for k,v in qualification_scope_fields().items()) or
         saved.get("deferred_visual_verified") is not False or saved.get("dlc_verified") is not False or
         saved.get("source_commit")!=source or saved.get("build_identity")!=identity or
-        saved.get("installation_binding")!=installation or saved.get("completed") is not False or
-        saved.get("stop_reason")!="owner_paused_after_validated_scene" or
+        saved.get("installation_binding")!=installation or saved.get("completed") is not completed or
+        saved.get("stop_reason")!=expected_reason or
         any(saved.get(k) is not False for k in ("game_verified","deployable","activation_allowed","gpu_jitter_verified"))):
-        raise ValueError("resume requires a deliberately paused matching qualification")
+        raise ValueError("qualification evidence does not match purpose or build")
     plan=qualification_plan()
     rows=saved.get("sessions")
-    if not isinstance(rows,list) or not 0<len(rows)<len(plan):
-        raise ValueError("invalid qualification prefix")
+    if not isinstance(rows,list) or (len(rows)!=len(plan) if completed else not 0<len(rows)<len(plan)):
+        raise ValueError("invalid qualification session count")
     seen=set()
     for row,(stage,scene) in zip(rows,plan):
         if (not isinstance(row,dict) or row.get("stage")!=stage or row.get("scene")!=scene or
@@ -1057,6 +1061,10 @@ def load_pre_dlaa_resume(path,build,source,identity,installation):
         if row.get("report")!=record or pre_dlaa_scene_gate(record,stage) is not None:
             raise ValueError("saved qualification evidence changed or failed")
     return rows
+
+
+def load_pre_dlaa_resume(path,build,source,identity,installation):
+    return load_pre_dlaa_evidence(path,build,source,identity,installation,completed=False)
 
 
 def run_pre_dlaa_qualification(folder,build,project,*,resume=None):
@@ -1126,6 +1134,131 @@ def run_pre_dlaa_qualification(folder,build,project,*,resume=None):
         print("Return only this A61/A62 qualification report:",output)
 
 
+BASE_FUNCTIONAL_CHECKS=(
+    ("base_3d_scenes","All seven base 3D scene types actually visited in this functional session; camera motion, foliage, water, vehicles and combat inspected?"),
+    ("base_menus_map","Main/pause menus, map and HUD inspected, including return to gameplay without new artifacts?"),
+    ("base_cinematics","An actual base cinematic and transition back to gameplay inspected without new artifacts?"),
+    ("image_stability","No new ghosting, flicker, bands, broken geometry, lighting or image instability observed?"),
+    ("display_and_exit","Native resolution and original AA Off retained, no unexpected display-mode change, no hang or abnormal exit?"),
+)
+
+
+def base_functional_gate(record):
+    """Conservative numerical witness for one projection trial, not release."""
+    if not isinstance(record,dict) or record.get("mode")!="projection":
+        return "stage_mismatch"
+    cleanup=record.get("cleanup")
+    crash=record.get("application_crash_check")
+    if (type(record.get("process_exit_code")) is not int or record["process_exit_code"]!=0 or
+        not isinstance(cleanup,dict) or cleanup.get("retained")!=[] or
+        not isinstance(cleanup.get("removed"),list) or any(not isinstance(n,str) for n in cleanup["removed"]) or
+        sorted(cleanup["removed"])!=sorted(NAMES)):
+        return "exit_or_rollback_failed"
+    if (not isinstance(crash,dict) or crash.get("status")!="no_matching_event" or
+        type(crash.get("matching_events")) is not int or crash["matching_events"]!=0):
+        return "crash_check_failed"
+    blockers=qualification_blockers(record)
+    if blockers.get("status")!="sampled" or blockers.get("query_loss_mask") or blockers.get("raster_abort"):
+        return "query_or_raster_evidence_failed"
+    logs=record.get("logs")
+    invalid=record.get("invalid_logs",[])
+    required={"trial.ngx-progress.log","trial.ngx-trial.log","trial.ngx-host.log",
+              "trial.ngx-eval.log","trial.ngx-compose.log","trial.ngx-camera-pair.log"}
+    if not isinstance(logs,dict) or not isinstance(invalid,list) or any(not isinstance(x,str) or x in required for x in invalid):
+        return "invalid_evidence_log"
+    if parse_camera_pair(logs.get("trial.ngx-camera-pair.log"))["status"]!="unavailable":
+        return "camera_pair_requires_review"
+    markers=logs.get("trial.ngx-trial.log")
+    host=logs.get("trial.ngx-host.log")
+    if not qualification_marker_lines(markers) or not qualification_marker_lines(host):
+        return "invalid_functional_markers"
+    if any(x.startswith(("fc4_ngx_trial_suspended_","native_jitter_only_","native_projection_coverage_only ")) for x in markers):
+        return "unexpected_functional_mode_or_suspension"
+    if any(x.startswith(("host_qualification_no_sdk ","qualification_unexpected_")) for x in host):
+        return "unexpected_functional_mode_or_suspension"
+    # Explicitly correlate actual projection submission, composition and
+    # Present join with the same owner; don't infer publication from a mode.
+    witnesses=[]
+    for name in ("native_geometry_submitted","native_dlaa_compose_submitted","native_dlaa_compose_present_join"):
+        found=[x for x in markers if x.startswith(name+" ")]
+        match=re.fullmatch(re.escape(name)+r" pid=(\d{1,10}) tid=(\d{1,10}) value=0x00000000",found[0]) if len(found)==1 else None
+        if not match:
+            return "functional_publication_witness_missing"
+        witnesses.append(tuple(map(int,match.groups())))
+    if len(set(witnesses))!=1:
+        return "functional_publication_identity_mismatch"
+    pid,tid=witnesses[0]
+    if [x for x in host if x.startswith("host_ngx_start_return ")]!=[f"host_ngx_start_return pid={pid} tid={tid} value=0x00000000"]:
+        return "functional_sdk_start_missing"
+    if not sustained_projection_publication(record):
+        return "sustained_projection_publication_missing"
+    return None
+
+
+def run_base_functional_handoff(folder,build,project,qualification):
+    """Explicit A63 experiment after full A61/A62; never automatic promotion."""
+    if folder==build or folder in build.parents or build in folder.parents:
+        raise ValueError("private build must be outside game folder")
+    source=current_source_commit()
+    installation=qualification_installation_binding(folder)
+    output=build/("base-functional-"+uuid.uuid4().hex+".json")
+    summary={"schema":1,"scope":"private base A63 functional observation only",
+             "source_commit":source,"installation_binding":installation,
+             "pre_dlaa_session_ids":[],"session":None,"completed":False,
+             "stop_reason":"preflight_failed","game_verified":False,
+             "deployable":False,"activation_allowed":False,"dlc_verified":False,
+             "model_verified":False,"gpu_jitter_verified":False,
+             "owner_visual_checks":{key:"not_confirmed" for key,_ in BASE_FUNCTIONAL_CHECKS}}
+    try:
+        _,_,identity=trial_build_identity(build,source)
+        summary["build_identity"]=identity
+        require_closed()
+        if matching_names(folder)&CONFLICTS:
+            raise ValueError("remaining game DLL conflict")
+        for name,expected in REQUIRED.items():
+            if digest(folder/name)!=expected:
+                raise ValueError("original game binary changed")
+        summary["stop_reason"]="pre_dlaa_evidence_refused"
+        rows=load_pre_dlaa_evidence(qualification,build,source,identity,installation,completed=True)
+        summary["pre_dlaa_session_ids"]=[row["session_id"] for row in rows]
+        summary["pre_dlaa_report"]=qualification.name
+        summary["stop_reason"]="owner_conditions_not_confirmed"
+        if input("Same PC, game data/DLC, graphics settings, driver and test conditions as A61/A62? [y/N] ").strip().lower()!="y":
+            return False
+        if input("Offline audit blockers reviewed/resolved for this exact build, proceed with private base-only A63 experiment? [y/N] ").strip().lower()!="y":
+            return False
+        print("A63: visit all seven base 3D scene types, main/pause menus, map and an actual cinematic; return to active gameplay for a sustained 600-Present publication window before exit. No DLC. Close on anomalies.",flush=True)
+        summary["stop_reason"]="stage_interrupted"
+        report=run(folder,build,project,campaign="main_campaign",projection_trial=True,expected_identity=identity)
+        if report is None:
+            summary["stop_reason"]="owner_cancelled";return False
+        sid=report.parent.name
+        if report!=build/sid/"trial-report.json" or sid in summary["pre_dlaa_session_ids"]:
+            raise ValueError("unexpected or reused functional session")
+        record=qualification_session_record(build,sid,source,identity,"projection","main_campaign")
+        summary["session"]={"session_id":sid,"report":record,"numeric_pass":False}
+        failure=base_functional_gate(record)
+        if failure:
+            summary["stop_reason"]=failure;return False
+        summary["session"]["numeric_pass"]=True
+        require_closed()
+        if matching_names(folder)&CONFLICTS:
+            summary["stop_reason"]="remaining_conflict";return False
+        _,_,current=trial_build_identity(build,current_source_commit())
+        if current!=identity:
+            summary["stop_reason"]="build_identity_changed";return False
+        for key,question in BASE_FUNCTIONAL_CHECKS:
+            if input(question+" [y/N] ").strip().lower()!="y":
+                summary["stop_reason"]="owner_visual_not_confirmed";return False
+            summary["owner_visual_checks"][key]="no_anomaly_reported"
+        summary["completed"]=True
+        summary["stop_reason"]="base_functional_numeric_and_owner_observation_complete"
+        return True
+    finally:
+        exclusive_write(output,(json.dumps(summary,indent=2,allow_nan=False)+'\n').encode("utf-8"))
+        print("Return only this private A63 report:",output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action",choices=("run","uninstall"))
@@ -1141,6 +1274,8 @@ def main():
     modes.add_argument("--campaign-and-dlc",action="store_true",help="two separate viewport trials, campaign and Valley of the Yetis")
     modes.add_argument("--pre-dlaa-qualification",action="store_true",
                        help="Base-only A61/A62: seven active 3D scenes, 99% native coverage then bounded jitter-only; no DLC or NGX evaluation")
+    modes.add_argument("--base-functional-from",type=Path,
+                       help="A63 private base-only projection trial from complete matching A61/A62 evidence; no repeated numeric stages")
     modes.add_argument("--base-dlaa-qualification",action="store_true",
                        help="historical experimental base sequence (95% coverage, not A61/A62 acceptance)")
     modes.add_argument("--projection-campaign-and-dlc",action="store_true",
@@ -1150,7 +1285,7 @@ def main():
         parser.error("--resume requires run --pre-dlaa-qualification")
     if os.name != "nt" or not args.confirm_experimental:
         parser.error("Windows and explicit --confirm-experimental required")
-    if (args.campaign_and_dlc or args.projection_campaign_and_dlc or args.base_dlaa_qualification or args.pre_dlaa_qualification) and args.action != "run":
+    if (args.campaign_and_dlc or args.projection_campaign_and_dlc or args.base_dlaa_qualification or args.pre_dlaa_qualification or args.base_functional_from is not None) and args.action != "run":
         parser.error("grouped functional trial requires run")
     try:
         folder = directory(args.game_bin)
@@ -1165,6 +1300,8 @@ def main():
         project = input("Your own authorized NGX project GUID (same as isolated probe): ").strip()
         if args.pre_dlaa_qualification:
             return 0 if run_pre_dlaa_qualification(folder,build,project,resume=args.resume) else 2
+        if args.base_functional_from is not None:
+            return 0 if run_base_functional_handoff(folder,build,project,args.base_functional_from) else 2
         if args.base_dlaa_qualification:
             return 0 if run_base_qualification(folder,build,project) else 2
         if args.campaign_and_dlc or args.projection_campaign_and_dlc:

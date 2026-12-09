@@ -584,6 +584,88 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertTrue(set(BASE_NUMERIC_SCENES).isdisjoint(BASE_DEFERRED_VISUAL_SCENES))
         self.assertTrue(all(scene.startswith("base_") for _,scene in qualification_plan()))
 
+    def test_completed_pre_dlaa_evidence_requires_full_ordered_originals(self):
+        from unittest.mock import patch
+        from private_ngx_trial import load_pre_dlaa_evidence,qualification_plan,qualification_scope_fields,qualification_installation_binding
+        import copy
+        build=self.payload.resolve()
+        source="a"*40
+        identity={"source_commit":source}
+        installation=qualification_installation_binding(self.folder.resolve())
+        rows=[]
+        for i,(stage,scene) in enumerate(qualification_plan()):
+            sid=f"trial-{i+1:032x}"
+            session=build/sid;session.mkdir()
+            record={"schema":1,"scope":"private functional trial status only","source_commit":source,
+                    "build_identity":identity,"mode":stage,"campaign_requested":scene,
+                    "session_id":sid,"game_verified":False,"deployable":False}
+            (session/"trial-report.json").write_text(json.dumps(record),encoding="utf-8")
+            rows.append({"stage":stage,"scene":scene,"session_id":sid,"report":record,
+                         "numeric_pass":True,"owner_visual_observation":"no_anomaly_reported"})
+        saved=build/("pre-dlaa-qualification-"+"f"*32+".json")
+        summary={**qualification_scope_fields(),"source_commit":source,"build_identity":identity,
+                 "installation_binding":installation,"sessions":rows,"completed":True,
+                 "stop_reason":"base_A61_A62_numeric_and_owner_observation_complete",
+                 "game_verified":False,"deployable":False,"activation_allowed":False,"gpu_jitter_verified":False}
+        def load(data,completed=True):
+            saved.write_text(json.dumps(data),encoding="utf-8")
+            return load_pre_dlaa_evidence(saved,build,source,identity,installation,completed=completed)
+        with patch("private_ngx_trial.pre_dlaa_scene_gate",return_value=None) as gate:
+            self.assertEqual(load(summary),rows)
+            self.assertEqual(gate.call_count,14)
+            for change in ("partial","reorder","duplicate","visual","paused","schema","identity"):
+                bad=copy.deepcopy(summary)
+                if change=="partial":bad["sessions"].pop()
+                elif change=="reorder":bad["sessions"].reverse()
+                elif change=="duplicate":bad["sessions"][-1]["session_id"]=bad["sessions"][0]["session_id"]
+                elif change=="visual":bad["sessions"][-1]["owner_visual_observation"]="not_confirmed"
+                elif change=="paused":bad["completed"]=False;bad["stop_reason"]="owner_paused_after_validated_scene"
+                elif change=="schema":bad["schema"]=2
+                elif change=="identity":bad["build_identity"]={}
+                with self.assertRaises(ValueError):load(bad)
+            with self.assertRaises(ValueError):load(summary,completed=False)
+            gate.return_value="refused"
+            with self.assertRaises(ValueError):load(summary)
+
+    def test_base_functional_gate_requires_correlated_publication_and_clean_exit(self):
+        import copy
+        from unittest.mock import patch
+        from private_ngx_trial import base_functional_gate
+        def marker(name,pid=1):
+            return f"{name} pid={pid} tid=2 value=0x00000000"
+        markers=[marker(n) for n in ("native_geometry_submitted","native_dlaa_compose_submitted","native_dlaa_compose_present_join")]
+        record={"mode":"projection","process_exit_code":0,"cleanup":{"retained":[],"removed":list(NAMES)},
+                "application_crash_check":{"status":"no_matching_event","matching_events":0},
+                "logs":{"trial.ngx-trial.log":markers,"trial.ngx-host.log":[marker("host_ngx_start_return")]}}
+        with patch("private_ngx_trial.qualification_blockers",return_value={"status":"sampled","query_loss_mask":0,"raster_abort":False}),patch("private_ngx_trial.sustained_projection_publication",return_value=True) as sustained:
+            self.assertIsNone(base_functional_gate(record))
+            for change in ("missing","pid","sdk","suspend","rollback","crash","invalid","wrongmode"):
+                bad=copy.deepcopy(record)
+                if change=="missing":bad["logs"]["trial.ngx-trial.log"].pop()
+                elif change=="pid":bad["logs"]["trial.ngx-trial.log"][-1]=marker("native_dlaa_compose_present_join",3)
+                elif change=="sdk":bad["logs"]["trial.ngx-host.log"]=[marker("host_qualification_no_sdk")]
+                elif change=="suspend":bad["logs"]["trial.ngx-trial.log"].append(marker("fc4_ngx_trial_suspended_resize"))
+                elif change=="rollback":bad["cleanup"]["retained"]=["d3d11.dll"]
+                elif change=="crash":bad["application_crash_check"]["matching_events"]=1
+                elif change=="invalid":bad["invalid_logs"]=["trial.ngx-camera-pair.log"]
+                elif change=="wrongmode":bad["mode"]="jitter_only"
+                self.assertIsNotNone(base_functional_gate(bad),change)
+            sustained.return_value=False
+            self.assertEqual(base_functional_gate(record),"sustained_projection_publication_missing")
+
+    def test_functional_handoff_rejects_before_launch_if_evidence_incomplete(self):
+        from unittest.mock import patch
+        from private_ngx_trial import run_base_functional_handoff
+        with patch("private_ngx_trial.current_source_commit",return_value="a"*40),patch("private_ngx_trial.trial_build_identity",return_value=(None,None,{})),patch("private_ngx_trial.require_closed"),patch("private_ngx_trial.matching_names",return_value=set()),patch("private_ngx_trial.REQUIRED",{}),patch("private_ngx_trial.load_pre_dlaa_evidence",side_effect=ValueError("incomplete")) as load,patch("private_ngx_trial.run") as launch:
+            with self.assertRaises(ValueError):
+                run_base_functional_handoff(self.folder.resolve(),self.payload.resolve(),"guid",self.payload/"missing.json")
+            launch.assert_not_called()
+            self.assertTrue(load.call_args.kwargs["completed"])
+        report=json.loads(next(self.payload.glob("base-functional-*.json")).read_text())
+        self.assertFalse(report["completed"])
+        self.assertFalse(report["activation_allowed"])
+        self.assertEqual(report["stop_reason"],"pre_dlaa_evidence_refused")
+
     def test_qualification_host_skips_sdk_and_texture_attachment(self):
         source=(Path(__file__).resolve().parents[1]/"private-ngx/ngx_proxy_host.cpp").read_text(encoding="utf-8")
         attach=source.split('HRESULT WINAPI FC4PrivateNgxAttach(',1)[1].split('HRESULT WINAPI FC4PrivateNgxDetach(',1)[0]
