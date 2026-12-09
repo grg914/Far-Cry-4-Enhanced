@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "as_of": "2026-12-09",
-  "source_commit": "963ea0e6ef73e62ba3c3c3bdf5f4c3a40abb2624",
+  "source_commit": "0a70fe66eef4137cb53e4056813b3ae3890ccdeb",
   "verified_ci": {
-    "number": 732,
-    "run": 48348642050,
+    "number": 734,
+    "run": 48350214317,
     "jobs": "5/5"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
@@ -500,6 +500,7 @@
     }
   ],
   "work_order": [
+    "Priorité propriétaire 2026-12-09 : corpus actualisé (déjà reçu, pas de rescan global), blocages shaders ciblés, A60 risques résiduels/non-régression, A61/A62 campagne principale, A63 DLAA réel dans Kyrat, DLC pipeline commun, A64 DLSS 4.5 Quality (résolution interne/bandes/performances), autres fonctionnalités (menu natif, FOV, Reflex, HDR, AF16x, modules), release intégrée et installateur réversible. Les critères et dépendances de sécurité restent obligatoires.",
     "01: Exact-build safety gate, confirmed crash recovery and passive fallback; 02: reversible combined FOV game proof; 03: diagnostic/release separation.",
     "A: deux axes indépendants: récepteur natif + sélection réelle device/chain. FPS menu dès preuve de ces deux prérequis.",
     "B: provenance et contrat temporel réel, post-FX et géométrie. Utiliser CI220 et preuves précédentes; préciser la donnée discriminante manquante.",
@@ -535,16 +536,16 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends Far Cry 4 Enhanced sur https://github.com/grg914/Far-Cry-4-Enhanced. Lis D'ABORD AGENTS.md, docs/session-handoff.md, les champs actuels de docs/project-state.json et docs/pre-dlaa-progress.md. Vérifie HEAD et les CI exactes. Le journal docs/pre-dlaa-project-audit-2026-12-08.md et les campagnes clôturées du registre contiennent les preuves et découvertes : recherche le sujet avant de proposer une modification ou un test. ETAT_AVANCEMENT.txt et la roadmap conservent l'historique, pas une priorité concurrente. Ne répète aucun travail ni capture déjà effectué sans régression, changement de contrat ou nouvelle preuve discriminante; explique la différence. Reprends le prochain blocage concret, pas une ancienne recommandation. Respecte docs/owner-acceptance-criteria.md, docs/offline-first-validation.md, docs/private-ngx-validation-gates.md et les décisions récentes du propriétaire. DLAA natif stable campagne principale puis DLC, DLSS 4.5 Quality ensuite; autres options selon leurs dépendances. Aucun asset propriétaire/SDK privé, secret, force-push ou activation non prouvée. À chaque avancée et avant de terminer une conversation, mets à jour le point de reprise, le registre canonique, l'état A53–A64 et l'historique des découvertes/échecs avec commit, preuves, CI réellement vérifiée, limites, prochain blocage et actions utilisateur déjà faites. Si aucune avancée, ne crée pas de faux progrès. Les commandes Windows doivent toujours inclure bypass de session et détection CMake via vswhere/PATH, voir guide. Ne demande pas de refaire le nouveau corpus s'il est déjà fourni; exploite-le d'abord.",
+  "resume_prompt": "Reprends Far Cry 4 Enhanced sur https://github.com/grg914/Far-Cry-4-Enhanced. Lis D'ABORD AGENTS.md, docs/session-handoff.md, les champs actuels de docs/project-state.json et docs/pre-dlaa-progress.md. Vérifie HEAD et les CI exactes. Le journal docs/pre-dlaa-project-audit-2026-12-08.md et les campagnes clôturées du registre contiennent les preuves et découvertes : recherche le sujet avant de proposer une modification ou un test. ETAT_AVANCEMENT.txt et la roadmap conservent l'historique, pas une priorité concurrente. Ne répète aucun travail ni capture déjà effectué sans régression, changement de contrat ou nouvelle preuve discriminante; explique la différence. Reprends le prochain blocage concret, pas une ancienne recommandation. Respecte docs/owner-acceptance-criteria.md, docs/offline-first-validation.md, docs/private-ngx-validation-gates.md et les décisions récentes du propriétaire. DLAA natif stable campagne principale puis DLC, DLSS 4.5 Quality ensuite; autres options selon leurs dépendances. Aucun asset propriétaire/SDK privé, secret, force-push ou activation non prouvée. À chaque avancée et avant de terminer une conversation, mets à jour le point de reprise, le registre canonique, l'état A53–A64 et l'historique des découvertes/échecs avec commit, preuves, CI réellement vérifiée, limites, prochain blocage et actions utilisateur déjà faites. Si aucune avancée, ne crée pas de faux progrès. Les commandes Windows doivent toujours inclure bypass de session et détection CMake via vswhere/PATH, voir guide. Ne demande pas de refaire le nouveau corpus s'il est déjà fourni; exploite-le d'abord. Priorité propriétaire 2026-12-09 : corpus actualisé (déjà reçu, pas de rescan global), blocages shaders ciblés, A60 risques résiduels/non-régression, A61/A62 campagne principale, A63 DLAA réel dans Kyrat, DLC pipeline commun, A64 DLSS 4.5 Quality (résolution interne/bandes/performances), autres fonctionnalités (menu natif, FOV, Reflex, HDR, AF16x, modules), release intégrée et installateur réversible. Les critères et dépendances de sécurité restent obligatoires.",
   "last_work": {
-    "scope": "CI733 4/5 successful at inspection, pending; CI732 5/5. Found final interval acceptance checked selected depth/coverage/rejection but not nativeQueries.clear() after composition. Snapshot observed query state on render owner immediately before/after original Present; require both for shared nativeGeometryPublicationVerified (functional rearm, jitter-only exact gate, retained DLAA history), coverage seal counting, and private SR history confirmation. No new D3D calls, waits, GPU queries or allocations; two owner-thread atomic reads when native uploads enabled. Preserve original game Present and query calls; no rollback of already-issued raster/compose, no proof of pre-hook or transient/deferred query state. Existing sticky opaque-list and active-query checks remain unchanged. Native portable truth table expanded from 8 to 32 combinations and issued-raster abort regression for each unsafe boundary; Python source wiring updated. No new shader admission, no real game/SDK or performance proof. A04/A15 remain partial. Next verify CI, examine actual MRT5 proof blockers from available corpus, not repeat scans.",
-    "validation": "CI733 4/5 successful at inspection, pending; CI732 5/5. New portable regression and source wiring tests added; new CI pending.",
+    "scope": "CI733 5/5 verified; CI734 5/5 successful at inspection, all completed. A58 targeted MRT5: 112 first mixed-motion LOD refusals in owner compact summary, 422 MAD; the ordinary independent LOD proof explicitly excluded mixedMotion despite common checks for position, offset and tracked previous clip/current UV. Remove only that mode exclusion; keep declared float Texture2D/default sampler, scalar temporary destination, plain independent coordinates, no control flow or output writes. Previous clip exclusion is established only in the separate previous-register proof; current-only mode is not a previous-producer proof. New portable fixtures exercise independent LOD before/after motion, current-only and combined strict chroma, plus raw position, previous clip, offset, tagged current/previous UV, overwritten proof lane, wrong/dynamic resource, sampler and destination refusals. The modified mixed path is used by offline_shader_corpus.cpp; no shader admission, exact digest removal, GPU work or runtime activation. No actual corpus replay or count improvement claimed: full per-digest JSON is not accessible in this session; no repeat global scan requested. No local checkout (network unavailable); new tests not executed locally. Public CI for new commit pending; A04/A15, private SDK and game remain open. Next discriminate MAD/LOD using original existing per-digest evidence and resolve remaining A60 risks.",
+    "validation": "CI733 5/5 verified; CI734 5/5 successful at inspection, all completed. New portable fixtures added; exact new commit CI pending; local tests not run.",
     "actual_game_activation": false,
     "next_blockers": [
       "STATUS-01 compact summary received and analyzed; no rescan. Existing full JSON can be used later for exact digest analysis if needed.",
-      "STATUS-02 base numeric scope and same-build functional handoff implemented; CI pending; independent resize/fallback and full functional acceptance still open.",
+      "STATUS-02 base numeric scope and same-build functional handoff implemented; CI733 verified; independent resize/fallback and full functional acceptance still open.",
       "STATUS-03 final Present query witness strengthened; A04/A15 residual pre-hook, deferred/transient query and issued raster risks remain.",
-      "STATUS-04 1,122 unclassified structural parity candidates, dither live bindings, zero mixed-motion proof and water camera equality; prioritize actual runtime-weighted refusals. A56 two partial archives; no guessed hierarchical FAT.",
+      "STATUS-04: 112 LOD and 422 MAD first mixed-motion refusals; independent LOD diagnostic extended in pass 51, no actual replay/count or admission. 401 unclassified MRT5 parity candidates; dither live bindings, water camera equality and 2 incomplete archives remain.",
       "STATUS-05 authorized private build and real base DLAA, then DLC and DLSS SR.",
       "STATUS-06 actual native menu/FOV; STATUS-07 performance; STATUS-09 other feature dependencies."
     ],
@@ -613,9 +614,9 @@
     "legacy_snapshot_commit": "0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8",
     "legacy_register_checkpoint": "90511205cc711b5e4172d2e579e8f880006527ab",
     "runtime_code_checkpoint": "7af78e7651fd78b748e59e925db8c6f1ef980e66",
-    "latest_verified_ci": 732,
+    "latest_verified_ci": 734,
     "owner_corpus_received": true,
-    "next_action": "Verify pass50 CI; investigate targeted MRT5 and residual A04/A15 evidence from existing data. No owner launch or scan.",
+    "next_action": "Verify pass51 CI; targeted existing per-digest MRT5 MAD/LOD evidence and residual A04/A15; no owner launch or global scan.",
     "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence.",
     "status_audit": "docs/repository-status-audit-2026-12-09.md",
     "owner_corpus_generated": true,
@@ -673,6 +674,7 @@
       "scope_ci_pending": false,
       "functional_handoff_ready": false,
       "functional_handoff_implemented": true
-    }
+    },
+    "owner_priority_2026_12_09": "Priorité propriétaire 2026-12-09 : corpus actualisé (déjà reçu, pas de rescan global), blocages shaders ciblés, A60 risques résiduels/non-régression, A61/A62 campagne principale, A63 DLAA réel dans Kyrat, DLC pipeline commun, A64 DLSS 4.5 Quality (résolution interne/bandes/performances), autres fonctionnalités (menu natif, FOV, Reflex, HDR, AF16x, modules), release intégrée et installateur réversible. Les critères et dépendances de sécurité restent obligatoires."
   }
 }

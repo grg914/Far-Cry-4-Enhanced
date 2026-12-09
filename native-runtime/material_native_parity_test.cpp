@@ -219,6 +219,29 @@ int main(){
         auto chroma=p;chroma.replace(chroma.find("movc o0.xyzw"),chroma.size()-chroma.find("movc o0.xyzw"),
             "movc o0.y, r2.x, l(1), l(0)\n");
         if(!materialNativeParity(h+chroma+current+divide+uv+end,0,&d,true,5,3,true))return 171;
+        // The owner corpus has 112 first mixed-motion LOD refusals.
+        // Reuse only the independent Texture2D/default sampler query.
+        auto lodHeader=h;
+        lodHeader.replace(0,6,"ps_4_1");
+        lodHeader.insert(lodHeader.find("dcl_temps"),
+            "dcl_input_ps linear v6.xy\ndcl_resource_texture2d (float,float,float,float) t3\n"
+            "dcl_sampler s3, mode_default\n");
+        const std::string lod="lod r7.z, v6.xyxx, t3.x, s3\n";
+        if(!strict(lodHeader+lod+p+current+divide+uv+end)||
+           !materialNativeParity(lodHeader+lod+p+current+divide+uv+end,0,&d,true)||
+           !materialNativeParity(lodHeader+lod+chroma+current+divide+uv+end,0,&d,true,5,3,true))return 173;
+        if(strict(lodHeader+p+current+divide+uv+lod+end)==false)return 174;
+        if(strict(lodHeader+"lod r7.z, v0.xyxx, t3.x, s3\n"+p+current+divide+uv+end)||
+           strict(lodHeader+"lod r7.z, v5.xyxx, t3.x, s3\n"+p+current+divide+uv+end)||
+           strict(lodHeader+"lod r7.z, cb0[53].xyxx, t3.x, s3\n"+p+current+divide+uv+end))return 175;
+        if(strict(lodHeader+p+current+"lod r7.z, r3.xyxx, t3.x, s3\n"+divide+uv+end)||
+           strict(lodHeader+p+current+divide+uv+"lod r7.z, r6.xyxx, t3.x, s3\n"+end)||
+           strict(lodHeader+p+current+divide+uv+"lod r3.x, v6.xyxx, t3.x, s3\n"+end))return 176;
+        if(strict(lodHeader+"lod r7.z, v6.xyxx, t2.x, s3\n"+p+current+divide+uv+end)||
+           strict(lodHeader+"lod r7.z, v6.xyxx, t3.x, s2\n"+p+current+divide+uv+end)||
+           strict(lodHeader+"lod r7.z, v6.xyxx, t3[r0.x].x, s3\n"+p+current+divide+uv+end))return 177;
+        if(strict(lodHeader+"lod o0.z, v6.xyxx, t3.x, s3\n"+p+current+divide+uv+end)||
+           strict(lodHeader+"lod r7.zw, v6.xyxx, t3.x, s3\n"+p+current+divide+uv+end))return 178;
         if(materialNativeParity(h+p+current+divide+uv+end,0,&d,true,5,3,true)||
            materialNativeParity(h+chroma+current+divide+uv+end,0,&d,true,32,3,true)||
            materialNativeParity(h+chroma+"mov o1.x, r2.x\n"+current+divide+uv+end,0,&d,true,5,3,true))return 172;

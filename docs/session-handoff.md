@@ -4,10 +4,13 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
+- CI733 5/5 verified; CI734 5/5 successful at inspection, all completed. Dernière base entièrement vérifiée : [0a70fe66](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0a70fe66eef4137cb53e4056813b3ae3890ccdeb), [CI734](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48350214317). Pass 51 : LOD indépendant MRT5, CI nouvelle en attente; aucune exécution locale ou jeu.
+- Priorité propriétaire 2026-12-09 : corpus actualisé (déjà reçu, pas de rescan global), blocages shaders ciblés, A60 risques résiduels/non-régression, A61/A62 campagne principale, A63 DLAA réel dans Kyrat, DLC pipeline commun, A64 DLSS 4.5 Quality (résolution interne/bandes/performances), autres fonctionnalités (menu natif, FOV, Reflex, HDR, AF16x, modules), release intégrée et installateur réversible. Les critères et dépendances de sécurité restent obligatoires.
+
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI pass 50 puis examiner les preuves MRT5 ciblées et risques résiduels A04/A15; aucun nouveau scan global ni lancement jeu.
+- Prochaine action : vérifier CI pass 51, examiner preuves MRT5 MAD/LOD exactes existantes et risques résiduels A04/A15; aucun nouveau scan global ni lancement jeu.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -109,6 +112,11 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 48 — base-first numeric qualification scope (STATUS-02)
 - Pass 49 — same-build A63 handoff from completed base qualification
 - Pass 50 — final observed query isolation at Present (A04/A15 partial)
+- Pass 51 — independent LOD in offline mixed-motion MRT5 proof (A58 partial)
+
+## Pass 51 — constat et limite
+
+CI733 5/5 verified; CI734 5/5 successful at inspection, all completed. A58 targeted MRT5: 112 first mixed-motion LOD refusals in owner compact summary, 422 MAD; the ordinary independent LOD proof explicitly excluded mixedMotion despite common checks for position, offset and tracked previous clip/current UV. Remove only that mode exclusion; keep declared float Texture2D/default sampler, scalar temporary destination, plain independent coordinates, no control flow or output writes. Previous clip exclusion is established only in the separate previous-register proof; current-only mode is not a previous-producer proof. New portable fixtures exercise independent LOD before/after motion, current-only and combined strict chroma, plus raw position, previous clip, offset, tagged current/previous UV, overwritten proof lane, wrong/dynamic resource, sampler and destination refusals. The modified mixed path is used by offline_shader_corpus.cpp; no shader admission, exact digest removal, GPU work or runtime activation. No actual corpus replay or count improvement claimed: full per-digest JSON is not accessible in this session; no repeat global scan requested. No local checkout (network unavailable); new tests not executed locally. Public CI for new commit pending; A04/A15, private SDK and game remain open. Next discriminate MAD/LOD using original existing per-digest evidence and resolve remaining A60 risks.
 
 ## Règle de passation obligatoire
 

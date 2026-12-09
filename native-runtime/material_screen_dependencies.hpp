@@ -317,7 +317,10 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         // SM4.1 parallax materials query texture LOD before the native
         // grid encoder. Only an independent, declared Texture2D/default
         // sampler query is supported here. No native-grid LOD proof.
-        const bool lod=!mixedMotion&&op=="lod";
+        // The same independent query is safe for the offline mixed-motion
+        // proof: offset, position and (when proven) previous-clip tags
+        // are rejected by the common operand and destination checks.
+        const bool lod=op=="lod";
         const auto a=arity(op);
         const unsigned count=(sample||lod)?4u:sampleL?5u:a?a+1:0u;
         if(!count||count>5)return false;
