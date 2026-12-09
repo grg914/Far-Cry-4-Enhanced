@@ -1231,7 +1231,10 @@ class PrivateTrialTest(unittest.TestCase):
         draw=hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
         self.assertLess(draw.index('if(presentMutationWitness||'),draw.index('PrivateTemporalCall temporal('))
         geometry=hooks.split('bool nativeGeometryDraw(',1)[1].split('void STDMETHODCALLTYPE hookDraw(',1)[0]
-        self.assertLess(geometry.index('if(presentMutationWitness)return false;'),geometry.index('geometryCallbacks.apply('))
+        guard='if(presentMutationWitness){census.set(RasterDisposition::pipelineBlocked);return false;}'
+        self.assertLess(geometry.index(guard),geometry.index('geometryCallbacks.apply('))
+        self.assertLess(geometry.index(guard),geometry.index('submit.apply('))
+        self.assertLess(geometry.index('if(privateCoverageOnly){census.set(RasterDisposition::outsideProjection);return false;}'),geometry.index('submit.apply('))
         spatial=hooks.split('bool spatialDraw(',1)[1].split('bool uploadOwner(',1)[0]
         self.assertLess(spatial.index('if(presentMutationWitness||'),spatial.index('spatialPreview.replace('))
         self.assertIn('witness.observe(!presentMutationWitness&&active.load()',hooks)
