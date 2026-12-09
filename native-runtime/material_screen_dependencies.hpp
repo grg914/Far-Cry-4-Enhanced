@@ -165,6 +165,22 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         return q.components==1?q.swizzle[0]:k<q.components?q.swizzle[k]:4u;
     };
     const auto isOne=[](S x)noexcept{return x=="1"||x=="0x00000001"||x=="0x1";};
+    // Integer immediates only. OR/XOR with an even uint32 preserves
+    // the source low bit, but no other bits are proved by this tag.
+    const auto evenImmediate=[](S x)noexcept{
+        unsigned base=10;
+        if(starts(x,"0x")){base=16;x.remove_prefix(2);}
+        if(x.empty()||x.size()>(base==16?8u:10u))return false;
+        uint64_t value=0;
+        for(char ch:x){
+            unsigned d=ch>='0'&&ch<='9'?unsigned(ch-'0'):
+                ch>='a'&&ch<='f'?unsigned(ch-'a'+10):16u;
+            if(d>=base)return false;
+            value=value*base+d;
+            if(value>0xffffffffu)return false;
+        }
+        return !(value&1u);
+    };
     while(!code.empty()){
         if(++lines>8192)return false;
         auto nl=code.find('\n');auto line=trim(code.substr(0,nl));
@@ -554,6 +570,20 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                     if(!tag)return false;
                     next[k]=static_cast<unsigned char>(tag);
                 }
+            }else if(proveChromaSink&&op=="mov"&&dst.kind=='r'&&reg[1].kind=='r'&&plain(parts[1])&&
+                [&]()noexcept{
+                    for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k)){
+                        const auto src=lane(reg[1],k);
+                        if(src>=4)return false;
+                        const auto tag=tags[reg[1].index][src];
+                        if(!((tag>=1&&tag<=4)||tag==parityPredicate))return false;
+                    }
+                    return true;
+                }()){
+                // Carry exact parity dependencies across register allocation.
+                // Read pre-write tags even for an in-place swizzle.
+                for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k))
+                    next[k]=tags[reg[1].index][lane(reg[1],k)];
             }else if(mixedMotion&&op=="mov"&&dst.kind=='r'&&reg[1].kind=='r'&&plain(parts[1])){
                 // Exact temporary-to-temporary transport of motion
                 // expressions only. Preserve each source tag according
@@ -580,14 +610,28 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                     writesZw=12;
                 }
                 writesMotion=true;
-            }else if(op=="ftoi"&&dst.kind=='r'&&reg[1].kind=='v'&&reg[1].index==position&&plain(parts[1])){
+            }else if((op=="ftoi"||(proveChromaSink&&op=="ftou"))&&dst.kind=='r'&&reg[1].kind=='v'&&reg[1].index==position&&plain(parts[1])){
+                // Scalar conversions and unsigned conversion are allowed
+                // only in the stricter selector proof. Runtime admission
+                // still requires the full zero-origin, single-sample grid.
                 unsigned axes=0;
                 for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k)){
                     const auto src=lane(reg[1],k);if(src>1||(axes&(1u<<src)))return false;
                     axes|=1u<<src;next[k]=static_cast<unsigned char>(1+src);
                 }
-                if(axes!=3)return false;
+                if(!axes||(!proveChromaSink&&axes!=3))return false;
                 ++conversions;
+            }else if(proveChromaSink&&(op=="or"||op=="xor")&&dst.kind=='r'){
+                const unsigned t=reg[1].kind=='r'?1:2,l=t==1?2:1;
+                const auto& q=reg[t];std::array<S,4> masks{};
+                if(q.kind!='r'||!plain(parts[t])||!literalLanes(parts[l],masks))return false;
+                for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k)){
+                    const auto src=lane(q,k);
+                    if(src>=4||!evenImmediate(masks[k]))return false;
+                    const auto tag=tags[q.index][src];
+                    if(tag<1||tag>2)return false;
+                    next[k]=tag; // only low bit, never a raw integer sink
+                }
             }else if(op=="and"&&dst.kind=='r'){
                 const unsigned t=reg[1].kind=='r'?1:2,l=t==1?2:1;
                 const auto& q=reg[t];std::array<S,4> masks{};
@@ -598,7 +642,7 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                     const auto tag=tags[q.index][src];if(tag<1||tag>2||(axes&(1u<<(tag-1))))return false;
                     axes|=1u<<(tag-1);next[k]=static_cast<unsigned char>(tag+2);
                 }
-                if(axes!=3)return false;
+                if(!axes||(!proveChromaSink&&axes!=3))return false;
             }else if(op=="ieq"&&dst.kind=='r'&&dst.mask&&!(dst.mask&(dst.mask-1))){
                 const auto& x=reg[1];const auto& y=reg[2];
                 if(x.kind!='r'||y.kind!='r'||!plain(parts[1])||!plain(parts[2])||

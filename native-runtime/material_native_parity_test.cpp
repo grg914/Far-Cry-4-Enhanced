@@ -49,6 +49,28 @@ int main(){
            strictChroma(centroidHeader+metalMotif+"mov r0.y, l(0)\n"+metalMotif+"mov r0.y, l(0)\n"+metalFinish))return 165;
         if(materialNativeParity(centroidHeader+metalMotif+"itof o0.x, r0.y\n"+metalFinish,0,&parityDiagnostic)||
            std::string_view(parityDiagnostic.opcode.data())!="itof")return 22;
+        // Exact low-bit parity despite split conversion and register allocation.
+        const std::string splitAxes="ftou r0.z, v0.x\nftoi r1.w, v0.y\n"
+            "mov r2.x, r0.z\nmov r2.y, r1.w\n"
+            "or r2.x, r2.x, l(0x00000002)\nxor r2.y, r2.y, l(4)\n"
+            "and r3.w, r2.x, l(1)\nand r3.z, r2.y, l(1)\nieq r0.x, r3.z, r3.w\n"
+            "mov r1.x, r0.x\nmovc o0.y, r1.x, l(1), l(0)\nret\n";
+        if(!strictChroma(centroidHeader+splitAxes))return 230;
+        auto altered=splitAxes;
+        altered.replace(altered.find("l(4)"),4,"l(3)");
+        if(strictChroma(centroidHeader+altered))return 231;
+        altered=splitAxes;altered.replace(altered.find("l(4)"),4,"l(4.0)");
+        if(strictChroma(centroidHeader+altered))return 232;
+        altered=splitAxes;altered.replace(altered.find("l(4)"),4,"l(4294967296)");
+        if(strictChroma(centroidHeader+altered))return 233;
+        altered=splitAxes;altered.replace(altered.find("ieq r0.x, r3.z, r3.w"),20,"ieq r0.x, r3.z, r3.z");
+        if(strictChroma(centroidHeader+altered))return 234;
+        altered=splitAxes;altered.insert(altered.find("and r3.w"),"itof o1.x, r2.x\n");
+        if(strictChroma(centroidHeader+altered))return 235;
+        altered=splitAxes;altered.insert(altered.find("movc"),"mov o1.x, r1.x\n");
+        if(strictChroma(centroidHeader+altered))return 236;
+        altered=splitAxes;altered.replace(altered.find("or r2.x"),2,"add");
+        if(strictChroma(centroidHeader+altered))return 237;
         const std::string lanes="ftoi r0.yw, v0.xxxy\nand r1.yw, r0.yyyw, l(0, 1, 0, 1)\nieq r2.x, r1.y, r1.w\n";
         if(!materialNativeParity(centroidHeader+lanes+finish,0))return 16;
         const std::string badLanes="ftoi r0.yw, v0.xxxy\nand r1.yw, r0.yyyw, l(1, 0, 1, 1)\nieq r2.x, r1.y, r1.w\n";
