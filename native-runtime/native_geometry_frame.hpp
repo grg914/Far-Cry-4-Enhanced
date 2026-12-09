@@ -1458,9 +1458,12 @@ public:
         // A refusal remains sticky for coverage but must not prevent
         // subsequent validate-only callbacks on the same allocation.
         if(diagnostic_){
-            // Caller already selected the scene depth. Never relax a
-            // conflicting committed identity, a hard reject or a closed seal.
-            if((depth_&&id.Get()!=depth_.Get())||viewportClosed_){reject();return;}
+            // Auxiliary native draws on other depth surfaces are not part
+            // of the selected scene raster. They remain untouched and must
+            // not poison its partial-raster diagnostic. Actual submissions,
+            // late writes and sealing still require the committed identity.
+            if(viewportClosed_){reject();return;}
+            if(depth_&&id.Get()!=depth_.Get())return;
             observationMiss_=true;return;
         }
         if(observationOnly_){observationMiss_=true;return;}
