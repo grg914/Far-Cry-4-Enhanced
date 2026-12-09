@@ -105,13 +105,13 @@ jobs:
             --classpath local/mtasc/usr/share/mtasc/std8 \
             --ruffle local/ruffle/ruffle --output avm1-output
       - name: Upload isolated AVM1 compilation evidence (not a game asset)
-        if: always()
+        if: ${{ always() && github.event_name == 'workflow_dispatch' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fc4-avm1-controller-compile-only
           path: avm1-output/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
   windows:
     runs-on: windows-2022
     steps:
@@ -130,6 +130,7 @@ jobs:
       - run: cmake --build build-native --config Release
       - run: ctest --test-dir build-native -C Release --output-on-failure
       - name: Upload diagnostic DLLs (not a game installer)
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fc4-native-diagnostics-windows-x64
@@ -137,8 +138,9 @@ jobs:
             build-native/Release/FC4Enhanced.dll
             build-native/Release/FC4D3D11Bridge.dll
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
       - name: Upload standalone diagnostic self-test kit (not a game installer)
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fc4-diagnostic-selftest-windows-x64
@@ -152,7 +154,7 @@ jobs:
             audit/temporal-constants.json
             docs/diagnostic-preflight-v0.23.md
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
       - name: Test diagnostic installation and guided session on Windows
         run: |
           python -m unittest discover -s audit -p test_diagnostic_session.py
@@ -169,12 +171,13 @@ jobs:
       - name: Verify staged candidate registry
         run: python -c "import sys; from pathlib import Path; sys.path.insert(0,'diagnostic-kit'); from analyze_runtime_report import load_candidate_roles; a=load_candidate_roles(Path('diagnostic-kit')); assert a and len(a)==68"
       - name: Upload experimental diagnostic trial kit
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fc4-experimental-diagnostic-v0.55-windows-x64
           path: diagnostic-kit/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
   full-adapter:
     strategy:
       fail-fast: false
@@ -218,13 +221,13 @@ jobs:
       - run: cmake --build build-full --config Release
       - run: ctest --test-dir build-full -C Release --output-on-failure
       - name: Upload Streamline host DLL (without NVIDIA runtime)
-        if: runner.os == 'Windows'
+        if: ${{ runner.os == 'Windows' && github.event_name == 'workflow_dispatch' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fc4-streamline-host-windows-x64
           path: build-full/Release/FC4Streamline.dll
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
       - name: Stage standalone RTX hardware kit
         if: runner.os == 'Windows'
         shell: pwsh
@@ -236,10 +239,10 @@ jobs:
           python rtx-kit/rtx_smoke_session.py --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload standalone RTX hardware test (without NVIDIA runtime)
-        if: runner.os == 'Windows'
+        if: ${{ runner.os == 'Windows' && github.event_name == 'workflow_dispatch' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: fc4-rtx-smoke-windows-x64
           path: rtx-kit/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
