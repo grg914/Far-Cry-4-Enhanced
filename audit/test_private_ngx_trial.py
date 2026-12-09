@@ -459,6 +459,24 @@ class PrivateTrialTest(unittest.TestCase):
         record["logs"]["trial.ngx-progress.log"]=coverage(594)
         self.assertIsNone(pre_dlaa_scene_gate(record,"coverage_only"))
         host=record["logs"]["trial.ngx-host.log"]
+        for name in ("trial.ngx-eval.log","trial.ngx-compose.log"):
+            record["logs"][name]=[]
+            self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"unexpected_temporal_log")
+            del record["logs"][name]
+            record["invalid_logs"]=[name]
+            self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"unexpected_temporal_log")
+        record["invalid_logs"]=[]
+        for bad in ("",None,"truncated","bad pid=0 tid=2 value=0x00000000"):
+            record["logs"]["trial.ngx-host.log"]=host+[bad]
+            self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"qualification_no_sdk_evidence_missing")
+        markers=record["logs"]["trial.ngx-trial.log"]
+        record["logs"]["trial.ngx-host.log"]=host
+        for bad in ("",None,"partial"):
+            record["logs"]["trial.ngx-trial.log"]=markers+[bad]
+            self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"runtime_marker_identity_mismatch")
+        record["logs"]["trial.ngx-trial.log"]=markers+["native_geometry_submitted pid=1 tid=2 value=0x00000000"]
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"unexpected_modified_submission")
+        record["logs"]["trial.ngx-trial.log"]=markers
         record["logs"]["trial.ngx-host.log"]=[]
         self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"qualification_no_sdk_evidence_missing")
         record["logs"]["trial.ngx-host.log"]=[host[0].replace("pid=1","pid=2")]
@@ -493,6 +511,17 @@ class PrivateTrialTest(unittest.TestCase):
         record["logs"]["trial.ngx-patch-audit.log"]=[pre,sub]
         record["logs"]["trial.ngx-progress.log"][0]=record["logs"]["trial.ngx-progress.log"][0].replace("query_loss=0","query_loss=1")
         self.assertEqual(pre_dlaa_scene_gate(record,"jitter_only"),"query_or_raster_evidence_failed")
+
+    def test_qualification_marker_collection_preserves_torn_records(self):
+        from private_ngx_trial import qualification_marker_lines
+        line="host_qualification_no_sdk pid=1 tid=2 value=0x00000000"
+        for i,(data,valid) in enumerate(((line+"\n",True),(line,False),(line+"\n\n",False))):
+            session=self.payload/f"markers-{i}";session.mkdir()
+            for name in ("trial.ngx-trial.log","trial.ngx-host.log"):
+                (session/name).write_bytes(data.encode("ascii"))
+            report=json.loads(collect_trial_report(session,"a"*40,None).read_text())
+            for name in ("trial.ngx-trial.log","trial.ngx-host.log"):
+                self.assertEqual(qualification_marker_lines(report["logs"][name]),valid)
 
     def test_pre_dlaa_resume_revalidates_only_a_matching_paused_prefix(self):
         import copy

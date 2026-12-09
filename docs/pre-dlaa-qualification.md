@@ -39,3 +39,5 @@ python audit/private_ngx_trial.py run "<GAME_BIN>" --build "<PRIVATE_BUILD>" --c
 ```
 
 Resume rereads the original reports and recomputes the numeric gates for the ordered prefix, before continuing with the next scene. No reuse of failed, cancelled, unconfirmed or previous-schema campaigns. A different source commit requires a fresh build and campaign. This checks local consistency, not authenticity of human observations or all game assets. No NGX evaluation or release permission is introduced.
+
+Pass 45: runtime and host marker records require complete line framing. Any existing NGX evaluation or compose log is contradictory to qualification-only mode, including unreadable logs. Coverage-only rejects explicit modified-submission markers. These checks supplement numeric and owner-observation gates, never grant DLAA activation.

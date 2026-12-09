@@ -427,7 +427,8 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                 data = f.read(limit+1)
             if len(data) > limit:
                 raise ValueError("oversize log")
-            if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log'):
+            if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log',
+                        'trial.ngx-trial.log','trial.ngx-host.log'):
                 # Preserve blank lines and a torn final record for strict
                 # evidence logs. A malformed existing file is not absence.
                 # Keep physical ring order and every record, including
@@ -878,6 +879,17 @@ def run_base_qualification(folder,build,project):
         print("Return only this base qualification report:",output)
 
 
+def qualification_marker_lines(lines):
+    # StartupTrace emits one complete ASCII line per event.
+    if not isinstance(lines,list) or not 1<=len(lines)<=32:
+        return False
+    for line in lines:
+        match=re.fullmatch(r"[ -~]+ pid=(\d{1,10}) tid=(\d{1,10}) value=0x[0-9a-f]{8}",line) if isinstance(line,str) and len(line)<256 else None
+        if not match or any(not 0<int(v)<=0xffffffff for v in match.groups()):
+            return False
+    return True
+
+
 def pre_dlaa_scene_gate(record,stage):
     """A61/A62 evidence gate; intentionally not DLAA publication permission."""
     if stage not in ("coverage_only","jitter_only") or not isinstance(record,dict) or record.get("mode")!=stage:
@@ -886,7 +898,8 @@ def pre_dlaa_scene_gate(record,stage):
     crash=record.get("application_crash_check")
     if (type(record.get("process_exit_code")) is not int or record["process_exit_code"]!=0 or
         not isinstance(cleanup,dict) or cleanup.get("retained")!=[] or
-        not isinstance(cleanup.get("removed"),list) or sorted(cleanup["removed"])!=sorted(NAMES)):
+        not isinstance(cleanup.get("removed"),list) or any(not isinstance(n,str) for n in cleanup["removed"]) or
+        sorted(cleanup["removed"])!=sorted(NAMES)):
         return "exit_or_rollback_failed"
     if (not isinstance(crash,dict) or crash.get("status")!="no_matching_event" or
         type(crash.get("matching_events")) is not int or crash["matching_events"]!=0):
@@ -899,6 +912,9 @@ def pre_dlaa_scene_gate(record,stage):
     invalid=record.get("invalid_logs",[])
     if not isinstance(invalid,list) or any(not isinstance(x,str) or x in evidence_names for x in invalid):
         return "invalid_evidence_log"
+    # No-SDK qualification cannot produce either temporal execution log.
+    if any(name in logs or name in invalid for name in ("trial.ngx-eval.log","trial.ngx-compose.log")):
+        return "unexpected_temporal_log"
     if parse_camera_pair(logs.get("trial.ngx-camera-pair.log"))["status"]!="unavailable":
         return "camera_pair_requires_review"
     patch=parse_patch_audit(logs.get("trial.ngx-patch-audit.log"))
@@ -906,7 +922,7 @@ def pre_dlaa_scene_gate(record,stage):
         return "camera_patch_evidence_missing_or_invalid"
     marker="native_projection_coverage_only" if stage=="coverage_only" else "native_jitter_only_completed"
     markers=logs.get("trial.ngx-trial.log")
-    if not isinstance(markers,list) or len(markers)>32:
+    if not qualification_marker_lines(markers):
         return "runtime_marker_identity_mismatch"
     if any(isinstance(line,str) and line.startswith("fc4_ngx_trial_suspended_") for line in markers):
         return "runtime_suspended"
@@ -920,7 +936,7 @@ def pre_dlaa_scene_gate(record,stage):
     if identities!=[(patch["process_id"],patch["thread_id"])]:
         return "runtime_marker_identity_mismatch"
     host_lines=logs.get("trial.ngx-host.log")
-    if not isinstance(host_lines,list) or len(host_lines)>32 or any(not isinstance(x,str) for x in host_lines):
+    if not qualification_marker_lines(host_lines):
         return "qualification_no_sdk_evidence_missing"
     expected=f'host_qualification_no_sdk pid={patch["process_id"]} tid={patch["thread_id"]} value=0x00000000'
     if [x for x in host_lines if x.startswith("host_qualification_no_sdk ")]!=[expected]:
@@ -931,6 +947,8 @@ def pre_dlaa_scene_gate(record,stage):
     if "preflight" not in samples or not samples["preflight"]["nonzero_patch"]:
         return "nonzero_preflight_patch_missing"
     if stage=="coverage_only":
+        if any(line.startswith(("native_geometry_submitted ","native_jitter_only_completed ","native_jitter_only_aborted ")) for line in markers):
+            return "unexpected_modified_submission"
         if "submitted" in samples:
             return "unexpected_modified_submission"
         if not sustained_coverage_preflight(record,594):

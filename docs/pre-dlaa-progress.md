@@ -1,6 +1,6 @@
 # DLAA / DLSS qualification progress
 
-Updated 2026-12-09 — pass 44 (A60/A61/A62). Last confirmed fully green baseline: [CI722](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48338647158), 5/5. [CI723](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48339214939) 3/5 green, Windows jobs pending at inspection. Current change: resumable deliberate pauses with locally revalidated original scene reports. CI pending. No public activation.
+Updated 2026-12-09 — pass 45 (A60/A61/A62). Last confirmed fully green baseline: [CI723](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48339214939), 5/5. [CI724](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48339894341) 3/5 green at inspection. Current change: strict host/runtime marker framing and contradictory temporal-log refusal. CI pending. No public activation.
 
 | ID | Scope | Implementation / evidence |
 |---|---|---|
@@ -17,4 +17,4 @@ Updated 2026-12-09 — pass 44 (A60/A61/A62). Last confirmed fully green baselin
 | A63 | Functional DLAA | Blocked by empirical prerequisites |
 | A64 | Functional DLSS | Blocked by DLAA and independent render-resolution qualification |
 
-Last measured archive corpus: 23,283 / 34,663 statically classified (67.17%); 96/98 archives complete. Neither is a runtime coverage result. No fresh corpus, game replay, private SDK build or GPU timing in pass 44. Do not convert implementation counts or CI results into a global completion percentage. Next: validate CI, run owner corpus collection and authorized private build; resolve observed blockers before scene qualification. This file is the concise current state; detailed history is in pre-dlaa-project-audit-2026-12-08.md.
+Last measured archive corpus: 23,283 / 34,663 statically classified (67.17%); 96/98 archives complete. Neither is a runtime coverage result. No fresh corpus, game replay, private SDK build or GPU timing in pass 45. Do not convert implementation counts or CI results into a global completion percentage. Next: validate current CI, then owner corpus collection and authorized private build; resolve observed blockers before scene qualification. Do not keep adding speculative optimizations in place of actual game evidence. This file is the concise current state; detailed history is in pre-dlaa-project-audit-2026-12-08.md.
