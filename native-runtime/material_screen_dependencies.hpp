@@ -459,8 +459,16 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 if(!plain(parts[p])||!plain(parts[k])||q.kind!='c'||q.slot||q.index!=52||
                    lane(q,0)!=2||lane(q,1)!=3||++motionNormalizes!=1)return false;
                 next[0]=11;next[1]=12;
-            }else if(provePrevious&&op=="rcp"&&dst.kind=='r'&&dst.mask==1&&prevW(1)){
-                next[0]=15;
+            }else if(provePrevious&&op=="rcp"&&dst.kind=='r'&&dst.mask&&!(dst.mask&(dst.mask-1))){
+                // RCP is component-wise. A compiler may allocate the
+                // reciprocal in any one temporary lane; the source must
+                // still read the reflected previous clip W (v?.z) for
+                // that exact written destination lane.
+                if(!prevInput(1)||!plain(parts[1]))return false;
+                for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k)){
+                    if(lane(reg[1],k)!=2)return false;
+                    next[k]=15;
+                }
             }else if(provePrevious&&op=="div"&&dst.kind=='r'&&dst.mask==3&&prevXY(1)&&prevW(2)&&lane(reg[2],1)==2){
                 next[0]=16;next[1]=17;
             }else if(provePrevious&&op=="mul"&&dst.kind=='r'&&dst.mask==3&&
@@ -511,6 +519,19 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 if(motionOutput)writesMotion=true;
                 else if(dst.kind=='r'){next[0]=13;next[1]=14;}
                 else return false;
+            }else if(mixedMotion&&op=="mov"&&dst.kind=='r'&&reg[1].kind=='r'&&plain(parts[1])){
+                // Exact temporary-to-temporary transport of motion
+                // expressions only. Preserve each source tag according
+                // to the actual write mask/swizzle, including in-place
+                // permutations. No untracked lane or parity/noise tag
+                // may be smuggled through this alternative.
+                for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k)){
+                    const auto source=lane(reg[1],k);
+                    if(source>=4)return false;
+                    const auto tag=tags[reg[1].index][source];
+                    if(tag<9||tag>21)return false;
+                    next[k]=tag;
+                }
             }else if(motionOutput&&op=="mov"&&xyTags(1,13)&&plain(parts[1])&&
                 (dst.mask==3||(proveZw&&dst.mask==15))){
                 if(dst.mask==15){

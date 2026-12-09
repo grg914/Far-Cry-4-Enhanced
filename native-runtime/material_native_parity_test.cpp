@@ -269,6 +269,32 @@ int main(){
            strict(h+p+divide+uv+"mad o4.xy, -v0.xyxx, cb0[52].zwzz, r6.xyxx\nret\n")||
            strict(fusedBase+"mad r4.xy, -r3.xyxx, cb0[52].zwzz, r6.xyxx\nmov o0.xy, r4.xyxx\nmov o4.xy, r4.xyxx\nret\n")||
            strict(fusedBase+"mad o4.xy, -r3.xyxx, cb0[52].zwzz, r6.xyxx\nmov o4.x, l(0)\nret\n"))return 185;
+        // Preserve exact motion expressions across register allocation
+        // and scalar reciprocal placement, not arbitrary arithmetic.
+        for(unsigned k=0;k<4;++k){
+            const char component="xyzw"[k];
+            const std::string scalar(1,component),swizzle(4,component);
+            const std::string rcp="rcp r7."+scalar+", v5.z\nmul r6.xy, v5.xyxx, r7."+swizzle+"\n";
+            if(!strict(h+p+current+rcp+uv+end))return 186;
+            if(strict(h+p+current+"rcp r7."+scalar+", v5.x\nmul r6.xy, v5.xyxx, r7."+swizzle+"\n"+uv+end))return 187;
+        }
+        if(!strict(h+p+current+"rcp r7.w, v5.xxxz\nmul r6.xy, v5.xyxx, r7.wwww\n"+uv+end)||
+           strict(h+p+current+"rcp r7.w, v5.zxxx\nmul r6.xy, v5.xyxx, r7.wwww\n"+uv+end))return 188;
+        const std::string movedCurrent=sub+"mov r4.zw, r3.xxxy\nmul r3.xy, r4.zwzz, cb0[52].zwzz\n";
+        const std::string movedPrevious=divide+"mov r7.zw, r6.xxxy\nmov r6.xy, r7.zwzz\n"+uv;
+        if(!strict(h+p+movedCurrent+movedPrevious+end)||
+           !materialNativeParity(h+chroma+movedCurrent+movedPrevious+end,0,&d,true,5,3,true)||
+           !materialNativeParity(h+p+movedCurrent+movedPrevious+end,0,&d,true))return 189;
+        if(!strict(h+p+current+divide+uv+"mov r6.xy, r6.yxxx\nmov r6.xy, r6.yxxx\n"+end)||
+           !strict(h+p+current+"rcp r7.w, v5.z\nmov r7.z, r7.w\nmul r6.xy, v5.xyxx, r7.zzzz\n"+uv+end))return 190;
+        if(!strict(fusedBase+"mad r4.xy, -r3.xyxx, cb0[52].zwzz, r6.xyxx\nmov r7.zw, r4.xxxy\nmov o4.xy, r7.zwzz\nret\n"))return 191;
+        if(strict(h+p+current+divide+uv+"mov r6.xy, -r6.xyxx\n"+end)||
+           strict(h+p+current+divide+uv+"mov r6.xy, |r6.xyxx|\n"+end)||
+           strict(h+p+current+divide+uv+"mov r6.xy, r6.yxxx\n"+end)||
+           strict(h+p+current+divide+uv+"mov r7.xy, r6.xzxx\n"+end))return 192;
+        if(strict(h+p+current+divide+uv+"mov r7.xy, r6.xyxx\nmov o0.xy, r7.xyxx\n"+end)||
+           strict(h+p+current+divide+uv+"mov r7.xy, r6.xyxx\nmov r7.y, l(0)\nadd o4.xy, r7.xyxx, -r3.xyxx\nret\n")||
+           strict(h+p+current+"rcp r7.yz, v5.zzzz\nmul r6.xy, v5.xyxx, r7.yyyy\n"+uv+end))return 193;
         if(strict(h+p+current+"add o4.xy, v5.xyxx, -r3.xyxx\nret\n"))return 102;
         if(strict(h+p+current+"div r6.xy, v5.xyxx, v5.xxxx\n"+uv+end))return 103;
         if(strict(h+p+current+"div r6.xy, v5.xyxx, v5.zyzz\n"+uv+end))return 104;
