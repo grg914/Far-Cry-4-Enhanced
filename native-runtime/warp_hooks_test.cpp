@@ -210,8 +210,8 @@ int main(){
     if(!frame.seal(combined,7,depth.Get())||!frame.diagnosticReady()||frame.coverageReady()||!frame.coverageMiss())return 1641;
     frame.uncovered(view.Get());if(!frame.diagnosticReady()||frame.coverageReady())return 1642;
     frame.uncovered(otherView.Get());if(!frame.diagnosticReady()||frame.rejected())return 1643;
-    NativeGeometryFrame::PreparedRaster auxiliary;
-    if(frame.prepareRaster(otherView.Get(),true,aux)||!frame.rejected())return 1646;
+    fc4native::NativeGeometryFrame::PreparedRaster auxiliary;
+    if(frame.prepareRaster(otherView.Get(),true,auxiliary)||!frame.rejected())return 1646;
     frame.reset(false,true);
     if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 1644;
     frame.submitted(true,true);frame.submitted(true,true);frame.opaqueDepthWrite(depth.Get());
