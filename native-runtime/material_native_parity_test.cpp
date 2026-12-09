@@ -246,6 +246,29 @@ int main(){
            materialNativeParity(h+chroma+current+divide+uv+end,0,&d,true,32,3,true)||
            materialNativeParity(h+chroma+"mov o1.x, r2.x\n"+current+divide+uv+end,0,&d,true,5,3,true))return 172;
         if(!strict(h+p+current+reciprocal+uv+end)||!strict(h+p+current+divide+split+end))return 101;
+        // Fused current normalization/subtraction is a separate
+        // dependency proof, not an assertion of identical FP rounding.
+        const auto sub=current.substr(0,current.find("mul "));
+        const auto fusedBase=h+p+sub+divide+uv;
+        const std::string fused="mad o4.xy, -r3.xyxx, cb0[52].zwzz, r6.xyxx\nret\n";
+        if(!strict(fusedBase+fused)||!d.motionPreviousUv||!d.motionCurrentIsolated)return 179;
+        if(!strict(fusedBase+"mad o4.xy, cb0[52].zwzz, -r3.xyxx, r6.xyxx\nret\n")||
+           !strict(fusedBase+"mad r4.xy, -r3.xyxx, cb0[52].zwzz, r6.xyxx\nmov o4.xy, r4.xyxx\nret\n"))return 180;
+        if(!materialNativeParity(fusedBase+fused,0,&d,true)||d.motionPreviousUv||
+           !materialNativeParity(h+chroma+sub+divide+uv+fused,0,&d,true,5,3,true))return 181;
+        if(strict(fusedBase+"mad o4.xy, r3.xyxx, cb0[52].zwzz, r6.xyxx\nret\n")||
+           strict(fusedBase+"mad o4.xy, -r3.yxxx, cb0[52].zwzz, r6.xyxx\nret\n")||
+           strict(fusedBase+"mad o4.xy, -r3.xyxx, cb0[52].wzww, r6.xyxx\nret\n"))return 182;
+        if(strict(fusedBase+"mad o4.xy, -r3.xyxx, cb1[52].zwzz, r6.xyxx\nret\n")||
+           strict(fusedBase+"mad o4.xy, -r3.xyxx, cb0[53].zwzz, r6.xyxx\nret\n")||
+           strict(fusedBase+"mad o4.xy, -r3.xyxx, cb0[52].zwzz, -r6.xyxx\nret\n"))return 183;
+        if(strict(fusedBase+"mad o4.xy, -r3.xyxx, cb0[52].zwzz, v5.xyxx\nret\n")||
+           strict(fusedBase+"mad o4.xy, -r3.xyxx, cb0[52].zwzz, r6.yxxx\nret\n")||
+           strict(fusedBase+"mad o0.xy, -r3.xyxx, cb0[52].zwzz, r6.xyxx\nret\n"))return 184;
+        if(strict(h+p+current+divide+uv+fused)||
+           strict(h+p+divide+uv+"mad o4.xy, -v0.xyxx, cb0[52].zwzz, r6.xyxx\nret\n")||
+           strict(fusedBase+"mad r4.xy, -r3.xyxx, cb0[52].zwzz, r6.xyxx\nmov o0.xy, r4.xyxx\nmov o4.xy, r4.xyxx\nret\n")||
+           strict(fusedBase+"mad o4.xy, -r3.xyxx, cb0[52].zwzz, r6.xyxx\nmov o4.x, l(0)\nret\n"))return 185;
         if(strict(h+p+current+"add o4.xy, v5.xyxx, -r3.xyxx\nret\n"))return 102;
         if(strict(h+p+current+"div r6.xy, v5.xyxx, v5.xxxx\n"+uv+end))return 103;
         if(strict(h+p+current+"div r6.xy, v5.xyxx, v5.zyzz\n"+uv+end))return 104;

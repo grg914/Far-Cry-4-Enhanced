@@ -482,6 +482,23 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 std::array<S,4> bias{};
                 if(!plain(parts[p])||!literalLanes(parts[k],bias)||!half(bias[0])||!half(bias[1]))return false;
                 next[0]=18;next[1]=19;
+            }else if(mixedMotion&&op=="mad"&&dst.mask==3&&(xyTags(1,9)||xyTags(2,9))){
+                // Alternative offline expression of previous UV minus
+                // compensated current pixel * reciprocal viewport.
+                // MAD can round differently from separate MUL/ADD; this
+                // proves the dependency/shape, not numerical equivalence.
+                const unsigned p=xyTags(1,9)?1:2,k=p==1?2:1;
+                const auto& q=reg[k];
+                const auto& prior=reg[3];
+                if(!negPlain(parts[p])||!plain(parts[k])||q.kind!='c'||q.slot||q.index!=52||
+                   lane(q,0)!=2||lane(q,1)!=3||!plain(parts[3])||isOffset(3)||
+                   (provePrevious?!xyTags(3,18):sensitive(3))||
+                   (prior.kind!='r'&&prior.kind!='v')||lane(prior,0)>=4||lane(prior,1)>=4||
+                   ++motionNormalizes!=1||++motionTerms!=1)return false;
+                previousUv=provePrevious;
+                if(motionOutput)writesMotion=true;
+                else if(dst.kind=='r'){next[0]=13;next[1]=14;}
+                else return false;
             }else if(mixedMotion&&op=="add"&&dst.mask==3&&(xyTags(1,11)||xyTags(2,11))){
                 const unsigned p=xyTags(1,11)?1:2,k=p==1?2:1;
                 // Only prove the current term and its destination. The
