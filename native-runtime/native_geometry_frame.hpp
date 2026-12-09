@@ -1305,6 +1305,9 @@ public:
         pending_.Reset();current_.Reset();ordinal_=0;ambiguous_=false;
     }
     bool ready() const noexcept {return bool(selected_);}
+    // Evidence of an exact typed pair, independent of admission or the
+    // prior-frame identity. Not a claim of main-depth selection.
+    bool currentPairObserved() const noexcept {return bool(current_);}
     // The prior-frame selection is insufficient if a new pair in this
     // interval has already made the scene ambiguous. Check before compose.
     bool currentMatchesSelection() const noexcept {

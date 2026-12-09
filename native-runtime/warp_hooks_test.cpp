@@ -129,9 +129,9 @@ int main(){
         if(FAILED(depth.As(&depthId))||FAILED(other.As(&otherId)))return 1609;
         fc4native::NativeMainDepthSelection selection;
         selection.depth(depthId.Get(),1);
-        if(!selection.motion(depthId.Get(),2))return 1610;
+        if(selection.currentPairObserved()||!selection.motion(depthId.Get(),2)||!selection.currentPairObserved())return 1610;
         selection.present(true);
-        if(selection.ready())return 1611;
+        if(selection.ready()||selection.currentPairObserved())return 1611;
         selection.depth(depthId.Get(),3);
         if(!selection.motion(depthId.Get(),4))return 1612;
         selection.present(true);
@@ -150,7 +150,7 @@ int main(){
         if(!selection.ready())return 1618;
         selection.depth(depthId.Get(),13);selection.motion(depthId.Get(),14);
         selection.depth(otherId.Get(),15);
-        if(!selection.motion(otherId.Get(),16)||selection.ready()||selection.matches(view.Get()))return 1619;
+        if(!selection.motion(otherId.Get(),16)||selection.ready()||selection.matches(view.Get())||!selection.currentPairObserved())return 1619;
         selection.present(true);
         if(selection.ready())return 1620;
         selection.depth(otherId.Get(),17);selection.motion(otherId.Get(),18);selection.present(true);

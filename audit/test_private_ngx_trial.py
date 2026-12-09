@@ -1275,12 +1275,32 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(lookup.count("pixelIdentities.find("),1)
         draw=hooks.split("bool nativeGeometryDraw(",1)[1].split("info.projectionMaterialNativeChromaBytes=",1)[0]
         self.assertEqual(draw.count("nullptr,nullptr,nullptr,nullptr,&slots)"),3)
-        self.assertEqual(draw.count("pixel.Get(),slots)"),3)
+        self.assertEqual(draw.count("pixel.Get(),slots,nullptr,!geometryFrame.ready())"),3)
         self.assertIn("&nativeChromaBytes,&materialColorSlots)",draw)
-        self.assertIn("ps.Get(),materialColorSlots,&materialRaster)",draw)
+        self.assertIn("ps.Get(),materialColorSlots,&materialRaster,!late)",draw)
         self.assertIn("info.projectionMaterialSlots=material?materialColorSlots:0u;",draw)
         self.assertNotIn("pixelColorSlots(ps.Get())",draw)
         self.assertNotIn("pixelColorSlots(pixel.Get())",draw)
+
+    def test_coverage_pair_activity_cannot_count_as_seal(self):
+        hooks=(Path(__file__).resolve().parents[1]/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        present=hooks.split('HRESULT STDMETHODCALLTYPE hookPresent(',1)[1].split('bool installPresent(',1)[0]
+        self.assertLess(present.index('mainDepthSelection.currentPairObserved()'),present.index('const auto hr=origPresent('))
+        self.assertIn('hr==S_OK&&(mainDraw!=previousMainDraw||coveragePairBeforePresent)',present)
+        self.assertIn('if(mainDraw!=previousMainDraw&&fc4native::nativeGeometryPublicationVerified',present)
+        self.assertIn('privateCoverageStall.observe(counters[drawsSelected].load',present)
+
+    def test_material_depth_phase_authority_is_one_call(self):
+        root=Path(__file__).resolve().parents[1]
+        host=(root/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
+        binding=(root/'src/dunia_jitter_draw.cpp').read_text(encoding='utf-8').split('HRESULT WINAPI DuniaNativeJitterBinding::apply(',1)[1]
+        self.assertIn('const bool beforeSeal=!h.projectionPhase.sealed&&!h.trialSealedInterval;',host)
+        self.assertLess(host.index('projectionMaterialPair(*info,beforeSeal)'),host.index('h.binding.materialBeforeSeal=beforeSeal;'))
+        self.assertLess(binding.index('binding->materialBeforeSeal=false;'),binding.index('binding->policy('))
+        consume=binding.index('const bool materialBeforeSeal=binding->materialBeforeSeal;')
+        self.assertLess(binding.index('binding->policy('),consume)
+        self.assertLess(consume,binding.index('binding->materialBeforeSeal=false;',consume))
+        self.assertLess(binding.index('projectionMaterialPair(*info,materialBeforeSeal)'),binding.index('binding->draw->drawFromUpload('))
 
     def test_scratch_state_device_affinity(self):
         root = Path(__file__).resolve().parents[1]

@@ -2676,6 +2676,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&(geometryFrame.rejected()||geometryFrame.coverageMiss());
     const bool selectedDepthBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&
         publicationActivationSink&&mainDepthSelection.currentMatchesSelection();
+    const bool coveragePairBeforePresent=privateCoverageOnly&&!independent&&!alternate&&captureThread()&&
+        combinedGeometry&&publicationActivationSink&&mainDepthSelection.currentPairObserved();
     // A whole observed Begin/End can occur within original Present.
     // Preserve the clear-state guards and require the Begin epoch to
     // remain unchanged across the call. This is not proof of unobserved
@@ -2795,9 +2797,13 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(captureThread()&&combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&chain==captureChain()&&ordinary){
         trialHit(TS::present);
         const auto presents=trialProgress.value(TS::present),mainDraw=trialProgress.value(TS::main_draw);
-        if(privateCoverageOnly&&hr==S_OK&&mainDraw!=previousMainDraw){
+        // Count a typed native depth/motion pair even when no draw passed
+        // primary-depth admission. Otherwise a stalled selector erases
+        // native scene activity from the denominator. Pair-only intervals
+        // are never allowed to count as sealed.
+        if(privateCoverageOnly&&hr==S_OK&&(mainDraw!=previousMainDraw||coveragePairBeforePresent)){
             trialHit(TS::coverage_scene_present);
-            if(fc4native::nativeGeometryPublicationVerified(coveredBeforePresent,selectedDepthBeforePresent,rejectedBeforePresent,
+            if(mainDraw!=previousMainDraw&&fc4native::nativeGeometryPublicationVerified(coveredBeforePresent,selectedDepthBeforePresent,rejectedBeforePresent,
                 queryClearBeforePresent,finalPresentWitness)&&eligible&&geometryReady&&livePublication.ready())
                 trialHit(TS::coverage_sealed_present);
         }
@@ -2809,7 +2815,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(privateCoverageOnly){
             if(hr!=S_OK){privateCoverageStall.reset();coverageStallFirstDepth={};}
             else {
-                coverageStalled=privateCoverageStall.observe(counters[drawsImmediate].load(std::memory_order_relaxed),
+                coverageStalled=privateCoverageStall.observe(counters[drawsSelected].load(std::memory_order_relaxed),
                     trialProgress.value(TS::coverage_sealed_present));
                 if(privateCoverageStall.stagnantPresents()==1)coverageStallFirstDepth=finishedDepthUsage;
             }
@@ -2818,7 +2824,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             char detail[224]{};
             std::snprintf(detail,sizeof(detail),"coverage_stall_p_%llu_d_%llu_sealed_%llu_seal_%llu_selected_%llu_pair_%llu",
                 static_cast<unsigned long long>(presents),
-                static_cast<unsigned long long>(counters[drawsImmediate].load(std::memory_order_relaxed)),
+                static_cast<unsigned long long>(counters[drawsSelected].load(std::memory_order_relaxed)),
                 static_cast<unsigned long long>(trialProgress.value(TS::coverage_sealed_present)),
                 static_cast<unsigned long long>(trialProgress.value(TS::seal_ok)),
                 static_cast<unsigned long long>(trialProgress.value(TS::depth_selected)),
