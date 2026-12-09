@@ -23,7 +23,7 @@ HRESULT DuniaJitterDraw::initialize(ID3D11DeviceContext* c,UINT bytes) noexcept 
 }
 void DuniaJitterDraw::invalidate() noexcept {
     if(owner_!=GetCurrentThreadId()||submitting_)return;
-    ready_=false;preparedAudit_={};pixelScratchEpoch_=0;source_.Reset();vertex_.Reset();pixel_.Reset();depth_.Reset();
+    ready_=false;preparedAudit_={};preparedInterval_=0;pixelScratchEpoch_=0;source_.Reset();vertex_.Reset();pixel_.Reset();depth_.Reset();
 }
 HRESULT DuniaJitterDraw::prepare(ID3D11Buffer* source,const float* words,UINT bytes,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,
@@ -271,19 +271,34 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
         return hr;
     }
     if(epoch==epoch_){
-        // A reused generation cannot silently change its raster contract.
+        // A reused generation cannot silently change its raster identity.
         if(!ready_||source_.Get()!=source||depth_.Get()!=depth||width_!=w||height_!=h||
-           jitter_.x!=jitter.x||jitter_.y!=jitter.y||!preparedAudit_.allowed||preparedAudit_.epoch!=epoch)
+           !preparedAudit_.allowed||preparedAudit_.epoch!=epoch)
             return reject("upload_epoch_reuse");
-        // Freshness is checked above for this exact source on every call.
-        // Upload serials order writes, not the subsequent draw order.
-        vertex_=vs;pixel_=ps;
+        if(jitter_.x!=jitter.x||jitter_.y!=jitter.y){
+            // Upload generations identify CPU bytes, not render intervals.
+            // Only a strictly newer private interval may request a new
+            // offset for the same generation. Rebuild and audit from the
+            // fresh mirror, never use the old scratch for a changed offset.
+            if(!allowEquivalentPixelSource||!preparedInterval_||frameInterval<=preparedInterval_)
+                return reject("upload_epoch_reuse");
+            const auto hr=prepareCurrent(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true);
+            if(hr!=S_OK)return hr;
+        }else{
+            // Freshness is checked above for this exact source on every call.
+            // Upload serials order writes, not the subsequent draw order.
+            vertex_=vs;pixel_=ps;
+        }
     }else{
         // A different still-current source can have an older serial. Rebuild
         // from its fresh mirror bytes; do not relax explicit prepare().
         const auto hr=prepareCurrent(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true);
         if(hr!=S_OK)return hr;
     }
+    // Associate even a reused payload with the current private interval
+    // before submission; a failed draw cannot authorize an offset change
+    // within that same interval. Explicit/interval-less callers stay strict.
+    preparedInterval_=allowEquivalentPixelSource?frameInterval:0;
     // The second scratch was reserved atomically at initialize().
     // All validation and uploads precede binding changes or submission.
     if(splitPixel&&patchPixel){

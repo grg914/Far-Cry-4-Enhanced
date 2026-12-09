@@ -33,7 +33,7 @@ private:
     ComPtr<ID3D11DepthStencilView> depth_;
     DWORD owner_{};
     UINT width_{},height_{},bytes_{};
-    UINT64 epoch_{},explicitHighWater_{};
+    UINT64 epoch_{},explicitHighWater_{},preparedInterval_{};
     bool ready_{},submitting_{}; // render-owner only, synchronous substitution scope
     sl::float2 jitter_{};
     DuniaProjectionWitness witness_;

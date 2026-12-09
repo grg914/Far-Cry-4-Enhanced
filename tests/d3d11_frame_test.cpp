@@ -797,6 +797,26 @@ V main(uint i:SV_VertexID){V o;o.a=.25;o.p=mul(float4(i==2?1.0:0.0078125,i==0?-.
         assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
         clear();c->Draw(3,0);screenPixels({0,0});
     }
+    // A camera allocation may not be uploaded again between logical
+    // frames. A new private interval can refresh its jitter payload without
+    // inventing a new upload generation or changing the original binding.
+    DuniaJitterDraw intervalJitter;assert(intervalJitter.initialize(c,sizeof(words))==S_OK);
+    auto intervalApply=[&](UINT64 interval,sl::float2 j){
+        return intervalJitter.drawFromUpload(c,reader,cb.Get(),vs.Get(),screenMatPS.Get(),dsv.Get(),w,h,j,true,
+            screenDraw,&screenCheck,true,false,false,true,nullptr,interval,true,nullptr,false,1u,true,true);
+    };
+    screenCheck.issued=false;clear();assert(intervalApply(1,{.375f,.25f})==S_OK&&screenCheck.issued);screenPixels({.375f,.25f});
+    const auto stableEpoch=intervalJitter.lastPatchAudit().epoch;assert(stableEpoch);
+    screenCheck.issued=false;assert(intervalApply(1,{-.375f,.25f})==E_INVALIDARG&&!screenCheck.issued);
+    clear();assert(intervalApply(2,{-.375f,.25f})==S_OK&&screenCheck.issued);screenPixels({-.375f,.25f});
+    assert(intervalJitter.lastPatchAudit().allowed&&intervalJitter.lastPatchAudit().epoch==stableEpoch);
+    screenCheck.issued=false;assert(intervalApply(1,{.375f,.25f})==E_INVALIDARG&&!screenCheck.issued);
+    clear();assert(intervalApply(3,{-.375f,.25f})==S_OK&&screenCheck.issued);screenPixels({-.375f,.25f});
+    screenCheck.issued=false;assert(intervalApply(3,{.375f,-.25f})==E_INVALIDARG&&!screenCheck.issued);
+    clear();assert(intervalApply(4,{.375f,-.25f})==S_OK&&screenCheck.issued);screenPixels({.375f,-.25f});
+    a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());
+    assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
+    clear();c->Draw(3,0);screenPixels({0,0});
     // A distinct PS allocation with fresh identical full bytes is valid.
     // Missing mirror evidence above was refused; now publish exact bytes.
     assert(mirror.watch(unrelatedCamera.Get()));
