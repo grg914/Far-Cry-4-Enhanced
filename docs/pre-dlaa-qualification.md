@@ -29,3 +29,13 @@ From the clean repository, on the game PC (existing pinned MinHook checkout requ
 ```
 
 Optional `-Previous` and `-Blockers` accept the previous private JSON reports. Use 512 MiB only if the machine has enough available RAM; this is a per-resource budget, not a process memory bound. A nonzero exit can indicate an incomplete archive scan with valid partial reports. Return the compact summary first; do not commit game data. The wrapper has not been exercised on the owner PC. Boundary hashes and self-test are not binary-to-source attestation.
+
+## Deliberate pauses and resumption (pass 44)
+
+After a successful numeric gate, complete rollback and your visual confirmation, answer `n` to the next-scene prompt to save a schema-2 paused report. Keep all original `trial-*/trial-report.json` files under that same private build. Resume only on the same unchanged source/build/game installation, PC, driver, DLC and graphics settings:
+
+```powershell
+python audit/private_ngx_trial.py run "<GAME_BIN>" --build "<PRIVATE_BUILD>" --confirm-experimental --pre-dlaa-qualification --resume "<PAUSED_REPORT_JSON>"
+```
+
+Resume rereads the original reports and recomputes the numeric gates for the ordered prefix, before continuing with the next scene. No reuse of failed, cancelled, unconfirmed or previous-schema campaigns. A different source commit requires a fresh build and campaign. This checks local consistency, not authenticity of human observations or all game assets. No NGX evaluation or release permission is introduced.

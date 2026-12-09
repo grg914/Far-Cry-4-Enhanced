@@ -413,7 +413,7 @@ def parse_callback_timing(lines):
 
 
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
-                         *, crash_check=None, build_identity=None):
+                         *, crash_check=None, build_identity=None, campaign=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
               "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":257*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":129*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
@@ -455,6 +455,9 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
               "progress_summary":summarize_trial_progress(logs.get("trial.ngx-progress.log"))}
     if build_identity is not None:
         report["build_identity"]=build_identity
+    if campaign is not None:
+        report["campaign_requested"]=campaign
+        report["session_id"]=session.name
     report["camera_pair"]=parse_camera_pair(logs.get("trial.ngx-camera-pair.log"))
     report["camera_patch_audit"]=parse_patch_audit(logs.get("trial.ngx-patch-audit.log"))
     report["callback_timing"]=parse_callback_timing(logs.get("trial.ngx-callback-time.log"))
@@ -550,7 +553,7 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
         mode = 'jitter_only' if jitter_only else 'coverage_only' if coverage_only else 'evaluation_only' if evaluation_only else 'viewport' if viewport_trial else 'projection' if projection_trial else 'legacy_shader'
         crash_check = application_crash_check(launch_start, datetime.now(timezone.utc))
         print("Windows application crash check:", crash_check["status"])
-        report = collect_trial_report(session,source_commit,cleanup,process_exit_code,mode,crash_check=crash_check,build_identity=build_identity)
+        report = collect_trial_report(session,source_commit,cleanup,process_exit_code,mode,crash_check=crash_check,build_identity=build_identity,campaign=campaign)
         if not campaign:
             print("Return only this diagnostic report:",report)
         log = trace.with_name(trace.name+".ngx-trial.log")
@@ -950,50 +953,137 @@ def pre_dlaa_scene_gate(record,stage):
     return None
 
 
-def run_pre_dlaa_qualification(folder,build,project):
-    """A61 then A62 only; do not evaluate or publish any NGX image."""
+def qualification_plan():
     from coverage_campaign_audit import SCENES
+    return [(stage,scene) for stage in ("coverage_only","jitter_only") for scene in SCENES]
+
+
+def read_local_qualification_json(path,limit):
+    if not 0<regular(path).st_size<=limit:
+        raise ValueError("invalid qualification report size")
+    with path.open("rb") as stream:
+        data=stream.read(limit+1)
+    if len(data)>limit:
+        raise ValueError("invalid qualification report size")
+    result=json.loads(data)
+    if not isinstance(result,dict):
+        raise ValueError("invalid qualification report")
+    return result
+
+
+def qualification_session_record(build,session_id,source,identity,stage,scene):
+    if not isinstance(session_id,str) or not re.fullmatch(r"trial-[0-9a-f]{32}",session_id):
+        raise ValueError("invalid qualification session identity")
+    local=directory(build/session_id)
+    if local.parent!=build or local.name!=session_id:
+        raise ValueError("qualification session outside build")
+    record=read_local_qualification_json(local/"trial-report.json",4*1024*1024)
+    if (type(record.get("schema")) is not int or record["schema"]!=1 or
+        record.get("scope")!="private functional trial status only" or
+        record.get("source_commit")!=source or record.get("mode")!=stage or
+        record.get("campaign_requested")!=scene or record.get("session_id")!=session_id or
+        record.get("build_identity")!=identity or record.get("game_verified") is not False or
+        record.get("deployable") is not False):
+        raise ValueError("qualification report identity mismatch")
+    return record
+
+
+def qualification_installation_binding(folder):
+    # Local path binding, not a fingerprint of the game data/settings.
+    return hashlib.sha256(os.path.normcase(str(folder)).encode("utf-8")).hexdigest()
+
+
+def load_pre_dlaa_resume(path,build,source,identity,installation):
+    # Only deliberately paused runs, in this exact local build directory.
+    # Never trust stored numeric_pass: reread and revalidate each original.
+    if path.parent.resolve()!=build or not re.fullmatch(r"pre-dlaa-qualification-[0-9a-f]{32}\.json",path.name):
+        raise ValueError("resume report must belong to this private build")
+    saved=read_local_qualification_json(path,128*1024*1024)
+    if (type(saved.get("schema")) is not int or saved["schema"]!=2 or
+        saved.get("scope")!="private A61/A62 scene qualification" or
+        saved.get("source_commit")!=source or saved.get("build_identity")!=identity or
+        saved.get("installation_binding")!=installation or saved.get("completed") is not False or
+        saved.get("stop_reason")!="owner_paused_after_validated_scene" or
+        any(saved.get(k) is not False for k in ("game_verified","deployable","activation_allowed","gpu_jitter_verified"))):
+        raise ValueError("resume requires a deliberately paused matching qualification")
+    plan=qualification_plan()
+    rows=saved.get("sessions")
+    if not isinstance(rows,list) or not 0<len(rows)<len(plan):
+        raise ValueError("invalid qualification prefix")
+    seen=set()
+    for row,(stage,scene) in zip(rows,plan):
+        if (not isinstance(row,dict) or row.get("stage")!=stage or row.get("scene")!=scene or
+            row.get("numeric_pass") is not True or row.get("owner_visual_observation")!="no_anomaly_reported"):
+            raise ValueError("invalid qualification prefix")
+        session_id=row.get("session_id")
+        if not isinstance(session_id,str) or session_id in seen:
+            raise ValueError("duplicate or missing qualification session")
+        seen.add(session_id)
+        record=qualification_session_record(build,session_id,source,identity,stage,scene)
+        if row.get("report")!=record or pre_dlaa_scene_gate(record,stage) is not None:
+            raise ValueError("saved qualification evidence changed or failed")
+    return rows
+
+
+def run_pre_dlaa_qualification(folder,build,project,*,resume=None):
+    """A61 then A62 only; do not evaluate or publish any NGX image."""
+    if folder==build or folder in build.parents or build in folder.parents:
+        raise ValueError("private build must be outside game folder")
     source=current_source_commit()
     output=build/("pre-dlaa-qualification-"+uuid.uuid4().hex+".json")
-    summary={"schema":1,"scope":"private A61/A62 scene qualification",
-             "source_commit":source,"sessions":[],"completed":False,
+    installation=qualification_installation_binding(folder)
+    summary={"schema":2,"scope":"private A61/A62 scene qualification",
+             "source_commit":source,"installation_binding":installation,
+             "sessions":[],"completed":False,
              "stop_reason":"preflight_failed","game_verified":False,
              "deployable":False,"activation_allowed":False,"gpu_jitter_verified":False}
     try:
         _,_,identity=trial_build_identity(build,source)
         summary["build_identity"]=identity
-        for stage in ("coverage_only","jitter_only"):
-            for scene in SCENES:
-                summary["stop_reason"]="build_identity_changed"
-                _,_,current=trial_build_identity(build,current_source_commit())
-                if current!=identity:
-                    return False
-                print("Qualification:",stage,scene,flush=True)
-                summary["stop_reason"]="stage_interrupted"
-                report=run(folder,build,project,campaign=scene,coverage_only=stage=="coverage_only",
-                           jitter_only=stage=="jitter_only",expected_identity=identity)
-                if report is None:
-                    summary["stop_reason"]="owner_cancelled";return False
-                if not 0<regular(report).st_size<=4*1024*1024:
-                    raise ValueError("invalid qualification session report size")
-                record=json.loads(report.read_text(encoding="utf-8"))
-                if (not isinstance(record,dict) or record.get("schema")!=1 or
-                    record.get("source_commit")!=source or record.get("mode")!=stage or
-                    record.get("build_identity")!=identity or record.get("game_verified") is not False or
-                    record.get("deployable") is not False):
-                    raise ValueError("qualification report identity mismatch")
-                failure=pre_dlaa_scene_gate(record,stage)
-                row={"stage":stage,"scene":scene,"report":record,"numeric_pass":failure is None,
-                     "owner_visual_observation":"not_confirmed"}
-                summary["sessions"].append(row)
-                if failure:
-                    summary["stop_reason"]=failure;return False
-                require_closed()
-                if matching_names(folder)&CONFLICTS:
-                    summary["stop_reason"]="remaining_conflict";return False
-                if input("Requested scene tested without new visible anomaly? [y/N] ").strip().lower()!="y":
-                    summary["stop_reason"]="owner_visual_not_confirmed";return False
-                row["owner_visual_observation"]="no_anomaly_reported"
+        if resume is not None:
+            summary["stop_reason"]="resume_refused"
+            require_closed()
+            if matching_names(folder)&CONFLICTS:
+                raise ValueError("remaining game DLL conflict")
+            for name,expected in REQUIRED.items():
+                if digest(folder/name)!=expected:
+                    raise ValueError("original game binary changed")
+            prefix=load_pre_dlaa_resume(resume,build,source,identity,installation)
+            if input("Same PC, game data/DLC, graphics settings, driver and test conditions as prior sessions? [y/N] ").strip().lower()!="y":
+                return False
+            summary["sessions"]=prefix
+        plan=qualification_plan()
+        for index in range(len(summary["sessions"]),len(plan)):
+            stage,scene=plan[index]
+            summary["stop_reason"]="build_identity_changed"
+            _,_,current=trial_build_identity(build,current_source_commit())
+            if current!=identity:
+                return False
+            print("Qualification:",stage,scene,flush=True)
+            summary["stop_reason"]="stage_interrupted"
+            report=run(folder,build,project,campaign=scene,coverage_only=stage=="coverage_only",
+                       jitter_only=stage=="jitter_only",expected_identity=identity)
+            if report is None:
+                summary["stop_reason"]="owner_cancelled";return False
+            session_id=report.parent.name
+            if report!=build/session_id/"trial-report.json" or any(row["session_id"]==session_id for row in summary["sessions"]):
+                raise ValueError("unexpected qualification report location or reused session")
+            record=qualification_session_record(build,session_id,source,identity,stage,scene)
+            failure=pre_dlaa_scene_gate(record,stage)
+            row={"stage":stage,"scene":scene,"session_id":session_id,"report":record,"numeric_pass":failure is None,
+                 "owner_visual_observation":"not_confirmed"}
+            summary["sessions"].append(row)
+            if failure:
+                summary["stop_reason"]=failure;return False
+            require_closed()
+            if matching_names(folder)&CONFLICTS:
+                summary["stop_reason"]="remaining_conflict";return False
+            if input("Requested scene tested without new visible anomaly? [y/N] ").strip().lower()!="y":
+                summary["stop_reason"]="owner_visual_not_confirmed";return False
+            row["owner_visual_observation"]="no_anomaly_reported"
+            if index+1<len(plan) and input("Continue to the next scene? [Y/n] ").strip().lower()=="n":
+                summary["stop_reason"]="owner_paused_after_validated_scene"
+                return False
         summary["completed"]=True
         summary["stop_reason"]="A61_A62_numeric_and_owner_observation_complete"
         return True
@@ -1008,6 +1098,7 @@ def main():
     parser.add_argument("game_bin",type=Path)
     parser.add_argument("--build",type=Path)
     parser.add_argument("--confirm-experimental",action="store_true")
+    parser.add_argument("--resume",type=Path,help="resume only a deliberately paused A61/A62 report from the same local build")
     modes=parser.add_mutually_exclusive_group()
     modes.add_argument("--jitter-only",action="store_true",help="Stage B: 600 covered native frames, then bounded jitter-only experiment without evaluation")
     modes.add_argument("--coverage-only",action="store_true",help="Stage A: native projection preflight and seal; never arm jitter or publish DLAA")
@@ -1021,6 +1112,8 @@ def main():
     modes.add_argument("--projection-campaign-and-dlc",action="store_true",
                        help="native projection DLAA: main campaign first, DLC only after stable publication and rollback")
     args = parser.parse_args()
+    if args.resume is not None and (args.action!="run" or not args.pre_dlaa_qualification):
+        parser.error("--resume requires run --pre-dlaa-qualification")
     if os.name != "nt" or not args.confirm_experimental:
         parser.error("Windows and explicit --confirm-experimental required")
     if (args.campaign_and_dlc or args.projection_campaign_and_dlc or args.base_dlaa_qualification or args.pre_dlaa_qualification) and args.action != "run":
@@ -1037,7 +1130,7 @@ def main():
         build = directory(args.build)
         project = input("Your own authorized NGX project GUID (same as isolated probe): ").strip()
         if args.pre_dlaa_qualification:
-            return 0 if run_pre_dlaa_qualification(folder,build,project) else 2
+            return 0 if run_pre_dlaa_qualification(folder,build,project,resume=args.resume) else 2
         if args.base_dlaa_qualification:
             return 0 if run_base_qualification(folder,build,project) else 2
         if args.campaign_and_dlc or args.projection_campaign_and_dlc:

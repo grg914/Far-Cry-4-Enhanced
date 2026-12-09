@@ -494,6 +494,56 @@ class PrivateTrialTest(unittest.TestCase):
         record["logs"]["trial.ngx-progress.log"][0]=record["logs"]["trial.ngx-progress.log"][0].replace("query_loss=0","query_loss=1")
         self.assertEqual(pre_dlaa_scene_gate(record,"jitter_only"),"query_or_raster_evidence_failed")
 
+    def test_pre_dlaa_resume_revalidates_only_a_matching_paused_prefix(self):
+        import copy
+        from unittest.mock import patch
+        from private_ngx_trial import load_pre_dlaa_resume,qualification_plan,qualification_installation_binding
+        build=self.payload.resolve()
+        source="a"*40
+        identity={"source_commit":source,"proxy_sha256":{n:"b"*64 for n in NAMES},"ngx_runtime_sha256":"c"*64}
+        installation=qualification_installation_binding(self.folder.resolve())
+        stage,scene=qualification_plan()[0]
+        sid="trial-"+"1"*32
+        session=build/sid;session.mkdir()
+        record={"schema":1,"scope":"private functional trial status only","source_commit":source,
+                "build_identity":identity,"mode":stage,"campaign_requested":scene,"session_id":sid,
+                "game_verified":False,"deployable":False}
+        original=session/"trial-report.json"
+        original.write_text(json.dumps(record),encoding="utf-8")
+        row={"stage":stage,"scene":scene,"session_id":sid,"report":record,"numeric_pass":True,
+             "owner_visual_observation":"no_anomaly_reported"}
+        summary={"schema":2,"scope":"private A61/A62 scene qualification","source_commit":source,
+                 "build_identity":identity,"installation_binding":installation,"sessions":[row],
+                 "completed":False,"stop_reason":"owner_paused_after_validated_scene","game_verified":False,
+                 "deployable":False,"activation_allowed":False,"gpu_jitter_verified":False}
+        saved=build/("pre-dlaa-qualification-"+"2"*32+".json")
+        def write(value):
+            saved.write_text(json.dumps(value),encoding="utf-8")
+        def load():
+            return load_pre_dlaa_resume(saved,build,source,identity,installation)
+        write(summary)
+        with patch("private_ngx_trial.pre_dlaa_scene_gate",return_value=None) as gate:
+            self.assertEqual(load(),[row])
+            gate.assert_called_once_with(record,stage)
+            for key,value in (("source_commit","d"*40),("installation_binding","d"*64),
+                              ("stop_reason","owner_visual_not_confirmed"),("completed",True),("activation_allowed",True)):
+                bad=copy.deepcopy(summary);bad[key]=value;write(bad)
+                with self.assertRaises(ValueError):load()
+            for key,value in (("stage","jitter_only"),("scene","base_water"),("numeric_pass",False),
+                              ("owner_visual_observation","not_confirmed"),("session_id","../outside")):
+                bad=copy.deepcopy(summary);bad["sessions"][0][key]=value;write(bad)
+                with self.assertRaises(ValueError):load()
+            bad=copy.deepcopy(summary);bad["sessions"][0]["report"]["mode"]="jitter_only";write(bad)
+            with self.assertRaises(ValueError):load()
+            write(summary)
+            original.write_text(json.dumps({**record,"extra":1}),encoding="utf-8")
+            with self.assertRaises(ValueError):load()
+            original.write_text(json.dumps(record),encoding="utf-8")
+            gate.return_value="numeric_gate_failed"
+            with self.assertRaises(ValueError):load()
+        self.assertEqual(len(qualification_plan()),24)
+        self.assertEqual([stage for stage,_ in qualification_plan()],["coverage_only"]*12+["jitter_only"]*12)
+
     def test_qualification_host_skips_sdk_and_texture_attachment(self):
         source=(Path(__file__).resolve().parents[1]/"private-ngx/ngx_proxy_host.cpp").read_text(encoding="utf-8")
         attach=source.split('HRESULT WINAPI FC4PrivateNgxAttach(',1)[1].split('HRESULT WINAPI FC4PrivateNgxDetach(',1)[0]
