@@ -105,8 +105,12 @@ struct Host {
             !fc4native::archivedMotionPair(*info)))
             return refuse(0,"policy_domain_motion_identity_or_owner");
         if(info->vertexClass==7||info->vertexClass==9||info->vertexClass==11||info->vertexClass==13){
+            const bool beforeSeal=!h.projectionPhase.sealed&&!h.trialSealedInterval;
             if(!h.trialAssumptions||h.admit||h.motionInterval!=info->interval||
-               !fc4native::projectionMaterialPair(*info))return refuse(5,"policy_projection_material");
+               !fc4native::projectionMaterialPair(*info,beforeSeal))return refuse(5,"policy_projection_material");
+            // Only the host's independently checked phase may authorize
+            // writable depth. The transport rechecks mutable raster state.
+            h.binding.materialBeforeSeal=beforeSeal;
             // Never reserve a motion target. A reflected camera b0 is
             // rechecked above; only exact compensated XY can substitute it.
         }else if(h.admit){

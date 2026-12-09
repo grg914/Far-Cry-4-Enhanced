@@ -422,9 +422,13 @@ struct ViewportPassState {
     bool noRasterWrites() const noexcept {
         return role==ViewportPassRole::nativeOverlay&&!colorCount&&!depthWrites&&!stencilWrites&&!motion&&!otherMotionFamily;
     }
-    bool lateNativeColorOnly() const noexcept {
-        return role==ViewportPassRole::scene&&!depthWrites&&!stencilWrites&&!motion&&!otherMotionFamily&&colorCount>0;
+    // Before the native depth conversion, an admitted material may
+    // write both scene color and raster depth. This is not a motion
+    // producer; after the seal even the same material must be read-only.
+    bool materialRaster(bool beforeSeal=false) const noexcept {
+        return role==ViewportPassRole::scene&&(beforeSeal||!depthWrites)&&!stencilWrites&&!motion&&!otherMotionFamily&&colorCount>0;
     }
+    bool lateNativeColorOnly() const noexcept {return materialRaster();}
     bool lateColorOnly() const noexcept {
         return lateNativeColorOnly()&&colorCount==1;
     }
@@ -918,7 +922,7 @@ struct MaterialRasterEvidence {
     bool depthWrites{},stencilWrites{},motion{},otherMotion{},nativeReadOnly{};
 };
 inline bool projectionMaterialColorCandidate(ID3D11DeviceContext* c,ID3D11DepthStencilView* depth,
-    UINT width,UINT height,ID3D11PixelShader* pixel,unsigned reflectedSlots,MaterialRasterEvidence* evidence=nullptr) noexcept {
+    UINT width,UINT height,ID3D11PixelShader* pixel,unsigned reflectedSlots,MaterialRasterEvidence* evidence=nullptr,bool beforeSeal=false) noexcept {
     if(evidence)*evidence={};
     if(!c||!depth||!pixel||!reflectedSlots||(reflectedSlots&~0xffu))return false;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> actual;
@@ -926,16 +930,18 @@ inline bool projectionMaterialColorCandidate(ID3D11DeviceContext* c,ID3D11DepthS
     if(actual.Get()!=pixel)return false;
     // Exact creation-time reflected output mask, supplied only by the
     // private material registry. All live MRTs must satisfy the scene
-    // extent and read-only temporal-input policy. The state predicate
+    // extent and phase-specific temporal-input policy. No motion or stencil
+    // writer is admitted; depth writes are allowed only before the seal.
+    // The state predicate
     // requires at least one actually bound, reflected, writable color
     // attachment. A material need not write RT0 specifically.
     RasterProofStage proof{};
     const auto pass=viewportPassState(c,depth,width,height,nullptr,reflectedSlots,evidence?&proof:nullptr);
     if(evidence)*evidence={proof,unsigned(pass.role),pass.colorCount,pass.depthWrites,pass.stencilWrites,
         bool(pass.motion),pass.otherMotionFamily,pass.nativeInputReadOnly};
-    return pass.lateNativeColorOnly();
+    return pass.materialRaster(beforeSeal);
 }
-inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
+inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info,bool beforeSeal=false) noexcept {
     return (info.vertexClass==7||(info.vertexClass==9&&info.projectionHull&&info.projectionDomain&&!info.geometry)||
         (info.vertexClass==11&&info.geometry&&!info.projectionHull&&!info.projectionDomain)||
         (info.vertexClass==13&&info.geometry&&info.projectionHull&&info.projectionDomain&&
@@ -949,7 +955,7 @@ inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
         (!info.projectionMaterialNativeChromaBytes||
          (info.projectionMaterialSlots==15u&&info.projectionMaterialCameraB0==FALSE&&info.projectionMaterialCompensatedXY==FALSE&&
           plainNativeChromaBinding(info.context,info.source,info.projectionMaterialNativeChromaBytes,info.width,info.height)))&&
-        projectionMaterialColorCandidate(info.context,info.depth,info.width,info.height,info.pixel,info.projectionMaterialSlots);
+        projectionMaterialColorCandidate(info.context,info.depth,info.width,info.height,info.pixel,info.projectionMaterialSlots,nullptr,beforeSeal);
 }
 // An audited motion shader pair can also be used for ordinary color,
 // before or after the temporal seal. The same camera patch is required.

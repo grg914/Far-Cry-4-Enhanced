@@ -1189,15 +1189,22 @@ int main(){
     classified=pass();
     if(classified.role!=Role::scene||classified.motion||classified.colorCount!=2||classified.lateColorOnly()||!classified.lateNativeColorOnly()||!classified.nativeInputReadOnly)return 94;
     // Test the mutable half separately from material bytecode reflection.
-    auto materialMrt=[&](unsigned mask){return fc4native::projectionMaterialColorCandidate(ctx.Get(),stencilView.Get(),128,72,viewportPS.Get(),mask);};
+    auto materialMrt=[&](unsigned mask,bool beforeSeal=false){return fc4native::projectionMaterialColorCandidate(ctx.Get(),stencilView.Get(),128,72,viewportPS.Get(),mask,nullptr,beforeSeal);};
     if(!materialMrt(0x11u)||materialMrt(0u)||!materialMrt(0x10u)||materialMrt(0x111u))return 243;
+    // Original depth-writing material is eligible only in the pre-seal
+    // phase. Preserve late read-only, no stencil and no motion contracts.
+    ctx->OMSetDepthStencilState(writeState.Get(),0);
+    if(!materialMrt(0x11u,true)||materialMrt(0x11u))return 1632;
+    ctx->OMSetDepthStencilState(stencilState.Get(),0);
+    if(materialMrt(0x11u,true))return 1633;
+    ctx->OMSetDepthStencilState(testedState.Get(),0);
     gbuffer[4]=motionView.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
-    if(materialMrt(0x11u)||materialMrt(0x10u)||!materialMrt(1u))return 244;
+    if(materialMrt(0x11u)||materialMrt(0x10u)||!materialMrt(1u)||materialMrt(0x11u,true))return 244;
     gbuffer[4]=ordinaryMrt4.Get();ctx->OMSetRenderTargets(5,gbuffer,stencilView.Get());
     // Ambiguous MRT without a depth test can still prove read-only
     // temporal inputs, but must never become an admitted scene draw.
     ctx->OMSetDepthStencilState(readState.Get(),0);
-    if(materialMrt(0x11u))return 245;
+    if(materialMrt(0x11u)||materialMrt(0x11u,true))return 245;
     classified=pass();
     if(classified.role!=Role::ambiguous||!classified.nativeInputReadOnly||
        classified.colorCount!=2||classified.motion||classified.lateColorOnly()||

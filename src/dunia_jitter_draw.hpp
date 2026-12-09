@@ -45,7 +45,7 @@ private:
     HRESULT reject(const char* reason) noexcept {refusal_=reason;return E_INVALIDARG;}
     HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
         ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool,bool validateOnly=false) noexcept;
-    HRESULT drawCurrent(UINT64,void (*)(void*) noexcept,void*,bool,bool,bool,ID3D11Buffer*,ID3D11GeometryShader* expectedGeometry=nullptr,ID3D11Buffer* pixelReplacement=nullptr,bool materialPixel=false,const DomainProof* domainProof=nullptr,bool coverageOutputProof=false,UINT materialSlots=0,bool materialCameraB0=false,bool materialCompensatedXY=false) noexcept;
+    HRESULT drawCurrent(UINT64,void (*)(void*) noexcept,void*,bool,bool,bool,ID3D11Buffer*,ID3D11GeometryShader* expectedGeometry=nullptr,ID3D11Buffer* pixelReplacement=nullptr,bool materialPixel=false,const DomainProof* domainProof=nullptr,bool coverageOutputProof=false,UINT materialSlots=0,bool materialCameraB0=false,bool materialCompensatedXY=false,bool materialBeforeSeal=false) noexcept;
 public:
     HRESULT initialize(ID3D11DeviceContext*,UINT allocationBytes) noexcept;
     // CPU mirror is the entire original allocation; no truncated tail.
@@ -67,7 +67,7 @@ public:
     HRESULT drawFromUpload(ID3D11DeviceContext*,UploadRead,ID3D11Buffer*,
         ID3D11VertexShader*,ID3D11PixelShader*,ID3D11DepthStencilView*,UINT,UINT,
         sl::float2,bool coverageVerified,void (*submit)(void*) noexcept,void*,bool viewportZeroVerified=false,bool depthOnlyVerified=false,bool validateOnly=false,bool allowEquivalentPixelSource=false,
-        ID3D11GeometryShader* verifiedGeometry=nullptr,UINT64 frameInterval=0,bool materialPixel=false,const DomainProof* domainProof=nullptr,bool coverageOutputProof=false,UINT materialSlots=0,bool materialCameraB0=false,bool materialCompensatedXY=false,bool readOnlyMotionColor=false,bool captureCameraPair=false) noexcept;
+        ID3D11GeometryShader* verifiedGeometry=nullptr,UINT64 frameInterval=0,bool materialPixel=false,const DomainProof* domainProof=nullptr,bool coverageOutputProof=false,UINT materialSlots=0,bool materialCameraB0=false,bool materialCompensatedXY=false,bool readOnlyMotionColor=false,bool captureCameraPair=false,bool materialBeforeSeal=false) noexcept;
     // Nonzero interval enables the frame-wide original camera join.
     const DuniaProjectionWitness& witness() const noexcept{return witness_;}
     const char* lastRefusal() const noexcept{return refusal_;}
@@ -89,6 +89,7 @@ struct DuniaNativeJitterBinding {
     // color-only admission; reset at entry and consumed before transport.
     bool readOnlyMotionColor{};
     bool captureCameraPair{}; // private host, exact water pair and preflight only
+    bool materialBeforeSeal{}; // one-call authority, set only by host phase policy
     static HRESULT WINAPI apply(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;
 };
 }

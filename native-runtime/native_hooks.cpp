@@ -2049,7 +2049,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 if((!pixel||(psIdentity[0]&&coverage))&&
                    fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get(),bool(pixel)))vertexClass=4;
                 else if(pixel&&materialCandidate&&psIdentity[0]&&
-                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get(),slots)){
+                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get(),slots,nullptr,!geometryFrame.ready())){
                     // Registered GS analysis already proves other outputs
                     // invariant at each emission; matches() joins VS->GS->PS.
                     vertexClass=11;
@@ -2078,7 +2078,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 if((!pixel||(psIdentity[0]&&coverage))&&
                    fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get(),bool(pixel)))vertexClass=12;
                 else if(pixel&&materialCandidate&&psIdentity[0]&&
-                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get(),slots))vertexClass=13;
+                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get(),slots,nullptr,!geometryFrame.ready()))vertexClass=13;
                 else if(pixel&&fc4native::archivedMotionPixel(std::string_view(psIdentity.data(),64))){
                     fc4native::CameraLayout layout{};std::array<char,65> verifiedSha{};
                     if(geometryCameraRegistry.lookup(exactGeometry.Get(),layout,verifiedSha)&&verifiedSha==geometrySha&&layout.motionVaryingCandidate){
@@ -2108,7 +2108,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                    fc4native::depthOnlyRasterState(c,depth.Get(),pixel.Get(),bool(pixel)))vertexClass=8;
                 else if(pixel&&materialCandidate&&psIdentity[0]&&
                     geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),pixel.Get())&&
-                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get(),slots))vertexClass=9;
+                    fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,pixel.Get(),slots,nullptr,!geometryFrame.ready()))vertexClass=9;
                 else if(pixel&&fc4native::archivedMotionPixel(std::string_view(psIdentity.data(),64))&&
                     geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),pixel.Get())){
                     fc4native::CameraLayout layout{};std::array<char,65> verifiedSha{};
@@ -2254,7 +2254,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             (vertexClass==13&&geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),nullptr,nullptr,nullptr,vb.Get()))):
             exactDomain?(vertexClass==9&&geometryStageLinks.matchesDomainMaterial(exactDomain.Get(),ps.Get())):
             (stableVaryings&&geometryStageLinks.matchesProjectionMaterial(vs.Get(),ps.Get()))))reason=5;
-        else if(!fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get(),materialColorSlots,&materialRaster))reason=6;
+        else if(!fc4native::projectionMaterialColorCandidate(c,depth.Get(),geometryWidth,geometryHeight,ps.Get(),materialColorSlots,&materialRaster,!late))reason=6;
         else material=true;
         // Do not count ordinary archived motion candidates as material
         // refusals unless they independently claim material eligibility.
