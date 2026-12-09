@@ -31,6 +31,42 @@ class CampaignTests(unittest.TestCase):
         record["logs"]["trial.ngx-pairs.log"].append(row)
         with self.assertRaises(ValueError):audit.aggregate([("base_water",record,"c"*64)])
 
+    def test_weighted_refusal_priority_and_separate_census_stages(self):
+        vs="a"*64;ps="b"*64;other="c"*64
+        state="1,"+",".join(["0"]*14)
+        slots="".join(" slot"+str(i)+"="+",".join(["0"]*12) for i in range(9))
+        def census(stage,n,selected=True):
+            return f"vs={vs} ps={ps} stage={stage} count={n} state={state if selected else '0'+state[1:]}"+slots
+        def refusal(pixel,stage,n):
+            return f"vs={vs} ps={pixel} class=2 depthOnly=0 material=0 materialReason=2 materialRefusal=screenProof hr=0x00000001 stage={stage} count={n}"
+        record=fixture()
+        record["logs"]["trial.ngx-pairs.log"]=["present=690 total=34 overflow=3",
+            census(5,10),census(6,8),census(7,2),census(5,11,False)]
+        record["logs"]["trial.ngx-refusals.log"]=["present=690 total=20 overflow=4",
+            refusal(ps,0,8),refusal(ps,4,4),refusal(other,3,4)]
+        corpus={"scope":"private_installed_archive_shader_metadata","source_commit":"d"*40,
+                "shaders":[{"sha256":vs,"classification":{"class":"camera_projection_candidate"}},
+                           {"sha256":ps,"classification":{"class":"unknown"}}]}
+        result=audit.aggregate([("base_water",record,"d"*64),("base_combat",fixture(),"e"*64)],corpus)
+        data=result["refusal_priority_by_scene"]["base_water"]
+        self.assertEqual(data["refusal_events_retained"],16)
+        self.assertEqual(data["refusal_events_unretained"],4)
+        self.assertEqual(data["selected_ordinary_draw_observations"],10)
+        self.assertEqual(data["selected_successful_preflight_observations"],8)
+        self.assertEqual(data["selected_opaque_draw_observations"],2)
+        first,second=data["ranking"]
+        self.assertEqual((first["ps"],first["refusal_events"],first["known_refusal_share_pct"]),(ps,12,60))
+        self.assertEqual(first["refusal_stages"],{"0":8,"4":4})
+        self.assertEqual(first["ps_class"],"unknown")
+        self.assertEqual(second["ps_class"],"absent_from_corpus")
+        self.assertEqual(second["cumulative_known_refusal_share_pct"],80)
+        self.assertEqual(data["quality"]["census_snapshots_behind_progress"],1)
+        self.assertEqual(data["quality"]["refusal_snapshots_behind_progress"],1)
+        self.assertFalse(data["acceptance_rate_verified"])
+        self.assertFalse(data["frame_impact_verified"])
+        self.assertEqual(result["refusal_priority_by_scene"]["base_combat"]["quality"]["sessions_without_census"],1)
+        self.assertFalse(result["activation_allowed"])
+
     def test_counter_reset_or_malformed_ring_cannot_qualify(self):
         for bad in ("truncated",fixture()["logs"]["trial.ngx-progress.log"][0],
                     fixture()["logs"]["trial.ngx-progress.log"][0].replace("sample=20","sample=19").replace("present=700","present=640").replace("jitter_ok=0","jitter_ok=1")):

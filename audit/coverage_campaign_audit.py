@@ -69,6 +69,71 @@ def census_rows(lines):
     return result,overflow
 
 
+def rank_pairs(refusals, census, metadata, quality):
+    """Separate refusal events, observed draws, and successful preflights.
+
+    Stage 6 is an additional validate-only observation, not another draw.
+    Refusal VS can be a final GS/DS identity, whereas census VS is the
+    upstream VS. Exact digest joins are diagnostic, never proof of pairing
+    or a denominator for an acceptance rate.
+    """
+    observed=Counter()
+    validated=Counter()
+    opaque=Counter()
+    for key,n in census.items():
+        scene,vs,ps,stage,state,*_=key
+        if state.split(",")[0]!="1":
+            continue  # selected main-depth observations only
+        target={"5":observed,"6":validated,"7":opaque}[stage]
+        target[scene,vs,ps]+=n
+    totals=Counter()
+    stages={}
+    for (scene,vs,ps,stage),n in refusals.items():
+        totals[scene,vs,ps]+=n
+        stages.setdefault((scene,vs,ps),Counter())[stage]+=n
+
+    def shader_class(sha):
+        if not sha:
+            return "identity_unavailable"
+        if metadata is None:
+            return "corpus_not_supplied"
+        if sha not in metadata:
+            return "absent_from_corpus"
+        return metadata[sha]
+
+    ranked={}
+    for scene in SCENES:
+        if scene not in quality:
+            continue
+        q=quality[scene]
+        pairs=sorted((key for key in totals if key[0]==scene),
+                     key=lambda key:(-totals[key],key[1],key[2]))
+        count=sum(totals[k] for k in pairs)
+        denominator=count+q["refusal_overflow"]
+        cumulative=0
+        rows=[]
+        for key in pairs:
+            _,vs,ps=key
+            n=totals[key]
+            cumulative+=n
+            rows.append({"vs":vs,"ps":ps,"refusal_events":n,
+                         "refusal_stages":dict(sorted(stages[key].items())),
+                         "vs_class":shader_class(vs),"ps_class":shader_class(ps),
+                         "selected_ordinary_draw_observations":observed[key],
+                         "selected_opaque_draw_observations":opaque[key],
+                         "selected_successful_preflight_observations":validated[key],
+                         "known_refusal_share_pct":round(100*n/denominator,4) if denominator else None,
+                         "cumulative_known_refusal_share_pct":round(100*cumulative/denominator,4) if denominator else None})
+        ranked[scene]={"refusal_events_retained":count,
+                       "refusal_events_unretained":q["refusal_overflow"],
+                       "selected_ordinary_draw_observations":sum(n for k,n in observed.items() if k[0]==scene),
+                       "selected_opaque_draw_observations":sum(n for k,n in opaque.items() if k[0]==scene),
+                       "selected_successful_preflight_observations":sum(n for k,n in validated.items() if k[0]==scene),
+                       "quality":q,"ranking":rows,
+                       "acceptance_rate_verified":False,"frame_impact_verified":False}
+    return ranked
+
+
 def aggregate(sessions, corpus=None):
     source=None
     seen=set()
@@ -82,6 +147,8 @@ def aggregate(sessions, corpus=None):
     census_overflow=0
     census_pairs=Counter()
     census_ids=set()
+    scene_refusals=Counter()
+    quality={}
     for scene,record,digest in sessions:
         if scene not in SCENES or digest in seen or not SHA.fullmatch(digest):
             raise ValueError("invalid scene or duplicate session")
@@ -119,37 +186,55 @@ def aggregate(sessions, corpus=None):
         data["sessions"]+=1
         data["numeric_600_pass_sessions"]+=int(sustained_coverage_preflight(record))
         data["clean_exit_no_crash_sessions"]+=int(clean)
+        q=quality.setdefault(scene,{"sessions":0,"sessions_without_refusal_trace":0,
+            "sessions_without_census":0,"refusal_overflow":0,"census_overflow":0,
+            "refusal_snapshots_behind_progress":0,"census_snapshots_behind_progress":0})
+        q["sessions"]+=1
         census=logs.get("trial.ngx-pairs.log")
         if census:
             entries,dropped=census_rows(census)
             census_overflow+=dropped
+            q["census_overflow"]+=dropped
+            census_present=int(census[0].split()[0].split("=")[1])
+            q["census_snapshots_behind_progress"]+=int(census_present<present)
             for row,n in entries:
                 census_pairs[(scene,row["vs"],row["ps"],row["stage"],row["state"],*(row[f"slot{i}"] for i in range(9)))]+=n
                 census_ids.update(row[k] for k in ("vs","ps") if row[k])
         else:
             census_missing+=1
+            q["sessions_without_census"]+=1
         rows=logs.get("trial.ngx-refusals.log")
         if not rows:
             no_trace+=1
+            q["sessions_without_refusal_trace"]+=1
             continue
         _,targets,evidence=report_targets(record)
         observed_union.update(targets)
         overflow+=evidence["overflow"]
+        q["refusal_overflow"]+=evidence["overflow"]
+        q["refusal_snapshots_behind_progress"]+=int(evidence["present"]<present)
         for row in rows[1:]:
             fields=dict(x.split("=",1) for x in row.split())
-            pair_counts[(fields["vs"],fields["ps"],fields["stage"])]+=int(fields["count"])
+            n=int(fields["count"])
+            pair_counts[(fields["vs"],fields["ps"],fields["stage"])]+=n
+            scene_refusals[(scene,fields["vs"],fields["ps"],fields["stage"])]+=n
     if not source:
         raise ValueError("no sessions")
     census_absent=None
+    metadata=None
     if corpus is not None:
         if corpus.get("scope")!="private_installed_archive_shader_metadata" or corpus.get("source_commit")!=source:
             raise ValueError("corpus and trial source mismatch")
         known=set()
+        metadata={}
         for row in corpus["shaders"]:
             sha=row["sha256"]
             if not SHA.fullmatch(sha) or sha in known:
                 raise ValueError("invalid corpus identity")
             known.add(sha)
+            cls=row.get("classification",{})
+            value=cls.get("class") if isinstance(cls,dict) else None
+            metadata[sha]=value if isinstance(value,str) and value else "classification_unavailable"
         unknown_union=observed_union-known
         census_absent=sorted(census_ids-known)
     scenes={}
@@ -175,6 +260,8 @@ def aggregate(sessions, corpus=None):
             "census_overflow":census_overflow,"sessions_without_census":census_missing,
             "census_pairs":[{"scene":k[0],"vs":k[1],"ps":k[2],"stage":int(k[3]),"state":k[4],
                               "slots":list(k[5:]),"count":n} for k,n in sorted(census_pairs.items())],
+            "refusal_priority_by_scene":rank_pairs(scene_refusals,census_pairs,metadata,quality),
+            "ranking_semantics":"sampled_refusal_events_not_unique_draws_or_failed_frames",
             "all_pairs_observed":False,"automatic_scene_detection":False,"verified_in_game":False,
             "activation_allowed":False}
 
