@@ -179,6 +179,13 @@ constexpr UINT64 fpsStatus(UINT mode,HRESULT result) noexcept {
 }
 std::atomic<UINT64> fpsLast{fpsStatus(FC4FpsOff,E_PENDING)};
 thread_local bool overlayInternal=false;
+// Stack-local witness, installed only across the owner's original Present.
+// Nested calls on this thread can invalidate but never renew it.
+thread_local fc4native::NativeTemporalCallWitness* presentMutationWitness=nullptr;
+void notePresentMutation(ID3D11DeviceContext* c) noexcept {
+    if(presentMutationWitness&&!overlayInternal&&c==context.Get())
+        presentMutationWitness->observe(false);
+}
 // Separate bounded registry: TXAA diagnostic shaders do not consume temporal
 // candidate slots. Retain identities to avoid pointer reuse false matches.
 struct TxaaEntry {ComPtr<ID3D11PixelShader> shader;int mode{-1};};
@@ -902,6 +909,7 @@ struct PrivateTemporalCall {
     }
 };
 void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) noexcept {
+    notePresentMutation(c);
     if(overlayInternal){origDispatch(c,x,y,z);return;}
     // Match the actually bound shader at a nonempty selected-context dispatch.
     // Budget is independent of pixel observations. No readback or extra dispatch.
@@ -1118,6 +1126,7 @@ void observePixelPrepass(ID3D11DeviceContext* c) noexcept {
     pixelProducers[pixelProducerCursor++%pixelProducers.size()]=std::move(p);
 }
 void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,UINT start,INT base=0,UINT firstInstance=0) noexcept {
+    notePresentMutation(c);
     if(overlayInternal)return;
     if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(!onOwner(c))return;
@@ -1343,7 +1352,8 @@ bool uploadOwner(ID3D11DeviceContext* c) noexcept {
 // Check actual immediate-context writes before forwarding, even when no
 // watched resource matches. Do not touch render-owned state on a foreign
 // thread. Deferred/other contexts retain existing resource invalidation.
-void checkNativeWriteOwner(ID3D11DeviceContext* c) noexcept {
+void checkNativeWriteOwner(ID3D11DeviceContext* c,bool mutation=true) noexcept {
+    if(mutation)notePresentMutation(c);
     if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!captureThread()&&
        (liveDlaaActive.load()||geometryActive.load()))(void)onOwner(c);
 }
@@ -1462,12 +1472,12 @@ void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resourc
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
 }
 void STDMETHODCALLTYPE hookBegin(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
-    checkNativeWriteOwner(c);
+    checkNativeWriteOwner(c,false);
     if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal)nativeQueries.begin(a);
     origBegin(c,a);
 }
 void STDMETHODCALLTYPE hookEnd(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
-    checkNativeWriteOwner(c);
+    checkNativeWriteOwner(c,false);
     origEnd(c,a);
     if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal)nativeQueries.end(a);
 }
@@ -1530,6 +1540,7 @@ void STDMETHODCALLTYPE hookDiscardView1(ID3D11DeviceContext1* c,ID3D11View* v,co
     opaqueViewWrite(c,v);origDiscardView1(c,v,rects,n);
 }
 void STDMETHODCALLTYPE hookDispatchIndirect(ID3D11DeviceContext* c,ID3D11Buffer* args,UINT offset) noexcept {
+    notePresentMutation(c);
     if(!overlayInternal&&onOwner(c)){
         ++commandOrdinal;recordSceneCompute(c);
         // Do not interpret the GPU-generated dispatch dimensions.
@@ -2384,6 +2395,7 @@ void STDMETHODCALLTYPE hookDrawIndexedInstanced(ID3D11DeviceContext* c,UINT n,UI
 // GPU-generated draw counts are not mapped/read back. Forward untouched,
 // invalidate geometry if these opaque submissions target the scene depth.
 template<class Draw> bool opaqueGeometryDraw(ID3D11DeviceContext* c,Draw&& original) noexcept {
+    notePresentMutation(c);
     if(!overlayInternal&&active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
     if(overlayInternal||!active.load()||!geometryActive.load()||!combinedGeometry||c!=context.Get())return false;
     if(!onOwner(c))return false;
@@ -2633,14 +2645,19 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;
     const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());
     const bool resizeWitnessBefore=captureThread()&&privateResizeWitness.armed();
+    fc4native::NativeTemporalCallWitness presentMutation;
+    if(captureThread()&&nativeUploadEnabled&&publicationActivationSink&&liveDlaaActive.load())
+        presentMutationWitness=&presentMutation;
     const auto hr=origPresent(chain,interval,flags);
+    presentMutationWitness=nullptr;
     const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));
+    const bool finalPresentWitness=presentMutation.observe(queryClearAfterPresent);
     const bool stableSelected=selectedBeforePresent&&selectedBeforePresent==captureChain()&&
         !contextConflict.load()&&!privateResizeGuard.suspended();
     const bool preserveAlternate=fc4native::privateNonlogicalPresentPreserves(alternate,hr,stableSelected,
-        queryClearBeforePresent,queryClearAfterPresent);
+        queryClearBeforePresent,finalPresentWitness);
     const bool preserveTest=fc4native::privateNonlogicalPresentPreserves(selectedTest,hr,stableSelected&&chain==captureChain(),
-        queryClearBeforePresent,queryClearAfterPresent);
+        queryClearBeforePresent,finalPresentWitness);
     const bool ignoreBoundary=independent||preserveAlternate||preserveTest;
     if((alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();
     if(captureThread()&&publicationActivationSink&&liveDlaaActive.load()){
@@ -2682,7 +2699,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             const bool prior=geometryWarmup.armed();
             const bool covered=coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready();
             exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,
-                queryClearBeforePresent,queryClearAfterPresent);
+                queryClearBeforePresent,finalPresentWitness);
             if(privateCoverageOnly)geometryWarmup.reset();
             else if(privateJitterOnly){
                 const auto submitted=trialProgress.value(TS::jitter_ok);
@@ -2718,7 +2735,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(privateSrAwaiting){
             liveDlaaRoute.confirmLivePublication(privateSrBlitSubmitted&&livePublication.ready()&&geometryReady&&coveredBeforePresent&&
                 eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended()&&
-                queryClearBeforePresent&&queryClearAfterPresent);
+                queryClearBeforePresent&&finalPresentWitness);
         }
         privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
         if(privateTrialComposed){
@@ -2737,7 +2754,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(privateCoverageOnly&&hr==S_OK&&mainDraw!=previousMainDraw){
             trialHit(TS::coverage_scene_present);
             if(fc4native::nativeGeometryPublicationVerified(coveredBeforePresent,selectedDepthBeforePresent,rejectedBeforePresent,
-                queryClearBeforePresent,queryClearAfterPresent)&&eligible&&geometryReady&&livePublication.ready())
+                queryClearBeforePresent,finalPresentWitness)&&eligible&&geometryReady&&livePublication.ready())
                 trialHit(TS::coverage_sealed_present);
         }
         if(mainDraw!=previousMainDraw){sceneDrawPreviouslySeen=true;noMainDrawPresents=0;}

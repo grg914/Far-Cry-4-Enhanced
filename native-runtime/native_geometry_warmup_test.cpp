@@ -118,5 +118,21 @@ int main(){
         }
         if(call.observe(true)!=expected)return 49;
     }
+    // A mutation during original Present cannot renew its witness when
+    // the endpoint query state is clear. The next independent call can.
+    for(bool mutation:{false,true})for(bool queryClear:{false,true}){
+        fc4native::NativeTemporalCallWitness present;
+        if(mutation)present.observe(false);
+        const bool final=present.observe(queryClear);
+        if(final!=(!mutation&&queryClear)||present.observe(true)!=final)return 50;
+        const bool exact=fc4native::nativeGeometryPublicationVerified(true,true,false,true,final);
+        NativeGeometryWarmup trial;
+        for(unsigned i=0;i<trial.required;++i)trial.present(true,false);
+        trial.noteExperimentalSubmission(true);
+        trial.presentExperimental(exact,false,true,false);
+        if(trial.armed()!=final||trial.experimentalFailed()==final)return 51;
+        fc4native::NativeTemporalCallWitness next;
+        if(!next.observe(true))return 52;
+    }
     std::puts("native_geometry_warmup: all fixtures passed");
 }

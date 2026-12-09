@@ -4,6 +4,8 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
+- CI745 (48378219473) 5/5 verified, all jobs completed and inspected. Pass 62 : témoin des mutations observées pendant Present natif ; nouvelle CI en attente.
+
 - CI743 and CI744 5/5 verified, all jobs completed and inspected. Pass 61 : calcul MRT5 exact sur paires de lanes temporaires, hors ligne uniquement ; nouvelle CI en attente.
 
 - CI743 (48366230124) 4/5 successful at inspection, remaining jobs pending. Passe 60 : propagation des expressions mouvement MRT5 entre lanes, analyse hors ligne uniquement; nouvelle CI en attente.
@@ -30,7 +32,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI pass 61, exploiter les preuves MRT5 exactes si accessibles, sinon traiter les blocages A60 concrets, puis qualification base. Aucun nouveau scan global ni lancement jeu intermédiaire.
+- Prochaine action : vérifier CI pass 62, traiter les blocages A60 concrets, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -143,6 +145,7 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 59 — temporal acquisition and composition call witness (A04/A15 partial)
 - Pass 60 — lane-aware offline MRT5 motion expression transport (A58 partial)
 - Pass 61 — ordered temporary lane pairs for offline MRT5 arithmetic (A58 partial)
+- Pass 62 — observed context mutation across original Present (A04/A15 partial)
 
 ## Pass 51 — constat et limite
 
@@ -187,6 +190,10 @@ CI743 (48366230124) 4/5 successful at inspection, remaining jobs pending. Baseli
 ## Pass 61 — constat et limite
 
 CI743 (48366230124) and CI744 (48367020606) verified 5/5 each; all jobs completed and inspected. Baseline 41d69973d87ab7a141f03da7694a0dfed647f653. Pass 60 transported exact tags but still required XY destinations for vector motion arithmetic. In the offline mixed proof, permit exactly two ordered destination lanes in a temporary, index source swizzles and literal scale/bias by those actual lanes, and write exact X/Y semantic tags to them. Target4 motion arithmetic remains XY only; packed XYZW MOV and constant ZW checks unchanged. Existing sign, axis, exact CB0[52]/[53], previous clip W, counts, chroma, and all unrelated parity/noise/control-flow checks remain. Synthetic fixtures cover all six lane pairs, previous DIV and RCP/MUL, fused and split UV, current normalization, fused motion, strict chroma, incorrect input/extent swizzle, incorrect scale, overwritten lane and wrong output. No claim any archived digest matches; current full operands/replay unavailable. No admission, SHA removal, runtime change, GPU commands, private SDK or game execution. Local git DNS failed; new fixtures not executed locally. New public CI pending. Next use existing exact per-digest evidence if accessible; otherwise prioritize remaining concrete A60 safety/acceptance blockers, no global rescan or owner diagnostic launch.
+
+## Pass 62 — constat et limite
+
+CI745 (48378219473) 5/5 successful, all jobs completed and inspected. Baseline 06687ca6e8c4ac79e1bd6e0dac6cb1f3fb8a9c62. Pre-Present coverage/depth flags could become stale if the original Present reenters an observed selected-context draw, dispatch or resource-altering API, while endpoint queries remain clear. Install a stack-local sticky witness via a thread-local nonowning pointer only during the selected render owner's original Present in the private native-upload route. Clear pointer immediately after return; nested legacy Present forwards without renewing it. Latch refusal at observed direct/opaque draw, direct/indirect dispatch and existing native-write owner checks (Map/Unmap, updates, copies, clears, discard, resolve, ExecuteCommandList); Begin/End remain under existing query-epoch proof, including end-only events. Exclude internal overlay calls and other contexts. Combine witness with the final query check for ordinary geometry publication/history/warmup, coverage qualification, SR confirmation and nonlogical alternate/TEST retention. Native HRESULT, resize witness and fallback paths unchanged. Portable regression tests all four mutation/query combinations, irreversible abort after issued raster, fresh-call independence; Python source wiring checks scope and all consumers. Conservative: even a read-only Map or empty draw in the observed interval may refuse. No new hooks, allocations, COM references, GPU commands or waits; additional thread-local check in observed entrypoints, performance not measured. No proof FC4 actually reenters Present, no coverage of unhooked commands, internal overlay/SDK activity, foreign concurrency or already issued raster rollback. No local test execution, private SDK or gameplay test; new public CI pending. A60 remains open. Next verify CI, target concrete remaining A60 acceptance blockers; no repeat global scan or owner diagnostic launch.
 
 ## Règle de passation obligatoire
 

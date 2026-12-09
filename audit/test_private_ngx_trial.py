@@ -903,10 +903,10 @@ class PrivateTrialTest(unittest.TestCase):
         warmup = (root/'native-runtime/native_geometry_warmup.hpp').read_text(encoding='utf-8')
         self.assertIn('if(viewport)presentViewport(covered,evaluated,composed);',warmup)
         self.assertIn('else present(covered,composed);',warmup)
-        self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,queryClearAfterPresent);', hooks)
-        self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());\n    const bool resizeWitnessBefore=captureThread()&&privateResizeWitness.armed();\n    const auto hr=origPresent(chain,interval,flags);\n    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));',hooks)
-        self.assertIn('queryClearBeforePresent&&queryClearAfterPresent);',hooks)
-        self.assertIn('nativeGeometryPublicationVerified(coveredBeforePresent,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,queryClearAfterPresent)',hooks)
+        self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness);', hooks)
+        self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());\n    const bool resizeWitnessBefore=captureThread()&&privateResizeWitness.armed();\n    fc4native::NativeTemporalCallWitness presentMutation;\n    if(captureThread()&&nativeUploadEnabled&&publicationActivationSink&&liveDlaaActive.load())\n        presentMutationWitness=&presentMutation;\n    const auto hr=origPresent(chain,interval,flags);\n    presentMutationWitness=nullptr;\n    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));',hooks)
+        self.assertIn('queryClearBeforePresent&&finalPresentWitness);',hooks)
+        self.assertIn('nativeGeometryPublicationVerified(coveredBeforePresent,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness)',hooks)
         self.assertIn('const bool retainHistory=joined&&exactGeometryPublication;', hooks)
         self.assertIn('if(retainHistory){trialHit(TS::present_join);', hooks)
         self.assertNotIn('if(joined){trialHit(TS::present_join);', hooks)
@@ -1120,13 +1120,31 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('selectedBeforePresent&&selectedBeforePresent==captureChain()&&',present)
         for role in ('Alternate','Test'):
             line=present.split('const bool preserve'+role+'=fc4native::privateNonlogicalPresentPreserves(',1)[1].split(';',1)[0]
-            self.assertIn('queryClearBeforePresent,queryClearAfterPresent)',line)
+            self.assertIn('queryClearBeforePresent,finalPresentWitness)',line)
         self.assertIn('const bool ignoreBoundary=independent||preserveAlternate||preserveTest;',present)
         self.assertIn('if((alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();',present)
         self.assertIn('if(preserveAlternate)trialHit(TS::alternate_ignored);',present)
         self.assertLess(present.index('const auto hr=origPresent('),present.index('const bool preserveAlternate='))
         self.assertLess(present.index('if((alternate&&!preserveAlternate)'),present.index('livePublication.present('))
         self.assertNotIn('alternate&&hr==S_OK',present)
+
+    def test_present_mutation_witness_is_scoped_and_consumed(self):
+        root=Path(__file__).resolve().parents[1]
+        hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        present=hooks.split('HRESULT STDMETHODCALLTYPE hookPresent(',1)[1].split('bool installPresent(',1)[0]
+        self.assertLess(present.index('if(inside)return origPresent'),present.index('presentMutationWitness=&presentMutation;'))
+        self.assertLess(present.index('presentMutationWitness=&presentMutation;'),present.index('const auto hr=origPresent('))
+        self.assertLess(present.index('const auto hr=origPresent('),present.index('presentMutationWitness=nullptr;'))
+        self.assertLess(present.index('presentMutationWitness=nullptr;'),present.index('const bool finalPresentWitness=presentMutation.observe(queryClearAfterPresent);'))
+        self.assertIn('if(presentMutationWitness&&!overlayInternal&&c==context.Get())',hooks)
+        self.assertIn('presentMutationWitness->observe(false);',hooks)
+        for signature in ('void STDMETHODCALLTYPE hookDispatch(', 'void observe(', 'void STDMETHODCALLTYPE hookDispatchIndirect(', 'template<class Draw> bool opaqueGeometryDraw('):
+            self.assertIn('notePresentMutation(c);',hooks.split(signature,1)[1].split('}',1)[0])
+        self.assertIn('if(mutation)notePresentMutation(c);',hooks)
+        for name in ('Begin','End'):
+            self.assertIn('checkNativeWriteOwner(c,false);',hooks.split('void STDMETHODCALLTYPE hook'+name+'(',1)[1].split('}',1)[0])
+        self.assertEqual(present.count('queryClearBeforePresent,finalPresentWitness'),4)
+        self.assertIn('queryClearBeforePresent&&finalPresentWitness);',present)
 
     def test_projection_material_reflection_metadata_single_lookup(self):
         hooks=(Path(__file__).resolve().parents[1]/"native-runtime/native_hooks.cpp").read_text(encoding="utf-8")
