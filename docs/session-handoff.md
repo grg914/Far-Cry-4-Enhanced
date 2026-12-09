@@ -4,6 +4,8 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
+- CI747 (48383529012) 5/5 verified. CI748 (48384013658) gate failed on obsolete source assertion; 3 successful, Windows pending at inspection. Pass 65 : correction du test ExecuteCommandList, sans changement runtime ; nouvelle CI en attente.
+
 - CI747 (48383529012) 2/5 successful at inspection, remaining jobs pending. Pass 64 : preuve immédiate des pertes de preuve GPU et abandons raster entre échantillons ; nouvelle CI en attente.
 
 - CI746 (48382439390) 5/5 verified, all jobs completed and inspected. Pass 63 : ordre des preuves et bornes physiques de publication A63/repli ; nouvelle CI en attente.
@@ -36,7 +38,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI747 et CI pass 64, traiter les blocages A60 concrets, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
+- Prochaine action : vérifier résultat final CI748 et CI pass 65, traiter les blocages A60 concrets, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -152,6 +154,7 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 62 — observed context mutation across original Present (A04/A15 partial)
 - Pass 63 — ordered and physically bounded base publication evidence (A60 partial)
 - Pass 64 — immediate sticky fault evidence beyond progress samples (A60 partial)
+- Pass 65 — repair opaque command-list regression fixture (A60 partial)
 
 ## Pass 51 — constat et limite
 
@@ -208,6 +211,10 @@ CI746 (48382439390) 5/5 successful, all jobs completed and inspected. Baseline 6
 ## Pass 64 — constat et limite
 
 CI747 (48383529012) 2/5 successful at inspection, remaining three jobs in progress; latest fully verified CI746 (48382439390) 5/5. Baseline e035b59a72358b4bb179cf428b214b3b1aaebd29. A61/A62/A63 and independent resize acceptance previously inspected sticky query-loss and raster-abort counters only at periodic Present snapshots. Loss after the last snapshot could escape acceptance. Emit a separate bounded process-lifetime fault log immediately after observed Begin/End/opaque command-list tracking reports a nonzero loss mask, including before private geometry attachment, and at the existing first functional shifted-raster-abort transition. Reuse StartupTrace with two event IDs, thread-safe existing implementation and no lock held across nativeCalls or observer mutex. Any present or invalid fault log (including empty/torn/oversize) refuses shared qualification blockers; preserve strict collection, historical sampled counters and jitter-only abort marker. No new GPU commands, hooks, COM retention, periodic samples or per-draw I/O; query observations add one atomic read and first fault may do synchronous bounded disk I/O. Tests cover healthy prior sample followed by fault, empty/torn/unreadable/oversize collection, source ordering. This is negative evidence only: failed file creation/write, unobserved GPU operations, unclassified shutdown and unsampled nonsticky faults remain unproven. No local test execution, private SDK or game; new public CI pending. A60 remains open. Next verify CI747 and new CI; address remaining concrete risks or assemble same-build qualification once prerequisites met, no rescan or intermediate owner launch.
+
+## Pass 65 — constat et limite
+
+CI747 (48383529012) verified 5/5, all jobs completed. CI748 (48384013658) at inspection 3 successful, gate failed, Windows pending. Downloaded actual gate log: audit suite ran 370 tests, one failure, two skipped; test_opaque_command_list_invalidates_without_fake_present line 1040 asserted the obsolete unbraced guard after pass64 added immediate fault logging. Production guard, ordering, invalidation and original command forwarding remain intact. Update the fixture to require the exact guarded block including noteObservedQueryLoss and explicitly require fault observation before origExecute; preserve all original no-fake-Present, cancellation and owner conditions. No production runtime or acceptance threshold change. Register CI regression; do not count pass64 as fully verified until corrected exact commit passes. No local test execution, SDK or gameplay test. New CI pending. Next verify full CI748 outcome and corrected CI before progressing A60; no rescan or intermediate launch.
 
 ## Règle de passation obligatoire
 

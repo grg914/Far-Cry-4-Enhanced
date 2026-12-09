@@ -10,6 +10,8 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
 | Private trial d8f93da | Null unique_ptr dereference after release in FC4PrivateNgxAttach; probable reported startup crash cause, not dump-proven | Temporary owner lexical scope ends at transfer; public compilation of exact host source; targeted static analysis; source regression |
 | Trial 97f7840 | Initialization reached, preflight not established | Preserve bounded stage counters and original native fallback; never report readiness as DLAA success |
 
+| CI748 (f476a53) | Pass64 guarded opaque command-list block gained braces and immediate query-loss logging, but an existing exact source assertion still required its old unbraced form | Pass65 requires updated guarded block and loss logging before native ExecuteCommandList; preserve all existing cancellation and no-fake-Present assertions; rerun full CI |
+
 ## Review before each change
 
 1. Read current AGENTS.md, ETAT_AVANCEMENT.txt, docs/project-state.json and affected source, including call sites and ownership transfer. Review exact pinned API headers and upstream documentation, not memory alone.
