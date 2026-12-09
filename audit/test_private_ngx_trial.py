@@ -526,7 +526,7 @@ class PrivateTrialTest(unittest.TestCase):
     def test_pre_dlaa_resume_revalidates_only_a_matching_paused_prefix(self):
         import copy
         from unittest.mock import patch
-        from private_ngx_trial import load_pre_dlaa_resume,qualification_plan,qualification_installation_binding
+        from private_ngx_trial import load_pre_dlaa_resume,qualification_plan,qualification_installation_binding,qualification_scope_fields
         build=self.payload.resolve()
         source="a"*40
         identity={"source_commit":source,"proxy_sha256":{n:"b"*64 for n in NAMES},"ngx_runtime_sha256":"c"*64}
@@ -541,7 +541,7 @@ class PrivateTrialTest(unittest.TestCase):
         original.write_text(json.dumps(record),encoding="utf-8")
         row={"stage":stage,"scene":scene,"session_id":sid,"report":record,"numeric_pass":True,
              "owner_visual_observation":"no_anomaly_reported"}
-        summary={"schema":2,"scope":"private A61/A62 scene qualification","source_commit":source,
+        summary={**qualification_scope_fields(),"source_commit":source,
                  "build_identity":identity,"installation_binding":installation,"sessions":[row],
                  "completed":False,"stop_reason":"owner_paused_after_validated_scene","game_verified":False,
                  "deployable":False,"activation_allowed":False,"gpu_jitter_verified":False}
@@ -555,7 +555,10 @@ class PrivateTrialTest(unittest.TestCase):
             self.assertEqual(load(),[row])
             gate.assert_called_once_with(record,stage)
             for key,value in (("source_commit","d"*40),("installation_binding","d"*64),
-                              ("stop_reason","owner_visual_not_confirmed"),("completed",True),("activation_allowed",True)):
+                              ("stop_reason","owner_visual_not_confirmed"),("completed",True),("activation_allowed",True),
+                              ("schema",2),("scope","private A61/A62 scene qualification"),
+                              ("numeric_scenes",["valley_of_the_yetis"]),("deferred_visual_scenes",[]),
+                              ("deferred_visual_verified",True),("dlc_verified",True)):
                 bad=copy.deepcopy(summary);bad[key]=value;write(bad)
                 with self.assertRaises(ValueError):load()
             for key,value in (("stage","jitter_only"),("scene","base_water"),("numeric_pass",False),
@@ -570,8 +573,16 @@ class PrivateTrialTest(unittest.TestCase):
             original.write_text(json.dumps(record),encoding="utf-8")
             gate.return_value="numeric_gate_failed"
             with self.assertRaises(ValueError):load()
-        self.assertEqual(len(qualification_plan()),24)
-        self.assertEqual([stage for stage,_ in qualification_plan()],["coverage_only"]*12+["jitter_only"]*12)
+        from private_ngx_trial import BASE_NUMERIC_SCENES, BASE_DEFERRED_VISUAL_SCENES
+        from coverage_campaign_audit import SCENES
+        self.assertEqual(len(qualification_plan()),14)
+        self.assertEqual([stage for stage,_ in qualification_plan()],["coverage_only"]*7+["jitter_only"]*7)
+        self.assertEqual([scene for _,scene in qualification_plan()],list(BASE_NUMERIC_SCENES)*2)
+        self.assertEqual(set(BASE_NUMERIC_SCENES)|set(BASE_DEFERRED_VISUAL_SCENES),
+                         {scene for scene in SCENES if scene.startswith("base_")})
+        self.assertEqual(set(BASE_DEFERRED_VISUAL_SCENES),{"base_menus_map","base_cinematics"})
+        self.assertTrue(set(BASE_NUMERIC_SCENES).isdisjoint(BASE_DEFERRED_VISUAL_SCENES))
+        self.assertTrue(all(scene.startswith("base_") for _,scene in qualification_plan()))
 
     def test_qualification_host_skips_sdk_and_texture_attachment(self):
         source=(Path(__file__).resolve().parents[1]/"private-ngx/ngx_proxy_host.cpp").read_text(encoding="utf-8")

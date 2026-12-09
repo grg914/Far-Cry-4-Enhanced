@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "as_of": "2026-12-09",
-  "source_commit": "bf19f0ffe9fbddcf3d9c58a7f4d4a35abc007de9",
+  "source_commit": "4e793d3db54b60f3d4ffd4038bef6123fca5588e",
   "verified_ci": {
-    "number": 729,
-    "run": 48345307554,
+    "number": 730,
+    "run": 48347411113,
     "jobs": "5/5"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
@@ -537,12 +537,12 @@
   },
   "resume_prompt": "Reprends Far Cry 4 Enhanced sur https://github.com/grg914/Far-Cry-4-Enhanced. Lis D'ABORD AGENTS.md, docs/session-handoff.md, les champs actuels de docs/project-state.json et docs/pre-dlaa-progress.md. Vérifie HEAD et les CI exactes. Le journal docs/pre-dlaa-project-audit-2026-12-08.md et les campagnes clôturées du registre contiennent les preuves et découvertes : recherche le sujet avant de proposer une modification ou un test. ETAT_AVANCEMENT.txt et la roadmap conservent l'historique, pas une priorité concurrente. Ne répète aucun travail ni capture déjà effectué sans régression, changement de contrat ou nouvelle preuve discriminante; explique la différence. Reprends le prochain blocage concret, pas une ancienne recommandation. Respecte docs/owner-acceptance-criteria.md, docs/offline-first-validation.md, docs/private-ngx-validation-gates.md et les décisions récentes du propriétaire. DLAA natif stable campagne principale puis DLC, DLSS 4.5 Quality ensuite; autres options selon leurs dépendances. Aucun asset propriétaire/SDK privé, secret, force-push ou activation non prouvée. À chaque avancée et avant de terminer une conversation, mets à jour le point de reprise, le registre canonique, l'état A53–A64 et l'historique des découvertes/échecs avec commit, preuves, CI réellement vérifiée, limites, prochain blocage et actions utilisateur déjà faites. Si aucune avancée, ne crée pas de faux progrès. Les commandes Windows doivent toujours inclure bypass de session et détection CMake via vswhere/PATH, voir guide. Ne demande pas de refaire le nouveau corpus s'il est déjà fourni; exploite-le d'abord.",
   "last_work": {
-    "scope": "Owner compact corpus summary inspected and evidence recorded; no full rescan. CI730 4/5 successful at inspection, not fully validated; CI729 5/5.",
-    "validation": "Owner source and analyzer boundary checks/self-test passed as reported, static evidence only; CI730 4/5 successful at inspection, not fully validated; CI729 5/5. No current private SDK/game run.",
+    "scope": "CI731 4/5 successful at inspection, pending; CI730 5/5. Scope correction: fourteen numeric sessions (seven base 3D scenes x coverage/jitter), no DLC. Explicitly defer base_menus_map/base_cinematics visual/stability checks to A63, never mark them passed. Schema 3 binds exact numeric and deferred scene sets; old global checkpoints refused, same-build/installation/report/strict-gate checks unchanged. Historical twelve-label census and older 95% runner preserved as diagnostic-only. 594/600, cumulative 99%, 600+600 and all safety gates unchanged. Tests cover scope, wrong schema, DLC injection, deferred visual claims and ordering. No runtime changes or owner launch; A63 same-build nonredundant publication handoff and visual/stability criteria still need implementation. A60 risks remain open. No global rescan. CI pending.",
+    "validation": "CI731 4/5 successful at inspection, pending; CI730 5/5. New scope tests added; new CI pending; no game/SDK execution.",
     "actual_game_activation": false,
     "next_blockers": [
       "STATUS-01 compact summary received and analyzed; no rescan. Existing full JSON can be used later for exact digest analysis if needed.",
-      "STATUS-02 correct base-first A61/A62 scope and non-3D scene acceptance before launch.",
+      "STATUS-02 numeric scope corrected, pending CI; implement same-build A63 handoff and deferred visual/stability checks before launch.",
       "STATUS-03 A04/A15 residual raster and query risks; A60 not closed.",
       "STATUS-04 1,122 unclassified structural parity candidates, dither live bindings, zero mixed-motion proof and water camera equality; prioritize actual runtime-weighted refusals. A56 two partial archives; no guessed hierarchical FAT.",
       "STATUS-05 authorized private build and real base DLAA, then DLC and DLSS SR.",
@@ -613,9 +613,9 @@
     "legacy_snapshot_commit": "0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8",
     "legacy_register_checkpoint": "90511205cc711b5e4172d2e579e8f880006527ab",
     "runtime_code_checkpoint": "7af78e7651fd78b748e59e925db8c6f1ef980e66",
-    "latest_verified_ci": 729,
+    "latest_verified_ci": 730,
     "owner_corpus_received": true,
-    "next_action": "STATUS-02 correct base-first qualification scope before any game launch; use received compact summary and existing full local corpus for targeted analysis, no repeat scan.",
+    "next_action": "Implement nonredundant same-build A63 functional handoff and visual/stability checks; resolve remaining A60 and MRT5 evidence. No owner trial or rescan.",
     "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence.",
     "status_audit": "docs/repository-status-audit-2026-12-09.md",
     "owner_corpus_generated": true,
@@ -658,6 +658,20 @@
       "analyzer_source_match_verified": false,
       "activation_allowed": false,
       "full_local_corpus_received": false
+    },
+    "base_qualification": {
+      "schema": 3,
+      "numeric_scenes": 7,
+      "sessions": 14,
+      "coverage_verified": 0,
+      "jitter_verified": 0,
+      "deferred_visual_scenes": [
+        "base_cinematics",
+        "base_menus_map"
+      ],
+      "dlc_verified": false,
+      "scope_ci_pending": true,
+      "functional_handoff_ready": false
     }
   }
 }

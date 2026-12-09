@@ -971,9 +971,24 @@ def pre_dlaa_scene_gate(record,stage):
     return None
 
 
+# The historical census still recognizes all twelve scene labels.
+# The owner requires base DLAA before DLC, and UI-only Presents are not
+# selected main-depth scene coverage. Do not equate a visual check to a pass.
+BASE_NUMERIC_SCENES=("base_day","base_night_weather","base_interiors",
+                     "base_vehicles","base_water","base_combat","base_minigames")
+BASE_DEFERRED_VISUAL_SCENES=("base_cinematics","base_menus_map")
+PRE_DLAA_SCOPE="private base-only A61/A62 scene qualification"
+
+
 def qualification_plan():
-    from coverage_campaign_audit import SCENES
-    return [(stage,scene) for stage in ("coverage_only","jitter_only") for scene in SCENES]
+    return [(stage,scene) for stage in ("coverage_only","jitter_only") for scene in BASE_NUMERIC_SCENES]
+
+
+def qualification_scope_fields():
+    return {"schema":3,"scope":PRE_DLAA_SCOPE,
+            "numeric_scenes":list(BASE_NUMERIC_SCENES),
+            "deferred_visual_scenes":list(BASE_DEFERRED_VISUAL_SCENES),
+            "deferred_visual_verified":False,"dlc_verified":False}
 
 
 def read_local_qualification_json(path,limit):
@@ -1017,8 +1032,9 @@ def load_pre_dlaa_resume(path,build,source,identity,installation):
     if path.parent.resolve()!=build or not re.fullmatch(r"pre-dlaa-qualification-[0-9a-f]{32}\.json",path.name):
         raise ValueError("resume report must belong to this private build")
     saved=read_local_qualification_json(path,128*1024*1024)
-    if (type(saved.get("schema")) is not int or saved["schema"]!=2 or
-        saved.get("scope")!="private A61/A62 scene qualification" or
+    if (type(saved.get("schema")) is not int or
+        any(saved.get(k)!=v for k,v in qualification_scope_fields().items()) or
+        saved.get("deferred_visual_verified") is not False or saved.get("dlc_verified") is not False or
         saved.get("source_commit")!=source or saved.get("build_identity")!=identity or
         saved.get("installation_binding")!=installation or saved.get("completed") is not False or
         saved.get("stop_reason")!="owner_paused_after_validated_scene" or
@@ -1044,13 +1060,13 @@ def load_pre_dlaa_resume(path,build,source,identity,installation):
 
 
 def run_pre_dlaa_qualification(folder,build,project,*,resume=None):
-    """A61 then A62 only; do not evaluate or publish any NGX image."""
+    """Base-game A61 then A62 only; no DLC, NGX evaluation or publication."""
     if folder==build or folder in build.parents or build in folder.parents:
         raise ValueError("private build must be outside game folder")
     source=current_source_commit()
     output=build/("pre-dlaa-qualification-"+uuid.uuid4().hex+".json")
     installation=qualification_installation_binding(folder)
-    summary={"schema":2,"scope":"private A61/A62 scene qualification",
+    summary={**qualification_scope_fields(),
              "source_commit":source,"installation_binding":installation,
              "sessions":[],"completed":False,
              "stop_reason":"preflight_failed","game_verified":False,
@@ -1103,7 +1119,7 @@ def run_pre_dlaa_qualification(folder,build,project,*,resume=None):
                 summary["stop_reason"]="owner_paused_after_validated_scene"
                 return False
         summary["completed"]=True
-        summary["stop_reason"]="A61_A62_numeric_and_owner_observation_complete"
+        summary["stop_reason"]="base_A61_A62_numeric_and_owner_observation_complete"
         return True
     finally:
         exclusive_write(output,(json.dumps(summary,indent=2,allow_nan=False)+'\n').encode("utf-8"))
@@ -1124,9 +1140,9 @@ def main():
     modes.add_argument("--viewport-trial",action="store_true",help="experimental shared viewport DLAA")
     modes.add_argument("--campaign-and-dlc",action="store_true",help="two separate viewport trials, campaign and Valley of the Yetis")
     modes.add_argument("--pre-dlaa-qualification",action="store_true",
-                       help="A61/A62 only: 99% native coverage per scene, then bounded jitter-only; no NGX evaluation")
+                       help="Base-only A61/A62: seven active 3D scenes, 99% native coverage then bounded jitter-only; no DLC or NGX evaluation")
     modes.add_argument("--base-dlaa-qualification",action="store_true",
-                       help="staged base campaign only: native coverage, jitter-only, projection publication")
+                       help="historical experimental base sequence (95% coverage, not A61/A62 acceptance)")
     modes.add_argument("--projection-campaign-and-dlc",action="store_true",
                        help="native projection DLAA: main campaign first, DLC only after stable publication and rollback")
     args = parser.parse_args()

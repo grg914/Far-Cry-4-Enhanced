@@ -8,9 +8,9 @@ One command, after preparing the existing private build:
 python audit/private_ngx_trial.py run "<GAME_BIN>" --build "<PRIVATE_BUILD>" --confirm-experimental --pre-dlaa-qualification
 ```
 
-The program requests your own authorized project GUID and the existing per-launch safety confirmations. It runs the 12 labelled scenes in `coverage_campaign_audit.SCENES` in coverage-only mode first, then the same scenes in jitter-only mode, only after all coverage gates pass. Each scene is a separate process so owner labels are not inferred from game state. Stop immediately on anomalies. Missing DLC or a scene with no observable main-depth activity is not a pass.
+The program requests your own authorized project GUID and the existing per-launch safety confirmations. It runs seven active 3D base-campaign scenes (day, night/weather, interiors, vehicles, water, combat, active 3D minigames) in coverage-only mode first, then the same seven in jitter-only mode, only after all coverage gates pass. Fourteen separate processes, no DLC. Owner labels are not inferred from game state. Stop immediately on anomalies; a requested numeric scene with no observable main-depth activity is not a pass. Menus/map and cinematics are explicitly deferred visual/stability checks for A63, not numeric passes or waived acceptance. DLC qualification must follow actual stable base DLAA, in a distinct later campaign. The historical census retains all twelve labels.
 
-A61: at least 594/600 sealed selected Presents in a contiguous window AND at least 99% cumulative sampled selected coverage, observed nonzero CPU patch without modified submission. A62: existing 600+600 native/shifted completion marker and counters; nonzero preflight and submitted patch evidence in increasing interval/ordinal order; no NGX evaluation. Both require same build identity, clean exit, complete rollback, no matching crash event, no lost query proof or raster abort, no captured camera mismatch, and owner visual confirmation. A failed stage stops the sequence and produces a partial report. The older 95% experimental base runner is unchanged.
+A61: at least 594/600 sealed selected Presents in a contiguous window AND at least 99% cumulative sampled selected coverage, observed nonzero CPU patch without modified submission. A62: existing 600+600 native/shifted completion marker and counters; nonzero preflight and submitted patch evidence in increasing interval/ordinal order; no NGX evaluation. Both require same build identity, clean exit, complete rollback, no matching crash event, no lost query proof or raster abort, no captured camera mismatch, and owner visual confirmation. A failed stage stops the sequence and produces a partial report. The older 95% experimental base runner is unchanged and cannot establish A61/A62 acceptance. A63 still requires a dedicated nonredundant functional handoff; do not launch the historical grouped DLC runner as a substitute.
 
 Return only the generated private qualification JSON. Keep outside repository and game folder; never commit original game data. This does not prove GPU raster equivalence, motion semantics, all scene paths, or DLAA/DLSS readiness. A61 and A62 remain unverified until actual game sessions pass.
 
@@ -46,19 +46,19 @@ if ($LASTEXITCODE -ne 0) { throw "CMake failed." }
 
 Run only trusted project scripts from a clean checkout. The bypass and PATH changes apply only to the current PowerShell session. Repeat this preamble in new sessions, including before private builds. The user's exact CMake executable location is not yet confirmed.
 
-## Collect the updated corpus first
+## Corpus collection (historical — already completed)
 
-From the clean repository, on the game PC (Windows x64 MSVC/CMake/Python; no MinHook or NVIDIA SDK required for the corpus-only build):
+The owner scan and compact summary have already been received; do not repeat. Historical command for a future justified collection only (Windows x64 MSVC/CMake/Python; no MinHook or NVIDIA SDK required):
 
 ```powershell
 .\audit\run_shader_corpus.ps1 -GameRoot "<GAME_ROOT>" -MaxEntryMiB 256
 ```
 
-Optional `-Previous` and `-Blockers` accept the previous private JSON reports. Use 512 MiB only if the machine has enough available RAM; this is a per-resource budget, not a process memory bound. A nonzero exit can indicate an incomplete archive scan with valid partial reports. Return the compact summary first; do not commit game data. The wrapper has not been exercised on the owner PC. Boundary hashes and self-test are not binary-to-source attestation.
+Optional `-Previous` and `-Blockers` accept the previous private JSON reports. Use 512 MiB only if the machine has enough available RAM; this is a per-resource budget, not a process memory bound. A nonzero exit can indicate an incomplete archive scan with valid partial reports. Return the compact summary first; do not commit game data. The wrapper has been exercised on the owner PC; two incomplete archives remain. Boundary hashes and self-test are not binary-to-source attestation.
 
 ## Deliberate pauses and resumption (pass 44)
 
-After a successful numeric gate, complete rollback and your visual confirmation, answer `n` to the next-scene prompt to save a schema-2 paused report. Keep all original `trial-*/trial-report.json` files under that same private build. Resume only on the same unchanged source/build/game installation, PC, driver, DLC and graphics settings:
+After a successful numeric gate, complete rollback and your visual confirmation, answer `n` to the next-scene prompt to save a schema-3 base-only paused report. Keep all original `trial-*/trial-report.json` files under that same private build. Resume only on the same unchanged source/build/game installation, PC, driver, DLC and graphics settings:
 
 ```powershell
 python audit/private_ngx_trial.py run "<GAME_BIN>" --build "<PRIVATE_BUILD>" --confirm-experimental --pre-dlaa-qualification --resume "<PAUSED_REPORT_JSON>"
@@ -69,3 +69,5 @@ Resume rereads the original reports and recomputes the numeric gates for the ord
 Pass 45: runtime and host marker records require complete line framing. Any existing NGX evaluation or compose log is contradictory to qualification-only mode, including unreadable logs. Coverage-only rejects explicit modified-submission markers. These checks supplement numeric and owner-observation gates, never grant DLAA activation.
 
 Pass 46: the wrapper configures FC4_CORPUS_ONLY, builds only offline_shader_corpus.exe, and does not fetch or build MinHook. The private runtime compilation still requires the authorized SDK and pinned dependencies. Use the game root containing data_win32. Start with the updated corpus summary before launching any private trial.
+
+Pass 48: STATUS-02 numeric scope corrected. Schema 3 binds the exact seven-scene plan and explicit unverified deferred visual/DLC fields. Schema 2 global checkpoints are incompatible. No numerical threshold changed, no new runtime code, no game launch. A63 same-build functional handoff and separate visual/stability acceptance are still to implement before owner trial.
