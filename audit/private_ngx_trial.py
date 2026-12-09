@@ -859,6 +859,8 @@ def pre_dlaa_scene_gate(record,stage):
     markers=logs.get("trial.ngx-trial.log")
     if not isinstance(markers,list) or len(markers)>32:
         return "runtime_marker_identity_mismatch"
+    if any(isinstance(line,str) and line.startswith("fc4_ngx_trial_suspended_") for line in markers):
+        return "runtime_suspended"
     identities=[]
     for line in markers:
         if isinstance(line,str) and line.startswith(marker+" "):

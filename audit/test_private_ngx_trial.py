@@ -696,11 +696,18 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(lost.index('terminalDeviceFailure(hr)'), lost.index('samePresentDevice(chain,device.Get())'))
         self.assertLess(lost.index('samePresentDevice(chain,device.Get())'), lost.index('contextConflict.store(true)'))
         self.assertLess(lost.index('captureThread()&&!insideDraw&&!overlayInternal'), lost.index('liveDlaaRoute.invalidateLiveInterval()'))
-        resize = hooks.split('HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(', 1)[1].split('bool installPrivateResizeGuard(', 1)[0]
-        self.assertLess(resize.index('privateResizeGuard.suspend(chain)'), resize.index('origResizeBuffers('))
-        self.assertLess(resize.index('origResizeBuffers('), resize.index('suspendLostDevice(chain,hr)'))
+        resize = hooks.split('void suspendPrivateResize(', 1)[1].split('HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(', 1)[0]
+        self.assertIn('privateResizeGuard.suspend(chain)', resize)
         self.assertIn('liveDlaaRoute.invalidateLiveInterval()', resize)
         self.assertNotIn('liveDlaaRoute.boundary()', resize)
+        for name in ('ResizeBuffers','ResizeBuffers1'):
+            body=hooks.split('HRESULT STDMETHODCALLTYPE hookPrivate'+name+'(',1)[1].split('return hr;',1)[0]
+            self.assertLess(body.index('suspendPrivateResize(chain)'),body.index('orig'+name+'('))
+            self.assertLess(body.index('orig'+name+'('),body.index('suspendLostDevice(chain,hr)'))
+        install=hooks.split('bool installPrivateResizeGuard(',1)[1].split('HRESULT STDMETHODCALLTYPE hookPresent(',1)[0]
+        self.assertIn('query!=S_OK&&query!=E_NOINTERFACE',install)
+        self.assertIn('hookPrivateResizeBuffers1',install)
+        self.assertLess(install.index('privateResizeGuard.arm(chain)'),install.index('MH_EnableHook(targets[i])'))
         present = hooks.split('HRESULT STDMETHODCALLTYPE hookPresent(', 1)[1].split('bool installPresent(', 1)[0]
         self.assertLess(present.index('const auto hr=origPresent('), present.index('suspendLostDevice(chain,hr,alternate)'))
         self.assertLess(present.index('suspendLostDevice(chain,hr,alternate)'), present.index('livePublication.present('))

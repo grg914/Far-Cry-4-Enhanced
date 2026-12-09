@@ -30,6 +30,7 @@
 #include <cstring>
 #include <MinHook.h>
 #include <d3d11_1.h>
+#include <dxgi1_4.h>
 #include <bcrypt.h>
 #include <wrl/client.h>
 #include <array>
@@ -119,6 +120,8 @@ using Present = HRESULT (STDMETHODCALLTYPE*)(IDXGISwapChain*,UINT,UINT);
 Present origPresent{};
 using ResizeBuffers = HRESULT (STDMETHODCALLTYPE*)(IDXGISwapChain*,UINT,UINT,UINT,DXGI_FORMAT,UINT);
 ResizeBuffers origResizeBuffers{};
+using ResizeBuffers1 = HRESULT (STDMETHODCALLTYPE*)(IDXGISwapChain3*,UINT,UINT,UINT,DXGI_FORMAT,UINT,const UINT*,IUnknown* const*);
+ResizeBuffers1 origResizeBuffers1{};
 FC4PresentSink presentSink{};
 std::atomic<bool> presentWatching{false};bool presentAttempted{};
 // Serialize chain publication and hook installation; no per-frame locking.
@@ -143,7 +146,7 @@ bool captureThread() noexcept {
 IDXGISwapChain* captureChain() noexcept {
     return discoverRender.load()?selectedChain.load():publishedChain.load();
 }
-std::array<void*,baseHookCount+27+nativeGeometryHookCount> targets{}; unsigned installed{};
+std::array<void*,baseHookCount+28+nativeGeometryHookCount> targets{}; unsigned installed{};
 ComPtr<IDXGIFactory> watchedFactory;
 ComPtr<IDXGISwapChain> watchedChain;
 ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
@@ -2315,7 +2318,7 @@ void suspendLostDevice(IDXGISwapChain* chain,HRESULT hr,bool priorSameDevice=fal
         privateTrialEvaluated=false;geometryReady=false;composeClock.reset();
     }
 }
-HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags) noexcept {
+void suspendPrivateResize(IDXGISwapChain* chain) noexcept {
     if(active.load()&&privateResizeGuard.suspend(chain)){
         // Suspend BEFORE forwarding. Never stop NGX or wait for the GPU in
         // ResizeBuffers. On another thread no render-owned state is touched.
@@ -2329,24 +2332,51 @@ HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT co
         privateTrialTrace.event(L".ngx-trial.log",23,"fc4_ngx_trial_suspended_resize",S_FALSE);
         OutputDebugStringA("fc4_ngx_trial_suspended_resize");
     }
+ }
+HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags) noexcept {
+    suspendPrivateResize(chain);
     const auto hr=origResizeBuffers(chain,count,width,height,format,flags);
+    suspendLostDevice(chain,hr);
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers1(IDXGISwapChain3* chain,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags,
+    const UINT* nodeMasks,IUnknown* const* queues) noexcept {
+    suspendPrivateResize(chain);
+    const auto hr=origResizeBuffers1(chain,count,width,height,format,flags,nodeMasks,queues);
     suspendLostDevice(chain,hr);
     return hr;
 }
 bool installPrivateResizeGuard(IDXGISwapChain* chain) noexcept {
     std::lock_guard<std::mutex> lock(adoptionMutex);
     if(!chain||!captureThread()||chain!=selectedChain.load()||installed>=targets.size())return false;
+    ComPtr<IDXGISwapChain3> chain3;
+    const auto query=chain->QueryInterface(IID_PPV_ARGS(chain3.GetAddressOf()));
+    if(query!=S_OK&&query!=E_NOINTERFACE)return false;
+    if(query==S_OK&&!chain3)return false;
+    const unsigned count=chain3?2u:1u;
+    if(installed>targets.size()-count)return false;
     auto v=*reinterpret_cast<void***>(chain);
     auto target=v[13]; // IDXGISwapChain::ResizeBuffers
+    void* extended=chain3?(*reinterpret_cast<void***>(chain3.Get()))[39]:nullptr; // IDXGISwapChain3::ResizeBuffers1
+    if(!target||(chain3&&(!extended||extended==target)))return false;
+    const auto first=installed;
     if(MH_CreateHook(target,reinterpret_cast<void*>(&hookPrivateResizeBuffers),
         reinterpret_cast<void**>(&origResizeBuffers))!=MH_OK)return false;
     targets[installed++]=target;
-    if(!privateResizeGuard.arm(chain)||MH_EnableHook(target)!=MH_OK){
-        privateResizeGuard.reset();
-        if(MH_RemoveHook(target)==MH_OK)--installed;
-        return false;
+    if(extended){
+        if(MH_CreateHook(extended,reinterpret_cast<void*>(&hookPrivateResizeBuffers1),
+            reinterpret_cast<void**>(&origResizeBuffers1))!=MH_OK)return false;
+        targets[installed++]=extended;
     }
-    return true;
+    // Activation is one-shot. On a partial setup failure keep ownership
+    // of every created hook for normal quiescent cleanup; never activate.
+    if(!privateResizeGuard.arm(chain))return false;
+    for(unsigned i=first;i<installed;++i){
+        if(MH_EnableHook(targets[i])!=MH_OK){
+            privateResizeGuard.suspend(chain);return false;
+        }
+    }
+    return !privateResizeGuard.suspended();
 }
 HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT flags) noexcept {
     // Some DXGI wrappers forward into the same implementation. Count the
@@ -2789,7 +2819,7 @@ bool cleanup() noexcept {
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
-    publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();origResizeBuffers=nullptr;privateTrialComposed=privateTrialEvaluated=false;
+    publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();origResizeBuffers=nullptr;origResizeBuffers1=nullptr;privateTrialComposed=privateTrialEvaluated=false;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;computeIndex.reset();for(auto& e:computeEntries)e={};pixelIdentities.reset();for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }

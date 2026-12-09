@@ -81,20 +81,27 @@ public:
 // trial. The atomic latch is safe to set from an unexpected DXGI thread;
 // touching render-owned resources still requires the external owner contract.
 class NativePublicationResizeGuard {
-    std::atomic<IDXGISwapChain*> chain_{nullptr};
+    // Borrowed canonical identity: the selected chain is retained by the
+    // caller until quiescent cleanup. No backbuffer reference is retained.
+    std::atomic<IUnknown*> identity_{nullptr};
     std::atomic<bool> suspended_{false};
 public:
     bool arm(IDXGISwapChain* chain) noexcept {
-        if(!chain)return false;
-        IDXGISwapChain* empty=nullptr;
-        return chain_.compare_exchange_strong(empty,chain);
+        Microsoft::WRL::ComPtr<IUnknown> identity;
+        if(!chain||FAILED(chain->QueryInterface(IID_PPV_ARGS(identity.GetAddressOf())))||!identity)return false;
+        IUnknown* empty=nullptr;
+        return identity_.compare_exchange_strong(empty,identity.Get());
     }
     bool suspend(IDXGISwapChain* chain) noexcept {
-        return chain&&chain_.load()==chain&&!suspended_.exchange(true);
+        auto* selected=identity_.load();
+        if(!chain||!selected||suspended_.load())return false;
+        Microsoft::WRL::ComPtr<IUnknown> identity;
+        return SUCCEEDED(chain->QueryInterface(IID_PPV_ARGS(identity.GetAddressOf())))&&
+            identity.Get()==selected&&!suspended_.exchange(true);
     }
     bool suspended() const noexcept {return suspended_.load();}
     // Only during quiescent hook cleanup; never reset during a trial.
-    void reset() noexcept {chain_=nullptr;suspended_=false;}
+    void reset() noexcept {identity_=nullptr;suspended_=false;}
 };
 // Selected render-owner only. The prior successful native publication is a
 // necessary runtime corroboration of an explicitly pre-selected chain, NOT

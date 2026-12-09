@@ -1,6 +1,8 @@
 #include "native_hooks.hpp"
 #include "resolution.hpp"
 #include "startup_identity.hpp"
+#include "native_publication_gate.hpp"
+#include <dxgi1_4.h>
 #include <intrin.h>
 #include <cstring>
 #include <d3dcompiler.h>
@@ -45,6 +47,21 @@ int run(ID3D11Device* dev,ID3D11DeviceContext* ctx,IDXGIFactory* factory,HWND wi
     }
     if(FAILED(chain->ResizeBuffers(1,192,108,DXGI_FORMAT_UNKNOWN,0)))return 6;
     if(!FC4ReadSwapChain(&info)||info.width!=192||info.height!=108)return 7;
+    // Exercise canonical identity across the available DXGI interfaces;
+    // this tests the guard policy, not a private SDK activation.
+    NativePublicationResizeGuard guard;
+    if(guard.arm(nullptr)||guard.suspend(chain.Get())||!guard.arm(chain.Get())||
+       guard.arm(chain.Get())||guard.suspended())return 18;
+    ComPtr<IDXGISwapChain3> chain3;
+    const auto query=chain.As(&chain3);
+    if(query==S_OK){
+        if(!chain3||!guard.suspend(chain3.Get()))return 19;
+    }else if(query!=E_NOINTERFACE||!guard.suspend(chain.Get()))return 20;
+    if(!guard.suspended()||guard.suspend(chain.Get()))return 21;
+    guard.reset();
+    if(guard.suspended()||guard.suspend(chain.Get())||!guard.arm(chain.Get())||
+       !guard.suspend(chain.Get()))return 22;
+    guard.reset();
     // Optional HDR query can be unsupported on WARP/headless CI, never blocks descriptor retrieval.
     return 0;
 }
