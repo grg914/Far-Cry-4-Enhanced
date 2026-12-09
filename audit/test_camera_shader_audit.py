@@ -193,6 +193,26 @@ class CameraAuditTests(unittest.TestCase):
                 rows=list(archive_resources(fat,on_entry_error=reasons.append))
                 self.assertEqual([data for _,data in rows],[b"abcd",b"wxyz"])
                 self.assertEqual(reasons,["unsupported FAT entry compression"])
+    def test_index_diagnostic_does_not_guess_subarchive_layout(self):
+        import tempfile
+        from pathlib import Path
+        from camera_shader_audit import archive_index_diagnostic, archive_resources
+        with tempfile.TemporaryDirectory() as d:
+            fat=Path(d)/"fixture.fat"
+            fat.with_suffix(".dat").write_bytes(b"abcd")
+            fat.write_bytes(struct.pack("<6I",0x46415432,9,769,0,1,1)+bytes(28))
+            result=archive_index_diagnostic(fat)
+            self.assertFalse(result["flat_v9_supported"])
+            self.assertEqual(result["subarchives"],1)
+            with self.assertRaises(ValueError):list(archive_resources(fat))
+            fat.write_bytes(struct.pack("<6I",0x46415432,9,769,0,0,1)+
+                struct.pack("<5I",1,2,0,0,129*1024**2)+bytes(8))
+            result=archive_index_diagnostic(fat)
+            self.assertTrue(result["flat_v9_supported"])
+            self.assertEqual(result["large_entries"],1)
+            self.assertFalse(result["large_entry_examples"][0]["inside_dat"])
+            with self.assertRaises(ValueError):list(archive_resources(fat,max_entry=512*1024**2))
+
     def test_portable_lzo(self):
         # 4 literals followed by length-3 overlapping M2 backreference.
         raw=bytes([21])+b"abcd"+bytes([64,0,17,0,0])

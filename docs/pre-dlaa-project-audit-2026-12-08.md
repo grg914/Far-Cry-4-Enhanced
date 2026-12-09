@@ -414,3 +414,8 @@ Baseline `6b53146784046480f7e86456f981835aa772a202`; A53 CI706 5/5, manual-only 
 ## Pass 29 — runtime-weighted refusal prioritization (A55)
 
 Baseline `36b5be99dfdf2f0e7cd1b3211b8bf6617d51cc24`; CI708 5/5. Existing native-only census records stage 5 ordinary observations, stage 7 opaque-count draws, and stage 6 additional successful preflight observations. Do not sum these as unique draws or divide refusal events by census observations: coverage selection and final GS/DS versus upstream VS identities can differ. Add per-scene exact-pair refusal ranking across stages, corpus classifications, selected-depth ordinary/opaque/preflight observations separately, cumulative share including dropped refusal events in denominator, and per-scene missing/overflow/stale snapshot diagnostics. No inferred frame impact, acceptance rate, or activation. Synthetic tests demonstrate double-count avoidance, missing traces, overflow and absent digest handling. No fresh owner game session or corpus replay; CI pending.
+
+
+## Pass 30 — A56 archive recovery evidence
+
+Baseline `714e82a5ed5b615b6408a4b84cf98ac3e9471637`. Owner summary 20261208-140706: 96/98 complete, patch_chn 1820 resources and seven size exclusions, fcc_main unsupported. No original FAT/DAT headers available here. Add bounded index diagnostics (header fields, size/zero footer, large entry sizes and bounds), opt-in 256/512 MiB corpus-only decoding, exact classic LZO end marker. Unsupported archive variants remain refused; no guessed stride or DLC verification. Tests exercise unsupported subarchives and large entry metadata. Owner must rescan original installation to establish recovery; memory budget is per resource, not total process RAM.

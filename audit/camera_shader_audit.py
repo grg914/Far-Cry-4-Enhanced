@@ -20,6 +20,7 @@ EXACT |= {"_"+x for x in EXACT}
 # Additional names are leads only, not a claim about the engine.
 MATRIX_NAME = re.compile(r"projection|viewmatrix|worldtoview|viewtoworld|cameramatrix|clipto", re.I)
 MAX_ENTRY = 128*1024*1024
+MAX_CORPUS_ENTRY = 512*1024*1024
 MAX_ROWS = 100000
 
 def unpack(fmt, data, offset):
@@ -93,13 +94,13 @@ def inspect_resource(data, key):
         for item in reflection(rdefs[0],sh["bindings"]):
             yield {"resource":key,"sha256":sh["sha256"],"stage":sh["stage"],**item}
 
-def portable_lzo1x(raw, size):
+def portable_lzo1x(raw, size, *, limit=MAX_ENTRY):
     """Bounded classic LZO1X block decoder for original FAT v9 resources.
     No native DLL required. Reject truncated, overlong and unsupported streams.
     Port of the in-memory algorithm used on the actual private UI handoffs;
     no LZO versioned zero-run extension is claimed.
     """
-    if not raw or not 0 < size <= MAX_ENTRY:
+    if type(limit) is not int or not 0<limit<=MAX_CORPUS_ENTRY or not raw or len(raw)>limit or not 0 < size <= limit:
         raise ValueError("invalid LZO bounds")
     out=bytearray()
     i=0
@@ -153,14 +154,16 @@ def portable_lzo1x(raw, size):
             q=p-((t&8)<<11);n=((t&7) or extend(7))+2
             v=get()|(get()<<8);q-=v>>2;next_n=v&3
             if q==p:
-                if n!=3 or i!=len(raw) or p!=size:
+                if t!=17 or v!=0 or n!=3 or i!=len(raw) or p!=size:
                     raise ValueError("invalid LZO end marker or output size")
                 return bytes(out)
             q-=16384
         match(q,n);literal(next_n);state=next_n
     raise ValueError("missing LZO end marker")
 
-def archive_resources(fat, selected=None, on_entry_error=None):
+def archive_resources(fat, selected=None, on_entry_error=None, *, max_entry=MAX_ENTRY):
+    if type(max_entry) is not int or not MAX_ENTRY<=max_entry<=MAX_CORPUS_ENTRY or (max_entry!=MAX_ENTRY and on_entry_error is None):
+        raise ValueError("invalid corpus entry limit")
     # Only the corpus census opts into recovery. Exact identity and
     # disassembly callers retain their strict whole-archive contract.
     def reject_entry(reason):
@@ -192,7 +195,7 @@ def archive_resources(fat, selected=None, on_entry_error=None):
                 reject_entry("FAT entry outside DAT");continue
             if x&3 not in (0,1):
                 reject_entry("unsupported FAT entry compression");continue
-            if not 0<length<=MAX_ENTRY or x>>2>MAX_ENTRY or (x&3 and not x>>2):
+            if not 0<length<=max_entry or x>>2>max_entry or (x&3 and not x>>2):
                 reject_entry("oversized FAT entry; incomplete inventory");continue
             if selected is not None and key not in selected:continue
             f.seek(off);data=f.read(length)
@@ -200,13 +203,50 @@ def archive_resources(fat, selected=None, on_entry_error=None):
                 reject_entry("truncated DAT");continue
             if x&3:
                 try:
-                    data=decode(data,x>>2)
+                    data=(portable_lzo1x(data,x>>2,limit=max_entry)
+                          if max(length,x>>2)>MAX_ENTRY else decode(data,x>>2))
                 except ValueError:
                     if on_entry_error is None:raise
                     reject_entry("resource decompression failed");continue
                 if len(data)!=x>>2:
                     reject_entry("LZO decoded length mismatch");continue
             yield key,data
+
+def archive_index_diagnostic(fat):
+    """Metadata only: never guess entry stride for an unsupported index."""
+    if fat.is_symlink() or not fat.is_file() or fat.with_suffix(".dat").is_symlink():
+        raise ValueError("unsupported archive path")
+    size=fat.stat().st_size
+    dat=fat.with_suffix(".dat")
+    result={"fat_bytes":size,"dat_bytes":dat.stat().st_size,"flat_v9_supported":False}
+    if not 24<=size<=64*1024*1024:
+        return result
+    with fat.open("rb") as stream:
+        header=stream.read(24)
+        sig,ver,platform,subentries,subs,n=unpack("<6I",header,0)
+        result.update(signature=f"{sig:08x}",version=ver,platform=platform,
+                      subentries=subentries,subarchives=subs,declared_entries=n,
+                      flat_expected_bytes=32+20*n)
+        stream.seek(-8,2)
+        footer_zero=stream.read(8)==bytes(8)
+        result["zero_footer"]=footer_zero
+        if (sig,ver,subentries,subs)!=(0x46415432,9,0,0) or size!=32+20*n or not footer_zero:
+            return result
+        result["flat_v9_supported"]=True
+        stream.seek(24)
+        large=[];total=0
+        for _ in range(n):
+            a,h,x,o,z=unpack("<5I",stream.read(20),0)
+            stored=z&0x3fffffff;decoded=x>>2 if x&3 else stored
+            if max(stored,decoded)>MAX_ENTRY:
+                total+=1
+                if len(large)<64:
+                    large.append({"resource":f"{a:08x}{h:08x}","stored_bytes":stored,
+                                  "decoded_bytes":decoded,"compression":x&3,
+                                  "inside_dat":((o<<2)|(z>>30))+stored<=result["dat_bytes"]})
+        result.update(large_entries=total,large_entry_examples=large)
+    return result
+
 
 def inventory(resources):
     result=[];scanned=0;seen=set()

@@ -12,7 +12,7 @@ import struct
 import subprocess
 import sys
 
-from camera_shader_audit import archive_resources, inspector, MAX_ENTRY
+from camera_shader_audit import archive_resources, archive_index_diagnostic, inspector, MAX_ENTRY, MAX_CORPUS_ENTRY
 
 MAX_SHADERS = 200000
 MAX_LINE = 8 * 1024 * 1024
@@ -80,7 +80,7 @@ class Analyzer:
             self.process.stdout.close()
 
 
-def scan(root,analyzer,paths=None,progress=None):
+def scan(root,analyzer,paths=None,progress=None,*,max_entry=MAX_ENTRY):
     entries,archives,errors={},[],[]
     for fat in discover(root) if paths is None else paths:
         relative=fat.relative_to(root).as_posix()
@@ -92,7 +92,8 @@ def scan(root,analyzer,paths=None,progress=None):
         try:
             if fat.is_symlink() or not fat.is_file() or fat.with_suffix(".dat").is_symlink():
                 raise ValueError("unsupported archive path")
-            for _,data in archive_resources(fat,on_entry_error=lambda reason:skipped.update([reason])):
+            options={"max_entry":max_entry} if max_entry!=MAX_ENTRY else {}
+            for _,data in archive_resources(fat,on_entry_error=lambda reason:skipped.update([reason]),**options):
                 count+=1
                 for row,raw in shaders(data):
                     sha=row["sha256"];hits+=1
@@ -125,9 +126,15 @@ def scan(root,analyzer,paths=None,progress=None):
         for sha in identities:
             if sha in entries:
                 entries[sha]["archives"].append(relative)
-        archives.append({"archive":relative,"status":status,"resources_scanned":count,"shader_occurrences":hits,
-                         "unique_shaders":len(identities),"skipped_entries":sum(skipped.values()),
-                         "entry_error_reasons":dict(sorted(skipped.items()))})
+        item={"archive":relative,"status":status,"resources_scanned":count,"shader_occurrences":hits,
+              "unique_shaders":len(identities),"skipped_entries":sum(skipped.values()),
+              "entry_error_reasons":dict(sorted(skipped.items()))}
+        if status=="incomplete":
+            try:
+                item["index_diagnostic"]=archive_index_diagnostic(fat)
+            except (OSError,ValueError,struct.error):
+                item["index_diagnostic"]={"available":False}
+        archives.append(item)
     rows=sorted(entries.values(),key=lambda x:x["sha256"])
     classes=Counter(x["classification"]["class"] for x in rows)
     unknown=sum(classes[k] for k in UNPROVEN)
@@ -136,6 +143,7 @@ def scan(root,analyzer,paths=None,progress=None):
     return {"schema":1,"scope":"private_installed_archive_shader_metadata",
             "archives":archives,"errors":errors,"complete_supported_archive_scan":paths is None and bool(archives) and not errors,
             "archive_scope":"all_installed_fat" if paths is None else "selected_archives_only",
+            "entry_limit_bytes":max_entry,
             "selected_archives_scan_complete":bool(archives) and not errors,
             "installed_dlc_presence_verified":False,"engine_archive_precedence_verified":False,
             "unique_shaders":len(rows),"classes":dict(sorted(classes.items())),
@@ -271,6 +279,8 @@ def main():
     p.add_argument("--analyzer",type=Path,required=True)
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--previous",type=Path)
+    p.add_argument("--max-entry-mib",type=int,choices=(128,256,512),default=128,
+                   help="opt-in bounded memory budget for large resources; use on a sufficiently provisioned PC")
     p.add_argument("--archive",action="append",help="relative FAT path; explicitly incomplete installation scope")
     p.add_argument("--summary",type=Path,help="write a separate compact metadata report for review")
     p.add_argument("--blockers",type=Path,help="optional earlier exact-disassembly report; use requested digests only")
@@ -306,7 +316,8 @@ def main():
             if len(paths)>MAX_ARCHIVES:
                 raise ValueError("archive inventory limits")
         worker=Analyzer(args.analyzer)
-        report=scan(root,worker,paths=paths,progress=lambda archive:print("Scanning:",archive,flush=True))
+        report=scan(root,worker,paths=paths,progress=lambda archive:print("Scanning:",archive,flush=True),
+                    max_entry=args.max_entry_mib*1024*1024)
         worker.close();worker=None
         report["source_commit"]=commit
         report["analyzer_sha256"]=hashlib.sha256(args.analyzer.read_bytes()).hexdigest()
