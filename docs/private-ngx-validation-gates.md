@@ -19,6 +19,8 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
 
 | CI766 (Pass76) | Exact audit log: stale source assertion for material raster argument list, 374 tests, one failure | Update both signature assertions and enforce one-call material depth authority ordering; preserve WARP raster tests; rerun full CI |
 
+| CI772 (Pass79) | Compact ETAT removed required prompt-end delimiter; 379 audit tests OK, settings consistency failed | Restore exact prompt-end marker, validate the exact prompt in all three sources before any further compaction; retain historical pinned file and CI gate |
+
 ## Review before each change
 
 1. Read current AGENTS.md, ETAT_AVANCEMENT.txt, docs/project-state.json and affected source, including call sites and ownership transfer. Review exact pinned API headers and upstream documentation, not memory alone.
