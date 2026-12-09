@@ -11,7 +11,30 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (-not $ConfirmPrivateLicense) { throw 'Review the NVIDIA/DLSS license and confirm authorized private use with -ConfirmPrivateLicense.' }
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Native Windows x64 PowerShell required.' }
-Get-Command git,cmake,python -ErrorAction Stop | Out-Null
+Get-Command git,python -ErrorAction Stop | Out-Null
+$cmakeExe = $null
+$cmakeCommand = Get-Command cmake -ErrorAction SilentlyContinue
+if ($cmakeCommand -and $cmakeCommand.CommandType -eq 'Application') { $cmakeExe = $cmakeCommand.Source }
+if (-not $cmakeExe) {
+    $programFilesX86 = ${env:ProgramFiles(x86)}
+    if ($programFilesX86) {
+        $vswhere = Join-Path $programFilesX86 'Microsoft Visual Studio\\Installer\\vswhere.exe'
+        if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
+            $vsInstall = & $vswhere -latest -products '*' -property installationPath
+            if ($LASTEXITCODE -eq 0 -and $vsInstall) {
+                $candidate = Join-Path ($vsInstall | Select-Object -First 1) 'Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe'
+                if (Test-Path -LiteralPath $candidate -PathType Leaf) { $cmakeExe = $candidate }
+            }
+        }
+    }
+}
+if (-not $cmakeExe -and $env:ProgramFiles) {
+    $fallbackCMake = Join-Path $env:ProgramFiles 'CMake\\bin\\cmake.exe'
+    if (Test-Path -LiteralPath $fallbackCMake -PathType Leaf) { $cmakeExe = $fallbackCMake }
+}
+if (-not $cmakeExe) { throw 'CMake not found on PATH or in Visual Studio. Install the CMake component or provide it on PATH.' }
+$env:PATH = "$(Split-Path -Parent $cmakeExe);$env:PATH"
+Invoke-Checked $cmakeExe @('--version') | Out-Host
 function Invoke-Checked {
     param([string]$Exe, [string[]]$ArgList)
     & $Exe @ArgList
@@ -95,12 +118,12 @@ if ($StreamlineRoot) {
 $build = Join-Path $work ('build-' + $commit.Substring(0,12) + '-' + [Guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $build) { throw 'Build directory already exists.' }
 $diagnosticOption = if ($EnablePermissiveDiagnostic) { 'ON' } else { 'OFF' }
-Invoke-Checked cmake @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
+Invoke-Checked $cmakeExe @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
     "-DFC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC=$diagnosticOption",
     '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON','-DFC4_NGX_FRAME_BACKEND=ON','-DFC4_NGX_PRIVATE_PROXY=ON',
     "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
     "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
-Invoke-Checked cmake @('--build',$build,'--config','Release','--target','FC4PrivateNgxProxy','--parallel','4')
+Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4PrivateNgxProxy','--parallel','4')
 if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
 $payload = Ordinary-Directory (Join-Path $build 'proxy\Release')
 $files = @()

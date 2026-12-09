@@ -642,10 +642,11 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
     if input("Game and launcher closed, AA Off already set, authorized SDK use, proceed? [y/N] ").strip().lower() != "y":
         return
     require_closed()
-    if expected_identity is not None:
-        _,_,confirmed=trial_build_identity(build,current_source_commit())
-        if confirmed!=expected_identity:
-            raise ValueError("private qualification build changed before installation")
+    # Revalidate both the current source and the exact private build receipt
+    # after user confirmation, including the diagnostic build-mode bit.
+    _,_,confirmed=trial_build_identity(build,current_source_commit(),permissive_diagnostic=permissive_diagnostic)
+    if confirmed!=build_identity or (expected_identity is not None and confirmed!=expected_identity):
+        raise ValueError("private build/source identity changed before installation")
     hashes = install(folder,payload,expected_hashes=hashes)
     print("Private trial installed. Recovery: rerun with uninstall and the same game folder.",flush=True)
     process_exit_code = None

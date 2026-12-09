@@ -30,6 +30,14 @@ class PrivateTrialTest(unittest.TestCase):
         receipt.write_text(json.dumps(r),encoding='utf-8-sig')
         expected = load_build_receipt(self.payload,self.payload,head)
         self.assertEqual(set(expected),set(NAMES))
+        with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head,permissive_diagnostic=True)
+        r['permissive_diagnostic']=True
+        receipt.write_text(json.dumps(r),encoding='utf-8-sig')
+        diagnostic=load_build_receipt(self.payload,self.payload,head,permissive_diagnostic=True)
+        self.assertEqual(set(diagnostic),set(NAMES))
+        with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head,permissive_diagnostic=False)
+        r['permissive_diagnostic']=False
+        receipt.write_text(json.dumps(r),encoding='utf-8-sig')
         with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,'b'*40)
         (self.payload/NAMES[0]).write_bytes(b'changed')
         with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head)
@@ -392,7 +400,13 @@ class PrivateTrialTest(unittest.TestCase):
         from private_ngx_trial import trial_env, sustained_coverage_preflight, sustained_jitter_only
         name='FC4_ENHANCED_NGX_PERMISSIVE_DIAGNOSTIC'
         self.assertNotIn(name,trial_env('r','d','g','t'))
-        self.assertEqual(trial_env('r','d','g','t',permissive_diagnostic=True)[name],'1')
+        env=trial_env('r','d','g','t',permissive_diagnostic=True)
+        self.assertEqual(env[name],'1')
+        self.assertEqual(env['FC4_ENHANCED_NGX_ARCHIVED_TRIAL'],'1')
+        self.assertEqual(env['FC4_ENHANCED_NGX_AUTO_ATTACH'],'1')
+        self.assertEqual(env['FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL'],'1')
+        source=(Path(__file__).resolve().parents[1]/'audit/private_ngx_trial.py').read_text(encoding='utf-8')
+        self.assertIn('trial_build_identity(build,current_source_commit(),permissive_diagnostic=permissive_diagnostic)',source)
         for mode in ('evaluation_only','viewport_trial','coverage_only','jitter_only'):
             with self.assertRaises(ValueError):trial_env('r','d','g','t',permissive_diagnostic=True,**{mode:True})
         record={'mode':'permissive_diagnostic','logs':{}}
@@ -1355,6 +1369,9 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('/analyze /we6011 /we6001',public)
         self.assertIn('/analyze /we6011 /we6001',private)
         self.assertIn('TARGET_DIRECTORY FC4D3D11Proxy PROPERTIES COMPILE_OPTIONS',private)
+        self.assertIn('Get-Command cmake -ErrorAction SilentlyContinue',build)
+        self.assertIn('Microsoft Visual Studio\\\\Installer\\\\vswhere.exe',build)
+        self.assertIn('Invoke-Checked $cmakeExe @(\'--version\')',build)
         self.assertLess(build.index("'test_private_ngx_trial.py'"),build.index('$receipt = [ordered]'))
 
     def test_unique_game_guard_cmake_registration(self):
