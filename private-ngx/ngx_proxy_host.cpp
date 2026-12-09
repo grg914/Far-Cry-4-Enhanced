@@ -52,6 +52,18 @@ struct Host {
     DWORD owner{};
     UINT frameBase{},width{},height{},outputWidth{},outputHeight{};
     bool nativeResolution{true};
+    bool qualificationOnly{},qualificationAttached{};
+    // No copy, evaluation or publication is possible through these sinks.
+    static HRESULT WINAPI qualificationCapture(void*,ID3D11DeviceContext*,UINT64,ID3D11UnorderedAccessView*,ID3D11ShaderResourceView*) noexcept {
+        hostTrace.event(L".ngx-host.log",16,"qualification_unexpected_capture",E_UNEXPECTED);return E_UNEXPECTED;
+    }
+    static HRESULT WINAPI qualificationCompose(void*,ID3D11DeviceContext*,UINT64,ID3D11ShaderResourceView*,ID3D11RenderTargetView*,ID3D11RenderTargetView*) noexcept {
+        hostTrace.event(L".ngx-host.log",17,"qualification_unexpected_compose",E_UNEXPECTED);return E_UNEXPECTED;
+    }
+    static HRESULT WINAPI qualificationWords(void*,UINT64,const float*) noexcept {
+        hostTrace.event(L".ngx-host.log",18,"qualification_unexpected_words",E_UNEXPECTED);return E_UNEXPECTED;
+    }
+    static void WINAPI qualificationCancel(void*) noexcept {}
     UINT64 motionInterval{},trialSealedInterval{};
     UINT trialAssumptions{};
     bool unjitteredEvaluationOnly{},viewportTrial{},viewportPhaseKnown{},viewportPreflight{};
@@ -386,6 +398,11 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
        fc4native::checkGameBuild()!=fc4native::BuildCheck::verified)return E_INVALIDARG;
     const bool trial=cfg->archivedTrialAssumptions!=0;
     const bool sr=cfg->renderWidth||cfg->renderHeight;
+    const bool coverageOnly=flag(L"FC4_ENHANCED_NGX_COVERAGE_ONLY");
+    const bool jitterOnly=flag(L"FC4_ENHANCED_NGX_JITTER_ONLY");
+    const bool qualificationOnly=coverageOnly||jitterOnly;
+    if((coverageOnly&&jitterOnly)||(qualificationOnly&&(!trial||sr||cfg->viewportTrial||cfg->unjitteredEvaluationOnly||
+        !flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL"))))return E_INVALIDARG;
     if(sr&&(!cfg->renderWidth||!cfg->renderHeight||trial||cfg->viewportTrial||cfg->unjitteredEvaluationOnly||
        !cfg->evidence||!cfg->admit||!cfg->begin||!cfg->seal))return E_INVALIDARG;
     if((cfg->unjitteredEvaluationOnly!=FALSE&&cfg->unjitteredEvaluationOnly!=TRUE)||
@@ -413,6 +430,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
             next->width=sr?cfg->renderWidth:extent.width;next->height=sr?cfg->renderHeight:extent.height;
             next->outputWidth=extent.width;next->outputHeight=extent.height;next->nativeResolution=!sr;
             next->trialAssumptions=cfg->archivedTrialAssumptions;
+            next->qualificationOnly=qualificationOnly;
             next->unjitteredEvaluationOnly=cfg->unjitteredEvaluationOnly==TRUE;
             next->viewportTrial=cfg->viewportTrial==TRUE;
             next->user=cfg->user;next->admit=cfg->admit;next->begin=cfg->begin;next->seal=cfg->seal;next->evidence=cfg->evidence;
@@ -426,6 +444,19 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         } // next cannot be referenced after transferring ownership.
         note(26,"host_ownership_transferred");
         if(trial)OutputDebugStringA("FC4 NGX PRIVATE TRIAL: unverified archived-route semantic hypotheses enabled; not release evidence");
+        if(host->qualificationOnly){
+            // Preserve native geometry/discovery; no SDK start or private
+            // reconstruction textures when evaluation is forbidden.
+            const FC4NativeDlaaCallbacks callbacks{host,Host::qualificationCapture,
+                Host::qualificationCompose,Host::qualificationCancel,nullptr};
+            hr=FC4SetNativeDlaaCombinedRoute(chain.Get(),&callbacks,Host::qualificationWords,
+                Host::qualificationWords,&host->geometry);
+            if(hr==S_OK){
+                host->qualificationAttached=true;
+                note(27,"host_qualification_no_sdk");
+            }
+            return hr;
+        }
         NgxNativeOptions opts{};opts.width=extent.width;opts.height=extent.height;opts.depthInverted=true;
         opts.privateTrialStatus=trial; // validated value; temporary owner is out of scope.
         opts.motionJittered=false;opts.motionDilated=false;opts.mode=sr?QualityMode::quality:QualityMode::dlaa;
@@ -444,8 +475,16 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
 extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxDetach(BOOL quiet) noexcept {
     if(!host)return S_FALSE;
     if(!quiet||host->owner!=GetCurrentThreadId())return E_INVALIDARG;
-    auto hr=host->session.detach(true);if(hr!=S_OK&&hr!=S_FALSE)return hr;
-    hr=host->ngx.stop(true);if(hr!=S_OK&&hr!=S_FALSE)return hr;
+    if(host->qualificationOnly){
+        if(host->qualificationAttached){
+            const auto hr=FC4SetNativeDlaaCombinedRoute(nullptr,nullptr,nullptr,nullptr,nullptr);
+            if(hr!=S_OK&&hr!=S_FALSE)return hr;
+            host->qualificationAttached=false;
+        }
+    }else{
+        auto hr=host->session.detach(true);if(hr!=S_OK&&hr!=S_FALSE)return hr;
+        hr=host->ngx.stop(true);if(hr!=S_OK&&hr!=S_FALSE)return hr;
+    }
     delete host;host=nullptr;hostRetained.store(false);return S_OK;
 }
 bool FC4PrivateNgxHostRetained() noexcept {return hostRetained.load();}

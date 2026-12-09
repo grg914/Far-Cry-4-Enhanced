@@ -846,7 +846,7 @@ def pre_dlaa_scene_gate(record,stage):
     if blockers.get("status")!="sampled" or blockers.get("query_loss_mask") or blockers.get("raster_abort"):
         return "query_or_raster_evidence_failed"
     logs=record["logs"]
-    evidence_names={"trial.ngx-progress.log","trial.ngx-trial.log","trial.ngx-camera-pair.log","trial.ngx-patch-audit.log"}
+    evidence_names={"trial.ngx-progress.log","trial.ngx-trial.log","trial.ngx-camera-pair.log","trial.ngx-patch-audit.log","trial.ngx-host.log"}
     invalid=record.get("invalid_logs",[])
     if not isinstance(invalid,list) or any(not isinstance(x,str) or x in evidence_names for x in invalid):
         return "invalid_evidence_log"
@@ -870,6 +870,14 @@ def pre_dlaa_scene_gate(record,stage):
             identities.append(tuple(map(int,m.groups())))
     if identities!=[(patch["process_id"],patch["thread_id"])]:
         return "runtime_marker_identity_mismatch"
+    host_lines=logs.get("trial.ngx-host.log")
+    if not isinstance(host_lines,list) or len(host_lines)>32 or any(not isinstance(x,str) for x in host_lines):
+        return "qualification_no_sdk_evidence_missing"
+    expected=f'host_qualification_no_sdk pid={patch["process_id"]} tid={patch["thread_id"]} value=0x00000000'
+    if [x for x in host_lines if x.startswith("host_qualification_no_sdk ")]!=[expected]:
+        return "qualification_no_sdk_evidence_missing"
+    if any(x.startswith(("qualification_unexpected_","host_ngx_start_")) for x in host_lines):
+        return "qualification_unexpected_sdk_path"
     samples={row["mode"]:row for row in patch["samples"]}
     if "preflight" not in samples or not samples["preflight"]["nonzero_patch"]:
         return "nonzero_preflight_patch_missing"

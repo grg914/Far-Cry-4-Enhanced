@@ -451,12 +451,26 @@ class PrivateTrialTest(unittest.TestCase):
                 "cleanup":{"removed":list(NAMES),"retained":[]},
                 "application_crash_check":{"status":"no_matching_event","matching_events":0},
                 "logs":{"trial.ngx-trial.log":["native_projection_coverage_only pid=1 tid=2 value=0x00000000"],
+                        "trial.ngx-host.log":["host_qualification_no_sdk pid=1 tid=2 value=0x00000000"],
                         "trial.ngx-patch-audit.log":[pre]}}
         def coverage(sealed):
             return [f"sample={i} present={60*(i+1)} coverage_scene_present={60*i} coverage_sealed_present={min(60*i,sealed)} "+
                     " ".join(k+"=0" for k in NO_MUTATION)+" copy_joined=0 query_loss=0 query_blocked_samples=0 raster_abort=0" for i in range(11)]
         record["logs"]["trial.ngx-progress.log"]=coverage(594)
         self.assertIsNone(pre_dlaa_scene_gate(record,"coverage_only"))
+        host=record["logs"]["trial.ngx-host.log"]
+        record["logs"]["trial.ngx-host.log"]=[]
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"qualification_no_sdk_evidence_missing")
+        record["logs"]["trial.ngx-host.log"]=[host[0].replace("pid=1","pid=2")]
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"qualification_no_sdk_evidence_missing")
+        record["logs"]["trial.ngx-host.log"]=host+["qualification_unexpected_capture pid=1 tid=2 value=0x8000ffff"]
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"qualification_unexpected_sdk_path")
+        record["logs"]["trial.ngx-host.log"]=host+["host_ngx_start_enter pid=1 tid=2 value=0x00000000"]
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"qualification_unexpected_sdk_path")
+        record["logs"]["trial.ngx-host.log"]=host
+        record["logs"]["trial.ngx-trial.log"].append("fc4_ngx_trial_suspended_resize pid=1 tid=2 value=0x00000001")
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"runtime_suspended")
+        record["logs"]["trial.ngx-trial.log"].pop()
         record["logs"]["trial.ngx-patch-audit.log"]=[pre.replace("pid=1","pid=3")]
         self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"runtime_marker_identity_mismatch")
         record["logs"]["trial.ngx-patch-audit.log"]=[pre]
@@ -479,6 +493,24 @@ class PrivateTrialTest(unittest.TestCase):
         record["logs"]["trial.ngx-patch-audit.log"]=[pre,sub]
         record["logs"]["trial.ngx-progress.log"][0]=record["logs"]["trial.ngx-progress.log"][0].replace("query_loss=0","query_loss=1")
         self.assertEqual(pre_dlaa_scene_gate(record,"jitter_only"),"query_or_raster_evidence_failed")
+
+    def test_qualification_host_skips_sdk_and_texture_attachment(self):
+        source=(Path(__file__).resolve().parents[1]/"private-ngx/ngx_proxy_host.cpp").read_text(encoding="utf-8")
+        attach=source.split('HRESULT WINAPI FC4PrivateNgxAttach(',1)[1].split('HRESULT WINAPI FC4PrivateNgxDetach(',1)[0]
+        branch=attach.split("if(host->qualificationOnly){",1)[1].split("NgxNativeOptions opts{}",1)[0]
+        self.assertIn("FC4SetNativeDlaaCombinedRoute(",branch)
+        self.assertIn("Host::qualificationCapture",branch)
+        self.assertIn("Host::qualificationCompose",branch)
+        self.assertIn("return hr;",branch)
+        self.assertNotIn("ngx.start(",branch)
+        self.assertNotIn("session.attachCombined(",branch)
+        self.assertIn("qualificationOnly&&(!trial||sr||cfg->viewportTrial||cfg->unjitteredEvaluationOnly",attach)
+        for name in ("qualificationCapture","qualificationCompose","qualificationWords"):
+            body=source.split("HRESULT WINAPI "+name+"(",1)[1].split("}",1)[0]
+            self.assertIn("return E_UNEXPECTED;",body)
+        detach=source.split("HRESULT WINAPI FC4PrivateNgxDetach(",1)[1].split("bool FC4PrivateNgxHostRetained(",1)[0]
+        self.assertLess(detach.index("FC4SetNativeDlaaCombinedRoute(nullptr"),detach.index("delete host"))
+        self.assertIn("}else{\n        auto hr=host->session.detach(true)",detach)
 
     def test_qualification_blocker_diagnostics(self):
         from private_ngx_trial import qualification_blockers
