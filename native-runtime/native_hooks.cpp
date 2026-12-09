@@ -812,7 +812,9 @@ void recordOpaqueResourceWrite(ID3D11Resource* r) noexcept {
     invalidateOpaqueTemporalWrite(r);
     recordSceneResource(r);
 }
-void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,UINT start,bool opaque=false) noexcept {
+using RasterDisposition=fc4native::RasterDisposition;
+using RasterDraw=fc4native::PrivateRasterDraw<>;
+void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,UINT start,RasterDraw& census,bool opaque=false) noexcept {
     const bool writerActive=sceneWriterActive();
     // Passive census remains available when geometryReady is lost.
     const bool censusActive=privateCoverageOnly&&geometryActive.load()&&combinedGeometry&&
@@ -826,10 +828,10 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
         c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
         const auto vertex=blitVertices.lookup(vs.Get());const auto pixel=pixelDigest(ps.Get());
-        // Stage 5 = observed ordinary draw, 7 = opaque-count draw.
-        // This is NOT a coverage/admission claim. Empty identities stay empty.
-        privateRasterCensus.hit(vertex.sha.data(),pixel.data(),opaque?7u:5u,
-            fc4native::observeRasterBindingsFromViews(c,depth.Get(),raw,selected));
+        // Snapshot original bindings. The hook scope commits exactly one
+        // disposition after the decision, never a second successful row.
+        census.capture(vertex.sha.data(),pixel.data(),
+            fc4native::observeRasterBindingsFromViews(c,depth.Get(),raw,selected),opaque);
     }
     if(!writerActive){for(auto* v:raw)if(v)v->Release();return;}
     FC4NativeSceneWriter writer{};
@@ -1139,7 +1141,7 @@ void observePixelPrepass(ID3D11DeviceContext* c) noexcept {
     for(auto& prior:pixelProducers)if(prior.output.Get()==p.output.Get()){prior=std::move(p);return;}
     pixelProducers[pixelProducerCursor++%pixelProducers.size()]=std::move(p);
 }
-void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,UINT start,INT base=0,UINT firstInstance=0) noexcept {
+void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,UINT start,RasterDraw& census,INT base=0,UINT firstInstance=0) noexcept {
     notePresentMutation(c);
     if(overlayInternal)return;
     if(active.load())incrementCounter(c==context.Get()?drawsImmediate:drawsOther);
@@ -1155,7 +1157,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
         txaaTraceBound=nullptr;txaaTraceMode=-1;
     }
     const bool nonempty=count!=0&&instances!=0;
-    if(nonempty)recordSceneDraw(c,count,instances,kind,start);
+    if(nonempty)recordSceneDraw(c,count,instances,kind,start,census);
     char uploadCandidate[65]{};
     if(nonempty&&nativeUploadEnabled&&captureChain()&&!contextConflict.load()&&cameraCapture.geometryCandidate(c,uploadCandidate)){
         ComPtr<ID3D11Buffer> vb,pb;c->VSGetConstantBuffers(0,1,vb.GetAddressOf());c->PSGetConstantBuffers(0,1,pb.GetAddressOf());
@@ -1951,8 +1953,8 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     }else geometryFrame.uncovered(depth);
     trialHit(committed?TS::jitter_ok:TS::jitter_rejected);return issued;
 }
-template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind kind,UINT elements,UINT instances,Draw&& original) noexcept {
-    if(presentMutationWitness)return false; // native raster only during original Present
+template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind kind,UINT elements,UINT instances,RasterDraw& census,Draw&& original) noexcept {
+    if(presentMutationWitness){census.set(RasterDisposition::pipelineBlocked);return false;} // native raster only during original Present
     // Do not freeze the private chain or create NGX during a mere loading
     // screen publication. Use the archived camera identity before selection.
     if((publicationActivationSink||latePublication.qualityDiscovery())&&discoverPublication.load()&&active.load()&&
@@ -1966,18 +1968,19 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(!geometryActive.load()||!active.load()||overlayInternal||!captureThread()||privateResizeGuard.suspended()||
        contextConflict.load()||c!=context.Get()||captureChain()!=geometryChain||
        !geometryReady||geometryFault||geometryWarmup.experimentalFailed()||((!elements||!instances)&&!(combinedGeometry&&combinedCallbacks.viewportTrial&&kind==FC4DrawUnknown))||
-       (combinedGeometry&&(!livePublication.ready()||geometryFrame.rejected())))return false;
+       (combinedGeometry&&(!livePublication.ready()||geometryFrame.rejected()))){census.set(RasterDisposition::pipelineBlocked);return false;}
     // Private discovery intervals remain entirely native. Once learned,
     // never jitter auxiliary depth or ignore an unknown main-depth draw.
-    if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.ready())return false;
+    if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.ready()){census.set(RasterDisposition::noPrimaryDepth);return false;}
     // An unknown VS must not silently count as coverage. Track the actual
     // candidate depth identity even before the first approved camera draw.
     ComPtr<ID3D11DepthStencilView> depth;
-    if(!sceneGeometryDepth(c,depth))return false;
-    if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.matches(depth.Get()))return false;
+    if(!sceneGeometryDepth(c,depth)){census.set(RasterDisposition::noSceneExtent);return false;}
+    if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.matches(depth.Get())){census.set(RasterDisposition::otherDepth);return false;}
     trialHit(TS::main_draw);
-    if(combinedGeometry&&combinedCallbacks.viewportTrial)return nativeViewportDraw(c,depth.Get(),kind,elements,instances,original);
+    if(combinedGeometry&&combinedCallbacks.viewportTrial){census.set(RasterDisposition::outsideProjection);return nativeViewportDraw(c,depth.Get(),kind,elements,instances,original);}
     if(combinedGeometry&&combinedCallbacks.unjitteredEvaluationOnly){
+        census.set(RasterDisposition::outsideProjection);
         // Deliberately leave every native draw unmodified, including
         // unknown shaders. Capture only a fresh exact camera witness on
         // the selected depth; the existing typed route joins at conversion.
@@ -2003,14 +2006,14 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     // No callback, camera witness or coverage count is produced here.
     if(combinedGeometry&&publicationActivationSink&&nativeUploadEnabled&&
        fc4native::projectionNativeNonwriter(c,depth.Get(),geometryWidth,geometryHeight,pixelColorSlots)){
-        trialHit(TS::non_camera_exempt);return false;
+        census.set(RasterDisposition::exemptNonwriter);trialHit(TS::non_camera_exempt);return false;
     }
     // Same rule for projection preflight and actual shifted raster. Keep
     // coverage-only census inspecting native shaders without injection.
     PrivateRasterWitness rasterWitness(combinedGeometry&&publicationActivationSink,nativeUploadEnabled&&!privateCoverageOnly);
     if(combinedGeometry&&publicationActivationSink&&nativeUploadEnabled&&!privateCoverageOnly&&
        !geometryFrame.requireRasterBoundary(nativeQueries.clear())){
-        liveDlaaRoute.validatePendingGeometry(false);return false;
+        census.set(RasterDisposition::pipelineBlocked);liveDlaaRoute.validatePendingGeometry(false);return false;
     }
     ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     char vertexSha[65]{};
@@ -2024,7 +2027,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
        !fc4native::finalVertexProjectionStage(c)){
         vertexClass=0;stableVaryings=false;std::memset(vertexSha,0,sizeof(vertexSha));
     }
-    if(!vertexClass&&!combinedGeometry)return false;
+    if(!vertexClass&&!combinedGeometry){census.set(RasterDisposition::outsideProjection);return false;}
     ComPtr<ID3D11Buffer> geometrySource;
     ComPtr<ID3D11GeometryShader> exactGeometry;
     ComPtr<ID3D11DomainShader> exactDomain;
@@ -2135,12 +2138,13 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 const std::string_view sha(identity.sha.data(),64);
                 if(fc4native::archivedNonCameraVertex(sha)){
                     if(fc4native::nonCameraColorPass(c,depth.Get(),sha)){
-                        trialHit(TS::non_camera_exempt);return false;
+                        census.set(RasterDisposition::exemptNonwriter);trialHit(TS::non_camera_exempt);return false;
                     }
                     trialHit(TS::non_camera_state_rejected);
                 }
             }
         }
+        census.set(RasterDisposition::rejected);
         trialHit(TS::vertex_rejected);
         if(publicationActivationSink){
             using R=fc4native::GeometryRefusal;
@@ -2185,6 +2189,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const bool late=combinedGeometry&&publicationActivationSink&&geometryFrame.ready();
     bool callbackRefusalRecorded=false;
     auto miss=[&](unsigned stage=static_cast<unsigned>(fc4native::PreflightRefusalStage::candidateRejected)) noexcept {
+        census.set(RasterDisposition::rejected);
         if(privateCoverageOnly&&!callbackRefusalRecorded){
             ComPtr<ID3D11PixelShader> rejectedPixel;c->PSGetShader(rejectedPixel.GetAddressOf(),nullptr,nullptr);
             const auto rejectedPs=pixelDigest(rejectedPixel.Get());
@@ -2321,7 +2326,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         rasterWitness.reject();
         return miss(static_cast<unsigned>(fc4native::PreflightRefusalStage::rasterWitness));
     }
-    if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
+    if(combinedGeometry&&publicationActivationSink&&(privateCoverageOnly||!geometryWarmup.armed())){
         info.preflightOnly=TRUE;
         bool called=false;
         const auto forbiddenSubmit=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
@@ -2330,6 +2335,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbiddenSubmit,&called);
         callbackTimer.finish(hr==S_OK&&!called);
         const auto rejectedCallback=[&](unsigned stage) noexcept {
+            census.set(RasterDisposition::rejected);
             callbackRefusalRecorded=true;
             privatePreflightRefusals.hit(vertexSha,psSha.data(),vertexClass,depthOnly,material,materialReason,
                 static_cast<unsigned>(materialRefusal),hr,stage,static_cast<unsigned>(refusal));
@@ -2344,14 +2350,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         else if(hr==S_OK){
             if(geometryFrame.commitRaster(prepared)){
                 trialHit(TS::preflight_ok);
-                if(privateCoverageOnly){
-                    // Stage 6 = successful validate-only callback. Record
-                    // the real bound upstream VS identity, not the final
-                    // stage digest selected by the projection adapter.
-                    const auto observedVertex=blitVertices.lookup(vs.Get());
-                    privateRasterCensus.hit(observedVertex.sha.data(),psSha.data(),6,
-                        fc4native::observeRasterBindings(c,depth.Get(),mainDepthSelection.matches(depth.Get())));
-                }
+                census.set(RasterDisposition::preflightAccepted);
                 if(!late){
                     // validateOnly kept every native binding unchanged.
                     // Observe the same motion-camera candidate before the
@@ -2384,6 +2383,9 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         }
         return false; // hook submits original native draw exactly once
     }
+    // A coverage-only draw must never enter the modifying route, even
+    // if an unexpected mode/activation combination escaped configuration.
+    if(privateCoverageOnly){census.set(RasterDisposition::outsideProjection);return false;}
     fc4native::NativeDrawSubmission<Draw> submit{original};
     if(rasterWitness.enabled){submit.admit=PrivateRasterWitness::admit;submit.admissionUser=&rasterWitness;}
     CallbackTimer callbackTimer(true);
@@ -2416,16 +2418,16 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     return issued;
 }
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
-    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawDirect,start);discoverNativePublication(c,n,start);if(nativeDlaaDraw(c,n,start)||spatialDraw(c,n)||nativeGeometryDraw(c,FC4DrawDirect,n,1,[&]() noexcept {origDraw(c,n,start);}))return;}origDraw(c,n,start);
+    DrawScope scope;if(scope.outer){RasterDraw census(privateRasterCensus);observe(c,n,1,FC4DrawDirect,start,census);discoverNativePublication(c,n,start);if(nativeDlaaDraw(c,n,start)||spatialDraw(c,n)||nativeGeometryDraw(c,FC4DrawDirect,n,1,census,[&]() noexcept {origDraw(c,n,start);}))return;}origDraw(c,n,start);
 }
 void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {
-    DrawScope scope;if(scope.outer){observe(c,n,1,FC4DrawIndexed,start,base);if(spatialDraw(c,n)||nativeGeometryDraw(c,FC4DrawIndexed,n,1,[&]() noexcept {origIndexed(c,n,start,base);}))return;}origIndexed(c,n,start,base);
+    DrawScope scope;if(scope.outer){RasterDraw census(privateRasterCensus);observe(c,n,1,FC4DrawIndexed,start,census,base);if(spatialDraw(c,n)||nativeGeometryDraw(c,FC4DrawIndexed,n,1,census,[&]() noexcept {origIndexed(c,n,start,base);}))return;}origIndexed(c,n,start,base);
 }
 void STDMETHODCALLTYPE hookDrawInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,UINT firstInstance) noexcept {
-    DrawScope scope;if(scope.outer){observe(c,n,instances,FC4DrawInstanced,start,0,firstInstance);if((instances==1&&spatialDraw(c,n))||nativeGeometryDraw(c,FC4DrawInstanced,n,instances,[&]() noexcept {origInstanced(c,n,instances,start,firstInstance);}))return;}origInstanced(c,n,instances,start,firstInstance);
+    DrawScope scope;if(scope.outer){RasterDraw census(privateRasterCensus);observe(c,n,instances,FC4DrawInstanced,start,census,0,firstInstance);if((instances==1&&spatialDraw(c,n))||nativeGeometryDraw(c,FC4DrawInstanced,n,instances,census,[&]() noexcept {origInstanced(c,n,instances,start,firstInstance);}))return;}origInstanced(c,n,instances,start,firstInstance);
 }
 void STDMETHODCALLTYPE hookDrawIndexedInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,INT base,UINT firstInstance) noexcept {
-    DrawScope scope;if(scope.outer){observe(c,n,instances,FC4DrawIndexedInstanced,start,base,firstInstance);if((instances==1&&spatialDraw(c,n))||nativeGeometryDraw(c,FC4DrawIndexedInstanced,n,instances,[&]() noexcept {origIndexedInstanced(c,n,instances,start,base,firstInstance);}))return;}origIndexedInstanced(c,n,instances,start,base,firstInstance);
+    DrawScope scope;if(scope.outer){RasterDraw census(privateRasterCensus);observe(c,n,instances,FC4DrawIndexedInstanced,start,census,base,firstInstance);if((instances==1&&spatialDraw(c,n))||nativeGeometryDraw(c,FC4DrawIndexedInstanced,n,instances,census,[&]() noexcept {origIndexedInstanced(c,n,instances,start,base,firstInstance);}))return;}origIndexedInstanced(c,n,instances,start,base,firstInstance);
 }
 // GPU-generated draw counts are not mapped/read back. Forward untouched,
 // invalidate geometry if these opaque submissions target the scene depth.
@@ -2435,8 +2437,9 @@ template<class Draw> bool opaqueGeometryDraw(ID3D11DeviceContext* c,Draw&& origi
     if(overlayInternal||!active.load()||!geometryActive.load()||!combinedGeometry||c!=context.Get())return false;
     if(!onOwner(c))return false;
     ++commandOrdinal;
-    recordSceneDraw(c,0,0,FC4DrawDirect,0,true);
-    if(combinedCallbacks.viewportTrial)return nativeGeometryDraw(c,FC4DrawUnknown,0,0,original);
+    RasterDraw census(privateRasterCensus);
+    recordSceneDraw(c,0,0,FC4DrawDirect,0,census,true);
+    if(combinedCallbacks.viewportTrial)return nativeGeometryDraw(c,FC4DrawUnknown,0,0,census,original);
     if(!geometryReady||geometryFault||!livePublication.ready()||geometryFrame.rejected()||combinedCallbacks.unjitteredEvaluationOnly)return false;
     ComPtr<ID3D11DepthStencilView> depth;
     if(sceneGeometryDepth(c,depth)&&(!publicationActivationSink||mainDepthSelection.matches(depth.Get()))){
@@ -2444,7 +2447,7 @@ template<class Draw> bool opaqueGeometryDraw(ID3D11DeviceContext* c,Draw&& origi
         // can be proven independently. Never infer a covered submission.
         if(publicationActivationSink&&nativeUploadEnabled&&
            fc4native::viewportPassState(c,depth.Get(),geometryWidth,geometryHeight,pixelColorSlots).noRasterWrites()){
-            trialHit(TS::non_camera_exempt);return false;
+            census.set(RasterDisposition::exemptNonwriter);trialHit(TS::non_camera_exempt);return false;
         }
         trialHit(TS::opaque_draw);geometryFrame.uncovered(depth.Get());
     }

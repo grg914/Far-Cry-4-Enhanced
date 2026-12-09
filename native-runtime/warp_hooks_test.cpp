@@ -6,6 +6,7 @@
 #include "single_viewport.hpp"
 #include "pass_trace.hpp"
 #include "private_trial_progress.hpp"
+#include "private_raster_trace.hpp"
 #include <d3dcompiler.h>
 #include <memory>
 #include <thread>
@@ -98,6 +99,19 @@ int main(){
         for(unsigned i=0;i<fc4native::PrivateCoverageStall::requiredPresents-1;++i)
             if(stall.observe(++draws,1))return 1606;
         if(!stall.observe(++draws,1))return 1607;
+    }
+    {
+        using D=fc4native::RasterDisposition;
+        fc4native::PrivateRasterAggregate<8> ledger;
+        char vs[65]{},ps[65]{};fc4native::PrivateRasterBindings bindings{};
+        {fc4native::PrivateRasterDraw<8> draw(ledger);draw.set(D::preflightAccepted);}
+        if(ledger.total())return 1630;
+        {fc4native::PrivateRasterDraw<8> draw(ledger);draw.capture(vs,ps,bindings,false);draw.set(D::preflightAccepted);}
+        {fc4native::PrivateRasterDraw<8> draw(ledger);draw.capture(vs,ps,bindings,false);draw.set(D::preflightAccepted);}
+        {fc4native::PrivateRasterDraw<8> draw(ledger);draw.capture(vs,ps,bindings,false);draw.set(D::otherDepth);}
+        {fc4native::PrivateRasterDraw<8> draw(ledger);draw.capture(vs,ps,bindings,true);}
+        if(ledger.total()!=4||ledger.countAt(0)!=2||ledger.stageAt(0)!=6||ledger.countAt(1)!=1||ledger.stageAt(1)!=11||
+           ledger.countAt(2)!=1||ledger.stageAt(2)!=7||ledger.overflow())return 1631;
     }
     {
         fc4native::PrivatePreflightRefusals refusals;

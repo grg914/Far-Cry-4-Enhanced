@@ -412,17 +412,20 @@ def parse_callback_timing(lines):
     return result
 
 
-def observer_aggregate_status(lines, capacity, raster=False):
+def observer_aggregate_status(lines, capacity, raster=False, census=False):
     """Check snapshot accounting and framing, not shader admission or draw coverage."""
     bad = {"status":"invalid_or_incomplete"}
     if lines is None:
         return {"status":"unavailable"}
     if not isinstance(lines,list) or not 1<=len(lines)<=capacity+1:
         return bad
-    header=re.fullmatch(r"present=(\d{1,20}) total=(\d{1,20}) overflow=(\d{1,20})",lines[0]) if isinstance(lines[0],str) else None
+    header=re.fullmatch(r"present=(\d{1,20}) total=(\d{1,20}) overflow=(\d{1,20})( disposition=1)?",lines[0]) if isinstance(lines[0],str) else None
     if not header:
         return bad
-    present,total,overflow=map(int,header.groups())
+    present,total,overflow=map(int,header.groups()[:3])
+    disposition=bool(header.group(4))
+    if disposition and not census:
+        return bad
     if not present or max(present,total,overflow)>2**64-1:
         return bad
     identity=r"(?:[0-9a-f]{64})?"
@@ -436,7 +439,7 @@ def observer_aggregate_status(lines, capacity, raster=False):
         if not m:
             return bad
         stage,count=map(int,m.groups()[:2])
-        if count<=0 or count>2**64-1 or stage>7:
+        if count<=0 or count>2**64-1 or (not 5<=stage<=14 if disposition else stage>7):
             return bad
         if raster:
             for i,words in enumerate(m.groups()[2:]):
@@ -452,11 +455,11 @@ def observer_aggregate_status(lines, capacity, raster=False):
         return bad
     return {"status":"overflow" if overflow else "accounted_snapshot",
             "present":present,"total":total,"overflow":overflow,"entries":len(seen),
-            "stage_counts":counts,"activation_allowed":False}
+            "stage_counts":counts,"terminal_dispositions":disposition,"activation_allowed":False}
 
 
 def observer_census_status(logs):
-    result={name:observer_aggregate_status(logs.get(name),512,raster)
+    result={name:observer_aggregate_status(logs.get(name),512,raster,name=="trial.ngx-pairs.log")
             for name,raster in (("trial.ngx-refusals.log",False),("trial.ngx-raster.log",True),("trial.ngx-pairs.log",True))}
     snapshots=list(result.values())
     status="incomplete_or_invalid"
@@ -467,9 +470,15 @@ def observer_census_status(logs):
             status="overflow"
         else:
             status="accounted_snapshots"
-    # Accounting is necessary, not sufficient: early gates may still prevent
-    # preflight callbacks, and stage 6 duplicates an observed stage 5 draw.
-    return {"status":status,"logs":result,"all_draws_evaluated":False,"activation_allowed":False}
+    pair=result['trial.ngx-pairs.log']
+    names={5:'not_reached',6:'preflight_accepted',7:'opaque_count',8:'exempt_nonwriter',9:'rejected',
+           10:'no_primary_depth',11:'other_depth',12:'pipeline_blocked',13:'no_scene_extent',14:'outside_projection'}
+    terminal=pair.get('terminal_dispositions',False)
+    dispositions={names[int(k)]:v for k,v in pair.get('stage_counts',{}).items()} if terminal else {}
+    # One terminal row per captured draw is not proof of global coverage:
+    # the owner gate, overflow, opaque counts and hard failures remain.
+    return {"status":status,"logs":result,"terminal_dispositions":terminal,"dispositions":dispositions,
+            "all_draws_evaluated":False,"activation_allowed":False}
 
 
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',

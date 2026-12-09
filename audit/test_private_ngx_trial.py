@@ -354,6 +354,14 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(observer_census_status(logs)["status"],"inconsistent_snapshots")
         logs["trial.ngx-pairs.log"]=[head,row,""]
         self.assertEqual(observer_census_status(logs)["status"],"incomplete_or_invalid")
+        logs['trial.ngx-pairs.log']=[head+' disposition=1',row.replace('stage=5','stage=11')]
+        terminal=observer_census_status(logs)
+        self.assertEqual(terminal['status'],'accounted_snapshots')
+        self.assertTrue(terminal['terminal_dispositions'])
+        self.assertEqual(terminal['dispositions'],{'other_depth':2})
+        self.assertFalse(terminal['all_draws_evaluated'])
+        logs['trial.ngx-pairs.log'][1]=row.replace('stage=5','stage=15')
+        self.assertEqual(observer_census_status(logs)['status'],'incomplete_or_invalid')
 
     def test_observer_expanded_log_collection(self):
         data=b"x"*(257*384+1)

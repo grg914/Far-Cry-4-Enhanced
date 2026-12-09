@@ -138,6 +138,8 @@ public:
         saturatingRasterCount(overflow_);
     }
     UINT64 countAt(unsigned i)const noexcept{return i<used_?entries_[i].count:0;}
+    UINT64 total()const noexcept{return total_;}
+    unsigned stageAt(unsigned i)const noexcept{return i<used_?entries_[i].stage:UINT(-1);}
     UINT64 overflow()const noexcept{return overflow_;}
     void snapshot(UINT64 present,bool census=false)noexcept{
         if(!tried_){
@@ -156,8 +158,9 @@ public:
         auto write=[&](int n)noexcept{DWORD written{};
             return n>0&&n<int(sizeof(line))&&WriteFile(file_,line,static_cast<DWORD>(n),&written,nullptr)&&written==static_cast<DWORD>(n);
         };
-        if(!write(std::snprintf(line,sizeof(line),"present=%llu total=%llu overflow=%llu\n",
-            static_cast<unsigned long long>(present),static_cast<unsigned long long>(total_),static_cast<unsigned long long>(overflow_))))return;
+        if(!write(std::snprintf(line,sizeof(line),"present=%llu total=%llu overflow=%llu%s\n",
+            static_cast<unsigned long long>(present),static_cast<unsigned long long>(total_),static_cast<unsigned long long>(overflow_),
+            census?" disposition=1":"")))return;
         for(unsigned i=0;i<used_;++i){const auto& e=entries_[i];
             int n=std::snprintf(line,sizeof(line),"vs=%.64s ps=%.64s stage=%u count=%llu state=",
                 e.vs,e.ps,e.stage,static_cast<unsigned long long>(e.count));
@@ -179,6 +182,29 @@ public:
 };
 using PrivateRasterRefusals=PrivateRasterAggregate<512>;
 using PrivateRasterCensus=PrivateRasterAggregate<512>;
+// Exactly one terminal disposition per observed draw; independent of frame
+// coverage and callback HRESULT. Capture original bindings before any callback.
+enum class RasterDisposition : unsigned { notReached=5, preflightAccepted=6, opaqueCount=7,
+    exemptNonwriter=8, rejected=9, noPrimaryDepth=10, otherDepth=11, pipelineBlocked=12,
+    noSceneExtent=13, outsideProjection=14 };
+template<unsigned Capacity=512> class PrivateRasterDraw {
+    PrivateRasterAggregate<Capacity>& aggregate_;
+    char vs_[65]{},ps_[65]{};
+    PrivateRasterBindings bindings_{};
+    RasterDisposition disposition_=RasterDisposition::notReached;
+    bool captured_{};
+public:
+    explicit PrivateRasterDraw(PrivateRasterAggregate<Capacity>& aggregate) noexcept:aggregate_(aggregate){}
+    PrivateRasterDraw(const PrivateRasterDraw&)=delete;
+    PrivateRasterDraw& operator=(const PrivateRasterDraw&)=delete;
+    ~PrivateRasterDraw(){if(captured_)aggregate_.hit(vs_,ps_,static_cast<unsigned>(disposition_),bindings_);}
+    void capture(const char* vs,const char* ps,const PrivateRasterBindings& bindings,bool opaque) noexcept {
+        if(captured_)return;
+        std::memcpy(vs_,vs,65);std::memcpy(ps_,ps,65);bindings_=bindings;
+        disposition_=opaque?RasterDisposition::opaqueCount:RasterDisposition::notReached;captured_=true;
+    }
+    void set(RasterDisposition disposition) noexcept {if(captured_)disposition_=disposition;}
+};
 // Per-frame depth frequency is diagnostic, never an admission rule.
 // Retain at most 16 canonical resource identities within the interval.
 class PrivateDepthUsage {
