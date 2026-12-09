@@ -902,7 +902,7 @@ struct PrivateTemporalCall {
         epoch(check?nativeQueries.beginEpoch():0),interval(check?geometryInterval:0),
         chain(check?liveDlaaChain:nullptr){}
     bool valid() noexcept {
-        return !enabled||witness.observe(active.load()&&captureThread()&&liveDlaaActive.load()&&
+        return !enabled||witness.observe(!presentMutationWitness&&active.load()&&captureThread()&&liveDlaaActive.load()&&
             !contextConflict.load()&&!privateResizeGuard.suspended()&&chain&&
             chain==liveDlaaChain&&chain==captureChain()&&interval==geometryInterval&&nativeQueries.clearSince(epoch));
     }
@@ -925,8 +925,8 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
     // Selection must observe all matching depth candidates in the interval,
     // even after the first live capture consumed the acquisition budget.
     // Otherwise a second distinct depth/motion pair cannot invalidate trust.
-    const bool wantsDepth=selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&liveDlaaRoute.wantsDepth();
-    const bool learnDepth=selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&combinedGeometry&&publicationActivationSink;
+    const bool wantsDepth=!presentMutationWitness&&selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&liveDlaaRoute.wantsDepth();
+    const bool learnDepth=!presentMutationWitness&&selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&combinedGeometry&&publicationActivationSink;
     if(wantsDepth||learnDepth){
         PrivateTemporalCall temporal(wantsDepth&&publicationActivationSink&&nativeUploadEnabled&&!privateNoEvaluation());
         ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
@@ -1338,7 +1338,7 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
     incrementCounter(observations);sink(&o);
 }
 bool spatialDraw(ID3D11DeviceContext* c,UINT n) noexcept {
-    if(!spatialEnabled||!spatialArmed||overlayInternal||!discoverRender.load()||n<3||n>6||!onOwner(c)||!captureChain())return false;
+    if(presentMutationWitness||!spatialEnabled||!spatialArmed||overlayInternal||!discoverRender.load()||n<3||n>6||!onOwner(c)||!captureChain())return false;
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     const auto sha=pixelDigest(ps.Get());const std::string_view key(sha.data(),64);
     if(key==fc4native::SpatialPreview::producer){spatialPreview.observeProducer(c,captureChain(),commandOrdinal);return false;}
@@ -1589,7 +1589,9 @@ HRESULT WINAPI readMotionUpload(ID3D11DeviceContext* c,ID3D11Buffer* cb,float* w
     return ready?S_OK:S_FALSE;
 }
 bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
-    if(!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||privateResizeGuard.suspended()||
+    // Never start a private temporal operation inside original Present.
+    // The ordinary native draw still executes; pass62 retains its mutation refusal.
+    if(presentMutationWitness||!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||privateResizeGuard.suspended()||
        c!=context.Get()||captureChain()!=liveDlaaChain)return false;
     PrivateTemporalCall temporal(publicationActivationSink&&nativeUploadEnabled);
     const bool querySafe=(!nativeUploadEnabled||nativeQueries.clear())&&temporal.valid();
@@ -1821,7 +1823,7 @@ struct PrivateRasterWitness {
         enabled(check),query(check&&checkQuery),interval(geometryInterval),
         epoch(query?nativeQueries.beginEpoch():0){}
     bool valid() const noexcept {
-        return !enabled||(active.load()&&captureThread()&&geometryActive.load()&&geometryReady&&!geometryFault&&
+        return !enabled||(!presentMutationWitness&&active.load()&&captureThread()&&geometryActive.load()&&geometryReady&&!geometryFault&&
             !contextConflict.load()&&!privateResizeGuard.suspended()&&captureChain()==geometryChain&&
             interval==geometryInterval&&!geometryFrame.rejected()&&(!query||nativeQueries.clearSince(epoch)));
     }
@@ -1942,6 +1944,7 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     trialHit(committed?TS::jitter_ok:TS::jitter_rejected);return issued;
 }
 template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind kind,UINT elements,UINT instances,Draw&& original) noexcept {
+    if(presentMutationWitness)return false; // native raster only during original Present
     // Do not freeze the private chain or create NGX during a mere loading
     // screen publication. Use the archived camera identity before selection.
     if((publicationActivationSink||latePublication.qualityDiscovery())&&discoverPublication.load()&&active.load()&&

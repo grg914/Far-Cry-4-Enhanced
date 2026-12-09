@@ -1181,6 +1181,24 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(present.index('if((alternate&&!preserveAlternate)'),present.index('livePublication.present('))
         self.assertNotIn('alternate&&hr==S_OK',present)
 
+    def test_original_present_blocks_private_render_interventions(self):
+        hooks=(Path(__file__).resolve().parents[1]/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        dispatch=hooks.split('void STDMETHODCALLTYPE hookDispatch(',1)[1].split('void ',1)[0]
+        self.assertIn('const bool wantsDepth=!presentMutationWitness&&selected&&',dispatch)
+        self.assertIn('const bool learnDepth=!presentMutationWitness&&selected&&',dispatch)
+        self.assertLess(dispatch.index('notePresentMutation(c);'),dispatch.index('const bool wantsDepth='))
+        draw=hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
+        self.assertLess(draw.index('if(presentMutationWitness||'),draw.index('PrivateTemporalCall temporal('))
+        geometry=hooks.split('bool nativeGeometryDraw(',1)[1].split('void STDMETHODCALLTYPE hookDraw(',1)[0]
+        self.assertLess(geometry.index('if(presentMutationWitness)return false;'),geometry.index('geometryCallbacks.apply('))
+        spatial=hooks.split('bool spatialDraw(',1)[1].split('bool uploadOwner(',1)[0]
+        self.assertLess(spatial.index('if(presentMutationWitness||'),spatial.index('spatialPreview.replace('))
+        self.assertIn('witness.observe(!presentMutationWitness&&active.load()',hooks)
+        self.assertIn('return !enabled||(!presentMutationWitness&&active.load()',hooks)
+        # The Draw hook still forwards the original when the adapters refuse.
+        direct=hooks.split('void STDMETHODCALLTYPE hookDraw(',1)[1].split('void STDMETHODCALLTYPE hookDrawIndexed(',1)[0]
+        self.assertIn('return;}origDraw(c,n,start);',direct)
+
     def test_present_mutation_witness_is_scoped_and_consumed(self):
         root=Path(__file__).resolve().parents[1]
         hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')

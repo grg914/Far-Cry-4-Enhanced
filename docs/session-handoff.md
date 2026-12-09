@@ -4,6 +4,8 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
+- CI748 completed 4/5 (gate only); CI749 (48384843799) 4/5 successful, remaining jobs pending at inspection. Pass 66 : exclusion des interventions privées pendant Present natif ; nouvelle CI en attente.
+
 - CI747 (48383529012) 5/5 verified. CI748 (48384013658) gate failed on obsolete source assertion; 3 successful, Windows pending at inspection. Pass 65 : correction du test ExecuteCommandList, sans changement runtime ; nouvelle CI en attente.
 
 - CI747 (48383529012) 2/5 successful at inspection, remaining jobs pending. Pass 64 : preuve immédiate des pertes de preuve GPU et abandons raster entre échantillons ; nouvelle CI en attente.
@@ -38,7 +40,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier résultat final CI748 et CI pass 65, traiter les blocages A60 concrets, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
+- Prochaine action : vérifier CI749 et CI pass 66, traiter les blocages A60 concrets, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -155,6 +157,7 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 63 — ordered and physically bounded base publication evidence (A60 partial)
 - Pass 64 — immediate sticky fault evidence beyond progress samples (A60 partial)
 - Pass 65 — repair opaque command-list regression fixture (A60 partial)
+- Pass 66 — suppress private rendering during original Present (A04/A15 partial)
 
 ## Pass 51 — constat et limite
 
@@ -215,6 +218,10 @@ CI747 (48383529012) 2/5 successful at inspection, remaining three jobs in progre
 ## Pass 65 — constat et limite
 
 CI747 (48383529012) verified 5/5, all jobs completed. CI748 (48384013658) at inspection 3 successful, gate failed, Windows pending. Downloaded actual gate log: audit suite ran 370 tests, one failure, two skipped; test_opaque_command_list_invalidates_without_fake_present line 1040 asserted the obsolete unbraced guard after pass64 added immediate fault logging. Production guard, ordering, invalidation and original command forwarding remain intact. Update the fixture to require the exact guarded block including noteObservedQueryLoss and explicitly require fault observation before origExecute; preserve all original no-fake-Present, cancellation and owner conditions. No production runtime or acceptance threshold change. Register CI regression; do not count pass64 as fully verified until corrected exact commit passes. No local test execution, SDK or gameplay test. New CI pending. Next verify full CI748 outcome and corrected CI before progressing A60; no rescan or intermediate launch.
+
+## Pass 66 — constat et limite
+
+CI748 (48384013658) completed 4/5, only obsolete gate assertion failed; CI749 (48384843799) 4/5 successful, remaining jobs pending at inspection. Gate regression resolved in pass65. Baseline 0fe86faac5504f2b720cb6a494a9a32f36376e61. Pass62 detects observed selected-context mutation during original Present but the private direct draw and dispatch callbacks could still attempt temporal intervention while the stack-local mutation witness was installed. Block private geometry admission (including viewport through shared caller), native temporal Draw, native depth acquisition/learning/seal and spatial replacement at their entry gates while the witness pointer is nonnull. Add the same check to private raster and temporal witnesses. Original native calls, draw/write observation, final sticky refusal, query tracking, ownership and fallback remain unchanged. The pointer is render-thread-local and already scoped to the existing private native-upload Present; public nonprivate routes unchanged. No new hook, COM lifetime, GPU command or wait. Source wiring regression checks entry ordering, observation and native forwarding. This is not proof that FC4 reenters Present, nor isolation of other threads, opaque SDK operations, or rollback of issued raster. No local test execution, SDK or gameplay test; new CI pending. A60 remains open. Next verify exact CI; use existing shader evidence where discriminating, no global rescan or intermediate owner launch.
 
 ## Règle de passation obligatoire
 
