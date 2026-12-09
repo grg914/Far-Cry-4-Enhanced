@@ -1370,7 +1370,9 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('/analyze /we6011 /we6001',private)
         self.assertIn('TARGET_DIRECTORY FC4D3D11Proxy PROPERTIES COMPILE_OPTIONS',private)
         self.assertIn('Get-Command cmake -ErrorAction SilentlyContinue',build)
-        self.assertIn('Microsoft Visual Studio\\\\Installer\\\\vswhere.exe',build)
+        self.assertIn('Microsoft Visual Studio\\Installer\\vswhere.exe',build)
+        self.assertIn('function Invoke-Checked',build)
+        self.assertLess(build.index('function Invoke-Checked'),build.index('Invoke-Checked $cmakeExe @(\'--version\')'))
         self.assertIn('Invoke-Checked $cmakeExe @(\'--version\')',build)
         self.assertLess(build.index("'test_private_ngx_trial.py'"),build.index('$receipt = [ordered]'))
 

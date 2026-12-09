@@ -18,28 +18,28 @@ if ($cmakeCommand -and $cmakeCommand.CommandType -eq 'Application') { $cmakeExe 
 if (-not $cmakeExe) {
     $programFilesX86 = ${env:ProgramFiles(x86)}
     if ($programFilesX86) {
-        $vswhere = Join-Path $programFilesX86 'Microsoft Visual Studio\\Installer\\vswhere.exe'
+        $vswhere = Join-Path $programFilesX86 'Microsoft Visual Studio\Installer\vswhere.exe'
         if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
             $vsInstall = & $vswhere -latest -products '*' -property installationPath
             if ($LASTEXITCODE -eq 0 -and $vsInstall) {
-                $candidate = Join-Path ($vsInstall | Select-Object -First 1) 'Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe'
+                $candidate = Join-Path ($vsInstall | Select-Object -First 1) 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
                 if (Test-Path -LiteralPath $candidate -PathType Leaf) { $cmakeExe = $candidate }
             }
         }
     }
 }
 if (-not $cmakeExe -and $env:ProgramFiles) {
-    $fallbackCMake = Join-Path $env:ProgramFiles 'CMake\\bin\\cmake.exe'
+    $fallbackCMake = Join-Path $env:ProgramFiles 'CMake\bin\cmake.exe'
     if (Test-Path -LiteralPath $fallbackCMake -PathType Leaf) { $cmakeExe = $fallbackCMake }
 }
 if (-not $cmakeExe) { throw 'CMake not found on PATH or in Visual Studio. Install the CMake component or provide it on PATH.' }
 $env:PATH = "$(Split-Path -Parent $cmakeExe);$env:PATH"
-Invoke-Checked $cmakeExe @('--version') | Out-Host
 function Invoke-Checked {
     param([string]$Exe, [string[]]$ArgList)
     & $Exe @ArgList
     if ($LASTEXITCODE -ne 0) { throw "$Exe failed ($LASTEXITCODE)." }
 }
+Invoke-Checked $cmakeExe @('--version') | Out-Host
 function Read-Git {
     param([string]$Dir, [string[]]$ArgList)
     $result = & git -C $Dir @ArgList
