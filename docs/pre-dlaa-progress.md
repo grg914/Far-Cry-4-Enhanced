@@ -1,6 +1,6 @@
 # DLAA / DLSS qualification progress
 
-Updated 2026-12-09 — pass 49, explicit A63 same-build handoff implemented; CI732 5/5 successful at inspection (complete); CI731 5/5. New CI pending.
+Updated 2026-12-09 — pass 50, observed query isolation at final Present; CI733 4/5 successful at inspection, pending; CI732 5/5. New CI pending.
 
 | ID | Scope | Implementation / evidence |
 |---|---|---|
@@ -11,10 +11,10 @@ Updated 2026-12-09 — pass 49, explicit A63 same-build handoff implemented; CI7
 | A57 | Dither MRT4 | 608 strict chroma, 121 buffer passes overall; dither live bindings unverified |
 | A58 | MRT5 motion | Zero mixed-motion current/previous/strict chroma candidates; producer semantics unverified |
 | A59 | SHA exceptions | 30 exact: 13 plain replacement candidates, 5 dither, 12 required/unmeasured; none removed |
-| A60 | Full audit and optimization | In progress: temporal cancellation, VRAM accounting, DXGI resize, qualification-only allocation removal, copy identity validation, reusable jitter evidence, immutable pixel metadata lookup, sampled CPU callback timing (Windows fix CI722 green); actual profiling, A04/A15 residual risks, final non-regression and independent resize/fallback acceptance pending |
+| A60 | Full audit and optimization | In progress: temporal cancellation, VRAM accounting, DXGI resize, qualification-only allocation removal, copy identity validation, reusable jitter evidence, immutable pixel metadata lookup, sampled CPU callback timing (Windows fix CI722 green); actual profiling, A04/A15 residual risks (pass 50 final observed query boundary strengthened), final non-regression and independent resize/fallback acceptance pending |
 | A61 | Native scene coverage >=99% | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 passed; base-only plan 7 scenes, scope CI732 passed; real game 0/7 |
 | A62 | 600 native + 600 jittered frames | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 passed; base-only plan 7 scenes, scope CI732 passed; real game 0/7 |
-| A63 | Functional DLAA | Same-build handoff implemented, CI pending; blocked by A60 and empirical prerequisites |
+| A63 | Functional DLAA | Same-build handoff implemented, CI733 pending; blocked by A60 and empirical prerequisites |
 | A64 | Functional DLSS | Blocked by DLAA and independent render-resolution qualification |
 
-Latest inspected compact report: 23,286/34,663 (67.1783%), 96/98 archives, 30 exact exceptions, 1,140 parity candidates (1,122 unclassified). All observed shaders from complete shadersobj.fat. No real game or SDK evidence. Next: validate handoff CI, address A60 residual risks and targeted MRT5 blocker evidence; no global rescan. Full local JSON not yet received.
+Latest inspected compact report: 23,286/34,663 (67.1783%), 96/98 archives, 30 exact exceptions, 1,140 parity candidates (1,122 unclassified). All observed shaders from complete shadersobj.fat. No real game or SDK evidence. Next: verify pass50 CI, targeted MRT5 evidence and remaining A60 risks; no global rescan. Full local JSON not yet received.

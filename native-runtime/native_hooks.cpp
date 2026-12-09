@@ -2515,7 +2515,12 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&(geometryFrame.rejected()||geometryFrame.coverageMiss());
     const bool selectedDepthBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&
         publicationActivationSink&&mainDepthSelection.currentMatchesSelection();
+    // The raster/compose guards are not a final query witness: a game
+    // Begin or opaque command list can occur after composition. Require
+    // observed query isolation at both sides of the logical Present.
+    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());
     const auto hr=origPresent(chain,interval,flags);
+    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());
     const bool preserveTest=fc4native::privateSelectedTestPreserves(selectedTest,hr,
         !contextConflict.load()&&!privateResizeGuard.suspended()&&chain==captureChain());
     const bool ignoreBoundary=independent||(alternate&&hr==S_OK)||preserveTest;
@@ -2554,7 +2559,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             if(rejectedBeforePresent){trialHit(TS::geometry_rejected);privateTrialTrace.event(L".ngx-trial.log",12,"native_geometry_coverage_rejected",S_FALSE);}
             const bool prior=geometryWarmup.armed();
             const bool covered=coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready();
-            exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent);
+            exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,
+                queryClearBeforePresent,queryClearAfterPresent);
             if(privateCoverageOnly)geometryWarmup.reset();
             else if(privateJitterOnly){
                 const auto submitted=trialProgress.value(TS::jitter_ok);
@@ -2589,7 +2595,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             trialHit(TS::publication_ready);privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");}
         if(privateSrAwaiting){
             liveDlaaRoute.confirmLivePublication(privateSrBlitSubmitted&&livePublication.ready()&&geometryReady&&coveredBeforePresent&&
-                eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
+                eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended()&&
+                queryClearBeforePresent&&queryClearAfterPresent);
         }
         privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
         if(privateTrialComposed){
@@ -2607,7 +2614,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         const auto presents=trialProgress.value(TS::present),mainDraw=trialProgress.value(TS::main_draw);
         if(privateCoverageOnly&&hr==S_OK&&mainDraw!=previousMainDraw){
             trialHit(TS::coverage_scene_present);
-            if(coveredBeforePresent&&selectedDepthBeforePresent&&!rejectedBeforePresent&&eligible&&geometryReady&&livePublication.ready())
+            if(fc4native::nativeGeometryPublicationVerified(coveredBeforePresent,selectedDepthBeforePresent,rejectedBeforePresent,
+                queryClearBeforePresent,queryClearAfterPresent)&&eligible&&geometryReady&&livePublication.ready())
                 trialHit(TS::coverage_sealed_present);
         }
         if(mainDraw!=previousMainDraw){sceneDrawPreviouslySeen=true;noMainDrawPresents=0;}

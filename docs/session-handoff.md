@@ -7,7 +7,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : valider CI du handoff A63 puis traiter les risques A60 (raster/query) et les preuves MRT5 à partir des données existantes; acceptation resize/repli indépendante encore nécessaire. Aucun nouveau scan global ni lancement jeu.
+- Prochaine action : vérifier CI pass 50 puis examiner les preuves MRT5 ciblées et risques résiduels A04/A15; aucun nouveau scan global ni lancement jeu.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -17,7 +17,7 @@ Archive evidence: patch_chn.fat flat v9, 1,820/1,827 resources; 7 refusals share
 
 ## Dernier audit de maturité
 
-[Audit transversal du dépôt (2026-12-09)](repository-status-audit-2026-12-09.md) : 486 fichiers, 36 clés de réglages, zéro option native disponible, aucune validation DLAA/DLSS réelle. STATUS-02 : périmètre numérique corrigé (CI en attente), sept scènes 3D de base, aucun DLC; handoff A63 implémenté pass 49, CI en attente; acceptation réelle et resize/repli restent requis. A04/A15 restent partiels. Résumé compact reçu et analysé; pas de nouveau lancement jeu. CI ne suffit pas à clôturer A60.
+[Audit transversal du dépôt (2026-12-09)](repository-status-audit-2026-12-09.md) : 486 fichiers, 36 clés de réglages, zéro option native disponible, aucune validation DLAA/DLSS réelle. STATUS-02 : périmètre numérique corrigé (CI en attente), sept scènes 3D de base, aucun DLC; handoff A63 implémenté pass 49, CI en attente; acceptation réelle et resize/repli restent requis. A04/A15 restent partiels; pass 50 renforce le verdict de requêtes observées avant/après Present (CI en attente). Résumé compact reçu et analysé; pas de nouveau lancement jeu. CI ne suffit pas à clôturer A60.
 
 ## Découvertes et décisions à conserver
 
@@ -108,6 +108,7 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 47 — owner corpus evidence and targeted next blockers
 - Pass 48 — base-first numeric qualification scope (STATUS-02)
 - Pass 49 — same-build A63 handoff from completed base qualification
+- Pass 50 — final observed query isolation at Present (A04/A15 partial)
 
 ## Règle de passation obligatoire
 

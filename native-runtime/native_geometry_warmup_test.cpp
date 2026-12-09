@@ -33,9 +33,10 @@ int main(){
     w.present(true,false);w.reset();if(w.armed()||w.streak())return 17;
     // Exhaustively exercise the shared final-interval predicate. A newly
     // learned depth after Present is not proof of the previously selected depth.
-    for(unsigned mask=0;mask<8;++mask){
-        const bool exact=fc4native::nativeGeometryPublicationVerified((mask&1)!=0,(mask&2)!=0,(mask&4)!=0);
-        if(exact!=(mask==3))return 18;
+    for(unsigned mask=0;mask<32;++mask){
+        const bool exact=fc4native::nativeGeometryPublicationVerified((mask&1)!=0,(mask&2)!=0,(mask&4)!=0,
+            (mask&8)!=0,(mask&16)!=0);
+        if(exact!=(mask==27))return 18;
         NativeGeometryWarmup candidate;
         for(unsigned i=0;i<candidate.required;++i)candidate.present(true,false);
         candidate.present(exact,true);
@@ -67,6 +68,18 @@ int main(){
         trial.noteExperimentalSubmission(true);boundary(true,false);
         if(!trial.experimentalFailed()||trial.armed())return 28;
         trial.reset();if(trial.experimentalFailed())return 29;
+    }
+    // A query opened after composition must prevent history retention
+    // even when the geometry was covered and composition already issued.
+    // This cannot undo an already submitted raster or composition.
+    for(unsigned mask=0;mask<3;++mask){
+        NativeGeometryWarmup trial;
+        for(unsigned i=0;i<trial.required;++i)trial.presentExperimental(true,false,false,false);
+        if(!trial.armed())return 30;
+        trial.noteExperimentalSubmission(true);
+        const bool exact=fc4native::nativeGeometryPublicationVerified(true,true,false,(mask&1)!=0,(mask&2)!=0);
+        trial.presentExperimental(exact,false,true,false);
+        if(!trial.experimentalFailed()||trial.armed())return 31;
     }
     std::puts("native_geometry_warmup: all fixtures passed");
 }

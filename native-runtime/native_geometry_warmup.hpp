@@ -1,8 +1,9 @@
 #pragma once
 namespace fc4native {
 // Shared final-interval proof for functional rearming and history retention.
-constexpr bool nativeGeometryPublicationVerified(bool coveredPublication,bool selectedDepthMatched,bool rejected) noexcept {
-    return coveredPublication&&selectedDepthMatched&&!rejected;
+constexpr bool nativeGeometryPublicationVerified(bool coveredPublication,bool selectedDepthMatched,bool rejected,
+    bool queryClearBeforePresent,bool queryClearAfterPresent) noexcept {
+    return coveredPublication&&selectedDepthMatched&&!rejected&&queryClearBeforePresent&&queryClearAfterPresent;
 }
 // Render-owner only. Every qualifying native interval must have completed
 // an actual selected Present, exact coverage and selected main-depth join.
