@@ -1174,8 +1174,12 @@ class PrivateTrialTest(unittest.TestCase):
         for role in ('Alternate','Test'):
             line=present.split('const bool preserve'+role+'=fc4native::privateNonlogicalPresentPreserves(',1)[1].split(';',1)[0]
             self.assertIn('queryClearBeforePresent,finalPresentWitness)',line)
-        self.assertIn('const bool ignoreBoundary=independent||preserveAlternate||preserveTest;',present)
-        self.assertIn('if((alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();',present)
+        self.assertIn('const bool ignoreBoundary=preserveIndependent||preserveAlternate||preserveTest;',present)
+        self.assertIn('if((independent&&!preserveIndependent)||(alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();',present)
+        independent=present.split('const bool preserveIndependent=fc4native::nativeIndependentPresentPreserves(',1)[1].split(';',1)[0]
+        self.assertIn('independent,observedPrivateOwner,',independent)
+        self.assertIn('stableSelected,queryClearBeforePresent,finalPresentWitness)',independent)
+        self.assertLess(present.index('const auto hr=origPresent('),present.index('const bool preserveIndependent='))
         self.assertIn('if(preserveAlternate)trialHit(TS::alternate_ignored);',present)
         self.assertLess(present.index('const auto hr=origPresent('),present.index('const bool preserveAlternate='))
         self.assertLess(present.index('if((alternate&&!preserveAlternate)'),present.index('livePublication.present('))
@@ -1204,6 +1208,8 @@ class PrivateTrialTest(unittest.TestCase):
         hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         present=hooks.split('HRESULT STDMETHODCALLTYPE hookPresent(',1)[1].split('bool installPresent(',1)[0]
         self.assertLess(present.index('if(inside)return origPresent'),present.index('presentMutationWitness=&presentMutation;'))
+        self.assertIn('const bool observedPrivateOwner=captureThread()&&nativeUploadEnabled&&publicationActivationSink&&liveDlaaActive.load();',present)
+        self.assertIn('if(observedPrivateOwner)presentMutationWitness=&presentMutation;',present)
         self.assertLess(present.index('presentMutationWitness=&presentMutation;'),present.index('const auto hr=origPresent('))
         self.assertLess(present.index('const auto hr=origPresent('),present.index('presentMutationWitness=nullptr;'))
         self.assertLess(present.index('presentMutationWitness=nullptr;'),present.index('const bool finalPresentWitness=presentMutation.observe(queryClearAfterPresent);'))
@@ -1214,7 +1220,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(mutation)notePresentMutation(c);',hooks)
         for name in ('Begin','End'):
             self.assertIn('checkNativeWriteOwner(c,false);',hooks.split('void STDMETHODCALLTYPE hook'+name+'(',1)[1].split('}',1)[0])
-        self.assertEqual(present.count('queryClearBeforePresent,finalPresentWitness'),4)
+        self.assertEqual(present.count('queryClearBeforePresent,finalPresentWitness'),5)
         self.assertIn('queryClearBeforePresent&&finalPresentWitness);',present)
 
     def test_projection_material_reflection_metadata_single_lookup(self):

@@ -5,6 +5,14 @@ constexpr bool nativeGeometryPublicationVerified(bool coveredPublication,bool se
     bool queryClearBeforePresent,bool queryClearAfterPresent) noexcept {
     return coveredPublication&&selectedDepthMatched&&!rejected&&queryClearBeforePresent&&queryClearAfterPresent;
 }
+// A different DXGI device is ordinarily not a selected interval boundary.
+// But a reentrant observed call on the selected context invalidates that
+// inference in the scoped private owner route. Outside that route retain
+// the legacy device-identity behavior; no cross-thread proof is implied.
+constexpr bool nativeIndependentPresentPreserves(bool independent,bool observedPrivateOwner,
+    bool stableSelected,bool queryClearBefore,bool finalWitness) noexcept {
+    return independent&&(!observedPrivateOwner||(stableSelected&&queryClearBefore&&finalWitness));
+}
 // Do not renew an invalid observation within the same temporal call.
 class NativeTemporalCallWitness {
     bool valid_{true};

@@ -134,5 +134,23 @@ int main(){
         fc4native::NativeTemporalCallWitness next;
         if(!next.observe(true))return 52;
     }
+    // Independent-device retention is conditional only inside the
+    // instrumented private owner call. Exhaust all combinations.
+    for(unsigned mask=0;mask<32;++mask){
+        const bool independent=(mask&1)!=0, observed=(mask&2)!=0;
+        const bool stable=(mask&4)!=0, before=(mask&8)!=0, after=(mask&16)!=0;
+        const bool preserve=fc4native::nativeIndependentPresentPreserves(independent,observed,stable,before,after);
+        if(preserve!=(independent&&(!observed||mask==31)))return 53;
+    }
+    for(bool issued:{false,true}){
+        NativeGeometryWarmup trial;
+        for(unsigned i=0;i<trial.required;++i)trial.present(true,false);
+        trial.noteExperimentalSubmission(issued);
+        fc4native::NativeTemporalCallWitness call;
+        call.observe(false); // selected-context mutation during other-device Present
+        if(fc4native::nativeIndependentPresentPreserves(true,true,true,true,call.observe(true)))return 54;
+        trial.presentExperimental(false,false,false,false);
+        if(trial.armed()||trial.experimentalFailed()!=issued)return 55;
+    }
     std::puts("native_geometry_warmup: all fixtures passed");
 }

@@ -2663,8 +2663,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());
     const bool resizeWitnessBefore=captureThread()&&privateResizeWitness.armed();
     fc4native::NativeTemporalCallWitness presentMutation;
-    if(captureThread()&&nativeUploadEnabled&&publicationActivationSink&&liveDlaaActive.load())
-        presentMutationWitness=&presentMutation;
+    const bool observedPrivateOwner=captureThread()&&nativeUploadEnabled&&publicationActivationSink&&liveDlaaActive.load();
+    if(observedPrivateOwner)presentMutationWitness=&presentMutation;
     const auto hr=origPresent(chain,interval,flags);
     presentMutationWitness=nullptr;
     const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));
@@ -2675,8 +2675,13 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         queryClearBeforePresent,finalPresentWitness);
     const bool preserveTest=fc4native::privateNonlogicalPresentPreserves(selectedTest,hr,stableSelected&&chain==captureChain(),
         queryClearBeforePresent,finalPresentWitness);
-    const bool ignoreBoundary=independent||preserveAlternate||preserveTest;
-    if((alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();
+    // Device identity alone does not exclude reentrant work on our
+    // selected context. Reuse the scoped witness for independent calls
+    // without making foreign/public Present calls selected boundaries.
+    const bool preserveIndependent=fc4native::nativeIndependentPresentPreserves(independent,observedPrivateOwner,
+        stableSelected,queryClearBeforePresent,finalPresentWitness);
+    const bool ignoreBoundary=preserveIndependent||preserveAlternate||preserveTest;
+    if((independent&&!preserveIndependent)||(alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();
     if(captureThread()&&publicationActivationSink&&liveDlaaActive.load()){
         if(preserveAlternate)trialHit(TS::alternate_ignored);
         if(hr!=S_OK)trialHit(TS::present_failed);
