@@ -1452,6 +1452,14 @@ int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())));
     checkRasterJitter(d.Get(),c.Get());
+    const auto nativePlan=nativeTexturePlan(3840,2160,3840,2160,true,false);
+    assert(nativePlan.inputs==165888000ull&&nativePlan.output==66355200ull&&!nativePlan.postFx);
+    const auto srPlan=nativeTexturePlan(2560,1440,3840,2160,true,true);
+    assert(srPlan.inputs==73728000ull&&srPlan.output==66355200ull&&srPlan.postFx==41472000ull);
+    assert(nativeTexturePlan(64,36,64,36,false,false).total()==UINT64(64)*36*24);
+    assert(!nativeTexturePlan(0,36,64,36,true,true).total());
+    assert(!nativeTexturePlan(64,36,UINT(-1),36,true,true).total());
+    assert(localMemoryHeadroom({100,40,0,0})==60&&localMemoryHeadroom({100,120,0,0})==0);
     LocalMemoryBudget budget{1,2,3,4};
     assert(queryLocalMemoryBudget(nullptr,budget)==E_INVALIDARG&&!budget.budget&&!budget.usage&&!budget.reservation&&!budget.availableForReservation);
     const auto budgetResult=queryLocalMemoryBudget(d.Get(),budget);

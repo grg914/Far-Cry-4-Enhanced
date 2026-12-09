@@ -66,12 +66,18 @@ void routeTest(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11UnorderedAccessView*
     failInstall=true;assert(FAILED(attach(0,true))&&!route.attached()&&!callback.user);failInstall=false;
     assert(attach(0,true)==S_OK&&route.attached()&&callback.user);
     assert(callback.capture(callback.user,c,1,depth,motion)==S_OK);
+    const auto invalidatedBefore=backend.invalidated;
     assert(FAILED(callback.capture(callback.user,c,1,depth,motion)));
     float words[232]{};
-    assert(matrixSink(callback.user,1,words)==S_OK&&FAILED(matrixSink(callback.user,1,words)));
-    assert(cameraSink(callback.user,1,words)==S_OK);
+    // A refused same-owner capture now revokes the pending snapshot.
+    // Verify both old sinks refuse and recovery requires a new interval.
+    assert(backend.invalidated>invalidatedBefore);
+    assert(FAILED(matrixSink(callback.user,1,words))&&FAILED(cameraSink(callback.user,1,words)));
+    assert(callback.capture(callback.user,c,2,depth,motion)==S_OK);
+    assert(matrixSink(callback.user,2,words)==S_OK&&FAILED(matrixSink(callback.user,2,words)));
+    assert(cameraSink(callback.user,2,words)==S_OK);
     callback.cancel(callback.user);
-    assert(FAILED(matrixSink(callback.user,1,words))&&backend.evaluated==0);
+    assert(FAILED(matrixSink(callback.user,2,words))&&backend.evaluated==0);
     D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT,0};ComPtr<ID3D11Query> q;
     assert(SUCCEEDED(d->CreateQuery(&qd,q.GetAddressOf())));c->End(q.Get());c->Flush();BOOL done=FALSE;
     for(unsigned i=0;i<2000&&!done;++i){
@@ -80,7 +86,7 @@ void routeTest(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11UnorderedAccessView*
     assert(done&&route.detach(false)==E_INVALIDARG);
     failDetach=true;assert(FAILED(route.detach(true))&&route.attached()&&callback.user);failDetach=false;
     assert(route.detach(true)==S_OK&&!callback.user&&!route.attached());
-    assert(attach(0,true)==E_INVALIDARG&&attach(1,true)==S_OK);
+    assert(attach(0,true)==E_INVALIDARG&&attach(1,true)==E_INVALIDARG&&attach(2,true)==S_OK);
     assert(route.detach(true)==S_OK);chain.Reset();DestroyWindow(window);
 }
 }

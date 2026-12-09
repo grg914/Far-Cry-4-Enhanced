@@ -22,6 +22,26 @@ HRESULT createDlssOutput(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**)
 // Query failure leaves a zeroed snapshot; zero budget is not usable evidence.
 struct LocalMemoryBudget {uint64_t budget{},usage{},availableForReservation{},reservation{};};
 HRESULT queryLocalMemoryBudget(ID3D11Device*,LocalMemoryBudget&) noexcept;
+// Logical payload of the persistent native adapter textures. Not actual
+// residency: excludes SDK, driver, resource alignment and game allocations.
+struct NativeTexturePlan {
+    UINT64 inputs{},output{},postFx{};
+    constexpr UINT64 total() const noexcept{return inputs+output+postFx;}
+};
+constexpr NativeTexturePlan nativeTexturePlan(UINT rw,UINT rh,UINT ow,UINT oh,
+    bool incomingMotion,bool privatePostFx) noexcept {
+    if(!rw||!rh||!ow||!oh||rw>16384||rh>16384||ow>16384||oh>16384)return {};
+    const UINT64 r=UINT64(rw)*rh,o=UINT64(ow)*oh;
+    return {r*(incomingMotion?20u:16u),o*8u,privatePostFx?o*5u:0u};
+}
+// Headroom is saturating, not an allocation guarantee or a residency limit.
+constexpr UINT64 localMemoryHeadroom(const LocalMemoryBudget& b) noexcept {
+    return b.budget>b.usage?b.budget-b.usage:0;
+}
+static_assert(nativeTexturePlan(3840,2160,3840,2160,true,false).total()==232243200ull);
+static_assert(nativeTexturePlan(2560,1440,3840,2160,true,true).total()==181555200ull);
+static_assert(nativeTexturePlan(16385,2160,3840,2160,true,true).total()==0);
+static_assert(localMemoryHeadroom({100,120,0,0})==0);
 // Host must independently verify that this exact sampler/view pairing is
 // exclusively used by opaque scene material sampling with implicit LOD.
 // High-frequency, alpha-tested and shared/secondary-pass samplers excluded.

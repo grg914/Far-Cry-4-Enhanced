@@ -7,7 +7,18 @@
 #include "../native-runtime/fc4_camera_fields.hpp"
 namespace fc4 {
 namespace {
-fc4native::StartupTrace composeTrace;
+fc4native::StartupTrace composeTrace,memoryTrace;
+void noteNativeMemory(ID3D11Device* device,const NativeTexturePlan& plan,bool allocated) noexcept {
+    LocalMemoryBudget budget{};
+    const auto hr=queryLocalMemoryBudget(device,budget);
+    char label[192]{};
+    std::snprintf(label,sizeof(label),
+        "textures phase=%s logical=%llu budget=%llu usage=%llu headroom=%llu",
+        allocated?"allocated":"planned",static_cast<unsigned long long>(plan.total()),
+        static_cast<unsigned long long>(budget.budget),static_cast<unsigned long long>(budget.usage),
+        static_cast<unsigned long long>(localMemoryHeadroom(budget)));
+    memoryTrace.event(L".ngx-memory.log",allocated?1u:0u,label,hr);
+}
 bool same(IUnknown* a,IUnknown* b) noexcept {
     ComPtr<IUnknown> x,y;
     return a&&b&&SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(x.GetAddressOf())))&&
@@ -323,15 +334,24 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
         next->viewportTrial=geometry&&geometry->viewportTrial==TRUE;
         next->privateSrComposition=geometry&&geometry->privateSrComposition==TRUE;
         if(next->privateSrComposition&&native)return E_INVALIDARG;
+        const bool privatePostFx=next->privateSrComposition&&!next->unjitteredEvaluationOnly;
+        const auto plan=nativeTexturePlan(next->width,next->height,next->outputWidth,next->outputHeight,incomingMotion,privatePostFx);
+        if(!plan.total())return E_INVALIDARG;
+        // Two owner-thread budget snapshots at attachment only. SDK
+        // initialization may already have allocated memory; do not
+        // attribute the whole process usage or its delta to these textures.
+        if(combinedInstall)noteNativeMemory(d.Get(),plan,false);
         auto hr=next->executor.initialize(c,d.Get());if(hr!=S_OK)return hr;
         // Allocate all reconstruction inputs and compile the camera-motion
         // program before installing callbacks or admitting geometry.
         hr=next->executor.prepareNativeInputStorage(next->width,next->height,incomingMotion);if(hr!=S_OK)return hr;
+        if(next->executor.inputStorageBytes()!=plan.inputs)return E_UNEXPECTED;
         hr=createDlssOutput(d.Get(),desc.Width,desc.Height,next->output.GetAddressOf());if(hr!=S_OK)return hr;
         hr=d->CreateShaderResourceView(next->output.Get(),nullptr,next->reconstructed.GetAddressOf());if(FAILED(hr))return hr;
-        if(next->privateSrComposition&&!next->unjitteredEvaluationOnly){
+        if(privatePostFx){
             hr=createSingleSamplePostFxTargets(d.Get(),desc.Width,desc.Height,next->privatePostFx);if(hr!=S_OK)return hr;
         }
+        if(combinedInstall)noteNativeMemory(d.Get(),plan,true);
         next->callbacks={next.get(),Binding::capture,Binding::compose,Binding::cancel,
             next->privateSrComposition&&!next->unjitteredEvaluationOnly?Binding::privateColor:nullptr};
         hr=combinedInstall?combinedInstall(chain,&next->callbacks,Binding::matrix,Binding::camera,geometry):
