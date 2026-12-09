@@ -94,6 +94,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
     bool position=false,scenePrimitive=false,nativeParity=false,parityAttempted=false,chromaSink=false;
     NativeParityDiagnostic parityDiagnostic{},mixedDiagnostic{};
     auto chromaBuffers=ChromaBufferProof::notAttempted;
+    UINT plainChromaBytes{};
     bool mixedMotion=false,mixedPreviousUv=false,mixedConstantZw=false;
     unsigned mixedMask=0;
     unsigned materialReason=0,exactReason=0;
@@ -151,6 +152,8 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
         bool exactB0=false,exactXY=false;
         materialExact=reflectProjectionMaterialPixel(bytes,size,&exactB0,&exactXY,&exact,digest);
         materialReason=unsigned(reason);exactReason=unsigned(exact);
+        if(chromaSink&&!parityDiagnostic.dither&&chromaBuffers==ChromaBufferProof::passed)
+            plainChromaBytes=reflectPlainNativeChroma(bytes,size);
         bool color=false,depth=false;
         for(UINT i=0;i<d.OutputParameters;++i){
             D3D11_SIGNATURE_PARAMETER_DESC p{};
@@ -186,6 +189,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
         <<",\"native_parity_attempted\":"<<(parityAttempted?"true":"false")
         <<",\"native_parity_chroma_sink\":"<<(chromaSink?"true":"false")
         <<",\"native_parity_chroma_buffers\":"<<unsigned(chromaBuffers)
+        <<",\"native_parity_plain_runtime_candidate_bytes\":"<<plainChromaBytes
         <<",\"native_parity_requires_single_sample\":"<<(nativeParity?"true":"false")
         <<",\"native_parity_centroid\":"<<(parityDiagnostic.centroid?"true":"false")
         <<",\"native_parity_dither\":"<<(parityDiagnostic.dither?"true":"false")

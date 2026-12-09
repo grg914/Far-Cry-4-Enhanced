@@ -300,6 +300,7 @@ struct PixelIdentity {
     ComPtr<ID3D11PixelShader> shader;std::array<char,65> digest{};
     FC4ActivePixelRow usage{};
     bool coverageOnly{},projectionMaterial{},materialCameraB0{},materialCompensatedXY{};
+    UINT nativeChromaBytes{};
     fc4native::MaterialReflectionRefusal materialRefusal=fc4native::MaterialReflectionRefusal::unavailable;
     unsigned colorSlots=fc4native::unknownPixelColorSlots;
 };
@@ -308,21 +309,22 @@ UINT activePixelDraws{},activePixelUnknown{},activePixelNull{};
 constexpr std::size_t pixelIdentityCapacity=4096;
 fc4native::PagedShaderRows<PixelIdentity,pixelIdentityCapacity> pixelIdentities;
 std::uintptr_t pixelKey(const PixelIdentity& e) noexcept {return reinterpret_cast<std::uintptr_t>(e.shader.Get());}
-void registerPixelIdentity(ID3D11PixelShader* shader,const std::array<char,65>& digest,bool coverageOnly,unsigned colorSlots,bool projectionMaterial,bool materialCameraB0,bool materialCompensatedXY,fc4native::MaterialReflectionRefusal materialRefusal) noexcept {
+void registerPixelIdentity(ID3D11PixelShader* shader,const std::array<char,65>& digest,bool coverageOnly,unsigned colorSlots,bool projectionMaterial,bool materialCameraB0,bool materialCompensatedXY,fc4native::MaterialReflectionRefusal materialRefusal,UINT nativeChromaBytes) noexcept {
     // Caller holds mutex. Allocation is confined to successful shader creation.
     pixelIdentities.add(reinterpret_cast<std::uintptr_t>(shader),pixelKey,[&](PixelIdentity& e) noexcept {
         e.shader=shader;e.digest=digest;e.coverageOnly=coverageOnly;e.colorSlots=colorSlots;
         e.projectionMaterial=projectionMaterial;e.materialCameraB0=materialCameraB0;
-        e.materialCompensatedXY=materialCompensatedXY;e.materialRefusal=materialRefusal;
+        e.materialCompensatedXY=materialCompensatedXY;e.materialRefusal=materialRefusal;e.nativeChromaBytes=nativeChromaBytes;
         std::memcpy(e.usage.sha256,digest.data(),65);
     });
 }
-std::array<char,65> pixelDigest(ID3D11PixelShader* shader,bool* coverageOnly=nullptr,bool* projectionMaterial=nullptr,bool* materialCameraB0=nullptr,bool* materialCompensatedXY=nullptr,fc4native::MaterialReflectionRefusal* materialRefusal=nullptr) noexcept {
+std::array<char,65> pixelDigest(ID3D11PixelShader* shader,bool* coverageOnly=nullptr,bool* projectionMaterial=nullptr,bool* materialCameraB0=nullptr,bool* materialCompensatedXY=nullptr,fc4native::MaterialReflectionRefusal* materialRefusal=nullptr,UINT* nativeChromaBytes=nullptr) noexcept {
     if(coverageOnly)*coverageOnly=false;
     if(projectionMaterial)*projectionMaterial=false;
     if(materialCameraB0)*materialCameraB0=false;
     if(materialCompensatedXY)*materialCompensatedXY=false;
     if(materialRefusal)*materialRefusal=fc4native::MaterialReflectionRefusal::unavailable;
+    if(nativeChromaBytes)*nativeChromaBytes=0;
     if(!shader)return {};
     std::lock_guard<std::mutex> lock(mutex);
     const auto* e=pixelIdentities.find(reinterpret_cast<std::uintptr_t>(shader),pixelKey);
@@ -332,6 +334,7 @@ std::array<char,65> pixelDigest(ID3D11PixelShader* shader,bool* coverageOnly=nul
     if(materialCameraB0)*materialCameraB0=e->materialCameraB0;
     if(materialCompensatedXY)*materialCompensatedXY=e->materialCompensatedXY;
     if(materialRefusal)*materialRefusal=e->materialRefusal;
+    if(nativeChromaBytes)*nativeChromaBytes=e->nativeChromaBytes;
     return e->digest;
 }
 unsigned pixelColorSlots(ID3D11PixelShader* shader) noexcept {
@@ -563,6 +566,9 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         bool materialCameraB0=false,materialCompensatedXY=false;
         auto materialRefusal=fc4native::MaterialReflectionRefusal::unavailable;
         const bool projectionMaterial=nativeUploadEnabled&&!l&&candidate.digest[0]&&fc4native::reflectProjectionMaterialPixel(bytes,size,&materialCameraB0,&materialCompensatedXY,&materialRefusal,std::string_view(candidate.digest.data(),64),&reflection);
+        const UINT nativeChromaBytes=nativeUploadEnabled&&!l&&candidate.digest[0]&&!projectionMaterial&&
+            materialRefusal==fc4native::MaterialReflectionRefusal::screenProof?
+            fc4native::reflectPlainNativeChroma(bytes,size,&reflection):0u;
         const bool coverageOnly=nativeUploadEnabled&&!l&&candidate.digest[0]&&fc4native::reflectCoverageOnlyPixel(bytes,size,&reflection);
         std::lock_guard<std::mutex> lock(mutex);
         if(prepass)for(auto& e:pixelPrepasses){
@@ -571,7 +577,8 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
         }
         if(candidate.digest[0]){
             passTrace.reflect(bytes,size,candidate.digest,false,&reflection);
-            registerPixelIdentity(*out,candidate.digest,coverageOnly,colorSlots,projectionMaterial,materialCameraB0,materialCompensatedXY,materialRefusal);
+            registerPixelIdentity(*out,candidate.digest,coverageOnly,colorSlots,projectionMaterial||nativeChromaBytes!=0,materialCameraB0,materialCompensatedXY,
+                nativeChromaBytes?fc4native::MaterialReflectionRefusal::none:materialRefusal,nativeChromaBytes);
             incrementCounter(hashed);
             if(inventoryCount<inventory.size())inventory[inventoryCount++]={candidate.digest,candidate.kind,static_cast<UINT>(size)};
             else ++inventoryDropped;
@@ -2026,7 +2033,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     const bool viewportZero=bool(exactGeometry)||bool(exactDomain)||(exactReflection&&reflected.viewportIndex==fc4native::ViewportIndexOutput::absent);
     bool coverageOnly=false,materialPixel=false,materialCameraB0=false,materialCompensatedXY=false;
     auto materialRefusal=fc4native::MaterialReflectionRefusal::unavailable;
-    const auto psSha=pixelDigest(ps.Get(),&coverageOnly,&materialPixel,&materialCameraB0,&materialCompensatedXY,&materialRefusal);
+    UINT nativeChromaBytes{};
+    const auto psSha=pixelDigest(ps.Get(),&coverageOnly,&materialPixel,&materialCameraB0,&materialCompensatedXY,&materialRefusal,&nativeChromaBytes);
     const bool coverageOutputProof=combinedGeometry&&publicationActivationSink&&ps&&psSha[0]&&coverageOnly&&
         (exactGeometry?((exactDomain&&vertexClass==12&&geometryStageLinks.matchesTessellatedGeometry(c,exactGeometry.Get(),nullptr,nullptr,nullptr,vb.Get()))||
                          (!exactDomain&&vertexClass==4&&geometryStageLinks.matches(c))):
@@ -2053,6 +2061,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         auto& reason=materialReason;
         if(!viewportZero)reason=1;
         else if(!materialPixel||!psSha[0])reason=2;
+        else if(nativeChromaBytes&&!fc4native::plainNativeChromaBinding(c,vb.Get(),nativeChromaBytes,geometryWidth,geometryHeight))reason=3;
         else if(materialCameraB0&&!fc4native::projectionMaterialCameraBinding(c,vb.Get(),materialCompensatedXY,true))reason=3;
         else if(materialCameraB0&&vb.Get()!=pb.Get()&&!fc4native::watchProjectionUpload(nativeUploadMirror,pb.Get()))reason=4;
         else if(!(exactGeometry?((vertexClass==11&&geometryStageLinks.matches(c))||
@@ -2123,6 +2132,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     info.projectionMaterialSlots=material?pixelColorSlots(ps.Get()):0u;
     info.projectionMaterialCameraB0=material&&materialCameraB0?TRUE:FALSE;
     info.projectionMaterialCompensatedXY=material&&materialCompensatedXY?TRUE:FALSE;
+    info.projectionMaterialNativeChromaBytes=material?nativeChromaBytes:0u;
     if(late&&!material&&!fc4native::projectionLateColorCandidate(info)){trialHit(TS::binding_rejected);trialHit(TS::bind_late);return miss();}
     fc4native::NativeGeometryFrame::PreparedRaster prepared;
     if(combinedGeometry&&!geometryFrame.prepareRaster(depth.Get(),late,prepared))return miss();

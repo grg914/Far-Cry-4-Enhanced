@@ -259,6 +259,9 @@ struct FC4NativeGeometryDraw {
     // projection source. Only a proven XY subtraction permits substitution.
     BOOL projectionMaterialCameraB0{};
     BOOL projectionMaterialCompensatedXY{};
+    // Nonzero only for a structurally proved plain chroma PS; private
+    // callback rechecks original distinct b0 and full viewport.
+    UINT projectionMaterialNativeChromaBytes{};
 };
 using FC4NativeGeometrySubmit=void (*)(void*) noexcept;
 using FC4NativeGeometryApply=HRESULT (WINAPI*)(void*,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit,void*) noexcept;

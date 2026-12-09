@@ -668,7 +668,9 @@ inline bool nativeChromaBuffer(ID3D11ShaderReflection* ref,const D3D11_SHADER_IN
 enum class ChromaBufferProof : unsigned {
     notAttempted, passed, descriptor, resource, material, camera, dither, missing
 };
-inline ChromaBufferProof reflectNativeChromaBuffers(ID3D11ShaderReflection* ref,bool dither) noexcept {
+inline ChromaBufferProof reflectNativeChromaBuffers(ID3D11ShaderReflection* ref,bool dither,UINT* materialBytes=nullptr) noexcept {
+    if(materialBytes)*materialBytes=0;
+    UINT candidateBytes=0;
     using R=ChromaBufferProof;
     D3D11_SHADER_DESC d{};
     if(!ref||FAILED(ref->GetDesc(&d))||D3D11_SHVER_GET_TYPE(d.Version)!=D3D11_SHVER_PIXEL_SHADER||
@@ -708,14 +710,75 @@ inline ChromaBufferProof reflectNativeChromaBuffers(ID3D11ShaderReflection* ref,
             bool known=false;
             for(const auto& family:nativeChromaShaders){
                 if(family.dither==dither&&nativeChromaBuffer(ref,b,family.material,family.bytes)){
-                    known=true;break;
+                    known=true;candidateBytes=family.bytes;break;
                 }
             }
             if(!known)return R::material;
         }
         seen|=1u<<b.BindPoint;
     }
-    return seen==(dither?7u:1u)?R::passed:R::missing;
+    if(seen!=(dither?7u:1u))return R::missing;
+    if(materialBytes)*materialBytes=candidateBytes;
+    return R::passed;
+}
+// Initial digest-independent private candidate: preserve the exact SM4.0
+// plain signature contract. Dither, other SM versions and extra resources
+// need separate proof. The shader stays native; only geometry is shifted.
+inline UINT reflectPlainNativeChroma(const void* bytes,SIZE_T size,ShaderReflectionScope* shared=nullptr) noexcept {
+    ShaderReflectionScope local(bytes,size);
+    auto* ref=shaderReflection(bytes,size,1024*1024,shared,local);
+    UINT materialBytes{};
+    if(reflectNativeChromaBuffers(ref,false,&materialBytes)!=ChromaBufferProof::passed)return 0;
+    D3D11_SHADER_DESC d{};
+    if(FAILED(ref->GetDesc(&d))||D3D11_SHVER_GET_MAJOR(d.Version)!=4||D3D11_SHVER_GET_MINOR(d.Version)!=0||
+       d.InputParameters>32)return 0;
+    bool position=false,clip=false,face=false;
+    for(UINT i=0;i<d.InputParameters;++i){
+        D3D11_SIGNATURE_PARAMETER_DESC p{};
+        if(FAILED(ref->GetInputParameterDesc(i,&p))||!p.SemanticName||!p.Mask||(p.Mask&~15u)||p.Stream||p.Register>=32)return 0;
+        if(p.SystemValueType==D3D_NAME_POSITION){
+            if(position||p.SemanticIndex||p.Register||p.Mask!=15||p.ReadWriteMask!=3||
+               p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||_stricmp(p.SemanticName,"SV_Position"))return 0;
+            position=true;
+        }else if(p.SystemValueType==D3D_NAME_CLIP_DISTANCE){
+            if(clip||p.SemanticIndex||!p.Register||p.ReadWriteMask||
+               p.ComponentType!=D3D_REGISTER_COMPONENT_FLOAT32||_stricmp(p.SemanticName,"SV_ClipDistance"))return 0;
+            clip=true;
+        }else if(p.SystemValueType==D3D_NAME_IS_FRONT_FACE){
+            if(face||p.SemanticIndex||!p.Register||(p.Mask&(p.Mask-1))||
+               p.ComponentType!=D3D_REGISTER_COMPONENT_UINT32||_stricmp(p.SemanticName,"SV_IsFrontFace"))return 0;
+            face=true;
+        }else if(p.SystemValueType!=D3D_NAME_UNDEFINED||!p.Register||
+                 !_strnicmp(p.SemanticName,"SV_",3))return 0;
+    }
+    if(!position||!clip)return 0;
+    Microsoft::WRL::ComPtr<ID3DBlob> text;
+    NativeParityDiagnostic diagnostic{};
+    if(FAILED(D3DDisassemble(bytes,size,0,nullptr,text.GetAddressOf()))||!text||
+       !materialNativeParity(std::string_view(static_cast<const char*>(text->GetBufferPointer()),text->GetBufferSize()),
+           0,&diagnostic,false,32,3,true)||diagnostic.dither)return 0;
+    return materialBytes;
+}
+// Mutable bindings must be checked independently at the draw and in the
+// synchronous private host. No readback, upload, allocation or GPU wait.
+inline bool plainNativeChromaBinding(ID3D11DeviceContext* c,ID3D11Buffer* source,UINT bytes,UINT width,UINT height) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||!source||!width||!height||(bytes!=96&&bytes!=192&&bytes!=272&&bytes!=304)||
+       c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+    ComPtr<ID3D11DeviceContext1> c1;
+    if(FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf())))||!c1)return false;
+    ComPtr<ID3D11Buffer> pixel;UINT first{},count{};
+    c1->PSGetConstantBuffers1(0,1,pixel.GetAddressOf(),&first,&count);
+    if(!pixel||pixel.Get()==source||first||count<bytes/16)return false;
+    D3D11_BUFFER_DESC bd{};pixel->GetDesc(&bd);
+    if(bd.ByteWidth!=bytes||bd.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||bd.MiscFlags)return false;
+    ComPtr<ID3D11Device> pd,sd,cd;
+    pixel->GetDevice(pd.GetAddressOf());source->GetDevice(sd.GetAddressOf());c->GetDevice(cd.GetAddressOf());
+    if(!cd||pd.Get()!=cd.Get()||sd.Get()!=cd.Get())return false;
+    D3D11_VIEWPORT vp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    UINT n=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;c->RSGetViewports(&n,vp);
+    return n==1&&vp[0].TopLeftX==0.f&&vp[0].TopLeftY==0.f&&vp[0].Width==float(width)&&
+        vp[0].Height==float(height)&&vp[0].MinDepth==0.f&&vp[0].MaxDepth==1.f;
 }
 inline bool reflectProjectionMaterialPixel(const void* bytes,SIZE_T size,bool* cameraB0=nullptr,bool* compensatedXY=nullptr,
     MaterialReflectionRefusal* refusal=nullptr,std::string_view digest={},ShaderReflectionScope* shared=nullptr) noexcept {
@@ -883,6 +946,9 @@ inline bool projectionMaterialPair(const FC4NativeGeometryDraw& info) noexcept {
         info.pixelSha256[0]&&!info.pixelSha256[64]&&info.interval&&info.ordinal&&info.elements&&info.instances&&
         (info.projectionMaterialCompensatedXY==FALSE||(info.projectionMaterialCompensatedXY==TRUE&&info.projectionMaterialCameraB0==TRUE))&&
         (info.projectionMaterialCameraB0==FALSE||(info.projectionMaterialCameraB0==TRUE&&projectionMaterialCameraBinding(info.context,info.source,info.projectionMaterialCompensatedXY==TRUE,true)))&&
+        (!info.projectionMaterialNativeChromaBytes||
+         (info.projectionMaterialSlots==15u&&info.projectionMaterialCameraB0==FALSE&&info.projectionMaterialCompensatedXY==FALSE&&
+          plainNativeChromaBinding(info.context,info.source,info.projectionMaterialNativeChromaBytes,info.width,info.height)))&&
         projectionMaterialColorCandidate(info.context,info.depth,info.width,info.height,info.pixel,info.projectionMaterialSlots);
 }
 // An audited motion shader pair can also be used for ordinary color,

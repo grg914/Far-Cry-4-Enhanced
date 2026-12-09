@@ -249,7 +249,7 @@ def compact_summary(report,targets=()):
                     "dependency_failure","position_rows","other_rows","tessellation_reflection",
                     "material_generic","material_with_digest","material_refusal","material_refusal_with_digest",
                     "native_parity_structural_candidate","native_parity_attempted","native_parity_failure_line","native_parity_failure_opcode",
-                    "native_parity_requires_single_sample","native_parity_centroid","native_parity_dither","native_parity_structured_loop","native_parity_structured_branch","native_parity_chroma_sink","native_parity_chroma_buffers","mixed_motion_current_isolated","mixed_motion_previous_uv","mixed_motion_output_mask","mixed_motion_constant_zw","mixed_motion_failure_line","mixed_motion_failure_opcode")
+                    "native_parity_requires_single_sample","native_parity_centroid","native_parity_dither","native_parity_structured_loop","native_parity_structured_branch","native_parity_chroma_sink","native_parity_chroma_buffers","native_parity_plain_runtime_candidate_bytes","mixed_motion_current_isolated","mixed_motion_previous_uv","mixed_motion_output_mask","mixed_motion_constant_zw","mixed_motion_failure_line","mixed_motion_failure_opcode")
             matches.append({"sha256":row["sha256"],"stage":row["stage"],"bytes":row["bytes"],
                 "classification":{k:c[k] for k in fields if k in c},"archives":row["archives"]})
     summary={k:v for k,v in report.items() if k not in ("shaders","unknown_sha256","comparison")}

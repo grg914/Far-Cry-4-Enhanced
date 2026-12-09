@@ -1205,6 +1205,20 @@ struct Factors{float e[3]:SV_TessFactor;float inside:SV_InsideTessFactor;float4 
     if(FAILED(d->CreateBuffer(&bd,&init,cb.GetAddressOf())))return 4;
     auto* b=cb.Get();c->VSSetConstantBuffers(0,1,&b);c->VSSetShader(vs.Get(),nullptr,0);
     D3D11_VIEWPORT vp{0,0,128,72,0,1};c->RSSetViewports(1,&vp);
+    {
+        D3D11_BUFFER_DESC md{};md.ByteWidth=272;md.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        ComPtr<ID3D11Buffer> material;
+        if(FAILED(d->CreateBuffer(&md,nullptr,material.GetAddressOf())))return 760;
+        ID3D11Buffer* bound=material.Get();c->PSSetConstantBuffers(0,1,&bound);
+        if(!plainNativeChromaBinding(c.Get(),cb.Get(),272,128,72)||
+           plainNativeChromaBinding(c.Get(),material.Get(),272,128,72)||
+           plainNativeChromaBinding(c.Get(),cb.Get(),304,128,72)||
+           plainNativeChromaBinding(c.Get(),cb.Get(),272,64,72))return 761;
+        D3D11_VIEWPORT two[]{vp,vp};c->RSSetViewports(2,two);
+        if(plainNativeChromaBinding(c.Get(),cb.Get(),272,128,72))return 762;
+        c->RSSetViewports(1,&vp);bound=nullptr;c->PSSetConstantBuffers(0,1,&bound);
+        if(plainNativeChromaBinding(c.Get(),cb.Get(),272,128,72))return 763;
+    }
     auto cameraStorage=std::make_unique<CameraCapture>();auto& camera=*cameraStorage;std::array<char,65> digest{};digest.fill('a');digest[64]=0;
     camera.registerShader(vs.Get(),layout,digest);if(FAILED(camera.arm()))return 5;
     char candidateSha[65]{};
