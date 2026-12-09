@@ -9,6 +9,7 @@
 #include "private_trial_progress.hpp"
 #include "callback_timing.hpp"
 #include "private_raster_trace.hpp"
+#include "private_permissive_policy.hpp"
 #include "startup_identity.hpp"
 #include "temporal_registry.hpp"
 #include "reflection.hpp"
@@ -415,7 +416,9 @@ fc4native::PrivateTrialProgress trialProgress;
 using TS=fc4native::TrialStep;
 void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
 bool privateTrialComposed{},privateTrialEvaluated{}; // selected render owner only
-bool privateCoverageOnly{},privateJitterOnly{}; // immutable for the selected combined route
+bool privateCoverageOnly{},privateJitterOnly{},privatePermissiveDiagnostic{}; // immutable for the selected combined route
+fc4native::StartupTrace privateDiagnosticTrace;
+bool privateRasterSurvey() noexcept {return privateCoverageOnly||privatePermissiveDiagnostic;}
 // Private qualification only; QPC around one callback in 128 per phase.
 // Submission measurements include the synchronous original Draw when issued.
 fc4native::CallbackTiming callbackTiming[2]{};
@@ -818,14 +821,14 @@ using RasterDraw=fc4native::PrivateRasterDraw<>;
 void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,UINT start,RasterDraw& census,bool opaque=false) noexcept {
     const bool writerActive=sceneWriterActive();
     // Passive census remains available when geometryReady is lost.
-    const bool censusActive=privateCoverageOnly&&geometryActive.load()&&combinedGeometry&&
+    const bool censusActive=privateRasterSurvey()&&geometryActive.load()&&combinedGeometry&&
         active.load()&&captureThread()&&c==context.Get()&&captureChain()==geometryChain&&!overlayInternal;
     if(!writerActive&&!censusActive)return;
     ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;
     c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
     if(censusActive){
         const bool selected=mainDepthSelection.matches(depth.Get());
-        if(depth)privateDepthUsage.observe(depth.Get(),selected);
+        if(depth&&privateCoverageOnly)privateDepthUsage.observe(depth.Get(),selected);
         ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
         c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
         const auto vertex=blitVertices.lookup(vs.Get());
@@ -991,11 +994,17 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
             allow=geometryReady&&!geometryFault&&candidate&&
                 (!requireCamera||liveDlaaRoute.matchesLiveCameraDepthIdentity(candidate.Get(),commandOrdinal))&&
                 geometryFrame.sealCandidate(combinedCallbacks,geometryInterval,candidate.Get());
-            if(publicationActivationSink)trialHit(allow?TS::seal_ok:TS::seal_rejected);
+            if(publicationActivationSink){
+                if(privatePermissiveDiagnostic){if(allow)trialHit(TS::diagnostic_seal);else trialHit(TS::seal_rejected);}
+                else trialHit(allow?TS::seal_ok:TS::seal_rejected);
+            }
             if(allow&&publicationActivationSink){
                 if(combinedCallbacks.unjitteredEvaluationOnly)privateTrialTrace.event(L".ngx-trial.log",5,"native_unjittered_input_sealed");
                 else if(combinedCallbacks.viewportTrial&&!geometryWarmup.armed())privateTrialTrace.event(L".ngx-trial.log",26,"native_viewport_preflight_input_sealed");
-                else if(geometryWarmup.armed())privateTrialTrace.event(L".ngx-trial.log",5,"native_geometry_sealed");
+                else if(geometryWarmup.armed()){
+                    if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",2,"diagnostic_partial_raster_sealed");
+                    else privateTrialTrace.event(L".ngx-trial.log",5,"native_geometry_sealed");
+                }
                 else allow=false; // preflight seals only; never capture/evaluate
                 // The first isolated evaluation on CI491 already succeeded.
                 // Do not stage GPU inputs on uncovered functional viewport
@@ -1773,8 +1782,9 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         if(composeAttempt)privateTrialTrace.event(L".ngx-trial.log",28,"native_compose_returned",composeStatus);
     }
     if(submitted&&publicationActivationSink){
-        privateTrialComposed=true;trialHit(TS::compose_ok);
-        privateTrialTrace.event(L".ngx-trial.log",1,"native_dlaa_compose_submitted");
+        privateTrialComposed=true;
+        if(privatePermissiveDiagnostic){trialHit(TS::diagnostic_compose);privateDiagnosticTrace.event(L".ngx-permissive.log",3,"diagnostic_compose_submitted");}
+        else {trialHit(TS::compose_ok);privateTrialTrace.event(L".ngx-trial.log",1,"native_dlaa_compose_submitted");}
     }
     return submitted;
 }
@@ -2199,7 +2209,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 }
             }
         }
-        if(privateCoverageOnly){
+        if(privateRasterSurvey()){
             const auto identity=blitVertices.lookup(vs.Get());
             ComPtr<ID3D11PixelShader> rejectedPixel;c->PSGetShader(rejectedPixel.GetAddressOf(),nullptr,nullptr);
             const auto rejectedPs=pixelDigest(rejectedPixel.Get());
@@ -2215,7 +2225,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     bool callbackRefusalRecorded=false;
     auto miss=[&](unsigned stage=static_cast<unsigned>(fc4native::PreflightRefusalStage::candidateRejected)) noexcept {
         census.set(RasterDisposition::rejected);
-        if(privateCoverageOnly&&!callbackRefusalRecorded){
+        if(privateRasterSurvey()&&!callbackRefusalRecorded){
             ComPtr<ID3D11PixelShader> rejectedPixel;c->PSGetShader(rejectedPixel.GetAddressOf(),nullptr,nullptr);
             const auto rejectedPs=pixelDigest(rejectedPixel.Get());
             privatePreflightRefusals.hit(vertexSha,rejectedPs.data(),vertexClass,false,false,0,0,S_FALSE,stage,
@@ -2364,7 +2374,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             callbackRefusalRecorded=true;
             privatePreflightRefusals.hit(vertexSha,psSha.data(),vertexClass,depthOnly,material,materialReason,
                 static_cast<unsigned>(materialRefusal),hr,stage,static_cast<unsigned>(refusal));
-            if(privateCoverageOnly)privateRasterRefusals.hit(vertexSha,psSha.data(),stage,
+            if(privateRasterSurvey())privateRasterRefusals.hit(vertexSha,psSha.data(),stage,
                 fc4native::observeRasterBindings(c,depth.Get(),mainDepthSelection.matches(depth.Get())));
         };
         if(called){rejectedCallback(1);trialHit(TS::preflight_rejected);geometryFault=true;geometryFrame.reject();}
@@ -2380,7 +2390,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                     // validateOnly kept every native binding unchanged.
                     // Observe the same motion-camera candidate before the
                     // original draw; this is not a GPU input capture.
-                    if(!depthOnly&&!material&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCameraComparison()&&
+                    if(privatePermissiveDiagnostic&&!geometryFrame.rejected())observeSharedCamera(c,true);
+                    else if(!depthOnly&&!material&&!geometryFrame.rejected()&&liveDlaaRoute.wantsLiveCameraComparison()&&
                        fc4native::archivedMotionTarget(info))
                         liveDlaaRoute.observeProjectionCamera(info,true);
                 }
@@ -2404,7 +2415,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 }
                 return miss();
             }
-            geometryFrame.uncovered(depth.Get());
+            if(privatePermissiveDiagnostic&&!fc4native::privateDiagnosticSoftRefusal(hr,false,true,false))geometryFrame.reject();
+            else geometryFrame.uncovered(depth.Get());
         }
         return false; // hook submits original native draw exactly once
     }
@@ -2422,23 +2434,39 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(combinedGeometry){
         const bool committed=issued&&consistent&&!submit.boundaryRefused&&geometryFrame.commitRaster(prepared);
         trialHit(committed?TS::jitter_ok:TS::jitter_rejected);
+        if(privatePermissiveDiagnostic){
+            census.set(committed?RasterDisposition::diagnosticSubmitted:RasterDisposition::rejected);
+            if(!committed){
+                const unsigned stage=static_cast<unsigned>(submit.boundaryRefused?fc4native::PreflightRefusalStage::rasterWitness:
+                    !consistent?fc4native::PreflightRefusalStage::forbiddenSubmit:
+                    issued?fc4native::PreflightRefusalStage::rasterCommit:fc4native::PreflightRefusalStage::callbackHresult);
+                privatePreflightRefusals.hit(vertexSha,psSha.data(),vertexClass,depthOnly,material,materialReason,
+                    static_cast<unsigned>(materialRefusal),submit.result,stage,static_cast<unsigned>(refusal));
+                privateRasterRefusals.hit(vertexSha,psSha.data(),stage,
+                    fc4native::observeRasterBindings(c,depth.Get(),mainDepthSelection.matches(depth.Get())));
+            }
+        }
         if(!consistent)geometryFrame.reject();
         else if(submit.boundaryRefused)rasterWitness.reject();
         else if(issued){
             if(committed){
-                if(!geometryFrame.rejected()&&publicationActivationSink)
-                    privateTrialTrace.event(L".ngx-trial.log",4,"native_geometry_submitted");
+                if(!geometryFrame.rejected()&&publicationActivationSink){
+                    if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",1,"diagnostic_geometry_submitted");
+                    else privateTrialTrace.event(L".ngx-trial.log",4,"native_geometry_submitted");
+                }
                 // The combined route already verified the exact b0 bytes,
                 // shader layout and synchronous jitter submission. Acquire
                 // unmodified CPU camera bytes after the draw restored b0,
                 // on the same committed depth, not an earlier auxiliary pass.
                 const bool compare=publicationActivationSink!=nullptr;
-                if(!late&&!depthOnly&&!material&&!geometryFrame.rejected()&&
+                if(privatePermissiveDiagnostic&&!late&&!geometryFrame.rejected())observeSharedCamera(c,true);
+                else if(!late&&!depthOnly&&!material&&!geometryFrame.rejected()&&
                    (compare?liveDlaaRoute.wantsLiveCameraComparison():liveDlaaRoute.wantsLiveCamera())&&
                    (!compare||fc4native::archivedMotionTarget(info)))
                     liveDlaaRoute.observeProjectionCamera(info,compare);
             }
-        }else geometryFrame.uncovered(depth.Get());
+        }else if(privatePermissiveDiagnostic&&!fc4native::privateDiagnosticSoftRefusal(submit.result,issued,consistent,submit.boundaryRefused))geometryFrame.reject();
+        else geometryFrame.uncovered(depth.Get());
     }
     return issued;
 }
@@ -2474,7 +2502,7 @@ template<class Draw> bool opaqueGeometryDraw(ID3D11DeviceContext* c,Draw&& origi
            fc4native::viewportPassState(c,depth.Get(),geometryWidth,geometryHeight,pixelColorSlots).noRasterWrites()){
             census.set(RasterDisposition::exemptNonwriter);trialHit(TS::non_camera_exempt);return false;
         }
-        trialHit(TS::opaque_draw);geometryFrame.uncovered(depth.Get());
+        trialHit(TS::opaque_draw);if(privatePermissiveDiagnostic)geometryFrame.reject();else geometryFrame.uncovered(depth.Get());
     }
     return false;
 }
@@ -2698,6 +2726,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(!independent&&!alternate&&!selectedTest)expireInputs();
     const bool coveredBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&
         (publicationActivationSink||combinedCallbacks.privateSrComposition)&&!geometryFault&&geometryFrame.coverageReady();
+    const bool diagnosticBeforePresent=privatePermissiveDiagnostic&&!independent&&!alternate&&captureThread()&&combinedGeometry&&
+        publicationActivationSink&&!geometryFault&&geometryFrame.diagnosticReady();
     const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&(geometryFrame.rejected()||geometryFrame.coverageMiss());
     const bool selectedDepthBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&
         publicationActivationSink&&mainDepthSelection.currentMatchesSelection();
@@ -2744,7 +2774,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     fc4native::PrivateDepthUsage::Report finishedDepthUsage{};
     if(!ignoreBoundary&&geometryActive.load()&&captureThread()){
         if(privateCoverageOnly)finishedDepthUsage=privateDepthUsage.finish();
-        geometryFrame.reset(privateCoverageOnly);sceneWriters.reset();
+        geometryFrame.reset(privateCoverageOnly,privatePermissiveDiagnostic);sceneWriters.reset();
         FC4TargetInfo extent{};
         geometryReady=false;
         if(eligible&&hr==S_OK&&!contextConflict.load()&&!geometryFault&&
@@ -2761,7 +2791,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     if(!ignoreBoundary&&liveDlaaActive.load()&&captureThread()){
         livePublication.present(eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
-        bool exactGeometryPublication=false;
+        bool exactGeometryPublication=false,exactDiagnosticPublication=false;
         if(combinedGeometry&&publicationActivationSink){
             mainDepthSelection.present(geometryReady&&livePublication.ready());
             if(mainDepthSelection.ready()){trialHit(TS::depth_selected);privateTrialTrace.event(L".ngx-trial.log",11,"native_main_depth_selected");}
@@ -2770,6 +2800,9 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             const bool covered=coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready();
             exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,
                 queryClearBeforePresent,finalPresentWitness);
+            exactDiagnosticPublication=privatePermissiveDiagnostic&&diagnosticBeforePresent&&geometryReady&&livePublication.ready()&&
+                mainDepthSelection.ready()&&selectedDepthBeforePresent&&queryClearBeforePresent&&finalPresentWitness&&eligible&&hr==S_OK&&
+                !contextConflict.load()&&!privateResizeGuard.suspended();
             if(privateCoverageOnly)geometryWarmup.reset();
             else if(privateJitterOnly){
                 const auto submitted=trialProgress.value(TS::jitter_ok);
@@ -2785,6 +2818,12 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 if(privateJitterGate.failed())privateTrialTrace.event(L".ngx-trial.log",30,"native_jitter_only_aborted",S_FALSE);
                 if(privateJitterGate.completed())privateTrialTrace.event(L".ngx-trial.log",31,"native_jitter_only_completed");
             }
+            else if(privatePermissiveDiagnostic){
+                // Same hard-failure latch as strict shifted raster, but
+                // independent structural seal; never count full coverage.
+                geometryWarmup.presentExperimental(exactDiagnosticPublication,false,privateTrialComposed,false);
+                if(geometryWarmup.experimentalFailed())privateDiagnosticTrace.event(L".ngx-permissive.log",5,"diagnostic_shifted_interval_aborted",S_FALSE);
+            }
             else if(!combinedCallbacks.unjitteredEvaluationOnly){
                 // Requalify on actual selected main-depth joins, never on
                 // a merely learned replacement or an uncovered interval.
@@ -2799,7 +2838,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                     OutputDebugStringA("fc4_ngx_trial_aborted_after_shifted_interval");
                 }
             }
-            if(!prior&&geometryWarmup.armed()){trialHit(TS::preflight_ready);privateTrialTrace.event(L".ngx-trial.log",10,"native_geometry_preflight_ready");}
+            if(!prior&&geometryWarmup.armed()){
+                if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",6,"diagnostic_warmup_armed");
+                else {trialHit(TS::preflight_ready);privateTrialTrace.event(L".ngx-trial.log",10,"native_geometry_preflight_ready");}
+            }
         }
         if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink){
             trialHit(TS::publication_ready);privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");}
@@ -2812,9 +2854,11 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(privateTrialComposed){
             const bool joined=livePublication.ready()&&eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended();
             const bool retainHistory=joined&&exactGeometryPublication;
-            liveDlaaRoute.confirmLivePublication(retainHistory);
+            const bool retainDiagnosticHistory=joined&&exactDiagnosticPublication;
+            liveDlaaRoute.confirmLivePublication(retainHistory||retainDiagnosticHistory);
+            if(retainDiagnosticHistory){trialHit(TS::diagnostic_present);privateDiagnosticTrace.event(L".ngx-permissive.log",4,"diagnostic_compose_present_join");}
             if(retainHistory){trialHit(TS::present_join);privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");}
-            if(!retainHistory){trialHit(TS::history_discard);privateTrialTrace.event(L".ngx-trial.log",13,"native_dlaa_history_discarded",S_FALSE);}
+            if(!retainHistory&&!retainDiagnosticHistory){trialHit(TS::history_discard);privateTrialTrace.event(L".ngx-trial.log",13,"native_dlaa_history_discarded",S_FALSE);}
         }
         privateTrialComposed=privateTrialEvaluated=false;
         if(combinedGeometry&&!livePublication.ready())composeClock.reset();
@@ -2926,7 +2970,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 trialProgress.sampleAbsolute(TS::jitter_only_failed,privateJitterGate.failed()?1:0);
             }
             privatePreflightRefusals.snapshot(presents);
-            if(privateCoverageOnly){
+            if(privateRasterSurvey()){
                 privateRasterRefusals.snapshot(presents);
                 privateRasterCensus.snapshot(presents,true);
                 privateStructuralCensus.snapshot(presents,false,true);
@@ -3130,7 +3174,7 @@ bool cleanup() noexcept {
     nativeQueries.reset();origBegin=origEnd=nullptr;
     nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();domainCameraRegistry.reset();geometryStageLinks.reset();nativeUploadEnabled=false;origGeometry=nullptr;origDomain=nullptr;origHull=nullptr;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
-    privateDepthUsage.finish();privateCoverageStall.reset();coverageStallFirstDepth={};privateCoverageOnly=privateJitterOnly=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
+    privateDepthUsage.finish();privateCoverageStall.reset();coverageStallFirstDepth={};privateCoverageOnly=privateJitterOnly=privatePermissiveDiagnostic=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
     publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();privateResizeWitness.reset();origResizeBuffers=nullptr;origResizeBuffers1=nullptr;privateTrialComposed=privateTrialEvaluated=false;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;computeIndex.reset();for(auto& e:computeEntries)e={};pixelIdentities.reset();for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
@@ -3668,7 +3712,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal||insideDraw)return E_UNEXPECTED;
     if(!cb){
         if(!combinedGeometry)return S_FALSE;
-        privateDepthUsage.finish();privateCoverageStall.reset();coverageStallFirstDepth={};privateCoverageOnly=privateJitterOnly=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
+        privateDepthUsage.finish();privateCoverageStall.reset();coverageStallFirstDepth={};privateCoverageOnly=privateJitterOnly=privatePermissiveDiagnostic=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
         privateTrialComposed=privateTrialEvaluated=false;
         combinedGeometry=false;combinedCallbacks={};geometryActive=false;geometryCallbacks={};geometryChain=nullptr;
         geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
@@ -3703,10 +3747,17 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     const bool coverageOnly=GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_COVERAGE_ONLY",coverageFlag,2)==1&&coverageFlag[0]==L'1';
     const bool jitterOnly=GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_JITTER_ONLY",jitterFlag,2)==1&&jitterFlag[0]==L'1';
     if((coverageOnly&&jitterOnly)||((coverageOnly||jitterOnly)&&(!publicationActivationSink||sr||geometry->viewportTrial||geometry->unjitteredEvaluationOnly)))return E_INVALIDARG;
-    const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,geometry->viewportTrial==TRUE||geometry->unjitteredEvaluationOnly==TRUE,
+    const bool diagnostic=fc4native::privatePermissiveRequested();
+    wchar_t automatic[2]{},serial[2]{},archived[2]{};
+    if(diagnostic&&(!fc4native::privatePermissiveBuilt()||!publicationActivationSink||sr||coverageOnly||jitterOnly||
+        geometry->viewportTrial||geometry->unjitteredEvaluationOnly||geometry->privateSrComposition||
+        GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_AUTO_ATTACH",automatic,2)!=1||automatic[0]!=L'1'||
+        GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL",serial,2)!=1||serial[0]!=L'1'||
+        GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL",archived,2)!=1||archived[0]!=L'1'))return E_INVALIDARG;
+    const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,diagnostic||geometry->viewportTrial==TRUE||geometry->unjitteredEvaluationOnly==TRUE,
         geometry->renderWidth,geometry->renderHeight,geometry->privateSrComposition==TRUE,geometry->unjitteredEvaluationOnly==TRUE);
     if(hr!=S_OK)return hr;
-    privateCoverageOnly=coverageOnly;privateJitterOnly=jitterOnly;privateCoverageStall.reset();coverageStallFirstDepth={};
+    privateCoverageOnly=coverageOnly;privateJitterOnly=jitterOnly;privatePermissiveDiagnostic=diagnostic;privateCoverageStall.reset();coverageStallFirstDepth={};
     callbackTimingFrequency=0;callbackTiming[0]={};callbackTiming[1]={};
     // Sampling is confined to explicitly requested private A61/A62 modes.
     LARGE_INTEGER frequency{};
@@ -3716,9 +3767,10 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedCallbacks=*geometry;geometryCallbacks=geometry->draw;geometryChain=primary;
     if(privateCoverageOnly)privateTrialTrace.event(L".ngx-trial.log",29,"native_projection_coverage_only");
+    if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",0,"diagnostic_permissive_mode");
     geometryWidth=sr?geometry->renderWidth:extent.width;geometryHeight=sr?geometry->renderHeight:extent.height;
     geometryOutputWidth=extent.width;geometryOutputHeight=extent.height;geometryInterval=1;
-    geometryFrame.reset(privateCoverageOnly);mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();geometryReady=geometryFault=false;combinedGeometry=true;geometryActive=true;
+    geometryFrame.reset(privateCoverageOnly,privatePermissiveDiagnostic);mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();geometryReady=geometryFault=false;combinedGeometry=true;geometryActive=true;
     return S_OK;
 }
 extern "C" HRESULT WINAPI FC4ReadNativeSceneWriter(ID3D11DeviceContext* c,FC4NativeSceneWriter* out) noexcept {
@@ -3764,7 +3816,9 @@ extern "C" HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext* c,UINT
     if(combinedCallbacks.unjitteredEvaluationOnly){
         jitter[0]=jitter[1]=0.f;return S_FALSE; // input witness only, DLAA or SR
     }
-    const auto* offset=geometryFrame.jitter();jitter[0]=offset[0];jitter[1]=offset[1];return S_OK;
+    const auto* offset=geometryFrame.jitter();jitter[0]=offset[0];jitter[1]=offset[1];
+    if(privatePermissiveDiagnostic)return geometryFrame.diagnosticReady()?FC4_NATIVE_DIAGNOSTIC_RASTER:E_INVALIDARG;
+    return S_OK;
 }
 extern "C" HRESULT WINAPI FC4ReadNativeUploadCandidate(ID3D11DeviceContext* c,ID3D11Buffer* buffer,float* words,UINT count,UINT64* epoch) noexcept {
     if(!nativeUploadEnabled||!active.load()||!uploadOwner(c)||!captureChain()||overlayInternal||!buffer||!words||count!=240||!epoch)return E_INVALIDARG;

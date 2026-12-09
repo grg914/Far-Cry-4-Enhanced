@@ -1,0 +1,30 @@
+#pragma once
+#ifdef _WIN32
+#include <windows.h>
+namespace fc4native {
+// Only the standalone private NGX build can enable this gate.
+static constexpr bool privatePermissiveBuilt() noexcept {
+#ifdef FC4_PRIVATE_PERMISSIVE_DIAGNOSTIC
+    return true;
+#else
+    return false;
+#endif
+}
+inline bool privatePermissiveRequested() noexcept {
+    wchar_t flag[2]{};
+    return GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_PERMISSIVE_DIAGNOSTIC",flag,2)==1&&flag[0]==L'1';
+}
+// Relax only pre-submission classification/admission refusals. No API/device
+// failure, issued/repeated draw, or boundary loss becomes a soft refusal.
+constexpr bool privateDiagnosticSoftRefusal(HRESULT hr,bool issued,bool consistent,bool boundary) noexcept {
+    return !issued&&consistent&&!boundary&&(hr==S_FALSE||hr==E_INVALIDARG);
+}
+static_assert(privateDiagnosticSoftRefusal(S_FALSE,false,true,false));
+static_assert(privateDiagnosticSoftRefusal(E_INVALIDARG,false,true,false));
+static_assert(!privateDiagnosticSoftRefusal(E_FAIL,false,true,false));
+static_assert(!privateDiagnosticSoftRefusal(E_OUTOFMEMORY,false,true,false));
+static_assert(!privateDiagnosticSoftRefusal(S_FALSE,true,true,false));
+static_assert(!privateDiagnosticSoftRefusal(S_FALSE,false,false,false));
+static_assert(!privateDiagnosticSoftRefusal(S_FALSE,false,true,true));
+}
+#endif

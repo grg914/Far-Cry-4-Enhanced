@@ -65,6 +65,10 @@ if(FC4_NGX_FRAME_BACKEND)
   target_include_directories(fc4_ngx_frame PRIVATE "${FC4_NGX_SDK_ROOT}/include")
   target_link_libraries(fc4_ngx_frame PUBLIC fc4_streamline_loader PRIVATE d3d11 dxgi "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
   option(FC4_NGX_PRIVATE_PROXY "Build explicit-host private NGX proxy (not a release kit)" OFF)
+  option(FC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC "Private opt-in partial-raster camera-only experiment; never distribute" OFF)
+  if(FC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC AND NOT FC4_NGX_PRIVATE_PROXY)
+    message(FATAL_ERROR "Permissive diagnostic requires the private proxy")
+  endif()
   if(FC4_NGX_PRIVATE_PROXY)
     add_subdirectory(../native-runtime fc4-native EXCLUDE_FROM_ALL)
     # Only the private opt-in proxy gets these exports and the SDK linkage.
@@ -73,6 +77,11 @@ if(FC4_NGX_FRAME_BACKEND)
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/ngx_proxy_host.cpp"
       TARGET_DIRECTORY FC4D3D11Proxy PROPERTIES COMPILE_OPTIONS "/analyze;/we6011;/we6001")
     target_compile_definitions(FC4D3D11Proxy PRIVATE FC4_PRIVATE_NGX_PROXY NOMINMAX WIN32_LEAN_AND_MEAN)
+    if(FC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC)
+      foreach(target FC4D3D11Proxy FC4Enhanced fc4_adapter)
+        target_compile_definitions(${target} PRIVATE FC4_PRIVATE_PERMISSIVE_DIAGNOSTIC)
+      endforeach()
+    endif()
     target_link_libraries(FC4D3D11Proxy PRIVATE fc4_ngx_frame FC4Enhanced)
     add_custom_target(FC4PrivateNgxProxy
       DEPENDS FC4D3D11Proxy FC4Enhanced FC4D3D11Bridge

@@ -78,6 +78,7 @@ struct DuniaCameraMotion {
     bool routeVerified{},rasterVerified{},objectMotionVerified{},depthVerified{},denseValid{},safeBoundary{};
     DuniaObjectMotionConvention objectConvention{};
     bool zeroSentinelPreserved{};
+    bool cameraOnly{}; // private diagnostic: reconstruct every pixel, never use object vectors
 };
 // Explicit proof for the incoming-object branch; the remaining camera,
 // depth and frame checks are shared with the existing assembly.
@@ -85,6 +86,7 @@ struct DuniaIncomingMotionEvidence {
     bool objectMotionVerified{},denseValid{};
     DuniaObjectMotionConvention objectConvention{};
     bool zeroSentinelPreserved{};
+    bool cameraOnly{}; // private diagnostic: reconstruct every pixel, never use object vectors
 };
 // Only finite perspective projection with positive view-axis Z, not radial
 // distance, log depth or an inferred engine convention.

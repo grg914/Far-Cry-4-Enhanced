@@ -4,7 +4,8 @@ param(
     [string]$NgxSdkRoot,
     [string]$MinHookRoot,
     [string]$StreamlineRoot,
-    [switch]$ConfirmPrivateLicense
+    [switch]$ConfirmPrivateLicense,
+    [switch]$EnablePermissiveDiagnostic
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -93,7 +94,9 @@ if ($StreamlineRoot) {
 }
 $build = Join-Path $work ('build-' + $commit.Substring(0,12) + '-' + [Guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $build) { throw 'Build directory already exists.' }
+$diagnosticOption = if ($EnablePermissiveDiagnostic) { 'ON' } else { 'OFF' }
 Invoke-Checked cmake @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
+    "-DFC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC=$diagnosticOption",
     '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON','-DFC4_NGX_FRAME_BACKEND=ON','-DFC4_NGX_PRIVATE_PROXY=ON',
     "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
     "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
@@ -108,7 +111,7 @@ foreach ($name in @('d3d11.dll','FC4Enhanced.dll','FC4D3D11Bridge.dll')) {
 }
 $receipt = [ordered]@{ schema=1; scope='private compilation only'; source_commit=$commit;
     minhook_commit=$minPin; streamline_headers_commit=$slPin; configuration='Release x64';
-    files=$files; compiled=$true; game_verified=$false; deployable=$false }
+    files=$files; compiled=$true; game_verified=$false; deployable=$false; permissive_diagnostic=[bool]$EnablePermissiveDiagnostic }
 $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
 Write-Host "PRIVATE BUILD SUCCEEDED: $payload"
 Write-Host "Receipt: $(Join-Path $build 'private-build-receipt.json')"

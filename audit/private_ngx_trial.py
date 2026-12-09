@@ -38,7 +38,7 @@ def digest(path):
             h.update(chunk)
     return h.hexdigest()
 
-def load_build_receipt(build, payload, expected_commit):
+def load_build_receipt(build, payload, expected_commit, *, permissive_diagnostic=False):
     p = build/'private-build-receipt.json'
     if regular(p).st_size > 8192:
         raise ValueError('invalid private build receipt size')
@@ -48,7 +48,8 @@ def load_build_receipt(build, payload, expected_commit):
         not re.fullmatch(r'[0-9a-f]{40}', expected_commit) or r.get('source_commit') != expected_commit or
         r.get('minhook_commit') != MINHOOK_PIN or r.get('streamline_headers_commit') != STREAMLINE_PIN or
         r.get('configuration') != 'Release x64' or r.get('compiled') is not True or
-        r.get('game_verified') is not False or r.get('deployable') is not False):
+        r.get('game_verified') is not False or r.get('deployable') is not False or
+        r.get('permissive_diagnostic',False) is not permissive_diagnostic):
         raise ValueError('private build receipt does not match current source/pins; build a fresh private kit')
     rows = r.get('files')
     if not isinstance(rows, list) or len(rows) != len(NAMES):
@@ -142,8 +143,8 @@ def sdk_runtime(build):
         raise ValueError("NGX runtime blob mismatch")
     return runtime
 
-def trial_env(runtime, data, guid, trace, evaluation_only=False, viewport_trial=False, coverage_only=False, jitter_only=False):
-    if sum(map(bool,(evaluation_only,viewport_trial,coverage_only,jitter_only)))>1:
+def trial_env(runtime, data, guid, trace, evaluation_only=False, viewport_trial=False, coverage_only=False, jitter_only=False, permissive_diagnostic=False):
+    if sum(map(bool,(evaluation_only,viewport_trial,coverage_only,jitter_only,permissive_diagnostic)))>1:
         raise ValueError('experimental modes are mutually exclusive')
     # No inherited FC4 diagnostic/preview/FPS configuration.
     env = {k:v for k,v in os.environ.items() if not k.upper().startswith("FC4_ENHANCED_")}
@@ -161,6 +162,8 @@ def trial_env(runtime, data, guid, trace, evaluation_only=False, viewport_trial=
         env['FC4_ENHANCED_NGX_COVERAGE_ONLY']='1'
     if jitter_only:
         env['FC4_ENHANCED_NGX_JITTER_ONLY']='1'
+    if permissive_diagnostic:
+        env['FC4_ENHANCED_NGX_PERMISSIVE_DIAGNOSTIC']='1'
     return env
 
 # Local Windows Application Error 1000 is independent of the launcher's
@@ -275,7 +278,7 @@ def summarize_trial_progress(lines):
     # Missing counters (old log versions) are unknown, never zero.
     stages = ("publication_ready","depth_selected","preflight_ok","preflight_ready",
               "jitter_ok","seal_ok","depth_route","motion_captured","copy_joined",
-              "compose_attempt","compose_ok","present_join")
+              "compose_attempt","compose_ok","present_join","diagnostic_seal","diagnostic_compose","diagnostic_present")
     result["observed_stage_counts"]={key:latest[key] for key in stages if key in latest}
     result["unobserved_stages"]=[key for key in stages if key in latest and latest[key]==0]
     for name,keys in (
@@ -440,7 +443,7 @@ def observer_aggregate_status(lines, capacity, raster=False, census=False, struc
         if not m:
             return bad
         stage,count=map(int,m.groups()[:2])
-        stage_valid=(stage==0 or (1<=stage//8<=7 and stage%8<=5)) if survey else (5<=stage<=14 if disposition else stage<=7)
+        stage_valid=(stage==0 or (1<=stage//8<=7 and stage%8<=5)) if survey else (5<=stage<=15 if disposition else stage<=7)
         if count<=0 or count>2**64-1 or not stage_valid:
             return bad
         if raster:
@@ -505,7 +508,7 @@ def observer_census_status(logs):
             status="accounted_snapshots"
     pair=result['trial.ngx-pairs.log']
     names={5:'not_reached',6:'preflight_accepted',7:'opaque_count',8:'exempt_nonwriter',9:'rejected',
-           10:'no_primary_depth',11:'other_depth',12:'pipeline_blocked',13:'no_scene_extent',14:'outside_projection'}
+           10:'no_primary_depth',11:'other_depth',12:'pipeline_blocked',13:'no_scene_extent',14:'outside_projection',15:'diagnostic_submitted'}
     terminal=pair.get('terminal_dispositions',False)
     dispositions={names[int(k)]:v for k,v in pair.get('stage_counts',{}).items()} if terminal else {}
     survey=structural_survey_status(logs.get("trial.ngx-structural.log"))
@@ -525,7 +528,7 @@ def observer_census_status(logs):
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None, campaign=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-fault.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
-              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-present-callers.log":8192,
+              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-permissive.log":8192, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable, invalid_logs = {}, [], []
     for name, limit in limits.items():
@@ -574,6 +577,10 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     report["camera_patch_audit"]=parse_patch_audit(logs.get("trial.ngx-patch-audit.log"))
     report["callback_timing"]=parse_callback_timing(logs.get("trial.ngx-callback-time.log"))
     report["resize_observation"]=resize_observation(report)
+    if mode == 'permissive_diagnostic':
+        report['observer_census'] = observer_census_status(logs)
+        report['diagnostic_only']=True
+        report['strict_qualification_allowed']=False
     if mode == 'coverage_only':
         report['observer_census'] = observer_census_status(logs)
         report['coverage_stage_a_numeric_pass'] = sustained_coverage_preflight(report)
@@ -583,22 +590,24 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     exclusive_write(output,(json.dumps(report,indent=2)+'\n').encode('utf-8'))
     return output
 
-def trial_build_identity(build,source):
+def trial_build_identity(build,source,*,permissive_diagnostic=False):
     payload=directory(build/"proxy/Release")
-    hashes=load_build_receipt(build,payload,source)
+    hashes=load_build_receipt(build,payload,source,permissive_diagnostic=permissive_diagnostic)
     runtime=sdk_runtime(build)
     return payload,runtime,{"source_commit":source,"proxy_sha256":hashes,
                             "ngx_runtime_sha256":digest(runtime/"nvngx_dlss.dll")}
 
 
-def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, campaign=None, projection_trial=False, coverage_only=False, jitter_only=False, expected_identity=None, resize_trial=False):
+def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, campaign=None, projection_trial=False, coverage_only=False, jitter_only=False, expected_identity=None, resize_trial=False, permissive_diagnostic=False):
+    if permissive_diagnostic and (expected_identity is not None or resize_trial or campaign not in (None,'main_campaign')):
+        raise ValueError('permissive diagnostic is an independent base-only trial')
     if resize_trial and (not projection_trial or campaign!="main_campaign" or expected_identity is None):
         raise ValueError("resize trial requires same-build base projection route")
-    if sum(map(bool, (evaluation_only, viewport_trial, projection_trial, coverage_only,jitter_only))) > 1:
+    if sum(map(bool, (evaluation_only, viewport_trial, projection_trial, coverage_only,jitter_only,permissive_diagnostic))) > 1:
         raise ValueError('experimental modes are mutually exclusive')
     require_closed()
     source_commit = current_source_commit()
-    payload,runtime,build_identity=trial_build_identity(build,source_commit)
+    payload,runtime,build_identity=trial_build_identity(build,source_commit,permissive_diagnostic=permissive_diagnostic)
     if expected_identity is not None and build_identity!=expected_identity:
         raise ValueError("private qualification build identity changed")
     hashes=build_identity["proxy_sha256"]
@@ -615,7 +624,9 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
     if any(len(str(p)) >= 980 for p in (runtime,data,trace)):
         raise ValueError("trial path too long")
     print("Private trial only; AA Off, offline solo.")
-    if evaluation_only:
+    if permissive_diagnostic:
+        print('PRIVATE PERMISSIVE DIAGNOSTIC: main campaign only, mixed jitter and camera-only motion. Not visual quality, coverage or release evidence. Close immediately on anomalies.')
+    elif evaluation_only:
         print("Isolated unjittered NGX evaluation only; original image and geometry retained. Not DLAA quality validation.")
     elif viewport_trial:
         print("Experimental shared viewport DLAA; native isolated evaluation must succeed before jitter. Pass and motion conventions remain hypotheses.")
@@ -648,7 +659,7 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
                 raise ValueError("installed proxy changed")
         launch_start = datetime.now(timezone.utc)
         process = subprocess.Popen([str(folder/"FarCry4.exe")],cwd=folder,
-                                   env=trial_env(runtime,data,guid,trace,evaluation_only,viewport_trial,coverage_only,jitter_only))
+                                   env=trial_env(runtime,data,guid,trace,evaluation_only,viewport_trial,coverage_only,jitter_only,permissive_diagnostic))
         if resize_trial:
             print("Load the same base offline save; play normally until DLAA has published. Inspect image stability before resize.")
             print("Only then change the display resolution once using the game menu. Return to active gameplay for at least 60 Presents; do not change AA. Close on any anomaly.")
@@ -669,11 +680,11 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
         else:
             print("Files may remain; use uninstall after closing the game.")
         print("Local trial logs:",session)
-        mode = 'jitter_only' if jitter_only else 'coverage_only' if coverage_only else 'evaluation_only' if evaluation_only else 'viewport' if viewport_trial else 'projection' if projection_trial else 'legacy_shader'
+        mode = 'permissive_diagnostic' if permissive_diagnostic else 'jitter_only' if jitter_only else 'coverage_only' if coverage_only else 'evaluation_only' if evaluation_only else 'viewport' if viewport_trial else 'projection' if projection_trial else 'legacy_shader'
         crash_check = application_crash_check(launch_start, datetime.now(timezone.utc))
         print("Windows application crash check:", crash_check["status"])
         report = collect_trial_report(session,source_commit,cleanup,process_exit_code,mode,crash_check=crash_check,build_identity=build_identity,campaign=campaign)
-        if not campaign:
+        if not campaign or permissive_diagnostic:
             print("Return only this diagnostic report:",report)
         log = trace.with_name(trace.name+".ngx-trial.log")
         if log.is_file() and not log.is_symlink() and log.stat().st_size <= 8192:
@@ -1563,6 +1574,7 @@ def main():
     parser.add_argument("--confirm-experimental",action="store_true")
     parser.add_argument("--resume",type=Path,help="resume only a deliberately paused A61/A62 report from the same local build")
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--permissive-diagnostic",action="store_true",help="Private opt-in partial-raster camera-only base experiment; never qualify or release")
     modes.add_argument("--jitter-only",action="store_true",help="Stage B: 600 covered native frames, then bounded jitter-only experiment without evaluation")
     modes.add_argument("--coverage-only",action="store_true",help="Stage A: native projection preflight and seal; never arm jitter or publish DLAA")
     modes.add_argument("--evaluation-only",action="store_true",help="evaluate isolated unjittered inputs; keep native image")
@@ -1606,7 +1618,8 @@ def main():
             return 0 if run_base_qualification(folder,build,project) else 2
         if args.campaign_and_dlc or args.projection_campaign_and_dlc:
             return 0 if run_group(folder,build,project,projection_trial=args.projection_campaign_and_dlc) else 2
-        run(folder,build,project,args.evaluation_only,args.viewport_trial,coverage_only=args.coverage_only,jitter_only=args.jitter_only)
+        run(folder,build,project,args.evaluation_only,args.viewport_trial,coverage_only=args.coverage_only,jitter_only=args.jitter_only,
+            permissive_diagnostic=args.permissive_diagnostic,campaign='main_campaign' if args.permissive_diagnostic else None)
         return 0
     except (OSError,ValueError,subprocess.SubprocessError) as exc:
         print("Private trial stopped:",exc,file=sys.stderr)

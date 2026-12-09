@@ -1,4 +1,5 @@
 #include "ngx_proxy_host.hpp"
+#include "../native-runtime/private_permissive_policy.hpp"
 #include "ngx_frame_session.hpp"
 #include "../src/render_geometry.hpp"
 #include "../native-runtime/game_build_guard.hpp"
@@ -66,7 +67,7 @@ struct Host {
     static void WINAPI qualificationCancel(void*) noexcept {}
     UINT64 motionInterval{},trialSealedInterval{};
     UINT trialAssumptions{};
-    bool unjitteredEvaluationOnly{},viewportTrial{},viewportPhaseKnown{},viewportPreflight{};
+    bool unjitteredEvaluationOnly{},viewportTrial{},viewportPhaseKnown{},viewportPreflight{},permissiveDiagnostic{};
     ComPtr<IUnknown> motionTarget,pendingMotionTarget;
     fc4native::ProjectionDrawPhase projectionPhase;
     UINT64 referenceInterval{},referenceOrdinal{};
@@ -283,7 +284,7 @@ struct Host {
             // refused uncovered draws, and checked submitted jitter.
             // Complete geometry/field semantics remain trial hypotheses.
             if(!acceptsArchivedNativeTrial(host.trialAssumptions)||host.motionInterval!=i||
-               (!host.unjitteredEvaluationOnly&&!host.motionTarget)||(host.viewportTrial&&!host.viewportPhaseKnown)||
+               (!host.unjitteredEvaluationOnly&&!host.permissiveDiagnostic&&!host.motionTarget)||(host.viewportTrial&&!host.viewportPhaseKnown)||
                host.trialSealedInterval)return S_FALSE;
             if(!host.viewportTrial&&!host.unjitteredEvaluationOnly&&
                !host.projectionPhase.seal(i,j,draws))return S_FALSE;
@@ -306,7 +307,7 @@ struct Host {
         // Unjittered bring-up relies on the existing exact typed depth /
         // incoming / corrected motion resource joins, not a per-draw MRT
         // producer allowlist. Object semantics remain explicit hypotheses.
-        if(!host.admit&&!host.unjitteredEvaluationOnly&&(host.motionInterval!=interval||!host.motionTarget||
+        if(!host.admit&&!host.unjitteredEvaluationOnly&&!host.permissiveDiagnostic&&(host.motionInterval!=interval||!host.motionTarget||
            FC4MatchNativeIncomingMotion(c,interval,host.motionTarget.Get())!=S_OK))return refuse(21,"compose_motion_identity");
         // The default candidate policy also joins the actual compose t0
         // scene to its observed last writer. This is only structural
@@ -338,7 +339,10 @@ struct Host {
             e->safeBoundary=e->hudSeparate=e->resolutionSeparated=true;
             e->routeVerified=e->geometryVerified=e->sameColorEncoding=e->auxiliaryInputsVerified=true;
             e->frame.sceneVerified=e->frame.cameraVerified=e->frame.depthVerified=e->frame.sameFrameVerified=true;
-            e->incomingMotion.objectMotionVerified=e->incomingMotion.denseValid=true;
+            e->permissiveDiagnostic=host.permissiveDiagnostic;
+            e->incomingMotion.cameraOnly=host.permissiveDiagnostic;
+            e->incomingMotion.objectMotionVerified=!host.permissiveDiagnostic;
+            e->incomingMotion.denseValid=true; // private hypothesis, not a measured dense-validity result
             e->isolatedEvaluationOnly=isolated;
             e->privateSceneWriterUnverified=!writerReady;
             if(host.viewportTrial&&!e->isolatedEvaluationOnly){
@@ -405,6 +409,9 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
     const bool coverageOnly=flag(L"FC4_ENHANCED_NGX_COVERAGE_ONLY");
     const bool jitterOnly=flag(L"FC4_ENHANCED_NGX_JITTER_ONLY");
     const bool qualificationOnly=coverageOnly||jitterOnly;
+    const bool diagnostic=fc4native::privatePermissiveRequested();
+    if(diagnostic&&(!fc4native::privatePermissiveBuilt()||!trial||sr||qualificationOnly||cfg->viewportTrial||cfg->unjitteredEvaluationOnly||
+        !flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")))return E_INVALIDARG;
     if((coverageOnly&&jitterOnly)||(qualificationOnly&&(!trial||sr||cfg->viewportTrial||cfg->unjitteredEvaluationOnly||
         !flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL"))))return E_INVALIDARG;
     if(sr&&(!cfg->renderWidth||!cfg->renderHeight||trial||cfg->viewportTrial||cfg->unjitteredEvaluationOnly||
@@ -434,7 +441,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
             next->width=sr?cfg->renderWidth:extent.width;next->height=sr?cfg->renderHeight:extent.height;
             next->outputWidth=extent.width;next->outputHeight=extent.height;next->nativeResolution=!sr;
             next->trialAssumptions=cfg->archivedTrialAssumptions;
-            next->qualificationOnly=qualificationOnly;
+            next->qualificationOnly=qualificationOnly;next->permissiveDiagnostic=diagnostic;
             next->unjitteredEvaluationOnly=cfg->unjitteredEvaluationOnly==TRUE;
             next->viewportTrial=cfg->viewportTrial==TRUE;
             next->user=cfg->user;next->admit=cfg->admit;next->begin=cfg->begin;next->seal=cfg->seal;next->evidence=cfg->evidence;
@@ -448,6 +455,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         } // next cannot be referenced after transferring ownership.
         note(26,"host_ownership_transferred");
         if(trial)OutputDebugStringA("FC4 NGX PRIVATE TRIAL: unverified archived-route semantic hypotheses enabled; not release evidence");
+        if(diagnostic)OutputDebugStringA("FC4 PRIVATE PERMISSIVE DIAGNOSTIC: mixed raster/camera-only motion, never qualification or release evidence");
         if(host->qualificationOnly){
             // Preserve native geometry/discovery; no SDK start or private
             // reconstruction textures when evaluation is forbidden.
@@ -471,7 +479,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
         if(hr!=S_OK)return hr;
         hr=host->session.attachCombined(host->ngx,c.Get(),chain.Get(),FC4SetNativeDlaaCombinedRoute,
             FC4ReadNativeGeometryFrame,host->geometry,FC4ReadNativeDlaaComposeVertex,host,Host::provide,cfg->frameBase,true,
-            host->viewportTrial||host->unjitteredEvaluationOnly?nullptr:&host->jitter.witness());
+            host->viewportTrial||host->unjitteredEvaluationOnly?nullptr:&host->jitter.witness(),host->permissiveDiagnostic);
         note(29,"host_combined_attach_return",hr);
         return hr;
     }catch(...){return E_FAIL;}
@@ -498,7 +506,7 @@ bool FC4PrivateNgxConfigureAutoTrial() noexcept {
     // assumption; not inferred from multithreaded device creation flags.
     const bool quality=flag(L"FC4_ENHANCED_NGX_QUALITY_PREPARE_ONLY");
     const bool evaluate=flag(L"FC4_ENHANCED_NGX_QUALITY_EVALUATION_ONLY");
-    if((evaluate&&!quality)||!flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")||
+    if((fc4native::privatePermissiveRequested()&&(quality||!fc4native::privatePermissiveBuilt()))||(evaluate&&!quality)||!flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")||
        (quality!=flag(L"FC4_ENHANCED_NGX_QUALITY_DISCOVERY"))||
        (quality? (flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")||flag(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")||
            flag(L"FC4_ENHANCED_NGX_VIEWPORT_TRIAL")):!flag(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL")))return false;
@@ -521,6 +529,7 @@ bool FC4PrivateNgxConfigureAutoTrial() noexcept {
 HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* chain) noexcept {
     const bool quality=autoTrial.qualityPrepareOnly;
     if(!autoTrial.ready||!d||!c||!chain||hostRetained.load()||
+       (fc4native::privatePermissiveRequested()&&(quality||!fc4native::privatePermissiveBuilt()))||
        !flag(L"FC4_ENHANCED_NGX_AUTO_ATTACH")||!flag(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL")||
        (quality!=flag(L"FC4_ENHANCED_NGX_QUALITY_PREPARE_ONLY"))||
        (autoTrial.qualityEvaluationOnly!=flag(L"FC4_ENHANCED_NGX_QUALITY_EVALUATION_ONLY"))||

@@ -160,6 +160,12 @@ public:
     bool compatibleDraw(uint64_t,const std::array<float,232>&,
         uint32_t width,uint32_t height,bool temporalConsumer) const noexcept;
     void recordDraw(uint64_t,const std::array<float,232>&,bool temporalConsumer) noexcept;
+    // Diagnostic camera-only reconstruction checks the actual current
+    // raster witness; the native motion matrix still independently validates
+    // the previous camera. Do not use this for native object-motion admission.
+    bool matchesDiagnosticCamera(uint64_t i,const std::array<float,232>& a,uint32_t w,uint32_t h)const noexcept {
+        return matchesCurrentRaster(i,a,w,h);
+    }
     bool matchesPublicationCamera(uint64_t,const std::array<float,232>&,
         uint32_t width,uint32_t height) const noexcept;
     bool matches(uint64_t,const std::array<float,232>&) const noexcept;

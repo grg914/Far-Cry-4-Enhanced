@@ -166,6 +166,8 @@ extern "C" FC4_API BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain*) noexcept;
 inline constexpr HRESULT FC4_NATIVE_EVALUATED=MAKE_HRESULT(SEVERITY_SUCCESS,FACILITY_ITF,0x201);
 // Private output ready; native compose MUST run, then exact adjacent blit.
 inline constexpr HRESULT FC4_NATIVE_PRIVATE_COMPOSED=MAKE_HRESULT(SEVERITY_SUCCESS,FACILITY_ITF,0x202);
+// ReadGeometryFrame only: explicit private partial-raster snapshot, not S_OK.
+inline constexpr HRESULT FC4_NATIVE_DIAGNOSTIC_RASTER=MAKE_HRESULT(SEVERITY_SUCCESS,FACILITY_ITF,0x203);
 struct FC4NativeDlaaCallbacks {
     void* user;
     HRESULT (WINAPI* capture)(void*,ID3D11DeviceContext*,UINT64,ID3D11UnorderedAccessView*,ID3D11ShaderResourceView*) noexcept;

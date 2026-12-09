@@ -203,6 +203,17 @@ int main(){
     if(!frame.seal(combined,7,depth.Get())||!frame.ready())return 33;
     frame.uncovered(view.Get()); // late unrecognized draw invalidates the seal
     if(frame.ready()||!frame.rejected())return 34;
+    frame.reset(false,true);
+    frame.uncovered(view.Get()); // diagnostic miss, not strict coverage
+    if(frame.rejected()||!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 1640;
+    frame.submitted(true,true);frame.submitted(true,true);
+    if(!frame.seal(combined,7,depth.Get())||!frame.diagnosticReady()||frame.coverageReady()||!frame.coverageMiss())return 1641;
+    frame.uncovered(view.Get());if(!frame.diagnosticReady()||frame.coverageReady())return 1642;
+    frame.uncovered(otherView.Get());if(frame.diagnosticReady()||!frame.rejected())return 1643;
+    frame.reset(false,true);
+    if(!frame.begin(combined,7,128,72)||!frame.admit(view.Get()))return 1644;
+    frame.submitted(true,true);frame.submitted(true,true);frame.opaqueDepthWrite(depth.Get());
+    if(frame.seal(combined,7,depth.Get())||!frame.rejected())return 1645;
     frame.reset();
     // Tickets retain the exact depth identity before callback, but never
     // establish a coverage witness until a successful submission/validation.

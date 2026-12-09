@@ -290,10 +290,10 @@ HRESULT D3DFrameExecutor::ensureCameraMotionProgram() noexcept {
 Texture2D<float> Depth:register(t0);
 Texture2D<float2> Incoming:register(t1);
 RWTexture2D<float2> Output:register(u0);
-cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Extent;uint CorrectViewport;uint3 Padding;};
+cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Extent;uint CorrectViewport;uint CameraOnly;uint2 Padding;};
 [numthreads(8,8,1)] void main(uint3 id:SV_DispatchThreadID){
     if(any(id.xy>=Extent))return;
-    float2 v=Incoming.Load(int3(id.xy,0));
+    float2 v=CameraOnly?float2(0,0):Incoming.Load(int3(id.xy,0));
     // Defensive finite fallback for BOTH conventions. An invalid native
     // vector is not the engine zero sentinel and must not trigger the
     // camera fallback. This is not proof of dense motion validity.
@@ -336,20 +336,20 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotionImpl(ID3D11ShaderResourceV
     ID3D11ShaderResourceView* incoming,ID3D11Texture2D* destination,const DuniaCameraMotion& e,
     const sl::float4x4* assembled) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
-    if(!depth||!incoming||!destination||!e.routeVerified||!e.rasterVerified||!e.objectMotionVerified||
+    if(!depth||!incoming||!destination||!e.routeVerified||!e.rasterVerified||(!e.objectMotionVerified&&!e.cameraOnly)||
        !e.depthVerified||!e.denseValid||!e.safeBoundary||!e.frame||
        e.frame!=e.depthFrame||e.frame!=e.motionFrame)return E_INVALIDARG;
     if(!std::isfinite(e.rasterJitter.x)||!std::isfinite(e.rasterJitter.y)||
        std::abs(e.rasterJitter.x)>.5f||std::abs(e.rasterJitter.y)>.5f)return E_INVALIDARG;
     const bool viewportShifted=e.objectConvention==DuniaObjectMotionConvention::currentViewportShifted;
     if((!viewportShifted&&e.objectConvention!=DuniaObjectMotionConvention::unjittered)||
-       (viewportShifted&&!e.zeroSentinelPreserved))return E_INVALIDARG;
+       (viewportShifted&&!e.zeroSentinelPreserved)||(e.cameraOnly&&(viewportShifted||e.objectMotionVerified)))return E_INVALIDARG;
     sl::Constants constants{};
     if(!assembled){
         if(!cameraMatrices(e.camera,constants))return E_INVALIDARG;
         assembled=&constants.clipToPrevClip;
     }
-    struct alignas(16) Params {float matrix[16];float jitter[2];UINT width,height;UINT correctViewport,padding[3];};
+    struct alignas(16) Params {float matrix[16];float jitter[2];UINT width,height;UINT correctViewport,cameraOnly,padding[2];};
     static_assert(sizeof(Params)==96,"camera fallback constant layout");
     Params p{};
     for(unsigned i=0;i<4;++i){
@@ -388,7 +388,7 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotionImpl(ID3D11ShaderResourceV
     sl::float4x4 raster{};
     if(!applyProjectionJitter(e.camera.viewToClip,out.Width,out.Height,e.rasterJitter,raster))return E_INVALIDARG;
     p.jitter[0]=e.rasterJitter.x;p.jitter[1]=e.rasterJitter.y;p.width=out.Width;p.height=out.Height;
-    p.correctViewport=viewportShifted?1u:0u;
+    p.correctViewport=viewportShifted?1u:0u;p.cameraOnly=e.cameraOnly?1u:0u;
     auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
     ComPtr<ID3D11UnorderedAccessView> uav;
     if(destination==reconstructedMotion_.Get()&&reconstructedMotionUav_)uav=reconstructedMotionUav_;
@@ -892,7 +892,7 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
     f.color=direct?scene.Get():inputs_.color.Get();f.depth=inputs_.depth.Get();f.motion=inputs_.motion.Get();
     if(incoming){
         // The raw snapshot must never be tagged as completed motion.
-        if(!incoming->objectMotionVerified||!incoming->denseValid||
+        if((!incoming->objectMotionVerified&&!incoming->cameraOnly)||!incoming->denseValid||
            convention.storage!=MatrixStorage::columnMajor||convention.jitterUnits!=JitterUnits::verifiedRaster||
            evidence.motionUnits!=MotionUnits::normalized||!evidence.previousMinusCurrent||!evidence.motionYDown||
            evidence.motionJittered!=sl::Boolean::eFalse||evidence.cameraMotionIncluded!=sl::Boolean::eTrue)
@@ -907,7 +907,7 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
         proof.routeVerified=routeVerified;proof.rasterVerified=evidence.rasterProjectionVerified&&evidence.jitterAppliedVerified;
         proof.objectMotionVerified=incoming->objectMotionVerified;proof.depthVerified=evidence.depthVerified;
         proof.denseValid=incoming->denseValid;proof.safeBoundary=f.safeBoundary;
-        proof.objectConvention=incoming->objectConvention;proof.zeroSentinelPreserved=incoming->zeroSentinelPreserved;
+        proof.objectConvention=incoming->objectConvention;proof.zeroSentinelPreserved=incoming->zeroSentinelPreserved;proof.cameraOnly=incoming->cameraOnly;
         // assembleDunia above derived and verified this exact FP32 matrix
         // from the same camera and raw column-major witness. Reuse it only
         // for this synchronous reconstruction, never across frames.

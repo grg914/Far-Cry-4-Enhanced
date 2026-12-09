@@ -53,6 +53,18 @@ static int checkCameraFallback(ID3D11Device* d,ID3D11DeviceContext* c,D3DFrameEx
     }
     c->Unmap(read.Get(),0);bound=nullptr;c->PSSetShaderResources(6,1,&bound);
     if(!ok)return 30;
+    auto cameraOnly=proof;cameraOnly.cameraOnly=true;cameraOnly.objectMotionVerified=false;
+    if(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),cameraOnly)!=S_OK)return 60;
+    c->CopyResource(read.Get(),out.Get());
+    if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&map)))return 61;
+    for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){
+        float v[2];std::memcpy(v,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch+x*8,8);
+        const float u=(x+.5f-proof.rasterJitter.x)/w,t=(y+.5f-proof.rasterJitter.y)/h;
+        ok=ok&&std::abs(v[0]-.25f*(u-.5f))<1e-5f&&std::abs(v[1]-.25f*(t-.5f))<1e-5f;
+    }
+    c->Unmap(read.Get(),0);if(!ok)return 62;
+    cameraOnly.objectMotionVerified=true;
+    if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),cameraOnly)))return 63;
     // The private SDK path stores the same result in native FP16; verify
     // camera fallback as well as exact passthrough of native object vectors.
     out->GetDesc(&desc);desc.Format=DXGI_FORMAT_R16G16_FLOAT;

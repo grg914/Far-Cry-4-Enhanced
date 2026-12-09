@@ -9,6 +9,7 @@ template<class Draw> struct NativeDrawSubmission {
     bool issued{},repeated{},attempted{},boundaryRefused{};
     bool (*admit)(void*) noexcept{};
     void* admissionUser{};
+    HRESULT result=E_UNEXPECTED;
     bool checkBoundary() noexcept {
         if(admit&&!admit(admissionUser))boundaryRefused=true;
         return !boundaryRefused;
@@ -25,7 +26,7 @@ template<class Draw> struct NativeDrawSubmission {
     }
     bool apply(const FC4NativeGeometryCallbacks& cb,const FC4NativeGeometryDraw& info,bool& consistent) noexcept {
         if(!checkBoundary()){consistent=true;return false;}
-        const auto hr=cb.apply(cb.user,&info,submit,this);
+        const auto hr=cb.apply(cb.user,&info,submit,this);result=hr;
         checkBoundary();
         // The void submit callback reports an attempt, not permission.
         // Keep contract faults distinct from a boundary refusal.

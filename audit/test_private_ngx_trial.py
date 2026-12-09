@@ -360,7 +360,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertTrue(terminal['terminal_dispositions'])
         self.assertEqual(terminal['dispositions'],{'other_depth':2})
         self.assertFalse(terminal['all_draws_evaluated'])
-        logs['trial.ngx-pairs.log'][1]=row.replace('stage=5','stage=15')
+        logs['trial.ngx-pairs.log'][1]=row.replace('stage=5','stage=16')
         self.assertEqual(observer_census_status(logs)['status'],'incomplete_or_invalid')
 
     def test_structural_survey_independent_of_admission(self):
@@ -387,6 +387,17 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertFalse(observer_census_status(logs)["all_draws_evaluated"])
         logs["trial.ngx-pairs.log"]=["present=59 total=20 overflow=0 disposition=1",row("a","b",12,20,0)]
         self.assertEqual(observer_census_status(logs)["status"],"inconsistent_snapshots")
+
+    def test_permissive_diagnostic_disjoint_mode(self):
+        from private_ngx_trial import trial_env, sustained_coverage_preflight, sustained_jitter_only
+        name='FC4_ENHANCED_NGX_PERMISSIVE_DIAGNOSTIC'
+        self.assertNotIn(name,trial_env('r','d','g','t'))
+        self.assertEqual(trial_env('r','d','g','t',permissive_diagnostic=True)[name],'1')
+        for mode in ('evaluation_only','viewport_trial','coverage_only','jitter_only'):
+            with self.assertRaises(ValueError):trial_env('r','d','g','t',permissive_diagnostic=True,**{mode:True})
+        record={'mode':'permissive_diagnostic','logs':{}}
+        self.assertFalse(sustained_coverage_preflight(record))
+        self.assertFalse(sustained_jitter_only(record))
 
     def test_observer_expanded_log_collection(self):
         data=b"x"*(257*384+1)

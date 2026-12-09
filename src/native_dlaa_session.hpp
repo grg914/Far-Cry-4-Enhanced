@@ -18,6 +18,7 @@ struct NativeDlaaEvidence {
     // The corresponding evidence flags then represent assumptions, not proof.
     uint32_t experimentalAssumptions{};
     bool isolatedEvaluationOnly{}; // private zero-jitter input, never publish
+    bool permissiveDiagnostic{}; // separate partial-raster experiment, never strict evidence
     // Private copied-input evaluation only: exact compose t0 was found, but
     // its same-interval producer provenance did not qualify. Never arm.
     bool privateSceneWriterUnverified{};
@@ -135,7 +136,7 @@ class NativeDlaaSession {
     UINT highWater_{};
     HRESULT attachImpl(FrameSession&,ID3D11DeviceContext*,IDXGISwapChain*,NativeDlaaInstaller,
         NativeDlaaVertex,void*,NativeDlaaProvider,UINT,bool,bool,
-        NativeDlaaCombinedInstaller=nullptr,NativeDlaaGeometryFrame=nullptr,const FC4NativeCombinedGeometry* = nullptr,const DuniaProjectionWitness* = nullptr) noexcept;
+        NativeDlaaCombinedInstaller=nullptr,NativeDlaaGeometryFrame=nullptr,const FC4NativeCombinedGeometry* = nullptr,const DuniaProjectionWitness* = nullptr,bool permissiveDiagnostic=false) noexcept;
 public:
     NativeDlaaSession();
     ~NativeDlaaSession();
@@ -148,7 +149,7 @@ public:
         NativeDlaaVertex,void*,NativeDlaaProvider,UINT frameBase,bool graphicsQuiescent) noexcept;
     HRESULT attachCombined(FrameSession&,ID3D11DeviceContext*,IDXGISwapChain*,NativeDlaaCombinedInstaller,
         NativeDlaaGeometryFrame,const FC4NativeCombinedGeometry&,NativeDlaaVertex,void*,NativeDlaaProvider,
-        UINT frameBase,bool graphicsQuiescent,const DuniaProjectionWitness* projectionWitness=nullptr) noexcept;
+        UINT frameBase,bool graphicsQuiescent,const DuniaProjectionWitness* projectionWitness=nullptr,bool permissiveDiagnostic=false) noexcept;
     HRESULT detach(bool graphicsQuiescent) noexcept;
     bool attached() const noexcept{return bool(binding_);}
 };

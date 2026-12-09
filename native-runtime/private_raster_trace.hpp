@@ -195,7 +195,7 @@ constexpr unsigned structuralRasterCode(StructuralRaster raster,StructuralPixel 
 // coverage and callback HRESULT. Capture original bindings before any callback.
 enum class RasterDisposition : unsigned { notReached=5, preflightAccepted=6, opaqueCount=7,
     exemptNonwriter=8, rejected=9, noPrimaryDepth=10, otherDepth=11, pipelineBlocked=12,
-    noSceneExtent=13, outsideProjection=14 };
+    noSceneExtent=13, outsideProjection=14, diagnosticSubmitted=15 };
 template<unsigned Capacity=512> class PrivateRasterDraw {
     PrivateRasterAggregate<Capacity>& aggregate_;
     char vs_[65]{},ps_[65]{};

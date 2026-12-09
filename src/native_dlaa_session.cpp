@@ -5,6 +5,7 @@
 #include <cstring>
 #include "../native-runtime/startup_trace.hpp"
 #include "../native-runtime/fc4_camera_fields.hpp"
+#include "../native-runtime/private_permissive_policy.hpp"
 namespace fc4 {
 namespace {
 fc4native::StartupTrace composeTrace,memoryTrace;
@@ -56,7 +57,7 @@ struct NativeDlaaSession::Binding {
     std::array<float,232> cameraWords{};
     CameraTransforms lastPublishedCamera{};
     FC4NativeDlaaCallbacks callbacks{};
-    bool incomingMotion{},unjitteredEvaluationOnly{},viewportTrial{};
+    bool incomingMotion{},unjitteredEvaluationOnly{},viewportTrial{},permissiveDiagnostic{};
     NativeDlaaIsolatedBudget isolatedBudget{};
     bool owns() const noexcept{return owner==GetCurrentThreadId();}
     void cancelPending() noexcept {
@@ -102,7 +103,7 @@ struct NativeDlaaSession::Binding {
     static HRESULT WINAPI camera(void* u,UINT64 interval,const float* words) noexcept {
         auto* b=static_cast<Binding*>(u);
         if(!b||!b->owns()||!words||!interval||b->pending!=interval)return E_INVALIDARG;
-        if(b->viewportTrial||b->unjitteredEvaluationOnly){
+        if(b->viewportTrial||b->unjitteredEvaluationOnly||b->permissiveDiagnostic){
             if(b->matrixInterval!=interval)return E_INVALIDARG;
             std::array<float,232> candidate{};std::memcpy(candidate.data(),words,sizeof(candidate));
             if(!matchesDuniaCenteredCamera(candidate,b->matrixWords,b->width,b->height))return S_FALSE;
@@ -120,7 +121,7 @@ struct NativeDlaaSession::Binding {
         auto* b=static_cast<Binding*>(u);
         if(!b||!b->owns())return E_INVALIDARG;
         auto note=[&](unsigned id,const char* label,HRESULT value=S_OK) noexcept {
-            if(b->viewportTrial||b->unjitteredEvaluationOnly)composeTrace.event(L".ngx-compose.log",id,label,value);
+            if(b->viewportTrial||b->unjitteredEvaluationOnly||b->permissiveDiagnostic)composeTrace.event(L".ngx-compose.log",id,label,value);
         };
         auto reject=[&](HRESULT hr){b->cancelPending();return hr;};
         auto refuse=[&](unsigned id,const char* label,HRESULT hr=E_INVALIDARG){note(id,label,hr);return reject(hr);};
@@ -132,6 +133,8 @@ struct NativeDlaaSession::Binding {
             NativeDlaaEvidence e{};
             float preExposure{};
             if(b->provider(b->user,ctx,index,&e)!=S_OK||
+               e.permissiveDiagnostic!=b->permissiveDiagnostic||e.incomingMotion.cameraOnly!=b->permissiveDiagnostic||
+               (b->permissiveDiagnostic&&(!acceptsArchivedNativeTrial(e.experimentalAssumptions)||e.isolatedEvaluationOnly||e.incomingMotion.objectMotionVerified))||
                (e.experimentalAssumptions&&(!b->geometryFrame||!acceptsArchivedNativeTrial(e.experimentalAssumptions)))||
                ((b->unjitteredEvaluationOnly||b->viewportTrial)&&!acceptsArchivedNativeTrial(e.experimentalAssumptions))||
                (e.isolatedEvaluationOnly&&!(b->unjitteredEvaluationOnly||b->viewportTrial))||
@@ -165,12 +168,12 @@ struct NativeDlaaSession::Binding {
                 if(!prepareDuniaRasterJitter(b->cameraWords,b->width,b->height,{0,0},centered))return refuse(5,"compose_native_center");
                 if((b->viewportTrial&&!e.isolatedEvaluationOnly)!=(e.incomingMotion.objectConvention==DuniaObjectMotionConvention::currentViewportShifted))return refuse(6,"compose_object_convention");
             }
-            bool rasterCovered=true;
+            bool rasterCovered=true,diagnosticRaster=false;
             if(b->incomingMotion){
                 // The original geometry CB is not mutated by the scoped
                 // scratch path. Use independently attested actual raster.
                 sl::float2 offset{};
-                if(!e.incomingMotion.objectMotionVerified||!e.incomingMotion.denseValid)return refuse(7,"compose_motion_evidence");
+                if((!e.incomingMotion.objectMotionVerified&&!b->permissiveDiagnostic)||!e.incomingMotion.denseValid)return refuse(7,"compose_motion_evidence");
                 if(b->geometryFrame){
                     // The combined route seals exact main-depth identity and
                     // the per-draw policy attests actual application. Use that
@@ -178,8 +181,9 @@ struct NativeDlaaSession::Binding {
                     // second uncorrelated provider-supplied raster matrix.
                     float applied[2]{};
                     const auto rasterStatus=b->geometryFrame(ctx,interval,applied);
-                    if(!nativeDlaaRasterInputAllowed(rasterStatus,b->viewportTrial||b->unjitteredEvaluationOnly,
-                           e.isolatedEvaluationOnly,applied[0],applied[1])||
+                    diagnosticRaster=b->permissiveDiagnostic&&rasterStatus==FC4_NATIVE_DIAGNOSTIC_RASTER;
+                    if((b->permissiveDiagnostic?!diagnosticRaster:!nativeDlaaRasterInputAllowed(rasterStatus,b->viewportTrial||b->unjitteredEvaluationOnly,
+                           e.isolatedEvaluationOnly,applied[0],applied[1]))||
                        !std::isfinite(applied[0])||!std::isfinite(applied[1])||
                        (e.isolatedEvaluationOnly&&(applied[0]!=0.f||applied[1]!=0.f)))
                         return refuse(8,"compose_raster_projection");
@@ -196,19 +200,22 @@ struct NativeDlaaSession::Binding {
                         // Replay the same deterministic patch on the
                         // captured original camera bytes. This is a
                         // numerical join, not proof of per-draw coverage.
-                        if(b->projectionWitness&&!b->projectionWitness->matchesPublicationCamera(interval,b->cameraWords,b->width,b->height))
+                        if((b->permissiveDiagnostic&&!b->projectionWitness)||
+                           (b->projectionWitness&&!(b->permissiveDiagnostic?
+                               b->projectionWitness->matchesDiagnosticCamera(interval,b->cameraWords,b->width,b->height):
+                               b->projectionWitness->matchesPublicationCamera(interval,b->cameraWords,b->width,b->height))))
                             return refuse(4,"compose_projection_camera_mismatch");
                         std::array<float,232> patched{};
                         if(!prepareDuniaRasterJitter(b->cameraWords,b->width,b->height,{applied[0],applied[1]},patched,&e.frame.rasterProjection))
                             return refuse(8,"compose_raster_projection");
                     }
-                    rasterCovered=rasterStatus==S_OK;
+                    rasterCovered=rasterStatus==S_OK&&!b->permissiveDiagnostic;
                     e.frame.rasterProjectionFrame=index;
                     e.frame.rasterProjectionVerified=e.frame.jitterAppliedVerified=true;
                     if(!confirmDuniaNativeConvention(temporal,camera,e.frame,e.convention))
                         return refuse(9,"compose_temporal_matrix_convention");
                     if(!completeDuniaReconstructedMotionContract(e.frame,e.convention,
-                           e.incomingMotion.objectMotionVerified,e.incomingMotion.denseValid))
+                           e.incomingMotion.objectMotionVerified||b->permissiveDiagnostic,e.incomingMotion.denseValid))
                         return refuse(21,"compose_temporal_motion_contract");
                 }else{
                     if(verifiedRasterFrame!=index||
@@ -240,14 +247,16 @@ struct NativeDlaaSession::Binding {
             bool publicationReady=false;
             if(!isolatedSr&&vertexReady&&targetsReady){
                 const auto check=b->executor.preflightSplitPostFx(*b->session,index,scene,b->output.Get(),route);
-                publicationReady=nativeDlaaPublicationReady(rasterCovered,check.outcome==Outcome::ready,!e.privateSceneWriterUnverified);
+                publicationReady=b->permissiveDiagnostic?
+                    (diagnosticRaster&&check.outcome==Outcome::ready&&!e.privateSceneWriterUnverified):
+                    nativeDlaaPublicationReady(rasterCovered,check.outcome==Outcome::ready,!e.privateSceneWriterUnverified);
                 if(check.outcome!=Outcome::ready)note(13,check.stage?check.stage:"compose_publication_preflight",static_cast<HRESULT>(check.outcome));
             }
             // The functional viewport trial no longer evaluates without
             // complete publication prerequisites. Explicit evaluation-only
             // mode retains the bounded nonpublishing bring-up exception.
             if(e.privateSceneWriterUnverified)note(20,"compose_isolated_copied_scene_unverified",S_FALSE);
-            if(!rasterCovered)note(23,"compose_isolated_raster_uncovered",S_FALSE);
+            if(!rasterCovered)note(23,b->permissiveDiagnostic?"compose_diagnostic_partial_raster":"compose_isolated_raster_uncovered",S_FALSE);
             if(!nativeDlaaFunctionalEvaluationAllowed(b->viewportTrial,e.isolatedEvaluationOnly,publicationReady))
                 return refuse(14,"compose_publication_required",S_FALSE);
             if(!b->session->setFrameDelta(index,e.frameDeltaMs))return refuse(15,"compose_delta_rejected");
@@ -300,18 +309,20 @@ HRESULT NativeDlaaSession::attachIncoming(FrameSession& session,ID3D11DeviceCont
 }
 HRESULT NativeDlaaSession::attachCombined(FrameSession& session,ID3D11DeviceContext* c,IDXGISwapChain* chain,
     NativeDlaaCombinedInstaller install,NativeDlaaGeometryFrame read,const FC4NativeCombinedGeometry& geometry,
-    NativeDlaaVertex vertex,void* user,NativeDlaaProvider provider,UINT base,bool quiet,const DuniaProjectionWitness* projectionWitness) noexcept {
+    NativeDlaaVertex vertex,void* user,NativeDlaaProvider provider,UINT base,bool quiet,const DuniaProjectionWitness* projectionWitness,bool permissiveDiagnostic) noexcept {
     if(!install||!read||!geometry.draw.apply||!geometry.begin||!geometry.seal)return E_INVALIDARG;
-    return attachImpl(session,c,chain,nullptr,vertex,user,provider,base,quiet,true,install,read,&geometry,projectionWitness);
+    return attachImpl(session,c,chain,nullptr,vertex,user,provider,base,quiet,true,install,read,&geometry,projectionWitness,permissiveDiagnostic);
 }
 HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext* c,IDXGISwapChain* chain,
     NativeDlaaInstaller install,NativeDlaaVertex vertex,void* user,NativeDlaaProvider provider,
     UINT base,bool quiet,bool incomingMotion,NativeDlaaCombinedInstaller combinedInstall,
-    NativeDlaaGeometryFrame geometryFrame,const FC4NativeCombinedGeometry* geometry,const DuniaProjectionWitness* projectionWitness) noexcept {
+    NativeDlaaGeometryFrame geometryFrame,const FC4NativeCombinedGeometry* geometry,const DuniaProjectionWitness* projectionWitness,bool permissiveDiagnostic) noexcept {
     if(binding_||!quiet||!c||!chain||(!install&&!combinedInstall)||!vertex||!provider||base==UINT(-1)||base<highWater_||
        c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return E_INVALIDARG;
     const bool native=session.nativeResolutionMode();
     const bool explicitSr=geometry&&(geometry->renderWidth||geometry->renderHeight);
+    if(permissiveDiagnostic&&(!fc4native::privatePermissiveBuilt()||!fc4native::privatePermissiveRequested()||!native||!geometry||
+        !combinedInstall||!geometryFrame||!incomingMotion||!projectionWitness||geometry->viewportTrial||geometry->unjitteredEvaluationOnly||geometry->privateSrComposition))return E_INVALIDARG;
     if(native==explicitSr||(!native&&(!combinedInstall||!geometryFrame||!incomingMotion||
         geometry->viewportTrial||(geometry->unjitteredEvaluationOnly&&!geometry->privateSrComposition))))return E_INVALIDARG;
     try{
@@ -332,6 +343,7 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
         next->combinedInstall=combinedInstall;next->geometryFrame=geometryFrame;next->projectionWitness=projectionWitness;
         next->unjitteredEvaluationOnly=geometry&&geometry->unjitteredEvaluationOnly==TRUE;
         next->viewportTrial=geometry&&geometry->viewportTrial==TRUE;
+        next->permissiveDiagnostic=permissiveDiagnostic;
         next->privateSrComposition=geometry&&geometry->privateSrComposition==TRUE;
         if(next->privateSrComposition&&native)return E_INVALIDARG;
         const bool privatePostFx=next->privateSrComposition&&!next->unjitteredEvaluationOnly;
