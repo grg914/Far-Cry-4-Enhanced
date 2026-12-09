@@ -1,6 +1,6 @@
 # DLAA / DLSS qualification progress
 
-Updated 2026-12-09 — pass 46 (A56/A60). Last confirmed fully green baseline: [CI724](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48339894341), 5/5. [CI725](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48340532499) 3/5 green at inspection. Current change: standalone corpus-only build without MinHook or NGX, dedicated Windows CI self-test and PowerShell syntax check. CI pending. No public activation.
+Updated 2026-12-09 — pass 46, owner setup note. [CI725](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48340532499) and [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585) both 5/5. Standalone corpus analyzer validated by public CI. Owner PowerShell execution policy and CMake discovery issues documented in AGENTS.md and pre-dlaa-qualification.md. Owner corpus not yet collected. Documentation only; no public activation.
 
 | ID | Scope | Implementation / evidence |
 |---|---|---|
@@ -12,8 +12,8 @@ Updated 2026-12-09 — pass 46 (A56/A60). Last confirmed fully green baseline: [
 | A58 | MRT5 motion | Static proof improved; producer semantics unverified |
 | A59 | SHA exceptions | Review automated; no exceptions removed |
 | A60 | Full audit and optimization | In progress: temporal cancellation, VRAM accounting, DXGI resize, qualification-only allocation removal, copy identity validation, reusable jitter evidence, immutable pixel metadata lookup, sampled CPU callback timing (Windows fix CI722 green); actual profiling and final non-regression pending |
-| A61 | Native scene coverage >=99% | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 pending; real game campaign not run |
-| A62 | 600 native + 600 jittered frames | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 pending; real game campaign not run |
+| A61 | Native scene coverage >=99% | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 passed; real game campaign not run |
+| A62 | 600 native + 600 jittered frames | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 passed; real game campaign not run |
 | A63 | Functional DLAA | Blocked by empirical prerequisites |
 | A64 | Functional DLSS | Blocked by DLAA and independent render-resolution qualification |
 

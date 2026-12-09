@@ -20,6 +20,32 @@ Since pass 38, A61/A62 directly attach the existing combined geometry route with
 
 Pass 41 adds optional cumulative CPU callback timing to A61/A62 reports. One in 128 projection callbacks per phase is measured, separately for preflight and submission; submission includes the original synchronous Draw CPU call if issued. First eight 600-Present milestones only. No new GPU queries, no per-draw logging, no qualification criterion based on timing. These are sampled wall times, not full hook overhead, GPU time or an FPS benchmark.
 
+## Windows PowerShell prerequisites
+
+Owner instruction (2026-12-09): always include the session-only execution-policy bypass and CMake detection in complete PowerShell command blocks supplied to the owner. Do not assume the standard standalone CMake installation exists. The owner's shell previously failed with PSSecurityException and then CommandNotFoundException. Visual Studio's bundled CMake can be discovered using vswhere.
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+$cmake = Get-Command cmake.exe -ErrorAction SilentlyContinue
+if (-not $cmake) {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $cmakePath = $null
+    if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
+        $cmakePath = & $vswhere -latest -products '*' -find '**\CMake\bin\cmake.exe' | Select-Object -First 1
+    }
+    if (-not $cmakePath) {
+        $standard = Join-Path $env:ProgramFiles 'CMake\bin\cmake.exe'
+        if (Test-Path -LiteralPath $standard -PathType Leaf) { $cmakePath = $standard }
+    }
+    if (-not $cmakePath -or -not (Test-Path -LiteralPath $cmakePath -PathType Leaf)) { throw "CMake introuvable : verifier Visual Studio / CMake." }
+    $env:Path = "$(Split-Path -Parent $cmakePath);$env:Path"
+}
+cmake --version
+if ($LASTEXITCODE -ne 0) { throw "CMake failed." }
+```
+
+Run only trusted project scripts from a clean checkout. The bypass and PATH changes apply only to the current PowerShell session. Repeat this preamble in new sessions, including before private builds. The user's exact CMake executable location is not yet confirmed.
+
 ## Collect the updated corpus first
 
 From the clean repository, on the game PC (Windows x64 MSVC/CMake/Python; no MinHook or NVIDIA SDK required for the corpus-only build):
