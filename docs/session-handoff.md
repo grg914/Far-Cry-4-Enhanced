@@ -1,0 +1,103 @@
+# Point de reprise inter-conversations — Far Cry 4 Enhanced
+
+Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre canonique est `docs/project-state.json`. Les anciennes synthèses et prompts ne déterminent plus les priorités. Les preuves techniques restent dans les documents référencés.
+
+## Dernier état vérifié
+
+- Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
+- Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Le commit de consolidation qui suit n'est pas encore testé.
+- A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
+- Prochaine action unique : nouveau corpus local via `audit/run_shader_corpus.ps1` puis transmettre `FC4-Corpus-Summary.json`. Ne pas lancer le jeu ni demander un nouveau diagnostic intermédiaire à cette étape. Si le fichier a déjà été fourni dans la conversation courante ou une conversation précédente accessible, le récupérer/analyser avant de redemander quoi que ce soit.
+
+## Découvertes et décisions à conserver
+
+| ID stable | Constat / preuve acquise | Limite / condition de réouverture |
+|---|---|---|
+| CORPUS-20261208 | Ancien 34 663 shaders, 3 947 classés; nouveau 23 283/34 663 (67,17 %), 19 336 PS reclassés; 96/98 archives. Pass 26.9–32 du journal d'audit. | Classification statique, pas couverture runtime. Comparer le prochain corpus, pas refaire l'ancien scan. |
+| FAT-A56 | patch_chn : sept exclusions de taille; fcc_main : format non supporté. Limites 256/512 MiB et diagnostics ajoutés. | Nouveau scan original nécessaire; ne pas inventer le format. |
+| CAMERA-A48-A54 | Exceptions eau/herbe reflétées dans l'analyseur; patch caméra 960 octets, seules words 176–183 et 212–213 autorisées, PS split 212–213. | Pas de preuve GPU ni nouvelle paire caméra réelle; ne pas redévelopper les contrôles déjà testés. |
+| MRT-A49-A59 | LOD indépendant, contrôle conditionnel, sélecteur chroma strict, buffers MRT4, admission privée plain MRT4; dither et MRT5 diagnostics; aucune exception SHA retirée. | Dither : ressources live; MRT5 : producteurs/semantique mouvement; aucun élargissement sans preuve. |
+| RUNTIME-A60 | Pass 01–46 : ownership, queries, repli, prédication, historique, resize, COM, copies, registres, VRAM, chronométrage. | CI ≠ validation jeu, les risques résiduels A04/A15 et autres limites du journal restent ouverts selon leur portée. |
+| VRAM-P36-P38 | Plan logique 20 octets/pixel d'entrée + 8 sortie au natif; qualification seule évite 221,48 Mio de textures 4K et l'initialisation NGX. | Gain calculé, pas résidence ni FPS mesurés. |
+| PERF-P39-P42 | Identités COM groupées, registre PS consulté une fois, timings 1/128 callbacks; macro Windows max corrigée CI722. | Pas de preuve de gain CPU/GPU global. |
+| GATES-A61-A62 | 12 scènes chacune, 594/600 et 99% cumulés, puis 600+600; reprise uniquement après pause réussie, preuves strictes. | 0/12 chacune. Aucun contournement, aucune preuve de raster GPU ou de DLAA. |
+| OWNER-CMAKE | PSSecurityException puis cmake introuvable; chemin standard essayé sans succès. Détection via vswhere proposée; exact chemin pas confirmé. | Ne pas redemander le même préambule : toujours fournir bypass session, PATH dynamique, cmake --version. |
+| CORPUS-P46 | Mode CMake FC4_CORPUS_ONLY, compilation et autotest CI726 verts; pas besoin de MinHook ou SDK. | Le scan réel n'est pas encore obtenu. |
+| CI-REGRESSIONS | CI711 dither fixture corrigée CI712; CI715 snapshot annulé corrigé CI716; CI721 macro max corrigée CI722. | Ne pas refaire les corrections ni relancer une CI historique sans régression. |
+| RELEASE-A63-A64 | DLAA natif stable campagne principale, ensuite DLC, puis DLSS 4.5 Quality après preuve indépendante de résolution. | Bloqués, jamais de promotion sur base de CI ou corpus seul. |
+
+Les 22 campagnes clôturées avec portée et fichiers de preuve restent dans `closed_campaigns` du registre canonique. Ne pas les répéter; leur portée n'est pas une preuve de fonctionnalités supplémentaires.
+
+## Index des passes déjà réalisées
+
+Le détail (constat, correction, limites, CI de référence) est dans [le journal d'audit](pre-dlaa-project-audit-2026-12-08.md). Pass 01 : voir ouverture du journal. Pour chaque nouvelle pass ajouter son titre ici et une entrée détaillée au journal, plutôt que recréer un diagnostic.
+
+- Pass 02 — owner-only Present reads and upload mirror cost
+- Pass 03 — opaque command lists and route lifetime
+- Pass 04 — failed start ownership and rollback
+- Pass 05 — remaining startup paths and diagnostic COM retention
+- Pass 06 — terminal DXGI failure and resize interval
+- Pass 07 — cached scratch state device affinity
+- Pass 08 — predicated resolve and query isolation
+- Pass 09 — hidden UAV counters, active query witness and SDK exclusion
+- Pass 10 — exception-safe teardown and temporal discontinuities
+- Pass 11 — compute shader registry lookup
+- Pass 12 — creation-local DXBC reflection reuse
+- Pass 13 — creation-local reflection across raster and tessellation stages
+- Pass 14 — paged geometry metadata storage
+- Pass 15 — paged camera and vertex identity registries
+- Pass 16 — texture allocation, copy traffic and canonical resource sets
+- Pass 17 — nonblocking readback and predication integrity
+- Pass 18 — distribution security and diagnostic installer hardening
+- Pass 19 — CPU storage and pixel identity lookup
+- Pass 20 — COM ownership and terminal diagnostic staging
+- Pass 21 — local D3D11 state-query consolidation
+- Pass 22 — registry mutex critical-section reduction
+- Pass 23 — native upload hook routing
+- Pass 24 — same-frame temporal matrix reuse
+- Pass 25 — failed geometry interval and publication evidence
+- Pass 25.2 — observed asynchronous query exclusion (A15 partial)
+- Pass 25.3 — sticky selected raster refusal (A04 partial)
+- Pass 25.4 — prevalidated raster admission (A04 partial)
+- Pass 25.5 — scoped jitter substitution reentrancy (A37)
+- Pass 25.6 — structural color-writer stage requirements (A38)
+- Pass 26.1 — correct A38 regression before functional qualification
+- Pass 26.2 — qualification progress integrity (A40)
+- Pass 26.3 — raw progress integrity and exact water-pair metadata (A41)
+- Pass 26.4 — offline original camera pair discriminator (A42)
+- Pass 26.5 — staged base-only private qualification (A43)
+- Pass 26.6 — sticky abort after actual functional raster submission (A44)
+- Pass 26.7 — opaque deferred query proof and A44 source fixture repair (A45)
+- Pass 26.8 — observable qualification blockers (A46)
+- Pass 26.9 — review of Claude's corpus critique (A47)
+- Pass 27.0 — align offline exact vertex camera evidence (A48)
+- Pass 27.1 — parity refusal triage and independent LOD (A49)
+- Pass 27.2 — independent conditional control flow (A50)
+- Pass 27.3 — strict MRT4 chroma selector evidence (A51)
+- Pass 27.4 — joined MRT4 buffer reflection evidence (A52)
+- Pass 27.5 — private plain MRT4 admission (A53)
+- Pass 28 — live CPU upload bitwise invariance (A54)
+- Pass 29 — runtime-weighted refusal prioritization (A55)
+- Pass 30 — A56 archive recovery evidence
+- Pass 31 — A57/A58 strict dither and mixed-motion diagnostic
+- Pass 32 — A59 exception review and A60 targeted audit
+- Pass 33 — A61/A62 bounded grouped qualification harness
+- Pass 34 — A60/A61/A62 qualification integrity
+- Pass 35 — A60 temporal provenance and publication invalidation
+- Pass 36 — A60 texture accounting and callback regression
+- Pass 37 — A60 DXGI extended resize protection
+- Pass 38 — qualification-only allocation removal
+- Pass 39 — A60 copy identity and reusable upload evidence
+- Pass 40 — A60 immutable pixel metadata hot-path lookup
+- Pass 41 — bounded CPU callback timing
+- Pass 42 — A60 Windows non-regression and timing report consistency
+- Pass 43 — reproducible corpus collection and identity checks
+- Pass 44 — resumable A61/A62 qualification, not failed-scene bypass
+- Pass 45 — strict qualification marker evidence
+- Pass 46 — standalone owner corpus build
+
+## Règle de passation obligatoire
+
+Avant toute reprise, rechercher le sujet dans les découvertes, les campagnes clôturées et le journal; inspecter HEAD et les jobs CI exacts. À chaque commit significatif et à la fin d'une conversation de travail, actualiser le registre canonique, le tableau de progression et ce point de reprise; conserver les découvertes dans le journal par identifiant stable. Enregistrer aussi les essais refusés, erreurs utilisateur, causes confirmées ou hypothèses, solutions déjà tentées, preuves manquantes, fichiers/empreintes non sensibles, CI et prochain blocage. Pas de nouveau pourcentage arbitraire ni de campagne répétée sans justification. Ne pas publier des fichiers privés/propriétaires ou données personnelles. Une CI en attente doit rester signalée comme telle.
+
+Historique intégral avant consolidation : [snapshot immuable 0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/tree/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8). Les anciennes versions du registre, du long prompt et des annexes restent récupérables dans Git. Aucun résultat historique n'est déclaré obsolète hors de son périmètre; les anciennes priorités sont remplacées par ce point de reprise.

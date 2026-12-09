@@ -1,6 +1,6 @@
 # DLAA / DLSS qualification progress
 
-Updated 2026-12-09 — pass 46, owner setup note. [CI725](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48340532499) and [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585) both 5/5. Standalone corpus analyzer validated by public CI. Owner PowerShell execution policy and CMake discovery issues documented in AGENTS.md and pre-dlaa-qualification.md. Owner corpus not yet collected. Documentation only; no public activation.
+Updated 2026-12-09 — consolidated cross-conversation handoff. CI726 and [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772) both 5/5. Current owner setup and indexed discoveries: [session-handoff.md](session-handoff.md). No new corpus, SDK build or game run. Consolidation documentation CI pending.
 
 | ID | Scope | Implementation / evidence |
 |---|---|---|

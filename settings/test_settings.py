@@ -245,6 +245,17 @@ class Tests(unittest.TestCase):
   register=json.loads((ROOT/'docs/project-state.json').read_text(encoding='utf-8'))
   prompt=register['resume_prompt']
   self.assertTrue(prompt.strip())
+  self.assertLessEqual(len(prompt),4000)
+  self.assertIn('docs/session-handoff.md',prompt)
+  handoff=register['handoff']
+  self.assertEqual(handoff['latest_verified_ci'],register['verified_ci']['number'])
+  for key in ('current','progress','audit_history'):
+   self.assertTrue((ROOT/handoff[key]).is_file())
+  journal=(ROOT/handoff['audit_history']).read_text(encoding='utf-8')
+  current=(ROOT/handoff['current']).read_text(encoding='utf-8')
+  for heading in journal.splitlines():
+   if heading.startswith('## Pass '):
+    self.assertIn('- '+heading[3:],current)
   start='PROMPT DE REPRISE — À COPIER DANS LA PROCHAINE CONVERSATION'
   end='FIN DU PROMPT DE REPRISE'
   for path in ('ETAT_AVANCEMENT.txt','docs/graphics-enhancement-roadmap.md'):
