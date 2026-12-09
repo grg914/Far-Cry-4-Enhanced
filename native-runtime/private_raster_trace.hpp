@@ -140,7 +140,6 @@ public:
     UINT64 countAt(unsigned i)const noexcept{return i<used_?entries_[i].count:0;}
     UINT64 overflow()const noexcept{return overflow_;}
     void snapshot(UINT64 present,bool census=false)noexcept{
-        if(!total_)return;
         if(!tried_){
             tried_=true;wchar_t path[1024]{};
             const auto len=GetEnvironmentVariableW(L"FC4_ENHANCED_TRACE",path,1024);
@@ -178,7 +177,7 @@ public:
         SetEndOfFile(file_);
     }
 };
-using PrivateRasterRefusals=PrivateRasterAggregate<128>;
+using PrivateRasterRefusals=PrivateRasterAggregate<512>;
 using PrivateRasterCensus=PrivateRasterAggregate<512>;
 // Per-frame depth frequency is diagnostic, never an admission rule.
 // Retain at most 16 canonical resource identities within the interval.

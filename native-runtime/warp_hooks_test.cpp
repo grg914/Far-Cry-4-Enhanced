@@ -5,6 +5,7 @@
 #include "scoped_viewport_jitter.hpp"
 #include "single_viewport.hpp"
 #include "pass_trace.hpp"
+#include "private_trial_progress.hpp"
 #include <d3dcompiler.h>
 #include <memory>
 #include <thread>
@@ -83,6 +84,68 @@ int main(){
        FAILED(device->CreateTexture2D(&depthDesc,nullptr,other.GetAddressOf()))||
        FAILED(device->CreateDepthStencilView(depth.Get(),nullptr,view.GetAddressOf()))||
        FAILED(device->CreateDepthStencilView(other.Get(),nullptr,otherView.GetAddressOf())))return 25;
+    {
+        fc4native::PrivateCoverageStall stall;
+        if(stall.observe(0,0))return 1600;
+        UINT64 draws=0;
+        for(unsigned i=0;i<fc4native::PrivateCoverageStall::requiredPresents-1;++i)
+            if(stall.observe(++draws,0))return 1601;
+        if(!stall.observe(++draws,0)||stall.stagnantPresents()!=fc4native::PrivateCoverageStall::requiredPresents)return 1602;
+        if(stall.observe(++draws,0))return 1603;
+        stall.reset();
+        for(unsigned i=0;i<30;++i)if(stall.observe(++draws,0))return 1604;
+        if(stall.observe(++draws,1)||stall.stagnantPresents()!=0)return 1605;
+        for(unsigned i=0;i<fc4native::PrivateCoverageStall::requiredPresents-1;++i)
+            if(stall.observe(++draws,1))return 1606;
+        if(!stall.observe(++draws,1))return 1607;
+    }
+    {
+        fc4native::PrivatePreflightRefusals refusals;
+        for(unsigned i=0;i<513;++i){
+            char vs[65]{},ps[65]{};
+            std::snprintf(vs,sizeof(vs),"%064x",i);
+            std::snprintf(ps,sizeof(ps),"%064x",i+1024);
+            refusals.hit(vs,ps,0,false,false,0,0,S_FALSE,
+                static_cast<unsigned>(fc4native::PreflightRefusalStage::frameIdentity),3);
+        }
+        if(refusals.total()!=513||refusals.overflow()!=1||refusals.countAt(0)!=1||refusals.countAt(511)!=1||
+           std::strcmp(fc4native::PrivatePreflightRefusals::stageName(5),"frame_identity")||
+           std::strcmp(fc4native::PrivatePreflightRefusals::vertexReasonName(3),"layout"))return 1608;
+    }
+    {
+        ComPtr<IUnknown> depthId,otherId;
+        if(FAILED(depth.As(&depthId))||FAILED(other.As(&otherId)))return 1609;
+        fc4native::NativeMainDepthSelection selection;
+        selection.depth(depthId.Get(),1);
+        if(!selection.motion(depthId.Get(),2))return 1610;
+        selection.present(true);
+        if(selection.ready())return 1611;
+        selection.depth(depthId.Get(),3);
+        if(!selection.motion(depthId.Get(),4))return 1612;
+        selection.present(true);
+        if(!selection.ready()||!selection.matches(view.Get()))return 1613;
+        selection.depth(otherId.Get(),5);
+        if(!selection.motion(otherId.Get(),6)||selection.ready()||selection.matches(view.Get()))return 1614;
+        selection.present(true);
+        if(selection.ready())return 1615;
+        selection.depth(otherId.Get(),7);
+        if(!selection.motion(otherId.Get(),8))return 1616;
+        selection.present(true);
+        if(!selection.ready()||!selection.matches(otherView.Get()))return 1617;
+        selection.reset();
+        selection.depth(depthId.Get(),9);selection.motion(depthId.Get(),10);selection.present(true);
+        selection.depth(depthId.Get(),11);selection.motion(depthId.Get(),12);selection.present(true);
+        if(!selection.ready())return 1618;
+        selection.depth(depthId.Get(),13);selection.motion(depthId.Get(),14);
+        selection.depth(otherId.Get(),15);
+        if(!selection.motion(otherId.Get(),16)||selection.ready()||selection.matches(view.Get()))return 1619;
+        selection.present(true);
+        if(selection.ready())return 1620;
+        selection.depth(otherId.Get(),17);selection.motion(otherId.Get(),18);selection.present(true);
+        if(selection.ready())return 1621;
+        selection.depth(otherId.Get(),19);selection.motion(otherId.Get(),20);selection.present(true);
+        if(!selection.ready()||!selection.matches(otherView.Get()))return 1622;
+    }
     mode=1;
     // Hook-side frame identity is checked independently of host policy.
     const auto priorBegins=beginCalls;

@@ -386,6 +386,7 @@ fc4native::PrivateRasterRefusals privateRasterRefusals;
 fc4native::PrivateRasterCensus privateRasterCensus;
 fc4native::PrivateDepthUsage privateDepthUsage;
 fc4native::PrivateDepthUsage::Report stallDepthUsage{};
+fc4native::PrivateCoverageStall privateCoverageStall;
 fc4native::StartupTrace privateStallTrace,privatePresentCallerTrace;
 std::atomic<bool> legacyThreadCallerSeen{},legacyChainCallerSeen{};
 void noteLegacyPresentCaller(const void* pc,unsigned id)noexcept{
@@ -2167,20 +2168,23 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
             const auto identity=blitVertices.lookup(vs.Get());
             ComPtr<ID3D11PixelShader> rejectedPixel;c->PSGetShader(rejectedPixel.GetAddressOf(),nullptr,nullptr);
             const auto rejectedPs=pixelDigest(rejectedPixel.Get());
-            privatePreflightRefusals.hit(identity.sha.data(),rejectedPs.data(),0,false,false,0,0,S_FALSE,3);
-            privateRasterRefusals.hit(identity.sha.data(),rejectedPs.data(),3,fc4native::observeRasterBindings(c,depth.Get(),true));
+            privatePreflightRefusals.hit(identity.sha.data(),rejectedPs.data(),0,false,false,0,0,S_FALSE,
+                static_cast<unsigned>(fc4native::PreflightRefusalStage::vertexUnregistered),static_cast<unsigned>(refusal));
+            privateRasterRefusals.hit(identity.sha.data(),rejectedPs.data(),
+                static_cast<unsigned>(fc4native::PreflightRefusalStage::vertexUnregistered),fc4native::observeRasterBindings(c,depth.Get(),true));
         }
         geometryFrame.uncovered(depth.Get());return false;
     }
     trialHit(TS::camera_candidate);
     const bool late=combinedGeometry&&publicationActivationSink&&geometryFrame.ready();
     bool callbackRefusalRecorded=false;
-    auto miss=[&]() noexcept {
+    auto miss=[&](unsigned stage=static_cast<unsigned>(fc4native::PreflightRefusalStage::candidateRejected)) noexcept {
         if(privateCoverageOnly&&!callbackRefusalRecorded){
             ComPtr<ID3D11PixelShader> rejectedPixel;c->PSGetShader(rejectedPixel.GetAddressOf(),nullptr,nullptr);
             const auto rejectedPs=pixelDigest(rejectedPixel.Get());
-            privatePreflightRefusals.hit(vertexSha,rejectedPs.data(),vertexClass,false,false,0,0,S_FALSE,4);
-            privateRasterRefusals.hit(vertexSha,rejectedPs.data(),4,fc4native::observeRasterBindings(c,depth.Get(),true));
+            privatePreflightRefusals.hit(vertexSha,rejectedPs.data(),vertexClass,false,false,0,0,S_FALSE,stage,
+                static_cast<unsigned>(refusal));
+            privateRasterRefusals.hit(vertexSha,rejectedPs.data(),stage,fc4native::observeRasterBindings(c,depth.Get(),true));
         }
         // Proven nonwriters were handled on the original state before
         // shader selection. A remaining failure must not be reclassified
@@ -2189,7 +2193,8 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         return false;
     };
     if(late){if(!geometryFrame.canProjectionLate(depth.Get()))return miss();}
-    else if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))return false;
+    else if(combinedGeometry&&!geometryFrame.canAttempt(depth.Get()))
+        return miss(static_cast<unsigned>(fc4native::PreflightRefusalStage::frameIdentity));
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11Buffer> vb,pb;
     c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
@@ -2306,7 +2311,10 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(late&&!material&&!fc4native::projectionLateColorCandidate(info)){trialHit(TS::binding_rejected);trialHit(TS::bind_late);return miss();}
     fc4native::NativeGeometryFrame::PreparedRaster prepared;
     if(combinedGeometry&&!geometryFrame.prepareRaster(depth.Get(),late,prepared))return miss();
-    if(!rasterWitness.valid()){rasterWitness.reject();return false;}
+    if(!rasterWitness.valid()){rasterWitness.reject();return false;}    if(!rasterWitness.valid()){
+        rasterWitness.reject();
+        return miss(static_cast<unsigned>(fc4native::PreflightRefusalStage::rasterWitness));
+    }
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;
         bool called=false;
@@ -2318,12 +2326,15 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         const auto rejectedCallback=[&](unsigned stage) noexcept {
             callbackRefusalRecorded=true;
             privatePreflightRefusals.hit(vertexSha,psSha.data(),vertexClass,depthOnly,material,materialReason,
-                static_cast<unsigned>(materialRefusal),hr,stage);
+                static_cast<unsigned>(materialRefusal),hr,stage,static_cast<unsigned>(refusal));
             if(privateCoverageOnly)privateRasterRefusals.hit(vertexSha,psSha.data(),stage,
                 fc4native::observeRasterBindings(c,depth.Get(),mainDepthSelection.matches(depth.Get())));
         };
         if(called){rejectedCallback(1);trialHit(TS::preflight_rejected);geometryFault=true;geometryFrame.reject();}
-        else if(!rasterWitness.valid()){rasterWitness.reject();trialHit(TS::preflight_rejected);}
+        else if(!rasterWitness.valid()){rasterWitness.reject();trialHit(TS::preflight_rejected);}        else if(!rasterWitness.valid()){
+            rasterWitness.reject();rejectedCallback(static_cast<unsigned>(fc4native::PreflightRefusalStage::rasterWitness));
+            trialHit(TS::preflight_rejected);
+        }
         else if(hr==S_OK){
             if(geometryFrame.commitRaster(prepared)){
                 trialHit(TS::preflight_ok);
@@ -2504,7 +2515,7 @@ bool suspendPrivateResize(IDXGISwapChain* chain) noexcept {
             if(liveDlaaActive.load())liveDlaaRoute.invalidateLiveInterval();
             privateTrialComposed=privateTrialEvaluated=false;
             privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
-            geometryReady=false;privateDepthUsage.finish();geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
+            geometryReady=false;privateDepthUsage.finish();privateCoverageStall.reset();geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
             livePublication={};
         }
         privateTrialTrace.event(L".ngx-trial.log",23,"fc4_ngx_trial_suspended_resize",S_FALSE);
@@ -2785,6 +2796,35 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         else if(sceneDrawPreviouslySeen&&hr==S_OK&&noMainDrawPresents!=UINT64(-1))++noMainDrawPresents;
         else if(hr!=S_OK)noMainDrawPresents=0;
         previousMainDraw=mainDraw;
+        if(privateCoverageOnly&&hr==S_OK&&privateCoverageStall.observe(
+            counters[drawsImmediate].load(std::memory_order_relaxed),trialProgress.value(TS::coverage_sealed_present))){
+            char detail[224]{};
+            std::snprintf(detail,sizeof(detail),"coverage_stall_p_%llu_d_%llu_sealed_%llu_seal_%llu_selected_%llu_pair_%llu",
+                static_cast<unsigned long long>(presents),
+                static_cast<unsigned long long>(counters[drawsImmediate].load(std::memory_order_relaxed)),
+                static_cast<unsigned long long>(trialProgress.value(TS::coverage_sealed_present)),
+                static_cast<unsigned long long>(trialProgress.value(TS::seal_ok)),
+                static_cast<unsigned long long>(trialProgress.value(TS::depth_selected)),
+                static_cast<unsigned long long>(trialProgress.value(TS::depth_pair)));
+            privateStallTrace.event(L".ngx-stall.log",6,detail,S_FALSE);
+            for(unsigned i=0;i<finishedDepthUsage.top.size();++i){
+                const auto& e=finishedDepthUsage.top[i];const auto& w=e.words;
+                std::snprintf(detail,sizeof(detail),"coverage_stall_dsv_r%u_alias%u_fmt%u_dim%u_res%u_w%u_h%u_s%u_sel%u_n%llu",
+                    i+1,w[0],w[1],w[2],w[6],w[7],w[8],w[9],unsigned(e.selected),
+                    static_cast<unsigned long long>(e.count));
+                privateStallTrace.event(L".ngx-stall.log",7+i,detail,S_FALSE);
+            }
+            std::snprintf(detail,sizeof(detail),"coverage_stall_dsv_overflow_%llu",
+                static_cast<unsigned long long>(finishedDepthUsage.overflow));
+            privateStallTrace.event(L".ngx-stall.log",10,detail,S_FALSE);
+            std::snprintf(detail,sizeof(detail),"coverage_stall_candidates_%llu_motion_%llu_preflight_%llu_refused_%llu_main_%llu",
+                static_cast<unsigned long long>(trialProgress.value(TS::depth_candidate)),
+                static_cast<unsigned long long>(trialProgress.value(TS::motion_candidate)),
+                static_cast<unsigned long long>(trialProgress.value(TS::preflight_ok)),
+                static_cast<unsigned long long>(trialProgress.value(TS::preflight_rejected)),
+                static_cast<unsigned long long>(mainDraw));
+            privateStallTrace.event(L".ngx-stall.log",11,detail,S_FALSE);
+        }
         if(privateCoverageOnly&&noMainDrawPresents==1)stallDepthUsage=finishedDepthUsage;
         if(noMainDrawPresents==60){
             // Only the selected owner samples window/context state, once
@@ -3579,7 +3619,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal||insideDraw)return E_UNEXPECTED;
     if(!cb){
         if(!combinedGeometry)return S_FALSE;
-        privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
+        privateDepthUsage.finish();privateCoverageStall.reset();privateCoverageOnly=privateJitterOnly=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
         privateTrialComposed=privateTrialEvaluated=false;
         combinedGeometry=false;combinedCallbacks={};geometryActive=false;geometryCallbacks={};geometryChain=nullptr;
         geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
@@ -3617,7 +3657,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,geometry->viewportTrial==TRUE||geometry->unjitteredEvaluationOnly==TRUE,
         geometry->renderWidth,geometry->renderHeight,geometry->privateSrComposition==TRUE,geometry->unjitteredEvaluationOnly==TRUE);
     if(hr!=S_OK)return hr;
-    privateCoverageOnly=coverageOnly;privateJitterOnly=jitterOnly;
+    privateCoverageOnly=coverageOnly;privateJitterOnly=jitterOnly;privateCoverageStall.reset();
     callbackTimingFrequency=0;callbackTiming[0]={};callbackTiming[1]={};
     // Sampling is confined to explicitly requested private A61/A62 modes.
     LARGE_INTEGER frequency{};

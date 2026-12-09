@@ -1278,8 +1278,15 @@ public:
     bool motion(IUnknown* id,UINT64 ordinal) noexcept {
         const bool matched=pending_&&id&&id==pending_.Get()&&ordinal>ordinal_&&ordinal-ordinal_==1;
         if(matched){
-            if(current_&&current_.Get()!=id)ambiguous_=true;
-            else current_=id;
+            if(current_&&current_.Get()!=id){
+                ambiguous_=true;selected_.Reset();previous_.Reset();
+            }else{
+                // A newly verified adjacent depth/motion pair supersedes the
+                // prior resource immediately. Never keep drawing against a
+                // stale primary depth while the next Present requalifies it.
+                if(selected_&&selected_.Get()!=id){selected_.Reset();previous_.Reset();}
+                current_=id;
+            }
         }
         pending_.Reset();ordinal_=0;return matched;
     }
