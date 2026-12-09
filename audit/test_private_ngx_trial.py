@@ -1215,6 +1215,9 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(present.index('presentMutationWitness=nullptr;'),present.index('const bool finalPresentWitness=presentMutation.observe(queryClearAfterPresent);'))
         self.assertIn('if(presentMutationWitness&&!overlayInternal&&c==context.Get())',hooks)
         self.assertIn('presentMutationWitness->observe(false);',hooks)
+        bind=hooks.split('void STDMETHODCALLTYPE hookPSSetShader(',1)[1].split('template<class View>',1)[0]
+        self.assertLess(bind.index('notePresentMutation(c);'),bind.index('origBind('))
+        self.assertEqual(bind.count('origBind('),1)
         for signature in ('void STDMETHODCALLTYPE hookDispatch(', 'void observe(', 'void STDMETHODCALLTYPE hookDispatchIndirect(', 'template<class Draw> bool opaqueGeometryDraw('):
             self.assertIn('notePresentMutation(c);',hooks.split(signature,1)[1].split('}',1)[0])
         self.assertIn('if(mutation)notePresentMutation(c);',hooks)

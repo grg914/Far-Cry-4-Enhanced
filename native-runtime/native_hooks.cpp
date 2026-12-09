@@ -711,6 +711,7 @@ bool onOwner(ID3D11DeviceContext* c) noexcept {
 }
 BOOL adoptChain(IDXGISwapChain*) noexcept;
 void STDMETHODCALLTYPE hookPSSetShader(ID3D11DeviceContext* c,ID3D11PixelShader* s,ID3D11ClassInstance* const* instances,UINT count) noexcept {
+    notePresentMutation(c);
     origBind(c,s,instances,count);
     if(overlayInternal)return;
     if(active.load())incrementCounter(c==context.Get()?bindsImmediate:bindsOther);

@@ -4,9 +4,11 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
-- CI752 (48389329401) 4/5 successful, remaining jobs pending at inspection. Pass 69 : transport exact des coordonnées clip précédentes dans la preuve MRT5 hors ligne ; nouvelle CI en attente.
+- CI753 (48389900457) 5/5 successful on c00715e. Pass 69 : transport exact des coordonnées clip précédentes, preuve MRT5 hors ligne ; tests natifs 16/16 et 57/57, adaptateur Windows 20/20.
+- Pass 70 — observe PSSetShader mutation across original Present (A60 partial) — correction publiée, CI en attente.
+- CI752 (48389329401) 5/5 successful on 1bb7182; correction pass68 confirmée.
 
-- CI750 5/5 verified; CI751 (48386374007) completed 4/5, gate two obsolete source assertions. Pass 68 : correction des deux tests Present, sans changement runtime ; nouvelle CI en attente.
+- CI750 5/5 verified; CI751 (48386374007) completed 4/5, gate two obsolete source assertions. Pass 68 : correction des deux tests Present, sans changement runtime ; CI752 5/5 confirmed.
 
 - CI749 5/5 verified; CI750 (48385576075) 5/5 successful, all jobs completed and inspected. Pass 67 : contrôle du témoin pour Present sur périphérique indépendant ; nouvelle CI en attente.
 
@@ -46,7 +48,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI752 et CI pass 69, cibler la couverture shaders et les blocages A60 concrets, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
+- Prochaine action : vérifier CI pass 70, cibler les blocages A60 concrets restants, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -243,6 +245,10 @@ CI751 (48386374007) completed 4/5, Windows, both full-adapter jobs and AVM1 succ
 ## Pass 69 — constat et limite
 
 CI752 (48389329401) 4/5 successful, remaining jobs pending at inspection. Gate regression of CI751 corrected in pass68. Baseline 1bb718232a5c71bb344307453adfa792240c1c1d. Existing strict previous-UV proof accepts direct reflected previous clip XYZ (X,Y,W) only at DIV or RCP/MUL; exact raw input copies in compiler-allocated temporaries are rejected before the motion math. Add distinct tags 29/30/31 for those exact raw values in strict previous mode only, allow plain MOV to temporary and existing exact tagged MOV transport, resolve semantic X/Y/W in actual written lanes for DIV and RCP/MUL. Both denominator lanes must be W; no modifier, fourth input lane, arbitrary arithmetic, output escape, discard or unknown lane accepted. Existing taint, counts, interpolation, strict chroma, current offset, target4 and runtime admission unchanged. Synthetic fixtures cover direct copy, separated W, lane permutations, mixed raw and copied operands, sign, undeclared fourth lane, overwrite, wrong axes/denominator/reciprocal, output and discard escapes. No exact owner operands or corpus replay available; no claim any actual digest or refusal count is fixed. Offline classification only; no SDK/game, no new runtime hook or admission, no SHA exception removal. New tests not executed locally; CI pending. A58 and A60 remain partial. Next verify CI and use original evidence where available before base qualification; no rescan or intermediate owner launch.
+
+## Pass 70 — constat et limite
+
+Static review of the complete hookPresent witness path found hookPSSetShader was the only intercepted immediate-context state-changing hook without notePresentMutation. A PS rebind on the selected immediate context during original Present could therefore escape the scoped mutation witness, despite draw/dispatch/resource writes being observed. Add notePresentMutation(c) before origBind; it remains a no-op for non-selected contexts, when no witness is active, and while overlayInternal is set. Preserve exactly one original bind and all candidate-observation behavior. Extend test_present_mutation_witness_is_scoped_and_consumed to assert witness notification precedes origBind and original bind occurs once. This closes this specific observed hook gap only; it does not claim every D3D11 context method or deferred command list is observed, and does not resolve A04/A15. No GPU/runtime activation, SDK build, local suite or game trial. Baseline CI753 5/5 on c00715e; pass70 CI pending. A60 remains open; next verify exact CI and continue only on a concrete uncovered interface/risk, then final grouped private qualification.
 
 ## Règle de passation obligatoire
 

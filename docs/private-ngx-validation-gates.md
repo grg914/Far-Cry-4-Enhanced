@@ -13,6 +13,7 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
 | CI748 (f476a53) | Pass64 guarded opaque command-list block gained braces and immediate query-loss logging, but an existing exact source assertion still required its old unbraced form | Pass65 requires updated guarded block and loss logging before native ExecuteCommandList; preserve all existing cancellation and no-fake-Present assertions; rerun full CI |
 
 | CI751 (1673a55) | Two existing exact source assertions retained obsolete inline Present owner and alternate-only expiry strings | Pass68 updates both against pinned source and verifies expiry before publication; preserve portable truth table and all other safety assertions; rerun full CI |
+| Pass70 / A60 | hookPSSetShader forwarded the original PS bind without invalidating the scoped PresentMutation witness | Call notePresentMutation before origBind; assert order and exactly one original forward; preserve overlayInternal and non-selected-context behavior; verify exact CI |
 
 ## Review before each change
 
