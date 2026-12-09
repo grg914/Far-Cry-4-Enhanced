@@ -961,12 +961,17 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
        fc4native::privateSelectedTestPresent(b.Get(),b.Get(),0,true)||
        fc4native::privateSelectedTestPresent(b.Get(),b.Get(),DXGI_PRESENT_TEST|DXGI_PRESENT_DO_NOT_WAIT,true)||
        fc4native::privateSelectedTestPresent(b.Get(),b.Get(),DXGI_PRESENT_TEST,false)||
-       fc4native::privateSelectedTestPresent(nullptr,nullptr,DXGI_PRESENT_TEST,true)||
-       !fc4native::privateSelectedTestPreserves(true,S_OK,true)||
-       fc4native::privateSelectedTestPreserves(false,S_OK,true)||
-       fc4native::privateSelectedTestPreserves(true,S_OK,false)||
-       fc4native::privateSelectedTestPreserves(true,DXGI_STATUS_OCCLUDED,true)||
-       fc4native::privateSelectedTestPreserves(true,DXGI_ERROR_DEVICE_REMOVED,true))return 220;
+       fc4native::privateSelectedTestPresent(nullptr,nullptr,DXGI_PRESENT_TEST,true))return 220;
+    // Both selected TEST and same-device alternate use the same retention
+    // gate. Cover every Boolean combination and non-S_OK native results.
+    for(HRESULT hr:{S_OK,S_FALSE,DXGI_STATUS_OCCLUDED,DXGI_ERROR_DEVICE_REMOVED,
+        DXGI_ERROR_WAS_STILL_DRAWING,E_FAIL}){
+        for(unsigned mask=0;mask<16;++mask){
+            const bool preserve=fc4native::privateNonlogicalPresentPreserves(
+                (mask&1)!=0,hr,(mask&2)!=0,(mask&4)!=0,(mask&8)!=0);
+            if(preserve!=(hr==S_OK&&mask==15))return 1120;
+        }
+    }
     ComPtr<ID3D11Texture2D> bb;ComPtr<ID3D11RenderTargetView> br;
     if(FAILED(b->GetBuffer(0,IID_PPV_ARGS(bb.GetAddressOf())))||FAILED(d->CreateRenderTargetView(bb.Get(),nullptr,br.GetAddressOf())))return 65;
     {

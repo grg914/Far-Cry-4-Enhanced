@@ -62,8 +62,12 @@ inline bool privateAlternatePresent(IDXGISwapChain* chain,IDXGISwapChain* select
 inline bool privateSelectedTestPresent(IDXGISwapChain* chain,IDXGISwapChain* selected,UINT flags,bool owner) noexcept {
     return owner&&chain&&chain==selected&&flags==DXGI_PRESENT_TEST;
 }
-inline bool privateSelectedTestPreserves(bool candidate,HRESULT status,bool stable) noexcept {
-    return candidate&&status==S_OK&&stable;
+// A same-device alternate or selected TEST is nonlogical only while
+// the selected interval and the observed query witness remain valid.
+// Refusal follows the existing conservative interrupted-boundary path.
+inline bool privateNonlogicalPresentPreserves(bool candidate,HRESULT status,bool stable,
+    bool queryClearBefore,bool queryClearAfter) noexcept {
+    return candidate&&status==S_OK&&stable&&queryClearBefore&&queryClearAfter;
 }
 // A private activation attempt is consumed before invoking SDK code, even
 // on failure. Selection/ownership and GPU quiescence are separate gates.

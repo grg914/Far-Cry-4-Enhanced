@@ -2495,6 +2495,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // The combined route is render-owner state, mutable while hooks are
     // installed. Do not read it from a foreign Present thread, even when
     // the helper below would eventually reject that thread.
+    const auto* selectedBeforePresent=captureChain();
     const bool alternate=captureThread()&&!independent&&combinedGeometry&&publicationActivationSink&&
         liveDlaaActive.load()&&!contextConflict.load()&&!privateResizeGuard.suspended()&&
         fc4native::privateAlternatePresent(chain,captureChain(),device.Get(),flags,captureThread());
@@ -2523,12 +2524,16 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());
     const auto hr=origPresent(chain,interval,flags);
     const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));
-    const bool preserveTest=fc4native::privateSelectedTestPreserves(selectedTest,hr,
-        !contextConflict.load()&&!privateResizeGuard.suspended()&&chain==captureChain());
-    const bool ignoreBoundary=independent||(alternate&&hr==S_OK)||preserveTest;
-    if((alternate&&hr!=S_OK)||(selectedTest&&!preserveTest))expireInputs();
+    const bool stableSelected=selectedBeforePresent&&selectedBeforePresent==captureChain()&&
+        !contextConflict.load()&&!privateResizeGuard.suspended();
+    const bool preserveAlternate=fc4native::privateNonlogicalPresentPreserves(alternate,hr,stableSelected,
+        queryClearBeforePresent,queryClearAfterPresent);
+    const bool preserveTest=fc4native::privateNonlogicalPresentPreserves(selectedTest,hr,stableSelected&&chain==captureChain(),
+        queryClearBeforePresent,queryClearAfterPresent);
+    const bool ignoreBoundary=independent||preserveAlternate||preserveTest;
+    if((alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();
     if(captureThread()&&publicationActivationSink&&liveDlaaActive.load()){
-        if(alternate&&hr==S_OK)trialHit(TS::alternate_ignored);
+        if(preserveAlternate)trialHit(TS::alternate_ignored);
         if(hr!=S_OK)trialHit(TS::present_failed);
     }
     // The alternate proof was obtained before Present; reuse it if the

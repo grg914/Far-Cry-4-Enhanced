@@ -4,6 +4,8 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
+- CI736 5/5 verified; CI737 5/5 successful at inspection, all completed. Pass 54 : rétention TEST/alternate conditionnée par le témoin de requêtes et la stabilité de la chaîne sélectionnée. Nouvelle CI en attente; aucun effet jeu validé.
+
 - CI736 5/5 vérifiée sur [07fc23f](https://github.com/grg914/Far-Cry-4-Enhanced/commit/07fc23fa97aa06a2297945702a5eca6ca473d956), [run 48352106369](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48352106369). Pass 53 : témoin de génération Begin autour de Present, nouvelle CI en attente; aucun effet jeu validé.
 
 - CI734 5/5 verified; CI735 5/5 successful at inspection, all completed. Pass 52 : preuve de dépendance MAD fusionnée MRT5 hors ligne, nouvelle CI en attente; aucun effet réel validé.
@@ -14,7 +16,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI pass 53, auditer Present non logique et repli/resize, puis autres prérequis A60. Exploiter les preuves MRT5 exactes si accessibles; aucun nouveau scan global ni lancement jeu.
+- Prochaine action : vérifier CI pass 54, auditer l'acceptation repli/resize du protocole et les autres prérequis A60; aucun nouveau scan global ni lancement jeu.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -119,6 +121,7 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 51 — independent LOD in offline mixed-motion MRT5 proof (A58 partial)
 - Pass 52 — exact fused MAD current-motion dependency proof (A58 partial)
 - Pass 53 — observed Begin epoch across final Present (A04/A15 partial)
+- Pass 54 — nonlogical Present retention requires final query witness (A04/A15 partial)
 
 ## Pass 51 — constat et limite
 
@@ -131,6 +134,10 @@ CI734 5/5 verified; CI735 5/5 successful at inspection, all completed. Pass 52 (
 ## Pass 53 — constat et limite
 
 CI736 (48352106369) 5/5 completed, all jobs inspected; baseline 07fc23fa97aa06a2297945702a5eca6ca473d956. Pass 53 A04/A15: both Present endpoint query checks could miss an entire observed paired Begin/End within origPresent. Add a saturating uint64 Begin epoch to the existing mutex-protected observer (atomic snapshot, no wrap), reset only during existing quiescent teardown; require clear and unchanged epoch after original Present. Retain earlier clear check, native HRESULT, logical boundary selection, all query loss bits and existing publication/warmup/coverage/SR history gates. End-only EVENT/TIMESTAMP without an active interval does not advance the epoch. WARP fixture drives a real occlusion Begin/End, tests endpoint-clear/old-witness refusal, fresh-witness acceptance, issued-raster abort, end-only EVENT, opaque loss and reset; source wiring regression updated. No new hook, COM ownership change, GPU command, query, wait or allocation in production. Two additional atomic reads per observed owner Present and bounded epoch update on Begin, no measured performance. This does not establish an unsafe query actually occurred in FC4, nor detect a transient pair wholly outside the sampled call, pre-install/deferred/internal/foreign-context queries, or concurrent submission; existing serialized contract required. Nonlogical TEST/alternate preservation unchanged. Previously issued shifted draws remain irreversible, A04/A15 partial; A60 not closed. No local tests executed, private SDK/game unavailable. New public CI pending. Next audit selected-chain nonlogical Present/resize fallback and remaining prequalification gates, then authorized base-first qualification; no global rescan or diagnostic launch.
+
+## Pass 54 — constat et limite
+
+CI736 5/5 verified; CI737 5/5 successful at inspection, all completed. Baseline 666030cb2d162f50d347a47355e75538b4264ab2. Pass 54 A04/A15: prior pass added observed Begin epoch but same-device alternate Present and selected viewport TEST still ignored the failed query witness; alternate also retained on S_OK despite changed post-call selected-chain/conflict/resize state. Share one retention predicate: exact S_OK, candidate, stable selected chain and post-call safety, both query witnesses. Capture selected identity before original call, preserve original HRESULT and positive prior alternate identity for device-loss handling. Only report alternate_ignored if actually preserved. On refusal use existing conservative interrupted-boundary/expireInputs path (not a successful logical frame); independent-device path unchanged. WARP truth table 16 Boolean combinations x 6 HRESULT values and Python wiring regression. No new GPU calls, waits, hooks, COM retention or allocation; existing serialized owner contract still required. Not evidence FC4 actually invokes these problematic paths. Does not undo issued raster, attest pre-hook/deferred/internal queries or provide resize/recovery game acceptance; A04/A15/A60 remain open. New tests not executed locally, private SDK/game unavailable. New public CI pending. Next audit real qualification harness fallback/resize acceptance and remaining A60 blockers without repeating historical runs or global corpus scan.
 
 ## Règle de passation obligatoire
 

@@ -947,6 +947,22 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(present.index('const auto hr=origPresent('), present.index('suspendLostDevice(chain,hr,alternate)'))
         self.assertLess(present.index('suspendLostDevice(chain,hr,alternate)'), present.index('livePublication.present('))
 
+    def test_nonlogical_present_preservation_requires_final_query_witness(self):
+        root=Path(__file__).resolve().parents[1]
+        hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        present=hooks.split('HRESULT STDMETHODCALLTYPE hookPresent(',1)[1].split('bool installPresent(',1)[0]
+        self.assertLess(present.index('const auto* selectedBeforePresent=captureChain();'),present.index('const auto hr=origPresent('))
+        self.assertIn('selectedBeforePresent&&selectedBeforePresent==captureChain()&&',present)
+        for role in ('Alternate','Test'):
+            line=present.split('const bool preserve'+role+'=fc4native::privateNonlogicalPresentPreserves(',1)[1].split(';',1)[0]
+            self.assertIn('queryClearBeforePresent,queryClearAfterPresent)',line)
+        self.assertIn('const bool ignoreBoundary=independent||preserveAlternate||preserveTest;',present)
+        self.assertIn('if((alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();',present)
+        self.assertIn('if(preserveAlternate)trialHit(TS::alternate_ignored);',present)
+        self.assertLess(present.index('const auto hr=origPresent('),present.index('const bool preserveAlternate='))
+        self.assertLess(present.index('if((alternate&&!preserveAlternate)'),present.index('livePublication.present('))
+        self.assertNotIn('alternate&&hr==S_OK',present)
+
     def test_projection_material_reflection_metadata_single_lookup(self):
         hooks=(Path(__file__).resolve().parents[1]/"native-runtime/native_hooks.cpp").read_text(encoding="utf-8")
         lookup=hooks.split("std::array<char,65> pixelDigest(",1)[1].split("unsigned pixelColorSlots(",1)[0]
