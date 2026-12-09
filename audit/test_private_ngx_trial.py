@@ -512,6 +512,24 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(detach.index("FC4SetNativeDlaaCombinedRoute(nullptr"),detach.index("delete host"))
         self.assertIn("}else{\n        auto hr=host->session.detach(true)",detach)
 
+    def test_callback_timing_observational_only(self):
+        from private_ngx_trial import parse_callback_timing
+        def row(phase,present=600,calls=512,samples=3,rejected=1,invalid=1,ticks=44,peak=30,pid=1):
+            return f"callback phase={phase} present={present} hz=1000000 calls={calls} samples={samples} rejected={rejected} invalid={invalid} ticks={ticks} peak={peak} pid={pid} tid=2 value=0x00000000"
+        pre=row("preflight")
+        sub=row("submit",calls=0,samples=0,rejected=0,invalid=0,ticks=0,peak=0)
+        result=parse_callback_timing([pre,sub])
+        self.assertEqual(result["status"],"sampled_cpu_callback_wall_time")
+        self.assertEqual(result["snapshots"][0]["mean_sample_us"],14.667)
+        self.assertIsNone(result["snapshots"][1]["mean_sample_us"])
+        self.assertFalse(result["gpu_time_verified"])
+        self.assertTrue(result["includes_native_draw_on_submission"])
+        for bad in ([pre],[pre,pre],[pre,sub.replace("pid=1","pid=2")],
+                    [row("preflight",samples=4),sub],[row("preflight",peak=45),sub],
+                    [pre,sub,row("preflight",1200,calls=128,samples=1,rejected=0,invalid=0,ticks=1,peak=1),row("submit",1200)]):
+            self.assertEqual(parse_callback_timing(bad)["status"],"invalid_or_incomplete")
+        self.assertEqual(parse_callback_timing(None)["status"],"unavailable")
+
     def test_qualification_blocker_diagnostics(self):
         from private_ngx_trial import qualification_blockers
         def row(sample,present,mask,blocked,abort):

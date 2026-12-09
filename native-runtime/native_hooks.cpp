@@ -7,6 +7,7 @@
 #include "paged_shader_rows.hpp"
 #include "startup_trace.hpp"
 #include "private_trial_progress.hpp"
+#include "callback_timing.hpp"
 #include "private_raster_trace.hpp"
 #include "startup_identity.hpp"
 #include "temporal_registry.hpp"
@@ -392,6 +393,44 @@ using TS=fc4native::TrialStep;
 void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
 bool privateTrialComposed{},privateTrialEvaluated{}; // selected render owner only
 bool privateCoverageOnly{},privateJitterOnly{}; // immutable for the selected combined route
+// Private qualification only; QPC around one callback in 128 per phase.
+// Submission measurements include the synchronous original Draw when issued.
+fc4native::CallbackTiming callbackTiming[2]{};
+fc4native::StartupTrace callbackTimingTrace;
+LONGLONG callbackTimingFrequency{};
+struct CallbackTimer {
+    fc4native::CallbackTiming* stats{};
+    LARGE_INTEGER start{};
+    bool selected{},valid{};
+    explicit CallbackTimer(bool submit) noexcept {
+        if(!callbackTimingFrequency)return;
+        stats=&callbackTiming[submit?1:0];selected=stats->begin();
+        if(selected)valid=QueryPerformanceCounter(&start)!=FALSE;
+    }
+    void finish(bool accepted) noexcept {
+        if(!selected)return;
+        LARGE_INTEGER end{};
+        const bool ok=valid&&QueryPerformanceCounter(&end)&&start.QuadPart>=0&&end.QuadPart>=start.QuadPart;
+        stats->finish(ok,ok?static_cast<UINT64>(end.QuadPart-start.QuadPart):0,accepted);
+    }
+};
+void snapshotCallbackTiming(UINT64 presents) noexcept {
+    // First 8 milestones, 2 lines each. No disk access in the timed scope.
+    if(!callbackTimingFrequency||!presents||presents%600||presents>4800)return;
+    for(unsigned i=0;i<2;++i){
+        const auto& s=callbackTiming[i];
+        char label[208]{};
+        const int n=std::snprintf(label,sizeof(label),
+            "callback phase=%s present=%llu hz=%llu calls=%llu samples=%llu rejected=%llu invalid=%llu ticks=%llu peak=%llu",
+            i?"submit":"preflight",static_cast<unsigned long long>(presents),
+            static_cast<unsigned long long>(callbackTimingFrequency),static_cast<unsigned long long>(s.calls),
+            static_cast<unsigned long long>(s.samples),static_cast<unsigned long long>(s.rejected),
+            static_cast<unsigned long long>(s.invalid),static_cast<unsigned long long>(s.ticks),
+            static_cast<unsigned long long>(s.peak));
+        if(n>0&&n<int(sizeof(label)))callbackTimingTrace.event(L".ngx-callback-time.log",
+            static_cast<unsigned>((presents/600-1)*2+i),label);
+    }
+}
 fc4native::NativeJitterOnlyGate privateJitterGate;
 UINT64 priorJitterOk{},priorJitterRejected{}; // selected owner, per logical Present
 bool privateNoEvaluation() noexcept;
@@ -2152,7 +2191,9 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         info.preflightOnly=TRUE;
         bool called=false;
         const auto forbiddenSubmit=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
+        CallbackTimer callbackTimer(false);
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbiddenSubmit,&called);
+        callbackTimer.finish(hr==S_OK&&!called);
         const auto rejectedCallback=[&](unsigned stage) noexcept {
             callbackRefusalRecorded=true;
             privatePreflightRefusals.hit(vertexSha,psSha.data(),vertexClass,depthOnly,material,materialReason,
@@ -2205,7 +2246,9 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         return false; // hook submits original native draw exactly once
     }
     fc4native::NativeDrawSubmission<Draw> submit{original};
+    CallbackTimer callbackTimer(true);
     bool consistent=false;const bool issued=submit.apply(geometryCallbacks,info,consistent);
+    callbackTimer.finish(issued&&consistent);
     if(combinedGeometry&&publicationActivationSink&&!privateJitterOnly)geometryWarmup.noteExperimentalSubmission(issued);
     if(!consistent)geometryFault=true;
     if(combinedGeometry){
@@ -2630,6 +2673,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             }
         }
         trialProgress.snapshot();
+        snapshotCallbackTiming(presents);
     }
     if(traceIdentity&&hr==S_OK&&!test&&identitySeen.first(chain,ordinary?2u:16u))
         startupIdentity.record(ordinary?"present_success":"present_special_success",nullptr,chain,flags,_ReturnAddress());
@@ -2826,7 +2870,7 @@ bool cleanup() noexcept {
     nativeQueries.reset();origBegin=origEnd=nullptr;
     nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();domainCameraRegistry.reset();geometryStageLinks.reset();nativeUploadEnabled=false;origGeometry=nullptr;origDomain=nullptr;origHull=nullptr;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
-    privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
+    privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
     publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();origResizeBuffers=nullptr;origResizeBuffers1=nullptr;privateTrialComposed=privateTrialEvaluated=false;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;computeIndex.reset();for(auto& e:computeEntries)e={};pixelIdentities.reset();for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
@@ -3364,7 +3408,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal||insideDraw)return E_UNEXPECTED;
     if(!cb){
         if(!combinedGeometry)return S_FALSE;
-        privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
+        privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
         privateTrialComposed=privateTrialEvaluated=false;
         combinedGeometry=false;combinedCallbacks={};geometryActive=false;geometryCallbacks={};geometryChain=nullptr;
         geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
@@ -3403,6 +3447,11 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
         geometry->renderWidth,geometry->renderHeight,geometry->privateSrComposition==TRUE,geometry->unjitteredEvaluationOnly==TRUE);
     if(hr!=S_OK)return hr;
     privateCoverageOnly=coverageOnly;privateJitterOnly=jitterOnly;
+    callbackTimingFrequency=0;callbackTiming[0]={};callbackTiming[1]={};
+    // Sampling is confined to explicitly requested private A61/A62 modes.
+    LARGE_INTEGER frequency{};
+    if((coverageOnly||jitterOnly)&&QueryPerformanceFrequency(&frequency)&&frequency.QuadPart>0)
+        callbackTimingFrequency=frequency.QuadPart;
     privateTrialComposed=privateTrialEvaluated=false;
     privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedCallbacks=*geometry;geometryCallbacks=geometry->draw;geometryChain=primary;

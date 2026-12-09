@@ -367,9 +367,48 @@ def parse_patch_audit(lines):
     return result
 
 
+def parse_callback_timing(lines):
+    # Optional performance observation, never a qualification gate.
+    result={"status":"unavailable","snapshots":[],"gpu_time_verified":False,
+            "includes_native_draw_on_submission":True,"sample_stride":128}
+    if lines is None:
+        return result
+    result["status"]="invalid_or_incomplete"
+    if not isinstance(lines,list) or not 2<=len(lines)<=16 or len(lines)%2:
+        return result
+    rows=[];identity=None;previous={};groups={}
+    pattern=r"callback phase=(preflight|submit) present=(\d{1,4}) hz=(\d{1,20}) calls=(\d{1,20}) samples=(\d{1,20}) rejected=(\d{1,20}) invalid=(\d{1,20}) ticks=(\d{1,20}) peak=(\d{1,20}) pid=(\d{1,10}) tid=(\d{1,10}) value=0x00000000"
+    for line in lines:
+        m=re.fullmatch(pattern,line) if isinstance(line,str) and len(line)<256 else None
+        if not m:return result
+        phase,*numbers=m.groups()
+        present,hz,calls,samples,rejected,invalid,ticks,peak,pid,tid=map(int,numbers)
+        if (not 600<=present<=4800 or present%600 or not 0<hz<=2**63-1 or
+            not 0<pid<=0xffffffff or not 0<tid<=0xffffffff or
+            max(calls,samples,rejected,invalid,ticks,peak)>2**64-1 or
+            samples+invalid!=calls//128 or rejected>samples or peak>ticks or
+            (not samples and (ticks or peak)) or (samples and ticks>samples*peak)):
+            return result
+        if identity is not None and identity!=(hz,pid,tid):return result
+        identity=(hz,pid,tid)
+        current=(present,calls,samples,rejected,invalid,ticks,peak)
+        before=previous.get(phase)
+        if before and (present<=before[0] or any(x<y for x,y in zip(current[1:],before[1:]))):return result
+        previous[phase]=current
+        groups.setdefault(present,set()).add(phase)
+        rows.append({"phase":phase,"present":present,"calls":calls,"samples":samples,
+            "sampled_rejected":rejected,"invalid_samples":invalid,
+            "mean_sample_us":round(ticks*1e6/hz/samples,3) if samples else None,
+            "peak_sample_us":round(peak*1e6/hz,3) if samples else None})
+    if any(v!={"preflight","submit"} for v in groups.values()) or sorted(groups)!=list(range(600,max(groups)+1,600)):
+        return result
+    result.update(status="sampled_cpu_callback_wall_time",snapshots=rows)
+    return result
+
+
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None):
-    limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
+    limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
               "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":257*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":129*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable, invalid_logs = {}, [], []
@@ -382,7 +421,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                 data = f.read(limit+1)
             if len(data) > limit:
                 raise ValueError("oversize log")
-            if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log'):
+            if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log'):
                 # Preserve blank lines and a torn final record for strict
                 # evidence logs. A malformed existing file is not absence.
                 # Keep physical ring order and every record, including
@@ -412,6 +451,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
         report["build_identity"]=build_identity
     report["camera_pair"]=parse_camera_pair(logs.get("trial.ngx-camera-pair.log"))
     report["camera_patch_audit"]=parse_patch_audit(logs.get("trial.ngx-patch-audit.log"))
+    report["callback_timing"]=parse_callback_timing(logs.get("trial.ngx-callback-time.log"))
     if mode == 'coverage_only':
         report['coverage_stage_a_numeric_pass'] = sustained_coverage_preflight(report)
     if mode == 'jitter_only':
