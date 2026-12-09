@@ -1160,6 +1160,7 @@ int main(){
        signatureOutputs.sceneSlotZeroCandidate(0))return 241;
     signatureOutputs.colorSlots=0x10u;
     if(signatureOutputs.sceneSlotZeroCandidate(1)||signatureOutputs.sceneSlotZeroCandidate(2))return 242;
+    if(signatureOutputs.singleSceneSlotZeroCandidate(1))return 1653;
     exactMulti=nullptr;
     exactColorOnly=nullptr;
     auto maskDesc=blendDesc;maskDesc.RenderTarget[4].RenderTargetWriteMask=0;
@@ -1171,6 +1172,7 @@ int main(){
     outputs.capture(ctx.Get());
     if(!outputs.writes(0)||outputs.writes(4)||outputs.writes(8))return 119;
     if(outputs.boundWriters(0x11u)!=1)return 162;
+    if(!outputs.singleSceneSlotZeroCandidate(outputs.boundWriters(0x11u,true)))return 1650;
     // The same write mask rule protects the prior FP16 writer, without
     // treating partially written or otherwise unknown outputs as harmless.
     auto colorMaskDesc=maskDesc;colorMaskDesc.RenderTarget[0].RenderTargetWriteMask=0;
@@ -1178,11 +1180,13 @@ int main(){
     if(FAILED(device->CreateBlendState(&colorMaskDesc,maskedColor.GetAddressOf())))return 120;
     ctx->OMSetBlendState(maskedColor.Get(),nullptr,0xffffffffu);
     outputs.capture(ctx.Get());if(outputs.writes(0)||outputs.writes(4))return 121;
+    if(outputs.singleSceneSlotZeroCandidate(outputs.boundWriters(0x11u,true)))return 1651;
     writers.reset();writers.record(scene.Get(),128,72,&lead);
     if(outputs.writes(0))writers.record(scene.Get(),128,72,nullptr);
     if(!writers.read(scene.Get(),7,15,found))return 122;
     ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
     outputs.capture(ctx.Get());if(!outputs.writes(0)||!outputs.writes(4))return 123;
+    if(outputs.singleSceneSlotZeroCandidate(outputs.boundWriters(0x11u,true)))return 1652;
     if(outputs.writes(0))writers.record(scene.Get(),128,72,nullptr);
     if(writers.read(scene.Get(),7,15,found))return 124;
     writers.reset();

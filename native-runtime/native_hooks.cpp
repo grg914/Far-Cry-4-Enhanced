@@ -875,12 +875,16 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     bool hashed=false,viewportZeroVerified=false;
     UINT bound=0,boundMask=0;
     for(UINT i=0;i<8;++i)if(raw[i]){++bound;boundMask|=1u<<i;}
-    // Only the experimental shared route changes writer liveness here.
-    // Keep UAV observation above, even for a null PS or masked RTVs.
+    // Reuse proven color-write liveness for the private diagnostic only.
+    // Keep its archived producer digest and single live output requirement;
+    // only the viewport trial accepts structural multi-output producers.
+    // UAV and depth observation above remain independent of color masks.
     const bool shared=combinedCallbacks.viewportTrial&&publicationActivationSink;
+    const bool diagnostic=privatePermissiveDiagnostic&&publicationActivationSink;
+    const bool trackColorWrites=shared||diagnostic;
     fc4native::RasterColorWriteSnapshot outputs;
     const bool temporalWrites=liveDlaaRoute.watchesLiveRasterWrites();
-    if((shared||temporalWrites)&&bound)outputs.capture(c,pixelColorSlots,depth.Get());
+    if((trackColorWrites||temporalWrites)&&bound)outputs.capture(c,pixelColorSlots,depth.Get());
     // Only native Draw(4,0) can qualify for the adjacent copy exemption.
     // Hash the actual PS once, only during the short pending route.
     std::array<char,65> copyDigest{};
@@ -888,12 +892,12 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         copyDigest=pixelDigest(outputs.pixel.Get());
     // The ledger tracks only 1x textures, so a masked bit zero cannot
     // replace a previous tracked writer. UAVs were handled independently.
-    const UINT writers=shared?outputs.boundWriters(boundMask,true):bound;
+    const UINT writers=trackColorWrites?outputs.boundWriters(boundMask,true):bound;
     UINT slot=0;
     for(auto* view:raw){
         const auto index=slot++;
         ComPtr<ID3D11RenderTargetView> rt;rt.Attach(view);if(!rt)continue;
-        if(shared&&!outputs.writes(index,true))continue;
+        if(trackColorWrites&&!outputs.writes(index,true))continue;
         ComPtr<ID3D11Resource> resource;rt->GetResource(resource.GetAddressOf());
         if(temporalWrites&&outputs.writes(index,true))
             liveDlaaRoute.observeLiveRasterWrite(resource.Get(),index,commandOrdinal,std::string_view(copyDigest.data(),64));
@@ -902,7 +906,7 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         const bool direct=!opaque&&kind==FC4DrawDirect&&instances==1&&desc.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D&&!desc.Texture2D.MipSlice;
         if(direct&&!hashed){
             ComPtr<ID3D11PixelShader> ps;
-            if(shared||temporalWrites)ps=outputs.pixel;else c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+            if(trackColorWrites||temporalWrites)ps=outputs.pixel;else c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto sha=pixelDigest(ps.Get());std::memcpy(writer.pixelSha256,sha.data(),65);hashed=true;
             if((shared&&sha[0]&&(count==3||count==4))||std::string_view(sha.data(),64)==fc4native::archivedFp16Writer){
                 ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
@@ -914,7 +918,8 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         // Other hosts keep their existing candidate policy.
         const bool relevant=!publicationActivationSink||(shared&&writer.pixelSha256[0]&&(count==3||count==4))||
             std::string_view(writer.pixelSha256,64)==fc4native::archivedFp16Writer;
-        const bool slotZeroCandidate=shared?outputs.sceneSlotZeroCandidate(writers):writers==1;
+        const bool slotZeroCandidate=shared?outputs.sceneSlotZeroCandidate(writers):
+            diagnostic?outputs.singleSceneSlotZeroCandidate(writers):writers==1;
         writer.fullscreenStateCandidate=relevant&&direct&&!depth&&!outputUav&&index==0&&slotZeroCandidate&&
             fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified)?TRUE:FALSE;
         recordSceneResource(resource.Get(),direct?&writer:nullptr);

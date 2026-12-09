@@ -385,6 +385,10 @@ struct RasterColorWriteSnapshot {
     // predicate. In the new multi-output case require actual reflected
     // o0 liveness, not the unknown-signature conservative mask. The caller
     // still checks typed RT0 identity, full overwrite, raster and no UAV/DSV.
+    // Private projection diagnostic retains a single active color output.
+    bool singleSceneSlotZeroCandidate(UINT writers) const noexcept {
+        return writes(0,true)&&writers==1;
+    }
     bool sceneSlotZeroCandidate(UINT writers) const noexcept {
         return writes(0,true)&&(writers==1||(writers>1&&colorSlots!=unknownPixelColorSlots));
     }
