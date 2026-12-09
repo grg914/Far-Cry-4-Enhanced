@@ -642,10 +642,10 @@ class PrivateTrialTest(unittest.TestCase):
         markers=[marker(n) for n in ("native_geometry_submitted","native_dlaa_compose_submitted","native_dlaa_compose_present_join")]
         record={"mode":"projection","process_exit_code":0,"cleanup":{"retained":[],"removed":list(NAMES)},
                 "application_crash_check":{"status":"no_matching_event","matching_events":0},
-                "logs":{"trial.ngx-trial.log":markers,"trial.ngx-host.log":[marker("host_ngx_start_return")]}}
+                "logs":{**self.projection_publication_log(),"trial.ngx-trial.log":markers,"trial.ngx-host.log":[marker("host_ngx_start_return")]}}
         with patch("private_ngx_trial.qualification_blockers",return_value={"status":"sampled","query_loss_mask":0,"raster_abort":False}),patch("private_ngx_trial.sustained_projection_publication",return_value=True) as sustained:
             self.assertIsNone(base_functional_gate(record))
-            for change in ("missing","pid","sdk","suspend","resize_log","resize_invalid","rollback","crash","invalid","wrongmode"):
+            for change in ("missing","pid","sdk","suspend","resize_log","resize_invalid","rollback","crash","invalid","wrongmode","unordered","duplicate"):
                 bad=copy.deepcopy(record)
                 if change=="missing":bad["logs"]["trial.ngx-trial.log"].pop()
                 elif change=="pid":bad["logs"]["trial.ngx-trial.log"][-1]=marker("native_dlaa_compose_present_join",3)
@@ -657,9 +657,34 @@ class PrivateTrialTest(unittest.TestCase):
                 elif change=="crash":bad["application_crash_check"]["matching_events"]=1
                 elif change=="invalid":bad["invalid_logs"]=["trial.ngx-camera-pair.log"]
                 elif change=="wrongmode":bad["mode"]="jitter_only"
+                elif change=="unordered":bad["logs"]["trial.ngx-trial.log"].reverse()
+                elif change=="duplicate":bad["logs"]["trial.ngx-trial.log"].append(markers[0])
                 self.assertIsNotNone(base_functional_gate(bad),change)
             sustained.return_value=False
             self.assertEqual(base_functional_gate(record),"sustained_projection_publication_missing")
+
+    def test_base_functional_progress_must_be_physically_possible(self):
+        from private_ngx_trial import base_functional_gate
+        markers=[f"{name} pid=1 tid=2 value=0x00000000" for name in (
+            "native_geometry_submitted","native_dlaa_compose_submitted","native_dlaa_compose_present_join")]
+        record={"mode":"projection","process_exit_code":0,"cleanup":{"retained":[],"removed":list(NAMES)},
+                "application_crash_check":{"status":"no_matching_event","matching_events":0},
+                "logs":{"trial.ngx-trial.log":markers,
+                        "trial.ngx-host.log":["host_ngx_start_return pid=1 tid=2 value=0x00000000"]}}
+        def row(i,p,j,c,k):
+            return (f"sample={i} present={p} present_join={j} compose_ok={c} jitter_ok={k}"
+                    " geometry_rejected=0 history_discard=0 query_loss=0 query_blocked_samples=0 raster_abort=0")
+        valid=[row(8+i,60*(i+1),20+60*i,20+60*i,100+300*i) for i in range(11)]
+        record["logs"]["trial.ngx-progress.log"]=valid
+        self.assertIsNone(base_functional_gate(record))
+        # Even a later perfect 600-frame window cannot rehabilitate
+        # earlier impossible evidence retained in the bounded ring.
+        for first in (row(7,10,11,11,11),row(7,10,5,4,8),row(7,10,5,8,4),row(7,59,0,0,0)):
+            record["logs"]["trial.ngx-progress.log"]=[first]+valid
+            self.assertEqual(base_functional_gate(record),"functional_progress_invalid")
+        # Ring order is not chronological order. Preserve valid gaps.
+        record["logs"]["trial.ngx-progress.log"]=list(reversed([row(0,1,0,0,0)]+valid))
+        self.assertIsNone(base_functional_gate(record))
 
     def test_resize_gate_requires_prior_projection_and_correlated_recovery(self):
         import copy
@@ -677,7 +702,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIsNone(base_resize_gate(record))
         self.assertIsNotNone(base_functional_gate(record))
         for change in ("before_join","before_geometry","wrong_owner","extra_suspend","activity","missing_return",
-                       "wrong_hr","no_counters","query_loss","raster_abort","invalid","exit","rollback","crash","sdk"):
+                       "wrong_hr","no_counters","impossible_jitter","query_loss","raster_abort","invalid","exit","rollback","crash","sdk"):
             bad=copy.deepcopy(record)
             logs=bad["logs"]
             if change=="before_join":logs["trial.ngx-trial.log"][-2:]=reversed(logs["trial.ngx-trial.log"][-2:])
@@ -690,6 +715,7 @@ class PrivateTrialTest(unittest.TestCase):
             elif change=="missing_return":logs["trial.ngx-resize.log"].pop(0)
             elif change=="wrong_hr":logs["trial.ngx-resize.log"][0]=marker("native_resize_return",value="80004005")
             elif change=="no_counters":logs["trial.ngx-progress.log"]=[progress.replace("present_join=1","present_join=0")]
+            elif change=="impossible_jitter":logs["trial.ngx-progress.log"]=[progress.replace("jitter_ok=12","jitter_ok=0")]
             elif change=="query_loss":logs["trial.ngx-progress.log"]=[progress.replace("query_loss=0","query_loss=1")]
             elif change=="raster_abort":logs["trial.ngx-progress.log"]=[progress.replace("raster_abort=0","raster_abort=1")]
             elif change=="invalid":bad["invalid_logs"]=["trial.ngx-resize.log"]

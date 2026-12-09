@@ -1235,31 +1235,38 @@ def _base_projection_gate(record,*,resize_trial):
     # Explicitly correlate actual projection submission, composition and
     # Present join with the same owner; don't infer publication from a mode.
     witnesses=[]
+    ordered=[]
     for name in ("native_geometry_submitted","native_dlaa_compose_submitted","native_dlaa_compose_present_join"):
         found=[x for x in markers if x.startswith(name+" ")]
         match=re.fullmatch(re.escape(name)+r" pid=(\d{1,10}) tid=(\d{1,10}) value=0x00000000",found[0]) if len(found)==1 else None
         if not match:
             return "functional_publication_witness_missing"
         witnesses.append(tuple(map(int,match.groups())))
+        ordered.append(markers.index(found[0]))
     if len(set(witnesses))!=1:
         return "functional_publication_identity_mismatch"
     pid,tid=witnesses[0]
     if [x for x in host if x.startswith("host_ngx_start_return ")]!=[f"host_ngx_start_return pid={pid} tid={tid} value=0x00000000"]:
         return "functional_sdk_start_missing"
+    # A joined image must follow actual geometry and composition, in
+    # both functional acceptance modes. All counters are cumulative.
+    if ordered!=sorted(ordered):
+        return "functional_publication_witness_unordered"
+    keys=("sample","present","jitter_ok","compose_ok","present_join")
+    rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys)
+    if rows is None or any(row["present_join"]>min(row["present"],row["compose_ok"],row["jitter_ok"]) for row in rows):
+        return "functional_progress_invalid"
+    if any(after["present_join"]-before["present_join"]>after["present"]-before["present"]
+           for before,after in zip(rows,rows[1:])):
+        return "functional_progress_invalid"
     if resize_trial:
         suspension=f"fc4_ngx_trial_suspended_resize pid={pid} tid={tid} value=0x00000001"
         if [x for x in markers if x.startswith("fc4_ngx_trial_suspended_")]!=[suspension]:
             return "resize_owner_or_suspension_mismatch"
         # The process-lifetime marker list is in write order. Require
         # actual joined publication before suspension in this session.
-        ordered=[markers.index(f"{name} pid={pid} tid={tid} value=0x00000000")
-                 for name in ("native_geometry_submitted","native_dlaa_compose_submitted","native_dlaa_compose_present_join")]
-        if ordered!=sorted(ordered) or ordered[-1]>=markers.index(suspension):
+        if ordered[-1]>=markers.index(suspension):
             return "resize_before_publication"
-        keys=("sample","present","jitter_ok","compose_ok","present_join")
-        rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys)
-        if rows is None or any(not 0<=row["present_join"]<=row["compose_ok"] or row["present_join"]>row["present"] for row in rows):
-            return "resize_progress_invalid"
         if min(rows[-1][key] for key in keys[2:])<1:
             return "resize_publication_counters_missing"
     elif not sustained_projection_publication(record):
