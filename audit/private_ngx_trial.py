@@ -362,7 +362,8 @@ def parse_patch_audit(lines):
         samples.append({"mode":mode,"interval":int(interval),"ordinal":int(ordinal),"epoch":int(epoch),
                         "changed_word_indices":changed,"unchanged_word_count":240-len(changed),
                         "nonzero_patch":bool(changed)})
-    result.update(status="cpu_upload_invariance_observed",samples=samples)
+    result.update(status="cpu_upload_invariance_observed",samples=samples,
+                  process_id=int(identity[0]),thread_id=int(identity[1]))
     return result
 
 
@@ -371,7 +372,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
               "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":257*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":129*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
-    logs, unavailable = {}, []
+    logs, unavailable, invalid_logs = {}, [], []
     for name, limit in limits.items():
         path = session/name
         try:
@@ -381,7 +382,9 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                 data = f.read(limit+1)
             if len(data) > limit:
                 raise ValueError("oversize log")
-            if name == 'trial.ngx-progress.log':
+            if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log'):
+                # Preserve blank lines and a torn final record for strict
+                # evidence logs. A malformed existing file is not absence.
                 # Keep physical ring order and every record, including
                 # malformed/blank records. Qualification sorts only after
                 # strict validation. Do not turn a torn final record into
@@ -397,8 +400,10 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
             logs[name] = lines
         except (OSError,ValueError):
             unavailable.append(name)
+            if path.exists() or path.is_symlink():
+                invalid_logs.append(name)
     report = {"schema":1,"scope":"private functional trial status only","source_commit":source_commit,
-              "cleanup":cleanup,"process_exit_code":process_exit_code,"mode":mode,"logs":logs,"unavailable":unavailable,
+              "cleanup":cleanup,"process_exit_code":process_exit_code,"mode":mode,"logs":logs,"unavailable":unavailable,"invalid_logs":invalid_logs,
               "application_crash_check":crash_check if crash_check is not None else
                   {"status":"unavailable","matching_events":None},
               "game_verified":False,"deployable":False,
@@ -511,7 +516,7 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
 
 CAMPAIGNS = ("main_campaign", "valley_of_the_yetis")
 
-def strict_progress_rows(lines, keys):
+def strict_progress_rows(lines, keys, *, resettable=()):
     """Qualification-only parser of a bounded cumulative progress ring.
     Physical slot order is irrelevant; missing windows never bridge.
     Unlike the diagnostic summary, malformed/duplicate/reset records
@@ -534,7 +539,7 @@ def strict_progress_rows(lines, keys):
         rows[row["sample"]]=row
     ordered=[rows[k] for k in sorted(rows)]
     for previous,current in zip(ordered,ordered[1:]):
-        if current["present"]<=previous["present"] or any(current[k]<previous[k] for k in keys):
+        if current["present"]<=previous["present"] or any(current[k]<previous[k] for k in keys if k not in resettable):
             return None
     return ordered
 
@@ -579,18 +584,33 @@ def sustained_jitter_only(record):
         return False
     zero=("jitter_only_failed","jitter_rejected","depth_route","motion_captured","copy_joined","compose_attempt","compose_ok","present_join")
     keys=("sample","present","jitter_only_native_frames","jitter_only_shifted_frames","jitter_ok")+zero
-    rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys)
-    if rows is None or any(any(row[k] for k in zero) for row in rows):
+    native="jitter_only_native_frames";shifted="jitter_only_shifted_frames"
+    # The native counter is a consecutive streak, not a cumulative
+    # counter. It can reset before arming but never after reaching 600.
+    rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys,resettable=(native,))
+    if rows is None or any(any(row[k] for k in zero) or
+        row[native]>600 or row[shifted]>600 or row[native]+row[shifted]>row["present"] or
+        (row[shifted] and row[native]!=600) or row[shifted]>row["jitter_ok"] or
+        (row[native]<600 and row["jitter_ok"]) for row in rows):
         return False
+    for before,after in zip(rows,rows[1:]):
+        elapsed=after["present"]-before["present"]
+        if (before[native]==600 and after[native]!=600) or (
+            max(0,after[native]-before[native])+after[shifted]-before[shifted]>elapsed):
+            return False
+        if after[native]<before[native] and after[native]>=elapsed:
+            # A genuine reset consumes at least one Present; the new
+            # streak must fit in the remaining interval.
+            return False
     t=rows[-1]
-    return (t["jitter_only_native_frames"]==600 and t["jitter_only_shifted_frames"]==600 and t["jitter_ok"]>=600)
+    return t[native]==600 and t[shifted]==600 and t["jitter_ok"]>=600
 
 def sustained_coverage_preflight(record, required_seals=570):
+    """600 contiguous selected ordinary Presents with observed scene activity.
+    Numeric evidence only, not visual proof.
+    """
     if type(required_seals) is not int or not 570<=required_seals<=600:
         return False
-    """600 contiguous selected ordinary Presents, all with observed scene
-    activity, >=570 covered seals. Numeric evidence only, not visual proof.
-    """
     logs=record.get("logs")
     if record.get("mode")!="coverage_only" or not isinstance(logs,dict):
         return False
@@ -614,7 +634,9 @@ def sustained_coverage_preflight(record, required_seals=570):
     for v in rows:
         if prev is not None:
             d={k:v[k]-prev[k] for k in keys}
-            if d["sample"]==1 and d["present"]==60 and d["coverage_scene_present"]==60 and 0<=d["coverage_sealed_present"]<=60:
+            if not 0<=d["coverage_sealed_present"]<=d["coverage_scene_present"]<=d["present"]:
+                return False
+            if d["sample"]==1 and d["present"]==60 and d["coverage_scene_present"]==60:
                 window.append(d["coverage_sealed_present"])
                 window=window[-10:]
                 if len(window)==10 and sum(window)>=required_seals:
@@ -824,11 +846,28 @@ def pre_dlaa_scene_gate(record,stage):
     if blockers.get("status")!="sampled" or blockers.get("query_loss_mask") or blockers.get("raster_abort"):
         return "query_or_raster_evidence_failed"
     logs=record["logs"]
+    evidence_names={"trial.ngx-progress.log","trial.ngx-trial.log","trial.ngx-camera-pair.log","trial.ngx-patch-audit.log"}
+    invalid=record.get("invalid_logs",[])
+    if not isinstance(invalid,list) or any(not isinstance(x,str) or x in evidence_names for x in invalid):
+        return "invalid_evidence_log"
     if parse_camera_pair(logs.get("trial.ngx-camera-pair.log"))["status"]!="unavailable":
         return "camera_pair_requires_review"
     patch=parse_patch_audit(logs.get("trial.ngx-patch-audit.log"))
     if patch["status"]!="cpu_upload_invariance_observed":
         return "camera_patch_evidence_missing_or_invalid"
+    marker="native_projection_coverage_only" if stage=="coverage_only" else "native_jitter_only_completed"
+    markers=logs.get("trial.ngx-trial.log")
+    if not isinstance(markers,list) or len(markers)>32:
+        return "runtime_marker_identity_mismatch"
+    identities=[]
+    for line in markers:
+        if isinstance(line,str) and line.startswith(marker+" "):
+            m=re.fullmatch(re.escape(marker)+r" pid=(\d{1,10}) tid=(\d{1,10}) value=0x00000000",line)
+            if not m:
+                return "runtime_marker_identity_mismatch"
+            identities.append(tuple(map(int,m.groups())))
+    if identities!=[(patch["process_id"],patch["thread_id"])]:
+        return "runtime_marker_identity_mismatch"
     samples={row["mode"]:row for row in patch["samples"]}
     if "preflight" not in samples or not samples["preflight"]["nonzero_patch"]:
         return "nonzero_preflight_patch_missing"
@@ -838,8 +877,10 @@ def pre_dlaa_scene_gate(record,stage):
         if not sustained_coverage_preflight(record,594):
             return "coverage_99_pct_window_missing"
         # Also require >=99% cumulatively on sampled selected Presents.
-        keys=("sample","present","coverage_scene_present","coverage_sealed_present")
+        keys=("sample","present","coverage_scene_present","coverage_sealed_present","copy_joined")
         rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys)
+        if rows is None or any(row["copy_joined"] for row in rows):
+            return "unexpected_or_unobserved_copy_join"
         end=rows[-1]
         if end["coverage_scene_present"]<600 or 100*end["coverage_sealed_present"]<99*end["coverage_scene_present"]:
             return "coverage_99_pct_cumulative_missing"

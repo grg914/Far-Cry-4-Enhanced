@@ -141,6 +141,18 @@ class PrivateTrialTest(unittest.TestCase):
             self.assertEqual(sustained_viewport_publication(report),expected)
             self.assertEqual(report['progress_summary']['present'],120)
 
+    def test_patch_trace_framing_and_unreadable_camera_evidence(self):
+        from private_ngx_trial import parse_patch_audit
+        mask="00000000,00000000,00000000,00000000,00000000,00ff0000,00300000,00000000"
+        line=f"patch mode=preflight interval=1 ordinal=2 epoch=3 mask={mask} pid=1 tid=2 value=0x00000000"
+        for i,(data,expected) in enumerate(((line+"\n",True),(line,False),(line+"\n\n",False))):
+            session=self.payload/f"patch-framing-{i}";session.mkdir()
+            (session/"trial.ngx-patch-audit.log").write_bytes(data.encode("ascii"))
+            (session/"trial.ngx-camera-pair.log").write_bytes(b"x"*8193)
+            report=json.loads(collect_trial_report(session,"a"*40,None).read_text())
+            self.assertEqual(parse_patch_audit(report["logs"]["trial.ngx-patch-audit.log"])["status"]=="cpu_upload_invariance_observed",expected)
+            self.assertIn("trial.ngx-camera-pair.log",report["invalid_logs"])
+
     def test_progress_summary_is_observational(self):
         first="sample=8 present=60 preflight_ok=100 jitter_ok=0 material_reflect=7 material_link=3 bind_pixel=2"
         second="sample=9 present=120 preflight_ok=200 jitter_ok=0 material_reflect=20 material_link=5 bind_pixel=3"
@@ -287,10 +299,23 @@ class PrivateTrialTest(unittest.TestCase):
         row="sample=25 present=1260 jitter_only_native_frames=600 jitter_only_shifted_frames=600 jitter_only_failed=0 jitter_ok=600 jitter_rejected=0 depth_route=0 motion_captured=0 copy_joined=0 compose_attempt=0 compose_ok=0 present_join=0"
         rec={"mode":"jitter_only","logs":{"trial.ngx-trial.log":[marker],"trial.ngx-progress.log":[row]}}
         self.assertTrue(sustained_jitter_only(rec))
-        for changed in (row.replace("jitter_only_shifted_frames=600","jitter_only_shifted_frames=599"),row.replace("jitter_rejected=0","jitter_rejected=1"),row.replace("compose_attempt=0","compose_attempt=1")):
+        for changed in (row.replace("jitter_only_shifted_frames=600","jitter_only_shifted_frames=599"),row.replace("jitter_rejected=0","jitter_rejected=1"),row.replace("compose_attempt=0","compose_attempt=1"),
+                        row.replace("present=1260","present=1199")):
             rec["logs"]["trial.ngx-progress.log"]=[changed]
             self.assertFalse(sustained_jitter_only(rec))
         rec["logs"]["trial.ngx-progress.log"]=[row.replace("sample=25","sample=24").replace("present=1260","present=1200").replace("compose_attempt=0","compose_attempt=1"),row]
+        self.assertFalse(sustained_jitter_only(rec))
+        def sample(i,p,n,s,j):
+            return row.replace("sample=25",f"sample={i}").replace("present=1260",f"present={p}").replace(
+                "jitter_only_native_frames=600",f"jitter_only_native_frames={n}").replace(
+                "jitter_only_shifted_frames=600",f"jitter_only_shifted_frames={s}").replace("jitter_ok=600",f"jitter_ok={j}")
+        rec["logs"]["trial.ngx-progress.log"]=[sample(8,60,59,0,0),sample(9,120,20,0,0),
+            sample(19,720,600,0,0),sample(29,1320,600,600,600)]
+        self.assertTrue(sustained_jitter_only(rec))
+        rec["logs"]["trial.ngx-progress.log"]=[sample(8,60,59,0,0),sample(9,120,20,0,0),
+            sample(19,720,600,0,0),sample(20,780,599,0,0),sample(30,1380,600,600,600)]
+        self.assertFalse(sustained_jitter_only(rec))
+        rec["logs"]["trial.ngx-progress.log"]=[sample(8,60,0,0,0),sample(9,120,600,0,0),sample(29,1320,600,600,600)]
         self.assertFalse(sustained_jitter_only(rec))
         self.assertEqual(trial_env("r","d","g","t",jitter_only=True)["FC4_ENHANCED_NGX_JITTER_ONLY"],"1")
         with self.assertRaises(ValueError):trial_env("r","d","g","t",coverage_only=True,jitter_only=True)
@@ -429,9 +454,17 @@ class PrivateTrialTest(unittest.TestCase):
                         "trial.ngx-patch-audit.log":[pre]}}
         def coverage(sealed):
             return [f"sample={i} present={60*(i+1)} coverage_scene_present={60*i} coverage_sealed_present={min(60*i,sealed)} "+
-                    " ".join(k+"=0" for k in NO_MUTATION)+" query_loss=0 query_blocked_samples=0 raster_abort=0" for i in range(11)]
+                    " ".join(k+"=0" for k in NO_MUTATION)+" copy_joined=0 query_loss=0 query_blocked_samples=0 raster_abort=0" for i in range(11)]
         record["logs"]["trial.ngx-progress.log"]=coverage(594)
         self.assertIsNone(pre_dlaa_scene_gate(record,"coverage_only"))
+        record["logs"]["trial.ngx-patch-audit.log"]=[pre.replace("pid=1","pid=3")]
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"runtime_marker_identity_mismatch")
+        record["logs"]["trial.ngx-patch-audit.log"]=[pre]
+        record["invalid_logs"]=["trial.ngx-camera-pair.log"]
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"invalid_evidence_log")
+        record["invalid_logs"]=[]
+        record["logs"]["trial.ngx-progress.log"][-1]=coverage(594)[-1].replace("copy_joined=0","copy_joined=1")
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"unexpected_or_unobserved_copy_join")
         record["logs"]["trial.ngx-progress.log"]=coverage(593)
         self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"coverage_99_pct_window_missing")
         record["logs"]["trial.ngx-progress.log"]=coverage(594)
