@@ -348,7 +348,14 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 auto operand=parts[i];unsigned slot{};
                 if(i==2){
                     if(!starts(operand,"t"))return false;operand.remove_prefix(1);
-                    if(!number(operand,slot,127)||operand!=".x"||!texture2d[slot])return false;
+                    if(!number(operand,slot,127)||!texture2d[slot])return false;
+                    // DXBC LOD accepts an optional one-to-four component
+                    // resource swizzle; an omitted swizzle is also valid.
+                    if(!operand.empty()){
+                        if(operand.front()!='.')return false;operand.remove_prefix(1);
+                        if(operand.empty()||operand.size()>4)return false;
+                        for(char ch:operand)if(S("xyzw").find(ch)==S::npos)return false;
+                    }
                 }else{
                     if(!starts(operand,"s"))return false;operand.remove_prefix(1);
                     if(!number(operand,slot,15)||!operand.empty()||!normalSampler[slot])return false;
@@ -383,7 +390,9 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         // No screen-sensitive operation, implicit-derivative sample or
         // LOD query within the independent conditional region.
         if(branchOpen&&(used||sample||lod))return false;
-        if(lod&&(used||inLoop||dst.kind!='r'||!dst.mask||(dst.mask&(dst.mask-1))||
+        // LOD returns a vector. Its written lanes remain untagged; this
+        // proves only an independent Texture2D query, never previous UV.
+        if(lod&&(used||inLoop||dst.kind!='r'||!dst.mask||
                  (reg[1].kind!='r'&&reg[1].kind!='v')||!plain(parts[1])||
                  lane(reg[1],0)>=4||lane(reg[1],1)>=4))return false;
         const auto isOffset=[&](unsigned i)noexcept{return reg[i].kind=='c'&&!reg[i].slot&&reg[i].index==53;};

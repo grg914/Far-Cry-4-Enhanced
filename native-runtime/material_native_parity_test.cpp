@@ -118,8 +118,12 @@ int main(){
         if(materialNativeParity(h+prep+"lod r0.z, r0.xyxx, t2.x, s3\n"+p+f,0)||
            materialNativeParity(h+prep+"lod r0.z, r0.xyxx, t3.x, s2\n"+p+f,0)||
            materialNativeParity(h+prep+"lod r0.z, r0.xyxx, t3[r0.x].x, s3\n"+p+f,0))return 143;
-        if(materialNativeParity(h+prep+"lod o0.z, r0.xyxx, t3.x, s3\n"+p+f,0)||
-           materialNativeParity(h+prep+"lod r0.zw, r0.xyxx, t3.x, s3\n"+p+f,0))return 144;
+        if(!materialNativeParity(h+prep+"lod r0.zw, r0.xyxx, t3.x, s3\n"+p+f,0)||
+           !materialNativeParity(h+prep+"lod r0.zw, r0.xyxx, t3.xyzw, s3\n"+p+f,0)||
+           !materialNativeParity(h+prep+"lod r0.zw, r0.xyxx, t3, s3\n"+p+f,0)||
+           !materialNativeParity(h+prep+"lod r0.zw, r0.xyxx, t3.yx, s3\n"+p+f,0))return 144;
+        if(materialNativeParity(h+prep+"lod o0.z, r0.xyxx, t3.xyzw, s3\n"+p+f,0)||
+           materialNativeParity(h+prep+"lod r0.zw, r0.xyxx, t3.xyzq, s3\n"+p+f,0))return 149;
         if(materialNativeParity(h+prep+"loop\n"+lod+"break\nendloop\n"+p+f,0))return 145;
         auto comparison=h;comparison.replace(comparison.find("mode_default"),12,"mode_comparison");
         if(materialNativeParity(comparison+prep+lod+p+f,0))return 146;
@@ -227,7 +231,13 @@ int main(){
             "dcl_input_ps linear v6.xy\ndcl_resource_texture2d (float,float,float,float) t3\n"
             "dcl_sampler s3, mode_default\n");
         const std::string lod="lod r7.z, v6.xyxx, t3.x, s3\n";
-        if(!strict(lodHeader+lod+p+current+divide+uv+end)||
+        const std::string lodVector="lod r7.zw, v6.xyxx, t3.xyzw, s3\n";
+        const std::string lodNoSwizzle="lod r7.zw, v6.xyxx, t3, s3\n";
+        const std::string lodReordered="lod r7.zw, v6.xyxx, t3.yx, s3\n";
+        if(!strict(lodHeader+lodVector+p+current+divide+uv+end)||
+           !strict(lodHeader+lodNoSwizzle+p+current+divide+uv+end)||
+           !strict(lodHeader+lodReordered+p+current+divide+uv+end)||
+           !strict(lodHeader+lod+p+current+divide+uv+end)||
            !materialNativeParity(lodHeader+lod+p+current+divide+uv+end,0,&d,true)||
            !materialNativeParity(lodHeader+lod+chroma+current+divide+uv+end,0,&d,true,5,3,true))return 173;
         if(strict(lodHeader+p+current+divide+uv+lod+end)==false)return 174;
@@ -241,7 +251,8 @@ int main(){
            strict(lodHeader+"lod r7.z, v6.xyxx, t3.x, s2\n"+p+current+divide+uv+end)||
            strict(lodHeader+"lod r7.z, v6.xyxx, t3[r0.x].x, s3\n"+p+current+divide+uv+end))return 177;
         if(strict(lodHeader+"lod o0.z, v6.xyxx, t3.x, s3\n"+p+current+divide+uv+end)||
-           strict(lodHeader+"lod r7.zw, v6.xyxx, t3.x, s3\n"+p+current+divide+uv+end))return 178;
+           strict(lodHeader+"lod r7.zw, v6.xyxx, t3.xyzq, s3\n"+p+current+divide+uv+end)||
+           strict(lodHeader+"lod r7.zw, v6.xyxx, t3[r0.x].xyzw, s3\n"+p+current+divide+uv+end))return 178;
         if(materialNativeParity(h+p+current+divide+uv+end,0,&d,true,5,3,true)||
            materialNativeParity(h+chroma+current+divide+uv+end,0,&d,true,32,3,true)||
            materialNativeParity(h+chroma+"mov o1.x, r2.x\n"+current+divide+uv+end,0,&d,true,5,3,true))return 172;

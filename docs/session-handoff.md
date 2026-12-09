@@ -5,7 +5,8 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 ## Dernier état vérifié
 
 - CI753 (48389900457) 5/5 successful on c00715e. Pass 69 : transport exact des coordonnées clip précédentes, preuve MRT5 hors ligne ; tests natifs 16/16 et 57/57, adaptateur Windows 20/20.
-- Pass 70 — observe PSSetShader mutation across original Present (A60 partial) — correction publiée, CI en attente.
+- Pass 70 — observe PSSetShader mutation across original Present (A60 partial) — correction publiée; CI754 4/5 at inspection, Windows pending.
+- Pass 71 — accept documented DXBC LOD vector masks and resource swizzles (A58 partial) — correction publiée; CI pending.
 - CI752 (48389329401) 5/5 successful on 1bb7182; correction pass68 confirmée.
 
 - CI750 5/5 verified; CI751 (48386374007) completed 4/5, gate two obsolete source assertions. Pass 68 : correction des deux tests Present, sans changement runtime ; CI752 5/5 confirmed.
@@ -48,7 +49,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI pass 70, cibler les blocages A60 concrets restants, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
+- Prochaine action : vérifier CI754 et CI755, exploiter les preuves shader exactes déjà disponibles, cibler les blocages A60 concrets restants, puis qualification base. Aucun nouveau scan global ni lancement jeu intermédiaire.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -249,6 +250,10 @@ CI752 (48389329401) 4/5 successful, remaining jobs pending at inspection. Gate r
 ## Pass 70 — constat et limite
 
 Static review of the complete hookPresent witness path found hookPSSetShader was the only intercepted immediate-context state-changing hook without notePresentMutation. A PS rebind on the selected immediate context during original Present could therefore escape the scoped mutation witness, despite draw/dispatch/resource writes being observed. Add notePresentMutation(c) before origBind; it remains a no-op for non-selected contexts, when no witness is active, and while overlayInternal is set. Preserve exactly one original bind and all candidate-observation behavior. Extend test_present_mutation_witness_is_scoped_and_consumed to assert witness notification precedes origBind and original bind occurs once. This closes this specific observed hook gap only; it does not claim every D3D11 context method or deferred command list is observed, and does not resolve A04/A15. No GPU/runtime activation, SDK build, local suite or game trial. Baseline CI753 5/5 on c00715e; pass70 CI pending. A60 remains open; next verify exact CI and continue only on a concrete uncovered interface/risk, then final grouped private qualification.
+
+## Pass 71 — constat et limite
+
+Microsoft Learn documents the Shader Model 4.1 LOD form as lod dest[.mask], srcAddress[.swizzle], srcResource[.swizzle], srcSampler; LOD returns a vector and its resource swizzle may reorder the result. The previous offline parser accepted only a scalar temporary destination and resource spelling tN.x, rejecting valid omitted, multi-component and reordered resource swizzles. Accept an optional one-to-four component xyzw swizzle (or none), and any nonempty temporary destination mask; keep static declared Texture2D identity, default sampler, independent non-screen-derived coordinates, no dynamic indexing, no loops, no output destinations. Written LOD result lanes remain untagged and cannot satisfy strict previous-UV proof. Add positive fixtures for vector masks, no swizzle, full/reordered swizzles; negative fixtures for invalid swizzle, undeclared/dynamic resource, wrong sampler, screen/previous/offset coordinates, output escape and overwriting current motion state. This is offline proof only. No claim that any of the 112 archived LOD refusals match these forms; no corpus replay or digest count improvement measured. Keep 3D/cube and non-Texture2D resources unsupported pending actual target evidence. Baseline CI753 5/5 on c00715e; CI754 4/5 at inspection with Windows pending; pass71 CI pending. No local suite, private SDK or gameplay. A58/A60 remain partial.
 
 ## Règle de passation obligatoire
 
