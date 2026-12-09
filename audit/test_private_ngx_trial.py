@@ -744,6 +744,22 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(present.index('const auto hr=origPresent('), present.index('suspendLostDevice(chain,hr,alternate)'))
         self.assertLess(present.index('suspendLostDevice(chain,hr,alternate)'), present.index('livePublication.present('))
 
+    def test_projection_material_reflection_metadata_single_lookup(self):
+        hooks=(Path(__file__).resolve().parents[1]/"native-runtime/native_hooks.cpp").read_text(encoding="utf-8")
+        lookup=hooks.split("std::array<char,65> pixelDigest(",1)[1].split("unsigned pixelColorSlots(",1)[0]
+        self.assertIn("if(colorSlots)*colorSlots=fc4native::unknownPixelColorSlots;",lookup)
+        self.assertLess(lookup.index("if(colorSlots)*colorSlots=fc4native::unknownPixelColorSlots;"),lookup.index("if(!shader)return {};"))
+        self.assertLess(lookup.index("std::lock_guard<std::mutex> lock(mutex);"),lookup.index("if(colorSlots)*colorSlots=e->colorSlots;"))
+        self.assertEqual(lookup.count("pixelIdentities.find("),1)
+        draw=hooks.split("bool nativeGeometryDraw(",1)[1].split("info.projectionMaterialNativeChromaBytes=",1)[0]
+        self.assertEqual(draw.count("nullptr,nullptr,nullptr,nullptr,&slots)"),3)
+        self.assertEqual(draw.count("pixel.Get(),slots)"),3)
+        self.assertIn("&nativeChromaBytes,&materialColorSlots)",draw)
+        self.assertIn("ps.Get(),materialColorSlots,&materialRaster)",draw)
+        self.assertIn("info.projectionMaterialSlots=material?materialColorSlots:0u;",draw)
+        self.assertNotIn("pixelColorSlots(ps.Get())",draw)
+        self.assertNotIn("pixelColorSlots(pixel.Get())",draw)
+
     def test_scratch_state_device_affinity(self):
         root = Path(__file__).resolve().parents[1]
         for name, method in [('fps_overlay', 'FpsOverlay::draw'), ('spatial_preview', 'SpatialPreview::replace')]:
