@@ -7,22 +7,24 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action unique : recevoir/analyser le fichier `FC4-Corpus-Summary.json` déjà généré. Ne pas refaire le scan ni lancer le jeu. Si le fichier est déjà accessible, le récupérer avant de le redemander.
+- Prochaine action : corriger STATUS-02 (qualification campagne principale d'abord), exploiter le résumé déjà reçu et le corpus complet local si une extraction ciblée devient nécessaire. Aucun nouveau scan global ni lancement du jeu.
 
 ## Dernier résultat propriétaire — corpus
 
-Owner console 2026-12-09: standalone corpus generated successfully as partial output, reported checkout 7af78e7651fd, 98 archives / 2 incomplete, 34,663 unique, 11,377 unproven, 23,286 classified (67.18%), 30 hash-dependent. Exit 1 is expected incomplete-scan handling. Both full and compact JSON saved locally; compact JSON not yet received or inspected. Compared with prior summary: +3 classified, unchanged archive completion; exact transitions and archive error details unknown. Do not rerun or claim recovered archives. Request only the existing compact summary. PowerShell/CMake setup was sufficient for this run; exact CMake path not confirmed.
+Owner compact summary received and fully inspected (44,213 bytes, SHA-256 6b53f2b054defc736e4c83e819c5f02e02b9d3ff394d9ce2e7a3e05909b71e0b); source 7af78e7651fd78b748e59e925db8c6f1ef980e66, analyzer SHA-256 41e87a57d98b6dc8f252454118318e3def1d03cded43cbe4dc0a59795a82c74e, self-test and boundary checks true, analyzer-source attestation false. 893,242 resources scanned, 98 archives / 2 incomplete. All 34,663 observed unique shaders are in fully scanned shadersobj.fat. 23,286 classified (67.1783%), 11,377 unproven; prior 23,283, +3 hash-dependent vertex camera candidates (water/grass exact identities; aggregate category comparison, no full-corpus per-digest comparison). PS class distribution unchanged: 19,643 invariant, 9,422 unknown, 232 no-color, 18 exact material, 9 exact motion. Structural parity 1,140/7,236 attempts vs prior 1,034 (+106); 1,122 still unclassified (721 MRT4, 401 MRT5), all refusal 6. Strict MRT4 chroma 608, buffer proof 121 (469 material, 18 missing). Mixed motion isolated-current/previous UV/strict chroma/constant ZW all zero; first failures mad 422, lod 112. Exact digest review 13 plain replacement candidates, 5 dither live-binding required, 12 exact still required/unmeasured (3 VS +9 PS motion); none removed. These categories are overlapping diagnostics, not admissions or live coverage.
+
+Archive evidence: patch_chn.fat flat v9, 1,820/1,827 resources; 7 refusals share a broad size/bounds label. Only one entry is reported larger than 128 MiB, raw 412,304,188 bytes in DAT, above current 256 MiB limit. Reader also labels zero length and invalid decoded length as oversized, and diagnostic computes decoded size differently for raw entries; cannot attribute all seven to large size or claim 512 MiB will recover all. fcc_main.fat FAT2 v9, 55 subarchives, 128,219 subentries, header declares 118,852 entries; 4,941,672-byte FAT, 9,875,839,728-byte DAT, flat layout unsupported. Do not guess nested layout. Installed DLC, precedence, runtime pairs, raster admission and activation all unverified. No full rescan; if archive work is required, target only the remaining archives with a verified layout and distinct entry reasons. For further per-shader analysis use existing full local JSON (not yet supplied), not another scan. Next autonomous task STATUS-02 base-first qualification design, then target actual runtime-weighted blockers/remaining A60 risks. No new shader admission, private SDK/game test or measured performance.
 
 ## Dernier audit de maturité
 
-[Audit transversal du dépôt (2026-12-09)](repository-status-audit-2026-12-09.md) : 486 fichiers, 36 clés de réglages, zéro option native disponible, aucune validation DLAA/DLSS réelle. STATUS-02 bloque le lancement du plan A61/A62 global : DLC imposés avant DLAA base et scènes sans activité 3D potentielle. Corriger le périmètre et l'ordre avant tout essai, sans baisser les seuils. A04/A15 restent partiels. Prochaine preuve propriétaire = résumé compact déjà généré; pas de nouveau lancement jeu. CI ne suffit pas à clôturer A60.
+[Audit transversal du dépôt (2026-12-09)](repository-status-audit-2026-12-09.md) : 486 fichiers, 36 clés de réglages, zéro option native disponible, aucune validation DLAA/DLSS réelle. STATUS-02 bloque le lancement du plan A61/A62 global : DLC imposés avant DLAA base et scènes sans activité 3D potentielle. Corriger le périmètre et l'ordre avant tout essai, sans baisser les seuils. A04/A15 restent partiels. Résumé compact reçu et analysé; pas de nouveau lancement jeu. CI ne suffit pas à clôturer A60.
 
 ## Découvertes et décisions à conserver
 
 | ID stable | Constat / preuve acquise | Limite / condition de réouverture |
 |---|---|---|
 | CORPUS-20261208 | Ancien 34 663 shaders, 3 947 classés; nouveau 23 283/34 663 (67,17 %), 19 336 PS reclassés; 96/98 archives. Pass 26.9–32 du journal d'audit. | Classification statique, pas couverture runtime. Comparer le prochain corpus, pas refaire l'ancien scan. |
-| FAT-A56 | patch_chn : sept exclusions de taille; fcc_main : format non supporté. Limites 256/512 MiB et diagnostics ajoutés. | Nouveau scan original nécessaire; ne pas inventer le format. |
+| FAT-A56 | patch_chn : sept exclusions de taille; fcc_main : format non supporté. Limites 256/512 MiB et diagnostics ajoutés. | Résumé reçu : 7 refus agrégés et FAT hiérarchique à 55 sous-archives. Ne pas refaire le scan global ni inventer le format. |
 | CAMERA-A48-A54 | Exceptions eau/herbe reflétées dans l'analyseur; patch caméra 960 octets, seules words 176–183 et 212–213 autorisées, PS split 212–213. | Pas de preuve GPU ni nouvelle paire caméra réelle; ne pas redévelopper les contrôles déjà testés. |
 | MRT-A49-A59 | LOD indépendant, contrôle conditionnel, sélecteur chroma strict, buffers MRT4, admission privée plain MRT4; dither et MRT5 diagnostics; aucune exception SHA retirée. | Dither : ressources live; MRT5 : producteurs/semantique mouvement; aucun élargissement sans preuve. |
 | RUNTIME-A60 | Pass 01–46 : ownership, queries, repli, prédication, historique, resize, COM, copies, registres, VRAM, chronométrage. | CI ≠ validation jeu, les risques résiduels A04/A15 et autres limites du journal restent ouverts selon leur portée. |
@@ -30,7 +32,7 @@ Owner console 2026-12-09: standalone corpus generated successfully as partial ou
 | PERF-P39-P42 | Identités COM groupées, registre PS consulté une fois, timings 1/128 callbacks; macro Windows max corrigée CI722. | Pas de preuve de gain CPU/GPU global. |
 | GATES-A61-A62 | 12 scènes chacune, 594/600 et 99% cumulés, puis 600+600; reprise uniquement après pause réussie, preuves strictes. | 0/12 chacune. Aucun contournement, aucune preuve de raster GPU ou de DLAA. |
 | OWNER-CMAKE | PSSecurityException puis cmake introuvable; chemin standard essayé sans succès. Détection via vswhere proposée; exact chemin pas confirmé. | Ne pas redemander le même préambule : toujours fournir bypass session, PATH dynamique, cmake --version. |
-| CORPUS-P46 | Mode CMake FC4_CORPUS_ONLY, compilation et autotest CI726 verts; pas besoin de MinHook ou SDK. | Scan réalisé, résumé détaillé à recevoir. |
+| CORPUS-P46 | Mode CMake FC4_CORPUS_ONLY, compilation et autotest CI726 verts; pas besoin de MinHook ou SDK. | Scan réalisé, résumé détaillé reçu et analysé. |
 | CI-REGRESSIONS | CI711 dither fixture corrigée CI712; CI715 snapshot annulé corrigé CI716; CI721 macro max corrigée CI722. | Ne pas refaire les corrections ni relancer une CI historique sans régression. |
 | RELEASE-A63-A64 | DLAA natif stable campagne principale, ensuite DLC, puis DLSS 4.5 Quality après preuve indépendante de résolution. | Bloqués, jamais de promotion sur base de CI ou corpus seul. |
 
@@ -103,6 +105,7 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 44 — resumable A61/A62 qualification, not failed-scene bypass
 - Pass 45 — strict qualification marker evidence
 - Pass 46 — standalone owner corpus build
+- Pass 47 — owner corpus evidence and targeted next blockers
 
 ## Règle de passation obligatoire
 
