@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <mutex>
+#include <cstdint>
 namespace fc4native {
 // Observed immediate-context Begin/End pairs. Not a proof of queries
 // predating installation. Opaque deferred playback invalidates the
@@ -16,6 +17,9 @@ class NativeActiveQueries {
     std::atomic<bool> blocked_{false};
     bool unknown_{};
     std::atomic<unsigned> lossMask_{0};
+    // Serialized observer; never wrap a boundary witness into an old value.
+    static constexpr std::uint64_t exhausted=~std::uint64_t{0};
+    std::atomic<std::uint64_t> beginEpoch_{0};
     void lose(unsigned reason) noexcept {
         unknown_=true;lossMask_.fetch_or(reason);blocked_.store(true);
     }
@@ -34,10 +38,19 @@ public:
     enum Loss : unsigned {invalidBegin=1,duplicateBegin=2,capacityExceeded=4,unknownEnd=8,opaqueList=16};
     bool clear()const noexcept{return !blocked_.load();}
     unsigned lossMask()const noexcept{return lossMask_.load();}
+    // A clear state on both sides of a call alone misses a whole paired
+    // Begin/End within that call. A witness is valid only within this
+    // observer lifetime and the existing serialized submission contract.
+    std::uint64_t beginEpoch()const noexcept{return beginEpoch_.load();}
+    bool clearSince(std::uint64_t epoch)const noexcept{
+        return epoch!=exhausted&&clear()&&beginEpoch()==epoch;
+    }
     // Observe BEFORE original Begin. End is observed AFTER forwarding.
     void begin(ID3D11Asynchronous* a) noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
         blocked_.store(true);
+        const auto epoch=beginEpoch_.load();
+        if(epoch!=exhausted)beginEpoch_.store(epoch+1);
         Identity id;
         if(!a||FAILED(a->QueryInterface(IID_PPV_ARGS(id.GetAddressOf())))||!id){lose(invalidBegin);return;}
         for(const auto& q:active_)if(q.Get()==id.Get()){lose(duplicateBegin);return;}
@@ -64,7 +77,7 @@ public:
     void reset() noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
         for(auto& q:active_)q.Reset();
-        unknown_=false;lossMask_.store(0);refresh();
+        unknown_=false;lossMask_.store(0);beginEpoch_.store(0);refresh();
     }
 };
 }

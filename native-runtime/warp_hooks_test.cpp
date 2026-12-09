@@ -144,6 +144,33 @@ int main(){
         ComPtr<ID3D11Query> query;
         if(FAILED(device->CreateQuery(&desc,query.GetAddressOf())))return 990;
         fc4native::NativeActiveQueries queries;
+        // Model an observed, fully paired query inside original Present:
+        // both endpoint states are clear but the old witness is invalid.
+        const auto before=queries.beginEpoch();
+        if(!queries.clearSince(before))return 1100;
+        queries.begin(query.Get());ctx->Begin(query.Get());
+        if(queries.clearSince(before)||queries.clear())return 1101;
+        ctx->End(query.Get());queries.end(query.Get());
+        if(!queries.clear()||queries.clearSince(before)||queries.lossMask())return 1102;
+        const auto next=queries.beginEpoch();
+        if(next==before||!queries.clearSince(next))return 1103;
+        fc4native::NativeGeometryWarmup witness;
+        for(unsigned i=0;i<witness.required;++i)witness.present(true,false);
+        if(!witness.armed())return 1104;
+        witness.noteExperimentalSubmission(true);
+        witness.presentExperimental(fc4native::nativeGeometryPublicationVerified(
+            true,true,false,true,queries.clearSince(before)),false,true,false);
+        if(!witness.experimentalFailed()||witness.armed())return 1105;
+        // An end-only EVENT does not create an active query interval.
+        D3D11_QUERY_DESC eventDesc{D3D11_QUERY_EVENT,0};
+        ComPtr<ID3D11Query> event;
+        if(FAILED(device->CreateQuery(&eventDesc,event.GetAddressOf())))return 1106;
+        ctx->End(event.Get());queries.end(event.Get());
+        if(!queries.clearSince(next)||queries.lossMask())return 1107;
+        queries.opaqueExecution();
+        if(queries.clearSince(next))return 1108;
+        queries.reset();
+        if(queries.beginEpoch()!=0||!queries.clearSince(0))return 1109;
         for(const auto* route:{&combined,&viewportCombined}){
             // Before any accepted draw, no callback/coverage is admitted.
             frame.reset();

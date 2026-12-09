@@ -2515,12 +2515,14 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&(geometryFrame.rejected()||geometryFrame.coverageMiss());
     const bool selectedDepthBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&
         publicationActivationSink&&mainDepthSelection.currentMatchesSelection();
-    // The raster/compose guards are not a final query witness: a game
-    // Begin or opaque command list can occur after composition. Require
-    // observed query isolation at both sides of the logical Present.
+    // A whole observed Begin/End can occur within original Present.
+    // Preserve the clear-state guards and require the Begin epoch to
+    // remain unchanged across the call. This is not proof of unobserved
+    // pre-hook/deferred queries or arbitrary concurrent submissions.
+    const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;
     const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());
     const auto hr=origPresent(chain,interval,flags);
-    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());
+    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));
     const bool preserveTest=fc4native::privateSelectedTestPreserves(selectedTest,hr,
         !contextConflict.load()&&!privateResizeGuard.suspended()&&chain==captureChain());
     const bool ignoreBoundary=independent||(alternate&&hr==S_OK)||preserveTest;

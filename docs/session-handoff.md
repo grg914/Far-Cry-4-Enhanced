@@ -4,6 +4,8 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
+- CI736 5/5 vérifiée sur [07fc23f](https://github.com/grg914/Far-Cry-4-Enhanced/commit/07fc23fa97aa06a2297945702a5eca6ca473d956), [run 48352106369](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48352106369). Pass 53 : témoin de génération Begin autour de Present, nouvelle CI en attente; aucun effet jeu validé.
+
 - CI734 5/5 verified; CI735 5/5 successful at inspection, all completed. Pass 52 : preuve de dépendance MAD fusionnée MRT5 hors ligne, nouvelle CI en attente; aucun effet réel validé.
 
 - CI733 5/5 verified; CI734 5/5 successful at inspection, all completed. Dernière base entièrement vérifiée : [0a70fe66](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0a70fe66eef4137cb53e4056813b3ae3890ccdeb), [CI734](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48350214317). Pass 51 : LOD indépendant MRT5, CI nouvelle en attente; aucune exécution locale ou jeu.
@@ -12,7 +14,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI pass 52, résoudre les risques résiduels A04/A15; exploiter les preuves MRT5 exactes existantes si accessibles; aucun nouveau scan global ni lancement jeu.
+- Prochaine action : vérifier CI pass 53, auditer Present non logique et repli/resize, puis autres prérequis A60. Exploiter les preuves MRT5 exactes si accessibles; aucun nouveau scan global ni lancement jeu.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -116,6 +118,7 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 50 — final observed query isolation at Present (A04/A15 partial)
 - Pass 51 — independent LOD in offline mixed-motion MRT5 proof (A58 partial)
 - Pass 52 — exact fused MAD current-motion dependency proof (A58 partial)
+- Pass 53 — observed Begin epoch across final Present (A04/A15 partial)
 
 ## Pass 51 — constat et limite
 
@@ -124,6 +127,10 @@ CI733 5/5 verified; CI734 5/5 successful at inspection, all completed. A58 targe
 ## Pass 52 — constat et limite
 
 CI734 5/5 verified; CI735 5/5 successful at inspection, all completed. Pass 52 (A58): 422 first mixed-motion MAD refusals in owner compact summary, but no operands in that summary. Project file search found the older 20261208-080058 full corpus, not the current full per-digest report or original assembly. Do not assert the cause or a recovered count. Add only a mathematically defined offline MAD alternative for previous UV minus compensated current pixel times the exact cb0[52].zw reciprocal extent. Require negative tagged current XY (after exact cb0[53] subtraction), positive exact reciprocal, plain previous term, separately proven previous UV in strict mode, exactly one normalization and final motion term, and the existing output/taint rules. MAD versus separate MUL/ADD can differ in rounding and zero sentinel; no numerical equivalence or producer/target proof. Synthetic fixtures cover direct/commuted/temporary form, current-only versus full previous/chroma proof, sign/swizzle/buffer/prior/output/overwrite and duplicate normalization refusals. No general arithmetic relaxation, runtime admission, SHA removal, GPU work, private SDK or game test. Local git DNS failed; new tests added but not executed locally. No global rescan or owner launch. A58 remains partial; next prioritize actual per-digest evidence when available and A04/A15 residual safety/acceptance.
+
+## Pass 53 — constat et limite
+
+CI736 (48352106369) 5/5 completed, all jobs inspected; baseline 07fc23fa97aa06a2297945702a5eca6ca473d956. Pass 53 A04/A15: both Present endpoint query checks could miss an entire observed paired Begin/End within origPresent. Add a saturating uint64 Begin epoch to the existing mutex-protected observer (atomic snapshot, no wrap), reset only during existing quiescent teardown; require clear and unchanged epoch after original Present. Retain earlier clear check, native HRESULT, logical boundary selection, all query loss bits and existing publication/warmup/coverage/SR history gates. End-only EVENT/TIMESTAMP without an active interval does not advance the epoch. WARP fixture drives a real occlusion Begin/End, tests endpoint-clear/old-witness refusal, fresh-witness acceptance, issued-raster abort, end-only EVENT, opaque loss and reset; source wiring regression updated. No new hook, COM ownership change, GPU command, query, wait or allocation in production. Two additional atomic reads per observed owner Present and bounded epoch update on Begin, no measured performance. This does not establish an unsafe query actually occurred in FC4, nor detect a transient pair wholly outside the sampled call, pre-install/deferred/internal/foreign-context queries, or concurrent submission; existing serialized contract required. Nonlogical TEST/alternate preservation unchanged. Previously issued shifted draws remain irreversible, A04/A15 partial; A60 not closed. No local tests executed, private SDK/game unavailable. New public CI pending. Next audit selected-chain nonlogical Present/resize fallback and remaining prequalification gates, then authorized base-first qualification; no global rescan or diagnostic launch.
 
 ## Règle de passation obligatoire
 
