@@ -416,6 +416,37 @@ class PrivateTrialTest(unittest.TestCase):
                 self.assertFalse(result["activation_allowed"])
                 self.assertFalse(result["game_verified"])
 
+    def test_pre_dlaa_scene_gate(self):
+        from private_ngx_trial import pre_dlaa_scene_gate
+        from coverage_campaign_audit import NO_MUTATION
+        mask="00000000,00000000,00000000,00000000,00000000,00ff0000,00300000,00000000"
+        pre=f"patch mode=preflight interval=1 ordinal=2 epoch=3 mask={mask} pid=1 tid=2 value=0x00000000"
+        sub=f"patch mode=submitted interval=601 ordinal=602 epoch=603 mask={mask} pid=1 tid=2 value=0x00000000"
+        record={"mode":"coverage_only","process_exit_code":0,
+                "cleanup":{"removed":list(NAMES),"retained":[]},
+                "application_crash_check":{"status":"no_matching_event","matching_events":0},
+                "logs":{"trial.ngx-trial.log":["native_projection_coverage_only pid=1 tid=2 value=0x00000000"],
+                        "trial.ngx-patch-audit.log":[pre]}}
+        def coverage(sealed):
+            return [f"sample={i} present={60*(i+1)} coverage_scene_present={60*i} coverage_sealed_present={min(60*i,sealed)} "+
+                    " ".join(k+"=0" for k in NO_MUTATION)+" query_loss=0 query_blocked_samples=0 raster_abort=0" for i in range(11)]
+        record["logs"]["trial.ngx-progress.log"]=coverage(594)
+        self.assertIsNone(pre_dlaa_scene_gate(record,"coverage_only"))
+        record["logs"]["trial.ngx-progress.log"]=coverage(593)
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"coverage_99_pct_window_missing")
+        record["logs"]["trial.ngx-progress.log"]=coverage(594)
+        record["logs"]["trial.ngx-patch-audit.log"]=[pre,sub]
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"unexpected_modified_submission")
+        record["mode"]="jitter_only"
+        record["logs"]["trial.ngx-trial.log"]=["native_jitter_only_completed pid=1 tid=2 value=0x00000000"]
+        record["logs"]["trial.ngx-progress.log"]=["sample=20 present=1260 jitter_only_native_frames=600 jitter_only_shifted_frames=600 jitter_ok=600 jitter_only_failed=0 jitter_rejected=0 depth_route=0 motion_captured=0 copy_joined=0 compose_attempt=0 compose_ok=0 present_join=0 query_loss=0 query_blocked_samples=0 raster_abort=0"]
+        self.assertIsNone(pre_dlaa_scene_gate(record,"jitter_only"))
+        record["logs"]["trial.ngx-patch-audit.log"]=[pre]
+        self.assertEqual(pre_dlaa_scene_gate(record,"jitter_only"),"nonzero_submission_patch_missing_or_unordered")
+        record["logs"]["trial.ngx-patch-audit.log"]=[pre,sub]
+        record["logs"]["trial.ngx-progress.log"][0]=record["logs"]["trial.ngx-progress.log"][0].replace("query_loss=0","query_loss=1")
+        self.assertEqual(pre_dlaa_scene_gate(record,"jitter_only"),"query_or_raster_evidence_failed")
+
     def test_qualification_blocker_diagnostics(self):
         from private_ngx_trial import qualification_blockers
         def row(sample,present,mask,blocked,abort):

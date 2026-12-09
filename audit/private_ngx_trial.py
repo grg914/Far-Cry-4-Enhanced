@@ -585,7 +585,9 @@ def sustained_jitter_only(record):
     t=rows[-1]
     return (t["jitter_only_native_frames"]==600 and t["jitter_only_shifted_frames"]==600 and t["jitter_ok"]>=600)
 
-def sustained_coverage_preflight(record):
+def sustained_coverage_preflight(record, required_seals=570):
+    if type(required_seals) is not int or not 570<=required_seals<=600:
+        return False
     """600 contiguous selected ordinary Presents, all with observed scene
     activity, >=570 covered seals. Numeric evidence only, not visual proof.
     """
@@ -615,7 +617,7 @@ def sustained_coverage_preflight(record):
             if d["sample"]==1 and d["present"]==60 and d["coverage_scene_present"]==60 and 0<=d["coverage_sealed_present"]<=60:
                 window.append(d["coverage_sealed_present"])
                 window=window[-10:]
-                if len(window)==10 and sum(window)>=570:
+                if len(window)==10 and sum(window)>=required_seals:
                     passed=True
             else:
                 window=[]
@@ -805,6 +807,104 @@ def run_base_qualification(folder,build,project):
         print("Return only this base qualification report:",output)
 
 
+def pre_dlaa_scene_gate(record,stage):
+    """A61/A62 evidence gate; intentionally not DLAA publication permission."""
+    if stage not in ("coverage_only","jitter_only") or not isinstance(record,dict) or record.get("mode")!=stage:
+        return "stage_mismatch"
+    cleanup=record.get("cleanup")
+    crash=record.get("application_crash_check")
+    if (type(record.get("process_exit_code")) is not int or record["process_exit_code"]!=0 or
+        not isinstance(cleanup,dict) or cleanup.get("retained")!=[] or
+        not isinstance(cleanup.get("removed"),list) or sorted(cleanup["removed"])!=sorted(NAMES)):
+        return "exit_or_rollback_failed"
+    if (not isinstance(crash,dict) or crash.get("status")!="no_matching_event" or
+        type(crash.get("matching_events")) is not int or crash["matching_events"]!=0):
+        return "crash_check_failed"
+    blockers=qualification_blockers(record)
+    if blockers.get("status")!="sampled" or blockers.get("query_loss_mask") or blockers.get("raster_abort"):
+        return "query_or_raster_evidence_failed"
+    logs=record["logs"]
+    if parse_camera_pair(logs.get("trial.ngx-camera-pair.log"))["status"]!="unavailable":
+        return "camera_pair_requires_review"
+    patch=parse_patch_audit(logs.get("trial.ngx-patch-audit.log"))
+    if patch["status"]!="cpu_upload_invariance_observed":
+        return "camera_patch_evidence_missing_or_invalid"
+    samples={row["mode"]:row for row in patch["samples"]}
+    if "preflight" not in samples or not samples["preflight"]["nonzero_patch"]:
+        return "nonzero_preflight_patch_missing"
+    if stage=="coverage_only":
+        if "submitted" in samples:
+            return "unexpected_modified_submission"
+        if not sustained_coverage_preflight(record,594):
+            return "coverage_99_pct_window_missing"
+        # Also require >=99% cumulatively on sampled selected Presents.
+        keys=("sample","present","coverage_scene_present","coverage_sealed_present")
+        rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys)
+        end=rows[-1]
+        if end["coverage_scene_present"]<600 or 100*end["coverage_sealed_present"]<99*end["coverage_scene_present"]:
+            return "coverage_99_pct_cumulative_missing"
+    else:
+        if not sustained_jitter_only(record):
+            return "jitter_600_plus_600_missing"
+        sub=samples.get("submitted")
+        pre=samples["preflight"]
+        if not sub or not sub["nonzero_patch"] or sub["ordinal"]<=pre["ordinal"] or sub["interval"]<=pre["interval"]:
+            return "nonzero_submission_patch_missing_or_unordered"
+    return None
+
+
+def run_pre_dlaa_qualification(folder,build,project):
+    """A61 then A62 only; do not evaluate or publish any NGX image."""
+    from coverage_campaign_audit import SCENES
+    source=current_source_commit()
+    output=build/("pre-dlaa-qualification-"+uuid.uuid4().hex+".json")
+    summary={"schema":1,"scope":"private A61/A62 scene qualification",
+             "source_commit":source,"sessions":[],"completed":False,
+             "stop_reason":"preflight_failed","game_verified":False,
+             "deployable":False,"activation_allowed":False,"gpu_jitter_verified":False}
+    try:
+        _,_,identity=trial_build_identity(build,source)
+        summary["build_identity"]=identity
+        for stage in ("coverage_only","jitter_only"):
+            for scene in SCENES:
+                summary["stop_reason"]="build_identity_changed"
+                _,_,current=trial_build_identity(build,current_source_commit())
+                if current!=identity:
+                    return False
+                print("Qualification:",stage,scene,flush=True)
+                summary["stop_reason"]="stage_interrupted"
+                report=run(folder,build,project,campaign=scene,coverage_only=stage=="coverage_only",
+                           jitter_only=stage=="jitter_only",expected_identity=identity)
+                if report is None:
+                    summary["stop_reason"]="owner_cancelled";return False
+                if not 0<regular(report).st_size<=4*1024*1024:
+                    raise ValueError("invalid qualification session report size")
+                record=json.loads(report.read_text(encoding="utf-8"))
+                if (not isinstance(record,dict) or record.get("schema")!=1 or
+                    record.get("source_commit")!=source or record.get("mode")!=stage or
+                    record.get("build_identity")!=identity or record.get("game_verified") is not False or
+                    record.get("deployable") is not False):
+                    raise ValueError("qualification report identity mismatch")
+                failure=pre_dlaa_scene_gate(record,stage)
+                row={"stage":stage,"scene":scene,"report":record,"numeric_pass":failure is None,
+                     "owner_visual_observation":"not_confirmed"}
+                summary["sessions"].append(row)
+                if failure:
+                    summary["stop_reason"]=failure;return False
+                require_closed()
+                if matching_names(folder)&CONFLICTS:
+                    summary["stop_reason"]="remaining_conflict";return False
+                if input("Requested scene tested without new visible anomaly? [y/N] ").strip().lower()!="y":
+                    summary["stop_reason"]="owner_visual_not_confirmed";return False
+                row["owner_visual_observation"]="no_anomaly_reported"
+        summary["completed"]=True
+        summary["stop_reason"]="A61_A62_numeric_and_owner_observation_complete"
+        return True
+    finally:
+        exclusive_write(output,(json.dumps(summary,indent=2,allow_nan=False)+'\n').encode("utf-8"))
+        print("Return only this A61/A62 qualification report:",output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action",choices=("run","uninstall"))
@@ -817,6 +917,8 @@ def main():
     modes.add_argument("--evaluation-only",action="store_true",help="evaluate isolated unjittered inputs; keep native image")
     modes.add_argument("--viewport-trial",action="store_true",help="experimental shared viewport DLAA")
     modes.add_argument("--campaign-and-dlc",action="store_true",help="two separate viewport trials, campaign and Valley of the Yetis")
+    modes.add_argument("--pre-dlaa-qualification",action="store_true",
+                       help="A61/A62 only: 99% native coverage per scene, then bounded jitter-only; no NGX evaluation")
     modes.add_argument("--base-dlaa-qualification",action="store_true",
                        help="staged base campaign only: native coverage, jitter-only, projection publication")
     modes.add_argument("--projection-campaign-and-dlc",action="store_true",
@@ -824,7 +926,7 @@ def main():
     args = parser.parse_args()
     if os.name != "nt" or not args.confirm_experimental:
         parser.error("Windows and explicit --confirm-experimental required")
-    if (args.campaign_and_dlc or args.projection_campaign_and_dlc or args.base_dlaa_qualification) and args.action != "run":
+    if (args.campaign_and_dlc or args.projection_campaign_and_dlc or args.base_dlaa_qualification or args.pre_dlaa_qualification) and args.action != "run":
         parser.error("grouped functional trial requires run")
     try:
         folder = directory(args.game_bin)
@@ -837,6 +939,8 @@ def main():
             parser.error("--build required for run")
         build = directory(args.build)
         project = input("Your own authorized NGX project GUID (same as isolated probe): ").strip()
+        if args.pre_dlaa_qualification:
+            return 0 if run_pre_dlaa_qualification(folder,build,project) else 2
         if args.base_dlaa_qualification:
             return 0 if run_base_qualification(folder,build,project) else 2
         if args.campaign_and_dlc or args.projection_campaign_and_dlc:

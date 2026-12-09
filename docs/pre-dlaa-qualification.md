@@ -1,0 +1,15 @@
+# A61/A62 — private pre-DLAA qualification
+
+This is an owner-operated diagnostic, not a release or activation gate. Build the matched private Windows DLLs with the authorized SDK and the current source commit, using the existing private build procedure. Do not install unverified artifacts. No NGX evaluation or publication occurs in this campaign.
+
+One command, after preparing the existing private build:
+
+```powershell
+python audit/private_ngx_trial.py run "<GAME_BIN>" --build "<PRIVATE_BUILD>" --confirm-experimental --pre-dlaa-qualification
+```
+
+The program requests your own authorized project GUID and the existing per-launch safety confirmations. It runs the 12 labelled scenes in `coverage_campaign_audit.SCENES` in coverage-only mode first, then the same scenes in jitter-only mode, only after all coverage gates pass. Each scene is a separate process so owner labels are not inferred from game state. Stop immediately on anomalies. Missing DLC or a scene with no observable main-depth activity is not a pass.
+
+A61: at least 594/600 sealed selected Presents in a contiguous window AND at least 99% cumulative sampled selected coverage, observed nonzero CPU patch without modified submission. A62: existing 600+600 native/shifted completion marker and counters; nonzero preflight and submitted patch evidence in increasing interval/ordinal order; no NGX evaluation. Both require same build identity, clean exit, complete rollback, no matching crash event, no lost query proof or raster abort, no captured camera mismatch, and owner visual confirmation. A failed stage stops the sequence and produces a partial report. The older 95% experimental base runner is unchanged.
+
+Return only the generated private qualification JSON. Keep outside repository and game folder; never commit original game data. This does not prove GPU raster equivalence, motion semantics, all scene paths, or DLAA/DLSS readiness. A61 and A62 remain unverified until actual game sessions pass.

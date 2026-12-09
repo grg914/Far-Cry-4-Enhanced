@@ -429,3 +429,8 @@ Five original owner dither disassemblies have the same sequence: normalized/tile
 ## Pass 32 — A59 exception review and A60 targeted audit
 
 Keep every exact exception until the same original shader and its runtime evidence pass the generic route. Add machine-readable review of structurally replaceable plain entries, dither/live-binding and mixed-motion/producer prerequisites, and remaining exact identities. No deletion. Cross-layer review: incomplete archive absence cannot attest removal; report comparison now states this explicitly. Fix strict dither fixture's resource declaration and test combined previous/current motion and chroma selector negative cases. Increase bounded offline campaign corpus read ceiling to 1 GiB because the owner corpus is near 512 MiB; high RAM use remains possible. This is a targeted audit of new qualification paths, not proof of full project correctness or completion of all performance optimization. CI pending.
+
+
+## Pass 33 — A61/A62 bounded grouped qualification harness
+
+Add opt-in owner-run pre-DLAA-only campaign: 12 scene labels, all native coverage-only sessions before any jitter-only session; stop on failure, immutable build identity, clean rollback/crash checks, numeric gates and human observation. A61 requires contiguous 594/600 plus cumulative 99%; A62 existing 600+600 runtime gate plus ordered nonzero CPU patch preflight/submission witnesses. No NGX evaluation/publication or release activation. Existing base qualification behavior unchanged. Synthetic gate tests and guide; real sessions not executed. A61/A62 are prepared, not passed. A60 full-project optimization still requires empirical measurements and broader verification.
