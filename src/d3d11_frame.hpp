@@ -15,6 +15,7 @@ struct D3DFrame {
     bool semanticsVerified{},resolutionSeparated{},hudSeparate{},safeBoundary{};
     bool hdr{},autoExposure{};
     float preExposure{1.f};
+    bool cameraOnlyDiagnostic{}; // private mode must match evidence; never strict object-motion proof
 };
 HRESULT createDlssOutput(ID3D11Device*,UINT width,UINT height,ID3D11Texture2D**) noexcept;
 // Current process budget on the actual device adapter, not physical VRAM capacity.

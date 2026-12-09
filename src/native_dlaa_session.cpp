@@ -214,9 +214,10 @@ struct NativeDlaaSession::Binding {
                     e.frame.rasterProjectionVerified=e.frame.jitterAppliedVerified=true;
                     if(!confirmDuniaNativeConvention(temporal,camera,e.frame,e.convention))
                         return refuse(9,"compose_temporal_matrix_convention");
-                    if(!completeDuniaReconstructedMotionContract(e.frame,e.convention,
-                           e.incomingMotion.objectMotionVerified||b->permissiveDiagnostic,e.incomingMotion.denseValid))
-                        return refuse(21,"compose_temporal_motion_contract");
+                    const bool motionContract=b->permissiveDiagnostic?
+                        completeDuniaCameraOnlyDiagnosticMotionContract(e.frame,e.convention,b->permissiveDiagnostic,e.incomingMotion.denseValid):
+                        completeDuniaReconstructedMotionContract(e.frame,e.convention,e.incomingMotion.objectMotionVerified,e.incomingMotion.denseValid);
+                    if(!motionContract)return refuse(21,"compose_temporal_motion_contract");
                 }else{
                     if(verifiedRasterFrame!=index||
                        !measureProjectionJitter(camera.viewToClip,verifiedRaster,b->width,b->height,offset))return reject(E_INVALIDARG);
@@ -264,7 +265,7 @@ struct NativeDlaaSession::Binding {
             // A failed stage is not a reason to retry without new proof.
             if(!b->isolatedBudget.allow(e.isolatedEvaluationOnly,publicationReady,b->unjitteredEvaluationOnly))
                 return refuse(22,"compose_isolated_budget_exhausted",S_FALSE);
-            D3DFrame frame{};frame.output=b->output.Get();frame.index=index;
+            D3DFrame frame{};frame.output=b->output.Get();frame.index=index;frame.cameraOnlyDiagnostic=b->permissiveDiagnostic;
             frame.semanticsVerified=frame.safeBoundary=frame.resolutionSeparated=frame.hudSeparate=true;
             frame.hdr=frame.autoExposure=true;frame.preExposure=preExposure;
             // FC5-style private input ownership: color, depth and motion

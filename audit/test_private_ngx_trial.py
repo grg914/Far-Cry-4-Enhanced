@@ -411,6 +411,14 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",7,"diagnostic_partial_raster_miss",S_FALSE);',hooks)
         self.assertIn('if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",8,"diagnostic_history_discarded",S_FALSE);',hooks)
         self.assertIn('if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",9,"diagnostic_native_interval_ready");',hooks)
+        temporal=(Path(__file__).resolve().parents[1]/'src/native_dlaa_session.cpp').read_text(encoding='utf-8')
+        conversion=(Path(__file__).resolve().parents[1]/'src/dunia_conversion.cpp').read_text(encoding='utf-8')
+        frame=(Path(__file__).resolve().parents[1]/'src/d3d11_frame.cpp').read_text(encoding='utf-8')
+        self.assertIn('completeDuniaCameraOnlyDiagnosticMotionContract',temporal)
+        self.assertNotIn('e.incomingMotion.objectMotionVerified||b->permissiveDiagnostic',temporal)
+        self.assertIn('e.cameraOnlyDiagnostic!=allowCameraOnlyDiagnostic',conversion)
+        self.assertIn('f.cameraOnlyDiagnostic!=(incoming&&incoming->cameraOnly)',frame)
+        self.assertIn('incoming->cameraOnly!=evidence.cameraOnlyDiagnostic',frame)
         for mode in ('evaluation_only','viewport_trial','coverage_only','jitter_only'):
             with self.assertRaises(ValueError):trial_env('r','d','g','t',permissive_diagnostic=True,**{mode:True})
         record={'mode':'permissive_diagnostic','logs':{}}

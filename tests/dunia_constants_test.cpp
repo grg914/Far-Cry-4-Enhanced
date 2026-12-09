@@ -239,9 +239,16 @@ int main(){
     assert(!completeDuniaReconstructedMotionContract(derivedMotion,automatic,true,false)&&!derivedMotion.motionVerified);
     assert(completeDuniaReconstructedMotionContract(derivedMotion,automatic,true,true));
     assert(derivedMotion.motionVerified&&derivedMotion.previousMinusCurrent&&derivedMotion.motionYDown&&
-           derivedMotion.cameraMotionIncluded==sl::Boolean::eTrue&&
+           !derivedMotion.cameraOnlyDiagnostic&&derivedMotion.cameraMotionIncluded==sl::Boolean::eTrue&&
            derivedMotion.motionDilated==sl::Boolean::eFalse&&derivedMotion.motionJittered==sl::Boolean::eFalse);
     assert(assembleDuniaFrameConstants(liveRaw,automatic,liveCamera,derivedMotion,out)==A::ready);
+    auto cameraOnlyDiagnostic=missingMotion;
+    assert(!completeDuniaCameraOnlyDiagnosticMotionContract(cameraOnlyDiagnostic,automatic,false,true)&&!cameraOnlyDiagnostic.motionVerified);
+    assert(completeDuniaCameraOnlyDiagnosticMotionContract(cameraOnlyDiagnostic,automatic,true,true));
+    assert(cameraOnlyDiagnostic.cameraOnlyDiagnostic&&cameraOnlyDiagnostic.motionVerified&&cameraOnlyDiagnostic.previousMinusCurrent&&cameraOnlyDiagnostic.motionYDown);
+    assert(assembleDuniaFrameConstants(liveRaw,automatic,liveCamera,cameraOnlyDiagnostic,out)==A::missingEvidence);
+    assert(assembleDuniaFrameConstants(liveRaw,automatic,liveCamera,cameraOnlyDiagnostic,out,true)==A::ready);
+    assert(!completeDuniaReconstructedMotionContract(cameraOnlyDiagnostic,automatic,true,true));
     assert(out.mvecScale.x==1&&out.mvecScale.y==1);
     auto invalidContract=missingMotion;invalidContract.motionFrame--;
     assert(!completeDuniaReconstructedMotionContract(invalidContract,automatic,true,true)&&!invalidContract.motionVerified);

@@ -41,6 +41,9 @@ struct DuniaFrameEvidence {
     bool jitterAppliedVerified{}; // verifiedRaster requires actual scene rasterization evidence
     ViewZDirection viewZ{ViewZDirection::positive};
     bool nativeResolution{}; // explicit DLAA only; checked against active session mode
+    // Explicitly marks the private camera-only diagnostic result; it is not
+    // evidence of complete object motion and cannot enter strict composition.
+    bool cameraOnlyDiagnostic{};
 };
 // Decode the audited native 928-byte VS b0 layout. Recover previous
 // focal scales independently from its combined rotation-projection matrix;
@@ -64,6 +67,11 @@ bool confirmDuniaNativeConvention(const DuniaTemporalRaw&,const CameraTransforms
 // unknown tri-state fields may be filled, contradictions are rejected.
 bool completeDuniaReconstructedMotionContract(DuniaFrameEvidence&,const DuniaConvention&,
     bool objectMotionVerified,bool denseValid) noexcept;
+// Private opt-in diagnostic only: describes a prospective dense camera
+// reprojection output, explicitly marks omitted object motion, and is rejected
+// by strict assembly. The executor must still prove GPU reconstruction success.
+bool completeDuniaCameraOnlyDiagnosticMotionContract(DuniaFrameEvidence&,const DuniaConvention&,
+    bool explicitDiagnosticOptIn,bool cameraReconstructionAvailable) noexcept;
 // Compare the current engine's previous unjittered camera against the
 // last successfully published camera, not against the current camera.
 // A mismatch requires a history reset; matching is not proof of no cut.
@@ -213,5 +221,5 @@ enum class TemporalAssembly { ready, missingEvidence, frameMismatch, geometryMis
 // Transactional, explicit perspective/2D-motion path. No inferred conventions,
 // GPU work, resource binding or activation. Out is unchanged on every rejection.
 TemporalAssembly assembleDuniaFrameConstants(const DuniaTemporalRaw&,const DuniaConvention&,const CameraTransforms&,
-    const DuniaFrameEvidence&,sl::Constants&) noexcept;
+    const DuniaFrameEvidence&,sl::Constants&,bool allowCameraOnlyDiagnostic=false) noexcept;
 }

@@ -646,7 +646,7 @@ Reply D3DFrameExecutor::assembleDunia(FrameSession& session,D3DFrame& f,const Du
        evidence.renderWidth!=optimal.optimalRenderWidth||evidence.renderHeight!=optimal.optimalRenderHeight||
        evidence.outputWidth!=output.desc.Width||evidence.outputHeight!=output.desc.Height)
         return reject(Outcome::invalid_resources,"Dunia frame extent");
-    switch(assembleDuniaFrameConstants(raw,convention,camera,evidence,f.constants)){
+    switch(assembleDuniaFrameConstants(raw,convention,camera,evidence,f.constants,f.cameraOnlyDiagnostic)){
     case TemporalAssembly::ready:break;
     case TemporalAssembly::missingEvidence:case TemporalAssembly::frameMismatch:return reject(Outcome::missing_evidence,"Dunia temporal evidence");
     case TemporalAssembly::geometryMismatch:return reject(Outcome::invalid_resources,"Dunia temporal geometry");
@@ -837,8 +837,8 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
         return {Outcome::api_failure,sl::Result::eErrorInvalidState,"split snapshot ownership"};
     auto p=std::move(pending_);pending_={};
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
-    if(!routeVerified||p.incomingMotion!=(incoming!=nullptr)||p.index!=f.index||f.index!=evidence.frame||
-       inputs_.width!=evidence.renderWidth||inputs_.height!=evidence.renderHeight)
+    if(!routeVerified||p.incomingMotion!=(incoming!=nullptr)||f.cameraOnlyDiagnostic!=(incoming&&incoming->cameraOnly)||
+       p.index!=f.index||f.index!=evidence.frame||inputs_.width!=evidence.renderWidth||inputs_.height!=evidence.renderHeight)
         return reject(Outcome::missing_evidence,"split snapshot frame or route");
     auto assembled=assembleDunia(session,f,raw,convention,camera,evidence);
     if(assembled.outcome!=Outcome::ready)return assembled;
@@ -893,6 +893,7 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
     if(incoming){
         // The raw snapshot must never be tagged as completed motion.
         if((!incoming->objectMotionVerified&&!incoming->cameraOnly)||!incoming->denseValid||
+           incoming->cameraOnly!=evidence.cameraOnlyDiagnostic||(incoming->cameraOnly&&incoming->objectMotionVerified)||
            convention.storage!=MatrixStorage::columnMajor||convention.jitterUnits!=JitterUnits::verifiedRaster||
            evidence.motionUnits!=MotionUnits::normalized||!evidence.previousMinusCurrent||!evidence.motionYDown||
            evidence.motionJittered!=sl::Boolean::eFalse||evidence.cameraMotionIncluded!=sl::Boolean::eTrue)

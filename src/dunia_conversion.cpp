@@ -194,10 +194,12 @@ bool confirmDuniaNativeConvention(const DuniaTemporalRaw& raw,const CameraTransf
     if(!convertDuniaTemporal(normalized,candidate,camera,e.renderWidth,e.renderHeight,checked))return false;
     candidate.jitterUnits=JitterUnits::verifiedRaster;out=candidate;return true;
 }
-bool completeDuniaReconstructedMotionContract(DuniaFrameEvidence& e,const DuniaConvention& c,
-    bool objectMotionVerified,bool denseValid) noexcept {
+namespace {
+bool completeDuniaMotionContract(DuniaFrameEvidence& e,const DuniaConvention& c,
+    bool objectMotionVerified,bool denseValid,bool cameraOnlyDiagnostic) noexcept {
     using B=sl::Boolean;
-    if(!objectMotionVerified||!denseValid||!e.depthVerified||!e.cameraVerified||!e.sameFrameVerified||
+    if(e.cameraOnlyDiagnostic||(!cameraOnlyDiagnostic&&!objectMotionVerified)||!denseValid||
+       !e.depthVerified||!e.cameraVerified||!e.sameFrameVerified||
        !e.frame||e.frame!=e.temporalFrame||e.frame!=e.cameraFrame||
        e.frame!=e.motionFrame||e.frame!=e.depthFrame||e.frame!=e.rasterProjectionFrame||
        !e.rasterProjectionVerified||!e.jitterAppliedVerified||
@@ -209,13 +211,24 @@ bool completeDuniaReconstructedMotionContract(DuniaFrameEvidence& e,const DuniaC
        (e.motionDilated!=B::eInvalid&&e.motionDilated!=B::eFalse)||
        (e.motionJittered!=B::eInvalid&&e.motionJittered!=B::eFalse)||
        e.motionInvalidValue!=sl::INVALID_FLOAT)return false;
-    // The GPU branch copies attested nonzero object vectors verbatim and
-    // reconstructs zero vectors from projective depth with jitter removed.
-    // SDK tags describe that private result, not the pre-reconstruction SRV.
+    // motionVerified describes the prospective output texture's direction and
+    // units. In camera-only mode it does NOT attest object motion; every
+    // consumer must also honor cameraOnlyDiagnostic. The executor still has
+    // to complete the actual GPU reconstruction before NGX evaluation.
     e.previousMinusCurrent=e.motionYDown=e.motionVerified=true;
     e.cameraMotionIncluded=B::eTrue;
     e.motionDilated=e.motionJittered=B::eFalse;
+    e.cameraOnlyDiagnostic=cameraOnlyDiagnostic;
     return true;
+}
+}
+bool completeDuniaReconstructedMotionContract(DuniaFrameEvidence& e,const DuniaConvention& c,
+    bool objectMotionVerified,bool denseValid) noexcept {
+    return completeDuniaMotionContract(e,c,objectMotionVerified,denseValid,false);
+}
+bool completeDuniaCameraOnlyDiagnosticMotionContract(DuniaFrameEvidence& e,const DuniaConvention& c,
+    bool explicitDiagnosticOptIn,bool cameraReconstructionAvailable) noexcept {
+    return explicitDiagnosticOptIn&&completeDuniaMotionContract(e,c,false,cameraReconstructionAvailable,true);
 }
 bool nativeCameraHistoryMatches(const CameraTransforms& lastPublished,const CameraTransforms& current) noexcept {
     auto match=[](const sl::float4x4& a,const sl::float4x4& b,bool pose) noexcept {
@@ -476,9 +489,9 @@ bool resolveNativeSceneExposure(bool linearNonPreExposedScene,const NativeSceneE
     preExposure=e.preExposure;return true;
 }
 TemporalAssembly assembleDuniaFrameConstants(const DuniaTemporalRaw& raw,const DuniaConvention& c,const CameraTransforms& camera,
-    const DuniaFrameEvidence& e,sl::Constants& out) noexcept {
+    const DuniaFrameEvidence& e,sl::Constants& out,bool allowCameraOnlyDiagnostic) noexcept {
     using A=TemporalAssembly;
-    if(!c.verified||!e.sceneVerified||!e.cameraVerified||!e.depthVerified||!e.motionVerified||!e.sameFrameVerified||!e.rasterProjectionVerified)return A::missingEvidence;
+    if(e.cameraOnlyDiagnostic!=allowCameraOnlyDiagnostic||!c.verified||!e.sceneVerified||!e.cameraVerified||!e.depthVerified||!e.motionVerified||!e.sameFrameVerified||!e.rasterProjectionVerified)return A::missingEvidence;
     if(e.frame!=e.temporalFrame||e.frame!=e.cameraFrame||e.frame!=e.colorFrame||e.frame!=e.depthFrame||e.frame!=e.motionFrame||e.frame!=e.rasterProjectionFrame)return A::frameMismatch;
     if(!compatibleModeGeometry(e.renderWidth,e.renderHeight,e.outputWidth,e.outputHeight,e.nativeResolution)||
        (e.sceneUnits!=SceneSizeUnits::pixels&&e.sceneUnits!=SceneSizeUnits::reciprocalPixels)||
