@@ -1370,6 +1370,8 @@ class PrivateTrialTest(unittest.TestCase):
         private = (root/'private-ngx/CMakeLists.txt').read_text(encoding='utf-8')
         build = (root/'private-ngx/build_private_proxy.ps1').read_text(encoding='utf-8')
         self.assertIn('OBJECT private-ngx/ngx_proxy_host.cpp',public)
+        self.assertIn('FC4_PRIVATE_PERMISSIVE_DIAGNOSTIC NOMINMAX WIN32_LEAN_AND_MEAN',public)
+        self.assertIn('out of every runtime target',public)
         self.assertIn('/analyze /we6011 /we6001',public)
         self.assertIn('/analyze /we6011 /we6001',private)
         self.assertIn('TARGET_DIRECTORY FC4D3D11Proxy PROPERTIES COMPILE_OPTIONS',private)

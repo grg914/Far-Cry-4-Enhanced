@@ -50,7 +50,8 @@ if(WIN32 AND MSVC)
   # No NGX SDK, linking, DLL generation or game execution in hosted CI.
   add_library(fc4_private_host_compile_check OBJECT private-ngx/ngx_proxy_host.cpp)
   target_link_libraries(fc4_private_host_compile_check PRIVATE fc4_adapter)
-  target_compile_definitions(fc4_private_host_compile_check PRIVATE FC4_PRIVATE_NGX_PROXY NOMINMAX WIN32_LEAN_AND_MEAN)
+  # Compile the opt-in permissive branch too, but keep this object out of every runtime target.
+  target_compile_definitions(fc4_private_host_compile_check PRIVATE FC4_PRIVATE_NGX_PROXY FC4_PRIVATE_PERMISSIVE_DIAGNOSTIC NOMINMAX WIN32_LEAN_AND_MEAN)
   target_compile_options(fc4_private_host_compile_check PRIVATE /analyze /we6011 /we6001)
 endif()
 target_sources(fc4_adapter PRIVATE src/txaa_evidence.cpp)
