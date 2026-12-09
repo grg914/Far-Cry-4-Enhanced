@@ -393,7 +393,13 @@ def parse_callback_timing(lines):
         identity=(hz,pid,tid)
         current=(present,calls,samples,rejected,invalid,ticks,peak)
         before=previous.get(phase)
-        if before and (present<=before[0] or any(x<y for x,y in zip(current[1:],before[1:]))):return result
+        if before:
+            if present<=before[0] or any(x<y for x,y in zip(current[1:],before[1:])):
+                return result
+            added=samples-before[2]
+            elapsed=ticks-before[5]
+            if rejected-before[3]>added or elapsed>added*peak or (peak>before[6] and (not added or elapsed<peak)):
+                return result
         previous[phase]=current
         groups.setdefault(present,set()).add(phase)
         rows.append({"phase":phase,"present":present,"calls":calls,"samples":samples,

@@ -1,5 +1,10 @@
 #include "temporal_geometry.hpp"
+// Reproduce the Windows SDK function-like max macro even on Linux.
+#include <cstdint>
+#include <limits>
+#define max(a,b) (((a)>(b))?(a):(b))
 #include "callback_timing.hpp"
+#undef max
 using namespace fc4native;
 int main(){
     constexpr Image small{{2560,1440},1},large{{3840,2160},1},bad{{2560,1080},1},msaa{{2560,1440},4};

@@ -528,6 +528,16 @@ class PrivateTrialTest(unittest.TestCase):
                     [row("preflight",samples=4),sub],[row("preflight",peak=45),sub],
                     [pre,sub,row("preflight",1200,calls=128,samples=1,rejected=0,invalid=0,ticks=1,peak=1),row("submit",1200)]):
             self.assertEqual(parse_callback_timing(bad)["status"],"invalid_or_incomplete")
+        # Cumulative elapsed/peak/rejected counters cannot increase without
+        # a new valid sample, even when each standalone row looks plausible.
+        for changed in (row("preflight",1200,ticks=45),
+                        row("preflight",1200,rejected=2),
+                        row("preflight",1200,peak=31)):
+            self.assertEqual(parse_callback_timing([pre,sub,changed,row("submit",1200)])["status"],
+                             "invalid_or_incomplete")
+        valid=row("preflight",1200,calls=640,samples=4,ticks=79,peak=35)
+        self.assertEqual(parse_callback_timing([pre,sub,valid,row("submit",1200)])["status"],
+                         "sampled_cpu_callback_wall_time")
         self.assertEqual(parse_callback_timing(None)["status"],"unavailable")
 
     def test_qualification_blocker_diagnostics(self):

@@ -8,11 +8,11 @@ struct CallbackTiming {
     static constexpr std::uint64_t stride=128;
     std::uint64_t calls{},samples{},rejected{},invalid{},ticks{},peak{};
     bool begin() noexcept {
-        if(calls==std::numeric_limits<std::uint64_t>::max())return false;
+        if(calls==(std::numeric_limits<std::uint64_t>::max)())return false;
         return (++calls%stride)==0;
     }
     void finish(bool clockValid,std::uint64_t elapsed,bool accepted) noexcept {
-        if(!clockValid||elapsed>std::numeric_limits<std::uint64_t>::max()-ticks){
+        if(!clockValid||elapsed>(std::numeric_limits<std::uint64_t>::max)()-ticks){
             ++invalid;return;
         }
         ++samples;ticks+=elapsed;
