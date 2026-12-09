@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import sys
 
-from private_ngx_trial import strict_progress_rows, sustained_coverage_preflight
+from private_ngx_trial import strict_progress_rows, sustained_coverage_preflight, observer_aggregate_status
 from projection_blocking_audit import report_targets
 
 SCENES = ("base_day", "base_night_weather", "base_interiors", "base_vehicles",
@@ -35,10 +35,11 @@ def census_rows(lines):
     """Strict bounded parser of sampled raster census, no raw addresses."""
     if not isinstance(lines,list) or not 1<=len(lines)<=513:
         raise ValueError("invalid pair census")
-    header=re.fullmatch(r"present=(\d{1,20}) total=(\d{1,20}) overflow=(\d{1,20})",lines[0])
-    if not header:
-        raise ValueError("pair census header")
-    present,total,overflow=map(int,header.groups())
+    status=observer_aggregate_status(lines,512,raster=True,census=True)
+    if status["status"] not in ("accounted_snapshot","overflow"):
+        raise ValueError("invalid pair census snapshot")
+    present,total,overflow=(status[k] for k in ("present","total","overflow"))
+    terminal=status["terminal_dispositions"]
     if max(present,total,overflow)>2**64-1 or overflow>total:
         raise ValueError("pair census totals")
     keys=["vs","ps","stage","count","state"]+[f"slot{i}" for i in range(9)]
@@ -50,7 +51,7 @@ def census_rows(lines):
         if len(parts)!=len(keys) or any(len(x)!=2 for x in parts) or [x[0] for x in parts]!=keys:
             raise ValueError("pair census fields")
         row=dict(parts)
-        if any(row[k] and not SHA.fullmatch(row[k]) for k in ("vs","ps")) or row["stage"] not in ("5","6","7") or not re.fullmatch(r"\d{1,20}",row["count"]):
+        if any(row[k] and not SHA.fullmatch(row[k]) for k in ("vs","ps")) or int(row["stage"]) not in (range(5,15) if terminal else range(5,8)) or not re.fullmatch(r"\d{1,20}",row["count"]):
             raise ValueError("pair census identity")
         count=int(row["count"])
         if not 0<count<=2**64-1:
@@ -66,13 +67,15 @@ def census_rows(lines):
         result.append((row,count))
     if sum(n for _,n in result)+overflow!=total:
         raise ValueError("pair census inconsistent total")
-    return result,overflow
+    return result,overflow,terminal
 
 
 def rank_pairs(refusals, census, metadata, quality):
     """Separate refusal events, observed draws, and successful preflights.
 
-    Stage 6 is an additional validate-only observation, not another draw.
+    Legacy stage 6 is an additional validate-only observation, not another draw.
+    Versioned terminal rows count one captured draw; never merge their
+    semantics with legacy rows or infer coverage from pair frequencies.
     Refusal VS can be a final GS/DS identity, whereas census VS is the
     upstream VS. Exact digest joins are diagnostic, never proof of pairing
     or a denominator for an acceptance rate.
@@ -80,12 +83,20 @@ def rank_pairs(refusals, census, metadata, quality):
     observed=Counter()
     validated=Counter()
     opaque=Counter()
+    terminal_counts={}
     for key,n in census.items():
-        scene,vs,ps,stage,state,*_=key
+        scene,vs,ps,version,stage,state,*_=key
         if state.split(",")[0]!="1":
             continue  # selected main-depth observations only
-        target={"5":observed,"6":validated,"7":opaque}[stage]
-        target[scene,vs,ps]+=n
+        pair=(scene,vs,ps)
+        if version=='terminal':
+            terminal_counts.setdefault(pair,Counter())[stage]+=n
+            if stage=='6':validated[pair]+=n
+            # Opaque draws may be exempted, so no claim about total
+            # ordinary vs opaque origin from terminal states alone.
+        else:
+            target={'5':observed,'6':validated,'7':opaque}[stage]
+            target[pair]+=n
     totals=Counter()
     stages={}
     for (scene,vs,ps,stage),n in refusals.items():
@@ -122,6 +133,7 @@ def rank_pairs(refusals, census, metadata, quality):
                          "selected_ordinary_draw_observations":observed[key],
                          "selected_opaque_draw_observations":opaque[key],
                          "selected_successful_preflight_observations":validated[key],
+                         "selected_terminal_dispositions":dict(sorted(terminal_counts.get(key,{}).items())),
                          "known_refusal_share_pct":round(100*n/denominator,4) if denominator else None,
                          "cumulative_known_refusal_share_pct":round(100*cumulative/denominator,4) if denominator else None})
         ranked[scene]={"refusal_events_retained":count,
@@ -129,6 +141,7 @@ def rank_pairs(refusals, census, metadata, quality):
                        "selected_ordinary_draw_observations":sum(n for k,n in observed.items() if k[0]==scene),
                        "selected_opaque_draw_observations":sum(n for k,n in opaque.items() if k[0]==scene),
                        "selected_successful_preflight_observations":sum(n for k,n in validated.items() if k[0]==scene),
+                       "selected_terminal_dispositions":dict(sorted(sum((v for k,v in terminal_counts.items() if k[0]==scene),Counter()).items())),
                        "quality":q,"ranking":rows,
                        "acceptance_rate_verified":False,"frame_impact_verified":False}
     return ranked
@@ -188,17 +201,20 @@ def aggregate(sessions, corpus=None):
         data["clean_exit_no_crash_sessions"]+=int(clean)
         q=quality.setdefault(scene,{"sessions":0,"sessions_without_refusal_trace":0,
             "sessions_without_census":0,"refusal_overflow":0,"census_overflow":0,
-            "refusal_snapshots_behind_progress":0,"census_snapshots_behind_progress":0})
+            "refusal_snapshots_behind_progress":0,"census_snapshots_behind_progress":0,
+            "terminal_census_sessions":0,"legacy_census_sessions":0})
         q["sessions"]+=1
         census=logs.get("trial.ngx-pairs.log")
         if census:
-            entries,dropped=census_rows(census)
+            entries,dropped,terminal=census_rows(census)
+            version="terminal" if terminal else "legacy"
+            q[version+"_census_sessions"]+=1
             census_overflow+=dropped
             q["census_overflow"]+=dropped
             census_present=int(census[0].split()[0].split("=")[1])
             q["census_snapshots_behind_progress"]+=int(census_present<present)
             for row,n in entries:
-                census_pairs[(scene,row["vs"],row["ps"],row["stage"],row["state"],*(row[f"slot{i}"] for i in range(9)))]+=n
+                census_pairs[(scene,row["vs"],row["ps"],version,row["stage"],row["state"],*(row[f"slot{i}"] for i in range(9)))]+=n
                 census_ids.update(row[k] for k in ("vs","ps") if row[k])
         else:
             census_missing+=1
@@ -258,8 +274,8 @@ def aggregate(sessions, corpus=None):
             "refusal_overflow":overflow,"sessions_without_refusal_trace":no_trace,
             "census_shader_union":sorted(census_ids),"census_shaders_absent_from_corpus":census_absent,
             "census_overflow":census_overflow,"sessions_without_census":census_missing,
-            "census_pairs":[{"scene":k[0],"vs":k[1],"ps":k[2],"stage":int(k[3]),"state":k[4],
-                              "slots":list(k[5:]),"count":n} for k,n in sorted(census_pairs.items())],
+            "census_pairs":[{"scene":k[0],"vs":k[1],"ps":k[2],"census_version":k[3],"stage":int(k[4]),"state":k[5],
+                              "slots":list(k[6:]),"count":n} for k,n in sorted(census_pairs.items())],
             "refusal_priority_by_scene":rank_pairs(scene_refusals,census_pairs,metadata,quality),
             "ranking_semantics":"sampled_refusal_events_not_unique_draws_or_failed_frames",
             "all_pairs_observed":False,"automatic_scene_detection":False,"verified_in_game":False,

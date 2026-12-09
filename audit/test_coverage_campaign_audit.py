@@ -67,6 +67,29 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(result["refusal_priority_by_scene"]["base_combat"]["quality"]["sessions_without_census"],1)
         self.assertFalse(result["activation_allowed"])
 
+    def test_terminal_census_keeps_dispositions_separate_from_legacy(self):
+        state="1,"+",".join(["0"]*14)
+        slots="".join(" slot"+str(i)+"="+",".join(["0"]*12) for i in range(9))
+        def row(stage,n,selected=True):
+            return f"vs={'a'*64} ps={'b'*64} stage={stage} count={n} state={state if selected else '0'+state[1:]}"+slots
+        record=fixture()
+        record["logs"]["trial.ngx-pairs.log"]=["present=700 total=15 overflow=0 disposition=1",
+            row(6,5),row(9,4),row(12,3),row(11,3,False)]
+        legacy=fixture()
+        legacy["logs"]["trial.ngx-pairs.log"]=["present=700 total=7 overflow=0",row(5,4),row(6,3)]
+        result=audit.aggregate([("base_water",record,"c"*64),("base_water",legacy,"e"*64)])
+        data=result["refusal_priority_by_scene"]["base_water"]
+        self.assertEqual(data["selected_terminal_dispositions"],{"6":5,"9":4,"12":3})
+        self.assertEqual(data["selected_ordinary_draw_observations"],4)
+        self.assertEqual(data["selected_successful_preflight_observations"],8)
+        self.assertEqual(data["quality"]["terminal_census_sessions"],1)
+        self.assertEqual(data["quality"]["legacy_census_sessions"],1)
+        self.assertEqual({r["census_version"] for r in result["census_pairs"]},{"legacy","terminal"})
+        self.assertFalse(data["acceptance_rate_verified"])
+        self.assertFalse(result["activation_allowed"])
+        record["logs"]["trial.ngx-pairs.log"][0]="present=700 total=15 overflow=0"
+        with self.assertRaises(ValueError):audit.aggregate([("base_water",record,"c"*64)])
+
     def test_counter_reset_or_malformed_ring_cannot_qualify(self):
         for bad in ("truncated",fixture()["logs"]["trial.ngx-progress.log"][0],
                     fixture()["logs"]["trial.ngx-progress.log"][0].replace("sample=20","sample=19").replace("present=700","present=640").replace("jitter_ok=0","jitter_ok=1")):
