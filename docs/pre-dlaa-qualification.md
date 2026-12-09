@@ -22,10 +22,10 @@ Pass 41 adds optional cumulative CPU callback timing to A61/A62 reports. One in 
 
 ## Collect the updated corpus first
 
-From the clean repository, on the game PC (existing pinned MinHook checkout required):
+From the clean repository, on the game PC (Windows x64 MSVC/CMake/Python; no MinHook or NVIDIA SDK required for the corpus-only build):
 
 ```powershell
-.\audit\run_shader_corpus.ps1 -GameRoot "<GAME_ROOT>" -MinHookRoot "<PINNED_MINHOOK>" -MaxEntryMiB 256
+.\audit\run_shader_corpus.ps1 -GameRoot "<GAME_ROOT>" -MaxEntryMiB 256
 ```
 
 Optional `-Previous` and `-Blockers` accept the previous private JSON reports. Use 512 MiB only if the machine has enough available RAM; this is a per-resource budget, not a process memory bound. A nonzero exit can indicate an incomplete archive scan with valid partial reports. Return the compact summary first; do not commit game data. The wrapper has not been exercised on the owner PC. Boundary hashes and self-test are not binary-to-source attestation.
@@ -41,3 +41,5 @@ python audit/private_ngx_trial.py run "<GAME_BIN>" --build "<PRIVATE_BUILD>" --c
 Resume rereads the original reports and recomputes the numeric gates for the ordered prefix, before continuing with the next scene. No reuse of failed, cancelled, unconfirmed or previous-schema campaigns. A different source commit requires a fresh build and campaign. This checks local consistency, not authenticity of human observations or all game assets. No NGX evaluation or release permission is introduced.
 
 Pass 45: runtime and host marker records require complete line framing. Any existing NGX evaluation or compose log is contradictory to qualification-only mode, including unreadable logs. Coverage-only rejects explicit modified-submission markers. These checks supplement numeric and owner-observation gates, never grant DLAA activation.
+
+Pass 46: the wrapper configures FC4_CORPUS_ONLY, builds only offline_shader_corpus.exe, and does not fetch or build MinHook. The private runtime compilation still requires the authorized SDK and pinned dependencies. Use the game root containing data_win32. Start with the updated corpus summary before launching any private trial.

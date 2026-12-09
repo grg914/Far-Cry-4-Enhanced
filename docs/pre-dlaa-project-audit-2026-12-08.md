@@ -494,3 +494,8 @@ Baseline `48e3db699410d5bf39547b2d9460fe76b90f7cbc`: CI722 5/5, CI723 3/5 green 
 ## Pass 45 — strict qualification marker evidence
 
 Baseline `81881f0dcc7711a941bc13c671ceb374fcc05cb5`: CI723 5/5, CI724 three jobs green at inspection. Preserve complete framing of runtime and host marker files, reject torn/blank/non-ASCII marker records, malformed process identities and contradictory evaluation/compose logs even when unreadable. Coverage-only also rejects explicit modified-submission markers. Retain earlier numeric, process identity, rollback and owner-observation gates; no runtime or shader admission changes. Tests cover torn marker collection and contradictory logs. Remaining empirical blockers are actual FAT/DAT corpus, authorized Windows private SDK build and real scene coverage/jitter results. CI pending. No game or SDK execution here.
+
+
+## Pass 46 — standalone owner corpus build
+
+Baseline `5057039bae834da0fc4c9763791d1fce1feb456a`: CI724 5/5, CI725 three jobs green at inspection. Add explicit FC4_CORPUS_ONLY CMake path sharing the existing analyzer target and link libraries, Windows MSVC x64 only, early return before runtime/MinHook targets. Owner wrapper no longer requires MinHook checkout, rejects bin instead of game root, and retains all identity/scan checks. Dedicated Windows CI configures and builds this isolated target before fetching MinHook, executes the analyzer self-test and parses the PowerShell wrapper. No runtime code or shader admission changed. Private SDK not needed for this read-only corpus collection. CI pending; owner must execute scan to obtain archive/candidate evidence. No game modification or test here.

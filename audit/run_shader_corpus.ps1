@@ -2,7 +2,6 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$GameRoot,
-    [Parameter(Mandatory=$true)][string]$MinHookRoot,
     [string]$Previous,
     [string]$Blockers,
     [ValidateSet(128,256,512)][int]$MaxEntryMiB=128
@@ -22,11 +21,9 @@ function Git-Text([string]$Dir,[string[]]$Arguments) {
 }
 $repo=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $game=(Resolve-Path -LiteralPath $GameRoot).Path
-$min=(Resolve-Path -LiteralPath $MinHookRoot).Path
+if (-not (Test-Path -LiteralPath (Join-Path $game 'data_win32') -PathType Container)) { throw 'Use the Far Cry 4 installation root containing data_win32, not bin.' }
 $commit=Git-Text $repo @('rev-parse','HEAD')
 if ($commit -notmatch '^[0-9a-f]{40}$' -or (Git-Text $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Use a clean tracked checkout.' }
-if ((Git-Text $min @('rev-parse','HEAD')) -ne 'c3fcafdc10146beb5919319d0683e44e3c30d537' -or
-    (Git-Text $min @('status','--porcelain','--untracked-files=all'))) { throw 'Expected clean pinned MinHook checkout.' }
 $work=Join-Path $env:LOCALAPPDATA ('FC4Corpus\'+$commit.Substring(0,12)+'-'+[Guid]::NewGuid().ToString('N'))
 # Reject output beneath either input tree before creating the directory.
 foreach ($root in @($repo,$game)) {
@@ -34,7 +31,7 @@ foreach ($root in @($repo,$game)) {
 }
 New-Item -ItemType Directory -Path $work | Out-Null
 $build=Join-Path $work 'build'
-Invoke-Checked cmake @('-S',(Join-Path $repo 'native-runtime'),'-B',$build,'-A','x64',"-DMINHOOK_SOURCE_DIR=$min")
+Invoke-Checked cmake @('-S',(Join-Path $repo 'native-runtime'),'-B',$build,'-A','x64','-DFC4_CORPUS_ONLY=ON')
 Invoke-Checked cmake @('--build',$build,'--config','Release','--target','offline_shader_corpus','--parallel','4')
 $analyzer=Join-Path $build 'Release\offline_shader_corpus.exe'
 if ((Git-Text $repo @('rev-parse','HEAD')) -ne $commit -or (Git-Text $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during build.' }

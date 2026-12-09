@@ -118,6 +118,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Configure standalone offline corpus analyzer without third-party dependencies
+        run: cmake -S native-runtime -B build-corpus-only -A x64 -DFC4_CORPUS_ONLY=ON
+      - run: cmake --build build-corpus-only --config Release --target offline_shader_corpus
+      - run: ctest --test-dir build-corpus-only -C Release --output-on-failure
+      - name: Parse owner corpus PowerShell wrapper
+        shell: pwsh
+        run: |
+          $tokens=$null
+          $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'audit/run_shader_corpus.ps1'),[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
       - name: Obtain pinned MinHook source
         shell: pwsh
         run: |
