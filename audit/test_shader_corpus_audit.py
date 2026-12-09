@@ -86,6 +86,21 @@ class CorpusTests(unittest.TestCase):
             self.assertTrue(summary["blocker_matches"][0]["classification"]["hash_dependent_camera_rows"])
             self.assertFalse(summary["blocker_matches"][0]["classification"]["generic_camera_rows"])
 
+    def test_digest_exception_review_never_removes_exceptions(self):
+        cases=[("hash_dependent_material_candidate",{"native_parity_plain_runtime_candidate_bytes":272}),
+               ("hash_dependent_material_candidate",{"native_parity_chroma_sink":True,"native_parity_dither":True}),
+               ("hash_dependent_motion_candidate",{"mixed_motion_strict_chroma":True}),
+               ("hash_dependent_camera_candidate",{}),
+               ("hash_dependent_material_candidate",{"native_parity_plain_runtime_candidate_bytes":True})]
+        rows=[{"sha256":str(i)*64,"stage":"pixel","bytes":32,"archives":[],
+               "classification":{"class":cls,**meta}} for i,(cls,meta) in enumerate(cases)]
+        result=audit.compact_summary({"shaders":rows,"activation_allowed":False})["digest_exception_review"]
+        self.assertEqual(result["counts"],{"plain_structural_replacement_candidate":1,
+            "dither_live_binding_proof_required":1,"motion_producer_and_live_target_proof_required":1,
+            "exact_exception_still_required_or_unmeasured":2})
+        self.assertEqual(result["exceptions_removed"],0)
+        self.assertFalse(result["runtime_replacement_verified"])
+
     def test_unclassified_parity_output_shapes(self):
         def row(sha,n,cls="unknown"):
             return {"sha256":sha*64,"stage":"pixel","bytes":32,"archives":[],

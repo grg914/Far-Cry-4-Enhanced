@@ -282,7 +282,9 @@ def main():
                 raise ValueError("scene label required")
             report,digest=read_json(Path(path),MAX_SESSION)
             sessions.append((scene,report,digest))
-        corpus=read_json(args.corpus,512*1024*1024)[0] if args.corpus else None
+        # The owner's full metadata corpus is already near 512 MiB.
+        # Accept an explicitly bounded larger report; no original bytecode.
+        corpus=read_json(args.corpus,1024*1024*1024)[0] if args.corpus else None
         result=aggregate(sessions,corpus)
         repo=Path(__file__).resolve().parent.parent
         if repo in args.output.resolve().parents:

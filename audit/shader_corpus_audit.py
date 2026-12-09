@@ -173,6 +173,10 @@ def compare(previous,current):
         return result
     before,after=table(previous),table(current)
     return {"previous_source_commit":previous.get("source_commit"),"same_archive_scope":same_archives,
+            # A missing identity in an incomplete scan is not proof of
+            # removal from the installed game or runtime.
+            "absence_is_removal_proof":False,
+            "both_scans_complete":previous.get("complete_supported_archive_scan") is True and current.get("complete_supported_archive_scan") is True,
             "added":sorted(after.keys()-before.keys()),"removed":sorted(before.keys()-after.keys()),
             "changed":[{"sha256":k,"before":before[k],"after":after[k]} for k in sorted(before.keys()&after.keys()) if before[k]!=after[k]]}
 
@@ -214,6 +218,7 @@ def compact_summary(report,targets=()):
     grouped={}
     selected=set(targets)
     matches=[]
+    exceptions=[]
     for row in report["shaders"]:
         c=row["classification"]
         stage=row["stage"] or "unknown"
@@ -222,6 +227,17 @@ def compact_summary(report,targets=()):
             "parity_attempts":0,"parity_failure_opcodes":Counter(),"unclassified_parity_output_shapes":Counter(),"unclassified_parity_refusals":Counter(),"parity_structured_loop_candidates":0,"parity_structured_branch_candidates":0,"parity_mrt4_chroma_sink_candidates":0,"parity_mrt4_buffer_candidates":0,"parity_mrt4_buffer_results":Counter(),"mixed_motion_current_isolated_candidates":0,"mixed_motion_previous_uv_candidates":0,"mixed_motion_strict_chroma_candidates":0,"mixed_motion_constant_zw_candidates":0,"mixed_motion_failure_opcodes":Counter()})
         group["total"]+=1
         group["classes"][c["class"]]+=1
+        if c["class"] in HASH_DEPENDENT:
+            size=c.get("native_parity_plain_runtime_candidate_bytes")
+            if c["class"]=="hash_dependent_material_candidate" and type(size) is int and size in (96,192,272,304):
+                status="plain_structural_replacement_candidate"
+            elif c["class"]=="hash_dependent_material_candidate" and c.get("native_parity_chroma_sink") is True and c.get("native_parity_dither") is True:
+                status="dither_live_binding_proof_required"
+            elif c["class"]=="hash_dependent_motion_candidate" and c.get("mixed_motion_strict_chroma") is True:
+                status="motion_producer_and_live_target_proof_required"
+            else:
+                status="exact_exception_still_required_or_unmeasured"
+            exceptions.append({"sha256":row["sha256"],"stage":stage,"class":c["class"],"status":status})
         for source,key in (("material_refusal","material_refusals"),("dependency_failure","dependency_failures")):
             if source in c:
                 group[key][str(c[source])]+=1
@@ -266,12 +282,16 @@ def compact_summary(report,targets=()):
     summary={k:v for k,v in report.items() if k not in ("shaders","unknown_sha256","comparison")}
     summary["scope"]="private_installed_archive_shader_summary"
     summary["by_stage"]=grouped
+    summary["digest_exception_review"]={"counts":dict(sorted(Counter(x["status"] for x in exceptions).items())),
+        "entries":sorted(exceptions,key=lambda x:x["sha256"]),"runtime_replacement_verified":False,
+        "exceptions_removed":0}
     summary["requested_blockers"]=len(selected)
     summary["blocker_matches"]=matches
     summary["missing_blockers"]=sorted(selected-{x["sha256"] for x in matches})
     if "comparison" in report:
         d=report["comparison"]
         summary["comparison_counts"]={"previous_source_commit":d["previous_source_commit"],"same_archive_scope":d["same_archive_scope"],
+            "absence_is_removal_proof":False,"both_scans_complete":d.get("both_scans_complete") is True,
             **{k:len(d[k]) for k in ("added","removed","changed")}}
     return summary
 

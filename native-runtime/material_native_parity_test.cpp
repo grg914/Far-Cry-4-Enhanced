@@ -59,7 +59,7 @@ int main(){
         // Exact threshold chain from five owner dither PS disassemblies.
         const std::string threshold="mul r3.xy, v0.xyxx, cb0[52].zwzz\n"
             "mul r3.xy, r3.xyxx, l(12.000000, 8.000000, 0.000000, 0.000000)\n"
-            "sample r3.xyzw, r3.xyxx, t3.xyzw, s3\n"
+            "sample r3.xyzw, r3.xyxx, t0.xyzw, s0\n"
             "mad r3.x, r3.x, cb2[0].x, cb2[0].y\nround_ne r3.x, r3.x\n"
             "add r3.x, r3.x, -cb2[0].z\nlt r3.x, r3.x, l(0.000000)\ndiscard_nz r3.x\n";
         const auto checkNoise=[&](const std::string& body){
@@ -216,6 +216,12 @@ int main(){
         const std::string end="add o4.xy, r6.xyxx, -r3.xyxx\nret\n";
         auto strict=[&](const std::string& code){return materialNativeParity(code,0,&d,true,5);};
         if(!strict(h+p+current+divide+uv+end)||!d.motionPreviousUv||!d.motionCurrentIsolated)return 100;
+        auto chroma=p;chroma.replace(chroma.find("movc o0.xyzw"),chroma.size()-chroma.find("movc o0.xyzw"),
+            "movc o0.y, r2.x, l(1), l(0)\n");
+        if(!materialNativeParity(h+chroma+current+divide+uv+end,0,&d,true,5,3,true))return 171;
+        if(materialNativeParity(h+p+current+divide+uv+end,0,&d,true,5,3,true)||
+           materialNativeParity(h+chroma+current+divide+uv+end,0,&d,true,32,3,true)||
+           materialNativeParity(h+chroma+"mov o1.x, r2.x\n"+current+divide+uv+end,0,&d,true,5,3,true))return 172;
         if(!strict(h+p+current+reciprocal+uv+end)||!strict(h+p+current+divide+split+end))return 101;
         if(strict(h+p+current+"add o4.xy, v5.xyxx, -r3.xyxx\nret\n"))return 102;
         if(strict(h+p+current+"div r6.xy, v5.xyxx, v5.xxxx\n"+uv+end))return 103;
