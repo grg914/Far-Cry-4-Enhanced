@@ -337,7 +337,8 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotionImpl(ID3D11ShaderResourceV
     const sl::float4x4* assembled) noexcept {
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
     if(!depth||!incoming||!destination||!e.routeVerified||!e.rasterVerified||!e.objectMotionVerified||
-       !e.depthVerified||!e.denseValid||!e.safeBoundary||e.frame!=e.depthFrame||e.frame!=e.motionFrame)return E_INVALIDARG;
+       !e.depthVerified||!e.denseValid||!e.safeBoundary||!e.frame||
+       e.frame!=e.depthFrame||e.frame!=e.motionFrame)return E_INVALIDARG;
     if(!std::isfinite(e.rasterJitter.x)||!std::isfinite(e.rasterJitter.y)||
        std::abs(e.rasterJitter.x)>.5f||std::abs(e.rasterJitter.y)>.5f)return E_INVALIDARG;
     const bool viewportShifted=e.objectConvention==DuniaObjectMotionConvention::currentViewportShifted;
@@ -796,7 +797,7 @@ HRESULT D3DFrameExecutor::captureDuniaDepthMotion(FrameSession& session,uint32_t
     if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session)return E_UNEXPECTED;
     auto reject=[&](HRESULT hr){session.invalidateHistory();return hr;};
     sl::DLSSOptimalSettings optimal{};
-    if(!routeVerified||!safeBoundary||!session.preparedSettings(optimal)||!depth||
+    if(!routeVerified||!safeBoundary||(incomingMotion&&!frame)||!session.preparedSettings(optimal)||!depth||
        !typedSrv(motion,DXGI_FORMAT_R16G16_FLOAT))return reject(E_INVALIDARG);
     const UINT w=optimal.optimalRenderWidth,h=optimal.optimalRenderHeight;
     if(w<64||h<36||w>16384||h>16384)return reject(E_INVALIDARG);

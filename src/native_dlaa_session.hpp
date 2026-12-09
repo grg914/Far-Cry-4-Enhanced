@@ -75,6 +75,22 @@ static_assert(!nativeDlaaRasterInputAllowed(E_FAIL,true,true,0.f,0.f));
 static_assert(!nativeDlaaPublicationReady(false,true,true));
 static_assert(!nativeDlaaPublicationReady(true,true,false));
 static_assert(nativeDlaaPublicationReady(true,true,true));
+// A private SR post-FX color may be handed to final publication only
+// while it is the current evaluated output, with no new pending capture.
+// A compose success is provisional until Present; cancellation invalidates it.
+constexpr bool nativePrivateColorCurrent(uint64_t requested,uint64_t published,uint64_t pending,
+    uint32_t base,uint32_t lastIndex,bool evaluated) noexcept {
+    return requested&&requested==published&&!pending&&
+        requested<=uint64_t(UINT(-1))-base&&
+        lastIndex==base+static_cast<uint32_t>(requested)&&evaluated;
+}
+static_assert(nativePrivateColorCurrent(8,8,0,100,108,true));
+static_assert(!nativePrivateColorCurrent(8,0,0,100,108,true));
+static_assert(!nativePrivateColorCurrent(8,8,9,100,108,true));
+static_assert(!nativePrivateColorCurrent(8,8,0,100,109,true));
+static_assert(!nativePrivateColorCurrent(8,8,0,100,108,false));
+static_assert(!nativePrivateColorCurrent(0,0,0,100,100,true));
+static_assert(!nativePrivateColorCurrent(2,2,0,UINT(-1)-1,0,true));
 // One bring-up attempt without publication proof per binding. Do not
 // evaluate and reset history indefinitely while prerequisites are absent.
 // A later positively verified publication candidate remains eligible.

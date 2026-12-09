@@ -25,7 +25,9 @@ struct NativeDlaaSession::Binding {
     static HRESULT WINAPI privateColor(void* u,UINT64 interval,ID3D11ShaderResourceView** out) noexcept {
         auto* b=static_cast<Binding*>(u);
         if(!out||*out||!b||!b->owns()||!b->session||!b->privateSrComposition||b->unjitteredEvaluationOnly||
-           !interval||b->published!=interval||!b->privatePostFx.colorSrv)return E_INVALIDARG;
+           !b->privatePostFx.colorSrv||
+           !nativePrivateColorCurrent(interval,b->published,b->pending,b->frameBase,b->lastIndex,
+               b->session->currentEvaluatedFrame(b->lastIndex)))return E_INVALIDARG;
         *out=b->privatePostFx.colorSrv.Get();(*out)->AddRef();return S_OK;
     }
     NativeDlaaInstaller install{};
@@ -48,24 +50,27 @@ struct NativeDlaaSession::Binding {
     bool owns() const noexcept{return owner==GetCurrentThreadId();}
     void cancelPending() noexcept {
         if(!owns()||!session)return;
-        pending=matrixInterval=cameraInterval=0;
+        pending=matrixInterval=cameraInterval=published=0;
+        // Cancel both the pending input handoff and any provisional
+        // publication. Never expose an old private SR image after reset.
         executor.cancelHandoff(*session);session->invalidateHistory();
     }
     static void WINAPI cancel(void* u) noexcept {
         auto* b=static_cast<Binding*>(u);
         if(!b||!b->owns()||!b->session)return;
-        if(b->pending)b->cancelPending();
-        else {
-            // Private combined publication failed after successful compose.
-            // The SDK output is not a valid predecessor of the next frame.
-            b->published=0;b->session->invalidateHistory();
-        }
+        // Also handles a failed Present after successful compose.
+        b->cancelPending();
     }
     static HRESULT WINAPI capture(void* u,ID3D11DeviceContext* ctx,UINT64 interval,
         ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion) noexcept {
         auto* b=static_cast<Binding*>(u);
-        if(!b||!b->owns()||!b->executor.matches(ctx)||!interval||interval<=b->last||
-           interval>UINT64(UINT(-1))-b->frameBase||b->pending)return E_INVALIDARG;
+        if(!b||!b->owns()||!b->session)return E_INVALIDARG;
+        if(!b->executor.matches(ctx)||!interval||interval<=b->last||
+           interval>UINT64(UINT(-1))-b->frameBase||b->pending){
+            // A refused same-owner capture cannot leave a stale pending
+            // snapshot eligible for a later compose.
+            b->cancelPending();return E_INVALIDARG;
+        }
         // Explicit isolated DLAA/SR has no publication path. Do not keep
         // copying native inputs after its bounded attempt was consumed.
         if(b->unjitteredEvaluationOnly&&!b->isolatedBudget.canCaptureIsolatedSr())return S_FALSE;
@@ -74,6 +79,7 @@ struct NativeDlaaSession::Binding {
         const UINT index=b->frameBase+static_cast<UINT>(interval);
         const auto hr=b->executor.captureDuniaDepthMotion(*b->session,index,depth,motion,true,true,b->incomingMotion,true);
         if(hr==S_OK){b->pending=interval;b->lastIndex=index;}
+        else b->cancelPending();
         return hr;
     }
     static HRESULT WINAPI matrix(void* u,UINT64 interval,const float* words) noexcept {

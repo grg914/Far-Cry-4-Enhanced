@@ -31,6 +31,10 @@ static int checkCameraFallback(ID3D11Device* d,ID3D11DeviceContext* c,D3DFrameEx
     auto invalid=proof;invalid.motionFrame--;if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),invalid)))return 23;
     invalid=proof;invalid.nativeMatrixColumnMajor[0]+=1;if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),invalid)))return 24;
     invalid=proof;invalid.rasterVerified=false;if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),invalid)))return 25;
+    // All-zero identities used to pass equality without identifying a
+    // native frame. Reject even with otherwise valid numeric witnesses.
+    invalid=proof;invalid.frame=invalid.depthFrame=invalid.motionFrame=0;
+    if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),invalid)))return 54;
     auto* bound=ms.Get();c->PSSetShaderResources(6,1,&bound);
     if(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),proof)!=S_OK)return 26;
     ComPtr<ID3D11ShaderResourceView> check;c->PSGetShaderResources(6,1,check.GetAddressOf());
@@ -155,6 +159,22 @@ static int checkCameraFallback(ID3D11Device* d,ID3D11DeviceContext* c,D3DFrameEx
         }
         c->Unmap(halfRead.Get(),0);if(!ok)return 50;
     }
+    // Invalid projective depth cannot fabricate a camera vector.
+    // Preserve an independently valid nonzero object vector even when
+    // the depth at that pixel is invalid; do not infer dense validity.
+    for(auto& z:depthValues)z=.25f;
+    depthValues[0]=std::numeric_limits<float>::quiet_NaN();
+    depthValues[1]=std::numeric_limits<float>::infinity();
+    depthValues[2]=-1.f;depthValues[3]=1.01f;
+    c->UpdateSubresource(depth.Get(),0,nullptr,depthValues,w*4,0);
+    if(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),proof)!=S_OK)return 55;
+    c->CopyResource(read.Get(),out.Get());
+    if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&map)))return 56;
+    float invalidDepthVectors[8]{};
+    std::memcpy(invalidDepthVectors,map.pData,sizeof(invalidDepthVectors));c->Unmap(read.Get(),0);
+    for(unsigned i=0;i<8;++i)if(invalidDepthVectors[i]!=(i==2?.25f:i==3?-.5f:0.f))return 57;
+    for(auto& z:depthValues)z=.25f;
+    c->UpdateSubresource(depth.Get(),0,nullptr,depthValues,w*4,0);
     // Positive W outside the previous screen is still valid motion.
     auto outside=proof;outside.camera.previousViewToClip[0].x=3.f;
     if(!setMatrix(outside)||e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),out.Get(),outside)!=S_OK)return 51;

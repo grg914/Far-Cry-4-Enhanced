@@ -515,6 +515,18 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('opts.privateTrialStatus=trial;',tail)
         self.assertIn('} // next cannot be referenced after transferring ownership.',tail)
 
+    def test_native_publication_cancellation_contract(self):
+        source=(Path(__file__).resolve().parents[1]/"src/native_dlaa_session.cpp").read_text(encoding="utf-8")
+        cancel=source.split("void cancelPending() noexcept {",1)[1].split("static void WINAPI cancel",1)[0]
+        self.assertIn("pending=matrixInterval=cameraInterval=published=0;",cancel)
+        self.assertIn("executor.cancelHandoff(*session);session->invalidateHistory();",cancel)
+        color=source.split("static HRESULT WINAPI privateColor",1)[1].split("NativeDlaaInstaller",1)[0]
+        self.assertIn("nativePrivateColorCurrent(",color)
+        self.assertIn("currentEvaluatedFrame(b->lastIndex)",color)
+        capture=source.split("static HRESULT WINAPI capture",1)[1].split("static HRESULT WINAPI matrix",1)[0]
+        self.assertIn("b->cancelPending();return E_INVALIDARG;",capture)
+        self.assertIn("else b->cancelPending();",capture)
+
     def test_ngx_streamline_exclusion_at_start_and_evaluation(self):
         source = (Path(__file__).resolve().parents[1]/'private-ngx/ngx_frame_session.cpp').read_text(encoding='utf-8')
         predicate = source.split('bool streamlineLoaded() noexcept {',1)[1].split('}',1)[0]
