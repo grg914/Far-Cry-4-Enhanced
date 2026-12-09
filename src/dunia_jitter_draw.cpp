@@ -23,7 +23,7 @@ HRESULT DuniaJitterDraw::initialize(ID3D11DeviceContext* c,UINT bytes) noexcept 
 }
 void DuniaJitterDraw::invalidate() noexcept {
     if(owner_!=GetCurrentThreadId()||submitting_)return;
-    ready_=false;pixelScratchEpoch_=0;source_.Reset();vertex_.Reset();pixel_.Reset();depth_.Reset();
+    ready_=false;preparedAudit_={};pixelScratchEpoch_=0;source_.Reset();vertex_.Reset();pixel_.Reset();depth_.Reset();
 }
 HRESULT DuniaJitterDraw::prepare(ID3D11Buffer* source,const float* words,UINT bytes,
     ID3D11VertexShader* vs,ID3D11PixelShader* ps,ID3D11DepthStencilView* depth,
@@ -58,11 +58,12 @@ HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,
     // bytes before any scratch Map, even when using cached patch math.
     // Keep the public controlled path's pre-existing allocation contract.
     std::array<float,240> candidate{};
+    DuniaPatchAudit proof{};
     if(bytes==sizeof(candidate)){
         std::memcpy(candidate.data(),words,sizeof(candidate));
         std::memcpy(candidate.data(),patched.data(),sizeof(patched));
-        patchAudit_=auditDuniaUploadPatch(words,candidate.data(),epoch);
-        if(!patchAudit_.allowed)return reject("projection_patch_invariance");
+        proof=auditDuniaUploadPatch(words,candidate.data(),epoch);
+        if(!proof.allowed)return reject("projection_patch_invariance");
     }
     if(!validateOnly){
         D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -76,7 +77,8 @@ HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,
         }
         context_->Unmap(scratch_.Get(),0);
     }
-    source_=source;vertex_=vs;pixel_=ps;depth_=depth;width_=w;height_=h;epoch_=epoch;jitter_=jitter;ready_=true;
+    source_=source;vertex_=vs;pixel_=ps;depth_=depth;width_=w;height_=h;epoch_=epoch;jitter_=jitter;
+    preparedAudit_=proof;ready_=true;
     return S_OK;
 }
 HRESULT DuniaJitterDraw::draw(UINT64 epoch,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly) noexcept {
@@ -263,6 +265,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
         // state so even the same fresh upload must really prepare next time.
         const auto prepared=prepareCurrent(source,words.data(),960,vs,ps,depth,w,h,epoch,jitter,true,true);
         const auto hr=prepared==S_OK?drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,true,equivalentPixel.Get(),verifiedGeometry,nullptr,materialPixel,domainProof,coverageOutputProof,materialSlots,materialCameraB0,materialCompensatedXY):prepared;
+        if(hr==S_OK)patchAudit_=preparedAudit_;
         invalidate();epoch_=0;
         if(hr==S_OK&&frameInterval)witness_.recordDraw(frameInterval,original,temporalConsumer);
         return hr;
@@ -270,7 +273,8 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     if(epoch==epoch_){
         // A reused generation cannot silently change its raster contract.
         if(!ready_||source_.Get()!=source||depth_.Get()!=depth||width_!=w||height_!=h||
-           jitter_.x!=jitter.x||jitter_.y!=jitter.y)return reject("upload_epoch_reuse");
+           jitter_.x!=jitter.x||jitter_.y!=jitter.y||!preparedAudit_.allowed||preparedAudit_.epoch!=epoch)
+            return reject("upload_epoch_reuse");
         // Freshness is checked above for this exact source on every call.
         // Upload serials order writes, not the subsequent draw order.
         vertex_=vs;pixel_=ps;
@@ -297,7 +301,10 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
         }
     }
     const auto hr=drawCurrent(epoch,submit,user,viewportZeroVerified,depthOnlyVerified,false,equivalentPixel.Get(),verifiedGeometry,splitPixel&&patchPixel?pixelScratch_.Get():nullptr,materialPixel,domainProof,coverageOutputProof,materialSlots,materialCameraB0,materialCompensatedXY);
-    if(hr==S_OK&&frameInterval)witness_.recordDraw(frameInterval,original,temporalConsumer);
+    if(hr==S_OK){
+        patchAudit_=preparedAudit_;
+        if(frameInterval)witness_.recordDraw(frameInterval,original,temporalConsumer);
+    }
     return hr;
 }
 HRESULT WINAPI DuniaNativeJitterBinding::apply(void* u,const FC4NativeGeometryDraw* info,

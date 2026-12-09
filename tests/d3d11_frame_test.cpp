@@ -313,9 +313,17 @@ float4 main(uint i:SV_VertexID):SV_Position {
     clear();assert(linked.drawFromUpload(c,reader,cb.Get(),vs.Get(),ps.Get(),dsv.Get(),w,h,{.375f,0},true,forbidden,&submitted,false,false,true)==S_OK&&!submitted);
     a.Reset();b.Reset();c->VSGetConstantBuffers(0,1,a.GetAddressOf());c->PSGetConstantBuffers(0,1,b.GetAddressOf());assert(a.Get()==cb.Get()&&b.Get()==cb.Get());
     c->Draw(3,0);pixels(false);
+    const auto preflightAudit=linked.lastPatchAudit();
+    assert(preflightAudit.allowed&&preflightAudit.epoch);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
+    const auto submittedAudit=linked.lastPatchAudit();
+    assert(submittedAudit.allowed&&submittedAudit.epoch==preflightAudit.epoch&&submittedAudit.changed==preflightAudit.changed);
     clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
+    assert(linked.lastPatchAudit().allowed&&linked.lastPatchAudit().changed==submittedAudit.changed);
     assert(apply({.25f,0},true)==E_INVALIDARG);
+    assert(!linked.lastPatchAudit().epoch&&!linked.lastPatchAudit().allowed);
+    clear();assert(apply({.375f,0},true)==S_OK);pixels(true);
+    assert(linked.lastPatchAudit().epoch==submittedAudit.epoch&&linked.lastPatchAudit().allowed);
     // A bound stream-output target blocks both preflight and submission
     // even on the VS route and with an already cached scratch generation.
     D3D11_BUFFER_DESC streamDesc{};streamDesc.ByteWidth=256;streamDesc.BindFlags=D3D11_BIND_STREAM_OUTPUT;

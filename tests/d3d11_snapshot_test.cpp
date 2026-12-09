@@ -130,6 +130,12 @@ int main(){
     D3DInputSnapshot next;assert(SUCCEEDED(exec.snapshotInputs(views,128,72,next)));
     assert(next.color.Get()==first.color.Get()&&next.motion.Get()==first.motion.Get()&&next.depth.Get()==first.depth.Get());
     assert(exec.inputStorageBytes()==UINT64(128)*72*16);
+    // The existing snapshot is an internal destination, even through
+    // a new typed SRV. Never copy it back into the same private texture.
+    auto internalColor=srv(d.Get(),first.color.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT);
+    auto alias=views;alias.color=internalColor.Get();D3DInputSnapshot aliasResult;
+    assert(FAILED(exec.snapshotInputs(alias,128,72,aliasResult))&&aliasResult.empty());
+    assert(exec.inputStorageBytes()==UINT64(128)*72*16);
     assert(exec.releaseInputStorage(false)==E_INVALIDARG);
     assert(exec.inputStorageBytes()==UINT64(128)*72*16);
     // Previous verify() used blocking test-only readback. The second

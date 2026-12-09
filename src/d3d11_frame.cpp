@@ -597,7 +597,10 @@ HRESULT D3DFrameExecutor::snapshotInputs(const D3DFrameViews& views,UINT w,UINT 
     auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
     hr=ensureInputStorage(w,h);if(FAILED(hr))return hr;
     ID3D11Texture2D* targets[]{inputs_.color.Get(),inputs_.depth.Get(),inputs_.motion.Get()};
-    for(auto* a:sources)for(auto* b:targets)if(sameObject(a,b))return E_INVALIDARG;
+    // Resolve each canonical identity once for the entire copy set.
+    // Also refuse internal target aliases; no copy on unknown identity.
+    ID3D11Texture2D* copySet[]{sources[0],sources[1],sources[2],targets[0],targets[1],targets[2]};
+    if(!distinctResources(copySet))return E_INVALIDARG;
     if(!save())return E_UNEXPECTED;
     for(unsigned i=0;i<3;++i)context_->CopyResource(targets[i],sources[i]);
     restore();
@@ -812,8 +815,8 @@ HRESULT D3DFrameExecutor::captureDuniaDepthMotion(FrameSession& session,uint32_t
     if(predicate)return reject(E_INVALIDARG);
     auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return reject(hr);
     hr=ensureInputStorage(w,h,false);if(FAILED(hr))return reject(hr);
-    for(auto* source:{d.Get(),m.Get()})for(auto* target:{inputs_.color.Get(),inputs_.depth.Get(),inputs_.motion.Get()})
-        if(sameObject(source,target))return reject(E_INVALIDARG);
+    ID3D11Texture2D* copySet[]{d.Get(),m.Get(),inputs_.color.Get(),inputs_.depth.Get(),inputs_.motion.Get()};
+    if(!distinctResources(copySet))return reject(E_INVALIDARG);
     // A dedicated native executor owns these destination textures and
     // never exports/binds them in the game pipeline. CopyResource reads
     // the validated source without modifying its bindings; swapping the

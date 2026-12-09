@@ -41,7 +41,7 @@ private:
     const char* refusal_{}; // static reason, render owner only; no shader data
     DuniaProjectionMismatch mismatch_{};
     DuniaCameraPair cameraPair_{};
-    DuniaPatchAudit patchAudit_{};
+    DuniaPatchAudit patchAudit_{},preparedAudit_{}; // last successful call vs reusable prepared payload
     HRESULT reject(const char* reason) noexcept {refusal_=reason;return E_INVALIDARG;}
     HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
         ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool,bool validateOnly=false) noexcept;
