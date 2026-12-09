@@ -525,6 +525,116 @@ def observer_census_status(logs):
             "structural_survey":survey,"all_draws_evaluated":False,"activation_allowed":False}
 
 
+def permissive_refusal_ranking(lines):
+    """Retained refusal observations only, not coverage or frame impact."""
+    summary=observer_aggregate_status(lines,512,raster=True)
+    result={"status":summary["status"],"top3_selected_pairs":[],"ranking_complete":False,
+            "full_draw_admission_evaluated":False}
+    if summary["status"] not in ("accounted_snapshot","overflow"):
+        return result
+    counts={}
+    for line in lines[1:]:
+        row=dict(part.split("=",1) for part in line.split())
+        selected=row["state"].split(",")[0]
+        if selected not in ("0","1"):
+            return {**result,"status":"invalid_or_incomplete"}
+        if selected=="1":
+            key=(row["vs"],row["ps"],int(row["stage"]))
+            counts[key]=counts.get(key,0)+int(row["count"])
+    result.update(present=summary["present"],overflow=summary["overflow"],
+        top3_selected_pairs=[{"vs":k[0],"ps":k[1],"stage":k[2],"refused_draws":n}
+            for k,n in sorted(counts.items(),key=lambda item:(-item[1],item[0]))[:3]])
+    return result
+
+
+def permissive_publication_observation(record):
+    """Correlate the private first-image witness; never qualify A61/A62/A63.
+
+    Process-lifetime first-event markers are not per-frame GPU readbacks.
+    A short run may have markers before the next bounded counter sample.
+    Preserve negative evidence independently of an earlier joined image.
+    """
+    result={"status":"unavailable","game_verified":False,"deployable":False,
+            "activation_allowed":False,"strict_qualification_allowed":False,
+            "visual_quality_verified":False,"sampled_joined_images":None,
+            "shifted_interval_aborted":False,"fault_evidence":False}
+    if record.get("mode")!="permissive_diagnostic":
+        return result
+    logs=record.get("logs")
+    invalid=record.get("invalid_logs",[])
+    if not isinstance(logs,dict) or not isinstance(invalid,list):
+        return {**result,"status":"invalid_evidence"}
+    marker_file="trial.ngx-permissive.log"
+    required=(marker_file,"trial.ngx-host.log","trial.ngx-eval.log","trial.ngx-progress.log")
+    result["fault_evidence"]="trial.ngx-fault.log" in logs or "trial.ngx-fault.log" in invalid
+    if any(name in invalid for name in required):
+        return {**result,"status":"invalid_evidence"}
+    markers=logs.get(marker_file)
+    if markers is None:
+        return result
+    if not qualification_marker_lines(markers):
+        return {**result,"status":"invalid_evidence"}
+    ordered=("diagnostic_permissive_mode","diagnostic_native_interval_ready","diagnostic_warmup_armed",
+             "diagnostic_geometry_submitted","diagnostic_partial_raster_sealed",
+             "diagnostic_compose_submitted","diagnostic_compose_present_join")
+    negative=("diagnostic_shifted_interval_aborted","diagnostic_partial_raster_miss","diagnostic_history_discarded")
+    identity=None;seen={}
+    for i,line in enumerate(markers):
+        m=re.fullmatch(r"([a-z_]+) pid=(\d{1,10}) tid=(\d{1,10}) value=0x([0-9a-f]{8})",line)
+        if not m:return {**result,"status":"invalid_evidence"}
+        name,pid,tid,value=m.groups()
+        if (name not in ordered+negative or name in seen or
+            value!=("00000001" if name in negative else "00000000") or
+            (identity is not None and identity!=(pid,tid))):
+            return {**result,"status":"invalid_evidence"}
+        identity=(pid,tid);seen[name]=i
+    result["shifted_interval_aborted"]="diagnostic_shifted_interval_aborted" in seen
+    result["history_discard_observed"]="diagnostic_history_discarded" in seen
+    present=[name for name in ordered if name in seen]
+    if present!=list(ordered[:len(present)]) or not present or [seen[name] for name in present]!=sorted(seen[name] for name in present):
+        return {**result,"status":"invalid_evidence"}
+    result["last_observed_marker"]=present[-1]
+    keys=("sample","present","jitter_ok","diagnostic_seal","diagnostic_compose","diagnostic_present",
+          "seal_ok","compose_ok","present_join")
+    rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys)
+    if rows is not None:
+        if any(r["seal_ok"] or r["compose_ok"] or r["present_join"] or
+               r["diagnostic_present"]>min(r["present"],r["jitter_ok"],r["diagnostic_compose"],r["diagnostic_seal"]) or
+               r["diagnostic_compose"]>min(r["diagnostic_seal"],r["jitter_ok"]) for r in rows):
+            return {**result,"status":"invalid_evidence"}
+        if any(after["diagnostic_present"]-before["diagnostic_present"]>after["present"]-before["present"]
+               for before,after in zip(rows,rows[1:])):
+            return {**result,"status":"invalid_evidence"}
+        result["sampled_joined_images"]=rows[-1]["diagnostic_present"]
+        if result["sampled_joined_images"] and len(present)!=len(ordered):
+            return {**result,"status":"invalid_evidence"}
+    elif "trial.ngx-progress.log" in logs:
+        return {**result,"status":"invalid_evidence"}
+    if len(present)!=len(ordered):
+        return {**result,"status":"route_incomplete"}
+    # Same owner across separate files; their independent event order is
+    # not a per-frame timestamp join. NGX success is the SDK's enum (1).
+    pid,tid=identity
+    def matched_sequence(filename,expected):
+        lines=logs.get(filename)
+        if not qualification_marker_lines(lines):
+            return False
+        found=[]
+        for label,value in expected:
+            hits=[i for i,line in enumerate(lines) if line.startswith(label+" ")]
+            if len(hits)!=1 or lines[hits[0]]!=f"{label} pid={pid} tid={tid} value=0x{value}":
+                return False
+            found.append(hits[0])
+        return found==sorted(found)
+    if not matched_sequence("trial.ngx-host.log",(("host_ngx_start_return","00000000"),)) or not matched_sequence(
+        "trial.ngx-eval.log",(("ngx_evaluate_enter","00000000"),("ngx_evaluate_succeeded","00000001"),
+                              ("ngx_output_handoff_succeeded","00000000"))):
+        return {**result,"status":"sdk_witness_missing_or_invalid"}
+    result["process_id"]=int(pid);result["thread_id"]=int(tid)
+    result["status"]="publication_observed" if result["sampled_joined_images"] else "publication_markers_only"
+    return result
+
+
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None, campaign=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-fault.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
@@ -542,7 +652,8 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                 raise ValueError("oversize log")
             if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log',
                         'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log','trial.ngx-fault.log',
-                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log'):
+                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log','trial.ngx-permissive.log') or (
+                        mode=='permissive_diagnostic' and name=='trial.ngx-eval.log'):
                 # Preserve blank lines and a torn final record for strict
                 # evidence logs. A malformed existing file is not absence.
                 # Keep physical ring order and every record, including
@@ -581,6 +692,8 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
         report['observer_census'] = observer_census_status(logs)
         report['diagnostic_only']=True
         report['strict_qualification_allowed']=False
+        report['permissive_publication']=permissive_publication_observation(report)
+        report['permissive_refusal_ranking']=permissive_refusal_ranking(logs.get('trial.ngx-raster.log'))
     if mode == 'coverage_only':
         report['observer_census'] = observer_census_status(logs)
         report['coverage_stage_a_numeric_pass'] = sustained_coverage_preflight(report)

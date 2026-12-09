@@ -396,6 +396,55 @@ class PrivateTrialTest(unittest.TestCase):
         logs["trial.ngx-pairs.log"]=["present=59 total=20 overflow=0 disposition=1",row("a","b",12,20,0)]
         self.assertEqual(observer_census_status(logs)["status"],"inconsistent_snapshots")
 
+    def test_permissive_first_publication_and_refusal_ranking(self):
+        from private_ngx_trial import permissive_publication_observation, permissive_refusal_ranking
+        def marker(name,value=0,tid=2):
+            return f"{name} pid=1 tid={tid} value=0x{value:08x}"
+        labels=("diagnostic_permissive_mode","diagnostic_native_interval_ready","diagnostic_warmup_armed",
+                "diagnostic_geometry_submitted","diagnostic_partial_raster_sealed","diagnostic_compose_submitted",
+                "diagnostic_compose_present_join")
+        markers=[marker(n) for n in labels]
+        sample="sample=8 present=60 jitter_ok=12 diagnostic_seal=10 diagnostic_compose=1 diagnostic_present=1 seal_ok=0 compose_ok=0 present_join=0"
+        logs={"trial.ngx-permissive.log":markers,"trial.ngx-host.log":[marker("host_ngx_start_return")],
+              "trial.ngx-eval.log":[marker("ngx_evaluate_enter"),marker("ngx_evaluate_succeeded",1),marker("ngx_output_handoff_succeeded")],
+              "trial.ngx-progress.log":[sample]}
+        record={"mode":"permissive_diagnostic","logs":logs}
+        def observe():return permissive_publication_observation(record)
+        result=observe()
+        self.assertEqual(result["status"],"publication_observed")
+        self.assertEqual(result["sampled_joined_images"],1)
+        for key in ("game_verified","deployable","strict_qualification_allowed","visual_quality_verified"):
+            self.assertFalse(result[key])
+        logs["trial.ngx-progress.log"]=[sample.replace("diagnostic_present=1","diagnostic_present=0")]
+        self.assertEqual(observe()["status"],"publication_markers_only")
+        for bad in (sample.replace("diagnostic_present=1","diagnostic_present=2"),
+                    sample.replace("compose_ok=0","compose_ok=1"),sample+" "):
+            logs["trial.ngx-progress.log"]=[bad]
+            self.assertEqual(observe()["status"],"invalid_evidence")
+        logs["trial.ngx-progress.log"]=[sample]
+        logs["trial.ngx-permissive.log"]=markers[:-1]+[marker(labels[-1],tid=3)]
+        self.assertEqual(observe()["status"],"invalid_evidence")
+        logs["trial.ngx-permissive.log"]=markers[:3]+markers[4:]
+        self.assertEqual(observe()["status"],"invalid_evidence")
+        logs["trial.ngx-permissive.log"]=markers+[marker("diagnostic_shifted_interval_aborted",1)]
+        self.assertTrue(observe()["shifted_interval_aborted"])
+        logs["trial.ngx-fault.log"]=[]
+        self.assertTrue(observe()["fault_evidence"])
+        logs["trial.ngx-eval.log"][1]=marker("ngx_evaluate_succeeded",1,tid=3)
+        self.assertEqual(observe()["status"],"sdk_witness_missing_or_invalid")
+        slots="".join(f" slot{i}="+",".join(["0"]*12) for i in range(9))
+        def refusal(vs,n,selected,variant=0):
+            state=",".join(map(str,[selected,variant]+[0]*13))
+            return f"vs={vs*64} ps={'b'*64} stage=3 count={n} state={state}"+slots
+        rows=["present=60 total=14 overflow=1",refusal("a",4,1),refusal("a",3,1,1),
+              refusal("c",2,1),refusal("d",4,0)]
+        rank=permissive_refusal_ranking(rows)
+        self.assertEqual(rank["status"],"overflow")
+        self.assertEqual(rank["top3_selected_pairs"][0]["refused_draws"],7)
+        self.assertEqual(len(rank["top3_selected_pairs"]),2)
+        self.assertFalse(rank["ranking_complete"])
+        self.assertEqual(permissive_refusal_ranking(rows+[""])["status"],"invalid_or_incomplete")
+
     def test_permissive_diagnostic_disjoint_mode(self):
         from private_ngx_trial import trial_env, sustained_coverage_preflight, sustained_jitter_only
         name='FC4_ENHANCED_NGX_PERMISSIVE_DIAGNOSTIC'
