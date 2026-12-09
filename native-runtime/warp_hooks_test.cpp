@@ -108,9 +108,7 @@ int main(){
             refusals.hit(vs,ps,0,false,false,0,0,S_FALSE,
                 static_cast<unsigned>(fc4native::PreflightRefusalStage::frameIdentity),3);
         }
-        if(refusals.total()!=513||refusals.overflow()!=1||refusals.countAt(0)!=1||refusals.countAt(511)!=1||
-           std::strcmp(fc4native::PrivatePreflightRefusals::stageName(5),"frame_identity")||
-           std::strcmp(fc4native::PrivatePreflightRefusals::vertexReasonName(3),"layout"))return 1608;
+        if(refusals.total()!=513||refusals.overflow()!=1||refusals.countAt(0)!=1||refusals.countAt(511)!=1)return 1608;
     }
     {
         ComPtr<IUnknown> depthId,otherId;

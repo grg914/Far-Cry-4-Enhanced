@@ -334,6 +334,35 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(trial_env("r","d","g","t",coverage_only=True)["FC4_ENHANCED_NGX_COVERAGE_ONLY"],"1")
         with self.assertRaises(ValueError):trial_env("r","d","g","t",True,coverage_only=True)
 
+    def test_observer_snapshot_accounting(self):
+        from private_ngx_trial import observer_aggregate_status, observer_census_status
+        ref="vs= ps="+"b"*64+" class=0 vertexReason=3 vertexReasonName=layout depthOnly=0 material=0 materialReason=0 materialRefusal=none hr=0x80070057 stage=3 reason=vertex_unregistered count=2"
+        state=",".join(["0"]*15)
+        surfaces="".join(f" slot{i}="+",".join(["0"]*12) for i in range(9))
+        row=f"vs= ps={'b'*64} stage=5 count=2 state={state}"+surfaces
+        head="present=60 total=2 overflow=0"
+        logs={"trial.ngx-refusals.log":[head,ref],"trial.ngx-raster.log":[head,row],
+              "trial.ngx-pairs.log":[head,row]}
+        self.assertEqual(observer_census_status(logs)["status"],"accounted_snapshots")
+        self.assertFalse(observer_census_status(logs)["all_draws_evaluated"])
+        self.assertEqual(observer_aggregate_status([head,ref],512)["stage_counts"],{"3":2})
+        self.assertEqual(observer_aggregate_status([head,ref[:-1]],512)["status"],"invalid_or_incomplete")
+        self.assertEqual(observer_aggregate_status([head,ref,ref],512)["status"],"invalid_or_incomplete")
+        logs["trial.ngx-pairs.log"]=["present=60 total=3 overflow=1",row]
+        self.assertEqual(observer_census_status(logs)["status"],"overflow")
+        logs["trial.ngx-pairs.log"]=["present=59 total=2 overflow=0",row]
+        self.assertEqual(observer_census_status(logs)["status"],"inconsistent_snapshots")
+        logs["trial.ngx-pairs.log"]=[head,row,""]
+        self.assertEqual(observer_census_status(logs)["status"],"incomplete_or_invalid")
+
+    def test_observer_expanded_log_collection(self):
+        data=b"x"*(257*384+1)
+        (self.payload/"trial.ngx-refusals.log").write_bytes(data)
+        report=json.loads(collect_trial_report(self.payload,"a"*40,None,mode="coverage_only").read_text())
+        self.assertIn("trial.ngx-refusals.log",report["logs"])
+        self.assertEqual(report["logs"]["trial.ngx-refusals.log"][-1],"")
+        self.assertEqual(report["observer_census"]["status"],"incomplete_or_invalid")
+
     def test_projection_600_present_gate(self):
         logs = self.projection_publication_log()
         logs["trial.ngx-trial.log"] = ["native_geometry_submitted pid=1 tid=2 value=0x00000000"]

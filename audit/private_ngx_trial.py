@@ -412,10 +412,70 @@ def parse_callback_timing(lines):
     return result
 
 
+def observer_aggregate_status(lines, capacity, raster=False):
+    """Check snapshot accounting and framing, not shader admission or draw coverage."""
+    bad = {"status":"invalid_or_incomplete"}
+    if lines is None:
+        return {"status":"unavailable"}
+    if not isinstance(lines,list) or not 1<=len(lines)<=capacity+1:
+        return bad
+    header=re.fullmatch(r"present=(\d{1,20}) total=(\d{1,20}) overflow=(\d{1,20})",lines[0]) if isinstance(lines[0],str) else None
+    if not header:
+        return bad
+    present,total,overflow=map(int,header.groups())
+    if not present or max(present,total,overflow)>2**64-1:
+        return bad
+    identity=r"(?:[0-9a-f]{64})?"
+    if raster:
+        pattern=rf"vs={identity} ps={identity} stage=(\d{{1,2}}) count=(\d{{1,20}}) state=([0-9,]+)" + "".join(rf" slot{i}=([0-9,]+)" for i in range(9))
+    else:
+        pattern=rf"vs={identity} ps={identity} class=\d{{1,10}} vertexReason=\d{{1,10}} vertexReasonName=[a-z_]+ depthOnly=[01] material=[01] materialReason=\d{{1,10}} materialRefusal=[A-Za-z]+ hr=0x[0-9a-f]{{8}} stage=(\d{{1,2}}) reason=[a-z_]+ count=(\d{{1,20}})"
+    counts={};seen=set();accounted=0
+    for line in lines[1:]:
+        m=re.fullmatch(pattern,line) if isinstance(line,str) and len(line)<(2048 if raster else 384) else None
+        if not m:
+            return bad
+        stage,count=map(int,m.groups()[:2])
+        if count<=0 or count>2**64-1 or stage>7:
+            return bad
+        if raster:
+            for i,words in enumerate(m.groups()[2:]):
+                values=words.split(",")
+                if len(values)!=(15 if i==0 else 12) or any(not re.fullmatch(r"\d{1,10}",v) or int(v)>0xffffffff for v in values):
+                    return bad
+        key=re.sub(r" count=\d+","",line,count=1)
+        if key in seen:
+            return bad
+        seen.add(key);accounted+=count
+        counts[str(stage)]=counts.get(str(stage),0)+count
+    if accounted+overflow!=total:
+        return bad
+    return {"status":"overflow" if overflow else "accounted_snapshot",
+            "present":present,"total":total,"overflow":overflow,"entries":len(seen),
+            "stage_counts":counts,"activation_allowed":False}
+
+
+def observer_census_status(logs):
+    result={name:observer_aggregate_status(logs.get(name),512,raster)
+            for name,raster in (("trial.ngx-refusals.log",False),("trial.ngx-raster.log",True),("trial.ngx-pairs.log",True))}
+    snapshots=list(result.values())
+    status="incomplete_or_invalid"
+    if all(row["status"] in ("accounted_snapshot","overflow") for row in snapshots):
+        if len({row["present"] for row in snapshots})!=1:
+            status="inconsistent_snapshots"
+        elif any(row["overflow"] for row in snapshots):
+            status="overflow"
+        else:
+            status="accounted_snapshots"
+    # Accounting is necessary, not sufficient: early gates may still prevent
+    # preflight callbacks, and stage 6 duplicates an observed stage 5 draw.
+    return {"status":status,"logs":result,"all_draws_evaluated":False,"activation_allowed":False}
+
+
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None, campaign=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-fault.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
-              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":257*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":129*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
+              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable, invalid_logs = {}, [], []
     for name, limit in limits.items():
@@ -428,7 +488,8 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
             if len(data) > limit:
                 raise ValueError("oversize log")
             if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log',
-                        'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log','trial.ngx-fault.log'):
+                        'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log','trial.ngx-fault.log',
+                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log'):
                 # Preserve blank lines and a torn final record for strict
                 # evidence logs. A malformed existing file is not absence.
                 # Keep physical ring order and every record, including
@@ -464,6 +525,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     report["callback_timing"]=parse_callback_timing(logs.get("trial.ngx-callback-time.log"))
     report["resize_observation"]=resize_observation(report)
     if mode == 'coverage_only':
+        report['observer_census'] = observer_census_status(logs)
         report['coverage_stage_a_numeric_pass'] = sustained_coverage_preflight(report)
     if mode == 'jitter_only':
         report['jitter_stage_b_numeric_pass'] = sustained_jitter_only(report)
