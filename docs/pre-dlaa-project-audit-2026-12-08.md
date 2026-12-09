@@ -419,3 +419,8 @@ Baseline `36b5be99dfdf2f0e7cd1b3211b8bf6617d51cc24`; CI708 5/5. Existing native-
 ## Pass 30 — A56 archive recovery evidence
 
 Baseline `714e82a5ed5b615b6408a4b84cf98ac3e9471637`. Owner summary 20261208-140706: 96/98 complete, patch_chn 1820 resources and seven size exclusions, fcc_main unsupported. No original FAT/DAT headers available here. Add bounded index diagnostics (header fields, size/zero footer, large entry sizes and bounds), opt-in 256/512 MiB corpus-only decoding, exact classic LZO end marker. Unsupported archive variants remain refused; no guessed stride or DLC verification. Tests exercise unsupported subarchives and large entry metadata. Owner must rescan original installation to establish recovery; memory budget is per resource, not total process RAM.
+
+
+## Pass 31 — A57/A58 strict dither and mixed-motion diagnostic
+
+Five original owner dither disassemblies have the same sequence: normalized/tiled position, Texture2D sample, scalar MAD with cb2[0].xy, round_ne, subtract cb2[0].z, less-than zero, discard_nz. Retain sample taint (including unused channels) and require this exact chain and sole discard sink in strict selector mode. Default diagnostic and existing digest admission unchanged. Combined previous/current motion plus strict chroma evidence now independently reported; incomplete previous-term proof cannot enter strict mode. These are necessary static conditions only; live noise texture/sampler/viewport, previous producer and motion target still require proof. No general dither or MRT5 runtime admission. Synthetic negative tests for escaped noise, inverted discard, wrong buffer and absent discard; actual corpus replay pending.

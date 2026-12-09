@@ -56,6 +56,23 @@ int main(){
         const std::string noiseDecl="dcl_constantbuffer CB0[53], immediateIndexed\ndcl_resource_texture2d (float,float,float,float) t0\ndcl_sampler s0, mode_default\n";
         const std::string noise="mul r3.xy, v0.xyxx, cb0[52].zwzz\nmul r3.xy, r3.xyxx, l(12.000000, 8.000000, 0.000000, 0.000000)\nsample r3.xyzw, r3.xyxx, t0.xyzw, s0\ndiscard_nz r3.x\n";
         if(!materialNativeParity(centroidHeader+noiseDecl+noise+parity+finish,0,&parityDiagnostic)||!parityDiagnostic.dither)return 18;
+        // Exact threshold chain from five owner dither PS disassemblies.
+        const std::string threshold="mul r3.xy, v0.xyxx, cb0[52].zwzz\n"
+            "mul r3.xy, r3.xyxx, l(12.000000, 8.000000, 0.000000, 0.000000)\n"
+            "sample r3.xyzw, r3.xyxx, t3.xyzw, s3\n"
+            "mad r3.x, r3.x, cb2[0].x, cb2[0].y\nround_ne r3.x, r3.x\n"
+            "add r3.x, r3.x, -cb2[0].z\nlt r3.x, r3.x, l(0.000000)\ndiscard_nz r3.x\n";
+        const auto checkNoise=[&](const std::string& body){
+            return strictChroma(centroidHeader+noiseDecl+body+metalMotif+"mov r0.y, l(0)\n"+metalFinish);
+        };
+        if(!checkNoise(threshold))return 166;
+        if(checkNoise(threshold+"mov o1.x, r3.x\n")||checkNoise(threshold+"mov o1.x, r3.y\n"))return 167;
+        auto wrong=threshold;wrong.replace(wrong.find("discard_nz"),10,"discard_z");
+        if(checkNoise(wrong))return 168;
+        wrong=threshold;wrong.replace(wrong.find("cb2[0].z"),8,"cb1[0].z");
+        if(checkNoise(wrong))return 169;
+        wrong=threshold;wrong.erase(wrong.find("discard_nz"));
+        if(checkNoise(wrong))return 170;
         if(materialNativeParity(centroidHeader+noiseDecl+"mul r3.xy, v0.xyxx, cb0[52].zwzz\nmov o0.xy, r3.xyxx\n"+parity+finish,0))return 19;
         if(materialNativeParity(centroidHeader+noiseDecl+"mul r3.xy, v0.xyxx, cb0[53].zwzz\n"+noise+parity+finish,0))return 20;
     }

@@ -95,7 +95,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
     NativeParityDiagnostic parityDiagnostic{},mixedDiagnostic{};
     auto chromaBuffers=ChromaBufferProof::notAttempted;
     UINT plainChromaBytes{};
-    bool mixedMotion=false,mixedPreviousUv=false,mixedConstantZw=false;
+    bool mixedMotion=false,mixedPreviousUv=false,mixedConstantZw=false,mixedStrictChroma=false;
     unsigned mixedMask=0;
     unsigned materialReason=0,exactReason=0;
     for(UINT i=0;i<d.OutputParameters;++i){
@@ -142,6 +142,8 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
                             NativeParityDiagnostic previousDiagnostic{};
                             mixedPreviousUv=materialNativeParity(assembly,p.Register,&previousDiagnostic,true,prev,mixedMask)&&
                                 previousDiagnostic.motionPreviousUv;
+                            if(mixedPreviousUv)
+                                mixedStrictChroma=materialNativeParity(assembly,p.Register,nullptr,true,prev,mixedMask,true);
                         }
                     }
                 }
@@ -197,6 +199,7 @@ bool inspect(const void* bytes,SIZE_T size,std::string_view digest){
         <<",\"native_parity_structured_branch\":"<<(parityDiagnostic.structuredBranch?"true":"false")
         <<",\"mixed_motion_current_isolated\":"<<(mixedMotion?"true":"false")
         <<",\"mixed_motion_previous_uv\":"<<(mixedPreviousUv?"true":"false")
+        <<",\"mixed_motion_strict_chroma\":"<<(mixedStrictChroma?"true":"false")
         <<",\"mixed_motion_output_mask\":"<<mixedMask
         <<",\"mixed_motion_constant_zw\":"<<(mixedConstantZw?"true":"false")
         <<",\"mixed_motion_failure_line\":"<<mixedDiagnostic.line

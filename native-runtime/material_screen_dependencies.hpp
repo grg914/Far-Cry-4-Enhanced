@@ -110,12 +110,14 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
     if(previous>32||(provePrevious&&(!mixedMotion||previous==position)))return false;
     if((motionMask!=3&&motionMask!=15)||(!mixedMotion&&motionMask!=3))return false;
     const bool proveZw=mixedMotion&&motionMask==15;
-    if(proveChromaSink&&mixedMotion)return false;
+    // Combined strict selector + previous/current motion proof remains
+    // offline-only; never allow the incomplete previous-term variant.
+    if(proveChromaSink&&mixedMotion&&!provePrevious)return false;
     // Stricter offline-only proof: exactly one parity equality, consumed
     // only as the selector of the sole SV_Target0.y write. It is not a
     // proof of the selected chroma values, resource layout or live OM.
     constexpr unsigned char parityPredicate=22;
-    unsigned chromaWrites=0,selectorUses=0;
+    unsigned chromaWrites=0,selectorUses=0,noiseDiscards=0;
     bool previousDecl=false,previousUv=false,motionDecl=false;
     unsigned motionWritten=0;
     // Only exact literal zero/one MOVs establish a constant lane fact.
@@ -304,7 +306,12 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
             Reg q{};
             if(!parseReg(args,q,false)||q.relative||(q.kind!='r'&&q.kind!='v'&&q.kind!='c')||
                 (q.kind=='v'&&(q.index==position||(provePrevious&&q.index==previous)))||(q.kind=='c'&&!q.slot&&q.index==53))return false;
-            if(q.kind=='r')for(unsigned k=0;k<4;++k)if((q.mask&(1u<<k))&&tags[q.index][k])return false;
+            if(q.kind=='r')for(unsigned k=0;k<4;++k)if((q.mask&(1u<<k))&&tags[q.index][k]){
+                if(!proveChromaSink||op!="discard_nz"||inLoop||q.components!=1||!plain(args)||
+                   tags[q.index][k]!=27||++noiseDiscards!=1)return false;
+                // The only sink of the exact native noise threshold.
+                tags[q.index][k]=28; // still tainted: never reuse after discard
+            }
             continue;
         }
         // SM4.1 parallax materials query texture LOD before the native
@@ -421,6 +428,22 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 // Reject any additional raw tag in the selector operand.
                 for(unsigned k=0;k<4;++k)if((q.mask&(1u<<k))&&
                     tags[q.index][k]&&tags[q.index][k]!=parityPredicate)return false;
+            }else if(proveChromaSink&&dst.kind=='r'&&dst.mask==1&&
+                reg[1].kind=='r'&&reg[1].components==1&&plain(parts[1])&&
+                tags[reg[1].index][reg[1].swizzle[0]]>=23&&tags[reg[1].index][reg[1].swizzle[0]]<=26){
+                const auto tag=tags[reg[1].index][reg[1].swizzle[0]];
+                const auto noiseConstant=[&](unsigned i,unsigned component,bool negative)noexcept{
+                    const auto& q=reg[i];
+                    return q.kind=='c'&&q.slot==2&&q.index==0&&q.components==1&&q.swizzle[0]==component&&
+                        (negative?negPlain(parts[i]):plain(parts[i]));
+                };
+                // Exact owner-archive dither threshold, not arbitrary
+                // arithmetic on a screen-dependent sample.
+                if(tag==23&&op=="mad"&&noiseConstant(2,0,false)&&noiseConstant(3,1,false))next[0]=24;
+                else if(tag==24&&op=="round_ne")next[0]=25;
+                else if(tag==25&&op=="add"&&noiseConstant(2,2,true))next[0]=26;
+                else if(tag==26&&op=="lt"&&(parts[2]=="l(0.000000)"||parts[2]=="l(0.0)"))next[0]=27;
+                else return false;
             }else if(mixedMotion&&op=="add"&&dst.kind=='r'&&dst.mask==3&&(isOffset(1)||isOffset(2))){
                 const unsigned k=isOffset(1)?1:2,p=k==1?2:1;
                 if(!isPosition(p)||!plain(parts[p])||!negPlain(parts[k])||
@@ -541,6 +564,10 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 t.remove_prefix(1);sam.remove_prefix(1);
                 if(!number(t,ti,127)||!number(sam,si,15)||!texture2d[ti]||!normalSampler[si])return false;
                 ++noiseSamples;
+                if(proveChromaSink){
+                    if(noiseSamples!=1||dst.mask!=15||(parts[2].size()<5||parts[2].substr(parts[2].size()-5)!=".xyzw"))return false;
+                    next[0]=23;next[1]=next[2]=next[3]=28;
+                }
             }else return false;
         }
         if(motionOutput){
@@ -558,7 +585,7 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
     const bool complete=header&&positionDecl&&returned&&!inLoop&&!branchOpen&&conversions&&equalities&&
         (!mixedMotion||(motionDecl&&motionWritten==motionMask&&motionSubtracts==1&&motionNormalizes==1&&motionTerms==1&&motionWrites==1))&&
         (!provePrevious||(previousDecl&&previousUv))&&
-        (!proveChromaSink||(equalities==1&&chromaWrites==1&&selectorUses==1));
+        (!proveChromaSink||(equalities==1&&chromaWrites==1&&selectorUses==1&&noiseSamples==noiseDiscards));
     if(complete&&diagnostic){*diagnostic={};diagnostic->centroid=centroid;diagnostic->dither=noiseSamples!=0;diagnostic->structuredLoop=structuredLoop;diagnostic->structuredBranch=structuredBranch;diagnostic->motionCurrentIsolated=mixedMotion;diagnostic->motionPreviousUv=previousUv;diagnostic->motionConstantZw=proveZw;}
     return complete;
 }
