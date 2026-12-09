@@ -821,8 +821,8 @@ using RasterDraw=fc4native::PrivateRasterDraw<>;
 void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,UINT start,RasterDraw& census,bool opaque=false) noexcept {
     const bool writerActive=sceneWriterActive();
     // Passive census remains available when geometryReady is lost.
-    const bool censusActive=privateRasterSurvey()&&geometryActive.load()&&combinedGeometry&&
-        active.load()&&captureThread()&&c==context.Get()&&captureChain()==geometryChain&&!overlayInternal;
+    const bool censusActive=geometryActive.load()&&active.load()&&captureThread()&&privateRasterSurvey()&&combinedGeometry&&
+        c==context.Get()&&captureChain()==geometryChain&&!overlayInternal;
     if(!writerActive&&!censusActive)return;
     ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;
     c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
@@ -2726,12 +2726,12 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(!independent&&!alternate&&!selectedTest)expireInputs();
     const bool coveredBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&
         (publicationActivationSink||combinedCallbacks.privateSrComposition)&&!geometryFault&&geometryFrame.coverageReady();
-    const bool diagnosticBeforePresent=privatePermissiveDiagnostic&&!independent&&!alternate&&captureThread()&&combinedGeometry&&
+    const bool diagnosticBeforePresent=!independent&&!alternate&&captureThread()&&privatePermissiveDiagnostic&&combinedGeometry&&
         publicationActivationSink&&!geometryFault&&geometryFrame.diagnosticReady();
     const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&(geometryFrame.rejected()||geometryFrame.coverageMiss());
     const bool selectedDepthBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&
         publicationActivationSink&&mainDepthSelection.currentMatchesSelection();
-    const bool coveragePairBeforePresent=privateCoverageOnly&&!independent&&!alternate&&captureThread()&&
+    const bool coveragePairBeforePresent=!independent&&!alternate&&captureThread()&&privateCoverageOnly&&
         combinedGeometry&&publicationActivationSink&&mainDepthSelection.currentPairObserved();
     // A whole observed Begin/End can occur within original Present.
     // Preserve the clear-state guards and require the Begin epoch to
