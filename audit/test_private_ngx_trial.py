@@ -407,6 +407,10 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(env['FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL'],'1')
         source=(Path(__file__).resolve().parents[1]/'audit/private_ngx_trial.py').read_text(encoding='utf-8')
         self.assertIn('trial_build_identity(build,current_source_commit(),permissive_diagnostic=permissive_diagnostic)',source)
+        hooks=(Path(__file__).resolve().parents[1]/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        self.assertIn('if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",7,"diagnostic_partial_raster_miss",S_FALSE);',hooks)
+        self.assertIn('if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",8,"diagnostic_history_discarded",S_FALSE);',hooks)
+        self.assertIn('if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",9,"diagnostic_native_interval_ready");',hooks)
         for mode in ('evaluation_only','viewport_trial','coverage_only','jitter_only'):
             with self.assertRaises(ValueError):trial_env('r','d','g','t',permissive_diagnostic=True,**{mode:True})
         record={'mode':'permissive_diagnostic','logs':{}}

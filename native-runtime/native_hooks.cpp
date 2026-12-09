@@ -2795,7 +2795,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         if(combinedGeometry&&publicationActivationSink){
             mainDepthSelection.present(geometryReady&&livePublication.ready());
             if(mainDepthSelection.ready()){trialHit(TS::depth_selected);privateTrialTrace.event(L".ngx-trial.log",11,"native_main_depth_selected");}
-            if(rejectedBeforePresent){trialHit(TS::geometry_rejected);privateTrialTrace.event(L".ngx-trial.log",12,"native_geometry_coverage_rejected",S_FALSE);}
+            if(rejectedBeforePresent){
+                if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",7,"diagnostic_partial_raster_miss",S_FALSE);
+                else {trialHit(TS::geometry_rejected);privateTrialTrace.event(L".ngx-trial.log",12,"native_geometry_coverage_rejected",S_FALSE);}
+            }
             const bool prior=geometryWarmup.armed();
             const bool covered=coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready();
             exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,
@@ -2844,7 +2847,9 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             }
         }
         if(combinedGeometry&&geometryReady&&livePublication.ready()&&publicationActivationSink){
-            trialHit(TS::publication_ready);privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");}
+            if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",9,"diagnostic_native_interval_ready");
+            else {trialHit(TS::publication_ready);privateTrialTrace.event(L".ngx-trial.log",3,"native_render_interval_ready");}
+        }
         if(privateSrAwaiting){
             liveDlaaRoute.confirmLivePublication(privateSrBlitSubmitted&&livePublication.ready()&&geometryReady&&coveredBeforePresent&&
                 eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended()&&
@@ -2858,7 +2863,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             liveDlaaRoute.confirmLivePublication(retainHistory||retainDiagnosticHistory);
             if(retainDiagnosticHistory){trialHit(TS::diagnostic_present);privateDiagnosticTrace.event(L".ngx-permissive.log",4,"diagnostic_compose_present_join");}
             if(retainHistory){trialHit(TS::present_join);privateTrialTrace.event(L".ngx-trial.log",2,"native_dlaa_compose_present_join");}
-            if(!retainHistory&&!retainDiagnosticHistory){trialHit(TS::history_discard);privateTrialTrace.event(L".ngx-trial.log",13,"native_dlaa_history_discarded",S_FALSE);}
+            if(!retainHistory&&!retainDiagnosticHistory){
+                if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",8,"diagnostic_history_discarded",S_FALSE);
+                else {trialHit(TS::history_discard);privateTrialTrace.event(L".ngx-trial.log",13,"native_dlaa_history_discarded",S_FALSE);}
+            }
         }
         privateTrialComposed=privateTrialEvaluated=false;
         if(combinedGeometry&&!livePublication.ready())composeClock.reset();
