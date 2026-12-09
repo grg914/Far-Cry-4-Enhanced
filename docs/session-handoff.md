@@ -4,6 +4,8 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
+- CI742 (48365073363) 5/5 successful, all jobs completed and inspected. Passe 59 : témoin synchrone des acquisitions et compositions temporelles, nouvelle CI en attente; aucun essai jeu.
+
 - CI741 (48363099491) 5/5 successful, all jobs completed and inspected. Passe 58 : contrôle de frontière au trampoline de soumission raster synchrone, nouveau CI en attente; aucune preuve jeu.
 
 - CI740 5/5 successful at inspection, all jobs completed; CI739 documentation regression resolved. Passe 57 : protocole indépendant de repli/resize après A63, même build et preuves originales revalidées. Nouvelle CI en attente; aucun essai jeu.
@@ -24,7 +26,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI pass 58, traiter les blocages raster/temporaux résiduels et MRT5 sur preuves exactes accessibles, puis qualification base. Aucun nouveau scan global ni lancement jeu intermédiaire.
+- Prochaine action : vérifier CI pass 59, traiter les blocages raster/temporaux et MRT5 sur preuves exactes, puis qualification base. Aucun nouveau scan global ni lancement jeu intermédiaire.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -134,6 +136,7 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 56 — resize witness intervention refusal and CI739 index correction (A60 partial)
 - Pass 57 — independent same-build resize fallback acceptance (A60 partial)
 - Pass 58 — synchronous raster admission witness (A04/A15 partial)
+- Pass 59 — temporal acquisition and composition call witness (A04/A15 partial)
 
 ## Pass 51 — constat et limite
 
@@ -166,6 +169,10 @@ CI740 5/5 successful at inspection, all jobs completed; CI739 documentation regr
 ## Pass 58 — constat et limite
 
 CI741 (48363099491) 5/5 successful, all jobs completed and inspected. Baseline 304227f930184e419f44f56457974b00b8a1e99d. Private projection/viewport query exclusion formerly ran before shader/binding preparation and synchronous geometry callback; an observed Begin/End or loss of lifecycle/interval proof could occur before the actual original draw trampoline. Capture the existing Begin epoch at the early selected-raster gate (keep noninjecting coverage-only query exception), require stable owner, active/ready geometry, selected chain, interval, no fault/rejection/conflict/resize and unchanged clear query witness. Recheck immediately before and after preflight; guard the actual submission before callback, at the void trampoline, and after callback return. The optional stack-local admission predicate leaves public callbacks unchanged when absent. A blocked trampoline does not issue the shifted draw; forward the original once after synchronous binding restoration, distinguish attempted versus issued versus contract fault, reject the interval and cancel pending temporal acquisition. If already issued, never repeat; record issued raster in existing warmup, refuse coverage commit on lost proof. WARP fixture exercises allowed, refused before callback, refused before draw, lost proof after draw, duplicate submission and exactly-once native fallback; source-order regression added. No new GPU commands, hook, retained COM identity, allocation or wait; bounded additional atomic/owner/interval checks and indirect predicate calls per selected private raster callback, no measured overhead. Callback must honor synchronous restoration and existing serialized owner contract. No rollback of issued draw, no proof of pre-install/deferred/hidden queries, arbitrary concurrent or reentrant lifecycle mutation, actual FC4 query occurrence, or native pixel equivalence. A04/A15 partial and A60 remains open. No local tests, private SDK/game execution or global scan. New public CI pending. Next verify CI and prioritize remaining concrete raster/temporal blockers and exact MRT5 evidence; no owner diagnostic launch.
+
+## Pass 59 — constat et limite
+
+CI742 (48365073363) 5/5 successful, all jobs completed and inspected. Baseline 92f0c70202337614b618b313d756c9f151b18114. Private temporal direct draw previously reused querySafe after resource inspection; depth route and SR replacement likewise lacked a generation witness across the observed call. Add stack-local PrivateTemporalCall bound to the existing serialized owner, selected chain, geometry interval, active route, no conflict/resize and clear unchanged observed Begin epoch. Sticky portable witness refuses renewal within the same call. Check before and after actual depth acquisition, both liveDraw paths and SR replacement; preserve initial unrelated native nonwriter behavior, native observation, noninjecting coverage-only depth exception and public nonprivate semantics. On lost witness reject geometry, cancel live route/history and pending private SR, clear evaluation and compose clock; preserve the issued composition fact and original suppression return to avoid a duplicate draw. Already submitted GPU output cannot be undone. Portable eight truth sequences and source-order regressions added; no new GPU commands, hooks, waits, allocations or COM references; additional bounded atomic reads and branch checks, cost unmeasured. Scope is observed call boundaries only, not internal SDK or unhooked/deferred/preexisting queries, all concurrency, or actual engine behavior; no claim of complete raster rollback or game functionality. A04/A15/A60 open, no shader admission or corpus reclassification. New tests not executed locally, private SDK/game unavailable; new CI pending. Next prioritize exact remaining raster and MRT5 discriminators, then base qualification; no repeat global scan or diagnostic launch.
 
 ## Règle de passation obligatoire
 

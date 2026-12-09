@@ -109,5 +109,14 @@ int main(){
     if(!resize.present(true,true,true))return 46;
     resize.temporalAttempt();resize.returned(true);
     if(resize.armed())return 47;
+    for(unsigned mask=0;mask<8;++mask){
+        fc4native::NativeTemporalCallWitness call;
+        bool expected=true;
+        for(unsigned i=0;i<3;++i){
+            expected=expected&&((mask&(1u<<i))!=0);
+            if(call.observe((mask&(1u<<i))!=0)!=expected)return 48;
+        }
+        if(call.observe(true)!=expected)return 49;
+    }
     std::puts("native_geometry_warmup: all fixtures passed");
 }

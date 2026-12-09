@@ -920,10 +920,10 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(end.index('origEnd(c,a)'),end.index('nativeQueries.end(a)'))
         self.assertIn('c==context.Get()&&!overlayInternal',begin)
         self.assertIn('c==context.Get()&&!overlayInternal',end)
-        self.assertIn('if(allow&&!privateNoEvaluation()&&(!nativeUploadEnabled||nativeQueries.clear()))',hooks)
+        self.assertIn('else if(!nativeUploadEnabled||nativeQueries.clear())',hooks)
         self.assertIn('if(!querySafe)liveDlaaRoute.validatePendingGeometry(false);',hooks)
         self.assertIn('if(!querySafe||!liveDlaaRoute.wantsPixel())',hooks)
-        self.assertIn('querySafe&&joined&&covered?privateSrPublisher.replace',hooks)
+        self.assertIn('safeReplacement?privateSrPublisher.replace',hooks)
         self.assertEqual(hooks.count('nativeQueries.reset()'),1)
         self.assertIn('53,27,28};',hooks)
 
@@ -1071,8 +1071,28 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(present.index('const bool resizeWitnessBefore='),present.index('const auto hr=origPresent('))
         self.assertIn('if(resizeWitnessBefore&&captureThread()&&privateResizeWitness.present(',present)
         self.assertEqual(hooks.count('notePrivateResizeTemporalAttempt();'),8)
-        self.assertIn('if(querySafe&&joined&&covered)notePrivateResizeTemporalAttempt();',hooks)
+        self.assertIn('if(safeReplacement)notePrivateResizeTemporalAttempt();',hooks)
         self.assertIn('native_resize_temporal_attempt_after_suspend',hooks)
+
+    def test_temporal_call_witness_checks_before_and_after_native_operations(self):
+        root=Path(__file__).resolve().parents[1]
+        hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        witness=hooks.split('struct PrivateTemporalCall {',1)[1].split('void STDMETHODCALLTYPE hookDispatch(',1)[0]
+        self.assertIn('nativeQueries.clearSince(epoch)',witness)
+        self.assertIn('interval==geometryInterval',witness)
+        self.assertIn('liveDlaaRoute.invalidateLiveInterval();',witness)
+        self.assertIn('privateSrAwaiting=privateSrBlitSubmitted=false;',witness)
+        dispatch=hooks.split('void STDMETHODCALLTYPE hookDispatch(',1)[1].split('void STDMETHODCALLTYPE ',1)[0]
+        self.assertLess(dispatch.index('if(!temporal.valid())temporal.reject();'),dispatch.index('liveDlaaRoute.depth('))
+        self.assertIn('if(!temporal.valid())temporal.reject();',dispatch.split('liveDlaaRoute.depth(',1)[1])
+        draw=hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
+        self.assertIn('const bool safeReplacement=querySafe&&joined&&covered&&temporal.valid();',draw)
+        self.assertIn('return hr==S_OK; // an issued replacement is not repeated',draw)
+        self.assertLess(draw.index('if(!temporal.valid()){temporal.reject();return false;}'),draw.index('const bool submitted=liveDlaaRoute.liveDraw('))
+        after=draw.split('const bool submitted=liveDlaaRoute.liveDraw(',1)[1]
+        self.assertLess(after.index('if(!temporal.valid())'),after.index('if(privateSr'))
+        self.assertIn('if(submitted&&publicationActivationSink)privateTrialComposed=true;',after)
+        self.assertIn('return submitted;',after)
 
     def test_private_raster_witness_guards_synchronous_trampoline(self):
         root=Path(__file__).resolve().parents[1]

@@ -878,6 +878,29 @@ void recordSceneCompute(ID3D11DeviceContext* c) noexcept {
     fc4native::visitComputeUavResources(c,device->GetFeatureLevel(),
         [](ID3D11Resource* resource) noexcept {recordOpaqueResourceWrite(resource);});
 }
+// One observed private acquisition/composition call. No retained COM
+// identity or promise of isolation of SDK-internal queries.
+struct PrivateTemporalCall {
+    bool enabled{};
+    UINT64 epoch{},interval{};
+    IDXGISwapChain* chain{};
+    fc4native::NativeTemporalCallWitness witness;
+    explicit PrivateTemporalCall(bool check) noexcept:enabled(check),
+        epoch(check?nativeQueries.beginEpoch():0),interval(check?geometryInterval:0),
+        chain(check?liveDlaaChain:nullptr){}
+    bool valid() noexcept {
+        return !enabled||witness.observe(active.load()&&captureThread()&&liveDlaaActive.load()&&
+            !contextConflict.load()&&!privateResizeGuard.suspended()&&chain&&
+            chain==liveDlaaChain&&chain==captureChain()&&interval==geometryInterval&&nativeQueries.clearSince(epoch));
+    }
+    void reject() noexcept {
+        if(!enabled)return;
+        if(combinedGeometry)geometryFrame.reject();
+        liveDlaaRoute.invalidateLiveInterval();
+        privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
+        privateTrialEvaluated=false;composeClock.reset();
+    }
+};
 void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) noexcept {
     if(overlayInternal){origDispatch(c,x,y,z);return;}
     // Match the actually bound shader at a nonempty selected-context dispatch.
@@ -891,6 +914,7 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
     const bool wantsDepth=selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&liveDlaaRoute.wantsDepth();
     const bool learnDepth=selected&&liveDlaaActive.load()&&livePublication.ready()&&captureChain()==liveDlaaChain&&x&&y&&z&&combinedGeometry&&publicationActivationSink;
     if(wantsDepth||learnDepth){
+        PrivateTemporalCall temporal(wantsDepth&&publicationActivationSink&&nativeUploadEnabled&&!privateNoEvaluation());
         ComPtr<ID3D11ComputeShader> shader;c->CSGetShader(shader.GetAddressOf(),nullptr,nullptr);
         std::array<char,65> digest{};
         {std::lock_guard<std::mutex> lock(mutex);
@@ -931,13 +955,17 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
                     combinedCallbacks.viewportTrial==TRUE,geometryFrame.coverageReady()))allow=false;
             }
         }
-        if(allow&&!privateNoEvaluation()&&(!nativeUploadEnabled||nativeQueries.clear())){
-            notePrivateResizeTemporalAttempt();
-            liveDlaaRoute.depth(c,key,commandOrdinal,x,y,z);
-            if(combinedGeometry&&publicationActivationSink&&key==fc4native::FrameSurfaceProbe::depthShader&&
-               liveDlaaRoute.liveStage()==1){
-                trialHit(TS::depth_route);
-                privateTrialTrace.event(L".ngx-trial.log",6,"native_depth_route_matched");
+        if(allow&&!privateNoEvaluation()){
+            if(!temporal.valid())temporal.reject();
+            else if(!nativeUploadEnabled||nativeQueries.clear()){
+                notePrivateResizeTemporalAttempt();
+                liveDlaaRoute.depth(c,key,commandOrdinal,x,y,z);
+                if(!temporal.valid())temporal.reject();
+                else if(combinedGeometry&&publicationActivationSink&&key==fc4native::FrameSurfaceProbe::depthShader&&
+                   liveDlaaRoute.liveStage()==1){
+                    trialHit(TS::depth_route);
+                    privateTrialTrace.event(L".ngx-trial.log",6,"native_depth_route_matched");
+                }
             }
         }
     }
@@ -1538,7 +1566,10 @@ HRESULT WINAPI readMotionUpload(ID3D11DeviceContext* c,ID3D11Buffer* cb,float* w
 bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(!liveDlaaActive.load()||overlayInternal||!captureThread()||contextConflict.load()||privateResizeGuard.suspended()||
        c!=context.Get()||captureChain()!=liveDlaaChain)return false;
-    const bool querySafe=!nativeUploadEnabled||nativeQueries.clear();
+    PrivateTemporalCall temporal(publicationActivationSink&&nativeUploadEnabled);
+    const bool querySafe=(!nativeUploadEnabled||nativeQueries.clear())&&temporal.valid();
+    // Preserve native nonwriter exemptions: an unrelated direct draw
+    // under a query is not itself an attempted temporal intervention.
     if(!querySafe)liveDlaaRoute.validatePendingGeometry(false);
     // A known failed geometry interval cannot resume a pending temporal
     // acquisition. Cancel before any further motion/copy/compose inspection,
@@ -1554,8 +1585,12 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     // inspection; no readback, trace export or additional GPU work.
     if(n!=4||start){
         if(querySafe&&!privateNoEvaluation()&&livePublication.ready()&&liveDlaaRoute.wantsPixel()){
-            notePrivateResizeTemporalAttempt();
-            liveDlaaRoute.liveDraw(c,{},commandOrdinal,n,start);
+            if(!temporal.valid())temporal.reject();
+            else {
+                notePrivateResizeTemporalAttempt();
+                liveDlaaRoute.liveDraw(c,{},commandOrdinal,n,start);
+                if(!temporal.valid())temporal.reject();
+            }
         }
         return false;
     }
@@ -1597,9 +1632,14 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
             if(privateSrAwaiting&&!privateSrBlitSubmitted){
                 overlayInternal=true;
                 const bool covered=geometryFrame.coverageReady()&&!geometryFault&&geometryReady;
-                if(querySafe&&joined&&covered)notePrivateResizeTemporalAttempt();
-                const auto hr=querySafe&&joined&&covered?privateSrPublisher.replace(device.Get(),c,liveDlaaChain,commandOrdinal):S_FALSE;
+                const bool safeReplacement=querySafe&&joined&&covered&&temporal.valid();
+                if(safeReplacement)notePrivateResizeTemporalAttempt();
+                const auto hr=safeReplacement?privateSrPublisher.replace(device.Get(),c,liveDlaaChain,commandOrdinal):S_FALSE;
                 overlayInternal=false;
+                if(!temporal.valid()){
+                    temporal.reject();
+                    return hr==S_OK; // an issued replacement is not repeated
+                }
                 if(hr==S_OK){privateSrBlitSubmitted=true;return true;}
                 privateSrPublisher.boundary();privateSrAwaiting=false;
                 liveDlaaRoute.confirmLivePublication(false);
@@ -1632,6 +1672,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         liveDlaaRoute.validatePendingGeometry(false);
         return false;
     }
+    if(!temporal.valid()){temporal.reject();return false;}
     const auto priorStage=liveDlaaRoute.liveStage();
     const bool composeAttempt=trialCompose&&priorStage==3;
     if(trialCompose&&!composeAttempt)trialHit(TS::compose_route_blocked);
@@ -1641,6 +1682,14 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     const bool privateSr=combinedGeometry&&combinedCallbacks.privateSrComposition;
     notePrivateResizeTemporalAttempt();
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start,(composeAttempt||privateSr)?&composeStatus:nullptr);
+    if(!temporal.valid()){
+        overlayInternal=false;
+        temporal.reject();
+        // Keep the issued-composition fact for the final abort/history
+        // predicate, but never acknowledge this operation as a valid join.
+        if(submitted&&publicationActivationSink)privateTrialComposed=true;
+        return submitted;
+    }
     if(privateSr&&!combinedCallbacks.unjitteredEvaluationOnly&&composeStatus==FC4_NATIVE_PRIVATE_COMPOSED){
         ComPtr<ID3D11ShaderResourceView> privateColor;
         if(liveDlaaRoute.readPrivateColor(privateColor.GetAddressOf())==S_OK&&

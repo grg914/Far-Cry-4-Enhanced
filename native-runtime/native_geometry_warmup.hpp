@@ -5,6 +5,12 @@ constexpr bool nativeGeometryPublicationVerified(bool coveredPublication,bool se
     bool queryClearBeforePresent,bool queryClearAfterPresent) noexcept {
     return coveredPublication&&selectedDepthMatched&&!rejected&&queryClearBeforePresent&&queryClearAfterPresent;
 }
+// Do not renew an invalid observation within the same temporal call.
+class NativeTemporalCallWitness {
+    bool valid_{true};
+public:
+    bool observe(bool safe) noexcept {valid_=valid_&&safe;return valid_;}
+};
 // Diagnostic-only, render-owner witness. A successful resize must return
 // before any subsequent selected ordinary Present counts. This is not a
 // pixel-quality, GPU-idle, or post-resize resource lifetime proof.
