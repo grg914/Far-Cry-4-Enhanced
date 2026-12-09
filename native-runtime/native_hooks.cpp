@@ -3622,8 +3622,13 @@ extern "C" BOOL WINAPI FC4EnableNativePublicationActivation(FC4NativePublication
        presentSink||watchedChain||watchedFactory||publicationActivationSink||selectedChain.load()||
        !publicationActivation.arm())return FALSE;
     auto enabled=[](const wchar_t* name) noexcept {wchar_t value[2]{};return GetEnvironmentVariableW(name,value,2)==1&&value[0]==L'1';};
+    // The private camera-only diagnostic uses the shared final-raster-stage
+    // camera observer after attach; use the same candidate family during
+    // native discovery. This is selection evidence only, never draw admission.
+    const bool diagnosticDiscovery=qualityPrepareOnly==FALSE&&fc4native::privatePermissiveBuilt()&&
+        fc4native::privatePermissiveRequested();
     sharedRasterDiscovery=enabled(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")||enabled(L"FC4_ENHANCED_NGX_VIEWPORT_TRIAL")||
-        (qualityPrepareOnly==TRUE&&enabled(L"FC4_ENHANCED_NGX_QUALITY_EVALUATION_ONLY"));
+        diagnosticDiscovery||(qualityPrepareOnly==TRUE&&enabled(L"FC4_ENHANCED_NGX_QUALITY_EVALUATION_ONLY"));
     publicationActivationSink=callback;return TRUE;
 }
 extern "C" HRESULT WINAPI FC4ReadSelectedPublicationChain(IDXGISwapChain** out) noexcept {

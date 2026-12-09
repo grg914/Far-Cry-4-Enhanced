@@ -460,6 +460,12 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",7,"diagnostic_partial_raster_miss",S_FALSE);',hooks)
         self.assertIn('if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",8,"diagnostic_history_discarded",S_FALSE);',hooks)
         self.assertIn('if(privatePermissiveDiagnostic)privateDiagnosticTrace.event(L".ngx-permissive.log",9,"diagnostic_native_interval_ready");',hooks)
+        # Match the opt-in discovery family to the post-attach camera observer.
+        discovery=hooks[hooks.index("extern \"C\" BOOL WINAPI FC4EnableNativePublicationActivation"):hooks.index("extern \"C\" HRESULT WINAPI FC4ReadSelectedPublicationChain")]
+        self.assertIn("diagnosticDiscovery=qualityPrepareOnly==FALSE&&fc4native::privatePermissiveBuilt()&&\n        fc4native::privatePermissiveRequested()",discovery)
+        self.assertIn("diagnosticDiscovery||(qualityPrepareOnly==TRUE",discovery)
+        self.assertIn("sharedRasterDiscovery||latePublication.qualityDiscovery())?sharedCameraCandidate(c):cameraCapture.matchesLiveCamera(c)",hooks)
+        self.assertIn("if(privatePermissiveDiagnostic&&!geometryFrame.rejected())observeSharedCamera(c,true);",hooks)
         temporal=(Path(__file__).resolve().parents[1]/'src/native_dlaa_session.cpp').read_text(encoding='utf-8')
         conversion=(Path(__file__).resolve().parents[1]/'src/dunia_conversion.cpp').read_text(encoding='utf-8')
         frame=(Path(__file__).resolve().parents[1]/'src/d3d11_frame.cpp').read_text(encoding='utf-8')
