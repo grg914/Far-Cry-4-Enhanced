@@ -12,6 +12,8 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
 
 | CI748 (f476a53) | Pass64 guarded opaque command-list block gained braces and immediate query-loss logging, but an existing exact source assertion still required its old unbraced form | Pass65 requires updated guarded block and loss logging before native ExecuteCommandList; preserve all existing cancellation and no-fake-Present assertions; rerun full CI |
 
+| CI751 (1673a55) | Two existing exact source assertions retained obsolete inline Present owner and alternate-only expiry strings | Pass68 updates both against pinned source and verifies expiry before publication; preserve portable truth table and all other safety assertions; rerun full CI |
+
 ## Review before each change
 
 1. Read current AGENTS.md, ETAT_AVANCEMENT.txt, docs/project-state.json and affected source, including call sites and ownership transfer. Review exact pinned API headers and upstream documentation, not memory alone.

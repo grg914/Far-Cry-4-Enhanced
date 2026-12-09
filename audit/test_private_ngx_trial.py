@@ -957,7 +957,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(viewport)presentViewport(covered,evaluated,composed);',warmup)
         self.assertIn('else present(covered,composed);',warmup)
         self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness);', hooks)
-        self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());\n    const bool resizeWitnessBefore=captureThread()&&privateResizeWitness.armed();\n    fc4native::NativeTemporalCallWitness presentMutation;\n    if(captureThread()&&nativeUploadEnabled&&publicationActivationSink&&liveDlaaActive.load())\n        presentMutationWitness=&presentMutation;\n    const auto hr=origPresent(chain,interval,flags);\n    presentMutationWitness=nullptr;\n    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));',hooks)
+        self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());\n    const bool resizeWitnessBefore=captureThread()&&privateResizeWitness.armed();\n    fc4native::NativeTemporalCallWitness presentMutation;\n    const bool observedPrivateOwner=captureThread()&&nativeUploadEnabled&&publicationActivationSink&&liveDlaaActive.load();\n    if(observedPrivateOwner)presentMutationWitness=&presentMutation;\n    const auto hr=origPresent(chain,interval,flags);\n    presentMutationWitness=nullptr;\n    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));',hooks)
         self.assertIn('queryClearBeforePresent&&finalPresentWitness);',hooks)
         self.assertIn('nativeGeometryPublicationVerified(coveredBeforePresent,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness)',hooks)
         self.assertIn('const bool retainHistory=joined&&exactGeometryPublication;', hooks)
@@ -1182,7 +1182,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(present.index('const auto hr=origPresent('),present.index('const bool preserveIndependent='))
         self.assertIn('if(preserveAlternate)trialHit(TS::alternate_ignored);',present)
         self.assertLess(present.index('const auto hr=origPresent('),present.index('const bool preserveAlternate='))
-        self.assertLess(present.index('if((alternate&&!preserveAlternate)'),present.index('livePublication.present('))
+        self.assertLess(present.index('if((independent&&!preserveIndependent)||(alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();'),present.index('livePublication.present('))
         self.assertNotIn('alternate&&hr==S_OK',present)
 
     def test_original_present_blocks_private_render_interventions(self):

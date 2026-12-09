@@ -4,6 +4,8 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
+- CI750 5/5 verified; CI751 (48386374007) completed 4/5, gate two obsolete source assertions. Pass 68 : correction des deux tests Present, sans changement runtime ; nouvelle CI en attente.
+
 - CI749 5/5 verified; CI750 (48385576075) 5/5 successful, all jobs completed and inspected. Pass 67 : contrôle du témoin pour Present sur périphérique indépendant ; nouvelle CI en attente.
 
 - CI748 completed 4/5 (gate only); CI749 (48384843799) 4/5 successful, remaining jobs pending at inspection. Pass 66 : exclusion des interventions privées pendant Present natif ; nouvelle CI en attente.
@@ -42,7 +44,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI750 et CI pass 67, traiter les blocages A60 concrets, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
+- Prochaine action : vérifier CI pass 68, cibler la couverture shaders et les blocages A60 concrets, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -161,6 +163,7 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 65 — repair opaque command-list regression fixture (A60 partial)
 - Pass 66 — suppress private rendering during original Present (A04/A15 partial)
 - Pass 67 — independent-device Present retention uses scoped witness (A04/A15 partial)
+- Pass 68 — repair Present witness source fixtures (A60 partial)
 
 ## Pass 51 — constat et limite
 
@@ -229,6 +232,10 @@ CI748 (48384013658) completed 4/5, only obsolete gate assertion failed; CI749 (4
 ## Pass 67 — constat et limite
 
 CI749 (48384843799) verified 5/5, all jobs completed; CI750 (48385576075) 5/5 successful, all jobs completed and inspected. Baseline a759ca9a965927bae835ffcb26f8d070fbd172b8. The pass62/66 scoped mutation witness applied to any original Present on the private render owner, but ignoreBoundary unconditionally preserved a positively different-device swap chain. If that original call reenters the selected context, the observed mutation or lost query proof can invalidate the selected interval despite device mismatch. Require stable selected identity, pre-call clear query proof and final sticky mutation/query witness for independent retention only in the existing scoped private owner route; otherwise expire inputs and follow existing interrupted-boundary disarm/abort behavior. No new logical Present or resize success, native HRESULT/forwarding, device-loss classification and foreign/public independent retention unchanged. Conservative refusal possible with an already active query. Portable regression exhausts 32 predicate combinations and tests interrupted native-only versus already-issued raster; source wiring checks shared witness and expiry. Reviewed fixed 4096 pixel identity cap versus corpus count: no evidence available proving actual runtime saturation; do not expand COM retention or claim this is the observed blocker. No new hooks, allocation, GPU commands, waits or measured performance change. No proof of actual reentrant FC4 path, unobserved operations or rollback of issued raster. No local test execution, SDK or gameplay; new public CI pending. A60 remains open. Next verify CI; use discriminating existing shader evidence, no rescan or intermediate owner launch.
+
+## Pass 68 — constat et limite
+
+CI751 (48386374007) completed 4/5, Windows, both full-adapter jobs and AVM1 successful; gate failed. Actual downloaded gate log: 371 tests, one failure and one error, two skipped. test_explicit_dlaa_and_sr_share_isolated_camera_and_result line 960 still expected the old inline owner guard; test_nonlogical_present_preservation_requires_final_query_witness line 1185 still searched for the old alternate-only prefix. Update both assertions to require the exact new scoped owner predicate, witness installation, original Present and epoch proof, and full independent/alternate/TEST expiry before publication. Checked both corrected source literals and ordering directly against pinned native_hooks.cpp before commit; this is not execution of the Python suite. Keep all other assertions and the portable truth-table regression intact. No runtime changes, no lower thresholds. Register both actual regressions; avoid duplicate stale source assertions on subsequent changes. Last fully verified baseline CI750 (48385576075), a759ca9a965927bae835ffcb26f8d070fbd172b8. New CI pending; no local suite, private SDK, gameplay or new shader classification. A60 remains open. Next verify corrected CI, then prioritize actual shader coverage and empirical qualification prerequisites without rescan or intermediate launch.
 
 ## Règle de passation obligatoire
 
