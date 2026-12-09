@@ -1,0 +1,66 @@
+# Repository-wide maturity and consistency audit — 2026-12-09
+
+Audited exact tree: [447061cd](https://github.com/grg914/Far-Cry-4-Enhanced/commit/447061cd55cc80c4b5b620022d230162f7b68903). Scope: complete Git tree inventory, cross-module status review of main source entry points, settings/schema and staging, owner acceptance, private NGX startup and qualification, historical evidence and current CI logs. This is a repository-wide maturity/status audit, not a line-by-line security audit or a new private compilation/game run. No user files inspected on the PC, no new GPU measurement.
+
+## Inventory and CI
+
+486 tracked files; tree response not truncated. Counts: audit 169, docs 97, native-runtime 110, src 37, tests 22, settings 10, menu 11, native-builder 10, private-ngx 8, third_party 5, shaders 1, root 5, workflows 1. Largest current blob audit/native-pipeline-evidence.json (2,060,241 bytes); no current tracked blob above 5 MB; no filenames matching inspected binary/game archive extensions (.dll/.exe/.fat/.dat/.zip/.pdb/.lib/.obj/.swf/.gfx/.feu/.dxbc/.bin/.7z). This is not an exhaustive history/content/license/secret audit. The size/corpus-name gate detects a violation after push, not before exposure.
+
+[CI728](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48344131454) — CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
+- windows: completed / success
+- avm1-compile: completed / success
+- full-adapter (ubuntu-latest): completed / success
+- gate: completed / success
+- full-adapter (windows-2022): completed / success
+Completed gate logs: 16 CTest, 356 audit Python and 49 settings tests; full-adapter Linux 10 CTest, Windows 20 CTest plus 7 Python tests. AVM1 isolated fixture passed. Counts are test executions in distinct suites, not distinct product features. Latest completed whole baseline before CI728: CI727 5/5; standalone analyzer and runtime code baseline CI726 5/5. Workflow is public trusted-main push/manual, read-only token, pinned checkout and other inspected actions, manual-only AVM1 artifact retention one day. Public host compilation and WARP do not certify current private SDK build or gameplay.
+
+## Product maturity — source and historical evidence
+
+| Area | Implemented / verified scope | Remaining blocker |
+|---|---|---|
+| Native UI and settings | 36 schema keys, staged dependency/conflict policy, generated Lua and isolated AVM1 controller | settings/stage.py explicitly reports every native-menu option unavailable; 0/36 selectable. menu/Enhanced.lua is auxiliary FC4Hook. Native Options receiver/registration in main and pause unknown. |
+| FPS | Actual diagnostic overlay observed; FPS mode only experimental in capability report | Real menu binding; no measured PC latency from frame time |
+| Global FOV | Offline profile transaction | Real application in target game/conditions not demonstrated |
+| Weapon/vehicle/mount FOV | Historical combined offline report 511 resources, 345 targets (240 weapon/viewmodel + 105 vehicle/mount), 690 fields; original archive rollback documented | Owner previously perceived no change; actual archive precedence/effective camera remains blocked; do not repeat same trial |
+| Quality/performance | Profile staging and bounded configuration | No verified engine effects or FPS benefit |
+| ADS | Request/configuration | Engine binding absent |
+| SDR and archive modules | Natural staging, local builder and profile merge policies | Game effect, conflicts/precedence and temporal compatibility remain unverified |
+| Primary DLAA/DLSS | Direct NGX D3D11 path, temporal reconstruction, private host and controlled fallback; preset M requested for DLAA and Quality | Actual raster jitter, motion/projection/depth/exposure and final scene publication, then real private build and gameplay. Preset request != actual model |
+| Streamline alternative | Controlled RTX four modes, 64 evaluations, 56 publications, 8 fallbacks across separate historical builds | Not game integration; no identical standalone smoke rerun |
+| Historical direct NGX | 2026-12-04 owner probe, two isolated DLAA evaluations/readbacks at native 1920x1080, cleanup | No swapchain/game inputs/current build; no repeat of isolated proof |
+| Reflex / Boost | src/reflex_session.cpp validates ordered markers and measured frame timing in controlled contract | Real engine simulation and submit boundaries; independent integration not verified |
+| HDR | Controlled HDR backend and WARP tests | Game colorspace, exposure/UI integration and output validation |
+| AF16x, selective MSAA, beyond-stock LOD | Unmapped features in registry; controlled AF, pass analysis, quarantined root subresolution | No native schema toggle for AF, actual scene sampler mapping, selective primary MSAA and resolution/bands proof |
+| Runtime safety | Exact on-disk build hash guard; ownership, query, predication, cancellation, resize, resource and fallback guards in audit passes | Three confirmed failed-start persistent recovery, release logging, actual thread/device teardown, partial shifted frame and query coverage; Present1 not found in inspected native_hooks.cpp |
+| Distribution | Private trial rollback mechanisms and release design | No verified final installer or license clearance of exact payload. Public original source permitted, private SDK/game binaries excluded |
+
+Sources: settings/schema.json, settings/stage.py, menu/Enhanced.lua, docs/project-state.json (settings_groups/dependency_nodes/closed_campaigns), docs/native-enhanced-menu.md, docs/owner-acceptance-criteria.md, docs/evidence/fov-combined-2026-12-04.json, audit/rtx-hardware-validation.json, docs/evidence/ngx-private-lifecycle-2026-12-04.json, private-ngx/ngx_frame_session.cpp, src/reflex_session.cpp, native-runtime/game_build_guard.hpp, native-runtime/native_hooks.cpp, docs/release-installer.md. All inspected at the audited tree.
+
+## Critical findings and next discriminators
+
+| ID | Priority | Finding / exact evidence | Next acceptance / no-repeat rule |
+|---|---|---|---|
+| STATUS-01 | Blocking | Latest owner corpus not received. Old/new corpus 3,947/34,663 vs 23,283/34,663 statically classified; 96/98 archives. | Run standalone corpus once with correct PowerShell/CMake prerequisites; compare digest set, diagnostics, candidates. Reuse report if already provided. No runtime coverage inference. |
+| STATUS-02 | Blocking | A61/A62 qualification_plan in audit/private_ngx_trial.py iterates all 12 SCENES from audit/coverage_campaign_audit.py for coverage, then all for jitter, including Valley of the Yetis, Escape from Durgesh and Hurk before A63. AGENTS.md requires base campaign first, DLC only after functional common pipeline. It also includes menus/map/cinematics while the numeric gate requires 600 contiguous selected main-depth scene Presents. | Do not execute the current global 24-session plan. Reconcile base-first scope and scene applicability; retain strict numerical gates for eligible 3D scenes; explicitly handle non-scene UI/cinematic acceptance separately, never fabricate a pass or relax coverage silently. Establish one grouped, nonredundant owner procedure, with distinct base and later DLC gates. |
+| STATUS-03 | Blocking | A04 and A15 remain partial in pre-DLAA audit. A shifted draw already issued cannot be undone by later rejection; observed immediate query boundaries cannot attest all preexisting/deferred queries. | Preserve fail-closed and abort policies; targeted proof for actual partial-raster risk and query boundary, no claim of completed full A60 merely from CI. |
+| STATUS-04 | Blocking | A57 dither resource bindings and A58 MRT5 producer semantics not verified; water camera-pair disagreement and true screen-dependent PS remain open. | Use new corpus and original evidence, prioritize runtime-weighted blockers. No blanket SHA exception deletion or generic admission. |
+| STATUS-05 | High | private-ngx SDK build script requires authorized pinned SDK, exact DLLs, clean source; CI does not compile/link actual SDK. | After offline corrections, private build receipt for the correct source then base-first functional acceptance. No isolated smoke repetition. |
+| STATUS-06 | High | Native menu receiver and actual FOV integration remain unresolved despite completed FEU/AVM1/file-backed scans and archive rebuild. | Reuse existing evidence; investigate a distinct native receiver/precedence discriminator, not another identical scan. |
+| STATUS-07 | High | No real comparative FPS, GPU, latency, VRAM or stability benchmark; logical texture removal for qualification is not an in-game DLSS speedup. | Measure equivalent scenes/settings after actual functionality. |
+| STATUS-08 | Documentation | README opens on old v0.46 diagnostic and requests historical kits, conflicting with current handoff. Older docs contain historical plans and publication policy. | Add current status header linking canonical handoff; keep historical text explicitly subordinate. |
+| STATUS-09 | High | Four unmapped feature families and 12/13 dependency nodes not game_verified; even backend_verified profile node is not native release readiness. | Preserve executable gating; actual native menu plus validated feature effects, installation/rollback, no inert options. |
+| STATUS-10 | Operational | CMake path failure recorded, resolution proposed but not confirmed; script requires cmake visible. | Always include session bypass + dynamic discovery. Check existing user report before reissuing collection. |
+
+## Current A53–A64
+
+A53–A55 implemented and CI-tested, but real live coverage/upload/refusal observations pending; A56 incomplete archives; A57–A58 static proof only; A59 review only; A60 extensive corrections but full acceptance/remaining risks open. A61/A62 harness CI-tested, global plan requires correction (STATUS-02), 0 verified real scenes in available evidence. A63 DLAA and A64 DLSS blocked. Historical 67.17% is a static classification ratio, never product completion or coverage.
+
+## Execution order
+
+1. Obtain updated corpus summary using standalone build; if already provided, analyze it. No new game launch.
+2. Resolve observed corpus blockers and the STATUS-02 base-first qualification design before any A61/A62 launch; retain remaining A60 audit blockers explicitly.
+3. Authorized private build and grouped base coverage/jitter/functional DLAA acceptance, with visual checks, cleanup and no promotion from numerical gates alone.
+4. DLC validation after base DLAA; separate DLSS SR resolution and bands validation, then measured performance.
+5. In parallel where independently justified: real menu/receiver and FOV, startup/release safety, Reflex/HDR/AF and installer prerequisites. Keep prior closed evidence scoped.
+
+No code, settings activation, or qualification thresholds changed by this status audit. No full history scan, exhaustive source review, actual GPU profiling, private build or game execution performed. The current documentation commit is not its own verified CI checkpoint.

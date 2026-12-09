@@ -1,3 +1,9 @@
+# Far Cry 4 Enhanced — current status (2026-12-09)
+
+**Development / diagnostics only. No playable DLAA/DLSS release.** Start with [AGENTS.md](AGENTS.md), [current handoff](docs/session-handoff.md), [repository maturity audit](docs/repository-status-audit-2026-12-09.md) and [A53–A64 progress](docs/pre-dlaa-progress.md). The older version sections below are historical and must not be used to request repeated diagnostics. The next owner evidence is the updated offline corpus summary; no game launch yet. The current 24-session qualification plan needs base-first scope correction before use.
+
+---
+
 # v0.46 — one supervised validation campaign across Kyrat and DLC
 
 [Complete validation instructions](docs/full-validation-v0.46.md). One command, isolated profile variants, one ZIP; offline single-player only. DLSS activation remains gated.

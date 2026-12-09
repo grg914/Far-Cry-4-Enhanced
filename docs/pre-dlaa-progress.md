@@ -1,6 +1,6 @@
 # DLAA / DLSS qualification progress
 
-Updated 2026-12-09 — consolidated cross-conversation handoff. CI726 and [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772) both 5/5. Current owner setup and indexed discoveries: [session-handoff.md](session-handoff.md). No new corpus, SDK build or game run. Consolidation documentation CI pending.
+Updated 2026-12-09 — repository-wide maturity audit. CI728: 5/5 successful at final inspection, all complete; CI727 was fully green. See [status audit](repository-status-audit-2026-12-09.md) for STATUS-01–10. Current global A61/A62 plan requires base-first correction before launch. No new corpus, private SDK or game run.
 
 | ID | Scope | Implementation / evidence |
 |---|---|---|
@@ -11,10 +11,10 @@ Updated 2026-12-09 — consolidated cross-conversation handoff. CI726 and [CI727
 | A57 | Dither MRT4 | Static proof improved; live bindings unverified |
 | A58 | MRT5 motion | Static proof improved; producer semantics unverified |
 | A59 | SHA exceptions | Review automated; no exceptions removed |
-| A60 | Full audit and optimization | In progress: temporal cancellation, VRAM accounting, DXGI resize, qualification-only allocation removal, copy identity validation, reusable jitter evidence, immutable pixel metadata lookup, sampled CPU callback timing (Windows fix CI722 green); actual profiling and final non-regression pending |
-| A61 | Native scene coverage >=99% | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 passed; real game campaign not run |
-| A62 | 600 native + 600 jittered frames | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 passed; real game campaign not run |
+| A60 | Full audit and optimization | In progress: temporal cancellation, VRAM accounting, DXGI resize, qualification-only allocation removal, copy identity validation, reusable jitter evidence, immutable pixel metadata lookup, sampled CPU callback timing (Windows fix CI722 green); actual profiling, A04/A15 residual risks, final non-regression and scope correction pending |
+| A61 | Native scene coverage >=99% | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 passed; global plan blocked pending STATUS-02 base-first correction; real game campaign not run |
+| A62 | 600 native + 600 jittered frames | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 passed; global plan blocked pending STATUS-02 base-first correction; real game campaign not run |
 | A63 | Functional DLAA | Blocked by empirical prerequisites |
 | A64 | Functional DLSS | Blocked by DLAA and independent render-resolution qualification |
 
-Last measured archive corpus: 23,283 / 34,663 statically classified (67.17%); 96/98 archives complete. Neither is a runtime coverage result. No fresh corpus, game replay, private SDK build or GPU timing in pass 46. Do not convert implementation counts or CI results into a global completion percentage. Next: after the latest green CI, execute audit/run_shader_corpus.ps1 on the game PC, send compact summary; compare actual shader classifications and archive errors before private build or scene qualification. No further speculative optimization substitutes for actual game evidence. This file is the concise current state; detailed history is in pre-dlaa-project-audit-2026-12-08.md.
+Last measured archive corpus: 23,283 / 34,663 statically classified (67.17%); 96/98 archives complete. Neither is a runtime coverage result. No fresh corpus, game replay, private SDK build or GPU timing in pass 46. Do not convert implementation counts or CI results into a global completion percentage. Next: obtain/reuse compact corpus summary; compare actual classifications and archive errors; correct STATUS-02 base-first qualification scope before any game launch. No further speculative optimization substitutes for actual game evidence. This file is the concise current state; detailed history is in pre-dlaa-project-audit-2026-12-08.md.

@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "as_of": "2026-12-09",
-  "source_commit": "0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8",
+  "source_commit": "447061cd55cc80c4b5b620022d230162f7b68903",
   "verified_ci": {
-    "number": 727,
-    "run": 48342285772,
+    "number": 728,
+    "run": 48344131454,
     "jobs": "5/5"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
@@ -537,14 +537,17 @@
   },
   "resume_prompt": "Reprends Far Cry 4 Enhanced sur https://github.com/grg914/Far-Cry-4-Enhanced. Lis D'ABORD AGENTS.md, docs/session-handoff.md, les champs actuels de docs/project-state.json et docs/pre-dlaa-progress.md. Vérifie HEAD et les CI exactes. Le journal docs/pre-dlaa-project-audit-2026-12-08.md et les campagnes clôturées du registre contiennent les preuves et découvertes : recherche le sujet avant de proposer une modification ou un test. ETAT_AVANCEMENT.txt et la roadmap conservent l'historique, pas une priorité concurrente. Ne répète aucun travail ni capture déjà effectué sans régression, changement de contrat ou nouvelle preuve discriminante; explique la différence. Reprends le prochain blocage concret, pas une ancienne recommandation. Respecte docs/owner-acceptance-criteria.md, docs/offline-first-validation.md, docs/private-ngx-validation-gates.md et les décisions récentes du propriétaire. DLAA natif stable campagne principale puis DLC, DLSS 4.5 Quality ensuite; autres options selon leurs dépendances. Aucun asset propriétaire/SDK privé, secret, force-push ou activation non prouvée. À chaque avancée et avant de terminer une conversation, mets à jour le point de reprise, le registre canonique, l'état A53–A64 et l'historique des découvertes/échecs avec commit, preuves, CI réellement vérifiée, limites, prochain blocage et actions utilisateur déjà faites. Si aucune avancée, ne crée pas de faux progrès. Les commandes Windows doivent toujours inclure bypass de session et détection CMake via vswhere/PATH, voir guide. Ne demande pas de refaire le nouveau corpus s'il est déjà fourni; exploite-le d'abord.",
   "last_work": {
-    "scope": "2026-12-09 — passes 16–46 consolidated in docs/pre-dlaa-project-audit-2026-12-08.md; latest owner setup and current discoveries in docs/session-handoff.md. Prior lengthy scope preserved in the immutable pre-consolidation Git snapshot 0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8.",
-    "validation": "CI726 on 7af78e76 and CI727 on 0658962b both 5/5 verified. Corpus-only Windows build and self-test validated by CI; local owner execution still blocked by PowerShell setup until confirmed. Private SDK/game/actual performance unverified.",
+    "scope": "Repository-wide maturity audit at 447061cd55cc80c4b5b620022d230162f7b68903; see docs/repository-status-audit-2026-12-09.md and session-handoff.md. Complete tree inventory and cross-module review, not exhaustive source/security verification.",
+    "validation": "CI728: 5/5 successful at final inspection, all complete; CI727 was fully green. No private SDK or gameplay test. Audit documentation successor CI pending.",
     "actual_game_activation": false,
     "next_blockers": [
-      "Obtain updated owner compact corpus summary (standalone analyzer; no MinHook or NGX). If already supplied, analyze it rather than repeat collection.",
-      "Resolve 2 incomplete archives, compare identities and classification changes, prioritize remaining runtime-weighted blockers; do not infer runtime coverage from static classifications.",
-      "Water camera pair, MRT4 dither live bindings and MRT5 producer semantics remain unverified; use existing evidence and gates, not blanket admission.",
-      "Full audit residual risks and private SDK/game acceptance remain open; A61/A62 prepared, 0/12 each; A63 main DLAA then DLC, A64 DLSS only after prerequisites.",
+      "STATUS-01 updated owner compact corpus; reuse any already supplied report.",
+      "STATUS-02 correct base-first A61/A62 qualification plan before game launch; explicitly handle menus/map/cinematics, no false pass.",
+      "STATUS-03 partial-raster A04 and query A15 residual evidence; full A60 not closed.",
+      "STATUS-04 archive/dither/MRT5/water outstanding proof; no blanket admission.",
+      "STATUS-05 authorized private build then base-first functional DLAA, DLC, SR.",
+      "STATUS-06 actual native menu/FOV; distinct evidence only.",
+      "STATUS-07 measured performance; STATUS-09 remaining feature/release dependencies.",
       "startup_recovery",
       "native_menu",
       "primary_chain",
@@ -616,9 +619,10 @@
     "legacy_snapshot_commit": "0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8",
     "legacy_register_checkpoint": "90511205cc711b5e4172d2e579e8f880006527ab",
     "runtime_code_checkpoint": "7af78e7651fd78b748e59e925db8c6f1ef980e66",
-    "latest_verified_ci": 727,
+    "latest_verified_ci": 728,
     "owner_corpus_received": false,
-    "next_action": "Collect FC4-Corpus-Summary.json with standalone analyzer; reuse it if already received. No speculative repetition.",
-    "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence."
+    "next_action": "Obtain/reuse updated corpus summary; correct STATUS-02 base-first qualification scope before any game launch; preserve open A60 risks.",
+    "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence.",
+    "status_audit": "docs/repository-status-audit-2026-12-09.md"
   }
 }

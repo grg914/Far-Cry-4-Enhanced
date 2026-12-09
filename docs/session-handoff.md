@@ -5,9 +5,13 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 ## Dernier état vérifié
 
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
-- Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Le commit de consolidation qui suit n'est pas encore testé.
+- Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
 - Prochaine action unique : nouveau corpus local via `audit/run_shader_corpus.ps1` puis transmettre `FC4-Corpus-Summary.json`. Ne pas lancer le jeu ni demander un nouveau diagnostic intermédiaire à cette étape. Si le fichier a déjà été fourni dans la conversation courante ou une conversation précédente accessible, le récupérer/analyser avant de redemander quoi que ce soit.
+
+## Dernier audit de maturité
+
+[Audit transversal du dépôt (2026-12-09)](repository-status-audit-2026-12-09.md) : 486 fichiers, 36 clés de réglages, zéro option native disponible, aucune validation DLAA/DLSS réelle. STATUS-02 bloque le lancement du plan A61/A62 global : DLC imposés avant DLAA base et scènes sans activité 3D potentielle. Corriger le périmètre et l'ordre avant tout essai, sans baisser les seuils. A04/A15 restent partiels. Prochaine preuve propriétaire = corpus compact; pas de nouveau lancement jeu. CI ne suffit pas à clôturer A60.
 
 ## Découvertes et décisions à conserver
 
