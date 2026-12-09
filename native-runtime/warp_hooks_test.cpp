@@ -42,6 +42,32 @@ int main(){
         if(!issued)original();
     }
     if(count!=5)return 20;
+    // A refused trampoline must not run the original with substituted
+    // state. The native caller retains exactly one post-callback fallback.
+    struct BoundaryFixture {
+        bool safe{true};unsigned calls{},mode{};
+        static bool allow(void* p) noexcept {return static_cast<BoundaryFixture*>(p)->safe;}
+        static HRESULT WINAPI apply(void* p,const FC4NativeGeometryDraw*,FC4NativeGeometrySubmit submit,void* user) noexcept {
+            auto& f=*static_cast<BoundaryFixture*>(p);++f.calls;
+            if(f.mode==1)f.safe=false;
+            submit(user);
+            if(f.mode==2)f.safe=false;
+            if(f.mode==3)submit(user);
+            return S_OK;
+        }
+    };
+    for(unsigned n=0;n<5;++n){
+        BoundaryFixture f;f.mode=n;f.safe=n!=4;
+        unsigned draws=0;auto draw=[&]() noexcept {++draws;};
+        FC4NativeGeometryCallbacks guardCb{&f,BoundaryFixture::apply};
+        fc4native::NativeDrawSubmission<decltype(draw)> guarded{draw};
+        guarded.admit=BoundaryFixture::allow;guarded.admissionUser=&f;
+        bool consistent=false;const bool issued=guarded.apply(guardCb,info,consistent);
+        if(issued!=(n==0||n==2||n==3)||consistent!=(n!=3)||
+           guarded.boundaryRefused!=(n==1||n==2||n==4)||f.calls!=(n==4?0u:1u))return 1130;
+        if(!issued)draw();
+        if(draws!=1)return 1131;
+    }
     fc4native::NativeGeometryFrame frame;
     FC4NativeCombinedGeometry combined{cb,beginGeometry,sealGeometry};
     if(!frame.begin(combined,7,128,72)||frame.jitter()[0]!=.25f||frame.ready())return 22;

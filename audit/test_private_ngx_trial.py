@@ -1074,6 +1074,24 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(querySafe&&joined&&covered)notePrivateResizeTemporalAttempt();',hooks)
         self.assertIn('native_resize_temporal_attempt_after_suspend',hooks)
 
+    def test_private_raster_witness_guards_synchronous_trampoline(self):
+        root=Path(__file__).resolve().parents[1]
+        hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        wrapper=(root/'native-runtime/native_draw_submission.hpp').read_text(encoding='utf-8')
+        witness=hooks.split('struct PrivateRasterWitness {',1)[1].split('template<class Draw>',1)[0]
+        self.assertIn('nativeQueries.clearSince(epoch)',witness)
+        self.assertIn('interval==geometryInterval',witness)
+        self.assertIn('!privateResizeGuard.suspended()',witness)
+        self.assertLess(wrapper.index('if(!self.checkBoundary())return;'),wrapper.index('self.issued=true;self.original();'))
+        self.assertLess(wrapper.index('const auto hr=cb.apply('),wrapper.index('checkBoundary();',wrapper.index('const auto hr=cb.apply(')))
+        for start,end in (('bool nativeViewportDraw(','bool nativeGeometryDraw('),('bool nativeGeometryDraw(','void STDMETHODCALLTYPE hookDraw(')):
+            body=hooks.split(start,1)[1].split(end,1)[0]
+            self.assertLess(body.index('PrivateRasterWitness rasterWitness('),body.index('geometryCallbacks.apply('))
+            self.assertIn('else if(!rasterWitness.valid())',body)
+            self.assertLess(body.index('submit.admit=PrivateRasterWitness::admit'),body.index('submit.apply('))
+            self.assertIn('else if(submit.boundaryRefused)rasterWitness.reject();',body)
+            self.assertIn('return issued;',body)
+
     def test_nonlogical_present_preservation_requires_final_query_witness(self):
         root=Path(__file__).resolve().parents[1]
         hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')

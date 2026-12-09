@@ -1,6 +1,6 @@
 # DLAA / DLSS qualification progress
 
-Updated 2026-12-09 — pass 57, independent same-build resize fallback acceptance protocol. CI740 5/5 successful at inspection, all jobs completed; CI739 documentation regression resolved. New CI pending.
+Updated 2026-12-09 — pass 58, synchronous raster admission witness. CI741 (48363099491) 5/5 successful, all jobs completed and inspected. New CI pending.
 
 | ID | Scope | Implementation / evidence |
 |---|---|---|
@@ -11,10 +11,10 @@ Updated 2026-12-09 — pass 57, independent same-build resize fallback acceptanc
 | A57 | Dither MRT4 | 608 strict chroma, 121 buffer passes overall; dither live bindings unverified |
 | A58 | MRT5 motion | Owner corpus: zero mixed-motion current/previous/strict chroma candidates; 112 first LOD and 422 MAD refusals. Pass 51 extends independent LOD; pass 52 adds exact fused MAD dependency form (CI736 5/5). Actual operands, replay and producer semantics unverified |
 | A59 | SHA exceptions | 30 exact: 13 plain replacement candidates, 5 dither, 12 required/unmeasured; none removed |
-| A60 | Full audit and optimization | In progress: temporal cancellation, VRAM accounting, DXGI resize, qualification-only allocation removal, copy identity validation, reusable jitter evidence, immutable pixel metadata lookup, sampled CPU callback timing (Windows fix CI722 green); actual profiling, A04/A15 residual risks (pass 50 endpoint checks, pass 53 observed Begin epoch, pass 54 nonlogical Present retention), pass 55 separate resize return/60-Present witness, pass 56 observed post-suspension temporal attempt refusal; pass 57 separate same-build resize/fallback acceptance protocol implemented; final non-regression and actual acceptance pending |
+| A60 | Full audit and optimization | In progress: temporal cancellation, VRAM accounting, DXGI resize, qualification-only allocation removal, copy identity validation, reusable jitter evidence, immutable pixel metadata lookup, sampled CPU callback timing (Windows fix CI722 green); actual profiling, A04/A15 residual risks (pass 50 endpoint checks, pass 53 observed Begin epoch, pass 54 nonlogical Present retention, pass 58 synchronous draw admission witness), pass 55 separate resize return/60-Present witness, pass 56 observed post-suspension temporal attempt refusal; pass 57 separate same-build resize/fallback acceptance protocol implemented; final non-regression and actual acceptance pending |
 | A61 | Native scene coverage >=99% | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 passed; base-only plan 7 scenes, scope CI732 passed; real game 0/7 |
 | A62 | 600 native + 600 jittered frames | Harness tested; deliberate-pause resume CI724 passed; stricter evidence CI725 passed; base-only plan 7 scenes, scope CI732 passed; real game 0/7 |
 | A63 | Functional DLAA | Same-build handoff implemented, CI733 verified; blocked by A60 and empirical prerequisites |
 | A64 | Functional DLSS | Blocked by DLAA and independent render-resolution qualification |
 
-Latest inspected compact report: 23,286/34,663 (67.1783%), 96/98 archives, 30 exact exceptions, 1,140 parity candidates (1,122 unclassified). All observed shaders from complete shadersobj.fat. No real game or SDK evidence. Next: verify pass57 CI, resolve remaining A60 offline gates, then base A61/A62/A63 and independent fallback acceptance; no global rescan. Full local JSON not yet received.
+Latest inspected compact report: 23,286/34,663 (67.1783%), 96/98 archives, 30 exact exceptions, 1,140 parity candidates (1,122 unclassified). All observed shaders from complete shadersobj.fat. No real game or SDK evidence. Next: verify pass58 CI; prioritize concrete raster/temporal and MRT5 blockers, then base A61/A62/A63 and independent fallback acceptance; no global rescan. Full local JSON not yet received.

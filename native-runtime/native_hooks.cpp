@@ -1737,6 +1737,26 @@ void observeSharedCamera(ID3D11DeviceContext* c,bool compare=false) noexcept {
             reflected.viewportIndex==fc4native::ViewportIndexOutput::absent,nullptr,compare);
     }
 }
+// Private selected-raster witness, stack-local under the existing
+// synchronous owner contract. Query generation catches an entire observed
+// Begin/End between early qualification and the actual draw trampoline.
+struct PrivateRasterWitness {
+    bool enabled{},query{};
+    UINT64 interval{},epoch{};
+    explicit PrivateRasterWitness(bool check,bool checkQuery) noexcept:
+        enabled(check),query(check&&checkQuery),interval(geometryInterval),
+        epoch(query?nativeQueries.beginEpoch():0){}
+    bool valid() const noexcept {
+        return !enabled||(active.load()&&captureThread()&&geometryActive.load()&&geometryReady&&!geometryFault&&
+            !contextConflict.load()&&!privateResizeGuard.suspended()&&captureChain()==geometryChain&&
+            interval==geometryInterval&&!geometryFrame.rejected()&&(!query||nativeQueries.clearSince(epoch)));
+    }
+    static bool admit(void* p) noexcept {return static_cast<PrivateRasterWitness*>(p)->valid();}
+    void reject() const noexcept {
+        geometryFrame.reject();
+        liveDlaaRoute.validatePendingGeometry(false);
+    }
+};
 template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthStencilView* depth,FC4DrawKind kind,UINT elements,UINT instances,Draw& original) noexcept {
     if(geometryFrame.viewportClosed())return false;
     auto miss=[&]() noexcept {geometryFrame.uncovered(depth);return false;};
@@ -1759,6 +1779,7 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     // A query may end before compose. Do not shift subsequent selected
     // scene draws after forwarding an unsafe one, or count this interval
     // as a successful native preflight. Native overlays stay exempt.
+    PrivateRasterWitness rasterWitness(publicationActivationSink!=nullptr,nativeUploadEnabled);
     if(publicationActivationSink&&nativeUploadEnabled&&
        !geometryFrame.requireRasterBoundary(nativeQueries.clear())){
         liveDlaaRoute.validatePendingGeometry(false);return false;
@@ -1814,12 +1835,14 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     }
     fc4native::NativeGeometryFrame::PreparedRaster prepared;
     if(!geometryFrame.prepareRaster(depth,late,prepared))return miss();
+    if(!rasterWitness.valid()){rasterWitness.reject();return false;}
     if(!geometryWarmup.armed()){
         info.preflightOnly=TRUE;bool called=false;
         const auto forbidden=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
         notePrivateResizeTemporalAttempt();
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbidden,&called);
         if(called){geometryFault=true;geometryFrame.reject();trialHit(TS::preflight_rejected);}
+        else if(!rasterWitness.valid()){rasterWitness.reject();trialHit(TS::preflight_rejected);}
         else if(hr==S_OK&&geometryFrame.commitRaster(prepared)){trialHit(TS::preflight_ok);}
         else {
             trialHit(TS::preflight_rejected);
@@ -1831,11 +1854,13 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
         return false;
     }
     fc4native::NativeDrawSubmission<Draw> submit{original};bool consistent=false;
+    if(rasterWitness.enabled){submit.admit=PrivateRasterWitness::admit;submit.admissionUser=&rasterWitness;}
     notePrivateResizeTemporalAttempt();
     const bool issued=submit.apply(geometryCallbacks,info,consistent);
     if(publicationActivationSink&&!privateJitterOnly)geometryWarmup.noteExperimentalSubmission(issued);
     bool committed=false;
     if(!consistent){geometryFault=true;geometryFrame.reject();}
+    else if(submit.boundaryRefused)rasterWitness.reject();
     else if(issued){
         committed=geometryFrame.commitRaster(prepared);
         if(committed)privateTrialTrace.event(L".ngx-trial.log",4,"native_viewport_geometry_submitted");
@@ -1897,6 +1922,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     }
     // Same rule for projection preflight and actual shifted raster. Keep
     // coverage-only census inspecting native shaders without injection.
+    PrivateRasterWitness rasterWitness(combinedGeometry&&publicationActivationSink,nativeUploadEnabled&&!privateCoverageOnly);
     if(combinedGeometry&&publicationActivationSink&&nativeUploadEnabled&&!privateCoverageOnly&&
        !geometryFrame.requireRasterBoundary(nativeQueries.clear())){
         liveDlaaRoute.validatePendingGeometry(false);return false;
@@ -2202,6 +2228,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(late&&!material&&!fc4native::projectionLateColorCandidate(info)){trialHit(TS::binding_rejected);trialHit(TS::bind_late);return miss();}
     fc4native::NativeGeometryFrame::PreparedRaster prepared;
     if(combinedGeometry&&!geometryFrame.prepareRaster(depth.Get(),late,prepared))return miss();
+    if(!rasterWitness.valid()){rasterWitness.reject();return false;}
     if(combinedGeometry&&publicationActivationSink&&!geometryWarmup.armed()){
         info.preflightOnly=TRUE;
         bool called=false;
@@ -2218,6 +2245,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
                 fc4native::observeRasterBindings(c,depth.Get(),mainDepthSelection.matches(depth.Get())));
         };
         if(called){rejectedCallback(1);trialHit(TS::preflight_rejected);geometryFault=true;geometryFrame.reject();}
+        else if(!rasterWitness.valid()){rasterWitness.reject();trialHit(TS::preflight_rejected);}
         else if(hr==S_OK){
             if(geometryFrame.commitRaster(prepared)){
                 trialHit(TS::preflight_ok);
@@ -2262,6 +2290,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         return false; // hook submits original native draw exactly once
     }
     fc4native::NativeDrawSubmission<Draw> submit{original};
+    if(rasterWitness.enabled){submit.admit=PrivateRasterWitness::admit;submit.admissionUser=&rasterWitness;}
     CallbackTimer callbackTimer(true);
     notePrivateResizeTemporalAttempt();
     bool consistent=false;const bool issued=submit.apply(geometryCallbacks,info,consistent);
@@ -2269,9 +2298,10 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(combinedGeometry&&publicationActivationSink&&!privateJitterOnly)geometryWarmup.noteExperimentalSubmission(issued);
     if(!consistent)geometryFault=true;
     if(combinedGeometry){
-        const bool committed=issued&&consistent&&geometryFrame.commitRaster(prepared);
+        const bool committed=issued&&consistent&&!submit.boundaryRefused&&geometryFrame.commitRaster(prepared);
         trialHit(committed?TS::jitter_ok:TS::jitter_rejected);
         if(!consistent)geometryFrame.reject();
+        else if(submit.boundaryRefused)rasterWitness.reject();
         else if(issued){
             if(committed){
                 if(!geometryFrame.rejected()&&publicationActivationSink)
