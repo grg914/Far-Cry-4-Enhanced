@@ -325,6 +325,25 @@ int main(){
         }
         if(strict(h+p+current+divide+uv+"add o4.zw, r6.xyxy, -r3.xyxy\nret\n")||
            strict(h+p+current+divide+uv+"add o0.zw, r6.xyxy, -r3.xyxy\nret\n"))return 202;
+        // Exact raw clip register allocation, including separate W and
+        // in-place swizzles. The previous UV proof still requires X,Y,W.
+        const std::string raw="mov r4.xyz, v5.xyzx\n";
+        const std::string copiedDiv="div r6.xy, r4.xyxx, r4.zzzz\n";
+        if(!strict(h+p+current+raw+copiedDiv+uv+end)||
+           !materialNativeParity(h+chroma+current+raw+copiedDiv+uv+end,0,&d,true,5,3,true))return 203;
+        if(!strict(h+p+current+"mov r4.zw, v5.xxxy\nmov r7.y, v5.z\nrcp r7.w, r7.y\nmul r6.xy, r4.zwzz, r7.wwww\n"+uv+end))return 204;
+        if(!strict(h+p+current+raw+"mov r4.xyz, r4.yzxz\ndiv r6.xy, r4.zxzz, r4.yyyy\n"+uv+end))return 205;
+        if(!strict(h+p+current+"mov r4.xy, v5.xyxx\ndiv r6.xy, r4.xyxx, v5.zzzz\n"+uv+end)||
+           !strict(h+p+current+"mov r7.w, v5.z\ndiv r6.xy, v5.xyxx, r7.wwww\n"+uv+end))return 206;
+        if(strict(h+p+current+"mov r4.xyz, -v5.xyzx\n"+copiedDiv+uv+end)||
+           strict(h+p+current+"mov r4.xyzw, v5.xyzw\n"+copiedDiv+uv+end)||
+           strict(h+p+current+raw+"mov r4.z, l(1)\n"+copiedDiv+uv+end))return 207;
+        if(strict(h+p+current+raw+"div r6.xy, r4.yxxx, r4.zzzz\n"+uv+end)||
+           strict(h+p+current+raw+"div r6.xy, r4.xyxx, r4.zxzz\n"+uv+end)||
+           strict(h+p+current+raw+"rcp r7.x, r4.x\nmul r6.xy, r4.xyxx, r7.xxxx\n"+uv+end))return 208;
+        if(strict(h+p+current+raw+"mov o0.x, r4.z\n"+copiedDiv+uv+end)||
+           strict(h+p+current+raw+"discard_nz r4.z\n"+copiedDiv+uv+end)||
+           strict(h+p+current+raw+"mov r7.xy, r4.xwxx\n"+copiedDiv+uv+end))return 209;
         if(strict(h+p+current+"add o4.xy, v5.xyxx, -r3.xyxx\nret\n"))return 102;
         if(strict(h+p+current+"div r6.xy, v5.xyxx, v5.xxxx\n"+uv+end))return 103;
         if(strict(h+p+current+"div r6.xy, v5.xyxx, v5.zyzz\n"+uv+end))return 104;

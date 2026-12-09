@@ -405,9 +405,21 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
         const auto negPlain=[&](S s)noexcept{return starts(s,"-")&&plain(s.substr(1));};
         // 15 reciprocal W, 16/17 previous NDC XY, 18/19 previous
         // UV XY, 20/21 scaled NDC before the half-texel-range bias.
-        const auto prevInput=[&](unsigned i)noexcept{return provePrevious&&reg[i].kind=='v'&&reg[i].index==previous;};
-        const auto prevXY=[&](unsigned i)noexcept{return prevInput(i)&&plain(parts[i])&&lane(reg[i],mx)==0&&lane(reg[i],my)==1;};
-        const auto prevW=[&](unsigned i)noexcept{return prevInput(i)&&plain(parts[i])&&lane(reg[i],mx)==2;};
+        // 29/30/31: exact copies of reflected previous clip X/Y/W.
+        // Track raw values across register allocation only in strict
+        // previous proof; no arbitrary arithmetic or modifier can create them.
+        const auto prevLane=[&](unsigned i,unsigned k)noexcept -> unsigned {
+            if(!provePrevious||!plain(parts[i]))return 0;
+            const auto& q=reg[i];const auto src=lane(q,k);
+            if(q.kind=='v'&&q.index==previous&&src<3)return 29+src;
+            if(q.kind=='r'&&src<4){
+                const auto tag=tags[q.index][src];
+                if(tag>=29&&tag<=31)return tag;
+            }
+            return 0;
+        };
+        const auto prevXY=[&](unsigned i)noexcept{return prevLane(i,mx)==29&&prevLane(i,my)==30;};
+        const auto prevW=[&](unsigned i)noexcept{return prevLane(i,mx)==31&&prevLane(i,my)==31;};
         const auto reciprocal=[&](unsigned i)noexcept{
             const auto& q=reg[i];
             return q.kind=='r'&&plain(parts[i])&&lane(q,mx)<4&&lane(q,my)<4&&
@@ -473,12 +485,11 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 // reciprocal in any one temporary lane; the source must
                 // still read the reflected previous clip W (v?.z) for
                 // that exact written destination lane.
-                if(!prevInput(1)||!plain(parts[1]))return false;
                 for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k)){
-                    if(lane(reg[1],k)!=2)return false;
+                    if(prevLane(1,k)!=31)return false;
                     next[k]=15;
                 }
-            }else if(provePrevious&&op=="div"&&dst.kind=='r'&&motionPair&&prevXY(1)&&prevW(2)&&lane(reg[2],my)==2){
+            }else if(provePrevious&&op=="div"&&dst.kind=='r'&&motionPair&&prevXY(1)&&prevW(2)){
                 next[mx]=16;next[my]=17;
             }else if(provePrevious&&op=="mul"&&dst.kind=='r'&&motionPair&&
                 ((prevXY(1)&&reciprocal(2))||(prevXY(2)&&reciprocal(1)))){
@@ -528,6 +539,12 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 if(motionOutput)writesMotion=true;
                 else if(dst.kind=='r'){next[mx]=13;next[my]=14;}
                 else return false;
+            }else if(provePrevious&&op=="mov"&&dst.kind=='r'&&reg[1].kind=='v'&&reg[1].index==previous&&plain(parts[1])){
+                for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k)){
+                    const auto tag=prevLane(1,k);
+                    if(!tag)return false;
+                    next[k]=static_cast<unsigned char>(tag);
+                }
             }else if(mixedMotion&&op=="mov"&&dst.kind=='r'&&reg[1].kind=='r'&&plain(parts[1])){
                 // Exact temporary-to-temporary transport of motion
                 // expressions only. Preserve each source tag according
@@ -538,7 +555,7 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                     const auto source=lane(reg[1],k);
                     if(source>=4)return false;
                     const auto tag=tags[reg[1].index][source];
-                    if(tag<9||tag>21)return false;
+                    if((tag<9||tag>21)&&!(provePrevious&&tag>=29&&tag<=31))return false;
                     next[k]=tag;
                 }
             }else if(motionOutput&&op=="mov"&&xyTags(1,13)&&plain(parts[1])&&

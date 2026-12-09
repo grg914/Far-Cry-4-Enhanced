@@ -4,6 +4,8 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
+- CI752 (48389329401) 4/5 successful, remaining jobs pending at inspection. Pass 69 : transport exact des coordonnées clip précédentes dans la preuve MRT5 hors ligne ; nouvelle CI en attente.
+
 - CI750 5/5 verified; CI751 (48386374007) completed 4/5, gate two obsolete source assertions. Pass 68 : correction des deux tests Present, sans changement runtime ; nouvelle CI en attente.
 
 - CI749 5/5 verified; CI750 (48385576075) 5/5 successful, all jobs completed and inspected. Pass 67 : contrôle du témoin pour Present sur périphérique indépendant ; nouvelle CI en attente.
@@ -44,7 +46,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI pass 68, cibler la couverture shaders et les blocages A60 concrets, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
+- Prochaine action : vérifier CI752 et CI pass 69, cibler la couverture shaders et les blocages A60 concrets, puis qualification base. Exploiter les preuves MRT5 exactes si accessibles. Aucun nouveau scan global ni lancement jeu intermédiaire.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -164,6 +166,7 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 66 — suppress private rendering during original Present (A04/A15 partial)
 - Pass 67 — independent-device Present retention uses scoped witness (A04/A15 partial)
 - Pass 68 — repair Present witness source fixtures (A60 partial)
+- Pass 69 — exact previous clip coordinate transport in offline MRT5 proof (A58 partial)
 
 ## Pass 51 — constat et limite
 
@@ -236,6 +239,10 @@ CI749 (48384843799) verified 5/5, all jobs completed; CI750 (48385576075) 5/5 su
 ## Pass 68 — constat et limite
 
 CI751 (48386374007) completed 4/5, Windows, both full-adapter jobs and AVM1 successful; gate failed. Actual downloaded gate log: 371 tests, one failure and one error, two skipped. test_explicit_dlaa_and_sr_share_isolated_camera_and_result line 960 still expected the old inline owner guard; test_nonlogical_present_preservation_requires_final_query_witness line 1185 still searched for the old alternate-only prefix. Update both assertions to require the exact new scoped owner predicate, witness installation, original Present and epoch proof, and full independent/alternate/TEST expiry before publication. Checked both corrected source literals and ordering directly against pinned native_hooks.cpp before commit; this is not execution of the Python suite. Keep all other assertions and the portable truth-table regression intact. No runtime changes, no lower thresholds. Register both actual regressions; avoid duplicate stale source assertions on subsequent changes. Last fully verified baseline CI750 (48385576075), a759ca9a965927bae835ffcb26f8d070fbd172b8. New CI pending; no local suite, private SDK, gameplay or new shader classification. A60 remains open. Next verify corrected CI, then prioritize actual shader coverage and empirical qualification prerequisites without rescan or intermediate launch.
+
+## Pass 69 — constat et limite
+
+CI752 (48389329401) 4/5 successful, remaining jobs pending at inspection. Gate regression of CI751 corrected in pass68. Baseline 1bb718232a5c71bb344307453adfa792240c1c1d. Existing strict previous-UV proof accepts direct reflected previous clip XYZ (X,Y,W) only at DIV or RCP/MUL; exact raw input copies in compiler-allocated temporaries are rejected before the motion math. Add distinct tags 29/30/31 for those exact raw values in strict previous mode only, allow plain MOV to temporary and existing exact tagged MOV transport, resolve semantic X/Y/W in actual written lanes for DIV and RCP/MUL. Both denominator lanes must be W; no modifier, fourth input lane, arbitrary arithmetic, output escape, discard or unknown lane accepted. Existing taint, counts, interpolation, strict chroma, current offset, target4 and runtime admission unchanged. Synthetic fixtures cover direct copy, separated W, lane permutations, mixed raw and copied operands, sign, undeclared fourth lane, overwrite, wrong axes/denominator/reciprocal, output and discard escapes. No exact owner operands or corpus replay available; no claim any actual digest or refusal count is fixed. Offline classification only; no SDK/game, no new runtime hook or admission, no SHA exception removal. New tests not executed locally; CI pending. A58 and A60 remain partial. Next verify CI and use original evidence where available before base qualification; no rescan or intermediate owner launch.
 
 ## Règle de passation obligatoire
 
