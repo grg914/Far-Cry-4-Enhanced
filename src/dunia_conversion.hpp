@@ -1,6 +1,7 @@
 #pragma once
 #include "dunia_constants.hpp"
 #include "temporal.hpp"
+#include <cstring>
 namespace fc4 {
 // Only an independently verified convention is accepted. No auto-detection.
 enum class MatrixStorage {unknown,rowMajor,columnMajor};
@@ -85,6 +86,26 @@ bool prepareDuniaRasterJitter(const std::array<float,232>&,uint32_t width,uint32
 bool prepareDuniaMaterialPixelOffsets(const std::array<float,232>& rasterSource,
     const std::array<float,232>& pixelSource,uint32_t width,uint32_t height,
     sl::float2 jitter,std::array<float,232>& out) noexcept;
+// Compare the entire actual 960-byte CPU upload, including the 32-byte
+// allocation tail. Bitwise equality intentionally distinguishes signed
+// zero and NaN payloads. No shader or GPU execution proof is implied.
+struct DuniaPatchAudit {
+    uint64_t epoch{};
+    std::array<uint32_t,8> changed{};
+    bool allowed{};
+};
+inline DuniaPatchAudit auditDuniaUploadPatch(const float* original,const float* proposed,
+    uint64_t epoch,bool offsetOnly=false) noexcept {
+    DuniaPatchAudit result{};
+    if(!original||!proposed||!epoch)return result;
+    result.epoch=epoch;result.allowed=true;
+    for(unsigned i=0;i<240;++i){
+        if(!std::memcmp(original+i,proposed+i,sizeof(float)))continue;
+        result.changed[i/32]|=uint32_t(1)<<(i%32);
+        if(!((i==212||i==213)||(!offsetOnly&&i>=176&&i<184)))result.allowed=false;
+    }
+    return result;
+}
 // Pure math memoization only. No upload generation, binding, depth or
 // coverage witness is retained. Exact source bytes and signed jitter bits
 // are the key; two entries cover alternating projection and PS allocations.

@@ -41,6 +41,7 @@ private:
     const char* refusal_{}; // static reason, render owner only; no shader data
     DuniaProjectionMismatch mismatch_{};
     DuniaCameraPair cameraPair_{};
+    DuniaPatchAudit patchAudit_{};
     HRESULT reject(const char* reason) noexcept {refusal_=reason;return E_INVALIDARG;}
     HRESULT prepareCurrent(ID3D11Buffer*,const float*,UINT,ID3D11VertexShader*,ID3D11PixelShader*,
         ID3D11DepthStencilView*,UINT,UINT,UINT64,sl::float2,bool,bool validateOnly=false) noexcept;
@@ -72,6 +73,7 @@ public:
     const char* lastRefusal() const noexcept{return refusal_;}
     const DuniaProjectionMismatch& lastMismatch() const noexcept{return mismatch_;}
     const DuniaCameraPair& lastCameraPair() const noexcept{return cameraPair_;}
+    const DuniaPatchAudit& lastPatchAudit() const noexcept{return patchAudit_;}
     void invalidate() noexcept;
 };
 // Host-owned policy must independently certify the exact draw and its

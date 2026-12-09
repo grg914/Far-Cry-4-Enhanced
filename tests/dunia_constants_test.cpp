@@ -463,6 +463,21 @@ int main(){
     assert(!witness.compatible(1,original)&&!witness.matches(2,original)&&witness.matches(2,nextCamera));
     sl::float4x4 replayRaster{};
     assert(prepareDuniaRasterJitter(original,64,36,{.25f,-.375f},patched,&replayRaster));
+    {
+        std::array<float,240> a{},b{};
+        std::memcpy(a.data(),original.data(),sizeof(original));
+        std::memcpy(b.data(),patched.data(),sizeof(patched));
+        const auto proof=auditDuniaUploadPatch(a.data(),b.data(),1);
+        assert(proof.allowed&&proof.epoch==1&&!auditDuniaUploadPatch(a.data(),b.data(),1,true).allowed);
+        for(unsigned i=0;i<240;++i){
+            b=a;uint32_t bits{};std::memcpy(&bits,&b[i],4);bits^=0x80000000u;std::memcpy(&b[i],&bits,4);
+            const auto p=auditDuniaUploadPatch(a.data(),b.data(),2);
+            assert(p.allowed==((i>=176&&i<184)||i==212||i==213));
+            assert(p.changed[i/32]==(uint32_t(1)<<(i%32)));
+            assert(auditDuniaUploadPatch(a.data(),b.data(),2,true).allowed==(i==212||i==213));
+        }
+        assert(!auditDuniaUploadPatch(a.data(),a.data(),0).allowed);
+    }
     // Float equality would miss +0/-0 changes. All nonpatched words
     // must retain their exact IEEE754 representation, not merely value.
     for(unsigned i=0;i<232;++i)if(!(i>=176&&i<184)&&i!=212&&i!=213)

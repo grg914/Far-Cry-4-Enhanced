@@ -335,9 +335,40 @@ def parse_camera_pair(lines):
         "words":values,"activation_allowed":False}
 
 
+def parse_patch_audit(lines):
+    # Actual fresh CPU mirror versus the scratch payload; never a GPU
+    # readback or attestation of the game's own jittered camera.
+    result={"status":"unavailable","samples":[],"gpu_verified":False,"activation_allowed":False}
+    if lines is None:
+        return result
+    result["status"]="incomplete_or_invalid"
+    if not isinstance(lines,list) or not 1<=len(lines)<=2:
+        return result
+    samples=[];modes=set();identity=None
+    for line in lines:
+        m=re.fullmatch(r"patch mode=(preflight|submitted) interval=(\d{1,20}) ordinal=(\d{1,20}) epoch=(\d{1,20}) mask=([0-9a-f]{8}(?:,[0-9a-f]{8}){7}) pid=(\d{1,10}) tid=(\d{1,10}) value=0x00000000",line) if isinstance(line,str) and len(line)<=255 else None
+        if not m:
+            return result
+        mode,interval,ordinal,epoch,mask,pid,tid=m.groups()
+        if mode in modes or not all(0<int(x)<=2**64-1 for x in (interval,ordinal,epoch)) or not all(0<int(x)<=0xffffffff for x in (pid,tid)):
+            return result
+        if identity is not None and identity!=(pid,tid):
+            return result
+        identity=(pid,tid);modes.add(mode)
+        changed=[i*32+j for i,x in enumerate(mask.split(",")) for j in range(32) if int(x,16)&(1<<j)]
+        allowed=set(range(176,184))|{212,213}
+        if any(i not in allowed for i in changed):
+            return result
+        samples.append({"mode":mode,"interval":int(interval),"ordinal":int(ordinal),"epoch":int(epoch),
+                        "changed_word_indices":changed,"unchanged_word_count":240-len(changed),
+                        "nonzero_patch":bool(changed)})
+    result.update(status="cpu_upload_invariance_observed",samples=samples)
+    return result
+
+
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None):
-    limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
+    limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
               "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":257*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":129*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable = {}, []
@@ -375,6 +406,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     if build_identity is not None:
         report["build_identity"]=build_identity
     report["camera_pair"]=parse_camera_pair(logs.get("trial.ngx-camera-pair.log"))
+    report["camera_patch_audit"]=parse_patch_audit(logs.get("trial.ngx-patch-audit.log"))
     if mode == 'coverage_only':
         report['coverage_stage_a_numeric_pass'] = sustained_coverage_preflight(report)
     if mode == 'jitter_only':

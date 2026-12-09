@@ -9,7 +9,7 @@
 #include <atomic>
 namespace {
 using namespace fc4;
-fc4native::StartupTrace hostTrace,adapterTrace,cameraPairTrace;
+fc4native::StartupTrace hostTrace,adapterTrace,cameraPairTrace,patchAuditTrace;
 // Private trace: one bounded pair per process; no additional GPU access.
 void traceCameraPair(const DuniaCameraPair& pair,const FC4NativeGeometryDraw& info,
     UINT64 referenceOrdinal,const char* referenceVs,const char* referencePs) noexcept {
@@ -190,6 +190,22 @@ struct Host {
             if(pair.interval==info->interval&&pair.candidateUpload){
                 h.cameraPairWritten=true;
                 traceCameraPair(pair,*info,h.referenceOrdinal,h.referenceVs.data(),h.referencePs.data());
+            }
+        }
+        // One fresh successful upload per mode. This records the actual
+        // CPU mirror versus the exact scratch payload, not GPU readback.
+        // No addresses or camera values leave the owner process.
+        if(hr==S_OK&&h.trialAssumptions&&!h.admit&&info&&h.owner==GetCurrentThreadId()){
+            const auto& patch=h.jitter.lastPatchAudit();
+            if(patch.epoch&&patch.allowed){
+                char label[208]{};
+                std::snprintf(label,sizeof(label),
+                    "patch mode=%s interval=%llu ordinal=%llu epoch=%llu mask=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x",
+                    privatePreflight?"preflight":"submitted",static_cast<unsigned long long>(info->interval),
+                    static_cast<unsigned long long>(info->ordinal),static_cast<unsigned long long>(patch.epoch),
+                    unsigned(patch.changed[0]),unsigned(patch.changed[1]),unsigned(patch.changed[2]),unsigned(patch.changed[3]),
+                    unsigned(patch.changed[4]),unsigned(patch.changed[5]),unsigned(patch.changed[6]),unsigned(patch.changed[7]));
+                patchAuditTrace.event(L".ngx-patch-audit.log",privatePreflight?0u:1u,label);
             }
         }
         if(hr==S_OK&&h.pendingMotionTarget)h.motionTarget=h.pendingMotionTarget;

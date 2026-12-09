@@ -40,6 +40,25 @@ class PrivateTrialTest(unittest.TestCase):
         receipt.write_text(json.dumps(r),encoding='utf-8')
         with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head)
 
+    def test_patch_audit_trace(self):
+        from private_ngx_trial import parse_patch_audit
+        def row(mode,mask,pid=1):
+            return f"patch mode={mode} interval=1 ordinal=2 epoch=3 mask={mask} pid={pid} tid=2 value=0x00000000"
+        valid="00000000,00000000,00000000,00000000,00000000,00ff0000,00300000,00000000"
+        pre=row("preflight",valid)
+        sub=row("submitted",valid)
+        result=parse_patch_audit([pre,sub])
+        self.assertEqual(result["status"],"cpu_upload_invariance_observed")
+        self.assertEqual(result["samples"][0]["changed_word_indices"],list(range(176,184))+[212,213])
+        self.assertEqual(result["samples"][1]["unchanged_word_count"],230)
+        self.assertFalse(result["gpu_verified"])
+        self.assertFalse(result["activation_allowed"])
+        for bad in ([pre,pre],[pre,row("submitted",valid,3)],
+                    [row("submitted",valid[:-8]+"00000001")],
+                    [row("submitted",valid[:-8]+"80000000")],[pre[:-1]],[]):
+            self.assertEqual(parse_patch_audit(bad)["status"],"incomplete_or_invalid")
+        self.assertEqual(parse_patch_audit(None)["status"],"unavailable")
+
     def test_bounded_trial_report(self):
         (self.payload/'trial.ngx-trial.log').write_text('ready\n',encoding='ascii')
         (self.payload/'trial.ngx-progress.log').write_text('sample=8 present=60\npartial\nsample=2 present=3\n',encoding='ascii')

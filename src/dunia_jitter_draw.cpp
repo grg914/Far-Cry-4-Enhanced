@@ -54,13 +54,26 @@ HRESULT DuniaJitterDraw::prepareCurrent(ID3D11Buffer* source,const float* words,
     std::array<float,232> original{},patched{};
     std::memcpy(original.data(),words,sizeof(original));
     if(!projectionMath_.prepare(original,w,h,jitter,patched))return reject("projection_math");
+    // Private/native 960-byte uploads must preserve all non-jitter
+    // bytes before any scratch Map, even when using cached patch math.
+    // Keep the public controlled path's pre-existing allocation contract.
+    std::array<float,240> candidate{};
+    if(bytes==sizeof(candidate)){
+        std::memcpy(candidate.data(),words,sizeof(candidate));
+        std::memcpy(candidate.data(),patched.data(),sizeof(patched));
+        patchAudit_=auditDuniaUploadPatch(words,candidate.data(),epoch);
+        if(!patchAudit_.allowed)return reject("projection_patch_invariance");
+    }
     if(!validateOnly){
         D3D11_MAPPED_SUBRESOURCE mapped{};
         const auto hr=context_->Map(scratch_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped);
         if(hr!=S_OK)return hr;
         if(!mapped.pData){context_->Unmap(scratch_.Get(),0);return E_FAIL;}
-        std::memcpy(mapped.pData,words,bytes_);
-        std::memcpy(mapped.pData,patched.data(),sizeof(patched));
+        if(bytes==sizeof(candidate))std::memcpy(mapped.pData,candidate.data(),sizeof(candidate));
+        else{
+            std::memcpy(mapped.pData,words,bytes_);
+            std::memcpy(mapped.pData,patched.data(),sizeof(patched));
+        }
         context_->Unmap(scratch_.Get(),0);
     }
     source_=source;vertex_=vs;pixel_=ps;depth_=depth;width_=w;height_=h;epoch_=epoch;jitter_=jitter;ready_=true;
@@ -156,7 +169,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
     sl::float2 jitter,bool verified,void (*submit)(void*) noexcept,void* user,bool viewportZeroVerified,bool depthOnlyVerified,bool validateOnly,bool allowEquivalentPixelSource,ID3D11GeometryShader* verifiedGeometry,UINT64 frameInterval,bool materialPixel,const DomainProof* domainProof,bool coverageOutputProof,UINT materialSlots,bool materialCameraB0,bool materialCompensatedXY,bool readOnlyMotionColor,bool captureCameraPair) noexcept {
     if(!context_||owner_!=GetCurrentThreadId())return E_INVALIDARG;
     if(submitting_)return E_UNEXPECTED;
-    refusal_=nullptr;mismatch_={};cameraPair_.interval=0;
+    refusal_=nullptr;mismatch_={};cameraPair_.interval=0;patchAudit_={};
     if(!c||!read||!source||!vs||!depth||
        (!ps&&!depthOnlyVerified)||((depthOnlyVerified||verifiedGeometry)&&!viewportZeroVerified)||
        !verified||bytes_!=960||!submit||(materialPixel&&(!allowEquivalentPixelSource||!viewportZeroVerified||depthOnlyVerified)))return reject("upload_contract");
@@ -238,6 +251,13 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
             equivalentPixel=boundPixel;
         }
     }
+    std::array<float,240> pixelCandidate{};
+    if(splitPixel&&patchPixel){
+        std::memcpy(pixelCandidate.data(),pixelWords.data(),sizeof(pixelWords));
+        std::memcpy(pixelCandidate.data(),pixelPatched.data(),sizeof(pixelPatched));
+        if(!auditDuniaUploadPatch(pixelWords.data(),pixelCandidate.data(),pixelEpoch,materialCompensatedXY).allowed)
+            return reject("pixel_patch_invariance");
+    }
     if(validateOnly){
         // No scratch upload, binding changes or callback. Discard temporary
         // state so even the same fresh upload must really prepare next time.
@@ -271,8 +291,7 @@ HRESULT DuniaJitterDraw::drawFromUpload(ID3D11DeviceContext* c,UploadRead read,I
             const auto hr=context_->Map(pixelScratch_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped);
             if(hr!=S_OK)return hr;
             if(!mapped.pData){context_->Unmap(pixelScratch_.Get(),0);return E_FAIL;}
-            std::memcpy(mapped.pData,pixelWords.data(),sizeof(pixelWords));
-            std::memcpy(mapped.pData,pixelPatched.data(),sizeof(pixelPatched));
+            std::memcpy(mapped.pData,pixelCandidate.data(),sizeof(pixelCandidate));
             context_->Unmap(pixelScratch_.Get(),0);
             pixelScratchEpoch_=pixelEpoch;pixelScratchJitter_=jitter;pixelScratchMaterialXY_=materialCompensatedXY;
         }
