@@ -4,6 +4,8 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
+- CI743 and CI744 5/5 verified, all jobs completed and inspected. Pass 61 : calcul MRT5 exact sur paires de lanes temporaires, hors ligne uniquement ; nouvelle CI en attente.
+
 - CI743 (48366230124) 4/5 successful at inspection, remaining jobs pending. Passe 60 : propagation des expressions mouvement MRT5 entre lanes, analyse hors ligne uniquement; nouvelle CI en attente.
 
 - CI742 (48365073363) 5/5 successful, all jobs completed and inspected. Passe 59 : témoin synchrone des acquisitions et compositions temporelles, nouvelle CI en attente; aucun essai jeu.
@@ -28,7 +30,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI pass 60, cibler les blocages MRT5/producteurs et raster/temporaux sur preuves exactes, puis qualification base. Aucun nouveau scan global ni lancement jeu intermédiaire.
+- Prochaine action : vérifier CI pass 61, exploiter les preuves MRT5 exactes si accessibles, sinon traiter les blocages A60 concrets, puis qualification base. Aucun nouveau scan global ni lancement jeu intermédiaire.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -140,6 +142,7 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 58 — synchronous raster admission witness (A04/A15 partial)
 - Pass 59 — temporal acquisition and composition call witness (A04/A15 partial)
 - Pass 60 — lane-aware offline MRT5 motion expression transport (A58 partial)
+- Pass 61 — ordered temporary lane pairs for offline MRT5 arithmetic (A58 partial)
 
 ## Pass 51 — constat et limite
 
@@ -180,6 +183,10 @@ CI742 (48365073363) 5/5 successful, all jobs completed and inspected. Baseline 9
 ## Pass 60 — constat et limite
 
 CI743 (48366230124) 4/5 successful at inspection, remaining jobs pending. Baseline 63455af4cc52b9b25f02ecd1437cfcebd724d3e3. The compact owner corpus reports 401 unclassified MRT5 structural parity candidates and 422 MAD / 112 LOD first mixed-motion failures, but not their operands; neither the current full report nor original disassembly was available in prior inspection. Do not assert this change fixes a specific archived digest or increases counts. Existing strict previous-UV proof only accepted RCP into temporary X, although an exact scalar reciprocal of reflected previous clip W can be allocated in any lane. Use the actual destination-lane source swizzle, require one temporary destination lane, exact previous input Z and no modifier. Also allow exact temporary-to-temporary MOV of motion dependency tags 9–21 in mixed mode only; each written lane must select an existing tagged source, preserve its semantic identity and handle in-place permutations from pre-write tags. No plain parity/noise relaxation, raw input/offset copy, untracked lanes, sign/absolute modification or writes into other targets. Existing motion normalization/term/write counts, axes, constant ZW, strict chroma selector and reflection checks retained. Synthetic fixtures cover four reciprocal placements, source lane choice, moved current and previous expressions, in-place swap roundtrip, fused MAD transport, wrong component/sign/swizzle, unknown lane, color escape, overwrites and multi-lane reciprocal refusals. Offline classification only; no shader digest removed, no runtime admission, new hook, GPU work, or measured coverage improvement. Previous producer, actual offsets/RTV identity, dither/water and MRT5 corpus replay remain unverified. New tests not executed locally, private SDK/game unavailable; new CI pending. Next verify CI; target remaining exact dataflow/producer blockers or existing per-digest evidence without global rescan or owner diagnostic launch.
+
+## Pass 61 — constat et limite
+
+CI743 (48366230124) and CI744 (48367020606) verified 5/5 each; all jobs completed and inspected. Baseline 41d69973d87ab7a141f03da7694a0dfed647f653. Pass 60 transported exact tags but still required XY destinations for vector motion arithmetic. In the offline mixed proof, permit exactly two ordered destination lanes in a temporary, index source swizzles and literal scale/bias by those actual lanes, and write exact X/Y semantic tags to them. Target4 motion arithmetic remains XY only; packed XYZW MOV and constant ZW checks unchanged. Existing sign, axis, exact CB0[52]/[53], previous clip W, counts, chroma, and all unrelated parity/noise/control-flow checks remain. Synthetic fixtures cover all six lane pairs, previous DIV and RCP/MUL, fused and split UV, current normalization, fused motion, strict chroma, incorrect input/extent swizzle, incorrect scale, overwritten lane and wrong output. No claim any archived digest matches; current full operands/replay unavailable. No admission, SHA removal, runtime change, GPU commands, private SDK or game execution. Local git DNS failed; new fixtures not executed locally. New public CI pending. Next use existing exact per-digest evidence if accessible; otherwise prioritize remaining concrete A60 safety/acceptance blockers, no global rescan or owner diagnostic launch.
 
 ## Règle de passation obligatoire
 

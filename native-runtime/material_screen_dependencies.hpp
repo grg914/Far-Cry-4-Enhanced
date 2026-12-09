@@ -388,21 +388,30 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                  lane(reg[1],0)>=4||lane(reg[1],1)>=4))return false;
         const auto isOffset=[&](unsigned i)noexcept{return reg[i].kind=='c'&&!reg[i].slot&&reg[i].index==53;};
         const auto isPosition=[&](unsigned i)noexcept{return reg[i].kind=='v'&&reg[i].index==position;};
+        // Vector motion arithmetic may write any ordered pair of temporary lanes.
+        // Outputs still require Target4.xy; packed XYZW MOV reads XY normally.
+        unsigned mx=0,my=1,pairCount=0;
+        if(dst.kind=='r')for(unsigned k=0;k<4;++k)if(dst.mask&(1u<<k)){
+            if(pairCount==0)mx=k;
+            if(pairCount==1)my=k;
+            ++pairCount;
+        }
+        const bool motionPair=dst.mask==3||(dst.kind=='r'&&pairCount==2);
         const auto xyTags=[&](unsigned i,unsigned first)noexcept{
             const auto& q=reg[i];
-            return q.kind=='r'&&lane(q,0)<4&&lane(q,1)<4&&
-                tags[q.index][lane(q,0)]==first&&tags[q.index][lane(q,1)]==first+1;
+            return q.kind=='r'&&lane(q,mx)<4&&lane(q,my)<4&&
+                tags[q.index][lane(q,mx)]==first&&tags[q.index][lane(q,my)]==first+1;
         };
         const auto negPlain=[&](S s)noexcept{return starts(s,"-")&&plain(s.substr(1));};
         // 15 reciprocal W, 16/17 previous NDC XY, 18/19 previous
         // UV XY, 20/21 scaled NDC before the half-texel-range bias.
         const auto prevInput=[&](unsigned i)noexcept{return provePrevious&&reg[i].kind=='v'&&reg[i].index==previous;};
-        const auto prevXY=[&](unsigned i)noexcept{return prevInput(i)&&plain(parts[i])&&lane(reg[i],0)==0&&lane(reg[i],1)==1;};
-        const auto prevW=[&](unsigned i)noexcept{return prevInput(i)&&plain(parts[i])&&lane(reg[i],0)==2;};
+        const auto prevXY=[&](unsigned i)noexcept{return prevInput(i)&&plain(parts[i])&&lane(reg[i],mx)==0&&lane(reg[i],my)==1;};
+        const auto prevW=[&](unsigned i)noexcept{return prevInput(i)&&plain(parts[i])&&lane(reg[i],mx)==2;};
         const auto reciprocal=[&](unsigned i)noexcept{
             const auto& q=reg[i];
-            return q.kind=='r'&&plain(parts[i])&&lane(q,0)<4&&lane(q,1)<4&&
-                tags[q.index][lane(q,0)]==15&&tags[q.index][lane(q,1)]==15;
+            return q.kind=='r'&&plain(parts[i])&&lane(q,mx)<4&&lane(q,my)<4&&
+                tags[q.index][lane(q,mx)]==15&&tags[q.index][lane(q,my)]==15;
         };
         const auto half=[](S v)noexcept{return v=="0.5"||v=="0.500000"||v=="0x3f000000";};
         const auto minusHalf=[](S v)noexcept{return v=="-0.5"||v=="-0.500000"||v=="0xbf000000";};
@@ -447,18 +456,18 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 else if(tag==25&&op=="add"&&noiseConstant(2,2,true))next[0]=26;
                 else if(tag==26&&op=="lt"&&(parts[2]=="l(0.000000)"||parts[2]=="l(0.0)"))next[0]=27;
                 else return false;
-            }else if(mixedMotion&&op=="add"&&dst.kind=='r'&&dst.mask==3&&(isOffset(1)||isOffset(2))){
+            }else if(mixedMotion&&op=="add"&&dst.kind=='r'&&motionPair&&(isOffset(1)||isOffset(2))){
                 const unsigned k=isOffset(1)?1:2,p=k==1?2:1;
                 if(!isPosition(p)||!plain(parts[p])||!negPlain(parts[k])||
-                   lane(reg[p],0)!=0||lane(reg[p],1)!=1||lane(reg[k],0)!=0||lane(reg[k],1)!=1||
+                   lane(reg[p],mx)!=0||lane(reg[p],my)!=1||lane(reg[k],mx)!=0||lane(reg[k],my)!=1||
                    ++motionSubtracts!=1)return false;
-                next[0]=9;next[1]=10;
-            }else if(mixedMotion&&op=="mul"&&dst.kind=='r'&&dst.mask==3&&(xyTags(1,9)||xyTags(2,9))){
+                next[mx]=9;next[my]=10;
+            }else if(mixedMotion&&op=="mul"&&dst.kind=='r'&&motionPair&&(xyTags(1,9)||xyTags(2,9))){
                 const unsigned p=xyTags(1,9)?1:2,k=p==1?2:1;
                 const auto& q=reg[k];
                 if(!plain(parts[p])||!plain(parts[k])||q.kind!='c'||q.slot||q.index!=52||
-                   lane(q,0)!=2||lane(q,1)!=3||++motionNormalizes!=1)return false;
-                next[0]=11;next[1]=12;
+                   lane(q,mx)!=2||lane(q,my)!=3||++motionNormalizes!=1)return false;
+                next[mx]=11;next[my]=12;
             }else if(provePrevious&&op=="rcp"&&dst.kind=='r'&&dst.mask&&!(dst.mask&(dst.mask-1))){
                 // RCP is component-wise. A compiler may allocate the
                 // reciprocal in any one temporary lane; the source must
@@ -469,28 +478,28 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                     if(lane(reg[1],k)!=2)return false;
                     next[k]=15;
                 }
-            }else if(provePrevious&&op=="div"&&dst.kind=='r'&&dst.mask==3&&prevXY(1)&&prevW(2)&&lane(reg[2],1)==2){
-                next[0]=16;next[1]=17;
-            }else if(provePrevious&&op=="mul"&&dst.kind=='r'&&dst.mask==3&&
+            }else if(provePrevious&&op=="div"&&dst.kind=='r'&&motionPair&&prevXY(1)&&prevW(2)&&lane(reg[2],my)==2){
+                next[mx]=16;next[my]=17;
+            }else if(provePrevious&&op=="mul"&&dst.kind=='r'&&motionPair&&
                 ((prevXY(1)&&reciprocal(2))||(prevXY(2)&&reciprocal(1)))){
-                next[0]=16;next[1]=17;
-            }else if(provePrevious&&op=="mad"&&dst.kind=='r'&&dst.mask==3&&(xyTags(1,16)||xyTags(2,16))){
+                next[mx]=16;next[my]=17;
+            }else if(provePrevious&&op=="mad"&&dst.kind=='r'&&motionPair&&(xyTags(1,16)||xyTags(2,16))){
                 const unsigned p=xyTags(1,16)?1:2,k=p==1?2:1;
                 std::array<S,4> scale{},bias{};
                 if(!plain(parts[p])||!literalLanes(parts[k],scale)||!literalLanes(parts[3],bias)||
-                    !half(scale[0])||!minusHalf(scale[1])||!half(bias[0])||!half(bias[1]))return false;
-                next[0]=18;next[1]=19;
-            }else if(provePrevious&&op=="mul"&&dst.kind=='r'&&dst.mask==3&&(xyTags(1,16)||xyTags(2,16))){
+                    !half(scale[mx])||!minusHalf(scale[my])||!half(bias[mx])||!half(bias[my]))return false;
+                next[mx]=18;next[my]=19;
+            }else if(provePrevious&&op=="mul"&&dst.kind=='r'&&motionPair&&(xyTags(1,16)||xyTags(2,16))){
                 const unsigned p=xyTags(1,16)?1:2,k=p==1?2:1;
                 std::array<S,4> scale{};
-                if(!plain(parts[p])||!literalLanes(parts[k],scale)||!half(scale[0])||!minusHalf(scale[1]))return false;
-                next[0]=20;next[1]=21;
-            }else if(provePrevious&&op=="add"&&dst.kind=='r'&&dst.mask==3&&(xyTags(1,20)||xyTags(2,20))){
+                if(!plain(parts[p])||!literalLanes(parts[k],scale)||!half(scale[mx])||!minusHalf(scale[my]))return false;
+                next[mx]=20;next[my]=21;
+            }else if(provePrevious&&op=="add"&&dst.kind=='r'&&motionPair&&(xyTags(1,20)||xyTags(2,20))){
                 const unsigned p=xyTags(1,20)?1:2,k=p==1?2:1;
                 std::array<S,4> bias{};
-                if(!plain(parts[p])||!literalLanes(parts[k],bias)||!half(bias[0])||!half(bias[1]))return false;
-                next[0]=18;next[1]=19;
-            }else if(mixedMotion&&op=="mad"&&dst.mask==3&&(xyTags(1,9)||xyTags(2,9))){
+                if(!plain(parts[p])||!literalLanes(parts[k],bias)||!half(bias[mx])||!half(bias[my]))return false;
+                next[mx]=18;next[my]=19;
+            }else if(mixedMotion&&op=="mad"&&motionPair&&(xyTags(1,9)||xyTags(2,9))){
                 // Alternative offline expression of previous UV minus
                 // compensated current pixel * reciprocal viewport.
                 // MAD can round differently from separate MUL/ADD; this
@@ -499,25 +508,25 @@ inline bool materialNativeParity(std::string_view code,unsigned position,NativeP
                 const auto& q=reg[k];
                 const auto& prior=reg[3];
                 if(!negPlain(parts[p])||!plain(parts[k])||q.kind!='c'||q.slot||q.index!=52||
-                   lane(q,0)!=2||lane(q,1)!=3||!plain(parts[3])||isOffset(3)||
+                   lane(q,mx)!=2||lane(q,my)!=3||!plain(parts[3])||isOffset(3)||
                    (provePrevious?!xyTags(3,18):sensitive(3))||
-                   (prior.kind!='r'&&prior.kind!='v')||lane(prior,0)>=4||lane(prior,1)>=4||
+                   (prior.kind!='r'&&prior.kind!='v')||lane(prior,mx)>=4||lane(prior,my)>=4||
                    ++motionNormalizes!=1||++motionTerms!=1)return false;
                 previousUv=provePrevious;
                 if(motionOutput)writesMotion=true;
-                else if(dst.kind=='r'){next[0]=13;next[1]=14;}
+                else if(dst.kind=='r'){next[mx]=13;next[my]=14;}
                 else return false;
-            }else if(mixedMotion&&op=="add"&&dst.mask==3&&(xyTags(1,11)||xyTags(2,11))){
+            }else if(mixedMotion&&op=="add"&&motionPair&&(xyTags(1,11)||xyTags(2,11))){
                 const unsigned p=xyTags(1,11)?1:2,k=p==1?2:1;
                 // Only prove the current term and its destination. The
                 // other operand still needs independent previous-clip proof.
                 if(!negPlain(parts[p])||!plain(parts[k])||isOffset(k)||
                    (provePrevious?!xyTags(k,18):sensitive(k))||
-                   (reg[k].kind!='r'&&reg[k].kind!='v')||lane(reg[k],0)>=4||lane(reg[k],1)>=4||
+                   (reg[k].kind!='r'&&reg[k].kind!='v')||lane(reg[k],mx)>=4||lane(reg[k],my)>=4||
                    ++motionTerms!=1)return false;
                 previousUv=provePrevious;
                 if(motionOutput)writesMotion=true;
-                else if(dst.kind=='r'){next[0]=13;next[1]=14;}
+                else if(dst.kind=='r'){next[mx]=13;next[my]=14;}
                 else return false;
             }else if(mixedMotion&&op=="mov"&&dst.kind=='r'&&reg[1].kind=='r'&&plain(parts[1])){
                 // Exact temporary-to-temporary transport of motion

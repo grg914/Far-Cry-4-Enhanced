@@ -295,6 +295,36 @@ int main(){
         if(strict(h+p+current+divide+uv+"mov r7.xy, r6.xyxx\nmov o0.xy, r7.xyxx\n"+end)||
            strict(h+p+current+divide+uv+"mov r7.xy, r6.xyxx\nmov r7.y, l(0)\nadd o4.xy, r7.xyxx, -r3.xyxx\nret\n")||
            strict(h+p+current+"rcp r7.yz, v5.zzzz\nmul r6.xy, v5.xyxx, r7.yyyy\n"+uv+end))return 193;
+        // Vector arithmetic may use any two temporary lanes, not just XY.
+        // Source swizzles and literal components are indexed by the written lanes.
+        for(unsigned x=0;x<4;++x)for(unsigned y=x+1;y<4;++y){
+            const std::string mask={ "xyzw"[x], "xyzw"[y] };
+            std::string input(4,'x'),pair(4,"xyzw"[x]),extent(4,'z');
+            input[y]='y';pair[y]="xyzw"[y];extent[y]='w';
+            const std::string reg="r3."+mask,prev="r6."+mask;
+            const std::string scale="l("+std::string(x==0?"0.5":"0")+", "+(x==1?"0.5":y==1?"-0.5":"0")+", "+(x==2?"0.5":y==2?"-0.5":"0")+", "+(y==3?"-0.5":"0")+")";
+            const std::string subPair="add "+reg+", v0."+input+", -cb0[53]."+input+"\n";
+            const std::string normPair="mul "+reg+", r3."+pair+", cb0[52]."+extent+"\n";
+            const std::string divPair="div "+prev+", v5."+input+", v5.zzzz\n";
+            const std::string uvPair="mad "+prev+", r6."+pair+", "+scale+", l(0.5)\n";
+            const std::string outputSwizzle=mask+std::string(2,mask[0]);
+            const std::string termPair="add o4.xy, r6."+outputSwizzle+", -r3."+outputSwizzle+"\nret\n";
+            if(!strict(h+p+subPair+normPair+divPair+uvPair+termPair))return 194;
+            if(!materialNativeParity(h+chroma+subPair+normPair+divPair+uvPair+termPair,0,&d,true,5,3,true))return 195;
+            const std::string rcpPair="rcp r7.w, v5.z\nmul "+prev+", v5."+input+", r7.wwww\n";
+            const std::string splitPair="mul "+prev+", r6."+pair+", "+scale+"\nadd "+prev+", r6."+pair+", l(0.5)\n";
+            if(!strict(h+p+subPair+normPair+rcpPair+splitPair+termPair))return 196;
+            const std::string fusedPair="mad r4."+mask+", -r3."+pair+", cb0[52]."+extent+", r6."+pair+"\nmov o4.xy, r4."+outputSwizzle+"\nret\n";
+            if(!strict(h+p+subPair+divPair+uvPair+fusedPair))return 197;
+            auto wrong=input;wrong[y]='x';
+            if(strict(h+p+"add "+reg+", v0."+wrong+", -cb0[53]."+input+"\n"+normPair+divPair+uvPair+termPair))return 198;
+            auto wrongExtent=extent;wrongExtent[y]='z';
+            if(strict(h+p+subPair+"mul "+reg+", r3."+pair+", cb0[52]."+wrongExtent+"\n"+divPair+uvPair+termPair))return 199;
+            if(strict(h+p+subPair+normPair+divPair+"mad "+prev+", r6."+pair+", l(0.5), l(0.5)\n"+termPair))return 200;
+            if(strict(h+p+subPair+normPair+divPair+uvPair+"mov r6."+std::string(1,mask[1])+", l(0)\n"+termPair))return 201;
+        }
+        if(strict(h+p+current+divide+uv+"add o4.zw, r6.xyxy, -r3.xyxy\nret\n")||
+           strict(h+p+current+divide+uv+"add o0.zw, r6.xyxy, -r3.xyxy\nret\n"))return 202;
         if(strict(h+p+current+"add o4.xy, v5.xyxx, -r3.xyxx\nret\n"))return 102;
         if(strict(h+p+current+"div r6.xy, v5.xyxx, v5.xxxx\n"+uv+end))return 103;
         if(strict(h+p+current+"div r6.xy, v5.xyxx, v5.zyzz\n"+uv+end))return 104;
