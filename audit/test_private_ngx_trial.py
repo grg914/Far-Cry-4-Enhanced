@@ -661,6 +661,91 @@ class PrivateTrialTest(unittest.TestCase):
             sustained.return_value=False
             self.assertEqual(base_functional_gate(record),"sustained_projection_publication_missing")
 
+    def test_resize_gate_requires_prior_projection_and_correlated_recovery(self):
+        import copy
+        from private_ngx_trial import base_resize_gate,base_functional_gate
+        def marker(name,tid=2,value="00000000"):
+            return f"{name} pid=1 tid={tid} value=0x{value}"
+        names=("native_geometry_submitted","native_dlaa_compose_submitted","native_dlaa_compose_present_join")
+        markers=[marker(n) for n in names]+[marker("fc4_ngx_trial_suspended_resize",value="00000001")]
+        resize=[marker("native_resize_return"),marker("native_resize_60_selected_presents")]
+        progress="sample=8 present=120 jitter_ok=12 compose_ok=1 present_join=1 query_loss=0 query_blocked_samples=0 raster_abort=0"
+        record={"mode":"projection","process_exit_code":0,"cleanup":{"retained":[],"removed":list(NAMES)},
+                "application_crash_check":{"status":"no_matching_event","matching_events":0},
+                "logs":{"trial.ngx-trial.log":markers,"trial.ngx-host.log":[marker("host_ngx_start_return")],
+                        "trial.ngx-resize.log":resize,"trial.ngx-progress.log":[progress]}}
+        self.assertIsNone(base_resize_gate(record))
+        self.assertIsNotNone(base_functional_gate(record))
+        for change in ("before_join","before_geometry","wrong_owner","extra_suspend","activity","missing_return",
+                       "wrong_hr","no_counters","query_loss","raster_abort","invalid","exit","rollback","crash","sdk"):
+            bad=copy.deepcopy(record)
+            logs=bad["logs"]
+            if change=="before_join":logs["trial.ngx-trial.log"][-2:]=reversed(logs["trial.ngx-trial.log"][-2:])
+            elif change=="before_geometry":logs["trial.ngx-trial.log"][:2]=reversed(logs["trial.ngx-trial.log"][:2])
+            elif change=="wrong_owner":
+                logs["trial.ngx-trial.log"][-1]=marker("fc4_ngx_trial_suspended_resize",3,"00000001")
+                logs["trial.ngx-resize.log"]=[marker("native_resize_return",3),marker("native_resize_60_selected_presents",3)]
+            elif change=="extra_suspend":logs["trial.ngx-trial.log"].append(marker("fc4_ngx_trial_suspended_extent",value="00000001"))
+            elif change=="activity":logs["trial.ngx-resize.log"].append(marker("native_resize_temporal_attempt_after_suspend",value="00000001"))
+            elif change=="missing_return":logs["trial.ngx-resize.log"].pop(0)
+            elif change=="wrong_hr":logs["trial.ngx-resize.log"][0]=marker("native_resize_return",value="80004005")
+            elif change=="no_counters":logs["trial.ngx-progress.log"]=[progress.replace("present_join=1","present_join=0")]
+            elif change=="query_loss":logs["trial.ngx-progress.log"]=[progress.replace("query_loss=0","query_loss=1")]
+            elif change=="raster_abort":logs["trial.ngx-progress.log"]=[progress.replace("raster_abort=0","raster_abort=1")]
+            elif change=="invalid":bad["invalid_logs"]=["trial.ngx-resize.log"]
+            elif change=="exit":bad["process_exit_code"]=1
+            elif change=="rollback":bad["cleanup"]["retained"]=["d3d11.dll"]
+            elif change=="crash":bad["application_crash_check"]["matching_events"]=1
+            elif change=="sdk":logs["trial.ngx-host.log"]=[]
+            self.assertIsNotNone(base_resize_gate(bad),change)
+
+    def test_resize_handoff_revalidates_complete_functional_and_original_sessions(self):
+        import copy
+        from unittest.mock import patch
+        from private_ngx_trial import load_base_functional_evidence,BASE_FUNCTIONAL_CHECKS
+        build=self.payload.resolve()
+        source="a"*40
+        identity={"source_commit":source}
+        installation="b"*64
+        ids=["trial-"+f"{i:032x}" for i in range(15)]
+        prior=[{"session_id":sid} for sid in ids[:-1]]
+        record={"fixture":True}
+        path=build/("base-functional-"+"c"*32+".json")
+        saved={"schema":1,"scope":"private base A63 functional observation only","source_commit":source,
+               "installation_binding":installation,"build_identity":identity,"completed":True,
+               "stop_reason":"base_functional_numeric_and_owner_observation_complete",
+               "pre_dlaa_report":"pre-dlaa-qualification-"+"d"*32+".json","pre_dlaa_session_ids":ids[:-1],
+               "session":{"session_id":ids[-1],"numeric_pass":True,"report":record},
+               "owner_visual_checks":{k:"no_anomaly_reported" for k,_ in BASE_FUNCTIONAL_CHECKS},
+               **{k:False for k in ("game_verified","deployable","activation_allowed","dlc_verified","model_verified","gpu_jitter_verified")}}
+        with patch("private_ngx_trial.load_pre_dlaa_evidence",return_value=prior) as pre,patch("private_ngx_trial.qualification_session_record",return_value=record) as raw,patch("private_ngx_trial.base_functional_gate",return_value=None) as gate:
+            def load(data):
+                path.write_text(json.dumps(data),encoding="utf-8")
+                return load_base_functional_evidence(path,build,source,identity,installation)
+            self.assertEqual(load(saved),ids)
+            self.assertTrue(pre.call_args.kwargs["completed"])
+            self.assertEqual(raw.call_args.args[1],ids[-1])
+            for key,value in (("completed",False),("source_commit","e"*40),("installation_binding","wrong"),
+                              ("pre_dlaa_report","../outside.json"),("pre_dlaa_session_ids",[]),("owner_visual_checks",{}),
+                              ("deployable",True),("session",{"session_id":ids[0],"numeric_pass":True,"report":record}),
+                              ("session",{"session_id":ids[-1],"numeric_pass":True,"report":{}})):
+                bad=copy.deepcopy(saved);bad[key]=value
+                with self.assertRaises(ValueError,msg=key):load(bad)
+            gate.return_value="failed"
+            with self.assertRaises(ValueError):load(saved)
+
+    def test_resize_handoff_refuses_before_install_on_invalid_functional_evidence(self):
+        from unittest.mock import patch
+        from private_ngx_trial import run_base_resize_handoff
+        with patch("private_ngx_trial.current_source_commit",return_value="a"*40),patch("private_ngx_trial.trial_build_identity",return_value=(None,None,{})),patch("private_ngx_trial.require_closed"),patch("private_ngx_trial.matching_names",return_value=set()),patch("private_ngx_trial.REQUIRED",{}),patch("private_ngx_trial.load_base_functional_evidence",side_effect=ValueError("incomplete")),patch("private_ngx_trial.run") as launch:
+            with self.assertRaises(ValueError):
+                run_base_resize_handoff(self.folder.resolve(),self.payload.resolve(),"guid",self.payload/"missing.json")
+            launch.assert_not_called()
+        report=json.loads(next(self.payload.glob("base-resize-*.json")).read_text())
+        self.assertFalse(report["completed"])
+        self.assertFalse(report["activation_allowed"])
+        self.assertEqual(report["stop_reason"],"functional_evidence_refused")
+
     def test_functional_handoff_rejects_before_launch_if_evidence_incomplete(self):
         from unittest.mock import patch
         from private_ngx_trial import run_base_functional_handoff

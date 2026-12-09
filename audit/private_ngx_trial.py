@@ -479,7 +479,9 @@ def trial_build_identity(build,source):
                             "ngx_runtime_sha256":digest(runtime/"nvngx_dlss.dll")}
 
 
-def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, campaign=None, projection_trial=False, coverage_only=False, jitter_only=False, expected_identity=None):
+def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, campaign=None, projection_trial=False, coverage_only=False, jitter_only=False, expected_identity=None, resize_trial=False):
+    if resize_trial and (not projection_trial or campaign!="main_campaign" or expected_identity is None):
+        raise ValueError("resize trial requires same-build base projection route")
     if sum(map(bool, (evaluation_only, viewport_trial, projection_trial, coverage_only,jitter_only))) > 1:
         raise ValueError('experimental modes are mutually exclusive')
     require_closed()
@@ -535,7 +537,10 @@ def run(folder, build, project, evaluation_only=False, viewport_trial=False, *, 
         launch_start = datetime.now(timezone.utc)
         process = subprocess.Popen([str(folder/"FarCry4.exe")],cwd=folder,
                                    env=trial_env(runtime,data,guid,trace,evaluation_only,viewport_trial,coverage_only,jitter_only))
-        if campaign:
+        if resize_trial:
+            print("Load the same base offline save; play normally until DLAA has published. Inspect image stability before resize.")
+            print("Only then change the display resolution once using the game menu. Return to active gameplay for at least 60 Presents; do not change AA. Close on any anomaly.")
+        elif campaign:
             print("Load the offline save for:", campaign)
             print("Inspect movement, foliage, HUD/menu, bands and display mode. Do not resize or change AA.")
         else:
@@ -1181,6 +1186,15 @@ BASE_FUNCTIONAL_CHECKS=(
 
 def base_functional_gate(record):
     """Conservative numerical witness for one projection trial, not release."""
+    return _base_projection_gate(record,resize_trial=False)
+
+
+def base_resize_gate(record):
+    """Independent functional fallback witness; not a normal A63 pass."""
+    return _base_projection_gate(record,resize_trial=True)
+
+
+def _base_projection_gate(record,*,resize_trial):
     if not isinstance(record,dict) or record.get("mode")!="projection":
         return "stage_mismatch"
     cleanup=record.get("cleanup")
@@ -1208,8 +1222,13 @@ def base_functional_gate(record):
     host=logs.get("trial.ngx-host.log")
     if not qualification_marker_lines(markers) or not qualification_marker_lines(host):
         return "invalid_functional_markers"
-    if ("trial.ngx-resize.log" in logs or "trial.ngx-resize.log" in invalid or
-        any(x.startswith(("fc4_ngx_trial_suspended_","native_jitter_only_","native_projection_coverage_only ")) for x in markers)):
+    if any(x.startswith(("native_jitter_only_","native_projection_coverage_only ","native_viewport_geometry_submitted ")) for x in markers):
+        return "unexpected_functional_mode_or_suspension"
+    if resize_trial:
+        if resize_observation(record).get("status")!="resize_return_and_selected_presents_observed":
+            return "resize_recovery_witness_missing_or_invalid"
+    elif ("trial.ngx-resize.log" in logs or "trial.ngx-resize.log" in invalid or
+        any(x.startswith("fc4_ngx_trial_suspended_") for x in markers)):
         return "unexpected_functional_mode_or_suspension"
     if any(x.startswith(("host_qualification_no_sdk ","qualification_unexpected_")) for x in host):
         return "unexpected_functional_mode_or_suspension"
@@ -1227,7 +1246,23 @@ def base_functional_gate(record):
     pid,tid=witnesses[0]
     if [x for x in host if x.startswith("host_ngx_start_return ")]!=[f"host_ngx_start_return pid={pid} tid={tid} value=0x00000000"]:
         return "functional_sdk_start_missing"
-    if not sustained_projection_publication(record):
+    if resize_trial:
+        suspension=f"fc4_ngx_trial_suspended_resize pid={pid} tid={tid} value=0x00000001"
+        if [x for x in markers if x.startswith("fc4_ngx_trial_suspended_")]!=[suspension]:
+            return "resize_owner_or_suspension_mismatch"
+        # The process-lifetime marker list is in write order. Require
+        # actual joined publication before suspension in this session.
+        ordered=[markers.index(f"{name} pid={pid} tid={tid} value=0x00000000")
+                 for name in ("native_geometry_submitted","native_dlaa_compose_submitted","native_dlaa_compose_present_join")]
+        if ordered!=sorted(ordered) or ordered[-1]>=markers.index(suspension):
+            return "resize_before_publication"
+        keys=("sample","present","jitter_ok","compose_ok","present_join")
+        rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys)
+        if rows is None or any(not 0<=row["present_join"]<=row["compose_ok"] or row["present_join"]>row["present"] for row in rows):
+            return "resize_progress_invalid"
+        if min(rows[-1][key] for key in keys[2:])<1:
+            return "resize_publication_counters_missing"
+    elif not sustained_projection_publication(record):
         return "sustained_projection_publication_missing"
     return None
 
@@ -1296,6 +1331,105 @@ def run_base_functional_handoff(folder,build,project,qualification):
         print("Return only this private A63 report:",output)
 
 
+
+BASE_RESIZE_CHECKS=(
+    ("before_resize","Active base gameplay with no new image anomaly before the deliberate resize?"),
+    ("actual_extent_change","Did you actually change the game's display resolution once, and see the new resolution applied?"),
+    ("native_recovery","After the change, did you return to active gameplay with stable image, motion, HUD and no new bands/ghosting/flicker?"),
+    ("display_and_exit","AA remained Off, no unexpected display-mode change, hang or abnormal exit; no second resize?"),
+)
+
+
+def load_base_functional_evidence(path,build,source,identity,installation):
+    """Revalidate complete A63 and its original A61/A62 evidence."""
+    if path.parent.resolve()!=build or not re.fullmatch(r"base-functional-[0-9a-f]{32}\.json",path.name):
+        raise ValueError("functional report must belong to this private build")
+    saved=read_local_qualification_json(path,8*1024*1024)
+    if (type(saved.get("schema")) is not int or saved["schema"]!=1 or
+        saved.get("scope")!="private base A63 functional observation only" or
+        saved.get("source_commit")!=source or saved.get("build_identity")!=identity or
+        saved.get("installation_binding")!=installation or saved.get("completed") is not True or
+        saved.get("stop_reason")!="base_functional_numeric_and_owner_observation_complete" or
+        any(saved.get(k) is not False for k in ("game_verified","deployable","activation_allowed","dlc_verified","model_verified","gpu_jitter_verified")) or
+        saved.get("owner_visual_checks")!={key:"no_anomaly_reported" for key,_ in BASE_FUNCTIONAL_CHECKS}):
+        raise ValueError("functional evidence does not match purpose or build")
+    pre=saved.get("pre_dlaa_report")
+    if not isinstance(pre,str) or not re.fullmatch(r"pre-dlaa-qualification-[0-9a-f]{32}\.json",pre):
+        raise ValueError("invalid functional prerequisite report name")
+    rows=load_pre_dlaa_evidence(build/pre,build,source,identity,installation,completed=True)
+    prior_ids=[row["session_id"] for row in rows]
+    row=saved.get("session")
+    if (saved.get("pre_dlaa_session_ids")!=prior_ids or not isinstance(row,dict) or
+        row.get("numeric_pass") is not True or row.get("session_id") in prior_ids):
+        raise ValueError("invalid or reused functional session")
+    sid=row.get("session_id")
+    record=qualification_session_record(build,sid,source,identity,"projection","main_campaign")
+    if row.get("report")!=record or base_functional_gate(record) is not None:
+        raise ValueError("functional evidence changed or failed")
+    return prior_ids+[sid]
+
+
+def run_base_resize_handoff(folder,build,project,functional):
+    """One independent functional fallback trial after same-build A63."""
+    if folder==build or folder in build.parents or build in folder.parents:
+        raise ValueError("private build must be outside game folder")
+    source=current_source_commit()
+    installation=qualification_installation_binding(folder)
+    output=build/("base-resize-"+uuid.uuid4().hex+".json")
+    summary={"schema":1,"scope":"private base resize fallback observation only",
+             "source_commit":source,"installation_binding":installation,
+             "functional_report":functional.name,"prior_session_ids":[],"session":None,
+             "completed":False,"stop_reason":"preflight_failed","game_verified":False,
+             "deployable":False,"activation_allowed":False,"dlc_verified":False,
+             "native_pixel_equivalence_verified":False,
+             "owner_visual_checks":{key:"not_confirmed" for key,_ in BASE_RESIZE_CHECKS}}
+    try:
+        _,_,identity=trial_build_identity(build,source)
+        summary["build_identity"]=identity
+        require_closed()
+        if matching_names(folder)&CONFLICTS:
+            raise ValueError("remaining game DLL conflict")
+        for name,expected in REQUIRED.items():
+            if digest(folder/name)!=expected:
+                raise ValueError("original game binary changed")
+        summary["stop_reason"]="functional_evidence_refused"
+        prior_ids=load_base_functional_evidence(functional,build,source,identity,installation)
+        summary["prior_session_ids"]=prior_ids
+        summary["stop_reason"]="owner_conditions_not_confirmed"
+        if input("Same PC, game data/DLC, graphics settings and driver as completed A63, proceed with the independent resize fallback test? [y/N] ").strip().lower()!="y":
+            return False
+        summary["stop_reason"]="stage_interrupted"
+        report=run(folder,build,project,campaign="main_campaign",projection_trial=True,
+                   expected_identity=identity,resize_trial=True)
+        if report is None:
+            summary["stop_reason"]="owner_cancelled";return False
+        sid=report.parent.name
+        if report!=build/sid/"trial-report.json" or sid in prior_ids:
+            raise ValueError("unexpected or reused resize session")
+        record=qualification_session_record(build,sid,source,identity,"projection","main_campaign")
+        summary["session"]={"session_id":sid,"report":record,"numeric_pass":False}
+        failure=base_resize_gate(record)
+        if failure:
+            summary["stop_reason"]=failure;return False
+        summary["session"]["numeric_pass"]=True
+        require_closed()
+        if matching_names(folder)&CONFLICTS:
+            summary["stop_reason"]="remaining_conflict";return False
+        _,_,current=trial_build_identity(build,current_source_commit())
+        if current!=identity:
+            summary["stop_reason"]="build_identity_changed";return False
+        for key,question in BASE_RESIZE_CHECKS:
+            if input(question+" [y/N] ").strip().lower()!="y":
+                summary["stop_reason"]="owner_visual_not_confirmed";return False
+            summary["owner_visual_checks"][key]="no_anomaly_reported"
+        summary["completed"]=True
+        summary["stop_reason"]="base_resize_numeric_and_owner_observation_complete"
+        return True
+    finally:
+        exclusive_write(output,(json.dumps(summary,indent=2,allow_nan=False)+'\n').encode("utf-8"))
+        print("Return only this private resize fallback report:",output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action",choices=("run","uninstall"))
@@ -1313,6 +1447,8 @@ def main():
                        help="Base-only A61/A62: seven active 3D scenes, 99% native coverage then bounded jitter-only; no DLC or NGX evaluation")
     modes.add_argument("--base-functional-from",type=Path,
                        help="A63 private base-only projection trial from complete matching A61/A62 evidence; no repeated numeric stages")
+    modes.add_argument("--base-resize-from",type=Path,
+                       help="independent base resize fallback test after complete matching A63; no repeated numeric stages")
     modes.add_argument("--base-dlaa-qualification",action="store_true",
                        help="historical experimental base sequence (95% coverage, not A61/A62 acceptance)")
     modes.add_argument("--projection-campaign-and-dlc",action="store_true",
@@ -1322,7 +1458,7 @@ def main():
         parser.error("--resume requires run --pre-dlaa-qualification")
     if os.name != "nt" or not args.confirm_experimental:
         parser.error("Windows and explicit --confirm-experimental required")
-    if (args.campaign_and_dlc or args.projection_campaign_and_dlc or args.base_dlaa_qualification or args.pre_dlaa_qualification or args.base_functional_from is not None) and args.action != "run":
+    if (args.campaign_and_dlc or args.projection_campaign_and_dlc or args.base_dlaa_qualification or args.pre_dlaa_qualification or args.base_functional_from is not None or args.base_resize_from is not None) and args.action != "run":
         parser.error("grouped functional trial requires run")
     try:
         folder = directory(args.game_bin)
@@ -1339,6 +1475,8 @@ def main():
             return 0 if run_pre_dlaa_qualification(folder,build,project,resume=args.resume) else 2
         if args.base_functional_from is not None:
             return 0 if run_base_functional_handoff(folder,build,project,args.base_functional_from) else 2
+        if args.base_resize_from is not None:
+            return 0 if run_base_resize_handoff(folder,build,project,args.base_resize_from) else 2
         if args.base_dlaa_qualification:
             return 0 if run_base_qualification(folder,build,project) else 2
         if args.campaign_and_dlc or args.projection_campaign_and_dlc:
