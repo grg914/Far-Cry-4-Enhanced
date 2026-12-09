@@ -5,6 +5,26 @@ constexpr bool nativeGeometryPublicationVerified(bool coveredPublication,bool se
     bool queryClearBeforePresent,bool queryClearAfterPresent) noexcept {
     return coveredPublication&&selectedDepthMatched&&!rejected&&queryClearBeforePresent&&queryClearAfterPresent;
 }
+// Diagnostic-only, render-owner witness. A successful resize must return
+// before any subsequent selected ordinary Present counts. This is not a
+// pixel-quality, GPU-idle, or post-resize resource lifetime proof.
+class NativeResizeFallbackWitness {
+    unsigned streak_{};
+    bool armed_{};
+public:
+    static constexpr unsigned required=60;
+    void returned(bool accepted) noexcept {armed_=accepted;streak_=0;}
+    void reset() noexcept {returned(false);}
+    bool present(bool stable,bool selectedOrdinary,bool succeeded) noexcept {
+        if(!armed_)return false;
+        if(!stable){reset();return false;}
+        if(!selectedOrdinary)return false;
+        if(!succeeded){streak_=0;return false;}
+        if(++streak_!=required)return false;
+        armed_=false;
+        return true;
+    }
+};
 // Render-owner only. Every qualifying native interval must have completed
 // an actual selected Present, exact coverage and selected main-depth join.
 // No grace period on failure. This is a liveness filter, not admission.

@@ -359,7 +359,8 @@ fc4native::LatePublicationSelection latePublication;
 fc4native::NativePublicationActivationOnce publicationActivation;
 FC4NativePublicationActivation publicationActivationSink{};
 fc4native::NativePublicationResizeGuard privateResizeGuard;
-fc4native::StartupTrace privateTrialTrace;
+fc4native::StartupTrace privateTrialTrace,privateResizeTrace;
+fc4native::NativeResizeFallbackWitness privateResizeWitness;
 fc4native::StartupTrace privateMaterialTrace;
 fc4native::PrivatePreflightRefusals privatePreflightRefusals;
 fc4native::PrivateRasterRefusals privateRasterRefusals;
@@ -2370,7 +2371,7 @@ void suspendLostDevice(IDXGISwapChain* chain,HRESULT hr,bool priorSameDevice=fal
         privateTrialEvaluated=false;geometryReady=false;composeClock.reset();
     }
 }
-void suspendPrivateResize(IDXGISwapChain* chain) noexcept {
+bool suspendPrivateResize(IDXGISwapChain* chain) noexcept {
     if(active.load()&&privateResizeGuard.suspend(chain)){
         // Suspend BEFORE forwarding. Never stop NGX or wait for the GPU in
         // ResizeBuffers. On another thread no render-owned state is touched.
@@ -2383,19 +2384,33 @@ void suspendPrivateResize(IDXGISwapChain* chain) noexcept {
         }
         privateTrialTrace.event(L".ngx-trial.log",23,"fc4_ngx_trial_suspended_resize",S_FALSE);
         OutputDebugStringA("fc4_ngx_trial_suspended_resize");
+        return true;
     }
- }
+    return false;
+}
+void recordPrivateResizeReturn(bool suspended,bool ownerBefore,HRESULT hr) noexcept {
+    if(!suspended)return;
+    privateResizeTrace.event(L".ngx-resize.log",0,"native_resize_return",hr);
+    // Foreign-thread suspension is still permanent, but is not positive
+    // owner-correlated recovery evidence. No owner state touched there.
+    if(ownerBefore&&captureThread())
+        privateResizeWitness.returned(hr==S_OK&&!contextConflict.load()&&privateResizeGuard.suspended());
+}
 HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags) noexcept {
-    suspendPrivateResize(chain);
+    const bool ownerBefore=captureThread();
+    const bool suspended=suspendPrivateResize(chain);
     const auto hr=origResizeBuffers(chain,count,width,height,format,flags);
     suspendLostDevice(chain,hr);
+    recordPrivateResizeReturn(suspended,ownerBefore,hr);
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers1(IDXGISwapChain3* chain,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags,
     const UINT* nodeMasks,IUnknown* const* queues) noexcept {
-    suspendPrivateResize(chain);
+    const bool ownerBefore=captureThread();
+    const bool suspended=suspendPrivateResize(chain);
     const auto hr=origResizeBuffers1(chain,count,width,height,format,flags,nodeMasks,queues);
     suspendLostDevice(chain,hr);
+    recordPrivateResizeReturn(suspended,ownerBefore,hr);
     return hr;
 }
 bool installPrivateResizeGuard(IDXGISwapChain* chain) noexcept {
@@ -2539,6 +2554,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // The alternate proof was obtained before Present; reuse it if the
     // failed device no longer answers COM queries.
     suspendLostDevice(chain,hr,alternate);
+    if(captureThread()&&privateResizeWitness.present(
+        active.load()&&privateResizeGuard.suspended()&&!contextConflict.load()&&liveDlaaActive.load(),
+        chain==captureChain()&&ordinary,hr==S_OK))
+        privateResizeTrace.event(L".ngx-resize.log",1,"native_resize_60_selected_presents");
     fc4native::PrivateDepthUsage::Report finishedDepthUsage{};
     if(!ignoreBoundary&&geometryActive.load()&&captureThread()){
         if(privateCoverageOnly)finishedDepthUsage=privateDepthUsage.finish();
@@ -2887,7 +2906,7 @@ bool cleanup() noexcept {
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     privateDepthUsage.finish();privateCoverageOnly=privateJitterOnly=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
-    publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();origResizeBuffers=nullptr;origResizeBuffers1=nullptr;privateTrialComposed=privateTrialEvaluated=false;
+    publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();privateResizeWitness.reset();origResizeBuffers=nullptr;origResizeBuffers1=nullptr;privateTrialComposed=privateTrialEvaluated=false;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;computeIndex.reset();for(auto& e:computeEntries)e={};pixelIdentities.reset();for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }

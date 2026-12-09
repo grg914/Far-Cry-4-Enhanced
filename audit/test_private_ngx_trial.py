@@ -924,6 +924,30 @@ class PrivateTrialTest(unittest.TestCase):
         cleanup = hooks.split('bool cleanup() noexcept {', 1)[1].split('extern "C" void WINAPI FC4RecordStartupCreation', 1)[0]
         self.assertLess(cleanup.index('MH_Uninitialize()!=MH_OK'), cleanup.index('passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();'))
 
+    def test_resize_observation_requires_ordered_correlated_witness(self):
+        from private_ngx_trial import resize_observation
+        import copy
+        name="trial.ngx-resize.log"
+        record={"logs":{"trial.ngx-trial.log":["fc4_ngx_trial_suspended_resize pid=1 tid=2 value=0x00000001"],
+                        name:["native_resize_return pid=1 tid=2 value=0x00000000",
+                              "native_resize_60_selected_presents pid=1 tid=2 value=0x00000000"]}}
+        self.assertEqual(resize_observation(record)["status"],"resize_return_and_selected_presents_observed")
+        for change in ("reverse","wrong_tid","failed_return","missing_suspend","duplicate","torn","invalid"):
+            bad=copy.deepcopy(record)
+            if change=="reverse":bad["logs"][name].reverse()
+            elif change=="wrong_tid":bad["logs"][name][1]=bad["logs"][name][1].replace("tid=2","tid=3")
+            elif change=="failed_return":bad["logs"][name][0]=bad["logs"][name][0].replace("0x00000000","0x80004005")
+            elif change=="missing_suspend":bad["logs"]["trial.ngx-trial.log"]=[]
+            elif change=="duplicate":bad["logs"][name].append(bad["logs"][name][-1])
+            elif change=="torn":bad["logs"][name].append("")
+            elif change=="invalid":bad["invalid_logs"]=[name]
+            self.assertEqual(resize_observation(bad)["status"],"invalid",change)
+        record["logs"][name].pop()
+        record["logs"][name][0]=record["logs"][name][0].replace("0x00000000","0x80004005")
+        self.assertEqual(resize_observation(record),{"status":"resize_return_observed","hresult":"0x80004005","selected_present_witness":False})
+        del record["logs"][name]
+        self.assertEqual(resize_observation(record)["status"],"unavailable")
+
     def test_device_loss_and_resize_invalidate_without_fake_frame(self):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
@@ -931,7 +955,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(lost.index('terminalDeviceFailure(hr)'), lost.index('samePresentDevice(chain,device.Get())'))
         self.assertLess(lost.index('samePresentDevice(chain,device.Get())'), lost.index('contextConflict.store(true)'))
         self.assertLess(lost.index('captureThread()&&!insideDraw&&!overlayInternal'), lost.index('liveDlaaRoute.invalidateLiveInterval()'))
-        resize = hooks.split('void suspendPrivateResize(', 1)[1].split('HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(', 1)[0]
+        resize = hooks.split('bool suspendPrivateResize(', 1)[1].split('HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(', 1)[0]
         self.assertIn('privateResizeGuard.suspend(chain)', resize)
         self.assertIn('liveDlaaRoute.invalidateLiveInterval()', resize)
         self.assertNotIn('liveDlaaRoute.boundary()', resize)
@@ -939,6 +963,7 @@ class PrivateTrialTest(unittest.TestCase):
             body=hooks.split('HRESULT STDMETHODCALLTYPE hookPrivate'+name+'(',1)[1].split('return hr;',1)[0]
             self.assertLess(body.index('suspendPrivateResize(chain)'),body.index('orig'+name+'('))
             self.assertLess(body.index('orig'+name+'('),body.index('suspendLostDevice(chain,hr)'))
+            self.assertLess(body.index('suspendLostDevice(chain,hr)'),body.index('recordPrivateResizeReturn(suspended,ownerBefore,hr)'))
         install=hooks.split('bool installPrivateResizeGuard(',1)[1].split('HRESULT STDMETHODCALLTYPE hookPresent(',1)[0]
         self.assertIn('query!=S_OK&&query!=E_NOINTERFACE',install)
         self.assertIn('hookPrivateResizeBuffers1',install)
@@ -946,6 +971,8 @@ class PrivateTrialTest(unittest.TestCase):
         present = hooks.split('HRESULT STDMETHODCALLTYPE hookPresent(', 1)[1].split('bool installPresent(', 1)[0]
         self.assertLess(present.index('const auto hr=origPresent('), present.index('suspendLostDevice(chain,hr,alternate)'))
         self.assertLess(present.index('suspendLostDevice(chain,hr,alternate)'), present.index('livePublication.present('))
+        self.assertLess(present.index('suspendLostDevice(chain,hr,alternate)'),present.index('privateResizeWitness.present('))
+        self.assertIn('chain==captureChain()&&ordinary,hr==S_OK)',present)
 
     def test_nonlogical_present_preservation_requires_final_query_witness(self):
         root=Path(__file__).resolve().parents[1]

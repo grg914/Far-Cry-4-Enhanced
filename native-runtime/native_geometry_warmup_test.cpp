@@ -81,5 +81,21 @@ int main(){
         trial.presentExperimental(exact,false,true,false);
         if(!trial.experimentalFailed()||trial.armed())return 31;
     }
+    // No evidence before the original resize returns S_OK. Nonselected
+    // and TEST calls never count; a failed selected call resets the run.
+    fc4native::NativeResizeFallbackWitness resize;
+    for(unsigned i=0;i<120;++i)if(resize.present(true,true,true))return 32;
+    resize.returned(false);
+    for(unsigned i=0;i<120;++i)if(resize.present(true,true,true))return 33;
+    resize.returned(true);
+    for(unsigned i=0;i<59;++i)if(resize.present(true,true,true))return 34;
+    if(resize.present(true,false,true)||resize.present(true,true,false))return 35;
+    for(unsigned i=0;i<59;++i)if(resize.present(true,true,true))return 36;
+    if(!resize.present(true,true,true)||resize.present(true,true,true))return 37;
+    resize.returned(true);
+    if(resize.present(false,true,true))return 38;
+    for(unsigned i=0;i<120;++i)if(resize.present(true,true,true))return 39;
+    resize.returned(true);resize.reset();
+    for(unsigned i=0;i<120;++i)if(resize.present(true,true,true))return 40;
     std::puts("native_geometry_warmup: all fixtures passed");
 }

@@ -414,7 +414,7 @@ def parse_callback_timing(lines):
 
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None, campaign=None):
-    limits = {"trial.ngx-trial.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
+    limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
               "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":257*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":129*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable, invalid_logs = {}, [], []
@@ -428,7 +428,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
             if len(data) > limit:
                 raise ValueError("oversize log")
             if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log',
-                        'trial.ngx-trial.log','trial.ngx-host.log'):
+                        'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log'):
                 # Preserve blank lines and a torn final record for strict
                 # evidence logs. A malformed existing file is not absence.
                 # Keep physical ring order and every record, including
@@ -462,6 +462,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     report["camera_pair"]=parse_camera_pair(logs.get("trial.ngx-camera-pair.log"))
     report["camera_patch_audit"]=parse_patch_audit(logs.get("trial.ngx-patch-audit.log"))
     report["callback_timing"]=parse_callback_timing(logs.get("trial.ngx-callback-time.log"))
+    report["resize_observation"]=resize_observation(report)
     if mode == 'coverage_only':
         report['coverage_stage_a_numeric_pass'] = sustained_coverage_preflight(report)
     if mode == 'jitter_only':
@@ -888,6 +889,38 @@ def qualification_marker_lines(lines):
         if not match or any(not 0<int(v)<=0xffffffff for v in match.groups()):
             return False
     return True
+
+
+def resize_observation(record):
+    """Separate resize diagnostic; never establishes functional acceptance."""
+    logs=record.get("logs")
+    invalid=record.get("invalid_logs",[])
+    if not isinstance(logs,dict) or not isinstance(invalid,list):
+        return {"status":"invalid"}
+    name="trial.ngx-resize.log"
+    if name in invalid:
+        return {"status":"invalid"}
+    lines=logs.get(name)
+    if lines is None:
+        return {"status":"unavailable"}
+    markers=logs.get("trial.ngx-trial.log")
+    if ("trial.ngx-trial.log" in invalid or not qualification_marker_lines(lines) or
+        not qualification_marker_lines(markers) or len(lines) not in (1,2)):
+        return {"status":"invalid"}
+    first=re.fullmatch(r"native_resize_return pid=(\d{1,10}) tid=(\d{1,10}) value=0x([0-9a-f]{8})",lines[0])
+    if not first:
+        return {"status":"invalid"}
+    pid,tid,hr=first.groups()
+    expected=f"fc4_ngx_trial_suspended_resize pid={pid} tid={tid} value=0x00000001"
+    if [x for x in markers if x.startswith("fc4_ngx_trial_suspended_resize ")]!=[expected]:
+        return {"status":"invalid"}
+    result={"status":"resize_return_observed","hresult":"0x"+hr,"selected_present_witness":False}
+    if len(lines)==2:
+        if hr!="00000000" or lines[1]!=f"native_resize_60_selected_presents pid={pid} tid={tid} value=0x00000000":
+            return {"status":"invalid"}
+        result["status"]="resize_return_and_selected_presents_observed"
+        result["selected_present_witness"]=True
+    return result
 
 
 def pre_dlaa_scene_gate(record,stage):
