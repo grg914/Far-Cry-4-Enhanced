@@ -101,6 +101,11 @@ int main(){
         if(!stall.observe(++draws,1))return 1607;
     }
     {
+        using R=fc4native::StructuralRaster;using P=fc4native::StructuralPixel;
+        static_assert(fc4native::structuralRasterCode(R::opaque,P::motion)==0);
+        static_assert(fc4native::structuralRasterCode(R::vsUnknown,P::other)==13);
+        static_assert(fc4native::structuralRasterCode(R::gsCandidate,P::material)==35);
+        static_assert(fc4native::structuralRasterCode(R::dsCandidate,P::motion)==60);
         using D=fc4native::RasterDisposition;
         fc4native::PrivateRasterAggregate<8> ledger;
         char vs[65]{},ps[65]{};fc4native::PrivateRasterBindings bindings{};

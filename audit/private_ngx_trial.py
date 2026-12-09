@@ -412,19 +412,20 @@ def parse_callback_timing(lines):
     return result
 
 
-def observer_aggregate_status(lines, capacity, raster=False, census=False):
+def observer_aggregate_status(lines, capacity, raster=False, census=False, structural=False):
     """Check snapshot accounting and framing, not shader admission or draw coverage."""
     bad = {"status":"invalid_or_incomplete"}
     if lines is None:
         return {"status":"unavailable"}
     if not isinstance(lines,list) or not 1<=len(lines)<=capacity+1:
         return bad
-    header=re.fullmatch(r"present=(\d{1,20}) total=(\d{1,20}) overflow=(\d{1,20})( disposition=1)?",lines[0]) if isinstance(lines[0],str) else None
+    header=re.fullmatch(r"present=(\d{1,20}) total=(\d{1,20}) overflow=(\d{1,20})( disposition=1| structural=1)?",lines[0]) if isinstance(lines[0],str) else None
     if not header:
         return bad
     present,total,overflow=map(int,header.groups()[:3])
-    disposition=bool(header.group(4))
-    if disposition and not census:
+    disposition=header.group(4)==" disposition=1"
+    survey=header.group(4)==" structural=1"
+    if (disposition and not census) or survey!=structural or (survey and not raster):
         return bad
     if not present or max(present,total,overflow)>2**64-1:
         return bad
@@ -439,7 +440,8 @@ def observer_aggregate_status(lines, capacity, raster=False, census=False):
         if not m:
             return bad
         stage,count=map(int,m.groups()[:2])
-        if count<=0 or count>2**64-1 or (not 5<=stage<=14 if disposition else stage>7):
+        stage_valid=(stage==0 or (1<=stage//8<=7 and stage%8<=5)) if survey else (5<=stage<=14 if disposition else stage<=7)
+        if count<=0 or count>2**64-1 or not stage_valid:
             return bad
         if raster:
             for i,words in enumerate(m.groups()[2:]):
@@ -456,6 +458,37 @@ def observer_aggregate_status(lines, capacity, raster=False, census=False):
     return {"status":"overflow" if overflow else "accounted_snapshot",
             "present":present,"total":total,"overflow":overflow,"entries":len(seen),
             "stage_counts":counts,"terminal_dispositions":disposition,"activation_allowed":False}
+
+
+def structural_survey_status(lines):
+    """Independent structural metadata, not actual refusal or coverage."""
+    status=observer_aggregate_status(lines,512,raster=True,structural=True)
+    if status["status"] not in ("accounted_snapshot","overflow"):
+        return status
+    raster_names=("opaque","vs_unknown","vs_candidate","gs_unknown","gs_candidate",
+                  "incomplete_tessellation","ds_unknown","ds_candidate")
+    pixel_names=("absent","unknown","coverage","material","motion","other")
+    totals={}
+    selected={}
+    for line in lines[1:]:
+        fields=dict(part.split("=",1) for part in line.split())
+        code=int(fields["stage"])
+        if code==0:
+            continue
+        r,p=divmod(code,8)
+        if r not in (1,3,5,6) and p not in (1,5):
+            continue
+        key=(raster_names[r],pixel_names[p],fields["vs"],fields["ps"])
+        count=int(fields["count"])
+        totals[key]=totals.get(key,0)+count
+        if fields["state"].split(",")[0]=="1":
+            selected[key]=selected.get(key,0)+count
+    def top(counts):
+        return [{"raster_class":k[0],"pixel_class":k[1],"vs":k[2],"ps":k[3],"draws":n}
+                for k,n in sorted(counts.items(),key=lambda item:(-item[1],item[0]))[:3]]
+    return {**status,"top3_unproven_observed_pairs":top(totals),
+            "top3_unproven_selected_pairs":top(selected),
+            "ranking_complete":False,"full_draw_admission_evaluated":False}
 
 
 def observer_census_status(logs):
@@ -475,16 +508,24 @@ def observer_census_status(logs):
            10:'no_primary_depth',11:'other_depth',12:'pipeline_blocked',13:'no_scene_extent',14:'outside_projection'}
     terminal=pair.get('terminal_dispositions',False)
     dispositions={names[int(k)]:v for k,v in pair.get('stage_counts',{}).items()} if terminal else {}
+    survey=structural_survey_status(logs.get("trial.ngx-structural.log"))
+    if survey["status"]!="unavailable":
+        if survey["status"] not in ("accounted_snapshot","overflow"):
+            status="incomplete_or_invalid"
+        elif pair.get("present")!=survey["present"] or pair.get("total")!=survey["total"]:
+            status="inconsistent_snapshots"
+        elif survey["overflow"] and status=="accounted_snapshots":
+            status="overflow"
     # One terminal row per captured draw is not proof of global coverage:
     # the owner gate, overflow, opaque counts and hard failures remain.
     return {"status":status,"logs":result,"terminal_dispositions":terminal,"dispositions":dispositions,
-            "all_draws_evaluated":False,"activation_allowed":False}
+            "structural_survey":survey,"all_draws_evaluated":False,"activation_allowed":False}
 
 
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None, campaign=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-fault.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
-              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
+              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable, invalid_logs = {}, [], []
     for name, limit in limits.items():
@@ -498,7 +539,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                 raise ValueError("oversize log")
             if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log',
                         'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log','trial.ngx-fault.log',
-                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log'):
+                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log'):
                 # Preserve blank lines and a torn final record for strict
                 # evidence logs. A malformed existing file is not absence.
                 # Keep physical ring order and every record, including
@@ -906,7 +947,7 @@ def run_base_qualification(folder,build,project):
             if report is None:
                 summary["stop_reason"]="owner_cancelled"
                 break
-            if not 0<regular(report).st_size<=4*1024*1024:
+            if not 0<regular(report).st_size<=8*1024*1024:
                 raise ValueError("invalid qualification session report size")
             record=json.loads(report.read_text(encoding="utf-8"))
             if (not isinstance(record,dict) or record.get("schema")!=1 or
@@ -1128,7 +1169,7 @@ def qualification_session_record(build,session_id,source,identity,stage,scene):
     local=directory(build/session_id)
     if local.parent!=build or local.name!=session_id:
         raise ValueError("qualification session outside build")
-    record=read_local_qualification_json(local/"trial-report.json",4*1024*1024)
+    record=read_local_qualification_json(local/"trial-report.json",8*1024*1024)
     if (type(record.get("schema")) is not int or record["schema"]!=1 or
         record.get("scope")!="private functional trial status only" or
         record.get("source_commit")!=source or record.get("mode")!=stage or

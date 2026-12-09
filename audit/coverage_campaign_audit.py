@@ -17,7 +17,7 @@ SCENES = ("base_day", "base_night_weather", "base_interiors", "base_vehicles",
           "base_water", "base_combat", "base_cinematics", "base_menus_map",
           "base_minigames", "valley_of_the_yetis", "escape_from_durgesh",
           "hurk_missions")
-MAX_SESSION = 4 * 1024 * 1024
+MAX_SESSION = 8 * 1024 * 1024
 TARGET = 99
 SHA = re.compile(r"[0-9a-f]{64}")
 NO_MUTATION = ("jitter_ok","jitter_rejected","depth_route","motion_captured","compose_attempt","compose_ok","present_join")
@@ -224,7 +224,7 @@ def aggregate(sessions, corpus=None):
             no_trace+=1
             q["sessions_without_refusal_trace"]+=1
             continue
-        _,targets,evidence=report_targets(record)
+        _,targets,evidence=report_targets(record,allow_empty=True)
         observed_union.update(targets)
         overflow+=evidence["overflow"]
         q["refusal_overflow"]+=evidence["overflow"]

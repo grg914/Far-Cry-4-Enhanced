@@ -384,6 +384,7 @@ fc4native::StartupTrace privateMaterialTrace;
 fc4native::PrivatePreflightRefusals privatePreflightRefusals;
 fc4native::PrivateRasterRefusals privateRasterRefusals;
 fc4native::PrivateRasterCensus privateRasterCensus;
+fc4native::PrivateRasterCensus privateStructuralCensus;
 fc4native::PrivateDepthUsage privateDepthUsage;
 fc4native::PrivateDepthUsage::Report stallDepthUsage{};
 fc4native::PrivateCoverageStall privateCoverageStall;
@@ -827,11 +828,35 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         if(depth)privateDepthUsage.observe(depth.Get(),selected);
         ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
         c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-        const auto vertex=blitVertices.lookup(vs.Get());const auto pixel=pixelDigest(ps.Get());
+        const auto vertex=blitVertices.lookup(vs.Get());
+        bool coverage=false,material=false;
+        const auto pixel=pixelDigest(ps.Get(),&coverage,&material);
+        const auto bindings=fc4native::observeRasterBindingsFromViews(c,depth.Get(),raw,selected);
+        // Independent structural survey: no selected-depth, geometryReady,
+        // seal, writer-ledger, upload-watch or callback prerequisites.
+        // Only read current stage identities and creation-time metadata.
+        using R=fc4native::StructuralRaster;using P=fc4native::StructuralPixel;
+        R raster=R::opaque;
+        if(!opaque){
+            ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
+            c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+            c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+            c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+            fc4native::CameraLayout layout{};std::array<char,65> digest{};
+            if(bool(hs)!=bool(ds))raster=R::incompleteTessellation;
+            else if(gs)raster=geometryCameraRegistry.lookup(gs.Get(),layout,digest)?R::gsCandidate:R::gsUnknown;
+            else if(ds)raster=domainCameraRegistry.lookup(ds.Get(),layout,digest)?R::dsCandidate:R::dsUnknown;
+            else{
+                char sha[65]{};
+                raster=cameraCapture.geometryCandidateForShader(vs.Get(),sha)?R::vsCandidate:R::vsUnknown;
+            }
+        }
+        const P pixelClass=!ps?P::absent:!pixel[0]?P::unknown:coverage?P::coverage:
+            fc4native::archivedMotionPixel(std::string_view(pixel.data(),64))?P::motion:material?P::material:P::other;
+        privateStructuralCensus.hit(vertex.sha.data(),pixel.data(),fc4native::structuralRasterCode(raster,pixelClass),bindings);
         // Snapshot original bindings. The hook scope commits exactly one
-        // disposition after the decision, never a second successful row.
-        census.capture(vertex.sha.data(),pixel.data(),
-            fc4native::observeRasterBindingsFromViews(c,depth.Get(),raw,selected),opaque);
+        // terminal disposition after the decision, never a second successful row.
+        census.capture(vertex.sha.data(),pixel.data(),bindings,opaque);
     }
     if(!writerActive){for(auto* v:raw)if(v)v->Release();return;}
     FC4NativeSceneWriter writer{};
@@ -2904,6 +2929,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             if(privateCoverageOnly){
                 privateRasterRefusals.snapshot(presents);
                 privateRasterCensus.snapshot(presents,true);
+                privateStructuralCensus.snapshot(presents,false,true);
             }
         }
         trialProgress.snapshot();

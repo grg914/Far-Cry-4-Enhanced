@@ -23,6 +23,21 @@ class ProjectionBlockingAuditTests(unittest.TestCase):
         record["logs"]["trial.ngx-refusals.log"].append(line)
         with self.assertRaises(ValueError):audit.report_targets(record)
 
+    def test_current_runtime_refusal_format_and_empty_campaign(self):
+        vs,ps="a"*64,"b"*64
+        row=f"vs={vs} ps={ps} class=0 vertexReason=3 vertexReasonName=layout depthOnly=0 material=0 materialReason=0 materialRefusal=none hr=0x80070057 stage=5 reason=frame_identity count=7"
+        record={"schema":1,"mode":"coverage_only","source_commit":"d"*40,"logs":{
+            "trial.ngx-refusals.log":["present=60 total=7 overflow=0",row],"trial.ngx-trial.log":[]}}
+        _,targets,evidence=audit.report_targets(record)
+        self.assertEqual(set(targets),{vs,ps})
+        self.assertEqual(evidence["refusal_format"],"current")
+        for bad in (row.replace("reason=frame_identity","reason=raster_witness"),row.replace("vertexReasonName=layout","vertexReasonName=none")):
+            record["logs"]["trial.ngx-refusals.log"][1]=bad
+            with self.assertRaises(ValueError):audit.report_targets(record)
+        record["logs"]["trial.ngx-refusals.log"]=["present=60 total=0 overflow=0"]
+        self.assertEqual(audit.report_targets(record,allow_empty=True)[1],{})
+        with self.assertRaises(ValueError):audit.report_targets(record)
+
     def test_archived_water_mask(self):
         vs="131e8014d9cadc879a8360604a022d6f3ff441398b16f7c5ce7c4120bf49073c"
         ps="89dc982887cfe6bb1f73fef0e83fcbbc8316cd425065619e2b138c87db881ba0"

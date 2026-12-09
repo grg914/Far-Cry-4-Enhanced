@@ -363,6 +363,31 @@ class PrivateTrialTest(unittest.TestCase):
         logs['trial.ngx-pairs.log'][1]=row.replace('stage=5','stage=15')
         self.assertEqual(observer_census_status(logs)['status'],'incomplete_or_invalid')
 
+    def test_structural_survey_independent_of_admission(self):
+        from private_ngx_trial import structural_survey_status, observer_census_status
+        slots="".join(f" slot{i}="+",".join(["0"]*12) for i in range(9))
+        def row(vs,ps,stage,n,selected):
+            state=str(selected)+","+",".join(["0"]*14)
+            return f"vs={vs*64} ps={ps*64} stage={stage} count={n} state={state}"+slots
+        head="present=60 total=20 overflow=0"
+        rows=[head+" structural=1",row("a","b",13,8,0),row("a","b",13,2,1),
+              row("c","d",49,6,1),row("e","f",19,4,1)]
+        survey=structural_survey_status(rows)
+        self.assertEqual(survey["status"],"accounted_snapshot")
+        self.assertEqual(survey["top3_unproven_observed_pairs"][0]["draws"],10)
+        self.assertEqual(survey["top3_unproven_selected_pairs"][0]["raster_class"],"ds_unknown")
+        self.assertFalse(survey["full_draw_admission_evaluated"])
+        for malformed in (rows[:1]+[rows[1].replace("stage=13","stage=14")]+rows[2:],
+                          rows[:1]+[rows[1].replace("stage=13","stage=1")]+rows[2:],
+                          [head]+rows[1:]):
+            self.assertEqual(structural_survey_status(malformed)["status"],"invalid_or_incomplete")
+        self.assertEqual(structural_survey_status(None)["status"],"unavailable")
+        logs={"trial.ngx-structural.log":rows,
+              "trial.ngx-pairs.log":[head+" disposition=1",row("a","b",12,20,0)]}
+        self.assertFalse(observer_census_status(logs)["all_draws_evaluated"])
+        logs["trial.ngx-pairs.log"]=["present=59 total=20 overflow=0 disposition=1",row("a","b",12,20,0)]
+        self.assertEqual(observer_census_status(logs)["status"],"inconsistent_snapshots")
+
     def test_observer_expanded_log_collection(self):
         data=b"x"*(257*384+1)
         (self.payload/"trial.ngx-refusals.log").write_bytes(data)

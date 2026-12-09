@@ -141,11 +141,11 @@ public:
     UINT64 total()const noexcept{return total_;}
     unsigned stageAt(unsigned i)const noexcept{return i<used_?entries_[i].stage:UINT(-1);}
     UINT64 overflow()const noexcept{return overflow_;}
-    void snapshot(UINT64 present,bool census=false)noexcept{
+    void snapshot(UINT64 present,bool census=false,bool structural=false)noexcept{
         if(!tried_){
             tried_=true;wchar_t path[1024]{};
             const auto len=GetEnvironmentVariableW(L"FC4_ENHANCED_TRACE",path,1024);
-            const wchar_t* suffix=census?L".ngx-pairs.log":L".ngx-raster.log";
+            const wchar_t* suffix=structural?L".ngx-structural.log":census?L".ngx-pairs.log":L".ngx-raster.log";
             const auto suffixLength=std::wcslen(suffix)+1;
             if(len>=4&&len<1024&&len+suffixLength<=1024&&path[1]==L':'&&path[2]==L'\\'){
                 std::wmemcpy(path+len,suffix,suffixLength);
@@ -160,7 +160,7 @@ public:
         };
         if(!write(std::snprintf(line,sizeof(line),"present=%llu total=%llu overflow=%llu%s\n",
             static_cast<unsigned long long>(present),static_cast<unsigned long long>(total_),static_cast<unsigned long long>(overflow_),
-            census?" disposition=1":"")))return;
+            structural?" structural=1":census?" disposition=1":"")))return;
         for(unsigned i=0;i<used_;++i){const auto& e=entries_[i];
             int n=std::snprintf(line,sizeof(line),"vs=%.64s ps=%.64s stage=%u count=%llu state=",
                 e.vs,e.ps,e.stage,static_cast<unsigned long long>(e.count));
@@ -182,6 +182,15 @@ public:
 };
 using PrivateRasterRefusals=PrivateRasterAggregate<512>;
 using PrivateRasterCensus=PrivateRasterAggregate<512>;
+// Orthogonal creation-time metadata classes for every observed owner draw.
+// The key still identifies the upstream VS/PS, not an inferred GS/DS digest.
+// A candidate is not linkage, raster state, fresh upload or admission proof.
+enum class StructuralRaster : unsigned { opaque, vsUnknown, vsCandidate, gsUnknown, gsCandidate,
+    incompleteTessellation, dsUnknown, dsCandidate };
+enum class StructuralPixel : unsigned { absent, unknown, coverage, material, motion, other };
+constexpr unsigned structuralRasterCode(StructuralRaster raster,StructuralPixel pixel) noexcept {
+    return raster==StructuralRaster::opaque?0u:8u*static_cast<unsigned>(raster)+static_cast<unsigned>(pixel);
+}
 // Exactly one terminal disposition per observed draw; independent of frame
 // coverage and callback HRESULT. Capture original bindings before any callback.
 enum class RasterDisposition : unsigned { notReached=5, preflightAccepted=6, opaqueCount=7,

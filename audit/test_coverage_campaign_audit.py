@@ -102,6 +102,16 @@ class CampaignTests(unittest.TestCase):
         for other,digest in ((fixture(commit="e"*40),"b"*64),(fixture(),"a"*64)):
             with self.assertRaises(ValueError):
                 audit.aggregate([("base_water",fixture(),"a"*64),("base_combat",other,digest)])
+    def test_current_refusals_are_ranked(self):
+        record=fixture()
+        vs,ps="a"*64,"b"*64
+        record["logs"]["trial.ngx-refusals.log"]=["present=700 total=9 overflow=0",
+            f"vs={vs} ps={ps} class=0 vertexReason=3 vertexReasonName=layout depthOnly=0 material=0 materialReason=0 materialRefusal=none hr=0x80070057 stage=5 reason=frame_identity count=9"]
+        result=audit.aggregate([("base_water",record,"c"*64)])
+        self.assertEqual(result["refusal_priority_by_scene"]["base_water"]["ranking"][0]["refusal_events"],9)
+        record["logs"]["trial.ngx-refusals.log"]=["present=700 total=0 overflow=0"]
+        self.assertEqual(audit.aggregate([("base_water",record,"c"*64)])["refusal_pairs"],[])
+
     def test_refusal_union(self):
         record=fixture()
         record["logs"]["trial.ngx-refusals.log"]=["present=700 total=5 overflow=0",

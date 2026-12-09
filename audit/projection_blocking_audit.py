@@ -77,7 +77,7 @@ def camera_witness_examples(logs):
     return examples
 
 
-def report_targets(record):
+def report_targets(record, *, allow_empty=False):
     """Read only bounded exact identities from an actual trial report.
     Refusal counts are sampled observations; old trials stopped at the first blocker.
     Stages 3/4 describe vertex and other pre-callback classification misses.
@@ -90,7 +90,7 @@ def report_targets(record):
         raise ValueError("invalid trial identity")
     rows = logs.get("trial.ngx-refusals.log")
     markers = logs.get("trial.ngx-trial.log")
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 257 or not isinstance(markers, list) or len(markers) > 32:
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 513 or not isinstance(markers, list) or len(markers) > 32:
         raise ValueError("missing or oversized refusal trace")
     header = re.fullmatch(r"present=(\d{1,20}) total=(\d{1,20}) overflow=(\d{1,20})", rows[0]) if isinstance(rows[0],str) else None
     if not header:
@@ -99,6 +99,10 @@ def report_targets(record):
     if max(present,total,overflow)>2**64-1 or overflow>total:
         raise ValueError("invalid refusal totals")
     pattern = re.compile(r"vs=([0-9a-f]{64}|) ps=([0-9a-f]{64}|) class=(\d{1,3}) depthOnly=([01]) material=([01]) materialReason=(\d{1,2}) materialRefusal=([A-Za-z]+) hr=(0x[0-9a-fA-F]{8}) stage=([01234]) count=(\d{1,20})")
+    current = re.compile(r"vs=([0-9a-f]{64}|) ps=([0-9a-f]{64}|) class=(\d{1,3}) vertexReason=([0-6]) vertexReasonName=([a-z_]+) depthOnly=([01]) material=([01]) materialReason=(\d{1,2}) materialRefusal=([A-Za-z]+) hr=(0x[0-9a-f]{8}) stage=([0-6]) reason=([a-z_]+) count=(\d{1,20})")
+    vertex_names=("none","missing_shader","unregistered","layout","dependency_analysis","missing_projection_rows","additional_rows")
+    stage_names=("callback_hresult","forbidden_submit","raster_commit","vertex_unregistered","candidate_rejected","frame_identity","raster_witness")
+    version=None
     targets,counts = {},{}
     seen=set()
     observed=0
@@ -110,9 +114,18 @@ def report_targets(record):
         targets[sha]=(stage+"_"+sha[:12],stage)
         counts[sha]=counts.get(sha,0)+count
     for row in rows[1:]:
-        match=pattern.fullmatch(row) if isinstance(row,str) and len(row)<=384 else None
-        if not match:
+        if not isinstance(row,str) or len(row)>=384:
             raise ValueError("invalid refusal entry")
+        match=current.fullmatch(row)
+        kind="current" if match else "legacy"
+        if not match:
+            match=pattern.fullmatch(row)
+        if not match or version not in (None,kind):
+            raise ValueError("invalid or mixed refusal entry")
+        version=kind
+        if kind=="current" and (match.group(5)!=vertex_names[int(match.group(4))] or
+                                 match.group(12)!=stage_names[int(match.group(11))]):
+            raise ValueError("inconsistent refusal reason")
         vs,ps,*_,count=match.groups()
         key=match.groups()[:-1]
         n=int(count)
@@ -134,10 +147,10 @@ def report_targets(record):
     for example in examples:
         add(example["vs"],"vertex",0)
         add(example["ps"],"pixel",0)
-    if not targets or len(targets)>520:
+    if (not targets and not allow_empty) or len(targets)>1120:
         raise ValueError("invalid target count")
     return source,targets,{"present":present,"total":total,"overflow":overflow,
-        "sampled_refusal_counts_by_shader":counts,"camera_witness_examples":examples}
+        "sampled_refusal_counts_by_shader":counts,"camera_witness_examples":examples,"refusal_format":version}
 
 
 def extract(fat, record=None):
@@ -163,7 +176,7 @@ def main():
     try:
         record=None
         if args.report is not None:
-            if args.report.is_symlink() or not 0<args.report.stat().st_size<=2*1024*1024 or args.report.resolve()==args.output.resolve():
+            if args.report.is_symlink() or not 0<args.report.stat().st_size<=8*1024*1024 or args.report.resolve()==args.output.resolve():
                 raise ValueError("invalid source report")
             record=json.loads(args.report.read_text(encoding="utf-8-sig"))
         report = extract(args.fat,record)
