@@ -361,6 +361,12 @@ FC4NativePublicationActivation publicationActivationSink{};
 fc4native::NativePublicationResizeGuard privateResizeGuard;
 fc4native::StartupTrace privateTrialTrace,privateResizeTrace;
 fc4native::NativeResizeFallbackWitness privateResizeWitness;
+// Owner-only intervention entrypoints; diagnostic observation, not a GPU fence.
+void notePrivateResizeTemporalAttempt() noexcept {
+    if(!privateResizeGuard.suspended())return;
+    privateResizeTrace.event(L".ngx-resize.log",2,"native_resize_temporal_attempt_after_suspend",S_FALSE);
+    if(captureThread())privateResizeWitness.temporalAttempt();
+}
 fc4native::StartupTrace privateMaterialTrace;
 fc4native::PrivatePreflightRefusals privatePreflightRefusals;
 fc4native::PrivateRasterRefusals privateRasterRefusals;
@@ -926,6 +932,7 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
             }
         }
         if(allow&&!privateNoEvaluation()&&(!nativeUploadEnabled||nativeQueries.clear())){
+            notePrivateResizeTemporalAttempt();
             liveDlaaRoute.depth(c,key,commandOrdinal,x,y,z);
             if(combinedGeometry&&publicationActivationSink&&key==fc4native::FrameSurfaceProbe::depthShader&&
                liveDlaaRoute.liveStage()==1){
@@ -1546,7 +1553,10 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     // including the initial native-only interval. Only bounded Draw(4,0)
     // inspection; no readback, trace export or additional GPU work.
     if(n!=4||start){
-        if(querySafe&&!privateNoEvaluation()&&livePublication.ready()&&liveDlaaRoute.wantsPixel())liveDlaaRoute.liveDraw(c,{},commandOrdinal,n,start);
+        if(querySafe&&!privateNoEvaluation()&&livePublication.ready()&&liveDlaaRoute.wantsPixel()){
+            notePrivateResizeTemporalAttempt();
+            liveDlaaRoute.liveDraw(c,{},commandOrdinal,n,start);
+        }
         return false;
     }
     if(!livePublication.inspect())return false;
@@ -1587,6 +1597,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
             if(privateSrAwaiting&&!privateSrBlitSubmitted){
                 overlayInternal=true;
                 const bool covered=geometryFrame.coverageReady()&&!geometryFault&&geometryReady;
+                if(querySafe&&joined&&covered)notePrivateResizeTemporalAttempt();
                 const auto hr=querySafe&&joined&&covered?privateSrPublisher.replace(device.Get(),c,liveDlaaChain,commandOrdinal):S_FALSE;
                 overlayInternal=false;
                 if(hr==S_OK){privateSrBlitSubmitted=true;return true;}
@@ -1628,6 +1639,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     overlayInternal=true;
     HRESULT composeStatus=E_UNEXPECTED;
     const bool privateSr=combinedGeometry&&combinedCallbacks.privateSrComposition;
+    notePrivateResizeTemporalAttempt();
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start,(composeAttempt||privateSr)?&composeStatus:nullptr);
     if(privateSr&&!combinedCallbacks.unjitteredEvaluationOnly&&composeStatus==FC4_NATIVE_PRIVATE_COMPOSED){
         ComPtr<ID3D11ShaderResourceView> privateColor;
@@ -1805,6 +1817,7 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
     if(!geometryWarmup.armed()){
         info.preflightOnly=TRUE;bool called=false;
         const auto forbidden=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
+        notePrivateResizeTemporalAttempt();
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbidden,&called);
         if(called){geometryFault=true;geometryFrame.reject();trialHit(TS::preflight_rejected);}
         else if(hr==S_OK&&geometryFrame.commitRaster(prepared)){trialHit(TS::preflight_ok);}
@@ -1818,6 +1831,7 @@ template<class Draw> bool nativeViewportDraw(ID3D11DeviceContext* c,ID3D11DepthS
         return false;
     }
     fc4native::NativeDrawSubmission<Draw> submit{original};bool consistent=false;
+    notePrivateResizeTemporalAttempt();
     const bool issued=submit.apply(geometryCallbacks,info,consistent);
     if(publicationActivationSink&&!privateJitterOnly)geometryWarmup.noteExperimentalSubmission(issued);
     bool committed=false;
@@ -2193,6 +2207,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
         bool called=false;
         const auto forbiddenSubmit=[](void* p) noexcept {*static_cast<bool*>(p)=true;};
         CallbackTimer callbackTimer(false);
+        notePrivateResizeTemporalAttempt();
         const auto hr=geometryCallbacks.apply(geometryCallbacks.user,&info,forbiddenSubmit,&called);
         callbackTimer.finish(hr==S_OK&&!called);
         const auto rejectedCallback=[&](unsigned stage) noexcept {
@@ -2248,6 +2263,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     }
     fc4native::NativeDrawSubmission<Draw> submit{original};
     CallbackTimer callbackTimer(true);
+    notePrivateResizeTemporalAttempt();
     bool consistent=false;const bool issued=submit.apply(geometryCallbacks,info,consistent);
     callbackTimer.finish(issued&&consistent);
     if(combinedGeometry&&publicationActivationSink&&!privateJitterOnly)geometryWarmup.noteExperimentalSubmission(issued);
@@ -2393,11 +2409,11 @@ void recordPrivateResizeReturn(bool suspended,bool ownerBefore,HRESULT hr) noexc
     privateResizeTrace.event(L".ngx-resize.log",0,"native_resize_return",hr);
     // Foreign-thread suspension is still permanent, but is not positive
     // owner-correlated recovery evidence. No owner state touched there.
-    if(ownerBefore&&captureThread())
+    if(ownerBefore&&captureThread()&&!insideDraw&&!overlayInternal)
         privateResizeWitness.returned(hr==S_OK&&!contextConflict.load()&&privateResizeGuard.suspended());
 }
 HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags) noexcept {
-    const bool ownerBefore=captureThread();
+    const bool ownerBefore=captureThread()&&!insideDraw&&!overlayInternal;
     const bool suspended=suspendPrivateResize(chain);
     const auto hr=origResizeBuffers(chain,count,width,height,format,flags);
     suspendLostDevice(chain,hr);
@@ -2406,7 +2422,7 @@ HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT co
 }
 HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers1(IDXGISwapChain3* chain,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags,
     const UINT* nodeMasks,IUnknown* const* queues) noexcept {
-    const bool ownerBefore=captureThread();
+    const bool ownerBefore=captureThread()&&!insideDraw&&!overlayInternal;
     const bool suspended=suspendPrivateResize(chain);
     const auto hr=origResizeBuffers1(chain,count,width,height,format,flags,nodeMasks,queues);
     suspendLostDevice(chain,hr);
@@ -2537,6 +2553,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // pre-hook/deferred queries or arbitrary concurrent submissions.
     const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;
     const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());
+    const bool resizeWitnessBefore=captureThread()&&privateResizeWitness.armed();
     const auto hr=origPresent(chain,interval,flags);
     const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));
     const bool stableSelected=selectedBeforePresent&&selectedBeforePresent==captureChain()&&
@@ -2554,7 +2571,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // The alternate proof was obtained before Present; reuse it if the
     // failed device no longer answers COM queries.
     suspendLostDevice(chain,hr,alternate);
-    if(captureThread()&&privateResizeWitness.present(
+    if(resizeWitnessBefore&&captureThread()&&privateResizeWitness.present(
         active.load()&&privateResizeGuard.suspended()&&!contextConflict.load()&&liveDlaaActive.load(),
         chain==captureChain()&&ordinary,hr==S_OK))
         privateResizeTrace.event(L".ngx-resize.log",1,"native_resize_60_selected_presents");

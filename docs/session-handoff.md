@@ -4,6 +4,8 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 
 ## Dernier état vérifié
 
+- CI738 verified 5/5; CI739 4/5 successful at inspection, gate failed (test_resume_prompt_consistency: pass55 index heading differed from journal), all jobs completed. Passe 56 : correction de l'index et refus de preuve en cas d'intervention temporelle observée après suspension. Nouvelle CI en attente.
+
 - CI737 5/5 verified; CI738 5/5 successful at inspection, all completed. Pass 55 : preuve séparée du retour ResizeBuffers et de 60 Present sélectionnés après suspension. Nouvelle CI en attente; aucun effet jeu validé.
 
 - CI736 5/5 verified; CI737 5/5 successful at inspection, all completed. Pass 54 : rétention TEST/alternate conditionnée par le témoin de requêtes et la stabilité de la chaîne sélectionnée. Nouvelle CI en attente; aucun effet jeu validé.
@@ -18,7 +20,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action : vérifier CI pass 55, définir l'acceptation indépendante repli/resize même build avec absence d'interventions temporelles après suspension, puis les autres prérequis A60; aucun nouveau scan global ni lancement jeu.
+- Prochaine action : vérifier CI pass 56, préparer l'acceptation indépendante repli/resize même build et les autres prérequis A60; aucun nouveau scan global ni lancement jeu.
 
 ## Dernier résultat propriétaire — corpus
 
@@ -124,7 +126,8 @@ Le détail (constat, correction, limites, CI de référence) est dans [le journa
 - Pass 52 — exact fused MAD current-motion dependency proof (A58 partial)
 - Pass 53 — observed Begin epoch across final Present (A04/A15 partial)
 - Pass 54 — nonlogical Present retention requires final query witness (A04/A15 partial)
-- Pass 55 — observed resize return and selected Present recovery witness (A60 partial)
+- Pass 55 — actual resize return and selected Present recovery witness (A60 partial)
+- Pass 56 — resize witness intervention refusal and CI739 index correction (A60 partial)
 
 ## Pass 51 — constat et limite
 
@@ -145,6 +148,10 @@ CI736 5/5 verified; CI737 5/5 successful at inspection, all completed. Baseline 
 ## Pass 55 — constat et limite
 
 CI737 5/5 verified; CI738 5/5 successful at inspection, all completed. Baseline 796e83f8586ee82097d161cd6f21f46e220a7d14. Pass 55 A60: resize suspension marker alone did not distinguish successful native ResizeBuffers/ResizeBuffers1 from a failed call. Preserve original HRESULT and pre-call permanent suspension; record first actual return in separate bounded trial.ngx-resize.log, then only after exact S_OK on the same selected render owner, observe 60 successful selected ordinary Presents with suspension still latched, active route and no context conflict. A failed selected Present resets the streak; other-chain/TEST calls do not count. Foreign-thread transition records HRESULT but cannot arm the owner witness. No extra GPU commands, new hooks, COM ownership, allocation or wait. Portable witness fixtures, Python strict ordered PID/TID correlation with the original suspension marker, malformed/torn/missing/foreign/failed-return cases and source-order regression added. This is observational evidence only: no proof of actual new extent, image quality, post-resize absence of all extra work, exact pixel fallback, subsequent resize outcomes, final tail, concurrent callbacks or complete teardown. First transition only, not automatic rearm. Existing A61/A62/A63 rejection of suspension unchanged; no new owner launch, no repeat numeric campaigns. Independent fallback acceptance remains open; next define separate same-build acceptance with positive real resize and no post-suspension temporal work, then close remaining offline blockers. Local tests not run; private SDK/game unavailable; new CI pending.
+
+## Pass 56 — constat et limite
+
+CI738 verified 5/5; CI739 4/5 successful at inspection, gate failed (test_resume_prompt_consistency: pass55 index heading differed from journal), all jobs completed. Baseline 4a2a2c943fa875e81631859cfcd61d6a8aa3fc24. Correct the exact handoff index heading to match the existing journal; do not relax the consistency test. New resize evidence: observe eight existing temporal intervention entrypoints (depth route, two liveDraw sites, SR replacement, two preflight and two submission callbacks), latch refusal on any observed attempt after permanent resize suspension and emit separate one-shot native_resize_temporal_attempt_after_suspend marker. Diagnostic only, does not change callback semantics. The portable witness cannot rearm after observed activity; owner-only recovery cannot arm from insideDraw/overlayInternal, and a Present already entered before the resize returns is not counted. Reject any present or unreadable resize log in A61/A62/A63 regardless of missing main suspension marker. Strict resize parser refuses activity before or after positive marker, null/malformed logs. Portable and Python regression fixtures added; original native HRESULT, existing suspension and qualification thresholds unchanged. Eight extra latch checks at observed temporal entrypoints and one owner witness read at Present, no measured cost; no new GPU work, waits or hooks. Scope is these observed entry attempts, not all GPU commands or SDK-internal activity, not proof of zero in-flight work or native pixels, actual changed extent, concurrent callbacks, unsampled final tail or clean teardown. A60 remains open; no owner launch or scan. Local tests not executed. Private SDK/game evidence absent. New CI pending; next independent same-build fallback acceptance and remaining offline blockers.
 
 ## Règle de passation obligatoire
 

@@ -489,6 +489,12 @@ class PrivateTrialTest(unittest.TestCase):
         record["logs"]["trial.ngx-trial.log"].append("fc4_ngx_trial_suspended_resize pid=1 tid=2 value=0x00000001")
         self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"runtime_suspended")
         record["logs"]["trial.ngx-trial.log"].pop()
+        record["logs"]["trial.ngx-resize.log"]=[]
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"runtime_suspended")
+        del record["logs"]["trial.ngx-resize.log"]
+        record["invalid_logs"]=["trial.ngx-resize.log"]
+        self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"runtime_suspended")
+        record["invalid_logs"]=[]
         record["logs"]["trial.ngx-patch-audit.log"]=[pre.replace("pid=1","pid=3")]
         self.assertEqual(pre_dlaa_scene_gate(record,"coverage_only"),"runtime_marker_identity_mismatch")
         record["logs"]["trial.ngx-patch-audit.log"]=[pre]
@@ -639,12 +645,14 @@ class PrivateTrialTest(unittest.TestCase):
                 "logs":{"trial.ngx-trial.log":markers,"trial.ngx-host.log":[marker("host_ngx_start_return")]}}
         with patch("private_ngx_trial.qualification_blockers",return_value={"status":"sampled","query_loss_mask":0,"raster_abort":False}),patch("private_ngx_trial.sustained_projection_publication",return_value=True) as sustained:
             self.assertIsNone(base_functional_gate(record))
-            for change in ("missing","pid","sdk","suspend","rollback","crash","invalid","wrongmode"):
+            for change in ("missing","pid","sdk","suspend","resize_log","resize_invalid","rollback","crash","invalid","wrongmode"):
                 bad=copy.deepcopy(record)
                 if change=="missing":bad["logs"]["trial.ngx-trial.log"].pop()
                 elif change=="pid":bad["logs"]["trial.ngx-trial.log"][-1]=marker("native_dlaa_compose_present_join",3)
                 elif change=="sdk":bad["logs"]["trial.ngx-host.log"]=[marker("host_qualification_no_sdk")]
                 elif change=="suspend":bad["logs"]["trial.ngx-trial.log"].append(marker("fc4_ngx_trial_suspended_resize"))
+                elif change=="resize_log":bad["logs"]["trial.ngx-resize.log"]=[]
+                elif change=="resize_invalid":bad["invalid_logs"]=["trial.ngx-resize.log"]
                 elif change=="rollback":bad["cleanup"]["retained"]=["d3d11.dll"]
                 elif change=="crash":bad["application_crash_check"]["matching_events"]=1
                 elif change=="invalid":bad["invalid_logs"]=["trial.ngx-camera-pair.log"]
@@ -811,7 +819,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(viewport)presentViewport(covered,evaluated,composed);',warmup)
         self.assertIn('else present(covered,composed);',warmup)
         self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,queryClearAfterPresent);', hooks)
-        self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());\n    const auto hr=origPresent(chain,interval,flags);\n    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));',hooks)
+        self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());\n    const bool resizeWitnessBefore=captureThread()&&privateResizeWitness.armed();\n    const auto hr=origPresent(chain,interval,flags);\n    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));',hooks)
         self.assertIn('queryClearBeforePresent&&queryClearAfterPresent);',hooks)
         self.assertIn('nativeGeometryPublicationVerified(coveredBeforePresent,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,queryClearAfterPresent)',hooks)
         self.assertIn('const bool retainHistory=joined&&exactGeometryPublication;', hooks)
@@ -932,7 +940,7 @@ class PrivateTrialTest(unittest.TestCase):
                         name:["native_resize_return pid=1 tid=2 value=0x00000000",
                               "native_resize_60_selected_presents pid=1 tid=2 value=0x00000000"]}}
         self.assertEqual(resize_observation(record)["status"],"resize_return_and_selected_presents_observed")
-        for change in ("reverse","wrong_tid","failed_return","missing_suspend","duplicate","torn","invalid"):
+        for change in ("reverse","wrong_tid","failed_return","missing_suspend","duplicate","torn","invalid","activity","null"):
             bad=copy.deepcopy(record)
             if change=="reverse":bad["logs"][name].reverse()
             elif change=="wrong_tid":bad["logs"][name][1]=bad["logs"][name][1].replace("tid=2","tid=3")
@@ -941,6 +949,8 @@ class PrivateTrialTest(unittest.TestCase):
             elif change=="duplicate":bad["logs"][name].append(bad["logs"][name][-1])
             elif change=="torn":bad["logs"][name].append("")
             elif change=="invalid":bad["invalid_logs"]=[name]
+            elif change=="activity":bad["logs"][name].append("native_resize_temporal_attempt_after_suspend pid=1 tid=2 value=0x00000001")
+            elif change=="null":bad["logs"][name]=None
             self.assertEqual(resize_observation(bad)["status"],"invalid",change)
         record["logs"][name].pop()
         record["logs"][name][0]=record["logs"][name][0].replace("0x00000000","0x80004005")
@@ -973,6 +983,11 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(present.index('suspendLostDevice(chain,hr,alternate)'), present.index('livePublication.present('))
         self.assertLess(present.index('suspendLostDevice(chain,hr,alternate)'),present.index('privateResizeWitness.present('))
         self.assertIn('chain==captureChain()&&ordinary,hr==S_OK)',present)
+        self.assertLess(present.index('const bool resizeWitnessBefore='),present.index('const auto hr=origPresent('))
+        self.assertIn('if(resizeWitnessBefore&&captureThread()&&privateResizeWitness.present(',present)
+        self.assertEqual(hooks.count('notePrivateResizeTemporalAttempt();'),8)
+        self.assertIn('if(querySafe&&joined&&covered)notePrivateResizeTemporalAttempt();',hooks)
+        self.assertIn('native_resize_temporal_attempt_after_suspend',hooks)
 
     def test_nonlogical_present_preservation_requires_final_query_witness(self):
         root=Path(__file__).resolve().parents[1]

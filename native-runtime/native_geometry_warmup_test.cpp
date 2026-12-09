@@ -97,5 +97,17 @@ int main(){
     for(unsigned i=0;i<120;++i)if(resize.present(true,true,true))return 39;
     resize.returned(true);resize.reset();
     for(unsigned i=0;i<120;++i)if(resize.present(true,true,true))return 40;
+    resize.temporalAttempt();resize.returned(true);
+    if(resize.armed())return 41;
+    for(unsigned i=0;i<120;++i)if(resize.present(true,true,true))return 42;
+    resize.reset();resize.returned(true);
+    for(unsigned i=0;i<59;++i)if(resize.present(true,true,true))return 43;
+    resize.temporalAttempt();
+    if(resize.armed()||resize.present(true,true,true))return 44;
+    resize.reset();resize.returned(true);
+    for(unsigned i=0;i<59;++i)if(resize.present(true,true,true))return 45;
+    if(!resize.present(true,true,true))return 46;
+    resize.temporalAttempt();resize.returned(true);
+    if(resize.armed())return 47;
     std::puts("native_geometry_warmup: all fixtures passed");
 }

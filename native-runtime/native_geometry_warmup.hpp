@@ -10,14 +10,18 @@ constexpr bool nativeGeometryPublicationVerified(bool coveredPublication,bool se
 // pixel-quality, GPU-idle, or post-resize resource lifetime proof.
 class NativeResizeFallbackWitness {
     unsigned streak_{};
-    bool armed_{};
+    bool armed_{},activity_{};
 public:
     static constexpr unsigned required=60;
-    void returned(bool accepted) noexcept {armed_=accepted;streak_=0;}
-    void reset() noexcept {returned(false);}
+    bool armed() const noexcept {return armed_;}
+    void returned(bool accepted) noexcept {armed_=accepted&&!activity_;streak_=0;}
+    // Latch an observed intervention even after the 60-Present marker.
+    // Never clear this with another successful return or interval.
+    void temporalAttempt() noexcept {activity_=true;armed_=false;}
+    void reset() noexcept {activity_=false;returned(false);}
     bool present(bool stable,bool selectedOrdinary,bool succeeded) noexcept {
         if(!armed_)return false;
-        if(!stable){reset();return false;}
+        if(!stable){armed_=false;return false;}
         if(!selectedOrdinary)return false;
         if(!succeeded){streak_=0;return false;}
         if(++streak_!=required)return false;

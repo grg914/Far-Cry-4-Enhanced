@@ -901,8 +901,10 @@ def resize_observation(record):
     if name in invalid:
         return {"status":"invalid"}
     lines=logs.get(name)
-    if lines is None:
+    if name not in logs:
         return {"status":"unavailable"}
+    if isinstance(lines,list) and any(isinstance(x,str) and x.startswith("native_resize_temporal_attempt_after_suspend ") for x in lines):
+        return {"status":"invalid"}
     markers=logs.get("trial.ngx-trial.log")
     if ("trial.ngx-trial.log" in invalid or not qualification_marker_lines(lines) or
         not qualification_marker_lines(markers) or len(lines) not in (1,2)):
@@ -957,7 +959,8 @@ def pre_dlaa_scene_gate(record,stage):
     markers=logs.get("trial.ngx-trial.log")
     if not qualification_marker_lines(markers):
         return "runtime_marker_identity_mismatch"
-    if any(isinstance(line,str) and line.startswith("fc4_ngx_trial_suspended_") for line in markers):
+    if ("trial.ngx-resize.log" in logs or "trial.ngx-resize.log" in invalid or
+        any(isinstance(line,str) and line.startswith("fc4_ngx_trial_suspended_") for line in markers)):
         return "runtime_suspended"
     identities=[]
     for line in markers:
@@ -1205,7 +1208,8 @@ def base_functional_gate(record):
     host=logs.get("trial.ngx-host.log")
     if not qualification_marker_lines(markers) or not qualification_marker_lines(host):
         return "invalid_functional_markers"
-    if any(x.startswith(("fc4_ngx_trial_suspended_","native_jitter_only_","native_projection_coverage_only ")) for x in markers):
+    if ("trial.ngx-resize.log" in logs or "trial.ngx-resize.log" in invalid or
+        any(x.startswith(("fc4_ngx_trial_suspended_","native_jitter_only_","native_projection_coverage_only ")) for x in markers)):
         return "unexpected_functional_mode_or_suspension"
     if any(x.startswith(("host_qualification_no_sdk ","qualification_unexpected_")) for x in host):
         return "unexpected_functional_mode_or_suspension"
