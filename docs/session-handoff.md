@@ -7,11 +7,15 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 - Code de référence : [7af78e76](https://github.com/grg914/Far-Cry-4-Enhanced/commit/7af78e7651fd78b748e59e925db8c6f1ef980e66), [CI726](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48341110585), 5/5.
 - Dernier commit documentaire vérifié : [0658962b](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8), [CI727](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48342285772), 5/5. Consolidation 447061cd: CI728: 5/5 successful at final inspection, all complete; CI727 was fully green.
 - A53–A64 : [tableau actuel](pre-dlaa-progress.md). A60 reste partiel au sens empirique; aucun DLAA/DLSS activé, aucune nouvelle validation privée SDK ou jeu.
-- Prochaine action unique : nouveau corpus local via `audit/run_shader_corpus.ps1` puis transmettre `FC4-Corpus-Summary.json`. Ne pas lancer le jeu ni demander un nouveau diagnostic intermédiaire à cette étape. Si le fichier a déjà été fourni dans la conversation courante ou une conversation précédente accessible, le récupérer/analyser avant de redemander quoi que ce soit.
+- Prochaine action unique : recevoir/analyser le fichier `FC4-Corpus-Summary.json` déjà généré. Ne pas refaire le scan ni lancer le jeu. Si le fichier est déjà accessible, le récupérer avant de le redemander.
+
+## Dernier résultat propriétaire — corpus
+
+Owner console 2026-12-09: standalone corpus generated successfully as partial output, reported checkout 7af78e7651fd, 98 archives / 2 incomplete, 34,663 unique, 11,377 unproven, 23,286 classified (67.18%), 30 hash-dependent. Exit 1 is expected incomplete-scan handling. Both full and compact JSON saved locally; compact JSON not yet received or inspected. Compared with prior summary: +3 classified, unchanged archive completion; exact transitions and archive error details unknown. Do not rerun or claim recovered archives. Request only the existing compact summary. PowerShell/CMake setup was sufficient for this run; exact CMake path not confirmed.
 
 ## Dernier audit de maturité
 
-[Audit transversal du dépôt (2026-12-09)](repository-status-audit-2026-12-09.md) : 486 fichiers, 36 clés de réglages, zéro option native disponible, aucune validation DLAA/DLSS réelle. STATUS-02 bloque le lancement du plan A61/A62 global : DLC imposés avant DLAA base et scènes sans activité 3D potentielle. Corriger le périmètre et l'ordre avant tout essai, sans baisser les seuils. A04/A15 restent partiels. Prochaine preuve propriétaire = corpus compact; pas de nouveau lancement jeu. CI ne suffit pas à clôturer A60.
+[Audit transversal du dépôt (2026-12-09)](repository-status-audit-2026-12-09.md) : 486 fichiers, 36 clés de réglages, zéro option native disponible, aucune validation DLAA/DLSS réelle. STATUS-02 bloque le lancement du plan A61/A62 global : DLC imposés avant DLAA base et scènes sans activité 3D potentielle. Corriger le périmètre et l'ordre avant tout essai, sans baisser les seuils. A04/A15 restent partiels. Prochaine preuve propriétaire = résumé compact déjà généré; pas de nouveau lancement jeu. CI ne suffit pas à clôturer A60.
 
 ## Découvertes et décisions à conserver
 
@@ -26,7 +30,7 @@ Mis à jour : 2026-12-09. Ce document est le point de reprise court; le registre
 | PERF-P39-P42 | Identités COM groupées, registre PS consulté une fois, timings 1/128 callbacks; macro Windows max corrigée CI722. | Pas de preuve de gain CPU/GPU global. |
 | GATES-A61-A62 | 12 scènes chacune, 594/600 et 99% cumulés, puis 600+600; reprise uniquement après pause réussie, preuves strictes. | 0/12 chacune. Aucun contournement, aucune preuve de raster GPU ou de DLAA. |
 | OWNER-CMAKE | PSSecurityException puis cmake introuvable; chemin standard essayé sans succès. Détection via vswhere proposée; exact chemin pas confirmé. | Ne pas redemander le même préambule : toujours fournir bypass session, PATH dynamique, cmake --version. |
-| CORPUS-P46 | Mode CMake FC4_CORPUS_ONLY, compilation et autotest CI726 verts; pas besoin de MinHook ou SDK. | Le scan réel n'est pas encore obtenu. |
+| CORPUS-P46 | Mode CMake FC4_CORPUS_ONLY, compilation et autotest CI726 verts; pas besoin de MinHook ou SDK. | Scan réalisé, résumé détaillé à recevoir. |
 | CI-REGRESSIONS | CI711 dither fixture corrigée CI712; CI715 snapshot annulé corrigé CI716; CI721 macro max corrigée CI722. | Ne pas refaire les corrections ni relancer une CI historique sans régression. |
 | RELEASE-A63-A64 | DLAA natif stable campagne principale, ensuite DLC, puis DLSS 4.5 Quality après preuve indépendante de résolution. | Bloqués, jamais de promotion sur base de CI ou corpus seul. |
 

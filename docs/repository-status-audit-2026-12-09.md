@@ -64,3 +64,7 @@ A53–A55 implemented and CI-tested, but real live coverage/upload/refusal obser
 5. In parallel where independently justified: real menu/receiver and FOV, startup/release safety, Reflex/HDR/AF and installer prerequisites. Keep prior closed evidence scoped.
 
 No code, settings activation, or qualification thresholds changed by this status audit. No full history scan, exhaustive source review, actual GPU profiling, private build or game execution performed. The current documentation commit is not its own verified CI checkpoint.
+
+## Subsequent owner evidence (2026-12-09)
+
+Owner console 2026-12-09: standalone corpus generated successfully as partial output, reported checkout 7af78e7651fd, 98 archives / 2 incomplete, 34,663 unique, 11,377 unproven, 23,286 classified (67.18%), 30 hash-dependent. Exit 1 is expected incomplete-scan handling. Both full and compact JSON saved locally; compact JSON not yet received or inspected. Compared with prior summary: +3 classified, unchanged archive completion; exact transitions and archive error details unknown. Do not rerun or claim recovered archives. Request only the existing compact summary. PowerShell/CMake setup was sufficient for this run; exact CMake path not confirmed.
