@@ -19,3 +19,13 @@ Evidence integrity: native streak resets before arming are permitted only within
 Since pass 38, A61/A62 directly attach the existing combined geometry route with rejecting temporal sinks, without starting NGX or creating the native session's private textures. The existing trusted SDK runtime and receipt are still required by the launcher. A fresh report must include a same-process/thread `host_qualification_no_sdk` marker; any SDK-start or unexpected temporal-callback marker is a refusal. Previous qualification reports cannot satisfy this new gate. Private compilation and actual game execution remain required.
 
 Pass 41 adds optional cumulative CPU callback timing to A61/A62 reports. One in 128 projection callbacks per phase is measured, separately for preflight and submission; submission includes the original synchronous Draw CPU call if issued. First eight 600-Present milestones only. No new GPU queries, no per-draw logging, no qualification criterion based on timing. These are sampled wall times, not full hook overhead, GPU time or an FPS benchmark.
+
+## Collect the updated corpus first
+
+From the clean repository, on the game PC (existing pinned MinHook checkout required):
+
+```powershell
+.\audit\run_shader_corpus.ps1 -GameRoot "<GAME_ROOT>" -MinHookRoot "<PINNED_MINHOOK>" -MaxEntryMiB 256
+```
+
+Optional `-Previous` and `-Blockers` accept the previous private JSON reports. Use 512 MiB only if the machine has enough available RAM; this is a per-resource budget, not a process memory bound. A nonzero exit can indicate an incomplete archive scan with valid partial reports. Return the compact summary first; do not commit game data. The wrapper has not been exercised on the owner PC. Boundary hashes and self-test are not binary-to-source attestation.

@@ -296,6 +296,36 @@ def compact_summary(report,targets=()):
     return summary
 
 
+def clean_source_commit(repo):
+    def git(*args):
+        return subprocess.run(["git","-C",str(repo),*args],capture_output=True,text=True,check=True,timeout=30).stdout.strip()
+    commit=git("rev-parse","HEAD")
+    if not re.fullmatch(r"[0-9a-f]{40}",commit) or git("status","--porcelain","--untracked-files=no"):
+        raise ValueError("expected clean tracked source")
+    return commit
+
+
+def analyzer_identity(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("expected regular analyzer executable")
+    before=path.stat()
+    if not 0<before.st_size<=256*1024*1024:
+        raise ValueError("analyzer size limit")
+    digest=hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda:stream.read(1024*1024),b""):
+            digest.update(block)
+    after=path.stat()
+    if (before.st_size,before.st_mtime_ns,before.st_ino)!=(after.st_size,after.st_mtime_ns,after.st_ino):
+        raise ValueError("analyzer changed during hashing")
+    return {"sha256":digest.hexdigest(),"bytes":before.st_size}
+
+
+def verify_scan_identity(repo,analyzer,commit,identity):
+    if clean_source_commit(repo)!=commit or analyzer_identity(analyzer)!=identity:
+        raise ValueError("source or analyzer changed during scan")
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--game",type=Path,required=True)
@@ -322,9 +352,13 @@ def main():
         if args.blockers and summary is None:
             raise ValueError("blocker comparison requires --summary")
         targets=read_blocker_identities(args.blockers) if args.blockers else []
-        commit=subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"],text=True).strip()
-        if not re.fullmatch(r"[0-9a-f]{40}",commit):
-            raise ValueError("source commit")
+        commit=clean_source_commit(repo)
+        analyzer=args.analyzer.absolute()
+        identity=analyzer_identity(analyzer)
+        # The self-test establishes executable health, not source provenance.
+        subprocess.run([str(analyzer),"--self-test"],check=True,timeout=60,
+                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        verify_scan_identity(repo,analyzer,commit,identity)
         paths=None
         if args.archive:
             paths=[]
@@ -338,17 +372,24 @@ def main():
                 paths.append(candidate)
             if len(paths)>MAX_ARCHIVES:
                 raise ValueError("archive inventory limits")
-        worker=Analyzer(args.analyzer)
+        worker=Analyzer(analyzer)
         report=scan(root,worker,paths=paths,progress=lambda archive:print("Scanning:",archive,flush=True),
                     max_entry=args.max_entry_mib*1024*1024)
         worker.close();worker=None
+        verify_scan_identity(repo,analyzer,commit,identity)
         report["source_commit"]=commit
-        report["analyzer_sha256"]=hashlib.sha256(args.analyzer.read_bytes()).hexdigest()
+        report["analyzer_sha256"]=identity["sha256"]
+        report["analyzer_bytes"]=identity["bytes"]
+        report["tracked_source_and_analyzer_match_at_scan_boundaries"]=True
+        report["analyzer_self_test_passed"]=True
+        # Matching boundary hashes do not prove that this binary was
+        # compiled from HEAD or that no transient changes occurred.
         report["analyzer_source_match_verified"]=False
         if args.previous:
             with args.previous.open("rb") as f:
                 previous=json.load(f)
             report["comparison"]=compare(previous,report)
+        verify_scan_identity(repo,analyzer,commit,identity)
         with output.open("x",encoding="utf-8") as f:
             json.dump(report,f,indent=2,allow_nan=False);f.write("\n")
         if summary is not None:

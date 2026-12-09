@@ -62,6 +62,34 @@ class CorpusTests(unittest.TestCase):
             self.assertEqual(delta["changed"][0]["after"],"unknown")
 
 
+    def test_scan_identity_detects_changed_source_or_analyzer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            exe=Path(directory)/"offline_shader_corpus.exe"
+            exe.write_bytes(b"original")
+            identity=audit.analyzer_identity(exe)
+            self.assertEqual(identity["bytes"],8)
+            with patch.object(audit,"clean_source_commit",return_value="a"*40):
+                audit.verify_scan_identity(exe.parent,exe,"a"*40,identity)
+                exe.write_bytes(b"modified")
+                with self.assertRaises(ValueError):
+                    audit.verify_scan_identity(exe.parent,exe,"a"*40,identity)
+            with patch.object(audit,"clean_source_commit",return_value="b"*40):
+                with self.assertRaises(ValueError):
+                    audit.verify_scan_identity(exe.parent,exe,"a"*40,identity)
+            exe.write_bytes(b"")
+            with self.assertRaises(ValueError):audit.analyzer_identity(exe)
+
+    def test_clean_source_requires_valid_head_and_no_tracked_changes(self):
+        from subprocess import CompletedProcess
+        def result(value):
+            return CompletedProcess([],0,stdout=value,stderr="")
+        with patch.object(audit.subprocess,"run",side_effect=[result("a"*40+"\n"),result("")]):
+            self.assertEqual(audit.clean_source_commit(Path(".")),"a"*40)
+        with patch.object(audit.subprocess,"run",side_effect=[result("a"*40),result(" M tracked.cpp")]):
+            with self.assertRaises(ValueError):audit.clean_source_commit(Path("."))
+        with patch.object(audit.subprocess,"run",return_value=result("invalid")):
+            with self.assertRaises(ValueError):audit.clean_source_commit(Path("."))
+
     def test_exact_camera_candidate_is_counted_separately(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
