@@ -846,6 +846,33 @@ class PrivateTrialTest(unittest.TestCase):
             self.assertEqual(parse([first,bad])["status"],"unavailable_or_invalid")
         self.assertEqual(parse(["sample=8 present=60"])["status"],"unavailable_or_invalid")
 
+    def test_unsampled_fault_witness_refuses_qualification(self):
+        from private_ngx_trial import qualification_blockers
+        row="sample=20 present=780 query_loss=0 query_blocked_samples=0 raster_abort=0"
+        record={"logs":{"trial.ngx-progress.log":[row]}}
+        self.assertEqual(qualification_blockers(record)["status"],"sampled")
+        for payload in ([],["partial"],["native_query_proof_lost pid=1 tid=2 value=0x00000010"],
+                        ["native_shifted_raster_aborted pid=1 tid=2 value=0x00000001"]):
+            record["logs"]["trial.ngx-fault.log"]=payload
+            self.assertEqual(qualification_blockers(record)["status"],"fault_witness_or_invalid")
+        del record["logs"]["trial.ngx-fault.log"]
+        record["invalid_logs"]=["trial.ngx-fault.log"]
+        self.assertEqual(qualification_blockers(record)["status"],"fault_witness_or_invalid")
+        for i,data in enumerate((b"",b"torn",b"native_shifted_raster_aborted pid=1 tid=2 value=0x00000001\n",b"x"*8193)):
+            session=self.payload/f"fault-{i}";session.mkdir()
+            (session/"trial.ngx-progress.log").write_bytes((row+"\n").encode("ascii"))
+            (session/"trial.ngx-fault.log").write_bytes(data)
+            saved=json.loads(collect_trial_report(session,"a"*40,None).read_text())
+            self.assertEqual(qualification_blockers(saved)["status"],"fault_witness_or_invalid")
+
+    def test_fault_witness_is_recorded_at_observed_loss(self):
+        hooks=(Path(__file__).resolve().parents[1]/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        for name,action in (("Begin","begin(a)"),("End","end(a)"),("Execute","opaqueExecution()")):
+            body=hooks.split("void STDMETHODCALLTYPE hook"+name+"(",1)[1].split("\n}",1)[0]
+            self.assertLess(body.index("nativeQueries."+action),body.index("noteObservedQueryLoss();"))
+        self.assertIn('if(mask)privateFaultTrace.event(L".ngx-fault.log",0,"native_query_proof_lost"',hooks)
+        self.assertIn('privateFaultTrace.event(L".ngx-fault.log",1,"native_shifted_raster_aborted",S_FALSE);',hooks)
+
     def test_grouped_cancel(self):
         from unittest.mock import patch
         with patch('private_ngx_trial.current_source_commit',return_value='a'*40), \

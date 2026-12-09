@@ -414,7 +414,7 @@ def parse_callback_timing(lines):
 
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None, campaign=None):
-    limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
+    limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-fault.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
               "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":257*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":129*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable, invalid_logs = {}, [], []
@@ -428,7 +428,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
             if len(data) > limit:
                 raise ValueError("oversize log")
             if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log',
-                        'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log'):
+                        'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log','trial.ngx-fault.log'):
                 # Preserve blank lines and a torn final record for strict
                 # evidence logs. A malformed existing file is not absence.
                 # Keep physical ring order and every record, including
@@ -783,6 +783,12 @@ _QUERY_LOSS_BITS=((1,"invalid_begin"),(2,"duplicate_begin"),(4,"capacity_exceede
 
 def qualification_blockers(record):
     logs=record.get("logs")
+    # A process-lifetime fault record is negative evidence even if torn,
+    # empty or unreadable. Never let a previous green sample override it.
+    invalid=record.get("invalid_logs",[])
+    if (not isinstance(invalid,list) or "trial.ngx-fault.log" in invalid or
+        isinstance(logs,dict) and "trial.ngx-fault.log" in logs):
+        return {"status":"fault_witness_or_invalid"}
     keys=("sample","present","query_loss","query_blocked_samples","raster_abort")
     rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys) if isinstance(logs,dict) else None
     if rows is None or any(r["query_loss"]>31 or r["raster_abort"]>1 for r in rows):

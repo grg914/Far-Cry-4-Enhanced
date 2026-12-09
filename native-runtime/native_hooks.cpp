@@ -366,7 +366,13 @@ fc4native::LatePublicationSelection latePublication;
 fc4native::NativePublicationActivationOnce publicationActivation;
 FC4NativePublicationActivation publicationActivationSink{};
 fc4native::NativePublicationResizeGuard privateResizeGuard;
-fc4native::StartupTrace privateTrialTrace,privateResizeTrace;
+fc4native::StartupTrace privateTrialTrace,privateResizeTrace,privateFaultTrace;
+// Sticky loss can occur after the last sampled progress record. Record it
+// at the observed boundary, even before the private geometry attaches.
+void noteObservedQueryLoss() noexcept {
+    const auto mask=nativeQueries.lossMask();
+    if(mask)privateFaultTrace.event(L".ngx-fault.log",0,"native_query_proof_lost",static_cast<HRESULT>(mask));
+}
 fc4native::NativeResizeFallbackWitness privateResizeWitness;
 // Owner-only intervention entrypoints; diagnostic observation, not a GPU fence.
 void notePrivateResizeTemporalAttempt() noexcept {
@@ -1473,21 +1479,29 @@ void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resourc
 }
 void STDMETHODCALLTYPE hookBegin(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
     checkNativeWriteOwner(c,false);
-    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal)nativeQueries.begin(a);
+    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){
+        nativeQueries.begin(a);
+        noteObservedQueryLoss();
+    }
     origBegin(c,a);
 }
 void STDMETHODCALLTYPE hookEnd(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
     checkNativeWriteOwner(c,false);
     origEnd(c,a);
-    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal)nativeQueries.end(a);
+    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){
+        nativeQueries.end(a);
+        noteObservedQueryLoss();
+    }
 }
 void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* list,BOOL restore) noexcept {
     checkNativeWriteOwner(c);
     // The native-upload observer has no proof of the contents of an
     // opaque deferred list. Lose query qualification before forwarding,
     // even before geometry attachment; do not reset it at Present.
-    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal)
+    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){
         nativeQueries.opaqueExecution();
+        noteObservedQueryLoss();
+    }
     if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
     if(captureThread()&&c==context.Get()){
         if(geometryActive.load()&&combinedGeometry){trialHit(TS::command_list);geometryFrame.reject();}
@@ -2725,6 +2739,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                     // The next logical interval stays native even if
                     // eight (or more) new native intervals qualify.
                     if(!rejectedBeforePresent)trialHit(TS::geometry_rejected);
+                    privateFaultTrace.event(L".ngx-fault.log",1,"native_shifted_raster_aborted",S_FALSE);
                     OutputDebugStringA("fc4_ngx_trial_aborted_after_shifted_interval");
                 }
             }
