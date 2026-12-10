@@ -38,17 +38,28 @@ public:
     bool valid() const noexcept {return valid_;}
 };
 // Prototype-only selected, completed native compose/blit tail. State binds
-// and buffer-only uploads cannot directly alter the joined image. Any draw,
-// dispatch, opaque execution, texture write or unknown observation poisons
-// this witness. The ordinary all-mutation witness remains independent.
+// and positively proven non-image operations cannot directly alter the
+// joined image. Unproven draws, dispatches, texture writes, opaque execution
+// and unknown observations poison it. The all-mutation witness is independent.
 class PrototypePresentTailWitness {
-    unsigned mask_{};
+    unsigned mask_{},operations_{},unsafeOperations_{};
 public:
-    enum : unsigned { shaderBinding=1u, bufferUpload=2u, other=4u };
-    void observe(unsigned kind) noexcept {
-        mask_|=(kind==shaderBinding||kind==bufferUpload)?kind:other;
+    enum : unsigned { shaderBinding=1u, bufferUpload=2u, other=4u, nonImage=8u };
+    enum : unsigned {
+        opUnknown=1u,opShader=2u,opDraw=4u,opDispatch=8u,opIndirect=16u,
+        opMap=32u,opUnmap=64u,opCopyRegion=128u,opCopyResource=256u,
+        opUpdate=512u,opCopyRegion1=1024u,opUpdate1=2048u,opDiscard=4096u,
+        opExecute=8192u,opViewWrite=16384u,opClearDepth=32768u,opResolve=65536u
+    };
+    void observe(unsigned kind,unsigned operation=opUnknown) noexcept {
+        const bool safeKind=kind==shaderBinding||kind==bufferUpload||kind==nonImage;
+        mask_|=safeKind?kind:other;
+        operations_|=operation;
+        if(!safeKind)unsafeOperations_|=operation;
     }
     unsigned mask() const noexcept{return mask_;}
+    unsigned operations() const noexcept{return operations_;}
+    unsigned unsafeOperations() const noexcept{return unsafeOperations_;}
     bool safe() const noexcept{return (mask_&other)==0;}
 };
 // Diagnostic-only, render-owner witness. A successful resize must return

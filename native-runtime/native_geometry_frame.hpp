@@ -276,6 +276,42 @@ inline unsigned rasterDepthStencilWriteMask(ID3D11DeviceContext* c,ID3D11DepthSt
 inline bool rasterDepthStencilMayWrite(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) noexcept {
     return rasterDepthStencilWriteMask(c,view)!=0;
 }
+// Only a CPU-read-only unbound staging texture can qualify as readback.
+inline bool prototypePresentReadback(ID3D11Resource* r) noexcept {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Texture2D> tex;
+    if(!r||FAILED(r->QueryInterface(IID_PPV_ARGS(tex.GetAddressOf())))||!tex)return false;
+    D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
+    return d.Usage==D3D11_USAGE_STAGING&&!d.BindFlags&&
+        d.CPUAccessFlags==D3D11_CPU_ACCESS_READ&&!d.MiscFlags;
+}
+// Prove absence of actual output paths, independent of shader digests.
+// Zero masks for all bound color targets, no UAV/SO or predication.
+inline unsigned prototypePresentDrawRefusals(ID3D11DeviceContext* c) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return 32u;
+    ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
+    if(!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return 32u;
+    unsigned mask=0;
+    ComPtr<ID3D11Predicate> pred;BOOL value{};c->GetPredication(pred.GetAddressOf(),&value);
+    if(pred)mask|=16u;
+    ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
+    c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+    for(auto* b:so)if(b){mask|=8u;b->Release();}
+    ID3D11UnorderedAccessView* uav[D3D11_1_UAV_SLOT_COUNT]{};
+    const UINT n=readOutputUavs(c,device->GetFeatureLevel(),uav);
+    for(UINT i=0;i<n;++i)if(uav[i]){mask|=4u;uav[i]->Release();}
+    ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;
+    c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
+    ComPtr<ID3D11BlendState> blend;c->OMGetBlendState(blend.GetAddressOf(),nullptr,nullptr);
+    D3D11_BLEND_DESC bd{};if(blend)blend->GetDesc(&bd);
+    for(UINT i=0;i<8;++i)if(raw[i]){
+        if(!blend||bd.RenderTarget[bd.IndependentBlendEnable?i:0].RenderTargetWriteMask)mask|=1u;
+        raw[i]->Release();
+    }
+    if(depth&&rasterDepthStencilMayWrite(c,depth.Get()))mask|=2u;
+    return mask;
+}
 inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,
     std::string_view sha) noexcept {
     using Microsoft::WRL::ComPtr;

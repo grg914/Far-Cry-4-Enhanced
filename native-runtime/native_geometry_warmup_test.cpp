@@ -243,12 +243,20 @@ int main(){
     using Tail=fc4native::PrototypePresentTailWitness;
     for(unsigned first=0;first<9;++first)for(unsigned second=0;second<9;++second){
         Tail tail;tail.observe(first);tail.observe(second);
-        const bool expected=(first==Tail::shaderBinding||first==Tail::bufferUpload)&&
-            (second==Tail::shaderBinding||second==Tail::bufferUpload);
+        const bool expected=(first==Tail::shaderBinding||first==Tail::bufferUpload||first==Tail::nonImage)&&
+            (second==Tail::shaderBinding||second==Tail::bufferUpload||second==Tail::nonImage);
         if(tail.safe()!=expected)return 75;
         tail.observe(Tail::other);tail.observe(Tail::shaderBinding);
         if(tail.safe())return 76;
     }
     Tail empty;if(!empty.safe()||empty.mask())return 77;
+    Tail operations;
+    operations.observe(Tail::shaderBinding,Tail::opShader);
+    operations.observe(Tail::nonImage,Tail::opCopyResource);
+    operations.observe(Tail::other,Tail::opDraw);
+    operations.observe(Tail::bufferUpload,Tail::opMap);
+    operations.observe(Tail::other,Tail::opExecute);
+    if(operations.safe()||operations.operations()!=(Tail::opShader|Tail::opCopyResource|Tail::opDraw|Tail::opMap|Tail::opExecute)||
+       operations.unsafeOperations()!=(Tail::opDraw|Tail::opExecute))return 78;
     std::puts("native_geometry_warmup: all fixtures passed");
 }

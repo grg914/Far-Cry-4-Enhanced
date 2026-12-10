@@ -992,7 +992,23 @@ int main(){
         if(sealed.prototypeRetiredStencilPass(ctx.Get(),stencilView.Get()))return 1679;
         ctx->OMSetBlendState(zeroColor.Get(),nullptr,0xffffffffu);ctx->OMSetDepthStencilState(writeState.Get(),0);
         if(sealed.prototypeRetiredStencilPass(ctx.Get(),stencilView.Get()))return 1680;
+        ctx->OMSetDepthStencilState(stencilOnlyState.Get(),0);
+        if(fc4native::prototypePresentDrawRefusals(ctx.Get())!=2u)return 1681;
+        ctx->OMSetDepthStencilState(readState.Get(),0);
+        if(fc4native::prototypePresentDrawRefusals(ctx.Get()))return 1682;
         ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+        if(fc4native::prototypePresentDrawRefusals(ctx.Get())!=1u)return 1683;
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+        if(fc4native::prototypePresentDrawRefusals(ctx.Get()))return 1684;
+        auto stagingDesc=bgraDesc;stagingDesc.Usage=D3D11_USAGE_STAGING;stagingDesc.BindFlags=0;
+        stagingDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> stagingRead,stagingWrite;
+        if(FAILED(device->CreateTexture2D(&stagingDesc,nullptr,stagingRead.GetAddressOf())))return 1685;
+        stagingDesc.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+        if(FAILED(device->CreateTexture2D(&stagingDesc,nullptr,stagingWrite.GetAddressOf()))||
+           !fc4native::prototypePresentReadback(stagingRead.Get())||
+           fc4native::prototypePresentReadback(stagingWrite.Get())||
+           fc4native::prototypePresentReadback(bgra.Get()))return 1686;
         sealed.opaqueDepthWrite(stencilTex.Get()); // all nonclassified writes still hard-refuse
         if(sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,true)||!sealed.rejected())return 1674;
         sealed.reset();

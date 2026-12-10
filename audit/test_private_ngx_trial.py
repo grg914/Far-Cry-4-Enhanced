@@ -1602,7 +1602,7 @@ class PrivateTrialTest(unittest.TestCase):
         dispatch=hooks.split('void STDMETHODCALLTYPE hookDispatch(',1)[1].split('void ',1)[0]
         self.assertIn('const bool wantsDepth=!presentMutationWitness&&selected&&',dispatch)
         self.assertIn('const bool learnDepth=!presentMutationWitness&&selected&&',dispatch)
-        self.assertLess(dispatch.index('notePresentMutation(c);'),dispatch.index('const bool wantsDepth='))
+        self.assertLess(dispatch.index('notePresentMutation(c,PresentTail::other,PresentTail::opDispatch);'),dispatch.index('const bool wantsDepth='))
         draw=hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
         self.assertLess(draw.index('if(presentMutationWitness||'),draw.index('PrivateTemporalCall temporal('))
         geometry=hooks.split('bool nativeGeometryDraw(',1)[1].split('void STDMETHODCALLTYPE hookDraw(',1)[0]
@@ -1631,12 +1631,21 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(presentMutationWitness&&!overlayInternal&&c==context.Get())',hooks)
         self.assertIn('presentMutationWitness->observe(false);',hooks)
         bind=hooks.split('void STDMETHODCALLTYPE hookPSSetShader(',1)[1].split('template<class View>',1)[0]
-        self.assertLess(bind.index('notePresentMutation(c,fc4native::PrototypePresentTailWitness::shaderBinding);'),bind.index('origBind('))
+        self.assertLess(bind.index('notePresentMutation(c,PresentTail::shaderBinding,PresentTail::opShader);'),bind.index('origBind('))
         self.assertEqual(bind.count('origBind('),1)
-        for signature in ('void STDMETHODCALLTYPE hookDispatch(', 'void observe(', 'void STDMETHODCALLTYPE hookDispatchIndirect(', 'template<class Draw> bool opaqueGeometryDraw('):
-            self.assertIn('notePresentMutation(c);',hooks.split(signature,1)[1].split('}',1)[0])
+        for signature,operation in (('void STDMETHODCALLTYPE hookDispatch(', 'opDispatch'), ('void STDMETHODCALLTYPE hookDispatchIndirect(', 'opIndirect'), ('template<class Draw> bool opaqueGeometryDraw(', 'opIndirect')):
+            self.assertIn('notePresentMutation(c,PresentTail::other,PresentTail::'+operation+');',hooks.split(signature,1)[1].split('}',1)[0])
+        observed=hooks.split('void observe(',1)[1].split('incrementCounter(drawsSelected)',1)[0]
+        self.assertIn('fc4native::prototypePresentDrawRefusals(c)',observed)
+        self.assertIn('if(!refused)tailKind=PresentTail::nonImage;',observed)
+        self.assertIn('notePresentMutation(c,tailKind,PresentTail::opDraw);',observed)
         self.assertIn('if(mutation){',hooks)
-        self.assertIn('if(presentTailWitness&&upload&&!overlayInternal&&c==context.Get())upload->GetType(&kind);',hooks)
+        self.assertIn('if(presentTailWitness&&upload&&!overlayInternal&&c==context.Get()){',hooks)
+        self.assertIn('fc4native::prototypePresentReadback(upload)',hooks)
+        self.assertIn('checkNativeWriteOwner(c,true,r,PresentTail::opMap,type==D3D11_MAP_READ);',hooks)
+        self.assertIn('checkNativeWriteOwner(c,true,dst,PresentTail::opCopyResource,true);',hooks)
+        self.assertIn('checkNativeWriteOwner(c,true,nullptr,PresentTail::opExecute);',hooks)
+        self.assertIn('tailMutation.unsafeOperations()',present)
         for name in ('Begin','End'):
             self.assertIn('checkNativeWriteOwner(c,false);',hooks.split('void STDMETHODCALLTYPE hook'+name+'(',1)[1].split('}',1)[0])
         # The five strict/other consumers retain the original witness.
@@ -1647,7 +1656,7 @@ class PrivateTrialTest(unittest.TestCase):
         for required in ('eligible','ordinary','privatePermissiveDiagnostic','privatePrototypeLiveBuilt()','privateTrialComposed','diagnosticBeforePresent','selectedDepthBeforePresent','queryClearBeforePresent','!nativeQueries.lossMask()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()'):
             self.assertIn(required,tail)
         safe=present.split('const bool safePrototypeTail=',1)[1].split(';',1)[0]
-        for required in ('completedPrototypeTail','stableSelected','hr==S_OK','queryClearAfterPresent','queryClearAtReturn','!nativeQueries.lossMask()','tailMutation.safe()'):
+        for required in ('completedPrototypeTail','stableSelected','hr==S_OK','queryClearAfterPresent','queryClearAtReturn','!nativeQueries.lossMask()','tailMutation.safe()','geometryFrame.diagnosticReady()','mainDepthSelection.currentMatchesSelection()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()'):
             self.assertIn(required,safe)
         self.assertIn('if(safePrototypeTail)expireUploads();',present)
         clear=hooks.split('void STDMETHODCALLTYPE hookClearDsv(',1)[1].split('void STDMETHODCALLTYPE hookClearUavUint(',1)[0]
