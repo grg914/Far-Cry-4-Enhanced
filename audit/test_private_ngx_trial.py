@@ -1345,7 +1345,11 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('structuralWriter?outputs.sceneSlotZeroCandidate(writers):',writer)
         self.assertIn('diagnostic?outputs.singleSceneSlotZeroCandidate(writers):writers==1;',writer)
         self.assertIn('relevant&&direct&&!depth&&!outputUav&&index==0&&slotZeroCandidate&&',writer)
-        self.assertIn('sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified)',writer)
+        self.assertIn('sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified,\n                prototypeNativeColor,&writerRefusal)',writer)
+        self.assertIn('prototypeNativeColor=prototypeWriter&&vs&&',writer)
+        self.assertIn('std::string_view(sha.data(),64)==fc4native::archivedFp16Writer&&',writer)
+        self.assertIn('f70075b127d7976d4f79d18075f53c316064699e7fe072e9ce29aff8b04a0a69',writer)
+        self.assertIn('outputs.colorSlots!=fc4native::unknownPixelColorSlots&&outputs.writes(0,true)',writer)
         self.assertIn('recordSceneResource(resource.Get(),direct?&writer:nullptr);',writer)
 
     def test_prototype_late_depth_requires_fresh_private_copy(self):

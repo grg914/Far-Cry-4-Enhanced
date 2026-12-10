@@ -894,7 +894,7 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     // RTV is bound. Visit them in the existing ledger scan before the draw.
     const bool outputUav=sceneWriters.recordOutputUavs(c,device->GetFeatureLevel(),geometryWidth,geometryHeight,
         [](ID3D11Resource* resource) noexcept {invalidateOpaqueTemporalWrite(resource);});
-    bool hashed=false,viewportZeroVerified=false;
+    bool hashed=false,viewportZeroVerified=false,prototypeNativeColor=false;
     UINT bound=0,boundMask=0;
     for(UINT i=0;i<8;++i)if(raw[i]){++bound;boundMask|=1u<<i;}
     // Reuse proven color-write liveness for the private diagnostic only.
@@ -935,7 +935,14 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
             const auto sha=pixelDigest(ps.Get());std::memcpy(writer.pixelSha256,sha.data(),65);hashed=true;
             if((structuralWriter&&sha[0]&&(count==3||count==4))||std::string_view(sha.data(),64)==fc4native::archivedFp16Writer){
                 ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
-                viewportZeroVerified=vs&&blitVertices.lookup(vs.Get()).viewportIndex==fc4native::ViewportIndexOutput::absent;
+                const auto vertex=blitVertices.lookup(vs.Get());
+                viewportZeroVerified=vs&&vertex.viewportIndex==fc4native::ViewportIndexOutput::absent;
+                // Actual owner trial joined this exact PS to compose t0;
+                // the independently retained census identifies this VS.
+                prototypeNativeColor=prototypeWriter&&vs&&
+                    std::string_view(sha.data(),64)==fc4native::archivedFp16Writer&&
+                    std::string_view(vertex.sha.data(),64)=="f70075b127d7976d4f79d18075f53c316064699e7fe072e9ce29aff8b04a0a69"&&
+                    outputs.colorSlots!=fc4native::unknownPixelColorSlots&&outputs.writes(0,true);
             }
         }
         // Structural routes track the actual same-frame typed fullscreen
@@ -945,8 +952,19 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
             std::string_view(writer.pixelSha256,64)==fc4native::archivedFp16Writer;
         const bool slotZeroCandidate=structuralWriter?outputs.sceneSlotZeroCandidate(writers):
             diagnostic?outputs.singleSceneSlotZeroCandidate(writers):writers==1;
+        const char* writerRefusal="binding";
         writer.fullscreenStateCandidate=relevant&&direct&&!depth&&!outputUav&&index==0&&slotZeroCandidate&&
-            fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified)?TRUE:FALSE;
+            fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified,
+                prototypeNativeColor,&writerRefusal)?TRUE:FALSE;
+        if(prototypeWriter&&liveDlaaRoute.liveStage()==3&&
+           std::string_view(writer.pixelSha256,64)==fc4native::archivedFp16Writer&&index==0){
+            char label[160]{};
+            std::snprintf(label,sizeof(label),"diagnostic_scene_writer interval=%llu ordinal=%llu native_color=%u state=%s",
+                static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal),
+                unsigned(prototypeNativeColor),writerRefusal);
+            privateDiagnosticTrace.event(L".ngx-permissive.log",writer.fullscreenStateCandidate?10:11,label,
+                writer.fullscreenStateCandidate?S_OK:S_FALSE);
+        }
         recordSceneResource(resource.Get(),direct?&writer:nullptr);
     }
 }

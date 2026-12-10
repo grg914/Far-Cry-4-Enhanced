@@ -758,6 +758,44 @@ int main(){
         ctx->RSSetState(nullptr);ctx->RSSetViewports(1,&vp);
         ctx->RSSetScissorRects(0,nullptr);
     }
+    {
+        // A full native color composition may blend; strict overwrite
+        // mode must still refuse the very same live blend state.
+        D3D11_BLEND_DESC bd{};
+        auto& rt=bd.RenderTarget[0];rt.BlendEnable=TRUE;
+        rt.SrcBlend=D3D11_BLEND_ONE;rt.DestBlend=D3D11_BLEND_ONE;rt.BlendOp=D3D11_BLEND_OP_ADD;
+        rt.SrcBlendAlpha=D3D11_BLEND_ONE;rt.DestBlendAlpha=D3D11_BLEND_ONE;rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+        rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+        ComPtr<ID3D11BlendState> additive,partial;
+        if(FAILED(device->CreateBlendState(&bd,additive.GetAddressOf())))return 1660;
+        ctx->OMSetBlendState(additive.Get(),nullptr,0xffffffffu);
+        const char* reason=nullptr;
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,false,&reason)||
+           std::strcmp(reason,"blend_or_mask")||
+           !fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true,&reason))return 1661;
+        bd.RenderTarget[0].RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED;
+        if(FAILED(device->CreateBlendState(&bd,partial.GetAddressOf())))return 1662;
+        ctx->OMSetBlendState(partial.Get(),nullptr,0xffffffffu);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true))return 1663;
+        ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+        auto range=vp;range.MinDepth=.25f;range.MaxDepth=.75f;
+        ctx->RSSetViewports(1,&range);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true)||
+           !fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true))return 1664;
+        range.Width=127;ctx->RSSetViewports(1,&range);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true))return 1665;
+        ctx->RSSetViewports(1,&vp);
+        D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.ScissorEnable=TRUE;
+        ComPtr<ID3D11RasterizerState> scissor;
+        if(FAILED(device->CreateRasterizerState(&rd,scissor.GetAddressOf())))return 1666;
+        ctx->RSSetState(scissor.Get());
+        D3D11_RECT rect{-1,-1,129,73};ctx->RSSetScissorRects(1,&rect);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true)||
+           !fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true))return 1667;
+        rect.right=127;ctx->RSSetScissorRects(1,&rect);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true))return 1668;
+        ctx->RSSetState(nullptr);ctx->RSSetScissorRects(0,nullptr);
+    }
     fp16.fullscreenStateCandidate=TRUE;
     if(!fc4native::archivedSceneWriterCandidate(fp16))return 54;
     for(unsigned mask=0;mask<16;++mask){

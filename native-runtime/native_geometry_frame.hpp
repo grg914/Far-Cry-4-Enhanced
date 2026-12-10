@@ -1091,51 +1091,66 @@ inline bool archivedSceneWriterCandidate(const FC4NativeSceneWriter& writer) noe
 // Restrict to a direct triangle/strip candidate with an ordinary full
 // viewport and overwrite state. Does not establish actual vertex positions,
 // shader discard, coverage, radiometry or pre-exposure.
-inline bool sceneWriterRasterState(ID3D11DeviceContext* c,UINT w,UINT h,UINT vertices,UINT start,bool viewportZeroVerified=false) noexcept {
+inline bool sceneWriterRasterState(ID3D11DeviceContext* c,UINT w,UINT h,UINT vertices,UINT start,bool viewportZeroVerified=false,
+    bool prototypeNativeColor=false,const char** rejection=nullptr) noexcept {
     using Microsoft::WRL::ComPtr;
-    if(!c||!w||!h||start||(vertices!=3&&vertices!=4))return false;
+    auto reject=[&](const char* reason) noexcept {if(rejection)*rejection=reason;return false;};
+    if(rejection)*rejection="none";
+    if(!c||!w||!h||start||(vertices!=3&&vertices!=4))return reject("draw");
+    // A native composition may blend with existing scene color. This
+    // private hypothesis never authorizes a depth-bound pass.
+    if(prototypeNativeColor){
+        ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
+        if(depth)return reject("depth");
+    }
     D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
     if((vertices==3&&topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST&&topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)||
-       (vertices==4&&topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP))return false;
+       (vertices==4&&topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP))return reject("topology");
     constexpr UINT capacity=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     D3D11_VIEWPORT vp[capacity]{};UINT n=capacity;c->RSGetViewports(&n,vp);
-    if(!n||n>capacity)return false;
+    if(!n||n>capacity)return reject("viewport_count");
     auto full=[&](const D3D11_VIEWPORT& v) noexcept {
-        return v.TopLeftX==0&&v.TopLeftY==0&&v.Width==float(w)&&v.Height==float(h)&&v.MinDepth==0&&v.MaxDepth==1;
+        return v.TopLeftX==0&&v.TopLeftY==0&&v.Width==float(w)&&v.Height==float(h)&&
+            (prototypeNativeColor?(std::isfinite(v.MinDepth)&&std::isfinite(v.MaxDepth)&&v.MinDepth>=0&&v.MaxDepth<=1&&v.MinDepth<=v.MaxDepth):
+                (v.MinDepth==0&&v.MaxDepth==1));
     };
-    if(!full(vp[0]))return false;
+    if(!full(vp[0]))return reject("viewport_extent_or_range");
     // With a reflected absent viewport-index output and no HS/DS/GS
     // (checked below), rasterization uses viewport 0. Otherwise require
     // every possible viewport to have the exact same full extent.
-    if(!viewportZeroVerified)for(UINT i=1;i<n;++i)if(!full(vp[i]))return false;
+    if(!viewportZeroVerified)for(UINT i=1;i<n;++i)if(!full(vp[i]))return reject("secondary_viewport");
     ComPtr<ID3D11Predicate> pred;BOOL predValue{};c->GetPredication(pred.GetAddressOf(),&predValue);
     ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
     c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
-    if(pred||hs||ds||gs)return false;
+    if(pred||hs||ds||gs)return reject("predication_or_stage");
     // A fullscreen-shaped submission is not a structural color producer
     // with an absent shader or stream-output state. These checks still do
     // not prove that the actual shader covers every pixel.
     ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
     c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-    if(!vs||!ps)return false;
+    if(!vs||!ps)return reject("shader");
     ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
     c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
     bool noSO=true;for(auto* b:so)if(b){noSO=false;b->Release();}
-    if(!noSO)return false;
+    if(!noSO)return reject("stream_output");
     ComPtr<ID3D11RasterizerState> raster;c->RSGetState(raster.GetAddressOf());
     if(raster){
         D3D11_RASTERIZER_DESC d{};raster->GetDesc(&d);
         if(d.FillMode!=D3D11_FILL_SOLID||
-           (d.ScissorEnable&&!fullScissorRects(c,w,h,viewportZeroVerified?1u:n)))return false;
+           (d.ScissorEnable&&!fullScissorRects(c,w,h,viewportZeroVerified?1u:n,prototypeNativeColor)))return reject("raster_or_scissor");
     }
     ComPtr<ID3D11BlendState> blend;UINT mask{};c->OMGetBlendState(blend.GetAddressOf(),nullptr,&mask);
-    if(!(mask&1))return false;
+    if(!(mask&1))return reject("sample_mask");
     if(blend){
         D3D11_BLEND_DESC d{};blend->GetDesc(&d);
-        if(d.AlphaToCoverageEnable||d.RenderTarget[0].BlendEnable||d.RenderTarget[0].RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL)return false;
+        // On the exact observed prototype producer, consume native composed
+        // color, not a claim that the last draw independently overwrote it.
+        // Retain full write mask, no alpha-to-coverage and no logic operation.
+        if(d.AlphaToCoverageEnable||(!prototypeNativeColor&&d.RenderTarget[0].BlendEnable)||
+           d.RenderTarget[0].RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL)return reject("blend_or_mask");
         ComPtr<ID3D11BlendState1> extended;
-        if(SUCCEEDED(blend.As(&extended))){D3D11_BLEND_DESC1 ex{};extended->GetDesc1(&ex);if(ex.RenderTarget[0].LogicOpEnable)return false;}
+        if(SUCCEEDED(blend.As(&extended))){D3D11_BLEND_DESC1 ex{};extended->GetDesc1(&ex);if(ex.RenderTarget[0].LogicOpEnable)return reject("logic_op");}
     }
     return true;
 }
