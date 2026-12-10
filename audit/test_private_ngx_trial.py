@@ -1111,6 +1111,9 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(good["preset_readback"],"matches_request")
         self.assertEqual(good["render_extent"],[1920,1080])
         self.assertTrue(good["depth_inverted"])
+        self.assertFalse(good["motion_jittered"])
+        self.assertTrue(good["mv_low_res_flag"])
+        self.assertEqual(good["motion_vector_layout"],"undilated_render_resolution")
         for key in ("model_verified","game_verified","strict_qualification_allowed"):
             self.assertFalse(good[key])
         self.assertEqual(observe([create,marker("ngx_preset_parameter_readback preset=11",1)])["preset_readback"],"differs_from_request")
@@ -1119,6 +1122,8 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(observe([quality,read])["mode"],"quality")
         for rows in ([create.replace("rw=1920","rw=1280"),read],
                      [quality.replace("flags=75","flags=73"),read],
+                     [create.replace("flags=75","flags=67"),read],
+                     [create.replace("flags=75","flags=79"),read],
                      [create.replace("flags=75","flags=11"),read],
                      [create.replace("preset=13","preset=11"),read],
                      [create,read.replace("tid=2","tid=3")],

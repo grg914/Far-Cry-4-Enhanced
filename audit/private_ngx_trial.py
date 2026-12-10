@@ -676,12 +676,15 @@ def ngx_parameter_observation(record):
     # MVJittered=4, DepthInverted=8, AutoExposure=64.
     if (value!="00000000" or preset!=13 or not all(0<x<=16384 for x in (rw,rh,ow,oh)) or
         ow<64 or oh<36 or flags&~0x4f or flags&0x41!=0x41 or
+        not (flags&0x8) or bool(flags&0x4) or
         (mode=="dlaa" and (rw,rh)!=(ow,oh)) or
         (mode=="quality" and (not flags&2 or rw>=ow or rh>=oh or abs(rw*oh-rh*ow)>rh*ow//100))):
         return {**result,"status":"invalid_evidence"}
     result.update(status="create_config_observed",mode=mode,preset_requested="M",
                   render_extent=[rw,rh],output_extent=[ow,oh],hdr=True,auto_exposure=True,
-                  motion_low_resolution=bool(flags&2),motion_jittered=bool(flags&4),depth_inverted=bool(flags&8))
+                  motion_low_resolution=bool(flags&2),mv_low_res_flag=bool(flags&2),
+                  motion_vector_layout="undilated_render_resolution" if flags&2 else "dilated_full_size",
+                  motion_jittered=bool(flags&4),depth_inverted=bool(flags&8))
     if len(lines)>=2:
         readback=re.fullmatch(r"ngx_preset_parameter_readback preset=(\d{1,10})"+suffix,lines[1])
         if not readback:
