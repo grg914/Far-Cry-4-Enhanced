@@ -144,3 +144,10 @@ Point de reprise actuel — 2026-12-10 / Pass 124
 CI848 5/5 vérifiée sur 32b6fff6bdff3fec3e67de0f7242a8610ec3380d (48509435011), Windows 58/58. Reçu privé propriétaire conforme aux pins/commit/Release x64/opt-in et trois DLL; cinq fixtures déduites de l'ordre du script, logs individuels non fournis, binaires non rehachés indépendamment. Hold Pass118 revu : un seul essai privé permissif campagne principale hors ligne AA Off à taille native, conditionné aux vérifications locales du lanceur. Retour trial-report.json + visuel; cible ≥600 vrais Presents DLAA consécutifs, diagnostic_present_dxgi_joined, refused=0, accepted=1, diagnostic_compose_present_join et sampled_joined_images>0, nettoyage complet. Aucun nouveau build/scan ni changement runtime, main strict CI838 inchangée, DLC/SR interdits.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass125 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 125
+Essai réel 32b6fff6bdff3fec3e67de0f7242a8610ec3380d : 3540 Presents, une évaluation NGX et composition, zéro publication, aucun crash, nettoyage complet. Nouveau refus DXGI reason18 count4/start0/kind3=DrawInstanced : garde appelant direct-only; instances/firstInstance réels et t0 non prouvés. Correctif prototype 56a1c55685975dc2ad7681312274dd8ec454a943 : quad direct ou mono-instance offsets zéro, mêmes guards, 300+300 WARP pixels, six exécutions privées sur cinq binaires. CI849 (48513753639) en cours, CI848 5/5 dernière vérifiée. STOP jeu jusqu'à CI complète et nouveau reçu privé. Cible ≥600 vrais Presents consécutifs et visuel. Aucun scan/bypass, main strict CI838 inchangée, DLC/SR interdits.
+
+No new repository-wide audit or acceptance promotion.
