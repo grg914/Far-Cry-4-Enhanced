@@ -1259,10 +1259,11 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
             ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto vertex=blitVertices.lookup(vs.Get());const auto pixel=pixelDigest(ps.Get());
             using Bridge=fc4native::PrototypeDxgiTail;
+            unsigned bridgeReason=18; // caller guard
             const auto bridge=vs&&ps&&kind==FC4DrawDirect&&instances==1&&nativeQueries.clear()&&!nativeQueries.lossMask()&&
                 !contextConflict.load()&&!privateResizeGuard.suspended()?
                 fc4native::prototypePresentDxgiTail(c,presentComposedSource,refused,geometryOutputWidth,geometryOutputHeight,count,start,
-                    std::string_view(vertex.sha.data(),64),std::string_view(pixel.data(),64)):Bridge::rejected;
+                    std::string_view(vertex.sha.data(),64),std::string_view(pixel.data(),64),&bridgeReason):Bridge::rejected;
             if(bridge==Bridge::joined){
                 tailKind=PresentTail::nativeDxgi;
                 privatePostComposeTrace.event(L".ngx-postcompose.log",7,"diagnostic_present_dxgi_joined",S_OK);
@@ -1274,7 +1275,12 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
                 std::snprintf(label,sizeof(label),"diagnostic_present_draw_refused outputs=%u vs=%.64s ps=%.64s",
                     refused,vertex.sha.data(),pixel.data());
                 privatePostComposeTrace.event(L".ngx-postcompose.log",6,label,S_FALSE);
-                // First unsafe direct draw only; report the failed predicate
+                char bridgeLabel[128]{};
+                std::snprintf(bridgeLabel,sizeof(bridgeLabel),"diagnostic_present_dxgi_refused reason=%u count=%u start=%u kind=%u",
+                    bridgeReason,count,start,unsigned(kind));
+                privatePostComposeTrace.event(L".ngx-postcompose.log",10,bridgeLabel,S_FALSE);
+                // Historical descriptor detail retained for comparison.
+                // First unsafe direct draw only; report the old predicate
                 // and the descriptor read by that exact classification.
                 fc4native::PrototypePresentOffscreenDetails tailDetails;
                 (void)fc4native::prototypePresentOffscreenTail(c,refused,geometryOutputWidth,geometryOutputHeight,
@@ -2999,6 +3005,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         queryClearAfterPresent&&queryClearAtReturn&&!nativeQueries.lossMask()&&tailMutation.safe()&&
         geometryFrame.diagnosticReady()&&mainDepthSelection.currentMatchesSelection()&&
         liveDlaaRoute.completedNativePublication()&&livePublication.matchedCurrent();
+    const bool safeUnjoinedPrototypeTail=completedPrototypeTail&&stableSelected&&hr==S_OK&&
+        queryClearAfterPresent&&queryClearAtReturn&&!nativeQueries.lossMask()&&tailMutation.recoverableUnjoined()&&
+        geometryFrame.diagnosticReady()&&mainDepthSelection.currentMatchesSelection()&&
+        liveDlaaRoute.completedNativePublication()&&livePublication.matchedCurrent();
     const bool finalDiagnosticPresentWitness=finalPresentWitness||safePrototypeTail;
     if(completedPrototypeTail&&presentMutationObserved){
         char label[176]{};
@@ -3137,7 +3147,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                     // a distinct SDR source is not a published DLAA frame.
                     // Only this positively bounded mismatch may recover.
                     const bool recoverablePostCompose=firstRefusalBeforePresent==First::none&&
-                        diagnosticMask==64u&&completedPrototypeTail&&tailMutation.recoverableUnjoined()&&
+                        diagnosticMask==64u&&safeUnjoinedPrototypeTail&&
                         eligible&&ordinary&&hr==S_OK&&stableSelected&&geometryReady&&!geometryFault&&
                         queryClearBeforePresent&&queryClearAfterPresent&&queryClearAtReturn&&
                         !nativeQueries.lossMask()&&prototypeNativeRouteReady;

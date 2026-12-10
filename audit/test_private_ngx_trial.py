@@ -1654,14 +1654,18 @@ class PrivateTrialTest(unittest.TestCase):
             self.assertIn(required,allocation)
         self.assertIn('diagnostic_present_offscreen_refused reason=',observed)
         self.assertIn('tailDetails.usageResult',observed)
+        self.assertIn('diagnostic_present_dxgi_refused reason=',observed)
         bridge=frame.split('inline PrototypeDxgiTail prototypePresentDxgiBindings(',1)[1].split('inline bool nonCameraColorPass(',1)[0]
         for required in ('prototypeDxgiDestinationUsage(usage)','prototypePresentDrawRefusals(c)!=1u','targetId.Get()!=dstId.Get()','composedId.Get()==dstId.Get()','D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP','D3D11_SRV_DIMENSION_TEXTURE3D','prototypePresentBridgeBinding(c,composed,destination,0,width,height)','actualId.Get()==composedId.Get()','dxgi->GetUsage(&usage)!=S_OK'):
             self.assertIn(required,bridge)
         self.assertIn('chain->GetBuffer(0,IID_PPV_ARGS(composedSource.GetAddressOf()))',present)
         self.assertLess(present.index('presentComposedSource=composedSource.Get()'),present.index('const auto hr=origPresent('))
         self.assertGreater(present.index('presentComposedSource=nullptr;composedSource.Reset();'),present.index('const auto hr=origPresent('))
+        endpoint=present.split('const bool safeUnjoinedPrototypeTail=',1)[1].split(';',1)[0]
+        for required in ('completedPrototypeTail','tailMutation.recoverableUnjoined()','geometryFrame.diagnosticReady()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()'):
+            self.assertIn(required,endpoint)
         recovery=present.split('const bool recoverablePostCompose=',1)[1].split(';',1)[0]
-        for required in ('firstRefusalBeforePresent==First::none','diagnosticMask==64u','completedPrototypeTail','tailMutation.recoverableUnjoined()','queryClearAfterPresent','!nativeQueries.lossMask()','prototypeNativeRouteReady'):
+        for required in ('firstRefusalBeforePresent==First::none','diagnosticMask==64u','safeUnjoinedPrototypeTail','queryClearAfterPresent','!nativeQueries.lossMask()','prototypeNativeRouteReady'):
             self.assertIn(required,recovery)
         self.assertIn('notePresentMutation(c,tailKind,PresentTail::opDraw);',observed)
         self.assertIn('if(mutation){',hooks)

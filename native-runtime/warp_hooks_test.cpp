@@ -1062,7 +1062,6 @@ int main(){
         // contract. The observed DXGI flag is supplied only to the
         // structural helper; the live wrapper obtains it from GetUsage.
         using Bridge=fc4native::PrototypeDxgiTail;
-        constexpr DXGI_USAGE observedUsage=DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_BACK_BUFFER;
         D3D11_TEXTURE3D_DESC lutDesc{};lutDesc.Width=lutDesc.Height=lutDesc.Depth=32;
         lutDesc.MipLevels=1;lutDesc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;lutDesc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
         ComPtr<ID3D11Texture3D> lut;ComPtr<ID3D11ShaderResourceView> lutSrv;
@@ -1078,7 +1077,7 @@ int main(){
         ctx->RSSetViewports(1,&bridgeVp);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         ID3D11ShaderResourceView* bridgeInputs[]{bridgeSrv.Get(),lutSrv.Get()};
         ctx->PSSetShaderResources(0,2,bridgeInputs);auto* sampler=linear.Get();ctx->PSSetSamplers(1,1,&sampler);
-        auto classifyDxgi=[&](UINT count=4,UINT start=0,DXGI_USAGE flags=observedUsage) noexcept {
+        auto classifyDxgi=[&](UINT count=4,UINT start=0,DXGI_USAGE flags=DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_BACK_BUFFER) noexcept {
             return fc4native::prototypePresentDxgiBindings(ctx.Get(),bridgeSource.Get(),fp16.Get(),
                 sourceDesc.Width,sourceDesc.Height,count,start,flags);
         };

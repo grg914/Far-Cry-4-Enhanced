@@ -404,97 +404,105 @@ inline constexpr bool prototypeDxgiDestinationUsage(DXGI_USAGE usage) noexcept {
 // The unjoined classification is structurally bounded, never publication.
 inline PrototypeDxgiTail prototypePresentDxgiBindings(ID3D11DeviceContext* c,
     ID3D11Texture2D* composed,ID3D11Texture2D* destination,UINT width,UINT height,
-    UINT count,UINT start,DXGI_USAGE usage) noexcept {
+    UINT count,UINT start,DXGI_USAGE usage,unsigned* reason=nullptr) noexcept {
     using Microsoft::WRL::ComPtr;
     using Result=PrototypeDxgiTail;
+    auto reject=[&](unsigned code) noexcept {if(reason)*reason=code;return Result::rejected;};
+    if(reason)*reason=0;
     if(!c||!composed||!destination||count!=4||start||
-       !prototypeDxgiDestinationUsage(usage)||prototypePresentDrawRefusals(c)!=1u)return Result::rejected;
+       !prototypeDxgiDestinationUsage(usage)||prototypePresentDrawRefusals(c)!=1u)return reject(1);
     D3D11_TEXTURE2D_DESC dst{};destination->GetDesc(&dst);
-    if(!prototypePresentOffscreenAllocation(dst,width,height)||dst.MipLevels!=1||dst.MiscFlags)return Result::rejected;
+    if(!prototypePresentOffscreenAllocation(dst,width,height)||dst.MipLevels!=1||dst.MiscFlags)return reject(2);
     // Check actual view identity, including when called by a WARP fixture.
     ID3D11RenderTargetView* raw[8]{};
     ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
     std::array<ComPtr<ID3D11RenderTargetView>,8> targets;
     for(UINT i=0;i<8;++i)targets[i].Attach(raw[i]);
-    if(depth||!targets[0])return Result::rejected;
-    for(UINT i=1;i<8;++i)if(targets[i])return Result::rejected;
+    if(depth||!targets[0])return reject(3);
+    for(UINT i=1;i<8;++i)if(targets[i])return reject(3);
     D3D11_RENDER_TARGET_VIEW_DESC vd{};targets[0]->GetDesc(&vd);
     if(vd.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
-       vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return Result::rejected;
+       vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return reject(4);
     ComPtr<ID3D11Resource> target;targets[0]->GetResource(target.GetAddressOf());
     ComPtr<IUnknown> targetId,dstId,composedId;
     if(!target||FAILED(target.As(&targetId))||!targetId||
        FAILED(destination->QueryInterface(IID_PPV_ARGS(dstId.GetAddressOf())))||!dstId||targetId.Get()!=dstId.Get()||
        FAILED(composed->QueryInterface(IID_PPV_ARGS(composedId.GetAddressOf())))||!composedId||
-       composedId.Get()==dstId.Get())return Result::rejected;
+       composedId.Get()==dstId.Get())return reject(5);
     D3D11_TEXTURE2D_DESC src{};composed->GetDesc(&src);
     if(src.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||src.Width!=width||src.Height!=height||
        src.MipLevels!=1||src.ArraySize!=1||src.SampleDesc.Count!=1||src.SampleDesc.Quality||
-       src.Usage!=D3D11_USAGE_DEFAULT||src.CPUAccessFlags)return Result::rejected;
+       src.Usage!=D3D11_USAGE_DEFAULT||src.CPUAccessFlags)return reject(6);
     ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
     c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
     c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
-    if(hs||ds||gs)return Result::rejected;
+    if(hs||ds||gs)return reject(7);
     D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
-    if(topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)return Result::rejected;
-    D3D11_VIEWPORT vp{};UINT n=1;c->RSGetViewports(&n,&vp);
+    if(topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)return reject(8);
+    D3D11_VIEWPORT views[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    UINT n=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;c->RSGetViewports(&n,views);
+    const auto& vp=views[0];
     if(n!=1||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=float(width)||vp.Height!=float(height)||
-       vp.MinDepth!=0||vp.MaxDepth!=1)return Result::rejected;
+       vp.MinDepth!=0||vp.MaxDepth!=1)return reject(9);
     ComPtr<ID3D11RasterizerState> raster;c->RSGetState(raster.GetAddressOf());
     if(raster){
         D3D11_RASTERIZER_DESC rd{};raster->GetDesc(&rd);
-        if(rd.FillMode!=D3D11_FILL_SOLID||(rd.ScissorEnable&&!fullScissorRects(c,width,height,1,true)))return Result::rejected;
+        if(rd.FillMode!=D3D11_FILL_SOLID||
+           (rd.CullMode!=D3D11_CULL_NONE&&!(rd.CullMode==D3D11_CULL_BACK&&!rd.FrontCounterClockwise))||
+           (rd.ScissorEnable&&!fullScissorRects(c,width,height,1,true)))return reject(10);
     }
     ComPtr<ID3D11BlendState> blend;UINT sampleMask{};c->OMGetBlendState(blend.GetAddressOf(),nullptr,&sampleMask);
-    if(!(sampleMask&1u))return Result::rejected;
+    if(!(sampleMask&1u))return reject(11);
     if(blend){
         D3D11_BLEND_DESC bd{};blend->GetDesc(&bd);
         if(bd.AlphaToCoverageEnable||bd.RenderTarget[0].BlendEnable||
-           bd.RenderTarget[0].RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL)return Result::rejected;
+           bd.RenderTarget[0].RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL)return reject(11);
         ComPtr<ID3D11BlendState1> extended;
         if(SUCCEEDED(blend.As(&extended))&&extended){
             D3D11_BLEND_DESC1 bd1{};extended->GetDesc1(&bd1);
-            if(bd1.RenderTarget[0].LogicOpEnable)return Result::rejected;
+            if(bd1.RenderTarget[0].LogicOpEnable)return reject(11);
         }
     }
     ComPtr<ID3D11ShaderResourceView> lut;c->PSGetShaderResources(1,1,lut.GetAddressOf());
     ComPtr<ID3D11SamplerState> sampler;c->PSGetSamplers(1,1,sampler.GetAddressOf());
-    if(!lut||!sampler)return Result::rejected;
+    if(!lut||!sampler)return reject(12);
     D3D11_SHADER_RESOURCE_VIEW_DESC lv{};lut->GetDesc(&lv);
-    if(lv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE3D)return Result::rejected;
+    if(lv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE3D)return reject(12);
     ComPtr<ID3D11Resource> lutResource;lut->GetResource(lutResource.GetAddressOf());
     ComPtr<ID3D11Texture3D> lutTexture;
-    if(!lutResource||FAILED(lutResource.As(&lutTexture))||!lutTexture)return Result::rejected;
+    if(!lutResource||FAILED(lutResource.As(&lutTexture))||!lutTexture)return reject(12);
     // Authenticated original shader uses a texture load at t0 and a 3D
     // lookup at t1. Never infer which resource t0 denotes from its format.
     if(prototypePresentBridgeBinding(c,composed,destination,0,width,height))return Result::joined;
     ComPtr<ID3D11ShaderResourceView> actual;c->PSGetShaderResources(0,1,actual.GetAddressOf());
     ComPtr<ID3D11Resource> actualResource;ComPtr<ID3D11Texture2D> actualTexture;ComPtr<IUnknown> actualId;
-    if(!actual)return Result::rejected;
+    if(!actual)return reject(13);
     actual->GetResource(actualResource.GetAddressOf());
     if(!actualResource||FAILED(actualResource.As(&actualTexture))||!actualTexture||
        FAILED(actualResource.As(&actualId))||!actualId||actualId.Get()==composedId.Get()||
-       !prototypePresentBridgeBinding(c,actualTexture.Get(),destination,0,width,height))return Result::rejected;
+       !prototypePresentBridgeBinding(c,actualTexture.Get(),destination,0,width,height))return reject(14);
     // Same proven DXGI conversion with a different valid SDR source:
     // no write to the composed resource, but no history/publication proof.
     return Result::unjoined;
 }
 inline PrototypeDxgiTail prototypePresentDxgiTail(ID3D11DeviceContext* c,ID3D11Texture2D* composed,
     unsigned refusals,UINT width,UINT height,UINT count,UINT start,
-    std::string_view vs,std::string_view ps) noexcept {
+    std::string_view vs,std::string_view ps,unsigned* reason=nullptr) noexcept {
     using Microsoft::WRL::ComPtr;
     using Result=PrototypeDxgiTail;
+    auto reject=[&](unsigned code) noexcept {if(reason)*reason=code;return Result::rejected;};
+    if(reason)*reason=0;
     if(!c||!composed||refusals!=1u||
        vs!="9b308968c6040bf34c446d1462010b8d76c8af39305b762519aa26e314cc7ee0"||
-       ps!="11fbd79683230e08de1d91c5fde7f0b85a403179b6f4dd071fc4575f759c5b86")return Result::rejected;
+       ps!="11fbd79683230e08de1d91c5fde7f0b85a403179b6f4dd071fc4575f759c5b86")return reject(15);
     ComPtr<ID3D11RenderTargetView> rtv;c->OMGetRenderTargets(1,rtv.GetAddressOf(),nullptr);
-    if(!rtv)return Result::rejected;
+    if(!rtv)return reject(16);
     ComPtr<ID3D11Resource> resource;rtv->GetResource(resource.GetAddressOf());
     ComPtr<ID3D11Texture2D> texture;ComPtr<IDXGIResource> dxgi;
     DXGI_USAGE usage{};
     if(!resource||FAILED(resource.As(&texture))||!texture||FAILED(resource.As(&dxgi))||!dxgi||
-       dxgi->GetUsage(&usage)!=S_OK)return Result::rejected;
-    return prototypePresentDxgiBindings(c,composed,texture.Get(),width,height,count,start,usage);
+       dxgi->GetUsage(&usage)!=S_OK)return reject(17);
+    return prototypePresentDxgiBindings(c,composed,texture.Get(),width,height,count,start,usage,reason);
 }
 inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,
     std::string_view sha) noexcept {
