@@ -2798,7 +2798,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     }
     if(!ignoreBoundary&&liveDlaaActive.load()&&captureThread()){
         livePublication.present(eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
-        bool exactGeometryPublication=false,exactDiagnosticPublication=false;
+        bool exactGeometryPublication=false,exactDiagnosticPublication=false,prototypeNativeRouteReady=false;
         if(combinedGeometry&&publicationActivationSink){
             mainDepthSelection.present(geometryReady&&livePublication.ready());
             if(mainDepthSelection.ready()){trialHit(TS::depth_selected);privateTrialTrace.event(L".ngx-trial.log",11,"native_main_depth_selected");}
@@ -2815,6 +2815,9 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                     mainDepthSelection.ready(),selectedDepthBeforePresent,queryClearBeforePresent,finalPresentWitness,
                     eligible,hr==S_OK,!contextConflict.load(),!privateResizeGuard.suspended());
                 exactDiagnosticPublication=mask==0;
+                // Prototype permits initial arming without a prior raster
+                // seal. All other exact route/depth/Present bits stay required.
+                prototypeNativeRouteReady=(mask&~1u)==0;
                 // Only first occurrence per missing predicate after a real
                 // seal, and first exact native join. Not a frame-frequency
                 // census, not qualification, and no extra D3D calls.
@@ -2847,7 +2850,11 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             else if(privatePermissiveDiagnostic){
                 // Same hard-failure latch as strict shifted raster, but
                 // independent structural seal; never count full coverage.
-                geometryWarmup.presentExperimental(exactDiagnosticPublication,false,privateTrialComposed,false);
+                if(fc4native::privatePrototypeLiveBuilt()){
+                    geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed);
+                    if(!prior&&geometryWarmup.armed())
+                        privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",20,"diagnostic_prototype_fast_arm");
+                }else geometryWarmup.presentExperimental(exactDiagnosticPublication,false,privateTrialComposed,false);
                 if(!prior&&geometryWarmup.streak()){
                     char label[80]{};
                     const auto streak=geometryWarmup.streak();

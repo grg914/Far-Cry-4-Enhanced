@@ -85,6 +85,18 @@ public:
         if(viewport)presentViewport(covered,evaluated,composed);
         else present(covered,composed);
     }
+    // Prototype only: replace the eight native raster preflight joins
+    // with one exact native route/depth Present join. No raster coverage
+    // is inferred. Every shifted interval still needs its own complete
+    // diagnostic seal, compose and exact Present or it fails closed.
+    void presentPrototype(bool nativeRouteReady,bool exactPublication,bool composed) noexcept {
+        if(experimentalIssued_&&(!exactPublication||!composed))experimentalFailed_=true;
+        experimentalIssued_=false;
+        streak_=0;
+        if(experimentalFailed_){disarm();return;}
+        if(armed_){if(!exactPublication||!composed)disarm();return;}
+        if(nativeRouteReady&&!composed)armed_=true;
+    }
     void present(bool coveredPublication,bool composed)noexcept{
         // Native projection preflight never composes a replacement.
         advance(coveredPublication,!composed,composed);

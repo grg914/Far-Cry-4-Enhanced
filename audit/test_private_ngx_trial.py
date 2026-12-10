@@ -489,6 +489,11 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(good["sealed_present_refusals"][0]["reason"],"publication_not_ready")
         self.assertFalse(good["activation_allowed"])
         self.assertEqual(read([fail])["status"],"observed")
+        fast=line("diagnostic_prototype_fast_arm")
+        self.assertTrue(read([fast])["prototype_fast_arm_observed"])
+        self.assertEqual(read([fast])["max_observed_native_streak"],0)
+        for rows in ([fast,fast],[exact,first,fast],[fast,exact,first]):
+            self.assertEqual(read(rows)["status"],"invalid_evidence")
         for rows in ([first],[exact,second],[exact,first,first],[fail,fail],
                      [fail.replace("mask=12","mask=8")],[fail.replace("tid=2","tid=3"),exact],[fail,""]):
             self.assertEqual(read(rows)["status"],"invalid_evidence")
@@ -1464,6 +1469,10 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('geometryReady&&!geometryFault&&livePublication.ready()',test)
         self.assertIn('!contextConflict.load()&&!privateResizeGuard.suspended()',test)
         self.assertIn('exactDiagnosticPublication=mask==0;',present)
+        self.assertIn('prototypeNativeRouteReady=(mask&~1u)==0;',present)
+        self.assertIn('if(fc4native::privatePrototypeLiveBuilt())',present)
+        self.assertIn('geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed);',present)
+        self.assertIn('const bool retainDiagnosticHistory=joined&&exactDiagnosticPublication;',present)
         self.assertIn('diagnosticSealBeforePresent&&mask',present)
         self.assertIn('if((independent&&!preserveIndependent)||(alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();',present)
         independent=present.split('const bool preserveIndependent=fc4native::nativeIndependentPresentPreserves(',1)[1].split(';',1)[0]

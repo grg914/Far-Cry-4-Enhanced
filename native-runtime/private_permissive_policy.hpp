@@ -10,6 +10,15 @@ static constexpr bool privatePermissiveBuilt() noexcept {
     return false;
 #endif
 }
+// This define exists only on the prototype-live branch, and only in
+// the private opt-in build. Ordinary and public builds remain strict.
+static constexpr bool privatePrototypeLiveBuilt() noexcept {
+#if defined(FC4_PRIVATE_PERMISSIVE_DIAGNOSTIC) && defined(FC4_PRIVATE_PROTOTYPE_LIVE)
+    return true;
+#else
+    return false;
+#endif
+}
 inline bool privatePermissiveRequested() noexcept {
     wchar_t flag[2]{};
     return GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_PERMISSIVE_DIAGNOSTIC",flag,2)==1&&flag[0]==L'1';

@@ -164,5 +164,27 @@ int main(){
         if(trial.armed()!=(mask==0))return 57;
         if(trial.streak()!=(mask==0?trial.required:0))return 58;
     }
+    // Prototype bypasses ONLY the native raster preflight/streak.
+    // The other ten native route predicates remain mandatory.
+    for(unsigned mask=0;mask<2048;++mask){
+        NativeGeometryWarmup trial;
+        const bool route=(mask&~1u)==0;
+        trial.presentPrototype(route,mask==0,false);
+        if(trial.armed()!=route||trial.streak()!=0)return 59;
+        if(route){
+            trial.noteExperimentalSubmission(true);
+            trial.presentPrototype(true,false,true);
+            if(trial.armed()||!trial.experimentalFailed())return 60;
+            trial.presentPrototype(true,true,false);
+            if(trial.armed())return 61;
+        }
+    }
+    for(bool issued:{false,true})for(bool exact:{false,true})for(bool composed:{false,true}){
+        NativeGeometryWarmup trial;
+        trial.presentPrototype(true,false,false);
+        trial.noteExperimentalSubmission(issued);
+        trial.presentPrototype(true,exact,composed);
+        if(trial.armed()!=(exact&&composed)||trial.experimentalFailed()!=(issued&&(!exact||!composed)))return 62;
+    }
     std::puts("native_geometry_warmup: all fixtures passed");
 }

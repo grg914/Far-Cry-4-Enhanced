@@ -713,7 +713,7 @@ def ngx_parameter_observation(record):
 def diagnostic_warmup_observation(record):
     """First-occurrence witnesses, not a frequency census or a safety gate."""
     result={"status":"unavailable","exact_native_present_observed":False,
-            "max_observed_native_streak":0,"sealed_present_refusals":[],
+            "max_observed_native_streak":0,"prototype_fast_arm_observed":False,"sealed_present_refusals":[],
             "activation_allowed":False}
     name="trial.ngx-warmup.log"
     if record.get("mode")!="permissive_diagnostic":
@@ -733,7 +733,7 @@ def diagnostic_warmup_observation(record):
     identity=None
     seen=set()
     for line in lines:
-        m=re.fullmatch(r"(diagnostic_exact_native_present|diagnostic_native_streak count=\d{1,2}|diagnostic_sealed_present_refusal bit=\d{1,2} mask=\d{1,4} streak=\d{1,2})"+suffix,line)
+        m=re.fullmatch(r"(diagnostic_exact_native_present|diagnostic_prototype_fast_arm|diagnostic_native_streak count=\d{1,2}|diagnostic_sealed_present_refusal bit=\d{1,2} mask=\d{1,4} streak=\d{1,2})"+suffix,line)
         if not m:
             return {**result,"status":"invalid_evidence"}
         label,pid,tid,value=m.groups()
@@ -744,7 +744,13 @@ def diagnostic_warmup_observation(record):
             if value!="00000000" or result["exact_native_present_observed"]:
                 return {**result,"status":"invalid_evidence"}
             result["exact_native_present_observed"]=True
+        elif label=="diagnostic_prototype_fast_arm":
+            if value!="00000000" or result["prototype_fast_arm_observed"] or result["max_observed_native_streak"]:
+                return {**result,"status":"invalid_evidence"}
+            result["prototype_fast_arm_observed"]=True
         elif label.startswith("diagnostic_native_streak"):
+            if result["prototype_fast_arm_observed"]:
+                return {**result,"status":"invalid_evidence"}
             count=int(label.split("=")[1])
             if (value!="00000000" or not result["exact_native_present_observed"] or
                 not 1<=count<=8 or count!=result["max_observed_native_streak"]+1):
