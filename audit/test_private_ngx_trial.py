@@ -1094,6 +1094,59 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn("b->cancelPending();return E_INVALIDARG;",capture)
         self.assertIn("else b->cancelPending();",capture)
 
+    def test_ngx_parameter_observation_is_not_model_evidence(self):
+        from private_ngx_trial import ngx_parameter_observation
+        name="trial.ngx-contract.log"
+        def marker(label,value=0,tid=2):
+            return f"{label} pid=1 tid={tid} value=0x{value:08x}"
+        create=marker("ngx_create_config mode=dlaa preset=13 rw=1920 rh=1080 ow=1920 oh=1080 flags=75")
+        read=marker("ngx_preset_parameter_readback preset=13",1)
+        evaluate=marker("ngx_eval_request rw=1920 rh=1080 exposure_texture=0 pre_exposure_unit=1 exposure_scale_unit=1 reset=1")
+        def observe(lines,invalid=()):
+            return ngx_parameter_observation({"logs":{name:lines},"invalid_logs":list(invalid)})
+        self.assertEqual(ngx_parameter_observation({"logs":{}})["status"],"unavailable")
+        self.assertEqual(observe([create])["status"],"create_config_observed")
+        good=observe([create,read,evaluate])
+        self.assertEqual(good["status"],"first_evaluation_request_observed")
+        self.assertEqual(good["preset_readback"],"matches_request")
+        self.assertEqual(good["render_extent"],[1920,1080])
+        self.assertTrue(good["depth_inverted"])
+        for key in ("model_verified","game_verified","strict_qualification_allowed"):
+            self.assertFalse(good[key])
+        self.assertEqual(observe([create,marker("ngx_preset_parameter_readback preset=11",1)])["preset_readback"],"differs_from_request")
+        self.assertEqual(observe([create,marker("ngx_preset_parameter_readback preset=0",0xbad00001)])["preset_readback"],"unsupported_or_failed")
+        quality=marker("ngx_create_config mode=quality preset=13 rw=1280 rh=720 ow=1920 oh=1080 flags=75")
+        self.assertEqual(observe([quality,read])["mode"],"quality")
+        for rows in ([create.replace("rw=1920","rw=1280"),read],
+                     [quality.replace("flags=75","flags=73"),read],
+                     [create.replace("flags=75","flags=11"),read],
+                     [create.replace("preset=13","preset=11"),read],
+                     [create,read.replace("tid=2","tid=3")],
+                     [create,read,evaluate.replace("exposure_texture=0","exposure_texture=1")],
+                     [create,read,evaluate.replace("reset=1","reset=0")],
+                     [create,read,evaluate.replace("rh=1080","rh=720")],
+                     [create,evaluate],[create,read,evaluate,""]):
+            self.assertEqual(observe(rows)["status"],"invalid_evidence")
+        self.assertEqual(observe([create,read],(name,))["status"],"invalid_evidence")
+        (self.payload/name).write_bytes((create+"\n"+read+"\n"+evaluate).encode("ascii"))
+        report=json.loads(collect_trial_report(self.payload,"a"*40,None).read_text())
+        self.assertEqual(report["ngx_parameter_observation"]["status"],"invalid_evidence")
+        self.assertFalse(report["game_verified"])
+
+    def test_private_ngx_parameter_observation_wiring(self):
+        source=(Path(__file__).resolve().parents[1]/"private-ngx/ngx_frame_session.cpp").read_text(encoding="utf-8")
+        start=source.split("HRESULT NgxFrameSession::start(",1)[1].split("HRESULT NgxFrameSession::frameDelta(",1)[0]
+        diagnostic=start.split("if(opts.privateTrialStatus){",1)[1].split("StateScope isolated;",1)[0]
+        self.assertIn("NVSDK_NGX_Parameter_GetUI(p.params,dlaa?",diagnostic)
+        self.assertNotIn("return reject",diagnostic)
+        self.assertNotIn("NVSDK_NGX_Parameter_SetUI",diagnostic)
+        self.assertLess(start.index("NVSDK_NGX_Parameter_SetUI(p.params"),start.index("NVSDK_NGX_Parameter_GetUI(p.params"))
+        self.assertLess(start.index("NVSDK_NGX_Parameter_GetUI(p.params"),start.index("NGX_D3D11_CREATE_DLSS_EXT"))
+        render=source.split("Reply NgxFrameSession::render(",1)[1].split("HRESULT NgxFrameSession::stop(",1)[0]
+        self.assertLess(render.index("if(!h.save(h.user))"),render.index("if(p.options.privateTrialStatus&&!p.contractEvalNoted)"))
+        self.assertLess(render.index("ngx_eval_request"),render.index("NGX_D3D11_EVALUATE_DLSS_EXT"))
+        self.assertIn("p.contractEvalNoted=true;",render)
+
     def test_ngx_streamline_exclusion_at_start_and_evaluation(self):
         source = (Path(__file__).resolve().parents[1]/'private-ngx/ngx_frame_session.cpp').read_text(encoding='utf-8')
         predicate = source.split('bool streamlineLoaded() noexcept {',1)[1].split('}',1)[0]

@@ -17,7 +17,7 @@ namespace fc4 {
 using Microsoft::WRL::ComPtr;
 namespace {
 std::atomic<bool> occupied{false};
-fc4native::StartupTrace evalTrace;
+fc4native::StartupTrace evalTrace,contractTrace;
 bool ok(NVSDK_NGX_Result r) noexcept{return r==NVSDK_NGX_Result_Success;}
 bool guid(const char* p) noexcept {
     if(!p||std::strlen(p)!=36||std::strcmp(p,"00000000-0000-0000-0000-000000000000")==0)return false;
@@ -71,7 +71,7 @@ struct NgxFrameSession::Private {
     NgxNativeOptions options{};
     sl::DLSSOptimalSettings optimal{};
     DWORD owner{};
-    bool leased{},initialized{},prepared{},failed{},reset{true},submitted{},deltaReady{};
+    bool leased{},initialized{},prepared{},failed{},reset{true},submitted{},deltaReady{},contractEvalNoted{};
     uint32_t last{},deltaFrame{};
     float delta{};
     bool owns() const noexcept{return owner&&owner==GetCurrentThreadId();}
@@ -101,7 +101,7 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
     auto reject=[&](HRESULT hr){note(8,"ngx_start_rejected",hr);p.failed=true;return hr;};
     note(9,"ngx_start_enter");
     try{
-        p.directory=dir;p.data=data;p.project=project;p.options=opts;
+        p.directory=dir;p.data=data;p.project=project;p.options=opts;p.contractEvalNoted=false;
         if(p.directory.back()!=L'\\')p.directory+=L'\\';
         p.runtime=p.directory+L"nvngx_dlss.dll";
         auto hr=p.pinned.open(p.runtime.c_str(),FC4_NGX_PINNED_DLL_SHA256);
@@ -139,8 +139,8 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
         // These are requests, not proof of the model selected by the driver.
         NVSDK_NGX_Parameter_SetUI(p.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,NVSDK_NGX_DLSS_Hint_Render_Preset_M);
         NVSDK_NGX_Parameter_SetUI(p.params,NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,NVSDK_NGX_DLSS_Hint_Render_Preset_M);
-        // Preset M is explicitly requested; reading the parameter container
-        // cannot establish the actual model, so do not add an optional getter.
+        // The diagnostic readback below is only container evidence, never
+        // proof of the runtime model or an additional admission gate.
         NVSDK_NGX_DLSS_Create_Params create{};
         create.Feature.InWidth=w;create.Feature.InHeight=h;
         create.Feature.InTargetWidth=opts.width;create.Feature.InTargetHeight=opts.height;
@@ -151,6 +151,20 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
         if(!opts.motionDilated)create.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
         if(opts.motionJittered)create.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_MVJittered;
         if(opts.depthInverted)create.InFeatureCreateFlags|=NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
+        if(opts.privateTrialStatus){
+            char label[192]{};
+            std::snprintf(label,sizeof(label),"ngx_create_config mode=%s preset=%u rw=%u rh=%u ow=%u oh=%u flags=%u",
+                dlaa?"dlaa":"quality",unsigned(NVSDK_NGX_DLSS_Hint_Render_Preset_M),create.Feature.InWidth,create.Feature.InHeight,
+                create.Feature.InTargetWidth,create.Feature.InTargetHeight,unsigned(create.InFeatureCreateFlags));
+            contractTrace.event(L".ngx-contract.log",0,label);
+            unsigned int observed=0;
+            const auto readback=NVSDK_NGX_Parameter_GetUI(p.params,dlaa?NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA:
+                NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,&observed);
+            // Unsupported reads or differences are advisory, not model
+            // identity. Do not rewrite the parameters or change fallback.
+            std::snprintf(label,sizeof(label),"ngx_preset_parameter_readback preset=%u",ok(readback)?observed:0u);
+            contractTrace.event(L".ngx-contract.log",1,label,static_cast<HRESULT>(readback));
+        }
         StateScope isolated;
         if(isolated.enter(c)!=S_OK)return reject(E_FAIL);
         note(12,"ngx_create_feature_enter");
@@ -238,6 +252,14 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     p.deltaReady=false;
     if(!h.save(h.user))return reject(failure("NGX save"));
     p.submitted=true;p.last=f.index;
+    if(p.options.privateTrialStatus&&!p.contractEvalNoted){
+        p.contractEvalNoted=true;
+        char label[192]{};
+        std::snprintf(label,sizeof(label),"ngx_eval_request rw=%u rh=%u exposure_texture=%u pre_exposure_unit=%u exposure_scale_unit=%u reset=%u",
+            eval.InRenderSubrectDimensions.Width,eval.InRenderSubrectDimensions.Height,unsigned(eval.pInExposureTexture!=nullptr),
+            unsigned(eval.InPreExposure==1.f),unsigned(eval.InExposureScale==1.f),unsigned(eval.InReset!=0));
+        contractTrace.event(L".ngx-contract.log",2,label);
+    }
     note(2,"ngx_evaluate_enter");
     const auto result=NGX_D3D11_EVALUATE_DLSS_EXT(p.context.Get(),p.feature,p.params,&eval);
     h.restore(h.user);

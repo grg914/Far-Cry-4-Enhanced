@@ -650,9 +650,66 @@ def permissive_publication_observation(record):
     return result
 
 
+def ngx_parameter_observation(record):
+    """Private request/container evidence, not actual model or publication proof."""
+    result={"status":"unavailable","model_verified":False,"game_verified":False,
+            "strict_qualification_allowed":False,"preset_readback":"unavailable"}
+    name="trial.ngx-contract.log"
+    if not isinstance(record,dict):
+        return {**result,"status":"invalid_evidence"}
+    logs=record.get("logs")
+    invalid=record.get("invalid_logs",[])
+    if not isinstance(logs,dict) or not isinstance(invalid,list) or name in invalid:
+        return {**result,"status":"invalid_evidence"}
+    if name not in logs:
+        return result
+    lines=logs[name]
+    if not qualification_marker_lines(lines) or not 1<=len(lines)<=3:
+        return {**result,"status":"invalid_evidence"}
+    suffix=r" pid=(\d{1,10}) tid=(\d{1,10}) value=0x([0-9a-f]{8})"
+    create=re.fullmatch(r"ngx_create_config mode=(dlaa|quality) preset=(\d{1,10}) rw=(\d{1,5}) rh=(\d{1,5}) ow=(\d{1,5}) oh=(\d{1,5}) flags=(\d{1,10})"+suffix,lines[0])
+    if not create:
+        return {**result,"status":"invalid_evidence"}
+    mode,preset,rw,rh,ow,oh,flags,pid,tid,value=create.groups()
+    preset,rw,rh,ow,oh,flags=map(int,(preset,rw,rh,ow,oh,flags))
+    # Exact pinned NVIDIA defs: M=13, HDR=1, MVLowRes=2,
+    # MVJittered=4, DepthInverted=8, AutoExposure=64.
+    if (value!="00000000" or preset!=13 or not all(0<x<=16384 for x in (rw,rh,ow,oh)) or
+        ow<64 or oh<36 or flags&~0x4f or flags&0x41!=0x41 or
+        (mode=="dlaa" and (rw,rh)!=(ow,oh)) or
+        (mode=="quality" and (not flags&2 or rw>=ow or rh>=oh or abs(rw*oh-rh*ow)>rh*ow//100))):
+        return {**result,"status":"invalid_evidence"}
+    result.update(status="create_config_observed",mode=mode,preset_requested="M",
+                  render_extent=[rw,rh],output_extent=[ow,oh],hdr=True,auto_exposure=True,
+                  motion_low_resolution=bool(flags&2),motion_jittered=bool(flags&4),depth_inverted=bool(flags&8))
+    if len(lines)>=2:
+        readback=re.fullmatch(r"ngx_preset_parameter_readback preset=(\d{1,10})"+suffix,lines[1])
+        if not readback:
+            return {**result,"status":"invalid_evidence"}
+        observed,rpid,rtid,rc=readback.groups()
+        observed=int(observed)
+        if (rpid,rtid)!=(pid,tid) or observed>0xffffffff or (rc!="00000001" and observed!=0):
+            return {**result,"status":"invalid_evidence"}
+        result["preset_readback_result"]="0x"+rc
+        result["preset_readback"]=("matches_request" if observed==preset else "differs_from_request") if rc=="00000001" else "unsupported_or_failed"
+        if rc=="00000001":
+            result["preset_parameter_value"]=observed
+    if len(lines)==3:
+        evaluation=re.fullmatch(r"ngx_eval_request rw=(\d{1,5}) rh=(\d{1,5}) exposure_texture=([01]) pre_exposure_unit=([01]) exposure_scale_unit=([01]) reset=([01])"+suffix,lines[2])
+        if not evaluation:
+            return {**result,"status":"invalid_evidence"}
+        ew,eh,texture,pre,scale,reset,epid,etid,erc=evaluation.groups()
+        if ((epid,etid)!=(pid,tid) or erc!="00000000" or (int(ew),int(eh))!=(rw,rh) or
+            texture!="0" or scale!="1" or reset!="1"):
+            return {**result,"status":"invalid_evidence"}
+        result.update(status="first_evaluation_request_observed",exposure_texture=False,
+                      pre_exposure_unit=pre=="1",exposure_scale_unit=True,first_reset=True)
+    return result
+
+
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None, campaign=None):
-    limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-fault.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192,
+    limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-fault.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192, "trial.ngx-contract.log":8192,
               "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-permissive.log":8192, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable, invalid_logs = {}, [], []
@@ -666,7 +723,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
             if len(data) > limit:
                 raise ValueError("oversize log")
             if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log',
-                        'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log','trial.ngx-fault.log',
+                        'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log','trial.ngx-fault.log','trial.ngx-contract.log',
                         'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log','trial.ngx-permissive.log') or (
                         mode=='permissive_diagnostic' and name=='trial.ngx-eval.log'):
                 # Preserve blank lines and a torn final record for strict
@@ -703,6 +760,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     report["camera_patch_audit"]=parse_patch_audit(logs.get("trial.ngx-patch-audit.log"))
     report["callback_timing"]=parse_callback_timing(logs.get("trial.ngx-callback-time.log"))
     report["resize_observation"]=resize_observation(report)
+    report["ngx_parameter_observation"]=ngx_parameter_observation(report)
     if mode == 'permissive_diagnostic':
         report['observer_census'] = observer_census_status(logs)
         report['diagnostic_only']=True
