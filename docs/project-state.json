@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "as_of": "2026-12-10",
-  "source_commit": "7c5bd115fa8fa1a626f6e910063192bc3abc256d",
+  "source_commit": "8d1bb532dea3760124c4f8bd583e29b7d574bda8",
   "verified_ci": {
-    "number": 794,
-    "run": 48442639694,
+    "number": 796,
+    "run": 48443886545,
     "jobs": "5/5",
-    "commit": "7c5bd115fa8fa1a626f6e910063192bc3abc256d"
+    "commit": "8d1bb532dea3760124c4f8bd583e29b7d574bda8"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
   "closed_campaigns": [
@@ -539,11 +539,11 @@
   },
   "resume_prompt": "Reprends Far Cry 4 Enhanced sur https://github.com/grg914/Far-Cry-4-Enhanced. Lis D'ABORD AGENTS.md, docs/session-handoff.md, les champs actuels de docs/project-state.json et docs/pre-dlaa-progress.md. Vérifie HEAD et les CI exactes. Le journal docs/pre-dlaa-project-audit-2026-12-08.md et les campagnes clôturées du registre contiennent les preuves et découvertes : recherche le sujet avant de proposer une modification ou un test. ETAT_AVANCEMENT.txt et la roadmap conservent l'historique, pas une priorité concurrente. Ne répète aucun travail ni capture déjà effectué sans régression, changement de contrat ou nouvelle preuve discriminante; explique la différence. Reprends le prochain blocage concret, pas une ancienne recommandation. Respecte docs/owner-acceptance-criteria.md, docs/offline-first-validation.md, docs/private-ngx-validation-gates.md et les décisions récentes du propriétaire. DLAA natif stable campagne principale puis DLC, DLSS 4.5 Quality ensuite; autres options selon leurs dépendances. Aucun asset propriétaire/SDK privé, secret, force-push ou activation non prouvée. À chaque avancée et avant de terminer une conversation, mets à jour le point de reprise, le registre canonique, l'état A53–A64 et l'historique des découvertes/échecs avec commit, preuves, CI réellement vérifiée, limites, prochain blocage et actions utilisateur déjà faites. Si aucune avancée, ne crée pas de faux progrès. Les commandes Windows doivent toujours inclure bypass de session et détection CMake via vswhere/PATH, voir guide. Ne demande pas de refaire le nouveau corpus s'il est déjà fourni; exploite-le d'abord. Priorité propriétaire : M1 couverture raster >=95% sur 600 images de scène, M2 chaîne primaire, M3 contrat temporel même image, M4 NGX direct preset M, M5 sortie/repli, M6 campagne principale groupée A validation seule -> B jitter seul -> C DLAA. Ne lance rien avant M1–M5 hors ligne et CI verte, sauf diagnostic permissif privé explicitement autorisé (build et lancement opt-in, jamais preuve A61/A62/A63/release; garde-fous matériels et repli inchangés). Dernière décision propriétaire : prototype-live séparé, premier affichage expérimental avant les 14 sessions; essais visuels privés courts autorisés après régressions ciblées, main strict inchangé; voir AGENTS.md. Liste les refus restants, nomme le nœud du registre et le jalon pour chaque tâche. Pas de micro-preuves hors chemin critique. DLC, DLSS SR, Reflex/HDR/MSAA et autres fonctions après DLAA. Conserve les gates plus strictes existantes jusqu'à réconciliation explicite.",
   "last_work": {
-    "scope": "Pass 92 — validate exact private prototype before issuing a build receipt. Prototype 4f3d5b9 reviewed against actual prior report and CI794 green base; no additional renderer modification before the first fast-arm test. Enable existing five-job SDK-free hosted workflow for trusted prototype-live pushes (main workflow and runtime remain unchanged), add Windows parser check of private build script. Private opt-in build now compiles and executes four existing targeted fixtures (native_geometry_warmup_test, warp_hooks_test, dunia_constants_test, d3d11_motion_decode_test) before writing its ordinary exact source/hash receipt. Existing private Python audit still runs before compilation. No extra game capture or 14-session qualification required. No SDK in hosted CI, no actual local Windows build/test yet. Current source is not game-verified. Next test must use clean detached exact prototype commit, explicit private flags, base offline AA Off, short scene, close immediately on anomalies, remove three trial DLLs; return trial-report.json. CI795 main documentation update running at inspection; CI794 last verified 5/5. New prototype CI pending.",
-    "validation": "CI794 5/5 base; prototype hosted CI pending; private fixtures and game not executed.",
+    "scope": "Pass 93 — fix actual private VS parent-solution MSB1009. Owner actual 8d1bb53 private Windows MSVC19.52/VS18/CMake4.3.1-msvc1 log: 75 Python tests OK, SDK configure and all three DLLs linked, second build fails MSB1009 native_geometry_warmup_test.vcxproj. No receipt, no game launch established. Test-generated temporary base/group reports and crash warnings are fixtures, not actual game events. Root cause: parent Visual Studio solution does not expose direct excluded child target build names. Add parent FC4PrivatePrototypeChecks aggregate with explicit dependencies and exact TARGET_FILE commands for all four existing fixtures. Script invokes only parent aggregate, propagates nonzero exit, receipt remains after checks. SDK-free Windows CI reproduces excluded nested projects using same include and verifies child failure propagation. No renderer changes, no bypass, no reuse/relabel of previous binaries. CI796 exact 8d1bb53 5/5 verified, but private parent graph was not covered. New CI pending; actual private rebuild not yet executed. No original console log or private SDK/assets in Git.",
+    "validation": "CI796 5/5; owner private SDK DLL compile/link succeeded, targeted fixture build failed MSB1009; corrected source CI pending.",
     "actual_game_activation": "Not demonstrated; private permissive route implemented as candidate, no strict availability change.",
     "next_blockers": [
-      "Run exact Pass92 prototype-live hosted CI and private Windows build (four targeted fixtures must pass before receipt); one short reversible base-only visual trial, report first fast arm/evaluate/compose/Present. No strict qualification until stable actual base DLAA; no repeat broad offline surveys.",
+      "Verify Pass93 hosted Windows nested graph check; rebuild exact prototype source in clean detached worktree, require four fixture successes and receipt, then one short offline Kyrat test. No 14-session prerequisite. Return trial-report.json only after game; if build fails return first error. Strict main unchanged.",
       "M2 primary_chain; M3 temporal_contract; M4 direct NGX preset M; M5 postfx_route/fallback; M6 grouped base campaign only after gates."
     ],
     "evidence": "See docs/fc5-dlss-reference.md Pass80; audit/dunia-temporal-ci287.json, audit/dunia-temporal-txaa-ci287.json, audit/dunia-temporal-ci306.json, audit/dunia-temporal-static-2026-12-05.json, audit/dunia-motion-static-2026-12-05.json and existing owner corpus metadata; no original assembly available here.",
@@ -611,9 +611,9 @@
     "legacy_snapshot_commit": "0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8",
     "legacy_register_checkpoint": "90511205cc711b5e4172d2e579e8f880006527ab",
     "runtime_code_checkpoint": "7af78e7651fd78b748e59e925db8c6f1ef980e66",
-    "latest_verified_ci": 794,
+    "latest_verified_ci": 796,
     "owner_corpus_received": true,
-    "next_action": "Run exact Pass92 prototype-live hosted CI and private Windows build (four targeted fixtures must pass before receipt); one short reversible base-only visual trial, report first fast arm/evaluate/compose/Present. No strict qualification until stable actual base DLAA; no repeat broad offline surveys.",
+    "next_action": "Verify Pass93 hosted Windows nested graph check; rebuild exact prototype source in clean detached worktree, require four fixture successes and receipt, then one short offline Kyrat test. No 14-session prerequisite. Return trial-report.json only after game; if build fails return first error. Strict main unchanged.",
     "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence.",
     "status_audit": "docs/repository-status-audit-2026-12-09.md",
     "owner_corpus_generated": true,

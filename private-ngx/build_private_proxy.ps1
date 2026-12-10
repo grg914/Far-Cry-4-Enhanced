@@ -128,18 +128,9 @@ if ($EnablePermissiveDiagnostic) {
     # Reuse the existing focused fixtures on the exact private build,
     # not the full historical qualification or a second hardware session.
     # No receipt is issued if any test executable fails.
-    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target',
-        'native_geometry_warmup_test','warp_hooks_test','dunia_constants_test','d3d11_motion_decode_test','--parallel','4')
-    foreach ($relative in @(
-        'fc4-native\Release\native_geometry_warmup_test.exe',
-        'fc4-native\Release\warp_hooks_test.exe',
-        'fc4-common\Release\dunia_constants_test.exe',
-        'fc4-common\Release\d3d11_motion_decode_test.exe'
-    )) {
-        $fixture = Join-Path $build $relative
-        if (-not (Test-Path -LiteralPath $fixture -PathType Leaf)) { throw "Missing private fixture: $relative" }
-        Invoke-Checked $fixture @() | Out-Host
-    }
+    # Build the parent-level aggregate. Direct --target names for
+    # EXCLUDE_FROM_ALL child projects are not in the parent VS solution.
+    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4PrivatePrototypeChecks','--parallel','4')
     Write-Host 'PRIVATE PROTOTYPE: four targeted native/temporal/WARP fixtures passed.'
 }
 if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }

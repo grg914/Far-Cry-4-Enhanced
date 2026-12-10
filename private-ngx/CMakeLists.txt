@@ -81,6 +81,7 @@ if(FC4_NGX_FRAME_BACKEND)
       foreach(target FC4D3D11Proxy FC4Enhanced fc4_adapter)
         target_compile_definitions(${target} PRIVATE FC4_PRIVATE_PERMISSIVE_DIAGNOSTIC FC4_PRIVATE_PROTOTYPE_LIVE)
       endforeach()
+      include("${CMAKE_CURRENT_SOURCE_DIR}/prototype_checks.cmake")
     endif()
     target_link_libraries(FC4D3D11Proxy PRIVATE fc4_ngx_frame FC4Enhanced)
     add_custom_target(FC4PrivateNgxProxy
