@@ -990,6 +990,13 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
             mainDepthSelection.depth(candidate.Get(),commandOrdinal);
         }
         bool allow=wantsDepth;
+        if(allow&&combinedGeometry&&publicationActivationSink&&privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&
+           liveDlaaRoute.liveInterval()!=geometryInterval){
+            // Never create a private capture indexed to a different
+            // interval than its native raster seal and host jitter witness.
+            privateTrialTrace.event(L".ngx-trial.log",29,"diagnostic_live_interval_mismatch",E_INVALIDARG);
+            geometryFrame.reject();liveDlaaRoute.invalidateLiveInterval();allow=false;
+        }
         if(allow&&combinedGeometry&&key==fc4native::FrameSurfaceProbe::depthShader){
             const bool shared=combinedCallbacks.viewportTrial||combinedCallbacks.unjitteredEvaluationOnly;
             // Private projection preflight observes only native CPU
@@ -1646,6 +1653,17 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     const bool querySafe=(!nativeUploadEnabled||nativeQueries.clear())&&temporal.valid();
     // Preserve native nonwriter exemptions: an unrelated direct draw
     // under a query is not itself an attempted temporal intervention.
+    // Attribute the first lost isolated snapshot before clearing its state.
+    const auto pendingRefusal=[&](const char* reason) noexcept {
+        if(privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&liveDlaaRoute.liveStage()==3){
+            char label[192]{};
+            std::snprintf(label,sizeof(label),"diagnostic_pending_lost_%s interval=%llu ordinal=%llu ready=%u fault=%u rejected=%u",
+                reason,static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal),
+                unsigned(geometryFrame.ready()),unsigned(geometryFault),unsigned(geometryFrame.rejected()));
+            privateTrialTrace.event(L".ngx-trial.log",29,label,S_FALSE);
+        }
+    };
+    if(!querySafe)pendingRefusal("query");
     if(!querySafe)liveDlaaRoute.validatePendingGeometry(false);
     // A known failed geometry interval cannot resume a pending temporal
     // acquisition. Cancel before any further motion/copy/compose inspection,
@@ -1654,6 +1672,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         const bool valid=geometryReady&&!geometryFault&&!geometryWarmup.experimentalFailed()&&geometryFrame.ready()&&
             (!publicationActivationSink||fc4native::nativeFunctionalCaptureAllowed(
                 combinedCallbacks.viewportTrial==TRUE,geometryFrame.coverageReady()));
+        if(!valid)pendingRefusal("geometry");
         liveDlaaRoute.validatePendingGeometry(valid);
     }
     // Corroborate the preselected chain using the native compose/blit pair,
@@ -1744,11 +1763,12 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(combinedGeometry&&publicationActivationSink&&key==fc4native::FrameSurfaceProbe::composeShader&&
        !mainDepthSelection.currentMatchesSelection()){
         if(trialCompose)trialHit(TS::compose_depth_blocked);
+        pendingRefusal("depth_identity");
         geometryFrame.reject();
         liveDlaaRoute.validatePendingGeometry(false);
         return false;
     }
-    if(!temporal.valid()){temporal.reject();return false;}
+    if(!temporal.valid()){pendingRefusal("temporal");temporal.reject();return false;}
     const auto priorStage=liveDlaaRoute.liveStage();
     const bool composeAttempt=trialCompose&&priorStage==3;
     if(trialCompose&&!composeAttempt)trialHit(TS::compose_route_blocked);
@@ -2724,8 +2744,11 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         combinedGeometry&&publicationActivationSink&&(combinedCallbacks.viewportTrial||privatePermissiveDiagnostic)&&
         liveDlaaActive.load()&&geometryActive.load()&&geometryReady&&!geometryFault&&livePublication.ready()&&
         !contextConflict.load()&&!privateResizeGuard.suspended();
-    auto expireInputs=[&]() noexcept {
+    auto expireUploads=[&]() noexcept {
         if(nativeUploadEnabled&&active.load()){nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();}
+    };
+    auto expireInputs=[&]() noexcept {
+        expireUploads();
         if(liveDlaaActive.load()&&captureThread())liveDlaaRoute.boundary();
     };
     if(!independent&&!alternate&&!selectedTest)expireInputs();
@@ -2775,7 +2798,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(!ignoreBoundary&&privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&
         eligible&&hr==S_OK&&stableSelected&&queryClearBeforePresent&&queryClearAtReturn&&
         !finalPresentWitness&&!geometryWarmup.armed()&&!privateTrialComposed)
-        expireInputs();
+        expireUploads(); // refresh mirrors only: the logical interval advanced before Present
     if(captureThread()&&publicationActivationSink&&liveDlaaActive.load()){
         if(preserveAlternate)trialHit(TS::alternate_ignored);
         if(hr!=S_OK)trialHit(TS::present_failed);

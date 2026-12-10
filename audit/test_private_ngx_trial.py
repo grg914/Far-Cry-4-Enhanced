@@ -1319,6 +1319,9 @@ class PrivateTrialTest(unittest.TestCase):
         draw = hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
         self.assertIn('const bool valid=geometryReady&&!geometryFault&&!geometryWarmup.experimentalFailed()&&geometryFrame.ready()&&', draw)
         self.assertLess(draw.index('liveDlaaRoute.validatePendingGeometry(valid);'), draw.index('if(n!=4||start)'))
+        self.assertLess(draw.index('pendingRefusal("query")'),draw.index('if(!querySafe)liveDlaaRoute.validatePendingGeometry(false);'))
+        self.assertLess(draw.index('pendingRefusal("geometry")'),draw.index('liveDlaaRoute.validatePendingGeometry(valid);'))
+        self.assertIn('diagnostic_pending_lost_%s',draw)
         self.assertIn('geometryFrame.reject();\n        liveDlaaRoute.validatePendingGeometry(false);', draw)
         self.assertLess(draw.index('liveDlaaRoute.validatePendingGeometry(false);'), draw.index('const auto priorStage='))
 
@@ -1483,7 +1486,16 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('prototypeNativeRouteReady=fc4native::prototypeNativeArmReady(mask,queryClearAtReturn,stableSelected);',present)
         self.assertIn('const bool queryClearAtReturn=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());',present)
         self.assertIn('const bool presentMutationObserved=!presentMutation.valid();',present)
-        self.assertIn('!finalPresentWitness&&!geometryWarmup.armed()&&!privateTrialComposed)\n        expireInputs();',present)
+        self.assertIn('!finalPresentWitness&&!geometryWarmup.armed()&&!privateTrialComposed)\n        expireUploads();',present)
+        uploads=present.split('auto expireUploads=',1)[1].split('auto expireInputs=',1)[0]
+        self.assertIn('nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();',uploads)
+        self.assertNotIn('liveDlaaRoute.boundary()',uploads)
+        self.assertEqual(present.count('liveDlaaRoute.boundary()'),1)
+        self.assertEqual(present.count('expireInputs();'),2)
+        self.assertLess(present.index('expireUploads(); // refresh mirrors only'),present.index('++geometryInterval;'))
+        dispatch=hooks.split('void STDMETHODCALLTYPE hookDispatch(',1)[1].split('void STDMETHODCALLTYPE hookDispatchIndirect(',1)[0]
+        self.assertIn('liveDlaaRoute.liveInterval()!=geometryInterval',dispatch)
+        self.assertLess(dispatch.index('diagnostic_live_interval_mismatch'),dispatch.index('liveDlaaRoute.depth(c,key,commandOrdinal,x,y,z)'))
         self.assertIn('diagnostic_prototype_endpoint_arm mask=%u mutation=%u query_epoch=%u',present)
         self.assertIn('const bool retainDiagnosticHistory=joined&&exactDiagnosticPublication;',present)
         self.assertIn('if(fc4native::privatePrototypeLiveBuilt())',present)
