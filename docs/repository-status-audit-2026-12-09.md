@@ -130,3 +130,10 @@ Point de reprise actuel — 2026-12-10 / Pass 122
 CI845 5/5 vérifiée sur 0ad8393. CI847 4/5 (48507170492), 56/57 tests natifs; code8 au compteur historique des draws après réussite des assertions des 600 conversions WARP synthétiques. Compteur exact et mécanisme causal non démontrés. Prototype actuel 32b6fff6bdff3fec3e67de0f7242a8610ec3380d, CI848 3/5 au contrôle (48509435011). Deux CTests dans des processus indépendants, 58 tests attendus, aucune assertion supprimée ni changement runtime. STOP jeu jusqu'à CI complète et cinq fixtures privées/reçu valide et revue du hold. Aucun nouveau désassemblage. Critère jeu ultérieur ≥600 vrais Presents DLAA consécutifs, diagnostic_present>0, sampled_joined_images>0 et visuel. Main strict CI838 inchangée.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass123 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 123
+CI848 5/5 vérifiée sur 32b6fff6bdff3fec3e67de0f7242a8610ec3380d (48509435011), Windows 58/58, dont native_warp_hooks et native_warp_dxgi_pixels (600 conversions synthétiques). CI847 code8 résolu par isolation; compteur exact et mécanisme non démontrés. Aucun changement runtime. Prochain blocage M5/postfx_route : compilation privée opt-in, cinq fixtures et reçu correspondant. STOP jeu jusqu'à vérification de ces résultats et revue du hold. Aucun nouveau désassemblage. Critère jeu ultérieur ≥600 vrais Presents DLAA consécutifs, diagnostic_present>0, sampled_joined_images>0 et visuel. Main strict CI838 inchangée.
+
+No new repository-wide audit or acceptance promotion.

@@ -2,9 +2,9 @@
 
 **Development / diagnostics only. No playable DLAA/DLSS release.** Start with [AGENTS.md](AGENTS.md), [current handoff](docs/session-handoff.md), [canonical state](docs/project-state.json), [A53–A64 progress](docs/pre-dlaa-progress.md) and [repository maturity audit](docs/repository-status-audit-2026-12-09.md).
 
-- Last verified prototype [CI845](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48505402973) 5/5 on 0ad8393. CI847 failed legacy native_warp_hooks counter assertion code8 after the 600 synthetic pixel loop; [32b6fff](https://github.com/grg914/Far-Cry-4-Enhanced/commit/32b6fff6bdff3fec3e67de0f7242a8610ec3380d) isolates pixel rendering in a separate CTest process, [CI848](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48509435011) 3/5 at inspection. Strict main CI838 separately.
+- Last verified prototype [CI848](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48509435011) 5/5 on 32b6fff; Windows 58/58, isolated hook and 600 synthetic pixel conversion fixtures passed. CI847 code8 regression resolved by isolation, exact mismatching counter unknown. Strict main CI838 separately.
 - Last actual base trial cb254b3: NGX evaluation, handoff and composition succeeded once; zero joined Presents. Exact offline DXGI conversion semantics verified, actual source resource and visible publication not yet proved.
-- Owner game-trial hold remains until WARP, full exact CI and five targeted private fixtures verified. Synthetic WARP rendering is not actual game/NGX or DXGI display evidence. No generic bypass, no corpus rerun, no private binary release.
+- WARP and full exact CI now passed; owner game-trial hold remains pending fresh private build, five targeted fixtures and receipt review. Synthetic WARP rendering is not actual game/NGX or DXGI display evidence. No generic bypass, no corpus rerun, no private binary release.
 - Strict A60/A61/A62/A63 acceptance outstanding. First sustained native DLAA and visual/temporal validation in base campaign; DLC afterward, then DLSS 4.5 Quality.
 
 ---
