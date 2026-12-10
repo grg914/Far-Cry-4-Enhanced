@@ -3521,7 +3521,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                     deferredPending=guarded&&latePublication.beginSelectedObservation();
                     deferredPriorCreates=deferredShaderCreates.load();
                     if(!deferredPending)deferredShaderWatch.store(false);
-                    privateTrialTrace.event(L".ngx-trial.log",25,
+                    privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",30,
                         deferredPending?"native_deferred_activation_wait":"native_deferred_activation_rejected",
                         deferredPending?S_OK:E_FAIL);
                 }
@@ -3545,7 +3545,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             if(deferredPending){
                 const bool safe=hr==S_OK&&ordinary&&chain==chosen&&validPresentChain(chain)&&
                     !privateResizeGuard.suspended()&&!insideDraw&&!overlayInternal&&
-                    queryClearBeforePresent&&queryClearAtReturn&&!nativeQueries.lossMask()&&
+                    queryClearBeforePresent&&queryClearAfterPresent&&queryClearAtReturn&&!nativeQueries.lossMask()&&
                     !deferredForeignBoundary.exchange(false);
                 const bool witness=latePublication.selectedInterval(chain,safe);
                 const auto creates=deferredShaderCreates.load();
@@ -3554,8 +3554,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 if(privateResizeGuard.suspended()||nativeQueries.lossMask()||ready){
                     deferredPending=false;deferredShaderWatch.store(false);latePublication.endSelectedObservation();
                     if(ready&&!privateResizeGuard.suspended()&&!contextConflict.load()&&
+                       !deferredForeignBoundary.exchange(false)&&deferredShaderInFlight.load()==0&&
+                       deferredShaderCreates.load()==creates&&
                        publicationActivation.claim(chain==chosen,hr==S_OK&&ordinary,captureThread()&&!insideDraw&&!overlayInternal)){
-                        privateTrialTrace.event(L".ngx-trial.log",26,"native_deferred_activation_stable");
+                        privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",31,"native_deferred_activation_stable");
                         inside=true;
                         const auto activation=publicationActivationSink(device.Get(),context.Get(),chosen);
                         inside=false;
