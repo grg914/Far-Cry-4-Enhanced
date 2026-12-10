@@ -77,6 +77,13 @@ struct NativeDlaaSession::Binding {
         ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion) noexcept {
         auto* b=static_cast<Binding*>(u);
         if(!b||!b->owns()||!b->session)return E_INVALIDARG;
+        if(!motion&&b->permissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()){
+            if(!b->executor.matches(ctx)||!interval||b->pending!=interval||b->last!=interval||
+               b->matrixInterval||b->cameraInterval){b->cancelPending();return E_INVALIDARG;}
+            const auto hr=b->executor.refreshDuniaSplitDepth(*b->session,b->lastIndex,depth);
+            if(hr!=S_OK)b->cancelPending();
+            return hr;
+        }
         if(!b->executor.matches(ctx)||!interval||interval<=b->last||
            interval>UINT64(UINT(-1))-b->frameBase||b->pending){
             // A refused same-owner capture cannot leave a stale pending

@@ -170,6 +170,8 @@ inline constexpr HRESULT FC4_NATIVE_PRIVATE_COMPOSED=MAKE_HRESULT(SEVERITY_SUCCE
 inline constexpr HRESULT FC4_NATIVE_DIAGNOSTIC_RASTER=MAKE_HRESULT(SEVERITY_SUCCESS,FACILITY_ITF,0x203);
 struct FC4NativeDlaaCallbacks {
     void* user;
+    // Null motion is reserved for the explicitly opted-in private prototype
+    // same-interval late depth refresh. All ordinary hosts receive nonnull motion.
     HRESULT (WINAPI* capture)(void*,ID3D11DeviceContext*,UINT64,ID3D11UnorderedAccessView*,ID3D11ShaderResourceView*) noexcept;
     HRESULT (WINAPI* compose)(void*,ID3D11DeviceContext*,UINT64,ID3D11ShaderResourceView*,ID3D11RenderTargetView*,ID3D11RenderTargetView*) noexcept;
     void (WINAPI* cancel)(void*) noexcept;

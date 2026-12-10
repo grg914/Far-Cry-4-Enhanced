@@ -27,7 +27,8 @@ struct LiveCheck {
     ID3D11UnorderedAccessView* depth{};
     ID3D11ShaderResourceView* motion{},*color{};
     ID3D11RenderTargetView* sdr{},*luma{};
-    UINT capture{},compose{},cancel{};UINT64 interval{};
+    UINT capture{},compose{},cancel{},refresh{};UINT64 interval{};
+    bool allowDepthRefresh{};ComPtr<ID3D11Resource> refreshedDepth;
     bool accept=true,valid=true,evaluateOnly=false,privateCompose=false;
     ID3D11ShaderResourceView* privateSrv{};
     static HRESULT WINAPI privateColor(void* user,UINT64 frame,ID3D11ShaderResourceView** out) noexcept {
@@ -54,7 +55,12 @@ struct LiveCheck {
         return x.valid?S_OK:E_FAIL;
     }
     static HRESULT WINAPI early(void* user,ID3D11DeviceContext*,UINT64 frame,ID3D11UnorderedAccessView* d,ID3D11ShaderResourceView* m) noexcept {
-        auto& x=*static_cast<LiveCheck*>(user);++x.capture;x.interval=frame;
+        auto& x=*static_cast<LiveCheck*>(user);
+        if(!m&&x.allowDepthRefresh){
+            if(!d||d==x.depth||x.interval!=frame||x.refresh)return E_INVALIDARG;
+            ++x.refresh;d->GetResource(x.refreshedDepth.GetAddressOf());return x.refreshedDepth?S_OK:E_FAIL;
+        }
+        ++x.capture;x.interval=frame;
         x.valid=x.valid&&x.depth==d&&x.motion==m;return x.valid?S_OK:E_FAIL;
     }
     static HRESULT WINAPI late(void* user,ID3D11DeviceContext*,UINT64 frame,ID3D11ShaderResourceView* color,
@@ -382,6 +388,37 @@ int run(){
         if(!route.liveDraw(c.Get(),P::composeShader,8010,4,0)||check.compose!=1||!check.valid)return 1220;
         c->ClearState();route.confirmLivePublication(true);route.boundary();warm.presentPrototype(true,true,true,true);
         if(!warm.armed()||warm.experimentalFailed()||warm.prototypeRetries()!=3)return 1221;
+    }
+    // Same raw depth identity is written AFTER the adjacent motion copy.
+    // A private scalar refresh must see the new depth, preserve bindings,
+    // and leave both the earlier native conversion and motion untouched.
+    {
+        LiveCheck check;check.depth=x.depth;check.motion=x.motion;check.color=x.color;check.sdr=x.sdr;check.luma=x.luma;check.allowDepthRefresh=true;
+        FC4NativeDlaaCallbacks callbacks{&check,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P route;if(route.armLive(c.Get(),128,72,callbacks,nullptr,nullptr,false,nullptr,nullptr,false,128,72,false,false,true)!=S_OK)return 1230;
+        D3D11_DEPTH_STENCIL_VIEW_DESC dd{};dd.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT;dd.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
+        ComPtr<ID3D11DepthStencilView> dsv;if(FAILED(d->CreateDepthStencilView(input.t.Get(),&dd,dsv.GetAddressOf())))return 1231;
+        if(!earlyFor(route,9000)||route.liveStage()!=3||!route.notePrototypeLateDepth(c.Get(),dsv.Get(),9003)||
+           !route.prototypeLateDepthDirty()||!route.prototypeLateDepthWriter(9003)||route.prototypeLateDepthWriter(9004))return 1232;
+        c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,.75f,7);
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* targets[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,targets,nullptr);
+        if(route.refreshPrototypeLateDepth(c.Get(),9010)!=S_OK||route.prototypeLateDepthDirty()||check.refresh!=1||
+           route.refreshPrototypeLateDepth(c.Get(),9010)==S_OK)return 1233;
+        ComPtr<ID3D11ShaderResourceView> stillColor;c->PSGetShaderResources(0,1,stillColor.GetAddressOf());
+        ComPtr<ID3D11RenderTargetView> stillTarget;c->OMGetRenderTargets(1,stillTarget.GetAddressOf(),nullptr);
+        if(stillColor.Get()!=color.srv.Get()||stillTarget.Get()!=sdr.rtv.Get())return 1234;
+        ComPtr<ID3D11Texture2D> copied; if(FAILED(check.refreshedDepth.As(&copied)))return 1235;
+        D3D11_TEXTURE2D_DESC td{};copied->GetDesc(&td);td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> read;if(FAILED(d->CreateTexture2D(&td,nullptr,read.GetAddressOf())))return 1236;
+        c->CopyResource(read.Get(),copied.Get());D3D11_MAPPED_SUBRESOURCE mapped{};
+        if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)))return 1237;
+        bool equal=true;for(UINT y=0;y<72;++y)for(UINT x0=0;x0<128;++x0){
+            float v{};std::memcpy(&v,static_cast<const unsigned char*>(mapped.pData)+y*mapped.RowPitch+x0*4,4);equal=equal&&v==.75f;}
+        c->Unmap(read.Get(),0);
+        if(!equal||!route.liveDraw(c.Get(),P::composeShader,9010,4,0)||check.compose!=1||check.cancel)return 1238;
+        c->ClearState();route.confirmLivePublication(true);route.boundary();
+        if(route.prototypeLateDepthDirty()||route.notePrototypeLateDepth(c.Get(),dsv.Get(),9011))return 1239;
     }
     // Controlled SR: 128x72 temporal inputs, separate 192x108
     // publication targets. The game still has to establish this geometry.

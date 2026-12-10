@@ -31,6 +31,8 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
  
 | Pass102 follow-up | Corrected-motion fixture captures only at adjacent copy (stage3), unlike private incoming-motion capture at stage2; source review caught wrong expected cancel count before owner trial. | Assert stage-specific cancel counts; include warp_frame_surface_probe_test in actual private aggregate, SDK-free nested build graph and source regression; five targeted fixtures mandatory before receipt. |
  
+| Owner trial c0b2fbd (Pass104) | Seven actual retries at intervals 5,14,31,64,129,258,515; every first=5. Exact first writer 8b652cdc/74f37b7f mask3; occlusion types=2. | Prototype-only same-interval late raw depth refresh before compose: original audited CS 9de8d342 copies t0 raw d to u0 (docs/dunia-original-instruction-audit.md); typed private scalar copy, no writes to native resources, strict mode unchanged, only canonical selected stage3 DSV, opaque and unknown failures still reject. Camera-only motion reconstructed from refreshed depth. Native late raster remains unshifted and coverage not claimed. One private UAV allocation, state restore, query/owner witnesses around refresh and compose, exact frame/pending guard. WARP full readback fixture. No in-game validation yet. |
+ 
 ## Review before each change
 
 1. Read current AGENTS.md, ETAT_AVANCEMENT.txt, docs/project-state.json and affected source, including call sites and ownership transfer. Review exact pinned API headers and upstream documentation, not memory alone.

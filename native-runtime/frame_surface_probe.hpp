@@ -1,5 +1,5 @@
 #pragma once
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <dxgi.h>
 #include <wrl/client.h>
 #include <array>
@@ -48,6 +48,14 @@ class FrameSurfaceProbe {
     void clearCameraEpochs() noexcept {liveCameraInspectedEpochs_={};liveCameraEpochCursor_=0;}
     bool liveCameraAllocationAttempted_{},liveCameraConflict_{};
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> liveDepthView_;
+    // Prototype-only late depth copy; never write the native conversion UAV.
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> liveRawDepthView_;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> lateDepthShader_;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> lateDepthUav_;
+    Microsoft::WRL::ComPtr<ID3DDeviceContextState> lateDepthState_;
+    UINT64 lateDepthOrdinal_{};
+    bool lateDepthRefreshed_{};
+    HRESULT prepareLateDepthCopy(ID3D11DeviceContext*,UINT,UINT) noexcept;
     bool livePending_{},liveAttempted_{},liveIncoming_{},livePublishedAwaiting_{},liveEvaluated_{};
     bool livePrivateComposition_{},livePrivateColorRead_{},livePrivateInputOnly_{};
     UINT64 livePrivateColorInterval_{};
@@ -151,7 +159,7 @@ public:
     bool nativeSplitEnabled()const noexcept{return nativeSplit_;}
     bool nativeMatrixAt(UINT64 ordinal)const noexcept{return nativeSplit_&&ordinal&&route_[1]==ordinal;}
     std::string matrixJson() const;
-    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr,bool temporalCameraSelection=false,UINT outputWidth=0,UINT outputHeight=0,bool privateComposition=false,bool privateInputOnly=false) noexcept;
+    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr,bool temporalCameraSelection=false,UINT outputWidth=0,UINT outputHeight=0,bool privateComposition=false,bool privateInputOnly=false,bool prototypeLateDepth=false) noexcept;
     // Optional explicit output extent is a controlled-host contract only;
     // existing callers omit it and retain native-resolution behavior.
     bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraConflict_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
@@ -208,6 +216,14 @@ public:
     bool canAwaitLiveCompose(UINT64 ordinal)const noexcept {
         return liveStage()==3&&livePending_&&ordinal>route_[2]&&ordinal-route_[2]<=10000;
     }
+    // A late raster writer can dirty only the exact raw depth that supplied
+    // the isolated stage-3 input. No GPU work or new raster admission here.
+    bool notePrototypeLateDepth(ID3D11DeviceContext*,ID3D11DepthStencilView*,UINT64 ordinal) noexcept;
+    bool prototypeLateDepthWriter(UINT64 ordinal)const noexcept {
+        return liveStage()==3&&lateDepthOrdinal_&&lateDepthOrdinal_==ordinal;
+    }
+    bool prototypeLateDepthDirty()const noexcept{return lateDepthOrdinal_&&!lateDepthRefreshed_;}
+    HRESULT refreshPrototypeLateDepth(ID3D11DeviceContext*,UINT64 ordinal) noexcept;
     // Only the pending incoming-motion route, never the corrected output.
     bool matchesLiveIncomingMotion(IUnknown* identity) const noexcept {
         return liveEnabled()&&liveIncoming_&&livePending_&&step_==3&&identity&&motion_.identity.Get()==identity;

@@ -5,6 +5,7 @@
 #include "fc4_camera_fields.hpp"
 #include "../src/render_geometry.hpp"
 #include <d3d11_1.h>
+#include <d3dcompiler.h>
 #include <cstring>
 #include <cmath>
 using Microsoft::WRL::ComPtr;
@@ -68,7 +69,7 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     }
     state_=1;return S_OK;
 }
-HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead,bool temporalCameraSelection,UINT ow,UINT oh,bool privateComposition,bool privateInputOnly) noexcept {
+HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead,bool temporalCameraSelection,UINT ow,UINT oh,bool privateComposition,bool privateInputOnly,bool prototypeLateDepth) noexcept {
     if(!ow&&!oh){ow=w;oh=h;}
     if((privateInputOnly&&cb.privateColor)||
        (privateComposition&&((!privateInputOnly&&!cb.privateColor)||!fc4::compatibleRenderGeometry(w,h,ow,oh))))return E_INVALIDARG;
@@ -79,6 +80,10 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
     if(temporalCameraSelection&&(!uploadRead||!motionRead||!incomingMotion||!camera||!matrix))return E_INVALIDARG;
     liveTemporalCameraSelection_=temporalCameraSelection;livePrivateComposition_=privateComposition;
     livePrivateInputOnly_=privateInputOnly;
+    if(prototypeLateDepth){
+        if(privateComposition||privateInputOnly||w!=ow||h!=oh)return E_INVALIDARG;
+        const auto hr=prepareLateDepthCopy(c,w,h);if(hr!=S_OK)return hr;
+    }
     if(matrix&&!motionRead){
         ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d)return E_INVALIDARG;
@@ -92,6 +97,67 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
     }
     context_=c;width_=w;height_=h;outputWidth_=ow;outputHeight_=oh;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;liveUploadRead_=uploadRead;liveMotionRead_=motionRead;state_=1;
     return S_OK;
+}
+// Original audited CS 9de8d342 stores the raw t0 projective d unchanged
+// to u0; its separate reciprocal u1 is NOT the NGX input. Reimplement only
+// that scalar copy on private storage, with bounds for arbitrary extent.
+HRESULT FrameSurfaceProbe::prepareLateDepthCopy(ID3D11DeviceContext* c,UINT w,UINT h) noexcept {
+    ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
+    ComPtr<ID3D11Device1> d1;ComPtr<ID3D11DeviceContext1> c1;
+    if(!d||FAILED(d.As(&d1))||FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf()))))return E_NOINTERFACE;
+    auto level=d->GetFeatureLevel();if(level<D3D_FEATURE_LEVEL_11_0)return E_NOTIMPL;
+    ComPtr<ID3DDeviceContextState> state;
+    auto hr=d1->CreateDeviceContextState(0,&level,1,D3D11_SDK_VERSION,__uuidof(ID3D11Device),nullptr,state.GetAddressOf());
+    if(FAILED(hr))return hr;
+    constexpr char code[]="Texture2D<float> Src:register(t0);RWTexture2D<float> Dst:register(u0);"
+        "[numthreads(16,16,1)] void main(uint3 p:SV_DispatchThreadID){uint w,h;Dst.GetDimensions(w,h);"
+        "if(p.x<w&&p.y<h)Dst[p.xy]=Src.Load(int3(p.xy,0));}";
+    ComPtr<ID3DBlob> blob;ComPtr<ID3D11ComputeShader> shader;
+    hr=D3DCompile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,blob.GetAddressOf(),nullptr);
+    if(FAILED(hr))return hr;
+    hr=d->CreateComputeShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,shader.GetAddressOf());if(FAILED(hr))return hr;
+    D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.ArraySize=td.MipLevels=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R32_FLOAT;td.BindFlags=D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> tex;ComPtr<ID3D11UnorderedAccessView> uav;
+    hr=d->CreateTexture2D(&td,nullptr,tex.GetAddressOf());if(FAILED(hr))return hr;
+    hr=d->CreateUnorderedAccessView(tex.Get(),nullptr,uav.GetAddressOf());if(FAILED(hr))return hr;
+    lateDepthState_=std::move(state);lateDepthShader_=std::move(shader);lateDepthUav_=std::move(uav);return S_OK;
+}
+bool FrameSurfaceProbe::notePrototypeLateDepth(ID3D11DeviceContext* c,ID3D11DepthStencilView* view,UINT64 ordinal) noexcept {
+    if(!lateDepthUav_||!liveRawDepthView_||!view||c!=context_.Get()||GetCurrentThreadId()!=owner_||
+       !canAwaitLiveCompose(ordinal)||lateDepthRefreshed_)return false;
+    D3D11_DEPTH_STENCIL_VIEW_DESC desc{};view->GetDesc(&desc);
+    if(desc.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||desc.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||
+       desc.Texture2D.MipSlice)return false;
+    auto src=resource(view,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
+    if(!src.identity||src.identity.Get()!=depthIn_.identity.Get())return false;
+    lateDepthOrdinal_=ordinal;return true;
+}
+HRESULT FrameSurfaceProbe::refreshPrototypeLateDepth(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
+    if(!prototypeLateDepthDirty()||!lateDepthUav_||!lateDepthShader_||!lateDepthState_||!liveRawDepthView_||
+       c!=context_.Get()||GetCurrentThreadId()!=owner_||!canAwaitLiveCompose(ordinal)||
+       ordinal<=lateDepthOrdinal_||!unpredicated())return E_INVALIDARG;
+    // The hook must provide a fresh pre/post NativeTemporalCall query and
+    // ownership witness. Only the private scratch state is used for dispatch.
+    ComPtr<ID3D11DeviceContext1> c1;ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
+    if(!d||FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf()))))return E_NOINTERFACE;
+    auto hr=d->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    const auto source=resource(liveRawDepthView_.Get(),DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
+    if(!source.identity||source.identity.Get()!=depthIn_.identity.Get())return E_INVALIDARG;
+    ComPtr<ID3DDeviceContextState> previous;
+    c1->SwapDeviceContextState(lateDepthState_.Get(),previous.GetAddressOf());
+    c1->ClearState();
+    auto* src=liveRawDepthView_.Get();auto* dst=lateDepthUav_.Get();
+    c1->CSSetShader(lateDepthShader_.Get(),nullptr,0);
+    c1->CSSetShaderResources(0,1,&src);c1->CSSetUnorderedAccessViews(0,1,&dst,nullptr);
+    c1->Dispatch((width_+15)/16,(height_+15)/16,1);
+    c1->ClearState();c1->SwapDeviceContextState(previous.Get(),nullptr);
+    hr=d->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    // Existing ABI: a null motion is reserved for a private prototype
+    // same-interval depth-only refresh. Strict callbacks never receive it.
+    hr=live_.capture(live_.user,c,interval_,lateDepthUav_.Get(),nullptr);
+    if(hr==S_OK)lateDepthRefreshed_=true;
+    return hr;
 }
 void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal,bool viewportZeroVerified,ID3D11GeometryShader* expectedGeometry,bool compare,
     ID3D11DomainShader* expectedDomain,ID3D11HullShader* expectedHull,D3D11_PRIMITIVE_TOPOLOGY expectedTopology) noexcept {
@@ -247,7 +313,7 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
     }
     if(ordinal<=route_[2]||ordinal-route_[2]>10000){reject();return false;}
     if(sha!=composeShader)return false;
-    if(vertices!=4||start||!livePending_||!unpredicated()){reject();return false;}
+    if(vertices!=4||start||!livePending_||prototypeLateDepthDirty()||!unpredicated()){reject();return false;}
     const auto scene=srv(false,0,DXGI_FORMAT_R16G16B16A16_FLOAT);
     const auto target=rtv(0,DXGI_FORMAT_B8G8R8A8_UNORM,!livePrivateComposition_),luma=rtv(1,DXGI_FORMAT_R8_UNORM,!livePrivateComposition_);
     if(!scene.identity||!target.identity||!luma.identity||
@@ -521,7 +587,7 @@ void FrameSurfaceProbe::boundary() noexcept {
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
     if(livePending_){livePending_=false;live_.cancel(live_.user);}
-    liveDepthView_.Reset();
+    liveDepthView_.Reset();liveRawDepthView_.Reset();lateDepthOrdinal_=0;lateDepthRefreshed_=false;
     geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;geometryBinding_={};geometrySampling_={};pendingMatrixBytes_=0;
     if(nativeSplit_&&state_==1&&step_)++expired_;
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
@@ -587,6 +653,7 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     if(!out.identity||out.identity.Get()==in.identity.Get()){reject();return;}
     depthIn_=in;depth_=out;route_[0]=ordinal;step_=1;++depthAccepted_;
     if(liveEnabled())liveDepthView_=u;
+    if(lateDepthUav_)c->CSGetShaderResources(0,1,liveRawDepthView_.GetAddressOf());
     if(nativeSplit_&&geometry&&geometryOrdinal<ordinal){geometryMotion_=geometry;geometryOrdinal_=geometryOrdinal;geometryShader_=geometryShader;geometryConstantsCopied_=geometryConstants;geometryBinding_=geometryBinding;geometrySampling_=geometrySampling;}
 }
 void FrameSurfaceProbe::opaqueLiveWrite(ID3D11Resource* resource) noexcept {

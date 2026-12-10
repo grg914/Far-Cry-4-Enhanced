@@ -206,7 +206,7 @@ class D3DFrameExecutor {
         FrameSession* session{};
         uint32_t index{};
         UINT slot{};
-        bool postFx{},splitInputs{},incomingMotion{},preserveNativeBindings{};
+        bool postFx{},splitInputs{},incomingMotion{},preserveNativeBindings{},depthRefreshed{};
         ComPtr<ID3D11Texture2D> originalDepth,originalMotion;
         ComPtr<ID3D11Texture2D> result,nativeOutput,destination;
         ComPtr<ID3D11PixelShader> shader;
@@ -285,6 +285,9 @@ public:
     HRESULT captureDuniaDepthMotion(FrameSession&,uint32_t frame,ID3D11UnorderedAccessView*,
         ID3D11ShaderResourceView*,bool routeVerified,bool safeBoundary,bool incomingMotion=false,
         bool preserveNativeBindings=false) noexcept;
+    // Same pending camera-only frame, one private depth copy; no new
+    // motion snapshot, no session advancement, no native binding change.
+    HRESULT refreshDuniaSplitDepth(FrameSession&,uint32_t frame,ID3D11UnorderedAccessView*) noexcept;
     Reply stageDuniaSplitPostFx(FrameSession&,D3DFrame,ID3D11ShaderResourceView*,
         const DuniaTemporalRaw&,const DuniaConvention&,const CameraTransforms&,
         const DuniaFrameEvidence&,ID3D11PixelShader*,bool routeVerified,

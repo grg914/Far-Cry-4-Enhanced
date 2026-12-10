@@ -1595,6 +1595,14 @@ public:
     void opaqueDepthWrite(ID3D11Resource* r) noexcept {
         if(!rejected_&&matchesDepth(r))reject(GeometryFirstRefusal::opaqueDepthWrite);
     }
+    // Explicit prototype can observe a native late writer without claiming
+    // coverage, ONLY when the route owes a fresh depth copy before compose.
+    bool notePrototypeLateDepth(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) noexcept {
+        if(!diagnosticReady()||viewportClosed_||!view)return false;
+        Microsoft::WRL::ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
+        if(!matchesDepth(r.Get())||!rasterDepthStencilMayWrite(c,view))return false;
+        observationMiss_=true;return true;
+    }
     // Before native composition, a writable alias of sealed main depth
     // is a late temporal writer even if no geometry classifier admitted it.
     // Ordinary pre-seal geometry and post-compose native draws are unchanged.

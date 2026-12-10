@@ -864,7 +864,14 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     if(!writerActive){for(auto* v:raw)if(v)v->Release();return;}
     FC4NativeSceneWriter writer{};
     writer.interval=geometryInterval;writer.ordinal=commandOrdinal;writer.vertices=count;writer.instances=instances;writer.depthBound=depth?TRUE:FALSE;
-    if(geometryFrame.observeSealedDepthWrite(c,depth.Get())){
+    const bool retainedLateDepth=!opaque&&count&&instances&&privatePermissiveDiagnostic&&
+        fc4native::privatePrototypeLiveBuilt()&&geometryWarmup.armed()&&
+        !nativeQueries.lossMask()&&liveDlaaRoute.liveInterval()==geometryInterval&&
+        mainDepthSelection.matches(depth.Get())&&geometryFrame.notePrototypeLateDepth(c,depth.Get())&&
+        liveDlaaRoute.notePrototypeLateDepth(c,depth.Get(),commandOrdinal);
+    if(retainedLateDepth)
+        privateTrialTrace.event(L".ngx-trial.log",10,"diagnostic_late_depth_refresh_required",S_FALSE);
+    if(!retainedLateDepth&&geometryFrame.observeSealedDepthWrite(c,depth.Get())){
         if(privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&liveDlaaRoute.liveStage()==3){
             ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
             c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
@@ -1826,6 +1833,13 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     HRESULT composeStatus=E_UNEXPECTED;
     const bool privateSr=combinedGeometry&&combinedCallbacks.privateSrComposition;
     notePrivateResizeTemporalAttempt();
+    if(composeAttempt&&liveDlaaRoute.prototypeLateDepthDirty()){
+        const auto refreshed=temporal.valid()?liveDlaaRoute.refreshPrototypeLateDepth(c,commandOrdinal):E_UNEXPECTED;
+        if(refreshed!=S_OK||!temporal.valid()){
+            overlayInternal=false;temporal.reject();return false;
+        }
+        privateTrialTrace.event(L".ngx-trial.log",11,"diagnostic_late_depth_refreshed");
+    }
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start,(composeAttempt||privateSr)?&composeStatus:nullptr);
     if(!temporal.valid()){
         overlayInternal=false;
@@ -2087,6 +2101,12 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(!sceneGeometryDepth(c,depth)){census.set(RasterDisposition::noSceneExtent);return false;}
     if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.matches(depth.Get())){census.set(RasterDisposition::otherDepth);return false;}
     trialHit(TS::main_draw);
+    // Native writer already classified at this exact ordinal. Leave its
+    // raster untouched and do not extend the sealed jitter witness.
+    if(privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&
+       liveDlaaRoute.prototypeLateDepthWriter(commandOrdinal)){
+        census.set(RasterDisposition::outsideProjection);return false;
+    }
     if(combinedGeometry&&combinedCallbacks.viewportTrial){census.set(RasterDisposition::outsideProjection);return nativeViewportDraw(c,depth.Get(),kind,elements,instances,original);}
     if(combinedGeometry&&combinedCallbacks.unjitteredEvaluationOnly){
         census.set(RasterDisposition::outsideProjection);
@@ -3828,7 +3848,7 @@ extern "C" BOOL WINAPI FC4WatchFactory(IDXGIFactory* factory) noexcept {
     }
     return TRUE;
 }
-static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera=nullptr,bool incomingMotion=false,bool cpuCamera=false,bool temporalCameraSelection=false,UINT renderWidth=0,UINT renderHeight=0,bool privateComposition=false,bool privateInputOnly=false) noexcept {
+static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCallbacks* callbacks,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera=nullptr,bool incomingMotion=false,bool cpuCamera=false,bool temporalCameraSelection=false,UINT renderWidth=0,UINT renderHeight=0,bool privateComposition=false,bool privateInputOnly=false,bool prototypeLateDepth=false) noexcept {
     if(!active.load()||!captureThread()||presentationOnly||overlayInternal||insideDraw||combinedGeometry)return E_UNEXPECTED;
     if(!callbacks){
         if(liveDlaaActive.exchange(false)){liveDlaaRoute.boundary();liveDlaaRoute.confirmLivePublication(false);liveDlaaRoute={};livePublication={};liveDlaaChain=nullptr;}
@@ -3843,7 +3863,7 @@ static HRESULT setNativeDlaaRoute(IDXGISwapChain* primary,const FC4NativeDlaaCal
     fc4native::NativePublicationGate gate;
     if(privateComposition&&(!gate.configureSubresolution(renderWidth,renderHeight,extent.width,extent.height)||
        !fc4::qualityRenderGeometry(renderWidth,renderHeight,extent.width,extent.height)))return E_INVALIDARG;
-    const auto hr=liveDlaaRoute.armLive(context.Get(),renderWidth,renderHeight,*callbacks,matrix,camera,incomingMotion,cpuCamera?FC4ReadNativeUploadCandidate:nullptr,cpuCamera?readMotionUpload:nullptr,temporalCameraSelection,extent.width,extent.height,privateComposition,privateInputOnly);
+    const auto hr=liveDlaaRoute.armLive(context.Get(),renderWidth,renderHeight,*callbacks,matrix,camera,incomingMotion,cpuCamera?FC4ReadNativeUploadCandidate:nullptr,cpuCamera?readMotionUpload:nullptr,temporalCameraSelection,extent.width,extent.height,privateComposition,privateInputOnly,prototypeLateDepth);
     if(hr!=S_OK)return hr;
     livePublication=std::move(gate);privateSrPublisher={};privateSrAwaiting=privateSrBlitSubmitted=false;
     liveDlaaChain=primary;liveDlaaActive.store(true);return S_OK;
@@ -3927,7 +3947,7 @@ extern "C" HRESULT WINAPI FC4SetNativeDlaaCombinedRoute(IDXGISwapChain* primary,
         GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_SERIAL_RENDER_TRIAL",serial,2)!=1||serial[0]!=L'1'||
         GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_ARCHIVED_TRIAL",archived,2)!=1||archived[0]!=L'1'))return E_INVALIDARG;
     const auto hr=setNativeDlaaRoute(primary,cb,matrix,camera,true,true,diagnostic||geometry->viewportTrial==TRUE||geometry->unjitteredEvaluationOnly==TRUE,
-        geometry->renderWidth,geometry->renderHeight,geometry->privateSrComposition==TRUE,geometry->unjitteredEvaluationOnly==TRUE);
+        geometry->renderWidth,geometry->renderHeight,geometry->privateSrComposition==TRUE,geometry->unjitteredEvaluationOnly==TRUE,diagnostic&&fc4native::privatePrototypeLiveBuilt());
     if(hr!=S_OK)return hr;
     privateCoverageOnly=coverageOnly;privateJitterOnly=jitterOnly;privatePermissiveDiagnostic=diagnostic;privateCoverageStall.reset();coverageStallFirstDepth={};
     callbackTimingFrequency=0;callbackTiming[0]={};callbackTiming[1]={};
@@ -3989,7 +4009,7 @@ extern "C" HRESULT WINAPI FC4ReadNativeGeometryFrame(ID3D11DeviceContext* c,UINT
         jitter[0]=jitter[1]=0.f;return S_FALSE; // input witness only, DLAA or SR
     }
     const auto* offset=geometryFrame.jitter();jitter[0]=offset[0];jitter[1]=offset[1];
-    if(privatePermissiveDiagnostic)return geometryFrame.diagnosticReady()?FC4_NATIVE_DIAGNOSTIC_RASTER:E_INVALIDARG;
+    if(privatePermissiveDiagnostic)return geometryFrame.diagnosticReady()&&!liveDlaaRoute.prototypeLateDepthDirty()?FC4_NATIVE_DIAGNOSTIC_RASTER:E_INVALIDARG;
     return S_OK;
 }
 extern "C" HRESULT WINAPI FC4ReadNativeUploadCandidate(ID3D11DeviceContext* c,ID3D11Buffer* buffer,float* words,UINT count,UINT64* epoch) noexcept {
