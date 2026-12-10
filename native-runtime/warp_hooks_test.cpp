@@ -2,6 +2,7 @@
 #include "native_draw_submission.hpp"
 #include "native_geometry_frame.hpp"
 #include "native_active_queries.hpp"
+#include "private_permissive_policy.hpp"
 #include "scoped_viewport_jitter.hpp"
 #include "single_viewport.hpp"
 #include "pass_trace.hpp"
@@ -268,9 +269,13 @@ int main(){
         const auto before=queries.beginEpoch();
         if(!queries.clearSince(before))return 1100;
         queries.begin(query.Get());ctx->Begin(query.Get());
-        if(queries.clearSince(before)||queries.clear())return 1101;
+        if(queries.clearSince(before)||queries.clear()||!queries.knownActive())return 1101;
+        if(!fc4native::prototypePendingQueryWait(true,queries.knownActive(),true,false)||
+           fc4native::prototypePendingQueryWait(false,true,true,false)||
+           fc4native::prototypePendingQueryWait(true,true,false,false)||
+           fc4native::prototypePendingQueryWait(true,true,true,true))return 1110;
         ctx->End(query.Get());queries.end(query.Get());
-        if(!queries.clear()||queries.clearSince(before)||queries.lossMask())return 1102;
+        if(!queries.clear()||queries.clearSince(before)||queries.lossMask()||queries.knownActive())return 1102;
         const auto next=queries.beginEpoch();
         if(next==before||!queries.clearSince(next))return 1103;
         fc4native::NativeGeometryWarmup witness;
@@ -287,7 +292,8 @@ int main(){
         ctx->End(event.Get());queries.end(event.Get());
         if(!queries.clearSince(next)||queries.lossMask())return 1107;
         queries.opaqueExecution();
-        if(queries.clearSince(next))return 1108;
+        if(queries.clearSince(next)||queries.knownActive()||
+           fc4native::prototypePendingQueryWait(true,queries.knownActive(),true,false))return 1108;
         queries.reset();
         if(queries.beginEpoch()!=0||!queries.clearSince(0))return 1109;
         for(const auto* route:{&combined,&viewportCombined}){

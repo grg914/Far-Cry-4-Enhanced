@@ -23,6 +23,10 @@ inline bool privatePermissiveRequested() noexcept {
     wchar_t flag[2]{};
     return GetEnvironmentVariableW(L"FC4_ENHANCED_NGX_PERMISSIVE_DIAGNOSTIC",flag,2)==1&&flag[0]==L'1';
 }
+// Retention is not permission for GPU intervention under a query.
+constexpr bool prototypePendingQueryWait(bool prototype,bool knownActive,bool withinWindow,bool routePass) noexcept {
+    return prototype&&knownActive&&withinWindow&&!routePass;
+}
 // Relax only pre-submission classification/admission refusals. No API/device
 // failure, issued/repeated draw, or boundary loss becomes a soft refusal.
 constexpr bool privateDiagnosticSoftRefusal(HRESULT hr,bool issued,bool consistent,bool boundary) noexcept {

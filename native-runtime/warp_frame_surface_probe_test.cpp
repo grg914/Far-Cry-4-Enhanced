@@ -1,4 +1,6 @@
 #include "frame_surface_probe.hpp"
+#include "native_active_queries.hpp"
+#include "private_permissive_policy.hpp"
 #include "native_publication_gate.hpp"
 #include "native_geometry_frame.hpp"
 #include <vector>
@@ -303,6 +305,36 @@ int run(){
         if(!earlyFor(route,5600)||opaque.capture!=4||opaque.interval!=priorInterval+3)return 985;
         route.validatePendingGeometry(false);
         if(opaque.cancel!=4)return 986;
+    }
+    // Real WARP Begin/End with an isolated snapshot. Keep the snapshot
+    // during unrelated native work; execute compose only after End.
+    {
+        LiveCheck check;check.depth=x.depth;check.motion=x.motion;check.color=x.color;check.sdr=x.sdr;check.luma=x.luma;
+        FC4NativeDlaaCallbacks callbacks{&check,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P route;if(route.armLive(c.Get(),128,72,callbacks)!=S_OK)return 1200;
+        fc4native::NativeActiveQueries queries;
+        D3D11_QUERY_DESC desc{D3D11_QUERY_OCCLUSION,0};ComPtr<ID3D11Query> q;
+        if(FAILED(d->CreateQuery(&desc,q.GetAddressOf())))return 1201;
+        if(!earlyFor(route,6000)||!route.canAwaitLiveCompose(6003)||
+           route.canAwaitLiveCompose(6002)||!route.canAwaitLiveCompose(16002)||
+           route.canAwaitLiveCompose(16003))return 1202;
+        const auto oldEpoch=queries.beginEpoch();
+        queries.begin(q.Get());c->Begin(q.Get());
+        if(!fc4native::prototypePendingQueryWait(true,queries.knownActive(),route.canAwaitLiveCompose(6003),false)||
+           queries.clear()||check.compose||check.cancel)return 1203;
+        c->End(q.Get());queries.end(q.Get());
+        if(!queries.clear()||queries.clearSince(oldEpoch)||!queries.clearSince(queries.beginEpoch())||
+           !route.canAwaitLiveCompose(6010))return 1204;
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* outputs[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,outputs,nullptr);
+        if(!route.liveDraw(c.Get(),P::composeShader,6010,4,0)||check.compose!=1||check.cancel)return 1205;
+        c->ClearState();route.confirmLivePublication(true);route.boundary();
+        if(!earlyFor(route,6100))return 1206;
+        queries.begin(q.Get());c->Begin(q.Get());
+        if(fc4native::prototypePendingQueryWait(true,queries.knownActive(),route.canAwaitLiveCompose(6110),true))return 1207;
+        route.validatePendingGeometry(false);
+        c->End(q.Get());queries.end(q.Get());
+        if(route.liveStage()||check.cancel!=1||check.compose!=1||route.canAwaitLiveCompose(6111))return 1208;
     }
     // Controlled SR: 128x72 temporal inputs, separate 192x108
     // publication targets. The game still has to establish this geometry.

@@ -1274,7 +1274,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('c==context.Get()&&!overlayInternal',begin)
         self.assertIn('c==context.Get()&&!overlayInternal',end)
         self.assertIn('else if(!nativeUploadEnabled||nativeQueries.clear())',hooks)
-        self.assertIn('if(!querySafe)liveDlaaRoute.validatePendingGeometry(false);',hooks)
+        self.assertIn('if(!querySafe&&!queryWait){',hooks)
         self.assertIn('if(!querySafe||!liveDlaaRoute.wantsPixel())',hooks)
         self.assertIn('safeReplacement?privateSrPublisher.replace',hooks)
         self.assertEqual(hooks.count('nativeQueries.reset()'),1)
@@ -1319,7 +1319,13 @@ class PrivateTrialTest(unittest.TestCase):
         draw = hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
         self.assertIn('const bool valid=geometryReady&&!geometryFault&&!geometryWarmup.experimentalFailed()&&geometryFrame.ready()&&', draw)
         self.assertLess(draw.index('liveDlaaRoute.validatePendingGeometry(valid);'), draw.index('if(n!=4||start)'))
-        self.assertLess(draw.index('pendingRefusal("query")'),draw.index('if(!querySafe)liveDlaaRoute.validatePendingGeometry(false);'))
+        self.assertLess(draw.index('if(!querySafe&&!queryWait){'),draw.index('pendingRefusal(queryRoutePass?"query_route_pass":"query")'))
+        self.assertLess(draw.index('pendingRefusal(queryRoutePass?"query_route_pass":"query")'),draw.index('liveDlaaRoute.validatePendingGeometry(false);'))
+        wait=draw.split('const bool queryWaitCandidate=',1)[1].split('if(!querySafe&&!queryWait){',1)[0]
+        for required in ('privatePrototypeLiveBuilt()', 'geometryFrame.diagnosticReady()', 'nativeQueries.knownActive()', 'liveDlaaRoute.canAwaitLiveCompose(commandOrdinal)', 'liveDlaaRoute.liveInterval()==geometryInterval', 'FrameSurfaceProbe::composeShader', 'PassTrace::singleSampleBlit', 'FrameSurfaceProbe::motionShader', 'FrameSurfaceProbe::copyShader'):
+            self.assertIn(required,wait)
+        self.assertLess(draw.index('if(!querySafe||!liveDlaaRoute.wantsPixel())'),draw.index('const bool submitted=liveDlaaRoute.liveDraw('))
+        self.assertIn('if(querySafe&&!privateNoEvaluation()&&livePublication.ready()&&liveDlaaRoute.wantsPixel())',draw)
         self.assertLess(draw.index('pendingRefusal("geometry")'),draw.index('liveDlaaRoute.validatePendingGeometry(valid);'))
         self.assertIn('diagnostic_pending_lost_%s',draw)
         self.assertIn('rejected=%u first=%u',draw)

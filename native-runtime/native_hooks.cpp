@@ -1665,8 +1665,28 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
             privateTrialTrace.event(L".ngx-trial.log",29,label,S_FALSE);
         }
     };
-    if(!querySafe)pendingRefusal("query");
-    if(!querySafe)liveDlaaRoute.validatePendingGeometry(false);
+    // Stage 3 contains isolated private inputs, not an active SDK call.
+    // Retain only across known native-only query work. No intervention
+    // under a query; require a fresh clear witness at actual composition.
+    const bool queryWaitCandidate=!querySafe&&nativeUploadEnabled&&combinedGeometry&&publicationActivationSink&&
+        privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&
+        geometryWarmup.armed()&&!privateNoEvaluation()&&geometryFrame.diagnosticReady()&&
+        livePublication.ready()&&liveDlaaRoute.liveInterval()==geometryInterval&&
+        nativeQueries.knownActive()&&liveDlaaRoute.canAwaitLiveCompose(commandOrdinal);
+    bool queryRoutePass=false;
+    if(queryWaitCandidate&&n==4&&!start){
+        ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+        const auto digest=pixelDigest(ps.Get());const std::string_view key(digest.data(),64);
+        queryRoutePass=key==fc4native::FrameSurfaceProbe::composeShader||
+            key==fc4native::PassTrace::singleSampleBlit||key==fc4native::FrameSurfaceProbe::motionShader||
+            key==fc4native::FrameSurfaceProbe::copyShader;
+    }
+    const bool queryWait=fc4native::prototypePendingQueryWait(queryWaitCandidate,nativeQueries.knownActive(),
+        liveDlaaRoute.canAwaitLiveCompose(commandOrdinal),queryRoutePass);
+    if(!querySafe&&!queryWait){
+        pendingRefusal(queryRoutePass?"query_route_pass":"query");
+        liveDlaaRoute.validatePendingGeometry(false);
+    }
     // A known failed geometry interval cannot resume a pending temporal
     // acquisition. Cancel before any further motion/copy/compose inspection,
     // but keep observing the native publication pair for future recovery.
@@ -1676,6 +1696,13 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
                 combinedCallbacks.viewportTrial==TRUE,geometryFrame.coverageReady()));
         if(!valid)pendingRefusal("geometry");
         liveDlaaRoute.validatePendingGeometry(valid);
+    }
+    if(queryWait&&liveDlaaRoute.liveStage()==3){
+        char label[160]{};
+        std::snprintf(label,sizeof(label),"diagnostic_pending_query_wait interval=%llu ordinal=%llu epoch=%llu",
+            static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal),
+            static_cast<unsigned long long>(nativeQueries.beginEpoch()));
+        privateTrialTrace.event(L".ngx-trial.log",12,label);
     }
     // Corroborate the preselected chain using the native compose/blit pair,
     // including the initial native-only interval. Only bounded Draw(4,0)

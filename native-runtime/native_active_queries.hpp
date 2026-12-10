@@ -38,6 +38,9 @@ public:
     enum Loss : unsigned {invalidBegin=1,duplicateBegin=2,capacityExceeded=4,unknownEnd=8,opaqueList=16};
     bool clear()const noexcept{return !blocked_.load();}
     unsigned lossMask()const noexcept{return lossMask_.load();}
+    // Observed outstanding pair, not lost tracking. Owner only; never
+    // grants permission to execute private GPU work.
+    bool knownActive()const noexcept{return !clear()&&!lossMask()&&beginEpoch()!=exhausted;}
     // A clear state on both sides of a call alone misses a whole paired
     // Begin/End within that call. A witness is valid only within this
     // observer lifetime and the existing serialized submission contract.

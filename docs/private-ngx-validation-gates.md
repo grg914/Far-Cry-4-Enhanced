@@ -23,6 +23,8 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
 
 | CI805 (aad4107) | Exact audit log: 385 tests, one obsolete literal assertion in test_temporal_call_witness_checks_before_and_after_native_operations | Update assertion to require pendingRefusal("temporal"), temporal.reject() and return false before liveDraw; preserve post-call rejection test. No change to guard semantics. |
  
+| Owner trial 876269c (Pass101) | Stage3 cancelled at diagnostic_pending_lost_query, geometry ready, no fault/refusal; sampled query_loss=0. Native-only outstanding query can cancel isolated inputs before actual compose. | Prototype only: bounded retention while a known query is active on unrelated direct draws, never intervene under it; hard loss, exact route pass, raster/identity/boundary and pre/post-operation witness unchanged. WARP actual Begin/End and stage3 fixtures plus source guard checks. No claim query type or exact active lifetime from prior report. |
+ 
 ## Review before each change
 
 1. Read current AGENTS.md, ETAT_AVANCEMENT.txt, docs/project-state.json and affected source, including call sites and ownership transfer. Review exact pinned API headers and upstream documentation, not memory alone.
