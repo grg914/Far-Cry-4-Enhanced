@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "as_of": "2026-12-10",
-  "source_commit": "6f7c9bcd6fc7a212b0ca9ea22401164f89ce4056",
+  "source_commit": "d05a0ded3eeff33917d9de119bbd5f27cb4167f9",
   "verified_ci": {
-    "number": 826,
-    "run": 48483374163,
+    "number": 828,
+    "run": 48484916016,
     "jobs": "5/5",
-    "commit": "6f7c9bcd6fc7a212b0ca9ea22401164f89ce4056"
+    "commit": "d05a0ded3eeff33917d9de119bbd5f27cb4167f9"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
   "closed_campaigns": [
@@ -540,10 +540,10 @@
   "resume_prompt": "Reprends Far Cry 4 Enhanced sur https://github.com/grg914/Far-Cry-4-Enhanced. Lis D'ABORD AGENTS.md, docs/session-handoff.md, les champs actuels de docs/project-state.json et docs/pre-dlaa-progress.md. Vérifie HEAD et les CI exactes. Le journal docs/pre-dlaa-project-audit-2026-12-08.md et les campagnes clôturées du registre contiennent les preuves et découvertes : recherche le sujet avant de proposer une modification ou un test. ETAT_AVANCEMENT.txt et la roadmap conservent l'historique, pas une priorité concurrente. Ne répète aucun travail ni capture déjà effectué sans régression, changement de contrat ou nouvelle preuve discriminante; explique la différence. Reprends le prochain blocage concret, pas une ancienne recommandation. Respecte docs/owner-acceptance-criteria.md, docs/offline-first-validation.md, docs/private-ngx-validation-gates.md et les décisions récentes du propriétaire. DLAA natif stable campagne principale puis DLC, DLSS 4.5 Quality ensuite; autres options selon leurs dépendances. Aucun asset propriétaire/SDK privé, secret, force-push ou activation non prouvée. À chaque avancée et avant de terminer une conversation, mets à jour le point de reprise, le registre canonique, l'état A53–A64 et l'historique des découvertes/échecs avec commit, preuves, CI réellement vérifiée, limites, prochain blocage et actions utilisateur déjà faites. Si aucune avancée, ne crée pas de faux progrès. Les commandes Windows doivent toujours inclure bypass de session et détection CMake via vswhere/PATH, voir guide. Ne demande pas de refaire le nouveau corpus s'il est déjà fourni; exploite-le d'abord. Priorité propriétaire : M1 couverture raster >=95% sur 600 images de scène, M2 chaîne primaire, M3 contrat temporel même image, M4 NGX direct preset M, M5 sortie/repli, M6 campagne principale groupée A validation seule -> B jitter seul -> C DLAA. Ne lance rien avant M1–M5 hors ligne et CI verte, sauf diagnostic permissif privé explicitement autorisé (build et lancement opt-in, jamais preuve A61/A62/A63/release; garde-fous matériels et repli inchangés). Dernière décision propriétaire : prototype-live séparé, premier affichage expérimental avant les 14 sessions; essais visuels privés courts autorisés après régressions ciblées, main strict inchangé; voir AGENTS.md. Liste les refus restants, nomme le nœud du registre et le jalon pour chaque tâche. Pas de micro-preuves hors chemin critique. DLC, DLSS SR, Reflex/HDR/MSAA et autres fonctions après DLAA. Conserve les gates plus strictes existantes jusqu'à réconciliation explicite.",
   "last_work": {
     "scope": "Pass 109 — exact live FP16 producer and native composition state: Owner report 44d55bb41282ab26eca9707c36f569e1d27258f1, 713832 bytes SHA256 044bf3befb76a44387a475cea9f6117ccdf660a36e942bf5c839ba78b9bf590f; main_campaign permissive, exit0, no matching Windows crash, no invalid logs, all three DLLs removed, no visual observation. Latest sample52 Present2700 main_draw1635 hooked_draw_immediate4942629 jitter_ok9/rejected648 depth_route/motion_captured/copy_joined1 each compose_attempt1 compose_ok0 present_join0 diagnostic_compose/present0 query_loss0 raster_abort1 retries0. Interval5 query wait ordinal778901 epoch2628 types2 count1 age1; late refresh required ordinal778923 mask3, refreshed S_OK. Host exact retained scene row interval5 ordinal779133 vertices3 instances1 depth0 full0 PS d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c, structural rejection then provider E_INVALIDARG, before NGX evaluate. Census VS f70075b127d7976d4f79d18075f53c316064699e7fe072e9ce29aff8b04a0a69 plus same PS 1685 structural observations (1682 pipeline-blocked pair observations), no DSV, sole typed FP16 RTV0 at 3840x2160, sample mask all, full channel mask. Serialized slot1 is RTV0, slot0 DSV, not MRT1. Aggregate cannot prove exact viewport/scissor/blend state at refused ordinal; specific failing subpredicate remains unknown. Prototype 2c3f25baa129f3334e582f4c62afab47ee582a42 permits native composition state only for compiled explicit prototype diagnostic and exact observed VS/PS with reflected live o0: ordinary native blend with full channel mask/no alpha-to-coverage/no logic op, valid viewport depth range without DSV, containing scissor. Full extent, direct triangle topology, no DSV/UAV/predication/SO, same resource and same interval ledger and post-read unchanged. This is an explicit native-color hypothesis, not independent overwrite or radiometric proof. Strict and other shader paths unchanged. WARP fixtures test positive blend/range/containing scissor, negative partial mask/extent/scissor; source assertions and bounded existing trace category. No private SDK/game execution on new revision. CI825 tested prototype and CI826 main 6f7c9bcd6fc7a212b0ca9ea22401164f89ce4056 verified 5/5 each; CI827 run 48484798557 in_progress, not verified. Prototype M3/M5: verify all five jobs for 2c3f25baa129f3334e582f4c62afab47ee582a42; only after green, fresh licensed private build with five targeted checks and exact receipt, short reversible offline base AA Off trial. Inspect exact producer state marker and structural admission, evaluate, exact joined Present and visual result. If refused, use state category at matching ordinal; do not infer from aggregate or bypass identity/query guards. Do not repeat tested 44d55bb or promote strict/DLC/SR.",
-    "validation": "Actual archived producer joined to compose t0; fullscreen-state refusal before NGX evaluation/publication. CI825/826 verified 5/5; new prototype CI unverified.",
+    "validation": "Actual archived producer joined to compose t0; fullscreen-state refusal before NGX evaluation/publication. CI825/826 verified 5/5; new prototype CI unverified. CI827 subsequently verified 5/5; CI828 5/5 verified.",
     "actual_game_activation": "Not demonstrated; private permissive route implemented as candidate, no strict availability change.",
     "next_blockers": [
-      "Prototype M3/M5: verify all five jobs for 2c3f25baa129f3334e582f4c62afab47ee582a42; only after green, fresh licensed private build with five targeted checks and exact receipt, short reversible offline base AA Off trial. Inspect exact producer state marker and structural admission, evaluate, exact joined Present and visual result. If refused, use state category at matching ordinal; do not infer from aggregate or bypass identity/query guards. Do not repeat tested 44d55bb or promote strict/DLC/SR.",
+      "CI827 green: fresh licensed private build at 2c3f25baa129f3334e582f4c62afab47ee582a42, five targeted fixtures and exact receipt, then short reversible offline base AA Off trial. Inspect producer state, evaluation and exact Present; no DLC/SR or strict promotion.",
       "M2 primary_chain; M3 temporal_contract; M4 direct NGX preset M; M5 postfx_route/fallback; M6 grouped base campaign only after gates."
     ],
     "evidence": "Owner report SHA256 044bf3befb76a44387a475cea9f6117ccdf660a36e942bf5c839ba78b9bf590f; exact scene row and raster census, serializer review; prototype 2c3f25baa129f3334e582f4c62afab47ee582a42",
@@ -611,9 +611,9 @@
     "legacy_snapshot_commit": "0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8",
     "legacy_register_checkpoint": "90511205cc711b5e4172d2e579e8f880006527ab",
     "runtime_code_checkpoint": "7af78e7651fd78b748e59e925db8c6f1ef980e66",
-    "latest_verified_ci": 826,
+    "latest_verified_ci": 828,
     "owner_corpus_received": true,
-    "next_action": "Prototype M3/M5: verify all five jobs for 2c3f25baa129f3334e582f4c62afab47ee582a42; only after green, fresh licensed private build with five targeted checks and exact receipt, short reversible offline base AA Off trial. Inspect exact producer state marker and structural admission, evaluate, exact joined Present and visual result. If refused, use state category at matching ordinal; do not infer from aggregate or bypass identity/query guards. Do not repeat tested 44d55bb or promote strict/DLC/SR.",
+    "next_action": "CI827 green: fresh licensed private build at 2c3f25baa129f3334e582f4c62afab47ee582a42, five targeted fixtures and exact receipt, then short reversible offline base AA Off trial. Inspect producer state, evaluation and exact Present; no DLC/SR or strict promotion.",
     "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence.",
     "status_audit": "docs/repository-status-audit-2026-12-09.md",
     "owner_corpus_generated": true,
@@ -695,7 +695,7 @@
       "game_verified": false,
       "strict_qualification_allowed": false,
       "ci_run": 48484798557,
-      "ci_jobs": "pending verification",
+      "ci_jobs": "5/5",
       "private_build_owner_reported": false,
       "private_targeted_fixtures_owner_reported": 0,
       "private_receipt_owner_reported": false,
@@ -805,7 +805,7 @@
         "private_targeted_fixtures_required": 5
       },
       "native_windows_tests": "57/57",
-      "ci_verified": false,
+      "ci_verified": true,
       "private_trial_ready": false,
       "late_depth_refresh": {
         "mode": "private prototype camera-only",
@@ -830,6 +830,12 @@
         "exact_failed_raster_predicate_known": false,
         "native_composition_hypothesis": true
       }
+    },
+    "external_source_review_2026_12_10": {
+      "universal_modder_revision": "a34eae75732d7fd5e7810abde188063e72829525",
+      "gibbed_revision": "a43405cab3ea206ed0e9fcc6222fc2e36d545eea",
+      "scope": "FEU/SWF menu and archive reference only; no DLAA evidence",
+      "findings": "Owner-supplied Universal Modder FC6 FEU/SWF note and companion format note reviewed at a34eae75732d7fd5e7810abde188063e72829525 (MIT root; community workflow not independently reproduced). Existing Gibbed.Dunia pinned revision a43405c unchanged; rechecked EntrySerializerV09 and EntryDecompression. FC6 BigFile v11 uses different bit packing from FC4 v9; never port its offsets or D3D12 shader layout to FC4. Existing FC4 evidence is stronger: 20 original records/11 keys decoded and UEF8 structure verified; shared CSidePanel action structure and original widget library audited, original class preview assembly verified, synthetic AVM1 execution only. Native registration/receiver ABI and game execution remain unverified. FEU header normalization and merge-not-replace policy already implemented as constrained previews; no source imports, archive modification, new scan or change to rendering. Keep these references for native menu/installer after first DLAA publication. CI827 on 2c3f25baa129f3334e582f4c62afab47ee582a42 verified all five jobs successful; CI828 5/5 verified. Fresh licensed private build and five targeted fixtures still required before offline base trial; no SDK/game validation claimed."
     }
   }
 }

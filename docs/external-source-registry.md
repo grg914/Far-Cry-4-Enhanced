@@ -20,6 +20,8 @@ game assets, blind source imports or automatic runtime changes.
 | [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS) | [9981c63](https://github.com/NVIDIA/DLSS/tree/9981c6350dc58c0ce21f024fd65e31e851c31689) | Exact local authorized SDK only; private build pins headers/library/DLL. Native DLAA preset M requested, actual model unverified. |
 | [NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline) | [625db07](https://github.com/NVIDIA-RTX/Streamline/tree/625db07d4bca5abc67d781c42af7e7fb0761f1b6) | Existing pinned public headers and programming guide; alternative backend only, no simultaneous NGX/SL. |
 
+| [Universal Modder — FC6 Dunia/SWF/FEU](https://github.com/rehan-remade/universal-modder/blob/a34eae75732d7fd5e7810abde188063e72829525/knowledge/games/far-cry-6/dunia-engine-modding-and-swf-format.md) | [a34eae7](https://github.com/rehan-remade/universal-modder/tree/a34eae75732d7fd5e7810abde188063e72829525); [companion format note](https://github.com/rehan-remade/universal-modder/blob/a34eae75732d7fd5e7810abde188063e72829525/knowledge/techniques/dunia-swf-file-format.md) | MIT root; secondary community notes, FEU/AVM1 and merge strategy; not proof of FC4 receiver or rendering. FC6 v11 packing differs from FC4 v9. No code or assets imported. |
+
 Other organization leads (not source-audited): FC_Plugins, blender-io-dunia,
 Gibbed.IO, Gibbed.ProjectData, FarCry3/5/6/Primal/NewDawn-File-Lists,
 WD_Cam_Tools and XeGTAO. Later priorities only; no new dependency.
@@ -47,3 +49,7 @@ which shader was selected by the actual renderer. Existing corpus metrics
 remain unchanged until original FAT/DAT is scanned.
 
 Pass88 follow-up: cap Windows v9 child block count at 4096 before allocating ranges (owner archive has 55), enforce actual FAT read ceiling of 64 MiB even if file grows after stat. Add synthetic exact-size excessive empty-block negative. Original bytes still unavailable; limits are defensive policy, not engine format limits. CI791 pending at inspection; new CI pending.
+
+## Owner reference review — 2026-12-10
+
+Owner-supplied Universal Modder FC6 FEU/SWF note and companion format note reviewed at a34eae75732d7fd5e7810abde188063e72829525 (MIT root; community workflow not independently reproduced). Existing Gibbed.Dunia pinned revision a43405c unchanged; rechecked EntrySerializerV09 and EntryDecompression. FC6 BigFile v11 uses different bit packing from FC4 v9; never port its offsets or D3D12 shader layout to FC4. Existing FC4 evidence is stronger: 20 original records/11 keys decoded and UEF8 structure verified; shared CSidePanel action structure and original widget library audited, original class preview assembly verified, synthetic AVM1 execution only. Native registration/receiver ABI and game execution remain unverified. FEU header normalization and merge-not-replace policy already implemented as constrained previews; no source imports, archive modification, new scan or change to rendering. Keep these references for native menu/installer after first DLAA publication. CI827 on 2c3f25baa129f3334e582f4c62afab47ee582a42 verified all five jobs successful; CI828 5/5 verified. Fresh licensed private build and five targeted fixtures still required before offline base trial; no SDK/game validation claimed.
