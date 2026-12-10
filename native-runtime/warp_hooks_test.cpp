@@ -12,6 +12,7 @@
 #include <memory>
 #include <thread>
 #include <atomic>
+#include <vector>
 #include <wrl/client.h>
 using Microsoft::WRL::ComPtr;
 static unsigned observations;
@@ -1064,12 +1065,19 @@ int main(){
         using Bridge=fc4native::PrototypeDxgiTail;
         D3D11_TEXTURE3D_DESC lutDesc{};lutDesc.Width=lutDesc.Height=lutDesc.Depth=32;
         lutDesc.MipLevels=1;lutDesc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;lutDesc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        // Synthetic constant RGB LUT with exactly representable FP16 values.
+        // No original Windows shader or LUT contents are used.
+        std::vector<unsigned short> lutData(32*32*32*4);
+        for(size_t i=0;i<lutData.size();i+=4){
+            lutData[i]=0x3800;lutData[i+1]=0x3400;lutData[i+2]=0x3c00;lutData[i+3]=0x3c00;
+        }
+        D3D11_SUBRESOURCE_DATA lutInit{lutData.data(),32*8,32*32*8};
         ComPtr<ID3D11Texture3D> lut;ComPtr<ID3D11ShaderResourceView> lutSrv;
         D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
         sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;sd.MaxLOD=D3D11_FLOAT32_MAX;
         sd.ComparisonFunc=D3D11_COMPARISON_NEVER;
         ComPtr<ID3D11SamplerState> linear;
-        if(FAILED(device->CreateTexture3D(&lutDesc,nullptr,lut.GetAddressOf()))||
+        if(FAILED(device->CreateTexture3D(&lutDesc,&lutInit,lut.GetAddressOf()))||
            FAILED(device->CreateShaderResourceView(lut.Get(),nullptr,lutSrv.GetAddressOf()))||
            FAILED(device->CreateSamplerState(&sd,linear.GetAddressOf())))return 1701;
         ctx->ClearState();ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
@@ -1084,6 +1092,67 @@ int main(){
         if(classifyDxgi()!=Bridge::joined||classifyDxgi(3)!=Bridge::rejected||
            classifyDxgi(4,1)!=Bridge::rejected||classifyDxgi(4,0,DXGI_USAGE_RENDER_TARGET_OUTPUT)!=Bridge::rejected||
            fc4native::prototypePresentDxgiTail(ctx.Get(),bridgeSource.Get(),1,sourceDesc.Width,sourceDesc.Height,4,0,tailVS,tailPS)!=Bridge::rejected)return 1702;
+        // End-to-end WARP surrogate: actual GPU pipeline draw, readback and
+        // 600 consecutive confirmed logical joins. This is not DXGI/NGX
+        // runtime proof: the synthetic shaders and usage flag are explicit.
+        constexpr char bridgeVertex[]="float4 main(uint i:SV_VertexID):SV_Position{return float4((i&1)?1:-1,(i&2)?-1:1,0,1);}";
+        constexpr char bridgePixel[]="Texture2D<float4> src:register(t0);Texture3D<float4> lut:register(t1);SamplerState smp:register(s1);float4 main(float4 p:SV_Position):SV_Target{float4 c=src.Load(int3(int2(p.xy),0));return float4(lut.SampleLevel(smp,c.rgb,0).rgb,c.a);}";
+        ComPtr<ID3DBlob> bridgeVCode,bridgePCode;
+        ComPtr<ID3D11VertexShader> bridgeVS;ComPtr<ID3D11PixelShader> bridgePS;
+        ComPtr<ID3D11RenderTargetView> sourceView;
+        if(FAILED(D3DCompile(bridgeVertex,sizeof(bridgeVertex)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,bridgeVCode.GetAddressOf(),nullptr))||
+           FAILED(D3DCompile(bridgePixel,sizeof(bridgePixel)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,bridgePCode.GetAddressOf(),nullptr))||
+           FAILED(device->CreateVertexShader(bridgeVCode->GetBufferPointer(),bridgeVCode->GetBufferSize(),nullptr,bridgeVS.GetAddressOf()))||
+           FAILED(device->CreatePixelShader(bridgePCode->GetBufferPointer(),bridgePCode->GetBufferSize(),nullptr,bridgePS.GetAddressOf()))||
+           FAILED(device->CreateRenderTargetView(bridgeSource.Get(),nullptr,sourceView.GetAddressOf())))return 1708;
+        auto dstReadDesc=fp16Desc;dstReadDesc.Usage=D3D11_USAGE_STAGING;dstReadDesc.BindFlags=0;dstReadDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        auto srcReadDesc=sourceDesc;srcReadDesc.Usage=D3D11_USAGE_STAGING;srcReadDesc.BindFlags=0;srcReadDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> dstRead,srcRead;
+        if(FAILED(device->CreateTexture2D(&dstReadDesc,nullptr,dstRead.GetAddressOf()))||
+           FAILED(device->CreateTexture2D(&srcReadDesc,nullptr,srcRead.GetAddressOf())))return 1709;
+        ctx->VSSetShader(bridgeVS.Get(),nullptr,0);ctx->PSSetShader(bridgePS.Get(),nullptr,0);
+        fc4native::NativeGeometryWarmup consecutive;consecutive.presentPrototype(true,false,false);
+        unsigned joinedFrames=0;
+        for(unsigned frame=0;frame<600;++frame){
+            // Alternate alpha to prove the conversion consumed this frame's
+            // source, not a previous image. Clear destination to zero first.
+            const float alpha=frame&1u?1.f:0.f;
+            const float srcColor[]{.25f,.5f,1.f,alpha},zero[]{0,0,0,0};
+            ID3D11ShaderResourceView* empty[2]{};
+            ctx->PSSetShaderResources(0,2,empty);
+            ctx->ClearRenderTargetView(sourceView.Get(),srcColor);
+            ctx->ClearRenderTargetView(fp16View.Get(),zero);
+            ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+            ctx->PSSetShaderResources(0,2,bridgeInputs);
+            consecutive.noteExperimentalSubmission(true);consecutive.notePrototypeComposeAttempt();
+            if(classifyDxgi()!=Bridge::joined)return 1710;
+            fc4native::PrototypePresentTailWitness witness;
+            witness.observe(fc4native::PrototypePresentTailWitness::nativeDxgi,fc4native::PrototypePresentTailWitness::opDraw);
+            ctx->Draw(4,0);
+            ctx->OMSetRenderTargets(0,nullptr,nullptr);
+            ctx->CopyResource(dstRead.Get(),fp16.Get());
+            D3D11_MAPPED_SUBRESOURCE map{};
+            if(FAILED(ctx->Map(dstRead.Get(),0,D3D11_MAP_READ,0,&map)))return 1711;
+            const unsigned short expected[]{0x3800,0x3400,0x3c00,static_cast<unsigned short>(frame&1u?0x3c00:0)};
+            const auto* first=static_cast<const unsigned short*>(map.pData);
+            const auto* last=reinterpret_cast<const unsigned short*>(static_cast<const unsigned char*>(map.pData)+(dstReadDesc.Height-1)*map.RowPitch)+(dstReadDesc.Width-1)*4;
+            const bool pixelsOk=std::memcmp(first,expected,sizeof(expected))==0&&std::memcmp(last,expected,sizeof(expected))==0;
+            ctx->Unmap(dstRead.Get(),0);if(!pixelsOk)return 1712;
+            // Full source pixels are not rewritten by the downstream pass.
+            if(frame==0||frame==599){
+                ctx->PSSetShaderResources(0,2,empty);ctx->CopyResource(srcRead.Get(),bridgeSource.Get());
+                if(FAILED(ctx->Map(srcRead.Get(),0,D3D11_MAP_READ,0,&map)))return 1713;
+                const auto* bytes=static_cast<const unsigned char*>(map.pData);
+                const bool sourceOk=bytes[0]==255&&bytes[1]==128&&bytes[2]==64&&bytes[3]==(frame&1u?255:0);
+                ctx->Unmap(srcRead.Get(),0);if(!sourceOk)return 1714;
+            }
+            consecutive.presentPrototype(true,witness.safe(),true);
+            if(!consecutive.armed()||consecutive.experimentalFailed())return 1715;
+            ++joinedFrames;
+        }
+        if(joinedFrames!=600)return 1716;
+        std::puts("WARP synthetic DXGI consumer: 600 consecutive pixel-verified draws");
+        ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
         bridgeInputs[0]=impostorSrv.Get();ctx->PSSetShaderResources(0,2,bridgeInputs);
         if(classifyDxgi()!=Bridge::unjoined)return 1703;
         bridgeInputs[0]=nullptr;ctx->PSSetShaderResources(0,2,bridgeInputs);
