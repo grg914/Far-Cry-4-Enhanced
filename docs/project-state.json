@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "as_of": "2026-12-10",
-  "source_commit": "7cb11faa99b343969f5fde546c612830d736a63d",
+  "source_commit": "40d2857fb36b16f3cc156459bd2c1b8547bd6db0",
   "verified_ci": {
-    "number": 800,
-    "run": 48446307797,
+    "number": 801,
+    "run": 48447256487,
     "jobs": "5/5",
-    "commit": "7cb11faa99b343969f5fde546c612830d736a63d"
+    "commit": "40d2857fb36b16f3cc156459bd2c1b8547bd6db0"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
   "closed_campaigns": [
@@ -539,14 +539,14 @@
   },
   "resume_prompt": "Reprends Far Cry 4 Enhanced sur https://github.com/grg914/Far-Cry-4-Enhanced. Lis D'ABORD AGENTS.md, docs/session-handoff.md, les champs actuels de docs/project-state.json et docs/pre-dlaa-progress.md. Vérifie HEAD et les CI exactes. Le journal docs/pre-dlaa-project-audit-2026-12-08.md et les campagnes clôturées du registre contiennent les preuves et découvertes : recherche le sujet avant de proposer une modification ou un test. ETAT_AVANCEMENT.txt et la roadmap conservent l'historique, pas une priorité concurrente. Ne répète aucun travail ni capture déjà effectué sans régression, changement de contrat ou nouvelle preuve discriminante; explique la différence. Reprends le prochain blocage concret, pas une ancienne recommandation. Respecte docs/owner-acceptance-criteria.md, docs/offline-first-validation.md, docs/private-ngx-validation-gates.md et les décisions récentes du propriétaire. DLAA natif stable campagne principale puis DLC, DLSS 4.5 Quality ensuite; autres options selon leurs dépendances. Aucun asset propriétaire/SDK privé, secret, force-push ou activation non prouvée. À chaque avancée et avant de terminer une conversation, mets à jour le point de reprise, le registre canonique, l'état A53–A64 et l'historique des découvertes/échecs avec commit, preuves, CI réellement vérifiée, limites, prochain blocage et actions utilisateur déjà faites. Si aucune avancée, ne crée pas de faux progrès. Les commandes Windows doivent toujours inclure bypass de session et détection CMake via vswhere/PATH, voir guide. Ne demande pas de refaire le nouveau corpus s'il est déjà fourni; exploite-le d'abord. Priorité propriétaire : M1 couverture raster >=95% sur 600 images de scène, M2 chaîne primaire, M3 contrat temporel même image, M4 NGX direct preset M, M5 sortie/repli, M6 campagne principale groupée A validation seule -> B jitter seul -> C DLAA. Ne lance rien avant M1–M5 hors ligne et CI verte, sauf diagnostic permissif privé explicitement autorisé (build et lancement opt-in, jamais preuve A61/A62/A63/release; garde-fous matériels et repli inchangés). Dernière décision propriétaire : prototype-live séparé, premier affichage expérimental avant les 14 sessions; essais visuels privés courts autorisés après régressions ciblées, main strict inchangé; voir AGENTS.md. Liste les refus restants, nomme le nœud du registre et le jalon pour chaque tâche. Pas de micro-preuves hors chemin critique. DLC, DLSS SR, Reflex/HDR/MSAA et autres fonctions après DLAA. Conserve les gates plus strictes existantes jusqu'à réconciliation explicite.",
   "last_work": {
-    "scope": "Pass 95 — actual prototype fast-arm blocked by final Present witness. Main CI800 run 48446307797 verified 5/5 (all jobs); exact prototype CI798 run 48444783080 verified 5/5. Owner actual base permissive report 901207 bytes SHA256 62fe59d535f81309880e65ecf3561a3493d2a142db4361e01af882941fc16ec2 on c9aa423ef6b7eff36df03558c196fd717a33bc7a. Clean process exit 0, all three DLLs removed, Windows no_matching_event; raw report not committed. NGX init/create succeeds, M=13 parameter readback, 3840x2160 render/output, flags75; no evaluation request or publication. Chronological sample142 Present8100, depth_selected6858, main_draw5859731, preflight_ok149462, diagnostic_seal4013, seal_rejected2846; jitter, compose and diagnostic Present all zero. Actual diagnostic_warmup first sealed Present refusal bits0 and6 mask65; no fast-arm marker, exact native join or streak. Code prototypeNativeRouteReady=(mask&~1u)==0, so bit6 is the remaining failure for the recorded mask, not proof every frame has only bit6. Bit6 combines scoped observed selected immediate-context mutation during origPresent and query clearSince(beginEpoch), which also fails on balanced Begin/End despite endpoint clear; query_loss=0 and query_blocked_samples=0 do not exclude balanced queries or reentrant mutation. Nested Present already short-circuits outer witness; no evidence of nested corruption. Do not bypass final witness or claim specific call caused it. Main counters freeze after depth pair6859/compose_seen6860 despite increasing Present and immediate draws; stall_present6921 depth0 publication0 conflict0 resize0 fault0. Legacy thread/chain mismatch counters are not selected owner/chain conflicts (both zero). No proof focus loss caused stall. Refusal snapshot 292 pairs, total5538451 overflow0: stage0 5327090, stage3 166960, stage4 44401; top 131e8014/89dc9828 910805 E_INVALIDARG frame_camera_current_vp, af187470/008bf4a2 317528 S_FALSE materialReason6, e843e836/d7668b14 255198 S_FALSE screenProof. Camera capture again gives horizontal FOV65 versus112.5 (ratio .42567676), same view/viewport/origin groups, not jitter. CPU preflight patch 7 words only, not GPU submission. Observer pairs overflow17681057/18218267; structural overflow1167067, not full coverage. No visual observations provided. No runtime change, no local Windows run or new owner request; strict A61/A62/A63 remain blocked.",
-    "validation": "Main CI800 and prototype CI798 independently verified 5/5; actual report parsed locally, no game DLAA publication.",
+    "scope": "Pass 96 — separate prototype initial arm from prior native Present continuity. Main CI801 run 48447256487 all five jobs verified success. Prototype-only commit 88cfd59ed80d8d198d504ecb4a27cfa10cd1a026 from exact owner-tested c9aa423: actual mask65 excludes the initial arm because final across-Present witness combines observed mutations and query epoch. Distinguish authorization for a NEW unmodified-to-shifted interval from retention of the prior image. Prototype initial arm permits bits0 and6 only, requires clear query endpoints, stable selected chain and all other existing predicates (next geometry/publication, depth identity, eligible S_OK, no conflict/resize). Expire camera/motion uploads again after observed native Present work before the fresh interval; no private temporal operation inside original Present. Exact shifted seal, composition, history and full mask==0 unchanged, no retry after failed issued raster. New bounded endpoint-arm marker separates selected-context mutation vs query epoch change; parser validates mask64/65, order, owner and uniqueness, never qualification. Exhaustive 2048 masks x 2 endpoint x 2 stable identity cases plus actual mask65 and permanent shifted-failure tests added, existing tests updated. CI802 run 48447907831 at inspection 2/5 completed success (gate, full-adapter ubuntu), remaining three in progress. No local complete C++ execution (container cannot fetch GitHub), private SDK build or game validation of new commit; precise cause of bit6 not established, repeated final witness failure can still abort after first shifted frame. This is explicit experimental initial-arm policy, not proof of safe prior publication or stable DLAA. Main runtime unchanged.",
+    "validation": "Main CI801 5/5 independently inspected. Prototype CI802 2/5 at inspection, pending. Private SDK and game untested on new commit.",
     "actual_game_activation": "Not demonstrated; private permissive route implemented as candidate, no strict availability change.",
     "next_blockers": [
-      "Prototype M2/M3: resolve bit 6 of actual diagnostic Present mask 65 from c9aa423 owner report; distinguish scoped selected-context mutation from query Begin epoch/endpoint and inspect native Present ordering. Preserve shifted-frame fail-stop, exact resource/owner/resize guards and main strict gates; no unchanged retest, no corpus, no DLC/SR. First NGX evaluate/compose/Present still unproved.",
+      "Prototype M2/M3/M4: verify CI802 all five jobs on exact 88cfd59ed80d8d198d504ecb4a27cfa10cd1a026; after green, fresh private opt-in build with four targeted fixtures and receipt, short reversible offline base-only AA Off functional trial. Check endpoint arm, actual jitter, evaluation, compose, full Present witness and fail-stop; no repeat of c9aa423, no corpus, no strict promotion, no DLC/SR. The precise source of bit6 and sustained shifted-frame publication remain unresolved.",
       "M2 primary_chain; M3 temporal_contract; M4 direct NGX preset M; M5 postfx_route/fallback; M6 grouped base campaign only after gates."
     ],
-    "evidence": "Owner trial-report normalized in Pass 95, raw report private; prior evidence preserved in Git.",
+    "evidence": "Owner c9aa423 trial normalized in Pass95; code and regression evidence in Pass96 on prototype-live; no new game data.",
     "discriminating_evidence": {
       "primary_chain": "CI283 both actual selected-chain Present links, TXAA chain3 and AA-off chain1; pre-use ownership still unproved. Special/failed owner Present now expires provisional routes in publication mode; no selection or lifetime proof. CI306 three actual selected-chain publication links to chain3; descriptor windowed at creation, fullscreen at publication; no pre-use/lifetime proof. CI334 grouped AA-off report absent: factory hook rejected, 25 device-only startup rows, cleanup complete; fixed definite missing Map/Unmap hook count, not yet real-game verified. CI335 actual factory hook success and 3 publication_present records chain3; live FC64 unwind ranges: factory [0x193348,0x193648), ordinary Present [0x196ab0,0x196fbd), TEST [0x185fa3,0x186008). Main report absent so no cross-file resource proof, no pre-use ownership. CI335-short two processes each 3/3 selected chain3 publication links with identical live FC64 range [0x196ab0,0x196fbd), ownership before use remains unverified.",
       "native_menu": "Saved provider/widget evidence supports local storage and focus callback shape, not actual engine receiver/registration. No further identical scan justified.",
@@ -611,9 +611,9 @@
     "legacy_snapshot_commit": "0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8",
     "legacy_register_checkpoint": "90511205cc711b5e4172d2e579e8f880006527ab",
     "runtime_code_checkpoint": "7af78e7651fd78b748e59e925db8c6f1ef980e66",
-    "latest_verified_ci": 800,
+    "latest_verified_ci": 801,
     "owner_corpus_received": true,
-    "next_action": "Prototype M2/M3: resolve bit 6 of actual diagnostic Present mask 65 from c9aa423 owner report; distinguish scoped selected-context mutation from query Begin epoch/endpoint and inspect native Present ordering. Preserve shifted-frame fail-stop, exact resource/owner/resize guards and main strict gates; no unchanged retest, no corpus, no DLC/SR. First NGX evaluate/compose/Present still unproved.",
+    "next_action": "Prototype M2/M3/M4: verify CI802 all five jobs on exact 88cfd59ed80d8d198d504ecb4a27cfa10cd1a026; after green, fresh private opt-in build with four targeted fixtures and receipt, short reversible offline base-only AA Off functional trial. Check endpoint arm, actual jitter, evaluation, compose, full Present witness and fail-stop; no repeat of c9aa423, no corpus, no strict promotion, no DLC/SR. The precise source of bit6 and sustained shifted-frame publication remain unresolved.",
     "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence.",
     "status_audit": "docs/repository-status-audit-2026-12-09.md",
     "owner_corpus_generated": true,
@@ -690,15 +690,15 @@
     },
     "prototype_live": {
       "branch": "prototype-live",
-      "commit": "c9aa423ef6b7eff36df03558c196fd717a33bc7a",
+      "commit": "88cfd59ed80d8d198d504ecb4a27cfa10cd1a026",
       "base_commit": "7c5bd115fa8fa1a626f6e910063192bc3abc256d",
       "game_verified": false,
       "strict_qualification_allowed": false,
-      "ci_run": 48444783080,
-      "ci_jobs": "5/5",
-      "private_build_owner_reported": true,
-      "private_targeted_fixtures_owner_reported": 4,
-      "private_receipt_owner_reported": true,
+      "ci_run": 48447907831,
+      "ci_jobs": "2/5 at inspection; pending",
+      "private_build_owner_reported": false,
+      "private_targeted_fixtures_owner_reported": 0,
+      "private_receipt_owner_reported": false,
       "private_receipt_independently_verified": false,
       "owner_trial": {
         "report_sha256": "62fe59d535f81309880e65ecf3561a3493d2a142db4361e01af882941fc16ec2",
@@ -716,7 +716,8 @@
         "cleanup_complete": true,
         "process_exit_code": 0,
         "game_verified": false
-      }
+      },
+      "previous_tested_commit": "c9aa423ef6b7eff36df03558c196fd717a33bc7a"
     }
   }
 }
