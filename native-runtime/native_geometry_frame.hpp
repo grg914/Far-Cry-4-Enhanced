@@ -315,33 +315,58 @@ inline unsigned prototypePresentDrawRefusals(ID3D11DeviceContext* c) noexcept {
 // Pass116: the observed native Present tail writes a separate FP16 allocation.
 // This is not non-image work. Only the completed prototype blit's scoped
 // witness may admit it; no claim about semantic role or target contents.
+// Descriptor checks concern the bound mip-0 subresource, not whether
+// the allocation contains additional mips. No draw implicitly generates
+// mipmaps; shared, tiled and other unknown resource flags remain refused.
+inline bool prototypePresentOffscreenAllocation(const D3D11_TEXTURE2D_DESC& d,UINT width,UINT height) noexcept {
+    return d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&d.Width==width&&d.Height==height&&
+        d.MipLevels>=1&&d.ArraySize==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality&&
+        d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags&&
+        !(d.MiscFlags&~UINT(D3D11_RESOURCE_MISC_GENERATE_MIPS))&&
+        (!(d.MiscFlags&D3D11_RESOURCE_MISC_GENERATE_MIPS)||(d.BindFlags&D3D11_BIND_SHADER_RESOURCE))&&
+        (d.BindFlags&D3D11_BIND_RENDER_TARGET);
+}
+// Scalar-only witness for the first refusal. No addresses or retained COM.
+struct PrototypePresentOffscreenDetails {
+    unsigned reason=9; // caller guard not satisfied
+    D3D11_TEXTURE2D_DESC texture{};
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    DXGI_USAGE dxgiUsage{};
+    HRESULT usageResult=E_PENDING;
+};
 inline bool prototypePresentOffscreenTail(ID3D11DeviceContext* c,unsigned refusals,
-    UINT width,UINT height,std::string_view vs,std::string_view ps) noexcept {
+    UINT width,UINT height,std::string_view vs,std::string_view ps,
+    PrototypePresentOffscreenDetails* details=nullptr) noexcept {
     using Microsoft::WRL::ComPtr;
+    auto fail=[&](unsigned reason) noexcept {if(details)details->reason=reason;return false;};
+    if(details)*details={};
     if(!c||refusals!=1u||!width||!height||
        vs!="9b308968c6040bf34c446d1462010b8d76c8af39305b762519aa26e314cc7ee0"||
-       ps!="11fbd79683230e08de1d91c5fde7f0b85a403179b6f4dd071fc4575f759c5b86")return false;
+       ps!="11fbd79683230e08de1d91c5fde7f0b85a403179b6f4dd071fc4575f759c5b86")return fail(1);
     ID3D11RenderTargetView* raw[8]{};
     ComPtr<ID3D11DepthStencilView> depth;
     c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
     std::array<ComPtr<ID3D11RenderTargetView>,8> targets;
     for(UINT i=0;i<8;++i)targets[i].Attach(raw[i]);
-    if(depth||!targets[0])return false;
-    for(UINT i=1;i<8;++i)if(targets[i])return false;
+    if(depth||!targets[0])return fail(2);
+    for(UINT i=1;i<8;++i)if(targets[i])return fail(3);
     D3D11_RENDER_TARGET_VIEW_DESC vd{};targets[0]->GetDesc(&vd);
+    if(details)details->view=vd;
     if(vd.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
-       vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return false;
+       vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return fail(4);
     ComPtr<ID3D11Resource> resource;targets[0]->GetResource(resource.GetAddressOf());
     ComPtr<ID3D11Texture2D> texture;ComPtr<IDXGIResource> dxgi;
-    if(!resource||FAILED(resource.As(&texture))||!texture||
-       FAILED(resource.As(&dxgi))||!dxgi)return false;
+    if(!resource||FAILED(resource.As(&texture))||!texture)return fail(5);
     D3D11_TEXTURE2D_DESC d{};texture->GetDesc(&d);
+    if(details)details->texture=d;
+    if(FAILED(resource.As(&dxgi))||!dxgi)return fail(6);
     DXGI_USAGE usage{};
-    if(FAILED(dxgi->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))return false;
-    return d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&d.Width==width&&d.Height==height&&
-        d.MipLevels==1&&d.ArraySize==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality&&
-        d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags&&!d.MiscFlags&&
-        (d.BindFlags&D3D11_BIND_RENDER_TARGET);
+    const HRESULT usageResult=dxgi->GetUsage(&usage);
+    if(details){details->usageResult=usageResult;details->dxgiUsage=usage;}
+    if(FAILED(usageResult)||(usage&DXGI_USAGE_BACK_BUFFER))return fail(7);
+    if(!prototypePresentOffscreenAllocation(d,width,height))return fail(8);
+    if(details)details->reason=0;
+    return true;
 }
 inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,
     std::string_view sha) noexcept {

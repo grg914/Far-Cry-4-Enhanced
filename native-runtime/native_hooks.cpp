@@ -1257,10 +1257,11 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
             ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
             ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto vertex=blitVertices.lookup(vs.Get());const auto pixel=pixelDigest(ps.Get());
+            fc4native::PrototypePresentOffscreenDetails tailDetails;
             const bool nativeOffscreen=vs&&ps&&nativeQueries.clear()&&!nativeQueries.lossMask()&&
                 !contextConflict.load()&&!privateResizeGuard.suspended()&&
                 fc4native::prototypePresentOffscreenTail(c,refused,geometryOutputWidth,geometryOutputHeight,
-                    std::string_view(vertex.sha.data(),64),std::string_view(pixel.data(),64));
+                    std::string_view(vertex.sha.data(),64),std::string_view(pixel.data(),64),&tailDetails);
             if(nativeOffscreen){
                 tailKind=PresentTail::nativeOffscreen;
                 privatePostComposeTrace.event(L".ngx-postcompose.log",7,"diagnostic_present_offscreen_native",S_OK);
@@ -1269,6 +1270,16 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
                 std::snprintf(label,sizeof(label),"diagnostic_present_draw_refused outputs=%u vs=%.64s ps=%.64s",
                     refused,vertex.sha.data(),pixel.data());
                 privatePostComposeTrace.event(L".ngx-postcompose.log",6,label,S_FALSE);
+                // First unsafe direct draw only; report the failed predicate
+                // and the descriptor read by that exact classification.
+                const auto& d=tailDetails.texture;const auto& v=tailDetails.view;
+                char state[200]{};
+                std::snprintf(state,sizeof(state),"diagnostic_present_offscreen_refused reason=%u view=%u,%u,%u tex=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u dxgi=%u hr=%08lx",
+                    tailDetails.reason,UINT(v.Format),UINT(v.ViewDimension),v.Texture2D.MipSlice,
+                    UINT(d.Format),d.Width,d.Height,d.MipLevels,d.ArraySize,d.SampleDesc.Count,d.SampleDesc.Quality,
+                    UINT(d.Usage),d.BindFlags,d.CPUAccessFlags,d.MiscFlags,
+                    UINT(tailDetails.dxgiUsage),static_cast<unsigned long>(tailDetails.usageResult));
+                privatePostComposeTrace.event(L".ngx-postcompose.log",8,state,S_FALSE);
             }
         }
     }

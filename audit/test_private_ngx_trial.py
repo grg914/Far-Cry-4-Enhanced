@@ -1644,8 +1644,13 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('!contextConflict.load()&&!privateResizeGuard.suspended()',observed)
         frame=(Path(__file__).resolve().parents[1]/'native-runtime/native_geometry_frame.hpp').read_text(encoding='utf-8')
         offscreen=frame.split('inline bool prototypePresentOffscreenTail(',1)[1].split('inline bool nonCameraColorPass(',1)[0]
-        for required in ('refusals!=1u','9b308968c6040bf3','11fbd79683230e08','if(depth||!targets[0])','if(targets[i])return false','DXGI_FORMAT_R16G16B16A16_FLOAT','DXGI_USAGE_BACK_BUFFER','!d.MiscFlags','d.Width==width&&d.Height==height'):
+        for required in ('refusals!=1u','9b308968c6040bf3','11fbd79683230e08','if(depth||!targets[0])','if(targets[i])return fail(3)','DXGI_FORMAT_R16G16B16A16_FLOAT','DXGI_USAGE_BACK_BUFFER','vd.Texture2D.MipSlice','prototypePresentOffscreenAllocation(d,width,height)'):
             self.assertIn(required,offscreen)
+        allocation=frame.split('inline bool prototypePresentOffscreenAllocation(',1)[1].split('struct PrototypePresentOffscreenDetails',1)[0]
+        for required in ('d.Width==width&&d.Height==height','d.MipLevels>=1','d.ArraySize==1','!d.CPUAccessFlags','!(d.MiscFlags&~UINT(D3D11_RESOURCE_MISC_GENERATE_MIPS))','D3D11_BIND_SHADER_RESOURCE'):
+            self.assertIn(required,allocation)
+        self.assertIn('diagnostic_present_offscreen_refused reason=',observed)
+        self.assertIn('tailDetails.usageResult',observed)
         self.assertIn('notePresentMutation(c,tailKind,PresentTail::opDraw);',observed)
         self.assertIn('if(mutation){',hooks)
         self.assertIn('if(presentTailWitness&&upload&&!overlayInternal&&c==context.Get()){',hooks)

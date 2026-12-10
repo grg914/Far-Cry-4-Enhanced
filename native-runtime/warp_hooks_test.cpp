@@ -1012,6 +1012,28 @@ int main(){
            tail("unknown",tailPS,fp16Desc.Width,fp16Desc.Height)||
            tail(tailVS,"unknown",fp16Desc.Width,fp16Desc.Height)||
            tail(tailVS,tailPS,fp16Desc.Width+1,fp16Desc.Height))return 1688;
+        // Extra mips are not a different mip-0 output path. Actual WARP
+        // texture with GENERATE_MIPS, plus rejected shared and nonzero view.
+        auto mipDesc=fp16Desc;mipDesc.MipLevels=2;
+        mipDesc.BindFlags|=D3D11_BIND_SHADER_RESOURCE;mipDesc.MiscFlags=D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        ComPtr<ID3D11Texture2D> mipTexture;
+        ComPtr<ID3D11RenderTargetView> mip0,mip1;
+        D3D11_RENDER_TARGET_VIEW_DESC md{};md.Format=mipDesc.Format;md.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
+        if(FAILED(device->CreateTexture2D(&mipDesc,nullptr,mipTexture.GetAddressOf()))||
+           FAILED(device->CreateRenderTargetView(mipTexture.Get(),&md,mip0.GetAddressOf())))return 1691;
+        md.Texture2D.MipSlice=1;
+        if(FAILED(device->CreateRenderTargetView(mipTexture.Get(),&md,mip1.GetAddressOf())))return 1692;
+        auto* mipTarget=mip0.Get();ctx->OMSetRenderTargets(1,&mipTarget,nullptr);
+        fc4native::PrototypePresentOffscreenDetails details;
+        auto classify=[&]() noexcept {return fc4native::prototypePresentOffscreenTail(ctx.Get(),
+            fc4native::prototypePresentDrawRefusals(ctx.Get()),mipDesc.Width,mipDesc.Height,tailVS,tailPS,&details);};
+        if(!classify()||details.reason||details.texture.MipLevels!=2)return 1693;
+        mipTarget=mip1.Get();ctx->OMSetRenderTargets(1,&mipTarget,nullptr);
+        if(classify()||details.reason!=4||details.view.Texture2D.MipSlice!=1)return 1694;
+        auto shared=mipDesc;shared.MiscFlags|=D3D11_RESOURCE_MISC_SHARED;
+        if(fc4native::prototypePresentOffscreenAllocation(shared,mipDesc.Width,mipDesc.Height))return 1695;
+        shared=mipDesc;shared.BindFlags=D3D11_BIND_RENDER_TARGET;
+        if(fc4native::prototypePresentOffscreenAllocation(shared,mipDesc.Width,mipDesc.Height))return 1696;
         ctx->OMSetRenderTargets(1,&fp16Target,stencilView.Get());
         if(tail(tailVS,tailPS,fp16Desc.Width,fp16Desc.Height))return 1689;
         ctx->OMSetRenderTargets(1,&bgraTarget,nullptr);
