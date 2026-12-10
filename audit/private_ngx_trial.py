@@ -528,7 +528,11 @@ def observer_census_status(logs):
 def permissive_refusal_ranking(lines):
     """Retained refusal observations only, not coverage or frame impact."""
     summary=observer_aggregate_status(lines,512,raster=True)
-    result={"status":summary["status"],"top3_selected_pairs":[],"ranking_complete":False,
+    result={"status":summary["status"],"top3_selected_pairs":[],
+            "ranking_complete":summary["status"]=="accounted_snapshot",
+            "ranking_scope":"retained_selected_depth_snapshot",
+            "retained_snapshot_complete":summary["status"]=="accounted_snapshot",
+            "selected_pair_count":0,"selected_refusal_draws":0,
             "full_draw_admission_evaluated":False}
     if summary["status"] not in ("accounted_snapshot","overflow"):
         return result
@@ -542,6 +546,7 @@ def permissive_refusal_ranking(lines):
             key=(row["vs"],row["ps"],int(row["stage"]))
             counts[key]=counts.get(key,0)+int(row["count"])
     result.update(present=summary["present"],overflow=summary["overflow"],
+        selected_pair_count=len(counts),selected_refusal_draws=sum(counts.values()),
         top3_selected_pairs=[{"vs":k[0],"ps":k[1],"stage":k[2],"refused_draws":n}
             for k,n in sorted(counts.items(),key=lambda item:(-item[1],item[0]))[:3]])
     return result
@@ -557,7 +562,11 @@ def permissive_publication_observation(record):
     result={"status":"unavailable","game_verified":False,"deployable":False,
             "activation_allowed":False,"strict_qualification_allowed":False,
             "visual_quality_verified":False,"sampled_joined_images":None,
-            "shifted_interval_aborted":False,"fault_evidence":False}
+            "shifted_interval_aborted":None,"partial_raster_miss_observed":None,
+            "history_discard_observed":None,"fault_evidence":False,
+            "evaluation_failure_evidence":None,"output_handoff_failure_evidence":None}
+    if not isinstance(record,dict):
+        return {**result,"status":"invalid_evidence"}
     if record.get("mode")!="permissive_diagnostic":
         return result
     logs=record.get("logs")
@@ -589,7 +598,12 @@ def permissive_publication_observation(record):
             return {**result,"status":"invalid_evidence"}
         identity=(pid,tid);seen[name]=i
     result["shifted_interval_aborted"]="diagnostic_shifted_interval_aborted" in seen
+    result["partial_raster_miss_observed"]="diagnostic_partial_raster_miss" in seen
     result["history_discard_observed"]="diagnostic_history_discarded" in seen
+    eval_lines=logs.get("trial.ngx-eval.log")
+    if qualification_marker_lines(eval_lines):
+        result["evaluation_failure_evidence"]=any(x.startswith("ngx_evaluate_failed ") for x in eval_lines)
+        result["output_handoff_failure_evidence"]=any(x.startswith("ngx_output_handoff_failed ") for x in eval_lines)
     present=[name for name in ordered if name in seen]
     if present!=list(ordered[:len(present)]) or not present or [seen[name] for name in present]!=sorted(seen[name] for name in present):
         return {**result,"status":"invalid_evidence"}
@@ -599,11 +613,12 @@ def permissive_publication_observation(record):
     rows=strict_progress_rows(logs.get("trial.ngx-progress.log"),keys)
     if rows is not None:
         if any(r["seal_ok"] or r["compose_ok"] or r["present_join"] or
+               r["diagnostic_seal"]>r["present"] or
                r["diagnostic_present"]>min(r["present"],r["jitter_ok"],r["diagnostic_compose"],r["diagnostic_seal"]) or
-               r["diagnostic_compose"]>min(r["diagnostic_seal"],r["jitter_ok"]) for r in rows):
+               r["diagnostic_compose"]>min(r["present"],r["diagnostic_seal"],r["jitter_ok"]) for r in rows):
             return {**result,"status":"invalid_evidence"}
-        if any(after["diagnostic_present"]-before["diagnostic_present"]>after["present"]-before["present"]
-               for before,after in zip(rows,rows[1:])):
+        if any(after[k]-before[k]>after["present"]-before["present"]
+               for before,after in zip(rows,rows[1:]) for k in ("diagnostic_seal","diagnostic_compose","diagnostic_present")):
             return {**result,"status":"invalid_evidence"}
         result["sampled_joined_images"]=rows[-1]["diagnostic_present"]
         if result["sampled_joined_images"] and len(present)!=len(ordered):

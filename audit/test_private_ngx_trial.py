@@ -421,17 +421,37 @@ class PrivateTrialTest(unittest.TestCase):
                     sample.replace("compose_ok=0","compose_ok=1"),sample+" "):
             logs["trial.ngx-progress.log"]=[bad]
             self.assertEqual(observe()["status"],"invalid_evidence")
+        logs["trial.ngx-progress.log"]=[sample.replace("diagnostic_seal=10","diagnostic_seal=61")]
+        self.assertEqual(observe()["status"],"invalid_evidence")
         logs["trial.ngx-progress.log"]=[sample]
+        logs["trial.ngx-permissive.log"]=markers+[marker("diagnostic_partial_raster_miss",1)]
+        result=observe()
+        self.assertTrue(result["partial_raster_miss_observed"])
+        self.assertEqual(result["status"],"publication_observed")
+        logs["trial.ngx-permissive.log"]=markers
+        logs["trial.ngx-eval.log"].append(marker("ngx_evaluate_failed",0x80004005))
+        result=observe()
+        self.assertTrue(result["evaluation_failure_evidence"])
+        self.assertEqual(result["status"],"publication_observed")
+        logs["trial.ngx-eval.log"].pop()
+        logs["trial.ngx-eval.log"].append(marker("ngx_output_handoff_failed",0x80004005))
+        self.assertTrue(observe()["output_handoff_failure_evidence"])
+        logs["trial.ngx-eval.log"].pop()
         logs["trial.ngx-permissive.log"]=markers[:-1]+[marker(labels[-1],tid=3)]
         self.assertEqual(observe()["status"],"invalid_evidence")
         logs["trial.ngx-permissive.log"]=markers[:3]+markers[4:]
         self.assertEqual(observe()["status"],"invalid_evidence")
+        logs["trial.ngx-permissive.log"]=markers
+        logs.pop("trial.ngx-progress.log")
+        self.assertEqual(observe()["status"],"publication_markers_only")
+        record["logs"]["trial.ngx-progress.log"]=[sample]
         logs["trial.ngx-permissive.log"]=markers+[marker("diagnostic_shifted_interval_aborted",1)]
         self.assertTrue(observe()["shifted_interval_aborted"])
         logs["trial.ngx-fault.log"]=[]
         self.assertTrue(observe()["fault_evidence"])
         logs["trial.ngx-eval.log"][1]=marker("ngx_evaluate_succeeded",1,tid=3)
         self.assertEqual(observe()["status"],"sdk_witness_missing_or_invalid")
+        self.assertEqual(permissive_publication_observation(None)["status"],"invalid_evidence")
         slots="".join(f" slot{i}="+",".join(["0"]*12) for i in range(9))
         def refusal(vs,n,selected,variant=0):
             state=",".join(map(str,[selected,variant]+[0]*13))
@@ -443,6 +463,13 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(rank["top3_selected_pairs"][0]["refused_draws"],7)
         self.assertEqual(len(rank["top3_selected_pairs"]),2)
         self.assertFalse(rank["ranking_complete"])
+        complete=permissive_refusal_ranking(["present=60 total=9 overflow=0",refusal("a",4,1),refusal("a",3,1,1),refusal("d",2,0)])
+        self.assertEqual(complete["status"],"accounted_snapshot")
+        self.assertTrue(complete["ranking_complete"])
+        self.assertTrue(complete["retained_snapshot_complete"])
+        self.assertEqual(complete["selected_refusal_draws"],7)
+        self.assertEqual(complete["selected_pair_count"],1)
+        self.assertFalse(complete["full_draw_admission_evaluated"])
         self.assertEqual(permissive_refusal_ranking(rows+[""])["status"],"invalid_or_incomplete")
 
     def test_permissive_diagnostic_disjoint_mode(self):
