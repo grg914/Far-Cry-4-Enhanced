@@ -151,3 +151,10 @@ Point de reprise actuel — 2026-12-10 / Pass 125
 Essai réel 32b6fff6bdff3fec3e67de0f7242a8610ec3380d : 3540 Presents, une évaluation NGX et composition, zéro publication, aucun crash, nettoyage complet. Nouveau refus DXGI reason18 count4/start0/kind3=DrawInstanced : garde appelant direct-only; instances/firstInstance réels et t0 non prouvés. Correctif prototype 56a1c55685975dc2ad7681312274dd8ec454a943 : quad direct ou mono-instance offsets zéro, mêmes guards, 300+300 WARP pixels, six exécutions privées sur cinq binaires. CI849 (48513753639) en cours, CI848 5/5 dernière vérifiée. STOP jeu jusqu'à CI complète et nouveau reçu privé. Cible ≥600 vrais Presents consécutifs et visuel. Aucun scan/bypass, main strict CI838 inchangée, DLC/SR interdits.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass126 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 126
+CI849 5/5 vérifiée sur 56a1c55685975dc2ad7681312274dd8ec454a943 (48513753639), Windows 58/58 en 4.02s, 300+300 conversions WARP direct/mono-instance validées. Essai précédent 32b6fff : 3540 Presents, une évaluation/composition, zéro publication, DXGI reason18 kind3. Instances/firstInstance réels et t0 encore inconnus. STOP jeu jusqu'à nouvelle compilation privée (cinq binaires/six exécutions) et reçu revu. Cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, visuel et nettoyage. Aucun changement runtime, scan/bypass, main strict CI838 inchangée, DLC/SR interdits.
+
+No new repository-wide audit or acceptance promotion.
