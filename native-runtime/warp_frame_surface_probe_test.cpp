@@ -1236,6 +1236,23 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
            select.selectedInterval(b.Get(),!delayedResize.suspended()))return 1517;
         select.endSelectedObservation();
         if(select.inspecting()||select.selectedInterval(b.Get(),true)||select.selected()!=b.Get())return 1518;
+        // Real resource witness gaps may be tolerated only at an otherwise
+        // safe selected boundary; no stale camera counts as a fresh sample.
+        if(!select.beginSelectedObservation())return 1519;
+        fc4native::DeferredNativeActivation sparseDeferred;
+        for(unsigned i=0;i<300;++i){
+            const bool expected=(i%20)!=19;
+            if(!freshPair(expected))return 1520;
+            const bool witness=select.selectedInterval(b.Get(),true);
+            if(witness!=expected)return 1521;
+            if(witness?sparseDeferred.sample(i*100,true,0,false):
+                sparseDeferred.missSafeWitness(i*100,0,false))return 1522;
+        }
+        for(unsigned i=300;i<=307;++i){
+            if(!freshPair(true)||!select.selectedInterval(b.Get(),true)||
+                sparseDeferred.sample(i*100,true,0,false)!=(i==307))return 1523;
+        }
+        select.endSelectedObservation();
         std::puts("WARP deferred activation: frozen chain, fresh witness, reset and resize fixtures passed");
         fc4native::NativePublicationResizeGuard resize;
         if(resize.suspended()||resize.suspend(b.Get())||resize.arm(nullptr)||

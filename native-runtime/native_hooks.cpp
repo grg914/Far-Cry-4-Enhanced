@@ -3568,7 +3568,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 if(foreign)privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",26,"native_deferred_activation_foreign",S_FALSE);
                 if(witness&&!busy&&delta<=fc4native::DeferredNativeActivation::maxShaderCreatesPerInterval)
                     privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",27,"native_deferred_activation_sample");
-                const bool ready=deferredActivation.sample(GetTickCount64(),witness,delta,busy);
+                const auto now=GetTickCount64();
+                const bool ready=safe&&!witness?
+                    deferredActivation.missSafeWitness(now,delta,busy):
+                    deferredActivation.sample(now,witness,delta,busy);
                 if(privateResizeGuard.suspended()||nativeQueries.lossMask()||contextConflict.load()){
                     privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",29,"native_deferred_activation_terminal",E_FAIL);
                     deferredPending=false;deferredShaderWatch.store(false);latePublication.endSelectedObservation();
