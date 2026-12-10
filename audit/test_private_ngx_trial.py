@@ -1251,7 +1251,7 @@ class PrivateTrialTest(unittest.TestCase):
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         session = (root/'src/native_dlaa_session.cpp').read_text(encoding='utf-8')
         self.assertIn('geometry->viewportTrial==TRUE||geometry->unjitteredEvaluationOnly==TRUE,', hooks)
-        self.assertIn('geometry->privateSrComposition==TRUE,geometry->unjitteredEvaluationOnly==TRUE);', hooks)
+        self.assertIn('geometry->privateSrComposition==TRUE,geometry->unjitteredEvaluationOnly==TRUE,diagnostic&&fc4native::privatePrototypeLiveBuilt());', hooks)
         self.assertIn('if(b->viewportTrial||b->unjitteredEvaluationOnly){', session)
         self.assertIn('nativeDlaaIsolatedResult(publicationReady,b->unjitteredEvaluationOnly)', session)
         self.assertIn('if(b->unjitteredEvaluationOnly&&!b->isolatedBudget.canCaptureIsolatedSr())return S_FALSE;', session)
@@ -1317,6 +1317,20 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('!geometryReady||geometryFault||geometryWarmup.experimentalFailed()',hooks)
         self.assertIn('geometryWarmup.presentExperimental(exactGeometryPublication,privateTrialEvaluated,',hooks)
         self.assertIn('!failed&&geometryWarmup.experimentalFailed()',hooks)
+
+    def test_prototype_late_depth_requires_fresh_private_copy(self):
+        root=Path(__file__).resolve().parents[1]
+        hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        probe=(root/'native-runtime/frame_surface_probe.cpp').read_text(encoding='utf-8')
+        session=(root/'src/native_dlaa_session.cpp').read_text(encoding='utf-8')
+        executor=(root/'src/d3d11_frame.cpp').read_text(encoding='utf-8')
+        draw=hooks.split('const bool composeAttempt=trialCompose&&priorStage==3;',1)[1].split('const bool submitted=liveDlaaRoute.liveDraw(',1)[0]
+        self.assertIn('temporal.valid()?liveDlaaRoute.refreshPrototypeLateDepth(c,commandOrdinal)',draw)
+        self.assertIn('if(refreshed!=S_OK||!temporal.valid())',draw)
+        self.assertIn('prototypeLateDepthDirty()||!unpredicated()',probe)
+        self.assertIn('live_.capture(live_.user,c,interval_,lateDepthUav_.Get(),nullptr)',probe)
+        self.assertIn('!motion&&b->permissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()',session)
+        self.assertIn('p.depthRefreshed&&!(incoming&&incoming->cameraOnly)',executor)
 
     def test_pending_geometry_refusal_precedes_temporal_work(self):
         root = Path(__file__).resolve().parents[1]

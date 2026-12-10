@@ -35,6 +35,8 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
  
 | Pass104 follow-up | Existing trial startup IDs 10/11 can be consumed by preflight/selected depth, so new refresh markers would be hidden. | Independent bounded .ngx-late-depth.log with allowlisted collection; ordinal monotonicity, wrong DSV and strict rejection, no-refresh compose rejection, predication rejection and isolated WARP fixture source. Actual game not verified. |
  
+| CI817 (8bfc415) | Gate failed one old exact setNativeDlaaRoute call literal (385 tests, 2 skipped); actual renderer still pending | Update assertion to require prototype flag, add source checks around private refresh/witness and actual executor same-frame/alias/duplicate tests. WARP checks native depth conversion and motion bytes unchanged. No local SDK build or game claim. |
+ 
 ## Review before each change
 
 1. Read current AGENTS.md, ETAT_AVANCEMENT.txt, docs/project-state.json and affected source, including call sites and ownership transfer. Review exact pinned API headers and upstream documentation, not memory alone.

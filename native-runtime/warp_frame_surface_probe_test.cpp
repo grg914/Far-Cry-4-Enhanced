@@ -416,6 +416,21 @@ int run(){
         if(!lateEarly(route,9000)||route.notePrototypeLateDepth(c.Get(),otherDsv.Get(),9003)||
            !route.notePrototypeLateDepth(c.Get(),dsv.Get(),9003)||
            !route.prototypeLateDepthDirty()||!route.prototypeLateDepthWriter(9003)||route.prototypeLateDepthWriter(9004))return 1232;
+        auto readWords=[&](ID3D11Texture2D* source,std::vector<unsigned char>& words){
+            D3D11_TEXTURE2D_DESC desc{};source->GetDesc(&desc);
+            desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            if(desc.Format==DXGI_FORMAT_R32_TYPELESS)desc.Format=DXGI_FORMAT_R32_FLOAT;
+            if(desc.Format==DXGI_FORMAT_R16G16_TYPELESS)desc.Format=DXGI_FORMAT_R16G16_FLOAT;
+            ComPtr<ID3D11Texture2D> read;if(FAILED(d->CreateTexture2D(&desc,nullptr,read.GetAddressOf())))return false;
+            c->CopyResource(read.Get(),source);D3D11_MAPPED_SUBRESOURCE mapped{};
+            if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)))return false;
+            words.resize(size_t(desc.Width)*desc.Height*4);
+            for(UINT y=0;y<desc.Height;++y)std::memcpy(words.data()+size_t(y)*desc.Width*4,
+                static_cast<const unsigned char*>(mapped.pData)+y*mapped.RowPitch,size_t(desc.Width)*4);
+            c->Unmap(read.Get(),0);return true;
+        };
+        std::vector<unsigned char> depthBefore,motionBefore,depthAfter,motionAfter;
+        if(!readWords(depth.t.Get(),depthBefore)||!readWords(motion.t.Get(),motionBefore))return 1246;
         c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,.75f,7);
         c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
         ID3D11RenderTargetView* targets[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,targets,nullptr);
@@ -430,6 +445,8 @@ int run(){
         ComPtr<ID3D11ShaderResourceView> stillColor;c->PSGetShaderResources(0,1,stillColor.GetAddressOf());
         ComPtr<ID3D11RenderTargetView> stillTarget;c->OMGetRenderTargets(1,stillTarget.GetAddressOf(),nullptr);
         if(stillColor.Get()!=color.srv.Get()||stillTarget.Get()!=sdr.rtv.Get())return 1234;
+        if(!readWords(depth.t.Get(),depthAfter)||!readWords(motion.t.Get(),motionAfter)||
+           depthBefore!=depthAfter||motionBefore!=motionAfter)return 1247;
         ComPtr<ID3D11Texture2D> copied; if(FAILED(check.refreshedDepth.As(&copied)))return 1235;
         D3D11_TEXTURE2D_DESC td{};copied->GetDesc(&td);td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         ComPtr<ID3D11Texture2D> read;if(FAILED(d->CreateTexture2D(&td,nullptr,read.GetAddressOf())))return 1236;

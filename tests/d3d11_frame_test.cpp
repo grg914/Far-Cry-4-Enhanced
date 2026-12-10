@@ -2055,6 +2055,16 @@ O main(float4 p:SV_Position){
         c->PSSetShaderResources(1,1,&boundMotion);
         assert(prepared.captureDuniaDepthMotion(isolated,6,rawDepthView.Get(),boundMotion,true,true,true,true)==S_OK);
         assert(prepared.inputStorageBytes()==UINT64(64)*36*20);
+        // Late-depth refresh may consume only the same pending input
+        // frame, not the earlier native conversion or a second refresh.
+        ComPtr<ID3D11Texture2D> lateDepth;ComPtr<ID3D11UnorderedAccessView> lateDepthView;
+        assert(createProjectiveDepth(d.Get(),64,36,lateDepth.GetAddressOf())==S_OK);
+        assert(SUCCEEDED(d->CreateUnorderedAccessView(lateDepth.Get(),nullptr,lateDepthView.GetAddressOf())));
+        const float lateValue[]{.75f,0,0,0};c->ClearUnorderedAccessViewFloat(lateDepthView.Get(),lateValue);
+        assert(prepared.refreshDuniaSplitDepth(isolated,5,lateDepthView.Get())==E_INVALIDARG);
+        assert(prepared.refreshDuniaSplitDepth(isolated,6,rawDepthView.Get())==E_INVALIDARG);
+        assert(prepared.refreshDuniaSplitDepth(isolated,6,lateDepthView.Get())==S_OK&&prepared.splitInputsPending());
+        assert(prepared.refreshDuniaSplitDepth(isolated,6,lateDepthView.Get())==E_INVALIDARG);
         assert(prepared.prepareNativeInputStorage(64,36,true)==E_UNEXPECTED);
         assert(prepared.cancelHandoff(isolated));
         assert(prepared.releaseInputStorage(true)==S_OK&&prepared.inputStorageBytes()==0);
