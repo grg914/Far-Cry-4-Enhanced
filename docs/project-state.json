@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "as_of": "2026-12-10",
-  "source_commit": "278cbe0c13e0ec34ba6e016a359dd8a49d0a8c9a",
+  "source_commit": "e8a10f6be788041dbe1baed17d7e0d09b55ec003",
   "verified_ci": {
-    "number": 836,
-    "run": 48489793417,
+    "number": 838,
+    "run": 48491131328,
     "jobs": "5/5",
-    "commit": "278cbe0c13e0ec34ba6e016a359dd8a49d0a8c9a"
+    "commit": "e8a10f6be788041dbe1baed17d7e0d09b55ec003"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
   "closed_campaigns": [
@@ -539,14 +539,14 @@
   },
   "resume_prompt": "Reprends Far Cry 4 Enhanced sur https://github.com/grg914/Far-Cry-4-Enhanced. Lis D'ABORD AGENTS.md, docs/session-handoff.md, les champs actuels de docs/project-state.json et docs/pre-dlaa-progress.md. Vérifie HEAD et les CI exactes. Le journal docs/pre-dlaa-project-audit-2026-12-08.md et les campagnes clôturées du registre contiennent les preuves et découvertes : recherche le sujet avant de proposer une modification ou un test. ETAT_AVANCEMENT.txt et la roadmap conservent l'historique, pas une priorité concurrente. Ne répète aucun travail ni capture déjà effectué sans régression, changement de contrat ou nouvelle preuve discriminante; explique la différence. Reprends le prochain blocage concret, pas une ancienne recommandation. Respecte docs/owner-acceptance-criteria.md, docs/offline-first-validation.md, docs/private-ngx-validation-gates.md et les décisions récentes du propriétaire. DLAA natif stable campagne principale puis DLC, DLSS 4.5 Quality ensuite; autres options selon leurs dépendances. Aucun asset propriétaire/SDK privé, secret, force-push ou activation non prouvée. À chaque avancée et avant de terminer une conversation, mets à jour le point de reprise, le registre canonique, l'état A53–A64 et l'historique des découvertes/échecs avec commit, preuves, CI réellement vérifiée, limites, prochain blocage et actions utilisateur déjà faites. Si aucune avancée, ne crée pas de faux progrès. Les commandes Windows doivent toujours inclure bypass de session et détection CMake via vswhere/PATH, voir guide. Ne demande pas de refaire le nouveau corpus s'il est déjà fourni; exploite-le d'abord. Priorité propriétaire : M1 couverture raster >=95% sur 600 images de scène, M2 chaîne primaire, M3 contrat temporel même image, M4 NGX direct preset M, M5 sortie/repli, M6 campagne principale groupée A validation seule -> B jitter seul -> C DLAA. Ne lance rien avant M1–M5 hors ligne et CI verte, sauf diagnostic permissif privé explicitement autorisé (build et lancement opt-in, jamais preuve A61/A62/A63/release; garde-fous matériels et repli inchangés). Dernière décision propriétaire : prototype-live séparé, premier affichage expérimental avant les 14 sessions; essais visuels privés courts autorisés après régressions ciblées, main strict inchangé; voir AGENTS.md. Liste les refus restants, nomme le nœud du registre et le jalon pour chaque tâche. Pas de micro-preuves hors chemin critique. DLC, DLSS SR, Reflex/HDR/MSAA et autres fonctions après DLAA. Conserve les gates plus strictes existantes jusqu'à réconciliation explicite.",
   "last_work": {
-    "scope": "Pass 114 — retired depth clear verified, isolate native stencil preparation: Owner 865f9ae68e5223dcd9196d23b5cd8fa70b6ef0f3 actual trial-report.json inside ZIP, 721851 bytes SHA256 9d58ffa7620ab3240d7060319c33f94c4269374b42dd298ce64cc6e2e33dfb9a. Main_campaign permissive, exit0, no matching Windows crash, invalid logs none, three DLLs removed none retained, visual observation not supplied. Latest sample56 Present2940 main_draw1633 hooked_draw_immediate5997110 jitter_ok9/rejected646 depth_route/motion_captured/copy_joined1 each compose_attempt1 compose_ok0 present_join0 diagnostic_compose1 diagnostic_present0 query_loss0 raster_abort1 retries0. Query wait interval5 ordinal835082 epoch2851 types2 count1 age1, late-depth refresh required ordinal835104 mask3 and S_OK. Writer interval5 ordinal835313 native_color=1 state=none S_OK, archived d1ae1b5e PS structural accepted. NGX native 3840x2160 preset M requested/readback 13, actual model not verified, SDK evaluate enum1, output handoff S_OK, compose S_OK. New accepted retired DSV clear interval5 ordinal835338 confirms prior exact compose/blit join at that point. Now first3 closedRaster mask65, Present mutation=1 query_epoch=0 query_end_clear=1; terminal abort, history discarded, route_incomplete. No tail classification because rasterReady false. Newly refused pair VS 7b308974ced279d56f4d899abd3c426201018a8e4aaeb8a056521961f48d8236 PS 5983c82ad630d1ded2f4827cc46f75dfc72fc9125f43aebdf51d97469f8d379c one selected stage3 row, actual observed binding D32S8 DSV and sole BGRA8 RTV, depth disabled, stencil enabled, color write mask0; suggests stencil preparation after retired depth, exact ordinal/semantic role not independently proved. Refusal snapshot 95 pairs1354 draws overflow0; passive pair census incomplete overflow3085142 of5294019. New prototype 6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a latches positive retirement, forwards exact shader pair natively only with same retired main depth, completed current blit, clear/no lost query, disabled depth and stencil enabled, single typed BGRA8 RTV mask0, no predication/tessellation/GS/SO/OM UAV. No new geometry/jitter submission or general post-compose bypass; unknown draws refused as before. Original Present witness logic unchanged; mutation kind still unverified. WARP positive/negative state checks plus source wiring; no local SDK/game execution by assistant. CI836 run 48489793417: 5/5 successful, verified; CI835 run 48489643825: 5/5 successful, verified; CI837 run 48490981586: 3/5 successful, not fully verified. Prototype M5: verify all five CI jobs at 6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a; fresh licensed private build and five targeted fixtures/receipt, short reversible offline base AA Off trial. Check diagnostic_postcompose_stencil_native, diagnostic_postcompose_tail kinds/accepted, diagnostic_compose_present_join and sampled diagnostic_present. Confirm actual visual result; no broader exemption, strict promotion or DLC/SR until base publication and stability.",
-    "validation": "NGX evaluate, handoff, compose and retired depth clear verified; closed raster refusal remains, no joined Present. CI836 run 48489793417: 5/5 successful, verified; CI835 run 48489643825: 5/5 successful, verified; CI837 run 48490981586: 3/5 successful, not fully verified",
+    "scope": "Pass 115 — stencil retirement verified, isolate remaining Present mutation: Owner 6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a report 732267 bytes SHA256 c2d65bf86a79e445c780c4cebd7b1f0b4ab99c80397ba23ff6084a5bebf24a34. Main_campaign permissive, exit0, no matching Windows crash, invalid logs none, three DLLs removed none retained; no visual observation. Latest sample119 Present6720 main_draw1646 hooked_draw_immediate13365909 jitter_ok9/rejected647 depth_route/motion_captured/copy_joined1 each compose_attempt1 compose_ok0 present_join0 diagnostic_compose1 diagnostic_present0 query_loss0 raster_abort1 retries0. Query wait interval5 ordinal866622 epoch3149 types2 count1 age1; late-depth refresh required ordinal866644 mask3 and S_OK. Writer interval5 ordinal866853 native_color=1 state=none S_OK, archived d1ae1b5e PS accepted. Native 3840x2160 preset M requested/readback 13 (model not independently verified); actual SDK eval enum1, output handoff S_OK, compose S_OK. Retired depth clear ordinal866878 and exact native stencil pass ordinal866880 both accepted S_OK: Pass114 hypothesis corroborated. Terminal abort interval5 first0 mask64 (no sticky raster refusal; only Present witness), tail kinds5 accepted0 means shader binding plus at least one unclassified mutation, not exact API; mutation1 query_epoch0 query_end_clear1; history discarded, route_incomplete. Selected snapshot94 pairs1354 draws overflow0, passive pair census overflow7008044 of12641845. New prototype 64f2c5909e186be480e06823cc466c150d678141 adds exact operation bitmask for all instrumented mutations and unsafe subset, first unsafe direct draw's output refusal mask and shader identities. Positive non-image cases only: buffer copies, CPU-read-only unbound staging texture copies/read Map/Unmap, direct draws with all bound color masks zero/no writable depth/stencil/no UAV/SO/predication. No unknown/opaque or image writes admitted; final diagnostic witness rechecks current seal, selected depth, compose acknowledgement and blit after Present; other strict consumers unchanged. WARP and CPU tests and source checks; actual remaining operation type and publication not yet proved. No local SDK or game execution by assistant. CI838 run 48491131328: 5/5 successful, verified; CI837 run 48490981586: 5/5 successful, verified; CI839 run 48492875292: 2/5 successful, not fully verified. Prototype M5: verify all five CI jobs at 64f2c5909e186be480e06823cc466c150d678141; fresh licensed private build and five targeted fixtures/receipt, short reversible offline base AA Off trial. Check diagnostic_present_operations observed/refused, diagnostic_present_draw_refused if any, diagnostic_postcompose_tail accepted, exact diagnostic_compose_present_join and sampled diagnostic_present; confirm visual result. No generic bypass or repeated old trial; strict gates and DLC/SR unchanged.",
+    "validation": "NGX eval, handoff, compose, retired depth and stencil verified; only Present witness bit64 remains, no joined Present. CI838 run 48491131328: 5/5 successful, verified; CI837 run 48490981586: 5/5 successful, verified; CI839 run 48492875292: 2/5 successful, not fully verified",
     "actual_game_activation": false,
     "next_blockers": [
-      "Prototype M5: verify all five CI jobs at 6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a; fresh licensed private build and five targeted fixtures/receipt, short reversible offline base AA Off trial. Check diagnostic_postcompose_stencil_native, diagnostic_postcompose_tail kinds/accepted, diagnostic_compose_present_join and sampled diagnostic_present. Confirm actual visual result; no broader exemption, strict promotion or DLC/SR until base publication and stability.",
+      "Prototype M5: verify all five CI jobs at 64f2c5909e186be480e06823cc466c150d678141; fresh licensed private build and five targeted fixtures/receipt, short reversible offline base AA Off trial. Check diagnostic_present_operations observed/refused, diagnostic_present_draw_refused if any, diagnostic_postcompose_tail accepted, exact diagnostic_compose_present_join and sampled diagnostic_present; confirm visual result. No generic bypass or repeated old trial; strict gates and DLC/SR unchanged.",
       "M2 primary_chain; M3 temporal_contract; M4 direct NGX preset M; M5 postfx_route/fallback; M6 grouped base campaign only after gates."
     ],
-    "evidence": "Owner report SHA256 9d58ffa7620ab3240d7060319c33f94c4269374b42dd298ce64cc6e2e33dfb9a; raw postcompose/eval/retry and selected raster binding; prototype 6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a",
+    "evidence": "Owner report SHA256 c2d65bf86a79e445c780c4cebd7b1f0b4ab99c80397ba23ff6084a5bebf24a34; raw postcompose/eval/retry/progress markers; prototype 64f2c5909e186be480e06823cc466c150d678141",
     "discriminating_evidence": {
       "primary_chain": "CI283 both actual selected-chain Present links, TXAA chain3 and AA-off chain1; pre-use ownership still unproved. Special/failed owner Present now expires provisional routes in publication mode; no selection or lifetime proof. CI306 three actual selected-chain publication links to chain3; descriptor windowed at creation, fullscreen at publication; no pre-use/lifetime proof. CI334 grouped AA-off report absent: factory hook rejected, 25 device-only startup rows, cleanup complete; fixed definite missing Map/Unmap hook count, not yet real-game verified. CI335 actual factory hook success and 3 publication_present records chain3; live FC64 unwind ranges: factory [0x193348,0x193648), ordinary Present [0x196ab0,0x196fbd), TEST [0x185fa3,0x186008). Main report absent so no cross-file resource proof, no pre-use ownership. CI335-short two processes each 3/3 selected chain3 publication links with identical live FC64 range [0x196ab0,0x196fbd), ownership before use remains unverified.",
       "native_menu": "Saved provider/widget evidence supports local storage and focus callback shape, not actual engine receiver/registration. No further identical scan justified.",
@@ -611,9 +611,9 @@
     "legacy_snapshot_commit": "0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8",
     "legacy_register_checkpoint": "90511205cc711b5e4172d2e579e8f880006527ab",
     "runtime_code_checkpoint": "7af78e7651fd78b748e59e925db8c6f1ef980e66",
-    "latest_verified_ci": 836,
+    "latest_verified_ci": 838,
     "owner_corpus_received": true,
-    "next_action": "Prototype M5: verify all five CI jobs at 6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a; fresh licensed private build and five targeted fixtures/receipt, short reversible offline base AA Off trial. Check diagnostic_postcompose_stencil_native, diagnostic_postcompose_tail kinds/accepted, diagnostic_compose_present_join and sampled diagnostic_present. Confirm actual visual result; no broader exemption, strict promotion or DLC/SR until base publication and stability.",
+    "next_action": "Prototype M5: verify all five CI jobs at 64f2c5909e186be480e06823cc466c150d678141; fresh licensed private build and five targeted fixtures/receipt, short reversible offline base AA Off trial. Check diagnostic_present_operations observed/refused, diagnostic_present_draw_refused if any, diagnostic_postcompose_tail accepted, exact diagnostic_compose_present_join and sampled diagnostic_present; confirm visual result. No generic bypass or repeated old trial; strict gates and DLC/SR unchanged.",
     "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence.",
     "status_audit": "docs/repository-status-audit-2026-12-09.md",
     "owner_corpus_generated": true,
@@ -690,17 +690,83 @@
     },
     "prototype_live": {
       "branch": "prototype-live",
-      "commit": "6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a",
+      "commit": "64f2c5909e186be480e06823cc466c150d678141",
       "base_commit": "7c5bd115fa8fa1a626f6e910063192bc3abc256d",
       "game_verified": false,
       "strict_qualification_allowed": false,
-      "ci_run": 48490981586,
+      "ci_run": 48492875292,
       "ci_jobs": "pending verification",
       "private_build_owner_reported": false,
       "private_targeted_fixtures_owner_reported": 0,
       "private_receipt_owner_reported": false,
       "private_receipt_independently_verified": false,
       "owner_trial": {
+        "source_commit": "6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a",
+        "sha256": "c2d65bf86a79e445c780c4cebd7b1f0b4ab99c80397ba23ff6084a5bebf24a34",
+        "bytes": 732267,
+        "exit_code": 0,
+        "cleanup": "three removed none retained",
+        "present": 6720,
+        "main_draw": 1646,
+        "hooked_draw_immediate": 13365909,
+        "jitter_ok": 9,
+        "jitter_rejected": 647,
+        "depth_route": 1,
+        "motion_captured": 1,
+        "copy_joined": 1,
+        "compose_attempt": 1,
+        "compose_ok": 0,
+        "present_join": 0,
+        "diagnostic_compose": 1,
+        "diagnostic_present": 0,
+        "prototype_retry": 0,
+        "query_loss": 0,
+        "raster_abort": 1,
+        "late_depth": {
+          "interval": 5,
+          "ordinal": 866644,
+          "mask": 3,
+          "refreshed": true
+        },
+        "writer": {
+          "interval": 5,
+          "ordinal": 866853,
+          "native_color": true,
+          "state": "none",
+          "ps": "d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c"
+        },
+        "compose_result": "0x00000000",
+        "evaluate_called": true,
+        "evaluate_succeeded": true,
+        "output_handoff_succeeded": true,
+        "retired_depth": {
+          "interval": 5,
+          "ordinal": 866878,
+          "accepted": true
+        },
+        "retired_stencil": {
+          "interval": 5,
+          "ordinal": 866880,
+          "accepted": true
+        },
+        "abort": {
+          "interval": 5,
+          "first": 0,
+          "mask": 64,
+          "terminal": true,
+          "history_discarded": true,
+          "present_mutation": true,
+          "tail_kinds": 5,
+          "tail_accepted": false,
+          "query_epoch_changed": false,
+          "query_end_clear": true
+        },
+        "visual_quality_verified": false,
+        "publication_summary": "route_incomplete",
+        "game_verified": false
+      },
+      "previous_tested_commit": "6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a",
+      "previous_owner_trial": {
         "source_commit": "865f9ae68e5223dcd9196d23b5cd8fa70b6ef0f3",
         "sha256": "9d58ffa7620ab3240d7060319c33f94c4269374b42dd298ce64cc6e2e33dfb9a",
         "bytes": 721851,
@@ -758,62 +824,6 @@
         "publication_summary": "route_incomplete",
         "game_verified": false
       },
-      "previous_tested_commit": "865f9ae68e5223dcd9196d23b5cd8fa70b6ef0f3",
-      "previous_owner_trial": {
-        "source_commit": "8efe8621a86b38909d235c91fc2841f349f56b32",
-        "sha256": "6e11069de353463e51ec3834a759e152614c4842c43d089dcd37d7be6fc1126d",
-        "bytes": 732168,
-        "exit_code": 0,
-        "cleanup": "three removed none retained",
-        "present": 3420,
-        "main_draw": 1635,
-        "hooked_draw_immediate": 7351670,
-        "jitter_ok": 9,
-        "jitter_rejected": 648,
-        "depth_route": 1,
-        "motion_captured": 1,
-        "copy_joined": 1,
-        "compose_attempt": 1,
-        "compose_ok": 0,
-        "present_join": 0,
-        "diagnostic_compose": 1,
-        "diagnostic_present": 0,
-        "prototype_retry": 0,
-        "query_loss": 0,
-        "raster_abort": 1,
-        "late_depth": {
-          "interval": 5,
-          "ordinal": 790108,
-          "mask": 3,
-          "refreshed": true
-        },
-        "writer": {
-          "interval": 5,
-          "ordinal": 790318,
-          "native_color": true,
-          "state": "none",
-          "ps": "d1ae1b5e2af45a024b1316508d73e05fb5e60315fa1c43516f2aee071d34ed9c"
-        },
-        "compose_result": "0x00000000",
-        "evaluate_called": true,
-        "evaluate_succeeded": true,
-        "output_handoff_succeeded": true,
-        "abort": {
-          "interval": 5,
-          "first": 4,
-          "mask": 65,
-          "terminal": true,
-          "history_discarded": true,
-          "depth_ordinal": 790343,
-          "operation": "clear_dsv_depth",
-          "present_mutation": true,
-          "query_epoch_changed": false,
-          "query_end_clear": true
-        },
-        "visual_quality_verified": false,
-        "publication_summary": "route_incomplete",
-        "game_verified": false
-      },
       "retry_policy": {
         "scope": "prototype-live only",
         "eligible_native_present_delays": [
@@ -849,7 +859,7 @@
         "strict_coverage": false,
         "game_verified": false,
         "owner_trial_refreshed": true,
-        "owner_trial_source": "865f9ae68e5223dcd9196d23b5cd8fa70b6ef0f3"
+        "owner_trial_source": "6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a"
       },
       "scene_writer_policy": {
         "scope": "prototype only",
@@ -862,7 +872,7 @@
         "exact_failed_raster_predicate_known": false,
         "native_composition_hypothesis": true,
         "owner_structural_accepted": true,
-        "owner_trial_source": "865f9ae68e5223dcd9196d23b5cd8fa70b6ef0f3"
+        "owner_trial_source": "6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a"
       },
       "first_live_ngx_evaluation": {
         "source_commit": "2c3f25baa129f3334e582f4c62afab47ee582a42",
@@ -882,17 +892,19 @@
         "visual_verified": false
       },
       "post_compose_blocker": {
-        "first_refusal": 3,
-        "mask": 65,
+        "first_refusal": 0,
+        "mask": 64,
         "retired_depth_accepted": true,
-        "retired_depth_ordinal": 835338,
+        "retired_depth_ordinal": 866878,
+        "retired_stencil_accepted": true,
+        "retired_stencil_ordinal": 866880,
         "clear_after_blit_proved": true,
-        "stencil_pair_hypothesis": true,
         "present_mutation_known": true,
+        "present_tail_kinds": 5,
         "present_mutation_kind_known": false,
         "present_query_epoch_changed": false,
         "present_query_end_clear": true,
-        "fix_revision": "6519a80d91fdf8cc5223774d68cd0cbb6b4fcc3a",
+        "fix_revision": "64f2c5909e186be480e06823cc466c150d678141",
         "publication_verified": false
       }
     },
