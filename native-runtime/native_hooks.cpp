@@ -898,11 +898,14 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     UINT bound=0,boundMask=0;
     for(UINT i=0;i<8;++i)if(raw[i]){++bound;boundMask|=1u<<i;}
     // Reuse proven color-write liveness for the private diagnostic only.
-    // Keep its archived producer digest and single live output requirement;
-    // only the viewport trial accepts structural multi-output producers.
+    // Match the prototype host's structural writer policy at recording time.
+    // Ordinary projection diagnostics retain their archived digest and single
+    // live output; prototype and viewport reuse reflected RT0 liveness.
     // UAV and depth observation above remain independent of color masks.
     const bool shared=combinedCallbacks.viewportTrial&&publicationActivationSink;
     const bool diagnostic=privatePermissiveDiagnostic&&publicationActivationSink;
+    const bool prototypeWriter=diagnostic&&fc4native::privatePrototypeLiveBuilt();
+    const bool structuralWriter=shared||prototypeWriter;
     const bool trackColorWrites=shared||diagnostic;
     fc4native::RasterColorWriteSnapshot outputs;
     const bool temporalWrites=liveDlaaRoute.watchesLiveRasterWrites();
@@ -930,17 +933,17 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
             ComPtr<ID3D11PixelShader> ps;
             if(trackColorWrites||temporalWrites)ps=outputs.pixel;else c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto sha=pixelDigest(ps.Get());std::memcpy(writer.pixelSha256,sha.data(),65);hashed=true;
-            if((shared&&sha[0]&&(count==3||count==4))||std::string_view(sha.data(),64)==fc4native::archivedFp16Writer){
+            if((structuralWriter&&sha[0]&&(count==3||count==4))||std::string_view(sha.data(),64)==fc4native::archivedFp16Writer){
                 ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
                 viewportZeroVerified=vs&&blitVertices.lookup(vs.Get()).viewportIndex==fc4native::ViewportIndexOutput::absent;
             }
         }
-        // Private shared viewport route tracks the actual same-frame typed
-        // fullscreen writer, rather than assuming an archived digest is it.
-        // Other hosts keep their existing candidate policy.
-        const bool relevant=!publicationActivationSink||(shared&&writer.pixelSha256[0]&&(count==3||count==4))||
+        // Structural routes track the actual same-frame typed fullscreen
+        // writer. The existing multi-output predicate requires reflected o0
+        // liveness; all other raster and provenance guards are unchanged.
+        const bool relevant=!publicationActivationSink||(structuralWriter&&writer.pixelSha256[0]&&(count==3||count==4))||
             std::string_view(writer.pixelSha256,64)==fc4native::archivedFp16Writer;
-        const bool slotZeroCandidate=shared?outputs.sceneSlotZeroCandidate(writers):
+        const bool slotZeroCandidate=structuralWriter?outputs.sceneSlotZeroCandidate(writers):
             diagnostic?outputs.singleSceneSlotZeroCandidate(writers):writers==1;
         writer.fullscreenStateCandidate=relevant&&direct&&!depth&&!outputUav&&index==0&&slotZeroCandidate&&
             fc4native::sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified)?TRUE:FALSE;

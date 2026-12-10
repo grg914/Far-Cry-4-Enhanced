@@ -1333,6 +1333,21 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('compose_scene_writer_unavailable',provide)
         self.assertIn('compose_scene_writer_structural_rejected',provide)
 
+    def test_prototype_scene_writer_recording_matches_host_policy(self):
+        root=Path(__file__).resolve().parents[1]
+        hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        writer=hooks.split('void recordSceneDraw(',1)[1].split('void recordSceneCompute(',1)[0]
+        self.assertIn('const bool diagnostic=privatePermissiveDiagnostic&&publicationActivationSink;',writer)
+        self.assertIn('const bool prototypeWriter=diagnostic&&fc4native::privatePrototypeLiveBuilt();',writer)
+        self.assertIn('const bool structuralWriter=shared||prototypeWriter;',writer)
+        self.assertIn('if((structuralWriter&&sha[0]&&(count==3||count==4))',writer)
+        self.assertIn('||(structuralWriter&&writer.pixelSha256[0]&&(count==3||count==4))||',writer)
+        self.assertIn('structuralWriter?outputs.sceneSlotZeroCandidate(writers):',writer)
+        self.assertIn('diagnostic?outputs.singleSceneSlotZeroCandidate(writers):writers==1;',writer)
+        self.assertIn('relevant&&direct&&!depth&&!outputUav&&index==0&&slotZeroCandidate&&',writer)
+        self.assertIn('sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified)',writer)
+        self.assertIn('recordSceneResource(resource.Get(),direct?&writer:nullptr);',writer)
+
     def test_prototype_late_depth_requires_fresh_private_copy(self):
         root=Path(__file__).resolve().parents[1]
         hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')

@@ -329,7 +329,18 @@ struct Host {
         const bool writerReady=host.admit||(writerRead==S_OK&&writerCandidate(writer));
         if(!writerReady){
             if(!nativeDlaaSceneWriterAllowed(isolated,acceptsArchivedNativeTrial(host.trialAssumptions),false)){
-                if(prototypeWriter)return refuse(22,writerRead==S_OK?"compose_scene_writer_structural_rejected":"compose_scene_writer_unavailable");
+                if(prototypeWriter){
+                    if(writerRead!=S_OK)return refuse(22,"compose_scene_writer_unavailable");
+                    // The exact retained row was found but did not qualify.
+                    // Bound the existing one-shot event; no extra GPU query.
+                    char label[224]{};
+                    std::snprintf(label,sizeof(label),
+                        "compose_scene_writer_structural_rejected interval=%llu ordinal=%llu vertices=%u instances=%u depth=%u full=%u ps=%.64s",
+                        static_cast<unsigned long long>(writer.interval),static_cast<unsigned long long>(writer.ordinal),
+                        writer.vertices,writer.instances,unsigned(writer.depthBound!=FALSE),
+                        unsigned(writer.fullscreenStateCandidate!=FALSE),writer.pixelSha256);
+                    return refuse(22,label);
+                }
                 return refuse(22,"compose_scene_writer");
             }
             hostTrace.event(L".ngx-host.log",22,"compose_scene_writer_isolated_only",S_FALSE);
