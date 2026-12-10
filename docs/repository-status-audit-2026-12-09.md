@@ -106,3 +106,11 @@ Point de reprise actuel — 2026-12-10 / Pass 119
 Les deux shaders ont été authentifiés dans dxgi.dll : VS quad SV_VertexID, PS SdrSource t0 → HDR3DLUT t1/s1 → FP16, alpha conservé. Le DLAA reste en amont; identité réelle t0/composition et affichage restent à prouver en jeu. Prototype 0ad839323070a9563028e61671f1466eff6752b3, CI845 3/5 au contrôle (run 48505402973). CI844 4/5, erreur C2587 fixture corrigée; CI843 dernière verte vérifiée avant CI845. Classification DXGI exacte implémentée, source BGRA8 identique, destination FP16 distincte, retour natif intact; conversion connue non raccordée = aucun join/historique, reprise bornée sur nouvelle frontière saine uniquement first0/mask64, 8..256, six maximum. WARP bindings réels, usage DXGI synthétique, 600 joins logiques; pas 600 images du jeu. Pas de nouvel essai avant CI complète et cinq fixtures privées, points 2–4 WARP et revue du hold propriétaire. Aucun nouveau désassemblage. Main strict CI838 inchangée, DLC/SR après base stable.
 
 No new repository-wide audit or acceptance promotion.
+
+
+## Subsequent Pass120 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 120
+CI845 5/5 vérifiée (48505402973) sur 0ad839323070a9563028e61671f1466eff6752b3. Prototype actuel eeb30ed07df34da634113c5246ea77c307204b20, CI846 3/5 au contrôle (48506232628). Nouveau test WARP synthétique : 600 vrais draws de conversion sur textures BGRA8/FP16 128×72, lecture CPU des deux coins à chaque image, alpha alterné, contrôle source aux extrémités, machine de reprise; résultat à confirmer. Aucun changement du code runtime. Shaders DXGI identifiés Pass119, pas de nouveau désassemblage. Le test utilise des shaders/LUT synthétiques et usage DXGI simulé, pas NGX ni affichage HDR réel. STOP jeu jusqu'à CI846 complète et cinq fixtures privées/reçu valide, revue du hold propriétaire. Critère ultérieur ≥600 vrais Presents DLAA consécutifs en jeu, diagnostic_present>0, sampled_joined_images>0 et visuel. Main strict CI838 inchangée.
+
+No new repository-wide audit or acceptance promotion.

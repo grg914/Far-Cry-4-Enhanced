@@ -2,9 +2,9 @@
 
 **Development / diagnostics only. No playable DLAA/DLSS release.** Start with [AGENTS.md](AGENTS.md), [current handoff](docs/session-handoff.md), [canonical state](docs/project-state.json), [A53–A64 progress](docs/pre-dlaa-progress.md) and [repository maturity audit](docs/repository-status-audit-2026-12-09.md).
 
-- Latest experimental prototype [0ad8393](https://github.com/grg914/Far-Cry-4-Enhanced/commit/0ad839323070a9563028e61671f1466eff6752b3), [CI845](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48505402973) 3/5 at inspection. CI844 4/5 (WARP fixture compile error corrected). Last fully verified prototype CI843 5/5 before CI845; strict main CI838 separately.
-- Last actual base trial cb254b3: NGX evaluation, handoff and composition succeeded once; zero joined Presents. Exact offline assembly now confirms the system DXGI SDR-to-HDR conversion consuming t0 and LUT t1; actual source identity and visible publication remain unverified.
-- New prototype classifies the exact downstream conversion and bounded unjoined recovery. Owner hold on game trials remains until WARP, exact CI and five targeted private fixtures are verified. No generic bypass or repeat corpus scan; no private binary release.
+- Last verified prototype [CI845](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48505402973) 5/5 on 0ad8393. Current [eeb30ed](https://github.com/grg914/Far-Cry-4-Enhanced/commit/eeb30ed07df34da634113c5246ea77c307204b20) adds 600-draw pixel-level WARP surrogate, [CI846](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48506232628) 3/5 at inspection. Strict main CI838 remains separate.
+- Last actual base trial cb254b3: NGX evaluation, handoff and composition succeeded once; zero joined Presents. Exact offline DXGI conversion semantics verified, actual source resource and visible publication not yet proved.
+- Owner game-trial hold remains until WARP, full exact CI and five targeted private fixtures verified. Synthetic WARP rendering is not actual game/NGX or DXGI display evidence. No generic bypass, no corpus rerun, no private binary release.
 - Strict A60/A61/A62/A63 acceptance outstanding. First sustained native DLAA and visual/temporal validation in base campaign; DLC afterward, then DLSS 4.5 Quality.
 
 ---
