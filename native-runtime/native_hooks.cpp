@@ -1253,14 +1253,23 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
     if(presentTailWitness&&!overlayInternal&&c==context.Get()){
         const auto refused=fc4native::prototypePresentDrawRefusals(c);
         if(!refused)tailKind=PresentTail::nonImage;
-        else if(!(presentTailWitness->unsafeOperations()&PresentTail::opDraw)){
+        else {
             ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
             ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto vertex=blitVertices.lookup(vs.Get());const auto pixel=pixelDigest(ps.Get());
-            char label[208]{};
-            std::snprintf(label,sizeof(label),"diagnostic_present_draw_refused outputs=%u vs=%.64s ps=%.64s",
-                refused,vertex.sha.data(),pixel.data());
-            privatePostComposeTrace.event(L".ngx-postcompose.log",6,label,S_FALSE);
+            const bool nativeOffscreen=vs&&ps&&nativeQueries.clear()&&!nativeQueries.lossMask()&&
+                !contextConflict.load()&&!privateResizeGuard.suspended()&&
+                fc4native::prototypePresentOffscreenTail(c,refused,geometryOutputWidth,geometryOutputHeight,
+                    std::string_view(vertex.sha.data(),64),std::string_view(pixel.data(),64));
+            if(nativeOffscreen){
+                tailKind=PresentTail::nativeOffscreen;
+                privatePostComposeTrace.event(L".ngx-postcompose.log",7,"diagnostic_present_offscreen_native",S_OK);
+            }else if(!(presentTailWitness->unsafeOperations()&PresentTail::opDraw)){
+                char label[208]{};
+                std::snprintf(label,sizeof(label),"diagnostic_present_draw_refused outputs=%u vs=%.64s ps=%.64s",
+                    refused,vertex.sha.data(),pixel.data());
+                privatePostComposeTrace.event(L".ngx-postcompose.log",6,label,S_FALSE);
+            }
         }
     }
     notePresentMutation(c,tailKind,PresentTail::opDraw);

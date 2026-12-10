@@ -312,6 +312,37 @@ inline unsigned prototypePresentDrawRefusals(ID3D11DeviceContext* c) noexcept {
     if(depth&&rasterDepthStencilMayWrite(c,depth.Get()))mask|=2u;
     return mask;
 }
+// Pass116: the observed native Present tail writes a separate FP16 allocation.
+// This is not non-image work. Only the completed prototype blit's scoped
+// witness may admit it; no claim about semantic role or target contents.
+inline bool prototypePresentOffscreenTail(ID3D11DeviceContext* c,unsigned refusals,
+    UINT width,UINT height,std::string_view vs,std::string_view ps) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||refusals!=1u||!width||!height||
+       vs!="9b308968c6040bf34c446d1462010b8d76c8af39305b762519aa26e314cc7ee0"||
+       ps!="11fbd79683230e08de1d91c5fde7f0b85a403179b6f4dd071fc4575f759c5b86")return false;
+    ID3D11RenderTargetView* raw[8]{};
+    ComPtr<ID3D11DepthStencilView> depth;
+    c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
+    std::array<ComPtr<ID3D11RenderTargetView>,8> targets;
+    for(UINT i=0;i<8;++i)targets[i].Attach(raw[i]);
+    if(depth||!targets[0])return false;
+    for(UINT i=1;i<8;++i)if(targets[i])return false;
+    D3D11_RENDER_TARGET_VIEW_DESC vd{};targets[0]->GetDesc(&vd);
+    if(vd.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
+       vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return false;
+    ComPtr<ID3D11Resource> resource;targets[0]->GetResource(resource.GetAddressOf());
+    ComPtr<ID3D11Texture2D> texture;ComPtr<IDXGIResource> dxgi;
+    if(!resource||FAILED(resource.As(&texture))||!texture||
+       FAILED(resource.As(&dxgi))||!dxgi)return false;
+    D3D11_TEXTURE2D_DESC d{};texture->GetDesc(&d);
+    DXGI_USAGE usage{};
+    if(FAILED(dxgi->GetUsage(&usage))||(usage&DXGI_USAGE_BACK_BUFFER))return false;
+    return d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&d.Width==width&&d.Height==height&&
+        d.MipLevels==1&&d.ArraySize==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality&&
+        d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags&&!d.MiscFlags&&
+        (d.BindFlags&D3D11_BIND_RENDER_TARGET);
+}
 inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,
     std::string_view sha) noexcept {
     using Microsoft::WRL::ComPtr;

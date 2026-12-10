@@ -44,7 +44,7 @@ public:
 class PrototypePresentTailWitness {
     unsigned mask_{},operations_{},unsafeOperations_{};
 public:
-    enum : unsigned { shaderBinding=1u, bufferUpload=2u, other=4u, nonImage=8u };
+    enum : unsigned { shaderBinding=1u, bufferUpload=2u, other=4u, nonImage=8u, nativeOffscreen=16u };
     enum : unsigned {
         opUnknown=1u,opShader=2u,opDraw=4u,opDispatch=8u,opIndirect=16u,
         opMap=32u,opUnmap=64u,opCopyRegion=128u,opCopyResource=256u,
@@ -52,7 +52,8 @@ public:
         opExecute=8192u,opViewWrite=16384u,opClearDepth=32768u,opResolve=65536u
     };
     void observe(unsigned kind,unsigned operation=opUnknown) noexcept {
-        const bool safeKind=kind==shaderBinding||kind==bufferUpload||kind==nonImage;
+        const bool safeKind=kind==shaderBinding||kind==bufferUpload||kind==nonImage||
+            (kind==nativeOffscreen&&operation==opDraw);
         mask_|=safeKind?kind:other;
         operations_|=operation;
         if(!safeKind)unsafeOperations_|=operation;

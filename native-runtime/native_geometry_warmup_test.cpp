@@ -258,5 +258,12 @@ int main(){
     operations.observe(Tail::other,Tail::opExecute);
     if(operations.safe()||operations.operations()!=(Tail::opShader|Tail::opCopyResource|Tail::opDraw|Tail::opMap|Tail::opExecute)||
        operations.unsafeOperations()!=(Tail::opDraw|Tail::opExecute))return 78;
+    Tail nativeTail;
+    nativeTail.observe(Tail::shaderBinding,Tail::opShader);
+    nativeTail.observe(Tail::nativeOffscreen,Tail::opDraw);
+    if(!nativeTail.safe()||nativeTail.mask()!=(Tail::shaderBinding|Tail::nativeOffscreen)||
+       nativeTail.unsafeOperations())return 79;
+    nativeTail.observe(Tail::nativeOffscreen,Tail::opDispatch);
+    if(nativeTail.safe()||nativeTail.unsafeOperations()!=Tail::opDispatch)return 80;
     std::puts("native_geometry_warmup: all fixtures passed");
 }

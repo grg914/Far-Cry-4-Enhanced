@@ -1638,6 +1638,14 @@ class PrivateTrialTest(unittest.TestCase):
         observed=hooks.split('void observe(',1)[1].split('incrementCounter(drawsSelected)',1)[0]
         self.assertIn('fc4native::prototypePresentDrawRefusals(c)',observed)
         self.assertIn('if(!refused)tailKind=PresentTail::nonImage;',observed)
+        self.assertIn('fc4native::prototypePresentOffscreenTail(c,refused,geometryOutputWidth,geometryOutputHeight,',observed)
+        self.assertIn('tailKind=PresentTail::nativeOffscreen;',observed)
+        self.assertIn('nativeQueries.clear()&&!nativeQueries.lossMask()',observed)
+        self.assertIn('!contextConflict.load()&&!privateResizeGuard.suspended()',observed)
+        frame=(Path(__file__).resolve().parents[1]/'native-runtime/native_geometry_frame.hpp').read_text(encoding='utf-8')
+        offscreen=frame.split('inline bool prototypePresentOffscreenTail(',1)[1].split('inline bool nonCameraColorPass(',1)[0]
+        for required in ('refusals!=1u','9b308968c6040bf3','11fbd79683230e08','if(depth||!targets[0])','if(targets[i])return false','DXGI_FORMAT_R16G16B16A16_FLOAT','DXGI_USAGE_BACK_BUFFER','!d.MiscFlags','d.Width==width&&d.Height==height'):
+            self.assertIn(required,offscreen)
         self.assertIn('notePresentMutation(c,tailKind,PresentTail::opDraw);',observed)
         self.assertIn('if(mutation){',hooks)
         self.assertIn('if(presentTailWitness&&upload&&!overlayInternal&&c==context.Get()){',hooks)

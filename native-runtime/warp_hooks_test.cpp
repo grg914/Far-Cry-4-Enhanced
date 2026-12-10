@@ -998,8 +998,27 @@ int main(){
         if(fc4native::prototypePresentDrawRefusals(ctx.Get()))return 1682;
         ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
         if(fc4native::prototypePresentDrawRefusals(ctx.Get())!=1u)return 1683;
+        constexpr std::string_view tailVS="9b308968c6040bf34c446d1462010b8d76c8af39305b762519aa26e314cc7ee0";
+        constexpr std::string_view tailPS="11fbd79683230e08de1d91c5fde7f0b85a403179b6f4dd071fc4575f759c5b86";
+        auto fp16Desc=bgraDesc;fp16Desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        ComPtr<ID3D11Texture2D> fp16;ComPtr<ID3D11RenderTargetView> fp16View;
+        if(FAILED(device->CreateTexture2D(&fp16Desc,nullptr,fp16.GetAddressOf()))||
+           FAILED(device->CreateRenderTargetView(fp16.Get(),nullptr,fp16View.GetAddressOf())))return 1687;
+        auto* fp16Target=fp16View.Get();ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+        auto tail=[&](std::string_view v,std::string_view p,UINT w,UINT h) noexcept {
+            return fc4native::prototypePresentOffscreenTail(ctx.Get(),fc4native::prototypePresentDrawRefusals(ctx.Get()),w,h,v,p);
+        };
+        if(!tail(tailVS,tailPS,fp16Desc.Width,fp16Desc.Height)||
+           tail("unknown",tailPS,fp16Desc.Width,fp16Desc.Height)||
+           tail(tailVS,"unknown",fp16Desc.Width,fp16Desc.Height)||
+           tail(tailVS,tailPS,fp16Desc.Width+1,fp16Desc.Height))return 1688;
+        ctx->OMSetRenderTargets(1,&fp16Target,stencilView.Get());
+        if(tail(tailVS,tailPS,fp16Desc.Width,fp16Desc.Height))return 1689;
+        ctx->OMSetRenderTargets(1,&bgraTarget,nullptr);
+        if(tail(tailVS,tailPS,fp16Desc.Width,fp16Desc.Height))return 1690;
         ctx->OMSetRenderTargets(0,nullptr,nullptr);
-        if(fc4native::prototypePresentDrawRefusals(ctx.Get()))return 1684;
+        if(fc4native::prototypePresentDrawRefusals(ctx.Get())||
+           tail(tailVS,tailPS,fp16Desc.Width,fp16Desc.Height))return 1684;
         auto stagingDesc=bgraDesc;stagingDesc.Usage=D3D11_USAGE_STAGING;stagingDesc.BindFlags=0;
         stagingDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         ComPtr<ID3D11Texture2D> stagingRead,stagingWrite;
