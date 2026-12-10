@@ -239,7 +239,7 @@ class LatePublicationSelection {
     Chain prior_,selected_;
     UINT priorRenderWidth_{},priorRenderHeight_{},priorOutputWidth_{},priorOutputHeight_{};
     UINT count_{},streak_{},inspections_{};
-    bool ambiguous_{},blocked_{},qualityDiscovery_{};
+    bool ambiguous_{},blocked_{},qualityDiscovery_{},selectedObserving_{};
 public:
     // Separate read-only startup discovery contract. Observe real MRT
     // dimensions near 2:3; never choose or resize the game allocation.
@@ -257,7 +257,26 @@ public:
     }
     IDXGISwapChain* selected() const noexcept{return selected_.Get();}
     bool blocked() const noexcept{return blocked_;}
-    bool inspecting() const noexcept{return !blocked_&&!selected_&&count_!=0;}
+    bool inspecting() const noexcept{return !blocked_&&(!selected_||selectedObserving_)&&count_!=0;}
+    // Prototype-only continuation of the same read-only witness; never
+    // select another chain or retain a backbuffer during the delay.
+    bool beginSelectedObservation() noexcept {
+        if(!selected_||qualityDiscovery_||selectedObserving_||count_)return false;
+        candidates_[0].chain=selected_;count_=1;selectedObserving_=true;return true;
+    }
+    bool selectedInterval(IDXGISwapChain* chain,bool ordinarySuccess) noexcept {
+        if(!selectedObserving_)return false;
+        auto& entry=candidates_[0];
+        entry.gate.present(ordinarySuccess&&chain==selected_.Get()&&!ambiguous_);
+        const bool matched=entry.gate.ready()&&entry.cameraMatched&&!cameraOverflow_;
+        entry.cameraMatched=false;cameraExtents_={};cameraOverflow_=false;
+        ambiguous_=false;inspections_=0;return matched;
+    }
+    void endSelectedObservation() noexcept {
+        if(!selectedObserving_)return;
+        selectedObserving_=false;candidates_={};count_=0;cameraExtents_={};
+        cameraOverflow_=ambiguous_=false;inspections_=0;
+    }
     // Additional private activation prerequisite only: an exact archived
     // camera draw on a native-shaped depth attachment before composition.
     // Extent is corroboration, NOT a proof of depth or chain identity.

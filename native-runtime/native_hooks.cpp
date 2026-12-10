@@ -28,6 +28,7 @@
 #include "pass_trace.hpp"
 #include "frame_surface_probe.hpp"
 #include "native_publication_gate.hpp"
+#include "deferred_native_activation.hpp"
 #include "../src/render_geometry.hpp"
 #include <cstring>
 #include <MinHook.h>
@@ -370,6 +371,16 @@ fc4native::SpatialPreview privateSrPublisher;
 bool privateSrAwaiting{},privateSrBlitSubmitted{};
 fc4native::LatePublicationSelection latePublication;
 fc4native::NativePublicationActivationOnce publicationActivation;
+fc4native::DeferredNativeActivation deferredActivation;
+std::atomic<bool> deferredShaderWatch{false},deferredForeignBoundary{false};
+std::atomic<unsigned> deferredShaderCreates{0},deferredShaderInFlight{0};
+unsigned deferredPriorCreates{};
+bool deferredPending{}; // selected render owner only
+struct DeferredShaderCreation {
+    const bool tracked=deferredShaderWatch.load(std::memory_order_relaxed);
+    DeferredShaderCreation() noexcept {if(tracked){deferredShaderInFlight.fetch_add(1);deferredShaderCreates.fetch_add(1);}}
+    ~DeferredShaderCreation(){if(tracked)deferredShaderInFlight.fetch_sub(1);}
+};
 FC4NativePublicationActivation publicationActivationSink{};
 fc4native::NativePublicationResizeGuard privateResizeGuard;
 fc4native::StartupTrace privateTrialTrace,privateResizeTrace,privateFaultTrace;
@@ -555,6 +566,7 @@ bool identify(const void* bytes,SIZE_T size,Entry& entry,fc4native::ShaderReflec
     return false;
 }
 HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11VertexShader** out) noexcept {
+    const DeferredShaderCreation deferredCreation;
     const auto hr=origVertex(d,bytes,size,l,out);
     if(!overlayInternal&&active.load()&&d==device.Get()&&SUCCEEDED(hr)&&out&&*out){
         fc4native::CameraLayout layout{};
@@ -581,6 +593,7 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreateGeometryShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11GeometryShader** out) noexcept {
+    const DeferredShaderCreation deferredCreation;
     const auto hr=origGeometry(d,bytes,size,l,out);
     // Do not register CreateGeometryShaderWithStreamOutput or dynamic
     // class linkage. The native result and HRESULT are never altered.
@@ -594,6 +607,7 @@ HRESULT STDMETHODCALLTYPE hookCreateGeometryShader(ID3D11Device* d,const void* b
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreateHullShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11HullShader** out) noexcept {
+    const DeferredShaderCreation deferredCreation;
     const auto hr=origHull(d,bytes,size,l,out);
     if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
         std::array<char,65> digest{};
@@ -603,6 +617,7 @@ HRESULT STDMETHODCALLTYPE hookCreateHullShader(ID3D11Device* d,const void* bytes
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreateDomainShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11DomainShader** out) noexcept {
+    const DeferredShaderCreation deferredCreation;
     const auto hr=origDomain(d,bytes,size,l,out);
     if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
         fc4native::ShaderReflectionScope reflection(bytes,size);
@@ -618,6 +633,7 @@ HRESULT STDMETHODCALLTYPE hookCreateDomainShader(ID3D11Device* d,const void* byt
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11PixelShader** out) noexcept {
+    const DeferredShaderCreation deferredCreation;
     const auto hr=origCreate(d,bytes,size,l,out);
     if (!overlayInternal && active.load() && d==device.Get() && SUCCEEDED(hr) && out && *out) {
         ++created;
@@ -685,6 +701,7 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreateComputeShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11ComputeShader** out) noexcept {
+    const DeferredShaderCreation deferredCreation;
     const auto hr=origCompute(d,bytes,size,l,out);
     if(!active.load()||d!=device.Get()||FAILED(hr)||!out||!*out)return hr;
     ComputeEntry row{};
@@ -1809,7 +1826,7 @@ void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UI
 }
 void discoverNativePublication(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(!discoverPublication.load()||!active.load()||overlayInternal||!captureThread()||
-       contextConflict.load()||c!=context.Get()||selectedChain.load()||n!=4||start||!latePublication.inspecting())return;
+       contextConflict.load()||c!=context.Get()||(selectedChain.load()&&!deferredPending)||n!=4||start||!latePublication.inspecting())return;
     ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
     const auto digest=pixelDigest(ps.Get());const std::string_view key(digest.data(),64);
     latePublication.draw(c,commandOrdinal,key==fc4native::FrameSurfaceProbe::composeShader,
@@ -2267,7 +2284,7 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     // Do not freeze the private chain or create NGX during a mere loading
     // screen publication. Use the archived camera identity before selection.
     if((publicationActivationSink||latePublication.qualityDiscovery())&&discoverPublication.load()&&active.load()&&
-       !selectedChain.load()&&captureThread()&&!overlayInternal&&!contextConflict.load()&&
+       captureThread()&&(!selectedChain.load()||deferredPending)&&!overlayInternal&&!contextConflict.load()&&
        c==context.Get()&&elements&&instances&&latePublication.inspecting()&&
        ((sharedRasterDiscovery||latePublication.qualityDiscovery())?sharedCameraCandidate(c):cameraCapture.matchesLiveCamera(c))){
         ComPtr<ID3D11DepthStencilView> depth;UINT width{},height{};
@@ -2955,6 +2972,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // and other special calls have independent bounded identity slots.
     const bool ordinary=flags==0;
     const bool test=(flags&DXGI_PRESENT_TEST)!=0;
+    if(deferredShaderWatch.load(std::memory_order_relaxed)&&selectedChain.load()&&!captureThread())
+        deferredForeignBoundary.store(true);
     // Count the original hook-log predicates as well as the selected
     // publication owner predicates. No D3D state reads on foreign threads.
     if(active.load()&&ordinary){
@@ -3493,7 +3512,20 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 presentSink();
                 // Keep the observer read-only; the separate opt-in activation
                 // has its own one-shot lifecycle, owner and quiescence contract.
-                if(publicationActivationSink&&publicationActivation.claim(
+                if(publicationActivationSink&&deferredShaderWatch.load()){
+                    // Protect the frozen chain throughout the native delay,
+                    // including a resize before any SDK state exists.
+                    inside=true;
+                    const bool guarded=installPrivateResizeGuard(chosen);
+                    inside=false;
+                    deferredPending=guarded&&latePublication.beginSelectedObservation();
+                    deferredPriorCreates=deferredShaderCreates.load();
+                    if(!deferredPending)deferredShaderWatch.store(false);
+                    privateTrialTrace.event(L".ngx-trial.log",25,
+                        deferredPending?"native_deferred_activation_wait":"native_deferred_activation_rejected",
+                        deferredPending?S_OK:E_FAIL);
+                }
+                else if(publicationActivationSink&&publicationActivation.claim(
                     chosen==chain,hr==S_OK&&ordinary,captureThread()&&!contextConflict.load()&&!insideDraw&&!overlayInternal)){
                     inside=true; // suppress nested discovery/activation
                     // No private activation unless the exact selected chain
@@ -3508,8 +3540,32 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                     OutputDebugStringA(label);
                 }
             }
-        }else if(hr==S_OK&&ordinary&&chain==selectedChain.load()){
-            clearProducers();presentSink();
+        }else{
+            auto* chosen=selectedChain.load();
+            if(deferredPending){
+                const bool safe=hr==S_OK&&ordinary&&chain==chosen&&validPresentChain(chain)&&
+                    !privateResizeGuard.suspended()&&!insideDraw&&!overlayInternal&&
+                    queryClearBeforePresent&&queryClearAtReturn&&!nativeQueries.lossMask()&&
+                    !deferredForeignBoundary.exchange(false);
+                const bool witness=latePublication.selectedInterval(chain,safe);
+                const auto creates=deferredShaderCreates.load();
+                const auto delta=creates-deferredPriorCreates;deferredPriorCreates=creates;
+                const bool ready=deferredActivation.sample(GetTickCount64(),witness,delta,deferredShaderInFlight.load()!=0);
+                if(privateResizeGuard.suspended()||nativeQueries.lossMask()||ready){
+                    deferredPending=false;deferredShaderWatch.store(false);latePublication.endSelectedObservation();
+                    if(ready&&!privateResizeGuard.suspended()&&!contextConflict.load()&&
+                       publicationActivation.claim(chain==chosen,hr==S_OK&&ordinary,captureThread()&&!insideDraw&&!overlayInternal)){
+                        privateTrialTrace.event(L".ngx-trial.log",26,"native_deferred_activation_stable");
+                        inside=true;
+                        const auto activation=publicationActivationSink(device.Get(),context.Get(),chosen);
+                        inside=false;
+                        const char* label=activation==S_OK?"fc4_ngx_auto_attach_ready":"fc4_ngx_auto_attach_rejected";
+                        privateTrialTrace.event(L".ngx-trial.log",0,label,activation);
+                        OutputDebugStringA(label);
+                    }
+                }
+            }
+            if(hr==S_OK&&ordinary&&chain==chosen){clearProducers();presentSink();}
         }
         // Freeze identity. No diagnostic 30-Present following or guessed
         // migration. Replacement requires explicit lifecycle teardown.
@@ -3622,7 +3678,7 @@ bool cleanup() noexcept {
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     privateDepthUsage.finish();privateCoverageStall.reset();coverageStallFirstDepth={};privateCoverageOnly=privateJitterOnly=privatePermissiveDiagnostic=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
-    publicationActivation={};publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();privateResizeWitness.reset();origResizeBuffers=nullptr;origResizeBuffers1=nullptr;privateTrialComposed=privateTrialEvaluated=false;
+    publicationActivation={};deferredActivation={};deferredPending=false;deferredShaderWatch=false;deferredForeignBoundary=false;deferredShaderCreates=0;deferredShaderInFlight=0;deferredPriorCreates=0;publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();privateResizeWitness.reset();origResizeBuffers=nullptr;origResizeBuffers1=nullptr;privateTrialComposed=privateTrialEvaluated=false;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;computeIndex.reset();for(auto& e:computeEntries)e={};pixelIdentities.reset();for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }
@@ -4067,6 +4123,7 @@ extern "C" BOOL WINAPI FC4EnableNativePublicationActivation(FC4NativePublication
         fc4native::privatePermissiveRequested();
     sharedRasterDiscovery=enabled(L"FC4_ENHANCED_NGX_EVALUATION_ONLY")||enabled(L"FC4_ENHANCED_NGX_VIEWPORT_TRIAL")||
         diagnosticDiscovery||(qualityPrepareOnly==TRUE&&enabled(L"FC4_ENHANCED_NGX_QUALITY_EVALUATION_ONLY"));
+    deferredShaderWatch.store(diagnosticDiscovery&&fc4native::privatePrototypeLiveBuilt());
     publicationActivationSink=callback;return TRUE;
 }
 extern "C" HRESULT WINAPI FC4ReadSelectedPublicationChain(IDXGISwapChain** out) noexcept {
