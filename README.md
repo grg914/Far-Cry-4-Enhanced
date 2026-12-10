@@ -2,9 +2,9 @@
 
 **Development / diagnostics only. No playable DLAA/DLSS release.** Start with [AGENTS.md](AGENTS.md), [current handoff](docs/session-handoff.md), [canonical state](docs/project-state.json), [A53–A64 progress](docs/pre-dlaa-progress.md) and [repository maturity audit](docs/repository-status-audit-2026-12-09.md).
 
-- Last verified prototype [CI849](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48513753639) 5/5 on 56a1c55; Windows 58/58 including 300 direct + 300 single-instance synthetic conversion draws. Strict main CI838 separately.
-- Last actual base trial 6932edb: NGX evaluated and composed once; no confirmed publication; DXGI mono-instance caller passed, internal reason9 viewport. [Prototype 3a7758f](https://github.com/grg914/Far-Cry-4-Enhanced/commit/3a7758f468b1e2754e1f884bea88517c651374a2) corrects viewport overconstraint; [CI851](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48525915773) pending.
-- CI849 actual trial did not reach evaluation. CI850 actual trial composed once but no confirmed publication. Game hold reinstated pending CI851 and fresh private receipt. No game publication proof. Actual source t0 identity and publication still unproved. Synthetic WARP rendering is not actual game/NGX or DXGI display evidence. No generic bypass, no corpus rerun, no private binary release.
+- Last verified prototype [CI851](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48525915773) 5/5 on 3a7758f; Windows 58/58 and adapter 20/20; 600 synthetic direct/mono-instance WARP draws with viewport variations. Strict main CI838 separately.
+- Last actual base trial 6932edb: NGX evaluated and composed once; no confirmed publication; DXGI mono-instance caller passed, internal reason9 viewport. [Prototype 3a7758f](https://github.com/grg914/Far-Cry-4-Enhanced/commit/3a7758f468b1e2754e1f884bea88517c651374a2) corrects viewport overconstraint; [CI851](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48525915773) verified 5/5.
+- CI849 actual trial did not reach evaluation. CI850 actual trial composed once but no confirmed publication. Game hold remains pending fresh private receipt after CI851 success. No game publication proof. Actual source t0 identity and publication still unproved. Synthetic WARP rendering is not actual game/NGX or DXGI display evidence. No generic bypass, no corpus rerun, no private binary release.
 - Strict A60/A61/A62/A63 acceptance outstanding. First sustained native DLAA and visual/temporal validation in base campaign; DLC afterward, then DLSS 4.5 Quality.
 
 ---

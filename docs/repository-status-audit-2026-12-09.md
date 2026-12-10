@@ -193,3 +193,10 @@ Point de reprise actuel — 2026-12-10 / Pass 131
 Essai 6932edb949bf18cc1662c66c971332b4607c3fd0 : 2220 Presents, une évaluation NGX et composition S_OK, zéro publication, caméra 1/1. DXGI DrawInstanced(4,1,0,0) caller_mask0 validé en jeu, nouveau reason9 viewport, first0 mask64 terminal, historique rejeté. Prototype 3a7758f468b1e2754e1f884bea88517c651374a2 corrige couverture viewport0 et instrumente viewport/scissor/blend/t0/LUT. CI851 (48525915773) en cours. STOP jeu avant CI et nouvelle compilation privée cinq binaires/six exécutions + reçu revu. Viewport réel et t0 inconnus. Cible ≥600 vrais Presents DLAA consécutifs, visuel, rollback. Main strict CI838 inchangée, DLC/SR interdits.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass132 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 132
+CI851 5/5 vérifiée sur 3a7758f468b1e2754e1f884bea88517c651374a2 (48525915773), Windows natif 58/58, adapter Windows 20/20, 600 conversions WARP synthétiques avec variantes viewport validées. Essai précédent 6932edb : NGX et composition S_OK une fois, zéro publication, reason9 viewport, caller_mask0, first0 mask64 terminal. Viewport réel et t0 inconnus. STOP jeu avant nouvelle compilation privée cinq binaires/six exécutions et reçu revu. Cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, visuel et rollback. Main strict CI838 inchangée, DLC/SR interdits.
+
+No new repository-wide audit or acceptance promotion.
