@@ -45,6 +45,7 @@
 #include <intrin.h>
 #include <climits>
 #include <cmath>
+#include <chrono>
 using Microsoft::WRL::ComPtr;
 namespace {
 fc4native::StartupTrace trace;
@@ -372,6 +373,8 @@ bool privateSrAwaiting{},privateSrBlitSubmitted{};
 fc4native::LatePublicationSelection latePublication;
 fc4native::NativePublicationActivationOnce publicationActivation;
 fc4native::DeferredNativeActivation deferredActivation;
+fc4native::DeferredActivationCensus deferredCensus;
+fc4native::StartupTrace deferredCensusTrace;
 std::atomic<bool> deferredShaderWatch{false},deferredForeignBoundary{false};
 std::atomic<unsigned> deferredShaderCreates{0},deferredShaderInFlight{0};
 unsigned deferredPriorCreates{};
@@ -3568,10 +3571,22 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 if(foreign)privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",26,"native_deferred_activation_foreign",S_FALSE);
                 if(witness&&!busy&&delta<=fc4native::DeferredNativeActivation::maxShaderCreatesPerInterval)
                     privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",27,"native_deferred_activation_sample");
-                const auto now=GetTickCount64();
+                // GetTickCount64 has a coarse 10-16ms tick. On fast frames
+                // equal timestamps spuriously reset the stable window. Use
+                // monotonic steady_clock with millisecond quantization.
+                using Clock=std::chrono::steady_clock;
+                static const auto epoch=Clock::now();
+                const auto now=static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-epoch).count());
                 const bool ready=safe&&!witness?
                     deferredActivation.missSafeWitness(now,delta,busy):
                     deferredActivation.sample(now,witness,delta,busy);
+                if(deferredCensus.observe(now,safe,witness,delta,busy,deferredActivation.windowMilliseconds())){
+                    char label[224]{};
+                    const auto& s=deferredCensus;
+                    const int n=std::snprintf(label,sizeof(label),"deferred_census seq=%u ms=%u n=%u ok=%u unsafe=%u miss=%u burst=%u busy=%u dup=%u max_create=%u best_ms=%u max_gap=%u",
+                        s.seq,s.ms,s.n,s.ok,s.unsafe,s.miss,s.burst,s.busy,s.dup,s.maxCreate,s.bestMs,s.maxGap);
+                    if(n>0&&n<static_cast<int>(sizeof(label)))deferredCensusTrace.event(L".ngx-deferred-census.log",s.seq-1,label);
+                }
                 if(privateResizeGuard.suspended()||nativeQueries.lossMask()||contextConflict.load()){
                     privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",29,"native_deferred_activation_terminal",E_FAIL);
                     deferredPending=false;deferredShaderWatch.store(false);latePublication.endSelectedObservation();
@@ -3710,7 +3725,7 @@ bool cleanup() noexcept {
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     privateDepthUsage.finish();privateCoverageStall.reset();coverageStallFirstDepth={};privateCoverageOnly=privateJitterOnly=privatePermissiveDiagnostic=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
-    publicationActivation={};deferredActivation={};deferredPending=false;deferredShaderWatch=false;deferredForeignBoundary=false;deferredShaderCreates=0;deferredShaderInFlight=0;deferredPriorCreates=0;publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();privateResizeWitness.reset();origResizeBuffers=nullptr;origResizeBuffers1=nullptr;privateTrialComposed=privateTrialEvaluated=false;
+    publicationActivation={};deferredActivation={};deferredCensus={};deferredPending=false;deferredShaderWatch=false;deferredForeignBoundary=false;deferredShaderCreates=0;deferredShaderInFlight=0;deferredPriorCreates=0;publicationActivationSink=nullptr;sharedRasterDiscovery=false;privateResizeGuard.reset();privateResizeWitness.reset();origResizeBuffers=nullptr;origResizeBuffers1=nullptr;privateTrialComposed=privateTrialEvaluated=false;
     initialized=false;presentationOnly=false;presentSink=nullptr;presentWatching=false;presentAttempted=false;constantCapture.reset();prepassConstants.reset();prepassConstantOrdinal=0;prepassConstantBytes=0;cameraCapture.reset();blitVertices.reset();surfaceProbe={};fpsOverlay={};fpsRequested=FC4FpsOff;fpsApplied=FC4FpsOff;fpsLast=fpsStatus(FC4FpsOff,E_PENDING);spatialPreview={};spatialEnabled=false;spatialArmed=false;publicationTraceOnly=false;spatialDrawsBeforeCapture=0;discoverPublication=false;latePublication={};discoverRender=false;renderOwner=0;contextConflict=false;selectedChain.store(nullptr);pendingChain.Reset();pendingPresents=0;chainChanges=0;renderChain.Reset();publishedChain.store(nullptr);watchedChain.Reset();watchedFactory.Reset();bound={};for(auto& e:entries)e={};for(auto& e:txaaEntries)e={};txaaUsage={};txaaBound=nullptr;for(auto& e:candidateEntries)e={};candidateUsage={};candidateBound=nullptr;computeIndex.reset();for(auto& e:computeEntries)e={};pixelIdentities.reset();for(auto& e:pixelPrepasses)e={};prepassBound={};prepassPending=false;clearProducers();device.Reset();context.Reset();sink=nullptr;owner=0;return true;
 }
 }

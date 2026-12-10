@@ -49,5 +49,22 @@ int main(){
     DeferredNativeActivation noWitness;
     for(unsigned i=0;i<500;++i)require(!noWitness.missSafeWitness(i*100,0,false));
     require(!noWitness.sample(50000,true,0,false));
+    // At 125 FPS a 16ms quantized clock duplicates consecutive times.
+    // The same sequence with a 1ms monotonic clock reaches the real 30s gate.
+    DeferredNativeActivation coarse,fine;
+    for(unsigned i=0;i<=3750;++i){
+        require(!coarse.sample((i*8/16)*16,true,0,false));
+        require(fine.sample(i*8,true,0,false)==(i==3750));
+    }
+    fc4native::DeferredActivationCensus census;
+    require(!census.observe(0,true,true,0,false,0));
+    require(!census.observe(0,true,false,9,false,0));
+    require(!census.observe(100,false,false,12,true,0));
+    require(census.observe(5000,true,true,8,false,250));
+    require(census.seq==1&&census.n==4&&census.ok==2&&census.unsafe==1&&census.miss==1&&
+        census.burst==2&&census.busy==1&&census.dup==1&&census.maxCreate==12&&
+        census.bestMs==250&&census.maxGap==5000&&census.ms==5000);
+    for(unsigned i=2;i<=32;++i)require(census.observe(i*5000,true,true,0,false,0));
+    require(!census.observe(165000,true,true,0,false,0)&&census.seq==32);
     std::puts("deferred_native_activation: all fixtures passed");
 }

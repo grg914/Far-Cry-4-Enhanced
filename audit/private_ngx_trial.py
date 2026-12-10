@@ -820,10 +820,49 @@ def diagnostic_warmup_observation(record):
     return result
 
 
+def deferred_activation_census(record):
+    """Bounded cumulative pre-attach evidence; never an activation gate."""
+    name="trial.ngx-deferred-census.log"
+    result={"status":"unavailable","snapshots":[],"activation_allowed":False}
+    if record.get("mode")!="permissive_diagnostic":
+        return result
+    logs=record.get("logs",{})
+    if name in record.get("invalid_logs",[]):
+        return {**result,"status":"invalid_evidence"}
+    if name not in logs:
+        return result
+    lines=logs[name]
+    if not qualification_marker_lines(lines):
+        return {**result,"status":"invalid_evidence"}
+    keys=("seq","ms","n","ok","unsafe","miss","burst","busy","dup","max_create","best_ms","max_gap")
+    pattern="deferred_census "+" ".join(key+r"=(\d{1,10})" for key in keys)+r" pid=(\d{1,10}) tid=(\d{1,10}) value=0x00000000"
+    rows=[]
+    identity=None
+    previous={key:0 for key in keys}
+    for line in lines:
+        m=re.fullmatch(pattern,line)
+        if not m:
+            return {**result,"status":"invalid_evidence"}
+        values=tuple(map(int,m.groups()))
+        row=dict(zip(keys,values[:-2]))
+        ident=values[-2:]
+        if (any(v>0xffffffff for v in values) or (identity is not None and identity!=ident) or
+            row["seq"]!=previous["seq"]+1 or row["ms"]-previous["ms"]<5000 or
+            row["n"]<=previous["n"] or any(row[k]<previous[k] for k in keys) or
+            row["ok"]+row["unsafe"]+row["miss"]>row["n"] or
+            any(row[k]>row["n"] for k in ("burst","busy","dup")) or
+            (row["burst"]>0)!=(row["max_create"]>8)):
+            return {**result,"status":"invalid_evidence"}
+        identity=ident
+        rows.append(row)
+        previous=row
+    return {**result,"status":"observed","snapshots":rows}
+
+
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None, campaign=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-fault.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192, "trial.ngx-contract.log":8192,
-              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-permissive.log":8192, "trial.ngx-warmup.log":8192, "trial.ngx-retry.log":8192, "trial.ngx-late-depth.log":8192, "trial.ngx-postcompose.log":8192, "trial.ngx-route.log":8192, "trial.ngx-camera-selection.log":8192, "trial.ngx-present-callers.log":8192,
+              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-permissive.log":8192, "trial.ngx-warmup.log":8192, "trial.ngx-deferred-census.log":8192, "trial.ngx-retry.log":8192, "trial.ngx-late-depth.log":8192, "trial.ngx-postcompose.log":8192, "trial.ngx-route.log":8192, "trial.ngx-camera-selection.log":8192, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable, invalid_logs = {}, [], []
     for name, limit in limits.items():
@@ -837,7 +876,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                 raise ValueError("oversize log")
             if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log',
                         'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log','trial.ngx-fault.log','trial.ngx-contract.log',
-                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log','trial.ngx-permissive.log','trial.ngx-warmup.log','trial.ngx-retry.log','trial.ngx-late-depth.log','trial.ngx-postcompose.log','trial.ngx-route.log','trial.ngx-camera-selection.log') or (
+                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log','trial.ngx-permissive.log','trial.ngx-warmup.log','trial.ngx-deferred-census.log','trial.ngx-retry.log','trial.ngx-late-depth.log','trial.ngx-postcompose.log','trial.ngx-route.log','trial.ngx-camera-selection.log') or (
                         mode=='permissive_diagnostic' and name=='trial.ngx-eval.log'):
                 # Preserve blank lines and a torn final record for strict
                 # evidence logs. A malformed existing file is not absence.
@@ -877,6 +916,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     if mode == 'permissive_diagnostic':
         report['observer_census'] = observer_census_status(logs)
         report['diagnostic_warmup']=diagnostic_warmup_observation(report)
+        report['deferred_activation_census']=deferred_activation_census(report)
         report['diagnostic_only']=True
         report['strict_qualification_allowed']=False
         report['permissive_publication']=permissive_publication_observation(report)

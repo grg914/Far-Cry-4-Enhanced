@@ -41,5 +41,39 @@ public:
     // no SDK call occurred, so reacquire a full fresh stable window.
     void restartUnclaimed() noexcept {consumed_=false;interrupt();}
     bool consumed() const noexcept{return consumed_;}
+    std::uint64_t windowMilliseconds() const noexcept{return samples_?last_-start_:0;}
+};
+
+// Owner-only, diagnostic-only cumulative snapshots. Counters overlap: a
+// missing/unsafe boundary can also have a burst or busy shader creation.
+// At most 32 writes, >=5 seconds apart; no effect on admission.
+struct DeferredActivationCensus {
+    unsigned seq{},ms{},n{},ok{},unsafe{},miss{},burst{},busy{},dup{},maxCreate{},bestMs{},maxGap{};
+private:
+    bool started_{},hadWitness_{};
+    std::uint64_t first_{},last_{},lastReport_{},lastWitness_{};
+    static void increment(unsigned& x) noexcept {if(x<0xffffffffu)++x;}
+    static unsigned bounded(std::uint64_t x) noexcept {return x>0xffffffffu?0xffffffffu:static_cast<unsigned>(x);}
+    static void maximum(unsigned& x,unsigned y) noexcept {if(y>x)x=y;}
+public:
+    bool observe(std::uint64_t now,bool safe,bool witness,unsigned creates,bool inFlight,std::uint64_t window) noexcept {
+        if(seq>=32)return false;
+        if(!started_){started_=true;first_=last_=lastReport_=now;}
+        else if(now==last_)increment(dup);
+        last_=now;
+        increment(n);
+        if(!safe)increment(unsafe);
+        else if(!witness)increment(miss);
+        else if(!inFlight&&creates<=DeferredNativeActivation::maxShaderCreatesPerInterval)increment(ok);
+        if(creates>DeferredNativeActivation::maxShaderCreatesPerInterval)increment(burst);
+        if(inFlight)increment(busy);
+        maximum(maxCreate,creates);maximum(bestMs,bounded(window));
+        if(safe&&witness){
+            if(hadWitness_&&now>=lastWitness_)maximum(maxGap,bounded(now-lastWitness_));
+            lastWitness_=now;hadWitness_=true;
+        }
+        if(now<lastReport_||now-lastReport_<5000)return false;
+        lastReport_=now;ms=bounded(now-first_);++seq;return true;
+    }
 };
 }

@@ -497,6 +497,20 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertFalse(complete["full_draw_admission_evaluated"])
         self.assertEqual(permissive_refusal_ranking(rows+[""])["status"],"invalid_or_incomplete")
 
+    def test_deferred_activation_census(self):
+        from private_ngx_trial import deferred_activation_census
+        name="trial.ngx-deferred-census.log"
+        first="deferred_census seq=1 ms=5000 n=300 ok=260 unsafe=0 miss=30 burst=10 busy=0 dup=0 max_create=12 best_ms=2000 max_gap=80 pid=1 tid=2 value=0x00000000"
+        second="deferred_census seq=2 ms=10000 n=600 ok=530 unsafe=0 miss=50 burst=20 busy=0 dup=0 max_create=12 best_ms=4000 max_gap=90 pid=1 tid=2 value=0x00000000"
+        def read(rows):
+            return deferred_activation_census({"mode":"permissive_diagnostic","logs":{name:rows}})
+        self.assertEqual(read([first,second])["snapshots"][-1]["best_ms"],4000)
+        self.assertFalse(read([first,second])["activation_allowed"])
+        for rows in ([first,first],[second],[first,second.replace("tid=2","tid=3")],
+                     [first,second.replace("burst=20","burst=9")],
+                     [first,second.replace("ms=10000","ms=9999")],[first,""]):
+            self.assertEqual(read(rows)["status"],"invalid_evidence")
+
     def test_diagnostic_warmup_observation(self):
         from private_ngx_trial import diagnostic_warmup_observation
         name="trial.ngx-warmup.log"
