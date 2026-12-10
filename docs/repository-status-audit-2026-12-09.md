@@ -200,3 +200,10 @@ Point de reprise actuel — 2026-12-10 / Pass 132
 CI851 5/5 vérifiée sur 3a7758f468b1e2754e1f884bea88517c651374a2 (48525915773), Windows natif 58/58, adapter Windows 20/20, 600 conversions WARP synthétiques avec variantes viewport validées. Essai précédent 6932edb : NGX et composition S_OK une fois, zéro publication, reason9 viewport, caller_mask0, first0 mask64 terminal. Viewport réel et t0 inconnus. STOP jeu avant nouvelle compilation privée cinq binaires/six exécutions et reçu revu. Cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, visuel et rollback. Main strict CI838 inchangée, DLC/SR interdits.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass133 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 133
+CI851 5/5 vérifiée sur 3a7758f468b1e2754e1f884bea88517c651374a2 (48525915773), Windows natif 58/58, adapter 20/20, WARP 600 conversions synthétiques. Reçu privé conforme, cinq binaires/six exécutions déduites de l'ordre du script; logs individuels et rehash indépendant DLL absents. Hold Pass118 revu : un seul essai base hors ligne AA Off natif permissif après préflight lanceur. Viewport réel et t0 inconnus. Retour trial-report.json + visuel; examiner postcompose viewport/scissor/raster/blend/t0/LUT. Cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, refused=0, accepted=1, sampled_joined_images>0 et nettoyage. Aucun changement runtime/scan/bypass, main strict CI838 inchangée, DLC/SR interdits.
+
+No new repository-wide audit or acceptance promotion.
