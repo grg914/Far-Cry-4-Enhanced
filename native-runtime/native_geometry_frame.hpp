@@ -326,6 +326,31 @@ inline bool prototypePresentOffscreenAllocation(const D3D11_TEXTURE2D_DESC& d,UI
         (!(d.MiscFlags&D3D11_RESOURCE_MISC_GENERATE_MIPS)||(d.BindFlags&D3D11_BIND_SHADER_RESOURCE))&&
         (d.BindFlags&D3D11_BIND_RENDER_TARGET);
 }
+// Candidate presentation bridge identity proof, deliberately not wired
+// into admission until the exact original PS assembly establishes its
+// color read slot and the downstream publication contract is resolved.
+// An SRV binding is not proof of a shader read or a final displayed image.
+inline bool prototypePresentBridgeBinding(ID3D11DeviceContext* c,ID3D11Texture2D* source,
+    ID3D11Resource* destination,UINT inputSlot,UINT width,UINT height) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||!source||!destination||!width||!height||inputSlot>=D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT||
+       c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+    D3D11_TEXTURE2D_DESC d{};source->GetDesc(&d);
+    if(d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||d.Width!=width||d.Height!=height||
+       d.MipLevels!=1||d.ArraySize!=1||d.SampleDesc.Count!=1||d.SampleDesc.Quality||
+       d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags)return false;
+    ComPtr<IUnknown> srcId,dstId,readId;
+    if(FAILED(source->QueryInterface(IID_PPV_ARGS(srcId.GetAddressOf())))||!srcId||
+       FAILED(destination->QueryInterface(IID_PPV_ARGS(dstId.GetAddressOf())))||!dstId||
+       srcId.Get()==dstId.Get())return false;
+    ComPtr<ID3D11ShaderResourceView> srv;c->PSGetShaderResources(inputSlot,1,srv.GetAddressOf());
+    if(!srv)return false;
+    D3D11_SHADER_RESOURCE_VIEW_DESC v{};srv->GetDesc(&v);
+    if(v.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||v.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||
+       v.Texture2D.MostDetailedMip||v.Texture2D.MipLevels!=1)return false;
+    ComPtr<ID3D11Resource> resource;srv->GetResource(resource.GetAddressOf());
+    return resource&&SUCCEEDED(resource.As(&readId))&&readId&&readId.Get()==srcId.Get();
+}
 // Scalar-only witness for the first refusal. No addresses or retained COM.
 struct PrototypePresentOffscreenDetails {
     unsigned reason=9; // caller guard not satisfied

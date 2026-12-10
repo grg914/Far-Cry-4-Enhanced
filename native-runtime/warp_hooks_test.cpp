@@ -1034,6 +1034,30 @@ int main(){
         if(fc4native::prototypePresentOffscreenAllocation(shared,mipDesc.Width,mipDesc.Height))return 1695;
         shared=mipDesc;shared.BindFlags=D3D11_BIND_RENDER_TARGET;
         if(fc4native::prototypePresentOffscreenAllocation(shared,mipDesc.Width,mipDesc.Height))return 1696;
+        // Candidate bridge: distinguish the real source from an identical
+        // descriptor, destination alias, unbound/incorrect input slot.
+        // The slot is synthetic, not an assertion about the original PS.
+        auto sourceDesc=bgraDesc;sourceDesc.BindFlags|=D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> bridgeSource,impostor;
+        ComPtr<ID3D11ShaderResourceView> bridgeSrv,impostorSrv;
+        if(FAILED(device->CreateTexture2D(&sourceDesc,nullptr,bridgeSource.GetAddressOf()))||
+           FAILED(device->CreateTexture2D(&sourceDesc,nullptr,impostor.GetAddressOf()))||
+           FAILED(device->CreateShaderResourceView(bridgeSource.Get(),nullptr,bridgeSrv.GetAddressOf()))||
+           FAILED(device->CreateShaderResourceView(impostor.Get(),nullptr,impostorSrv.GetAddressOf())))return 1697;
+        ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+        constexpr UINT inputSlot=3;
+        auto* input=bridgeSrv.Get();ctx->PSSetShaderResources(inputSlot,1,&input);
+        auto bridge=[&](ID3D11Resource* dst,UINT slot) noexcept {
+            return fc4native::prototypePresentBridgeBinding(ctx.Get(),bridgeSource.Get(),dst,slot,sourceDesc.Width,sourceDesc.Height);
+        };
+        if(!bridge(fp16.Get(),inputSlot)||bridge(bridgeSource.Get(),inputSlot)||
+           bridge(nullptr,inputSlot)||bridge(fp16.Get(),inputSlot+1)||
+           bridge(fp16.Get(),D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT)||
+           fc4native::prototypePresentBridgeBinding(ctx.Get(),impostor.Get(),fp16.Get(),inputSlot,sourceDesc.Width,sourceDesc.Height))return 1698;
+        input=impostorSrv.Get();ctx->PSSetShaderResources(inputSlot,1,&input);
+        if(bridge(fp16.Get(),inputSlot))return 1699;
+        input=nullptr;ctx->PSSetShaderResources(inputSlot,1,&input);
+        if(bridge(fp16.Get(),inputSlot))return 1700;
         ctx->OMSetRenderTargets(1,&fp16Target,stencilView.Get());
         if(tail(tailVS,tailPS,fp16Desc.Width,fp16Desc.Height))return 1689;
         ctx->OMSetRenderTargets(1,&bgraTarget,nullptr);

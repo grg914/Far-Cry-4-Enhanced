@@ -67,6 +67,38 @@ class CameraAuditTests(unittest.TestCase):
         result=native_temporal_disassembly([("a",raw)],Mock(side_effect=ValueError("failed")),targets)
         self.assertEqual(result["matches"][0]["status"],"disassembly_failed")
         self.assertIsNone(result["matches"][0]["assembly"])
+    def test_present_tail_exact_disassembly(self):
+        import hashlib
+        from unittest.mock import Mock
+        from camera_shader_audit import present_tail_disassembly, PRESENT_TAIL_TARGETS
+        self.assertEqual({stage for _,stage in PRESENT_TAIL_TARGETS.values()},{"vertex","pixel"})
+        self.assertEqual(len(PRESENT_TAIL_TARGETS),2)
+        raw=fixture()
+        sha=hashlib.sha256(raw).hexdigest()
+        missing="0"*64
+        dis=Mock(return_value="vs_5_0\nret\n")
+        report=present_tail_disassembly([("fixture.dll",b"PE"+raw),("duplicate",raw)],
+                                       dis,{sha:("present_tail_vs","vertex"),missing:("present_tail_ps","pixel")})
+        dis.assert_called_once_with(raw)
+        self.assertEqual(report["scope"],"private_exact_temporal_disassembly")
+        self.assertEqual(report["unmatched_sha256"],[missing])
+        self.assertEqual(report["matches"][0]["matching_occurrences"],2)
+        self.assertFalse(report["actual_color_source_verified"])
+        self.assertFalse(report["last_writer_verified"])
+        self.assertFalse(report["activation_allowed"])
+    def test_present_tail_binary_sources_are_read_only(self):
+        import tempfile
+        from pathlib import Path
+        from camera_shader_audit import present_tail_binary_resources
+        with tempfile.TemporaryDirectory() as tmp:
+            dll=Path(tmp)/"local.dll"
+            payload=b"PE"+fixture()
+            dll.write_bytes(payload)
+            row=list(present_tail_binary_resources([dll]))
+            self.assertTrue(row[0][0].startswith("local.dll:"))
+            self.assertNotIn(tmp,row[0][0])
+            self.assertEqual(row[0][1],payload)
+            self.assertEqual(dll.read_bytes(),payload)
     def test_sampling_operand_association_and_exact_runtime_join(self):
         from camera_shader_audit import sampling_instruction_leads,replay_sampling
         asm=("ps_5_0\n"
