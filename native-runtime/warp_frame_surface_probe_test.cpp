@@ -314,6 +314,25 @@ int run(){
         route.validatePendingGeometry(false);
         if(opaque.cancel!=4)return 986;
     }
+    // Explicit loss between acquisitions must retire previously confirmed
+    // history exactly once, without inventing a new logical boundary.
+    {
+        LiveCheck check;check.depth=x.depth;check.motion=x.motion;check.color=x.color;check.sdr=x.sdr;check.luma=x.luma;
+        FC4NativeDlaaCallbacks callbacks{&check,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P route;if(route.armLive(c.Get(),128,72,callbacks)!=S_OK)return 1300;
+        if(!earlyFor(route,5700)||check.capture!=1)return 1301;
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* outputs[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,outputs,nullptr);
+        if(!route.liveDraw(c.Get(),P::composeShader,5710,4,0)||check.compose!=1||check.cancel)return 1302;
+        c->ClearState();route.confirmLivePublication(true);route.boundary();
+        const auto interval=route.liveInterval();
+        if(check.cancel||!route.wantsDepth())return 1303;
+        route.invalidateLiveInterval();route.invalidateLiveInterval();
+        if(check.cancel!=1||route.liveInterval()!=interval||route.wantsDepth()||route.wantsPixel())return 1304;
+        route.boundary();if(!earlyFor(route,5800)||check.capture!=2)return 1305;
+        route.invalidateLiveInterval();route.invalidateLiveInterval();
+        if(check.cancel!=2||route.wantsDepth())return 1306;
+    }
     // Real WARP Begin/End with an isolated snapshot. Keep the snapshot
     // during unrelated native work; execute compose only after End.
     {

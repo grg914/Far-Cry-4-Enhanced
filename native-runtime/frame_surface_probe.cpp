@@ -472,17 +472,22 @@ HRESULT FrameSurfaceProbe::readPrivateColor(ID3D11ShaderResourceView** out) noex
     livePrivateColorRead_=true;
     return live_.privateColor(live_.user,interval_,out);
 }
+void FrameSurfaceProbe::cancelLiveHistory() noexcept {
+    liveConfirmedHistory_=false;
+    live_.cancel(live_.user);
+}
 void FrameSurfaceProbe::discardLiveHistory() noexcept {
     if(!liveEnabled()||GetCurrentThreadId()!=owner_)return;
     // At the selected boundary clearRoute has already retired any pending
     // input. Cancel is idempotent and explicitly invalidates host history.
     if(livePending_||livePublishedAwaiting_)return;
-    live_.cancel(live_.user);
+    cancelLiveHistory();
 }
 void FrameSurfaceProbe::confirmLivePublication(bool presented) noexcept {
     if(!liveEnabled()||GetCurrentThreadId()!=owner_||!livePublishedAwaiting_)return;
     livePublishedAwaiting_=false;livePrivateColorInterval_=0;
-    if(!presented)live_.cancel(live_.user);
+    if(presented)liveConfirmedHistory_=true;
+    else cancelLiveHistory();
 }
 FrameSurfaceProbe::Surface FrameSurfaceProbe::resource(ID3D11View* view,DXGI_FORMAT fmt,bool publication)const noexcept {
     Surface s{};if(!view)return s;
@@ -661,6 +666,10 @@ std::string FrameSurfaceProbe::matrixJson() const {
 void FrameSurfaceProbe::invalidateLiveInterval() noexcept {
     if(!liveEnabled()||GetCurrentThreadId()!=owner_)return;
     clearRoute();confirmLivePublication(false);
+    // An explicit loss of the interval also invalidates the last confirmed
+    // history, even before a new acquisition. The pending/awaiting paths
+    // already cancelled it, so do not notify twice for those paths.
+    if(liveConfirmedHistory_)cancelLiveHistory();
     liveAttempted_=true;liveEvaluated_=false;liveCameraConflict_=true;
     liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraFirst_=0;
     liveCameraAlternativeCount_=0;clearCameraEpochs();
@@ -671,7 +680,7 @@ void FrameSurfaceProbe::boundary() noexcept {
     if(liveEnabled()){attempts_=0;liveAttempted_=false;liveEvaluated_=false;liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraInspections_=0;liveCameraFirst_=0;liveCameraAlternativeCount_=0;clearCameraEpochs();liveCameraConflict_=false;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
-    if(livePending_){livePending_=false;live_.cancel(live_.user);}
+    if(livePending_){livePending_=false;cancelLiveHistory();}
     liveDepthView_.Reset();liveRawDepthView_.Reset();lateDepthOrdinal_=0;lateDepthRefreshed_=false;
     geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;geometryBinding_={};geometrySampling_={};pendingMatrixBytes_=0;
     if(nativeSplit_&&state_==1&&step_)++expired_;

@@ -56,7 +56,7 @@ class FrameSurfaceProbe {
     UINT64 lateDepthOrdinal_{};
     bool lateDepthRefreshed_{};
     HRESULT prepareLateDepthCopy(ID3D11DeviceContext*,UINT,UINT) noexcept;
-    bool livePending_{},liveAttempted_{},liveIncoming_{},livePublishedAwaiting_{},liveEvaluated_{};
+    bool livePending_{},liveAttempted_{},liveIncoming_{},livePublishedAwaiting_{},liveEvaluated_{},liveConfirmedHistory_{};
     bool livePrivateComposition_{},livePrivateColorRead_{},livePrivateInputOnly_{};
     UINT64 livePrivateColorInterval_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
@@ -84,6 +84,7 @@ class FrameSurfaceProbe {
     // boundaries advance the counter; internal route cleanup never does.
     UINT64 interval_{1},pairInterval_{},colorInterval_{};
     void clearRoute() noexcept;
+    void cancelLiveHistory() noexcept;
     void retireExhaustedCapture() noexcept;
     // Exact bloom shader, two raw 16-byte windows at audited b0 offsets.
     // No assumption about their interpretation as SDK exposure.
