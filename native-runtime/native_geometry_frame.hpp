@@ -407,7 +407,24 @@ inline constexpr bool prototypeDxgiDrawShape(FC4DrawKind kind,UINT count,UINT st
 inline constexpr bool prototypeDxgiDestinationUsage(DXGI_USAGE usage) noexcept {
     return usage==(DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_BACK_BUFFER);
 }
-// Only a direct full-screen quad from the exact shader pair, one distinct
+// Exact system quad writes SV_Position only, and its PS loads t0 using
+// integer SV_Position.xy. No depth attachment, depth output or viewport
+// index exists in this path. The first viewport/scissor is authoritative;
+// unused array elements and legal depth ranges do not change XY coverage.
+// Keep full integer-aligned coverage (including a containing viewport).
+inline bool prototypeDxgiViewport(const D3D11_VIEWPORT& vp,UINT n,UINT width,UINT height) noexcept {
+    constexpr UINT capacity=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    if(!n||n>capacity||!width||!height||width>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||
+       height>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)return false;
+    for(float v:{vp.TopLeftX,vp.TopLeftY,vp.Width,vp.Height,vp.MinDepth,vp.MaxDepth})
+        if(!std::isfinite(v))return false;
+    if(vp.MinDepth<0.f||vp.MaxDepth>1.f||vp.MinDepth>vp.MaxDepth)return false;
+    const double x=vp.TopLeftX,y=vp.TopLeftY,w=vp.Width,h=vp.Height;
+    return x>=D3D11_VIEWPORT_BOUNDS_MIN&&y>=D3D11_VIEWPORT_BOUNDS_MIN&&
+        x<=0&&y<=0&&w>0&&h>0&&x+w<=D3D11_VIEWPORT_BOUNDS_MAX&&y+h<=D3D11_VIEWPORT_BOUNDS_MAX&&
+        x+w>=width&&y+h>=height&&std::floor(x)==x&&std::floor(y)==y&&std::floor(w)==w&&std::floor(h)==h;
+}
+// Only a full-screen quad from the exact shader pair, one distinct
 // native FP16 RTV and no other output path. No mutation of native state.
 // The unjoined classification is structurally bounded, never publication.
 inline PrototypeDxgiTail prototypePresentDxgiBindings(ID3D11DeviceContext* c,
@@ -449,9 +466,7 @@ inline PrototypeDxgiTail prototypePresentDxgiBindings(ID3D11DeviceContext* c,
     if(topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)return reject(8);
     D3D11_VIEWPORT views[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT n=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;c->RSGetViewports(&n,views);
-    const auto& vp=views[0];
-    if(n!=1||vp.TopLeftX!=0||vp.TopLeftY!=0||vp.Width!=float(width)||vp.Height!=float(height)||
-       vp.MinDepth!=0||vp.MaxDepth!=1)return reject(9);
+    if(!prototypeDxgiViewport(views[0],n,width,height))return reject(9);
     ComPtr<ID3D11RasterizerState> raster;c->RSGetState(raster.GetAddressOf());
     if(raster){
         D3D11_RASTERIZER_DESC rd{};raster->GetDesc(&rd);

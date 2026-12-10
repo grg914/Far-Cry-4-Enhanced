@@ -1750,8 +1750,25 @@ static int runDxgiPixels(){
        prototypeDxgiDrawShape(FC4DrawIndexed,4,0,1,0)||
        prototypeDxgiDrawShape(FC4DrawIndexedInstanced,4,0,1,0)||
        prototypeDxgiDrawShape(FC4DrawUnknown,4,0,1,0))return 1720;
+    // Exercise exact active viewport, dormant extra viewport, legal
+    // degenerate depth range, and integer-aligned containing viewport.
+    // PS uses absolute screen coordinates, so all four cover the same pixels.
+    auto covering=bridgeVp;covering.TopLeftX=-8;covering.TopLeftY=-4;
+    covering.Width+=16;covering.Height+=8;
+    auto reduced=bridgeVp;reduced.Width-=1;
+    auto shifted=bridgeVp;shifted.TopLeftX=1;
+    auto fractional=bridgeVp;fractional.TopLeftX=-.25f;fractional.Width+=1;
+    auto badDepth=bridgeVp;badDepth.MinDepth=.9f;badDepth.MaxDepth=.1f;
+    using fc4native::prototypeDxgiViewport;
+    if(!prototypeDxgiViewport(bridgeVp,1,128,72)||!prototypeDxgiViewport(covering,2,128,72)||
+       prototypeDxgiViewport(reduced,1,128,72)||prototypeDxgiViewport(shifted,1,128,72)||
+       prototypeDxgiViewport(fractional,1,128,72)||prototypeDxgiViewport(badDepth,1,128,72)||
+       prototypeDxgiViewport(bridgeVp,0,128,72)||prototypeDxgiViewport(bridgeVp,17,128,72))return 1722;
     std::vector<unsigned char> sourceBytes(size_t(sourceDesc.Width)*sourceDesc.Height*4);
     for(unsigned frame=0;frame<600;++frame){
+        D3D11_VIEWPORT activeViews[]{(frame&8u)?covering:bridgeVp,{0,0,1,1,0,1}};
+        if(frame&4u)activeViews[0].MinDepth=activeViews[0].MaxDepth=.5f;
+        ctx->RSSetViewports((frame&16u)?2u:1u,activeViews);
         // Upload exact BGRA bytes, not a floating-point Clear conversion.
         // Alternate alpha to prove the source belongs to this frame.
         const unsigned char alpha=frame&1u?255:0;
@@ -1806,6 +1823,16 @@ static int runDxgiPixels(){
         ++joinedFrames;
     }
     if(joinedFrames!=600)return 1716;
+    // The live classifier must still reject incomplete active viewport
+    // even when a second full viewport exists; only index zero is used.
+    D3D11_VIEWPORT partialViews[]{reduced,bridgeVp};
+    ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+    ctx->PSSetShaderResources(0,2,bridgeInputs);
+    ctx->RSSetViewports(2,partialViews);
+    unsigned rejectedReason=0;
+    if(fc4native::prototypePresentDxgiBindings(ctx.Get(),bridgeSource.Get(),fp16.Get(),
+        sourceDesc.Width,sourceDesc.Height,4,0,DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_BACK_BUFFER,
+        &rejectedReason)!=Bridge::rejected||rejectedReason!=9)return 1723;
     std::puts("WARP synthetic DXGI consumer: 600 consecutive pixel-verified draws");
     ctx->ClearState();
     return 0;

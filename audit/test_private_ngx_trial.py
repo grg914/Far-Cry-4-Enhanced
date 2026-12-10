@@ -1665,6 +1665,12 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('diagnostic_present_offscreen_refused reason=',observed)
         self.assertIn('tailDetails.usageResult',observed)
         self.assertIn('diagnostic_present_dxgi_refused reason=',observed)
+        for marker in ('diagnostic_dxgi_viewports','diagnostic_dxgi_state','diagnostic_dxgi_inputs'):
+            self.assertIn(marker,observed)
+        self.assertIn('prototypeDxgiViewport(views[0],n,width,height)',frame)
+        vp=frame.split('inline bool prototypeDxgiViewport(',1)[1].split('inline PrototypeDxgiTail prototypePresentDxgiBindings(',1)[0]
+        for guard in ('!n||n>capacity','std::isfinite(v)','vp.MinDepth>vp.MaxDepth','x+w>=width&&y+h>=height','std::floor(x)==x'):
+            self.assertIn(guard,vp)
         shape=frame.split('inline constexpr bool prototypeDxgiDrawShape(',1)[1].split('inline constexpr bool prototypeDxgiDestinationUsage(',1)[0]
         for guard in ('kind==FC4DrawDirect||kind==FC4DrawInstanced','count==4','start==0','instances==1','firstInstance==0'):
             self.assertIn(guard,shape)

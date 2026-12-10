@@ -1289,6 +1289,41 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
                 std::snprintf(bridgeLabel,sizeof(bridgeLabel),"diagnostic_present_dxgi_refused reason=%u count=%u start=%u kind=%u instances=%u first_instance=%u caller_mask=%u",
                     bridgeReason,count,start,unsigned(kind),instances,firstInstance,callerMask);
                 privatePostComposeTrace.event(L".ngx-postcompose.log",10,bridgeLabel,S_FALSE);
+                // Collect all later scalar guards together, even if an
+                // earlier viewport predicate fails. No D3D mutation.
+                constexpr UINT cap=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+                D3D11_VIEWPORT vp[cap]{};UINT nv=cap;c->RSGetViewports(&nv,vp);
+                D3D11_RECT sc[cap]{};UINT ns=cap;c->RSGetScissorRects(&ns,sc);
+                char detail[192]{};
+                std::snprintf(detail,sizeof(detail),"diagnostic_dxgi_viewports n=%u first=%g,%g,%g,%g,%g,%g scissor_n=%u first_rect=%ld,%ld,%ld,%ld",
+                    nv,double(vp[0].TopLeftX),double(vp[0].TopLeftY),double(vp[0].Width),double(vp[0].Height),
+                    double(vp[0].MinDepth),double(vp[0].MaxDepth),ns,sc[0].left,sc[0].top,sc[0].right,sc[0].bottom);
+                privatePostComposeTrace.event(L".ngx-postcompose.log",11,detail,S_FALSE);
+                ComPtr<ID3D11RasterizerState> rs;c->RSGetState(rs.GetAddressOf());
+                D3D11_RASTERIZER_DESC rd{};if(rs)rs->GetDesc(&rd);
+                ComPtr<ID3D11BlendState> bs;UINT sampleMask{};c->OMGetBlendState(bs.GetAddressOf(),nullptr,&sampleMask);
+                D3D11_BLEND_DESC bd{};if(bs)bs->GetDesc(&bd);
+                ComPtr<ID3D11BlendState1> bs1;D3D11_BLEND_DESC1 bd1{};
+                if(bs&&SUCCEEDED(bs.As(&bs1))&&bs1)bs1->GetDesc1(&bd1);
+                std::snprintf(detail,sizeof(detail),"diagnostic_dxgi_state rs=%u fill=%u cull=%u ccw=%u scissor=%u blend=%u a2c=%u blend0=%u write=%u logic=%u samples=%08x",
+                    unsigned(bool(rs)),UINT(rd.FillMode),UINT(rd.CullMode),UINT(rd.FrontCounterClockwise),UINT(rd.ScissorEnable),
+                    unsigned(bool(bs)),UINT(bd.AlphaToCoverageEnable),UINT(bd.RenderTarget[0].BlendEnable),
+                    UINT(bd.RenderTarget[0].RenderTargetWriteMask),UINT(bd1.RenderTarget[0].LogicOpEnable),sampleMask);
+                privatePostComposeTrace.event(L".ngx-postcompose.log",12,detail,S_FALSE);
+                ComPtr<ID3D11ShaderResourceView> source,lut;c->PSGetShaderResources(0,1,source.GetAddressOf());
+                c->PSGetShaderResources(1,1,lut.GetAddressOf());
+                ComPtr<ID3D11SamplerState> lutSampler;c->PSGetSamplers(1,1,lutSampler.GetAddressOf());
+                D3D11_SHADER_RESOURCE_VIEW_DESC sv{},lv{};if(source)source->GetDesc(&sv);if(lut)lut->GetDesc(&lv);
+                ComPtr<ID3D11Resource> sr;if(source)source->GetResource(sr.GetAddressOf());
+                ComPtr<ID3D11Texture2D> st;D3D11_TEXTURE2D_DESC sd{};if(sr&&SUCCEEDED(sr.As(&st))&&st)st->GetDesc(&sd);
+                ComPtr<IUnknown> sid,cid;
+                const bool sourceMatches=sr&&presentComposedSource&&SUCCEEDED(sr.As(&sid))&&sid&&
+                    SUCCEEDED(presentComposedSource->QueryInterface(IID_PPV_ARGS(cid.GetAddressOf())))&&cid&&sid.Get()==cid.Get();
+                std::snprintf(detail,sizeof(detail),"diagnostic_dxgi_inputs source=%u view=%u,%u,%u,%u tex=%u,%u,%u,%u,%u,%u same=%u lut=%u,%u sampler=%u",
+                    unsigned(bool(source)),UINT(sv.Format),UINT(sv.ViewDimension),sv.Texture2D.MostDetailedMip,sv.Texture2D.MipLevels,
+                    UINT(sd.Format),sd.Width,sd.Height,sd.MipLevels,sd.ArraySize,sd.SampleDesc.Count,unsigned(sourceMatches),
+                    UINT(lv.Format),UINT(lv.ViewDimension),unsigned(bool(lutSampler)));
+                privatePostComposeTrace.event(L".ngx-postcompose.log",13,detail,S_FALSE);
                 // Historical descriptor detail retained for comparison.
                 // First unsafe direct draw only; report the old predicate
                 // and the descriptor read by that exact classification.
