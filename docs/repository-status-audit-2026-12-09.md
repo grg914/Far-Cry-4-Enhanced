@@ -137,3 +137,10 @@ Point de reprise actuel — 2026-12-10 / Pass 123
 CI848 5/5 vérifiée sur 32b6fff6bdff3fec3e67de0f7242a8610ec3380d (48509435011), Windows 58/58, dont native_warp_hooks et native_warp_dxgi_pixels (600 conversions synthétiques). CI847 code8 résolu par isolation; compteur exact et mécanisme non démontrés. Aucun changement runtime. Prochain blocage M5/postfx_route : compilation privée opt-in, cinq fixtures et reçu correspondant. STOP jeu jusqu'à vérification de ces résultats et revue du hold. Aucun nouveau désassemblage. Critère jeu ultérieur ≥600 vrais Presents DLAA consécutifs, diagnostic_present>0, sampled_joined_images>0 et visuel. Main strict CI838 inchangée.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass124 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 124
+CI848 5/5 vérifiée sur 32b6fff6bdff3fec3e67de0f7242a8610ec3380d (48509435011), Windows 58/58. Reçu privé propriétaire conforme aux pins/commit/Release x64/opt-in et trois DLL; cinq fixtures déduites de l'ordre du script, logs individuels non fournis, binaires non rehachés indépendamment. Hold Pass118 revu : un seul essai privé permissif campagne principale hors ligne AA Off à taille native, conditionné aux vérifications locales du lanceur. Retour trial-report.json + visuel; cible ≥600 vrais Presents DLAA consécutifs, diagnostic_present_dxgi_joined, refused=0, accepted=1, diagnostic_compose_present_join et sampled_joined_images>0, nettoyage complet. Aucun nouveau build/scan ni changement runtime, main strict CI838 inchangée, DLC/SR interdits.
+
+No new repository-wide audit or acceptance promotion.

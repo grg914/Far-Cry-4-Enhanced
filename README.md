@@ -4,7 +4,7 @@
 
 - Last verified prototype [CI848](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48509435011) 5/5 on 32b6fff; Windows 58/58, isolated hook and 600 synthetic pixel conversion fixtures passed. CI847 code8 regression resolved by isolation, exact mismatching counter unknown. Strict main CI838 separately.
 - Last actual base trial cb254b3: NGX evaluation, handoff and composition succeeded once; zero joined Presents. Exact offline DXGI conversion semantics verified, actual source resource and visible publication not yet proved.
-- WARP and full exact CI now passed; owner game-trial hold remains pending fresh private build, five targeted fixtures and receipt review. Synthetic WARP rendering is not actual game/NGX or DXGI display evidence. No generic bypass, no corpus rerun, no private binary release.
+- WARP and full exact CI passed; owner private receipt reviewed, five focused tests inferred from build order. One base-only offline permissive trial conditional on local source/DLL/SDK/game preflight; no independent DLL rehash or game evidence. Synthetic WARP rendering is not actual game/NGX or DXGI display evidence. No generic bypass, no corpus rerun, no private binary release.
 - Strict A60/A61/A62/A63 acceptance outstanding. First sustained native DLAA and visual/temporal validation in base campaign; DLC afterward, then DLSS 4.5 Quality.
 
 ---
