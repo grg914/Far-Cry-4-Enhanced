@@ -1579,7 +1579,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('diagnostic_prototype_endpoint_arm mask=%u mutation=%u query_epoch=%u',present)
         self.assertIn('const bool retainDiagnosticHistory=joined&&exactDiagnosticPublication;',present)
         self.assertIn('if(fc4native::privatePrototypeLiveBuilt())',present)
-        self.assertIn('geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed,recoverable);',present)
+        self.assertIn('geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed,recoverable,recoverablePostCompose);',present)
         self.assertIn('!nativeQueries.lossMask()&&prototypeNativeRouteReady&&',present)
         self.assertIn('firstRefusalBeforePresent==First::sealedDepthWrite',present)
         self.assertLess(present.index('const auto firstRefusalBeforePresent='),present.index('geometryFrame.reset(privateCoverageOnly,privatePermissiveDiagnostic)'))
@@ -1638,8 +1638,11 @@ class PrivateTrialTest(unittest.TestCase):
         observed=hooks.split('void observe(',1)[1].split('incrementCounter(drawsSelected)',1)[0]
         self.assertIn('fc4native::prototypePresentDrawRefusals(c)',observed)
         self.assertIn('if(!refused)tailKind=PresentTail::nonImage;',observed)
-        self.assertIn('fc4native::prototypePresentOffscreenTail(c,refused,geometryOutputWidth,geometryOutputHeight,',observed)
-        self.assertIn('tailKind=PresentTail::nativeOffscreen;',observed)
+        self.assertIn('fc4native::prototypePresentDxgiTail(c,presentComposedSource,refused,geometryOutputWidth,geometryOutputHeight,count,start,',observed)
+        self.assertIn('tailKind=PresentTail::nativeDxgi;',observed)
+        self.assertIn('tailKind=PresentTail::nativeDxgiUnjoined;',observed)
+        self.assertNotIn('tailKind=PresentTail::nativeOffscreen;',observed)
+        self.assertIn('kind==FC4DrawDirect&&instances==1',observed)
         self.assertIn('nativeQueries.clear()&&!nativeQueries.lossMask()',observed)
         self.assertIn('!contextConflict.load()&&!privateResizeGuard.suspended()',observed)
         frame=(Path(__file__).resolve().parents[1]/'native-runtime/native_geometry_frame.hpp').read_text(encoding='utf-8')
@@ -1651,6 +1654,15 @@ class PrivateTrialTest(unittest.TestCase):
             self.assertIn(required,allocation)
         self.assertIn('diagnostic_present_offscreen_refused reason=',observed)
         self.assertIn('tailDetails.usageResult',observed)
+        bridge=frame.split('inline PrototypeDxgiTail prototypePresentDxgiBindings(',1)[1].split('inline bool nonCameraColorPass(',1)[0]
+        for required in ('prototypeDxgiDestinationUsage(usage)','prototypePresentDrawRefusals(c)!=1u','targetId.Get()!=dstId.Get()','composedId.Get()==dstId.Get()','D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP','D3D11_SRV_DIMENSION_TEXTURE3D','prototypePresentBridgeBinding(c,composed,destination,0,width,height)','actualId.Get()==composedId.Get()','dxgi->GetUsage(&usage)!=S_OK'):
+            self.assertIn(required,bridge)
+        self.assertIn('chain->GetBuffer(0,IID_PPV_ARGS(composedSource.GetAddressOf()))',present)
+        self.assertLess(present.index('presentComposedSource=composedSource.Get()'),present.index('const auto hr=origPresent('))
+        self.assertGreater(present.index('presentComposedSource=nullptr;composedSource.Reset();'),present.index('const auto hr=origPresent('))
+        recovery=present.split('const bool recoverablePostCompose=',1)[1].split(';',1)[0]
+        for required in ('firstRefusalBeforePresent==First::none','diagnosticMask==64u','completedPrototypeTail','tailMutation.recoverableUnjoined()','queryClearAfterPresent','!nativeQueries.lossMask()','prototypeNativeRouteReady'):
+            self.assertIn(required,recovery)
         self.assertIn('notePresentMutation(c,tailKind,PresentTail::opDraw);',observed)
         self.assertIn('if(mutation){',hooks)
         self.assertIn('if(presentTailWitness&&upload&&!overlayInternal&&c==context.Get()){',hooks)

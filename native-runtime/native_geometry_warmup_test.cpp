@@ -265,5 +265,42 @@ int main(){
        nativeTail.unsafeOperations())return 79;
     nativeTail.observe(Tail::nativeOffscreen,Tail::opDispatch);
     if(nativeTail.safe()||nativeTail.unsafeOperations()!=Tail::opDispatch)return 80;
+    Tail dxgi;dxgi.observe(Tail::shaderBinding,Tail::opShader);dxgi.observe(Tail::nativeDxgi,Tail::opDraw);
+    if(!dxgi.safe()||dxgi.recoverableUnjoined()||dxgi.unsafeOperations())return 81;
+    dxgi.observe(Tail::nativeDxgi,Tail::opDraw);
+    if(dxgi.safe()||dxgi.recoverableUnjoined())return 82;
+    Tail missed;missed.observe(Tail::shaderBinding,Tail::opShader);missed.observe(Tail::nativeDxgiUnjoined,Tail::opDraw);
+    if(missed.safe()||!missed.recoverableUnjoined()||missed.unsafeOperations()!=Tail::opDraw)return 83;
+    missed.observe(Tail::other,Tail::opUpdate);
+    if(missed.safe()||missed.recoverableUnjoined())return 84;
+    // Completed-but-unjoined DXGI only: every retry is on a new native
+    // interval; no exact publication or failed history counted.
+    NativeGeometryWarmup post;post.presentPrototype(true,false,false);
+    for(unsigned n=0;n<post.prototypeMaxRetries;++n){
+        post.noteExperimentalSubmission(true);post.notePrototypeComposeAttempt();
+        post.presentPrototype(true,false,true,false,true);
+        const unsigned wait=8u<<n;
+        if(post.armed()||post.experimentalFailed()||post.prototypeCooldown()!=wait||post.prototypeRetries()!=n+1)return 85;
+        for(unsigned k=0;k<wait;++k){
+            post.presentPrototype(false,false,false);
+            if(post.prototypeCooldown()!=wait-k)return 86;
+            post.presentPrototype(true,false,false);
+        }
+        if(!post.armed())return 87;
+    }
+    post.noteExperimentalSubmission(true);post.notePrototypeComposeAttempt();post.presentPrototype(true,false,true,false,true);
+    if(!post.experimentalFailed()||post.armed()||post.prototypeRetries()!=6)return 88;
+    for(bool attempted:{false,true})for(bool composed:{false,true})for(bool route:{false,true}){
+        NativeGeometryWarmup check;check.presentPrototype(true,false,false);check.noteExperimentalSubmission(true);
+        if(attempted)check.notePrototypeComposeAttempt();
+        check.presentPrototype(route,false,composed,false,true);
+        if((check.prototypeRetries()!=0)!=(attempted&&composed&&route))return 89;
+    }
+    NativeGeometryWarmup sustained;sustained.presentPrototype(true,false,false);
+    for(unsigned n=0;n<600;++n){
+        sustained.noteExperimentalSubmission(true);sustained.notePrototypeComposeAttempt();
+        sustained.presentPrototype(true,true,true);
+        if(!sustained.armed()||sustained.experimentalFailed())return 90;
+    }
     std::puts("native_geometry_warmup: all fixtures passed");
 }

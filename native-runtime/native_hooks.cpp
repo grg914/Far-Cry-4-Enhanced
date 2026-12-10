@@ -185,6 +185,7 @@ thread_local bool overlayInternal=false;
 thread_local fc4native::NativeTemporalCallWitness* presentMutationWitness=nullptr;
 using PresentTail=fc4native::PrototypePresentTailWitness;
 thread_local PresentTail* presentTailWitness=nullptr;
+thread_local ID3D11Texture2D* presentComposedSource=nullptr; // borrowed only across original Present
 void notePresentMutation(ID3D11DeviceContext* c,unsigned kind=PresentTail::other,unsigned operation=PresentTail::opUnknown) noexcept {
     if(presentMutationWitness&&!overlayInternal&&c==context.Get()){
         presentMutationWitness->observe(false);
@@ -1257,14 +1258,17 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
             ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
             ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
             const auto vertex=blitVertices.lookup(vs.Get());const auto pixel=pixelDigest(ps.Get());
-            fc4native::PrototypePresentOffscreenDetails tailDetails;
-            const bool nativeOffscreen=vs&&ps&&nativeQueries.clear()&&!nativeQueries.lossMask()&&
-                !contextConflict.load()&&!privateResizeGuard.suspended()&&
-                fc4native::prototypePresentOffscreenTail(c,refused,geometryOutputWidth,geometryOutputHeight,
-                    std::string_view(vertex.sha.data(),64),std::string_view(pixel.data(),64),&tailDetails);
-            if(nativeOffscreen){
-                tailKind=PresentTail::nativeOffscreen;
-                privatePostComposeTrace.event(L".ngx-postcompose.log",7,"diagnostic_present_offscreen_native",S_OK);
+            using Bridge=fc4native::PrototypeDxgiTail;
+            const auto bridge=vs&&ps&&kind==FC4DrawDirect&&instances==1&&nativeQueries.clear()&&!nativeQueries.lossMask()&&
+                !contextConflict.load()&&!privateResizeGuard.suspended()?
+                fc4native::prototypePresentDxgiTail(c,presentComposedSource,refused,geometryOutputWidth,geometryOutputHeight,count,start,
+                    std::string_view(vertex.sha.data(),64),std::string_view(pixel.data(),64)):Bridge::rejected;
+            if(bridge==Bridge::joined){
+                tailKind=PresentTail::nativeDxgi;
+                privatePostComposeTrace.event(L".ngx-postcompose.log",7,"diagnostic_present_dxgi_joined",S_OK);
+            }else if(bridge==Bridge::unjoined){
+                tailKind=PresentTail::nativeDxgiUnjoined;
+                privatePostComposeTrace.event(L".ngx-postcompose.log",9,"diagnostic_present_dxgi_unjoined",S_FALSE);
             }else if(!(presentTailWitness->unsafeOperations()&PresentTail::opDraw)){
                 char label[208]{};
                 std::snprintf(label,sizeof(label),"diagnostic_present_draw_refused outputs=%u vs=%.64s ps=%.64s",
@@ -1272,6 +1276,9 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
                 privatePostComposeTrace.event(L".ngx-postcompose.log",6,label,S_FALSE);
                 // First unsafe direct draw only; report the failed predicate
                 // and the descriptor read by that exact classification.
+                fc4native::PrototypePresentOffscreenDetails tailDetails;
+                (void)fc4native::prototypePresentOffscreenTail(c,refused,geometryOutputWidth,geometryOutputHeight,
+                    std::string_view(vertex.sha.data(),64),std::string_view(pixel.data(),64),&tailDetails);
                 const auto& d=tailDetails.texture;const auto& v=tailDetails.view;
                 char state[200]{};
                 std::snprintf(state,sizeof(state),"diagnostic_present_offscreen_refused reason=%u view=%u,%u,%u tex=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u dxgi=%u hr=%08lx",
@@ -2972,9 +2979,14 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         diagnosticBeforePresent&&selectedDepthBeforePresent&&queryClearBeforePresent&&!nativeQueries.lossMask()&&
         liveDlaaRoute.completedNativePublication()&&livePublication.matchedCurrent();
     fc4native::PrototypePresentTailWitness tailMutation;
+    // The preceding exact blit was to this selected chain's buffer 0.
+    // Reacquire it only for this call; never retain it across Present return.
+    ComPtr<ID3D11Texture2D> composedSource;
+    if(completedPrototypeTail&&chain->GetBuffer(0,IID_PPV_ARGS(composedSource.GetAddressOf()))!=S_OK)composedSource.Reset();
     if(observedPrivateOwner)presentMutationWitness=&presentMutation;
-    if(completedPrototypeTail)presentTailWitness=&tailMutation;
+    if(completedPrototypeTail){presentTailWitness=&tailMutation;presentComposedSource=composedSource.Get();}
     const auto hr=origPresent(chain,interval,flags);
+    presentComposedSource=nullptr;composedSource.Reset();
     presentTailWitness=nullptr;
     presentMutationWitness=nullptr;
     const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));
@@ -3121,7 +3133,15 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                          firstRefusalBeforePresent==First::closedRaster);
                     const auto aborts=geometryWarmup.prototypeAborts(),retries=geometryWarmup.prototypeRetries();
                     const auto cooldown=geometryWarmup.prototypeCooldown();
-                    geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed,recoverable);
+                    // A completed, structurally known DXGI conversion with
+                    // a distinct SDR source is not a published DLAA frame.
+                    // Only this positively bounded mismatch may recover.
+                    const bool recoverablePostCompose=firstRefusalBeforePresent==First::none&&
+                        diagnosticMask==64u&&completedPrototypeTail&&tailMutation.recoverableUnjoined()&&
+                        eligible&&ordinary&&hr==S_OK&&stableSelected&&geometryReady&&!geometryFault&&
+                        queryClearBeforePresent&&queryClearAfterPresent&&queryClearAtReturn&&
+                        !nativeQueries.lossMask()&&prototypeNativeRouteReady;
+                    geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed,recoverable,recoverablePostCompose);
                     if(geometryWarmup.prototypeAborts()!=aborts){
                         // expireInputs already cancelled pending capture;
                         // do not create a second logical frame boundary.

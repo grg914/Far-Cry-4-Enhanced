@@ -42,9 +42,9 @@ public:
 // joined image. Unproven draws, dispatches, texture writes, opaque execution
 // and unknown observations poison it. The all-mutation witness is independent.
 class PrototypePresentTailWitness {
-    unsigned mask_{},operations_{},unsafeOperations_{};
+    unsigned mask_{},operations_{},unsafeOperations_{},dxgiDraws_{};
 public:
-    enum : unsigned { shaderBinding=1u, bufferUpload=2u, other=4u, nonImage=8u, nativeOffscreen=16u };
+    enum : unsigned { shaderBinding=1u, bufferUpload=2u, other=4u, nonImage=8u, nativeOffscreen=16u, nativeDxgi=32u, nativeDxgiUnjoined=64u };
     enum : unsigned {
         opUnknown=1u,opShader=2u,opDraw=4u,opDispatch=8u,opIndirect=16u,
         opMap=32u,opUnmap=64u,opCopyRegion=128u,opCopyResource=256u,
@@ -52,16 +52,23 @@ public:
         opExecute=8192u,opViewWrite=16384u,opClearDepth=32768u,opResolve=65536u
     };
     void observe(unsigned kind,unsigned operation=opUnknown) noexcept {
+        const bool dxgi=kind==nativeDxgi||kind==nativeDxgiUnjoined;
+        const bool exactDxgi=dxgi&&operation==opDraw&&++dxgiDraws_==1;
+        const bool unjoined=exactDxgi&&kind==nativeDxgiUnjoined;
         const bool safeKind=kind==shaderBinding||kind==bufferUpload||kind==nonImage||
-            (kind==nativeOffscreen&&operation==opDraw);
-        mask_|=safeKind?kind:other;
+            (kind==nativeOffscreen&&operation==opDraw)||(exactDxgi&&kind==nativeDxgi);
+        mask_|=(safeKind||unjoined)?kind:other;
         operations_|=operation;
         if(!safeKind)unsafeOperations_|=operation;
     }
     unsigned mask() const noexcept{return mask_;}
     unsigned operations() const noexcept{return operations_;}
     unsigned unsafeOperations() const noexcept{return unsafeOperations_;}
-    bool safe() const noexcept{return (mask_&other)==0;}
+    bool safe() const noexcept{return (mask_&(other|nativeDxgiUnjoined))==0;}
+    bool recoverableUnjoined() const noexcept {
+        return dxgiDraws_==1&&(mask_&nativeDxgiUnjoined)&&!(mask_&(other|nativeDxgi|nativeOffscreen))&&
+            unsafeOperations_==opDraw;
+    }
 };
 // Diagnostic-only, render-owner witness. A successful resize must return
 // before any subsequent selected ordinary Present counts. This is not a
@@ -131,10 +138,12 @@ public:
     // with one native route/depth Present boundary. The preceding native
     // frame need not prove its across-Present witness; no history or raster
     // coverage is inferred. Every shifted interval still fails closed.
-    // Only a classified pre-compose failure on a safe selected boundary
-    // may schedule a NEW interval after a bounded native cooldown. Never
-    // retry a possibly issued compose or an unknown/failed boundary.
-    void presentPrototype(bool nativeRouteReady,bool exactPublication,bool composed,bool recoverable=false) noexcept {
+    // A classified pre-compose failure or a completed, positively known
+    // unjoined DXGI conversion may schedule a NEW interval. The caller
+    // discards history and must attest the safe selected boundary.
+    // Never retry incomplete compose, unknown writes or failed boundary.
+    void presentPrototype(bool nativeRouteReady,bool exactPublication,bool composed,bool recoverable=false,
+        bool recoverablePostCompose=false) noexcept {
         const bool issued=experimentalIssued_,attempted=prototypeComposeAttempted_;
         experimentalIssued_=prototypeComposeAttempted_=false;
         streak_=0;
@@ -142,7 +151,9 @@ public:
         if(issued&&(!exactPublication||!composed)){
             if(prototypeAborts_!=~0u)++prototypeAborts_;
             prototypeSuccessStreak_=0;disarm();
-            if(recoverable&&nativeRouteReady&&!attempted&&!composed&&prototypeConsecutive_<prototypeMaxRetries){
+            const bool retryBefore=recoverable&&!attempted&&!composed;
+            const bool retryAfter=recoverablePostCompose&&attempted&&composed&&!exactPublication;
+            if(nativeRouteReady&&(retryBefore||retryAfter)&&prototypeConsecutive_<prototypeMaxRetries){
                 prototypeCooldown_=8u<<prototypeConsecutive_;
                 ++prototypeConsecutive_;
                 if(prototypeRetries_!=~0u)++prototypeRetries_;

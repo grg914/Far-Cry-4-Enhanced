@@ -1058,6 +1058,47 @@ int main(){
         if(bridge(fp16.Get(),inputSlot))return 1699;
         input=nullptr;ctx->PSSetShaderResources(inputSlot,1,&input);
         if(bridge(fp16.Get(),inputSlot))return 1700;
+        // WARP uses actual textures and SRVs for the authenticated t0/t1
+        // contract. The observed DXGI flag is supplied only to the
+        // structural helper; the live wrapper obtains it from GetUsage.
+        using Bridge=fc4native::PrototypeDxgiTail;
+        constexpr DXGI_USAGE observedUsage=DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_BACK_BUFFER;
+        D3D11_TEXTURE3D_DESC lutDesc{};lutDesc.Width=lutDesc.Height=lutDesc.Depth=32;
+        lutDesc.MipLevels=1;lutDesc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;lutDesc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture3D> lut;ComPtr<ID3D11ShaderResourceView> lutSrv;
+        D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;sd.MaxLOD=D3D11_FLOAT32_MAX;
+        sd.ComparisonFunc=D3D11_COMPARISON_NEVER;
+        ComPtr<ID3D11SamplerState> linear;
+        if(FAILED(device->CreateTexture3D(&lutDesc,nullptr,lut.GetAddressOf()))||
+           FAILED(device->CreateShaderResourceView(lut.Get(),nullptr,lutSrv.GetAddressOf()))||
+           FAILED(device->CreateSamplerState(&sd,linear.GetAddressOf())))return 1701;
+        ctx->ClearState();ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+        D3D11_VIEWPORT bridgeVp{0,0,float(sourceDesc.Width),float(sourceDesc.Height),0,1};
+        ctx->RSSetViewports(1,&bridgeVp);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        ID3D11ShaderResourceView* bridgeInputs[]{bridgeSrv.Get(),lutSrv.Get()};
+        ctx->PSSetShaderResources(0,2,bridgeInputs);auto* sampler=linear.Get();ctx->PSSetSamplers(1,1,&sampler);
+        auto classifyDxgi=[&](UINT count=4,UINT start=0,DXGI_USAGE flags=observedUsage) noexcept {
+            return fc4native::prototypePresentDxgiBindings(ctx.Get(),bridgeSource.Get(),fp16.Get(),
+                sourceDesc.Width,sourceDesc.Height,count,start,flags);
+        };
+        if(classifyDxgi()!=Bridge::joined||classifyDxgi(3)!=Bridge::rejected||
+           classifyDxgi(4,1)!=Bridge::rejected||classifyDxgi(4,0,DXGI_USAGE_RENDER_TARGET_OUTPUT)!=Bridge::rejected||
+           fc4native::prototypePresentDxgiTail(ctx.Get(),bridgeSource.Get(),1,sourceDesc.Width,sourceDesc.Height,4,0,tailVS,tailPS)!=Bridge::rejected)return 1702;
+        bridgeInputs[0]=impostorSrv.Get();ctx->PSSetShaderResources(0,2,bridgeInputs);
+        if(classifyDxgi()!=Bridge::unjoined)return 1703;
+        bridgeInputs[0]=nullptr;ctx->PSSetShaderResources(0,2,bridgeInputs);
+        if(classifyDxgi()!=Bridge::rejected)return 1704;
+        bridgeInputs[0]=bridgeSrv.Get();bridgeInputs[1]=nullptr;ctx->PSSetShaderResources(0,2,bridgeInputs);
+        if(classifyDxgi()!=Bridge::rejected)return 1705;
+        bridgeInputs[1]=lutSrv.Get();ctx->PSSetShaderResources(0,2,bridgeInputs);
+        ctx->OMSetRenderTargets(1,&fp16Target,stencilView.Get());
+        if(classifyDxgi()!=Bridge::rejected)return 1706;
+        ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        if(classifyDxgi()!=Bridge::rejected)return 1707;
+        ctx->ClearState();
+        ctx->OMSetDepthStencilState(readState.Get(),0);
         ctx->OMSetRenderTargets(1,&fp16Target,stencilView.Get());
         if(tail(tailVS,tailPS,fp16Desc.Width,fp16Desc.Height))return 1689;
         ctx->OMSetRenderTargets(1,&bgraTarget,nullptr);
