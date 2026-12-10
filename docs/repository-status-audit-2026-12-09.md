@@ -172,3 +172,10 @@ Point de reprise actuel — 2026-12-10 / Pass 128
 Essai 56a1c55685975dc2ad7681312274dd8ec454a943 : 2280 Presents, NGX initialisé mais zéro évaluation, refresh profondeur S_OK, compose E_UNEXPECTED avant callback, first4 opaqueDepthWrite mask65 terminal. Cause exacte du garde inconnue; DXGI mono-instance non atteint. Prototype 6932edb949bf18cc1662c66c971332b4607c3fd0 corrige fausse ambiguïté inverse redondante après validation complète, journalise refus route/caméra et écriture opaque non publiée. CI850 (48518391862) en cours. STOP jeu avant CI complète, compilation privée cinq binaires/six exécutions et reçu revu. Pas de bypass, main strict CI838 inchangée, DLC/SR interdits.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass129 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 129
+CI850 5/5 vérifiée sur 6932edb949bf18cc1662c66c971332b4607c3fd0 (48518391862), Windows natif 58/58, adapter Windows 20/20, nouveaux tests caméra/route et WARP DXGI validés. Essai précédent 56a1c55 : E_UNEXPECTED avant callback, first4 mask65 terminal; garde exact inconnu. STOP jeu avant nouvelle compilation privée cinq binaires/six exécutions et reçu revu. Cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, visuel et rollback; examiner logs route/camera-selection/postcompose. Aucun changement runtime, main strict CI838 inchangée, DLC/SR interdits.
+
+No new repository-wide audit or acceptance promotion.
