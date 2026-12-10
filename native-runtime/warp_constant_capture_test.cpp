@@ -1,9 +1,40 @@
 #include "constant_capture.hpp"
+#include "checked_read_map.hpp"
 #include "dunia_constants.hpp"
 #include <cstring>
 #include <initializer_list>
 using Microsoft::WRL::ComPtr;
 using namespace fc4native;
+// Inject malformed API results without modifying the native WARP context.
+struct ReadMapFixture {
+    HRESULT result{S_OK};D3D11_MAPPED_SUBRESOURCE output{};
+    unsigned maps{},unmaps{};
+    HRESULT Map(ID3D11Resource*,UINT,D3D11_MAP,UINT,D3D11_MAPPED_SUBRESOURCE* out) noexcept {
+        ++maps;*out=output;return result;
+    }
+    void Unmap(ID3D11Resource*,UINT) noexcept {++unmaps;}
+};
+static bool readMapContract(ID3D11Resource* resource) noexcept {
+    ReadMapFixture f;D3D11_MAPPED_SUBRESOURCE m{};
+    unsigned char data[32]{};
+    if(checkedReadMap(&f,nullptr,m)!=E_INVALIDARG||f.maps||f.unmaps)return false;
+    if(checkedReadMap(&f,resource,m)!=E_FAIL||f.maps!=1||f.unmaps!=1||m.pData)return false;
+    f.output={data,8,0};
+    if(checkedReadMap(&f,resource,m,16)!=E_FAIL||f.maps!=2||f.unmaps!=2||m.pData)return false;
+    f.result=DXGI_ERROR_WAS_STILL_DRAWING;
+    if(checkedReadMap(&f,resource,m)!=f.result||f.maps!=3||f.unmaps!=2||m.pData)return false;
+    f.result=S_FALSE;
+    if(checkedReadMap(&f,resource,m)!=E_FAIL||f.maps!=4||f.unmaps!=2||m.pData)return false;
+    f.result=E_INVALIDARG;
+    if(checkedReadMap(&f,resource,m)!=f.result||f.maps!=5||f.unmaps!=2||m.pData)return false;
+    f.result=S_OK;f.output={data,32,0};
+    if(checkedReadMap(&f,resource,m,16)!=S_OK||f.maps!=6||f.unmaps!=2||m.pData!=data)return false;
+    f.Unmap(resource,0);
+    // Buffer RowPitch is not used by these readback consumers.
+    f.output={data,0,0};
+    if(checkedReadMap(&f,resource,m)!=S_OK||f.maps!=7||f.unmaps!=3||m.pData!=data)return false;
+    f.Unmap(resource,0);return f.unmaps==4;
+}
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
@@ -12,6 +43,7 @@ int main(){
     D3D11_BUFFER_DESC desc{};desc.ByteWidth=112;desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     D3D11_SUBRESOURCE_DATA initial{data,0,0};ComPtr<ID3D11Buffer> source;
     if(FAILED(d->CreateBuffer(&desc,&initial,source.GetAddressOf())))return 3;
+    if(!readMapContract(source.Get()))return 100;
     constexpr char sha[]="0512721bb227d75f92113cc1cd2f873ff268d2fc6a7dbe6adc2f60f6b63cd696";
     if(cap.submit(source.Get(),sha,1,7)||cap.submit(source.Get(),sha,0,6))return 4;
     unsigned char bytes[112]{};char digest[65]{};

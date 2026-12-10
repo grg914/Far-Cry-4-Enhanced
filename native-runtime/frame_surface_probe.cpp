@@ -1,4 +1,5 @@
 #include "frame_surface_probe.hpp"
+#include "checked_read_map.hpp"
 #include "native_geometry_frame.hpp"
 #include "scoped_viewport_jitter.hpp"
 #include "constant_layout_policy.hpp"
@@ -609,7 +610,7 @@ bool FrameSurfaceProbe::copyGeometryConstants() noexcept {
 void FrameSurfaceProbe::pollGeometryConstants() noexcept {
     if(geometryConstantState_!=2)return;
     D3D11_MAPPED_SUBRESOURCE m{};
-    const auto hr=context_->Map(geometryConstantsStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    const auto hr=checkedReadMap(context_.Get(),geometryConstantsStaging_.Get(),m);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){geometryConstantState_=4;return;}
     std::memcpy(geometryConstantBytes_.data(),static_cast<const unsigned char*>(m.pData)+16*matchedGeometryBinding_.first+832,24);
@@ -639,7 +640,7 @@ void FrameSurfaceProbe::pollMotionMatrix() noexcept {
     if(matrixState_!=2||state_!=3)return;
     D3D11_MAPPED_SUBRESOURCE m{};
     auto* staging=matrixStaging_[matrixBytes_==128?1:0].Get();
-    const auto hr=context_->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    const auto hr=checkedReadMap(context_.Get(),staging,m);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){matrixState_=4;return;}
     std::memcpy(matrixWords_.data(),m.pData,matrixWords_.size());
@@ -929,7 +930,7 @@ void FrameSurfaceProbe::pollLuminance() noexcept {
     if(colorState_==4){luminanceState_=4;return;}
     if(colorState_!=3)return;
     D3D11_MAPPED_SUBRESOURCE m{};
-    auto hr=context_->Map(luminanceStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    auto hr=checkedReadMap(context_.Get(),luminanceStaging_.Get(),m);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){luminanceState_=4;return;}
     const auto* bytes=static_cast<const unsigned char*>(m.pData);
@@ -959,7 +960,7 @@ void FrameSurfaceProbe::pollColor() noexcept {
     BOOL complete=FALSE;auto hr=context_->GetData(colorEvent_.Get(),&complete,sizeof(complete),D3D11_ASYNC_GETDATA_DONOTFLUSH);
     if(hr==S_FALSE||(hr==S_OK&&!complete))return;
     if(FAILED(hr)){colorState_=4;return;}
-    D3D11_MAPPED_SUBRESOURCE m{};hr=context_->Map(staging_[2].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    D3D11_MAPPED_SUBRESOURCE m{};hr=checkedReadMap(context_.Get(),staging_[2].Get(),m,24);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){colorState_=4;return;}
     for(unsigned y=0;y<3;++y)std::memcpy(pixels_[2].data()+y*24,static_cast<const unsigned char*>(m.pData)+y*m.RowPitch,24);
@@ -994,7 +995,7 @@ void FrameSurfaceProbe::poll() noexcept {
     for(unsigned i=0;i<(nativeSplit_?4u:3u);++i){
         if(nativeSplit_&&i==2)continue;
         D3D11_MAPPED_SUBRESOURCE m{};
-        hr=context_->Map(staging_[i].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+        hr=checkedReadMap(context_.Get(),staging_[i].Get(),m,3*bytes[i]);
         if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
         if(FAILED(hr)){state_=4;if(denseState_==2){denseState_=4;denseStaging_={};}
         if(nativePairState_==2){nativePairState_=4;denseStaging_={};}return;}
@@ -1006,10 +1007,10 @@ void FrameSurfaceProbe::poll() noexcept {
 void FrameSurfaceProbe::pollNativePair() noexcept {
     if(nativePairState_!=2||state_!=3)return;
     D3D11_MAPPED_SUBRESOURCE incoming{},corrected{};
-    auto hr=context_->Map(denseStaging_[0].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&incoming);
+    auto hr=checkedReadMap(context_.Get(),denseStaging_[0].Get(),incoming,width_*4);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){nativePairState_=4;denseStaging_={};return;}
-    hr=context_->Map(denseStaging_[1].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&corrected);
+    hr=checkedReadMap(context_.Get(),denseStaging_[1].Get(),corrected,width_*4);
     if(FAILED(hr)){
         context_->Unmap(denseStaging_[0].Get(),0);
         if(hr!=DXGI_ERROR_WAS_STILL_DRAWING){nativePairState_=4;denseStaging_={};}
@@ -1038,10 +1039,10 @@ void FrameSurfaceProbe::pollNativePair() noexcept {
 void FrameSurfaceProbe::pollDense() noexcept {
     if(denseState_!=2||state_!=3)return;
     D3D11_MAPPED_SUBRESOURCE d{},m{};
-    auto hr=context_->Map(denseStaging_[0].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&d);
+    auto hr=checkedReadMap(context_.Get(),denseStaging_[0].Get(),d,width_*4);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){denseState_=4;denseStaging_={};return;}
-    hr=context_->Map(denseStaging_[1].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    hr=checkedReadMap(context_.Get(),denseStaging_[1].Get(),m,width_*4);
     if(FAILED(hr)){
         context_->Unmap(denseStaging_[0].Get(),0);
         if(hr!=DXGI_ERROR_WAS_STILL_DRAWING){denseState_=4;denseStaging_={};}

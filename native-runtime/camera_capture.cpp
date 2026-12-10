@@ -1,4 +1,5 @@
 #include "camera_capture.hpp"
+#include "checked_read_map.hpp"
 #include "native_upload_mirror.hpp"
 #include <d3dcompiler.h>
 #include <d3d11shader.h>
@@ -477,7 +478,7 @@ void CameraCapture::poll() noexcept {
         if(hr==S_FALSE||(hr==S_OK&&!complete))continue;
         if(FAILED(hr)){s.row.state=FC4ConstantsFailed;s.staging.Reset();s.event.Reset();continue;}
         D3D11_MAPPED_SUBRESOURCE map{};
-        hr=context_->Map(s.staging.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&map);
+        hr=checkedReadMap(context_.Get(),s.staging.Get(),map);
         if(hr==DXGI_ERROR_WAS_STILL_DRAWING)continue;
         if(FAILED(hr))s.row.state=FC4ConstantsFailed;
         else{
