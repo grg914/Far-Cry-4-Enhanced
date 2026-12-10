@@ -365,7 +365,7 @@ int run(){
             const auto captures=check.capture,cancels=check.cancel;
             route.validatePendingGeometry(false);
             if(route.liveStage()||route.wantsDepth()||check.compose||
-               check.cancel!=cancels+(phase>=2?1u:0u))return 1215;
+               check.cancel!=cancels+(phase==3?1u:0u))return 1215; // corrected-motion fixture captures at the adjacent copy
             route.boundary();warm.presentPrototype(true,false,false,true);
             const unsigned delay=8u<<(phase-1);
             if(warm.armed()||warm.experimentalFailed()||warm.prototypeCooldown()!=delay)return 1216;

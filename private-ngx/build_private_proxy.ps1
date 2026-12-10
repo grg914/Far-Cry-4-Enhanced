@@ -131,7 +131,7 @@ if ($EnablePermissiveDiagnostic) {
     # Build the parent-level aggregate. Direct --target names for
     # EXCLUDE_FROM_ALL child projects are not in the parent VS solution.
     Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4PrivatePrototypeChecks','--parallel','4')
-    Write-Host 'PRIVATE PROTOTYPE: four targeted native/temporal/WARP fixtures passed.'
+    Write-Host 'PRIVATE PROTOTYPE: five targeted native/temporal/WARP fixtures passed.'
 }
 if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
 $payload = Ordinary-Directory (Join-Path $build 'proxy\Release')

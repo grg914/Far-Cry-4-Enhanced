@@ -29,6 +29,8 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
  
 | CI812 (5cf7f22) | Exact gate log: 385 tests, 2 skipped, one obsolete Begin signature literal in test_fault_witness_is_recorded_at_observed_loss | Require actual Begin(a, owner ordinal) before loss logging; verify both pre/post hook order and query type/age metadata with WARP. Additional actual WARP pending route phases1/2/3 plus native cooldown and fresh compose; no SDK/game claim. |
  
+| Pass102 follow-up | Corrected-motion fixture captures only at adjacent copy (stage3), unlike private incoming-motion capture at stage2; source review caught wrong expected cancel count before owner trial. | Assert stage-specific cancel counts; include warp_frame_surface_probe_test in actual private aggregate, SDK-free nested build graph and source regression; five targeted fixtures mandatory before receipt. |
+ 
 ## Review before each change
 
 1. Read current AGENTS.md, ETAT_AVANCEMENT.txt, docs/project-state.json and affected source, including call sites and ownership transfer. Review exact pinned API headers and upstream documentation, not memory alone.

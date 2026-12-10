@@ -1641,7 +1641,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('include("${CMAKE_CURRENT_SOURCE_DIR}/prototype_checks.cmake")',private)
         self.assertIn("add_custom_target(FC4PrivatePrototypeChecks",checks)
         self.assertIn("DEPENDS",checks)
-        for target in ("native_geometry_warmup_test","warp_hooks_test","dunia_constants_test","d3d11_motion_decode_test"):
+        for target in ("native_geometry_warmup_test","warp_hooks_test","warp_frame_surface_probe_test","dunia_constants_test","d3d11_motion_decode_test"):
             self.assertIn('COMMAND "$<TARGET_FILE:'+target+'>"',checks)
             self.assertIn(target,checks.split("DEPENDS",1)[1])
             self.assertNotIn("'"+target+"'",fixture)
