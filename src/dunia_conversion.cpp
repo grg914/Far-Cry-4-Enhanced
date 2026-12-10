@@ -350,6 +350,15 @@ bool matchesDuniaCenteredCamera(const std::array<float,232>& words,const std::ar
     sl::Constants constants{};
     return convertDuniaTemporal(raw,c,camera,w,h,constants);
 }
+bool equivalentDiagnosticTemporalCamera(const std::array<float,232>& a,const std::array<float,232>& b,
+    const std::array<float,16>& motion,uint32_t w,uint32_t h) noexcept {
+    // The uploaded inverse projection is a redundant consistency check.
+    // Normalize only these words for exact authoritative-field equality.
+    auto normalized=b;
+    for(unsigned i=88;i<104;++i)normalized[i]=a[i];
+    return fc4native::nativeCameraDecoderWordsAgree(a.data(),normalized.data())&&
+        matchesDuniaCenteredCamera(a,motion,w,h)&&matchesDuniaCenteredCamera(b,motion,w,h);
+}
 bool DuniaProjectionWitness::matches(uint64_t i,const std::array<float,232>& a) const noexcept {
     if(!i||i!=interval_)return false;
     // Precise inputs to the native camera decoder and projection patch,

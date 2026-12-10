@@ -1009,9 +1009,16 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
             c->PSSetShaderResources(0,1,&in);
             if(candidate.liveDraw(c.Get(),P::copyShader,base+2,4,0)||candidate.liveStage()!=3)return 277;
             c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(2,targets,nullptr);
-            const bool delivered=candidate.liveDraw(c.Get(),P::composeShader,base+10,4,0);
+            P::LiveComposeDetails details{};
+            HRESULT outcome=E_PENDING;
+            const bool delivered=candidate.liveDraw(c.Get(),P::composeShader,base+10,4,0,&outcome,&details);
             if(delivered!=(!variant)||choice.compose!=1||choice.selectedCameras!=1||
                choice.matrices!=variant+1||choice.cameras!=2+variant||!choice.valid)return 278;
+            using Refusal=P::LiveComposeRefusal;
+            if(details.matrixResult!=S_OK||details.candidateCount!=(variant?1u:2u)||details.refused!=1u||
+               details.accepted!=(variant?0u:1u)||details.callbackReached==bool(variant)||
+               details.reason!=(variant?Refusal::noMatchingCamera:Refusal::none)||
+               outcome!=(variant?E_UNEXPECTED:S_OK))return 280;
             candidate.confirmLivePublication(true);c->ClearState();candidate.boundary();
         }
         if(choice.cancel!=1)return 279;

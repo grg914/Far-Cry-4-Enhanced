@@ -231,9 +231,21 @@ public:
     bool matchesLiveIncomingMotion(IUnknown* identity) const noexcept {
         return liveEnabled()&&liveIncoming_&&livePending_&&step_==3&&identity&&motion_.identity.Get()==identity;
     }
+    // Scalar-only attribution, no resource references or camera words.
+    enum class LiveComposeRefusal : unsigned {
+        none, route, ordinal, drawState, surfaces, attachments, cameraWitness,
+        matrix, cameraCallback, noMatchingCamera, staging, inputOnly
+    };
+    struct LiveComposeDetails {
+        LiveComposeRefusal reason=LiveComposeRefusal::none;
+        unsigned guardMask{},candidateCount{},accepted{},refused{};
+        HRESULT matrixResult=E_PENDING,cameraResult=E_PENDING;
+        bool callbackReached{};
+    };
     // True only if callback submitted the exact original compose draw.
     // Optional status retains the callback HRESULT, or E_UNEXPECTED if never reached.
-    bool liveDraw(ID3D11DeviceContext*,std::string_view,UINT64,UINT vertices,UINT start,HRESULT* composeStatus=nullptr) noexcept;
+    bool liveDraw(ID3D11DeviceContext*,std::string_view,UINT64,UINT vertices,UINT start,HRESULT* composeStatus=nullptr,
+                  LiveComposeDetails* details=nullptr) noexcept;
     // Private combined host only: a completed compose may still lose its
     // selected Present. Consume its acknowledgement at most once.
     void confirmLivePublication(bool presented) noexcept;

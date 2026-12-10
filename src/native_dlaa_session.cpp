@@ -8,7 +8,7 @@
 #include "../native-runtime/private_permissive_policy.hpp"
 namespace fc4 {
 namespace {
-fc4native::StartupTrace composeTrace,memoryTrace;
+fc4native::StartupTrace composeTrace,memoryTrace,cameraSelectionTrace;
 void noteNativeMemory(ID3D11Device* device,const NativeTexturePlan& plan,bool allocated) noexcept {
     LocalMemoryBudget budget{};
     const auto hr=queryLocalMemoryBudget(device,budget);
@@ -115,14 +115,32 @@ struct NativeDlaaSession::Binding {
             std::array<float,232> candidate{};std::memcpy(candidate.data(),words,sizeof(candidate));
             if(b->permissiveDiagnostic){
                 if(!b->projectionWitness)return E_INVALIDARG;
+                unsigned mask{};
+                const bool prototype=fc4native::privatePrototypeLiveBuilt();
                 if(!b->projectionWitness->matchesDiagnosticTemporalCandidate(interval,candidate,
-                    b->matrixWords,b->width,b->height))return S_FALSE;
+                    b->matrixWords,b->width,b->height,prototype?&mask:nullptr)){
+                    if(prototype){
+                        char label[112]{};
+                        std::snprintf(label,sizeof(label),"diagnostic_camera_candidate_refused interval=%llu mask=%u",
+                            static_cast<unsigned long long>(interval),mask);
+                        cameraSelectionTrace.event(L".ngx-camera-selection.log",mask,label,S_FALSE);
+                    }
+                    return S_FALSE;
+                }
             }else if(!matchesDuniaCenteredCamera(candidate,b->matrixWords,b->width,b->height))return S_FALSE;
             if(b->cameraInterval){
                 // Reprojection alone can be identical for different absolute
                 // poses. Never choose arbitrarily among distinct matches.
-                return b->cameraInterval==interval&&fc4native::nativeCameraDecoderWordsAgree(
-                    b->cameraWords.data(),candidate.data())?S_OK:E_INVALIDARG;
+                if(b->cameraInterval!=interval)return E_INVALIDARG;
+                if(fc4native::nativeCameraDecoderWordsAgree(b->cameraWords.data(),candidate.data()))return S_OK;
+                if(b->permissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()){
+                    if(equivalentDiagnosticTemporalCamera(b->cameraWords,candidate,b->matrixWords,b->width,b->height)){
+                        cameraSelectionTrace.event(L".ngx-camera-selection.log",4,"diagnostic_camera_redundant_inverse_equivalent");
+                        return S_OK;
+                    }
+                    cameraSelectionTrace.event(L".ngx-camera-selection.log",5,"diagnostic_camera_distinct_matches",E_INVALIDARG);
+                }
+                return E_INVALIDARG;
             }
         }else if(b->cameraInterval)return E_INVALIDARG;
         std::memcpy(b->cameraWords.data(),words,232*sizeof(float));b->cameraInterval=interval;return S_OK;

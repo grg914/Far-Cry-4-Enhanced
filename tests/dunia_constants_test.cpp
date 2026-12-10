@@ -200,6 +200,17 @@ int main(){
         assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,stationary,identityMotion,65,36));
         auto wrongMotion=identityMotion;wrongMotion[12]=.25f;
         assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,stationary,wrongMotion,64,36));
+        auto inverseRounded=stationary;inverseRounded[88]+=1e-6f;
+        assert(inverseRounded[88]!=stationary[88]);
+        assert(selectedRaster.matchesDiagnosticTemporalCandidate(1,inverseRounded,identityMotion,64,36));
+        assert(equivalentDiagnosticTemporalCamera(stationary,inverseRounded,identityMotion,64,36));
+        auto badInverse=stationary;badInverse[88]+=0.1f;
+        assert(!equivalentDiagnosticTemporalCamera(stationary,badInverse,identityMotion,64,36));
+        assert(!equivalentDiagnosticTemporalCamera(stationary,other,identityMotion,64,36));
+        assert(!equivalentDiagnosticTemporalCamera(stationary,inverseRounded,wrongMotion,64,36));
+        unsigned refusalMask=0;
+        assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,other,identityMotion,64,36,&refusalMask)&&refusalMask==1u);
+        assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,stationary,wrongMotion,64,36,&refusalMask)&&refusalMask==2u);
     }
     // Large absolute coordinates must cancel before projection. The engine
     // matrix is derived analytically from relative translation, independently

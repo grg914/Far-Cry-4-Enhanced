@@ -422,7 +422,7 @@ using TS=fc4native::TrialStep;
 void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
 bool privateTrialComposed{},privateTrialEvaluated{}; // selected render owner only
 bool privateCoverageOnly{},privateJitterOnly{},privatePermissiveDiagnostic{}; // immutable for the selected combined route
-fc4native::StartupTrace privateDiagnosticTrace,privateDiagnosticWarmupTrace,privatePrototypeRetryTrace,privateLateDepthTrace,privatePostComposeTrace;
+fc4native::StartupTrace privateDiagnosticTrace,privateDiagnosticWarmupTrace,privatePrototypeRetryTrace,privateLateDepthTrace,privatePostComposeTrace,privateRouteTrace;
 bool privateRasterSurvey() noexcept {return privateCoverageOnly||privatePermissiveDiagnostic;}
 // Private qualification only; QPC around one callback in 128 per phase.
 // Submission measurements include the synchronous original Draw when issued.
@@ -826,6 +826,13 @@ void invalidateOpaqueTemporalWrite(ID3D11Resource* r,const char* operation) noex
         const auto prior=geometryFrame.firstRefusal();
         geometryFrame.opaqueDepthWrite(r);
         notePostComposeOpaqueDepth(prior,operation);
+        if(privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&!privateTrialComposed&&
+           prior==fc4native::GeometryFirstRefusal::none&&geometryFrame.firstRefusal()==fc4native::GeometryFirstRefusal::opaqueDepthWrite){
+            char label[160]{};
+            std::snprintf(label,sizeof(label),"diagnostic_unpublished_depth interval=%llu ordinal=%llu operation=%s",
+                static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal),operation);
+            privateRouteTrace.event(L".ngx-route.log",20,label,S_FALSE);
+        }
         liveDlaaRoute.opaqueLiveWrite(r);
     }
 }
@@ -1961,7 +1968,18 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         }
         privateLateDepthTrace.event(L".ngx-late-depth.log",1,"diagnostic_late_depth_refreshed");
     }
-    const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start,(composeAttempt||privateSr)?&composeStatus:nullptr);
+    fc4native::FrameSurfaceProbe::LiveComposeDetails routeDetails{};
+    const bool traceRoute=composeAttempt&&privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt();
+    const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start,(composeAttempt||privateSr)?&composeStatus:nullptr,
+        traceRoute?&routeDetails:nullptr);
+    if(traceRoute){
+        char label[220]{};
+        std::snprintf(label,sizeof(label),"diagnostic_compose_route reason=%u mask=%u candidates=%u accepted=%u refused=%u matrix=%08lx camera=%08lx callback=%u",
+            unsigned(routeDetails.reason),routeDetails.guardMask,routeDetails.candidateCount,routeDetails.accepted,routeDetails.refused,
+            static_cast<unsigned long>(routeDetails.matrixResult),static_cast<unsigned long>(routeDetails.cameraResult),
+            unsigned(routeDetails.callbackReached));
+        privateRouteTrace.event(L".ngx-route.log",unsigned(routeDetails.reason),label,composeStatus);
+    }
     if(!temporal.valid()){
         overlayInternal=false;
         temporal.reject();

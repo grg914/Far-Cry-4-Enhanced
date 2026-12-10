@@ -1370,6 +1370,15 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('outputs.colorSlots!=fc4native::unknownPixelColorSlots&&outputs.writes(0,true)',writer)
         self.assertIn('recordSceneResource(resource.Get(),direct?&writer:nullptr);',writer)
 
+    def test_prototype_route_diagnostics_collected(self):
+        for name in ('trial.ngx-route.log','trial.ngx-camera-selection.log'):
+            (self.payload/name).write_bytes(b'diagnostic_test pid=1 tid=2 value=0x8000ffff\n')
+        report=json.loads(collect_trial_report(self.payload,'a'*40,None,mode='permissive_diagnostic').read_text())
+        for name in ('trial.ngx-route.log','trial.ngx-camera-selection.log'):
+            self.assertEqual(report['logs'][name],['diagnostic_test pid=1 tid=2 value=0x8000ffff'])
+        self.assertFalse(report['game_verified'])
+        self.assertFalse(report['strict_qualification_allowed'])
+
     def test_prototype_late_depth_requires_fresh_private_copy(self):
         root=Path(__file__).resolve().parents[1]
         hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')

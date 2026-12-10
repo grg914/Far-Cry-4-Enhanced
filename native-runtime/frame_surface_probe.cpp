@@ -303,78 +303,122 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     c->CopyResource(liveCameraStaging_.Get(),cb.Get());
     liveCameraDepth_=source.identity;liveCameraFirst_=first;liveCameraOrdinal_=ordinal;
 }
-bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT vertices,UINT start,HRESULT* composeStatus) noexcept {
+bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT vertices,UINT start,HRESULT* composeStatus,LiveComposeDetails* details) noexcept {
+    using Reason=LiveComposeRefusal;
     if(composeStatus)*composeStatus=E_UNEXPECTED;
-    if(!liveEnabled()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!wantsPixel())return false;
+    if(details)*details={};
+    const auto fail=[&](Reason reason,unsigned mask=0u) noexcept {
+        if(details){details->reason=reason;details->guardMask=mask;}
+        reject();return false;
+    };
+    if(!liveEnabled()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!wantsPixel()){
+        if(details)details->reason=Reason::route;
+        return false;
+    }
     if(step_!=3){
         if(vertices==4&&!start)pixel(c,sha,ordinal);
         else if(step_&&ordinal>route_[0])reject();
         return false; // never suppress native motion/copy
     }
-    if(ordinal<=route_[2]||ordinal-route_[2]>10000){reject();return false;}
+    if(ordinal<=route_[2]||ordinal-route_[2]>10000)return fail(Reason::ordinal);
     if(sha!=composeShader)return false;
-    if(vertices!=4||start||!livePending_||prototypeLateDepthDirty()||!unpredicated()){reject();return false;}
+    if(vertices!=4||start||!livePending_||prototypeLateDepthDirty()||!unpredicated()){
+        const unsigned mask=(vertices!=4?1u:0u)|(start?2u:0u)|(!livePending_?4u:0u)|
+            (prototypeLateDepthDirty()?8u:0u);
+        return fail(Reason::drawState,mask?mask:16u);
+    }
     const auto scene=srv(false,0,DXGI_FORMAT_R16G16B16A16_FLOAT);
     const auto target=rtv(0,DXGI_FORMAT_B8G8R8A8_UNORM,!livePrivateComposition_),luma=rtv(1,DXGI_FORMAT_R8_UNORM,!livePrivateComposition_);
     if(!scene.identity||!target.identity||!luma.identity||
        scene.identity.Get()==depth_.identity.Get()||scene.identity.Get()==motion_.identity.Get()||
        scene.identity.Get()==corrected_.identity.Get()||target.identity.Get()==luma.identity.Get()){
-        reject();return false;
+        const unsigned mask=(!scene.identity?1u:0u)|(!target.identity?2u:0u)|(!luma.identity?4u:0u)|
+            (scene.identity&&scene.identity.Get()==depth_.identity.Get()?8u:0u)|
+            (scene.identity&&scene.identity.Get()==motion_.identity.Get()?16u:0u)|
+            (scene.identity&&scene.identity.Get()==corrected_.identity.Get()?32u:0u)|
+            (target.identity&&target.identity.Get()==luma.identity.Get()?64u:0u);
+        return fail(Reason::surfaces,mask);
     }
     ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> ds;
     c->OMGetRenderTargets(8,raw,ds.GetAddressOf());
     std::array<ComPtr<ID3D11RenderTargetView>,8> rt;
     unsigned used=0;for(unsigned i=0;i<8;++i){rt[i].Attach(raw[i]);if(rt[i])++used;}
     ComPtr<ID3D11ShaderResourceView> color;c->PSGetShaderResources(0,1,color.GetAddressOf());
-    if(ds||used!=2||!color||!rt[0]||!rt[1]){reject();return false;}
+    if(ds||used!=2||!color||!rt[0]||!rt[1])
+        return fail(Reason::attachments,(ds?1u:0u)|(used!=2?2u:0u)|(!color?4u:0u)|(!rt[0]?8u:0u)|(!rt[1]?16u:0u));
     // Host still validates constants, viewports, shaders, output state,
     // exposure, color encoding and SDK success. Never infer them here.
     if(liveCamera_){
-        if(liveCameraConflict_||!liveCameraOrdinal_||liveCameraOrdinal_>=route_[0]||liveCameraDepth_.Get()!=depthIn_.identity.Get()){reject();return false;}
+        if(liveCameraConflict_||!liveCameraOrdinal_||liveCameraOrdinal_>=route_[0]||liveCameraDepth_.Get()!=depthIn_.identity.Get())
+            return fail(Reason::cameraWitness,(liveCameraConflict_?1u:0u)|(!liveCameraOrdinal_?2u:0u)|
+                (liveCameraOrdinal_>=route_[0]?4u:0u)|(liveCameraDepth_.Get()!=depthIn_.identity.Get()?8u:0u));
         if(liveTemporalCameraSelection_){
             // Only the private CPU route changes callback ordering. Match
             // against its actual motion matrix, not the first plausible CB.
-            if(!pendingMatrixBytes_||liveMatrix_(live_.user,interval_,liveMotionWords_.data())!=S_OK){reject();return false;}
+            if(details)details->candidateCount=1+liveCameraAlternativeCount_;
+            if(!pendingMatrixBytes_)return fail(Reason::matrix,1u);
+            const auto matrixHr=liveMatrix_(live_.user,interval_,liveMotionWords_.data());
+            if(details)details->matrixResult=matrixHr;
+            if(matrixHr!=S_OK)return fail(Reason::matrix,2u);
             bool accepted=false;
             for(unsigned i=0;i<=liveCameraAlternativeCount_;++i){
                 const auto* words=i?liveCameraAlternatives_[i-1].data():liveCameraWords_.data();
                 const auto hr=liveCamera_(live_.user,interval_,words);
-                if(hr==S_OK)accepted=true;
-                else if(hr!=S_FALSE){reject();return false;}
+                if(details)details->cameraResult=hr;
+                if(hr==S_OK){accepted=true;if(details)++details->accepted;}
+                else if(hr==S_FALSE){if(details)++details->refused;}
+                else return fail(Reason::cameraCallback);
             }
-            if(!accepted){reject();return false;}
+            if(!accepted)return fail(Reason::noMatchingCamera);
         }else if(liveUploadRead_){
-            if(liveCamera_(live_.user,interval_,liveCameraWords_.data())!=S_OK){reject();return false;}
+            const auto hr=liveCamera_(live_.user,interval_,liveCameraWords_.data());
+            if(details){details->candidateCount=1;details->cameraResult=hr;}
+            if(hr!=S_OK)return fail(Reason::cameraCallback);
+            if(details)details->accepted=1;
         }else{
             D3D11_MAPPED_SUBRESOURCE mapped{};
-            if(c->Map(liveCameraStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped)!=S_OK){reject();return false;}
+            const auto hr=c->Map(liveCameraStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped);
+            if(hr!=S_OK){if(details)details->cameraResult=hr;return fail(Reason::staging,1u);}
             std::array<float,232> words{};const bool readable=mapped.pData!=nullptr;
             if(readable)std::memcpy(words.data(),static_cast<const unsigned char*>(mapped.pData)+16*liveCameraFirst_,sizeof(words));
             c->Unmap(liveCameraStaging_.Get(),0);
-            if(!readable||liveCamera_(live_.user,interval_,words.data())!=S_OK){reject();return false;}
+            if(!readable)return fail(Reason::staging,2u);
+            const auto cameraHr=liveCamera_(live_.user,interval_,words.data());
+            if(details){details->candidateCount=1;details->cameraResult=cameraHr;}
+            if(cameraHr!=S_OK)return fail(Reason::cameraCallback);
+            if(details)details->accepted=1;
         }
     }
     if(liveMatrix_&&!liveTemporalCameraSelection_){
         // Copy was enqueued before the exact motion draw. Never flush, wait,
         // spin or reuse a previous frame if the GPU is behind.
-        if(!pendingMatrixBytes_){reject();return false;}
+        if(!pendingMatrixBytes_)return fail(Reason::matrix,1u);
         if(liveMotionRead_){
-            if(liveMatrix_(live_.user,interval_,liveMotionWords_.data())!=S_OK){reject();return false;}
+            const auto hr=liveMatrix_(live_.user,interval_,liveMotionWords_.data());
+            if(details)details->matrixResult=hr;
+            if(hr!=S_OK)return fail(Reason::matrix,2u);
         }else{
         auto* staging=matrixStaging_[pendingMatrixBytes_==128?1:0].Get();
         D3D11_MAPPED_SUBRESOURCE mapped{};
-        if(!staging||c->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped)!=S_OK){reject();return false;}
+        if(!staging)return fail(Reason::staging,4u);
+        const auto hr=c->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped);
+        if(hr!=S_OK){if(details)details->matrixResult=hr;return fail(Reason::staging,8u);}
         std::array<float,16> words{};
         const bool readable=mapped.pData!=nullptr;
         if(readable)std::memcpy(words.data(),mapped.pData,sizeof(words));
         c->Unmap(staging,0);
-        if(!readable||liveMatrix_(live_.user,interval_,words.data())!=S_OK){reject();return false;}
+        if(!readable)return fail(Reason::staging,16u);
+        const auto matrixHr=liveMatrix_(live_.user,interval_,words.data());
+        if(details)details->matrixResult=matrixHr;
+        if(matrixHr!=S_OK)return fail(Reason::matrix,2u);
         }
     }
+    if(details)details->callbackReached=true;
     const auto outcome=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get());
     // Explicit input-only DLAA/SR cannot acknowledge a functional publication.
     if(livePrivateInputOnly_&&(outcome==S_OK||outcome==FC4_NATIVE_PRIVATE_COMPOSED)){
         if(composeStatus)*composeStatus=E_INVALIDARG;
+        if(details)details->reason=Reason::inputOnly;
         clearRoute();return false;
     }
     if(composeStatus)*composeStatus=outcome;

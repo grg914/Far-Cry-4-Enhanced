@@ -53,6 +53,10 @@ bool deriveDuniaNativeCamera(const std::array<float,232>&,CameraTransforms&,Duni
 // Private centered viewport route: validate a candidate against the
 // actual same-frame native motion matrix. No resource/raster attestation.
 bool matchesDuniaCenteredCamera(const std::array<float,232>&,const std::array<float,16>&,uint32_t width,uint32_t height) noexcept;
+// Only redundant inverse-projection words may differ; validate both full
+// decoders and the same independent motion matrix.
+bool equivalentDiagnosticTemporalCamera(const std::array<float,232>&,const std::array<float,232>&,
+    const std::array<float,16>&,uint32_t width,uint32_t height) noexcept;
 // Combined native route only: resolve an omitted matrix/raster convention
 // from the independently captured motion matrix and sealed raster projection.
 // Explicit contradictory conventions are rejected; no resource semantics
@@ -179,8 +183,12 @@ public:
     // current raster before the binding tests uniqueness of temporal matches.
     // Retain the complete independent native motion-matrix validation.
     bool matchesDiagnosticTemporalCandidate(uint64_t i,const std::array<float,232>& a,
-        const std::array<float,16>& motion,uint32_t w,uint32_t h)const noexcept {
-        return matchesDiagnosticCamera(i,a,w,h)&&matchesDuniaCenteredCamera(a,motion,w,h);
+        const std::array<float,16>& motion,uint32_t w,uint32_t h,unsigned* refusalMask=nullptr)const noexcept {
+        const bool raster=matchesDiagnosticCamera(i,a,w,h);
+        if(!raster&&!refusalMask)return false;
+        const bool temporal=matchesDuniaCenteredCamera(a,motion,w,h);
+        if(refusalMask)*refusalMask=(!raster?1u:0u)|(!temporal?2u:0u);
+        return raster&&temporal;
     }
     bool matchesPublicationCamera(uint64_t,const std::array<float,232>&,
         uint32_t width,uint32_t height) const noexcept;
