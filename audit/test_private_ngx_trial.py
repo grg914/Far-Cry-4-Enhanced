@@ -413,6 +413,14 @@ class PrivateTrialTest(unittest.TestCase):
         result=observe()
         self.assertEqual(result["status"],"publication_observed")
         self.assertEqual(result["sampled_joined_images"],1)
+        record["application_crash_check"]={"status":"game_crash_event","matching_events":1}
+        crashed=observe()
+        self.assertEqual(crashed["status"],"publication_observed_with_crash")
+        self.assertEqual(crashed["sampled_joined_images"],1)
+        self.assertTrue(crashed["fault_evidence"])
+        self.assertTrue(crashed["application_crash_observed"])
+        self.assertFalse(crashed["game_verified"])
+        record.pop("application_crash_check")
         writer=marker("diagnostic_scene_writer interval=5 ordinal=792787 native_color=1 state=none")
         logs["trial.ngx-permissive.log"]=markers[:5]+[writer]+markers[5:]
         self.assertEqual(observe()["status"],"publication_observed")

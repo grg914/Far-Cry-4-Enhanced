@@ -413,8 +413,41 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
         if(matrixHr!=S_OK)return fail(Reason::matrix,2u);
         }
     }
-    if(details)details->callbackReached=true;
+    // The caller's experimental diagnostics also verify the native
+    // bindings surrounding the callback. Keep the submitted result
+    // independent: an already-issued draw must never be replayed.
+    ComPtr<ID3D11PixelShader> psBefore;ComPtr<ID3D11VertexShader> vsBefore;
+    D3D11_PRIMITIVE_TOPOLOGY topologyBefore{};
+    constexpr UINT cap=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    D3D11_VIEWPORT vpBefore[cap]{};UINT nBefore=cap;
+    D3D11_RECT scBefore[cap]{};UINT scnBefore=cap;
+    if(details){
+        details->callbackReached=true;
+        c->PSGetShader(psBefore.GetAddressOf(),nullptr,nullptr);
+        c->VSGetShader(vsBefore.GetAddressOf(),nullptr,nullptr);
+        c->IAGetPrimitiveTopology(&topologyBefore);
+        c->RSGetViewports(&nBefore,vpBefore);c->RSGetScissorRects(&scnBefore,scBefore);
+    }
     const auto outcome=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get());
+    if(details){
+        ComPtr<ID3D11ShaderResourceView> after;c->PSGetShaderResources(0,1,after.GetAddressOf());
+        ComPtr<ID3D11PixelShader> psAfter;ComPtr<ID3D11VertexShader> vsAfter;
+        c->PSGetShader(psAfter.GetAddressOf(),nullptr,nullptr);c->VSGetShader(vsAfter.GetAddressOf(),nullptr,nullptr);
+        D3D11_PRIMITIVE_TOPOLOGY topologyAfter{};c->IAGetPrimitiveTopology(&topologyAfter);
+        ID3D11RenderTargetView* afterRaw[8]{};ComPtr<ID3D11DepthStencilView> afterDs;
+        c->OMGetRenderTargets(8,afterRaw,afterDs.GetAddressOf());
+        unsigned mask=(after.Get()!=color.Get()?1u:0u)|(psAfter.Get()!=psBefore.Get()?2u:0u)|
+            (vsAfter.Get()!=vsBefore.Get()?4u:0u)|(afterDs.Get()!=ds.Get()?8u:0u)|
+            (topologyAfter!=topologyBefore?32u:0u);
+        for(unsigned i=0;i<8;++i){ComPtr<ID3D11RenderTargetView> v;v.Attach(afterRaw[i]);if(v.Get()!=rt[i].Get())mask|=16u;}
+        D3D11_VIEWPORT vpAfter[cap]{};UINT nAfter=cap;
+        D3D11_RECT scAfter[cap]{};UINT scnAfter=cap;
+        c->RSGetViewports(&nAfter,vpAfter);c->RSGetScissorRects(&scnAfter,scAfter);
+        if(nBefore>cap||nAfter!=nBefore||std::memcmp(vpBefore,vpAfter,sizeof(D3D11_VIEWPORT)*nBefore)!=0)mask|=64u;
+        if(scnBefore>cap||scnAfter!=scnBefore||std::memcmp(scBefore,scAfter,sizeof(D3D11_RECT)*scnBefore)!=0)mask|=128u;
+        details->restorationMask=mask;
+        if(mask)details->reason=Reason::restoration;
+    }
     // Explicit input-only DLAA/SR cannot acknowledge a functional publication.
     if(livePrivateInputOnly_&&(outcome==S_OK||outcome==FC4_NATIVE_PRIVATE_COMPOSED)){
         if(composeStatus)*composeStatus=E_INVALIDARG;
@@ -437,6 +470,13 @@ HRESULT FrameSurfaceProbe::readPrivateColor(ID3D11ShaderResourceView** out) noex
        !livePrivateColorInterval_||livePrivateColorInterval_!=interval_)return E_INVALIDARG;
     livePrivateColorRead_=true;
     return live_.privateColor(live_.user,interval_,out);
+}
+void FrameSurfaceProbe::discardLiveHistory() noexcept {
+    if(!liveEnabled()||GetCurrentThreadId()!=owner_)return;
+    // At the selected boundary clearRoute has already retired any pending
+    // input. Cancel is idempotent and explicitly invalidates host history.
+    if(livePending_||livePublishedAwaiting_)return;
+    live_.cancel(live_.user);
 }
 void FrameSurfaceProbe::confirmLivePublication(bool presented) noexcept {
     if(!liveEnabled()||GetCurrentThreadId()!=owner_||!livePublishedAwaiting_)return;

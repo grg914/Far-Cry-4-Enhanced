@@ -234,13 +234,14 @@ public:
     // Scalar-only attribution, no resource references or camera words.
     enum class LiveComposeRefusal : unsigned {
         none, route, ordinal, drawState, surfaces, attachments, cameraWitness,
-        matrix, cameraCallback, noMatchingCamera, staging, inputOnly
+        matrix, cameraCallback, noMatchingCamera, staging, inputOnly, restoration
     };
     struct LiveComposeDetails {
         LiveComposeRefusal reason=LiveComposeRefusal::none;
         unsigned guardMask{},candidateCount{},accepted{},refused{};
         HRESULT matrixResult=E_PENDING,cameraResult=E_PENDING;
         bool callbackReached{};
+        unsigned restorationMask{};
     };
     // True only if callback submitted the exact original compose draw.
     // Optional status retains the callback HRESULT, or E_UNEXPECTED if never reached.
@@ -249,6 +250,9 @@ public:
     // Private combined host only: a completed compose may still lose its
     // selected Present. Consume its acknowledgement at most once.
     void confirmLivePublication(bool presented) noexcept;
+    // Terminal prototype abort with no issued compose: invalidate even a
+    // previously confirmed history if this interval had no pending input.
+    void discardLiveHistory() noexcept;
     // Opaque GPU work: cancel pending and unpublished inputs, and block
     // further acquisitions until the next actual boundary on the owner.
     void invalidateLiveInterval() noexcept;

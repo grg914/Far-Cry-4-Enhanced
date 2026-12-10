@@ -29,7 +29,7 @@ struct LiveCheck {
     ID3D11RenderTargetView* sdr{},*luma{};
     UINT capture{},compose{},cancel{},refresh{};UINT64 interval{};
     bool allowDepthRefresh{};ComPtr<ID3D11Resource> refreshedDepth;
-    bool accept=true,valid=true,evaluateOnly=false,privateCompose=false;
+    bool accept=true,valid=true,evaluateOnly=false,privateCompose=false,corruptRestore=false;
     ID3D11ShaderResourceView* privateSrv{};
     static HRESULT WINAPI privateColor(void* user,UINT64 frame,ID3D11ShaderResourceView** out) noexcept {
         auto& x=*static_cast<LiveCheck*>(user);
@@ -63,10 +63,11 @@ struct LiveCheck {
         ++x.capture;x.interval=frame;
         x.valid=x.valid&&x.depth==d&&x.motion==m;return x.valid?S_OK:E_FAIL;
     }
-    static HRESULT WINAPI late(void* user,ID3D11DeviceContext*,UINT64 frame,ID3D11ShaderResourceView* color,
+    static HRESULT WINAPI late(void* user,ID3D11DeviceContext* ctx,UINT64 frame,ID3D11ShaderResourceView* color,
         ID3D11RenderTargetView* sdr,ID3D11RenderTargetView* luma) noexcept {
         auto& x=*static_cast<LiveCheck*>(user);++x.compose;
         x.valid=x.valid&&x.interval==frame&&x.color==color&&x.sdr==sdr&&x.luma==luma;
+        if(x.corruptRestore){ID3D11ShaderResourceView* empty=nullptr;ctx->PSSetShaderResources(0,1,&empty);}
         return x.valid&&x.accept?(x.privateCompose?FC4_NATIVE_PRIVATE_COMPOSED:x.evaluateOnly?FC4_NATIVE_EVALUATED:S_OK):E_FAIL;
     }
     static void WINAPI clear(void* user) noexcept {++static_cast<LiveCheck*>(user)->cancel;}
@@ -993,13 +994,14 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         FC4NativeDlaaCallbacks cb{&choice,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
         P candidate;
         if(candidate.armLive(c.Get(),128,72,cb,LiveCheck::matrix,LiveCheck::camera,true,readCamera,readMotion,true)!=S_OK)return 275;
-        for(UINT variant=0;variant<2;++variant){
+        for(UINT variant=0;variant<3;++variant){
             const UINT64 base=32000+100*variant;
+            choice.corruptRestore=variant==2;
             c->ClearState();c->RSSetViewports(1,&cameraViewport);c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());
             c->VSSetConstantBuffers(0,1,&rawCameraPtr);
             cameraFault=0;candidate.observeLiveCamera(c.Get(),true,base-4,false,nullptr,true);
             cameraFault=7;candidate.observeLiveCamera(c.Get(),true,base-3,false,nullptr,true);
-            if(!variant){cameraFault=13;candidate.observeLiveCamera(c.Get(),true,base-2,false,nullptr,true);}
+            if(variant!=1){cameraFault=13;candidate.observeLiveCamera(c.Get(),true,base-2,false,nullptr,true);}
             c->ClearState();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
             candidate.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
             r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
@@ -1012,16 +1014,20 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
             P::LiveComposeDetails details{};
             HRESULT outcome=E_PENDING;
             const bool delivered=candidate.liveDraw(c.Get(),P::composeShader,base+10,4,0,&outcome,&details);
-            if(delivered!=(!variant)||choice.compose!=1||choice.selectedCameras!=1||
-               choice.matrices!=variant+1||choice.cameras!=2+variant||!choice.valid)return 278;
+            const bool matched=variant!=1;
+            if(delivered!=matched||choice.compose!=(variant==2?2u:1u)||choice.selectedCameras!=(variant==2?2u:1u)||
+               choice.matrices!=variant+1||choice.cameras!=(variant==2?5u:2u+variant)||!choice.valid)return 278;
             using Refusal=P::LiveComposeRefusal;
-            if(details.matrixResult!=S_OK||details.candidateCount!=(variant?1u:2u)||details.refused!=1u||
-               details.accepted!=(variant?0u:1u)||details.callbackReached==bool(variant)||
-               details.reason!=(variant?Refusal::noMatchingCamera:Refusal::none)||
-               outcome!=(variant?E_UNEXPECTED:S_OK))return 280;
-            candidate.confirmLivePublication(true);c->ClearState();candidate.boundary();
+            if(details.matrixResult!=S_OK||details.candidateCount!=(matched?2u:1u)||details.refused!=1u||
+               details.accepted!=(matched?1u:0u)||details.callbackReached!=matched||
+               details.reason!=(variant==2?Refusal::restoration:matched?Refusal::none:Refusal::noMatchingCamera)||
+               details.restorationMask!=(variant==2?1u:0u)||outcome!=(matched?S_OK:E_UNEXPECTED))return 280;
+            // Submitted result is preserved even on a restoration failure;
+            // the caller rejects the publication rather than replaying draw.
+            candidate.confirmLivePublication(variant!=2);c->ClearState();candidate.boundary();
         }
-        if(choice.cancel!=1)return 279;
+        if(choice.cancel!=2)return 279;
+        candidate.discardLiveHistory();if(choice.cancel!=3)return 281;
         cameraFault=0;
     }
     // Actual WARP resource identities with a synthetic selected destination.

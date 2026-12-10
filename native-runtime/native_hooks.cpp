@@ -2014,6 +2014,18 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
             static_cast<unsigned long>(routeDetails.matrixResult),static_cast<unsigned long>(routeDetails.cameraResult),
             unsigned(routeDetails.callbackReached));
         privateRouteTrace.event(L".ngx-route.log",unsigned(routeDetails.reason),label,composeStatus);
+        if(routeDetails.restorationMask){
+            std::snprintf(label,sizeof(label),"diagnostic_compose_restoration_failed interval=%llu mask=%u submitted=%u",
+                static_cast<unsigned long long>(geometryInterval),routeDetails.restorationMask,unsigned(submitted));
+            privateFaultTrace.event(L".ngx-fault.log",2,label,E_UNEXPECTED);
+            // Preserve the already-issued draw fact, reject its history and
+            // disable later experimental submissions. Never draw it twice.
+            geometryFault=true;
+            overlayInternal=false;
+            temporal.reject();
+            if(submitted&&publicationActivationSink)privateTrialComposed=true;
+            return submitted;
+        }
     }
     if(!temporal.valid()){
         overlayInternal=false;
@@ -3212,6 +3224,13 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                         // expireInputs already cancelled pending capture;
                         // do not create a second logical frame boundary.
                         expireUploads();
+                        // A pre-compose abort may have no pending capture
+                        // left to cancel, but old confirmed history must
+                        // still be invalidated explicitly.
+                        if(!privateTrialComposed){
+                            liveDlaaRoute.discardLiveHistory();
+                            privateDiagnosticTrace.event(L".ngx-permissive.log",8,"diagnostic_history_discarded",S_FALSE);
+                        }
                         privateDiagnosticTrace.event(L".ngx-permissive.log",5,"diagnostic_shifted_interval_aborted",S_FALSE);
                         const auto total=geometryWarmup.prototypeAborts();
                         char label[192]{};

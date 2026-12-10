@@ -575,7 +575,10 @@ def permissive_publication_observation(record):
         return {**result,"status":"invalid_evidence"}
     marker_file="trial.ngx-permissive.log"
     required=(marker_file,"trial.ngx-host.log","trial.ngx-eval.log","trial.ngx-progress.log")
-    result["fault_evidence"]="trial.ngx-fault.log" in logs or "trial.ngx-fault.log" in invalid
+    crash=record.get("application_crash_check")
+    crash_observed=isinstance(crash,dict) and crash.get("status")=="game_crash_event"
+    result["application_crash_observed"]=crash_observed
+    result["fault_evidence"]=crash_observed or "trial.ngx-fault.log" in logs or "trial.ngx-fault.log" in invalid
     if any(name in invalid for name in required):
         return {**result,"status":"invalid_evidence"}
     markers=logs.get(marker_file)
@@ -658,7 +661,8 @@ def permissive_publication_observation(record):
                               ("ngx_output_handoff_succeeded","00000000"))):
         return {**result,"status":"sdk_witness_missing_or_invalid"}
     result["process_id"]=int(pid);result["thread_id"]=int(tid)
-    result["status"]="publication_observed" if result["sampled_joined_images"] else "publication_markers_only"
+    result["status"]=("publication_observed_with_crash" if crash_observed else "publication_observed") if result["sampled_joined_images"] else (
+        "publication_markers_with_crash" if crash_observed else "publication_markers_only")
     return result
 
 
