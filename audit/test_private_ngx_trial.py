@@ -1592,6 +1592,15 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(build.index('function Invoke-Checked'),build.index('Invoke-Checked $cmakeExe @(\'--version\')'))
         self.assertIn('Invoke-Checked $cmakeExe @(\'--version\')',build)
         self.assertLess(build.index("'test_private_ngx_trial.py'"),build.index('$receipt = [ordered]'))
+        fixture=build.split("if ($EnablePermissiveDiagnostic) {",2)[-1]
+        self.assertIn("Invoke-Checked $fixture @()",fixture)
+        self.assertLess(build.index("Invoke-Checked $fixture @()"),build.index("$receipt = [ordered]"))
+        for target in ("native_geometry_warmup_test","warp_hooks_test","dunia_constants_test","d3d11_motion_decode_test"):
+            self.assertIn("'"+target+"'",fixture)
+            self.assertIn(target+".exe",fixture)
+        workflow=(root/'.github/workflows/native.yml').read_text(encoding='utf-8')
+        self.assertIn("branches: [main, prototype-live]",workflow)
+        self.assertIn("Parse private prototype build script",workflow)
 
     def test_unique_game_guard_cmake_registration(self):
         # Check the specific duplicate introduced by CI412 even on the

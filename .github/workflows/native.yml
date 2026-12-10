@@ -1,9 +1,9 @@
 name: Native runtime validation
 on:
-  # Public repository: hosted standard runners; only trusted main pushes.
+  # Public SDK-free hosted runners; trusted main and prototype source only.
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, prototype-live]
     # Even documentation-only pushes must pass the tracked-file size gate.
 permissions:
   contents: read
@@ -128,6 +128,13 @@ jobs:
           $tokens=$null
           $errors=$null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'audit/run_shader_corpus.ps1'),[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
+      - name: Parse private prototype build script (no SDK required)
+        shell: pwsh
+        run: |
+          $tokens=$null
+          $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'private-ngx/build_private_proxy.ps1'),[ref]$tokens,[ref]$errors)
           if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
       - name: Obtain pinned MinHook source
         shell: pwsh

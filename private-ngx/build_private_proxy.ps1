@@ -124,6 +124,24 @@ Invoke-Checked $cmakeExe @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A'
     "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
     "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
 Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4PrivateNgxProxy','--parallel','4')
+if ($EnablePermissiveDiagnostic) {
+    # Reuse the existing focused fixtures on the exact private build,
+    # not the full historical qualification or a second hardware session.
+    # No receipt is issued if any test executable fails.
+    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target',
+        'native_geometry_warmup_test','warp_hooks_test','dunia_constants_test','d3d11_motion_decode_test','--parallel','4')
+    foreach ($relative in @(
+        'fc4-native\Release\native_geometry_warmup_test.exe',
+        'fc4-native\Release\warp_hooks_test.exe',
+        'fc4-common\Release\dunia_constants_test.exe',
+        'fc4-common\Release\d3d11_motion_decode_test.exe'
+    )) {
+        $fixture = Join-Path $build $relative
+        if (-not (Test-Path -LiteralPath $fixture -PathType Leaf)) { throw "Missing private fixture: $relative" }
+        Invoke-Checked $fixture @() | Out-Host
+    }
+    Write-Host 'PRIVATE PROTOTYPE: four targeted native/temporal/WARP fixtures passed.'
+}
 if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
 $payload = Ordinary-Directory (Join-Path $build 'proxy\Release')
 $files = @()
