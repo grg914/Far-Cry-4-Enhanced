@@ -4,7 +4,7 @@
 
 - Last verified prototype [CI849](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48513753639) 5/5 on 56a1c55; Windows 58/58 including 300 direct + 300 single-instance synthetic conversion draws. Strict main CI838 separately.
 - Last actual base trial 32b6fff: NGX evaluation, handoff and composition succeeded once; zero joined Presents. DXGI reason18 kind3 DrawInstanced excluded before binding check. New prototype [56a1c55](https://github.com/grg914/Far-Cry-4-Enhanced/commit/56a1c55685975dc2ad7681312274dd8ec454a943) admits exact single-instance quad; [CI849](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48513753639) verified 5/5.
-- Game-trial hold remains after CI849 validation: fresh private receipt with six executions of five fixture binaries required. Actual source t0 identity and publication still unproved. Synthetic WARP rendering is not actual game/NGX or DXGI display evidence. No generic bypass, no corpus rerun, no private binary release.
+- CI849 private receipt reviewed; six executions of five fixture binaries inferred successful. One offline base-only permissive trial conditional on existing launcher preflight. No independent DLL rehash or game proof. Actual source t0 identity and publication still unproved. Synthetic WARP rendering is not actual game/NGX or DXGI display evidence. No generic bypass, no corpus rerun, no private binary release.
 - Strict A60/A61/A62/A63 acceptance outstanding. First sustained native DLAA and visual/temporal validation in base campaign; DLC afterward, then DLSS 4.5 Quality.
 
 ---

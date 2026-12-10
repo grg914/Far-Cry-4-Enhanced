@@ -158,3 +158,10 @@ Point de reprise actuel — 2026-12-10 / Pass 126
 CI849 5/5 vérifiée sur 56a1c55685975dc2ad7681312274dd8ec454a943 (48513753639), Windows 58/58 en 4.02s, 300+300 conversions WARP direct/mono-instance validées. Essai précédent 32b6fff : 3540 Presents, une évaluation/composition, zéro publication, DXGI reason18 kind3. Instances/firstInstance réels et t0 encore inconnus. STOP jeu jusqu'à nouvelle compilation privée (cinq binaires/six exécutions) et reçu revu. Cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, visuel et nettoyage. Aucun changement runtime, scan/bypass, main strict CI838 inchangée, DLC/SR interdits.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass127 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 127
+CI849 5/5 vérifiée sur 56a1c55685975dc2ad7681312274dd8ec454a943 (48513753639), Windows 58/58, 300+300 conversions WARP validées. Reçu privé conforme, cinq binaires/six exécutions déduites de l'ordre du script, logs individuels et rehash indépendant des DLL absents. Hold Pass118 revu : un seul essai base hors ligne AA Off natif permissif après préflight du lanceur. Instances/firstInstance réels et t0 non prouvés. Retour trial-report.json + visuel; cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, refused=0, accepted=1, sampled_joined_images>0 et nettoyage. Aucun changement runtime/scan/bypass, main strict CI838 inchangée, DLC/SR interdits.
+
+No new repository-wide audit or acceptance promotion.
