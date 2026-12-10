@@ -529,6 +529,18 @@ class PrivateTrialTest(unittest.TestCase):
         temporal=(Path(__file__).resolve().parents[1]/'src/native_dlaa_session.cpp').read_text(encoding='utf-8')
         conversion=(Path(__file__).resolve().parents[1]/'src/dunia_conversion.cpp').read_text(encoding='utf-8')
         frame=(Path(__file__).resolve().parents[1]/'src/d3d11_frame.cpp').read_text(encoding='utf-8')
+        camera=temporal.split('static HRESULT WINAPI camera(',1)[1].split('static HRESULT WINAPI compose(',1)[0]
+        self.assertIn('if(!b->projectionWitness)return E_INVALIDARG;',camera)
+        self.assertLess(camera.index('matchesDiagnosticTemporalCandidate('),camera.index('if(b->cameraInterval)'))
+        self.assertIn('else if(!matchesDuniaCenteredCamera(',camera)
+        self.assertIn('nativeCameraDecoderWordsAgree(',camera)
+        self.assertIn('compose_projection_camera_mismatch',temporal)
+        host=(Path(__file__).resolve().parents[1]/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
+        late=host.split('else if(h.trialSealedInterval==info->interval&&info->interval)',1)[1].split('else if(info->depthOnlyVerified)',1)[0]
+        self.assertIn('h.motionInterval!=info->interval',late)
+        self.assertIn('projectionLateColorAllowed(*info,bool(h.motionTarget),h.permissiveDiagnostic)',late)
+        self.assertIn('h.binding.readOnlyMotionColor=true;',late)
+        self.assertNotIn('pendingMotionTarget=',late)
         self.assertIn('completeDuniaCameraOnlyDiagnosticMotionContract',temporal)
         self.assertNotIn('e.incomingMotion.objectMotionVerified||b->permissiveDiagnostic',temporal)
         self.assertIn('e.cameraOnlyDiagnostic!=allowCameraOnlyDiagnostic',conversion)
@@ -1504,7 +1516,10 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(mutation)notePresentMutation(c);',hooks)
         for name in ('Begin','End'):
             self.assertIn('checkNativeWriteOwner(c,false);',hooks.split('void STDMETHODCALLTYPE hook'+name+'(',1)[1].split('}',1)[0])
-        self.assertEqual(present.count('queryClearBeforePresent,finalPresentWitness'),5)
+        # Five pre-existing consumers plus the exact diagnostic mask.
+        self.assertEqual(present.count('queryClearBeforePresent,finalPresentWitness'),6)
+        diagnostic=present.split('const auto mask=fc4native::diagnosticPublicationRefusals(',1)[1].split(';',1)[0]
+        self.assertIn('selectedDepthBeforePresent,queryClearBeforePresent,finalPresentWitness',diagnostic)
         self.assertIn('queryClearBeforePresent&&finalPresentWitness);',present)
 
     def test_projection_material_reflection_metadata_single_lookup(self):

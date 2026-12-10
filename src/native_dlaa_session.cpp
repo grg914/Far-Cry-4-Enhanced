@@ -106,7 +106,11 @@ struct NativeDlaaSession::Binding {
         if(b->viewportTrial||b->unjitteredEvaluationOnly||b->permissiveDiagnostic){
             if(b->matrixInterval!=interval)return E_INVALIDARG;
             std::array<float,232> candidate{};std::memcpy(candidate.data(),words,sizeof(candidate));
-            if(!matchesDuniaCenteredCamera(candidate,b->matrixWords,b->width,b->height))return S_FALSE;
+            if(b->permissiveDiagnostic){
+                if(!b->projectionWitness)return E_INVALIDARG;
+                if(!b->projectionWitness->matchesDiagnosticTemporalCandidate(interval,candidate,
+                    b->matrixWords,b->width,b->height))return S_FALSE;
+            }else if(!matchesDuniaCenteredCamera(candidate,b->matrixWords,b->width,b->height))return S_FALSE;
             if(b->cameraInterval){
                 // Reprojection alone can be identical for different absolute
                 // poses. Never choose arbitrarily among distinct matches.

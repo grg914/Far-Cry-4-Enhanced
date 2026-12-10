@@ -992,6 +992,12 @@ inline bool projectionMotionColorCandidate(const FC4NativeGeometryDraw& info) no
 inline bool projectionLateColorCandidate(const FC4NativeGeometryDraw& info) noexcept {
     return projectionMotionColorCandidate(info);
 }
+// A camera-only diagnostic has no required object-motion producer.
+// The same exact archived pair and read-only temporal bindings must
+// still be proven, including depth/stencil/UAV/stream-output checks.
+inline bool projectionLateColorAllowed(const FC4NativeGeometryDraw& info,bool hasMotionTarget,bool cameraOnlyDiagnostic) noexcept {
+    return (hasMotionTarget||cameraOnlyDiagnostic)&&projectionLateColorCandidate(info);
+}
 struct ProjectionMotionAdmission {
     Microsoft::WRL::ComPtr<IUnknown> target;
     bool readOnlyColor{};

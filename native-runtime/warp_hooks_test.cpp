@@ -932,16 +932,24 @@ int main(){
     std::memcpy(lateInfo.pixelSha256,fc4native::objectShaders[0].data(),64);
     ctx->VSSetShader(lateVs.Get(),nullptr,0);
     if(!fc4native::projectionLateColorCandidate(lateInfo))return 257;
+    if(fc4native::projectionLateColorAllowed(lateInfo,false,false)||
+       !fc4native::projectionLateColorAllowed(lateInfo,true,false)||
+       !fc4native::projectionLateColorAllowed(lateInfo,false,true)||
+       !fc4native::projectionLateColorAllowed(lateInfo,true,true))return 1654;
     lateInfo.vertexClass=2;if(fc4native::projectionLateColorCandidate(lateInfo))return 258;
     lateInfo.vertexClass=1;
     lateInfo.depth=otherView.Get();if(fc4native::projectionLateColorCandidate(lateInfo))return 259;
     lateInfo.depth=stencilView.Get();
     ctx->OMSetDepthStencilState(nullptr,0);
     if(fc4native::projectionLateColorCandidate(lateInfo))return 260;
+    if(fc4native::projectionLateColorAllowed(lateInfo,false,true)||
+       fc4native::projectionLateColorAllowed(lateInfo,true,true))return 1655;
     ctx->OMSetDepthStencilState(testedState.Get(),0);
     ID3D11RenderTargetView* lateMotionTargets[5]{colorTarget,nullptr,nullptr,nullptr,motionView.Get()};
     ctx->OMSetRenderTargets(5,lateMotionTargets,stencilView.Get());
     if(fc4native::projectionLateColorCandidate(lateInfo))return 261;
+    if(fc4native::projectionLateColorAllowed(lateInfo,false,true)||
+       fc4native::projectionLateColorAllowed(lateInfo,true,true))return 1656;
     // A real typed motion writer wins; a partial motion write is never
     // treated as color-only. A completely masked slot is different.
     auto bothWrites=fc4native::projectionMotionAdmission(lateInfo,true);

@@ -174,6 +174,14 @@ public:
     bool matchesDiagnosticCamera(uint64_t i,const std::array<float,232>& a,uint32_t w,uint32_t h)const noexcept {
         return matchesCurrentRaster(i,a,w,h);
     }
+    // A stationary camera can give the same current-to-previous matrix
+    // for different focal lengths/poses. Filter by the actually accepted
+    // current raster before the binding tests uniqueness of temporal matches.
+    // Retain the complete independent native motion-matrix validation.
+    bool matchesDiagnosticTemporalCandidate(uint64_t i,const std::array<float,232>& a,
+        const std::array<float,16>& motion,uint32_t w,uint32_t h)const noexcept {
+        return matchesDiagnosticCamera(i,a,w,h)&&matchesDuniaCenteredCamera(a,motion,w,h);
+    }
     bool matchesPublicationCamera(uint64_t,const std::array<float,232>&,
         uint32_t width,uint32_t height) const noexcept;
     bool matches(uint64_t,const std::array<float,232>&) const noexcept;

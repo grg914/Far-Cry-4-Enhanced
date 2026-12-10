@@ -120,8 +120,9 @@ struct Host {
             // Late color-only geometry uses the same shader/camera patch
             // but must neither replace the sealed motion target nor add
             // a new depth witness. Recheck current OM state here.
-            if(!h.trialAssumptions||h.motionInterval!=info->interval||!h.motionTarget||
-               !fc4native::projectionLateColorCandidate(*info))return refuse(6,"policy_late_projection_color");
+            if(!h.trialAssumptions||h.motionInterval!=info->interval||
+               !fc4native::projectionLateColorAllowed(*info,bool(h.motionTarget),h.permissiveDiagnostic))
+                return refuse(6,"policy_late_projection_color");
             h.binding.readOnlyMotionColor=true;
         }else if(info->depthOnlyVerified){
             if(!h.trialAssumptions||!info->viewportZeroVerified||

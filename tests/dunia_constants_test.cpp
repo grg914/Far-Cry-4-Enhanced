@@ -175,6 +175,31 @@ int main(){
         wrong=centered;wrong[212]=.25f;
         assert(!matchesDuniaCenteredCamera(wrong,liveRaw.currentToPrev,64,36));
         assert(!matchesDuniaCenteredCamera(cameraWords,liveRaw.currentToPrev,64,36));
+        // Identity reprojection cannot select a unique FOV by itself.
+        // Independently valid different focal scales must not enter the
+        // diagnostic ambiguity comparison against the accepted raster.
+        auto stationary=centered;
+        for(unsigned i=0;i<3;++i)stationary[36+i]=stationary[32+i];
+        for(unsigned i=0;i<16;++i)stationary[192+i]=stationary[176+i];
+        auto other=stationary;
+        auto alternate=rh;alternate[0].x*=.4256767f;alternate[1].y*=.4256767f;
+        sl::float4x4 inverseAlternate{};assert(invertMatrix(alternate,inverseAlternate));
+        const auto write=[&](unsigned base,const sl::float4x4& m){
+            for(unsigned i=0;i<16;++i){const auto row=m[i%4];const float v[]{row.x,row.y,row.z,row.w};other[base+i]=v[i/4];}
+        };
+        write(88,inverseAlternate);write(120,alternate);write(176,alternate);write(192,alternate);
+        std::array<float,16> identityMotion{};identityMotion[0]=identityMotion[5]=identityMotion[10]=identityMotion[15]=1.f;
+        assert(matchesDuniaCenteredCamera(stationary,identityMotion,64,36));
+        assert(matchesDuniaCenteredCamera(other,identityMotion,64,36));
+        DuniaProjectionWitness selectedRaster;
+        assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,stationary,identityMotion,64,36));
+        selectedRaster.recordDraw(1,stationary,false);
+        assert(selectedRaster.matchesDiagnosticTemporalCandidate(1,stationary,identityMotion,64,36));
+        assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,other,identityMotion,64,36));
+        assert(!selectedRaster.matchesDiagnosticTemporalCandidate(2,stationary,identityMotion,64,36));
+        assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,stationary,identityMotion,65,36));
+        auto wrongMotion=identityMotion;wrongMotion[12]=.25f;
+        assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,stationary,wrongMotion,64,36));
     }
     // Large absolute coordinates must cancel before projection. The engine
     // matrix is derived analytically from relative translation, independently
