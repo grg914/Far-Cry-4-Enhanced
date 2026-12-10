@@ -3,6 +3,7 @@
 #include "native_geometry_warmup.hpp"
 #include "private_permissive_policy.hpp"
 #include "native_publication_gate.hpp"
+#include "deferred_native_activation.hpp"
 #include "native_geometry_frame.hpp"
 #include <vector>
 #include <d3dcompiler.h>
@@ -1194,6 +1195,48 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         if(!activation.claim(select.selected()==b.Get(),true,true)||
            activation.claim(true,true,true)||activation.arm())return 76;
         if(select.present(a.Get(),true)!=b.Get()||select.selected()!=b.Get())return 74;
+        // Frozen-chain post-selection continuation. Real WARP resources
+        // and DXGI identities; injected boundary results and clock (no SDK).
+        if(select.inspecting()||select.camera(128,72)||select.selectedInterval(b.Get(),true))return 1500;
+        if(!select.beginSelectedObservation()||select.beginSelectedObservation()||!select.inspecting())return 1501;
+        fc4native::DeferredNativeActivation deferred;
+        fc4native::NativePublicationActivationOnce delayedClaim;
+        fc4native::NativePublicationResizeGuard delayedResize;
+        if(!delayedClaim.arm()||!delayedResize.arm(b.Get())||delayedResize.suspend(a.Get()))return 1502;
+        UINT64 seq=10000;
+        auto freshPair=[&](bool camera,UINT w=128,UINT h=72){
+            if(camera&&!select.camera(w,h))return false;
+            pair(seq,seq+1);seq+=2;return true;
+        };
+        // Fresh exact route, not just a successful Present or a stale camera.
+        if(select.selectedInterval(b.Get(),true))return 1503;
+        if(!freshPair(false)||select.selectedInterval(b.Get(),true))return 1504;
+        if(!freshPair(true,64,36)||select.selectedInterval(b.Get(),true))return 1505;
+        if(!freshPair(true)||!select.selectedInterval(b.Get(),true))return 1506;
+        if(!freshPair(false)||select.selectedInterval(b.Get(),true))return 1507;
+        if(!freshPair(true)||select.selectedInterval(a.Get(),true)||select.selected()!=b.Get())return 1508;
+        if(select.selectedInterval(b.Get(),true))return 1509;
+        if(!freshPair(true)||select.selectedInterval(b.Get(),false))return 1510;
+        if(select.selectedInterval(b.Get(),true))return 1511;
+        // An interruption just before the threshold discards the entire window.
+        for(unsigned i=0;i<300;++i){
+            if(!freshPair(true)||!select.selectedInterval(b.Get(),true)||
+               deferred.sample(i*100,true,0,false))return 1512;
+        }
+        if(!freshPair(true)||select.selectedInterval(a.Get(),true)||
+           deferred.sample(30000,false,0,false))return 1513;
+        for(unsigned i=0;i<=300;++i){
+            if(!freshPair(true))return 1514;
+            const bool witness=select.selectedInterval(b.Get(),!delayedResize.suspended());
+            if(!witness||deferred.sample(30100+i*100,witness,0,false)!=(i==300))return 1515;
+        }
+        if(!delayedClaim.claim(select.selected()==b.Get(),true,true)||
+           delayedClaim.claim(true,true,true))return 1516;
+        if(!delayedResize.suspend(b.Get())||!freshPair(true)||
+           select.selectedInterval(b.Get(),!delayedResize.suspended()))return 1517;
+        select.endSelectedObservation();
+        if(select.inspecting()||select.selectedInterval(b.Get(),true)||select.selected()!=b.Get())return 1518;
+        std::puts("WARP deferred activation: frozen chain, fresh witness, reset and resize fixtures passed");
         fc4native::NativePublicationResizeGuard resize;
         if(resize.suspended()||resize.suspend(b.Get())||resize.arm(nullptr)||
            !resize.arm(b.Get())||resize.arm(a.Get())||resize.suspend(a.Get())||
@@ -1232,6 +1275,7 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         pair(106);if(select.present(q.Get(),true))return 549;
         if(!select.camera(128,72))return 550;
         pair(108);if(select.present(q.Get(),true)!=q.Get())return 551;
+        if(select.beginSelectedObservation()||select.inspecting())return 1519;
         qr.Reset();qb.Reset();q.Reset();DestroyWindow(qw);
     }
     {
