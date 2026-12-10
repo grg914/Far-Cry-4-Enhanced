@@ -508,6 +508,14 @@ class PrivateTrialTest(unittest.TestCase):
         fail=line("diagnostic_sealed_present_refusal bit=2 mask=12 streak=2",1)
         def read(rows):
             return diagnostic_warmup_observation({"mode":"permissive_diagnostic","logs":{name:rows}})
+        wait=line("native_deferred_activation_wait")
+        stable=line("native_deferred_activation_stable")
+        missing=line("native_deferred_activation_witness_missing",1)
+        self.assertEqual(read([wait])["deferred_activation"]["status"],"waiting")
+        self.assertEqual(read([wait,missing,stable,exact,first])["deferred_activation"]["status"],"stable")
+        self.assertFalse(read([wait,stable])["activation_allowed"])
+        for rows in ([stable],[wait,wait],[wait,missing,missing],[wait,stable,missing],[wait,stable.replace("tid=2","tid=3")]):
+            self.assertEqual(read(rows)["status"],"invalid_evidence")
         good=read([exact,first,second,fail])
         self.assertEqual(good["status"],"observed")
         self.assertEqual(good["max_observed_native_streak"],2)

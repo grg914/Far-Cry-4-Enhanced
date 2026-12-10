@@ -740,13 +740,45 @@ def diagnostic_warmup_observation(record):
     if name not in logs:
         return result
     lines=logs[name]
-    if not qualification_marker_lines(lines) or not 1<=len(lines)<=21:
+    if not qualification_marker_lines(lines) or not 1<=len(lines)<=32:
         return {**result,"status":"invalid_evidence"}
     suffix=r" pid=(\d{1,10}) tid=(\d{1,10}) value=0x([0-9a-f]{8})"
+    deferred_values={"wait":"00000000","rejected":"80004005","stable":"00000000",
+                     "boundary":"00000001","witness_missing":"00000001","shader_burst":"00000001",
+                     "shader_busy":"00000001","foreign":"00000001","sample":"00000000",
+                     "recheck":"00000001","terminal":"80004005"}
+    deferred=[]
+    native=[]
+    deferred_identity=None
+    for line in lines:
+        if not line.startswith("native_deferred_activation_"):
+            native.append(line)
+            continue
+        m=re.fullmatch(r"native_deferred_activation_([a-z_]+)"+suffix,line)
+        if not m:
+            return {**result,"status":"invalid_evidence"}
+        marker,pid,tid,value=m.groups()
+        if (deferred_values.get(marker)!=value or marker in deferred or
+            (deferred_identity is not None and deferred_identity!=(pid,tid)) or
+            (not deferred and marker not in ("wait","rejected")) or
+            (deferred and marker in ("wait","rejected")) or
+            ("rejected" in deferred or "stable" in deferred or "terminal" in deferred)):
+            return {**result,"status":"invalid_evidence"}
+        deferred_identity=(pid,tid)
+        deferred.append(marker)
+    if deferred:
+        result["deferred_activation"]={"status":"stable" if "stable" in deferred else
+            "rejected" if "rejected" in deferred or "terminal" in deferred else "waiting",
+            "markers":deferred}
+    if not native:
+        return {**result,"status":"observed"}
+    if len(native)>21:
+        return {**result,"status":"invalid_evidence"}
+    lines=native
     names=("raster_not_ready","next_geometry_not_ready","publication_not_ready","next_depth_not_ready",
            "selected_depth_mismatch","query_not_clear","present_mutation_or_query_loss",
            "present_ineligible","present_failed","context_conflict","resize_suspended")
-    identity=None
+    identity=deferred_identity
     seen=set()
     for line in lines:
         m=re.fullmatch(r"(diagnostic_exact_native_present|diagnostic_prototype_fast_arm|diagnostic_prototype_endpoint_arm mask=\d{1,4} mutation=[01] query_epoch=[01]|diagnostic_native_streak count=\d{1,2}|diagnostic_sealed_present_refusal bit=\d{1,2} mask=\d{1,4} streak=\d{1,2})"+suffix,line)

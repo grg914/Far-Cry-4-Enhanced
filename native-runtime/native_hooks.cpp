@@ -3502,7 +3502,14 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             std::lock_guard<std::mutex> lock(adoptionMutex);
             if(!renderOwner.load())renderOwner.store(GetCurrentThreadId());
         }
-        if(!captureThread()||contextConflict.load())return hr;
+        if(!captureThread())return hr;
+        if(contextConflict.load()){
+            if(deferredPending){
+                privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",29,"native_deferred_activation_terminal",E_FAIL);
+                deferredPending=false;deferredShaderWatch.store(false);latePublication.endSelectedObservation();
+            }
+            return hr;
+        }
         if(!selectedChain.load()){
             auto* chosen=latePublication.present(chain,hr==S_OK&&ordinary&&validPresentChain(chain),publicationActivationSink!=nullptr);
             if(chosen){
@@ -3543,27 +3550,47 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         }else{
             auto* chosen=selectedChain.load();
             if(deferredPending){
+                const bool foreign=deferredForeignBoundary.exchange(false);
                 const bool safe=hr==S_OK&&ordinary&&chain==chosen&&validPresentChain(chain)&&
                     !privateResizeGuard.suspended()&&!insideDraw&&!overlayInternal&&
-                    queryClearBeforePresent&&queryClearAfterPresent&&queryClearAtReturn&&!nativeQueries.lossMask()&&
-                    !deferredForeignBoundary.exchange(false);
+                    queryClearBeforePresent&&queryClearAfterPresent&&queryClearAtReturn&&!nativeQueries.lossMask()&&!foreign;
                 const bool witness=latePublication.selectedInterval(chain,safe);
                 const auto creates=deferredShaderCreates.load();
                 const auto delta=creates-deferredPriorCreates;deferredPriorCreates=creates;
-                const bool ready=deferredActivation.sample(GetTickCount64(),witness,delta,deferredShaderInFlight.load()!=0);
-                if(privateResizeGuard.suspended()||nativeQueries.lossMask()||ready){
+                const bool busy=deferredShaderInFlight.load()!=0;
+                // First-occurrence evidence only; no per-Present disk writes.
+                // Separate the blockers rather than report all as no witness.
+                if(!safe)privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",22,"native_deferred_activation_boundary",S_FALSE);
+                if(safe&&!witness)privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",23,"native_deferred_activation_witness_missing",S_FALSE);
+                if(delta>fc4native::DeferredNativeActivation::maxShaderCreatesPerInterval)
+                    privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",24,"native_deferred_activation_shader_burst",S_FALSE);
+                if(busy)privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",25,"native_deferred_activation_shader_busy",S_FALSE);
+                if(foreign)privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",26,"native_deferred_activation_foreign",S_FALSE);
+                if(witness&&!busy&&delta<=fc4native::DeferredNativeActivation::maxShaderCreatesPerInterval)
+                    privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",27,"native_deferred_activation_sample");
+                const bool ready=deferredActivation.sample(GetTickCount64(),witness,delta,busy);
+                if(privateResizeGuard.suspended()||nativeQueries.lossMask()||contextConflict.load()){
+                    privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",29,"native_deferred_activation_terminal",E_FAIL);
                     deferredPending=false;deferredShaderWatch.store(false);latePublication.endSelectedObservation();
-                    if(ready&&!privateResizeGuard.suspended()&&!contextConflict.load()&&
-                       !deferredForeignBoundary.exchange(false)&&deferredShaderInFlight.load()==0&&
-                       deferredShaderCreates.load()==creates&&
-                       publicationActivation.claim(chain==chosen,hr==S_OK&&ordinary,captureThread()&&!insideDraw&&!overlayInternal)){
-                        privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",31,"native_deferred_activation_stable");
-                        inside=true;
-                        const auto activation=publicationActivationSink(device.Get(),context.Get(),chosen);
-                        inside=false;
-                        const char* label=activation==S_OK?"fc4_ngx_auto_attach_ready":"fc4_ngx_auto_attach_rejected";
-                        privateTrialTrace.event(L".ngx-trial.log",0,label,activation);
-                        OutputDebugStringA(label);
+                }else if(ready){
+                    // Do not consume the external attempt on a transient
+                    // final-check race. SDK is not called in this branch.
+                    const bool stillSafe=!deferredForeignBoundary.exchange(false)&&deferredShaderInFlight.load()==0&&
+                        deferredShaderCreates.load()==creates&&!privateResizeGuard.suspended()&&!contextConflict.load();
+                    if(!stillSafe){
+                        deferredActivation.restartUnclaimed();
+                        privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",28,"native_deferred_activation_recheck",S_FALSE);
+                    }else{
+                        deferredPending=false;deferredShaderWatch.store(false);latePublication.endSelectedObservation();
+                        if(publicationActivation.claim(chain==chosen,hr==S_OK&&ordinary,captureThread()&&!insideDraw&&!overlayInternal)){
+                            privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",31,"native_deferred_activation_stable");
+                            inside=true;
+                            const auto activation=publicationActivationSink(device.Get(),context.Get(),chosen);
+                            inside=false;
+                            const char* label=activation==S_OK?"fc4_ngx_auto_attach_ready":"fc4_ngx_auto_attach_rejected";
+                            privateTrialTrace.event(L".ngx-trial.log",0,label,activation);
+                            OutputDebugStringA(label);
+                        }else privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",29,"native_deferred_activation_terminal",E_FAIL);
                     }
                 }
             }

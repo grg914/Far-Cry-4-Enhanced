@@ -24,6 +24,9 @@ public:
         if(samples_<minSamples||now-start_<stableMilliseconds)return false;
         consumed_=true;return true;
     }
+    // Only before the external one-shot claim: a changed boundary means
+    // no SDK call occurred, so reacquire a full fresh stable window.
+    void restartUnclaimed() noexcept {consumed_=false;interrupt();}
     bool consumed() const noexcept{return consumed_;}
 };
 }

@@ -21,6 +21,11 @@ int main(){
         for(unsigned i=0;i<300;++i)require(!x.sample(restart+i*100,true,0,false));
         require(x.sample(restart+30000,true,0,false));
     }
+    DeferredNativeActivation race;
+    for(unsigned i=0;i<=300;++i)require(race.sample(i*100,true,0,false)==(i==300));
+    race.restartUnclaimed();
+    require(!race.consumed());
+    for(unsigned i=0;i<=300;++i)require(race.sample(30100+i*100,true,0,false)==(i==300));
     DeferredNativeActivation slow;
     for(unsigned i=0;i<120;++i)require(!slow.sample(i*250,true,8,false));
     require(slow.sample(30000,true,8,false));
