@@ -1,0 +1,47 @@
+# Registre des références externes — 2026-12-10
+
+Owner-supplied source index. Consult before changing the relevant subsystem;
+record new upstream revisions only after targeted comparison. Pinned reference
+revisions are not build dependencies. No third-party binaries, SDK redistribution,
+game assets, blind source imports or automatic runtime changes.
+
+| Reference | Reviewed revision / scope | Use / constraint |
+|---|---|---|
+| [HenDGS/fc5-dlss](https://github.com/HenDGS/fc5-dlss) | [88605f3](https://github.com/HenDGS/fc5-dlss/tree/88605f305892c0941e36dc990556b62d9151274f) | Dunia temporal route, camera upload, native TAA jitter; custom MIT-like attribution/commercial permission; FC5 encodings not FC4 evidence. See docs/fc5-dlss-reference.md. |
+| [Filoppi/Luma-Framework](https://github.com/Filoppi/Luma-Framework) | [30c4045](https://github.com/Filoppi/Luma-Framework/tree/30c4045a47edc1a175646bd8a0e18b89778f91e5) | Temporal reprojection, GPU isolation, deferred consumer, HDR; custom MIT with attribution/commercial permission. See docs/luma-reference-and-source-audit.md. |
+| [emoose/DLSSTweaks](https://github.com/emoose/DLSSTweaks) | [1d2fddb](https://github.com/emoose/DLSSTweaks/tree/1d2fddbe3d1e8f403f795afc17e7db239a83f6a2) | MIT root; parameter observations already adapted; no runtime patches or foreign IDs. See docs/dlsstweaks-reference.md. |
+| [gibbed/Gibbed.Dunia](https://github.com/gibbed/Gibbed.Dunia) | [a43405c](https://github.com/gibbed/Gibbed.Dunia/tree/a43405cab3ea206ed0e9fcc6222fc2e36d545eea) | zlib license; Big/EntrySerializerV09.cs, hash and archive tools; no wholesale import. |
+| [Open-Source-Modding repositories](https://github.com/orgs/Open-Source-Modding/repositories) | organization inventory inspected; not a single revision or license | Select relevant repositories only; per-project license/audit required. |
+| [Open-Source-Modding/Gibbed.Dunia](https://github.com/Open-Source-Modding/Gibbed.Dunia) | [4346e3b](https://github.com/Open-Source-Modding/Gibbed.Dunia/tree/4346e3b30a5b162d783efd36eea76198d0721e38) | FC4 unpack entry point, BigFileV2, BigFileV2_64, Big/BigFileLayoutV09, EntrySerializerV09, NameHasher64, EntryDecompression; zlib source notices. V9 type 2 is LZ4, not zlib. See below. |
+| [Open-Source-Modding/Gibbed.Dunia2](https://github.com/Open-Source-Modding/Gibbed.Dunia2) | [d8d9937](https://github.com/Open-Source-Modding/Gibbed.Dunia2/tree/d8d99375934da0d0c8f4511e346455d396fc031c), tree only | Historical sub-FAT, binary object formats; inspect exact file and license before use. |
+| [Open-Source-Modding/FCBConverter](https://github.com/Open-Source-Modding/FCBConverter) | [03555d3](https://github.com/Open-Source-Modding/FCBConverter/tree/03555d358ce159f7dd2334c9259de73b72228ffb), README/tree | GPLv3; independent reference for binary objects, FCB/menu/FOV and archive tooling, no code imported. |
+| [Open-Source-Modding/FarCry4-File-Lists](https://github.com/Open-Source-Modding/FarCry4-File-Lists) | [8a39b1c](https://github.com/Open-Source-Modding/FarCry4-File-Lists/tree/8a39b1cf2ef5cd430ca72d0728a3e06efd64ed64), README, selected list prefixes | README: 345319 unique names seeded from FCCU 2017, unverified against real install. Shader list header says 6/34925, only index.cso/dso/hso/pso/rs/vso names; useful for archive navigation, not naming all shaders. common.filelist leads engine/settings and Domino. No bulk list import; license/rights not established. CRC64 path identity is not DXBC SHA256 or runtime provenance. |
+| [NVIDIA-RTX/Streamline_Sample](https://github.com/NVIDIA-RTX/Streamline_Sample) | [94da85b](https://github.com/NVIDIA-RTX/Streamline_Sample/tree/94da85b6594e6c5109e84f995f5969811014c71f) | StreamlineSample.cpp lines 1307–1329: raster pixel jitter, reverse depth, pixel motion normalized by render size, reset on new passes; SLWrapper tags resources with render extent and lifetime. NGXWrapper includes D3D11/Reflex/latewarp. Official sample, SDK-specific license and dependencies; no import or SDK switch. Our normalized UV -> NGX pixel scaling is the inverse of sample pixel -> SL normalized scaling. |
+| [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS) | [9981c63](https://github.com/NVIDIA/DLSS/tree/9981c6350dc58c0ce21f024fd65e31e851c31689) | Exact local authorized SDK only; private build pins headers/library/DLL. Native DLAA preset M requested, actual model unverified. |
+| [NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline) | [625db07](https://github.com/NVIDIA-RTX/Streamline/tree/625db07d4bca5abc67d781c42af7e7fb0761f1b6) | Existing pinned public headers and programming guide; alternative backend only, no simultaneous NGX/SL. |
+
+Other organization leads (not source-audited): FC_Plugins, blender-io-dunia,
+Gibbed.IO, Gibbed.ProjectData, FarCry3/5/6/Primal/NewDawn-File-Lists,
+WD_Cam_Tools and XeGTAO. Later priorities only; no new dependency.
+
+## Pass88: archive evidence applied
+
+Existing owner metadata (A56, pass72): fcc_main FAT2 v9, 118852 root entries,
+128219 child entries, 55 subarchives, FAT 4941672 bytes. From the fork's
+BigFileLayoutV09.cs and EntrySerializerV09.cs, zero localization and zero
+unknown-block counts followed by one four-byte count per child block and
+20 bytes per entry predicts:
+
+32 + 20 * (118852 + 128219) + 4 * 55 = 4941672 bytes.
+
+This matches the metadata exactly, not actual original bytes. Implement
+a narrow corpus-only reader for Windows flags 769 and this exact framing.
+Require full validation of every count and EOF before yielding any entry,
+then retain existing bounds, duplicates, resource size and decompression
+checks across root/child entries. No encryption, localization sections,
+unknown2 blocks, additional platform variants, LZ4 decoder or archive
+writing added. All strict exact-identity callers remain flat-only.
+Target only the missing archive if further corpus recovery is necessary;
+no full rescan or hardware trial requested. The source list cannot prove
+which shader was selected by the actual renderer. Existing corpus metrics
+remain unchanged until original FAT/DAT is scanned.

@@ -17,7 +17,8 @@ class CorpusTests(unittest.TestCase):
             class Analyzer:
                 def classify(self,row,raw):
                     return {"class":"camera_projection_candidate" if row["stage"]=="vertex" else "unknown","reflection":True}
-            def resources(path,on_entry_error=None):
+            def resources(path,on_entry_error=None,*,allow_subfat=False):
+                self.assertTrue(allow_subfat)
                 if path.name=="patch.fat":
                     raise ValueError("unsupported")
                 yield "key",path.name
@@ -47,7 +48,8 @@ class CorpusTests(unittest.TestCase):
             self.assertFalse(subset["complete_supported_archive_scan"])
             self.assertEqual(subset["archive_scope"],"selected_archives_only")
             self.assertFalse(audit.compare(report,subset)["same_archive_scope"])
-            def recovered(path,on_entry_error=None):
+            def recovered(path,on_entry_error=None,*,allow_subfat=False):
+                self.assertTrue(allow_subfat)
                 on_entry_error("unsupported FAT entry compression")
                 yield "key","base.fat"
             with patch.object(audit,"archive_resources",side_effect=recovered),patch.object(audit,"shaders",side_effect=shaders):

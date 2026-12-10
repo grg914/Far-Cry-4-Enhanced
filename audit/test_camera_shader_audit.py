@@ -213,6 +213,52 @@ class CameraAuditTests(unittest.TestCase):
             self.assertFalse(result["large_entry_examples"][0]["inside_dat"])
             with self.assertRaises(ValueError):list(archive_resources(fat,max_entry=512*1024**2))
 
+    def test_fc4_v9_subfat_corpus_only_exact_framing(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from camera_shader_audit import archive_index_diagnostic, archive_resources
+        def entry(identity,offset):
+            return struct.pack("<5I",identity,0,4<<2,offset>>2,((offset&3)<<30)|4)
+        # One root record, two sub-index blocks, three child entries.
+        root=entry(1,0)
+        trailer=bytes(8)+struct.pack("<I",2)+entry(2,4)+entry(3,8)+struct.pack("<I",1)+entry(4,12)
+        header=struct.pack("<6I",0x46415432,9,769,3,2,1)
+        good=header+root+trailer
+        self.assertEqual(len(good),32+20*4+4*2)
+        with tempfile.TemporaryDirectory() as directory:
+            fat=Path(directory)/"fcc_main.fat"
+            fat.with_suffix(".dat").write_bytes(b"abcdefghijklmnop")
+            fat.write_bytes(good)
+            with patch("camera_shader_audit.runpy.run_path",return_value={"decompress":lambda data,size:data}):
+                with self.assertRaises(ValueError):list(archive_resources(fat))
+                with self.assertRaises(ValueError):list(archive_resources(fat,allow_subfat=True))
+                errors=[]
+                rows=list(archive_resources(fat,on_entry_error=errors.append,allow_subfat=True))
+                self.assertEqual([data for _,data in rows],[b"abcd",b"efgh",b"ijkl",b"mnop"])
+                self.assertEqual(errors,[])
+                diag=archive_index_diagnostic(fat)
+                self.assertFalse(diag["flat_v9_supported"])
+                self.assertTrue(diag["subfat_v9_supported"])
+                self.assertEqual(diag["validated_index_entries"],4)
+                self.assertEqual(diag["subfat_expected_bytes"],len(good))
+                # Reject malformed structure before yielding even root data.
+                variants=[good[:-1],good+b"\0",good[:44]+b"\1"+good[45:],
+                          good[:52]+struct.pack("<I",4)+good[56:],
+                          good[:12]+struct.pack("<I",4)+good[16:],
+                          good[:8]+struct.pack("<I",1025)+good[12:]]
+                for bad in variants:
+                    fat.write_bytes(bad)
+                    with self.assertRaises(ValueError):
+                        next(archive_resources(fat,on_entry_error=errors.append,allow_subfat=True))
+                    self.assertFalse(archive_index_diagnostic(fat)["subfat_v9_supported"])
+                # Same identity across root and child remains an incomplete
+                # census, never silently deduplicated as complete.
+                fat.write_bytes(good[:-20]+entry(1,12))
+                rows=list(archive_resources(fat,on_entry_error=errors.append,allow_subfat=True))
+                self.assertEqual(len(rows),3)
+                self.assertEqual(errors,["duplicate FAT identity"])
+
     def test_portable_lzo(self):
         # 4 literals followed by length-3 overlapping M2 backreference.
         raw=bytes([21])+b"abcd"+bytes([64,0,17,0,0])

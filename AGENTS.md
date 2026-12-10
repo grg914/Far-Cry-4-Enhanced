@@ -1,5 +1,7 @@
 # Far Cry 4 Enhanced — règles de reprise
 
+- Références externes : consulter [docs/external-source-registry.md](docs/external-source-registry.md) avant tout changement du sous-système concerné. Conserver révision, licence, provenance, limites et adaptation; aucune importation globale ou preuve FC4 déduite d'un autre moteur.
+
 Le registre canonique de travail est [docs/project-state.json](docs/project-state.json). Lire d'abord [docs/session-handoff.md](docs/session-handoff.md), les champs actuels du registre et [docs/pre-dlaa-progress.md](docs/pre-dlaa-progress.md); vérifier le HEAD et les CI actuelles. L'historique et les annexes ne sont pas des instructions actuelles si une décision récente les remplace.
 
 - Objectif: vrai Options > Enhanced dans menu principal ET pause, aucun F8 comme substitut. FPS haut gauche, FOV monde/arme, ADS, qualité, DLSS/DLAA, AF16x, Reflex/Boost, HDR, suppression sélective MSAA et bandes, modules, installateur privé réversible. Aucune option inerte présentée comme disponible.

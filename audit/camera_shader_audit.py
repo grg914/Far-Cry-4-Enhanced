@@ -161,9 +161,54 @@ def portable_lzo1x(raw, size, *, limit=MAX_ENTRY):
         match(q,n);literal(next_n);state=next_n
     raise ValueError("missing LZO end marker")
 
-def archive_resources(fat, selected=None, on_entry_error=None, *, max_entry=MAX_ENTRY):
+def fat_v9_entry_ranges(data, *, allow_subfat=False):
+    """Validate complete index framing before exposing any resource entries.
+
+    FC4 Windows v9 sub-FAT layout reference: Open-Source-Modding/Gibbed.Dunia
+    4346e3b, BigFileLayoutV09.cs. Restrict this independent implementation
+    to the zero-localization/zero-unknown-block layout matching the owner's
+    existing fcc_main metadata. No index decryption or other platforms.
+    """
+    if len(data)<32:
+        raise ValueError("unsupported FAT")
+    sig,ver,platform,subentries,subs,n=unpack("<6I",data,0)
+    root_end=24+20*n
+    if (sig,ver)!=(0x46415432,9) or root_end+8>len(data):
+        raise ValueError("unsupported FAT")
+    if not subs and not subentries:
+        if root_end+8!=len(data) or data[root_end:]!=bytes(8):
+            raise ValueError("unsupported FAT")
+        return [(24,root_end)]
+    if not allow_subfat or platform!=769 or not subs:
+        raise ValueError("unsupported FAT")
+    # Count words are four bytes; record lengths are twenty bytes. Check
+    # aggregate length first, then every sub-index count and final total.
+    if len(data)!=root_end+8+4*subs+20*subentries or data[root_end:root_end+8]!=bytes(8):
+        raise ValueError("invalid FAT subarchive layout")
+    ranges=[(24,root_end)]
+    pos=root_end+8
+    remaining=subentries
+    for _ in range(subs):
+        if pos+4>len(data):
+            raise ValueError("invalid FAT subarchive layout")
+        count,=struct.unpack_from("<I",data,pos)
+        pos+=4
+        end=pos+20*count
+        if count>remaining or end>len(data):
+            raise ValueError("invalid FAT subarchive layout")
+        ranges.append((pos,end))
+        remaining-=count
+        pos=end
+    if remaining or pos!=len(data):
+        raise ValueError("invalid FAT subarchive layout")
+    return ranges
+
+
+def archive_resources(fat, selected=None, on_entry_error=None, *, max_entry=MAX_ENTRY, allow_subfat=False):
     if type(max_entry) is not int or not MAX_ENTRY<=max_entry<=MAX_CORPUS_ENTRY or (max_entry!=MAX_ENTRY and on_entry_error is None):
         raise ValueError("invalid corpus entry limit")
+    if allow_subfat and on_entry_error is None:
+        raise ValueError("subarchive inventory requires corpus recovery")
     # Only the corpus census opts into recovery. Exact identity and
     # disassembly callers retain their strict whole-archive contract.
     def reject_entry(reason):
@@ -181,12 +226,12 @@ def archive_resources(fat, selected=None, on_entry_error=None, *, max_entry=MAX_
     if not 32<=fat.stat().st_size<=64*1024*1024:
         raise ValueError("FAT size limit")
     b=fat.read_bytes()
-    sig,ver,platform,subentries,subs,n=unpack("<6I",b,0)
-    if (sig,ver,subentries,subs)!=(0x46415432,9,0,0) or len(b)!=32+20*n or b[-8:]!=bytes(8):
-        raise ValueError("unsupported FAT")
+    ranges=fat_v9_entry_ranges(b,allow_subfat=allow_subfat)
     seen=set()
     with dat.open("rb") as f:
-        for a,h,x,o,z in struct.iter_unpack("<5I",b[24:-8]):
+        records=(record for start,end in ranges
+                 for record in struct.iter_unpack("<5I",memoryview(b)[start:end]))
+        for a,h,x,o,z in records:
             key=f"{a:08x}{h:08x}";off=(o<<2)|(z>>30);length=z&0x3fffffff
             if key in seen:
                 reject_entry("duplicate FAT identity");continue
@@ -218,25 +263,30 @@ def archive_index_diagnostic(fat):
         raise ValueError("unsupported archive path")
     size=fat.stat().st_size
     dat=fat.with_suffix(".dat")
-    result={"fat_bytes":size,"dat_bytes":dat.stat().st_size,"flat_v9_supported":False}
+    result={"fat_bytes":size,"dat_bytes":dat.stat().st_size,"flat_v9_supported":False,
+            "subfat_v9_supported":False}
     if not 24<=size<=64*1024*1024:
         return result
     with fat.open("rb") as stream:
-        header=stream.read(24)
-        sig,ver,platform,subentries,subs,n=unpack("<6I",header,0)
-        result.update(signature=f"{sig:08x}",version=ver,platform=platform,
-                      subentries=subentries,subarchives=subs,declared_entries=n,
-                      flat_expected_bytes=32+20*n)
-        stream.seek(-8,2)
-        footer_zero=stream.read(8)==bytes(8)
-        result["zero_footer"]=footer_zero
-        if (sig,ver,subentries,subs)!=(0x46415432,9,0,0) or size!=32+20*n or not footer_zero:
-            return result
-        result["flat_v9_supported"]=True
-        stream.seek(24)
-        large=[];total=0
-        for _ in range(n):
-            a,h,x,o,z=unpack("<5I",stream.read(20),0)
+        data=stream.read(size+1)
+    if len(data)!=size:
+        return result
+    sig,ver,platform,subentries,subs,n=unpack("<6I",data,0)
+    result.update(signature=f"{sig:08x}",version=ver,platform=platform,
+                  subentries=subentries,subarchives=subs,declared_entries=n,
+                  flat_expected_bytes=32+20*n,zero_footer=data[-8:]==bytes(8))
+    if subs or subentries:
+        result["subfat_expected_bytes"]=32+20*(n+subentries)+4*subs
+    try:
+        ranges=fat_v9_entry_ranges(data,allow_subfat=True)
+    except ValueError:
+        return result
+    result["flat_v9_supported"]=not bool(subs)
+    result["subfat_v9_supported"]=bool(subs)
+    result["validated_index_entries"]=sum((end-start)//20 for start,end in ranges)
+    large=[];total=0
+    for start,end in ranges:
+        for a,h,x,o,z in struct.iter_unpack("<5I",memoryview(data)[start:end]):
             stored=z&0x3fffffff;decoded=x>>2 if x&3 else stored
             if max(stored,decoded)>MAX_ENTRY:
                 total+=1
@@ -244,9 +294,8 @@ def archive_index_diagnostic(fat):
                     large.append({"resource":f"{a:08x}{h:08x}","stored_bytes":stored,
                                   "decoded_bytes":decoded,"compression":x&3,
                                   "inside_dat":((o<<2)|(z>>30))+stored<=result["dat_bytes"]})
-        result.update(large_entries=total,large_entry_examples=large)
+    result.update(large_entries=total,large_entry_examples=large)
     return result
-
 
 def inventory(resources):
     result=[];scanned=0;seen=set()

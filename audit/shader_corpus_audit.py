@@ -93,7 +93,7 @@ def scan(root,analyzer,paths=None,progress=None,*,max_entry=MAX_ENTRY):
             if fat.is_symlink() or not fat.is_file() or fat.with_suffix(".dat").is_symlink():
                 raise ValueError("unsupported archive path")
             options={"max_entry":max_entry} if max_entry!=MAX_ENTRY else {}
-            for _,data in archive_resources(fat,on_entry_error=lambda reason:skipped.update([reason]),**options):
+            for _,data in archive_resources(fat,on_entry_error=lambda reason:skipped.update([reason]),allow_subfat=True,**options):
                 count+=1
                 for row,raw in shaders(data):
                     sha=row["sha256"];hits+=1
@@ -114,7 +114,7 @@ def scan(root,analyzer,paths=None,progress=None,*,max_entry=MAX_ENTRY):
             # Preserve fixed decoder failure messages (not OS paths or
             # arbitrary exception strings) for unreadable archive triage.
             if isinstance(exc,ValueError) and str(exc) in {
-                "unsupported archive path","FAT size limit","unsupported FAT","invalid FAT entry",
+                "unsupported archive path","FAT size limit","unsupported FAT","invalid FAT entry","invalid FAT subarchive layout",
                 "duplicate FAT identity","FAT entry outside DAT","unsupported FAT entry compression",
                 "resource decompression failed","invalid LZO bounds","truncated LZO input",
                 "LZO literal bounds","LZO length bounds","LZO match bounds",
