@@ -252,6 +252,12 @@ class CameraAuditTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         next(archive_resources(fat,on_entry_error=errors.append,allow_subfat=True))
                     self.assertFalse(archive_index_diagnostic(fat)["subfat_v9_supported"])
+                # A structurally sized but excessive empty block count is
+                # refused before allocating the range table.
+                fat.write_bytes(struct.pack("<6I",0x46415432,9,769,0,4097,0)+bytes(8+4*4097))
+                with self.assertRaises(ValueError):
+                    next(archive_resources(fat,on_entry_error=errors.append,allow_subfat=True))
+                self.assertFalse(archive_index_diagnostic(fat)["subfat_v9_supported"])
                 # Same identity across root and child remains an incomplete
                 # census, never silently deduplicated as complete.
                 fat.write_bytes(good[:-20]+entry(1,12))

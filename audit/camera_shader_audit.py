@@ -181,6 +181,10 @@ def fat_v9_entry_ranges(data, *, allow_subfat=False):
         return [(24,root_end)]
     if not allow_subfat or platform!=769 or not subs:
         raise ValueError("unsupported FAT")
+    # Bound range allocation independently of the FAT byte ceiling:
+    # a malicious index could otherwise contain millions of empty blocks.
+    if subs>4096:
+        raise ValueError("invalid FAT subarchive layout")
     # Count words are four bytes; record lengths are twenty bytes. Check
     # aggregate length first, then every sub-index count and final total.
     if len(data)!=root_end+8+4*subs+20*subentries or data[root_end:root_end+8]!=bytes(8):
@@ -225,7 +229,10 @@ def archive_resources(fat, selected=None, on_entry_error=None, *, max_entry=MAX_
     size=dat.stat().st_size
     if not 32<=fat.stat().st_size<=64*1024*1024:
         raise ValueError("FAT size limit")
-    b=fat.read_bytes()
+    with fat.open("rb") as index:
+        b=index.read(64*1024*1024+1)
+    if not 32<=len(b)<=64*1024*1024:
+        raise ValueError("FAT size limit")
     ranges=fat_v9_entry_ranges(b,allow_subfat=allow_subfat)
     seen=set()
     with dat.open("rb") as f:

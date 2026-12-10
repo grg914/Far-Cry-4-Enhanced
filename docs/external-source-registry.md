@@ -45,3 +45,5 @@ Target only the missing archive if further corpus recovery is necessary;
 no full rescan or hardware trial requested. The source list cannot prove
 which shader was selected by the actual renderer. Existing corpus metrics
 remain unchanged until original FAT/DAT is scanned.
+
+Pass88 follow-up: cap Windows v9 child block count at 4096 before allocating ranges (owner archive has 55), enforce actual FAT read ceiling of 64 MiB even if file grows after stat. Add synthetic exact-size excessive empty-block negative. Original bytes still unavailable; limits are defensive policy, not engine format limits. CI791 pending at inspection; new CI pending.
