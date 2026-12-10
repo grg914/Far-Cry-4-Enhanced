@@ -1242,31 +1242,34 @@ Reply D3DFrameExecutor::renderImpl(FrameSession& session,const D3DFrame& f,ID3D1
     auto* base=static_cast<ID3D11DeviceContext*>(context_.Get());
     if(timingEnabled_)timing_.Poll(base);
     FC5::GPUProbe::Scope timer(timing_,device_.Get(),base,timingEnabled_);
-    struct Publication {D3DFrameExecutor* exec;ID3D11Texture2D* source;ID3D11Texture2D* destination;FC5::GPUProbe::Scope* timer;FC5::PerfCounter::Clock::time_point start{};};
+    struct Publication {D3DFrameExecutor* exec;ID3D11Texture2D* source;ID3D11Texture2D* destination;FC5::GPUProbe::Scope* timer;FC5::PerfCounter::Clock::time_point start{};bool saved{},restored{},published{},fault{};};
     Publication publication{this,f.output,destination,&timer};
     FrameHooks hooks{&publication,
       [](void* p) noexcept{
           auto& r=*static_cast<Publication*>(p);
+          if(r.saved||r.fault){r.fault=true;return false;}
           if(!r.exec->save())return false;
-          r.timer->Mark(1);
+          r.saved=true;r.timer->Mark(1);
           if(r.exec->timingEnabled_)r.start=FC5::PerfCounter::Clock::now();
           return true;
       },
       [](void* p) noexcept{
           auto& r=*static_cast<Publication*>(p);
+          if(!r.saved||r.restored||!r.exec->active_){r.fault=true;return;}
           if(r.exec->timingEnabled_)r.exec->evaluationWall_.Add(r.start);
-          r.timer->Mark(2);r.exec->restore();
+          r.timer->Mark(2);r.exec->restore();r.restored=true;
       },
       [](void* p) noexcept{
           auto& request=*static_cast<Publication*>(p);auto& exec=*request.exec;
+          if(request.fault||!request.saved||!request.restored||request.published||exec.active_){request.fault=true;return false;}
           if(FAILED(exec.device_->GetDeviceRemovedReason()))return false;
-          if(!request.destination)return true;
+          if(!request.destination){request.published=true;return true;}
           // Same immediate context orders the copy after evaluation. Clear
           // bindings in isolated context state before touching destination.
           if(!exec.save())return false;
           exec.context_->CopyResource(request.destination,request.source);
           exec.restore();
-          return SUCCEEDED(exec.device_->GetDeviceRemovedReason());
+          request.published=SUCCEEDED(exec.device_->GetDeviceRemovedReason());return request.published;
       },
       [](void*) noexcept{}};
     // Native callback deliberately does not render: caller runs its original
@@ -1274,6 +1277,11 @@ Reply D3DFrameExecutor::renderImpl(FrameSession& session,const D3DFrame& f,ID3D1
     // only executes after successful evaluation and original state restoration.
     try{
         auto result=session.render(frame,hooks);
+        // A backend may return normally after saving state but before
+        // restoring it. Never leak the scratch context into native fallback.
+        const bool invalid=active_||publication.fault||
+            (result.outcome==Outcome::rendered&&(!publication.saved||!publication.restored||!publication.published));
+        if(invalid){restore();timer.Cancel();session.invalidateHistory();return {Outcome::api_failure,sl::Result::eErrorInvalidState,"evaluation callback sequence"};}
         if(result.outcome!=Outcome::rendered)timer.Cancel();
         return result;
     }catch(...){timer.Cancel();restore();session.invalidateHistory();return {Outcome::api_failure,sl::Result::eErrorInvalidState,"evaluation exception"};}
