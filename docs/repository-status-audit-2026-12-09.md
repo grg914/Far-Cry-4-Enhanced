@@ -186,3 +186,10 @@ Point de reprise actuel — 2026-12-10 / Pass 130
 CI850 5/5 vérifiée sur 6932edb949bf18cc1662c66c971332b4607c3fd0 (48518391862), Windows natif 58/58, adapter Windows 20/20. Reçu privé conforme, cinq binaires/six exécutions déduites de l'ordre du script; logs individuels et rehash indépendant DLL absents. Hold Pass118 revu : un seul essai base hors ligne AA Off natif permissif après préflight lanceur. E_UNEXPECTED précédent : garde exact inconnu, causalité du correctif non prouvée. Retour trial-report.json + visuel; examiner route/camera-selection/postcompose, cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, refused=0, accepted=1, sampled_joined_images>0 et nettoyage. Aucun changement runtime/scan/bypass, main strict CI838 inchangée, DLC/SR interdits.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass131 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 131
+Essai 6932edb949bf18cc1662c66c971332b4607c3fd0 : 2220 Presents, une évaluation NGX et composition S_OK, zéro publication, caméra 1/1. DXGI DrawInstanced(4,1,0,0) caller_mask0 validé en jeu, nouveau reason9 viewport, first0 mask64 terminal, historique rejeté. Prototype 3a7758f468b1e2754e1f884bea88517c651374a2 corrige couverture viewport0 et instrumente viewport/scissor/blend/t0/LUT. CI851 (48525915773) en cours. STOP jeu avant CI et nouvelle compilation privée cinq binaires/six exécutions + reçu revu. Viewport réel et t0 inconnus. Cible ≥600 vrais Presents DLAA consécutifs, visuel, rollback. Main strict CI838 inchangée, DLC/SR interdits.
+
+No new repository-wide audit or acceptance promotion.
