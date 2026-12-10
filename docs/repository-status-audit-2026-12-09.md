@@ -165,3 +165,10 @@ Point de reprise actuel — 2026-12-10 / Pass 127
 CI849 5/5 vérifiée sur 56a1c55685975dc2ad7681312274dd8ec454a943 (48513753639), Windows 58/58, 300+300 conversions WARP validées. Reçu privé conforme, cinq binaires/six exécutions déduites de l'ordre du script, logs individuels et rehash indépendant des DLL absents. Hold Pass118 revu : un seul essai base hors ligne AA Off natif permissif après préflight du lanceur. Instances/firstInstance réels et t0 non prouvés. Retour trial-report.json + visuel; cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, refused=0, accepted=1, sampled_joined_images>0 et nettoyage. Aucun changement runtime/scan/bypass, main strict CI838 inchangée, DLC/SR interdits.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass128 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 128
+Essai 56a1c55685975dc2ad7681312274dd8ec454a943 : 2280 Presents, NGX initialisé mais zéro évaluation, refresh profondeur S_OK, compose E_UNEXPECTED avant callback, first4 opaqueDepthWrite mask65 terminal. Cause exacte du garde inconnue; DXGI mono-instance non atteint. Prototype 6932edb949bf18cc1662c66c971332b4607c3fd0 corrige fausse ambiguïté inverse redondante après validation complète, journalise refus route/caméra et écriture opaque non publiée. CI850 (48518391862) en cours. STOP jeu avant CI complète, compilation privée cinq binaires/six exécutions et reçu revu. Pas de bypass, main strict CI838 inchangée, DLC/SR interdits.
+
+No new repository-wide audit or acceptance promotion.
