@@ -875,8 +875,12 @@ int main(){
         ComPtr<ID3D11DepthStencilView> readOnlyView;
         if(FAILED(device->CreateDepthStencilView(stencilTex.Get(),&readOnlyDesc,readOnlyView.GetAddressOf()))||
            sealed.observeSealedDepthWrite(ctx.Get(),readOnlyView.Get())||!sealed.ready())return 265;
-        if(!sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected())return 266;
-        if(!prepare()||!sealed.seal(combined,7,stencilTex.Get()))return 267;
+        using First=fc4native::GeometryFirstRefusal;
+        if(!sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected()||
+           sealed.firstRefusal()!=First::sealedDepthWrite)return 266;
+        sealed.reject();sealed.requireRasterBoundary(false);
+        if(sealed.firstRefusal()!=First::sealedDepthWrite)return 266;
+        if(!prepare()||sealed.firstRefusal()!=First::none||!sealed.seal(combined,7,stencilTex.Get()))return 267;
         ctx->OMSetDepthStencilState(backWriteState.Get(),0);
         if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready())return 268;
         ctx->OMSetDepthStencilState(reachableBackState.Get(),0);
@@ -884,6 +888,19 @@ int main(){
         if(!prepare()||!sealed.seal(combined,7,stencilTex.Get()))return 270;
         sealed.closeViewport();ctx->OMSetDepthStencilState(nullptr,0);
         if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready())return 271;
+        // Opaque writes remain hard refusals even after the raster window;
+        // an unrelated allocation cannot change the sticky first reason.
+        ComPtr<ID3D11Resource> otherResource;otherView->GetResource(otherResource.GetAddressOf());
+        if(!otherResource)return 271;
+        sealed.opaqueDepthWrite(otherResource.Get());
+        if(sealed.firstRefusal()!=First::none)return 271;
+        sealed.opaqueDepthWrite(stencilTex.Get());
+        if(!sealed.rejected()||sealed.firstRefusal()!=First::opaqueDepthWrite)return 271;
+        sealed.reset();
+        if(sealed.firstRefusal()!=First::none||sealed.requireRasterBoundary(false)||
+           sealed.firstRefusal()!=First::rasterBoundary)return 271;
+        sealed.reject();
+        if(sealed.firstRefusal()!=First::rasterBoundary)return 271;
     }
     ctx->OMSetDepthStencilState(readState.Get(),0);
     ID3D11RenderTargetView* pair[]{colorView.Get(),motionView.Get()};

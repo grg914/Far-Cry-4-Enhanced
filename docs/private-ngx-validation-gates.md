@@ -21,6 +21,8 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
 
 | CI772 (Pass79) | Compact ETAT removed required prompt-end delimiter; 379 audit tests OK, settings consistency failed | Restore exact prompt-end marker, validate the exact prompt in all three sources before any further compaction; retain historical pinned file and CI gate |
 
+| CI805 (aad4107) | Exact audit log: 385 tests, one obsolete literal assertion in test_temporal_call_witness_checks_before_and_after_native_operations | Update assertion to require pendingRefusal("temporal"), temporal.reject() and return false before liveDraw; preserve post-call rejection test. No change to guard semantics. |
+ 
 ## Review before each change
 
 1. Read current AGENTS.md, ETAT_AVANCEMENT.txt, docs/project-state.json and affected source, including call sites and ownership transfer. Review exact pinned API headers and upstream documentation, not memory alone.

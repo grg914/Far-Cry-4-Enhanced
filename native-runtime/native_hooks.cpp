@@ -990,7 +990,8 @@ void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z)
             mainDepthSelection.depth(candidate.Get(),commandOrdinal);
         }
         bool allow=wantsDepth;
-        if(allow&&combinedGeometry&&publicationActivationSink&&privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&
+        if(allow&&combinedGeometry&&key==fc4native::FrameSurfaceProbe::depthShader&&
+           publicationActivationSink&&privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&
            liveDlaaRoute.liveInterval()!=geometryInterval){
             // Never create a private capture indexed to a different
             // interval than its native raster seal and host jitter witness.
@@ -1657,9 +1658,10 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     const auto pendingRefusal=[&](const char* reason) noexcept {
         if(privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&liveDlaaRoute.liveStage()==3){
             char label[192]{};
-            std::snprintf(label,sizeof(label),"diagnostic_pending_lost_%s interval=%llu ordinal=%llu ready=%u fault=%u rejected=%u",
+            std::snprintf(label,sizeof(label),"diagnostic_pending_lost_%s interval=%llu ordinal=%llu ready=%u fault=%u rejected=%u first=%u",
                 reason,static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal),
-                unsigned(geometryFrame.ready()),unsigned(geometryFault),unsigned(geometryFrame.rejected()));
+                unsigned(geometryFrame.ready()),unsigned(geometryFault),unsigned(geometryFrame.rejected()),
+                unsigned(geometryFrame.firstRefusal()));
             privateTrialTrace.event(L".ngx-trial.log",29,label,S_FALSE);
         }
     };

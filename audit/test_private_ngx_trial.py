@@ -1322,6 +1322,8 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(draw.index('pendingRefusal("query")'),draw.index('if(!querySafe)liveDlaaRoute.validatePendingGeometry(false);'))
         self.assertLess(draw.index('pendingRefusal("geometry")'),draw.index('liveDlaaRoute.validatePendingGeometry(valid);'))
         self.assertIn('diagnostic_pending_lost_%s',draw)
+        self.assertIn('rejected=%u first=%u',draw)
+        self.assertIn('unsigned(geometryFrame.firstRefusal())',draw)
         self.assertIn('geometryFrame.reject();\n        liveDlaaRoute.validatePendingGeometry(false);', draw)
         self.assertLess(draw.index('liveDlaaRoute.validatePendingGeometry(false);'), draw.index('const auto priorStage='))
 
@@ -1444,7 +1446,8 @@ class PrivateTrialTest(unittest.TestCase):
         draw=hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
         self.assertIn('const bool safeReplacement=querySafe&&joined&&covered&&temporal.valid();',draw)
         self.assertIn('return hr==S_OK; // an issued replacement is not repeated',draw)
-        self.assertLess(draw.index('if(!temporal.valid()){temporal.reject();return false;}'),draw.index('const bool submitted=liveDlaaRoute.liveDraw('))
+        guard='if(!temporal.valid()){pendingRefusal("temporal");temporal.reject();return false;}'
+        self.assertLess(draw.index(guard),draw.index('const bool submitted=liveDlaaRoute.liveDraw('))
         after=draw.split('const bool submitted=liveDlaaRoute.liveDraw(',1)[1]
         self.assertLess(after.index('if(!temporal.valid())'),after.index('if(privateSr'))
         self.assertIn('if(submitted&&publicationActivationSink)privateTrialComposed=true;',after)

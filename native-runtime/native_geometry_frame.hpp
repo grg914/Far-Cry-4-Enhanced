@@ -1374,7 +1374,14 @@ public:
         if(nativeFrames_<required)++nativeFrames_;
     }
 };
+// First hard refusal is sticky for the entire interval. The reason is
+// attribution only: no new admission or recovery is based on it.
+enum class GeometryFirstRefusal : unsigned {
+    none=0, explicitGuard=1, rasterBoundary=2, closedRaster=3,
+    opaqueDepthWrite=4, sealedDepthWrite=5, invalidDepthIdentity=6
+};
 class NativeGeometryFrame {
+    GeometryFirstRefusal firstRefusal_{GeometryFirstRefusal::none};
     Microsoft::WRL::ComPtr<IUnknown> depth_;
     // Only unhandled draws on candidate-sized depth surfaces are recorded.
     // Retain canonical identities until the boundary; never infer aliasing
@@ -1390,13 +1397,17 @@ class NativeGeometryFrame {
     bool observationOnly_{},observationMiss_{},diagnostic_{};
     float jitter_[2]{};
 public:
-    void reset(bool observationOnly=false,bool diagnostic=false) noexcept {depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=interval_=0;width_=height_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=observationMiss_=false;observationOnly_=observationOnly;diagnostic_=diagnostic;jitter_[0]=jitter_[1]=0;}
-    void reject() noexcept {rejected_=true;}
+    void reset(bool observationOnly=false,bool diagnostic=false) noexcept {firstRefusal_=GeometryFirstRefusal::none;depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=interval_=0;width_=height_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=observationMiss_=false;observationOnly_=observationOnly;diagnostic_=diagnostic;jitter_[0]=jitter_[1]=0;}
+    void reject(GeometryFirstRefusal reason=GeometryFirstRefusal::explicitGuard) noexcept {
+        if(!rejected_)firstRefusal_=reason;
+        rejected_=true;
+    }
+    GeometryFirstRefusal firstRefusal() const noexcept {return firstRefusal_;}
     // A selected scene raster boundary must remain admissible for the
     // entire interval. A later safe observation cannot undo a refusal
     // or repair a native draw that has already been forwarded.
     bool requireRasterBoundary(bool safe) noexcept {
-        if(!safe)reject();
+        if(!safe)reject(GeometryFirstRefusal::rasterBoundary);
         return !rejected_;
     }
     bool begin(const FC4NativeCombinedGeometry& c,UINT64 interval,UINT w,UINT h) noexcept {
@@ -1465,7 +1476,7 @@ public:
         Microsoft::WRL::ComPtr<ID3D11Resource> r;
         if(view)view->GetResource(r.GetAddressOf());
         Microsoft::WRL::ComPtr<IUnknown> id;
-        if(!r||FAILED(r.As(&id))||!id){reject();return;}
+        if(!r||FAILED(r.As(&id))||!id){reject(GeometryFirstRefusal::invalidDepthIdentity);return;}
         // Only selected-depth, nonpublishing Stage A invokes this path.
         // A refusal remains sticky for coverage but must not prevent
         // subsequent validate-only callbacks on the same allocation.
@@ -1474,7 +1485,7 @@ public:
             // of the selected scene raster. They remain untouched and must
             // not poison its partial-raster diagnostic. Actual submissions,
             // late writes and sealing still require the committed identity.
-            if(viewportClosed_){reject();return;}
+            if(viewportClosed_){reject(GeometryFirstRefusal::closedRaster);return;}
             if(depth_&&id.Get()!=depth_.Get())return;
             observationMiss_=true;return;
         }
@@ -1577,7 +1588,7 @@ public:
     // Opaque writes after admission can invalidate the submitted jitter.
     // Initial clears and unrelated depth surfaces remain native.
     void opaqueDepthWrite(ID3D11Resource* r) noexcept {
-        if(!rejected_&&matchesDepth(r))reject();
+        if(!rejected_&&matchesDepth(r))reject(GeometryFirstRefusal::opaqueDepthWrite);
     }
     // Before native composition, a writable alias of sealed main depth
     // is a late temporal writer even if no geometry classifier admitted it.
@@ -1586,7 +1597,7 @@ public:
         if(!ready()||viewportClosed_||!view)return false;
         Microsoft::WRL::ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
         if(!matchesDepth(resource.Get())||!rasterDepthStencilMayWrite(c,view))return false;
-        reject();return true;
+        reject(GeometryFirstRefusal::sealedDepthWrite);return true;
     }
     // Only a positively validated native conversion candidate may consume
     // the seal. Absent and auxiliary candidates leave the frame untouched.
