@@ -1318,6 +1318,21 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('geometryWarmup.presentExperimental(exactGeometryPublication,privateTrialEvaluated,',hooks)
         self.assertIn('!failed&&geometryWarmup.experimentalFailed()',hooks)
 
+    def test_prototype_scene_writer_requires_positive_structural_provenance(self):
+        root=Path(__file__).resolve().parents[1]
+        host=(root/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
+        provide=host.split('static HRESULT WINAPI provide(',1)[1]
+        self.assertIn('fc4native::privatePrototypeLiveBuilt(),host.permissiveDiagnostic,host.admit!=nullptr,',provide)
+        self.assertIn('w.interval==interval&&((privateViewport||prototypeWriter)?fc4native::structuralSceneWriterCandidate(w):',provide)
+        self.assertIn('fc4native::archivedSceneWriterCandidate(w)',provide)
+        self.assertIn('writerRead==S_OK&&writerCandidate(writer)',provide)
+        self.assertIn('if(!nativeDlaaSceneWriterAllowed(isolated,acceptsArchivedNativeTrial(host.trialAssumptions),false))',provide)
+        self.assertIn('FC4ReadNativeSceneWriter(c,&after)!=S_OK||after.ordinal!=writer.ordinal',provide)
+        self.assertIn('!writerCandidate(after)||std::memcmp(after.pixelSha256,writer.pixelSha256,65)!=0',provide)
+        self.assertIn('e->privateSceneWriterUnverified=!writerReady;',provide)
+        self.assertIn('compose_scene_writer_unavailable',provide)
+        self.assertIn('compose_scene_writer_structural_rejected',provide)
+
     def test_prototype_late_depth_requires_fresh_private_copy(self):
         root=Path(__file__).resolve().parents[1]
         hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')

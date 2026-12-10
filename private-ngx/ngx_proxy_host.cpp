@@ -317,16 +317,26 @@ struct Host {
         const bool isolated=host.trialAssumptions&&(host.unjitteredEvaluationOnly||
             (host.viewportTrial&&host.viewportPhaseKnown&&host.viewportPreflight));
         const bool privateViewport=host.viewportTrial&&!host.admit&&acceptsArchivedNativeTrial(host.trialAssumptions);
+        const bool prototypeWriter=fc4native::prototypeStructuralSceneWriterAllowed(
+            fc4native::privatePrototypeLiveBuilt(),host.permissiveDiagnostic,host.admit!=nullptr,
+            acceptsArchivedNativeTrial(host.trialAssumptions));
         auto writerCandidate=[&](const FC4NativeSceneWriter& w) noexcept {
-            return w.interval==interval&&(privateViewport?fc4native::structuralSceneWriterCandidate(w):
+            return w.interval==interval&&((privateViewport||prototypeWriter)?fc4native::structuralSceneWriterCandidate(w):
                 fc4native::archivedSceneWriterCandidate(w));
         };
         FC4NativeSceneWriter writer{};
-        const bool writerReady=host.admit||(FC4ReadNativeSceneWriter(c,&writer)==S_OK&&writerCandidate(writer));
+        const HRESULT writerRead=host.admit?S_OK:FC4ReadNativeSceneWriter(c,&writer);
+        const bool writerReady=host.admit||(writerRead==S_OK&&writerCandidate(writer));
         if(!writerReady){
-            if(!nativeDlaaSceneWriterAllowed(isolated,acceptsArchivedNativeTrial(host.trialAssumptions),false))
+            if(!nativeDlaaSceneWriterAllowed(isolated,acceptsArchivedNativeTrial(host.trialAssumptions),false)){
+                if(prototypeWriter)return refuse(22,writerRead==S_OK?"compose_scene_writer_structural_rejected":"compose_scene_writer_unavailable");
                 return refuse(22,"compose_scene_writer");
+            }
             hostTrace.event(L".ngx-host.log",22,"compose_scene_writer_isolated_only",S_FALSE);
+        }else if(prototypeWriter){
+            char label[112]{};
+            std::snprintf(label,sizeof(label),"compose_scene_writer_structural_%.64s",writer.pixelSha256);
+            hostTrace.event(L".ngx-host.log",22,label,S_OK);
         }
         if(host.trialAssumptions){
             if(!acceptsArchivedNativeTrial(host.trialAssumptions)||host.trialSealedInterval!=interval)return refuse(23,"compose_sealed_interval");

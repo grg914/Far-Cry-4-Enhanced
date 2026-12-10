@@ -760,6 +760,10 @@ int main(){
     }
     fp16.fullscreenStateCandidate=TRUE;
     if(!fc4native::archivedSceneWriterCandidate(fp16))return 54;
+    for(unsigned mask=0;mask<16;++mask){
+        const bool allowed=fc4native::prototypeStructuralSceneWriterAllowed(mask&1,mask&2,mask&4,mask&8);
+        if(allowed!=(mask==11))return 55;
+    }
     auto alternateWriter=fp16;
     alternateWriter.pixelSha256[0]='a';
     if(!fc4native::structuralSceneWriterCandidate(alternateWriter)||fc4native::archivedSceneWriterCandidate(alternateWriter))return 55;
