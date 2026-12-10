@@ -195,6 +195,45 @@ static int checkCameraFallback(ID3D11Device* d,ID3D11DeviceContext* c,D3DFrameEx
     float first[2];std::memcpy(first,map.pData,sizeof(first));c->Unmap(read.Get(),0);
     const float u=(.5f-outside.rasterJitter.x)/w;
     if(std::abs(first[0]-2.f*(u-.5f))>1e-5f||first[0]>=-.5f)return 53;
+    // Camera-only must be independent of object data, including NaN/Inf,
+    // while still retaining the input identity and frame checks.
+    for(UINT i=0;i<w*h;++i){
+        input[2*i]=i%3==0?0x7e00:i%3==1?0xfc00:0x3400;
+        input[2*i+1]=0x3800;
+    }
+    c->UpdateSubresource(motion.Get(),0,nullptr,input,w*4,0);
+    cameraOnly=proof;cameraOnly.cameraOnly=true;cameraOnly.objectMotionVerified=false;
+    if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),nullptr,half.Get(),cameraOnly)))return 64;
+    auto stale=cameraOnly;stale.motionFrame--;
+    if(SUCCEEDED(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),half.Get(),stale)))return 65;
+    bound=ms.Get();c->PSSetShaderResources(6,1,&bound);
+    if(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),half.Get(),cameraOnly)!=S_OK)return 66;
+    check.Reset();c->PSGetShaderResources(6,1,check.GetAddressOf());
+    if(check.Get()!=ms.Get())return 67;
+    c->CopyResource(halfRead.Get(),half.Get());
+    if(FAILED(c->Map(halfRead.Get(),0,D3D11_MAP_READ,0,&map)))return 68;
+    for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){
+        UINT16 bits[2];std::memcpy(bits,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch+x*4,4);
+        const float u0=(x+.5f-cameraOnly.rasterJitter.x)/w,v0=(y+.5f-cameraOnly.rasterJitter.y)/h;
+        ok=ok&&std::abs(fromHalf(bits[0])-.25f*(u0-.5f))<.0001f&&
+            std::abs(fromHalf(bits[1])-.25f*(v0-.5f))<.0001f;
+    }
+    c->Unmap(halfRead.Get(),0);if(!ok)return 69;
+    // Static camera and opposing raster jitter must not create motion.
+    cameraOnly.camera.previousViewToClip=cameraOnly.camera.viewToClip;
+    if(!setMatrix(cameraOnly))return 70;
+    for(int sign:{1,-1}){
+        cameraOnly.rasterJitter={sign*.375f,-sign*.25f};
+        if(e.reconstructDuniaCameraMotion(ds.Get(),ms.Get(),half.Get(),cameraOnly)!=S_OK)return 71;
+        c->CopyResource(halfRead.Get(),half.Get());
+        if(FAILED(c->Map(halfRead.Get(),0,D3D11_MAP_READ,0,&map)))return 72;
+        for(UINT y=0;y<h;++y)for(UINT x=0;x<w;++x){
+            UINT16 bits[2];std::memcpy(bits,static_cast<const unsigned char*>(map.pData)+y*map.RowPitch+x*4,4);
+            ok=ok&&std::abs(fromHalf(bits[0]))<=1e-6f&&std::abs(fromHalf(bits[1]))<=1e-6f;
+        }
+        c->Unmap(halfRead.Get(),0);if(!ok)return 73;
+    }
+    bound=nullptr;c->PSSetShaderResources(6,1,&bound);
     return 0;
 }
 int main(){

@@ -293,7 +293,9 @@ RWTexture2D<float2> Output:register(u0);
 cbuffer Params:register(b0){row_major float4x4 ToPrevious;float2 Jitter;uint2 Extent;uint CorrectViewport;uint CameraOnly;uint2 Padding;};
 [numthreads(8,8,1)] void main(uint3 id:SV_DispatchThreadID){
     if(any(id.xy>=Extent))return;
-    float2 v=CameraOnly?float2(0,0):Incoming.Load(int3(id.xy,0));
+    // Camera-only is independent of object data.
+    float2 v=0;
+    if(!CameraOnly)v=Incoming.Load(int3(id.xy,0));
     // Defensive finite fallback for BOTH conventions. An invalid native
     // vector is not the engine zero sentinel and must not trigger the
     // camera fallback. This is not proof of dense motion validity.
@@ -396,7 +398,9 @@ HRESULT D3DFrameExecutor::reconstructDuniaCameraMotionImpl(ID3D11ShaderResourceV
     hr=ensureCameraMotionProgram();if(FAILED(hr))return hr;
     if(!save())return E_UNEXPECTED;
     auto* cb=cameraMotionConstants_.Get();auto* dst=uav.Get();
-    ID3D11ShaderResourceView* inputs[]{depth,incoming};
+    // Keep the validated incoming identity as a route witness, but do not
+    // bind its unused contents to the private camera-only compute pass.
+    ID3D11ShaderResourceView* inputs[]{depth,e.cameraOnly?nullptr:incoming};
     context_->UpdateSubresource(cb,0,nullptr,&p,0,0);
     context_->CSSetShader(cameraMotionShader_.Get(),nullptr,0);
     context_->CSSetConstantBuffers(0,1,&cb);context_->CSSetShaderResources(0,2,inputs);
