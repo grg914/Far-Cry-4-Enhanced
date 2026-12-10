@@ -98,3 +98,11 @@ Point de reprise actuel — 2026-12-10 / Pass 118
 Prototype expérimental 65281d9c9b02db3058e42e8ff310d93b7a2693c4, CI843 5/5 vérifiée (run 48502468548), dernière CI prototype complètement vérifiée; main strict CI838 inchangée. Dernier essai cb254b3 : 10560 Presents, une évaluation NGX/handoff/composition, zéro Present joint. Refus reason7 : DXGI usage112 (BACK_BUFFER), FP16 3840×2160, un mip, aucun DSV. L'hypothèse texture hors écran ordinaire est réfutée; conversion de présentation possible mais non démontrée. Désassemblage exact des deux shaders et source/destination réelle nécessaires. Outil offline et fixture d'identité WARP publiés, non raccordés à l'admission. ARRÊT DES ESSAIS EN JEU demandé par le propriétaire jusqu'à résolution du point de composition/fin d'image/reprise bornée et tests WARP 2–4 réussis; pas de bypass générique, pas de retry après mutation inconnue ou corruption, pas de DLC/SR. Critère futur : ≥600 publications DLAA consécutives, diagnostic_present>0, sampled_joined_images>0 et observation visuelle.
 
 No new repository-wide audit or acceptance promotion.
+
+
+## Subsequent Pass119 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 119
+Les deux shaders ont été authentifiés dans dxgi.dll : VS quad SV_VertexID, PS SdrSource t0 → HDR3DLUT t1/s1 → FP16, alpha conservé. Le DLAA reste en amont; identité réelle t0/composition et affichage restent à prouver en jeu. Prototype 0ad839323070a9563028e61671f1466eff6752b3, CI845 3/5 au contrôle (run 48505402973). CI844 4/5, erreur C2587 fixture corrigée; CI843 dernière verte vérifiée avant CI845. Classification DXGI exacte implémentée, source BGRA8 identique, destination FP16 distincte, retour natif intact; conversion connue non raccordée = aucun join/historique, reprise bornée sur nouvelle frontière saine uniquement first0/mask64, 8..256, six maximum. WARP bindings réels, usage DXGI synthétique, 600 joins logiques; pas 600 images du jeu. Pas de nouvel essai avant CI complète et cinq fixtures privées, points 2–4 WARP et revue du hold propriétaire. Aucun nouveau désassemblage. Main strict CI838 inchangée, DLC/SR après base stable.
+
+No new repository-wide audit or acceptance promotion.
