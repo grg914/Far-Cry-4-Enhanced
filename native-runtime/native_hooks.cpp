@@ -417,7 +417,7 @@ using TS=fc4native::TrialStep;
 void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
 bool privateTrialComposed{},privateTrialEvaluated{}; // selected render owner only
 bool privateCoverageOnly{},privateJitterOnly{},privatePermissiveDiagnostic{}; // immutable for the selected combined route
-fc4native::StartupTrace privateDiagnosticTrace;
+fc4native::StartupTrace privateDiagnosticTrace,privateDiagnosticWarmupTrace;
 bool privateRasterSurvey() noexcept {return privateCoverageOnly||privatePermissiveDiagnostic;}
 // Private qualification only; QPC around one callback in 128 per phase.
 // Submission measurements include the synchronous original Draw when issued.
@@ -2717,11 +2717,11 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const bool alternate=captureThread()&&!independent&&combinedGeometry&&publicationActivationSink&&
         liveDlaaActive.load()&&!contextConflict.load()&&!privateResizeGuard.suspended()&&
         fc4native::privateAlternatePresent(chain,captureChain(),device.Get(),flags,captureThread());
-    // TEST is not a frame boundary. Preserve an already qualified viewport
-    // interval only for the selected owner and a pure successful TEST.
-    // Other modes, failed TEST, mixed flags and unsafe states stay unchanged.
+    // TEST is not a frame boundary. Apply the existing guarded viewport
+    // preservation to the private partial-raster route as well. Strict
+    // projection, failed TEST, mixed flags and unsafe states stay unchanged.
     const bool selectedTest=fc4native::privateSelectedTestPresent(chain,captureChain(),flags,captureThread())&&
-        combinedGeometry&&publicationActivationSink&&combinedCallbacks.viewportTrial&&
+        combinedGeometry&&publicationActivationSink&&(combinedCallbacks.viewportTrial||privatePermissiveDiagnostic)&&
         liveDlaaActive.load()&&geometryActive.load()&&geometryReady&&!geometryFault&&livePublication.ready()&&
         !contextConflict.load()&&!privateResizeGuard.suspended();
     auto expireInputs=[&]() noexcept {
@@ -2733,6 +2733,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         (publicationActivationSink||combinedCallbacks.privateSrComposition)&&!geometryFault&&geometryFrame.coverageReady();
     const bool diagnosticBeforePresent=!independent&&!alternate&&captureThread()&&privatePermissiveDiagnostic&&combinedGeometry&&
         publicationActivationSink&&!geometryFault&&geometryFrame.diagnosticReady();
+    const bool diagnosticSealBeforePresent=!independent&&!alternate&&captureThread()&&privatePermissiveDiagnostic&&
+        combinedGeometry&&publicationActivationSink&&geometryFrame.diagnosticSealObserved();
     const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&(geometryFrame.rejected()||geometryFrame.coverageMiss());
     const bool selectedDepthBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&
         publicationActivationSink&&mainDepthSelection.currentMatchesSelection();
@@ -2808,9 +2810,25 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             const bool covered=coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready();
             exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,
                 queryClearBeforePresent,finalPresentWitness);
-            exactDiagnosticPublication=privatePermissiveDiagnostic&&diagnosticBeforePresent&&geometryReady&&livePublication.ready()&&
-                mainDepthSelection.ready()&&selectedDepthBeforePresent&&queryClearBeforePresent&&finalPresentWitness&&eligible&&hr==S_OK&&
-                !contextConflict.load()&&!privateResizeGuard.suspended();
+            if(privatePermissiveDiagnostic){
+                const auto mask=fc4native::diagnosticPublicationRefusals(diagnosticBeforePresent,geometryReady,livePublication.ready(),
+                    mainDepthSelection.ready(),selectedDepthBeforePresent,queryClearBeforePresent,finalPresentWitness,
+                    eligible,hr==S_OK,!contextConflict.load(),!privateResizeGuard.suspended());
+                exactDiagnosticPublication=mask==0;
+                // Only first occurrence per missing predicate after a real
+                // seal, and first exact native join. Not a frame-frequency
+                // census, not qualification, and no extra D3D calls.
+                if(diagnosticSealBeforePresent&&mask){
+                    for(unsigned bit=0;bit<11;++bit)if(mask&(1u<<bit)){
+                        char label[112]{};
+                        std::snprintf(label,sizeof(label),"diagnostic_sealed_present_refusal bit=%u mask=%u streak=%u",
+                            bit,mask,geometryWarmup.streak());
+                        privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",bit,label,S_FALSE);
+                    }
+                }
+                if(exactDiagnosticPublication&&!prior)
+                    privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",11,"diagnostic_exact_native_present");
+            }
             if(privateCoverageOnly)geometryWarmup.reset();
             else if(privateJitterOnly){
                 const auto submitted=trialProgress.value(TS::jitter_ok);
@@ -2830,6 +2848,12 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 // Same hard-failure latch as strict shifted raster, but
                 // independent structural seal; never count full coverage.
                 geometryWarmup.presentExperimental(exactDiagnosticPublication,false,privateTrialComposed,false);
+                if(!prior&&geometryWarmup.streak()){
+                    char label[80]{};
+                    const auto streak=geometryWarmup.streak();
+                    std::snprintf(label,sizeof(label),"diagnostic_native_streak count=%u",streak);
+                    privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",11+streak,label);
+                }
                 if(geometryWarmup.experimentalFailed())privateDiagnosticTrace.event(L".ngx-permissive.log",5,"diagnostic_shifted_interval_aborted",S_FALSE);
             }
             else if(!combinedCallbacks.unjitteredEvaluationOnly){

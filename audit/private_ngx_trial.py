@@ -710,10 +710,60 @@ def ngx_parameter_observation(record):
     return result
 
 
+def diagnostic_warmup_observation(record):
+    """First-occurrence witnesses, not a frequency census or a safety gate."""
+    result={"status":"unavailable","exact_native_present_observed":False,
+            "max_observed_native_streak":0,"sealed_present_refusals":[],
+            "activation_allowed":False}
+    name="trial.ngx-warmup.log"
+    if record.get("mode")!="permissive_diagnostic":
+        return result
+    logs=record.get("logs",{})
+    if name in record.get("invalid_logs",[]):
+        return {**result,"status":"invalid_evidence"}
+    if name not in logs:
+        return result
+    lines=logs[name]
+    if not qualification_marker_lines(lines) or not 1<=len(lines)<=20:
+        return {**result,"status":"invalid_evidence"}
+    suffix=r" pid=(\d{1,10}) tid=(\d{1,10}) value=0x([0-9a-f]{8})"
+    names=("raster_not_ready","next_geometry_not_ready","publication_not_ready","next_depth_not_ready",
+           "selected_depth_mismatch","query_not_clear","present_mutation_or_query_loss",
+           "present_ineligible","present_failed","context_conflict","resize_suspended")
+    identity=None
+    seen=set()
+    for line in lines:
+        m=re.fullmatch(r"(diagnostic_exact_native_present|diagnostic_native_streak count=\d{1,2}|diagnostic_sealed_present_refusal bit=\d{1,2} mask=\d{1,4} streak=\d{1,2})"+suffix,line)
+        if not m:
+            return {**result,"status":"invalid_evidence"}
+        label,pid,tid,value=m.groups()
+        if identity is not None and identity!=(pid,tid):
+            return {**result,"status":"invalid_evidence"}
+        identity=(pid,tid)
+        if label=="diagnostic_exact_native_present":
+            if value!="00000000" or result["exact_native_present_observed"]:
+                return {**result,"status":"invalid_evidence"}
+            result["exact_native_present_observed"]=True
+        elif label.startswith("diagnostic_native_streak"):
+            count=int(label.split("=")[1])
+            if (value!="00000000" or not result["exact_native_present_observed"] or
+                not 1<=count<=8 or count!=result["max_observed_native_streak"]+1):
+                return {**result,"status":"invalid_evidence"}
+            result["max_observed_native_streak"]=count
+        else:
+            bit,mask,streak=(int(x.split("=")[1]) for x in label.split()[1:])
+            if value!="00000001" or not 0<=bit<11 or not 0<mask<2048 or not mask&(1<<bit) or bit in seen or not 0<=streak<=8:
+                return {**result,"status":"invalid_evidence"}
+            seen.add(bit)
+            result["sealed_present_refusals"].append({"reason":names[bit],"mask":mask,"prior_streak":streak})
+    result["status"]="observed"
+    return result
+
+
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None, campaign=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-fault.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192, "trial.ngx-contract.log":8192,
-              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-permissive.log":8192, "trial.ngx-present-callers.log":8192,
+              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-permissive.log":8192, "trial.ngx-warmup.log":8192, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable, invalid_logs = {}, [], []
     for name, limit in limits.items():
@@ -727,7 +777,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                 raise ValueError("oversize log")
             if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log',
                         'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log','trial.ngx-fault.log','trial.ngx-contract.log',
-                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log','trial.ngx-permissive.log') or (
+                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log','trial.ngx-permissive.log','trial.ngx-warmup.log') or (
                         mode=='permissive_diagnostic' and name=='trial.ngx-eval.log'):
                 # Preserve blank lines and a torn final record for strict
                 # evidence logs. A malformed existing file is not absence.
@@ -766,6 +816,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     report["ngx_parameter_observation"]=ngx_parameter_observation(report)
     if mode == 'permissive_diagnostic':
         report['observer_census'] = observer_census_status(logs)
+        report['diagnostic_warmup']=diagnostic_warmup_observation(report)
         report['diagnostic_only']=True
         report['strict_qualification_allowed']=False
         report['permissive_publication']=permissive_publication_observation(report)

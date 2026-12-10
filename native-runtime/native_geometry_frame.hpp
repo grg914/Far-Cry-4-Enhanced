@@ -1452,6 +1452,8 @@ public:
     bool coverageReady()const noexcept{return ready()&&!unjittered_&&!diagnostic_&&!coverageMiss();}
     // Distinct private result: NEVER a strict covered raster witness.
     bool diagnosticReady()const noexcept{return diagnostic_&&ready()&&!unjittered_&&!viewport_;}
+    // Historical seal only, for refusal attribution; never grants readiness.
+    bool diagnosticSealObserved()const noexcept{return diagnostic_&&sealed_;}
     void uncovered(ID3D11DepthStencilView* view) noexcept {
         if(rejected_)return;
         Microsoft::WRL::ComPtr<ID3D11Resource> r;

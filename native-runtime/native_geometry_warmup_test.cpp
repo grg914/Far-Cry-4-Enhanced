@@ -152,5 +152,17 @@ int main(){
         trial.presentExperimental(false,false,false,false);
         if(trial.armed()||trial.experimentalFailed()!=issued)return 55;
     }
+    // Exact equivalence to the prior conjunction, every combination,
+    // and independent attribution of each missing prerequisite.
+    for(unsigned mask=0;mask<2048;++mask){
+        auto ok=[&](unsigned bit){return !(mask&(1u<<bit));};
+        const auto actual=fc4native::diagnosticPublicationRefusals(ok(0),ok(1),ok(2),ok(3),ok(4),
+            ok(5),ok(6),ok(7),ok(8),ok(9),ok(10));
+        if(actual!=mask)return 56;
+        NativeGeometryWarmup trial;
+        for(unsigned i=0;i<trial.required;++i)trial.presentExperimental(actual==0,false,false,false);
+        if(trial.armed()!=(mask==0))return 57;
+        if(trial.streak()!=(mask==0?trial.required:0))return 58;
+    }
     std::puts("native_geometry_warmup: all fixtures passed");
 }

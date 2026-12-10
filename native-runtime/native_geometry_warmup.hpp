@@ -5,6 +5,16 @@ constexpr bool nativeGeometryPublicationVerified(bool coveredPublication,bool se
     bool queryClearBeforePresent,bool queryClearAfterPresent) noexcept {
     return coveredPublication&&selectedDepthMatched&&!rejected&&queryClearBeforePresent&&queryClearAfterPresent;
 }
+// Exact private partial-raster publication predicate, with independently
+// attributable failures. No bit may be ignored when admitting an interval.
+constexpr unsigned diagnosticPublicationRefusals(bool rasterReady,bool nextGeometryReady,bool publicationReady,
+    bool nextDepthReady,bool selectedDepthMatched,bool queryClearBefore,bool finalWitness,
+    bool eligible,bool presentSucceeded,bool conflictFree,bool resizeClear) noexcept {
+    return (!rasterReady?1u:0u)|(!nextGeometryReady?2u:0u)|(!publicationReady?4u:0u)|
+        (!nextDepthReady?8u:0u)|(!selectedDepthMatched?16u:0u)|(!queryClearBefore?32u:0u)|
+        (!finalWitness?64u:0u)|(!eligible?128u:0u)|(!presentSucceeded?256u:0u)|
+        (!conflictFree?512u:0u)|(!resizeClear?1024u:0u);
+}
 // A different DXGI device is ordinarily not a selected interval boundary.
 // But a reentrant observed call on the selected context invalidates that
 // inference in the scoped private owner route. Outside that route retain

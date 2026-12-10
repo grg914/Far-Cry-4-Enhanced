@@ -472,6 +472,31 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertFalse(complete["full_draw_admission_evaluated"])
         self.assertEqual(permissive_refusal_ranking(rows+[""])["status"],"invalid_or_incomplete")
 
+    def test_diagnostic_warmup_observation(self):
+        from private_ngx_trial import diagnostic_warmup_observation
+        name="trial.ngx-warmup.log"
+        def line(label,value=0,tid=2):
+            return f"{label} pid=1 tid={tid} value=0x{value:08x}"
+        exact=line("diagnostic_exact_native_present")
+        first=line("diagnostic_native_streak count=1")
+        second=line("diagnostic_native_streak count=2")
+        fail=line("diagnostic_sealed_present_refusal bit=2 mask=12 streak=2",1)
+        def read(rows):
+            return diagnostic_warmup_observation({"mode":"permissive_diagnostic","logs":{name:rows}})
+        good=read([exact,first,second,fail])
+        self.assertEqual(good["status"],"observed")
+        self.assertEqual(good["max_observed_native_streak"],2)
+        self.assertEqual(good["sealed_present_refusals"][0]["reason"],"publication_not_ready")
+        self.assertFalse(good["activation_allowed"])
+        self.assertEqual(read([fail])["status"],"observed")
+        for rows in ([first],[exact,second],[exact,first,first],[fail,fail],
+                     [fail.replace("mask=12","mask=8")],[fail.replace("tid=2","tid=3"),exact],[fail,""]):
+            self.assertEqual(read(rows)["status"],"invalid_evidence")
+        (self.payload/name).write_bytes(("\n".join([exact,first,second,fail])+"\n").encode("ascii"))
+        report=json.loads(collect_trial_report(self.payload,"a"*40,None,mode="permissive_diagnostic").read_text())
+        self.assertEqual(report["diagnostic_warmup"]["max_observed_native_streak"],2)
+        self.assertFalse(report["strict_qualification_allowed"])
+
     def test_permissive_diagnostic_disjoint_mode(self):
         from private_ngx_trial import trial_env, sustained_coverage_preflight, sustained_jitter_only
         name='FC4_ENHANCED_NGX_PERMISSIVE_DIAGNOSTIC'
@@ -1422,6 +1447,12 @@ class PrivateTrialTest(unittest.TestCase):
             line=present.split('const bool preserve'+role+'=fc4native::privateNonlogicalPresentPreserves(',1)[1].split(';',1)[0]
             self.assertIn('queryClearBeforePresent,finalPresentWitness)',line)
         self.assertIn('const bool ignoreBoundary=preserveIndependent||preserveAlternate||preserveTest;',present)
+        test=present.split('const bool selectedTest=',1)[1].split(';',1)[0]
+        self.assertIn('(combinedCallbacks.viewportTrial||privatePermissiveDiagnostic)',test)
+        self.assertIn('geometryReady&&!geometryFault&&livePublication.ready()',test)
+        self.assertIn('!contextConflict.load()&&!privateResizeGuard.suspended()',test)
+        self.assertIn('exactDiagnosticPublication=mask==0;',present)
+        self.assertIn('diagnosticSealBeforePresent&&mask',present)
         self.assertIn('if((independent&&!preserveIndependent)||(alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();',present)
         independent=present.split('const bool preserveIndependent=fc4native::nativeIndependentPresentPreserves(',1)[1].split(';',1)[0]
         self.assertIn('independent,observedPrivateOwner,',independent)
