@@ -1109,7 +1109,7 @@ class PrivateTrialTest(unittest.TestCase):
 
     def test_fault_witness_is_recorded_at_observed_loss(self):
         hooks=(Path(__file__).resolve().parents[1]/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
-        for name,action in (("Begin","begin(a)"),("End","end(a)"),("Execute","opaqueExecution()")):
+        for name,action in (("Begin","begin(a,captureThread()?commandOrdinal:0)"),("End","end(a)"),("Execute","opaqueExecution()")):
             body=hooks.split("void STDMETHODCALLTYPE hook"+name+"(",1)[1].split("\n}",1)[0]
             self.assertLess(body.index("nativeQueries."+action),body.index("noteObservedQueryLoss();"))
         self.assertIn('if(mask)privateFaultTrace.event(L".ngx-fault.log",0,"native_query_proof_lost"',hooks)

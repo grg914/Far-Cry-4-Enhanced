@@ -268,14 +268,17 @@ int main(){
         // both endpoint states are clear but the old witness is invalid.
         const auto before=queries.beginEpoch();
         if(!queries.clearSince(before))return 1100;
-        queries.begin(query.Get());ctx->Begin(query.Get());
+        queries.begin(query.Get(),100);ctx->Begin(query.Get());
         if(queries.clearSince(before)||queries.clear()||!queries.knownActive())return 1101;
+        const auto detail=queries.describeActive(147);
+        if(detail.count!=1||detail.typeMask!=(1u<<D3D11_QUERY_OCCLUSION)||detail.maxAge!=47)return 1111;
         if(!fc4native::prototypePendingQueryWait(true,queries.knownActive(),true,false)||
            fc4native::prototypePendingQueryWait(false,true,true,false)||
            fc4native::prototypePendingQueryWait(true,true,false,false)||
            fc4native::prototypePendingQueryWait(true,true,true,true))return 1110;
         ctx->End(query.Get());queries.end(query.Get());
         if(!queries.clear()||queries.clearSince(before)||queries.lossMask()||queries.knownActive())return 1102;
+        if(queries.describeActive(148).count||queries.describeActive(148).typeMask)return 1112;
         const auto next=queries.beginEpoch();
         if(next==before||!queries.clearSince(next))return 1103;
         fc4native::NativeGeometryWarmup witness;
@@ -873,7 +876,8 @@ int main(){
         if(!prepare()||sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||
            !sealed.seal(combined,7,stencilTex.Get()))return 262;
         ctx->OMSetDepthStencilState(readState.Get(),0);
-        if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready())return 263;
+        if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready()||
+           fc4native::rasterDepthStencilWriteMask(ctx.Get(),stencilView.Get()))return 263;
         ctx->OMSetDepthStencilState(writeState.Get(),0);
         if(sealed.observeSealedDepthWrite(ctx.Get(),otherView.Get())||!sealed.ready())return 264;
         D3D11_DEPTH_STENCIL_VIEW_DESC readOnlyDesc{};stencilView->GetDesc(&readOnlyDesc);
@@ -882,7 +886,8 @@ int main(){
         if(FAILED(device->CreateDepthStencilView(stencilTex.Get(),&readOnlyDesc,readOnlyView.GetAddressOf()))||
            sealed.observeSealedDepthWrite(ctx.Get(),readOnlyView.Get())||!sealed.ready())return 265;
         using First=fc4native::GeometryFirstRefusal;
-        if(!sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected()||
+        if(!(fc4native::rasterDepthStencilWriteMask(ctx.Get(),stencilView.Get())&1u)||
+           !sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected()||
            sealed.firstRefusal()!=First::sealedDepthWrite)return 266;
         sealed.reject();sealed.requireRasterBoundary(false);
         if(sealed.firstRefusal()!=First::sealedDepthWrite)return 266;
@@ -890,7 +895,8 @@ int main(){
         ctx->OMSetDepthStencilState(backWriteState.Get(),0);
         if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready())return 268;
         ctx->OMSetDepthStencilState(reachableBackState.Get(),0);
-        if(!sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected())return 269;
+        if(fc4native::rasterDepthStencilWriteMask(ctx.Get(),stencilView.Get())!=2u||
+           !sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected())return 269;
         if(!prepare()||!sealed.seal(combined,7,stencilTex.Get()))return 270;
         sealed.closeViewport();ctx->OMSetDepthStencilState(nullptr,0);
         if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready())return 271;

@@ -1,5 +1,6 @@
 #include "frame_surface_probe.hpp"
 #include "native_active_queries.hpp"
+#include "native_geometry_warmup.hpp"
 #include "private_permissive_policy.hpp"
 #include "native_publication_gate.hpp"
 #include "native_geometry_frame.hpp"
@@ -335,6 +336,52 @@ int run(){
         route.validatePendingGeometry(false);
         c->End(q.Get());queries.end(q.Get());
         if(route.liveStage()||check.cancel!=1||check.compose!=1||route.canAwaitLiveCompose(6111))return 1208;
+    }
+    // Exercise recovery with real WARP resources and all three pending
+    // route phases. The host is a fixture, not NGX. Recovery never retries
+    // the failed logical interval and cannot reuse its input snapshot.
+    {
+        LiveCheck check;check.depth=x.depth;check.motion=x.motion;check.color=x.color;check.sdr=x.sdr;check.luma=x.luma;
+        FC4NativeDlaaCallbacks callbacks{&check,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P route;if(route.armLive(c.Get(),128,72,callbacks)!=S_OK)return 1210;
+        fc4native::NativeGeometryWarmup warm;warm.presentPrototype(true,false,false);
+        for(unsigned phase=1;phase<=3;++phase){
+            const UINT64 base=7000+phase*100,oldInterval=route.liveInterval();
+            if(!warm.armed())return 1211;
+            c->ClearState();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+            route.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
+            if(route.liveStage()!=1)return 1212;
+            if(phase>=2){
+                r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
+                if(route.liveDraw(c.Get(),P::motionShader,base+1,4,0)||route.liveStage()!=2)return 1213;
+                c->ClearState();
+            }
+            if(phase==3){
+                r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
+                if(route.liveDraw(c.Get(),P::copyShader,base+2,4,0)||route.liveStage()!=3)return 1214;
+                c->ClearState();
+            }
+            warm.noteExperimentalSubmission(true);
+            const auto captures=check.capture,cancels=check.cancel;
+            route.validatePendingGeometry(false);
+            if(route.liveStage()||route.wantsDepth()||check.compose||
+               check.cancel!=cancels+(phase>=2?1u:0u))return 1215;
+            route.boundary();warm.presentPrototype(true,false,false,true);
+            const unsigned delay=8u<<(phase-1);
+            if(warm.armed()||warm.experimentalFailed()||warm.prototypeCooldown()!=delay)return 1216;
+            for(unsigned k=0;k<delay;++k){
+                route.boundary();warm.presentPrototype(true,false,false,true);
+                if(warm.armed()!=(k+1==delay)||check.capture!=captures||check.compose)return 1217;
+            }
+            if(route.liveInterval()!=oldInterval+1+delay||!route.wantsDepth())return 1218;
+        }
+        if(!earlyFor(route,8000)||route.liveStage()!=3)return 1219;
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* outputs[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,outputs,nullptr);
+        warm.noteExperimentalSubmission(true);warm.notePrototypeComposeAttempt();
+        if(!route.liveDraw(c.Get(),P::composeShader,8010,4,0)||check.compose!=1||!check.valid)return 1220;
+        c->ClearState();route.confirmLivePublication(true);route.boundary();warm.presentPrototype(true,true,true,true);
+        if(!warm.armed()||warm.experimentalFailed()||warm.prototypeRetries()!=3)return 1221;
     }
     // Controlled SR: 128x72 temporal inputs, separate 192x108
     // publication targets. The game still has to establish this geometry.

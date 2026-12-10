@@ -27,6 +27,8 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
  
 | Owner trial 42b2ba4 (Pass102) | Query wait marker interval5 ordinal790028, then sealed depth/stencil refusal first=5 ordinal790075; permanent shifted fail-stop freezes all attempts after present5. | Owner-directed prototype-only bounded new-interval retry after classified pre-compose refusal and healthy selected boundary; 8–256 eligible native Presents, six retries, eight exact successes reset consecutive budget. Unknown/SDK/compose/fault/identity and query loss remain terminal. Sticky abort evidence preserved; retry counters and bounded logs; query metadata and depth/stencil write classification only, no bypass. Portable transition fixture tests exact delay, cap, reset, compose-attempt and unsafe-boundary terminal behavior. |
  
+| CI812 (5cf7f22) | Exact gate log: 385 tests, 2 skipped, one obsolete Begin signature literal in test_fault_witness_is_recorded_at_observed_loss | Require actual Begin(a, owner ordinal) before loss logging; verify both pre/post hook order and query type/age metadata with WARP. Additional actual WARP pending route phases1/2/3 plus native cooldown and fresh compose; no SDK/game claim. |
+ 
 ## Review before each change
 
 1. Read current AGENTS.md, ETAT_AVANCEMENT.txt, docs/project-state.json and affected source, including call sites and ownership transfer. Review exact pinned API headers and upstream documentation, not memory alone.

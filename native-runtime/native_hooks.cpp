@@ -1667,11 +1667,12 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     // Attribute the first lost isolated snapshot before clearing its state.
     const auto pendingRefusal=[&](const char* reason) noexcept {
         if(privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&liveDlaaRoute.liveStage()==3){
-            char label[192]{};
-            std::snprintf(label,sizeof(label),"diagnostic_pending_lost_%s interval=%llu ordinal=%llu ready=%u fault=%u rejected=%u first=%u",
+            const auto detail=nativeQueries.describeActive(commandOrdinal);
+            char label[208]{};
+            std::snprintf(label,sizeof(label),"diagnostic_pending_lost_%s interval=%llu ordinal=%llu ready=%u fault=%u rejected=%u first=%u types=%u count=%u age_commands=%llu",
                 reason,static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal),
                 unsigned(geometryFrame.ready()),unsigned(geometryFault),unsigned(geometryFrame.rejected()),
-                unsigned(geometryFrame.firstRefusal()));
+                unsigned(geometryFrame.firstRefusal()),detail.typeMask,detail.count,static_cast<unsigned long long>(detail.maxAge));
             privateTrialTrace.event(L".ngx-trial.log",29,label,S_FALSE);
         }
     };
