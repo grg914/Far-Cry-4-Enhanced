@@ -1414,10 +1414,10 @@ class NativeGeometryFrame {
         return false;
     }
     bool begun_{},rejected_{},sealed_{},unjittered_{},viewport_{},viewportClosed_{},viewportCoverageMiss_{};
-    bool observationOnly_{},observationMiss_{},diagnostic_{};
+    bool observationOnly_{},observationMiss_{},diagnostic_{},retiredDepth_{};
     float jitter_[2]{};
 public:
-    void reset(bool observationOnly=false,bool diagnostic=false) noexcept {firstRefusal_=GeometryFirstRefusal::none;depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=interval_=0;width_=height_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=observationMiss_=false;observationOnly_=observationOnly;diagnostic_=diagnostic;jitter_[0]=jitter_[1]=0;}
+    void reset(bool observationOnly=false,bool diagnostic=false) noexcept {firstRefusal_=GeometryFirstRefusal::none;depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=interval_=0;width_=height_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=observationMiss_=false;observationOnly_=observationOnly;diagnostic_=diagnostic;retiredDepth_=false;jitter_[0]=jitter_[1]=0;}
     void reject(GeometryFirstRefusal reason=GeometryFirstRefusal::explicitGuard) noexcept {
         if(!rejected_)firstRefusal_=reason;
         rejected_=true;
@@ -1618,6 +1618,53 @@ public:
            ((flags&D3D11_CLEAR_STENCIL)&&(d.Flags&D3D11_DSV_READ_ONLY_STENCIL)))return false;
         Microsoft::WRL::ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
         return matchesDepth(r.Get());
+    }
+    // Record a successful, positively classified retirement in this interval.
+    // A closed seal never reopens, and an earlier refusal remains sticky.
+    bool notePrototypeRetiredDepth(ID3D11DepthStencilView* view,UINT flags,bool completedBlit) noexcept {
+        if(!prototypeRetiredDepthClear(view,flags,completedBlit))return false;
+        retiredDepth_=true;return true;
+    }
+    // Exact retired DSV plus a native stencil-only pass. Require explicitly
+    // disabled depth test and zero RTV0 write mask, a single typed BGRA8
+    // attachment, no predication, GS/HS/DS, stream output or output UAV.
+    // The caller separately checks exact shader pair and completed blit.
+    bool prototypeRetiredStencilPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) const noexcept {
+        using Microsoft::WRL::ComPtr;
+        if(!c||!retiredDepth_||!diagnosticReady()||!viewportClosed_||!view)return false;
+        ComPtr<ID3D11Resource> depthResource;view->GetResource(depthResource.GetAddressOf());
+        if(!matchesDepth(depthResource.Get()))return false;
+        ComPtr<ID3D11DepthStencilState> state;c->OMGetDepthStencilState(state.GetAddressOf(),nullptr);
+        if(!state)return false;
+        D3D11_DEPTH_STENCIL_DESC ds{};state->GetDesc(&ds);
+        if(ds.DepthEnable||!ds.StencilEnable)return false;
+        ComPtr<ID3D11BlendState> blend;c->OMGetBlendState(blend.GetAddressOf(),nullptr,nullptr);
+        if(!blend)return false;
+        D3D11_BLEND_DESC bd{};blend->GetDesc(&bd);
+        if(bd.RenderTarget[0].RenderTargetWriteMask)return false;
+        ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> bound;
+        c->OMGetRenderTargets(8,raw,bound.GetAddressOf());
+        bool clean=bound.Get()==view&&raw[0];
+        for(UINT i=0;i<8;++i){
+            ComPtr<ID3D11RenderTargetView> rt;rt.Attach(raw[i]);if(!rt)continue;
+            D3D11_RENDER_TARGET_VIEW_DESC d{};rt->GetDesc(&d);
+            if(i||d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||
+               d.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||d.Texture2D.MipSlice)clean=false;
+        }
+        if(!clean)return false;
+        ComPtr<ID3D11Predicate> pred;c->GetPredication(pred.GetAddressOf(),nullptr);
+        ComPtr<ID3D11GeometryShader> gs;c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+        ComPtr<ID3D11HullShader> hs;c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+        ComPtr<ID3D11DomainShader> domain;c->DSGetShader(domain.GetAddressOf(),nullptr,nullptr);
+        if(pred||gs||hs||domain)return false;
+        ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+        for(auto* b:so)if(b){clean=false;b->Release();}
+        ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
+        if(!clean||!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return false;
+        ID3D11UnorderedAccessView* uav[D3D11_1_UAV_SLOT_COUNT]{};
+        const UINT n=readOutputUavs(c,device->GetFeatureLevel(),uav);
+        for(UINT i=0;i<n;++i)if(uav[i]){clean=false;uav[i]->Release();}
+        return clean;
     }
     // Opaque writes after admission can invalidate the submitted jitter.
     // Initial clears and unrelated depth surfaces remain native.

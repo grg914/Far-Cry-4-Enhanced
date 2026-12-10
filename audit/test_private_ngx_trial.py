@@ -1651,9 +1651,15 @@ class PrivateTrialTest(unittest.TestCase):
             self.assertIn(required,safe)
         self.assertIn('if(safePrototypeTail)expireUploads();',present)
         clear=hooks.split('void STDMETHODCALLTYPE hookClearDsv(',1)[1].split('void STDMETHODCALLTYPE hookClearUavUint(',1)[0]
-        for required in ('privatePermissiveDiagnostic','privatePrototypeLiveBuilt()','privateTrialComposed','!insideDraw','!presentMutationWitness','nativeQueries.clear()','!nativeQueries.lossMask()','mainDepthSelection.currentMatchesSelection()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()','geometryFrame.prototypeRetiredDepthClear(v,flags,completedBlit)','geometryFrame.opaqueDepthWrite(r.Get());'):
+        for required in ('privatePermissiveDiagnostic','privatePrototypeLiveBuilt()','privateTrialComposed','!insideDraw','!presentMutationWitness','nativeQueries.clear()','!nativeQueries.lossMask()','mainDepthSelection.currentMatchesSelection()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()','geometryFrame.notePrototypeRetiredDepth(v,flags,completedBlit)','geometryFrame.opaqueDepthWrite(r.Get());'):
             self.assertIn(required,clear)
         self.assertEqual(clear.count('origClearDsv(c,v,flags,depth,stencil);'),1)
+        projection=hooks.split('bool nativeGeometryDraw(',1)[1].split('void STDMETHODCALLTYPE hookDraw(',1)[0]
+        retired=projection.split('// Owner Pass114:',1)[1].split('// Native writer already classified',1)[0]
+        for required in ('privatePermissiveDiagnostic','privatePrototypeLiveBuilt()','privateTrialComposed','nativeQueries.clear()','!nativeQueries.lossMask()','mainDepthSelection.currentMatchesSelection()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()','geometryFrame.prototypeRetiredStencilPass','7b308974ced279d56','5983c82ad630d1de','return false;'):
+            self.assertIn(required,retired)
+        self.assertNotIn('submit.apply',retired)
+        self.assertNotIn('geometryFrame.uncovered',retired)
         self.assertIn('queryClearBeforePresent&&finalPresentWitness);',present)
 
     def test_projection_material_reflection_metadata_single_lookup(self):

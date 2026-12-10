@@ -1662,7 +1662,7 @@ void STDMETHODCALLTYPE hookClearDsv(ID3D11DeviceContext* c,ID3D11DepthStencilVie
             const bool completedBlit=privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&
                 privateTrialComposed&&!insideDraw&&!presentMutationWitness&&nativeQueries.clear()&&!nativeQueries.lossMask()&&
                 mainDepthSelection.currentMatchesSelection()&&liveDlaaRoute.completedNativePublication()&&livePublication.matchedCurrent();
-            if(geometryFrame.prototypeRetiredDepthClear(v,flags,completedBlit)){
+            if(geometryFrame.notePrototypeRetiredDepth(v,flags,completedBlit)){
                 // The native clear still runs once. No private input remains
                 // dependent on this DSV; no later raster is admitted here.
                 char label[128]{};
@@ -2168,6 +2168,25 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     if(!sceneGeometryDepth(c,depth)){census.set(RasterDisposition::noSceneExtent);return false;}
     if(combinedGeometry&&publicationActivationSink&&!mainDepthSelection.matches(depth.Get())){census.set(RasterDisposition::otherDepth);return false;}
     trialHit(TS::main_draw);
+    // Owner Pass114: a color-masked stencil preparation follows the
+    // completed native blit and retired-depth clear. Do not feed it into
+    // the closed 3D projection classifier; forward exactly once natively.
+    if(privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&privateTrialComposed&&
+       nativeQueries.clear()&&!nativeQueries.lossMask()&&mainDepthSelection.currentMatchesSelection()&&
+       liveDlaaRoute.completedNativePublication()&&livePublication.matchedCurrent()&&
+       geometryFrame.prototypeRetiredStencilPass(c,depth.Get())){
+        ComPtr<ID3D11VertexShader> vs;c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
+        ComPtr<ID3D11PixelShader> ps;c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+        const auto vertex=blitVertices.lookup(vs.Get());const auto pixel=pixelDigest(ps.Get());
+        if(std::string_view(vertex.sha.data(),64)=="7b308974ced279d56f4d899abd3c426201018a8e4aaeb8a056521961f48d8236"&&
+           std::string_view(pixel.data(),64)=="5983c82ad630d1ded2f4827cc46f75dfc72fc9125f43aebdf51d97469f8d379c"){
+            char label[144]{};
+            std::snprintf(label,sizeof(label),"diagnostic_postcompose_stencil_native interval=%llu ordinal=%llu",
+                static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal));
+            privatePostComposeTrace.event(L".ngx-postcompose.log",4,label);
+            census.set(RasterDisposition::outsideProjection);return false;
+        }
+    }
     // Native writer already classified at this exact ordinal. Leave its
     // raster untouched and do not extend the sealed jitter witness.
     if(privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&

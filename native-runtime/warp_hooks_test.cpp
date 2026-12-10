@@ -967,6 +967,32 @@ int main(){
            sealed.prototypeRetiredDepthClear(readOnlyView.Get(),D3D11_CLEAR_DEPTH,true)||
            sealed.prototypeRetiredDepthClear(otherView.Get(),D3D11_CLEAR_DEPTH,true)||
            sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH|4u,true))return 1673;
+        auto bgraDesc=stencilDesc;bgraDesc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;bgraDesc.BindFlags=D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> bgra;ComPtr<ID3D11RenderTargetView> bgraView;
+        if(FAILED(device->CreateTexture2D(&bgraDesc,nullptr,bgra.GetAddressOf()))||
+           FAILED(device->CreateRenderTargetView(bgra.Get(),nullptr,bgraView.GetAddressOf())))return 1675;
+        D3D11_DEPTH_STENCIL_DESC stencilOnly=noWrite;stencilOnly.DepthEnable=FALSE;
+        stencilOnly.StencilEnable=TRUE;stencilOnly.FrontFace.StencilPassOp=D3D11_STENCIL_OP_REPLACE;
+        stencilOnly.BackFace=stencilOnly.FrontFace;
+        ComPtr<ID3D11DepthStencilState> stencilOnlyState;
+        if(FAILED(device->CreateDepthStencilState(&stencilOnly,stencilOnlyState.GetAddressOf())))return 1676;
+        D3D11_BLEND_DESC masked{};masked.RenderTarget[0].SrcBlend=D3D11_BLEND_ONE;
+        masked.RenderTarget[0].DestBlend=D3D11_BLEND_ZERO;masked.RenderTarget[0].BlendOp=D3D11_BLEND_OP_ADD;
+        masked.RenderTarget[0].SrcBlendAlpha=D3D11_BLEND_ONE;masked.RenderTarget[0].DestBlendAlpha=D3D11_BLEND_ZERO;
+        masked.RenderTarget[0].BlendOpAlpha=D3D11_BLEND_OP_ADD;
+        ComPtr<ID3D11BlendState> zeroColor;
+        if(FAILED(device->CreateBlendState(&masked,zeroColor.GetAddressOf())))return 1677;
+        auto* bgraTarget=bgraView.Get();ctx->OMSetRenderTargets(1,&bgraTarget,stencilView.Get());
+        ctx->OMSetDepthStencilState(stencilOnlyState.Get(),0);ctx->OMSetBlendState(zeroColor.Get(),nullptr,0xffffffffu);
+        if(sealed.prototypeRetiredStencilPass(ctx.Get(),stencilView.Get())||
+           !sealed.notePrototypeRetiredDepth(stencilView.Get(),D3D11_CLEAR_DEPTH,true)||
+           !sealed.prototypeRetiredStencilPass(ctx.Get(),stencilView.Get())||
+           sealed.prototypeRetiredStencilPass(ctx.Get(),otherView.Get()))return 1678;
+        ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+        if(sealed.prototypeRetiredStencilPass(ctx.Get(),stencilView.Get()))return 1679;
+        ctx->OMSetBlendState(zeroColor.Get(),nullptr,0xffffffffu);ctx->OMSetDepthStencilState(writeState.Get(),0);
+        if(sealed.prototypeRetiredStencilPass(ctx.Get(),stencilView.Get()))return 1680;
+        ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
         sealed.opaqueDepthWrite(stencilTex.Get()); // all nonclassified writes still hard-refuse
         if(sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,true)||!sealed.rejected())return 1674;
         sealed.reset();
