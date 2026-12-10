@@ -1,6 +1,6 @@
 # A61/A62 — private pre-DLAA qualification
 
-**Scope notice (2026-12-10):** this is the strict qualification procedure, deferred while the explicitly authorized `prototype-live` base-campaign experiment pursues first joined DLAA publication. CI842 is green at `cb254b3bd44d76f1f3725c7fc6843260223835c1`; private compilation and five targeted fixtures remain prerequisites to that short trial. Consult [current handoff](session-handoff.md) for the actual next step. Do not run the 14-session campaign or DLC now; all strict thresholds below remain unchanged.
+**Scope notice (2026-12-10):** strict qualification is deferred. Owner Pass118 stops even private prototype game trials until exact last-writer/presentation-route and bounded-recovery corrections pass WARP, full CI and the five private targeted fixtures. See [current handoff](session-handoff.md); do not run the 14-session campaign or DLC now. All strict thresholds below remain unchanged.
 
 This is an owner-operated diagnostic, not a release or activation gate. Build the matched private Windows DLLs with the authorized SDK and the current source commit, using the existing private build procedure. Do not install unverified artifacts. No NGX evaluation or publication occurs in this campaign.
 
