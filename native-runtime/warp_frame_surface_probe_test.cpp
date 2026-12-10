@@ -397,12 +397,34 @@ int run(){
         FC4NativeDlaaCallbacks callbacks{&check,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
         P route;if(route.armLive(c.Get(),128,72,callbacks,nullptr,nullptr,false,nullptr,nullptr,false,128,72,false,false,true)!=S_OK)return 1230;
         D3D11_DEPTH_STENCIL_VIEW_DESC dd{};dd.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT;dd.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
-        ComPtr<ID3D11DepthStencilView> dsv;if(FAILED(d->CreateDepthStencilView(input.t.Get(),&dd,dsv.GetAddressOf())))return 1231;
-        if(!earlyFor(route,9000)||route.liveStage()!=3||!route.notePrototypeLateDepth(c.Get(),dsv.Get(),9003)||
+        Tex lateInput;
+        if(!make(d.Get(),lateInput,DXGI_FORMAT_R32G8X24_TYPELESS,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,
+            srv|D3D11_BIND_DEPTH_STENCIL,8,0x3e800000))return 1240;
+        ComPtr<ID3D11DepthStencilView> dsv,otherDsv;
+        if(FAILED(d->CreateDepthStencilView(lateInput.t.Get(),&dd,dsv.GetAddressOf()))||
+           FAILED(d->CreateDepthStencilView(input.t.Get(),&dd,otherDsv.GetAddressOf())))return 1231;
+        auto lateEarly=[&](P& candidate,UINT64 base){
+            c->ClearState();auto* raw=lateInput.srv.Get();c->CSSetShaderResources(0,1,&raw);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+            candidate.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
+            r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);
+            ID3D11ShaderResourceView* pair[]{raw,motion.srv.Get()};c->PSSetShaderResources(0,2,pair);
+            if(candidate.liveDraw(c.Get(),P::motionShader,base+1,4,0))return false;
+            c->ClearState();r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
+            const auto suppressed=candidate.liveDraw(c.Get(),P::copyShader,base+2,4,0);c->ClearState();
+            return !suppressed&&candidate.liveStage()==3;
+        };
+        if(!lateEarly(route,9000)||route.notePrototypeLateDepth(c.Get(),otherDsv.Get(),9003)||
+           !route.notePrototypeLateDepth(c.Get(),dsv.Get(),9003)||
            !route.prototypeLateDepthDirty()||!route.prototypeLateDepthWriter(9003)||route.prototypeLateDepthWriter(9004))return 1232;
         c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,.75f,7);
         c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
         ID3D11RenderTargetView* targets[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,targets,nullptr);
+        D3D11_QUERY_DESC predicateDesc{D3D11_QUERY_OCCLUSION_PREDICATE,0};
+        ComPtr<ID3D11Predicate> pred;
+        if(FAILED(d->CreatePredicate(&predicateDesc,pred.GetAddressOf())))return 1241;
+        c->SetPredication(pred.Get(),TRUE);
+        if(route.refreshPrototypeLateDepth(c.Get(),9010)==S_OK||check.refresh)return 1242;
+        c->SetPredication(nullptr,FALSE);
         if(route.refreshPrototypeLateDepth(c.Get(),9010)!=S_OK||route.prototypeLateDepthDirty()||check.refresh!=1||
            route.refreshPrototypeLateDepth(c.Get(),9010)==S_OK)return 1233;
         ComPtr<ID3D11ShaderResourceView> stillColor;c->PSGetShaderResources(0,1,stillColor.GetAddressOf());
@@ -419,6 +441,15 @@ int run(){
         if(!equal||!route.liveDraw(c.Get(),P::composeShader,9010,4,0)||check.compose!=1||check.cancel)return 1238;
         c->ClearState();route.confirmLivePublication(true);route.boundary();
         if(route.prototypeLateDepthDirty()||route.notePrototypeLateDepth(c.Get(),dsv.Get(),9011))return 1239;
+        // A dirty late source cannot be consumed without its refresh.
+        if(!lateEarly(route,9100)||!route.notePrototypeLateDepth(c.Get(),dsv.Get(),9103))return 1243;
+        in=color.srv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(2,targets,nullptr);
+        if(route.liveDraw(c.Get(),P::composeShader,9110,4,0)||check.compose!=1||check.cancel!=1)return 1244;
+        c->ClearState();route.boundary();
+        // Strict route never retains a late-depth writer.
+        P strict;if(strict.armLive(c.Get(),128,72,callbacks)!=S_OK||!lateEarly(strict,9200)||
+           strict.notePrototypeLateDepth(c.Get(),dsv.Get(),9203))return 1245;
+        strict.boundary();c->ClearState();
     }
     // Controlled SR: 128x72 temporal inputs, separate 192x108
     // publication targets. The game still has to establish this geometry.

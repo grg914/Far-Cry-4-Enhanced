@@ -125,7 +125,7 @@ HRESULT FrameSurfaceProbe::prepareLateDepthCopy(ID3D11DeviceContext* c,UINT w,UI
 }
 bool FrameSurfaceProbe::notePrototypeLateDepth(ID3D11DeviceContext* c,ID3D11DepthStencilView* view,UINT64 ordinal) noexcept {
     if(!lateDepthUav_||!liveRawDepthView_||!view||c!=context_.Get()||GetCurrentThreadId()!=owner_||
-       !canAwaitLiveCompose(ordinal)||lateDepthRefreshed_)return false;
+       !canAwaitLiveCompose(ordinal)||lateDepthRefreshed_||(lateDepthOrdinal_&&ordinal<=lateDepthOrdinal_))return false;
     D3D11_DEPTH_STENCIL_VIEW_DESC desc{};view->GetDesc(&desc);
     if(desc.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||desc.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||
        desc.Texture2D.MipSlice)return false;

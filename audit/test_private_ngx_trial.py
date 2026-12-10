@@ -546,6 +546,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('liveDlaaRoute.notePrototypeLateDepth(c,depth.Get(),commandOrdinal)',writer)
         self.assertIn('privatePermissiveDiagnostic&&',writer)
         self.assertIn('!nativeQueries.lossMask()',writer)
+        self.assertIn('privateLateDepthTrace.event(L".ngx-late-depth.log",0,label,S_FALSE)',writer)
         temporal=(Path(__file__).resolve().parents[1]/'src/native_dlaa_session.cpp').read_text(encoding='utf-8')
         conversion=(Path(__file__).resolve().parents[1]/'src/dunia_conversion.cpp').read_text(encoding='utf-8')
         frame=(Path(__file__).resolve().parents[1]/'src/d3d11_frame.cpp').read_text(encoding='utf-8')

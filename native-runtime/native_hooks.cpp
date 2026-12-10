@@ -417,7 +417,7 @@ using TS=fc4native::TrialStep;
 void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
 bool privateTrialComposed{},privateTrialEvaluated{}; // selected render owner only
 bool privateCoverageOnly{},privateJitterOnly{},privatePermissiveDiagnostic{}; // immutable for the selected combined route
-fc4native::StartupTrace privateDiagnosticTrace,privateDiagnosticWarmupTrace,privatePrototypeRetryTrace;
+fc4native::StartupTrace privateDiagnosticTrace,privateDiagnosticWarmupTrace,privatePrototypeRetryTrace,privateLateDepthTrace;
 bool privateRasterSurvey() noexcept {return privateCoverageOnly||privatePermissiveDiagnostic;}
 // Private qualification only; QPC around one callback in 128 per phase.
 // Submission measurements include the synchronous original Draw when issued.
@@ -869,8 +869,13 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
         !nativeQueries.lossMask()&&liveDlaaRoute.liveInterval()==geometryInterval&&
         mainDepthSelection.matches(depth.Get())&&geometryFrame.notePrototypeLateDepth(c,depth.Get())&&
         liveDlaaRoute.notePrototypeLateDepth(c,depth.Get(),commandOrdinal);
-    if(retainedLateDepth)
-        privateTrialTrace.event(L".ngx-trial.log",10,"diagnostic_late_depth_refresh_required",S_FALSE);
+    if(retainedLateDepth){
+        char label[128]{};
+        std::snprintf(label,sizeof(label),"diagnostic_late_depth_refresh_required interval=%llu ordinal=%llu mask=%u",
+            static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal),
+            fc4native::rasterDepthStencilWriteMask(c,depth.Get()));
+        privateLateDepthTrace.event(L".ngx-late-depth.log",0,label,S_FALSE);
+    }
     if(!retainedLateDepth&&geometryFrame.observeSealedDepthWrite(c,depth.Get())){
         if(privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&liveDlaaRoute.liveStage()==3){
             ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
@@ -1836,9 +1841,10 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     if(composeAttempt&&liveDlaaRoute.prototypeLateDepthDirty()){
         const auto refreshed=temporal.valid()?liveDlaaRoute.refreshPrototypeLateDepth(c,commandOrdinal):E_UNEXPECTED;
         if(refreshed!=S_OK||!temporal.valid()){
+            privateLateDepthTrace.event(L".ngx-late-depth.log",2,"diagnostic_late_depth_refresh_failed",refreshed==S_OK?E_UNEXPECTED:refreshed);
             overlayInternal=false;temporal.reject();return false;
         }
-        privateTrialTrace.event(L".ngx-trial.log",11,"diagnostic_late_depth_refreshed");
+        privateLateDepthTrace.event(L".ngx-late-depth.log",1,"diagnostic_late_depth_refreshed");
     }
     const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start,(composeAttempt||privateSr)?&composeStatus:nullptr);
     if(!temporal.valid()){
