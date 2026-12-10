@@ -1,6 +1,11 @@
-# Far Cry 4 Enhanced — current status (2026-12-09)
+# Far Cry 4 Enhanced — current status (2026-12-10)
 
-**Development / diagnostics only. No playable DLAA/DLSS release.** Start with [AGENTS.md](AGENTS.md), [current handoff](docs/session-handoff.md), [repository maturity audit](docs/repository-status-audit-2026-12-09.md) and [A53–A64 progress](docs/pre-dlaa-progress.md). The older version sections below are historical and must not be used to request repeated diagnostics. The updated offline corpus summary has been received and analyzed; do not repeat the scan. Next: correct the base-first qualification plan; no game launch yet. The numeric plan now uses 14 base-only sessions (CI pending); A63 handoff, deferred visual checks and remaining A60 evidence still block owner trial.
+**Development / diagnostics only. No playable DLAA/DLSS release.** Start with [AGENTS.md](AGENTS.md), [current handoff](docs/session-handoff.md), [canonical state](docs/project-state.json), [A53–A64 progress](docs/pre-dlaa-progress.md) and [repository maturity audit](docs/repository-status-audit-2026-12-09.md).
+
+- Experimental branch: [prototype-live at cb254b3](https://github.com/grg914/Far-Cry-4-Enhanced/commit/cb254b3bd44d76f1f3725c7fc6843260223835c1), [CI842](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48496947169) 5/5 successful. Strict main runtime remains separately qualified only by its own gates (CI838).
+- Last actual private base-campaign trial (77a40c0): NGX evaluation, output handoff and composition succeeded once at native 3840×2160; zero confirmed joined DLAA Presents. Native color draw in Present refused (mask64); no matching Windows crash event, complete three-DLL rollback. Not a verified visual result.
+- Next: fresh licensed private prototype build, all five targeted fixtures and valid receipt, then one short reversible offline base-campaign AA Off trial. Mip-zero correction and refusal details are CI-tested only. No private binary release or installer. No repeat of the old trial/corpus scan.
+- Strict A60/A61/A62/A63 acceptance remains outstanding. First sustained native DLAA and visual/temporal validation in base campaign; DLC afterward, then DLSS 4.5 Quality. Older version sections and 14-session strict qualification instructions are historical or deferred, not the immediate prototype task.
 
 ---
 
