@@ -207,3 +207,10 @@ Point de reprise actuel — 2026-12-10 / Pass 133
 CI851 5/5 vérifiée sur 3a7758f468b1e2754e1f884bea88517c651374a2 (48525915773), Windows natif 58/58, adapter 20/20, WARP 600 conversions synthétiques. Reçu privé conforme, cinq binaires/six exécutions déduites de l'ordre du script; logs individuels et rehash indépendant DLL absents. Hold Pass118 revu : un seul essai base hors ligne AA Off natif permissif après préflight lanceur. Viewport réel et t0 inconnus. Retour trial-report.json + visuel; examiner postcompose viewport/scissor/raster/blend/t0/LUT. Cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, refused=0, accepted=1, sampled_joined_images>0 et nettoyage. Aucun changement runtime/scan/bypass, main strict CI838 inchangée, DLC/SR interdits.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass134 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 134
+Essai 3a7758f468b1e2754e1f884bea88517c651374a2 CI851 : première publication DLAA réelle, 56 joins échantillonnés à Present60, DXGI joined accepted1/refused0; crash FC64.dll C0000005 RVA1806F9 récurrent malgré exit0, rollback 3/3. Abort interval78 first4 mask65, route reason4 mask7, transition exacte et pile inconnues. Prototype c5f3482155eaade5eff8340b72c882d3316195ab sécurise contrôle restauration/annulation historique et rapport crash; CI852 (48529252347) en cours. HOLD CRASH : aucun nouvel essai même CI verte avant désassemblage local exact FC64 ou dump existant et revue. Main strict CI838 inchangée, DLC/SR interdits.
+
+No new repository-wide audit or acceptance promotion.
