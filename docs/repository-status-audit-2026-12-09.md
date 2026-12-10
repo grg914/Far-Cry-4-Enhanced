@@ -179,3 +179,10 @@ Point de reprise actuel — 2026-12-10 / Pass 129
 CI850 5/5 vérifiée sur 6932edb949bf18cc1662c66c971332b4607c3fd0 (48518391862), Windows natif 58/58, adapter Windows 20/20, nouveaux tests caméra/route et WARP DXGI validés. Essai précédent 56a1c55 : E_UNEXPECTED avant callback, first4 mask65 terminal; garde exact inconnu. STOP jeu avant nouvelle compilation privée cinq binaires/six exécutions et reçu revu. Cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, visuel et rollback; examiner logs route/camera-selection/postcompose. Aucun changement runtime, main strict CI838 inchangée, DLC/SR interdits.
 
 No new repository-wide audit or acceptance promotion.
+
+## Subsequent Pass130 checkpoint — 2026-12-10
+
+Point de reprise actuel — 2026-12-10 / Pass 130
+CI850 5/5 vérifiée sur 6932edb949bf18cc1662c66c971332b4607c3fd0 (48518391862), Windows natif 58/58, adapter Windows 20/20. Reçu privé conforme, cinq binaires/six exécutions déduites de l'ordre du script; logs individuels et rehash indépendant DLL absents. Hold Pass118 revu : un seul essai base hors ligne AA Off natif permissif après préflight lanceur. E_UNEXPECTED précédent : garde exact inconnu, causalité du correctif non prouvée. Retour trial-report.json + visuel; examiner route/camera-selection/postcompose, cible ≥600 vrais Presents DLAA consécutifs, DXGI joint, refused=0, accepted=1, sampled_joined_images>0 et nettoyage. Aucun changement runtime/scan/bypass, main strict CI838 inchangée, DLC/SR interdits.
+
+No new repository-wide audit or acceptance promotion.

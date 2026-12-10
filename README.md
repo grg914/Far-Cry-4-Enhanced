@@ -4,7 +4,7 @@
 
 - Last verified prototype [CI849](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48513753639) 5/5 on 56a1c55; Windows 58/58 including 300 direct + 300 single-instance synthetic conversion draws. Strict main CI838 separately.
 - Last actual base trial 56a1c55: NGX initialized but no evaluate; pre-compose E_UNEXPECTED, terminal opaqueDepthWrite first4 mask65. [Prototype 6932edb](https://github.com/grg914/Far-Cry-4-Enhanced/commit/6932edb949bf18cc1662c66c971332b4607c3fd0) fixes independently identified redundant inverse camera ambiguity and logs exact pre-compose stage; [CI850](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48518391862) verified 5/5 (native 58/58, Windows adapter 20/20).
-- CI849 actual trial did not reach evaluation. Game hold remains pending fresh private receipt after CI850 success. No game publication proof. Actual source t0 identity and publication still unproved. Synthetic WARP rendering is not actual game/NGX or DXGI display evidence. No generic bypass, no corpus rerun, no private binary release.
+- CI849 actual trial did not reach evaluation. CI850 private receipt reviewed; six executions of five fixture binaries inferred successful. One offline base-only permissive trial conditional on runner preflight; no independent DLL rehash or game proof. No game publication proof. Actual source t0 identity and publication still unproved. Synthetic WARP rendering is not actual game/NGX or DXGI display evidence. No generic bypass, no corpus rerun, no private binary release.
 - Strict A60/A61/A62/A63 acceptance outstanding. First sustained native DLAA and visual/temporal validation in base campaign; DLC afterward, then DLSS 4.5 Quality.
 
 ---
