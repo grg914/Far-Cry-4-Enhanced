@@ -537,16 +537,16 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends Far Cry 4 Enhanced sur https://github.com/grg914/Far-Cry-4-Enhanced. Lis D'ABORD AGENTS.md, docs/session-handoff.md, les champs actuels de docs/project-state.json et docs/pre-dlaa-progress.md. Vérifie HEAD et les CI exactes. Le journal docs/pre-dlaa-project-audit-2026-12-08.md et les campagnes clôturées du registre contiennent les preuves et découvertes : recherche le sujet avant de proposer une modification ou un test. ETAT_AVANCEMENT.txt et la roadmap conservent l'historique, pas une priorité concurrente. Ne répète aucun travail ni capture déjà effectué sans régression, changement de contrat ou nouvelle preuve discriminante; explique la différence. Reprends le prochain blocage concret, pas une ancienne recommandation. Respecte docs/owner-acceptance-criteria.md, docs/offline-first-validation.md, docs/private-ngx-validation-gates.md et les décisions récentes du propriétaire. DLAA natif stable campagne principale puis DLC, DLSS 4.5 Quality ensuite; autres options selon leurs dépendances. Aucun asset propriétaire/SDK privé, secret, force-push ou activation non prouvée. À chaque avancée et avant de terminer une conversation, mets à jour le point de reprise, le registre canonique, l'état A53–A64 et l'historique des découvertes/échecs avec commit, preuves, CI réellement vérifiée, limites, prochain blocage et actions utilisateur déjà faites. Si aucune avancée, ne crée pas de faux progrès. Les commandes Windows doivent toujours inclure bypass de session et détection CMake via vswhere/PATH, voir guide. Ne demande pas de refaire le nouveau corpus s'il est déjà fourni; exploite-le d'abord. Priorité propriétaire : M1 couverture raster >=95% sur 600 images de scène, M2 chaîne primaire, M3 contrat temporel même image, M4 NGX direct preset M, M5 sortie/repli, M6 campagne principale groupée A validation seule -> B jitter seul -> C DLAA. Ne lance rien avant M1–M5 hors ligne et CI verte, sauf diagnostic permissif privé explicitement autorisé (build et lancement opt-in, jamais preuve A61/A62/A63/release; garde-fous matériels et repli inchangés). Dernière décision propriétaire : prototype-live séparé, premier affichage expérimental avant les 14 sessions; essais visuels privés courts autorisés après régressions ciblées, main strict inchangé; voir AGENTS.md. Liste les refus restants, nomme le nœud du registre et le jalon pour chaque tâche. Pas de micro-preuves hors chemin critique. DLC, DLSS SR, Reflex/HDR/MSAA et autres fonctions après DLAA. Conserve les gates plus strictes existantes jusqu'à réconciliation explicite. Point de reprise 2026-12-10 Pass162: prototype edb50b8 CI856 5/5, build privé 8/8 annoncés, WARP600; baseline native 371s sans crash détecté. Essai crash à 78s FC64 RVA1806F9, 56 joins, abort84 first4 mask65, rollback3/3. Dump: helper124990 retourne NULL après initialisation183590, staging CreateTexture2D probable, HRESULT perdu; budget initial 14.92 Gio usage3.14 Gio. HOLD. Dump 105 piles: 0 frame mod/NGX, locks non lisibles, concurrence non prouvée. Hooks shader synchrones; NGX dès sélection. Correctif 0a12a03f CI858 5/5; e1dc614d CI859 5/5, fixture WARP validée par CI. Reçu privé exact e1dc614d conforme, 8 exécutions inférées. Un essai borné préparé, opt-in interactif obligatoire; opaqueDepthWrite terminal sauf preuve de reprise sûre sur nouvel intervalle. Aucun essai avant gates et accord, pas de patch FC64, main strict CI838; cible600 vrais Presents consécutifs et validation visuelle. Historique CI851–855 dans journal.",
+  "resume_prompt": "Reprends Far Cry 4 Enhanced sur https://github.com/grg914/Far-Cry-4-Enhanced. Lis D'ABORD AGENTS.md, docs/session-handoff.md, les champs actuels de docs/project-state.json et docs/pre-dlaa-progress.md. Vérifie HEAD et les CI exactes. Le journal docs/pre-dlaa-project-audit-2026-12-08.md et les campagnes clôturées du registre contiennent les preuves et découvertes : recherche le sujet avant de proposer une modification ou un test. ETAT_AVANCEMENT.txt et la roadmap conservent l'historique, pas une priorité concurrente. Ne répète aucun travail ni capture déjà effectué sans régression, changement de contrat ou nouvelle preuve discriminante; explique la différence. Reprends le prochain blocage concret, pas une ancienne recommandation. Respecte docs/owner-acceptance-criteria.md, docs/offline-first-validation.md, docs/private-ngx-validation-gates.md et les décisions récentes du propriétaire. DLAA natif stable campagne principale puis DLC, DLSS 4.5 Quality ensuite; autres options selon leurs dépendances. Aucun asset propriétaire/SDK privé, secret, force-push ou activation non prouvée. À chaque avancée et avant de terminer une conversation, mets à jour le point de reprise, le registre canonique, l'état A53–A64 et l'historique des découvertes/échecs avec commit, preuves, CI réellement vérifiée, limites, prochain blocage et actions utilisateur déjà faites. Si aucune avancée, ne crée pas de faux progrès. Les commandes Windows doivent toujours inclure bypass de session et détection CMake via vswhere/PATH, voir guide. Ne demande pas de refaire le nouveau corpus s'il est déjà fourni; exploite-le d'abord. Priorité propriétaire : M1 couverture raster >=95% sur 600 images de scène, M2 chaîne primaire, M3 contrat temporel même image, M4 NGX direct preset M, M5 sortie/repli, M6 campagne principale groupée A validation seule -> B jitter seul -> C DLAA. Ne lance rien avant M1–M5 hors ligne et CI verte, sauf diagnostic permissif privé explicitement autorisé (build et lancement opt-in, jamais preuve A61/A62/A63/release; garde-fous matériels et repli inchangés). Dernière décision propriétaire : prototype-live séparé, premier affichage expérimental avant les 14 sessions; essais visuels privés courts autorisés après régressions ciblées, main strict inchangé; voir AGENTS.md. Liste les refus restants, nomme le nœud du registre et le jalon pour chaque tâche. Pas de micro-preuves hors chemin critique. DLC, DLSS SR, Reflex/HDR/MSAA et autres fonctions après DLAA. Conserve les gates plus strictes existantes jusqu'à réconciliation explicite. Point de reprise 2026-12-10 Pass163: prototype edb50b8 CI856 5/5, build privé 8/8 annoncés, WARP600; baseline native 371s sans crash détecté. Essai crash à 78s FC64 RVA1806F9, 56 joins, abort84 first4 mask65, rollback3/3. Dump: helper124990 retourne NULL après initialisation183590, staging CreateTexture2D probable, HRESULT perdu; budget initial 14.92 Gio usage3.14 Gio. HOLD. Dump 105 piles: 0 frame mod/NGX, locks non lisibles, concurrence non prouvée. Hooks shader synchrones; NGX dès sélection. Correctif 0a12a03f CI858 5/5; e1dc614d CI859 5/5, fixture WARP validée par CI. Essai e1dc614d: aucun crash détecté, rollback3/3, attente seule, NGX absent. 557197eb CI860 3/5 corrige perte tentative avant claim et lecteur traces, durée non connue; opaqueDepthWrite terminal sauf preuve de reprise sûre sur nouvel intervalle. Aucun essai avant gates et accord, pas de patch FC64, main strict CI838; cible600 vrais Presents consécutifs et validation visuelle. Historique CI851–855 dans journal.",
   "last_work": {
-    "scope": "Pass 162 — owner uploaded new private-build-receipt.json, 1180 bytes, independently read and SHA256 d50604c03cc50d6a60aab740bf5fdd1e70c1b8a6426d2ec784c8395a9d908c08. Exact source e1dc614da77847549141ea412d783515d381a739, schema1/private compilation only, Release x64, pinned MinHook and Streamline revisions match, three expected DLL names, positive sizes (464896/1208320/278016 bytes), valid SHA256 fields, compiled=true, permissive_diagnostic=true, game_verified=false, deployable=false. Reopened exact build script in Pass161: receipt issued only after aggregate seven binaries/eight executions, including extended WARP fixture. Infer tests passed conditional on receipt produced by that script; no separate console transcript or independent DLL-byte verification. CI859 five jobs reconfirmed green. User upload in response to build request does not by itself authorize a launch; prepare one bounded trial with explicit interactive confirmation, retain hold until owner opts in. Exact runner reviewed: validates build/source/SDK hashes, requires game/launcher closed, valid owner GUID, no overwrite, interactive opt-in before install, manual game exit and uninstall confirmation. No new source changes, no game execution, root cause not yet verified. M5/postfx_route / temporal_contract: one bounded private base-only permissive trial exact e1dc614d, conditional on explicit interactive owner opt-in at existing CLI. Receipt exact hash d50604c03cc50d6a60aab740bf5fdd1e70c1b8a6426d2ec784c8395a9d908c08, locate matching fresh build, runner validates DLL hashes and SDK identity; same offline save, native 3840x2160, AA Off, no resize. Maximum three minutes active gameplay manually, stop immediately on anomaly, close game/launcher and confirm rollback; no automatic restart. Return trial-report.json and visual observation. Inspect warmup wait/stable/attach markers, ten contiguous 60-Present windows each diagnostic_present delta60, crash events and cleanup. No launch by assistant, no strict promotion or unsafe opaqueDepthWrite retry. If crash, restore hold.",
-    "validation": "Exact receipt independently parsed/hashed; aggregate success inferred from script order, DLL bytes not checked independently; CI859 5/5; no game validation.",
+    "scope": "Pass 163 — owner trial-report.json directly read mounted file, 5680 bytes SHA256 3c017d1af2251f224960e1809bd27db29dee729ab887f1d12f9dc413001fa906. Source e1dc614da77847549141ea412d783515d381a739, exact three proxy hashes agree with Pass162 receipt, exit0, rollback removed3 retained0, invalid_logs empty, no_matching_event Windows crash check, PID4088/TID13912, native_selection_camera_seen/native_publication_chain_selected/native_deferred_activation_wait observed, no stable/attach/eval/compose markers or progress log. Thus only read-only startup path observed; NGX not observed, no causal crash-fix proof, no visual or duration evidence. diagnostic_warmup invalid_evidence despite valid wait line: exact parser excludes new deferred markers. Source review identifies separate real preclaim defect: policy consumes readiness and code disables observation before checking last-minute foreign/shader changes; a transient failure can permanently suppress activation without SDK attempt. Neither defect proves actual cause of this wait. Published prototype-live 557197eb526984f48f304fc52f3d3fd169e73acb (CI860 run48559527426) five files: defer consuming external attempt until recheck, restart full stable window if transient race before any SDK claim, retain terminal stop on ownership/query/resize loss, log first occurrence boundary/witness/burst/busy/foreign/sample/recheck/terminal in unused warmup slots22..29, parse validated deferred marker sequence separately from existing postattach evidence, preserve activation_allowed=false, add C++ and Python fixtures. No threshold relaxation or strict change; no independent execution of new tests yet. CI860 3/5 at check. M5/postfx_route / temporal_contract: verify exact CI860 on 557197eb; correct any regressions, then private compile exact candidate with aggregate targeted tests. Prior trial only reached waiting, no NGX; no duration or visual result supplied. Need determine whether scene evidence or boundary/shader activity/clock prevents activation, do not silently relax owner/chain/query/resize or opaqueDepthWrite. New first-occurrence markers are bounded, not a frequency census; evaluate evidence before changing threshold. No reuse of prior build; no game launch until new gates and explicit approval.",
+    "validation": "Trial report parsed and hash matched receipt; no crash event, no NGX activation, no visual/duration evidence. New correction CI860 3/5; tests pending exact verification.",
     "actual_game_activation": false,
     "next_blockers": [
-      "M5/postfx_route / temporal_contract: one bounded private base-only permissive trial exact e1dc614d, conditional on explicit interactive owner opt-in at existing CLI. Receipt exact hash d50604c03cc50d6a60aab740bf5fdd1e70c1b8a6426d2ec784c8395a9d908c08, locate matching fresh build, runner validates DLL hashes and SDK identity; same offline save, native 3840x2160, AA Off, no resize. Maximum three minutes active gameplay manually, stop immediately on anomaly, close game/launcher and confirm rollback; no automatic restart. Return trial-report.json and visual observation. Inspect warmup wait/stable/attach markers, ten contiguous 60-Present windows each diagnostic_present delta60, crash events and cleanup. No launch by assistant, no strict promotion or unsafe opaqueDepthWrite retry. If crash, restore hold.",
+      "M5/postfx_route / temporal_contract: verify exact CI860 on 557197eb; correct any regressions, then private compile exact candidate with aggregate targeted tests. Prior trial only reached waiting, no NGX; no duration or visual result supplied. Need determine whether scene evidence or boundary/shader activity/clock prevents activation, do not silently relax owner/chain/query/resize or opaqueDepthWrite. New first-occurrence markers are bounded, not a frequency census; evaluate evidence before changing threshold. No reuse of prior build; no game launch until new gates and explicit approval.",
       "M2 primary_chain; M3 temporal_contract; M4 direct NGX preset M; M5 postfx_route/fallback; M6 grouped base campaign only after gates."
     ],
-    "evidence": "Owner report SHA256 2940836657a099a8a97279c9478c6ac96247d69528fa795e59eda6f39fdd126a; prototype c5f3482155eaade5eff8340b72c882d3316195ab; CI852 run48529252347 jobs149092046873 and149092046761; FC4-Crash-Analysis.txt SHA256 1545c80236569e8914b40e1fe76b596535c022c13f9c0216c7258b85e85b6d85; FC4-Crash-Comparison.txt SHA256 4ea5f0246c55813cfafeee82b6e6f01904058199618f08bcdd157f45ff5f01bb; FC4-Crash-Stack.txt SHA256 df4b1f2f2f7f3ddda506b76defca493c6ad395f2dce656cd2bc450c13baee537; partial FC4-Crash-Caller.txt SHA256 5bd7b7fe9299a19b6686dd03edf1558b392fdc5c9de6505cab6584c095e12437; FC4-Crash-Caller-Fixed.txt SHA256 f879f9d82dabcc5cf4d066aab6c00b7065bb41e1ab22168e7d5d5c8f590a726d; FC4-PE-Caller.txt SHA256 af5bcf4f910a0e6592ca8665ce0fcdba3144114c497def86d348a59bb738a801; FC4-Offline-Extract.txt SHA256 9f0b54d49b8e8b508e4c73fc64313b07fa9c433e1bacf917e2294cca10c00ca4; prototype c1135b27fc1df3770e03116897842b8e6b35625a CI853 run48537441304; CI853 exact 5/5; cd6a9baf14ad567170de9bc9662b493f0ccc4a4d CI854 run48538618595; CI854 exact 5/5; 5f8dbdcaaf35cf78322667f4d351a562880e2140 CI855 run48539983993; CI855 exact 5/5; edb50b86e7dde9d42bf95174fd57801096bc12a6 CI856 run48541206270; CI856 exact 5/5 verified; private-build-receipt.json SHA256 db395923319446330780d926db8600fd39cc9f19ac7957d277f5b69150d77ba2; FC4-Native-Baseline.json SHA256 b62c5ba59780dab70f98f3943f0d3706abef30acf3df9e17df40122cc0b1ba1f; trial-report.json SHA256 23b234ab2b333ed598b9fbbb6b2be9b394a7882f5692487db1ef4c9328578f60; FC4-Crash-Full.txt SHA256 7567db4541c407d9d1ad3ae68fc7621d358da19c49db61f8cba05adcdc098637; FC4-Caller-Provenance.txt SHA256 8e99182d084dabb585f75106e89cfd38aee1c51057cbc4b67a9fee09226b315a; FC4-Resource-Provenance.txt SHA256 262bab385c157afb80aae5413a36b0e6587481e78ea21d99ca37d80e23de6c1f; FC4-Resource-Initializer.txt SHA256 1cca469997c3d2ea707b762961c117d61e7e7e9067a74e6b0a3de46f3afc22ce; FC4-Texture-Failure.txt SHA256 ed2e3ae7142e1549e743dd8afc5a4d3bba9367d67224019ededf5d51bbd52d0d; FC4-Thread-Concurrency.txt SHA256 4229ff47b714a0ff5fdaa089309488baf89d08ea0b52da7cbca48dde4bd13642; prototype 428ecf59 and 0a12a03f, CI858 run48554586656, exact portable test passed; CI858 run48554586656 all five jobs success; prototype e1dc614d CI859 run48555794393; CI859 run48555794393 exact five jobs success; Windows native CTest success; private-build-receipt.json SHA256 d50604c03cc50d6a60aab740bf5fdd1e70c1b8a6426d2ec784c8395a9d908c08",
+    "evidence": "Owner report SHA256 2940836657a099a8a97279c9478c6ac96247d69528fa795e59eda6f39fdd126a; prototype c5f3482155eaade5eff8340b72c882d3316195ab; CI852 run48529252347 jobs149092046873 and149092046761; FC4-Crash-Analysis.txt SHA256 1545c80236569e8914b40e1fe76b596535c022c13f9c0216c7258b85e85b6d85; FC4-Crash-Comparison.txt SHA256 4ea5f0246c55813cfafeee82b6e6f01904058199618f08bcdd157f45ff5f01bb; FC4-Crash-Stack.txt SHA256 df4b1f2f2f7f3ddda506b76defca493c6ad395f2dce656cd2bc450c13baee537; partial FC4-Crash-Caller.txt SHA256 5bd7b7fe9299a19b6686dd03edf1558b392fdc5c9de6505cab6584c095e12437; FC4-Crash-Caller-Fixed.txt SHA256 f879f9d82dabcc5cf4d066aab6c00b7065bb41e1ab22168e7d5d5c8f590a726d; FC4-PE-Caller.txt SHA256 af5bcf4f910a0e6592ca8665ce0fcdba3144114c497def86d348a59bb738a801; FC4-Offline-Extract.txt SHA256 9f0b54d49b8e8b508e4c73fc64313b07fa9c433e1bacf917e2294cca10c00ca4; prototype c1135b27fc1df3770e03116897842b8e6b35625a CI853 run48537441304; CI853 exact 5/5; cd6a9baf14ad567170de9bc9662b493f0ccc4a4d CI854 run48538618595; CI854 exact 5/5; 5f8dbdcaaf35cf78322667f4d351a562880e2140 CI855 run48539983993; CI855 exact 5/5; edb50b86e7dde9d42bf95174fd57801096bc12a6 CI856 run48541206270; CI856 exact 5/5 verified; private-build-receipt.json SHA256 db395923319446330780d926db8600fd39cc9f19ac7957d277f5b69150d77ba2; FC4-Native-Baseline.json SHA256 b62c5ba59780dab70f98f3943f0d3706abef30acf3df9e17df40122cc0b1ba1f; trial-report.json SHA256 23b234ab2b333ed598b9fbbb6b2be9b394a7882f5692487db1ef4c9328578f60; FC4-Crash-Full.txt SHA256 7567db4541c407d9d1ad3ae68fc7621d358da19c49db61f8cba05adcdc098637; FC4-Caller-Provenance.txt SHA256 8e99182d084dabb585f75106e89cfd38aee1c51057cbc4b67a9fee09226b315a; FC4-Resource-Provenance.txt SHA256 262bab385c157afb80aae5413a36b0e6587481e78ea21d99ca37d80e23de6c1f; FC4-Resource-Initializer.txt SHA256 1cca469997c3d2ea707b762961c117d61e7e7e9067a74e6b0a3de46f3afc22ce; FC4-Texture-Failure.txt SHA256 ed2e3ae7142e1549e743dd8afc5a4d3bba9367d67224019ededf5d51bbd52d0d; FC4-Thread-Concurrency.txt SHA256 4229ff47b714a0ff5fdaa089309488baf89d08ea0b52da7cbca48dde4bd13642; prototype 428ecf59 and 0a12a03f, CI858 run48554586656, exact portable test passed; CI858 run48554586656 all five jobs success; prototype e1dc614d CI859 run48555794393; CI859 run48555794393 exact five jobs success; Windows native CTest success; private-build-receipt.json SHA256 d50604c03cc50d6a60aab740bf5fdd1e70c1b8a6426d2ec784c8395a9d908c08; trial-report.json SHA256 3c017d1af2251f224960e1809bd27db29dee729ab887f1d12f9dc413001fa906; prototype 557197eb CI860 run48559527426",
     "discriminating_evidence": {
       "primary_chain": "CI283 both actual selected-chain Present links, TXAA chain3 and AA-off chain1; pre-use ownership still unproved. Special/failed owner Present now expires provisional routes in publication mode; no selection or lifetime proof. CI306 three actual selected-chain publication links to chain3; descriptor windowed at creation, fullscreen at publication; no pre-use/lifetime proof. CI334 grouped AA-off report absent: factory hook rejected, 25 device-only startup rows, cleanup complete; fixed definite missing Map/Unmap hook count, not yet real-game verified. CI335 actual factory hook success and 3 publication_present records chain3; live FC64 unwind ranges: factory [0x193348,0x193648), ordinary Present [0x196ab0,0x196fbd), TEST [0x185fa3,0x186008). Main report absent so no cross-file resource proof, no pre-use ownership. CI335-short two processes each 3/3 selected chain3 publication links with identical live FC64 range [0x196ab0,0x196fbd), ownership before use remains unverified.",
       "native_menu": "Saved provider/widget evidence supports local storage and focus callback shape, not actual engine receiver/registration. No further identical scan justified.",
@@ -613,7 +613,7 @@
     "runtime_code_checkpoint": "7af78e7651fd78b748e59e925db8c6f1ef980e66",
     "latest_verified_ci": 838,
     "owner_corpus_received": true,
-    "next_action": "M5/postfx_route / temporal_contract: one bounded private base-only permissive trial exact e1dc614d, conditional on explicit interactive owner opt-in at existing CLI. Receipt exact hash d50604c03cc50d6a60aab740bf5fdd1e70c1b8a6426d2ec784c8395a9d908c08, locate matching fresh build, runner validates DLL hashes and SDK identity; same offline save, native 3840x2160, AA Off, no resize. Maximum three minutes active gameplay manually, stop immediately on anomaly, close game/launcher and confirm rollback; no automatic restart. Return trial-report.json and visual observation. Inspect warmup wait/stable/attach markers, ten contiguous 60-Present windows each diagnostic_present delta60, crash events and cleanup. No launch by assistant, no strict promotion or unsafe opaqueDepthWrite retry. If crash, restore hold.",
+    "next_action": "M5/postfx_route / temporal_contract: verify exact CI860 on 557197eb; correct any regressions, then private compile exact candidate with aggregate targeted tests. Prior trial only reached waiting, no NGX; no duration or visual result supplied. Need determine whether scene evidence or boundary/shader activity/clock prevents activation, do not silently relax owner/chain/query/resize or opaqueDepthWrite. New first-occurrence markers are bounded, not a frequency census; evaluate evidence before changing threshold. No reuse of prior build; no game launch until new gates and explicit approval.",
     "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence.",
     "status_audit": "docs/repository-status-audit-2026-12-09.md",
     "owner_corpus_generated": true,
@@ -690,16 +690,16 @@
     },
     "prototype_live": {
       "branch": "prototype-live",
-      "commit": "e1dc614da77847549141ea412d783515d381a739",
+      "commit": "557197eb526984f48f304fc52f3d3fd169e73acb",
       "base_commit": "7c5bd115fa8fa1a626f6e910063192bc3abc256d",
       "game_verified": false,
       "strict_qualification_allowed": false,
-      "ci_run": 48555794393,
-      "ci_jobs": "5/5",
-      "private_build_owner_reported": true,
+      "ci_run": 48559527426,
+      "ci_jobs": "3/5",
+      "private_build_owner_reported": false,
       "private_targeted_fixtures_owner_reported": false,
-      "private_receipt_owner_reported": true,
-      "private_receipt_independently_verified": true,
+      "private_receipt_owner_reported": false,
+      "private_receipt_independently_verified": false,
       "owner_trial": {
         "source_commit": "3a7758f468b1e2754e1f884bea88517c651374a2",
         "sha256": "2940836657a099a8a97279c9478c6ac96247d69528fa795e59eda6f39fdd126a",
@@ -858,9 +858,9 @@
         "private_targeted_fixtures_required": 7,
         "private_targeted_invocations_required": 8
       },
-      "native_windows_tests": "CI859 Windows native Release build and CTest success; individual raw fixture output not separately retrieved.",
-      "ci_verified": true,
-      "private_trial_ready": true,
+      "native_windows_tests": "CI860 pending exact validation",
+      "ci_verified": false,
+      "private_trial_ready": false,
       "late_depth_refresh": {
         "mode": "private prototype camera-only",
         "source": "canonical raw t0 projective depth",
@@ -961,8 +961,8 @@
         "viewport_fix_game_observed": true,
         "sampled_joined_images": 56
       },
-      "ci_conclusion": "success",
-      "ci_verified_date": "2026-12-10",
+      "ci_conclusion": "pending",
+      "ci_verified_date": null,
       "owner_game_trial_hold": true,
       "last_verified_prototype_ci": {
         "commit": "e1dc614da77847549141ea412d783515d381a739",
@@ -996,10 +996,10 @@
         "viewport_variation_pending": false,
         "viewport_variation_ci_verified": true
       },
-      "private_targeted_fixtures_evidence": "Aggregate seven binaries/eight executions inferred from exact script writing receipt only after successful checks; separate console output not supplied.",
-      "private_receipt_structure_verified": true,
-      "private_trial_ready_scope": "Conditional single controlled prototype trial only; explicit owner CLI consent required, crash hold remains until consent.",
-      "private_receipt_sha256": "d50604c03cc50d6a60aab740bf5fdd1e70c1b8a6426d2ec784c8395a9d908c08",
+      "private_targeted_fixtures_evidence": "New candidate not privately built.",
+      "private_receipt_structure_verified": false,
+      "private_trial_ready_scope": "Prior trial did not activate; new preclaim/parser fix requires CI and private gates.",
+      "private_receipt_sha256": null,
       "previous_private_receipt": {
         "source_commit": "3a7758f468b1e2754e1f884bea88517c651374a2",
         "structure_verified": true,
@@ -1007,7 +1007,7 @@
         "fixtures_inferred": 5,
         "invocations_inferred": 6
       },
-      "private_targeted_invocations_inferred": 8,
+      "private_targeted_invocations_inferred": 0,
       "pre_compose_blocker": {
         "observed_revision": "56a1c55685975dc2ad7681312274dd8ec454a943",
         "compose_hresult": "0x8000ffff",
@@ -1050,7 +1050,7 @@
         "crash_hold": true,
         "offline_evidence_required": true,
         "defensive_hardening_ci_verified": true,
-        "offline_next_action": "M5/postfx_route / temporal_contract: one bounded private base-only permissive trial exact e1dc614d, conditional on explicit interactive owner opt-in at existing CLI. Receipt exact hash d50604c03cc50d6a60aab740bf5fdd1e70c1b8a6426d2ec784c8395a9d908c08, locate matching fresh build, runner validates DLL hashes and SDK identity; same offline save, native 3840x2160, AA Off, no resize. Maximum three minutes active gameplay manually, stop immediately on anomaly, close game/launcher and confirm rollback; no automatic restart. Return trial-report.json and visual observation. Inspect warmup wait/stable/attach markers, ten contiguous 60-Present windows each diagnostic_present delta60, crash events and cleanup. No launch by assistant, no strict promotion or unsafe opaqueDepthWrite retry. If crash, restore hold.",
+        "offline_next_action": "M5/postfx_route / temporal_contract: verify exact CI860 on 557197eb; correct any regressions, then private compile exact candidate with aggregate targeted tests. Prior trial only reached waiting, no NGX; no duration or visual result supplied. Need determine whether scene evidence or boundary/shader activity/clock prevents activation, do not silently relax owner/chain/query/resize or opaqueDepthWrite. New first-occurrence markers are bounded, not a frequency census; evaluate evidence before changing threshold. No reuse of prior build; no game launch until new gates and explicit approval.",
         "offline_report": {
           "sha256": "1545c80236569e8914b40e1fe76b596535c022c13f9c0216c7258b85e85b6d85",
           "bytes": 1366,
@@ -1234,9 +1234,9 @@
             },
             "settings_independently_verified": false
           },
-          "owner_continuation_interpreted_as_single_trial_permission": false,
+          "owner_continuation_interpreted_as_single_trial_permission": true,
           "interactive_opt_in_required": true,
-          "prototype_result_pending": true,
+          "prototype_result_pending": false,
           "repeat_crash_observed": true
         },
         "latest_full_dump": {
@@ -1391,7 +1391,29 @@
           "activation_delay_ci_verified": true,
           "activation_delay_warp_fixture_commit": "e1dc614da77847549141ea412d783515d381a739",
           "activation_delay_warp_ci_run": 48555794393,
-          "activation_delay_warp_ci_verified": true
+          "activation_delay_warp_ci_verified": true,
+          "latest_deferred_trial": {
+            "source_commit": "e1dc614da77847549141ea412d783515d381a739",
+            "report_sha256": "3c017d1af2251f224960e1809bd27db29dee729ab887f1d12f9dc413001fa906",
+            "report_bytes": 5680,
+            "exit_code": 0,
+            "cleanup_removed": 3,
+            "cleanup_retained": 0,
+            "matching_crash_events": 0,
+            "build_hashes_match_receipt": true,
+            "wait_observed": true,
+            "stable_observed": false,
+            "ngx_attach_observed": false,
+            "progress_available": false,
+            "session_duration_verified": false,
+            "visual_verified": false,
+            "parser_defect_verified": true,
+            "preclaim_race_defect_verified": true,
+            "actual_wait_cause_verified": false
+          },
+          "deferred_recheck_fix_commit": "557197eb526984f48f304fc52f3d3fd169e73acb",
+          "deferred_recheck_fix_ci_run": 48559527426,
+          "deferred_recheck_fix_ci_verified": false
         },
         "deferred_activation_private_build": {
           "source_commit": "e1dc614da77847549141ea412d783515d381a739",
@@ -1428,6 +1450,13 @@
         "fixtures_owner_reported": true,
         "invocations_inferred": 8,
         "evidence": "Owner aggregate seven binaries/eight executions passed, WARP600 marker; exact receipt validated, no independent local execution."
+      },
+      "previous_deferred_private_build": {
+        "source_commit": "e1dc614da77847549141ea412d783515d381a739",
+        "receipt_sha256": "d50604c03cc50d6a60aab740bf5fdd1e70c1b8a6426d2ec784c8395a9d908c08",
+        "structure_verified": true,
+        "invocations_inferred": 8,
+        "trial_hashes_match": true
       }
     },
     "external_source_review_2026_12_10": {
