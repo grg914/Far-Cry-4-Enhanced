@@ -13,6 +13,7 @@
 #include <thread>
 #include <atomic>
 #include <vector>
+#include <cstdio>
 #include <wrl/client.h>
 using Microsoft::WRL::ComPtr;
 static unsigned observations;
@@ -33,7 +34,7 @@ static HRESULT WINAPI beginNativeOnly(void*,UINT64,UINT,UINT,float* j) noexcept 
 static HRESULT WINAPI sealNativeOnly(void*,UINT64,ID3D11Resource*,UINT64 count,const float* j) noexcept {
     return count==1&&j[0]==0.f&&j[1]==0.f?S_OK:S_FALSE;
 }
-int main(){
+static int run(){
     unsigned count=0,mode=0;
     auto original=[&]() noexcept {++count;};
     FC4NativeGeometryCallbacks cb{&mode,exerciseGeometry};
@@ -1095,16 +1096,30 @@ int main(){
         // End-to-end WARP surrogate: actual GPU pipeline draw, readback and
         // 600 consecutive confirmed logical joins. This is not DXGI/NGX
         // runtime proof: the synthetic shaders and usage flag are explicit.
-        constexpr char bridgeVertex[]="float4 main(uint i:SV_VertexID):SV_Position{return float4((i&1)?1:-1,(i&2)?-1:1,0,1);}";
-        constexpr char bridgePixel[]="Texture2D<float4> src:register(t0);Texture3D<float4> lut:register(t1);SamplerState smp:register(s1);float4 main(float4 p:SV_Position):SV_Target{float4 c=src.Load(int3(int2(p.xy),0));return float4(lut.SampleLevel(smp,c.rgb,0).rgb,c.a);}";
+        constexpr char bridgeVertex[]="float4 main(uint i:SV_VertexID):SV_Position{return float4((i&1u)?1.0:-1.0,(i&2u)?-1.0:1.0,0.0,1.0);}";
+        constexpr char bridgePixel[]="Texture2D<float4> InputColor:register(t0);Texture3D<float4> ColorLut:register(t1);SamplerState LinearFilter:register(s1);float4 main(float4 p:SV_Position):SV_Target{float4 c=InputColor.Load(int3(int2(p.xy),0));return float4(ColorLut.SampleLevel(LinearFilter,c.rgb*(31.0/32.0)+(0.5/32.0),0.0).rgb,c.a);}";
         ComPtr<ID3DBlob> bridgeVCode,bridgePCode;
         ComPtr<ID3D11VertexShader> bridgeVS;ComPtr<ID3D11PixelShader> bridgePS;
-        ComPtr<ID3D11RenderTargetView> sourceView;
-        if(FAILED(D3DCompile(bridgeVertex,sizeof(bridgeVertex)-1,nullptr,nullptr,nullptr,"main","vs_5_0",0,0,bridgeVCode.GetAddressOf(),nullptr))||
-           FAILED(D3DCompile(bridgePixel,sizeof(bridgePixel)-1,nullptr,nullptr,nullptr,"main","ps_5_0",0,0,bridgePCode.GetAddressOf(),nullptr))||
+        auto compileBridge=[&](const char* shader,size_t length,const char* profile,ID3DBlob** code){
+            ComPtr<ID3DBlob> errors;
+            const HRESULT hr=D3DCompile(shader,length,nullptr,nullptr,nullptr,"main",profile,0,0,code,errors.GetAddressOf());
+            if(FAILED(hr))std::fprintf(stderr,"bridge compile %s hr=%08lx %s\n",profile,static_cast<unsigned long>(hr),
+                errors?static_cast<const char*>(errors->GetBufferPointer()):"");
+            return SUCCEEDED(hr);
+        };
+        if(!compileBridge(bridgeVertex,sizeof(bridgeVertex)-1,"vs_5_0",bridgeVCode.GetAddressOf())||
+           !compileBridge(bridgePixel,sizeof(bridgePixel)-1,"ps_5_0",bridgePCode.GetAddressOf())||
            FAILED(device->CreateVertexShader(bridgeVCode->GetBufferPointer(),bridgeVCode->GetBufferSize(),nullptr,bridgeVS.GetAddressOf()))||
-           FAILED(device->CreatePixelShader(bridgePCode->GetBufferPointer(),bridgePCode->GetBufferSize(),nullptr,bridgePS.GetAddressOf()))||
-           FAILED(device->CreateRenderTargetView(bridgeSource.Get(),nullptr,sourceView.GetAddressOf())))return 1708;
+           FAILED(device->CreatePixelShader(bridgePCode->GetBufferPointer(),bridgePCode->GetBufferSize(),nullptr,bridgePS.GetAddressOf())))return 1708;
+        // Explicit fixture state, independent of WARP defaults and previous
+        // tests. This still passes the identical live classification guards.
+        D3D11_RASTERIZER_DESC rs{};rs.FillMode=D3D11_FILL_SOLID;rs.CullMode=D3D11_CULL_NONE;rs.DepthClipEnable=TRUE;
+        D3D11_DEPTH_STENCIL_DESC ds{};ds.DepthEnable=FALSE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;ds.DepthFunc=D3D11_COMPARISON_ALWAYS;
+        ComPtr<ID3D11RasterizerState> bridgeRaster;ComPtr<ID3D11DepthStencilState> bridgeDepth;
+        if(FAILED(device->CreateRasterizerState(&rs,bridgeRaster.GetAddressOf()))||
+           FAILED(device->CreateDepthStencilState(&ds,bridgeDepth.GetAddressOf())))return 1717;
+        ctx->RSSetState(bridgeRaster.Get());ctx->OMSetDepthStencilState(bridgeDepth.Get(),0);
+        ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);ctx->IASetInputLayout(nullptr);
         auto dstReadDesc=fp16Desc;dstReadDesc.Usage=D3D11_USAGE_STAGING;dstReadDesc.BindFlags=0;dstReadDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         auto srcReadDesc=sourceDesc;srcReadDesc.Usage=D3D11_USAGE_STAGING;srcReadDesc.BindFlags=0;srcReadDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
         ComPtr<ID3D11Texture2D> dstRead,srcRead;
@@ -1113,19 +1128,27 @@ int main(){
         ctx->VSSetShader(bridgeVS.Get(),nullptr,0);ctx->PSSetShader(bridgePS.Get(),nullptr,0);
         fc4native::NativeGeometryWarmup consecutive;consecutive.presentPrototype(true,false,false);
         unsigned joinedFrames=0;
+        std::vector<unsigned char> sourceBytes(size_t(sourceDesc.Width)*sourceDesc.Height*4);
         for(unsigned frame=0;frame<600;++frame){
-            // Alternate alpha to prove the conversion consumed this frame's
-            // source, not a previous image. Clear destination to zero first.
-            const float alpha=frame&1u?1.f:0.f;
-            const float srcColor[]{.25f,.5f,1.f,alpha},zero[]{0,0,0,0};
+            // Upload exact BGRA bytes, not a floating-point Clear conversion.
+            // Alternate alpha to prove the source belongs to this frame.
+            const unsigned char alpha=frame&1u?255:0;
+            for(size_t i=0;i<sourceBytes.size();i+=4){
+                sourceBytes[i]=255;sourceBytes[i+1]=128;sourceBytes[i+2]=64;sourceBytes[i+3]=alpha;
+            }
+            const float zero[]{0,0,0,0};
             ID3D11ShaderResourceView* empty[2]{};
             ctx->PSSetShaderResources(0,2,empty);
-            ctx->ClearRenderTargetView(sourceView.Get(),srcColor);
+            ctx->UpdateSubresource(bridgeSource.Get(),0,nullptr,sourceBytes.data(),sourceDesc.Width*4,0);
             ctx->ClearRenderTargetView(fp16View.Get(),zero);
             ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
             ctx->PSSetShaderResources(0,2,bridgeInputs);
             consecutive.noteExperimentalSubmission(true);consecutive.notePrototypeComposeAttempt();
-            if(classifyDxgi()!=Bridge::joined)return 1710;
+            unsigned reason=0;
+            if(fc4native::prototypePresentDxgiBindings(ctx.Get(),bridgeSource.Get(),fp16.Get(),
+                sourceDesc.Width,sourceDesc.Height,4,0,DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_BACK_BUFFER,&reason)!=Bridge::joined){
+                std::fprintf(stderr,"bridge frame=%u classification reason=%u\n",frame,reason);return 1710;
+            }
             fc4native::PrototypePresentTailWitness witness;
             witness.observe(fc4native::PrototypePresentTailWitness::nativeDxgi,fc4native::PrototypePresentTailWitness::opDraw);
             ctx->Draw(4,0);
@@ -1137,6 +1160,10 @@ int main(){
             const auto* first=static_cast<const unsigned short*>(map.pData);
             const auto* last=reinterpret_cast<const unsigned short*>(static_cast<const unsigned char*>(map.pData)+(dstReadDesc.Height-1)*map.RowPitch)+(dstReadDesc.Width-1)*4;
             const bool pixelsOk=std::memcmp(first,expected,sizeof(expected))==0&&std::memcmp(last,expected,sizeof(expected))==0;
+            if(!pixelsOk)std::fprintf(stderr,"bridge frame=%u FP16 first=%04x,%04x,%04x,%04x last=%04x,%04x,%04x,%04x expected=%04x,%04x,%04x,%04x\n",
+                frame,unsigned(first[0]),unsigned(first[1]),unsigned(first[2]),unsigned(first[3]),
+                unsigned(last[0]),unsigned(last[1]),unsigned(last[2]),unsigned(last[3]),
+                unsigned(expected[0]),unsigned(expected[1]),unsigned(expected[2]),unsigned(expected[3]));
             ctx->Unmap(dstRead.Get(),0);if(!pixelsOk)return 1712;
             // Full source pixels are not rewritten by the downstream pass.
             if(frame==0||frame==599){
@@ -1144,6 +1171,7 @@ int main(){
                 if(FAILED(ctx->Map(srcRead.Get(),0,D3D11_MAP_READ,0,&map)))return 1713;
                 const auto* bytes=static_cast<const unsigned char*>(map.pData);
                 const bool sourceOk=bytes[0]==255&&bytes[1]==128&&bytes[2]==64&&bytes[3]==(frame&1u?255:0);
+                if(!sourceOk)std::fprintf(stderr,"bridge frame=%u source BGRA=%u,%u,%u,%u\n",frame,unsigned(bytes[0]),unsigned(bytes[1]),unsigned(bytes[2]),unsigned(bytes[3]));
                 ctx->Unmap(srcRead.Get(),0);if(!sourceOk)return 1714;
             }
             consecutive.presentPrototype(true,witness.safe(),true);
@@ -1728,4 +1756,9 @@ int main(){
         if(registry->composeVertex(ctx.Get(),128,72,proof.GetAddressOf())!=E_INVALIDARG||proof)return 18;
     }
     ctx->ClearState();if(!FC4Stop())return 6;return result;
+}
+int main(){
+    const int result=run();
+    if(result)std::fprintf(stderr,"native_warp_hooks failure code=%d\n",result);
+    return result;
 }
