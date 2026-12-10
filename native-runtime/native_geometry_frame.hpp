@@ -396,6 +396,14 @@ inline bool prototypePresentOffscreenTail(ID3D11DeviceContext* c,unsigned refusa
 // not an ordinary offscreen scene writer. Keep the previous offscreen
 // predicate only for descriptor regression tests; no live fallback to it.
 enum class PrototypeDxgiTail : unsigned { rejected, unjoined, joined };
+// The exact procedural quad consumes SV_VertexID only. One non-indexed
+// instance with zero offsets is equivalent to the direct four-vertex draw.
+// This is only a command-shape gate; the shader/resource/state guards remain.
+inline constexpr bool prototypeDxgiDrawShape(FC4DrawKind kind,UINT count,UINT start,
+    UINT instances,UINT firstInstance) noexcept {
+    return (kind==FC4DrawDirect||kind==FC4DrawInstanced)&&count==4&&start==0&&
+        instances==1&&firstInstance==0;
+}
 inline constexpr bool prototypeDxgiDestinationUsage(DXGI_USAGE usage) noexcept {
     return usage==(DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_BACK_BUFFER);
 }

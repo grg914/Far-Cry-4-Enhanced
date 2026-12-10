@@ -1260,8 +1260,11 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
             const auto vertex=blitVertices.lookup(vs.Get());const auto pixel=pixelDigest(ps.Get());
             using Bridge=fc4native::PrototypeDxgiTail;
             unsigned bridgeReason=18; // caller guard
-            const auto bridge=vs&&ps&&kind==FC4DrawDirect&&instances==1&&nativeQueries.clear()&&!nativeQueries.lossMask()&&
-                !contextConflict.load()&&!privateResizeGuard.suspended()?
+            const bool drawShape=fc4native::prototypeDxgiDrawShape(kind,count,start,instances,firstInstance);
+            const unsigned callerMask=(!vs?1u:0u)|(!ps?2u:0u)|(!drawShape?4u:0u)|
+                (!nativeQueries.clear()?8u:0u)|(nativeQueries.lossMask()?16u:0u)|
+                (contextConflict.load()?32u:0u)|(privateResizeGuard.suspended()?64u:0u);
+            const auto bridge=callerMask==0?
                 fc4native::prototypePresentDxgiTail(c,presentComposedSource,refused,geometryOutputWidth,geometryOutputHeight,count,start,
                     std::string_view(vertex.sha.data(),64),std::string_view(pixel.data(),64),&bridgeReason):Bridge::rejected;
             if(bridge==Bridge::joined){
@@ -1275,9 +1278,9 @@ void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,U
                 std::snprintf(label,sizeof(label),"diagnostic_present_draw_refused outputs=%u vs=%.64s ps=%.64s",
                     refused,vertex.sha.data(),pixel.data());
                 privatePostComposeTrace.event(L".ngx-postcompose.log",6,label,S_FALSE);
-                char bridgeLabel[128]{};
-                std::snprintf(bridgeLabel,sizeof(bridgeLabel),"diagnostic_present_dxgi_refused reason=%u count=%u start=%u kind=%u",
-                    bridgeReason,count,start,unsigned(kind));
+                char bridgeLabel[192]{};
+                std::snprintf(bridgeLabel,sizeof(bridgeLabel),"diagnostic_present_dxgi_refused reason=%u count=%u start=%u kind=%u instances=%u first_instance=%u caller_mask=%u",
+                    bridgeReason,count,start,unsigned(kind),instances,firstInstance,callerMask);
                 privatePostComposeTrace.event(L".ngx-postcompose.log",10,bridgeLabel,S_FALSE);
                 // Historical descriptor detail retained for comparison.
                 // First unsafe direct draw only; report the old predicate

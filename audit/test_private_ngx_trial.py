@@ -1642,9 +1642,10 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('tailKind=PresentTail::nativeDxgi;',observed)
         self.assertIn('tailKind=PresentTail::nativeDxgiUnjoined;',observed)
         self.assertNotIn('tailKind=PresentTail::nativeOffscreen;',observed)
-        self.assertIn('kind==FC4DrawDirect&&instances==1',observed)
-        self.assertIn('nativeQueries.clear()&&!nativeQueries.lossMask()',observed)
-        self.assertIn('!contextConflict.load()&&!privateResizeGuard.suspended()',observed)
+        self.assertIn('prototypeDxgiDrawShape(kind,count,start,instances,firstInstance)',observed)
+        self.assertIn('const auto bridge=callerMask==0?',observed)
+        for guard in ('!nativeQueries.clear()?8u:0u','nativeQueries.lossMask()?16u:0u','contextConflict.load()?32u:0u','privateResizeGuard.suspended()?64u:0u','instances=%u first_instance=%u caller_mask=%u'):
+            self.assertIn(guard,observed)
         frame=(Path(__file__).resolve().parents[1]/'native-runtime/native_geometry_frame.hpp').read_text(encoding='utf-8')
         offscreen=frame.split('inline bool prototypePresentOffscreenTail(',1)[1].split('inline bool nonCameraColorPass(',1)[0]
         for required in ('refusals!=1u','9b308968c6040bf3','11fbd79683230e08','if(depth||!targets[0])','if(targets[i])return fail(3)','DXGI_FORMAT_R16G16B16A16_FLOAT','DXGI_USAGE_BACK_BUFFER','vd.Texture2D.MipSlice','prototypePresentOffscreenAllocation(d,width,height)'):
@@ -1655,6 +1656,9 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('diagnostic_present_offscreen_refused reason=',observed)
         self.assertIn('tailDetails.usageResult',observed)
         self.assertIn('diagnostic_present_dxgi_refused reason=',observed)
+        shape=frame.split('inline constexpr bool prototypeDxgiDrawShape(',1)[1].split('inline constexpr bool prototypeDxgiDestinationUsage(',1)[0]
+        for guard in ('kind==FC4DrawDirect||kind==FC4DrawInstanced','count==4','start==0','instances==1','firstInstance==0'):
+            self.assertIn(guard,shape)
         bridge=frame.split('inline PrototypeDxgiTail prototypePresentDxgiBindings(',1)[1].split('inline bool nonCameraColorPass(',1)[0]
         for required in ('prototypeDxgiDestinationUsage(usage)','prototypePresentDrawRefusals(c)!=1u','targetId.Get()!=dstId.Get()','composedId.Get()==dstId.Get()','D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP','D3D11_SRV_DIMENSION_TEXTURE3D','prototypePresentBridgeBinding(c,composed,destination,0,width,height)','actualId.Get()==composedId.Get()','dxgi->GetUsage(&usage)!=S_OK'):
             self.assertIn(required,bridge)

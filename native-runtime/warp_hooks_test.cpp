@@ -1739,6 +1739,17 @@ static int runDxgiPixels(){
     ctx->VSSetShader(bridgeVS.Get(),nullptr,0);ctx->PSSetShader(bridgePS.Get(),nullptr,0);
     fc4native::NativeGeometryWarmup consecutive;consecutive.presentPrototype(true,false,false);
     unsigned joinedFrames=0;
+    using fc4native::prototypeDxgiDrawShape;
+    if(!prototypeDxgiDrawShape(FC4DrawDirect,4,0,1,0)||
+       !prototypeDxgiDrawShape(FC4DrawInstanced,4,0,1,0)||
+       prototypeDxgiDrawShape(FC4DrawInstanced,4,0,0,0)||
+       prototypeDxgiDrawShape(FC4DrawInstanced,4,0,2,0)||
+       prototypeDxgiDrawShape(FC4DrawInstanced,4,0,1,1)||
+       prototypeDxgiDrawShape(FC4DrawInstanced,4,1,1,0)||
+       prototypeDxgiDrawShape(FC4DrawInstanced,3,0,1,0)||
+       prototypeDxgiDrawShape(FC4DrawIndexed,4,0,1,0)||
+       prototypeDxgiDrawShape(FC4DrawIndexedInstanced,4,0,1,0)||
+       prototypeDxgiDrawShape(FC4DrawUnknown,4,0,1,0))return 1720;
     std::vector<unsigned char> sourceBytes(size_t(sourceDesc.Width)*sourceDesc.Height*4);
     for(unsigned frame=0;frame<600;++frame){
         // Upload exact BGRA bytes, not a floating-point Clear conversion.
@@ -1762,7 +1773,12 @@ static int runDxgiPixels(){
         }
         fc4native::PrototypePresentTailWitness witness;
         witness.observe(fc4native::PrototypePresentTailWitness::nativeDxgi,fc4native::PrototypePresentTailWitness::opDraw);
-        ctx->Draw(4,0);
+        // 300 direct and 300 single-instance draws; both modes see both
+        // source alpha values, with the same per-frame pixel assertions.
+        const auto kind=(frame&2u)?FC4DrawInstanced:FC4DrawDirect;
+        if(!prototypeDxgiDrawShape(kind,4,0,1,0))return 1721;
+        if(kind==FC4DrawInstanced)ctx->DrawInstanced(4,1,0,0);
+        else ctx->Draw(4,0);
         ctx->OMSetRenderTargets(0,nullptr,nullptr);
         ctx->CopyResource(dstRead.Get(),fp16.Get());
         D3D11_MAPPED_SUBRESOURCE map{};
