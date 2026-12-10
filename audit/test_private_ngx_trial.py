@@ -1269,7 +1269,7 @@ class PrivateTrialTest(unittest.TestCase):
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         begin = hooks.split('void STDMETHODCALLTYPE hookBegin(',1)[1].split('void STDMETHODCALLTYPE hookEnd(',1)[0]
         end = hooks.split('void STDMETHODCALLTYPE hookEnd(',1)[1].split('void STDMETHODCALLTYPE hookExecute(',1)[0]
-        self.assertLess(begin.index('nativeQueries.begin(a)'),begin.index('origBegin(c,a)'))
+        self.assertLess(begin.index('nativeQueries.begin(a,captureThread()?commandOrdinal:0)'),begin.index('origBegin(c,a)'))
         self.assertLess(end.index('origEnd(c,a)'),end.index('nativeQueries.end(a)'))
         self.assertIn('c==context.Get()&&!overlayInternal',begin)
         self.assertIn('c==context.Get()&&!overlayInternal',end)
@@ -1508,7 +1508,12 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('diagnostic_prototype_endpoint_arm mask=%u mutation=%u query_epoch=%u',present)
         self.assertIn('const bool retainDiagnosticHistory=joined&&exactDiagnosticPublication;',present)
         self.assertIn('if(fc4native::privatePrototypeLiveBuilt())',present)
-        self.assertIn('geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed);',present)
+        self.assertIn('geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed,recoverable);',present)
+        self.assertIn('!nativeQueries.lossMask()&&prototypeNativeRouteReady&&',present)
+        self.assertIn('firstRefusalBeforePresent==First::sealedDepthWrite',present)
+        self.assertLess(present.index('const auto firstRefusalBeforePresent='),present.index('geometryFrame.reset(privateCoverageOnly,privatePermissiveDiagnostic)'))
+        self.assertIn('geometryWarmup.prototypeAborts())?1:0',present)
+        self.assertIn('TS::prototype_retry,geometryWarmup.prototypeRetries()',present)
         self.assertIn('const bool retainDiagnosticHistory=joined&&exactDiagnosticPublication;',present)
         self.assertIn('diagnosticSealBeforePresent&&mask',present)
         self.assertIn('if((independent&&!preserveIndependent)||(alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();',present)

@@ -13,6 +13,7 @@ namespace fc4native {
 class NativeActiveQueries {
     using Identity=Microsoft::WRL::ComPtr<IUnknown>;
     std::array<Identity,64> active_{};
+    std::array<std::uint64_t,64> activeOrdinal_{};
     std::mutex mutex_;
     std::atomic<bool> blocked_{false};
     bool unknown_{};
@@ -49,7 +50,24 @@ public:
         return epoch!=exhausted&&clear()&&beginEpoch()==epoch;
     }
     // Observe BEFORE original Begin. End is observed AFTER forwarding.
-    void begin(ID3D11Asynchronous* a) noexcept {
+    struct ActiveDetail {unsigned typeMask{},count{};std::uint64_t maxAge{};};
+    // Owner diagnostic only. GetDesc reads metadata, never GetData/flush.
+    ActiveDetail describeActive(std::uint64_t ordinal) noexcept {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ActiveDetail out{};
+        for(unsigned i=0;i<active_.size();++i)if(active_[i]){
+            ++out.count;Microsoft::WRL::ComPtr<ID3D11Query> q;
+            if(SUCCEEDED(active_[i].As(&q))&&q){
+                D3D11_QUERY_DESC d{};q->GetDesc(&d);
+                const auto type=static_cast<unsigned>(d.Query);
+                out.typeMask|=type<31?1u<<type:0x80000000u;
+            }else out.typeMask|=0x80000000u;
+            if(activeOrdinal_[i]&&ordinal>=activeOrdinal_[i]&&ordinal-activeOrdinal_[i]>out.maxAge)
+                out.maxAge=ordinal-activeOrdinal_[i];
+        }
+        return out;
+    }
+    void begin(ID3D11Asynchronous* a,std::uint64_t ordinal=0) noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
         blocked_.store(true);
         const auto epoch=beginEpoch_.load();
@@ -57,14 +75,14 @@ public:
         Identity id;
         if(!a||FAILED(a->QueryInterface(IID_PPV_ARGS(id.GetAddressOf())))||!id){lose(invalidBegin);return;}
         for(const auto& q:active_)if(q.Get()==id.Get()){lose(duplicateBegin);return;}
-        for(auto& q:active_)if(!q){q=std::move(id);return;}
+        for(unsigned i=0;i<active_.size();++i)if(!active_[i]){active_[i]=std::move(id);activeOrdinal_[i]=ordinal;return;}
         lose(capacityExceeded);
     }
     void end(ID3D11Asynchronous* a) noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
         Identity id;
         if(a&&SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(id.GetAddressOf())))&&id){
-            for(auto& q:active_)if(q.Get()==id.Get()){q.Reset();refresh();return;}
+            for(unsigned i=0;i<active_.size();++i)if(active_[i].Get()==id.Get()){active_[i].Reset();activeOrdinal_[i]=0;refresh();return;}
             if(endOnly(a))return;
         }
         lose(unknownEnd);
@@ -79,7 +97,7 @@ public:
     // hook teardown; retained identities cannot be reused while tracked.
     void reset() noexcept {
         std::lock_guard<std::mutex> lock(mutex_);
-        for(auto& q:active_)q.Reset();
+        for(auto& q:active_)q.Reset();activeOrdinal_.fill(0);
         unknown_=false;lossMask_.store(0);beginEpoch_.store(0);refresh();
     }
 };

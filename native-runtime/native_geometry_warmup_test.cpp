@@ -204,5 +204,41 @@ int main(){
     completed.noteExperimentalSubmission(true);
     completed.presentPrototype(true,true,true);
     if(!completed.armed()||completed.experimentalFailed())return 66;
+    // Exact retry backoff: failures are isolated at the boundary, only
+    // eligible native frames count, no same-frame retry, hard cap.
+    NativeGeometryWarmup retry;
+    retry.presentPrototype(true,false,false);
+    for(unsigned n=0;n<retry.prototypeMaxRetries;++n){
+        retry.noteExperimentalSubmission(true);
+        retry.presentPrototype(true,false,false,true);
+        const unsigned wait=8u<<n;
+        if(retry.armed()||retry.experimentalFailed()||retry.prototypeCooldown()!=wait||
+           retry.prototypeRetries()!=n+1||retry.prototypeAborts()!=n+1)return 67;
+        for(unsigned k=0;k<wait;++k){
+            retry.presentPrototype(false,false,false,true);
+            if(retry.prototypeCooldown()!=wait-k||retry.armed())return 68;
+            retry.presentPrototype(true,false,false,true);
+            if(retry.armed()!=(k+1==wait))return 69;
+        }
+    }
+    retry.noteExperimentalSubmission(true);retry.presentPrototype(true,false,false,true);
+    if(!retry.experimentalFailed()||retry.armed()||retry.prototypeAborts()!=7||retry.prototypeRetries()!=6)return 70;
+    for(unsigned k=0;k<512;++k)retry.presentPrototype(true,false,false,true);
+    if(retry.armed())return 71;
+    retry.reset();retry.presentPrototype(true,false,false);
+    retry.noteExperimentalSubmission(true);retry.notePrototypeComposeAttempt();
+    retry.presentPrototype(true,false,false,true);
+    if(!retry.experimentalFailed()||retry.prototypeRetries())return 72;
+    retry.reset();retry.presentPrototype(true,false,false);
+    retry.noteExperimentalSubmission(true);retry.presentPrototype(false,false,false,true);
+    if(!retry.experimentalFailed()||retry.prototypeRetries())return 73;
+    retry.reset();retry.presentPrototype(true,false,false);
+    retry.noteExperimentalSubmission(true);retry.presentPrototype(true,false,false,true);
+    for(unsigned k=0;k<8;++k)retry.presentPrototype(true,false,false,true);
+    for(unsigned k=0;k<retry.prototypeRecoverySuccesses;++k){
+        retry.noteExperimentalSubmission(true);retry.notePrototypeComposeAttempt();retry.presentPrototype(true,true,true,true);
+    }
+    retry.noteExperimentalSubmission(true);retry.presentPrototype(true,false,false,true);
+    if(retry.prototypeCooldown()!=8||retry.prototypeRetries()!=2||retry.prototypeAborts()!=2)return 74;
     std::puts("native_geometry_warmup: all fixtures passed");
 }

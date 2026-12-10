@@ -25,6 +25,8 @@ Owner requirement, 2026-12-05: prevent repeatable software regressions before ga
  
 | Owner trial 876269c (Pass101) | Stage3 cancelled at diagnostic_pending_lost_query, geometry ready, no fault/refusal; sampled query_loss=0. Native-only outstanding query can cancel isolated inputs before actual compose. | Prototype only: bounded retention while a known query is active on unrelated direct draws, never intervene under it; hard loss, exact route pass, raster/identity/boundary and pre/post-operation witness unchanged. WARP actual Begin/End and stage3 fixtures plus source guard checks. No claim query type or exact active lifetime from prior report. |
  
+| Owner trial 42b2ba4 (Pass102) | Query wait marker interval5 ordinal790028, then sealed depth/stencil refusal first=5 ordinal790075; permanent shifted fail-stop freezes all attempts after present5. | Owner-directed prototype-only bounded new-interval retry after classified pre-compose refusal and healthy selected boundary; 8–256 eligible native Presents, six retries, eight exact successes reset consecutive budget. Unknown/SDK/compose/fault/identity and query loss remain terminal. Sticky abort evidence preserved; retry counters and bounded logs; query metadata and depth/stencil write classification only, no bypass. Portable transition fixture tests exact delay, cap, reset, compose-attempt and unsafe-boundary terminal behavior. |
+ 
 ## Review before each change
 
 1. Read current AGENTS.md, ETAT_AVANCEMENT.txt, docs/project-state.json and affected source, including call sites and ownership transfer. Review exact pinned API headers and upstream documentation, not memory alone.

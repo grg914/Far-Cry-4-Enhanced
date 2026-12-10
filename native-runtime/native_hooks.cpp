@@ -417,7 +417,7 @@ using TS=fc4native::TrialStep;
 void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
 bool privateTrialComposed{},privateTrialEvaluated{}; // selected render owner only
 bool privateCoverageOnly{},privateJitterOnly{},privatePermissiveDiagnostic{}; // immutable for the selected combined route
-fc4native::StartupTrace privateDiagnosticTrace,privateDiagnosticWarmupTrace;
+fc4native::StartupTrace privateDiagnosticTrace,privateDiagnosticWarmupTrace,privatePrototypeRetryTrace;
 bool privateRasterSurvey() noexcept {return privateCoverageOnly||privatePermissiveDiagnostic;}
 // Private qualification only; QPC around one callback in 128 per phase.
 // Submission measurements include the synchronous original Draw when issued.
@@ -865,6 +865,16 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     FC4NativeSceneWriter writer{};
     writer.interval=geometryInterval;writer.ordinal=commandOrdinal;writer.vertices=count;writer.instances=instances;writer.depthBound=depth?TRUE:FALSE;
     if(geometryFrame.observeSealedDepthWrite(c,depth.Get())){
+        if(privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&liveDlaaRoute.liveStage()==3){
+            ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
+            c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+            const auto vertex=blitVertices.lookup(vs.Get());const auto pixel=pixelDigest(ps.Get());
+            char label[224]{};
+            std::snprintf(label,sizeof(label),"diagnostic_sealed_write mask=%u ordinal=%llu vs=%.64s ps=%.64s",
+                fc4native::rasterDepthStencilWriteMask(c,depth.Get()),static_cast<unsigned long long>(commandOrdinal),
+                vertex.sha.data(),pixel.data());
+            privateTrialTrace.event(L".ngx-trial.log",10,label,S_FALSE);
+        }
         ComPtr<ID3D11Resource> resource;depth->GetResource(resource.GetAddressOf());
         liveDlaaRoute.opaqueLiveWrite(resource.Get());
     }
@@ -1537,7 +1547,7 @@ void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resourc
 void STDMETHODCALLTYPE hookBegin(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
     checkNativeWriteOwner(c,false);
     if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){
-        nativeQueries.begin(a);
+        nativeQueries.begin(a,captureThread()?commandOrdinal:0);
         noteObservedQueryLoss();
     }
     origBegin(c,a);
@@ -1698,11 +1708,17 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
         liveDlaaRoute.validatePendingGeometry(valid);
     }
     if(queryWait&&liveDlaaRoute.liveStage()==3){
-        char label[160]{};
-        std::snprintf(label,sizeof(label),"diagnostic_pending_query_wait interval=%llu ordinal=%llu epoch=%llu",
-            static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal),
-            static_cast<unsigned long long>(nativeQueries.beginEpoch()));
-        privateTrialTrace.event(L".ngx-trial.log",12,label);
+        static thread_local bool queryWaitLogged=false;
+        if(!queryWaitLogged){
+            queryWaitLogged=true;
+            const auto detail=nativeQueries.describeActive(commandOrdinal);
+            char label[192]{};
+            std::snprintf(label,sizeof(label),"diagnostic_pending_query_wait interval=%llu ordinal=%llu epoch=%llu types=%u count=%u age_commands=%llu",
+                static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal),
+                static_cast<unsigned long long>(nativeQueries.beginEpoch()),detail.typeMask,detail.count,
+                static_cast<unsigned long long>(detail.maxAge));
+            privateTrialTrace.event(L".ngx-trial.log",12,label);
+        }
     }
     // Corroborate the preselected chain using the native compose/blit pair,
     // including the initial native-only interval. Only bounded Draw(4,0)
@@ -1801,7 +1817,10 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     const auto priorStage=liveDlaaRoute.liveStage();
     const bool composeAttempt=trialCompose&&priorStage==3;
     if(trialCompose&&!composeAttempt)trialHit(TS::compose_route_blocked);
-    if(composeAttempt){trialHit(TS::compose_attempt);privateTrialTrace.event(L".ngx-trial.log",9,"native_compose_attempted");}
+    if(composeAttempt){
+        if(privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt())geometryWarmup.notePrototypeComposeAttempt();
+        trialHit(TS::compose_attempt);privateTrialTrace.event(L".ngx-trial.log",9,"native_compose_attempted");
+    }
     overlayInternal=true;
     HRESULT composeStatus=E_UNEXPECTED;
     const bool privateSr=combinedGeometry&&combinedCallbacks.privateSrComposition;
@@ -2788,6 +2807,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const bool diagnosticSealBeforePresent=!independent&&!alternate&&captureThread()&&privatePermissiveDiagnostic&&
         combinedGeometry&&publicationActivationSink&&geometryFrame.diagnosticSealObserved();
     const bool rejectedBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&publicationActivationSink&&(geometryFrame.rejected()||geometryFrame.coverageMiss());
+    const auto firstRefusalBeforePresent=captureThread()&&combinedGeometry&&publicationActivationSink?
+        geometryFrame.firstRefusal():fc4native::GeometryFirstRefusal::none;
     const bool selectedDepthBeforePresent=!independent&&!alternate&&captureThread()&&combinedGeometry&&
         publicationActivationSink&&mainDepthSelection.currentMatchesSelection();
     const bool coveragePairBeforePresent=!independent&&!alternate&&captureThread()&&privateCoverageOnly&&
@@ -2913,10 +2934,38 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 if(privateJitterGate.completed())privateTrialTrace.event(L".ngx-trial.log",31,"native_jitter_only_completed");
             }
             else if(privatePermissiveDiagnostic){
-                // Same hard-failure latch as strict shifted raster, but
-                // independent structural seal; never count full coverage.
+                // Prototype recovery is limited to classified, native
+                // pre-compose raster refusals; never retain failed history.
                 if(fc4native::privatePrototypeLiveBuilt()){
-                    geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed);
+                    using First=fc4native::GeometryFirstRefusal;
+                    const bool recoverable=eligible&&ordinary&&hr==S_OK&&stableSelected&&
+                        geometryReady&&!geometryFault&&queryClearBeforePresent&&queryClearAtReturn&&
+                        !nativeQueries.lossMask()&&prototypeNativeRouteReady&&
+                        (firstRefusalBeforePresent==First::sealedDepthWrite||
+                         firstRefusalBeforePresent==First::rasterBoundary||
+                         firstRefusalBeforePresent==First::closedRaster);
+                    const auto aborts=geometryWarmup.prototypeAborts(),retries=geometryWarmup.prototypeRetries();
+                    const auto cooldown=geometryWarmup.prototypeCooldown();
+                    geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed,recoverable);
+                    if(geometryWarmup.prototypeAborts()!=aborts){
+                        // expireInputs already cancelled pending capture;
+                        // do not create a second logical frame boundary.
+                        expireUploads();
+                        privateDiagnosticTrace.event(L".ngx-permissive.log",5,"diagnostic_shifted_interval_aborted",S_FALSE);
+                        const auto total=geometryWarmup.prototypeAborts();
+                        char label[192]{};
+                        std::snprintf(label,sizeof(label),"diagnostic_prototype_abort interval=%llu count=%u first=%u mask=%u retries=%u cooldown=%u terminal=%u",
+                            static_cast<unsigned long long>(geometryInterval-1),total,unsigned(firstRefusalBeforePresent),
+                            diagnosticMask,geometryWarmup.prototypeRetries(),geometryWarmup.prototypeCooldown(),
+                            unsigned(geometryWarmup.experimentalFailed()));
+                        if(total<=16)privatePrototypeRetryTrace.event(L".ngx-retry.log",total-1,label,S_FALSE);
+                    }
+                    if(cooldown&&geometryWarmup.armed()&&retries&&retries<=16){
+                        char label[112]{};
+                        std::snprintf(label,sizeof(label),"diagnostic_prototype_rearmed interval=%llu retry=%u",
+                            static_cast<unsigned long long>(geometryInterval),retries);
+                        privatePrototypeRetryTrace.event(L".ngx-retry.log",15+retries,label);
+                    }
                     if(!prior&&geometryWarmup.armed()){
                         privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",20,"diagnostic_prototype_fast_arm");
                         if(diagnosticMask&64u){
@@ -3079,7 +3128,8 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             // invalidated the proof before geometry attachment.
             trialProgress.sampleAbsolute(TS::query_loss,nativeQueries.lossMask());
             if(!nativeQueries.clear())trialProgress.hit(TS::query_blocked_samples);
-            trialProgress.sampleAbsolute(TS::raster_abort,geometryWarmup.experimentalFailed()?1:0);
+            trialProgress.sampleAbsolute(TS::raster_abort,(geometryWarmup.experimentalFailed()||geometryWarmup.prototypeAborts())?1:0);
+            trialProgress.sampleAbsolute(TS::prototype_retry,geometryWarmup.prototypeRetries());
             if(privateJitterOnly){
                 trialProgress.sampleAbsolute(TS::jitter_only_native_frames,privateJitterGate.nativeFrames());
                 trialProgress.sampleAbsolute(TS::jitter_only_shifted_frames,privateJitterGate.shiftedFrames());

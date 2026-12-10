@@ -258,18 +258,23 @@ inline bool boundRasterTestsRejectAll(ID3D11DeviceContext* c,ID3D11DepthStencilV
 }
 // Depth/stencil side effects are independent of PS color output. Only
 // reachable operations on writable, actually present components count.
-inline bool rasterDepthStencilMayWrite(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) noexcept {
-    if(!c||!view)return false;
+// 1 depth, 2 stencil, 4 unknown format. Preserve the conservative
+// boolean gate; expose only the classification for diagnosis.
+inline unsigned rasterDepthStencilWriteMask(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) noexcept {
+    if(!c||!view)return 0;
     D3D11_DEPTH_STENCIL_VIEW_DESC dv{};view->GetDesc(&dv);
     const bool stencil=dv.Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT||dv.Format==DXGI_FORMAT_D24_UNORM_S8_UINT;
-    if(!stencil&&dv.Format!=DXGI_FORMAT_D32_FLOAT&&dv.Format!=DXGI_FORMAT_D16_UNORM)return true;
+    if(!stencil&&dv.Format!=DXGI_FORMAT_D32_FLOAT&&dv.Format!=DXGI_FORMAT_D16_UNORM)return 4;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> state;c->OMGetDepthStencilState(state.GetAddressOf(),nullptr);
     D3D11_DEPTH_STENCIL_DESC ds{};
     ds.DepthEnable=TRUE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;ds.DepthFunc=D3D11_COMPARISON_LESS;
     if(state)state->GetDesc(&ds);
     const bool depthWrite=ds.DepthEnable&&ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO&&
         !(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH)&&!rasterTestsRejectAll(ds,stencil);
-    return depthWrite||(stencil&&stencilMayWrite(ds,dv.Flags));
+    return (depthWrite?1u:0u)|((stencil&&stencilMayWrite(ds,dv.Flags))?2u:0u);
+}
+inline bool rasterDepthStencilMayWrite(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) noexcept {
+    return rasterDepthStencilWriteMask(c,view)!=0;
 }
 inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,
     std::string_view sha) noexcept {

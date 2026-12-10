@@ -67,6 +67,8 @@ public:
 class NativeGeometryWarmup {
     unsigned streak_{};
     bool armed_{},experimentalIssued_{},experimentalFailed_{};
+    bool prototypeComposeAttempted_{};
+    unsigned prototypeCooldown_{},prototypeConsecutive_{},prototypeSuccessStreak_{},prototypeRetries_{},prototypeAborts_{};
     void disarm() noexcept {streak_=0;armed_=false;}
     void advance(bool covered,bool nativeProof,bool composed) noexcept {
         if(experimentalFailed_||!covered||(armed_?!composed:!nativeProof)){disarm();return;}
@@ -79,7 +81,13 @@ public:
     static constexpr unsigned required=8;
     bool armed()const noexcept{return armed_;}
     unsigned streak()const noexcept{return streak_;}
-    void reset()noexcept{disarm();experimentalIssued_=experimentalFailed_=false;}
+    void reset()noexcept{disarm();experimentalIssued_=experimentalFailed_=prototypeComposeAttempted_=false;
+        prototypeCooldown_=prototypeConsecutive_=prototypeSuccessStreak_=prototypeRetries_=prototypeAborts_=0;}
+    static constexpr unsigned prototypeMaxRetries=6,prototypeRecoverySuccesses=8;
+    unsigned prototypeCooldown()const noexcept{return prototypeCooldown_;}
+    unsigned prototypeRetries()const noexcept{return prototypeRetries_;}
+    unsigned prototypeAborts()const noexcept{return prototypeAborts_;}
+    void notePrototypeComposeAttempt()noexcept{prototypeComposeAttempted_=true;}
     bool experimentalFailed()const noexcept{return experimentalFailed_;}
     // Track actual invocation of the synchronous original draw, not only
     // successful admission/counters. An inconsistent issued draw can
@@ -96,14 +104,38 @@ public:
     // Prototype only: replace the eight native raster preflight joins
     // with one native route/depth Present boundary. The preceding native
     // frame need not prove its across-Present witness; no history or raster
-    // coverage is inferred. Every shifted interval still needs its own complete
-    // diagnostic seal, compose and exact Present or it fails closed.
-    void presentPrototype(bool nativeRouteReady,bool exactPublication,bool composed) noexcept {
-        if(experimentalIssued_&&(!exactPublication||!composed))experimentalFailed_=true;
-        experimentalIssued_=false;
+    // coverage is inferred. Every shifted interval still fails closed.
+    // Only a classified pre-compose failure on a safe selected boundary
+    // may schedule a NEW interval after a bounded native cooldown. Never
+    // retry a possibly issued compose or an unknown/failed boundary.
+    void presentPrototype(bool nativeRouteReady,bool exactPublication,bool composed,bool recoverable=false) noexcept {
+        const bool issued=experimentalIssued_,attempted=prototypeComposeAttempted_;
+        experimentalIssued_=prototypeComposeAttempted_=false;
         streak_=0;
         if(experimentalFailed_){disarm();return;}
-        if(armed_){if(!exactPublication||!composed)disarm();return;}
+        if(issued&&(!exactPublication||!composed)){
+            if(prototypeAborts_!=~0u)++prototypeAborts_;
+            prototypeSuccessStreak_=0;disarm();
+            if(recoverable&&nativeRouteReady&&!attempted&&!composed&&prototypeConsecutive_<prototypeMaxRetries){
+                prototypeCooldown_=8u<<prototypeConsecutive_;
+                ++prototypeConsecutive_;
+                if(prototypeRetries_!=~0u)++prototypeRetries_;
+            }else{experimentalFailed_=true;prototypeCooldown_=0;}
+            return;
+        }
+        if(prototypeCooldown_){
+            // Only successful qualifying native selected boundaries count.
+            if(!nativeRouteReady||composed)return;
+            if(--prototypeCooldown_==0)armed_=true;
+            return;
+        }
+        if(armed_){
+            if(!exactPublication||!composed){prototypeSuccessStreak_=0;disarm();}
+            else if(++prototypeSuccessStreak_>=prototypeRecoverySuccesses){
+                prototypeConsecutive_=0;prototypeSuccessStreak_=0;
+            }
+            return;
+        }
         if(nativeRouteReady&&!composed)armed_=true;
     }
     void present(bool coveredPublication,bool composed)noexcept{
