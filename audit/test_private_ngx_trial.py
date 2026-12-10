@@ -1795,10 +1795,13 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('include("${CMAKE_CURRENT_SOURCE_DIR}/prototype_checks.cmake")',private)
         self.assertIn("add_custom_target(FC4PrivatePrototypeChecks",checks)
         self.assertIn("DEPENDS",checks)
-        for target in ("native_geometry_warmup_test","warp_hooks_test","warp_frame_surface_probe_test","dunia_constants_test","d3d11_motion_decode_test"):
+        for target in ("native_geometry_warmup_test","warp_hooks_test","warp_frame_surface_probe_test","dunia_constants_test","d3d11_motion_decode_test","warp_constant_capture_test","d3d11_frame_test"):
             self.assertIn('COMMAND "$<TARGET_FILE:'+target+'>"',checks)
             self.assertIn(target,checks.split("DEPENDS",1)[1])
             self.assertNotIn("'"+target+"'",fixture)
+        self.assertEqual(checks.count('COMMAND "$<TARGET_FILE:'),8)
+        self.assertIn('COMMAND "$<TARGET_FILE:warp_hooks_test>" dxgi-pixels',checks)
+        self.assertIn("seven targeted native/temporal/WARP fixtures passed (eight executions)",fixture)
         workflow=(root/'.github/workflows/native.yml').read_text(encoding='utf-8')
         self.assertIn("branches: [main, prototype-live]",workflow)
         self.assertIn("Parse private prototype build script",workflow)
