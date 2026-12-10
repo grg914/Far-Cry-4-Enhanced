@@ -211,6 +211,9 @@ public:
     }
     bool liveEnabled()const noexcept{return live_.capture!=nullptr;}
     UINT liveStage()const noexcept{return liveEnabled()?step_:0;} // owner-only trial milestone
+    bool completedNativePublication()const noexcept {
+        return liveEnabled()&&!livePrivateComposition_&&livePublishedAwaiting_&&!livePending_&&!step_;
+    }
     UINT64 liveInterval()const noexcept{return liveEnabled()?interval_:0;} // same owner as liveStage
     // Read-only eligibility to retain isolated inputs; same bound as liveDraw.
     bool canAwaitLiveCompose(UINT64 ordinal)const noexcept {

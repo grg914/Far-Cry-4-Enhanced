@@ -1605,6 +1605,20 @@ public:
         Microsoft::WRL::ComPtr<IUnknown> id;
         return depth_&&r&&SUCCEEDED(r->QueryInterface(IID_PPV_ARGS(id.GetAddressOf())))&&id.Get()==depth_.Get();
     }
+    // Only a typed clear of the exact retired main DSV, after the caller
+    // proves completed native compose AND the adjacent blit. This is not
+    // a new raster admission: the seal stays closed, and all other opaque
+    // writes/late geometry continue to be refused by their existing guards.
+    bool prototypeRetiredDepthClear(ID3D11DepthStencilView* view,UINT flags,bool completedBlit) const noexcept {
+        if(!completedBlit||!diagnosticReady()||!viewportClosed_||!view||
+           !(flags&D3D11_CLEAR_DEPTH)||(flags&~(D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL)))return false;
+        D3D11_DEPTH_STENCIL_VIEW_DESC d{};view->GetDesc(&d);
+        if(d.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||d.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||
+           d.Texture2D.MipSlice||d.Flags&D3D11_DSV_READ_ONLY_DEPTH||
+           ((flags&D3D11_CLEAR_STENCIL)&&(d.Flags&D3D11_DSV_READ_ONLY_STENCIL)))return false;
+        Microsoft::WRL::ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
+        return matchesDepth(r.Get());
+    }
     // Opaque writes after admission can invalidate the submitted jitter.
     // Initial clears and unrelated depth surfaces remain native.
     void opaqueDepthWrite(ID3D11Resource* r) noexcept {

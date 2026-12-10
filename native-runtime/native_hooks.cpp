@@ -183,9 +183,12 @@ thread_local bool overlayInternal=false;
 // Stack-local witness, installed only across the owner's original Present.
 // Nested calls on this thread can invalidate but never renew it.
 thread_local fc4native::NativeTemporalCallWitness* presentMutationWitness=nullptr;
-void notePresentMutation(ID3D11DeviceContext* c) noexcept {
-    if(presentMutationWitness&&!overlayInternal&&c==context.Get())
+thread_local fc4native::PrototypePresentTailWitness* presentTailWitness=nullptr;
+void notePresentMutation(ID3D11DeviceContext* c,unsigned kind=fc4native::PrototypePresentTailWitness::other) noexcept {
+    if(presentMutationWitness&&!overlayInternal&&c==context.Get()){
         presentMutationWitness->observe(false);
+        if(presentTailWitness)presentTailWitness->observe(kind);
+    }
 }
 // Separate bounded registry: TXAA diagnostic shaders do not consume temporal
 // candidate slots. Retain identities to avoid pointer reuse false matches.
@@ -717,7 +720,7 @@ bool onOwner(ID3D11DeviceContext* c) noexcept {
 }
 BOOL adoptChain(IDXGISwapChain*) noexcept;
 void STDMETHODCALLTYPE hookPSSetShader(ID3D11DeviceContext* c,ID3D11PixelShader* s,ID3D11ClassInstance* const* instances,UINT count) noexcept {
-    notePresentMutation(c);
+    notePresentMutation(c,fc4native::PrototypePresentTailWitness::shaderBinding);
     origBind(c,s,instances,count);
     if(overlayInternal)return;
     if(active.load())incrementCounter(c==context.Get()?bindsImmediate:bindsOther);
@@ -1471,13 +1474,20 @@ bool uploadOwner(ID3D11DeviceContext* c) noexcept {
 // Check actual immediate-context writes before forwarding, even when no
 // watched resource matches. Do not touch render-owned state on a foreign
 // thread. Deferred/other contexts retain existing resource invalidation.
-void checkNativeWriteOwner(ID3D11DeviceContext* c,bool mutation=true) noexcept {
-    if(mutation)notePresentMutation(c);
+void checkNativeWriteOwner(ID3D11DeviceContext* c,bool mutation=true,ID3D11Resource* upload=nullptr) noexcept {
+    if(mutation){
+        // Classify only the explicit upload calls below and only in the
+        // scoped completed-image tail; no resource inspection in strict mode.
+        D3D11_RESOURCE_DIMENSION kind=D3D11_RESOURCE_DIMENSION_UNKNOWN;
+        if(presentTailWitness&&upload&&!overlayInternal&&c==context.Get())upload->GetType(&kind);
+        notePresentMutation(c,kind==D3D11_RESOURCE_DIMENSION_BUFFER?
+            fc4native::PrototypePresentTailWitness::bufferUpload:fc4native::PrototypePresentTailWitness::other);
+    }
     if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!captureThread()&&
        (liveDlaaActive.load()||geometryActive.load()))(void)onOwner(c);
 }
 HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT sub,D3D11_MAP type,UINT flags,D3D11_MAPPED_SUBRESOURCE* mapped) noexcept {
-    checkNativeWriteOwner(c);
+    checkNativeWriteOwner(c,true,r);
     UploadScope scope;
     const auto hr=origMap(c,r,sub,type,flags,mapped);
     if(scope.outer&&active.load()){
@@ -1497,7 +1507,7 @@ HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT 
     return hr;
 }
 void STDMETHODCALLTYPE hookUnmap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT sub) noexcept {
-    checkNativeWriteOwner(c);
+    checkNativeWriteOwner(c,true,r);
     UploadScope scope;
     const bool observe=scope.outer&&active.load();
     // Reuse only immutable resource size across the original call; owner
@@ -1553,7 +1563,7 @@ void STDMETHODCALLTYPE hookCopyResource(ID3D11DeviceContext* c,ID3D11Resource* d
     if(scope.outer)recoverNativeSceneCopy(c,dst,src);
 }
 void STDMETHODCALLTYPE hookUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice) noexcept {
-    checkNativeWriteOwner(c);
+    checkNativeWriteOwner(c,true,dst);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst,"update");
@@ -1570,7 +1580,7 @@ void STDMETHODCALLTYPE hookCopyRegion1(ID3D11DeviceContext1* c,ID3D11Resource* d
     if(scope.outer&&!flags)recoverNativeSceneCopy(c,dst,src,sub,x,y,z,srcSub,box);
 }
 void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice,UINT flags) noexcept {
-    checkNativeWriteOwner(c);
+    checkNativeWriteOwner(c,true,dst);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst,"update1");
@@ -1649,8 +1659,20 @@ void STDMETHODCALLTYPE hookClearDsv(ID3D11DeviceContext* c,ID3D11DepthStencilVie
         ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());
         if(r){
             const auto prior=geometryFrame.firstRefusal();
-            geometryFrame.opaqueDepthWrite(r.Get());
-            notePostComposeOpaqueDepth(prior,(flags&D3D11_CLEAR_DEPTH)?"clear_dsv_depth":"clear_dsv_stencil");
+            const bool completedBlit=privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&
+                privateTrialComposed&&!insideDraw&&!presentMutationWitness&&nativeQueries.clear()&&!nativeQueries.lossMask()&&
+                mainDepthSelection.currentMatchesSelection()&&liveDlaaRoute.completedNativePublication()&&livePublication.matchedCurrent();
+            if(geometryFrame.prototypeRetiredDepthClear(v,flags,completedBlit)){
+                // The native clear still runs once. No private input remains
+                // dependent on this DSV; no later raster is admitted here.
+                char label[128]{};
+                std::snprintf(label,sizeof(label),"diagnostic_postcompose_depth_retired interval=%llu ordinal=%llu",
+                    static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal));
+                privatePostComposeTrace.event(L".ngx-postcompose.log",2,label);
+            }else{
+                geometryFrame.opaqueDepthWrite(r.Get());
+                notePostComposeOpaqueDepth(prior,(flags&D3D11_CLEAR_DEPTH)?"clear_dsv_depth":"clear_dsv_stencil");
+            }
             liveDlaaRoute.opaqueLiveWrite(r.Get());
         }
     }
@@ -2888,8 +2910,15 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const bool resizeWitnessBefore=captureThread()&&privateResizeWitness.armed();
     fc4native::NativeTemporalCallWitness presentMutation;
     const bool observedPrivateOwner=captureThread()&&nativeUploadEnabled&&publicationActivationSink&&liveDlaaActive.load();
+    const bool completedPrototypeTail=observedPrivateOwner&&eligible&&ordinary&&
+        privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&privateTrialComposed&&
+        diagnosticBeforePresent&&selectedDepthBeforePresent&&queryClearBeforePresent&&!nativeQueries.lossMask()&&
+        liveDlaaRoute.completedNativePublication()&&livePublication.matchedCurrent();
+    fc4native::PrototypePresentTailWitness tailMutation;
     if(observedPrivateOwner)presentMutationWitness=&presentMutation;
+    if(completedPrototypeTail)presentTailWitness=&tailMutation;
     const auto hr=origPresent(chain,interval,flags);
+    presentTailWitness=nullptr;
     presentMutationWitness=nullptr;
     const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));
     const bool presentMutationObserved=!presentMutation.valid();
@@ -2897,6 +2926,17 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const bool queryClearAtReturn=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());
     const bool stableSelected=selectedBeforePresent&&selectedBeforePresent==captureChain()&&
         !contextConflict.load()&&!privateResizeGuard.suspended();
+    const bool safePrototypeTail=completedPrototypeTail&&stableSelected&&hr==S_OK&&
+        queryClearAfterPresent&&queryClearAtReturn&&!nativeQueries.lossMask()&&tailMutation.safe();
+    const bool finalDiagnosticPresentWitness=finalPresentWitness||safePrototypeTail;
+    if(completedPrototypeTail&&presentMutationObserved){
+        char label[176]{};
+        std::snprintf(label,sizeof(label),"diagnostic_postcompose_tail interval=%llu kinds=%u accepted=%u",
+            static_cast<unsigned long long>(geometryInterval),tailMutation.mask(),unsigned(safePrototypeTail));
+        privatePostComposeTrace.event(L".ngx-postcompose.log",3,label,safePrototypeTail?S_OK:S_FALSE);
+        // Do not retain any mirror uploads performed reentrantly by Present.
+        if(safePrototypeTail)expireUploads();
+    }
     const bool preserveAlternate=fc4native::privateNonlogicalPresentPreserves(alternate,hr,stableSelected,
         queryClearBeforePresent,finalPresentWitness);
     const bool preserveTest=fc4native::privateNonlogicalPresentPreserves(selectedTest,hr,stableSelected&&chain==captureChain(),
@@ -2961,7 +3001,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 queryClearBeforePresent,finalPresentWitness);
             if(privatePermissiveDiagnostic){
                 const auto mask=fc4native::diagnosticPublicationRefusals(diagnosticBeforePresent,geometryReady,livePublication.ready(),
-                    mainDepthSelection.ready(),selectedDepthBeforePresent,queryClearBeforePresent,finalPresentWitness,
+                    mainDepthSelection.ready(),selectedDepthBeforePresent,queryClearBeforePresent,finalDiagnosticPresentWitness,
                     eligible,hr==S_OK,!contextConflict.load(),!privateResizeGuard.suspended());
                 exactDiagnosticPublication=mask==0;
                 // The unmodified previous frame need not attest temporal

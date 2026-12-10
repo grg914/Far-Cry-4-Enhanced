@@ -950,6 +950,25 @@ int main(){
         if(sealed.firstRefusal()!=First::none)return 271;
         sealed.opaqueDepthWrite(stencilTex.Get());
         if(!sealed.rejected()||sealed.firstRefusal()!=First::opaqueDepthWrite)return 271;
+        // Strict closed raster never gets this narrowly typed exception.
+        if(!prepare()||!sealed.seal(combined,7,stencilTex.Get()))return 1669;
+        sealed.closeViewport();
+        if(sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,true))return 1670;
+        sealed.reset(false,true);
+        if(!sealed.begin(combined,7,128,72)||!sealed.admit(stencilView.Get()))return 1671;
+        sealed.submitted(true,true);sealed.submitted(true,true);
+        if(!sealed.seal(combined,7,stencilTex.Get())||
+           sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,true))return 1672;
+        sealed.closeViewport();
+        if(!sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,true)||
+           !sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,true)||
+           sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,false)||
+           sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_STENCIL,true)||
+           sealed.prototypeRetiredDepthClear(readOnlyView.Get(),D3D11_CLEAR_DEPTH,true)||
+           sealed.prototypeRetiredDepthClear(otherView.Get(),D3D11_CLEAR_DEPTH,true)||
+           sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH|4u,true))return 1673;
+        sealed.opaqueDepthWrite(stencilTex.Get()); // all nonclassified writes still hard-refuse
+        if(sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,true)||!sealed.rejected())return 1674;
         sealed.reset();
         if(sealed.firstRefusal()!=First::none||sealed.requireRasterBoundary(false)||
            sealed.firstRefusal()!=First::rasterBoundary)return 271;

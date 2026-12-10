@@ -37,6 +37,20 @@ public:
     bool observe(bool safe) noexcept {valid_=valid_&&safe;return valid_;}
     bool valid() const noexcept {return valid_;}
 };
+// Prototype-only selected, completed native compose/blit tail. State binds
+// and buffer-only uploads cannot directly alter the joined image. Any draw,
+// dispatch, opaque execution, texture write or unknown observation poisons
+// this witness. The ordinary all-mutation witness remains independent.
+class PrototypePresentTailWitness {
+    unsigned mask_{};
+public:
+    enum : unsigned { shaderBinding=1u, bufferUpload=2u, other=4u };
+    void observe(unsigned kind) noexcept {
+        mask_|=(kind==shaderBinding||kind==bufferUpload)?kind:other;
+    }
+    unsigned mask() const noexcept{return mask_;}
+    bool safe() const noexcept{return (mask_&other)==0;}
+};
 // Diagnostic-only, render-owner witness. A successful resize must return
 // before any subsequent selected ordinary Present counts. This is not a
 // pixel-quality, GPU-idle, or post-resize resource lifetime proof.

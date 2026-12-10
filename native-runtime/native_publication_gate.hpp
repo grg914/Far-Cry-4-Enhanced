@@ -169,6 +169,8 @@ class NativePublicationGate {
     }
 public:
     bool ready() const noexcept{return ready_;}
+    // Current interval, not the previous native discovery witness.
+    bool matchedCurrent() const noexcept{return matched_&&!ambiguous_;}
     // Before first inspection; changing geometry requires a fresh gate.
     bool configureSubresolution(UINT rw,UINT rh,UINT ow,UINT oh) noexcept {
         if(renderWidth_||seenCompose_||matched_||ready_||ambiguous_||inspected_||

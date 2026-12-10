@@ -1279,7 +1279,8 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(viewport)presentViewport(covered,evaluated,composed);',warmup)
         self.assertIn('else present(covered,composed);',warmup)
         self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness);', hooks)
-        self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());\n    const bool resizeWitnessBefore=captureThread()&&privateResizeWitness.armed();\n    fc4native::NativeTemporalCallWitness presentMutation;\n    const bool observedPrivateOwner=captureThread()&&nativeUploadEnabled&&publicationActivationSink&&liveDlaaActive.load();\n    if(observedPrivateOwner)presentMutationWitness=&presentMutation;\n    const auto hr=origPresent(chain,interval,flags);\n    presentMutationWitness=nullptr;\n    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));',hooks)
+        self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());',hooks)
+        self.assertIn('presentTailWitness=nullptr;\n    presentMutationWitness=nullptr;\n    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));',hooks)
         self.assertIn('queryClearBeforePresent&&finalPresentWitness);',hooks)
         self.assertIn('nativeGeometryPublicationVerified(coveredBeforePresent,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness)',hooks)
         self.assertIn('const bool retainHistory=joined&&exactGeometryPublication;', hooks)
@@ -1630,17 +1631,29 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(presentMutationWitness&&!overlayInternal&&c==context.Get())',hooks)
         self.assertIn('presentMutationWitness->observe(false);',hooks)
         bind=hooks.split('void STDMETHODCALLTYPE hookPSSetShader(',1)[1].split('template<class View>',1)[0]
-        self.assertLess(bind.index('notePresentMutation(c);'),bind.index('origBind('))
+        self.assertLess(bind.index('notePresentMutation(c,fc4native::PrototypePresentTailWitness::shaderBinding);'),bind.index('origBind('))
         self.assertEqual(bind.count('origBind('),1)
         for signature in ('void STDMETHODCALLTYPE hookDispatch(', 'void observe(', 'void STDMETHODCALLTYPE hookDispatchIndirect(', 'template<class Draw> bool opaqueGeometryDraw('):
             self.assertIn('notePresentMutation(c);',hooks.split(signature,1)[1].split('}',1)[0])
-        self.assertIn('if(mutation)notePresentMutation(c);',hooks)
+        self.assertIn('if(mutation){',hooks)
+        self.assertIn('if(presentTailWitness&&upload&&!overlayInternal&&c==context.Get())upload->GetType(&kind);',hooks)
         for name in ('Begin','End'):
             self.assertIn('checkNativeWriteOwner(c,false);',hooks.split('void STDMETHODCALLTYPE hook'+name+'(',1)[1].split('}',1)[0])
-        # Five pre-existing consumers plus the exact diagnostic mask.
-        self.assertEqual(present.count('queryClearBeforePresent,finalPresentWitness'),6)
+        # The five strict/other consumers retain the original witness.
+        self.assertEqual(present.count('queryClearBeforePresent,finalPresentWitness'),5)
         diagnostic=present.split('const auto mask=fc4native::diagnosticPublicationRefusals(',1)[1].split(';',1)[0]
-        self.assertIn('selectedDepthBeforePresent,queryClearBeforePresent,finalPresentWitness',diagnostic)
+        self.assertIn('selectedDepthBeforePresent,queryClearBeforePresent,finalDiagnosticPresentWitness',diagnostic)
+        tail=present.split('const bool completedPrototypeTail=',1)[1].split(';',1)[0]
+        for required in ('eligible','ordinary','privatePermissiveDiagnostic','privatePrototypeLiveBuilt()','privateTrialComposed','diagnosticBeforePresent','selectedDepthBeforePresent','queryClearBeforePresent','!nativeQueries.lossMask()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()'):
+            self.assertIn(required,tail)
+        safe=present.split('const bool safePrototypeTail=',1)[1].split(';',1)[0]
+        for required in ('completedPrototypeTail','stableSelected','hr==S_OK','queryClearAfterPresent','queryClearAtReturn','!nativeQueries.lossMask()','tailMutation.safe()'):
+            self.assertIn(required,safe)
+        self.assertIn('if(safePrototypeTail)expireUploads();',present)
+        clear=hooks.split('void STDMETHODCALLTYPE hookClearDsv(',1)[1].split('void STDMETHODCALLTYPE hookClearUavUint(',1)[0]
+        for required in ('privatePermissiveDiagnostic','privatePrototypeLiveBuilt()','privateTrialComposed','!insideDraw','!presentMutationWitness','nativeQueries.clear()','!nativeQueries.lossMask()','mainDepthSelection.currentMatchesSelection()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()','geometryFrame.prototypeRetiredDepthClear(v,flags,completedBlit)','geometryFrame.opaqueDepthWrite(r.Get());'):
+            self.assertIn(required,clear)
+        self.assertEqual(clear.count('origClearDsv(c,v,flags,depth,stencil);'),1)
         self.assertIn('queryClearBeforePresent&&finalPresentWitness);',present)
 
     def test_projection_material_reflection_metadata_single_lookup(self):

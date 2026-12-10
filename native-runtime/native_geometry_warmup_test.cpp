@@ -240,5 +240,15 @@ int main(){
     }
     retry.noteExperimentalSubmission(true);retry.presentPrototype(true,false,false,true);
     if(retry.prototypeCooldown()!=8||retry.prototypeRetries()!=2||retry.prototypeAborts()!=2)return 74;
+    using Tail=fc4native::PrototypePresentTailWitness;
+    for(unsigned first=0;first<9;++first)for(unsigned second=0;second<9;++second){
+        Tail tail;tail.observe(first);tail.observe(second);
+        const bool expected=(first==Tail::shaderBinding||first==Tail::bufferUpload)&&
+            (second==Tail::shaderBinding||second==Tail::bufferUpload);
+        if(tail.safe()!=expected)return 75;
+        tail.observe(Tail::other);tail.observe(Tail::shaderBinding);
+        if(tail.safe())return 76;
+    }
+    Tail empty;if(!empty.safe()||empty.mask())return 77;
     std::puts("native_geometry_warmup: all fixtures passed");
 }
