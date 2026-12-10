@@ -413,6 +413,23 @@ class PrivateTrialTest(unittest.TestCase):
         result=observe()
         self.assertEqual(result["status"],"publication_observed")
         self.assertEqual(result["sampled_joined_images"],1)
+        writer=marker("diagnostic_scene_writer interval=5 ordinal=792787 native_color=1 state=none")
+        logs["trial.ngx-permissive.log"]=markers[:5]+[writer]+markers[5:]
+        self.assertEqual(observe()["status"],"publication_observed")
+        logs["trial.ngx-permissive.log"]=markers[:5]+[writer]+markers[5:-1]+[marker("diagnostic_shifted_interval_aborted",1),marker("diagnostic_history_discarded",1)]
+        logs["trial.ngx-progress.log"]=[sample.replace("diagnostic_present=1","diagnostic_present=0")]
+        result=observe()
+        self.assertEqual(result["status"],"route_incomplete")
+        self.assertTrue(result["shifted_interval_aborted"])
+        self.assertTrue(result["history_discard_observed"])
+        self.assertEqual(result["sampled_joined_images"],0)
+        for bad in (writer.replace("state=none","state=blend_or_mask"),writer.replace("tid=2","tid=3")):
+            logs["trial.ngx-permissive.log"]=markers[:5]+[bad]+markers[5:]
+            self.assertEqual(observe()["status"],"invalid_evidence")
+        logs["trial.ngx-permissive.log"]=markers[:5]+[writer,writer]+markers[5:]
+        self.assertEqual(observe()["status"],"invalid_evidence")
+        logs["trial.ngx-permissive.log"]=markers
+        logs["trial.ngx-progress.log"]=[sample]
         for key in ("game_verified","deployable","strict_qualification_allowed","visual_quality_verified"):
             self.assertFalse(result[key])
         logs["trial.ngx-progress.log"]=[sample.replace("diagnostic_present=1","diagnostic_present=0")]

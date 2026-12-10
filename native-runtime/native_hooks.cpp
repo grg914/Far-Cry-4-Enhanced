@@ -417,7 +417,7 @@ using TS=fc4native::TrialStep;
 void trialHit(TS step) noexcept {if(publicationActivationSink)trialProgress.hit(step);}
 bool privateTrialComposed{},privateTrialEvaluated{}; // selected render owner only
 bool privateCoverageOnly{},privateJitterOnly{},privatePermissiveDiagnostic{}; // immutable for the selected combined route
-fc4native::StartupTrace privateDiagnosticTrace,privateDiagnosticWarmupTrace,privatePrototypeRetryTrace,privateLateDepthTrace;
+fc4native::StartupTrace privateDiagnosticTrace,privateDiagnosticWarmupTrace,privatePrototypeRetryTrace,privateLateDepthTrace,privatePostComposeTrace;
 bool privateRasterSurvey() noexcept {return privateCoverageOnly||privatePermissiveDiagnostic;}
 // Private qualification only; QPC around one callback in 128 per phase.
 // Submission measurements include the synchronous original Draw when issued.
@@ -803,17 +803,30 @@ void recordSceneResource(ID3D11Resource* r,const FC4NativeSceneWriter* writer=nu
 }
 // Opaque API writes and unclassified UAV outputs, not ordinary tracked
 // raster attachments. Temporal and color provenance are separate ledgers.
-void invalidateOpaqueTemporalWrite(ID3D11Resource* r) noexcept {
+// Attribute the first existing opaque-depth refusal after a submitted
+// compose. No new resource inspection or exemption from invalidation.
+void notePostComposeOpaqueDepth(fc4native::GeometryFirstRefusal prior,const char* operation) noexcept {
+    using First=fc4native::GeometryFirstRefusal;
+    if(!privatePermissiveDiagnostic||!fc4native::privatePrototypeLiveBuilt()||!privateTrialComposed||
+       prior!=First::none||geometryFrame.firstRefusal()!=First::opaqueDepthWrite)return;
+    char label[160]{};
+    std::snprintf(label,sizeof(label),"diagnostic_postcompose_depth interval=%llu ordinal=%llu operation=%s",
+        static_cast<unsigned long long>(geometryInterval),static_cast<unsigned long long>(commandOrdinal),operation);
+    privatePostComposeTrace.event(L".ngx-postcompose.log",0,label,S_FALSE);
+}
+void invalidateOpaqueTemporalWrite(ID3D11Resource* r,const char* operation) noexcept {
     if(!r)return;
     D3D11_RESOURCE_DIMENSION kind{};r->GetType(&kind);
     if(kind==D3D11_RESOURCE_DIMENSION_TEXTURE2D){
+        const auto prior=geometryFrame.firstRefusal();
         geometryFrame.opaqueDepthWrite(r);
+        notePostComposeOpaqueDepth(prior,operation);
         liveDlaaRoute.opaqueLiveWrite(r);
     }
 }
-void recordOpaqueResourceWrite(ID3D11Resource* r) noexcept {
+void recordOpaqueResourceWrite(ID3D11Resource* r,const char* operation) noexcept {
     if(!r)return;
-    invalidateOpaqueTemporalWrite(r);
+    invalidateOpaqueTemporalWrite(r,operation);
     recordSceneResource(r);
 }
 using RasterDisposition=fc4native::RasterDisposition;
@@ -893,7 +906,7 @@ void recordSceneDraw(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKin
     // OM UAVs can overwrite temporal inputs even when no DSV or ordinary
     // RTV is bound. Visit them in the existing ledger scan before the draw.
     const bool outputUav=sceneWriters.recordOutputUavs(c,device->GetFeatureLevel(),geometryWidth,geometryHeight,
-        [](ID3D11Resource* resource) noexcept {invalidateOpaqueTemporalWrite(resource);});
+        [](ID3D11Resource* resource) noexcept {invalidateOpaqueTemporalWrite(resource,"om_uav");});
     bool hashed=false,viewportZeroVerified=false,prototypeNativeColor=false;
     UINT bound=0,boundMask=0;
     for(UINT i=0;i<8;++i)if(raw[i]){++bound;boundMask|=1u<<i;}
@@ -975,7 +988,7 @@ void recordSceneCompute(ID3D11DeviceContext* c) noexcept {
     // invalidation before dispatch; stage 3 private snapshots stay valid.
     // The known depth conversion is learned only afterwards.
     fc4native::visitComputeUavResources(c,device->GetFeatureLevel(),
-        [](ID3D11Resource* resource) noexcept {recordOpaqueResourceWrite(resource);});
+        [](ID3D11Resource* resource) noexcept {recordOpaqueResourceWrite(resource,"cs_uav");});
 }
 // One observed private acquisition/composition call. No retained COM
 // identity or promise of isolation of SDK-internal queries.
@@ -1468,7 +1481,7 @@ HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT 
     UploadScope scope;
     const auto hr=origMap(c,r,sub,type,flags,mapped);
     if(scope.outer&&active.load()){
-        if(hr==S_OK&&type!=D3D11_MAP_READ&&uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(r);
+        if(hr==S_OK&&type!=D3D11_MAP_READ&&uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(r,"map_write");
         if(SUCCEEDED(hr))cameraCapture.uploadMap(r,sub,type,mapped,uploadOwner(c));
         if(nativeUploadEnabled){
             const bool own=uploadOwner(c);
@@ -1527,7 +1540,7 @@ void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst
     checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst,"copy_region");
     origCopyRegion(c,dst,sub,x,y,z,src,srcSub,box);
     if(scope.outer)recoverNativeSceneCopy(c,dst,src,sub,x,y,z,srcSub,box);
 }
@@ -1535,7 +1548,7 @@ void STDMETHODCALLTYPE hookCopyResource(ID3D11DeviceContext* c,ID3D11Resource* d
     checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst,"copy_resource");
     origCopyResource(c,dst,src);
     if(scope.outer)recoverNativeSceneCopy(c,dst,src);
 }
@@ -1543,7 +1556,7 @@ void STDMETHODCALLTYPE hookUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UIN
     checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst,"update");
     origUpdate(c,dst,sub,box,data,row,slice);
     if(scope.outer&&active.load()&&nativeUploadEnabled)publishNativeUpdate(c,dst,sub,box,data);
 }
@@ -1551,7 +1564,7 @@ void STDMETHODCALLTYPE hookCopyRegion1(ID3D11DeviceContext1* c,ID3D11Resource* d
     checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst,"copy_region1");
     origCopyRegion1(c,dst,sub,x,y,z,src,srcSub,box,flags);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
     if(scope.outer&&!flags)recoverNativeSceneCopy(c,dst,src,sub,x,y,z,srcSub,box);
@@ -1560,7 +1573,7 @@ void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,U
     checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst,"update1");
     origUpdate1(c,dst,sub,box,data,row,slice,flags);
     if(active.load()&&nativeUploadEnabled){
         invalidateNativeUpload(dst);
@@ -1573,7 +1586,7 @@ void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resourc
     checkNativeWriteOwner(c);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
-    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
+    if(uploadOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst,"discard_resource");
     origDiscardResource(c,dst);
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
 }
@@ -1619,39 +1632,44 @@ void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* lis
 }
 // Resource-altering calls retain the original D3D11 behavior. Treat
 // every observed destination as opaque until another candidate draw.
-void opaqueViewWrite(ID3D11DeviceContext* c,ID3D11View* view) noexcept {
+void opaqueViewWrite(ID3D11DeviceContext* c,ID3D11View* view,const char* operation) noexcept {
     checkNativeWriteOwner(c);
     if(!view||!active.load()||!nativeUploadEnabled||overlayInternal)return;
     ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
     invalidateNativeUpload(r.Get());
-    if(onOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(r.Get());
+    if(onOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(r.Get(),operation);
 }
 void STDMETHODCALLTYPE hookClearRtv(ID3D11DeviceContext* c,ID3D11RenderTargetView* v,const FLOAT* color) noexcept {
-    opaqueViewWrite(c,v);origClearRtv(c,v,color);
+    opaqueViewWrite(c,v,"clear_rtv");origClearRtv(c,v,color);
 }
 void STDMETHODCALLTYPE hookClearDsv(ID3D11DeviceContext* c,ID3D11DepthStencilView* v,UINT flags,FLOAT depth,UINT8 stencil) noexcept {
     checkNativeWriteOwner(c);
     if(v&&uploadOwner(c)&&sceneWriterActive()&&
        ((flags&D3D11_CLEAR_DEPTH)||((flags&D3D11_CLEAR_STENCIL)&&geometryFrame.ready()&&!geometryFrame.viewportClosed()))){
         ComPtr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());
-        if(r){geometryFrame.opaqueDepthWrite(r.Get());liveDlaaRoute.opaqueLiveWrite(r.Get());}
+        if(r){
+            const auto prior=geometryFrame.firstRefusal();
+            geometryFrame.opaqueDepthWrite(r.Get());
+            notePostComposeOpaqueDepth(prior,(flags&D3D11_CLEAR_DEPTH)?"clear_dsv_depth":"clear_dsv_stencil");
+            liveDlaaRoute.opaqueLiveWrite(r.Get());
+        }
     }
     origClearDsv(c,v,flags,depth,stencil);
 }
 void STDMETHODCALLTYPE hookClearUavUint(ID3D11DeviceContext* c,ID3D11UnorderedAccessView* v,const UINT* values) noexcept {
-    opaqueViewWrite(c,v);origClearUavUint(c,v,values);
+    opaqueViewWrite(c,v,"clear_uav_uint");origClearUavUint(c,v,values);
 }
 void STDMETHODCALLTYPE hookClearUavFloat(ID3D11DeviceContext* c,ID3D11UnorderedAccessView* v,const FLOAT* values) noexcept {
-    opaqueViewWrite(c,v);origClearUavFloat(c,v,values);
+    opaqueViewWrite(c,v,"clear_uav_float");origClearUavFloat(c,v,values);
 }
 void STDMETHODCALLTYPE hookDiscardView(ID3D11DeviceContext1* c,ID3D11View* v) noexcept {
-    opaqueViewWrite(c,v);origDiscardView(c,v);
+    opaqueViewWrite(c,v,"discard_view");origDiscardView(c,v);
 }
 void STDMETHODCALLTYPE hookClearView(ID3D11DeviceContext1* c,ID3D11View* v,const FLOAT* color,const D3D11_RECT* rects,UINT n) noexcept {
-    opaqueViewWrite(c,v);origClearView(c,v,color,rects,n);
+    opaqueViewWrite(c,v,"clear_view");origClearView(c,v,color,rects,n);
 }
 void STDMETHODCALLTYPE hookDiscardView1(ID3D11DeviceContext1* c,ID3D11View* v,const D3D11_RECT* rects,UINT n) noexcept {
-    opaqueViewWrite(c,v);origDiscardView1(c,v,rects,n);
+    opaqueViewWrite(c,v,"discard_view1");origDiscardView1(c,v,rects,n);
 }
 void STDMETHODCALLTYPE hookDispatchIndirect(ID3D11DeviceContext* c,ID3D11Buffer* args,UINT offset) noexcept {
     notePresentMutation(c);
@@ -1665,7 +1683,7 @@ void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UI
     checkNativeWriteOwner(c);
     if(active.load()&&nativeUploadEnabled&&!overlayInternal){
         invalidateNativeUpload(dst);
-        if(onOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst);
+        if(onOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(dst,"resolve");
     }
     if(!overlayInternal&&publicationTraceOnly&&onOwner(c)&&observationEnabled)
         passTrace.resolve(dst,ds,src,ss,fmt,++commandOrdinal,captureChain());
@@ -2951,6 +2969,13 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 // selected identity and all other route guards stay mandatory.
                 // Exact publication/history for a shifted frame still uses mask==0.
                 diagnosticMask=mask;
+                if(fc4native::privatePrototypeLiveBuilt()&&privateTrialComposed&&mask){
+                    char label[192]{};
+                    std::snprintf(label,sizeof(label),"diagnostic_postcompose_present interval=%llu mask=%u mutation=%u query_epoch=%u query_end_clear=%u first=%u",
+                        static_cast<unsigned long long>(geometryInterval-1),mask,unsigned(presentMutationObserved),
+                        unsigned(!queryClearAfterPresent),unsigned(queryClearAtReturn),unsigned(firstRefusalBeforePresent));
+                    privatePostComposeTrace.event(L".ngx-postcompose.log",1,label,S_FALSE);
+                }
                 prototypeNativeRouteReady=fc4native::prototypeNativeArmReady(mask,queryClearAtReturn,stableSelected);
                 // Only first occurrence per missing predicate after a real
                 // seal, and first exact native join. Not a frame-frequency
