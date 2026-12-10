@@ -492,6 +492,17 @@ class PrivateTrialTest(unittest.TestCase):
         fast=line("diagnostic_prototype_fast_arm")
         self.assertTrue(read([fast])["prototype_fast_arm_observed"])
         self.assertEqual(read([fast])["max_observed_native_streak"],0)
+        endpoint=line("diagnostic_prototype_endpoint_arm mask=65 mutation=1 query_epoch=0")
+        armed=read([fast,endpoint])
+        self.assertEqual(armed["status"],"observed")
+        self.assertEqual(armed["prototype_endpoint_arm"],{"prior_mask":65,"mutation_observed":True,"query_epoch_changed":False})
+        self.assertFalse(armed["activation_allowed"])
+        for rows in ([endpoint],[fast,endpoint,endpoint],
+                     [fast,endpoint.replace("mask=65","mask=97")],
+                     [fast,endpoint.replace("mutation=1","mutation=0")],
+                     [fast,endpoint.replace("tid=2","tid=3")]):
+            self.assertEqual(read(rows)["status"],"invalid_evidence")
+        self.assertEqual(read([fast,endpoint.replace("mutation=1 query_epoch=0","mutation=0 query_epoch=1")])["status"],"observed")
         for rows in ([fast,fast],[exact,first,fast],[fast,exact,first]):
             self.assertEqual(read(rows)["status"],"invalid_evidence")
         for rows in ([first],[exact,second],[exact,first,first],[fail,fail],
@@ -1469,7 +1480,12 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('geometryReady&&!geometryFault&&livePublication.ready()',test)
         self.assertIn('!contextConflict.load()&&!privateResizeGuard.suspended()',test)
         self.assertIn('exactDiagnosticPublication=mask==0;',present)
-        self.assertIn('prototypeNativeRouteReady=(mask&~1u)==0;',present)
+        self.assertIn('prototypeNativeRouteReady=fc4native::prototypeNativeArmReady(mask,queryClearAtReturn,stableSelected);',present)
+        self.assertIn('const bool queryClearAtReturn=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());',present)
+        self.assertIn('const bool presentMutationObserved=!presentMutation.valid();',present)
+        self.assertIn('!finalPresentWitness&&!geometryWarmup.armed()&&!privateTrialComposed)\n        expireInputs();',present)
+        self.assertIn('diagnostic_prototype_endpoint_arm mask=%u mutation=%u query_epoch=%u',present)
+        self.assertIn('const bool retainDiagnosticHistory=joined&&exactDiagnosticPublication;',present)
         self.assertIn('if(fc4native::privatePrototypeLiveBuilt())',present)
         self.assertIn('geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed);',present)
         self.assertIn('const bool retainDiagnosticHistory=joined&&exactDiagnosticPublication;',present)

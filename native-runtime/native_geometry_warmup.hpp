@@ -15,6 +15,13 @@ constexpr unsigned diagnosticPublicationRefusals(bool rasterReady,bool nextGeome
         (!finalWitness?64u:0u)|(!eligible?128u:0u)|(!presentSucceeded?256u:0u)|
         (!conflictFree?512u:0u)|(!resizeClear?1024u:0u);
 }
+// Initial prototype arming authorizes a NEW interval, not the preceding
+// native image or its temporal history. Only the previous raster seal and
+// across-Present witness may be absent; both query endpoints must be clear
+// and the selected chain must remain stable. Shifted-frame proof is unchanged.
+constexpr bool prototypeNativeArmReady(unsigned mask,bool queryClearAtReturn,bool stableSelected) noexcept {
+    return queryClearAtReturn&&stableSelected&&(mask&~(1u|64u))==0;
+}
 // A different DXGI device is ordinarily not a selected interval boundary.
 // But a reentrant observed call on the selected context invalidates that
 // inference in the scoped private owner route. Outside that route retain
@@ -28,6 +35,7 @@ class NativeTemporalCallWitness {
     bool valid_{true};
 public:
     bool observe(bool safe) noexcept {valid_=valid_&&safe;return valid_;}
+    bool valid() const noexcept {return valid_;}
 };
 // Diagnostic-only, render-owner witness. A successful resize must return
 // before any subsequent selected ordinary Present counts. This is not a
@@ -86,8 +94,9 @@ public:
         else present(covered,composed);
     }
     // Prototype only: replace the eight native raster preflight joins
-    // with one exact native route/depth Present join. No raster coverage
-    // is inferred. Every shifted interval still needs its own complete
+    // with one native route/depth Present boundary. The preceding native
+    // frame need not prove its across-Present witness; no history or raster
+    // coverage is inferred. Every shifted interval still needs its own complete
     // diagnostic seal, compose and exact Present or it fails closed.
     void presentPrototype(bool nativeRouteReady,bool exactPublication,bool composed) noexcept {
         if(experimentalIssued_&&(!exactPublication||!composed))experimentalFailed_=true;

@@ -2753,7 +2753,9 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     const auto hr=origPresent(chain,interval,flags);
     presentMutationWitness=nullptr;
     const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));
+    const bool presentMutationObserved=!presentMutation.valid();
     const bool finalPresentWitness=presentMutation.observe(queryClearAfterPresent);
+    const bool queryClearAtReturn=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());
     const bool stableSelected=selectedBeforePresent&&selectedBeforePresent==captureChain()&&
         !contextConflict.load()&&!privateResizeGuard.suspended();
     const bool preserveAlternate=fc4native::privateNonlogicalPresentPreserves(alternate,hr,stableSelected,
@@ -2767,6 +2769,13 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         stableSelected,queryClearBeforePresent,finalPresentWitness);
     const bool ignoreBoundary=preserveIndependent||preserveAlternate||preserveTest;
     if((independent&&!preserveIndependent)||(alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();
+    // A native-only prototype boundary can start a fresh interval even
+    // if original Present did observed native work. Do not carry camera
+    // or motion uploads written reentrantly inside that call into it.
+    if(!ignoreBoundary&&privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&
+        eligible&&hr==S_OK&&stableSelected&&queryClearBeforePresent&&queryClearAtReturn&&
+        !finalPresentWitness&&!geometryWarmup.armed()&&!privateTrialComposed)
+        expireInputs();
     if(captureThread()&&publicationActivationSink&&liveDlaaActive.load()){
         if(preserveAlternate)trialHit(TS::alternate_ignored);
         if(hr!=S_OK)trialHit(TS::present_failed);
@@ -2799,6 +2808,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     if(!ignoreBoundary&&liveDlaaActive.load()&&captureThread()){
         livePublication.present(eligible&&hr==S_OK&&!contextConflict.load()&&!privateResizeGuard.suspended());
         bool exactGeometryPublication=false,exactDiagnosticPublication=false,prototypeNativeRouteReady=false;
+        unsigned diagnosticMask=0;
         if(combinedGeometry&&publicationActivationSink){
             mainDepthSelection.present(geometryReady&&livePublication.ready());
             if(mainDepthSelection.ready()){trialHit(TS::depth_selected);privateTrialTrace.event(L".ngx-trial.log",11,"native_main_depth_selected");}
@@ -2815,9 +2825,12 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                     mainDepthSelection.ready(),selectedDepthBeforePresent,queryClearBeforePresent,finalPresentWitness,
                     eligible,hr==S_OK,!contextConflict.load(),!privateResizeGuard.suspended());
                 exactDiagnosticPublication=mask==0;
-                // Prototype permits initial arming without a prior raster
-                // seal. All other exact route/depth/Present bits stay required.
-                prototypeNativeRouteReady=(mask&~1u)==0;
+                // The unmodified previous frame need not attest temporal
+                // continuity to arm the NEW interval. Both query endpoints,
+                // selected identity and all other route guards stay mandatory.
+                // Exact publication/history for a shifted frame still uses mask==0.
+                diagnosticMask=mask;
+                prototypeNativeRouteReady=fc4native::prototypeNativeArmReady(mask,queryClearAtReturn,stableSelected);
                 // Only first occurrence per missing predicate after a real
                 // seal, and first exact native join. Not a frame-frequency
                 // census, not qualification, and no extra D3D calls.
@@ -2852,8 +2865,15 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
                 // independent structural seal; never count full coverage.
                 if(fc4native::privatePrototypeLiveBuilt()){
                     geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed);
-                    if(!prior&&geometryWarmup.armed())
+                    if(!prior&&geometryWarmup.armed()){
                         privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",20,"diagnostic_prototype_fast_arm");
+                        if(diagnosticMask&64u){
+                            char label[128]{};
+                            std::snprintf(label,sizeof(label),"diagnostic_prototype_endpoint_arm mask=%u mutation=%u query_epoch=%u",
+                                diagnosticMask,unsigned(presentMutationObserved),unsigned(!queryClearAfterPresent));
+                            privateDiagnosticWarmupTrace.event(L".ngx-warmup.log",21,label);
+                        }
+                    }
                 }else geometryWarmup.presentExperimental(exactDiagnosticPublication,false,privateTrialComposed,false);
                 if(!prior&&geometryWarmup.streak()){
                     char label[80]{};

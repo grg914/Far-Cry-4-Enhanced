@@ -713,7 +713,7 @@ def ngx_parameter_observation(record):
 def diagnostic_warmup_observation(record):
     """First-occurrence witnesses, not a frequency census or a safety gate."""
     result={"status":"unavailable","exact_native_present_observed":False,
-            "max_observed_native_streak":0,"prototype_fast_arm_observed":False,"sealed_present_refusals":[],
+            "max_observed_native_streak":0,"prototype_fast_arm_observed":False,"prototype_endpoint_arm":None,"sealed_present_refusals":[],
             "activation_allowed":False}
     name="trial.ngx-warmup.log"
     if record.get("mode")!="permissive_diagnostic":
@@ -724,7 +724,7 @@ def diagnostic_warmup_observation(record):
     if name not in logs:
         return result
     lines=logs[name]
-    if not qualification_marker_lines(lines) or not 1<=len(lines)<=20:
+    if not qualification_marker_lines(lines) or not 1<=len(lines)<=21:
         return {**result,"status":"invalid_evidence"}
     suffix=r" pid=(\d{1,10}) tid=(\d{1,10}) value=0x([0-9a-f]{8})"
     names=("raster_not_ready","next_geometry_not_ready","publication_not_ready","next_depth_not_ready",
@@ -733,7 +733,7 @@ def diagnostic_warmup_observation(record):
     identity=None
     seen=set()
     for line in lines:
-        m=re.fullmatch(r"(diagnostic_exact_native_present|diagnostic_prototype_fast_arm|diagnostic_native_streak count=\d{1,2}|diagnostic_sealed_present_refusal bit=\d{1,2} mask=\d{1,4} streak=\d{1,2})"+suffix,line)
+        m=re.fullmatch(r"(diagnostic_exact_native_present|diagnostic_prototype_fast_arm|diagnostic_prototype_endpoint_arm mask=\d{1,4} mutation=[01] query_epoch=[01]|diagnostic_native_streak count=\d{1,2}|diagnostic_sealed_present_refusal bit=\d{1,2} mask=\d{1,4} streak=\d{1,2})"+suffix,line)
         if not m:
             return {**result,"status":"invalid_evidence"}
         label,pid,tid,value=m.groups()
@@ -748,6 +748,12 @@ def diagnostic_warmup_observation(record):
             if value!="00000000" or result["prototype_fast_arm_observed"] or result["max_observed_native_streak"]:
                 return {**result,"status":"invalid_evidence"}
             result["prototype_fast_arm_observed"]=True
+        elif label.startswith("diagnostic_prototype_endpoint_arm"):
+            mask,mutation,epoch=(int(x.split("=")[1]) for x in label.split()[1:])
+            if (value!="00000000" or not result["prototype_fast_arm_observed"] or
+                result["prototype_endpoint_arm"] is not None or mask not in (64,65) or not (mutation or epoch)):
+                return {**result,"status":"invalid_evidence"}
+            result["prototype_endpoint_arm"]={"prior_mask":mask,"mutation_observed":bool(mutation),"query_epoch_changed":bool(epoch)}
         elif label.startswith("diagnostic_native_streak"):
             if result["prototype_fast_arm_observed"]:
                 return {**result,"status":"invalid_evidence"}

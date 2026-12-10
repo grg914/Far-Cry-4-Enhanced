@@ -164,13 +164,16 @@ int main(){
         if(trial.armed()!=(mask==0))return 57;
         if(trial.streak()!=(mask==0?trial.required:0))return 58;
     }
-    // Prototype bypasses ONLY the native raster preflight/streak.
-    // The other ten native route predicates remain mandatory.
-    for(unsigned mask=0;mask<2048;++mask){
+    // The unmodified preceding frame is not a history proof. Exhaust
+    // every mask and both independent endpoint/identity prerequisites.
+    for(unsigned mask=0;mask<2048;++mask)
+    for(bool endpoint:{false,true})for(bool stable:{false,true}){
         NativeGeometryWarmup trial;
-        const bool route=(mask&~1u)==0;
+        const bool route=fc4native::prototypeNativeArmReady(mask,endpoint,stable);
+        const bool expected=endpoint&&stable&&(mask==0||mask==1||mask==64||mask==65);
+        if(route!=expected)return 59;
         trial.presentPrototype(route,mask==0,false);
-        if(trial.armed()!=route||trial.streak()!=0)return 59;
+        if(trial.armed()!=expected||trial.streak()!=0)return 59;
         if(route){
             trial.noteExperimentalSubmission(true);
             trial.presentPrototype(true,false,true);
@@ -186,5 +189,20 @@ int main(){
         trial.presentPrototype(true,exact,composed);
         if(trial.armed()!=(exact&&composed)||trial.experimentalFailed()!=(issued&&(!exact||!composed)))return 62;
     }
+    // Owner's actual mask 65 can start an entirely new interval, but
+    // cannot retain an already shifted interval or rearm after its failure.
+    NativeGeometryWarmup observed65;
+    observed65.presentPrototype(fc4native::prototypeNativeArmReady(65,true,true),false,false);
+    if(!observed65.armed()||observed65.streak())return 63;
+    observed65.noteExperimentalSubmission(true);
+    observed65.presentPrototype(fc4native::prototypeNativeArmReady(65,true,true),false,true);
+    if(observed65.armed()||!observed65.experimentalFailed())return 64;
+    observed65.presentPrototype(true,true,false);
+    if(observed65.armed())return 65;
+    NativeGeometryWarmup completed;
+    completed.presentPrototype(fc4native::prototypeNativeArmReady(65,true,true),false,false);
+    completed.noteExperimentalSubmission(true);
+    completed.presentPrototype(true,true,true);
+    if(!completed.armed()||completed.experimentalFailed())return 66;
     std::puts("native_geometry_warmup: all fixtures passed");
 }
