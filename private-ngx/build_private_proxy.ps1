@@ -124,6 +124,7 @@ Invoke-Checked $cmakeExe @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A'
     "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
     "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
 Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4PrivateNgxProxy','--parallel','4')
+$prototypeChecks = @()
 if ($EnablePermissiveDiagnostic) {
     # Reuse the existing focused fixtures on the exact private build,
     # not the full historical qualification or a second hardware session.
@@ -131,7 +132,9 @@ if ($EnablePermissiveDiagnostic) {
     # Build the parent-level aggregate. Direct --target names for
     # EXCLUDE_FROM_ALL child projects are not in the parent VS solution.
     Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4PrivatePrototypeChecks','--parallel','4')
-    Write-Host 'PRIVATE PROTOTYPE: seven targeted native/temporal/WARP fixtures passed (eight executions).'
+    # Assigned only after the checked aggregate returns successfully.
+    $prototypeChecks = @('native_geometry_warmup_test','warp_hooks_test','warp_hooks_test dxgi-pixels','warp_frame_surface_probe_test','dunia_constants_test','d3d11_motion_decode_test','warp_constant_capture_test','d3d11_frame_test','d3d11_snapshot_test')
+    Write-Host 'PRIVATE PROTOTYPE: eight targeted native/temporal/WARP fixtures passed (nine executions).'
 }
 if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
 $payload = Ordinary-Directory (Join-Path $build 'proxy\Release')
@@ -143,7 +146,8 @@ foreach ($name in @('d3d11.dll','FC4Enhanced.dll','FC4D3D11Bridge.dll')) {
 }
 $receipt = [ordered]@{ schema=1; scope='private compilation only'; source_commit=$commit;
     minhook_commit=$minPin; streamline_headers_commit=$slPin; configuration='Release x64';
-    files=$files; compiled=$true; game_verified=$false; deployable=$false; permissive_diagnostic=[bool]$EnablePermissiveDiagnostic }
+    files=$files; compiled=$true; game_verified=$false; deployable=$false; permissive_diagnostic=[bool]$EnablePermissiveDiagnostic;
+    prototype_checks=$prototypeChecks }
 $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
 Write-Host "PRIVATE BUILD SUCCEEDED: $payload"
 Write-Host "Receipt: $(Join-Path $build 'private-build-receipt.json')"

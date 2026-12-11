@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env, run_group, CAMPAIGNS, sustained_viewport_publication, sustained_projection_publication, classify_application_errors, application_crash_check
 
-from private_ngx_trial import summarize_trial_progress
+from private_ngx_trial import summarize_trial_progress, PROTOTYPE_CHECKS
 
 class PrivateTrialTest(unittest.TestCase):
     def setUp(self):
@@ -32,11 +32,19 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(set(expected),set(NAMES))
         with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head,permissive_diagnostic=True)
         r['permissive_diagnostic']=True
+        for bad in (None, [], PROTOTYPE_CHECKS[:-1], PROTOTYPE_CHECKS[::-1], PROTOTYPE_CHECKS+['extra'], PROTOTYPE_CHECKS[:-1]+[PROTOTYPE_CHECKS[0]]):
+            r['prototype_checks']=bad
+            receipt.write_text(json.dumps(r),encoding='utf-8-sig')
+            with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head,permissive_diagnostic=True)
+        r['prototype_checks']=PROTOTYPE_CHECKS
         receipt.write_text(json.dumps(r),encoding='utf-8-sig')
         diagnostic=load_build_receipt(self.payload,self.payload,head,permissive_diagnostic=True)
         self.assertEqual(set(diagnostic),set(NAMES))
         with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head,permissive_diagnostic=False)
         r['permissive_diagnostic']=False
+        receipt.write_text(json.dumps(r),encoding='utf-8-sig')
+        with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head)
+        r['prototype_checks']=[]
         receipt.write_text(json.dumps(r),encoding='utf-8-sig')
         with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,'b'*40)
         (self.payload/NAMES[0]).write_bytes(b'changed')
@@ -1985,13 +1993,22 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('include("${CMAKE_CURRENT_SOURCE_DIR}/prototype_checks.cmake")',private)
         self.assertIn("add_custom_target(FC4PrivatePrototypeChecks",checks)
         self.assertIn("DEPENDS",checks)
-        for target in ("native_geometry_warmup_test","warp_hooks_test","warp_frame_surface_probe_test","dunia_constants_test","d3d11_motion_decode_test","warp_constant_capture_test","d3d11_frame_test"):
+        for target in ("native_geometry_warmup_test","warp_hooks_test","warp_frame_surface_probe_test","dunia_constants_test","d3d11_motion_decode_test","warp_constant_capture_test","d3d11_frame_test","d3d11_snapshot_test"):
             self.assertIn('COMMAND "$<TARGET_FILE:'+target+'>"',checks)
             self.assertIn(target,checks.split("DEPENDS",1)[1])
-            self.assertNotIn("'"+target+"'",fixture)
-        self.assertEqual(checks.count('COMMAND "$<TARGET_FILE:'),8)
+            self.assertNotIn("'--target','"+target+"'",fixture)
+        self.assertEqual(checks.count('COMMAND "$<TARGET_FILE:'),9)
         self.assertIn('COMMAND "$<TARGET_FILE:warp_hooks_test>" dxgi-pixels',checks)
-        self.assertIn("seven targeted native/temporal/WARP fixtures passed (eight executions)",fixture)
+        self.assertIn("eight targeted native/temporal/WARP fixtures passed (nine executions)",fixture)
+        import re
+        commands = re.findall(r'COMMAND "\$<TARGET_FILE:([^>]+)>"(?: (dxgi-pixels))?',checks)
+        self.assertEqual([target+(" "+arg if arg else "") for target,arg in commands],PROTOTYPE_CHECKS)
+        declared=fixture.split('$prototypeChecks = @(',1)[1].split(')',1)[0]
+        self.assertEqual(re.findall(r"'([^']+)'",declared),PROTOTYPE_CHECKS)
+        self.assertLess(fixture.index("'--target','FC4PrivatePrototypeChecks'"),fixture.index('$prototypeChecks = @('))
+        self.assertIn('prototype_checks=$prototypeChecks',build)
+        child=(root/'audit/prototype-build-graph/child/CMakeLists.txt').read_text(encoding='utf-8')
+        self.assertIn('target_compile_definitions(d3d11_snapshot_test PRIVATE FC4_FAIL_FIXTURE)',child)
         workflow=(root/'.github/workflows/native.yml').read_text(encoding='utf-8')
         self.assertIn("branches: [main, prototype-live]",workflow)
         self.assertIn("Parse private prototype build script",workflow)

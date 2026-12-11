@@ -27,6 +27,8 @@ CONFLICTS = {n.casefold() for n in NAMES} | {
 SDK_BLOB = "23c4672e4a31ef303e8f98ff4f0d146bd1718ccf"
 MINHOOK_PIN = "c3fcafdc10146beb5919319d0683e44e3c30d537"
 STREAMLINE_PIN = "625db07d4bca5abc67d781c42af7e7fb0761f1b6"
+# Exact checked aggregate executions; not an SDK or gameplay attestation.
+PROTOTYPE_CHECKS = ["native_geometry_warmup_test","warp_hooks_test","warp_hooks_test dxgi-pixels","warp_frame_surface_probe_test","dunia_constants_test","d3d11_motion_decode_test","warp_constant_capture_test","d3d11_frame_test","d3d11_snapshot_test"]
 
 def digest(path):
     info = regular(path)
@@ -51,6 +53,9 @@ def load_build_receipt(build, payload, expected_commit, *, permissive_diagnostic
         r.get('game_verified') is not False or r.get('deployable') is not False or
         r.get('permissive_diagnostic',False) is not permissive_diagnostic):
         raise ValueError('private build receipt does not match current source/pins; build a fresh private kit')
+    checks = r.get('prototype_checks', [])
+    if checks != (PROTOTYPE_CHECKS if permissive_diagnostic else []):
+        raise ValueError('private targeted fixture list missing or mismatched; build a fresh private kit')
     rows = r.get('files')
     if not isinstance(rows, list) or len(rows) != len(NAMES):
         raise ValueError('invalid private build file list')
