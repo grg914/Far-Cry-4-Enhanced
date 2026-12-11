@@ -1603,6 +1603,11 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('const bool alternate=captureThread()&&!independent&&combinedGeometry&&publicationActivationSink&&', present)
         self.assertIn('if(captureThread()&&publicationActivationSink&&liveDlaaActive.load())', present)
         self.assertIn('if(captureThread()&&combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&chain==captureChain()&&ordinary)', present)
+        # A foreign Present can overlap combined-route attachment. The
+        # post-call mirror refresh must test ownership before mode state.
+        refresh=present.split('// A native-only prototype boundary',1)[1].split('expireUploads(); // refresh mirrors only',1)[0]
+        self.assertIn('if(!ignoreBoundary&&captureThread()&&eligible&&privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&',refresh)
+        self.assertIn('hr==S_OK&&stableSelected&&queryClearBeforePresent&&queryClearAtReturn&&',refresh)
         self.assertNotIn('const bool alternate=!independent&&combinedGeometry', present)
         self.assertNotIn('if(combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&captureThread()', present)
 

@@ -3220,8 +3220,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // A native-only prototype boundary can start a fresh interval even
     // if original Present did observed native work. Do not carry camera
     // or motion uploads written reentrantly inside that call into it.
-    if(!ignoreBoundary&&privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&
-        eligible&&hr==S_OK&&stableSelected&&queryClearBeforePresent&&queryClearAtReturn&&
+    // The mode is owner-only and can change during route attachment.
+    // Recheck current ownership after original Present before reading it.
+    if(!ignoreBoundary&&captureThread()&&eligible&&privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&
+        hr==S_OK&&stableSelected&&queryClearBeforePresent&&queryClearAtReturn&&
         !finalPresentWitness&&!geometryWarmup.armed()&&!privateTrialComposed)
         expireUploads(); // refresh mirrors only: the logical interval advanced before Present
     if(captureThread()&&publicationActivationSink&&liveDlaaActive.load()){
