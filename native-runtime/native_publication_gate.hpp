@@ -107,6 +107,25 @@ public:
     // Only during quiescent hook cleanup; never reset during a trial.
     void reset() noexcept {identity_=nullptr;suspended_=false;}
 };
+// Stack-owned backbuffer for the exact Present tail. Only the acquiring
+// thread may retire it before a reentrant selected resize, and never while
+// a draw or internal callback can be using its borrowed pointer.
+class ScopedPresentBackbuffer {
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> source_;
+    const DWORD owner_{GetCurrentThreadId()};
+public:
+    explicit ScopedPresentBackbuffer(IDXGISwapChain* chain) noexcept {
+        if(chain&&chain->GetBuffer(0,IID_PPV_ARGS(source_.GetAddressOf()))!=S_OK)source_.Reset();
+    }
+    ScopedPresentBackbuffer(const ScopedPresentBackbuffer&)=delete;
+    ScopedPresentBackbuffer& operator=(const ScopedPresentBackbuffer&)=delete;
+    ID3D11Texture2D* get() const noexcept {return GetCurrentThreadId()==owner_?source_.Get():nullptr;}
+    bool retireForResize(bool insideDraw,bool internal) noexcept {
+        if(GetCurrentThreadId()!=owner_||insideDraw||internal||!source_)return false;
+        source_.Reset();return true;
+    }
+    void reset() noexcept {if(GetCurrentThreadId()==owner_)source_.Reset();}
+};
 // Selected render-owner only. The prior successful native publication is a
 // necessary runtime corroboration of an explicitly pre-selected chain, NOT
 // selection before use, complete write provenance or actual raster proof.

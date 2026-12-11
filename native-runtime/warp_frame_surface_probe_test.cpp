@@ -1308,6 +1308,28 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
            FAILED(b->GetBuffer(0,IID_PPV_ARGS(bb.GetAddressOf())))||
            FAILED(d->CreateRenderTargetView(bb.Get(),nullptr,br.GetAddressOf())))return 1542;
         std::puts("WARP terminal resize: held-buffer negative control; live private storage and selected chain retained");
+        // Same scoped hold used by the actual Present hook. With no
+        // fixture-native references left, it alone prevents resizing.
+        fc4native::ScopedPresentBackbuffer presentHold(b.Get());
+        if(!presentHold.get()||presentHold.retireForResize(true,false)||
+           presentHold.retireForResize(false,true)||!presentHold.get())return 1543;
+        br.Reset();bb.Reset();
+        if(SUCCEEDED(b->ResizeBuffers(1,160,96,DXGI_FORMAT_B8G8R8A8_UNORM,0)))return 1544;
+        if(!presentHold.retireForResize(false,false)||presentHold.get()||
+           presentHold.retireForResize(false,false))return 1545;
+        if(b->ResizeBuffers(1,160,96,DXGI_FORMAT_B8G8R8A8_UNORM,0)!=S_OK)return 1546;
+        if(b->ResizeBuffers(1,128,72,DXGI_FORMAT_B8G8R8A8_UNORM,0)!=S_OK||
+           FAILED(b->GetBuffer(0,IID_PPV_ARGS(bb.GetAddressOf())))||
+           FAILED(d->CreateRenderTargetView(bb.Get(),nullptr,br.GetAddressOf())))return 1547;
+        // A resize during an already-issued shifted interval is terminal,
+        // not a reset that silently forgets the submission.
+        fc4native::NativeGeometryWarmup interrupted;
+        interrupted.presentPrototype(true,false,false);
+        interrupted.noteExperimentalSubmission(true);
+        interrupted.notePrototypeComposeAttempt();
+        interrupted.presentPrototype(false,false,true);
+        if(!interrupted.experimentalFailed()||interrupted.prototypeCooldown())return 1548;
+        std::puts("WARP scoped Present backbuffer: guarded retirement and real resize passed");
         resize.reset(); // quiescent cleanup only
         if(resize.suspended()||resize.suspend(b.Get())||!resize.arm(a.Get())||
            !resize.suspend(a.Get()))return 79;

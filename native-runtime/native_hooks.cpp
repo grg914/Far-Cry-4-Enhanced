@@ -188,7 +188,7 @@ thread_local bool overlayInternal=false;
 thread_local fc4native::NativeTemporalCallWitness* presentMutationWitness=nullptr;
 using PresentTail=fc4native::PrototypePresentTailWitness;
 thread_local PresentTail* presentTailWitness=nullptr;
-thread_local ID3D11Texture2D* presentComposedSource=nullptr; // borrowed only across original Present
+thread_local fc4native::ScopedPresentBackbuffer* presentComposedHold=nullptr; // stack owner across original Present
 void notePresentMutation(ID3D11DeviceContext* c,unsigned kind=PresentTail::other,unsigned operation=PresentTail::opUnknown) noexcept {
     if(presentMutationWitness&&!overlayInternal&&c==context.Get()){
         presentMutationWitness->observe(false);
@@ -1301,6 +1301,8 @@ void observePixelPrepass(ID3D11DeviceContext* c) noexcept {
 void observe(ID3D11DeviceContext* c,UINT count,UINT instances,FC4DrawKind kind,UINT start,RasterDraw& census,INT base=0,UINT firstInstance=0) noexcept {
     unsigned tailKind=PresentTail::other;
     if(presentTailWitness&&!overlayInternal&&c==context.Get()){
+        // DrawScope prevents retirement while this borrowed pointer is in use.
+        auto* presentComposedSource=presentComposedHold?presentComposedHold->get():nullptr;
         const auto refused=fc4native::prototypePresentDrawRefusals(c);
         if(!refused)tailKind=PresentTail::nonImage;
         else {
@@ -2944,7 +2946,8 @@ void suspendLostDevice(IDXGISwapChain* chain,HRESULT hr,bool priorSameDevice=fal
     }
     // Preserve device-loss reporting and sticky suspension, but never
     // reenter private cancellation after the terminal owner boundary.
-    if(!privateTerminalBypass()&&captureThread()&&!insideDraw&&!overlayInternal&&liveDlaaActive.load()){
+    if(!privateTerminalBypass()&&captureThread()&&!insideDraw&&!overlayInternal&&liveDlaaActive.load()&&
+       !(fc4native::privatePrototypeLiveBuilt()&&privatePermissiveDiagnostic&&presentMutationWitness)){
         liveDlaaRoute.invalidateLiveInterval();
         livePublication.invalidateInterval();
         privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
@@ -2957,7 +2960,16 @@ bool suspendPrivateResize(IDXGISwapChain* chain) noexcept {
         // ResizeBuffers. On another thread no render-owned state is touched.
         // Terminal history was already retired by the selected owner.
         // Do not reset warmup or touch retained private resources on resize.
-        if(!privateTerminalBypass()&&captureThread()&&!insideDraw&&!overlayInternal){
+        if(!privateTerminalBypass()&&captureThread()&&fc4native::privatePrototypeLiveBuilt()&&
+           privatePermissiveDiagnostic&&presentMutationWitness){
+            // The outer Present still owns the failed-interval accounting.
+            // Preserve its issued/compose evidence; poison both witnesses.
+            presentMutationWitness->observe(false);
+            if(presentTailWitness)presentTailWitness->observe(PresentTail::other);
+            // Same-thread only. A draw/internal callback may still borrow
+            // this texture: in that case retain it and forward unchanged.
+            if(presentComposedHold)presentComposedHold->retireForResize(insideDraw,overlayInternal);
+        }else if(!privateTerminalBypass()&&captureThread()&&!insideDraw&&!overlayInternal){
             if(liveDlaaActive.load())liveDlaaRoute.invalidateLiveInterval();
             privateTrialComposed=privateTrialEvaluated=false;
             privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
@@ -3142,13 +3154,13 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         liveDlaaRoute.completedNativePublication()&&livePublication.matchedCurrent();
     fc4native::PrototypePresentTailWitness tailMutation;
     // The preceding exact blit was to this selected chain's buffer 0.
-    // Reacquire it only for this call; never retain it across Present return.
-    ComPtr<ID3D11Texture2D> composedSource;
-    if(completedPrototypeTail&&chain->GetBuffer(0,IID_PPV_ARGS(composedSource.GetAddressOf()))!=S_OK)composedSource.Reset();
+    // The owner can retire this reference before a same-thread selected
+    // resize outside a draw. Foreign threads cannot touch the stack hold.
+    fc4native::ScopedPresentBackbuffer composedSource(completedPrototypeTail?chain:nullptr);
     if(observedPrivateOwner)presentMutationWitness=&presentMutation;
-    if(completedPrototypeTail){presentTailWitness=&tailMutation;presentComposedSource=composedSource.Get();}
+    if(completedPrototypeTail){presentTailWitness=&tailMutation;presentComposedHold=&composedSource;}
     const auto hr=origPresent(chain,interval,flags);
-    presentComposedSource=nullptr;composedSource.Reset();
+    presentComposedHold=nullptr;composedSource.reset();
     presentTailWitness=nullptr;
     presentMutationWitness=nullptr;
     // A concurrent native Present may return after the selected owner

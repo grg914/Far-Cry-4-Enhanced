@@ -536,7 +536,7 @@ class PrivateTrialTest(unittest.TestCase):
             self.assertIn("\n    "+call+"\n    if(privateTerminalBypass())"+ret,body,name)
         present=source.split("STDMETHODCALLTYPE hookPresent(",1)[1].split("\n}",1)[0]
         post=present.split("const auto hr=origPresent(chain,interval,flags);",1)[1]
-        for cleanup in ("presentComposedSource=nullptr;composedSource.Reset();",
+        for cleanup in ("presentComposedHold=nullptr;composedSource.reset();",
                         "presentTailWitness=nullptr;", "presentMutationWitness=nullptr;"):
             self.assertLess(post.index(cleanup),post.index("if(privateTerminalBypass()){inside=false;return hr;}"))
         self.assertLess(post.index("if(privateTerminalBypass()){inside=false;return hr;}"),post.index("queryClearAfterPresent"))
@@ -1626,6 +1626,13 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(resize.index('privateResizeGuard.suspend(chain)'),resize.index('if(!privateTerminalBypass()&&captureThread()'))
         self.assertLess(resize.index('if(!privateTerminalBypass()&&captureThread()'),resize.index('liveDlaaRoute.invalidateLiveInterval()'))
         self.assertIn('if(!privateTerminalBypass()&&ownerBefore&&captureThread()',resize)
+        reentrant=resize.split('privatePermissiveDiagnostic&&presentMutationWitness){',1)[1].split('}else if',1)[0]
+        self.assertIn('presentMutationWitness->observe(false)',reentrant)
+        self.assertIn('presentTailWitness->observe(PresentTail::other)',reentrant)
+        self.assertIn('presentComposedHold->retireForResize(insideDraw,overlayInternal)',reentrant)
+        self.assertNotIn('geometryWarmup.reset()',reentrant)
+        self.assertNotIn('invalidateLiveInterval()',reentrant)
+        self.assertIn('!(fc4native::privatePrototypeLiveBuilt()&&privatePermissiveDiagnostic&&presentMutationWitness)',lost)
         for name in ('ResizeBuffers','ResizeBuffers1'):
             body=hooks.split('HRESULT STDMETHODCALLTYPE hookPrivate'+name+'(',1)[1].split('return hr;',1)[0]
             self.assertLess(body.index('suspendPrivateResize(chain)'),body.index('orig'+name+'('))
@@ -1806,9 +1813,15 @@ class PrivateTrialTest(unittest.TestCase):
         bridge=frame.split('inline PrototypeDxgiTail prototypePresentDxgiBindings(',1)[1].split('inline bool nonCameraColorPass(',1)[0]
         for required in ('prototypeDxgiDestinationUsage(usage)','prototypePresentDrawRefusals(c)!=1u','targetId.Get()!=dstId.Get()','composedId.Get()==dstId.Get()','D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP','D3D11_SRV_DIMENSION_TEXTURE3D','prototypePresentBridgeBinding(c,composed,destination,0,width,height)','actualId.Get()==composedId.Get()','dxgi->GetUsage(&usage)!=S_OK'):
             self.assertIn(required,bridge)
-        self.assertIn('chain->GetBuffer(0,IID_PPV_ARGS(composedSource.GetAddressOf()))',present)
-        self.assertLess(present.index('presentComposedSource=composedSource.Get()'),present.index('const auto hr=origPresent('))
-        self.assertGreater(present.index('presentComposedSource=nullptr;composedSource.Reset();'),present.index('const auto hr=origPresent('))
+        self.assertIn('ScopedPresentBackbuffer composedSource(completedPrototypeTail?chain:nullptr)',present)
+        self.assertLess(present.index('presentComposedHold=&composedSource'),present.index('const auto hr=origPresent('))
+        self.assertGreater(present.index('presentComposedHold=nullptr;composedSource.reset();'),present.index('const auto hr=origPresent('))
+        self.assertIn('presentComposedHold?presentComposedHold->get():nullptr',observed)
+        gate=(Path(__file__).resolve().parents[1]/'native-runtime/native_publication_gate.hpp').read_text(encoding='utf-8')
+        hold=gate.split('class ScopedPresentBackbuffer {',1)[1].split('// Selected render-owner only.',1)[0]
+        self.assertIn('chain->GetBuffer(0,IID_PPV_ARGS(source_.GetAddressOf()))!=S_OK',hold)
+        self.assertIn('GetCurrentThreadId()!=owner_||insideDraw||internal||!source_',hold)
+        self.assertIn('ScopedPresentBackbuffer(const ScopedPresentBackbuffer&)=delete',hold)
         endpoint=present.split('const bool safeUnjoinedPrototypeTail=',1)[1].split(';',1)[0]
         for required in ('completedPrototypeTail','tailMutation.recoverableUnjoined()','geometryFrame.diagnosticReady()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()'):
             self.assertIn(required,endpoint)
