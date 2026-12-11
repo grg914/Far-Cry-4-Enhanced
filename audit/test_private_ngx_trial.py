@@ -1382,7 +1382,10 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('else present(covered,composed);',warmup)
         self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness);', hooks)
         self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());',hooks)
-        self.assertIn('presentTailWitness=nullptr;\n    presentMutationWitness=nullptr;\n    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));',hooks)
+        self.assertIn('presentTailWitness=nullptr;\n    presentMutationWitness=nullptr;',hooks)
+        post_present=hooks.split('const auto hr=origPresent(chain,interval,flags);',1)[1]
+        self.assertLess(post_present.index('presentMutationWitness=nullptr;'),post_present.index('if(privateTerminalBypass()){inside=false;return hr;}'))
+        self.assertLess(post_present.index('if(privateTerminalBypass()){inside=false;return hr;}'),post_present.index('const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));'))
         self.assertIn('queryClearBeforePresent&&finalPresentWitness);',hooks)
         self.assertIn('nativeGeometryPublicationVerified(coveredBeforePresent,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness)',hooks)
         self.assertIn('const bool retainHistory=joined&&exactGeometryPublication;', hooks)
