@@ -64,6 +64,27 @@ if(FC4_NGX_FRAME_BACKEND)
   target_compile_definitions(fc4_ngx_frame PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN FC4_NGX_PINNED_DLL_SHA256="${ngx_runtime_sha256}")
   target_include_directories(fc4_ngx_frame PRIVATE "${FC4_NGX_SDK_ROOT}/include")
   target_link_libraries(fc4_ngx_frame PUBLIC fc4_streamline_loader PRIVATE d3d11 dxgi "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+  # Direct DLAA route (docs/direct-dlaa-route.md): standalone d3d11.dll proxy
+  # with the NGX backend. Exclusive with the historical private proxy.
+  option(FC4_DIRECT_DLAA "Build the direct DLAA d3d11.dll proxy (private, not distributable)" OFF)
+  if(FC4_DIRECT_DLAA)
+    if(FC4_NGX_PRIVATE_PROXY)
+      message(FATAL_ERROR "FC4_DIRECT_DLAA and FC4_NGX_PRIVATE_PROXY are exclusive")
+    endif()
+    add_subdirectory(../native-runtime fc4-native EXCLUDE_FROM_ALL)
+    add_library(FC4DirectDlaaProxy SHARED ../direct-dlaa/direct_proxy.cpp ../direct-dlaa/direct_proxy.def direct_ngx_backend.cpp)
+    target_compile_options(FC4DirectDlaaProxy PRIVATE /analyze /we6011 /we6001)
+    target_compile_definitions(FC4DirectDlaaProxy PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN FC4_NGX_PINNED_DLL_SHA256="${ngx_runtime_sha256}")
+    target_include_directories(FC4DirectDlaaProxy PRIVATE "${FC4_NGX_SDK_ROOT}/include")
+    target_link_libraries(FC4DirectDlaaProxy PRIVATE FC4DirectRuntime fc4_streamline_loader d3d11 dxgi bcrypt "${FC4_NGX_SDK_ROOT}/${ngx_lib}")
+    set_target_properties(FC4DirectDlaaProxy PROPERTIES OUTPUT_NAME d3d11 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/direct-proxy" ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/direct-proxy")
+    # Regressions run before any binary leaves the build tree.
+    add_custom_target(FC4DirectDlaaChecks
+      COMMAND "$<TARGET_FILE:direct_dlaa_core_test>"
+      COMMAND "$<TARGET_FILE:warp_direct_dlaa_test>"
+      VERBATIM USES_TERMINAL)
+    add_dependencies(FC4DirectDlaaChecks FC4DirectDlaaProxy warp_direct_dlaa_test direct_dlaa_core_test)
+  endif()
   option(FC4_NGX_PRIVATE_PROXY "Build explicit-host private NGX proxy (not a release kit)" OFF)
   option(FC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC "Private opt-in partial-raster camera-only experiment; never distribute" OFF)
   if(FC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC AND NOT FC4_NGX_PRIVATE_PROXY)

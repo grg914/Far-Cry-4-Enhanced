@@ -1,0 +1,87 @@
+#pragma once
+// Direct DLAA route — Windows runtime.
+//
+// Hooks, each with a pointer-compare fast path:
+//   IDXGISwapChain::Present / ResizeBuffers, IDXGIFactory::CreateSwapChain,
+//   ID3D11Device::CreatePixelShader, ID3D11DeviceContext::PSSetShader,
+//   OMSetRenderTargets(+AndUnorderedAccessViews), RSSetViewports, ClearState,
+//   Draw / DrawIndexed / DrawInstanced / DrawIndexedInstanced.
+// Every hook forwards straight to the original when the route is dead, when it
+// runs on another thread or context, or while the mod itself (or DXGI inside
+// Present) is executing. No locks are taken on the render thread.
+//
+// The runtime binds to the device of the first swapchain that presents, on
+// the presenting thread. Probe devices created earlier are ignored.
+#include "direct_dlaa_core.hpp"
+#include <d3d11.h>
+#include <dxgi.h>
+
+namespace fc4direct {
+
+struct BackendInputs {
+    ID3D11Texture2D* color{};   // HDR scene, R16G16B16A16_FLOAT
+    ID3D11Texture2D* depth{};   // R32_FLOAT device depth (reverse-Z), private copy
+    ID3D11Texture2D* motion{};  // R16G16_FLOAT, UV displacement previous - current
+    ID3D11Texture2D* output{};  // R16G16B16A16_FLOAT, SRV + UAV
+    UINT width{}, height{};
+    float jitterX{}, jitterY{};   // pixels, as sent to the backend
+    float mvScaleX{}, mvScaleY{}; // UV -> pixels
+    bool reset{};
+    float frameTimeMs{};
+};
+
+// Evaluation backend. The private build wraps NGX DLAA (preset M); tests use
+// a mock. All calls happen on the render thread inside the mod's isolated
+// device-context state, with every hook in pass-through.
+class Backend {
+public:
+    virtual ~Backend() = default;
+    // Create or re-create the feature for this extent. S_OK = ready.
+    virtual HRESULT prepare(ID3D11DeviceContext* context, UINT width, UINT height) noexcept = 0;
+    virtual HRESULT evaluate(ID3D11DeviceContext* context, const BackendInputs& in) noexcept = 0;
+    // Drop extent-dependent state (swapchain resize). Never unloads the SDK.
+    virtual void release(ID3D11DeviceContext* context) noexcept = 0;
+};
+
+struct ShaderIds {
+    // Lowercase hex SHA-256 of the pixel shader bytecode.
+    const char* motion{};   // engine motion pass: t0 depth, b0 reprojection matrix
+    const char* anchor{};   // first HDR scene consumer (preferred anchor)
+    const char* compose{};  // tonemap/compose pass (anchor if the first is absent)
+};
+
+// FC4 identities from the archived publication route analysis
+// (native-runtime/frame_surface_probe.hpp).
+inline constexpr ShaderIds fc4ShaderIds{
+    "886924cd7ab3bd22689b241ee0fc7b8548ff268a9a720a9bd8255059815579b7",
+    "e93204fe42471468c0f79dab72bf261e73881077fc5675d873de7d881e53572d",
+    "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+};
+
+struct RuntimeConfig {
+    Config controller{};
+    ShaderIds shaders{fc4ShaderIds};
+    float jitterSignX{1.f}, jitterSignY{1.f}; // sign of the offset sent to the backend
+    wchar_t logPath[260]{};                   // optional; one line per logInterval presents
+    UINT logInterval{60};
+};
+
+struct RuntimeStats {
+    Stats controller{};
+    Mode mode{Mode::learning};
+    uint64_t evaluations{}, copies{}, motionCaptures{}, anchors{}, jitteredViewports{}, prepares{};
+    HRESULT lastBackend{S_OK}, deviceRemoved{S_OK};
+    UINT width{}, height{};
+    bool bound{};
+};
+
+// Install the hooks once per process, using any device of the process to
+// locate the D3D11/DXGI implementations. An optional swapchain is hooked
+// immediately; later ones are hooked through the DXGI factory.
+// The backend must outlive the process (it is never deleted).
+HRESULT install(ID3D11Device* anyDevice, IDXGISwapChain* initialChain, Backend*, const RuntimeConfig&) noexcept;
+bool installed() noexcept;
+// Snapshot for tests and logs. Render thread only (or after rendering stopped).
+RuntimeStats stats() noexcept;
+
+} // namespace fc4direct
