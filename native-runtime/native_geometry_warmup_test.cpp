@@ -8,8 +8,8 @@ int main(){
     // Exhaust the independent terminal inputs, including an unshifted
     // session with permanent suspension. Preserve native-only warmup on
     // the all-clear case (temporary outstanding queries are not loss).
-    for(unsigned mask=0;mask<16;++mask){
-        const bool terminal=fc4native::prototypeTerminalRequired(mask&1u,mask&2u,mask&4u,(mask&8u)?16u:0u);
+    for(unsigned mask=0;mask<32;++mask){
+        const bool terminal=fc4native::prototypeTerminalRequired(mask&1u,mask&2u,mask&4u,mask&8u,(mask&16u)?16u:0u);
         if(terminal!=(mask!=0))return 90;
         fc4native::PrivateTerminalPassthrough latch;
         if(latch.latchAfterBoundary(false,terminal,true)||latch.bypass())return 91;

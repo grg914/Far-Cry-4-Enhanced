@@ -3554,12 +3554,12 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         privatePermissiveDiagnostic&&combinedGeometry&&publicationActivationSink&&
         chain==captureChain()&&!insideDraw&&!overlayInternal){
         const bool failedInterval=geometryWarmup.experimentalFailed();
-        const bool terminal=fc4native::prototypeTerminalRequired(failedInterval,contextConflict.load(),
+        const bool terminal=fc4native::prototypeTerminalRequired(failedInterval,geometryFault,contextConflict.load(),
             privateResizeGuard.suspended(),nativeQueries.lossMask());
         if(terminal){
-            // A permanent conflict, resize or lost query proof can occur
-            // before the first shifted draw or between otherwise valid
-            // intervals. No future private operation is admissible. Retire
+            // A sticky geometry fault, owner conflict, resize or lost query
+            // proof can occur before the first shifted draw or between
+            // otherwise valid intervals. No future private operation is admissible. Retire
             // any confirmed history not already cancelled by failed-interval
             // accounting. This is owner-side logical invalidation, not SDK
             // destruction, a GPU wait or another frame boundary.

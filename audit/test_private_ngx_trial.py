@@ -524,7 +524,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertRegex(source,r"if\(fc4native::privatePrototypeLiveBuilt\(\)&&captureThread\(\)&&!ignoreBoundary&&\s*privatePermissiveDiagnostic&&combinedGeometry&&publicationActivationSink&&\s*chain==captureChain\(\)&&!insideDraw&&!overlayInternal\)\{")
         present=source.split("STDMETHODCALLTYPE hookPresent(",1)[1].split("bool installPresent(",1)[0]
         stop=present.split("// At this point the owner has already executed",1)[1].split("if(traceIdentity",1)[0]
-        self.assertIn("prototypeTerminalRequired(failedInterval,contextConflict.load(),\n            privateResizeGuard.suspended(),nativeQueries.lossMask())",stop)
+        self.assertIn("prototypeTerminalRequired(failedInterval,geometryFault,contextConflict.load(),\n            privateResizeGuard.suspended(),nativeQueries.lossMask())",stop)
         self.assertLess(stop.index("if(!failedInterval)liveDlaaRoute.invalidateLiveInterval();"),stop.index("privateTerminalPassthrough.latchAfterBoundary(true,terminal,true)"))
         self.assertLess(present.index("privateTrialComposed=privateTrialEvaluated=false;"),present.index("prototypeTerminalRequired("))
         self.assertNotIn("nativeQueries.clear()",stop)
