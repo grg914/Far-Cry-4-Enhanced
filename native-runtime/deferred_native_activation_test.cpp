@@ -1,5 +1,6 @@
 #include "deferred_native_activation.hpp"
 #include "private_terminal_passthrough.hpp"
+#include "native_geometry_warmup.hpp"
 #include <cstdlib>
 #include <cstdio>
 using fc4native::DeferredNativeActivation;
@@ -72,7 +73,23 @@ int main(){
     require(!terminal.latchAfterBoundary(false,true,true));
     require(!terminal.latchAfterBoundary(true,false,true));
     require(!terminal.latchAfterBoundary(true,true,false));
-    require(terminal.latchAfterBoundary(true,true,true));
+    fc4native::NativeGeometryWarmup warmup;
+    warmup.presentPrototype(true,false,false);
+    require(warmup.armed());
+    warmup.noteExperimentalSubmission(true);
+    warmup.presentPrototype(true,false,false,true);
+    require(warmup.prototypeCooldown()==8&&!warmup.experimentalFailed());
+    require(!terminal.latchAfterBoundary(true,warmup.experimentalFailed(),true));
+    for(unsigned i=0;i<8;++i)warmup.presentPrototype(true,false,false);
+    require(warmup.armed());
+    warmup.noteExperimentalSubmission(true);
+    warmup.notePrototypeComposeAttempt();
+    warmup.presentPrototype(true,false,false,true);
+    require(warmup.experimentalFailed()&&warmup.prototypeCooldown()==0);
+    require(terminal.latchAfterBoundary(true,warmup.experimentalFailed(),true));
+    // Resize's existing warmup reset does not reopen the terminal latch.
+    warmup.reset();
+    require(terminal.bypass());
     unsigned nativeCalls=0,privateCalls=0;
     for(unsigned i=0;i<12000;++i){
         if(!terminal.bypass())++privateCalls;

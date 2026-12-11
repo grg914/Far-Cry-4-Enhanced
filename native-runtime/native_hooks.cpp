@@ -376,6 +376,10 @@ fc4native::NativePublicationActivationOnce publicationActivation;
 fc4native::DeferredNativeActivation deferredActivation;
 fc4native::PrivateTerminalPassthrough privateTerminalPassthrough;
 fc4native::StartupTrace privateTerminalTrace;
+// Compile away the new hook fast path in ordinary/non-prototype builds.
+bool privateTerminalBypass() noexcept {
+    return fc4native::privatePrototypeLiveBuilt()&&privateTerminalPassthrough.bypass();
+}
 fc4native::DeferredActivationCensus deferredCensus;
 fc4native::StartupTrace deferredCensusTrace;
 std::atomic<bool> deferredShaderWatch{false},deferredForeignBoundary{false};
@@ -572,10 +576,10 @@ bool identify(const void* bytes,SIZE_T size,Entry& entry,fc4native::ShaderReflec
     return false;
 }
 HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11VertexShader** out) noexcept {
-    if(privateTerminalPassthrough.bypass())return origVertex(d,bytes,size,l,out);
+    if(privateTerminalBypass())return origVertex(d,bytes,size,l,out);
     const DeferredShaderCreation deferredCreation;
     const auto hr=origVertex(d,bytes,size,l,out);
-    if(privateTerminalPassthrough.bypass())return hr;
+    if(privateTerminalBypass())return hr;
     if(!overlayInternal&&active.load()&&d==device.Get()&&SUCCEEDED(hr)&&out&&*out){
         fc4native::CameraLayout layout{};
         fc4native::ShaderReflectionScope reflection(bytes,size);
@@ -601,10 +605,10 @@ HRESULT STDMETHODCALLTYPE hookCreateVertexShader(ID3D11Device* d,const void* byt
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreateGeometryShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11GeometryShader** out) noexcept {
-    if(privateTerminalPassthrough.bypass())return origGeometry(d,bytes,size,l,out);
+    if(privateTerminalBypass())return origGeometry(d,bytes,size,l,out);
     const DeferredShaderCreation deferredCreation;
     const auto hr=origGeometry(d,bytes,size,l,out);
-    if(privateTerminalPassthrough.bypass())return hr;
+    if(privateTerminalBypass())return hr;
     // Do not register CreateGeometryShaderWithStreamOutput or dynamic
     // class linkage. The native result and HRESULT are never altered.
     if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
@@ -617,10 +621,10 @@ HRESULT STDMETHODCALLTYPE hookCreateGeometryShader(ID3D11Device* d,const void* b
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreateHullShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11HullShader** out) noexcept {
-    if(privateTerminalPassthrough.bypass())return origHull(d,bytes,size,l,out);
+    if(privateTerminalBypass())return origHull(d,bytes,size,l,out);
     const DeferredShaderCreation deferredCreation;
     const auto hr=origHull(d,bytes,size,l,out);
-    if(privateTerminalPassthrough.bypass())return hr;
+    if(privateTerminalBypass())return hr;
     if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
         std::array<char,65> digest{};
         const bool treeHull=shaDigest(bytes,size,digest)&&fc4native::archivedTreeHull(std::string_view(digest.data(),64));
@@ -629,10 +633,10 @@ HRESULT STDMETHODCALLTYPE hookCreateHullShader(ID3D11Device* d,const void* bytes
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreateDomainShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11DomainShader** out) noexcept {
-    if(privateTerminalPassthrough.bypass())return origDomain(d,bytes,size,l,out);
+    if(privateTerminalBypass())return origDomain(d,bytes,size,l,out);
     const DeferredShaderCreation deferredCreation;
     const auto hr=origDomain(d,bytes,size,l,out);
-    if(privateTerminalPassthrough.bypass())return hr;
+    if(privateTerminalBypass())return hr;
     if(!overlayInternal&&active.load()&&nativeUploadEnabled&&d==device.Get()&&!l&&SUCCEEDED(hr)&&out&&*out){
         fc4native::ShaderReflectionScope reflection(bytes,size);
         geometryStageLinks.addViewportDomain(*out,bytes,size,&reflection);
@@ -647,10 +651,10 @@ HRESULT STDMETHODCALLTYPE hookCreateDomainShader(ID3D11Device* d,const void* byt
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11PixelShader** out) noexcept {
-    if(privateTerminalPassthrough.bypass())return origCreate(d,bytes,size,l,out);
+    if(privateTerminalBypass())return origCreate(d,bytes,size,l,out);
     const DeferredShaderCreation deferredCreation;
     const auto hr=origCreate(d,bytes,size,l,out);
-    if(privateTerminalPassthrough.bypass())return hr;
+    if(privateTerminalBypass())return hr;
     if (!overlayInternal && active.load() && d==device.Get() && SUCCEEDED(hr) && out && *out) {
         ++created;
         Entry candidate;
@@ -717,10 +721,10 @@ HRESULT STDMETHODCALLTYPE hookCreatePixelShader(ID3D11Device* d,const void* byte
     return hr;
 }
 HRESULT STDMETHODCALLTYPE hookCreateComputeShader(ID3D11Device* d,const void* bytes,SIZE_T size,ID3D11ClassLinkage* l,ID3D11ComputeShader** out) noexcept {
-    if(privateTerminalPassthrough.bypass())return origCompute(d,bytes,size,l,out);
+    if(privateTerminalBypass())return origCompute(d,bytes,size,l,out);
     const DeferredShaderCreation deferredCreation;
     const auto hr=origCompute(d,bytes,size,l,out);
-    if(privateTerminalPassthrough.bypass())return hr;
+    if(privateTerminalBypass())return hr;
     if(!active.load()||d!=device.Get()||FAILED(hr)||!out||!*out)return hr;
     ComputeEntry row{};
     fc4native::ShaderReflectionScope reflection(bytes,size);
@@ -757,7 +761,7 @@ bool onOwner(ID3D11DeviceContext* c) noexcept {
 }
 BOOL adoptChain(IDXGISwapChain*) noexcept;
 void STDMETHODCALLTYPE hookPSSetShader(ID3D11DeviceContext* c,ID3D11PixelShader* s,ID3D11ClassInstance* const* instances,UINT count) noexcept {
-    if(privateTerminalPassthrough.bypass())return origBind(c,s,instances,count);
+    if(privateTerminalBypass())return origBind(c,s,instances,count);
     notePresentMutation(c,PresentTail::shaderBinding,PresentTail::opShader);
     origBind(c,s,instances,count);
     if(overlayInternal)return;
@@ -1062,7 +1066,7 @@ struct PrivateTemporalCall {
     }
 };
 void STDMETHODCALLTYPE hookDispatch(ID3D11DeviceContext* c,UINT x,UINT y,UINT z) noexcept {
-    if(privateTerminalPassthrough.bypass())return origDispatch(c,x,y,z);
+    if(privateTerminalBypass())return origDispatch(c,x,y,z);
     notePresentMutation(c,PresentTail::other,PresentTail::opDispatch);
     if(overlayInternal){origDispatch(c,x,y,z);return;}
     // Match the actually bound shader at a nonempty selected-context dispatch.
@@ -1620,7 +1624,7 @@ void checkNativeWriteOwner(ID3D11DeviceContext* c,bool mutation=true,ID3D11Resou
        (liveDlaaActive.load()||geometryActive.load()))(void)onOwner(c);
 }
 HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT sub,D3D11_MAP type,UINT flags,D3D11_MAPPED_SUBRESOURCE* mapped) noexcept {
-    if(privateTerminalPassthrough.bypass())return origMap(c,r,sub,type,flags,mapped);
+    if(privateTerminalBypass())return origMap(c,r,sub,type,flags,mapped);
     checkNativeWriteOwner(c,true,r,PresentTail::opMap,type==D3D11_MAP_READ);
     UploadScope scope;
     const auto hr=origMap(c,r,sub,type,flags,mapped);
@@ -1641,7 +1645,7 @@ HRESULT STDMETHODCALLTYPE hookMap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT 
     return hr;
 }
 void STDMETHODCALLTYPE hookUnmap(ID3D11DeviceContext* c,ID3D11Resource* r,UINT sub) noexcept {
-    if(privateTerminalPassthrough.bypass())return origUnmap(c,r,sub);
+    if(privateTerminalBypass())return origUnmap(c,r,sub);
     checkNativeWriteOwner(c,true,r,PresentTail::opUnmap,true);
     UploadScope scope;
     const bool observe=scope.outer&&active.load();
@@ -1682,7 +1686,7 @@ void recoverNativeSceneCopy(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Res
         sceneWriters.recoverFullCopy(c,dst,src,geometryWidth,geometryHeight,geometryInterval,commandOrdinal+1);
 }
 void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box) noexcept {
-    if(privateTerminalPassthrough.bypass())return origCopyRegion(c,dst,sub,x,y,z,src,srcSub,box);
+    if(privateTerminalBypass())return origCopyRegion(c,dst,sub,x,y,z,src,srcSub,box);
     checkNativeWriteOwner(c,true,dst,PresentTail::opCopyRegion,true);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
@@ -1691,7 +1695,7 @@ void STDMETHODCALLTYPE hookCopyRegion(ID3D11DeviceContext* c,ID3D11Resource* dst
     if(scope.outer)recoverNativeSceneCopy(c,dst,src,sub,x,y,z,srcSub,box);
 }
 void STDMETHODCALLTYPE hookCopyResource(ID3D11DeviceContext* c,ID3D11Resource* dst,ID3D11Resource* src) noexcept {
-    if(privateTerminalPassthrough.bypass())return origCopyResource(c,dst,src);
+    if(privateTerminalBypass())return origCopyResource(c,dst,src);
     checkNativeWriteOwner(c,true,dst,PresentTail::opCopyResource,true);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
@@ -1700,7 +1704,7 @@ void STDMETHODCALLTYPE hookCopyResource(ID3D11DeviceContext* c,ID3D11Resource* d
     if(scope.outer)recoverNativeSceneCopy(c,dst,src);
 }
 void STDMETHODCALLTYPE hookUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice) noexcept {
-    if(privateTerminalPassthrough.bypass())return origUpdate(c,dst,sub,box,data,row,slice);
+    if(privateTerminalBypass())return origUpdate(c,dst,sub,box,data,row,slice);
     checkNativeWriteOwner(c,true,dst,PresentTail::opUpdate);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
@@ -1709,7 +1713,7 @@ void STDMETHODCALLTYPE hookUpdate(ID3D11DeviceContext* c,ID3D11Resource* dst,UIN
     if(scope.outer&&active.load()&&nativeUploadEnabled)publishNativeUpdate(c,dst,sub,box,data);
 }
 void STDMETHODCALLTYPE hookCopyRegion1(ID3D11DeviceContext1* c,ID3D11Resource* dst,UINT sub,UINT x,UINT y,UINT z,ID3D11Resource* src,UINT srcSub,const D3D11_BOX* box,UINT flags) noexcept {
-    if(privateTerminalPassthrough.bypass())return origCopyRegion1(c,dst,sub,x,y,z,src,srcSub,box,flags);
+    if(privateTerminalBypass())return origCopyRegion1(c,dst,sub,x,y,z,src,srcSub,box,flags);
     checkNativeWriteOwner(c,true,dst,PresentTail::opCopyRegion1,true);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
@@ -1719,7 +1723,7 @@ void STDMETHODCALLTYPE hookCopyRegion1(ID3D11DeviceContext1* c,ID3D11Resource* d
     if(scope.outer&&!flags)recoverNativeSceneCopy(c,dst,src,sub,x,y,z,srcSub,box);
 }
 void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,UINT sub,const D3D11_BOX* box,const void* data,UINT row,UINT slice,UINT flags) noexcept {
-    if(privateTerminalPassthrough.bypass())return origUpdate1(c,dst,sub,box,data,row,slice,flags);
+    if(privateTerminalBypass())return origUpdate1(c,dst,sub,box,data,row,slice,flags);
     checkNativeWriteOwner(c,true,dst,PresentTail::opUpdate1);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
@@ -1733,7 +1737,7 @@ void STDMETHODCALLTYPE hookUpdate1(ID3D11DeviceContext1* c,ID3D11Resource* dst,U
     }
 }
 void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resource* dst) noexcept {
-    if(privateTerminalPassthrough.bypass())return origDiscardResource(c,dst);
+    if(privateTerminalBypass())return origDiscardResource(c,dst);
     checkNativeWriteOwner(c,true,nullptr,PresentTail::opDiscard);
     UploadScope scope;
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
@@ -1742,7 +1746,7 @@ void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resourc
     if(active.load()&&nativeUploadEnabled)invalidateNativeUpload(dst);
 }
 void STDMETHODCALLTYPE hookBegin(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
-    if(privateTerminalPassthrough.bypass())return origBegin(c,a);
+    if(privateTerminalBypass())return origBegin(c,a);
     checkNativeWriteOwner(c,false);
     if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){
         nativeQueries.begin(a,captureThread()?commandOrdinal:0);
@@ -1751,7 +1755,7 @@ void STDMETHODCALLTYPE hookBegin(ID3D11DeviceContext* c,ID3D11Asynchronous* a) n
     origBegin(c,a);
 }
 void STDMETHODCALLTYPE hookEnd(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
-    if(privateTerminalPassthrough.bypass())return origEnd(c,a);
+    if(privateTerminalBypass())return origEnd(c,a);
     checkNativeWriteOwner(c,false);
     origEnd(c,a);
     if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){
@@ -1760,7 +1764,7 @@ void STDMETHODCALLTYPE hookEnd(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noe
     }
 }
 void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* list,BOOL restore) noexcept {
-    if(privateTerminalPassthrough.bypass())return origExecute(c,list,restore);
+    if(privateTerminalBypass())return origExecute(c,list,restore);
     checkNativeWriteOwner(c,true,nullptr,PresentTail::opExecute);
     // The native-upload observer has no proof of the contents of an
     // opaque deferred list. Lose query qualification before forwarding,
@@ -1794,11 +1798,11 @@ void opaqueViewWrite(ID3D11DeviceContext* c,ID3D11View* view,const char* operati
     if(onOwner(c)&&sceneWriterActive())recordOpaqueResourceWrite(r.Get(),operation);
 }
 void STDMETHODCALLTYPE hookClearRtv(ID3D11DeviceContext* c,ID3D11RenderTargetView* v,const FLOAT* color) noexcept {
-    if(privateTerminalPassthrough.bypass())return origClearRtv(c,v,color);
+    if(privateTerminalBypass())return origClearRtv(c,v,color);
     opaqueViewWrite(c,v,"clear_rtv");origClearRtv(c,v,color);
 }
 void STDMETHODCALLTYPE hookClearDsv(ID3D11DeviceContext* c,ID3D11DepthStencilView* v,UINT flags,FLOAT depth,UINT8 stencil) noexcept {
-    if(privateTerminalPassthrough.bypass())return origClearDsv(c,v,flags,depth,stencil);
+    if(privateTerminalBypass())return origClearDsv(c,v,flags,depth,stencil);
     checkNativeWriteOwner(c,true,nullptr,PresentTail::opClearDepth);
     if(v&&uploadOwner(c)&&sceneWriterActive()&&
        ((flags&D3D11_CLEAR_DEPTH)||((flags&D3D11_CLEAR_STENCIL)&&geometryFrame.ready()&&!geometryFrame.viewportClosed()))){
@@ -1825,27 +1829,27 @@ void STDMETHODCALLTYPE hookClearDsv(ID3D11DeviceContext* c,ID3D11DepthStencilVie
     origClearDsv(c,v,flags,depth,stencil);
 }
 void STDMETHODCALLTYPE hookClearUavUint(ID3D11DeviceContext* c,ID3D11UnorderedAccessView* v,const UINT* values) noexcept {
-    if(privateTerminalPassthrough.bypass())return origClearUavUint(c,v,values);
+    if(privateTerminalBypass())return origClearUavUint(c,v,values);
     opaqueViewWrite(c,v,"clear_uav_uint");origClearUavUint(c,v,values);
 }
 void STDMETHODCALLTYPE hookClearUavFloat(ID3D11DeviceContext* c,ID3D11UnorderedAccessView* v,const FLOAT* values) noexcept {
-    if(privateTerminalPassthrough.bypass())return origClearUavFloat(c,v,values);
+    if(privateTerminalBypass())return origClearUavFloat(c,v,values);
     opaqueViewWrite(c,v,"clear_uav_float");origClearUavFloat(c,v,values);
 }
 void STDMETHODCALLTYPE hookDiscardView(ID3D11DeviceContext1* c,ID3D11View* v) noexcept {
-    if(privateTerminalPassthrough.bypass())return origDiscardView(c,v);
+    if(privateTerminalBypass())return origDiscardView(c,v);
     opaqueViewWrite(c,v,"discard_view");origDiscardView(c,v);
 }
 void STDMETHODCALLTYPE hookClearView(ID3D11DeviceContext1* c,ID3D11View* v,const FLOAT* color,const D3D11_RECT* rects,UINT n) noexcept {
-    if(privateTerminalPassthrough.bypass())return origClearView(c,v,color,rects,n);
+    if(privateTerminalBypass())return origClearView(c,v,color,rects,n);
     opaqueViewWrite(c,v,"clear_view");origClearView(c,v,color,rects,n);
 }
 void STDMETHODCALLTYPE hookDiscardView1(ID3D11DeviceContext1* c,ID3D11View* v,const D3D11_RECT* rects,UINT n) noexcept {
-    if(privateTerminalPassthrough.bypass())return origDiscardView1(c,v,rects,n);
+    if(privateTerminalBypass())return origDiscardView1(c,v,rects,n);
     opaqueViewWrite(c,v,"discard_view1");origDiscardView1(c,v,rects,n);
 }
 void STDMETHODCALLTYPE hookDispatchIndirect(ID3D11DeviceContext* c,ID3D11Buffer* args,UINT offset) noexcept {
-    if(privateTerminalPassthrough.bypass())return origDispatchIndirect(c,args,offset);
+    if(privateTerminalBypass())return origDispatchIndirect(c,args,offset);
     notePresentMutation(c,PresentTail::other,PresentTail::opIndirect);
     if(!overlayInternal&&onOwner(c)){
         ++commandOrdinal;recordSceneCompute(c);
@@ -1854,7 +1858,7 @@ void STDMETHODCALLTYPE hookDispatchIndirect(ID3D11DeviceContext* c,ID3D11Buffer*
     origDispatchIndirect(c,args,offset);
 }
 void STDMETHODCALLTYPE hookResolve(ID3D11DeviceContext* c,ID3D11Resource* dst,UINT ds,ID3D11Resource* src,UINT ss,DXGI_FORMAT fmt) noexcept {
-    if(privateTerminalPassthrough.bypass())return origResolve(c,dst,ds,src,ss,fmt);
+    if(privateTerminalBypass())return origResolve(c,dst,ds,src,ss,fmt);
     checkNativeWriteOwner(c,true,nullptr,PresentTail::opResolve);
     if(active.load()&&nativeUploadEnabled&&!overlayInternal){
         invalidateNativeUpload(dst);
@@ -2827,19 +2831,19 @@ template<class Draw> bool nativeGeometryDraw(ID3D11DeviceContext* c,FC4DrawKind 
     return issued;
 }
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
-    if(privateTerminalPassthrough.bypass())return origDraw(c,n,start);
+    if(privateTerminalBypass())return origDraw(c,n,start);
     DrawScope scope;if(scope.outer){RasterDraw census(privateRasterCensus);observe(c,n,1,FC4DrawDirect,start,census);discoverNativePublication(c,n,start);if(nativeDlaaDraw(c,n,start)||spatialDraw(c,n)||nativeGeometryDraw(c,FC4DrawDirect,n,1,census,[&]() noexcept {origDraw(c,n,start);}))return;}origDraw(c,n,start);
 }
 void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext* c,UINT n,UINT start,INT base) noexcept {
-    if(privateTerminalPassthrough.bypass())return origIndexed(c,n,start,base);
+    if(privateTerminalBypass())return origIndexed(c,n,start,base);
     DrawScope scope;if(scope.outer){RasterDraw census(privateRasterCensus);observe(c,n,1,FC4DrawIndexed,start,census,base);if(spatialDraw(c,n)||nativeGeometryDraw(c,FC4DrawIndexed,n,1,census,[&]() noexcept {origIndexed(c,n,start,base);}))return;}origIndexed(c,n,start,base);
 }
 void STDMETHODCALLTYPE hookDrawInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,UINT firstInstance) noexcept {
-    if(privateTerminalPassthrough.bypass())return origInstanced(c,n,instances,start,firstInstance);
+    if(privateTerminalBypass())return origInstanced(c,n,instances,start,firstInstance);
     DrawScope scope;if(scope.outer){RasterDraw census(privateRasterCensus);observe(c,n,instances,FC4DrawInstanced,start,census,0,firstInstance);if((instances==1&&spatialDraw(c,n))||nativeGeometryDraw(c,FC4DrawInstanced,n,instances,census,[&]() noexcept {origInstanced(c,n,instances,start,firstInstance);}))return;}origInstanced(c,n,instances,start,firstInstance);
 }
 void STDMETHODCALLTYPE hookDrawIndexedInstanced(ID3D11DeviceContext* c,UINT n,UINT instances,UINT start,INT base,UINT firstInstance) noexcept {
-    if(privateTerminalPassthrough.bypass())return origIndexedInstanced(c,n,instances,start,base,firstInstance);
+    if(privateTerminalBypass())return origIndexedInstanced(c,n,instances,start,base,firstInstance);
     DrawScope scope;if(scope.outer){RasterDraw census(privateRasterCensus);observe(c,n,instances,FC4DrawIndexedInstanced,start,census,base,firstInstance);if((instances==1&&spatialDraw(c,n))||nativeGeometryDraw(c,FC4DrawIndexedInstanced,n,instances,census,[&]() noexcept {origIndexedInstanced(c,n,instances,start,base,firstInstance);}))return;}origIndexedInstanced(c,n,instances,start,base,firstInstance);
 }
 // GPU-generated draw counts are not mapped/read back. Forward untouched,
@@ -2867,21 +2871,21 @@ template<class Draw> bool opaqueGeometryDraw(ID3D11DeviceContext* c,Draw&& origi
     return false;
 }
 void STDMETHODCALLTYPE hookDrawAuto(ID3D11DeviceContext* c) noexcept {
-    if(privateTerminalPassthrough.bypass())return origDrawAuto(c);
+    if(privateTerminalBypass())return origDrawAuto(c);
     DrawScope scope;if(scope.outer&&opaqueGeometryDraw(c,[&]() noexcept {origDrawAuto(c);}))return;origDrawAuto(c);
 }
 void STDMETHODCALLTYPE hookIndexedIndirect(ID3D11DeviceContext* c,ID3D11Buffer* args,UINT offset) noexcept {
-    if(privateTerminalPassthrough.bypass())return origIndexedIndirect(c,args,offset);
+    if(privateTerminalBypass())return origIndexedIndirect(c,args,offset);
     DrawScope scope;if(scope.outer&&opaqueGeometryDraw(c,[&]() noexcept {origIndexedIndirect(c,args,offset);}))return;origIndexedIndirect(c,args,offset);
 }
 void STDMETHODCALLTYPE hookIndirect(ID3D11DeviceContext* c,ID3D11Buffer* args,UINT offset) noexcept {
-    if(privateTerminalPassthrough.bypass())return origIndirect(c,args,offset);
+    if(privateTerminalBypass())return origIndirect(c,args,offset);
     DrawScope scope;if(scope.outer&&opaqueGeometryDraw(c,[&]() noexcept {origIndirect(c,args,offset);}))return;origIndirect(c,args,offset);
 }
 HRESULT STDMETHODCALLTYPE hookCreateSwapChain(IDXGIFactory* f,IUnknown* d,DXGI_SWAP_CHAIN_DESC* desc,IDXGISwapChain** out) noexcept {
-    if(privateTerminalPassthrough.bypass())return origChain(f,d,desc,out);
+    if(privateTerminalBypass())return origChain(f,d,desc,out);
     const auto hr=origChain(f,d,desc,out);
-    if(privateTerminalPassthrough.bypass())return hr;
+    if(privateTerminalBypass())return hr;
     note(0,"factory_create_called",hr);
     if(active.load()&&hr==S_OK&&out&&*out&&
        (GetCurrentThreadId()==owner||multithreadedDevice))
@@ -3009,7 +3013,7 @@ bool installPrivateResizeGuard(IDXGISwapChain* chain) noexcept {
     return !privateResizeGuard.suspended();
 }
 HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT flags) noexcept {
-    if(privateTerminalPassthrough.bypass())return origPresent(chain,interval,flags);
+    if(privateTerminalBypass())return origPresent(chain,interval,flags);
     // Some DXGI wrappers forward into the same implementation. Count the
     // outer successful call only, never nested Present calls.
     static thread_local bool inside=false;
@@ -3498,11 +3502,12 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // retired pending inputs, handled terminal history and recorded the
     // final normal counters. Keep resize/device-loss hooks installed for
     // their existing lifecycle guards; no rearm even if they reset warmup.
-    if(privateTerminalPassthrough.latchAfterBoundary(
-        privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt(),
-        geometryWarmup.experimentalFailed(),
-        !ignoreBoundary&&captureThread()&&combinedGeometry&&publicationActivationSink&&
-        chain==captureChain()&&!insideDraw&&!overlayInternal)){
+    // Short-circuit owner authorization BEFORE reading the owner-only
+    // warmup state (function argument evaluation cannot do that).
+    if(fc4native::privatePrototypeLiveBuilt()&&captureThread()&&!ignoreBoundary&&
+        privatePermissiveDiagnostic&&combinedGeometry&&publicationActivationSink&&
+        chain==captureChain()&&!insideDraw&&!overlayInternal&&
+        privateTerminalPassthrough.latchAfterBoundary(true,geometryWarmup.experimentalFailed(),true)){
         privateTerminalTrace.event(L".ngx-terminal.log",0,"diagnostic_terminal_native_passthrough");
         inside=false;
         return hr;

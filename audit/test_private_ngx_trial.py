@@ -497,6 +497,24 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertFalse(complete["full_draw_admission_evaluated"])
         self.assertEqual(permissive_refusal_ranking(rows+[""])["status"],"invalid_or_incomplete")
 
+    def test_terminal_passthrough_hook_entry_coverage(self):
+        import re
+        source=(Path(__file__).resolve().parent.parent/"native-runtime"/"native_hooks.cpp").read_text(encoding="utf-8")
+        hooks=re.findall(r"(?:HRESULT|void) STDMETHODCALLTYPE (hook\w+)\([^{}]*?\) noexcept \{\s*([^\n]+)",source)
+        self.assertGreaterEqual(len(hooks),39)
+        names=set()
+        lifecycle={"hookPrivateResizeBuffers","hookPrivateResizeBuffers1"}
+        for name,first in hooks:
+            self.assertNotIn(name,names)
+            names.add(name)
+            if name in lifecycle:
+                self.assertIn("ownerBefore=captureThread()",first)
+            else:
+                self.assertRegex(first,r"^if\(privateTerminalBypass\(\)\)return orig\w+\(.*\);$")
+        self.assertTrue(lifecycle<=names)
+        # The owner check must precede the read of the owner-only policy.
+        self.assertRegex(source,r"if\(fc4native::privatePrototypeLiveBuilt\(\)&&captureThread\(\)&&!ignoreBoundary&&[\s\S]*?privateTerminalPassthrough\.latchAfterBoundary\(true,geometryWarmup\.experimentalFailed\(\),true\)\)\{")
+
     def test_terminal_passthrough_observation(self):
         from private_ngx_trial import terminal_passthrough_observation
         name="trial.ngx-terminal.log"

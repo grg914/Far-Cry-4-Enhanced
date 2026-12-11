@@ -1256,10 +1256,15 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         select.endSelectedObservation();
         std::puts("WARP deferred activation: frozen chain, fresh witness, reset and resize fixtures passed");
         // Exercise the terminal latch with actual native WARP Presents.
-        // TEST and resize do not reopen private intervention. This is a
+        // TEST does not reopen private intervention. This is a
         // controlled latch/forwarding fixture, not installed detour coverage.
         fc4native::PrivateTerminalPassthrough terminal;
-        if(!terminal.latchAfterBoundary(true,true,true))return 1530;
+        fc4native::NativeGeometryWarmup aborted;
+        aborted.presentPrototype(true,false,false);
+        aborted.noteExperimentalSubmission(true);
+        aborted.notePrototypeComposeAttempt();
+        aborted.presentPrototype(true,false,false,true);
+        if(!aborted.experimentalFailed()||!terminal.latchAfterBoundary(true,aborted.experimentalFailed(),true))return 1530;
         unsigned nativePresents=0,privateObservations=0;
         for(unsigned i=0;i<2048;++i){
             if(!terminal.bypass()){++privateObservations;select.present(b.Get(),true);}
