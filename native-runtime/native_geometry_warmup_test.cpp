@@ -1,9 +1,22 @@
 #include "native_geometry_warmup.hpp"
+#include "private_terminal_passthrough.hpp"
 #include "../private-ngx/ngx_call_gate.hpp"
 #include <cstdio>
 #include <initializer_list>
 using fc4native::NativeGeometryWarmup;
 int main(){
+    // Exhaust the independent terminal inputs, including an unshifted
+    // session with permanent suspension. Preserve native-only warmup on
+    // the all-clear case (temporary outstanding queries are not loss).
+    for(unsigned mask=0;mask<16;++mask){
+        const bool terminal=fc4native::prototypeTerminalRequired(mask&1u,mask&2u,mask&4u,(mask&8u)?16u:0u);
+        if(terminal!=(mask!=0))return 90;
+        fc4native::PrivateTerminalPassthrough latch;
+        if(latch.latchAfterBoundary(false,terminal,true)||latch.bypass())return 91;
+        if(latch.latchAfterBoundary(true,terminal,false)||latch.bypass())return 92;
+        if(latch.latchAfterBoundary(true,terminal,true)!=terminal||latch.bypass()!=terminal)return 93;
+        if(latch.latchAfterBoundary(true,false,true)||latch.bypass()!=terminal)return 94;
+    }
     NativeGeometryWarmup w;
     for(unsigned i=0;i<w.required;++i){
         w.present(true,false);

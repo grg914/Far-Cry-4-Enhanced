@@ -1,6 +1,11 @@
 #pragma once
 #include <atomic>
 namespace fc4native {
+// These faults cannot recover during a selected private trial. An ordinary
+// outstanding query or a transient raster miss is NOT a permanent fault.
+constexpr bool prototypeTerminalRequired(bool failedInterval,bool ownerConflict,bool resizeSuspended,unsigned queryLossMask) noexcept {
+    return failedInterval||ownerConflict||resizeSuspended||queryLossMask!=0;
+}
 // Sticky terminal state, published only by the render owner AFTER the
 // existing failed-interval cancellation and history acknowledgement.
 // No waiting, COM releases, unhooking or SDK calls in this latch.

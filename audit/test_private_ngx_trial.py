@@ -521,7 +521,13 @@ class PrivateTrialTest(unittest.TestCase):
                 self.assertRegex(first,r"^if\(privateTerminalBypass\(\)\)return orig\w+\(.*\);$")
         self.assertTrue(lifecycle<=names)
         # The owner check must precede the read of the owner-only policy.
-        self.assertRegex(source,r"if\(fc4native::privatePrototypeLiveBuilt\(\)&&captureThread\(\)&&!ignoreBoundary&&[\s\S]*?privateTerminalPassthrough\.latchAfterBoundary\(true,geometryWarmup\.experimentalFailed\(\),true\)\)\{")
+        self.assertRegex(source,r"if\(fc4native::privatePrototypeLiveBuilt\(\)&&captureThread\(\)&&!ignoreBoundary&&\s*privatePermissiveDiagnostic&&combinedGeometry&&publicationActivationSink&&\s*chain==captureChain\(\)&&!insideDraw&&!overlayInternal\)\{")
+        present=source.split("STDMETHODCALLTYPE hookPresent(",1)[1].split("bool installPresent(",1)[0]
+        stop=present.split("// At this point the owner has already executed",1)[1].split("if(traceIdentity",1)[0]
+        self.assertIn("prototypeTerminalRequired(failedInterval,contextConflict.load(),\n            privateResizeGuard.suspended(),nativeQueries.lossMask())",stop)
+        self.assertLess(stop.index("if(!failedInterval)liveDlaaRoute.invalidateLiveInterval();"),stop.index("privateTerminalPassthrough.latchAfterBoundary(true,terminal,true)"))
+        self.assertLess(present.index("privateTrialComposed=privateTrialEvaluated=false;"),present.index("prototypeTerminalRequired("))
+        self.assertNotIn("nativeQueries.clear()",stop)
 
     def test_terminal_passthrough_after_native_return(self):
         source=(Path(__file__).resolve().parent.parent/"native-runtime"/"native_hooks.cpp").read_text(encoding="utf-8")

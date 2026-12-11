@@ -3552,11 +3552,24 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
     // warmup state (function argument evaluation cannot do that).
     if(fc4native::privatePrototypeLiveBuilt()&&captureThread()&&!ignoreBoundary&&
         privatePermissiveDiagnostic&&combinedGeometry&&publicationActivationSink&&
-        chain==captureChain()&&!insideDraw&&!overlayInternal&&
-        privateTerminalPassthrough.latchAfterBoundary(true,geometryWarmup.experimentalFailed(),true)){
-        privateTerminalTrace.event(L".ngx-terminal.log",0,"diagnostic_terminal_native_passthrough");
-        inside=false;
-        return hr;
+        chain==captureChain()&&!insideDraw&&!overlayInternal){
+        const bool failedInterval=geometryWarmup.experimentalFailed();
+        const bool terminal=fc4native::prototypeTerminalRequired(failedInterval,contextConflict.load(),
+            privateResizeGuard.suspended(),nativeQueries.lossMask());
+        if(terminal){
+            // A permanent conflict, resize or lost query proof can occur
+            // before the first shifted draw or between otherwise valid
+            // intervals. No future private operation is admissible. Retire
+            // any confirmed history not already cancelled by failed-interval
+            // accounting. This is owner-side logical invalidation, not SDK
+            // destruction, a GPU wait or another frame boundary.
+            if(!failedInterval)liveDlaaRoute.invalidateLiveInterval();
+            if(privateTerminalPassthrough.latchAfterBoundary(true,terminal,true)){
+                privateTerminalTrace.event(L".ngx-terminal.log",0,"diagnostic_terminal_native_passthrough");
+                inside=false;
+                return hr;
+            }
+        }
     }
     if(traceIdentity&&hr==S_OK&&!test&&identitySeen.first(chain,ordinary?2u:16u))
         startupIdentity.record(ordinary?"present_success":"present_special_success",nullptr,chain,flags,_ReturnAddress());
