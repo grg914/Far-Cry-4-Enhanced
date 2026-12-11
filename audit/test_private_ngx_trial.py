@@ -1346,11 +1346,25 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(retainHistory){trialHit(TS::present_join);', hooks)
         self.assertNotIn('if(joined){trialHit(TS::present_join);', hooks)
 
+    def active_hook_body(self, body, native_call):
+        # The sticky terminal branch forwards and returns before any active
+        # observers. Check that exact early branch, then keep the existing
+        # active-path ordering and single-call assertions independently.
+        signature, separator, code = body.partition(") noexcept {\n")
+        self.assertTrue(separator)
+        expected = "    if(privateTerminalBypass())return " + native_call + ";\n"
+        self.assertTrue(code.startswith(expected))
+        return code[len(expected):]
+
     def test_observed_gpu_queries_block_private_extra_commands(self):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         begin = hooks.split('void STDMETHODCALLTYPE hookBegin(',1)[1].split('void STDMETHODCALLTYPE hookEnd(',1)[0]
         end = hooks.split('void STDMETHODCALLTYPE hookEnd(',1)[1].split('void STDMETHODCALLTYPE hookExecute(',1)[0]
+        begin=self.active_hook_body(begin,"origBegin(c,a)")
+        end=self.active_hook_body(end,"origEnd(c,a)")
+        self.assertEqual(begin.count("origBegin(c,a)"),1)
+        self.assertEqual(end.count("origEnd(c,a)"),1)
         self.assertLess(begin.index('nativeQueries.begin(a,captureThread()?commandOrdinal:0)'),begin.index('origBegin(c,a)'))
         self.assertLess(end.index('origEnd(c,a)'),end.index('nativeQueries.end(a)'))
         self.assertIn('c==context.Get()&&!overlayInternal',begin)
@@ -1487,6 +1501,8 @@ class PrivateTrialTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         execute = hooks.split('void STDMETHODCALLTYPE hookExecute(', 1)[1].split('void opaqueViewWrite(', 1)[0]
+        execute=self.active_hook_body(execute,"origExecute(c,list,restore)")
+        self.assertEqual(execute.count("origExecute(c,list,restore)"),1)
         self.assertIn('if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){\n        nativeQueries.opaqueExecution();\n        noteObservedQueryLoss();\n    }',execute)
         for marker in ('nativeQueries.opaqueExecution()', 'noteObservedQueryLoss()', 'geometryFrame.reject()', 'liveDlaaRoute.invalidateLiveInterval()', 'livePublication.invalidateInterval()', 'privateSrPublisher.boundary()'):
             self.assertLess(execute.index(marker), execute.index('origExecute(c,list,restore)'))
@@ -1699,6 +1715,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(presentMutationWitness&&!overlayInternal&&c==context.Get())',hooks)
         self.assertIn('presentMutationWitness->observe(false);',hooks)
         bind=hooks.split('void STDMETHODCALLTYPE hookPSSetShader(',1)[1].split('template<class View>',1)[0]
+        bind=self.active_hook_body(bind,"origBind(c,s,instances,count)")
         self.assertLess(bind.index('notePresentMutation(c,PresentTail::shaderBinding,PresentTail::opShader);'),bind.index('origBind('))
         self.assertEqual(bind.count('origBind('),1)
         for signature,operation in (('void STDMETHODCALLTYPE hookDispatch(', 'opDispatch'), ('void STDMETHODCALLTYPE hookDispatchIndirect(', 'opIndirect'), ('template<class Draw> bool opaqueGeometryDraw(', 'opIndirect')):
@@ -1769,6 +1786,7 @@ class PrivateTrialTest(unittest.TestCase):
         clear=hooks.split('void STDMETHODCALLTYPE hookClearDsv(',1)[1].split('void STDMETHODCALLTYPE hookClearUavUint(',1)[0]
         for required in ('privatePermissiveDiagnostic','privatePrototypeLiveBuilt()','privateTrialComposed','!insideDraw','!presentMutationWitness','nativeQueries.clear()','!nativeQueries.lossMask()','mainDepthSelection.currentMatchesSelection()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()','geometryFrame.notePrototypeRetiredDepth(v,flags,completedBlit)','geometryFrame.opaqueDepthWrite(r.Get());'):
             self.assertIn(required,clear)
+        clear=self.active_hook_body(clear,"origClearDsv(c,v,flags,depth,stencil)")
         self.assertEqual(clear.count('origClearDsv(c,v,flags,depth,stencil);'),1)
         projection=hooks.split('bool nativeGeometryDraw(',1)[1].split('void STDMETHODCALLTYPE hookDraw(',1)[0]
         retired=projection.split('// Owner Pass114:',1)[1].split('// Native writer already classified',1)[0]
