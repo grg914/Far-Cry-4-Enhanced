@@ -515,6 +515,41 @@ class PrivateTrialTest(unittest.TestCase):
         # The owner check must precede the read of the owner-only policy.
         self.assertRegex(source,r"if\(fc4native::privatePrototypeLiveBuilt\(\)&&captureThread\(\)&&!ignoreBoundary&&[\s\S]*?privateTerminalPassthrough\.latchAfterBoundary\(true,geometryWarmup\.experimentalFailed\(\),true\)\)\{")
 
+    def test_terminal_passthrough_after_native_return(self):
+        source=(Path(__file__).resolve().parent.parent/"native-runtime"/"native_hooks.cpp").read_text(encoding="utf-8")
+        calls={
+            "hookPSSetShader":"origBind(c,s,instances,count);",
+            "hookUnmap":"origUnmap(c,r,sub);",
+            "hookCopyRegion":"origCopyRegion(c,dst,sub,x,y,z,src,srcSub,box);",
+            "hookCopyResource":"origCopyResource(c,dst,src);",
+            "hookUpdate":"origUpdate(c,dst,sub,box,data,row,slice);",
+            "hookCopyRegion1":"origCopyRegion1(c,dst,sub,x,y,z,src,srcSub,box,flags);",
+            "hookUpdate1":"origUpdate1(c,dst,sub,box,data,row,slice,flags);",
+            "hookDiscardResource":"origDiscardResource(c,dst);",
+            "hookEnd":"origEnd(c,a);",
+            "hookExecute":"origExecute(c,list,restore);",
+            "hookMap":"const auto hr=origMap(c,r,sub,type,flags,mapped);",
+        }
+        for name,call in calls.items():
+            body=source.split("STDMETHODCALLTYPE "+name+"(",1)[1].split("\n}",1)[0]
+            ret="return hr;" if name=="hookMap" else "return;"
+            self.assertIn("\n    "+call+"\n    if(privateTerminalBypass())"+ret,body,name)
+        present=source.split("STDMETHODCALLTYPE hookPresent(",1)[1].split("\n}",1)[0]
+        post=present.split("const auto hr=origPresent(chain,interval,flags);",1)[1]
+        for cleanup in ("presentComposedSource=nullptr;composedSource.Reset();",
+                        "presentTailWitness=nullptr;", "presentMutationWitness=nullptr;"):
+            self.assertLess(post.index(cleanup),post.index("if(privateTerminalBypass()){inside=false;return hr;}"))
+        self.assertLess(post.index("if(privateTerminalBypass()){inside=false;return hr;}"),post.index("queryClearAfterPresent"))
+        for name,detach in (("setNativeDlaaRoute","if(!callbacks)"),("FC4SetNativeGeometryRoute","if(!cb)"),
+                            ("FC4SetNativeDlaaCombinedRoute","if(!cb)")):
+            body=source.split("HRESULT "+("WINAPI " if name.startswith("FC4") else "")+name+"(",1)[1].split("\n}",1)[0]
+            self.assertLess(body.index(detach),body.index("if(privateTerminalBypass())return E_UNEXPECTED;"))
+        for name in ("hookPrivateResizeBuffers","hookPrivateResizeBuffers1"):
+            body=source.split("STDMETHODCALLTYPE "+name+"(",1)[1].split("\n}",1)[0]
+            self.assertIn("suspendPrivateResize(chain)",body)
+            self.assertIn("suspendLostDevice(chain,hr)",body)
+            self.assertNotIn("privateTerminalBypass()",body)
+
     def test_terminal_passthrough_observation(self):
         from private_ngx_trial import terminal_passthrough_observation
         name="trial.ngx-terminal.log"

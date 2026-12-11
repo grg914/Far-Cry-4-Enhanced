@@ -100,5 +100,19 @@ int main(){
     require(!terminal.latchAfterBoundary(true,true,true));
     terminal.resetQuiescent();
     require(!terminal.bypass());
+    // Model an entrant whose native call spans terminal publication.
+    // Mandatory scope cleanup remains intact; optional observation stops.
+    for(unsigned mode=0;mode<2;++mode){
+        const bool terminalDuringCall=mode!=0;
+        fc4native::PrivateTerminalPassthrough inFlight;
+        unsigned forwards=0,cleanup=0,observations=0;
+        require(!inFlight.bypass());
+        ++forwards;
+        if(terminalDuringCall)require(inFlight.latchAfterBoundary(true,true,true));
+        ++cleanup;
+        if(!inFlight.bypass())++observations;
+        require(forwards==1&&cleanup==1&&observations==unsigned(!terminalDuringCall));
+        require(inFlight.bypass()==terminalDuringCall);
+    }
     std::puts("deferred_native_activation: all fixtures passed");
 }
