@@ -450,12 +450,19 @@ bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UIN
         if(mask)details->reason=Reason::restoration;
     }
     // Explicit input-only DLAA/SR cannot acknowledge a functional publication.
-    if(livePrivateInputOnly_&&(outcome==S_OK||outcome==FC4_NATIVE_PRIVATE_COMPOSED)){
+    if(livePrivateInputOnly_&&(outcome==S_OK||outcome==FC4_NATIVE_PRIVATE_COMPOSED||outcome==FC4_NATIVE_SUBMITTED_CANCELLED)){
         if(composeStatus)*composeStatus=E_INVALIDARG;
         if(details)details->reason=Reason::inputOnly;
         clearRoute();return false;
     }
     if(composeStatus)*composeStatus=outcome;
+    // A submitted native replacement cannot be undone. Retire the pending
+    // handoff/history without setting the provisional publication flag.
+    if(outcome==FC4_NATIVE_SUBMITTED_CANCELLED&&!livePrivateComposition_){
+        clearRoute();confirmLivePublication(false);
+        if(liveConfirmedHistory_)cancelLiveHistory();
+        return true;
+    }
     const bool submitted=outcome==S_OK&&!livePrivateComposition_;
     const bool privateReady=outcome==FC4_NATIVE_PRIVATE_COMPOSED&&livePrivateComposition_;
     if(outcome==FC4_NATIVE_EVALUATED)liveEvaluated_=true; // never suppress original compose

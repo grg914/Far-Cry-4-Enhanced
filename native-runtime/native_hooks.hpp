@@ -156,8 +156,10 @@ extern "C" FC4_API BOOL WINAPI FC4ReadSwapChain(FC4SwapInfo*) noexcept;
 extern "C" FC4_API BOOL WINAPI FC4AdoptSwapChain(IDXGISwapChain*) noexcept;
 // Explicit render-owner native-resolution route. Borrowed views are valid
 // during callbacks only. Capture returns S_OK only if depth/motion were staged;
-// compose returns S_OK ONLY if the original Draw(4,0) was submitted, otherwise
-// native Draw runs unchanged. Cancel is CPU-only, idempotent and noexcept.
+// compose returns S_OK for a submitted replacement with valid provisional
+// history, or FC4_NATIVE_SUBMITTED_CANCELLED for a submitted replacement
+// with revoked history. Both suppress replay of the original Draw(4,0).
+// Otherwise native Draw runs unchanged. Cancel is CPU-only, idempotent and noexcept.
 // Callbacks must restore context state; no teardown or reentrant game work.
 // The independently configured host owns the primary chain and SDK session,
 // supplies per-frame temporal constants and selects this AA-off route.
@@ -168,6 +170,8 @@ inline constexpr HRESULT FC4_NATIVE_EVALUATED=MAKE_HRESULT(SEVERITY_SUCCESS,FACI
 inline constexpr HRESULT FC4_NATIVE_PRIVATE_COMPOSED=MAKE_HRESULT(SEVERITY_SUCCESS,FACILITY_ITF,0x202);
 // ReadGeometryFrame only: explicit private partial-raster snapshot, not S_OK.
 inline constexpr HRESULT FC4_NATIVE_DIAGNOSTIC_RASTER=MAKE_HRESULT(SEVERITY_SUCCESS,FACILITY_ITF,0x203);
+// Native replacement already submitted; never replay, never confirm history.
+inline constexpr HRESULT FC4_NATIVE_SUBMITTED_CANCELLED=MAKE_HRESULT(SEVERITY_SUCCESS,FACILITY_ITF,0x204);
 struct FC4NativeDlaaCallbacks {
     void* user;
     // Null motion is reserved for the explicitly opted-in private prototype

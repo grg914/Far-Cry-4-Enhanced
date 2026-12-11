@@ -31,7 +31,7 @@ struct LiveCheck {
     ID3D11RenderTargetView* sdr{},*luma{};
     UINT capture{},compose{},cancel{},refresh{};UINT64 interval{};
     bool allowDepthRefresh{};ComPtr<ID3D11Resource> refreshedDepth;
-    bool accept=true,valid=true,evaluateOnly=false,privateCompose=false,corruptRestore=false;
+    bool accept=true,valid=true,evaluateOnly=false,privateCompose=false,corruptRestore=false,submittedCancelled=false;
     ID3D11ShaderResourceView* privateSrv{};
     static HRESULT WINAPI privateColor(void* user,UINT64 frame,ID3D11ShaderResourceView** out) noexcept {
         auto& x=*static_cast<LiveCheck*>(user);
@@ -70,7 +70,7 @@ struct LiveCheck {
         auto& x=*static_cast<LiveCheck*>(user);++x.compose;
         x.valid=x.valid&&x.interval==frame&&x.color==color&&x.sdr==sdr&&x.luma==luma;
         if(x.corruptRestore){ID3D11ShaderResourceView* empty=nullptr;ctx->PSSetShaderResources(0,1,&empty);}
-        return x.valid&&x.accept?(x.privateCompose?FC4_NATIVE_PRIVATE_COMPOSED:x.evaluateOnly?FC4_NATIVE_EVALUATED:S_OK):E_FAIL;
+        return x.valid&&x.accept?(x.submittedCancelled?FC4_NATIVE_SUBMITTED_CANCELLED:x.privateCompose?FC4_NATIVE_PRIVATE_COMPOSED:x.evaluateOnly?FC4_NATIVE_EVALUATED:S_OK):E_FAIL;
     }
     static void WINAPI clear(void* user) noexcept {++static_cast<LiveCheck*>(user)->cancel;}
 };
@@ -284,6 +284,22 @@ int run(){
     live.boundary();x.accept=true;
     if(!early(5000)||!late(5010,true)||composeStatus!=S_OK||late(5011,true)||composeStatus!=E_UNEXPECTED||x.capture!=4||x.compose!=2||x.cancel!=3||!x.valid)return 36;
     live.boundary();if(x.cancel!=3)return 37;
+    // A callback reporting an already-submitted but revoked native draw
+    // must suppress replay without ever offering provisional history.
+    {
+        LiveCheck cancelled;cancelled.depth=x.depth;cancelled.motion=x.motion;cancelled.color=x.color;cancelled.sdr=x.sdr;cancelled.luma=x.luma;
+        cancelled.submittedCancelled=true;
+        FC4NativeDlaaCallbacks callbacks{&cancelled,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P route;if(route.armLive(c.Get(),128,72,callbacks)!=S_OK||!earlyFor(route,5050))return 1549;
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* targets[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,targets,nullptr);
+        HRESULT status{};
+        if(!route.liveDraw(c.Get(),P::composeShader,5060,4,0,&status)||status!=FC4_NATIVE_SUBMITTED_CANCELLED||
+           route.completedNativePublication()||cancelled.compose!=1||cancelled.cancel!=1||route.liveStage())return 1550;
+        route.confirmLivePublication(true);route.confirmLivePublication(false);
+        if(route.completedNativePublication()||cancelled.cancel!=1||route.takeLiveEvaluationOnly()||route.wantsDepth())return 1551;
+        c->ClearState();route.boundary();
+    }
     // Independent fixture: opaque work cancels pending work, does not
     // advance the logical interval, and cannot permit a second capture.
     {

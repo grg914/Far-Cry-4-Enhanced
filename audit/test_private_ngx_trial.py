@@ -1280,12 +1280,28 @@ class PrivateTrialTest(unittest.TestCase):
         stage=compose.index("b->executor.stageDuniaSplitPostFx")
         publish=compose.index("b->executor.publishPostFx")
         self.assertIn("if(b->cancelRequested)return reject(E_ABORT);",compose[:stage])
-        self.assertIn("if(b->cancelRequested)return reject(E_ABORT);",compose[stage:publish])
-        self.assertIn("if(!b->cancelRequested){",compose[publish:])
+        self.assertIn("if(b->cancelRequested||!b->session->currentEvaluatedFrame(index))return reject(E_ABORT);",compose[stage:publish])
+        self.assertIn("if(b->cancelRequested||!b->session->currentEvaluatedFrame(index)){",compose[publish:])
+        self.assertIn("return b->privateSrComposition?E_ABORT:FC4_NATIVE_SUBMITTED_CANCELLED;",compose[publish:])
         self.assertIn("return b->privateSrComposition?FC4_NATIVE_PRIVATE_COMPOSED:S_OK;",compose[publish:])
         detach=source.split("HRESULT NativeDlaaSession::detach(",1)[1]
         self.assertLess(detach.index("binding_->callbackBusy"),detach.index("binding_->combinedInstall"))
         self.assertIn("if(binding_->cancelFault)return E_UNEXPECTED;",detach)
+
+    def test_cancelled_native_submission_never_confirms_history(self):
+        root=Path(__file__).resolve().parents[1]
+        probe=(root/'native-runtime/frame_surface_probe.cpp').read_text(encoding='utf-8')
+        revoked=probe.split('if(outcome==FC4_NATIVE_SUBMITTED_CANCELLED&&!livePrivateComposition_){',1)[1].split('const bool submitted=',1)[0]
+        self.assertIn('clearRoute();confirmLivePublication(false);',revoked)
+        self.assertIn('return true;',revoked)
+        self.assertNotIn('livePublishedAwaiting_=true',revoked)
+        hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        cancelled=hooks.split('if(composeStatus==FC4_NATIVE_SUBMITTED_CANCELLED){',1)[1].split('if(!temporal.valid())',1)[0]
+        for guard in ('geometryFault=true;','temporal.reject();','if(submitted&&publicationActivationSink)privateTrialComposed=true;','return submitted;'):
+            self.assertIn(guard,cancelled)
+        self.assertNotIn('trialHit(TS::diagnostic_compose)',cancelled)
+        self.assertIn('const bool composedHistoryReady=captureThread()&&(!privateTrialComposed||liveDlaaRoute.completedNativePublication());',hooks)
+        self.assertIn('const bool finalDiagnosticPresentWitness=(finalPresentWitness||safePrototypeTail)&&composedHistoryReady;',hooks)
 
     def test_ngx_parameter_observation_is_not_model_evidence(self):
         from private_ngx_trial import ngx_parameter_observation
@@ -1419,7 +1435,7 @@ class PrivateTrialTest(unittest.TestCase):
         warmup = (root/'native-runtime/native_geometry_warmup.hpp').read_text(encoding='utf-8')
         self.assertIn('if(viewport)presentViewport(covered,evaluated,composed);',warmup)
         self.assertIn('else present(covered,composed);',warmup)
-        self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness);', hooks)
+        self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness)&&composedHistoryReady;', hooks)
         self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());',hooks)
         self.assertIn('presentTailWitness=nullptr;\n    presentMutationWitness=nullptr;',hooks)
         post_present=hooks.split('const auto hr=origPresent(chain,interval,flags);',1)[1]

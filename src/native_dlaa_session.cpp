@@ -343,7 +343,7 @@ struct NativeDlaaSession::Binding {
             if(stage.outcome!=Outcome::ready)return refuse(16,stage.stage?stage.stage:"compose_evaluation_stage",E_FAIL);
             // A cancellation during SDK evaluation cannot be overwritten by
             // a successful evaluation return or grant a new native draw.
-            if(b->cancelRequested)return reject(E_ABORT);
+            if(b->cancelRequested||!b->session->currentEvaluatedFrame(index))return reject(E_ABORT);
             // Bring-up is an isolated NGX evaluation, never an image
             // replacement. The original native compose runs once; discard
             // the private output/history. The explicit result acknowledges
@@ -358,10 +358,12 @@ struct NativeDlaaSession::Binding {
             // The native replacement draw has already been submitted.
             // Preserve its return status (no duplicate native draw), but
             // never renew publication/history after a nested cancellation.
-            if(!b->cancelRequested){
-                b->lastPublishedCamera=camera;
-                b->pending=b->matrixInterval=b->cameraInterval=0;b->published=interval;
+            if(b->cancelRequested||!b->session->currentEvaluatedFrame(index)){
+                b->cancelPending();
+                return b->privateSrComposition?E_ABORT:FC4_NATIVE_SUBMITTED_CANCELLED;
             }
+            b->lastPublishedCamera=camera;
+            b->pending=b->matrixInterval=b->cameraInterval=0;b->published=interval;
             return b->privateSrComposition?FC4_NATIVE_PRIVATE_COMPOSED:S_OK;
         }catch(...){return refuse(19,"compose_exception",E_FAIL);}
     }

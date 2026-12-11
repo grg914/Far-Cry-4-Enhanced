@@ -2079,7 +2079,7 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
     }
     fc4native::FrameSurfaceProbe::LiveComposeDetails routeDetails{};
     const bool traceRoute=composeAttempt&&privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt();
-    const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start,(composeAttempt||privateSr)?&composeStatus:nullptr,
+    const bool submitted=liveDlaaRoute.liveDraw(c,key,commandOrdinal,n,start,&composeStatus,
         traceRoute?&routeDetails:nullptr);
     if(traceRoute){
         char label[220]{};
@@ -2100,6 +2100,16 @@ bool nativeDlaaDraw(ID3D11DeviceContext* c,UINT n,UINT start) noexcept {
             if(submitted&&publicationActivationSink)privateTrialComposed=true;
             return submitted;
         }
+    }
+    if(composeStatus==FC4_NATIVE_SUBMITTED_CANCELLED){
+        // The native replacement was submitted, but the host revoked its
+        // history. Fail closed without replay or successful compose count.
+        geometryFault=true;
+        privateFaultTrace.event(L".ngx-fault.log",3,"native_compose_submitted_cancelled",E_ABORT);
+        overlayInternal=false;
+        temporal.reject();
+        if(submitted&&publicationActivationSink)privateTrialComposed=true;
+        return submitted;
     }
     if(!temporal.valid()){
         overlayInternal=false;
@@ -3181,7 +3191,10 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
         queryClearAfterPresent&&queryClearAtReturn&&!nativeQueries.lossMask()&&tailMutation.recoverableUnjoined()&&
         geometryFrame.diagnosticReady()&&mainDepthSelection.currentMatchesSelection()&&
         liveDlaaRoute.completedNativePublication()&&livePublication.matchedCurrent();
-    const bool finalDiagnosticPresentWitness=finalPresentWitness||safePrototypeTail;
+    // A valid native Present alone cannot revalidate an abandoned compose.
+    // Owner authorization precedes every read of the owner-only route.
+    const bool composedHistoryReady=captureThread()&&(!privateTrialComposed||liveDlaaRoute.completedNativePublication());
+    const bool finalDiagnosticPresentWitness=(finalPresentWitness||safePrototypeTail)&&composedHistoryReady;
     if(completedPrototypeTail&&presentMutationObserved){
         char label[176]{};
         std::snprintf(label,sizeof(label),"diagnostic_postcompose_tail interval=%llu kinds=%u accepted=%u",
@@ -3254,7 +3267,7 @@ HRESULT STDMETHODCALLTYPE hookPresent(IDXGISwapChain* chain,UINT interval,UINT f
             const bool prior=geometryWarmup.armed();
             const bool covered=coveredBeforePresent&&geometryReady&&livePublication.ready()&&mainDepthSelection.ready();
             exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,
-                queryClearBeforePresent,finalPresentWitness);
+                queryClearBeforePresent,finalPresentWitness)&&composedHistoryReady;
             if(privatePermissiveDiagnostic){
                 const auto mask=fc4native::diagnosticPublicationRefusals(diagnosticBeforePresent,geometryReady,livePublication.ready(),
                     mainDepthSelection.ready(),selectedDepthBeforePresent,queryClearBeforePresent,finalDiagnosticPresentWitness,
