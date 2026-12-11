@@ -190,6 +190,12 @@ public:
         if(refusalMask)*refusalMask=(!raster?1u:0u)|(!temporal?2u:0u);
         return raster&&temporal;
     }
+    // Prototype candidate only: the accepted temporal draw may have a different
+    // previous pose from the first raster observer. Retain independent matrix,
+    // current raster and native shift checks; leave output unchanged on refusal.
+    bool readDiagnosticTemporalWitness(uint64_t,const std::array<float,232>& observer,
+        const std::array<float,16>& motion,uint32_t w,uint32_t h,
+        std::array<float,232>& out) const noexcept;
     bool matchesPublicationCamera(uint64_t,const std::array<float,232>&,
         uint32_t width,uint32_t height) const noexcept;
     bool matches(uint64_t,const std::array<float,232>&) const noexcept;

@@ -630,6 +630,14 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(!b->projectionWitness)return E_INVALIDARG;',camera)
         self.assertLess(camera.index('matchesDiagnosticTemporalCandidate('),camera.index('if(b->cameraInterval)'))
         self.assertIn('else if(!matchesDuniaCenteredCamera(',camera)
+        self.assertIn('if(prototype&&!(mask&1u)&&b->projectionWitness->readDiagnosticTemporalWitness(',camera)
+        self.assertLess(camera.index('readDiagnosticTemporalWitness('),camera.index('if(b->cameraInterval)'))
+        self.assertIn('candidate=retained;matched=true;',camera)
+        self.assertIn('b->cameraWords=candidate;b->cameraInterval=interval;',camera)
+        retained=conversion.split('bool DuniaProjectionWitness::readDiagnosticTemporalWitness(',1)[1].split('bool DuniaProjectionWitness::matchesPublicationCamera(',1)[0]
+        for guard in ('i!=interval_', 'i!=temporalInterval_', 'matchesDiagnosticCamera(i,observer', 'nativeCameraShiftsAgree(', 'matchesPublicationCamera(i,temporal_', 'matchesDiagnosticTemporalCandidate(i,temporal_,motion'):
+            self.assertIn(guard,retained)
+        self.assertGreater(retained.index('out=temporal_'),retained.index('matchesDiagnosticTemporalCandidate('))
         self.assertIn('nativeCameraDecoderWordsAgree(',camera)
         self.assertIn('compose_projection_camera_mismatch',temporal)
         host=(Path(__file__).resolve().parents[1]/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')

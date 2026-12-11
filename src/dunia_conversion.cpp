@@ -483,6 +483,16 @@ void DuniaProjectionWitness::recordDraw(uint64_t i,const std::array<float,232>& 
     record(i,a);
     if(temporalConsumer&&i>temporalInterval_){temporal_=a;temporalInterval_=i;}
 }
+bool DuniaProjectionWitness::readDiagnosticTemporalWitness(uint64_t i,
+    const std::array<float,232>& observer,const std::array<float,16>& motion,
+    uint32_t w,uint32_t h,std::array<float,232>& out) const noexcept {
+    if(!i||i!=interval_||i!=temporalInterval_||
+       !matchesDiagnosticCamera(i,observer,w,h)||
+       !fc4native::nativeCameraShiftsAgree(observer.data(),temporal_.data(),w,h)||
+       !matchesPublicationCamera(i,temporal_,w,h)||
+       !matchesDiagnosticTemporalCandidate(i,temporal_,motion,w,h))return false;
+    out=temporal_;return true;
+}
 bool DuniaProjectionWitness::matchesPublicationCamera(uint64_t i,const std::array<float,232>& a,
     uint32_t w,uint32_t h) const noexcept {
     return matchesCurrentRaster(i,a,w,h)&&matchesTemporal(i,a,w,h);

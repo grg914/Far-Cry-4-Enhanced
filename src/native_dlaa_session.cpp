@@ -117,8 +117,26 @@ struct NativeDlaaSession::Binding {
                 if(!b->projectionWitness)return E_INVALIDARG;
                 unsigned mask{};
                 const bool prototype=fc4native::privatePrototypeLiveBuilt();
-                if(!b->projectionWitness->matchesDiagnosticTemporalCandidate(interval,candidate,
-                    b->matrixWords,b->width,b->height,prototype?&mask:nullptr)){
+                bool matched=b->projectionWitness->matchesDiagnosticTemporalCandidate(interval,candidate,
+                    b->matrixWords,b->width,b->height,prototype?&mask:nullptr);
+                // The raster observer and accepted temporal draw can retain
+                // different previous poses. Try the latter only against the
+                // same current raster, shifts and independent native matrix.
+                // Never replace or hide a distinct valid temporal match.
+                std::array<float,232> retained{};
+                if(prototype&&!(mask&1u)&&b->projectionWitness->readDiagnosticTemporalWitness(
+                    interval,candidate,b->matrixWords,b->width,b->height,retained)){
+                    if(matched&&!fc4native::nativeCameraDecoderWordsAgree(candidate.data(),retained.data())&&
+                       !equivalentDiagnosticTemporalCamera(candidate,retained,b->matrixWords,b->width,b->height)){
+                        cameraSelectionTrace.event(L".ngx-camera-selection.log",5,"diagnostic_camera_distinct_matches",E_INVALIDARG);
+                        return E_INVALIDARG;
+                    }
+                    if(!matched){
+                        candidate=retained;matched=true;
+                        cameraSelectionTrace.event(L".ngx-camera-selection.log",6,"diagnostic_camera_retained_temporal_witness");
+                    }
+                }
+                if(!matched){
                     if(prototype){
                         char label[112]{};
                         std::snprintf(label,sizeof(label),"diagnostic_camera_candidate_refused interval=%llu mask=%u",
@@ -142,6 +160,7 @@ struct NativeDlaaSession::Binding {
                 }
                 return E_INVALIDARG;
             }
+            b->cameraWords=candidate;b->cameraInterval=interval;return S_OK;
         }else if(b->cameraInterval)return E_INVALIDARG;
         std::memcpy(b->cameraWords.data(),words,232*sizeof(float));b->cameraInterval=interval;return S_OK;
     }
