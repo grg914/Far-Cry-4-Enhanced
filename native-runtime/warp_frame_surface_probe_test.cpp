@@ -1281,6 +1281,33 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
            resize.suspended())return 77;
         if(!resize.suspend(b.Get())||!resize.suspended()||resize.suspend(b.Get())||
            resize.arm(b.Get())||!resize.suspended())return 78;
+        // Real DXGI resize with the selected chain and private allocations
+        // retained. The negative control intentionally holds a backbuffer;
+        // only fixture-owned native views are released before the retry.
+        LiveCheck retainedCheck;
+        FC4NativeDlaaCallbacks retainedCallbacks{&retainedCheck,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P retainedRoute;
+        if(retainedRoute.armLive(c.Get(),128,72,retainedCallbacks,nullptr,nullptr,false,nullptr,nullptr,false,128,72,false,false,true)!=S_OK)return 1534;
+        fc4native::NativePublicationGate retainedGate;
+        c->ClearState();ID3D11RenderTargetView* retainedMrt[]{composed.rtv.Get(),luma.rtv.Get()};
+        c->OMSetRenderTargets(2,retainedMrt,nullptr);
+        if(!retainedGate.compose(c.Get(),bb.Get(),1))return 1535;
+        c->ClearState();retainedRoute.invalidateLiveInterval();
+        if(SUCCEEDED(b->ResizeBuffers(1,160,96,DXGI_FORMAT_B8G8R8A8_UNORM,0)))return 1536;
+        br.Reset();bb.Reset();
+        if(b->ResizeBuffers(1,160,96,DXGI_FORMAT_B8G8R8A8_UNORM,0)!=S_OK)return 1537;
+        {ComPtr<ID3D11Texture2D> resized;
+         if(FAILED(b->GetBuffer(0,IID_PPV_ARGS(resized.GetAddressOf()))))return 1538;
+         D3D11_TEXTURE2D_DESC extent{};resized->GetDesc(&extent);
+         if(extent.Width!=160||extent.Height!=96)return 1539;}
+        if(!terminal.bypass()||!resize.suspended()||select.selected()!=b.Get()||retainedCheck.capture||retainedCheck.compose)return 1540;
+        const auto resizedPresent=b->Present(0,0);
+        if(resizedPresent!=S_OK&&resizedPresent!=DXGI_STATUS_OCCLUDED)return 1541;
+        // Restore only the fixture extent for subsequent independent tests.
+        if(b->ResizeBuffers(1,128,72,DXGI_FORMAT_B8G8R8A8_UNORM,0)!=S_OK||
+           FAILED(b->GetBuffer(0,IID_PPV_ARGS(bb.GetAddressOf())))||
+           FAILED(d->CreateRenderTargetView(bb.Get(),nullptr,br.GetAddressOf())))return 1542;
+        std::puts("WARP terminal resize: held-buffer negative control; live private storage and selected chain retained");
         resize.reset(); // quiescent cleanup only
         if(resize.suspended()||resize.suspend(b.Get())||!resize.arm(a.Get())||
            !resize.suspend(a.Get()))return 79;

@@ -2942,7 +2942,9 @@ void suspendLostDevice(IDXGISwapChain* chain,HRESULT hr,bool priorSameDevice=fal
         privateTrialTrace.event(L".ngx-trial.log",24,"fc4_ngx_trial_suspended_device_lost",hr);
         OutputDebugStringA("fc4_ngx_trial_suspended_device_lost");
     }
-    if(captureThread()&&!insideDraw&&!overlayInternal&&liveDlaaActive.load()){
+    // Preserve device-loss reporting and sticky suspension, but never
+    // reenter private cancellation after the terminal owner boundary.
+    if(!privateTerminalBypass()&&captureThread()&&!insideDraw&&!overlayInternal&&liveDlaaActive.load()){
         liveDlaaRoute.invalidateLiveInterval();
         livePublication.invalidateInterval();
         privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
@@ -2953,7 +2955,9 @@ bool suspendPrivateResize(IDXGISwapChain* chain) noexcept {
     if(active.load()&&privateResizeGuard.suspend(chain)){
         // Suspend BEFORE forwarding. Never stop NGX or wait for the GPU in
         // ResizeBuffers. On another thread no render-owned state is touched.
-        if(captureThread()&&!insideDraw&&!overlayInternal){
+        // Terminal history was already retired by the selected owner.
+        // Do not reset warmup or touch retained private resources on resize.
+        if(!privateTerminalBypass()&&captureThread()&&!insideDraw&&!overlayInternal){
             if(liveDlaaActive.load())liveDlaaRoute.invalidateLiveInterval();
             privateTrialComposed=privateTrialEvaluated=false;
             privateSrPublisher.boundary();privateSrAwaiting=privateSrBlitSubmitted=false;
@@ -2971,7 +2975,7 @@ void recordPrivateResizeReturn(bool suspended,bool ownerBefore,HRESULT hr) noexc
     privateResizeTrace.event(L".ngx-resize.log",0,"native_resize_return",hr);
     // Foreign-thread suspension is still permanent, but is not positive
     // owner-correlated recovery evidence. No owner state touched there.
-    if(ownerBefore&&captureThread()&&!insideDraw&&!overlayInternal)
+    if(!privateTerminalBypass()&&ownerBefore&&captureThread()&&!insideDraw&&!overlayInternal)
         privateResizeWitness.returned(hr==S_OK&&!contextConflict.load()&&privateResizeGuard.suspended());
 }
 HRESULT STDMETHODCALLTYPE hookPrivateResizeBuffers(IDXGISwapChain* chain,UINT count,UINT width,UINT height,DXGI_FORMAT format,UINT flags) noexcept {

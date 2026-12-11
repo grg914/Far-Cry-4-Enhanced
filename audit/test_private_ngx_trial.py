@@ -1619,6 +1619,13 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('privateResizeGuard.suspend(chain)', resize)
         self.assertIn('liveDlaaRoute.invalidateLiveInterval()', resize)
         self.assertNotIn('liveDlaaRoute.boundary()', resize)
+        # Sticky device/resize state remains active; terminal mode never
+        # reenters optional host cancellation, warmup reset or recovery witness.
+        self.assertLess(lost.index('privateResizeGuard.suspend(selected)'),lost.index('if(!privateTerminalBypass()&&captureThread()'))
+        self.assertLess(lost.index('if(!privateTerminalBypass()&&captureThread()'),lost.index('liveDlaaRoute.invalidateLiveInterval()'))
+        self.assertLess(resize.index('privateResizeGuard.suspend(chain)'),resize.index('if(!privateTerminalBypass()&&captureThread()'))
+        self.assertLess(resize.index('if(!privateTerminalBypass()&&captureThread()'),resize.index('liveDlaaRoute.invalidateLiveInterval()'))
+        self.assertIn('if(!privateTerminalBypass()&&ownerBefore&&captureThread()',resize)
         for name in ('ResizeBuffers','ResizeBuffers1'):
             body=hooks.split('HRESULT STDMETHODCALLTYPE hookPrivate'+name+'(',1)[1].split('return hr;',1)[0]
             self.assertLess(body.index('suspendPrivateResize(chain)'),body.index('orig'+name+'('))
