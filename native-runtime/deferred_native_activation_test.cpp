@@ -1,4 +1,5 @@
 #include "deferred_native_activation.hpp"
+#include "private_terminal_passthrough.hpp"
 #include <cstdlib>
 #include <cstdio>
 using fc4native::DeferredNativeActivation;
@@ -66,5 +67,21 @@ int main(){
         census.bestMs==250&&census.maxGap==5000&&census.ms==5000);
     for(unsigned i=2;i<=32;++i)require(census.observe(i*5000,true,true,0,false,0));
     require(!census.observe(165000,true,true,0,false,0)&&census.seq==32);
+    fc4native::PrivateTerminalPassthrough terminal;
+    require(!terminal.bypass());
+    require(!terminal.latchAfterBoundary(false,true,true));
+    require(!terminal.latchAfterBoundary(true,false,true));
+    require(!terminal.latchAfterBoundary(true,true,false));
+    require(terminal.latchAfterBoundary(true,true,true));
+    unsigned nativeCalls=0,privateCalls=0;
+    for(unsigned i=0;i<12000;++i){
+        if(!terminal.bypass())++privateCalls;
+        ++nativeCalls;
+        require(!terminal.latchAfterBoundary(true,false,true));
+    }
+    require(nativeCalls==12000&&privateCalls==0&&terminal.bypass());
+    require(!terminal.latchAfterBoundary(true,true,true));
+    terminal.resetQuiescent();
+    require(!terminal.bypass());
     std::puts("deferred_native_activation: all fixtures passed");
 }

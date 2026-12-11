@@ -820,6 +820,24 @@ def diagnostic_warmup_observation(record):
     return result
 
 
+def terminal_passthrough_observation(record):
+    """One terminal marker, not a native stability or qualification proof."""
+    name="trial.ngx-terminal.log"
+    result={"status":"unavailable","activation_allowed":False}
+    if record.get("mode")!="permissive_diagnostic":
+        return result
+    if name in record.get("invalid_logs",[]):
+        return {**result,"status":"invalid_evidence"}
+    logs=record.get("logs",{})
+    if name not in logs:
+        return result
+    lines=logs[name]
+    if not qualification_marker_lines(lines) or len(lines)!=1 or not re.fullmatch(
+        r"diagnostic_terminal_native_passthrough pid=\d{1,10} tid=\d{1,10} value=0x00000000",lines[0]):
+        return {**result,"status":"invalid_evidence"}
+    return {**result,"status":"observed"}
+
+
 def deferred_activation_census(record):
     """Bounded cumulative pre-attach evidence; never an activation gate."""
     name="trial.ngx-deferred-census.log"
@@ -862,7 +880,7 @@ def deferred_activation_census(record):
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None, campaign=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-fault.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192, "trial.ngx-contract.log":8192,
-              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-permissive.log":8192, "trial.ngx-warmup.log":8192, "trial.ngx-deferred-census.log":8192, "trial.ngx-retry.log":8192, "trial.ngx-late-depth.log":8192, "trial.ngx-postcompose.log":8192, "trial.ngx-route.log":8192, "trial.ngx-camera-selection.log":8192, "trial.ngx-present-callers.log":8192,
+              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-permissive.log":8192, "trial.ngx-warmup.log":8192, "trial.ngx-deferred-census.log":8192, "trial.ngx-terminal.log":8192, "trial.ngx-retry.log":8192, "trial.ngx-late-depth.log":8192, "trial.ngx-postcompose.log":8192, "trial.ngx-route.log":8192, "trial.ngx-camera-selection.log":8192, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable, invalid_logs = {}, [], []
     for name, limit in limits.items():
@@ -876,7 +894,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                 raise ValueError("oversize log")
             if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log',
                         'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log','trial.ngx-fault.log','trial.ngx-contract.log',
-                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log','trial.ngx-permissive.log','trial.ngx-warmup.log','trial.ngx-deferred-census.log','trial.ngx-retry.log','trial.ngx-late-depth.log','trial.ngx-postcompose.log','trial.ngx-route.log','trial.ngx-camera-selection.log') or (
+                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log','trial.ngx-permissive.log','trial.ngx-warmup.log','trial.ngx-deferred-census.log','trial.ngx-terminal.log','trial.ngx-retry.log','trial.ngx-late-depth.log','trial.ngx-postcompose.log','trial.ngx-route.log','trial.ngx-camera-selection.log') or (
                         mode=='permissive_diagnostic' and name=='trial.ngx-eval.log'):
                 # Preserve blank lines and a torn final record for strict
                 # evidence logs. A malformed existing file is not absence.
@@ -917,6 +935,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
         report['observer_census'] = observer_census_status(logs)
         report['diagnostic_warmup']=diagnostic_warmup_observation(report)
         report['deferred_activation_census']=deferred_activation_census(report)
+        report['terminal_passthrough']=terminal_passthrough_observation(report)
         report['diagnostic_only']=True
         report['strict_qualification_allowed']=False
         report['permissive_publication']=permissive_publication_observation(report)

@@ -4,6 +4,7 @@
 #include "private_permissive_policy.hpp"
 #include "native_publication_gate.hpp"
 #include "deferred_native_activation.hpp"
+#include "private_terminal_passthrough.hpp"
 #include "native_geometry_frame.hpp"
 #include <vector>
 #include <d3dcompiler.h>
@@ -1254,6 +1255,21 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         }
         select.endSelectedObservation();
         std::puts("WARP deferred activation: frozen chain, fresh witness, reset and resize fixtures passed");
+        // Exercise the terminal latch with actual native WARP Presents.
+        // TEST and resize do not reopen private intervention. This is a
+        // controlled latch/forwarding fixture, not installed detour coverage.
+        fc4native::PrivateTerminalPassthrough terminal;
+        if(!terminal.latchAfterBoundary(true,true,true))return 1530;
+        unsigned nativePresents=0,privateObservations=0;
+        for(unsigned i=0;i<2048;++i){
+            if(!terminal.bypass()){++privateObservations;select.present(b.Get(),true);}
+            const auto hr=b->Present(0,0);
+            if(hr!=S_OK&&hr!=DXGI_STATUS_OCCLUDED)return 1531;
+            ++nativePresents;
+        }
+        if(nativePresents!=2048||privateObservations||!terminal.bypass())return 1532;
+        if(FAILED(b->Present(0,DXGI_PRESENT_TEST))||!terminal.bypass())return 1533;
+        std::puts("WARP terminal passthrough: 2048 native Present calls, zero private observations");
         fc4native::NativePublicationResizeGuard resize;
         if(resize.suspended()||resize.suspend(b.Get())||resize.arm(nullptr)||
            !resize.arm(b.Get())||resize.arm(a.Get())||resize.suspend(a.Get())||

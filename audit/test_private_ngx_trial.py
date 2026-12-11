@@ -497,6 +497,17 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertFalse(complete["full_draw_admission_evaluated"])
         self.assertEqual(permissive_refusal_ranking(rows+[""])["status"],"invalid_or_incomplete")
 
+    def test_terminal_passthrough_observation(self):
+        from private_ngx_trial import terminal_passthrough_observation
+        name="trial.ngx-terminal.log"
+        line="diagnostic_terminal_native_passthrough pid=1 tid=2 value=0x00000000"
+        def read(rows):
+            return terminal_passthrough_observation({"mode":"permissive_diagnostic","logs":{name:rows}})
+        self.assertEqual(read([line])["status"],"observed")
+        self.assertFalse(read([line])["activation_allowed"])
+        for rows in ([line,line],[line,""],[line.replace("value=0x00000000","value=0x80004005")]):
+            self.assertEqual(read(rows)["status"],"invalid_evidence")
+
     def test_deferred_activation_census(self):
         from private_ngx_trial import deferred_activation_census
         name="trial.ngx-deferred-census.log"
