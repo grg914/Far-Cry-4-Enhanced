@@ -1263,13 +1263,29 @@ class PrivateTrialTest(unittest.TestCase):
         source=(Path(__file__).resolve().parents[1]/"src/native_dlaa_session.cpp").read_text(encoding="utf-8")
         cancel=source.split("void cancelPending() noexcept {",1)[1].split("static void WINAPI cancel",1)[0]
         self.assertIn("pending=matrixInterval=cameraInterval=published=0;",cancel)
-        self.assertIn("executor.cancelHandoff(*session);session->invalidateHistory();",cancel)
+        self.assertIn("if(!executor.cancelHandoff(*session))cancelFault=true;",cancel)
+        self.assertLess(cancel.index("if(callbackBusy){cancelRequested=true;return;}"),cancel.index("pending=matrixInterval=cameraInterval=published=0;"))
+        self.assertIn("if(binding.cancelRequested)binding.cancelPending();",cancel)
+        self.assertIn("session->invalidateHistory();",cancel)
         color=source.split("static HRESULT WINAPI privateColor",1)[1].split("NativeDlaaInstaller",1)[0]
         self.assertIn("nativePrivateColorCurrent(",color)
         self.assertIn("currentEvaluatedFrame(b->lastIndex)",color)
         capture=source.split("static HRESULT WINAPI capture",1)[1].split("static HRESULT WINAPI matrix",1)[0]
         self.assertIn("b->cancelPending();return E_INVALIDARG;",capture)
         self.assertIn("else b->cancelPending();",capture)
+        self.assertIn("CallbackScope callbackScope(*b);",capture)
+        self.assertLess(capture.index("if(b->cancelRequested)return E_ABORT;"),capture.index("b->executor.captureDuniaDepthMotion"))
+        compose=source.split("static HRESULT WINAPI compose",1)[1].split("NativeDlaaSession::NativeDlaaSession()",1)[0]
+        self.assertIn("CallbackScope callbackScope(*b);",compose)
+        stage=compose.index("b->executor.stageDuniaSplitPostFx")
+        publish=compose.index("b->executor.publishPostFx")
+        self.assertIn("if(b->cancelRequested)return reject(E_ABORT);",compose[:stage])
+        self.assertIn("if(b->cancelRequested)return reject(E_ABORT);",compose[stage:publish])
+        self.assertIn("if(!b->cancelRequested){",compose[publish:])
+        self.assertIn("return b->privateSrComposition?FC4_NATIVE_PRIVATE_COMPOSED:S_OK;",compose[publish:])
+        detach=source.split("HRESULT NativeDlaaSession::detach(",1)[1]
+        self.assertLess(detach.index("binding_->callbackBusy"),detach.index("binding_->combinedInstall"))
+        self.assertIn("if(binding_->cancelFault)return E_UNEXPECTED;",detach)
 
     def test_ngx_parameter_observation_is_not_model_evidence(self):
         from private_ngx_trial import ngx_parameter_observation
