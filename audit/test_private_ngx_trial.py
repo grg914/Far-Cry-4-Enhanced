@@ -1366,11 +1366,34 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(render.index('if(!h.native){invalidateHistory();return failure('),
                         render.index('NGX_D3D11_EVALUATE_DLSS_EXT'))
 
+    def test_private_ngx_reentrant_call_boundaries(self):
+        root=Path(__file__).resolve().parents[1]
+        backend=(root/'private-ngx/ngx_frame_session.cpp').read_text(encoding='utf-8')
+        start=backend.split('HRESULT NgxFrameSession::start(',1)[1].split('HRESULT NgxFrameSession::frameDelta(',1)[0]
+        render=backend.split('Reply NgxFrameSession::render(',1)[1].split('HRESULT NgxFrameSession::stop(',1)[0]
+        stop=backend.split('HRESULT NgxFrameSession::stop(',1)[1]
+        for section,operation in ((start,'NVSDK_NGX_D3D11_Init_with_ProjectID'),(render,'h.native(h.user)'),(stop,'NVSDK_NGX_D3D11_ReleaseFeature')):
+            self.assertLess(section.index('NgxCallGate::Scope operation(p.call)'),section.index(operation))
+        self.assertLess(render.index('if(!operation)return failure("NGX reentrant evaluation")'),render.index('h.native(h.user)'))
+        self.assertLess(render.index('if(p.call.cancelled()){h.restore(h.user);'),render.index('NGX_D3D11_EVALUATE_DLSS_EXT'))
+        self.assertLess(render.index('const auto result=NGX_D3D11_EVALUATE_DLSS_EXT'),render.index('if(p.call.cancelled())return reject(failure("NGX cancelled after evaluation"))'))
+        self.assertLess(render.index('if(p.call.cancelled())return reject(failure("NGX cancelled after evaluation"))'),render.index('if(!h.publish(h.user))'))
+        self.assertIn('p.reset=p.call.cancelled();return {Outcome::rendered};',render)
+        self.assertIn('p.call.invalidate();p.reset=true;p.deltaReady=false;',backend)
+        self.assertIn('p.owns()&&!p.call.busy()&&p.prepared',backend)
+        host=(root/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
+        attach=host.split('HRESULT WINAPI FC4PrivateNgxAttach(',1)[1].split('HRESULT WINAPI FC4PrivateNgxDetach(',1)[0]
+        detach=host.split('HRESULT WINAPI FC4PrivateNgxDetach(',1)[1].split('bool FC4PrivateNgxHostRetained',1)[0]
+        self.assertLess(attach.index('Scope lifecycle(hostLifecycle)'),attach.index('host=next.release()'))
+        self.assertLess(detach.index('Scope lifecycle(hostLifecycle)'),detach.index('host->session.detach(true)'))
+        self.assertLess(detach.index('Scope lifecycle(hostLifecycle)'),detach.index('delete host'))
+        self.assertIn('thread_local fc4::NgxCallGate hostLifecycle;',host)
+
     def test_quality_prepare_only_boundary(self):
         root = Path(__file__).resolve().parents[1]
         source = (root/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
         backend = (root/'private-ngx/ngx_frame_session.cpp').read_text(encoding='utf-8')
-        branch = source.split('    if(quality){\n        // Prepare only.',1)[1].split('    fc4::PrivateNgxHostConfig cfg{};',1)[0]
+        branch = source.split('    if(quality){\n        fc4::NgxCallGate::Scope lifecycle(hostLifecycle);if(!lifecycle)return E_UNEXPECTED;\n        // Prepare only.',1)[1].split('    fc4::PrivateNgxHostConfig cfg{};',1)[0]
         self.assertIn('FC4ReadSelectedQualityGeometry(&observed)',branch)
         self.assertIn('opts.expectedRenderWidth=observed.renderWidth',branch)
         self.assertIn('opts.mode=QualityMode::quality',branch)

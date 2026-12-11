@@ -1,6 +1,7 @@
 #include "ngx_proxy_host.hpp"
 #include "../native-runtime/private_permissive_policy.hpp"
 #include "ngx_frame_session.hpp"
+#include "ngx_call_gate.hpp"
 #include "../src/render_geometry.hpp"
 #include "../native-runtime/game_build_guard.hpp"
 #include "../native-runtime/native_geometry_frame.hpp"
@@ -411,6 +412,8 @@ struct Host {
 // Intentionally retained on failed shutdown. No loader-lock SDK calls or
 // static destructor that destroys live GPU resources during DLL unload.
 Host* host{};
+// Same-thread reentry only; the explicit graphics owner contract is still mandatory.
+thread_local fc4::NgxCallGate hostLifecycle;
 std::atomic<bool> hostRetained{false};
 struct AutoTrialConfig {
     wchar_t runtime[1024]{},data[1024]{};
@@ -422,6 +425,7 @@ bool flag(const wchar_t* name) noexcept {wchar_t v[2]{};return GetEnvironmentVar
 }
 extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::PrivateNgxHostConfig* cfg) noexcept {
     using namespace fc4;
+    NgxCallGate::Scope lifecycle(hostLifecycle);if(!lifecycle)return E_UNEXPECTED;
     if(host||!cfg||cfg->size!=sizeof(*cfg)||!cfg->exclusiveSdk||!cfg->graphicsQuiescent||
        !cfg->runtimeDirectory||!cfg->dataDirectory||!cfg->projectGuid||cfg->frameBase==UINT(-1)||
        flag(L"FC4_ENHANCED_DIAGNOSTICS")||!flag(L"FC4_ENHANCED_NATIVE_UPLOAD_MIRROR")||
@@ -507,6 +511,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxAttach(const fc4::P
     }catch(...){return E_FAIL;}
 }
 extern "C" __declspec(dllexport) HRESULT WINAPI FC4PrivateNgxDetach(BOOL quiet) noexcept {
+    fc4::NgxCallGate::Scope lifecycle(hostLifecycle);if(!lifecycle)return E_UNEXPECTED;
     if(!host)return S_FALSE;
     if(!quiet||host->owner!=GetCurrentThreadId())return E_INVALIDARG;
     if(host->qualificationOnly){
@@ -579,6 +584,7 @@ HRESULT WINAPI FC4PrivateNgxAutoActivate(ID3D11Device* d,ID3D11DeviceContext* c,
     }
     if(!complete||d->GetDeviceRemovedReason()!=S_OK)return E_FAIL;
     if(quality){
+        fc4::NgxCallGate::Scope lifecycle(hostLifecycle);if(!lifecycle)return E_UNEXPECTED;
         // Prepare only. No geometry callbacks, capture, evaluation, jitter
         // or publication; selection does not establish those semantics.
         FC4QualityGeometry observed{};

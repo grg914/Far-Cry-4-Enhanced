@@ -1,4 +1,5 @@
 #include "native_geometry_warmup.hpp"
+#include "../private-ngx/ngx_call_gate.hpp"
 #include <cstdio>
 #include <initializer_list>
 using fc4native::NativeGeometryWarmup;
@@ -301,6 +302,35 @@ int main(){
         sustained.noteExperimentalSubmission(true);sustained.notePrototypeComposeAttempt();
         sustained.presentPrototype(true,true,true);
         if(!sustained.armed()||sustained.experimentalFailed())return 90;
+    }
+    // Actual gate used by the SDK backend and host lifecycle. Model the
+    // independent save/evaluation/restore/publish callback boundaries.
+    for(unsigned cancelAt=0;cancelAt<5;++cancelAt){
+        fc4::NgxCallGate gate;
+        unsigned saves=0,restores=0,evaluations=0,publishes=0;
+        bool history=false;
+        {
+            fc4::NgxCallGate::Scope outer(gate);
+            if(!outer||!gate.busy()||gate.cancelled())return 91;
+            auto nested=[&](){fc4::NgxCallGate::Scope attempt(gate);return !attempt&&gate.busy();};
+            if(!nested())return 92;
+            if(cancelAt==1)gate.invalidate();
+            if(!gate.cancelled()){
+                ++saves;if(cancelAt==2)gate.invalidate();
+                if(!gate.cancelled()){++evaluations;if(cancelAt==3)gate.invalidate();}
+                ++restores;
+            }
+            if(!gate.cancelled()){
+                ++publishes;if(cancelAt==4)gate.invalidate();
+                history=!gate.cancelled();
+            }
+            if(!nested()||gate.cancelled()!=(cancelAt!=0))return 93;
+        }
+        if(gate.busy()||gate.cancelled()||saves!=restores||
+           evaluations!=unsigned(cancelAt==0||cancelAt>=3)||
+           publishes!=unsigned(cancelAt==0||cancelAt==4)||history!=(cancelAt==0))return 94;
+        fc4::NgxCallGate::Scope next(gate);
+        if(!next||gate.cancelled())return 95;
     }
     std::puts("native_geometry_warmup: all fixtures passed");
 }
