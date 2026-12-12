@@ -230,7 +230,7 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
 }
 
 // ---------------------------------------------------------------- viewport jitter
-bool jitterWanted() noexcept { return gR->decision.jitter && !gR->postAnchor && gR->mainBound && gR->width && gR->height; }
+bool jitterWanted() noexcept { return gCfg.jitter && gR->decision.jitter && !gR->postAnchor && gR->mainBound && gR->width && gR->height; }
 
 // Apply the game's last viewports, shifted when required. Returns whether a
 // shifted viewport was submitted.
@@ -430,7 +430,7 @@ void onAnchor() noexcept {
     if (gR->controller.mode() != Mode::armed || !gR->decision.jitter || !gR->motionSeen || !gR->depthSrv || !gR->engineCb) return;
     // Never present an unshifted frame to DLAA as jittered: if no main-depth
     // viewport was shifted this frame, the engine stays native (counted miss).
-    if (!gR->jitteredThisFrame) { ++gR->st.unjitteredFrames; return; }
+    if (gCfg.jitter && !gR->jitteredThisFrame) { ++gR->st.unjitteredFrames; return; }
     auto* c = gR->ctx.Get();
     ComPtr<ID3D11ShaderResourceView> srv; c->PSGetShaderResources(0, 1, srv.GetAddressOf());
     if (!srv) return;
@@ -462,7 +462,8 @@ void onAnchor() noexcept {
     BackendInputs in{};
     in.color = color; in.depth = gR->depth.Get(); in.motion = gR->motion.Get(); in.output = gR->output.Get();
     in.width = gR->width; in.height = gR->height;
-    in.jitterX = gR->decision.offset.x * gCfg.jitterSignX; in.jitterY = gR->decision.offset.y * gCfg.jitterSignY;
+    if (gCfg.jitter) { in.jitterX = gR->decision.offset.x * gCfg.jitterSignX; in.jitterY = gR->decision.offset.y * gCfg.jitterSignY; }
+    else { in.jitterX = in.jitterY = 0.f; } // A/B trial: DLAA without jitter
     in.mvScaleX = float(gR->width); in.mvScaleY = float(gR->height);
     in.reset = gR->decision.reset; in.frameTimeMs = gR->frameMs;
     ++gR->st.evaluations;
@@ -501,8 +502,11 @@ bool depthTestedOrWritten() noexcept {
     gR->dssLastTested = d.DepthEnable != FALSE; // DepthEnable=FALSE disables both test and write
     return gR->dssLastTested;
 }
+// Pass 203: off. Unshifting depth-disabled draws brought back the bottom bar
+// (photo 2026-12-12) and did not stop the shadow flicker.
+constexpr bool gUnshiftDepthDisabled = false;
 template <class F> void drawMaybeUnjittered(F&& draw) noexcept {
-    if (!gR->vpJittered || depthTestedOrWritten()) { draw(); return; }
+    if (!gUnshiftDepthDisabled || !gR->vpJittered || depthTestedOrWritten()) { draw(); return; }
     oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vps);
     draw();
     oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vpsShifted);

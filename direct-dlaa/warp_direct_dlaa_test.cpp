@@ -279,6 +279,7 @@ int main() {
     CHECK(mock.evaluations == 1 && mock.last.reset && mock.last.width == W && mock.last.mvScaleX == float(W));
     CHECK(r.stateKept); // no context-state swap: the game's bindings survive the evaluated draw
     CHECK(sameVp(r.uiVp, 0, 0));                  // nothing after the anchor is jittered
+    CHECK(stats().unshiftedFullscreen == 0);      // depth-disabled unshift off (bottom bar in game)
     CHECK(mock.last.jitterX == j0.x && mock.last.jitterY == j0.y);
     CHECK(!mock.engineResourceSeen && mock.last.color != nullptr && mock.colorValue == 0.75f); // private copy of the engine scene
     CHECK(r.scene[0] == 1.f && r.scene[1] == 2.f && r.scene[2] == 3.f && r.scene[3] == 4.f); // copied back before the native draw
