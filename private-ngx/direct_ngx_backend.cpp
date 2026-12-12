@@ -47,32 +47,39 @@ bool ordinaryDirectory(const std::wstring& p) noexcept {
 
 class NgxBackend final : public Backend {
 public:
-    HRESULT prepare(ID3D11DeviceContext* c, UINT w, UINT h) noexcept override {
-        if (broken_ || !c || w < 64 || h < 36) return E_INVALIDARG;
+    HRESULT prepare(ID3D11DeviceContext* c, UINT w, UINT h, UINT ow, UINT oh) noexcept override {
+        if (broken_ || !c || w < 64 || h < 36 || ow < w || oh < h) return E_INVALIDARG;
+        const bool quality = ow != w || oh != h;
+        const auto perf = quality ? NVSDK_NGX_PerfQuality_Value_MaxQuality : NVSDK_NGX_PerfQuality_Value_DLAA;
         HRESULT hr = init(c);
         if (FAILED(hr)) { broken_ = true; return hr; }
         releaseFeature();
         UINT rw = 0, rh = 0, maxw = 0, maxh = 0, minw = 0, minh = 0; float sharp = 0;
-        if (!ok(NGX_DLSS_GET_OPTIMAL_SETTINGS(caps_, w, h, NVSDK_NGX_PerfQuality_Value_DLAA, &rw, &rh, &maxw, &maxh, &minw, &minh, &sharp)) ||
-            rw != w || rh != h) return E_FAIL;
+        // DLAA: render size == output size. Quality: the render size chosen by
+        // the runtime (2/3) must lie in NGX's dynamic range for this output.
+        if (!ok(NGX_DLSS_GET_OPTIMAL_SETTINGS(caps_, ow, oh, perf, &rw, &rh, &maxw, &maxh, &minw, &minh, &sharp))) return E_FAIL;
+        if (!quality ? (rw != w || rh != h) : (w < minw || h < minh || w > maxw || h > maxh)) {
+            char line[160]; std::snprintf(line, sizeof(line), "ngx_render_size_refused %ux%u optimal=%ux%u min=%ux%u max=%ux%u\r\n", w, h, rw, rh, minw, minh, maxw, maxh); note(line);
+            return E_FAIL;
+        }
         // Preset M by default; K is lighter (DLSS guide 3.12: M is peak
         // performant on RTX 40 and above).
         wchar_t presetName[4]{};
         const bool presetK = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", presetName, 4) == 1 && (presetName[0] == L'K' || presetName[0] == L'k');
-        NVSDK_NGX_Parameter_SetUI(params_, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,
+        NVSDK_NGX_Parameter_SetUI(params_, quality ? NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality : NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,
             presetK ? NVSDK_NGX_DLSS_Hint_Render_Preset_K : NVSDK_NGX_DLSS_Hint_Render_Preset_M);
         NVSDK_NGX_DLSS_Create_Params create{};
         create.Feature.InWidth = w; create.Feature.InHeight = h;
-        create.Feature.InTargetWidth = w; create.Feature.InTargetHeight = h;
-        create.Feature.InPerfQualityValue = NVSDK_NGX_PerfQuality_Value_DLAA;
+        create.Feature.InTargetWidth = ow; create.Feature.InTargetHeight = oh;
+        create.Feature.InPerfQualityValue = perf;
         create.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure |
             NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
         const auto made = NGX_D3D11_CREATE_DLSS_EXT(c, &feature_, params_, &create);
         unsigned preset = 0;
-        const bool readback = ok(NVSDK_NGX_Parameter_GetUI(params_, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, &preset));
+        const bool readback = ok(NVSDK_NGX_Parameter_GetUI(params_, quality ? NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality : NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, &preset));
         char line[160];
-        std::snprintf(line, sizeof(line), "ngx_create %ux%u result=0x%08x preset_requested=%c preset_readback=%u\r\n",
-            w, h, unsigned(made), presetK ? 'K' : 'M', readback ? preset : 0u);
+        std::snprintf(line, sizeof(line), "ngx_create %ux%u -> %ux%u mode=%s result=0x%08x preset_requested=%c preset_readback=%u\r\n",
+            w, h, ow, oh, quality ? "quality" : "dlaa", unsigned(made), presetK ? 'K' : 'M', readback ? preset : 0u);
         note(line);
         if (!ok(made) || !feature_) { feature_ = nullptr; return E_FAIL; }
         if (!loadedFromPinnedPath(directory_ + L"nvngx_dlss.dll")) {

@@ -89,7 +89,7 @@ void loadSidecarEnvironment() noexcept {
     CloseHandle(f);
     if (!read || !got) return;
     static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_DIRECT_DLAA_STAGE", L"FC4_DIRECT_DLAA_PRESET", L"FC4_DIRECT_DLAA_FPS", L"FC4_ENHANCED_NGX_RUNTIME",
-        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX"};
+        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE"};
     char* start = text;
     if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
     for (char* line = start; line && *line;) {
@@ -114,7 +114,7 @@ void loadSidecarEnvironment() noexcept {
 // the runtime's own work from one caused by NGX evaluation.
 class CopyBackend final : public fc4direct::Backend {
 public:
-    HRESULT prepare(ID3D11DeviceContext*, UINT w, UINT h) noexcept override { return w && h ? S_OK : E_INVALIDARG; }
+    HRESULT prepare(ID3D11DeviceContext*, UINT w, UINT h, UINT, UINT) noexcept override { return w && h ? S_OK : E_INVALIDARG; }
     HRESULT evaluate(ID3D11DeviceContext* c, const fc4direct::BackendInputs& in) noexcept override {
         if (!c || !in.color || !in.output) return E_INVALIDARG;
         c->CopyResource(in.output, in.color);
@@ -160,6 +160,8 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     cfg.jitterSignY = sign(L"FC4_DIRECT_DLAA_JITTER_SIGN_Y");
     { wchar_t v[2]{}; cfg.jitter = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_JITTER", v, 2) == 1 && v[0] == L'0'); }
     { wchar_t v[2]{}; if (GetEnvironmentVariableW(L"FC4_DIRECT_REFLEX", v, 2) == 1 && v[0] >= L'1' && v[0] <= L'2') cfg.reflex = v[0] - L'0'; }
+    { wchar_t v[16]{}; cfg.quality = GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_MODE", v, 16) == 7 && !_wcsicmp(v, L"qualite"); }
+    if (cfg.quality) { cfg.controller.phases = 18; proxyNote("proxy_mode_quality scale=2/3 phases=18"); } // 8 x (3/2)^2 (DLSS guide)
     if (cfg.reflex) proxyNote("proxy_reflex_requested=%d", cfg.reflex);
     if (!cfg.jitter) proxyNote("proxy_jitter_off");
     { wchar_t v[8]{}; cfg.jitterScene = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_JITTER_SCOPE", v, 8) == 5 && !std::wcscmp(v, L"depth")); }
