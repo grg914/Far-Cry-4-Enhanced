@@ -3,10 +3,10 @@
   "as_of": "2026-12-12",
   "source_commit": "c68ec349c60196ef9dda053bd13fbd24b6513430",
   "verified_ci": {
-    "number": 1008,
-    "run": 48984115816,
+    "number": 1012,
+    "run": 48988882362,
     "jobs": "5/5",
-    "commit": "92971082d96b39d6f849848bdccc4a9d5d0e035c"
+    "commit": "c68ec349c60196ef9dda053bd13fbd24b6513430"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
   "closed_campaigns": [
@@ -537,24 +537,18 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur https://github.com/grg914/Far-Cry-4-Enhanced/tree/chatgpt/enhanced-features. Lis d'abord AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md et docs/external-source-registry.md. Vérifie HEAD et les CI exactes. Préserve les deux pistes : motion vectors DLSS E12–E19-MV (CI1008 5/5 sur le parent avant merge; MotionHybrid, MotionValidity et MotionJitterCorrection restent OFF par défaut; couverture native, convention de jitter et performances en jeu non validées; A/B contrôlé en attente) et HDR natif E15–E20-HDR (rapport privé du producteur authentifié; shader resolve e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2 ré-extrait de shadersobj.fat, 788 octets, PS 4.1, moyenne arithmétique des deux échantillons; inventaire de 98 archives partiellement incomplet à cause de huit entrées surdimensionnées dans patch_chn.fat et fcc_main.fat, mais cible exacte vérifiée). L'historique CI220/CI281 associe ce resolve à une sortie BGRA8 après le compositeur SDR; c'est une corrélation historique, pas une preuve du routage live actuel. Claude possède main et ses FPS/stabilité DLSS; ne modifie pas main. La branche contient maintenant le merge de main 0ad770f6e0ea6665272a110eec0f3b2c54e94630 dans c68ec349c60196ef9dda053bd13fbd24b6513430. Ne pas refaire de merge ni démarrer l'A/B avant la fin de CI1009 et la coordination avec Claude, notamment sur -SansMipBias. Les trois switches restent OFF par défaut. Ne déclare pas le contrat natif, la couverture dense, le jitter, le HDR ou le gameplay validés sur une preuve statique/WARP. HDR : préserver le resolve e1be; garder comme candidat une passe sœur FP16 au producteur 130fccec avant la courbe SDR, sans remplacement du draw original. Avant toute implémentation, établir t4/CB0, encodage et pré-exposition des entrées, sémantique LUT/color-grade, cible FP16 et multisampling live, garde des requêtes GPU, traitement HUD/UI, scRGB et rollback SDR. Aucun asset/SDK privé, secret, force-push, activation par défaut ni essai utilisateur intermédiaire. Pas de scan global redondant ni nouvelle capture en jeu sans blocage précis. Respecte AGENTS.md, docs/owner-acceptance-criteria.md, docs/offline-first-validation.md et docs/private-ngx-validation-gates.md. À chaque avancée, actualise le point de reprise, le registre canonique, les journaux motion/HDR et ETAT_AVANCEMENT.txt. Garde ce prompt identique dans docs/project-state.json, docs/graphics-enhancement-roadmap.md et ETAT_AVANCEMENT.txt.",
+  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur https://github.com/grg914/Far-Cry-4-Enhanced/tree/chatgpt/enhanced-features. Modifie et publie uniquement cette branche; main et toutes les autres branches restent en lecture seule. Le code de référence a été synchronisé par le merge à deux parents c68ec349c60196ef9dda053bd13fbd24b6513430 (premier parent 92971082, snapshot main 0ad770f6). Ne fusionne pas les nouveaux commits de main et ne poursuis pas sa tête courante.\nLis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/external-source-registry.md, docs/owner-acceptance-criteria.md, docs/offline-first-validation.md et docs/private-ngx-validation-gates.md; vérifie HEAD et les CI exactes.\nPass239 est intégré: `-SansMipBias` pose FC4_DIRECT_DLSS_MIPBIAS=0; sans le switch, la variable n'est pas définie et le biais par défaut reste actif. Le sidecar et les variables de processus sont restaurés. Le preset K est le défaut. Pass240 est intégré: l'état OM depth/stencil est suivi; le depth stand-in n'est invalidé qu'avant les draws susceptibles d'écrire depth/stencil; DrawAuto et les draws indirect sont conservateurs.\nAudit statique E18: captureMotion conserve le PS t0 depth SRV original dans gR->depthSrv avant twin substitution; onAnchor lit ce SRV et écrit une profondeur privée. E18 ne lit pas directement le fullDepth DSV stand-in. Pass240 ne change donc pas directement l'entrée SRV du compute E18; cela ne prouve ni le contrat sémantique ni le fonctionnement en jeu. Vérifier la couverture WARP des transitions Pass240.\nE20-HDR: le resolve e1be1808 a été ré-extrait et re-hashé; PS 4.1, Texture2DMS2, moyenne arithmétique des deux échantillons, sans tone mapping/exposure/transfer. La corrélation historique le situe après la composition SDR, sans preuve du routage live actuel. Préserver le resolve; HDR reste controlled-host only, sans sidecar ni activation en jeu. Garder les prérequis t4/CB0, encodage/pré-exposition, LUT, cible FP16/MSAA, garde Begin/End query, HUD/UI, scRGB et rollback SDR.\nCI1012 (run 48988882362) a terminé 5/5 sur c68ec349. Les commits suivants 9f792517 et 4d45149 sont documentaires/audit-only [skip ci]. C'est la dernière validation source du code; aucun build SDK privé ni essai en jeu sur c68ec349 n'est établi.\nMotionHybrid, MotionValidity, MotionJitterCorrection et AF16 restent OFF par défaut; MotionValidity et MotionJitterCorrection exigent MotionHybrid. Couverture native, validité dense, signe/échelle du jitter, performances et gameplay ne sont pas validés. Respecte les gates offline-first. Aucun SDK/assets/binaires propriétaires ou secrets dans Git; pas de force-push, rebase, reset, activation par défaut ni essai utilisateur sans accord explicite.\nAprès CI, compiler le commit code exact avec build_private_proxy.ps1 -DirectDlaa -ConfirmPrivateLicense et les quatre fixtures requises. Une seule campagne groupée après acceptation: DLSS Qualité, preset K, Reflex Boost; baseline Hybrid ON / correction jitter OFF / mip bias ON / motion blur ON, puis quatre variantes qui changent un seul facteur par lancement (CameraOnly, correction ON, -SansMipBias, motion blur OFF). La correction jitter ne se teste qu'en Hybrid; MotionValidity reste OFF.\nÀ chaque avancée, actualise docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/enhanced-parallel.md, docs/native-hdr-direct-plan.md et ETAT_AVANCEMENT.txt. Garde ce prompt identique dans docs/project-state.json, docs/graphics-enhancement-roadmap.md et ETAT_AVANCEMENT.txt. Les commandes Windows commencent par le bypass de session et détectent CMake via vswhere/PATH.\nProchaine priorité: auditer les transitions Pass240 et compléter seulement les fixtures WARP manquantes; vérifier le build privé exact avant toute campagne. Ne modifie aucune autre branche.",
   "last_work": {
-    "scope": "Pass 93 — fix actual private VS parent-solution MSB1009. Owner actual 8d1bb53 private Windows MSVC19.52/VS18/CMake4.3.1-msvc1 log: 75 Python tests OK, SDK configure and all three DLLs linked, second build fails MSB1009 native_geometry_warmup_test.vcxproj. No receipt, no game launch established. Test-generated temporary base/group reports and crash warnings are fixtures, not actual game events. Root cause: parent Visual Studio solution does not expose direct excluded child target build names. Add parent FC4PrivatePrototypeChecks aggregate with explicit dependencies and exact TARGET_FILE commands for all four existing fixtures. Script invokes only parent aggregate, propagates nonzero exit, receipt remains after checks. SDK-free Windows CI reproduces excluded nested projects using same include and verifies child failure propagation. No renderer changes, no bypass, no reuse/relabel of previous binaries. CI796 exact 8d1bb53 5/5 verified, but private parent graph was not covered. New CI pending; actual private rebuild not yet executed. No original console log or private SDK/assets in Git.",
-    "validation": "CI796 5/5; owner private SDK DLL compile/link succeeded, targeted fixture build failed MSB1009; corrected source CI pending.",
-    "actual_game_activation": "Not demonstrated; private permissive route implemented as candidate, no strict availability change.",
+    "scope": "E20-MV / MV-E1 + E20-HDR — synchronisation Pass239/240 de main vers chatgpt/enhanced-features; audit statique E18 de l'entrée profondeur; révalidation privée du resolve MSAA e1be1808.",
+    "validation": "Merge c68ec349 à deux parents (92971082 et snapshot main 0ad770f) publié uniquement sur chatgpt/enhanced-features. CI1012 run 48988882362 terminé 5/5. Commits descendants 9f792517 et 4d45149 documentaires/audit-only [skip ci]. Aucun build SDK privé ni essai jeu sur c68ec349.",
+    "actual_game_activation": false,
     "next_blockers": [
-      "Verify Pass93 hosted Windows nested graph check; rebuild exact prototype source in clean detached worktree, require four fixture successes and receipt, then one short offline Kyrat test. No 14-session prerequisite. Return trial-report.json only after game; if build fails return first error. Strict main unchanged.",
-      "M2 primary_chain; M3 temporal_contract; M4 direct NGX preset M; M5 postfx_route/fallback; M6 grouped base campaign only after gates."
+      "Auditer les transitions Pass240 (OMSetDepthStencilState, draws directs, DrawAuto/indirect, ClearState, clears/copies) et compléter les fixtures WARP manquantes sans élargir l'admission.",
+      "L'audit statique E18 utilise le PS t0 depth SRV original et une texture privée; confirmer la restauration/identité des bindings par fixtures, sans revendiquer une preuve de sémantique en jeu.",
+      "Après validation WARP, compiler exactement c68ec349 avec build_private_proxy.ps1 -DirectDlaa -ConfirmPrivateLicense et exiger les quatre fixtures et le reçu.",
+      "Seulement après build et acceptation: campagne DLSS Qualité/K/Reflex Boost en cinq lancements one-factor-at-a-time; MotionValidity reste OFF."
     ],
-    "evidence": "See docs/fc5-dlss-reference.md Pass80; audit/dunia-temporal-ci287.json, audit/dunia-temporal-txaa-ci287.json, audit/dunia-temporal-ci306.json, audit/dunia-temporal-static-2026-12-05.json, audit/dunia-motion-static-2026-12-05.json and existing owner corpus metadata; no original assembly available here.",
-    "discriminating_evidence": {
-      "primary_chain": "CI283 both actual selected-chain Present links, TXAA chain3 and AA-off chain1; pre-use ownership still unproved. Special/failed owner Present now expires provisional routes in publication mode; no selection or lifetime proof. CI306 three actual selected-chain publication links to chain3; descriptor windowed at creation, fullscreen at publication; no pre-use/lifetime proof. CI334 grouped AA-off report absent: factory hook rejected, 25 device-only startup rows, cleanup complete; fixed definite missing Map/Unmap hook count, not yet real-game verified. CI335 actual factory hook success and 3 publication_present records chain3; live FC64 unwind ranges: factory [0x193348,0x193648), ordinary Present [0x196ab0,0x196fbd), TEST [0x185fa3,0x186008). Main report absent so no cross-file resource proof, no pre-use ownership. CI335-short two processes each 3/3 selected chain3 publication links with identical live FC64 range [0x196ab0,0x196fbd), ownership before use remains unverified.",
-      "native_menu": "Saved provider/widget evidence supports local storage and focus callback shape, not actual engine receiver/registration. No further identical scan justified.",
-      "asset_conflicts": "Third-party startup log corroborates patch_hd priority over patch, but also other higher priority archives and loose mods; 345 targets requested, 104 creation IDs, no winner/active camera proof.",
-      "camera_contract": "669 named resources decoded; five CAPI_Player/GetLocalPlayerId token hits only. No setter or getter FOV call; targeted player-ID instruction analysis only if needed for verified dispatch. Effective camera remains blocked.",
-      "temporal_contract": "2026-12-07 — CI560 run 47880806958 on 7b1938c completed 5/5 all jobs inspected. Owner main projection trial group-27ef607a32314117a50f08cf70f7b115: clean exit, all three DLLs removed, no matching Windows Application Error, no new visible anomaly reported. Last bounded sample 3720 Presents, 2500 depth selections, 373858 main draws, 20864 preflight successes, 80 callback refusals, 2419 binding refusals, 27491 VS refusals (5600 unregistered, 21891 dependency analysis), 2501 seal refusals, zero seals/jitter/evaluation/compose. At initial sample 3 and steady first interval pattern 9 accepted preflight draws and 1 binding refusal per 10 draws, before VS rejects. Host trace policy_motion_shader_pair also appears later or elsewhere; cannot attribute initial binding failure to that callback or infer exact shaders/state. No DLC launched. Fix two concrete conservative admission defects: null PS cannot write bound RTVs despite enabled masks; depth-only state can include nonmutating stencil tests but never reachable stencil writes or unconditional rejection. Apply existing proven noRasterWrites fallback to positive camera candidates rejected by binding/class checks and validate-only S_FALSE, preserving native draw and not counting them as coverage. Other callback errors, writable or unknown passes and motion digest restrictions unchanged. Seven WARP checks for depth-only actual state, existing noRasterWrites fixtures retained. These changes address plausible early binding refusal mechanisms, not demonstrated root cause. No new user diagnostic, no new GPU work, additional state queries only on rejected private candidates. Projection remains experimental, game activation blocked. New CI pending.",
-      "startup_recovery": "Both CI287 receipts complete, no temporary names; actual game exit and pre-use ownership remain unknown."
-    }
+    "evidence": "Merge commit c68ec349c60196ef9dda053bd13fbd24b6513430; parents 92971082d96b39d6f849848bdccc4a9d5d0e035c et 0ad770f6e0ea6665272a110eec0f3b2c54e94630. CI1012 run 48988882362 5/5. Resolve MSAA e1be1808: 788 bytes, PS4.1, Texture2DMS2, two-sample arithmetic mean; targeted rehash succeeded, global inventory incomplete due eight oversized entries."
   },
   "startup_build_gate": {
     "status": "implemented_ci_verified_diagnostic_only",
@@ -610,10 +604,10 @@
     "audit_history": "docs/pre-dlaa-project-audit-2026-12-08.md",
     "legacy_snapshot_commit": "0658962bcbefbaa5bc8535b7cb3a4c9fef3d90f8",
     "legacy_register_checkpoint": "90511205cc711b5e4172d2e579e8f880006527ab",
-    "runtime_code_checkpoint": "7af78e7651fd78b748e59e925db8c6f1ef980e66",
-    "latest_verified_ci": 796,
+    "runtime_code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430",
+    "latest_verified_ci": 1012,
     "owner_corpus_received": true,
-    "next_action": "Verify Pass93 hosted Windows nested graph check; rebuild exact prototype source in clean detached worktree, require four fixture successes and receipt, then one short offline Kyrat test. No 14-session prerequisite. Return trial-report.json only after game; if build fails return first error. Strict main unchanged.",
+    "next_action": "Auditer les transitions Pass240 et compléter les fixtures WARP manquantes; après validation, build privé exact sur c68ec349 avant toute campagne.",
     "update_policy": "Update at each substantive development checkpoint and before conversation handoff. Record failures as well as successes, scope, evidence, commit, exact CI, pending user action and next blocker. Reopen only for regression, changed contract or discriminating new evidence.",
     "status_audit": "docs/repository-status-audit-2026-12-09.md",
     "owner_corpus_generated": true,
@@ -699,11 +693,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E18-MV",
+    "checkpoint": "E20-MV / MV-E1 + E20-HDR",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI1006 5/5 on b2cd2eb; Windows native CTest 61/61",
+    "validation": "CI1012 run 48988882362 5/5 sur c68ec349; descendants 9f792517 et 4d45149 documentaires/audit-only [skip ci]. Aucun build privé ni essai jeu.",
     "available": false,
-    "next": "Coordinate Claude's -SansMipBias and merge current main into this branch immediately before controlled A/B; never rebase; no game trial before sync.",
+    "next": "Auditer Pass240 WARP et l'isolation de l'entrée profondeur E18; build privé exact ensuite.",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -828,7 +822,9 @@
         "hdr_activation_allowed": false
       },
       "original_bytecode_independently_rehashed": true,
-      "resolve_semantics": "Exact independently rehashed PS 4.1 shader: reads Texture2DMS2 samples 0 and 1 and outputs their 50/50 arithmetic RGBA mean; no tone mapping, exposure, transfer conversion or color transform in this shader."
+      "resolve_semantics": "Exact independently rehashed PS 4.1 shader: reads Texture2DMS2 samples 0 and 1 and outputs their 50/50 arithmetic RGBA mean; no tone mapping, exposure, transfer conversion or color transform in this shader.",
+      "sync_note": "Le merge Pass239/240 n'a pas activé HDR. Resolve e1be1808 vérifié statiquement comme moyenne de deux samples; la corrélation historique le place après la composition SDR. HDR reste controlled-host only.",
+      "query_guard_prerequisite": "Aucun tracker des Begin/End application queries; sidecar producer doit ajouter un guard fail-closed et préserver predication avant implémentation."
     },
     "motion_vectors": {
       "status": "experimental hybrid with same-frame audited MRT4 producer identity gate; camera-only default",
@@ -842,32 +838,34 @@
       "hybrid_enabled": false,
       "producer_constants_verified": false,
       "game_verified": false,
-      "upstream_reference_reported": "f3a1ce0",
-      "baseline_policy": "merge not rebase immediately before trial; no modifications to main; Claude owns FPS/stability",
+      "upstream_reference_reported": "0ad770f6e0ea6665272a110eec0f3b2c54e94630",
+      "baseline_policy": "Snapshot main 0ad770f fusionné dans cette branche par merge à deux parents c68ec349; aucune écriture sur main ni suivi des nouveaux commits main.",
       "producer_probe": "nine exact historical SHA256; sampled b0+832/848 after swaps, MRT4/t1 identity, no verified live coverage",
       "hybrid": "captures raw PS t1 at motion-pass boundary into private same-frame R16G16_FLOAT; zero sentinel -> camera reprojection; finite nonzero -> raw + raster jitter/extent; invalid vectors suppressed; fallback camera-only if t1 unavailable",
       "hybrid_switch": "-MotionHybrid / FC4_DIRECT_MOTION_HYBRID=1; OFF by default",
       "dense_validity_verified": false,
       "jitter_contract_verified": false,
       "hybrid_ci": "CI1006 5/5; Windows native CTest 61/61; WARP hybrid shader, provenance histogram, CS restoration",
-      "next": "Verify E18-MV CI; then coordinate current main SHA and -SansMipBias with Claude before non-destructive merge and controlled A/B.",
+      "next": "Audit WARP Pass240 et E18 depth-SRV isolation; build privé exact; A/B DLSS Qualité/K/Reflex Boost en cinq lancements one-factor-at-a-time.",
       "branch_commit_parent": "4b33fe741e459b41442cf7be717719f562bf6bff",
       "producer_identity_gate": "same-frame canonical COM identity match between incoming t1 and MRT4 bound by one of nine exact SHA-256 producer shaders; bounded 8 targets per producer; fail closed",
       "validity_mask": "optional R32_UINT provenance output: 0 invalid camera/depth, 1 camera-only, 2 native zero-sentinel camera fallback, 3 finite native object vector, 4 invalid native vector",
       "validity_switch": "-MotionHybrid -MotionValidity / FC4_DIRECT_MOTION_VALIDITY=1; OFF by default",
       "validity_histogram": "CI-validated only: GPU 16x16 reduction, DO_NOT_WAIT staging readback every 120 frames, mask write every 120 frames, 8,388,608-pixel cap; no game histogram captured",
       "jitter_correction_switch": "-MotionJitterCorrection requires -MotionHybrid; OFF by default; +J/extent applied after raw sentinel",
-      "mip_bias_toggle": "not present on this branch; request -SansMipBias on main from Claude and merge main immediately before trial",
-      "last_branch_checkpoint": "E19-MV",
+      "mip_bias_toggle": "-SansMipBias / FC4_DIRECT_DLSS_MIPBIAS=0 intégré via Pass239; sans switch, variable non définie et biais par défaut actif; environnement/sidecar restaurés. Pas de test A/B en jeu.",
+      "last_branch_checkpoint": "E20-MV / MV-E1",
       "last_branch_ci": {
-        "number": 1008,
-        "run": 48984115816,
+        "number": 1012,
+        "run": 48988882362,
         "jobs": "5/5",
-        "commit": "92971082d96b39d6f849848bdccc4a9d5d0e035c"
+        "commit": "c68ec349c60196ef9dda053bd13fbd24b6513430"
       },
       "merged_main_sha": "0ad770f6e0ea6665272a110eec0f3b2c54e94630",
-      "merge_commit": "c68ec349c60196ef9dda053bd13fbd24b6513430"
-    }
+      "merge_commit": "c68ec349c60196ef9dda053bd13fbd24b6513430",
+      "depth_input_isolation": "Audit statique: captureMotion conserve le PS t0 depth SRV dans gR->depthSrv avant twin substitution; onAnchor lit ce SRV et produit gR->depth privé. E18 ne lit pas directement gR->fullDepth DSV stand-in Pass240. Pas de preuve de contrat sémantique/runtime."
+    },
+    "code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430"
   },
   "pending_ci": {
     "number": 1009,
