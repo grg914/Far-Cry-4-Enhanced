@@ -88,6 +88,7 @@ struct Render {
     D3D11_VIEWPORT vps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     D3D11_VIEWPORT vpsShifted[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT vpCount{}; bool vpValid{}, mainBound{}, vpJittered{};
+    bool sceneStarted{}; // main depth was bound this frame (jitter scope "scene")
     bool postAnchor{}; // the scene is resolved: the rest of the frame (post, UI) is never shifted
     ComPtr<ID3D11DepthStencilState> dssLast; bool dssLastTested{true}; // held: the cached identity cannot be reused
     Jitter vpOffset{};
@@ -230,7 +231,14 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
 }
 
 // ---------------------------------------------------------------- viewport jitter
-bool jitterWanted() noexcept { return gCfg.jitter && gR->decision.jitter && !gR->postAnchor && gR->mainBound && gR->width && gR->height; }
+// Scope "depth": only while the main depth is bound. Scope "scene" (Pass 204):
+// every full-extent pass from the first main-depth bind to the anchor, so the
+// deferred lighting and shadow passes reconstruct positions with the same
+// sub-pixel offset as the jittered depth they read.
+bool jitterWanted() noexcept {
+    return gCfg.jitter && gR->decision.jitter && !gR->postAnchor && gR->width && gR->height &&
+           (gR->mainBound || (gCfg.jitterScene && gR->sceneStarted));
+}
 
 // Apply the game's last viewports, shifted when required. Returns whether a
 // shifted viewport was submitted.
@@ -283,6 +291,7 @@ void updateMainBound(ID3D11DepthStencilView* dsv) noexcept {
         ComPtr<ID3D11Resource> r; dsv->GetResource(r.GetAddressOf());
         now = r.Get() == gR->mainDepth.Get();
     }
+    if (now) gR->sceneStarted = true;
     if (now == gR->mainBound) return;
     gR->mainBound = now;
     refreshViewports();
@@ -597,7 +606,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     report.deviceLost = gR->st.deviceRemoved != S_OK;
     const Mode before = gR->controller.mode();
     gR->decision = gR->controller.onPresent(report);
-    gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = false;
+    gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = gR->sceneStarted = false;
     gR->depthSrv.Reset();
     if (gR->decision.wantBackend && gBackend && gR->width && gR->height) {
         ++gR->st.prepares;
