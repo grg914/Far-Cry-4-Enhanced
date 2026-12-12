@@ -148,16 +148,18 @@ static int testMotionValidityHistogram(ID3D11Device* d,ID3D11DeviceContext* c) {
     D3D11_TEXTURE2D_DESC td{}; td.Width=mw; td.Height=mh; td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
     td.Format=DXGI_FORMAT_R32_UINT; td.Usage=D3D11_USAGE_IMMUTABLE; td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     D3D11_SUBRESOURCE_DATA init{data,mw*4,0};
-    ComPtr<ID3D11Texture2D> maskTex,dummyTex;
+    ComPtr<ID3D11Texture2D> maskTex,dummySrvTex,dummyUavTex;
     ComPtr<ID3D11ShaderResourceView> maskSrv,dummySrv;
     ComPtr<ID3D11UnorderedAccessView> dummyUav;
     if(FAILED(d->CreateTexture2D(&td,&init,maskTex.GetAddressOf()))||
        FAILED(d->CreateShaderResourceView(maskTex.Get(),nullptr,maskSrv.GetAddressOf())))return 1;
-    td.Usage=D3D11_USAGE_DEFAULT; td.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
-    if(FAILED(d->CreateTexture2D(&td,nullptr,dummyTex.GetAddressOf()))||
-       FAILED(d->CreateShaderResourceView(dummyTex.Get(),nullptr,dummySrv.GetAddressOf())))return 2;
+    td.Usage=D3D11_USAGE_DEFAULT; td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,dummySrvTex.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(dummySrvTex.Get(),nullptr,dummySrv.GetAddressOf())))return 2;
+    td.BindFlags=D3D11_BIND_UNORDERED_ACCESS;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,dummyUavTex.GetAddressOf())))return 3;
     D3D11_UNORDERED_ACCESS_VIEW_DESC ud{}; ud.Format=DXGI_FORMAT_R32_UINT; ud.ViewDimension=D3D11_UAV_DIMENSION_TEXTURE2D;
-    if(FAILED(d->CreateUnorderedAccessView(dummyTex.Get(),&ud,dummyUav.GetAddressOf())))return 3;
+    if(FAILED(d->CreateUnorderedAccessView(dummyUavTex.Get(),&ud,dummyUav.GetAddressOf())))return 4;
     static constexpr char dummySource[]="RWTexture2D<uint> D:register(u0); [numthreads(1,1,1)] void main(uint3 p:SV_DispatchThreadID){D[p.xy]=0;}";
     ComPtr<ID3DBlob> blob; ComPtr<ID3D11ComputeShader> dummyCs;
     if(FAILED(D3DCompile(dummySource,sizeof(dummySource)-1,"fc4_histogram_state_fixture",nullptr,nullptr,

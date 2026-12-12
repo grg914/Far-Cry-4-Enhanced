@@ -2440,7 +2440,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         const HRESULT got=gR->motionValidityHistogram.poll(gR->ctx.Get(),h);
         if(got==S_OK) {
             char line[320]; const double pct=h.pixels?100.0*double(h.nativeObject)/double(h.pixels):0.0;
-            std::snprintf(line,sizeof(line),"motion_validity_histogram frame=%llu extent=%ux%u pixels=%llu invalid_camera=%llu camera_only=%llu zero_sentinel=%llu native_object=%llu invalid_native=%llu native_pct=%.3f\\r\\n",
+            std::snprintf(line,sizeof(line),"motion_validity_histogram frame=%llu extent=%ux%u pixels=%llu invalid_camera=%llu camera_only=%llu zero_sentinel=%llu native_object=%llu invalid_native=%llu native_pct=%.3f\r\n",
                 (unsigned long long)h.frame,h.width,h.height,(unsigned long long)h.pixels,
                 (unsigned long long)h.invalidCamera,(unsigned long long)h.cameraOnly,(unsigned long long)h.nativeZeroFallback,
                 (unsigned long long)h.nativeObject,(unsigned long long)h.invalidNative,pct); logRaw(line);

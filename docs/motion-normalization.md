@@ -86,3 +86,6 @@ The sampled-producer boolean is named `sampleNow` to avoid colliding with the `P
 ## E17-MV — asynchronous validity histogram
 
 When `-MotionValidity` is enabled with `-MotionHybrid`, the proxy now writes the R32_UINT provenance mask only every 120 frames, then runs a 16x16 GPU reduction. It reads back only a compact structured histogram using a staging buffer and `D3D11_MAP_FLAG_DO_NOT_WAIT`; no full mask, pixel coordinates or raw per-pixel values are exported. The four explicit counters are invalid camera/depth, camera-only, native-zero/camera fallback and native object; invalid-native is derived from total pixels. The optional mask is capped at 8,388,608 pixels (4K UHD). Mask/histogram allocation failure disables only the diagnostic and preserves DLSS. WARP verifies odd 19x17 extents, exact 65/65/65/64/64 category counts, asynchronous polling and restoration of CS shader/SRV/UAV state. The mask remains off by default; no game coverage or performance measurement is claimed.
+
+
+E17-MV-C2: the WARP state-restoration test binds independent sentinel SRV and UAV resources, because D3D11 automatically unbinds overlapping views. The histogram's actual runtime path is unchanged.
