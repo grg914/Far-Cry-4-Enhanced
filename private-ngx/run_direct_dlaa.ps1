@@ -9,7 +9,8 @@ param(
     [ValidateSet('complet','sans-ngx')][string]$Stage = 'complet',  # sans-ngx: whole route, NGX replaced by a copy
     [ValidateSet('M','K')][string]$Preset = 'M',                     # K: lighter DLSS transformer preset
     [switch]$SansJitter,                              # A/B trial: DLAA with no viewport jitter
-    [switch]$JitterScene,                             # jitter every full-screen scene pass until the anchor
+    [switch]$JitterScene,                             # default since Pass 205; kept for older command lines
+    [switch]$JitterDepth,                             # old scope: jitter only while the main depth is bound
     [switch]$FlipJitterX,                             # calibration only, see docs
     [switch]$FlipJitterY
 )
@@ -110,7 +111,7 @@ $vars = [ordered]@{
     FC4_DIRECT_DLAA_JITTER_SIGN_X = $(if ($FlipJitterX) { '-1' } else { $null })
     FC4_DIRECT_DLAA_JITTER_SIGN_Y = $(if ($FlipJitterY) { '-1' } else { $null })
     FC4_DIRECT_DLAA_JITTER = $(if ($SansJitter) { '0' } else { $null })
-    FC4_DIRECT_DLAA_JITTER_SCOPE = $(if ($JitterScene) { 'scene' } else { $null })
+    FC4_DIRECT_DLAA_JITTER_SCOPE = $(if ($JitterDepth) { 'depth' } else { $null })
 }
 try {
     $lines = foreach ($k in $vars.Keys) { if ($null -ne $vars[$k]) { "$k=$($vars[$k])" } }
@@ -152,7 +153,7 @@ if (Test-Path -LiteralPath $log) {
 }
 $ngxLogs = @(Get-ChildItem -LiteralPath $data -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue)
 if ($ngxLogs.Count) { Write-Host "Journaux NGX : $($ngxLogs.Count) fichier(s) dans $data" }
-Write-Host "Etape : $Stage, preset : $Preset, jitter : $(if ($SansJitter) { 'non' } elseif ($JitterScene) { 'scene' } else { 'oui' })"
+Write-Host "Etape : $Stage, preset : $Preset, jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
 $rows = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=(\w+).*frame_ms_avg=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ Mode = $Matches[1]; Ms = [double]$Matches[2] } } | Where-Object { $_.Ms -gt 0 })
 foreach ($g in ($rows | Group-Object Mode)) { Write-Host ("Temps d'image moyen ({0}) : {1:N2} ms" -f $g.Name, (($g.Group | Measure-Object Ms -Average).Average)) }
 Write-Host "Dossier de l'essai : $session"

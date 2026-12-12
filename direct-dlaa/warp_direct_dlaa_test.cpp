@@ -220,6 +220,7 @@ int main() {
     static std::string hm = sha(mb.Get()), ha = sha(ab.Get()), hc = sha(cb.Get());
 
     RuntimeConfig cfg{};
+    cfg.jitterScene = false; // this scene checks the depth scope: its shadow pass uses a full-extent viewport
     cfg.shaders = {hm.c_str(), ha.c_str(), hc.c_str()};
     cfg.logInterval = 0;
     REQUIRE(SUCCEEDED(install(e.device.Get(), e.chain.Get(), &mock, cfg)));
