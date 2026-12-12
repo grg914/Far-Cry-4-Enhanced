@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 215 (2026-12-12) — Qualité : textures UAV réduites aussi, Dispatch réduit aux 2/3 (image en coin, hypothèse : compute shaders par identifiant de thread).
+
 Pass 214 (2026-12-12) — Qualité : image visible ; de l'ancre au Present, textures réduites remplacées par des jumeaux pleine taille (image en coin corrigée, hypothèse).
 
 Pass 213 (2026-12-12) — Qualité : une profondeur réduite liée avec une cible pleine taille est remplacée par une copie pleine taille (écran noir, hypothèse).

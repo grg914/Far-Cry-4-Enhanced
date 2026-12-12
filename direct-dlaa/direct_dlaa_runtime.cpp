@@ -42,6 +42,7 @@ using PFN_CreateTexture2D = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const D3D
 using PFN_CopySubresourceRegion = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, UINT, UINT, UINT, ID3D11Resource*, UINT, const D3D11_BOX*);
 using PFN_CopyResource = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, ID3D11Resource*);
 using PFN_ResolveSubresource = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, ID3D11Resource*, UINT, DXGI_FORMAT);
+using PFN_Dispatch = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, UINT);
 using PFN_CSSetUnorderedAccessViews = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, ID3D11UnorderedAccessView* const*, const UINT*);
 
 PFN_Present oPresent{};
@@ -64,6 +65,7 @@ PFN_CopySubresourceRegion oCopySubresourceRegion{};
 PFN_CopyResource oCopyResource{};
 PFN_ResolveSubresource oResolveSubresource{};
 PFN_CSSetUnorderedAccessViews oCSSetUnorderedAccessViews{};
+PFN_Dispatch oDispatch{};
 
 // ---------------------------------------------------------------- global state
 std::atomic<bool> gInstalled{false}, gDead{false}, gChainHooked{false};
@@ -566,9 +568,13 @@ void noteTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilV
 bool shrinkable(const D3D11_TEXTURE2D_DESC& d) noexcept {
     const UINT W = gDisplayW.load(std::memory_order_relaxed), H = gDisplayH.load(std::memory_order_relaxed);
     if (!gCfg.quality || !W || !H || d.ArraySize != 1 || d.MipLevels != 1 || d.SampleDesc.Count != 1 || d.Usage != D3D11_USAGE_DEFAULT ||
-        (d.CPUAccessFlags) || !(d.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL)) ||
-        (d.BindFlags & D3D11_BIND_UNORDERED_ACCESS)) // compute passes may address texels by thread id: keep their size
+        (d.CPUAccessFlags) || !(d.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL)))
         return false;
+    // Textures with a UAV are shrunk too (Pass 215): the scene's compute
+    // passes address texels by thread id; at full size they read the
+    // render-scale inputs at full-size coordinates and put the whole scene in
+    // the top-left 2/3 of their output, "far" depth beyond (trial eb5cb53).
+    // Their dispatch is scaled with them (hkDispatch).
     // Safety stop: the game creates its render targets once; hundreds of
     // creations mean it keeps rebuilding them, and the process would run out
     // of memory. Later textures keep the game's size.
@@ -810,6 +816,31 @@ void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* ds
 void STDMETHODCALLTYPE hkResolveSubresource(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, ID3D11Resource* src, UINT ss, DXGI_FORMAT f) {
     oResolveSubresource(c, dst, ds, src, ss, f);
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
+}
+// DLSS Quality: a compute pass that writes a render-scale texture gets 2/3 of
+// its thread groups in X and Y, rounded up (its threads beyond the smaller
+// texture would only write outside it).
+void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z) {
+    if (gCfg.quality && onRender(c) && (x > 1 || y > 1)) {
+        ID3D11UnorderedAccessView* uav[8]{};
+        c->CSGetUnorderedAccessViews(0, 8, uav);
+        bool scaled = false;
+        for (auto* u : uav) {
+            if (!u) continue;
+            if (!scaled) {
+                ComPtr<ID3D11Resource> r; u->GetResource(r.GetAddressOf());
+                uint32_t logical = 0; UINT size = sizeof(logical);
+                scaled = r && SUCCEEDED(r->GetPrivateData(kRenderScaled, &size, &logical)) && size == sizeof(logical);
+            }
+            u->Release();
+        }
+        if (scaled) {
+            static bool told = false;
+            if (!told) { told = true; char line[96]; std::snprintf(line, sizeof(line), "quality_dispatch_scaled groups=%ux%ux%u\r\n", x, y, z); logRaw(line); }
+            x = (x * 2 + 2) / 3; y = (y * 2 + 2) / 3;
+        }
+    }
+    oDispatch(c, x, y, z);
 }
 void STDMETHODCALLTYPE hkCSSetUnorderedAccessViews(ID3D11DeviceContext* c, UINT start, UINT n, ID3D11UnorderedAccessView* const* uav, const UINT* counts) {
     oCSSetUnorderedAccessViews(c, start, n, uav, counts);
@@ -1635,6 +1666,7 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {cv[47], reinterpret_cast<void*>(&hkCopyResource), reinterpret_cast<void**>(&oCopyResource)},
         {cv[57], reinterpret_cast<void*>(&hkResolveSubresource), reinterpret_cast<void**>(&oResolveSubresource)},
         {cv[68], reinterpret_cast<void*>(&hkCSSetUnorderedAccessViews), reinterpret_cast<void**>(&oCSSetUnorderedAccessViews)},
+        {cv[41], reinterpret_cast<void*>(&hkDispatch), reinterpret_cast<void**>(&oDispatch)},
         {fv[10], reinterpret_cast<void*>(&hkCreateSwapChain), reinterpret_cast<void**>(&oCreateSwapChain)},
     };
     // DLSS Quality only: ID3D11Texture2D::GetDesc (vtable 10), located on a
