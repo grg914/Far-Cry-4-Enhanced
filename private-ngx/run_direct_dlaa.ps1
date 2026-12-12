@@ -16,7 +16,10 @@ param(
     [switch]$JitterScene,                             # default since Pass 205; kept for older command lines
     [switch]$JitterDepth,                             # old scope: jitter only while the main depth is bound
     [switch]$FlipJitterX,                             # calibration only, see docs
-    [switch]$FlipJitterY
+    [switch]$FlipJitterY,
+    # Pass 238 A/B (owner's request: VadaPavMan/FarCry4_FpsFix and Steam guide 3441667695 idea, own code):
+    # once the game runs, High priority and one logical CPU per physical core, core 0 left free.
+    [switch]$CpuTweaks
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -144,6 +147,19 @@ try {
     $deadline = (Get-Date).AddMinutes(3)
     while (-not (Game-Running) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
     if (Game-Running) { Write-Host 'Jeu en cours. Le retour arriere se fera a sa fermeture.' }
+    if ($CpuTweaks -and (Game-Running)) {
+        # Logical CPUs 2, 4, 6...: SMT pairs are (0,1), (2,3)... on Ryzen, so one thread per core from core 1 on.
+        $count = [Environment]::ProcessorCount
+        $mask = [long]0
+        for ($i = 2; $i -lt [Math]::Min($count, 63); $i += 2) { $mask = $mask -bor ([long]1 -shl $i) }
+        foreach ($p in @(Get-Process -Name 'FarCry4' -ErrorAction SilentlyContinue)) {
+            try {
+                $p.PriorityClass = [Diagnostics.ProcessPriorityClass]::High
+                if ($mask) { $p.ProcessorAffinity = [IntPtr]$mask }
+                Write-Host ("Reglages CPU appliques : priorite haute, affinite 0x{0:X} ({1} processeurs logiques)" -f $mask, $count)
+            } catch { Write-Warning "Reglages CPU refuses : $($_.Exception.Message)" }
+        }
+    }
     $idle = 0
     while ($idle -lt 15) { if (Game-Running) { $idle = 0 } else { $idle++ }; Start-Sleep -Seconds 1 }
 } finally {
@@ -166,7 +182,7 @@ if (Test-Path -LiteralPath $log) {
 }
 $ngxLogs = @(Get-ChildItem -LiteralPath $data -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue)
 if ($ngxLogs.Count) { Write-Host "Journaux NGX : $($ngxLogs.Count) fichier(s) dans $data" }
-Write-Host "Etape : $Stage, mode : $Mode, preset : $Preset, Reflex : $Reflex, jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
+Write-Host "Etape : $Stage, mode : $Mode, preset : $Preset, Reflex : $Reflex, CPU : $(if ($CpuTweaks) { 'reglages' } else { 'normal' }), jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
 $rows = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=(\w+).*frame_ms_avg=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ Mode = $Matches[1]; Ms = [double]$Matches[2] } } | Where-Object { $_.Ms -gt 0 })
 foreach ($g in ($rows | Group-Object Mode)) { Write-Host ("Temps d'image moyen ({0}) : {1:N2} ms" -f $g.Name, (($g.Group | Measure-Object Ms -Average).Average)) }
 $lat = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=armed.*pc_latency_ms=([0-9.]+)' } | ForEach-Object { [double]$Matches[1] } | Where-Object { $_ -gt 0 })
