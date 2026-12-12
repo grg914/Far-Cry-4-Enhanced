@@ -1254,6 +1254,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn("Write-FC4DirectDlaaSidecar",launcher)
         self.assertIn("Remove-FC4DirectDlaaSidecar",removal)
         self.assertLess(removal.index("Test-Path -LiteralPath $target"),removal.index("Remove-FC4DirectDlaaSidecar"))
+        self.assertLess(removal.index("Remove-FC4DirectDlaaSidecar"),removal.index("Remove-Item -LiteralPath $marker -Force"))
         self.assertIn("Refusing to overwrite a pre-existing sidecar", (root/'private-ngx/direct_dlaa_sidecar.ps1').read_text(encoding='utf-8'))
 
     def test_fault_witness_is_recorded_at_observed_loss(self):

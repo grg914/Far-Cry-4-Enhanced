@@ -62,19 +62,20 @@ function Remove-Proxy {
         $expected = (Get-Content -LiteralPath $marker -Raw).Trim()
         if ((Sha256 $target) -ne $expected) { Write-Warning 'd3d11.dll modifie depuis l''installation : laisse en place.'; return $false }
         Remove-Item -LiteralPath $target -Force
-        Remove-Item -LiteralPath $marker -Force
         $owned = $true
     } elseif (Test-Path -LiteralPath $marker) {
         # Handles interruption after writing the ownership marker but before
         # the DLL copy completed.
-        Remove-Item -LiteralPath $marker -Force
         $owned = $true
     }
     if ($owned) {
+        # Keep the DLL marker until sidecar cleanup succeeds. A later -Uninstall
+        # can then retry if the sidecar was changed or temporarily inaccessible.
         if (-not (Remove-FC4DirectDlaaSidecar -Path $sidecar -MarkerPath $sidecarMarker)) {
             Write-Warning 'Sidecar absent de son marqueur, modifie ou non possede : laisse en place.'
             return $false
         }
+        if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }
         Write-Host 'Rollback: proxy et sidecar possedes retires.'
         return $true
     }
