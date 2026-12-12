@@ -208,9 +208,24 @@ uint64_t __fastcall hkBuild(void* self, uint64_t flag) {
 }
 
 // A DLSS mode takes effect at the next launch: offer to restart the game.
-// "Oui" starts a hidden PowerShell that waits for this process to end and
-// starts FarCry4.exe again (Ubisoft Connect then relaunches it, as at the
-// first start), then ends the game. The settings file is already written.
+// "Oui" starts FarCry4.exe again once this process has ended (Ubisoft Connect
+// then relaunches it, as at the first start), then ends the game. The game
+// runs in Ubisoft Connect's job, which killed a plain child process with it
+// (4678e8c trial), so a first hidden PowerShell asks WMI (Win32_Process
+// Create, outside the job) to start the one that waits and relaunches.
+void base64Utf16(const wchar_t* text, wchar_t* out, size_t cap) noexcept {
+    static const char kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const auto* bytes = reinterpret_cast<const unsigned char*>(text);
+    const size_t n = std::wcslen(text) * 2;
+    size_t o = 0;
+    for (size_t i = 0; i < n && o + 5 < cap; i += 3) {
+        const unsigned v = (unsigned(bytes[i]) << 16) | (i + 1 < n ? unsigned(bytes[i + 1]) << 8 : 0u) | (i + 2 < n ? bytes[i + 2] : 0u);
+        out[o++] = wchar_t(kDigits[(v >> 18) & 63]); out[o++] = wchar_t(kDigits[(v >> 12) & 63]);
+        out[o++] = i + 1 < n ? wchar_t(kDigits[(v >> 6) & 63]) : L'=';
+        out[o++] = i + 2 < n ? wchar_t(kDigits[v & 63]) : L'=';
+    }
+    out[o] = 0;
+}
 std::atomic<bool> gAsking{false};
 DWORD WINAPI restartThread(void*) {
     const int answer = MessageBoxW(nullptr,
@@ -223,15 +238,30 @@ DWORD WINAPI restartThread(void*) {
     wchar_t dir[MAX_PATH]{};
     wcscpy_s(dir, exe);
     if (wchar_t* slash = std::wcsrchr(dir, L'\\')) *slash = 0;
-    wchar_t command[1024]{};
-    swprintf_s(command, L"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Wait-Process -Id %lu -ErrorAction SilentlyContinue; "
-        L"Start-Sleep -Seconds 2; Start-Process -FilePath '%s' -WorkingDirectory '%s'\"", GetCurrentProcessId(), exe, dir);
+    static wchar_t waiter[2048], waiter64[6000], starter[6400], starter64[17200], command[17400];
+    // The helper notes its steps in the trial log (menu_restart_helper lines).
+    wchar_t log[MAX_PATH]{};
+    const DWORD logLen = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", log, MAX_PATH);
+    if (!logLen || logLen >= MAX_PATH || std::wcschr(log, L'\'')) wcscpy_s(log, L"NUL");
+    swprintf_s(waiter, L"$l = '%s'; Add-Content -Path $l -Value 'menu_restart_helper waiting'; Wait-Process -Id %lu -ErrorAction SilentlyContinue; "
+        L"Start-Sleep -Seconds 3; try { Start-Process -FilePath '%s' -WorkingDirectory '%s'; Add-Content -Path $l -Value 'menu_restart_helper launched' } "
+        L"catch { Add-Content -Path $l -Value ('menu_restart_helper failed ' + $_.Exception.Message) }", log, GetCurrentProcessId(), exe, dir);
+    base64Utf16(waiter, waiter64, 6000);
+    swprintf_s(starter, L"$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='powershell.exe -NoProfile "
+        L"-NonInteractive -WindowStyle Hidden -EncodedCommand %s'}; exit [int]$r.ReturnValue", waiter64);
+    base64Utf16(starter, starter64, 17200);
+    swprintf_s(command, L"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand %s", starter64);
     STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, dir, &si, &pi)) {
+    if (!CreateProcessW(nullptr, command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir, &si, &pi)) {
         logLine("menu_restart failed err=%lu", GetLastError()); gAsking = false; return 0;
     }
-    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    const DWORD waited = WaitForSingleObject(pi.hProcess, 30000);
+    DWORD code = 0xffffffff;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    if (waited != WAIT_OBJECT_0 || code != 0) { logLine("menu_restart failed wmi wait=%lu code=%lu", waited, code); gAsking = false; return 0; }
     logLine("menu_restart now");
     TerminateProcess(GetCurrentProcess(), 0);
     return 0;
@@ -305,7 +335,9 @@ void __fastcall hkTile(void* page, void* a, void* b, void* c) {
 uint64_t __fastcall hkUser(void* self, uint64_t flag) {
     if (!gTileRequest.exchange(false)) return oUser(self, flag);
     gSaveAction(self);
-    *reinterpret_cast<uint32_t*>(static_cast<char*>(self) + 0x80) = 3;
+    // Mode 4 (Graphics), not 3: in mode 3 the Apply key did nothing (4678e8c
+    // trial); mode 4 entries go to slot 0x100, where hkApply takes ours.
+    *reinterpret_cast<uint32_t*>(static_cast<char*>(self) + 0x80) = 4;
     if (!gBroken.load()) {
         if (guardedAddRows()) logLine("menu_tile_rows");
         else { gBroken = true; logLine("menu_rows_failed exception"); }

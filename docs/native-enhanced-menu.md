@@ -1,3 +1,11 @@
+## Pass 248: Apply key on the Enhanced page, restart outside Ubisoft's job
+
+4678e8c trial: tile, page, saves and `menu_restart now` all worked, but the Apply key did
+nothing (page mode 3) and the game was not started again. The Enhanced page now uses page mode
+4 (Graphics: entries reach slot 0x100, hkApply). The restart helper is started through WMI
+(`Win32_Process.Create`) by a first hidden PowerShell, so it is not in the game's job and
+survives the game; it logs `menu_restart_helper waiting|launched|failed` in the trial log.
+
 ## Pass 247: Enhanced tile and restart prompt
 
 - Tile next to "Crédits" (main menu PROFIL page id 0, pause pages 0xb and 0x1d): one item of
