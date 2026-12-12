@@ -297,6 +297,7 @@ private:
 // The log stays open for the process lifetime: no file-system call on the
 // render thread per tick. Shared for writing with the backend's own notes.
 HANDLE gLog = INVALID_HANDLE_VALUE;
+bool gLogFailed{};
 // Lines written before the log opens (texture creation at startup), flushed
 // when it opens (Pass 230). Bounded.
 std::mutex gPendingMutex; std::string gPending;
@@ -304,7 +305,6 @@ void logPending(const char* text) noexcept {
     if (!gCfg.logPath[0] || gLogFailed) return;
     try { std::lock_guard<std::mutex> lock(gPendingMutex); if (gPending.size() < 32768) gPending += text; } catch (...) {}
 }
-bool gLogFailed{};
 void logLine(const char* reason) noexcept {
     if (!gCfg.logPath[0] || !gR || gLogFailed) return;
     if (gLog == INVALID_HANDLE_VALUE) {
