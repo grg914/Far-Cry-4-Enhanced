@@ -152,7 +152,7 @@ struct Render {
     ID3D11Resource* publishedScene{};      // identity only, valid until Present
     ComPtr<ID3D11ShaderResourceView> outputSrv;
     ID3D11ShaderResourceView* swappedOriginal[16]{}; UINT swappedMask{};
-    ID3D11Buffer* cbOriginal[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{}; UINT cbMask{}; unsigned cbLines{}; // Pass 224
+    ID3D11Buffer* cbOriginal[2][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{}; UINT cbMask[2]{}; unsigned cbLines{}; // Pass 224: [0] PS, [1] VS (Pass 225)
     bool postAnchor{}; // the scene is resolved: the rest of the frame (post, UI) is never shifted
     Jitter vpOffset{};
     // private resources
@@ -1509,6 +1509,10 @@ unsigned patchSizes(uint32_t* words, size_t n) noexcept {
         for (const auto& sz : sizes) {
             const float sw = float(scaledSize(UINT(sz[0]))), sh = float(scaledSize(UINT(sz[1])));
             float nx = 0, ny = 0;
+            if (words[i] == uint32_t(sz[0]) && words[i + 1] == uint32_t(sz[1])) {
+                // integer pair: texel coordinates for ld (Pass 225)
+                words[i] = uint32_t(sw); words[i + 1] = uint32_t(sh); ++count; ++i; break;
+            }
             if (x == sz[0] && y == sz[1]) { nx = sw; ny = sh; }
             else if (x > 0 && y > 0 && std::fabs(x * sz[0] - 1.f) < 1e-4f && std::fabs(y * sz[1] - 1.f) < 1e-4f) { nx = 1.f / sw; ny = 1.f / sh; }
             else continue;
@@ -1554,10 +1558,15 @@ void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resourc
         if (auto* b = constantBuffer(r, &w)) noteConstants(b, data, w);
     }
 }
+void swapScaledConstantsStage(int stage) noexcept;
 void swapScaledConstants() noexcept {
     if (gCb.empty()) return;
+    swapScaledConstantsStage(0); swapScaledConstantsStage(1);
+}
+void swapScaledConstantsStage(int stage) noexcept {
     ID3D11Buffer* cbs[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{};
-    gR->ctx->PSGetConstantBuffers(0, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT, cbs);
+    if (stage) gR->ctx->VSGetConstantBuffers(0, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT, cbs);
+    else gR->ctx->PSGetConstantBuffers(0, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT, cbs);
     for (UINT i = 0; i < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT; ++i) {
         if (!cbs[i]) continue;
         auto it = gCb.find(cbs[i]);
@@ -1571,27 +1580,31 @@ void swapScaledConstants() noexcept {
         }
         if (sh.twinGen != sh.gen) { oUpdateSubresource(gR->ctx.Get(), sh.twin.Get(), 0, nullptr, sh.data.data(), 0, 0); sh.twinGen = sh.gen; }
         ID3D11Buffer* t = sh.twin.Get();
-        gR->ctx->PSSetConstantBuffers(i, 1, &t);
-        gR->cbOriginal[i] = cbs[i]; gR->cbMask |= 1u << i; // reference kept until restored
-        if (gR->cbLines < 12) {
+        if (stage) gR->ctx->VSSetConstantBuffers(i, 1, &t); else gR->ctx->PSSetConstantBuffers(i, 1, &t);
+        gR->cbOriginal[stage][i] = cbs[i]; gR->cbMask[stage] |= 1u << i; // reference kept until restored
+        if (gR->cbLines < 48) {
             static std::unordered_map<const void*, UINT> told;
             auto& m = told[gR->currentPS];
-            if (!(m & (1u << i))) {
-                m |= 1u << i; ++gR->cbLines;
+            const UINT bit = 1u << (i + 16 * stage);
+            if (!(m & bit)) {
+                m |= bit; ++gR->cbLines;
                 uint32_t id = 0;
                 { std::lock_guard<std::mutex> lock(gPsIdMutex); auto jt = gPsId.find(gR->currentPS); if (jt != gPsId.end()) id = jt->second; }
-                char line[96]; std::snprintf(line, sizeof(line), "quality_constants ps=%08x slot=%u bytes=%u\r\n", id, i, sh.width); logRaw(line);
+                char line[96]; std::snprintf(line, sizeof(line), "quality_constants ps=%08x %s slot=%u bytes=%u\r\n", id, stage ? "vs" : "ps", i, sh.width); logRaw(line);
             }
         }
     }
 }
 void restoreConstants() noexcept {
-    for (UINT i = 0; i < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT; ++i) {
-        if (!(gR->cbMask & (1u << i))) continue;
-        gR->ctx->PSSetConstantBuffers(i, 1, &gR->cbOriginal[i]);
-        gR->cbOriginal[i]->Release(); gR->cbOriginal[i] = nullptr;
+    for (int stage = 0; stage < 2; ++stage) {
+        for (UINT i = 0; i < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT; ++i) {
+            if (!(gR->cbMask[stage] & (1u << i))) continue;
+            if (stage) gR->ctx->VSSetConstantBuffers(i, 1, &gR->cbOriginal[stage][i]);
+            else gR->ctx->PSSetConstantBuffers(i, 1, &gR->cbOriginal[stage][i]);
+            gR->cbOriginal[stage][i]->Release(); gR->cbOriginal[stage][i] = nullptr;
+        }
+        gR->cbMask[stage] = 0;
     }
-    gR->cbMask = 0;
 }
 void roleDraw() noexcept;
 void swapScaledConstants() noexcept;
@@ -1735,7 +1748,7 @@ void swapPublishedScene() noexcept {
 }
 void restoreConstants() noexcept;
 void afterDraw() noexcept {
-    if (gR->cbMask) restoreConstants();
+    if (gR->cbMask[0] | gR->cbMask[1]) restoreConstants();
     if (!gR->swappedMask) return;
     for (UINT i = 0; i < 16; ++i) {
         if (!(gR->swappedMask & (1u << i))) continue;
