@@ -60,6 +60,22 @@ function Ensure-Directory {
     if (-not (Test-Path -LiteralPath $Path)) { New-Item -ItemType Directory -Path $Path | Out-Null }
     return (Ordinary-Directory $Path)
 }
+# Keep only the new build and the one before it (its trial logs stay for comparison).
+# Older build-* folders of this work folder go to the Recycle Bin.
+function Remove-OldBuilds {
+    param([string]$Root, [string]$Keep)
+    $old = @(Get-ChildItem -LiteralPath $Root -Directory -Filter 'build-*' |
+        Where-Object { $_.FullName -ne $Keep -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+        Sort-Object LastWriteTime -Descending | Select-Object -Skip 1)
+    if (-not $old.Count) { return }
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    foreach ($dir in $old) {
+        try {
+            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($dir.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin')
+            Write-Host "Old build moved to the Recycle Bin: $($dir.Name)"
+        } catch { Write-Warning "Old build kept (in use?): $($dir.FullName)" }
+    }
+}
 function Check-Checkout {
     param([string]$Dir, [string]$Pin)
     if ((Read-Git $Dir @('rev-parse','HEAD')) -ne $Pin) { throw "Unexpected dependency revision: $Dir" }
@@ -89,21 +105,15 @@ $commit = Read-Git $repo @('rev-parse','HEAD')
 if (Read-Git $repo @('status','--porcelain','--untracked-files=no')) { throw 'Tracked repository modifications: use a clean checkout.' }
 # Fail before SDK compilation or receipt generation on a private-trial regression.
 Invoke-Checked python @('-m','unittest','discover','-s',(Join-Path $repo 'audit'),'-p','test_private_ngx_trial.py') | Out-Host
-if (-not $NgxSdkRoot) {
-    $NgxSdkRoot = $env:FC4_NGX_SDK_ROOT
-    if (-not $NgxSdkRoot) {
-        $cache = Join-Path $env:LOCALAPPDATA 'FC4NgxProbe\build\CMakeCache.txt'
-        if (Test-Path -LiteralPath $cache -PathType Leaf) {
-            $match = Get-Content -LiteralPath $cache | Where-Object { $_ -match '^FC4_NGX_SDK_ROOT:PATH=' } | Select-Object -First 1
-            if ($match) { $NgxSdkRoot = $match.Substring('FC4_NGX_SDK_ROOT:PATH='.Length) }
-        }
-    }
-}
+# Single work folder %LOCALAPPDATA%\FarCry4Enhanced (see fc4_paths.ps1).
+. (Join-Path $PSScriptRoot 'fc4_paths.ps1')
+$NgxSdkRoot = Resolve-FC4NgxSdkRoot $NgxSdkRoot
 if (-not $NgxSdkRoot) { throw 'Specify -NgxSdkRoot pointing to your existing authorized pinned SDK checkout.' }
 $NgxSdkRoot = Ordinary-Directory $NgxSdkRoot
 # Standalone CMake checks all eight actual SDK blob hashes. No SDK fetch.
-$work = Ensure-Directory (Join-Path $env:LOCALAPPDATA 'FC4NgxProxy')
+$work = Ensure-Directory (Get-FC4WorkRoot)
 $deps = Ensure-Directory (Join-Path $work 'dependencies')
+$builds = Ensure-Directory (Join-Path $work 'builds')
 $minPin = 'c3fcafdc10146beb5919319d0683e44e3c30d537'
 $slPin = '625db07d4bca5abc67d781c42af7e7fb0761f1b6'
 if ($MinHookRoot) {
@@ -118,7 +128,7 @@ if ($StreamlineRoot) {
 } else {
     $StreamlineRoot = Pinned-PublicSource (Join-Path $deps 'streamline') 'https://github.com/NVIDIA-RTX/Streamline.git' $slPin -HeadersOnly
 }
-$build = Join-Path $work ('build-' + $commit.Substring(0,12) + '-' + [Guid]::NewGuid().ToString('N'))
+$build = Join-Path $builds ('build-' + $commit.Substring(0,12) + '-' + [Guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $build) { throw 'Build directory already exists.' }
 $diagnosticOption = if ($EnablePermissiveDiagnostic) { 'ON' } else { 'OFF' }
 if ($DirectDlaa) {
@@ -136,6 +146,7 @@ if ($DirectDlaa) {
         files=@([ordered]@{ name='d3d11.dll'; bytes=$direct.Length; sha256=(Get-FileHash -LiteralPath $direct.FullName -Algorithm SHA256).Hash.ToLowerInvariant() });
         compiled=$true; game_verified=$false; deployable=$false; checks=@('direct_dlaa_core_test','warp_direct_dlaa_test') }
     $directReceipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
+    Remove-OldBuilds $builds $build
     Write-Host "PRIVATE DIRECT DLAA BUILD SUCCEEDED: $($direct.FullName)"
     Write-Host "Receipt: $(Join-Path $build 'private-build-receipt.json')"
     Write-Host 'No game installed or launched. Do not distribute these private binaries.'

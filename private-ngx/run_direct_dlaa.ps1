@@ -60,9 +60,11 @@ if ($Uninstall) {
 $repo = Ordinary-Directory (Join-Path $PSScriptRoot '..')
 $commit = (& git -C $repo rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'git rev-parse failed.' }
+# Single work folder (fc4_paths.ps1); the old FC4NgxProxy folder is still read until the cleanup.
+. (Join-Path $PSScriptRoot 'fc4_paths.ps1')
 if (-not $Build) {
-    $root = Join-Path $env:LOCALAPPDATA 'FC4NgxProxy'
-    $candidates = Get-ChildItem -LiteralPath $root -Directory -Filter ('build-' + $commit.Substring(0,12) + '-*') -ErrorAction SilentlyContinue |
+    $roots = @((Join-Path (Get-FC4WorkRoot) 'builds'), (Get-FC4LegacyBuildRoot))
+    $candidates = $roots | ForEach-Object { Get-ChildItem -LiteralPath $_ -Directory -Filter ('build-' + $commit.Substring(0,12) + '-*') -ErrorAction SilentlyContinue } |
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'private-build-receipt.json') } | Sort-Object LastWriteTime -Descending
     foreach ($c in $candidates) {
         $r = Get-Content -LiteralPath (Join-Path $c.FullName 'private-build-receipt.json') -Raw | ConvertFrom-Json
@@ -81,7 +83,10 @@ if ($GameBin.StartsWith($Build, [StringComparison]::OrdinalIgnoreCase)) { throw 
 # NGX runtime: the pinned SDK recorded by the private CMake configuration.
 $cache = Get-Content -LiteralPath (Join-Path $Build 'CMakeCache.txt') | Where-Object { $_ -match '^FC4_NGX_SDK_ROOT:PATH=' } | Select-Object -First 1
 if (-not $cache) { throw 'SDK NGX introuvable dans CMakeCache.txt.' }
-$runtime = Ordinary-Directory (Join-Path $cache.Substring('FC4_NGX_SDK_ROOT:PATH='.Length) 'lib\Windows_x86_64\rel')
+$sdk = $cache.Substring('FC4_NGX_SDK_ROOT:PATH='.Length)
+# clean_local_folders.ps1 may have moved the SDK since this build was configured.
+if (-not (Test-FC4NgxSdkRoot $sdk)) { $sdk = Resolve-FC4NgxSdkRoot; if (-not $sdk) { throw 'SDK NGX introuvable (deplace ?). Relancer build_private_proxy.ps1 -DirectDlaa.' } }
+$runtime = Ordinary-Directory (Join-Path $sdk 'lib\Windows_x86_64\rel')
 if (-not (Test-Path -LiteralPath (Join-Path $runtime 'nvngx_dlss.dll') -PathType Leaf)) { throw 'nvngx_dlss.dll introuvable dans le SDK.' }
 
 # ---------------------------------------------------------------- confirmation

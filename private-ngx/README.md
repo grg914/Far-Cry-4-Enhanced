@@ -5,14 +5,14 @@ Source-only, standalone Windows x64 executable. No game files, hooks, SDK distri
 Use only a trusted local checkout of official NVIDIA/DLSS at `9981c6350dc58c0ce21f024fd65e31e851c31689`, LF header bytes and original binary bytes. Configure checks Git blob identity of the six directly used headers, static library and feature DLL. Build and runtime must use a private directory outside the game and repository; do not redistribute the staged output. Private MSVC x64 compile/link has succeeded on the tested toolchain. Run the following only in a local authorized Windows development environment:
 
 ```powershell
-cmake -S private-ngx -B "$env:LOCALAPPDATA\FC4NgxProbe\build" -A x64 -DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON -DFC4_NGX_SDK_ROOT="PATH_TO_PINNED_LOCAL_SDK"
-cmake --build "$env:LOCALAPPDATA\FC4NgxProbe\build" --config Release
+cmake -S private-ngx -B "$env:LOCALAPPDATA\FarCry4Enhanced\probe\build" -A x64 -DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON -DFC4_NGX_SDK_ROOT="PATH_TO_PINNED_LOCAL_SDK"
+cmake --build "$env:LOCALAPPDATA\FarCry4Enhanced\probe\build" --config Release
 ```
 
 The executable requires the operator's own legitimate project GUID (not a borrowed ID) and an existing private absolute data directory. Do not run with the game open or from its bin directory.
 
 ```powershell
-& "$env:LOCALAPPDATA\FC4NgxProbe\build\Release\fc4_private_ngx_probe.exe" --confirm-private-sdk "<OWN_PROJECT_GUID>" "<EXISTING_PRIVATE_ABSOLUTE_DATA_DIR>"
+& "$env:LOCALAPPDATA\FarCry4Enhanced\probe\build\Release\fc4_private_ngx_probe.exe" --confirm-private-sdk "<OWN_PROJECT_GUID>" "<EXISTING_PRIVATE_ABSOLUTE_DATA_DIR>"
 ```
 
 Success requires SDK capability/optimal dimensions, create/evaluate twice (reset on first), fully finite non-sentinel RGB output, restored viewport, observed staged feature-module path and GPU completion before orderly release/destroy/shutdown. A nonzero exit is not proof that NGX requires a swapchain: inspect the exact stage, SDK logs, hardware/driver and link/runtime dependencies. A successful result proves only the isolated no-swapchain lifecycle on the tested device and runtime, not preset selection internally, visual quality, performance, engine timing, actual game temporal inputs, SDK integration or coexistence. No automatic SDK fetching or claim that the driver cannot choose/update internal components.
@@ -166,3 +166,7 @@ The archived v0.55 root-subresolution route has render-sized native compose MRTs
 ### Isolated Quality evaluation (developer only)
 
 An additional `FC4_ENHANCED_NGX_QUALITY_EVALUATION_ONLY=1` on the explicit Quality prepare/discovery path opts into a single bounded zero-jitter evaluation from captured native inputs, using archived semantic hypotheses. It never publishes the resulting image, never arms jitter, and is not functional SR evidence. The existing native-only trial and trusted functional SR contracts are unchanged. The private SDK build and real game validation remain required; do not use quarantined profile fields as a supported resolution setting.
+
+## Single local work folder
+
+Every private script writes under `%LOCALAPPDATA%\FarCry4Enhanced` (layout in [fc4_paths.ps1](fc4_paths.ps1)): `builds\`, `dependencies\`, `ngx-sdk\`, `corpus\`, `probe\`, `crash-dumps\`. `build_private_proxy.ps1` keeps only the new build and the previous one (older ones go to the Recycle Bin). The old folders (`FC4NgxProxy`, `FC4NgxProbe`, `FC4CrashCapture`, `FC4DebugSymbols`, `FC4NgxReports`, `FC4Corpus`, `FC4-Prototype-*`, `FC4Prototype-*`, `FC4-Offline-*`, `FC4-Test-*`, old `CrashDumps\FarCry4*.dmp`) are regrouped by `clean_local_folders.ps1`: it prints the plan, asks for `o`, moves the DLSS SDK, the dependencies, the latest build, corpus and crash dump first, checks the SDK, then sends the rest to the Recycle Bin. `-Apercu` only prints the plan; `-AvecCacheWinDbg` also removes WinDbg's `DBG` cache. Other `%LOCALAPPDATA%` folders are never touched.
