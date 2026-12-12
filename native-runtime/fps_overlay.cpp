@@ -94,6 +94,7 @@ HRESULT FpsOverlay::draw(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* 
         }else if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS %5.1f MS",
             (std::min)(meter_.fps(),9999.),(std::min)(meter_.ms(),999.9));
         else std::snprintf(label,sizeof(label),"---- FPS  ---- MS");
+        if(tag_>=0&&tag_<=9){const size_t n=std::strlen(label);if(n+2<sizeof(label)){label[n]=' ';label[n+1]=char('0'+tag_);label[n+2]=0;}}
         // The device-owned mask does not depend on the swapchain extent.
         // Update it only when the rounded visible text actually changes.
         if(std::strcmp(label,uploadedLabel_)!=0){
