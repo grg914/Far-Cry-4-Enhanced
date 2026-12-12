@@ -19,7 +19,9 @@ param(
     [switch]$FlipJitterY,
     # Pass 238 A/B (owner's request: VadaPavMan/FarCry4_FpsFix and Steam guide 3441667695 idea, own code):
     # once the game runs, High priority and one logical CPU per physical core, core 0 left free.
-    [switch]$CpuTweaks
+    [switch]$CpuTweaks,
+    # Pass 239 A/B: no negative mip bias in DLSS modes (tells mip shimmer from missing object motion vectors)
+    [switch]$SansMipBias
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -128,6 +130,7 @@ $vars = [ordered]@{
     FC4_DIRECT_DLSS_KEEP = $(if ($KeepFull) { $KeepFull } else { $null })
     FC4_DIRECT_REFLEX = $(switch ($Reflex) { 'On' { '1' } 'Boost' { '2' } default { $null } })
     FC4_DIRECT_DLAA_JITTER_SCOPE = $(if ($JitterDepth) { 'depth' } else { $null })
+    FC4_DIRECT_DLSS_MIPBIAS = $(if ($SansMipBias) { '0' } else { $null })
 }
 try {
     $lines = foreach ($k in $vars.Keys) { if ($null -ne $vars[$k]) { "$k=$($vars[$k])" } }
@@ -182,7 +185,7 @@ if (Test-Path -LiteralPath $log) {
 }
 $ngxLogs = @(Get-ChildItem -LiteralPath $data -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue)
 if ($ngxLogs.Count) { Write-Host "Journaux NGX : $($ngxLogs.Count) fichier(s) dans $data" }
-Write-Host "Etape : $Stage, mode : $Mode, preset : $Preset, Reflex : $Reflex, CPU : $(if ($CpuTweaks) { 'reglages' } else { 'normal' }), jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
+Write-Host "Etape : $Stage, mode : $Mode, preset : $Preset, Reflex : $Reflex, CPU : $(if ($CpuTweaks) { 'reglages' } else { 'normal' }), mip bias : $(if ($SansMipBias) { 'non' } else { 'oui' }), jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
 $rows = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=(\w+).*frame_ms_avg=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ Mode = $Matches[1]; Ms = [double]$Matches[2] } } | Where-Object { $_.Ms -gt 0 })
 foreach ($g in ($rows | Group-Object Mode)) { Write-Host ("Temps d'image moyen ({0}) : {1:N2} ms" -f $g.Name, (($g.Group | Measure-Object Ms -Average).Average)) }
 $lat = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=armed.*pc_latency_ms=([0-9.]+)' } | ForEach-Object { [double]$Matches[1] } | Where-Object { $_ -gt 0 })

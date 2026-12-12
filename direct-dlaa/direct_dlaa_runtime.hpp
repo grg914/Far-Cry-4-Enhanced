@@ -65,6 +65,7 @@ struct RuntimeConfig {
     float jitterSignX{1.f}, jitterSignY{1.f}; // sign of the offset sent to the backend
     wchar_t logPath[260]{};                   // optional; one line per logInterval presents
     UINT logInterval{60};
+    bool mipBias{true};                       // DLSS upscaling: negative LOD bias log2(scale) on anisotropic samplers (Pass 236)
     bool fpsOverlay{true};                    // small FPS / frame-time counter, top left
     int reflex{0};                            // NVIDIA Reflex: 0 off, 1 low latency, 2 low latency + boost
     bool jitterScene{true};                   // Pass 205 default: jitter all full-extent passes until the anchor (false: only while main depth is bound)

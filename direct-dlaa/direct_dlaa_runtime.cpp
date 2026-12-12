@@ -46,6 +46,7 @@ using PFN_OMSetRenderTargetsAndUAVs = void(STDMETHODCALLTYPE*)(ID3D11DeviceConte
     ID3D11DepthStencilView*, UINT, UINT, ID3D11UnorderedAccessView* const*, const UINT*);
 using PFN_RSSetViewports = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_VIEWPORT*);
 using PFN_ClearState = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
+using PFN_SetConstantBuffers = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, ID3D11Buffer* const*);
 using PFN_TexGetDesc = void(STDMETHODCALLTYPE*)(ID3D11Texture2D*, D3D11_TEXTURE2D_DESC*);
 using PFN_RSSetScissorRects = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_RECT*);
 using PFN_CreateTexture2D = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const D3D11_TEXTURE2D_DESC*, const D3D11_SUBRESOURCE_DATA*, ID3D11Texture2D**);
@@ -74,6 +75,8 @@ PFN_OMSetRenderTargets oOMSetRenderTargets{};
 PFN_OMSetRenderTargetsAndUAVs oOMSetRenderTargetsAndUAVs{};
 PFN_RSSetViewports oRSSetViewports{};
 PFN_ClearState oClearState{};
+PFN_SetConstantBuffers oVSSetConstantBuffers{}, oPSSetConstantBuffers{};
+ID3D11Buffer* gBoundCb[2][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{}; // Pass 239, see noteBoundCb
 PFN_RSSetScissorRects oRSSetScissorRects{};
 PFN_TexGetDesc oTexGetDesc{};
 PFN_CreateTexture2D oCreateTexture2D{};
@@ -959,7 +962,7 @@ HRESULT STDMETHODCALLTYPE hkCreateShaderResourceView(ID3D11Device* d, ID3D11Reso
 }
 void logRaw(const char* text) noexcept;
 HRESULT STDMETHODCALLTYPE hkCreateSamplerState(ID3D11Device* d, const D3D11_SAMPLER_DESC* desc, ID3D11SamplerState** out) {
-    if (!desc || tInside || !gCfg.quality || gCfg.scale <= 0.f || gCfg.scale >= 1.f ||
+    if (!desc || tInside || !gCfg.quality || !gCfg.mipBias || gCfg.scale <= 0.f || gCfg.scale >= 1.f ||
         (desc->Filter != D3D11_FILTER_ANISOTROPIC && desc->Filter != D3D11_FILTER_MINIMUM_ANISOTROPIC && desc->Filter != D3D11_FILTER_MAXIMUM_ANISOTROPIC))
         return oCreateSamplerState(d, desc, out);
     D3D11_SAMPLER_DESC sd = *desc;
@@ -1714,6 +1717,7 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
 }
 void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
     oClearState(c);
+    if (gR && c == gR->ctx.Get()) std::memset(gBoundCb, 0, sizeof(gBoundCb)); // Pass 239: every slot unbound
     if (!onRender(c)) return;
     gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone;
     gR->targetScaled = gR->vpScaledSubmitted = gR->scissorValid = gR->scissorScaledSubmitted = false; gR->targetW = gR->targetH = 0;
@@ -1967,11 +1971,13 @@ unsigned patchSizes(uint32_t* words, size_t n) noexcept {
     const UINT W = gDisplayW.load(std::memory_order_relaxed), H = gDisplayH.load(std::memory_order_relaxed);
     if (!W || !H) return 0;
     const float sizes[2][2]{{float(W), float(H)}, {float(W / 2), float(H / 2)}};
+    const float scaled[2][2]{{float(scaledSize(W)), float(scaledSize(H))}, {float(scaledSize(W / 2)), float(scaledSize(H / 2))}};
     unsigned count = 0;
     for (size_t i = 0; i + 1 < n; ++i) {
         float x, y; std::memcpy(&x, words + i, 4); std::memcpy(&y, words + i + 1, 4);
-        for (const auto& sz : sizes) {
-            const float sw = float(scaledSize(UINT(sz[0]))), sh = float(scaledSize(UINT(sz[1])));
+        for (int k = 0; k < 2; ++k) {
+            const auto& sz = sizes[k];
+            const float sw = scaled[k][0], sh = scaled[k][1];
             float nx = 0, ny = 0;
             if (words[i] == uint32_t(sz[0]) && words[i + 1] == uint32_t(sz[1])) {
                 // integer pair: texel coordinates for ld (Pass 225)
@@ -1986,10 +1992,40 @@ unsigned patchSizes(uint32_t* words, size_t n) noexcept {
     }
     return count;
 }
+// Pass 239: cheap test run before the copy and the full scan. A pair can be
+// patched only where its first word is W or W/2 (integer or float bits) or
+// close to 1/W or 2/W; a buffer with no such word gives patchSizes() == 0.
+// The reciprocal window is twice patchSizes' tolerance, so nothing it would
+// patch is missed.
+struct SizeFilter { UINT W{}, H{}; uint32_t bits[4]{}; float lo[2]{}, hi[2]{}; };
+SizeFilter gSizeFilter;
+bool mayHoldSize(const uint32_t* words, size_t n) noexcept {
+    const UINT W = gDisplayW.load(std::memory_order_relaxed), H = gDisplayH.load(std::memory_order_relaxed);
+    if (!W || !H || n < 2) return false;
+    SizeFilter& f = gSizeFilter;
+    if (f.W != W || f.H != H) {
+        const float a = float(W), b = float(W / 2);
+        f.bits[0] = W; f.bits[1] = W / 2; std::memcpy(&f.bits[2], &a, 4); std::memcpy(&f.bits[3], &b, 4);
+        f.lo[0] = (1.f - 2e-4f) / a; f.hi[0] = (1.f + 2e-4f) / a; f.lo[1] = (1.f - 2e-4f) / b; f.hi[1] = (1.f + 2e-4f) / b;
+        f.W = W; f.H = H;
+    }
+    const uint32_t b0 = f.bits[0], b1 = f.bits[1], b2 = f.bits[2], b3 = f.bits[3];
+    const float lo0 = f.lo[0], hi0 = f.hi[0], lo1 = f.lo[1], hi1 = f.hi[1];
+    for (size_t i = 0; i + 1 < n; ++i) {
+        const uint32_t w = words[i];
+        if (w == b0 || w == b1 || w == b2 || w == b3) return true;
+        float x; std::memcpy(&x, &w, 4);
+        if ((x >= lo0 && x <= hi0) || (x >= lo1 && x <= hi1)) return true;
+    }
+    return false;
+}
+unsigned gCbSkipped = 0, gCbScanned = 0; // Pass 239 counters, logged in cpu_split
 std::vector<uint32_t> gCbScratch; // render thread only (Pass 238: no allocation per update)
 void noteConstants(ID3D11Buffer* b, const void* data, UINT width) noexcept {
     try {
         const size_t n = width / 4;
+        if (!mayHoldSize(static_cast<const uint32_t*>(data), n)) { ++gCbSkipped; if (!gCb.empty()) gCb.erase(b); return; }
+        ++gCbScanned;
         gCbScratch.resize(n);
         std::memcpy(gCbScratch.data(), data, n * 4);
         if (!patchSizes(gCbScratch.data(), n)) { if (!gCb.empty()) gCb.erase(b); return; }
@@ -2041,15 +2077,63 @@ void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resourc
         if (auto* b = constantBuffer(r, &w)) noteConstants(b, data, w);
     }
 }
+// Pass 239: VS/PS constant buffers bound on the render context, by slot
+// (identity only, no reference), so that a draw into a render-scale target
+// no longer reads all 2 x 14 slots back (28 AddRef/Release per draw). Checked
+// against the real bindings on the first 4096 swaps and then on 1 swap in
+// 128; any difference turns the tracking off for the session (full read-back
+// as before), e.g. if the game binds through the *SetConstantBuffers1 calls.
+enum { cbTrackLearning, cbTrackOn, cbTrackOff };
+int gCbTrack = cbTrackLearning;
+unsigned gCbTrackChecks = 0;
+const char* cbTrackState() noexcept { return gCbTrack == cbTrackOn ? "on" : gCbTrack == cbTrackOff ? "off" : "learning"; }
+inline void noteBoundCb(int stage, ID3D11DeviceContext* c, UINT start, UINT n, ID3D11Buffer* const* b) noexcept {
+    // Every call on the render context, ours included (tInside), so the
+    // table always matches what the context holds.
+    if (!gCfg.quality || !gR || c != gR->ctx.Get()) return;
+    for (UINT i = 0; i < n && start + i < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT; ++i) gBoundCb[stage][start + i] = b ? b[i] : nullptr;
+}
+void STDMETHODCALLTYPE hkVSSetConstantBuffers(ID3D11DeviceContext* c, UINT start, UINT n, ID3D11Buffer* const* b) {
+    oVSSetConstantBuffers(c, start, n, b); noteBoundCb(1, c, start, n, b);
+}
+void STDMETHODCALLTYPE hkPSSetConstantBuffers(ID3D11DeviceContext* c, UINT start, UINT n, ID3D11Buffer* const* b) {
+    oPSSetConstantBuffers(c, start, n, b); noteBoundCb(0, c, start, n, b);
+}
+void cbTrackMismatch(int stage, UINT slot) noexcept {
+    if (gCbTrack == cbTrackOff) return;
+    gCbTrack = cbTrackOff;
+    char line[96]; std::snprintf(line, sizeof(line), "quality_cb_track off stage=%s slot=%u checks=%u\r\n", stage ? "vs" : "ps", slot, gCbTrackChecks); logRaw(line);
+}
 void swapScaledConstantsStage(int stage) noexcept;
 void swapScaledConstants() noexcept {
     if (gCb.empty()) return;
     swapScaledConstantsStage(0); swapScaledConstantsStage(1);
 }
 void swapScaledConstantsStage(int stage) noexcept {
-    ID3D11Buffer* cbs[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{};
-    if (stage) gR->ctx->VSGetConstantBuffers(0, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT, cbs);
-    else gR->ctx->PSGetConstantBuffers(0, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT, cbs);
+    constexpr UINT kSlots = D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT;
+    ID3D11Buffer* cbs[kSlots]{};
+    ++gCbTrackChecks;
+    if (gCbTrack != cbTrackOn || (gCbTrackChecks & 127) == 0) {
+        if (stage) gR->ctx->VSGetConstantBuffers(0, kSlots, cbs); else gR->ctx->PSGetConstantBuffers(0, kSlots, cbs);
+        if (gCbTrack != cbTrackOff) {
+            for (UINT i = 0; i < kSlots; ++i) if (cbs[i] != gBoundCb[stage][i]) { cbTrackMismatch(stage, i); break; }
+            if (gCbTrack == cbTrackLearning && gCbTrackChecks >= 4096) {
+                gCbTrack = cbTrackOn; logRaw("quality_cb_track on\r\n");
+            }
+        }
+    } else {
+        // Only the slots whose bound buffer has a patched copy are read back.
+        for (UINT i = 0; i < kSlots; ++i) {
+            ID3D11Buffer* t = gBoundCb[stage][i];
+            if (!t || gCb.find(t) == gCb.end()) continue;
+            if (stage) gR->ctx->VSGetConstantBuffers(i, 1, &cbs[i]); else gR->ctx->PSGetConstantBuffers(i, 1, &cbs[i]);
+            if (cbs[i] != t) {
+                cbTrackMismatch(stage, i);
+                for (UINT j = 0; j <= i; ++j) if (cbs[j]) cbs[j]->Release();
+                swapScaledConstantsStage(stage); return; // full read-back
+            }
+        }
+    }
     for (UINT i = 0; i < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT; ++i) {
         if (!cbs[i]) continue;
         auto it = gCb.find(cbs[i]);
@@ -2545,7 +2629,8 @@ void gpuOnPresent() noexcept {
                 k += std::snprintf(line + k, sizeof(line) - size_t(k), " %s=%.2f/%.2f/%u", kCpuNames[i], t, o, gCpu.calls[i]);
             }
             if (k > 0 && k < int(sizeof(line)) - 64)
-                std::snprintf(line + k, sizeof(line) - size_t(k), " hooks=%.2f mod=%.2f ngx=%.2f cb_shadows=%zu\r\n", hooks, mod, double(gCpu.ngx) * f, gCbShadow.size());
+                std::snprintf(line + k, sizeof(line) - size_t(k), " hooks=%.2f mod=%.2f ngx=%.2f cb_shadows=%zu cb_scanned=%u cb_skipped=%u cb_track=%s\r\n",
+                    hooks, mod, double(gCpu.ngx) * f, gCbShadow.size(), gCbScanned, gCbSkipped, cbTrackState());
             logRaw(line);
         }
         return;
@@ -2868,6 +2953,8 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {cv[44], reinterpret_cast<void*>(&hkRSSetViewports), reinterpret_cast<void**>(&oRSSetViewports)},
         {cv[45], reinterpret_cast<void*>(&hkRSSetScissorRects), reinterpret_cast<void**>(&oRSSetScissorRects)},
         {cv[110], reinterpret_cast<void*>(&hkClearState), reinterpret_cast<void**>(&oClearState)},
+        {cv[7], reinterpret_cast<void*>(&hkVSSetConstantBuffers), reinterpret_cast<void**>(&oVSSetConstantBuffers)},
+        {cv[16], reinterpret_cast<void*>(&hkPSSetConstantBuffers), reinterpret_cast<void**>(&oPSSetConstantBuffers)},
         {dv[5], reinterpret_cast<void*>(&hkCreateTexture2D), reinterpret_cast<void**>(&oCreateTexture2D)},
         {cv[46], reinterpret_cast<void*>(&hkCopySubresourceRegion), reinterpret_cast<void**>(&oCopySubresourceRegion)},
         {cv[47], reinterpret_cast<void*>(&hkCopyResource), reinterpret_cast<void**>(&oCopyResource)},
