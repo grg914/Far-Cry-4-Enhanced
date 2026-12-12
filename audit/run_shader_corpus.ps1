@@ -24,7 +24,7 @@ $game=(Resolve-Path -LiteralPath $GameRoot).Path
 if (-not (Test-Path -LiteralPath (Join-Path $game 'data_win32') -PathType Container)) { throw 'Use the Far Cry 4 installation root containing data_win32, not bin.' }
 $commit=Git-Text $repo @('rev-parse','HEAD')
 if ($commit -notmatch '^[0-9a-f]{40}$' -or (Git-Text $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Use a clean tracked checkout.' }
-$work=Join-Path $env:LOCALAPPDATA ('FC4Corpus\'+$commit.Substring(0,12)+'-'+[Guid]::NewGuid().ToString('N'))
+$work=Join-Path $env:LOCALAPPDATA ('FarCry4Enhanced\corpus\'+$commit.Substring(0,12)+'-'+[Guid]::NewGuid().ToString('N'))
 # Reject output beneath either input tree before creating the directory.
 foreach ($root in @($repo,$game)) {
     if ($work.StartsWith($root.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be outside game and repository.' }
