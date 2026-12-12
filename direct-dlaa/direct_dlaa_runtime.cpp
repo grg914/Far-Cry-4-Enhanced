@@ -1,6 +1,7 @@
 // Direct DLAA route — Windows runtime. See direct_dlaa_runtime.hpp.
 #include "direct_dlaa_runtime.hpp"
 #include "af16_scope.hpp"
+#include "motion_census.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
@@ -127,6 +128,8 @@ Role roleOf(ID3D11PixelShader* ps) noexcept {
 // Everything below is owned by the render (presenting) thread.
 struct Render {
     Af16Cache af16Cache;
+    MotionCensus motionCensus;
+    UINT censusAttemptW{}, censusAttemptH{};
     bool af16Logged{};
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> ctx;
@@ -1472,6 +1475,7 @@ HRESULT ensureSized() noexcept {
 // Forget the main depth identity and everything sized from it.
 void forgetScene() noexcept {
     forgetTwins();
+    gR->motionCensus.reset(); gR->censusAttemptW=gR->censusAttemptH=0;
     gR->depthSrv.Reset(); gR->mainDepth.Reset(); gR->mainBound = false;
     gR->width = gR->height = 0;
     releaseSized();
@@ -1516,6 +1520,23 @@ void captureMotion() noexcept {
     }
     c->CopyResource(gR->engineCb.Get(), cb.Get()); // ordered on the GPU, no CPU readback
     gR->depthSrv = srv; gR->motionSeen = true; ++gR->st.motionCaptures;
+    // Sample the original binding, before beforeDraw substitutes twins.
+    if (gCfg.motionProbe && gR->frameNo % 120 == 0) {
+        ComPtr<ID3D11ShaderResourceView> raw; c->PSGetShaderResources(1, 1, raw.GetAddressOf());
+        D3D11_SHADER_RESOURCE_VIEW_DESC rv{}; D3D11_TEXTURE2D_DESC rt{};
+        HRESULT hr=E_INVALIDARG;
+        if(raw) {
+            raw->GetDesc(&rv); ComPtr<ID3D11Resource> rr; raw->GetResource(rr.GetAddressOf());
+            ComPtr<ID3D11Texture2D> mt;
+            if(rr && SUCCEEDED(rr.As(&mt))) {
+                realDesc(mt.Get(), &rt);
+                if(rt.Width==td.Width && rt.Height==td.Height && rr.Get()!=res.Get())
+                    hr=gR->motionCensus.submit(c,raw.Get(),gR->frameNo);
+            }
+        }
+        char line[220]; std::snprintf(line,sizeof(line),"motion_raw frame=%llu view=%u format=%u real=%ux%u samples=%u depth=%ux%u submit=0x%08x\r\n",
+            (unsigned long long)gR->frameNo,unsigned(rv.ViewDimension),unsigned(rv.Format),rt.Width,rt.Height,rt.SampleDesc.Count,td.Width,td.Height,unsigned(hr)); logRaw(line);
+    }
 }
 
 // HDR scene anchor: evaluate DLAA and copy the result into the engine texture
@@ -2245,6 +2266,20 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     gR->decision = gR->controller.onPresent(report);
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
+    if (gCfg.motionProbe && !report.deviceLost) {
+        Inside inside;
+        MotionCensusResult m{};
+        const HRESULT got = gR->motionCensus.poll(gR->ctx.Get(),m);
+        if(got==S_OK) {
+            char line[220]; std::snprintf(line,sizeof(line),"motion_census frame=%llu extent=%ux%u pixels=%llu nonzero=%llu zero=%llu invalid=%llu\r\n",
+                (unsigned long long)m.frame,m.width,m.height,(unsigned long long)m.pixels,(unsigned long long)m.nonzero,
+                (unsigned long long)(m.pixels-m.nonzero-m.invalid),(unsigned long long)m.invalid); logRaw(line);
+        } else if(FAILED(got)) logLine("motion_census_read_failed");
+        if(gR->width && gR->height && (gR->censusAttemptW!=gR->width || gR->censusAttemptH!=gR->height)) {
+            gR->censusAttemptW=gR->width; gR->censusAttemptH=gR->height;
+            if(FAILED(gR->motionCensus.prepare(gR->device.Get(),gR->width,gR->height))) logLine("motion_census_prepare_failed");
+        }
+    }
     gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0;
     gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = gR->sceneStarted = false;
     gR->publishedScene = nullptr;

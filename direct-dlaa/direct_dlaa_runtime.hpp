@@ -65,6 +65,7 @@ struct RuntimeConfig {
     float jitterSignX{1.f}, jitterSignY{1.f}; // sign of the offset sent to the backend
     wchar_t logPath[260]{};                   // optional; one line per logInterval presents
     UINT logInterval{60};
+    bool motionProbe{false};                  // sampled raw t1 census, never used by NGX
     bool af16{false};                         // experimental scoped existing-anisotropic upgrade
     bool fpsOverlay{true};                    // small FPS / frame-time counter, top left
     int reflex{0};                            // NVIDIA Reflex: 0 off, 1 low latency, 2 low latency + boost

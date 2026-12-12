@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E11",
+    "checkpoint": "E12",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI985 success; CI986 4/5 Windows test compilation collision; E11 fix and alias preflight optimization published; CI pending",
+    "validation": "CI989 5/5 verified; E12 motion census CI pending; no live verification",
     "available": false,
-    "next": "Verify E11 CI; recover existing private FC4-publication-assembly.json for exact compose tap dataflow; no game capture, no live HDR activation",
+    "next": "Verify E12 CI; reconcile exact DLSS baseline after owner Pass237 FPS result; qualify native t1 producer constants, real descriptor and spatial coverage before hybrid; preserve HDR/ADS/AF16",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -757,6 +757,19 @@
       "state_isolation": "manual scoped capture and restore; refuses complex bindings; controlled host only",
       "compose_candidate": "130fccec, historical BGRA8/R8 MRT and final resolve; exact pre-SDR tap not identified",
       "original_assembly_accessible": false
+    },
+    "motion_vectors": {
+      "status": "diagnostic only; camera-only NGX unchanged",
+      "upstream_reference": "3db8b3b2383e895448036d7858cff8dd52eebae6",
+      "divergence": {
+        "branch_only": 11,
+        "upstream_only": 7
+      },
+      "raw_probe": "explicit MotionProbe; 120 frame interval; group reduction; asynchronous bounded readback",
+      "native_coverage_verified": false,
+      "hybrid_enabled": false,
+      "producer_constants_verified": false,
+      "game_verified": false
     }
   }
 }
