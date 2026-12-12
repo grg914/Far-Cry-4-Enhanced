@@ -1247,9 +1247,16 @@ class PrivateTrialTest(unittest.TestCase):
 
     def test_fault_witness_is_recorded_at_observed_loss(self):
         hooks=(Path(__file__).resolve().parents[1]/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
-        for name,action in (("Begin","begin(a,captureThread()?commandOrdinal:0)"),("End","end(a)"),("Execute","opaqueExecution()")):
-            body=hooks.split("void STDMETHODCALLTYPE hook"+name+"(",1)[1].split("\n}",1)[0]
-            self.assertLess(body.index("nativeQueries."+action),body.index("noteObservedQueryLoss();"))
+        begin=hooks.split("void STDMETHODCALLTYPE hookBegin(",1)[1].split("void STDMETHODCALLTYPE hookEnd(",1)[0]
+        end=hooks.split("void STDMETHODCALLTYPE hookEnd(",1)[1].split("void STDMETHODCALLTYPE hookExecute(",1)[0]
+        execute=hooks.split("void STDMETHODCALLTYPE hookExecute(",1)[1].split("\n}",1)[0]
+        self.assertLess(begin.index("nativeQueries.lockSubmission()"),begin.index("nativeQueries.beginLocked(a,captureThread()?commandOrdinal:0)"))
+        self.assertLess(begin.index("nativeQueries.beginLocked(a,captureThread()?commandOrdinal:0)"),begin.index("noteObservedQueryLoss();"))
+        self.assertLess(end.index("nativeQueries.lockSubmission()"),end.index("origEnd(c,a)"))
+        self.assertLess(end.index("origEnd(c,a)"),end.index("nativeQueries.endLocked(a)"))
+        self.assertLess(end.index("nativeQueries.endLocked(a)"),end.index("noteObservedQueryLoss();"))
+        self.assertLess(execute.index("nativeQueries.opaqueExecution()"),execute.index("noteObservedQueryLoss();"))
+        self.assertLess(execute.index("noteObservedQueryLoss();"),execute.index("origExecute(c,list,restore)"))
         self.assertIn('if(mask)privateFaultTrace.event(L".ngx-fault.log",0,"native_query_proof_lost"',hooks)
         self.assertIn('privateFaultTrace.event(L".ngx-fault.log",1,"native_shifted_raster_aborted",S_FALSE);',hooks)
 
@@ -1480,10 +1487,12 @@ class PrivateTrialTest(unittest.TestCase):
         end=self.active_hook_body(end,"origEnd(c,a)")
         self.assertEqual(begin.count("origBegin(c,a)"),1)
         self.assertEqual(end.count("origEnd(c,a)"),1)
-        self.assertLess(begin.index('nativeQueries.begin(a,captureThread()?commandOrdinal:0)'),begin.index('origBegin(c,a)'))
-        self.assertLess(end.index('origEnd(c,a)'),end.index('nativeQueries.end(a)'))
-        self.assertIn('c==context.Get()&&!overlayInternal',begin)
-        self.assertIn('c==context.Get()&&!overlayInternal',end)
+        self.assertLess(begin.index('nativeQueries.lockSubmission()'),begin.index('nativeQueries.beginLocked(a,captureThread()?commandOrdinal:0)'))
+        self.assertLess(begin.index('nativeQueries.beginLocked(a,captureThread()?commandOrdinal:0)'),begin.index('origBegin(c,a)'))
+        self.assertLess(end.index('nativeQueries.lockSubmission()'),end.index('origEnd(c,a)'))
+        self.assertLess(end.index('origEnd(c,a)'),end.index('nativeQueries.endLocked(a)'))
+        self.assertIn('queryObserverEnabled&&c==context.Get()&&!overlayInternal',begin)
+        self.assertIn('queryObserverEnabled&&c==context.Get()&&!overlayInternal',end)
         self.assertIn('else if(!nativeUploadEnabled||nativeQueries.clear())',hooks)
         self.assertIn('if(!querySafe&&!queryWait){',hooks)
         self.assertIn('if(!querySafe||!liveDlaaRoute.wantsPixel())',hooks)
@@ -1623,7 +1632,10 @@ class PrivateTrialTest(unittest.TestCase):
         execute = hooks.split('void STDMETHODCALLTYPE hookExecute(', 1)[1].split('void opaqueViewWrite(', 1)[0]
         execute=self.active_hook_body(execute,"origExecute(c,list,restore)")
         self.assertEqual(execute.count("origExecute(c,list,restore)"),1)
-        self.assertIn('if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){\n        nativeQueries.opaqueExecution();\n        noteObservedQueryLoss();\n    }',execute)
+        self.assertIn('if(active.load()&&queryObserverEnabled&&c==context.Get()&&!overlayInternal){',execute)
+        self.assertLess(execute.index('nativeQueries.opaqueExecution()'),execute.index('noteObservedQueryLoss()'))
+        self.assertLess(execute.index('noteObservedQueryLoss()'),execute.index('origExecute(c,list,restore)'))
+        self.assertIn('if(active.load()&&nativeUploadEnabled){nativeUploadMirror.boundary();',execute)
         for marker in ('nativeQueries.opaqueExecution()', 'noteObservedQueryLoss()', 'geometryFrame.reject()', 'liveDlaaRoute.invalidateLiveInterval()', 'livePublication.invalidateInterval()', 'privateSrPublisher.boundary()'):
             self.assertLess(execute.index(marker), execute.index('origExecute(c,list,restore)'))
         self.assertNotIn('liveDlaaRoute.boundary()', execute)
