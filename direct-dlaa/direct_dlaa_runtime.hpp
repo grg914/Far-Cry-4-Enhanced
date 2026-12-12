@@ -37,7 +37,8 @@ class Backend {
 public:
     virtual ~Backend() = default;
     // Create or re-create the feature for this extent. S_OK = ready.
-    virtual HRESULT prepare(ID3D11DeviceContext* context, UINT width, UINT height) noexcept = 0;
+    // width/height: render size; outputWidth/outputHeight: output size (equal for DLAA).
+    virtual HRESULT prepare(ID3D11DeviceContext* context, UINT width, UINT height, UINT outputWidth, UINT outputHeight) noexcept = 0;
     virtual HRESULT evaluate(ID3D11DeviceContext* context, const BackendInputs& in) noexcept = 0;
     // Drop extent-dependent state (swapchain resize). Never unloads the SDK.
     virtual void release(ID3D11DeviceContext* context) noexcept = 0;
@@ -68,6 +69,7 @@ struct RuntimeConfig {
     int reflex{0};                            // NVIDIA Reflex: 0 off, 1 low latency, 2 low latency + boost
     bool jitterScene{true};                   // Pass 205 default: jitter all full-extent passes until the anchor (false: only while main depth is bound)
     bool jitter{true};                        // false: DLAA evaluated with no viewport jitter (A/B trial)
+    bool quality{false};                      // DLSS Quality: scene textures at 2/3, NGX upscales to the display size
 };
 
 struct RuntimeStats {

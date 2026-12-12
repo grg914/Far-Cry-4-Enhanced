@@ -40,7 +40,7 @@ public:
     BackendInputs last{};
     float motionX{-99}, motionY{-99}, depthValue{-99}, colorValue{-99};
     bool engineResourceSeen{};
-    HRESULT prepare(ID3D11DeviceContext*, UINT w, UINT h) noexcept override { ++prepares; return w == W && h == H ? S_OK : E_INVALIDARG; }
+    HRESULT prepare(ID3D11DeviceContext*, UINT w, UINT h, UINT, UINT) noexcept override { ++prepares; return w == W && h == H ? S_OK : E_INVALIDARG; }
     void release(ID3D11DeviceContext*) noexcept override { ++releases; }
     HRESULT evaluate(ID3D11DeviceContext* c, const BackendInputs& in) noexcept override {
         ++evaluations; last = in;

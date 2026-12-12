@@ -34,6 +34,7 @@ using PFN_OMSetRenderTargetsAndUAVs = void(STDMETHODCALLTYPE*)(ID3D11DeviceConte
     ID3D11DepthStencilView*, UINT, UINT, ID3D11UnorderedAccessView* const*, const UINT*);
 using PFN_RSSetViewports = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_VIEWPORT*);
 using PFN_ClearState = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
+using PFN_RSSetScissorRects = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_RECT*);
 using PFN_CreateTexture2D = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const D3D11_TEXTURE2D_DESC*, const D3D11_SUBRESOURCE_DATA*, ID3D11Texture2D**);
 using PFN_CopySubresourceRegion = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, UINT, UINT, UINT, ID3D11Resource*, UINT, const D3D11_BOX*);
 using PFN_CopyResource = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, ID3D11Resource*);
@@ -53,6 +54,7 @@ PFN_OMSetRenderTargets oOMSetRenderTargets{};
 PFN_OMSetRenderTargetsAndUAVs oOMSetRenderTargetsAndUAVs{};
 PFN_RSSetViewports oRSSetViewports{};
 PFN_ClearState oClearState{};
+PFN_RSSetScissorRects oRSSetScissorRects{};
 PFN_CreateTexture2D oCreateTexture2D{};
 PFN_CopySubresourceRegion oCopySubresourceRegion{};
 PFN_CopyResource oCopyResource{};
@@ -61,6 +63,12 @@ PFN_CSSetUnorderedAccessViews oCSSetUnorderedAccessViews{};
 
 // ---------------------------------------------------------------- global state
 std::atomic<bool> gInstalled{false}, gDead{false}, gChainHooked{false};
+// DLSS Quality: display (swapchain) size, and textures created at render scale.
+std::atomic<UINT> gDisplayW{0}, gDisplayH{0};
+std::atomic<unsigned> gShrunkTextures{0};
+// {9b1c6f43-5d2e-4c8a-9f1e-2a7d3c4b5e61}: set on every texture created at render scale.
+constexpr GUID kRenderScaled{0x9b1c6f43, 0x5d2e, 0x4c8a, {0x9f, 0x1e, 0x2a, 0x7d, 0x3c, 0x4b, 0x5e, 0x61}};
+UINT scaledSize(UINT v) noexcept { return UINT(double(v) * 2.0 / 3.0 + 0.5); }
 std::atomic<DWORD> gOwner{0};
 thread_local int tInside = 0; // >0: mod work or original Present in progress on this thread
 BCRYPT_ALG_HANDLE gSha{};
@@ -100,12 +108,22 @@ struct Render {
     D3D11_VIEWPORT vps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT vpCount{}; bool vpValid{}, mainBound{}, vpJittered{};
     bool sceneStarted{}; // main depth was bound this frame (jitter scope "scene")
+    // DLSS Quality: the bound target is a texture created at render scale.
+    bool targetScaled{}, vpScaledSubmitted{};
+    UINT targetW{}, targetH{};             // real size of the bound target
+    D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    UINT scissorCount{}; bool scissorValid{}, scissorScaledSubmitted{};
+    // DLSS Quality publication: the 4K output replaces the render-scale scene
+    // texture in the anchor and compose draws of this frame.
+    ID3D11Resource* publishedScene{};      // identity only, valid until Present
+    ComPtr<ID3D11ShaderResourceView> outputSrv;
+    ID3D11ShaderResourceView* swappedOriginal[16]{}; UINT swappedMask{};
     bool postAnchor{}; // the scene is resolved: the rest of the frame (post, UI) is never shifted
     Jitter vpOffset{};
     // private resources
     ComPtr<ID3D11ComputeShader> prepareCs;
     ComPtr<ID3D11Buffer> params, engineCb; UINT engineCbBytes{};
-    ComPtr<ID3D11Texture2D> motion, depth, output, colorCopy;
+    ComPtr<ID3D11Texture2D> motion, depth, output, colorCopy; // output at display size in Quality
     ComPtr<ID3D11UnorderedAccessView> motionUav, depthUav;
     UINT sizedW{}, sizedH{};
     UINT prepareFailures{};
@@ -189,13 +207,13 @@ void logLine(const char* reason) noexcept {
     const int n = std::snprintf(line, sizeof(line),
         "%s mode=%s extent=%ux%u presents=%llu published=%llu consecutive=%llu max_consecutive=%llu misses=%llu "
         "fallbacks=%llu backend_failures=%llu evaluations=%llu motion=%llu anchors=%llu jittered_viewports=%llu "
-        "unjittered=%llu foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f\r\n",
+        "unjittered=%llu shrunk_textures=%u foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f\r\n",
         reason, modeName(gR->controller.mode()), gR->width, gR->height,
         (unsigned long long)s.presents, (unsigned long long)s.published, (unsigned long long)s.consecutive,
         (unsigned long long)s.maxConsecutive, (unsigned long long)s.misses, (unsigned long long)s.fallbacks,
         (unsigned long long)s.backendFailures, (unsigned long long)gR->st.evaluations,
         (unsigned long long)gR->st.motionCaptures, (unsigned long long)gR->st.anchors,
-        (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames,
+        (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames, gShrunkTextures.load(std::memory_order_relaxed),
         (unsigned long long)gR->st.foreignPresents, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved,
         gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax);
     gR->msSum = gR->msMax = 0; gR->msCount = 0;
@@ -365,38 +383,95 @@ bool jitterWanted() noexcept {
            (gR->mainBound || (gCfg.jitterScene && gR->sceneStarted));
 }
 
-// Apply the game's last viewports, shifted when required. Returns whether a
-// shifted viewport was submitted.
+// A viewport written for the game's own size of a render-scale target: it
+// does not fit in the smaller texture. Scaled by 2/3, edges included.
+bool needsScale(const D3D11_VIEWPORT& v) noexcept {
+    return gR->targetScaled && (v.TopLeftX + v.Width > float(gR->targetW) + 0.5f || v.TopLeftY + v.Height > float(gR->targetH) + 0.5f);
+}
+// Apply the game's last viewports, scaled to a render-scale target and
+// shifted when required. Returns whether a shifted viewport was submitted.
 bool submitViewports(UINT n, const D3D11_VIEWPORT* vps) noexcept {
-    if (jitterWanted() && n && n <= D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) {
-        D3D11_VIEWPORT tmp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
-        bool any = false;
-        for (UINT i = 0; i < n; ++i) {
-            tmp[i] = vps[i];
-            const Viewport v{vps[i].TopLeftX, vps[i].TopLeftY, vps[i].Width, vps[i].Height, vps[i].MinDepth, vps[i].MaxDepth};
-            if (fullExtentViewport(v, gR->width, gR->height)) {
-                tmp[i].TopLeftX += gR->decision.offset.x; tmp[i].TopLeftY += gR->decision.offset.y; any = true;
-            }
+    D3D11_VIEWPORT tmp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    if (!n || n > D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) {
+        oRSSetViewports(gR->ctx.Get(), n, vps); gR->vpJittered = false; gR->vpScaledSubmitted = false; return false;
+    }
+    bool scaled = false, shifted = false;
+    const bool want = jitterWanted();
+    for (UINT i = 0; i < n; ++i) {
+        tmp[i] = vps[i];
+        if (needsScale(tmp[i])) {
+            constexpr float k = 2.f / 3.f;
+            tmp[i].TopLeftX *= k; tmp[i].TopLeftY *= k; tmp[i].Width = float(scaledSize(UINT(tmp[i].Width + 0.5f)));
+            tmp[i].Height = float(scaledSize(UINT(tmp[i].Height + 0.5f))); scaled = true;
         }
-        if (any) {
-            oRSSetViewports(gR->ctx.Get(), n, tmp);
-            gR->vpJittered = true; gR->vpOffset = gR->decision.offset; ++gR->st.jitteredViewports;
-            gR->jitteredThisFrame = true;
-            return true;
+        const Viewport v{tmp[i].TopLeftX, tmp[i].TopLeftY, tmp[i].Width, tmp[i].Height, tmp[i].MinDepth, tmp[i].MaxDepth};
+        if (want && fullExtentViewport(v, gR->width, gR->height)) {
+            tmp[i].TopLeftX += gR->decision.offset.x; tmp[i].TopLeftY += gR->decision.offset.y; shifted = true;
         }
     }
-    oRSSetViewports(gR->ctx.Get(), n, vps);
-    gR->vpJittered = false;
-    return false;
+    oRSSetViewports(gR->ctx.Get(), n, (scaled || shifted) ? tmp : vps);
+    gR->vpScaledSubmitted = gR->targetScaled;
+    gR->vpJittered = shifted;
+    if (shifted) {
+        gR->vpOffset = gR->decision.offset; ++gR->st.jitteredViewports;
+        gR->jitteredThisFrame = true;
+    }
+    return shifted;
 }
-// Re-issue the cached viewports when the wanted jitter differs from the
-// submitted one (main depth bound/unbound, new frame offset, mode change).
+// Re-issue the cached viewports when the wanted jitter or the target scale
+// differs from the submitted one (target change, new frame offset, mode change).
 void refreshViewports() noexcept {
     if (!gR->vpValid) return;
     const bool want = jitterWanted();
-    if (!want && !gR->vpJittered) return;
-    if (want && gR->vpJittered && gR->vpOffset.x == gR->decision.offset.x && gR->vpOffset.y == gR->decision.offset.y) return;
+    const bool scaleSame = gR->vpScaledSubmitted == gR->targetScaled;
+    if (scaleSame && !want && !gR->vpJittered) return;
+    if (scaleSame && want && gR->vpJittered && gR->vpOffset.x == gR->decision.offset.x && gR->vpOffset.y == gR->decision.offset.y) return;
     submitViewports(gR->vpCount, gR->vps);
+}
+void submitScissors() noexcept {
+    const UINT n = gR->scissorCount;
+    gR->scissorScaledSubmitted = gR->targetScaled;
+    if (!gR->targetScaled) { oRSSetScissorRects(gR->ctx.Get(), n, gR->scissors); return; }
+    D3D11_RECT tmp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    for (UINT i = 0; i < n; ++i) {
+        tmp[i] = gR->scissors[i];
+        if (tmp[i].right > LONG(gR->targetW) || tmp[i].bottom > LONG(gR->targetH)) {
+            tmp[i].left = LONG(scaledSize(UINT(tmp[i].left > 0 ? tmp[i].left : 0)));
+            tmp[i].top = LONG(scaledSize(UINT(tmp[i].top > 0 ? tmp[i].top : 0)));
+            tmp[i].right = LONG(scaledSize(UINT(tmp[i].right > 0 ? tmp[i].right : 0)));
+            tmp[i].bottom = LONG(scaledSize(UINT(tmp[i].bottom > 0 ? tmp[i].bottom : 0)));
+        }
+    }
+    oRSSetScissorRects(gR->ctx.Get(), n, tmp);
+}
+void STDMETHODCALLTYPE hkRSSetScissorRects(ID3D11DeviceContext* c, UINT n, const D3D11_RECT* r) {
+    if (!onRender(c) || !gCfg.quality || n > D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE || (n && !r)) {
+        if (onRender(c)) gR->scissorValid = false;
+        oRSSetScissorRects(c, n, r); return;
+    }
+    gR->scissorCount = n; if (n) std::memcpy(gR->scissors, r, n * sizeof(D3D11_RECT));
+    gR->scissorValid = true;
+    submitScissors();
+}
+// Render-scale state of the targets just bound (first RTV, else the DSV).
+void updateTargetScale(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept {
+    if (!gCfg.quality) return;
+    ID3D11View* view = nullptr;
+    for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT && !view; ++i) view = rtv[i];
+    if (!view) view = dsv;
+    bool scaled = false; UINT w = 0, h = 0;
+    if (view) {
+        ComPtr<ID3D11Resource> r; view->GetResource(r.GetAddressOf());
+        uint32_t logical = 0; UINT size = sizeof(logical);
+        ComPtr<ID3D11Texture2D> t;
+        if (r && SUCCEEDED(r->GetPrivateData(kRenderScaled, &size, &logical)) && size == sizeof(logical) && SUCCEEDED(r.As(&t))) {
+            D3D11_TEXTURE2D_DESC d{}; t->GetDesc(&d); scaled = true; w = d.Width; h = d.Height;
+        }
+    }
+    if (scaled == gR->targetScaled && w == gR->targetW && h == gR->targetH) return;
+    gR->targetScaled = scaled; gR->targetW = w; gR->targetH = h;
+    refreshViewports();
+    if (gR->scissorValid && gR->scissorScaledSubmitted != scaled) submitScissors();
 }
 void STDMETHODCALLTYPE hkRSSetViewports(ID3D11DeviceContext* c, UINT n, const D3D11_VIEWPORT* vps) {
     if (!onRender(c)) { oRSSetViewports(c, n, vps); return; }
@@ -449,7 +524,31 @@ void noteTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilV
     for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) noteUse(rtv[i], TexEvent::write);
     noteUse(dsv, TexEvent::write);
 }
+// DLSS Quality: the game's full- and half-resolution render targets (and
+// depth / UAV textures) are created at 2/3 of their size. Every reader samples
+// them through normalized coordinates (Pass 206), and their writers get
+// viewports and scissors scaled by the same factor (submitViewports).
+bool shrinkable(const D3D11_TEXTURE2D_DESC& d) noexcept {
+    const UINT W = gDisplayW.load(std::memory_order_relaxed), H = gDisplayH.load(std::memory_order_relaxed);
+    if (!gCfg.quality || !W || !H || d.ArraySize != 1 || d.MipLevels != 1 || d.SampleDesc.Count != 1 || d.Usage != D3D11_USAGE_DEFAULT ||
+        (d.CPUAccessFlags) || !(d.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL)) ||
+        (d.BindFlags & D3D11_BIND_UNORDERED_ACCESS)) // compute passes may address texels by thread id: keep their size
+        return false;
+    return (d.Width == W && d.Height == H) || (d.Width == W / 2 && d.Height == H / 2);
+}
 HRESULT STDMETHODCALLTYPE hkCreateTexture2D(ID3D11Device* d, const D3D11_TEXTURE2D_DESC* desc, const D3D11_SUBRESOURCE_DATA* init, ID3D11Texture2D** out) {
+    if (desc && !init && out && !tInside && !gDead.load(std::memory_order_relaxed) && shrinkable(*desc)) {
+        D3D11_TEXTURE2D_DESC reduced = *desc; reduced.Width = scaledSize(desc->Width); reduced.Height = scaledSize(desc->Height);
+        const HRESULT hr = oCreateTexture2D(d, &reduced, nullptr, out);
+        if (SUCCEEDED(hr) && *out) {
+            const uint32_t logical = (desc->Width & 0xffff) | (desc->Height << 16);
+            (*out)->SetPrivateData(kRenderScaled, sizeof(logical), &logical);
+            gShrunkTextures.fetch_add(1, std::memory_order_relaxed);
+            if (gProbeOpen.load(std::memory_order_relaxed)) noteTexture(*out, reduced);
+            return hr;
+        }
+        // Fall back to the game's own size if the smaller texture is refused.
+    }
     const HRESULT hr = oCreateTexture2D(d, desc, init, out);
     if (SUCCEEDED(hr) && desc && out && *out && !tInside && gProbeOpen.load(std::memory_order_relaxed)) noteTexture(*out, *desc);
     return hr;
@@ -473,13 +572,13 @@ void STDMETHODCALLTYPE hkCSSetUnorderedAccessViews(ID3D11DeviceContext* c, UINT 
 
 void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
     oOMSetRenderTargets(c, n, rtv, dsv);
-    if (onRender(c)) { updateMainBound(dsv); noteTargets(n, rtv, dsv); }
+    if (onRender(c)) { updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv); }
 }
 void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv,
     ID3D11DepthStencilView* dsv, UINT slot, UINT uavs, ID3D11UnorderedAccessView* const* uav, const UINT* counts) {
     oOMSetRenderTargetsAndUAVs(c, n, rtv, dsv, slot, uavs, uav, counts);
     if (onRender(c) && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
-        updateMainBound(dsv); noteTargets(n, rtv, dsv);
+        updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv);
         if (texProbing() && uav && uavs != D3D11_KEEP_UNORDERED_ACCESS_VIEWS)
             for (UINT i = 0; i < uavs && i < D3D11_1_UAV_SLOT_COUNT; ++i) noteUse(uav[i], TexEvent::write);
     }
@@ -488,6 +587,7 @@ void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
     oClearState(c);
     if (!onRender(c)) return;
     gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone;
+    gR->targetScaled = gR->vpScaledSubmitted = gR->scissorValid = gR->scissorScaledSubmitted = false; gR->targetW = gR->targetH = 0;
 }
 void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
     oPSSetShader(c, ps, ci, n);
@@ -535,15 +635,19 @@ HRESULT ensureProgram() noexcept {
 }
 
 void releaseSized() noexcept {
-    gR->motion.Reset(); gR->depth.Reset(); gR->output.Reset(); gR->colorCopy.Reset();
+    gR->motion.Reset(); gR->depth.Reset(); gR->output.Reset(); gR->colorCopy.Reset(); gR->outputSrv.Reset();
     gR->motionUav.Reset(); gR->depthUav.Reset(); gR->sizedW = gR->sizedH = 0;
 }
 
+// DLSS Quality: the output is at display size; DLAA: at render size.
+UINT outputWidth() noexcept { return gCfg.quality ? gDisplayW.load(std::memory_order_relaxed) : gR->width; }
+UINT outputHeight() noexcept { return gCfg.quality ? gDisplayH.load(std::memory_order_relaxed) : gR->height; }
 HRESULT ensureSized() noexcept {
+    if (gCfg.quality && (scaledSize(outputWidth()) != gR->width || scaledSize(outputHeight()) != gR->height)) return E_INVALIDARG;
     if (gR->sizedW == gR->width && gR->sizedH == gR->height && gR->output) return S_OK;
     releaseSized();
-    auto make = [&](DXGI_FORMAT f, ComPtr<ID3D11Texture2D>& t, ComPtr<ID3D11UnorderedAccessView>* uav) -> HRESULT {
-        D3D11_TEXTURE2D_DESC d{}; d.Width = gR->width; d.Height = gR->height; d.MipLevels = d.ArraySize = 1;
+    auto make = [&](DXGI_FORMAT f, ComPtr<ID3D11Texture2D>& t, ComPtr<ID3D11UnorderedAccessView>* uav, bool display = false) -> HRESULT {
+        D3D11_TEXTURE2D_DESC d{}; d.Width = display ? outputWidth() : gR->width; d.Height = display ? outputHeight() : gR->height; d.MipLevels = d.ArraySize = 1;
         d.Format = f; d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
         d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         HRESULT hr = gR->device->CreateTexture2D(&d, nullptr, t.GetAddressOf());
@@ -552,7 +656,8 @@ HRESULT ensureSized() noexcept {
     };
     HRESULT hr = make(DXGI_FORMAT_R16G16_FLOAT, gR->motion, &gR->motionUav);
     if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R32_FLOAT, gR->depth, &gR->depthUav);
-    if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->output, nullptr);
+    if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->output, nullptr, true);
+    if (SUCCEEDED(hr) && gCfg.quality) hr = gR->device->CreateShaderResourceView(gR->output.Get(), nullptr, gR->outputSrv.GetAddressOf());
     // NGX only ever sees resources owned here: it caches views of the
     // resources it is given, and engine textures are released and reallocated
     // at world transitions (stale view -> GPU fault -> device removed).
@@ -658,10 +763,25 @@ void onAnchor() noexcept {
     const HRESULT hr = gBackend->evaluate(c, in);
     gR->st.lastBackend = hr;
     if (FAILED(hr)) { gR->backendFailed = true; return; }
-    c->CopyResource(scene.Get(), gR->output.Get());
+    if (gCfg.quality) {
+        gR->publishedScene = res.Get(); // the anchor and compose draws read the 4K output instead
+        static bool told = false;
+        if (!told) {
+            told = true;
+            ComPtr<ID3D11RenderTargetView> rtv; c->OMGetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+            D3D11_TEXTURE2D_DESC td{}; ComPtr<ID3D11Resource> tr; ComPtr<ID3D11Texture2D> tt;
+            if (rtv) { rtv->GetResource(tr.GetAddressOf()); if (tr && SUCCEEDED(tr.As(&tt))) tt->GetDesc(&td); }
+            char line[160]; std::snprintf(line, sizeof(line), "quality_first_publish render=%ux%u output=%ux%u anchor_target=%ux%u render_scale_target=%d\r\n",
+                gR->width, gR->height, outputWidth(), outputHeight(), td.Width, td.Height, gR->targetScaled ? 1 : 0);
+            logRaw(line);
+        }
+    }
+    else c->CopyResource(scene.Get(), gR->output.Get());
     gR->published = true; ++gR->st.copies;
 }
 
+void swapPublishedScene() noexcept;
+void oPSSetShaderResourcesNoHook(UINT slot, ID3D11ShaderResourceView* v) noexcept { gR->ctx->PSSetShaderResources(slot, 1, &v); }
 void beforeDraw() noexcept {
     auto* ps = gR->currentPS;
     if (!ps || gR->currentRole == roleNone) return;
@@ -672,6 +792,33 @@ void beforeDraw() noexcept {
     if (motion) { if (!gR->motionSeen) captureMotion(); }
     else if (!gR->anchorSeen) onAnchor();
     if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
+    if (!motion && gR->publishedScene && gR->outputSrv) swapPublishedScene();
+}
+// DLSS Quality: in the anchor and compose draws, every pixel-shader view of
+// the render-scale scene texture is replaced by the 4K output for this draw.
+void swapPublishedScene() noexcept {
+    ID3D11ShaderResourceView* views[16]{};
+    gR->ctx->PSGetShaderResources(0, 16, views);
+    for (UINT i = 0; i < 16; ++i) {
+        if (!views[i]) continue;
+        ComPtr<ID3D11Resource> r; views[i]->GetResource(r.GetAddressOf());
+        if (r.Get() == gR->publishedScene) {
+            ID3D11ShaderResourceView* out = gR->outputSrv.Get();
+            oPSSetShaderResourcesNoHook(i, out);
+            gR->swappedOriginal[i] = views[i]; gR->swappedMask |= 1u << i; // reference kept until restored
+            continue;
+        }
+        views[i]->Release();
+    }
+}
+void afterDraw() noexcept {
+    if (!gR->swappedMask) return;
+    for (UINT i = 0; i < 16; ++i) {
+        if (!(gR->swappedMask & (1u << i))) continue;
+        oPSSetShaderResourcesNoHook(i, gR->swappedOriginal[i]);
+        gR->swappedOriginal[i]->Release(); gR->swappedOriginal[i] = nullptr;
+    }
+    gR->swappedMask = 0;
 }
 // Scene-pass probe only: whether the bound depth-stencil state tests depth.
 // Every draw keeps the viewport chosen by submitViewports (Pass 203 removed the
@@ -692,24 +839,28 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     beforeDraw();
     probeBeforeDraw();
     oDraw(c, a, b);
+    afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
     if (!onRender(c)) { oDrawIndexed(c, a, b, v); return; }
     beforeDraw();
     probeBeforeDraw();
     oDrawIndexed(c, a, b, v);
+    afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
     if (!onRender(c)) { oDrawInstanced(c, a, b, d, e); return; }
     beforeDraw();
     probeBeforeDraw();
     oDrawInstanced(c, a, b, d, e);
+    afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
     if (!onRender(c)) { oDrawIndexedInstanced(c, a, b, d, v, e); return; }
     beforeDraw();
     probeBeforeDraw();
     oDrawIndexedInstanced(c, a, b, d, v, e);
+    afterDraw();
 }
 
 // ---------------------------------------------------------------- swapchain
@@ -777,11 +928,12 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     const Mode before = gR->controller.mode();
     gR->decision = gR->controller.onPresent(report);
     gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = gR->sceneStarted = false;
+    gR->publishedScene = nullptr;
     gR->depthSrv.Reset();
     if (gR->decision.wantBackend && gBackend && gR->width && gR->height) {
         ++gR->st.prepares;
         HRESULT hr;
-        { Inside inside; hr = gBackend->prepare(gR->ctx.Get(), gR->width, gR->height); }
+        { Inside inside; hr = gBackend->prepare(gR->ctx.Get(), gR->width, gR->height, outputWidth(), outputHeight()); }
         // Compile the prepare shader and size private targets here, at the
         // Present boundary, instead of in the middle of the first armed frame.
         if (SUCCEEDED(hr)) { Inside inside; hr = ensureProgram(); if (SUCCEEDED(hr)) hr = ensureSized(); }
@@ -871,6 +1023,7 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     return hr;
 }
 
+void noteDisplay(IDXGISwapChain* chain) noexcept;
 HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* chain, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT flags) {
     if (!tInside && !gDead.load() && owner() && chain == gR->lastChain && gR->lastChainOurs) {
         gR->decision = {};
@@ -879,7 +1032,9 @@ HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* chain, UINT n, UINT w,
         logLine("resize");
     }
     Inside inside;
-    return oResizeBuffers(chain, n, w, h, f, flags);
+    const HRESULT hr = oResizeBuffers(chain, n, w, h, f, flags);
+    if (SUCCEEDED(hr)) noteDisplay(chain);
+    return hr;
 }
 
 bool hookChainOnce(IDXGISwapChain* chain) noexcept {
@@ -897,8 +1052,14 @@ bool hookChainOnce(IDXGISwapChain* chain) noexcept {
     return true;
 }
 
+void noteDisplay(IDXGISwapChain* chain) noexcept {
+    DXGI_SWAP_CHAIN_DESC d{};
+    if (!chain || FAILED(chain->GetDesc(&d)) || !d.BufferDesc.Width || !d.BufferDesc.Height) return;
+    gDisplayW = d.BufferDesc.Width; gDisplayH = d.BufferDesc.Height;
+}
 HRESULT STDMETHODCALLTYPE hkCreateSwapChain(IDXGIFactory* f, IUnknown* dev, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** out) {
     const HRESULT hr = oCreateSwapChain(f, dev, desc, out);
+    if (SUCCEEDED(hr) && out && *out) noteDisplay(*out);
     if (SUCCEEDED(hr) && out && *out && !gDead.load()) hookChainOnce(*out);
     return hr;
 }
@@ -909,6 +1070,7 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
     bool expected = false;
     if (!device || !backend || !gInstalled.compare_exchange_strong(expected, true)) return E_INVALIDARG;
     gCfg = cfg; gBackend = backend;
+    if (chain) noteDisplay(chain);
     const char* ids[roleCount]{cfg.shaders.motion, cfg.shaders.anchor, cfg.shaders.compose};
     for (int r = 0; r < roleCount; ++r) if (!hexToBytes(ids[r], gRoleHash[r])) { gDead = true; return E_INVALIDARG; }
     if (BCryptOpenAlgorithmProvider(&gSha, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) { gDead = true; return E_FAIL; }
@@ -938,6 +1100,7 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {cv[33], reinterpret_cast<void*>(&hkOMSetRenderTargets), reinterpret_cast<void**>(&oOMSetRenderTargets)},
         {cv[34], reinterpret_cast<void*>(&hkOMSetRenderTargetsAndUAVs), reinterpret_cast<void**>(&oOMSetRenderTargetsAndUAVs)},
         {cv[44], reinterpret_cast<void*>(&hkRSSetViewports), reinterpret_cast<void**>(&oRSSetViewports)},
+        {cv[45], reinterpret_cast<void*>(&hkRSSetScissorRects), reinterpret_cast<void**>(&oRSSetScissorRects)},
         {cv[110], reinterpret_cast<void*>(&hkClearState), reinterpret_cast<void**>(&oClearState)},
         {dv[5], reinterpret_cast<void*>(&hkCreateTexture2D), reinterpret_cast<void**>(&oCreateTexture2D)},
         {cv[46], reinterpret_cast<void*>(&hkCopySubresourceRegion), reinterpret_cast<void**>(&oCopySubresourceRegion)},

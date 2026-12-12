@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 210 (2026-12-12) — DLSS Qualité expérimental : textures de scène aux 2/3, viewports et ciseaux réduits, NGX Qualité vers 4K (-Mode Qualite).
+
 Pass 209 (2026-12-12) — relevé en lecture seule des textures 4K écrites par la scène (préparation DLSS Qualité).
 
 Pass 208 (2026-12-12) — Reflex + Boost (-Reflex) ; sous-rectangle 4K abandonné pour DLSS Qualité (passes en coordonnées normalisées).

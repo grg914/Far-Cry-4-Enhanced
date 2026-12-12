@@ -6,7 +6,7 @@ namespace fc4direct {
 namespace {
 class NullBackend final : public Backend {
 public:
-    HRESULT prepare(ID3D11DeviceContext*, UINT, UINT) noexcept override { return E_NOTIMPL; }
+    HRESULT prepare(ID3D11DeviceContext*, UINT, UINT, UINT, UINT) noexcept override { return E_NOTIMPL; }
     HRESULT evaluate(ID3D11DeviceContext*, const BackendInputs&) noexcept override { return E_NOTIMPL; }
     void release(ID3D11DeviceContext*) noexcept override {}
 };
