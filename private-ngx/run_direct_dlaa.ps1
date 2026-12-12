@@ -145,7 +145,7 @@ try {
     $exitCode = $process.ExitCode
     # Ubisoft Connect: the first FarCry4.exe exits at once and the store
     # relaunches the game. Wait for it to appear (up to 3 min), then until no
-    # instance has run for 15 s in a row.
+    # instance has run for 60 s in a row.
     Write-Host 'Attente du demarrage du jeu par Ubisoft Connect (3 min max)...'
     $deadline = (Get-Date).AddMinutes(3)
     while (-not (Game-Running) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
@@ -163,8 +163,10 @@ try {
             } catch { Write-Warning "Reglages CPU refuses : $($_.Exception.Message)" }
         }
     }
+    # 60 s, not 15: the in-game Enhanced menu can restart the game (new DLSS
+    # mode), and Ubisoft Connect takes a while to start it again.
     $idle = 0
-    while ($idle -lt 15) { if (Game-Running) { $idle = 0 } else { $idle++ }; Start-Sleep -Seconds 1 }
+    while ($idle -lt 60) { if (Game-Running) { $idle = 0 } else { $idle++ }; Start-Sleep -Seconds 1 }
 } finally {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
     while (Game-Running) { Start-Sleep -Seconds 1 }

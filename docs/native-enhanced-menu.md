@@ -1,3 +1,19 @@
+## Pass 247: Enhanced tile and restart prompt
+
+- Tile next to "Crédits" (main menu PROFIL page id 0, pause pages 0xb and 0x1d): one item of
+  type 0 appended in place to the game's in-memory menu definitions (registry 0x2e44cb0; only
+  when the section has spare capacity). Label: game text 0x541b2 (the "advanced settings"
+  button text, since a tile name must be a game text), icon of the Video tile. Its event
+  `OnRequestGameplayOptions` has no game handler: the page's update slot (0x28) registers one
+  on the UI thread (0x761ef0), removed by the page's unregister slot (0x20, 0x759fd0). It runs
+  the user options handler 0xf9a770 with a flag so slot 0xB0 builds only the Enhanced rows
+  (page mode 3, applied by slot 0xF8). Logs: `menu_tile_added`, `menu_tile_registered`,
+  `menu_tile_opened`, `menu_tile_rows`.
+- Changing the DLSS mode asks "Relancer Far Cry 4 maintenant ?". Oui: a hidden PowerShell waits
+  for the game to end and starts FarCry4.exe again; the game ends at once. `run_direct_dlaa.ps1`
+  now waits 60 s without the game before rolling back, so the restart keeps the mod. Logs:
+  `menu_restart now|declined|failed`.
+
 ## Pass 245: faster page discovery, settings folder fallback
 
 c526289 trial: each options page sat in a fresh 64-192 KB private region, so rescanning the
