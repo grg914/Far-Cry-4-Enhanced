@@ -4,7 +4,8 @@
 # - Les dossiers retires vont dans la Corbeille (recuperables).
 # - Seuls les dossiers crees par le projet sont touches; Battle.net, Epic,
 #   NVIDIA, Packages, Temp, Ubisoft, etc. ne sont jamais lus ni modifies.
-# - Le dossier du jeu et le depot ne sont pas touches.
+# - Le dossier du jeu et le depot ne sont pas touches. Sur le Bureau, seul
+#   l'ancien FC4NgxProbe (build de la sonde NGX) est regroupe.
 [CmdletBinding()]
 param(
     [switch]$Apercu,          # affiche le plan et s'arrete
@@ -50,6 +51,13 @@ $notes = New-Object System.Collections.ArrayList
 
 # ------------------------------------------------------------ 1. NVIDIA DLSS SDK
 $probe = Top-Dir 'FC4NgxProbe'
+# Old probe build made on the Desktop (build\Release holds a staged copy of nvngx_dlss.dll).
+$desktopProbe = $null
+$desktop = [Environment]::GetFolderPath('Desktop')
+if ($desktop -and (Test-Path -LiteralPath (Join-Path $desktop 'FC4NgxProbe') -PathType Container)) {
+    $item = Get-Item -LiteralPath (Join-Path $desktop 'FC4NgxProbe') -Force
+    if (Is-Ordinary $item) { $desktopProbe = $item }
+}
 $legacyBuilds = Top-Dir 'FC4NgxProxy'
 $sdkCandidates = New-Object System.Collections.ArrayList
 if ($env:FC4_NGX_SDK_ROOT) { [void]$sdkCandidates.Add($env:FC4_NGX_SDK_ROOT) }
@@ -58,13 +66,15 @@ $pointer = Join-Path $work 'ngx-sdk-root.txt'
 if (Test-Path -LiteralPath $pointer -PathType Leaf) { [void]$sdkCandidates.Add((Get-Content -LiteralPath $pointer -Raw).Trim()) }
 [void]$sdkCandidates.Add((Read-FC4CacheSdkRoot (Get-FC4ProbeCache)))
 [void]$sdkCandidates.Add((Read-FC4CacheSdkRoot (Get-FC4LegacyProbeCache)))
+if ($desktopProbe) { [void]$sdkCandidates.Add((Read-FC4CacheSdkRoot (Join-Path $desktopProbe.FullName 'build\CMakeCache.txt'))) }
 if ($legacyBuilds) {
     Get-ChildItem -LiteralPath $legacyBuilds.FullName -Directory -Filter 'build-*' | Sort-Object LastWriteTime -Descending |
         ForEach-Object { [void]$sdkCandidates.Add((Read-FC4CacheSdkRoot (Join-Path $_.FullName 'CMakeCache.txt'))) }
 }
-if ($probe) {
+foreach ($p in @($probe, $desktopProbe)) {
+    if (-not $p) { continue }
     # Repli : le SDK range a la main sous FC4NgxProbe\SDK (ou un sous-dossier).
-    $guess = Join-Path $probe.FullName 'SDK'
+    $guess = Join-Path $p.FullName 'SDK'
     [void]$sdkCandidates.Add($guess)
     if (Test-Path -LiteralPath $guess -PathType Container) { Get-ChildItem -LiteralPath $guess -Directory | ForEach-Object { [void]$sdkCandidates.Add($_.FullName) } }
 }
@@ -74,6 +84,7 @@ $sdkFinal = $sdk
 $prototypeRe = '^FC4-?(Prototype|Offline|Test)-[0-9a-f]'
 $doomed = @(@('FC4NgxProbe', 'FC4NgxProxy', 'FC4CrashCapture', 'FC4DebugSymbols', 'FC4NgxReports', 'FC4Corpus') | ForEach-Object { Join-Path $local $_ }) +
     @(Get-ChildItem -LiteralPath $local -Directory -Force | Where-Object { $_.Name -match $prototypeRe } | ForEach-Object { $_.FullName })
+if ($desktopProbe) { $doomed += $desktopProbe.FullName }
 if ($sdk -and ($doomed | Where-Object { Under $sdk $_ })) {
     $sdkFinal = Join-Path $work 'ngx-sdk'
     if (Test-Path -LiteralPath $sdkFinal) { throw "$sdkFinal existe deja mais ne contient pas le SDK : le verifier a la main." }
@@ -84,6 +95,22 @@ if ($sdk -and ($doomed | Where-Object { Under $sdk $_ })) {
     [void]$notes.Add('SDK NVIDIA DLSS introuvable : FC4NgxProbe et FC4NgxProxy sont gardes par securite.')
 }
 if ($sdk) { [void]$keep.Add($sdk) }
+
+# Any nvngx*.dll in the old probe folders that is NOT byte-identical to the SDK's
+# copy is kept in ngx-dll-extra\ instead of going to the Recycle Bin.
+if ($sdk) {
+    $sdkDlls = @{}
+    Get-ChildItem -LiteralPath $sdk -Recurse -File -Filter 'nvngx*.dll' | ForEach-Object { $sdkDlls[(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash] = $true }
+    $n = 0
+    foreach ($p in @($probe, $desktopProbe)) {
+        if (-not $p) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $p.FullName -Recurse -File -Filter 'nvngx*.dll' | Where-Object { -not (Under $_.FullName $sdk) })) {
+            if ($sdkDlls.ContainsKey((Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash)) { continue }
+            $n++
+            [void]$moves.Add(@{ From = $f.FullName; To = (Join-Path (Join-Path $work 'ngx-dll-extra') ('{0}-{1}' -f $n, $f.Name)); What = 'DLL NVIDIA differente de celle du SDK (gardee)' })
+        }
+    }
+}
 
 # ------------------------------------------------------------ 2. builds and dependencies
 if ($legacyBuilds) {
@@ -133,6 +160,11 @@ foreach ($name in $known.Keys) {
     if ($sdkMissing -and $name -in @('FC4NgxProbe', 'FC4NgxProxy')) { continue }
     [void]$removals.Add(@{ Path = $dir.FullName; What = $known[$name] })
 }
+if ($desktopProbe -and -not $sdkMissing) {
+    [void]$removals.Add(@{ Path = $desktopProbe.FullName; What = 'ancienne sonde NGX sur le Bureau (sa nvngx_dlss.dll est une copie de celle du SDK)' })
+} elseif ($desktopProbe) {
+    [void]$notes.Add("Garde par securite (SDK introuvable) : $($desktopProbe.FullName)")
+}
 Get-ChildItem -LiteralPath $local -Directory -Force | Where-Object { $_.Name -match $prototypeRe -and (Is-Ordinary $_) } |
     Sort-Object Name | ForEach-Object { [void]$removals.Add(@{ Path = $_.FullName; What = 'ancien dossier d''essai du prototype' }) }
 if ($AvecCacheWinDbg) {
@@ -154,7 +186,8 @@ foreach ($r in $removals) {
     foreach ($k in $keep) {
         if ((Under $k $r.Path) -and -not ($moves | Where-Object { $_.From -eq $k })) { throw "Securite : $k serait retire avec $($r.Path)." }
     }
-    if (-not (Under $r.Path $local) -or (Under $r.Path $work) -or (Under $work $r.Path)) { throw "Securite : chemin inattendu $($r.Path)." }
+    $allowed = (Under $r.Path $local) -or ($desktopProbe -and $r.Path -eq $desktopProbe.FullName)
+    if (-not $allowed -or (Under $r.Path $work) -or (Under $work $r.Path)) { throw "Securite : chemin inattendu $($r.Path)." }
 }
 
 # ------------------------------------------------------------ plan
