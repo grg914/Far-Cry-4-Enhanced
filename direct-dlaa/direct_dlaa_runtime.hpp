@@ -67,6 +67,7 @@ struct RuntimeConfig {
     UINT logInterval{60};
     bool mipBias{true};                       // DLSS upscaling: negative LOD bias log2(scale) on anisotropic samplers (Pass 236)
     bool fpsOverlay{true};                    // small FPS / frame-time counter, top left
+    int counter{3};                           // counter content: 1 FPS only, 2 latency only, 3 FPS + latency (menu)
     int reflex{0};                            // NVIDIA Reflex: 0 off, 1 low latency, 2 low latency + boost
     bool jitterScene{true};                   // Pass 205 default: jitter all full-extent passes until the anchor (false: only while main depth is bound)
     bool jitter{true};                        // false: DLAA evaluated with no viewport jitter (A/B trial)
@@ -93,6 +94,10 @@ struct RuntimeStats {
 // The backend must outlive the process (it is never deleted).
 HRESULT install(ID3D11Device* anyDevice, IDXGISwapChain* initialChain, Backend*, const RuntimeConfig&) noexcept;
 bool installed() noexcept;
+// Far Cry Enhanced menu, any thread; applied at the next Present.
+void setReflexLevel(int level) noexcept;     // 0 off, 1 on, 2 on + boost
+void setCounterMode(int mode) noexcept;      // 0 off, 1 FPS, 2 latency, 3 FPS + latency
+void requestFeatureRecreate() noexcept;      // re-create the NGX feature (new preset in FC4_DIRECT_DLAA_PRESET)
 // Snapshot for tests and logs. Render thread only (or after rendering stopped).
 RuntimeStats stats() noexcept;
 

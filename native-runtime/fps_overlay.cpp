@@ -88,7 +88,10 @@ HRESULT FpsOverlay::draw(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* 
     Restore restore(ctx.Get(),scratch_.Get());ctx->ClearState();
     if(labelDirty_){
         char label[32]{};
-        if(!frameTime_){
+        if(latencyOnly_){
+            if(latencyTenths_>0)std::snprintf(label,sizeof(label),"L%4.1f MS",(std::min)(latencyTenths_/10.,99.9));
+            else std::snprintf(label,sizeof(label),"L---- MS");
+        }else if(!frameTime_){
             if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS",(std::min)(meter_.fps(),9999.));
             else std::snprintf(label,sizeof(label),"---- FPS");
         }else if(meter_.fps()>0&&latencyTenths_>0)std::snprintf(label,sizeof(label),"%4.0f FPS L%4.1f MS",

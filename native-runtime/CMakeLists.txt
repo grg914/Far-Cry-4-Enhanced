@@ -69,7 +69,7 @@ if(WIN32 AND MSVC)
   target_link_libraries(FC4Enhanced PRIVATE minhook d3d11 bcrypt d3dcompiler dxgi)
   # Direct DLAA route (independent of FC4Enhanced): runtime, WARP test with a
   # mock backend, and an SDK-free proxy build that can never arm.
-  add_library(FC4DirectRuntime STATIC ../direct-dlaa/direct_dlaa_runtime.cpp fps_overlay.cpp)
+  add_library(FC4DirectRuntime STATIC ../direct-dlaa/direct_dlaa_runtime.cpp ../direct-dlaa/enhanced_menu.cpp fps_overlay.cpp)
   target_include_directories(FC4DirectRuntime PUBLIC ../direct-dlaa)
   # PUBLIC: consumers outside this directory (private-ngx) need C++17 too.
   target_compile_features(FC4DirectRuntime PUBLIC cxx_std_17)
@@ -77,6 +77,9 @@ if(WIN32 AND MSVC)
   add_executable(warp_direct_dlaa_test ../direct-dlaa/warp_direct_dlaa_test.cpp)
   target_link_libraries(warp_direct_dlaa_test PRIVATE FC4DirectRuntime user32)
   add_test(NAME native_warp_direct_dlaa COMMAND warp_direct_dlaa_test)
+  add_executable(enhanced_menu_test ../direct-dlaa/enhanced_menu_test.cpp)
+  target_link_libraries(enhanced_menu_test PRIVATE FC4DirectRuntime)
+  add_test(NAME native_enhanced_menu COMMAND enhanced_menu_test)
   add_library(FC4DirectDlaaProxyNull SHARED ../direct-dlaa/direct_proxy.cpp ../direct-dlaa/direct_proxy.def ../direct-dlaa/direct_null_backend.cpp)
   target_link_libraries(FC4DirectDlaaProxyNull PRIVATE FC4DirectRuntime)
   set_target_properties(FC4DirectDlaaProxyNull PROPERTIES OUTPUT_NAME d3d11 RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/direct-proxy-null" ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/direct-proxy-null")

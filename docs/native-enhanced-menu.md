@@ -1,3 +1,25 @@
+# Pass 241 (2026-12-12): first live rows in Options > Graphics
+
+The native entry point is found. Decoding FC64.dll from the owner's memory dump
+(guarded build) showed the options page class (vtable RVA 0x28b4ea0, also
+used by the pause menu: both callback registrars 0xfe6780 and 0xfe6cf0 bind
+the same functions). OnRequestGraphicsOptions calls vtable slot 0xC0
+(RVA 0x1553550), which builds the rows with the game's row builders
+(0x13df890 = selector row: name, description, index, current value, values)
+into a global list that the callback then publishes as "DataOptions". The
+page's save action is "SetOptions" (native SetSaveAction at 0xfc58db); its
+callback (0xfb9e10) gets "index;value,index;value,...".
+
+direct-dlaa/enhanced_menu.cpp hooks these four functions (bytes compared with
+the dump first, image size checked, nothing hooked otherwise) and appends four
+selector rows after the game's graphics rows, indexes 0x7E01-0x7E04: DLSS
+mode, DLSS preset, NVIDIA Reflex, counter. Their entries are removed from the
+SetOptions payload before the game sees it, then applied: Reflex level,
+counter mode (off / FPS / latency / FPS + latency) and preset (NGX feature
+re-created at the next Present) are live; the DLSS mode is saved for the next
+launch (textures are shrunk at creation). Choices are saved in
+fc4-enhanced-menu.ini next to d3d11.dll and replace the launcher's options.
+
 # Required final UI: native Options > Enhanced
 The user explicitly requires the original game settings screen (both main menu and pause menu), not an F8 overlay, external launcher, config-only controls or a mockup. Original FEU front-end assets and AVM1 callback structure have been recovered in prior sessions; see the evidence sections below. The actual native host receiver and registration ABI remain unverified. Do not repeat the original FEU handoffs or the complete on-disk anchor scan. Do not guess a GFx address, ActionScript class, menu identifier or callable engine setter. Public Dunia modding documentation identifies unpacked gfx assets and unpacking FAT archives, but not a verified FC4 Options injection path. FC4Hook F8 remains separate and is not acceptance of this requirement.
 ## Backend status
