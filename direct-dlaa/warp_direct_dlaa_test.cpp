@@ -146,7 +146,7 @@ static int testMotionValidityHistogram(ID3D11Device* d,ID3D11DeviceContext* c) {
     constexpr UINT mw=19,mh=17; constexpr size_t pixels=size_t(mw)*mh;
     uint32_t data[pixels]{}; for(size_t i=0;i<pixels;++i)data[i]=uint32_t(i%5);
     D3D11_TEXTURE2D_DESC td{}; td.Width=mw; td.Height=mh; td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
-    td.Format=DXGI_FORMAT_R32_UINT; td.Usage=D3D11_USAGE_IMMUTABLE; td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    td.Format=DXGI_FORMAT_R32_UINT; td.Usage=D3D11_USAGE_DEFAULT; td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     D3D11_SUBRESOURCE_DATA init{data,mw*4,0};
     ComPtr<ID3D11Texture2D> maskTex,dummySrvTex,dummyUavTex;
     ComPtr<ID3D11ShaderResourceView> maskSrv,dummySrv;

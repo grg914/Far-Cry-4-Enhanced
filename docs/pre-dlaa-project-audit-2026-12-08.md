@@ -953,3 +953,7 @@ E17-MV / MV-C1 — CI1000 on 4f8c8a3 verified 5/5 jobs; native Windows CTest 61/
 
 ## E17-MV / MV-C2
 E17-MV / MV-C2 — Preemptive fixture hardening after CI1001 review: the WARP state-restoration fixture now uses separate dummy SRV and UAV resources, avoiding D3D11's automatic nulling of overlapping read/write bindings. Correct the histogram log terminator to emit real CRLF. The GPU histogram and runtime sampling contract are unchanged; CI1001 is still validating the original E17-MV implementation, CI1002 will validate this fixture correction.
+
+
+## E17-MV / MV-C3
+E17-MV / MV-C3 — Match the histogram WARP input texture to the production contract: R32_UINT, single mip/sample, D3D11_USAGE_DEFAULT with initial data. The histogram deliberately rejects immutable/dynamic/CPU-access textures; the prior fixture used IMMUTABLE and would be refused. CI1002 is queued against C2; C3 queues the corrected fixture for CI1003.

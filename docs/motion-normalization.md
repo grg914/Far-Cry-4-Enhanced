@@ -89,3 +89,6 @@ When `-MotionValidity` is enabled with `-MotionHybrid`, the proxy now writes the
 
 
 E17-MV-C2: the WARP state-restoration test binds independent sentinel SRV and UAV resources, because D3D11 automatically unbinds overlapping views. The histogram's actual runtime path is unchanged.
+
+
+E17-MV-C3: the histogram WARP input now uses D3D11_USAGE_DEFAULT, matching the private runtime provenance texture; immutable and dynamic inputs remain intentionally refused by the production histogram.
