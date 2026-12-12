@@ -322,8 +322,17 @@ static int testDepthStandInPolicy(ID3D11Device* device) {
     REQUIRE(SUCCEEDED(device->CreateDepthStencilState(&d, state.GetAddressOf())));
     CHECK(!depthStencilStateMayWrite(state.Get()));
 
-    // Any potentially mutating face/op is conservatively treated as a writer.
+    // A depth-fail stencil op is unreachable while depth testing is disabled.
     d.BackFace.StencilDepthFailOp = D3D11_STENCIL_OP_INCR;
+    CHECK(!depthStencilDescriptorMayWrite(d));
+    d.DepthEnable = TRUE; d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    d.DepthFunc = D3D11_COMPARISON_NEVER;
+    CHECK(depthStencilDescriptorMayWrite(d));
+
+    // A stencil pass op can write even when depth testing is disabled.
+    d.DepthEnable = FALSE;
+    d.BackFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP;
+    d.BackFace.StencilPassOp = D3D11_STENCIL_OP_REPLACE;
     state.Reset();
     REQUIRE(SUCCEEDED(device->CreateDepthStencilState(&d, state.GetAddressOf())));
     CHECK(depthStencilStateMayWrite(state.Get()));

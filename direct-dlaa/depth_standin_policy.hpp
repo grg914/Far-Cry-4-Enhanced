@@ -8,9 +8,10 @@ namespace fc4direct {
 inline bool depthStencilDescriptorMayWrite(const D3D11_DEPTH_STENCIL_DESC& d) noexcept {
     if (d.DepthEnable && d.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL) return true;
     if (!d.StencilEnable || !d.StencilWriteMask) return false;
-    const auto writes = [](const D3D11_DEPTH_STENCILOP_DESC& o) noexcept {
+    const auto writes = [&d](const D3D11_DEPTH_STENCILOP_DESC& o) noexcept {
+        // With depth testing disabled, StencilDepthFailOp is unreachable.
         return o.StencilFailOp != D3D11_STENCIL_OP_KEEP ||
-               o.StencilDepthFailOp != D3D11_STENCIL_OP_KEEP ||
+               (d.DepthEnable && o.StencilDepthFailOp != D3D11_STENCIL_OP_KEEP) ||
                o.StencilPassOp != D3D11_STENCIL_OP_KEEP;
     };
     return writes(d.FrontFace) || writes(d.BackFace);
