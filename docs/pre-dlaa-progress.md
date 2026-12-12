@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 231 (2026-12-12) — stencil recopié bit par bit dans la profondeur de remplacement et les jumeaux de profondeur (il était effacé).
+
 Pass 230 (2026-12-12) — bissection par texture (-KeepFull) et bissection de shaders sans les passes d'éclairage (-Diag).
 
 Pass 229 (2026-12-12) — Pass 228 retiré : aucun effet sur les ombres fantômes, +3 ms.
