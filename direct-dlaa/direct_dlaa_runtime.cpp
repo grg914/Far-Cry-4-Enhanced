@@ -142,7 +142,7 @@ struct Render {
     bool sceneStarted{}; // main depth was bound this frame (jitter scope "scene")
     // DLSS Quality: the bound target is a texture created at render scale.
     bool targetScaled{}, vpScaledSubmitted{};
-    bool currentNeedsFull{}; unsigned loadTwinLines{}; // DLSS: the bound pixel shader loads texels at full-size coordinates (Pass 222)
+    bool currentNeedsFull{}; unsigned loadTwinLines{}, scissorLines{}; // DLSS: the bound pixel shader loads texels at full-size coordinates (Pass 222)
     bool targetFull{}; // the bound target is a full-size (display or half) texture kept at its size
     UINT targetW{}, targetH{};             // real size of the bound target
     D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
@@ -344,7 +344,7 @@ PsReads scanDxbc(const unsigned char* code, size_t size, const unsigned char (&d
             if (!l) return r;
             if ((op >= 0x45 && op <= 0x4a) || op == 0x6d || (op >= 0x7e && op <= 0x80)) ++r.samples; // sample*, gather4*
             if (op == 0x2d || op == 0x2e) ++r.loads; // ld, ld_ms
-            if (op == 0x63 && i + 3 < n && t[i + 3] == 1) r.position = true; // dcl_input_ps_siv ... position
+            if (op == 0x64 && i + 3 < n && t[i + 3] == 1) r.position = true; // dcl_input_ps_siv ... position (0x64; 0x63 is _sgv)
             i += l;
         }
         r.parsed = true;
@@ -471,10 +471,14 @@ bool jitterWanted() noexcept {
            (gR->mainBound || (gCfg.jitterScene && gR->sceneStarted));
 }
 
-// A viewport written for the game's own size of a render-scale target: it
-// does not fit in the smaller texture. Scaled by 2/3, edges included.
+// A viewport for a render-scale target: the game only knows its own size
+// (GetDesc shows it), so every viewport it sets is in full-size pixels and is
+// scaled by the render scale, edges included. Pass 226: before, only those
+// overflowing the smaller texture were scaled; a smaller one (light bounds,
+// partial passes) stayed at full-size coordinates, 1.5x off.
 bool needsScale(const D3D11_VIEWPORT& v) noexcept {
-    return gR->targetScaled && (v.TopLeftX + v.Width > float(gR->targetW) + 0.5f || v.TopLeftY + v.Height > float(gR->targetH) + 0.5f);
+    (void)v;
+    return gR->targetScaled;
 }
 // Apply the game's last viewports, scaled to a render-scale target and
 // shifted when required. Returns whether a shifted viewport was submitted.
@@ -522,12 +526,21 @@ void submitScissors() noexcept {
     if (!gR->targetScaled) { oRSSetScissorRects(gR->ctx.Get(), n, gR->scissors); return; }
     D3D11_RECT tmp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
     for (UINT i = 0; i < n; ++i) {
-        tmp[i] = gR->scissors[i];
-        if (tmp[i].right > LONG(gR->targetW) || tmp[i].bottom > LONG(gR->targetH)) {
-            tmp[i].left = LONG(scaledSize(UINT(tmp[i].left > 0 ? tmp[i].left : 0)));
-            tmp[i].top = LONG(scaledSize(UINT(tmp[i].top > 0 ? tmp[i].top : 0)));
-            tmp[i].right = LONG(scaledSize(UINT(tmp[i].right > 0 ? tmp[i].right : 0)));
-            tmp[i].bottom = LONG(scaledSize(UINT(tmp[i].bottom > 0 ? tmp[i].bottom : 0)));
+        // Pass 226: every scissor is in the game's full-size pixels, the
+        // light-bounding ones inside 2560x1440 too (they stayed unscaled: the
+        // shadowed lights were clipped to rectangles 1.5x off, the ghost
+        // shadows of DLSS Quality, absent in DLAA). Rounded outwards.
+        const RECT g = gR->scissors[i];
+        const double k = double(gCfg.scale);
+        tmp[i].left = LONG(std::floor(double(g.left > 0 ? g.left : 0) * k));
+        tmp[i].top = LONG(std::floor(double(g.top > 0 ? g.top : 0) * k));
+        tmp[i].right = LONG(std::ceil(double(g.right > 0 ? g.right : 0) * k));
+        tmp[i].bottom = LONG(std::ceil(double(g.bottom > 0 ? g.bottom : 0) * k));
+        if (gR->scissorLines < 8 && (g.right <= LONG(gR->targetW) && g.bottom <= LONG(gR->targetH)) && (g.right > g.left && g.bottom > g.top)) {
+            ++gR->scissorLines;
+            char line[128]; std::snprintf(line, sizeof(line), "quality_scissor game=%ld,%ld,%ld,%ld scaled=%ld,%ld,%ld,%ld\r\n",
+                long(g.left), long(g.top), long(g.right), long(g.bottom), long(tmp[i].left), long(tmp[i].top), long(tmp[i].right), long(tmp[i].bottom));
+            logRaw(line);
         }
     }
     oRSSetScissorRects(gR->ctx.Get(), n, tmp);

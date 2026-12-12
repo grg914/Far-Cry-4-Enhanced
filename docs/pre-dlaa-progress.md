@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 226 (2026-12-12) — scissors/viewports des cibles réduites toujours mis à l'échelle (lumières ombrées découpées 1,5x à côté : ombres fantômes).
+
 Pass 225 (2026-12-12) — cheveux corrigés par Pass 224 ; ombres : paires entières et constantes VS corrigées aussi.
 
 Pass 224 (2026-12-12) — constant buffers de la scène corrigés à la taille de rendu pour les dessins dans des cibles réduites ; routage Pass 222 retiré (image pire).
