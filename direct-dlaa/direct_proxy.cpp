@@ -9,6 +9,9 @@
 #endif
 #include <wrl/client.h>
 #include <atomic>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
 #include <cwchar>
 
 namespace {
@@ -41,25 +44,96 @@ bool flag(const wchar_t* name) noexcept { wchar_t v[2]{}; return GetEnvironmentV
 float sign(const wchar_t* name) noexcept { wchar_t v[4]{}; return GetEnvironmentVariableW(name, v, 4) == 2 && v[0] == L'-' && v[1] == L'1' ? -1.f : 1.f; }
 
 std::atomic<bool> attempted{false};
+std::atomic<int> notes{0};
+
+// One-shot activation notes: every reason the route does not install is
+// written to the trial log, so an empty log can no longer hide the cause.
+// Called from device creation only (never DllMain), at most 16 lines.
+void proxyNote(const char* fmt, ...) noexcept {
+    if (notes.fetch_add(1) >= 16) return;
+    wchar_t path[260]{};
+    const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", path, 260);
+    if (!n || n >= 260 || path[1] != L':') return;
+    char line[256];
+    va_list args; va_start(args, fmt);
+    const int len = std::vsnprintf(line, sizeof(line) - 2, fmt, args);
+    va_end(args);
+    if (len <= 0) return;
+    const int used = len < int(sizeof(line)) - 2 ? len : int(sizeof(line)) - 3;
+    line[used] = '\r'; line[used + 1] = '\n';
+    HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD w = 0; WriteFile(f, line, DWORD(used + 2), &w, nullptr); CloseHandle(f);
+}
+
+// The launcher also writes its settings next to this DLL, because a game
+// relaunched by its store launcher does not inherit the launcher's
+// environment. Only allow-listed keys; the process environment wins.
+void loadSidecarEnvironment() noexcept {
+    static std::atomic<bool> done{false};
+    if (done.exchange(true)) return;
+    HMODULE self{};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(&loadSidecarEnvironment), &self)) return;
+    wchar_t path[MAX_PATH]{};
+    const DWORD n = GetModuleFileNameW(self, path, MAX_PATH);
+    if (!n || n >= MAX_PATH) return;
+    wchar_t* slash = std::wcsrchr(path, L'\\');
+    if (!slash || size_t(slash + 1 - path) + 22 >= MAX_PATH) return;
+    wcscpy_s(slash + 1, MAX_PATH - size_t(slash + 1 - path), L"fc4-direct-dlaa.env");
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    char text[8192]{};
+    DWORD got = 0;
+    const BOOL read = ReadFile(f, text, sizeof(text) - 1, &got, nullptr);
+    CloseHandle(f);
+    if (!read || !got) return;
+    static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_ENHANCED_NGX_RUNTIME",
+        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y"};
+    char* start = text;
+    if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
+    for (char* line = start; line && *line;) {
+        char* next = std::strpbrk(line, "\r\n");
+        if (next) { *next++ = 0; while (*next == '\r' || *next == '\n') ++next; }
+        if (char* eq = std::strchr(line, '=')) {
+            *eq = 0;
+            wchar_t key[64]{}, value[1024]{};
+            if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, line, -1, key, 64) &&
+                MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, eq + 1, -1, value, 1024)) {
+                for (const wchar_t* k : allowed)
+                    if (!std::wcscmp(key, k) && !GetEnvironmentVariableW(k, nullptr, 0)) SetEnvironmentVariableW(k, value);
+            }
+        }
+        line = next;
+    }
+}
 
 void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, ID3D11Device** d, ID3D11DeviceContext** c, IDXGISwapChain** chain) noexcept {
-    if (FAILED(hr) || attempted.load() || !flag(L"FC4_DIRECT_DLAA")) return;
+    if (attempted.load()) return;
+    loadSidecarEnvironment();
+    if (!flag(L"FC4_DIRECT_DLAA")) return;
+    proxyNote("proxy_create_device hr=0x%08lx driver=%d chain=%d", (unsigned long)hr, int(driver), chain && *chain ? 1 : 0);
+    if (FAILED(hr)) return;
     ComPtr<ID3D11Device> device;
     if (d && *d) device = *d;
     else if (c && *c) (*c)->GetDevice(device.GetAddressOf());
     else if (chain && *chain) (*chain)->GetDevice(IID_PPV_ARGS(device.GetAddressOf()));
-    if (!device || device->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0) return;
+    if (!device || device->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0) { proxyNote("proxy_device_skipped no_device_or_fl<11"); return; }
 #ifndef FC4_DIRECT_TEST_PROXY
-    if (driver != D3D_DRIVER_TYPE_HARDWARE && driver != D3D_DRIVER_TYPE_UNKNOWN) return;
+    if (driver != D3D_DRIVER_TYPE_HARDWARE && driver != D3D_DRIVER_TYPE_UNKNOWN) { proxyNote("proxy_device_skipped driver=%d", int(driver)); return; }
     ComPtr<IDXGIDevice> dx; ComPtr<IDXGIAdapter> adapter; DXGI_ADAPTER_DESC desc{};
-    if (FAILED(device.As(&dx)) || FAILED(dx->GetAdapter(adapter.GetAddressOf())) || FAILED(adapter->GetDesc(&desc)) || desc.VendorId != 0x10de) return;
+    if (FAILED(device.As(&dx)) || FAILED(dx->GetAdapter(adapter.GetAddressOf())) || FAILED(adapter->GetDesc(&desc)) || desc.VendorId != 0x10de) {
+        proxyNote("proxy_device_skipped vendor=0x%04x", unsigned(desc.VendorId)); return;
+    }
 #else
     (void)driver;
 #endif
     bool expected = false;
     if (!attempted.compare_exchange_strong(expected, true)) return;
 #ifndef FC4_DIRECT_TEST_PROXY
-    if (fc4native::checkGameBuild() != fc4native::BuildCheck::verified) { OutputDebugStringA("fc4_direct_dlaa_build_rejected"); return; }
+    const auto build = fc4native::checkGameBuild();
+    proxyNote("proxy_%s", fc4native::buildCheckLabel(build));
+    if (build != fc4native::BuildCheck::verified) { OutputDebugStringA("fc4_direct_dlaa_build_rejected"); return; }
 #endif
     fc4direct::RuntimeConfig cfg{};
     cfg.jitterSignX = sign(L"FC4_DIRECT_DLAA_JITTER_SIGN_X");
@@ -67,8 +141,9 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, ID3D11Device** d, ID3D11Devi
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", cfg.logPath, 260);
     if (!n || n >= 260 || cfg.logPath[1] != L':') cfg.logPath[0] = 0;
     auto* backend = fc4direct::createBackend();
-    if (!backend) return;
+    if (!backend) { proxyNote("proxy_backend_alloc_failed"); return; }
     const HRESULT installed = fc4direct::install(device.Get(), chain ? *chain : nullptr, backend, cfg);
+    proxyNote("proxy_install hr=0x%08lx", (unsigned long)installed);
     OutputDebugStringA(SUCCEEDED(installed) ? "fc4_direct_dlaa_installed" : "fc4_direct_dlaa_install_failed");
 }
 } // namespace

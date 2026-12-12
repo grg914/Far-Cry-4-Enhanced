@@ -26,8 +26,12 @@ $exe = Join-Path $GameBin 'FarCry4.exe'
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "FarCry4.exe introuvable dans $GameBin" }
 $target = Join-Path $GameBin 'd3d11.dll'
 $marker = Join-Path $GameBin 'd3d11.dll.fc4-direct-dlaa.sha256'
+# Ubisoft Connect relaunches FarCry4.exe without this script's environment:
+# the proxy reads its settings from this file next to the DLL instead.
+$sidecar = Join-Path $GameBin 'fc4-direct-dlaa.env'
 
 function Remove-Proxy {
+    if (Test-Path -LiteralPath $sidecar) { Remove-Item -LiteralPath $sidecar -Force }
     # Remove only the file this script installed (hash recorded in the marker).
     if (-not (Test-Path -LiteralPath $target)) { if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }; Write-Host 'Rollback: aucun d3d11.dll a retirer.'; return $true }
     if (-not (Test-Path -LiteralPath $marker)) { Write-Warning "d3d11.dll present mais non installe par ce script : laisse en place ($target)."; return $false }
@@ -101,6 +105,8 @@ $vars = [ordered]@{
     FC4_DIRECT_DLAA_JITTER_SIGN_Y = $(if ($FlipJitterY) { '-1' } else { $null })
 }
 try {
+    $lines = foreach ($k in $vars.Keys) { if ($null -ne $vars[$k]) { "$k=$($vars[$k])" } }
+    [IO.File]::WriteAllText($sidecar, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false)))
     Copy-Item -LiteralPath $dll -Destination $target
     Set-Content -LiteralPath $marker -Value $dllHash -Encoding ASCII
     if ((Sha256 $target) -ne $dllHash) { throw 'Copie de d3d11.dll alteree.' }
@@ -109,14 +115,18 @@ try {
     $process = Start-Process -FilePath $exe -WorkingDirectory $GameBin -PassThru
     $process.WaitForExit()
     $exitCode = $process.ExitCode
+    # Ubisoft Connect: the first FarCry4.exe exits at once and the store
+    # relaunches the game. Wait for it to appear (up to 3 min), then until no
+    # instance has run for 15 s in a row.
+    Write-Host 'Attente du demarrage du jeu par Ubisoft Connect (3 min max)...'
+    $deadline = (Get-Date).AddMinutes(3)
+    while (-not (Game-Running) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+    if (Game-Running) { Write-Host 'Jeu en cours. Le retour arriere se fera a sa fermeture.' }
+    $idle = 0
+    while ($idle -lt 15) { if (Game-Running) { $idle = 0 } else { $idle++ }; Start-Sleep -Seconds 1 }
 } finally {
     foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k], 'Process') }
-    # The game may have been relaunched by the launcher: wait for every instance.
-    $waited = 0
-    while (Game-Running) {
-        if ($waited % 30 -eq 0) { Write-Host 'Attente de la fermeture de toutes les instances de Far Cry 4...' }
-        Start-Sleep -Seconds 1; $waited++
-    }
+    while (Game-Running) { Start-Sleep -Seconds 1 }
     $removed = Remove-Proxy
 }
 
@@ -130,7 +140,7 @@ if (Test-Path -LiteralPath $log) {
     if ($last -match 'max_consecutive=(\d+)') { Write-Host "Publications DLAA consecutives max : $($Matches[1]) (critere : >= 600)" }
     if ($last -match 'device_removed=0x([0-9a-f]{8})' -and $Matches[1] -ne '00000000') { Write-Warning "Device retire : 0x$($Matches[1])" }
 } else {
-    Write-Warning 'Aucun journal : le proxy ne s''est pas active (variable, build du jeu ou carte non NVIDIA).'
+    Write-Warning 'Aucun journal : le jeu n''a pas charge le proxy (d3d11.dll), ou il n''a pas demarre pendant l''essai.'
 }
 Write-Host "Dossier de l'essai : $session"
 Write-Host 'Renvoyer direct-dlaa.log et vos observations (image, gel, crash, indicateur NGX).'

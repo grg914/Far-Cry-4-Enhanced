@@ -785,3 +785,7 @@ Audit complet du dépôt du 2026-12-12 (rapport : Claude Doc « Far Cry 4 Enhanc
 ## Pass 194 — C++17 pour le proxy DLAA direct privé
 
 Première compilation privée de ddaf848 chez le propriétaire (VS 18 BuildTools) : échec MSVC C7525 (variables inline) dans direct_dlaa_runtime.hpp et game_build_guard.hpp, car private-ngx ne fixe pas de standard global et la cible FC4DirectDlaaProxy n'en demandait pas. Correction : FC4DirectRuntime exige cxx_std_17 en PUBLIC, FC4DirectDlaaProxy en PRIVATE ; test statique audit/test_direct_dlaa_build.py (la CI hébergée ne peut pas compiler la cible privée). Aucun essai en jeu.
+
+## Pass 195 — activation du proxy direct avec Ubisoft Connect
+
+Premier essai privé de b46890e : jeu lancé et quitté (code 0) sans aucun journal. Cause : Ubisoft Connect est obligatoire ; le FarCry4.exe lancé par le script se termine aussitôt et Ubisoft Connect relance le jeu sans l'environnement du script, et le script retirait d3d11.dll dès la fin du premier processus. Correction : le lanceur écrit aussi ses réglages dans fc4-direct-dlaa.env à côté du DLL (clés autorisées seulement, l'environnement du processus reste prioritaire, fichier retiré au retour arrière) ; il attend jusqu'à 3 min que le jeu relancé apparaisse, puis 15 s sans instance avant le retour arrière ; le proxy note dans le journal chaque raison de non-activation (device, pilote, fournisseur, build du jeu, installation). Aucun résultat en jeu.

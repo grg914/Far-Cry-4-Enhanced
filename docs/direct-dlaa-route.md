@@ -54,7 +54,7 @@ Une image armée n'est publiée que si un viewport de la profondeur principale a
 | `direct-dlaa/direct_dlaa_core_test.cpp` | tests portables (CI Linux et Windows) |
 | `direct-dlaa/direct_dlaa_runtime.{hpp,cpp}` | hooks, capture, compute shader, évaluation, recopie |
 | `direct-dlaa/warp_direct_dlaa_test.cpp` | test WARP complet avec backend simulé |
-| `direct-dlaa/direct_proxy.cpp`, `.def` | `d3d11.dll` proxy, activé seulement si `FC4_DIRECT_DLAA=1` et build FC4 vérifié |
+| `direct-dlaa/direct_proxy.cpp`, `.def` | `d3d11.dll` proxy, activé seulement si `FC4_DIRECT_DLAA=1` (environnement, ou fichier `fc4-direct-dlaa.env` à côté du DLL car Ubisoft Connect relance le jeu sans l'environnement) et build FC4 vérifié ; chaque raison de non-activation est journalisée |
 | `direct-dlaa/direct_null_backend.cpp` | backend sans SDK pour la CI : ne s'arme jamais |
 | `private-ngx/direct_ngx_backend.cpp` | backend NGX privé : DLAA, preset M demandé, HDR, AutoExposure, profondeur inversée |
 
@@ -105,7 +105,7 @@ Critères de l'étape 3 :
 - image fixe stable : un mauvais signe de jitter produit un flou ou un scintillement net ;
 - fermeture normale.
 
-Rollback : supprimer `d3d11.dll` du dossier du jeu.
+Rollback : `private-ngx/run_direct_dlaa.ps1` le fait automatiquement à la fermeture du jeu relancé par Ubisoft Connect ; à la main, supprimer `d3d11.dll` et `fc4-direct-dlaa.env` du dossier du jeu.
 
 ## Couverture actuelle
 
