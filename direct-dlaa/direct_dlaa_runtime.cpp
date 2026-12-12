@@ -159,6 +159,11 @@ struct Render {
     struct ViewTwin { ComPtr<ID3D11View> game; ComPtr<ID3D11Resource> res; ComPtr<ID3D11View> twin; };
     std::unordered_map<ID3D11View*, ViewTwin> viewTwins;
     bool fullPhase{}; uint64_t frameNo{}; unsigned twinLines{};
+    // GPU time of one armed frame in 240: scene (Present to the DLSS call),
+    // DLSS, and the rest (to the next Present). Read back without stalling.
+    ComPtr<ID3D11Query> gpuDisjoint, gpuTs[4]; bool gpuSampling{}, gpuPending{}, gpuAnchor{};
+    // Twin fills of the current frame (scene compute passes / after the anchor), and of the timed frame.
+    unsigned fillsCompute{}, fillsPost{}, gpuFillsCompute{}, gpuFillsPost{};
     ComPtr<ID3D11Buffer> params, engineCb; UINT engineCbBytes{};
     ComPtr<ID3D11Texture2D> motion, depth, output, colorCopy; // output at display size in Quality
     ComPtr<ID3D11UnorderedAccessView> motionUav, depthUav;
@@ -568,13 +573,14 @@ void noteTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilV
 bool shrinkable(const D3D11_TEXTURE2D_DESC& d) noexcept {
     const UINT W = gDisplayW.load(std::memory_order_relaxed), H = gDisplayH.load(std::memory_order_relaxed);
     if (!gCfg.quality || !W || !H || d.ArraySize != 1 || d.MipLevels != 1 || d.SampleDesc.Count != 1 || d.Usage != D3D11_USAGE_DEFAULT ||
-        (d.CPUAccessFlags) || !(d.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL)))
+        (d.CPUAccessFlags) || !(d.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL)) ||
+        (d.BindFlags & D3D11_BIND_UNORDERED_ACCESS))
         return false;
-    // Textures with a UAV are shrunk too (Pass 215): the scene's compute
-    // passes address texels by thread id; at full size they read the
-    // render-scale inputs at full-size coordinates and put the whole scene in
-    // the top-left 2/3 of their output, "far" depth beyond (trial eb5cb53).
-    // Their dispatch is scaled with them (hkDispatch).
+    // Textures with a UAV keep their size (Pass 216). The scene's compute
+    // passes work in full-size pixel coordinates and constants: shrunk with
+    // their dispatch (Pass 215) the image filled the screen, but shadows and
+    // lighting came out offset and scaled. They now run at full size on
+    // full-size twins of their render-scale inputs (hkDispatch).
     // Safety stop: the game creates its render targets once; hundreds of
     // creations mean it keeps rebuilding them, and the process would run out
     // of memory. Later textures keep the game's size.
@@ -817,30 +823,27 @@ void STDMETHODCALLTYPE hkResolveSubresource(ID3D11DeviceContext* c, ID3D11Resour
     oResolveSubresource(c, dst, ds, src, ss, f);
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
-// DLSS Quality: a compute pass that writes a render-scale texture gets 2/3 of
-// its thread groups in X and Y, rounded up (its threads beyond the smaller
-// texture would only write outside it).
+ID3D11ShaderResourceView* twinSrvForCompute(ID3D11DeviceContext* c, ID3D11ShaderResourceView* v) noexcept;
+// DLSS Quality: a compute pass reads render-scale textures through full-size
+// twins, refreshed for this dispatch, so its pixel coordinates and size
+// constants (all full size) match what it reads.
 void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z) {
-    if (gCfg.quality && onRender(c) && (x > 1 || y > 1)) {
-        ID3D11UnorderedAccessView* uav[8]{};
-        c->CSGetUnorderedAccessViews(0, 8, uav);
-        bool scaled = false;
-        for (auto* u : uav) {
-            if (!u) continue;
-            if (!scaled) {
-                ComPtr<ID3D11Resource> r; u->GetResource(r.GetAddressOf());
-                uint32_t logical = 0; UINT size = sizeof(logical);
-                scaled = r && SUCCEEDED(r->GetPrivateData(kRenderScaled, &size, &logical)) && size == sizeof(logical);
-            }
-            u->Release();
-        }
-        if (scaled) {
-            static bool told = false;
-            if (!told) { told = true; char line[96]; std::snprintf(line, sizeof(line), "quality_dispatch_scaled groups=%ux%ux%u\r\n", x, y, z); logRaw(line); }
-            x = (x * 2 + 2) / 3; y = (y * 2 + 2) / 3;
-        }
+    if (!(gCfg.quality && onRender(c))) { oDispatch(c, x, y, z); return; }
+    ID3D11ShaderResourceView* views[16]{}; ID3D11ShaderResourceView* swapped[16]{}; UINT mask = 0;
+    c->CSGetShaderResources(0, 16, views);
+    for (UINT i = 0; i < 16; ++i) {
+        if (!views[i]) continue;
+        if (ID3D11ShaderResourceView* t = twinSrvForCompute(c, views[i])) { swapped[i] = t; mask |= 1u << i; }
+    }
+    if (mask) {
+        Inside inside;
+        for (UINT i = 0; i < 16; ++i) if (mask & (1u << i)) c->CSSetShaderResources(i, 1, &swapped[i]);
+        static bool told = false;
+        if (!told) { told = true; char line[96]; std::snprintf(line, sizeof(line), "quality_compute_twins groups=%ux%ux%u views=0x%x\r\n", x, y, z, mask); logRaw(line); }
     }
     oDispatch(c, x, y, z);
+    if (mask) { Inside inside; for (UINT i = 0; i < 16; ++i) if (mask & (1u << i)) c->CSSetShaderResources(i, 1, &views[i]); }
+    for (auto* v : views) if (v) v->Release();
 }
 void STDMETHODCALLTYPE hkCSSetUnorderedAccessViews(ID3D11DeviceContext* c, UINT start, UINT n, ID3D11UnorderedAccessView* const* uav, const UINT* counts) {
     oCSSetUnorderedAccessViews(c, start, n, uav, counts);
@@ -1011,9 +1014,10 @@ Render::Twin* twinOf(ID3D11Resource* r) noexcept {
     return &(gR->twins[r] = std::move(tw));
 }
 // First use in this frame: scale the render-scale content up into the twin.
-void fillTwin(ID3D11DeviceContext* c, Render::Twin& t) noexcept {
-    if (t.frame == gR->frameNo) return;
+void fillTwin(ID3D11DeviceContext* c, Render::Twin& t, bool force = false) noexcept {
+    if (t.frame == gR->frameNo && !force) return;
     t.frame = gR->frameNo; t.written = false;
+    ++(force ? gR->fillsCompute : gR->fillsPost);
     if (t.depth) {
         D3D11_TEXTURE2D_DESC d{}; realDesc(t.tex.Get(), &d); DepthFormats f{};
         if (depthFromTexture(d.Format, f)) upscaleDepth(c, t.game.Get(), f.srv, t.fillDsv.Get(), d.Width, d.Height);
@@ -1040,6 +1044,16 @@ View* twinView(ID3D11DeviceContext* c, View* v, bool write, Create create) noexc
     Render::ViewTwin vt{}; vt.game = v; vt.res = r; vt.twin = out;
     gR->viewTwins[v] = std::move(vt);
     return out.Get();
+}
+ID3D11ShaderResourceView* twinSrv(ID3D11DeviceContext* c, ID3D11ShaderResourceView* v) noexcept;
+ID3D11ShaderResourceView* twinSrvForCompute(ID3D11DeviceContext* c, ID3D11ShaderResourceView* v) noexcept {
+    Inside inside;
+    ComPtr<ID3D11Resource> r; v->GetResource(r.GetAddressOf());
+    Render::Twin* t = gR->fullPhase ? nullptr : twinOf(r.Get());
+    if (t) fillTwin(c, *t, true); // before the anchor the texture keeps changing: refresh for each pass
+    ID3D11ShaderResourceView* out = twinSrv(c, v);
+    if (t) t->frame = ~0ull; // filled for this compute pass only: refilled when next used
+    return out;
 }
 ID3D11ShaderResourceView* twinSrv(ID3D11DeviceContext* c, ID3D11ShaderResourceView* v) noexcept {
     return twinView<ID3D11ShaderResourceView, D3D11_SHADER_RESOURCE_VIEW_DESC>(c, v, false,
@@ -1270,6 +1284,7 @@ void captureMotion() noexcept {
 // HDR scene anchor: evaluate DLAA and copy the result into the engine texture
 // that this draw (and the following compose) reads. On any failure the engine
 // texture is left untouched.
+void gpuMark(int i) noexcept;
 void onAnchor() noexcept {
     gR->anchorSeen = true; ++gR->st.anchors;
     if (gR->controller.mode() != Mode::armed || !gR->decision.jitter || !gR->motionSeen || !gR->depthSrv || !gR->engineCb) return;
@@ -1312,7 +1327,9 @@ void onAnchor() noexcept {
     in.mvScaleX = float(gR->width); in.mvScaleY = float(gR->height);
     in.reset = gR->decision.reset; in.frameTimeMs = gR->frameMs;
     ++gR->st.evaluations;
+    gpuMark(1);
     const HRESULT hr = gBackend->evaluate(c, in);
+    gpuMark(2);
     gR->st.lastBackend = hr;
     if (FAILED(hr)) { gR->backendFailed = true; return; }
     if (gCfg.quality) {
@@ -1454,6 +1471,52 @@ void die(const char* reason) noexcept {
     gDead.store(true);
 }
 
+// ---- GPU timing (one armed frame in 240), `gpu_ms` lines.
+void gpuMark(int i) noexcept {
+    if (!gR->gpuSampling || !gR->gpuTs[i]) return;
+    gR->ctx->End(gR->gpuTs[i].Get());
+    if (i == 2) gR->gpuAnchor = true;
+}
+void gpuOnPresent() noexcept {
+    auto* c = gR->ctx.Get();
+    if (!gR->gpuDisjoint) {
+        D3D11_QUERY_DESC qd{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
+        if (FAILED(gR->device->CreateQuery(&qd, gR->gpuDisjoint.GetAddressOf()))) return;
+        qd.Query = D3D11_QUERY_TIMESTAMP;
+        for (auto& q : gR->gpuTs) if (FAILED(gR->device->CreateQuery(&qd, q.GetAddressOf()))) { gR->gpuDisjoint.Reset(); return; }
+    }
+    if (gR->gpuSampling) {
+        c->End(gR->gpuTs[3].Get()); c->End(gR->gpuDisjoint.Get());
+        gR->gpuSampling = false; gR->gpuPending = true;
+        gR->gpuFillsCompute = gR->fillsCompute; gR->gpuFillsPost = gR->fillsPost;
+        return;
+    }
+    if (gR->gpuPending) {
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
+        if (c->GetData(gR->gpuDisjoint.Get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) return;
+        UINT64 t[4]{};
+        bool ok = !dj.Disjoint && dj.Frequency;
+        for (int i = 0; i < 4 && ok; ++i) {
+            if ((i == 1 || i == 2) && !gR->gpuAnchor) continue;
+            ok = c->GetData(gR->gpuTs[i].Get(), &t[i], sizeof(t[i]), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK;
+        }
+        if (!ok && !dj.Disjoint) return; // not ready yet
+        gR->gpuPending = false;
+        if (ok) {
+            const double f = 1000.0 / double(dj.Frequency);
+            char line[192];
+            if (gR->gpuAnchor) std::snprintf(line, sizeof(line), "gpu_ms frame=%.2f scene=%.2f dlss=%.2f after=%.2f fills_compute=%u fills_post=%u\r\n",
+                (t[3] - t[0]) * f, (t[1] - t[0]) * f, (t[2] - t[1]) * f, (t[3] - t[2]) * f, gR->gpuFillsCompute, gR->gpuFillsPost);
+            else std::snprintf(line, sizeof(line), "gpu_ms frame=%.2f no_dlss\r\n", (t[3] - t[0]) * f);
+            logRaw(line);
+        }
+        return;
+    }
+    if (gR->controller.mode() == Mode::armed && gR->frameNo % 240 == 0) {
+        c->Begin(gR->gpuDisjoint.Get()); c->End(gR->gpuTs[0].Get());
+        gR->gpuSampling = true; gR->gpuAnchor = false;
+    }
+}
 void onPresent(IDXGISwapChain* chain) noexcept {
     if (!gR) {
         if (!bind(chain)) return;
@@ -1486,6 +1549,8 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     const Mode before = gR->controller.mode();
     gR->decision = gR->controller.onPresent(report);
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
+    gpuOnPresent();
+    gR->fillsCompute = gR->fillsPost = 0;
     gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = gR->sceneStarted = false;
     gR->publishedScene = nullptr;
     gR->depthSrv.Reset();
