@@ -1,0 +1,54 @@
+import pathlib
+import runpy
+import struct
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+M = runpy.run_path(str(ROOT / 'native-builder/ads_fov.py'))
+
+
+def node(name, fields=(), children=()):
+    out = bytes([len(children)]) + struct.pack('<I', name) + bytes([len(fields)])
+    for key, val in fields:
+        out += struct.pack('<IB', key, 4) + struct.pack('<f', val)
+    return out + b''.join(children)
+
+
+def fixture(scene=40, near=60, valid=True, duplicate=False):
+    ads = node(0xBB04E184 if valid else 123,
+               [(0xED2BBBA7, scene), (0xC857C8DA, near)])
+    children = [ads, ads] if duplicate else [ads]
+    common = node(0xFC33DE57, [(0xDCD2897C, 65)], children)
+    # Same field hash outside exact ADS ancestry: must remain untouched.
+    root = node(0xA115F62D, [(0xED2BBBA7, 77)],
+                [node(0x5B7C0249, [], [common])])
+    return b'nbCF\x02\x00\x00\x00' + struct.pack('<II', 4 if duplicate else 3,
+                                                  6 if duplicate else 4) + root
+
+
+class AdsFovTests(unittest.TestCase):
+    def test_independent_and_preserve(self):
+        raw = fixture()
+        self.assertEqual(M['stage_ads'](raw), raw)
+        for scene, near, expected in [(75,100,[77,65,30,60]),
+                                      (100,125,[77,65,40,75]),
+                                      (125,75,[77,65,50,45])]:
+            out = M['stage_ads'](raw, scene, near)
+            self.assertEqual(M['layout'](out), M['layout'](raw))
+            self.assertEqual([struct.unpack_from('<f',out,f[3])[0]
+                              for f in M['layout'](out)[1]], expected)
+
+    def test_refuse_wrong_path_duplicate_invalid_angle(self):
+        for raw in (fixture(valid=False), fixture(duplicate=True),
+                    fixture(scene=160), fixture(scene=float('nan'))):
+            with self.assertRaises(ValueError):
+                M['stage_ads'](raw, 125, 100)
+
+    def test_strict_scale_choices(self):
+        for v in (True, 74, 126, 101, 100.0, '100'):
+            with self.assertRaises(ValueError):
+                M['stage_ads'](fixture(), v, 100)
+
+
+if __name__ == '__main__':
+    unittest.main()

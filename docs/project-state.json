@@ -699,12 +699,20 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E02",
+    "checkpoint": "E03",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI966 4/5; Windows CTest 61/61, direct WARP passed; gate branch assertion corrected; E02 CI pending",
+    "validation": "CI967 5/5; 62 decoded mod resources passed 310 local equivalent ADS selective edits; E03 CI pending",
     "available": false,
-    "next": "Acquire Competent Weapons source package privately; compare matched stock/mod archetypes or explicit metadata; no repeated 511-resource trial. Verify CI and AF16 actual coverage later.",
+    "next": "Competent Weapons package for independent sensitivity; stock ADS field authentication; no actual game effect yet",
     "journal": "docs/enhanced-parallel.md",
-    "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction."
+    "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
+    "ads_fields": {
+      "scene": "ED2BBBA7",
+      "near": "C857C8DA",
+      "attachment_preserved": "2C114A0D",
+      "mod_resources": 62,
+      "offline_edit_trials": 310,
+      "game_verified": false
+    }
   }
 }
