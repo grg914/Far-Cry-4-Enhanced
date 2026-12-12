@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 211 (2026-12-12) — Qualité : GetDesc renvoie au jeu sa taille demandée (recréation infinie des cibles corrigée), arrêt de sécurité à 512.
+
 Pass 210 (2026-12-12) — DLSS Qualité expérimental : textures de scène aux 2/3, viewports et ciseaux réduits, NGX Qualité vers 4K (-Mode Qualite).
 
 Pass 209 (2026-12-12) — relevé en lecture seule des textures 4K écrites par la scène (préparation DLSS Qualité).
