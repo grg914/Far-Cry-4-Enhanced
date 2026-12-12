@@ -8,7 +8,11 @@ namespace fc4native {
 class HdrPass {
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext1> context_;
-    Microsoft::WRL::ComPtr<ID3DDeviceContextState> scratch_;
+    Microsoft::WRL::ComPtr<ID3D11RasterizerState> raster_;
+    Microsoft::WRL::ComPtr<ID3D11BlendState> blend_;
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> depth_;
+    UINT uavCount_{};
+    bool cbOffsets_{};
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;

@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E09",
+    "checkpoint": "E10",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI984 completed success; E09 controlled HDR calibration implementation and tests published; CI pending",
+    "validation": "CI985 last observed 4/5 jobs successful; Windows pending. E10 scoped HDR backend and WARP fixture published; CI pending",
     "available": false,
-    "next": "Verify CI; trace final native compose exposure/UI and plan safe FP16 flip swapchain/SDR rollback with Claude; no live HDR activation",
+    "next": "Verify E09/E10 CI; resolve real final compose/UI/exposure and FP16 swapchain fallback before HDR activation",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -753,7 +753,8 @@
       "black_clip_nits": "0..1",
       "controlled_host_only": true,
       "game_verified": false,
-      "journal": "docs/native-hdr-direct-plan.md"
+      "journal": "docs/native-hdr-direct-plan.md",
+      "state_isolation": "manual scoped capture and restore; refuses complex bindings; controlled host only"
     }
   }
 }

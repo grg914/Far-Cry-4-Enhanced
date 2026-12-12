@@ -69,6 +69,71 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     const float expectedCalibrated[]{calibratedScene.r,calibratedScene.g,calibratedScene.b,1,2,2,2,1};
     for(unsigned i=0;i<8;++i)if(!std::isfinite(values[i])||std::fabs(values[i]-expectedCalibrated[i])>0.012f)return 26;
     if(SUCCEEDED(pass.render(av.Get(),bv.Get(),rtv.Get(),{1000,200,160,5,0})))return 27;
+    // E10: non-default state and a ranged D3D11.1 constant buffer must
+    // survive a private HDR draw, including bindings outside its two slots.
+    ComPtr<ID3D11DeviceContext1> c1;if(FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf()))))return 28;
+    D3D11_BUFFER_DESC cbDesc{};cbDesc.ByteWidth=1024;cbDesc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    ComPtr<ID3D11Buffer> priorCb;if(FAILED(d->CreateBuffer(&cbDesc,nullptr,priorCb.GetAddressOf())))return 29;
+    D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
+    if(FAILED(d->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS,&options,sizeof(options))))return 30;
+    auto* rawCb=priorCb.Get();UINT first=16,count=16;
+    if(options.ConstantBufferOffsetting)c1->PSSetConstantBuffers1(0,1,&rawCb,&first,&count);
+    else c->PSSetConstantBuffers(0,1,&rawCb);
+    UINT beforeFirst=0,beforeCount=0;
+    ComPtr<ID3D11Buffer> getCb;c1->PSGetConstantBuffers1(0,1,getCb.GetAddressOf(),&beforeFirst,&beforeCount);
+    if(getCb.Get()!=priorCb.Get()||(options.ConstantBufferOffsetting&&(beforeFirst!=16||beforeCount!=16)))return 31;
+    D3D11_RASTERIZER_DESC rdesc{};rdesc.FillMode=D3D11_FILL_WIREFRAME;rdesc.CullMode=D3D11_CULL_FRONT;rdesc.ScissorEnable=TRUE;rdesc.DepthClipEnable=TRUE;
+    ComPtr<ID3D11RasterizerState> priorRs;if(FAILED(d->CreateRasterizerState(&rdesc,priorRs.GetAddressOf())))return 32;
+    D3D11_VIEWPORT priorVp{1,2,4,8,0.2f,0.8f};
+    c->RSSetState(priorRs.Get());c->RSSetViewports(1,&priorVp);
+    D3D11_RECT priorRect{0,0,1,1};c->RSSetScissorRects(1,&priorRect);
+    D3D11_BLEND_DESC bdesc{};auto& t=bdesc.RenderTarget[0];
+    t.SrcBlend=t.SrcBlendAlpha=D3D11_BLEND_ONE;t.DestBlend=t.DestBlendAlpha=D3D11_BLEND_ZERO;
+    t.BlendOp=t.BlendOpAlpha=D3D11_BLEND_OP_ADD;t.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_GREEN;
+    ComPtr<ID3D11BlendState> priorBlend;if(FAILED(d->CreateBlendState(&bdesc,priorBlend.GetAddressOf())))return 33;
+    float factors[]{0.1f,0.2f,0.3f,0.4f};c->OMSetBlendState(priorBlend.Get(),factors,0x55555555u);
+    D3D11_TEXTURE2D_DESC td{};td.Width=2;td.Height=1;td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;td.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> oldTarget;ComPtr<ID3D11RenderTargetView> oldRtv;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,oldTarget.GetAddressOf()))||FAILED(d->CreateRenderTargetView(oldTarget.Get(),nullptr,oldRtv.GetAddressOf())))return 34;
+    auto* old=oldRtv.Get();c->OMSetRenderTargets(1,&old,nullptr);
+    auto* priorInput=bv.Get();c->PSSetShaderResources(0,1,&priorInput);
+    if(FAILED(pass.render(av.Get(),bv.Get(),rtv.Get(),calibrated)))return 35;
+    UINT afterFirst=0,afterCount=0;getCb.Reset();
+    c1->PSGetConstantBuffers1(0,1,getCb.GetAddressOf(),&afterFirst,&afterCount);
+    if(getCb.Get()!=priorCb.Get()||afterFirst!=beforeFirst||afterCount!=beforeCount)return 36;
+    ComPtr<ID3D11RasterizerState> gotRs;c->RSGetState(gotRs.GetAddressOf());
+    D3D11_VIEWPORT gotVp{};UINT nv=1;c->RSGetViewports(&nv,&gotVp);
+    D3D11_RECT gotRect{};UINT nr=1;c->RSGetScissorRects(&nr,&gotRect);
+    if(gotRs.Get()!=priorRs.Get()||nv!=1||gotVp.TopLeftX!=1||gotVp.Width!=4||gotVp.MinDepth!=0.2f||nr!=1||gotRect.right!=1)return 37;
+    ComPtr<ID3D11BlendState> gotBlend;FLOAT gotFactors[4]{};UINT mask=0;c->OMGetBlendState(gotBlend.GetAddressOf(),gotFactors,&mask);
+    if(gotBlend.Get()!=priorBlend.Get()||mask!=0x55555555u||gotFactors[2]!=factors[2])return 38;
+    ComPtr<ID3D11RenderTargetView> gotRtv;c->OMGetRenderTargets(1,gotRtv.GetAddressOf(),nullptr);
+    ComPtr<ID3D11ShaderResourceView> gotInput;c->PSGetShaderResources(0,1,gotInput.GetAddressOf());
+    if(gotRtv.Get()!=oldRtv.Get()||gotInput.Get()!=priorInput)return 39;
+    // Refuse an output alias in another stage; it must stay bound.
+    auto* alias=outSrv.Get();c->VSSetShaderResources(17,1,&alias);
+    if(pass.render(av.Get(),bv.Get(),rtv.Get(),calibrated)!=DXGI_ERROR_INVALID_CALL)return 40;
+    ComPtr<ID3D11ShaderResourceView> gotAlias;c->VSGetShaderResources(17,1,gotAlias.GetAddressOf());
+    if(gotAlias.Get()!=alias)return 41;
+    ID3D11ShaderResourceView* nil=nullptr;c->VSSetShaderResources(17,1,&nil);
+    // Refuse bound compute UAVs without changing their binding.
+    td.Format=DXGI_FORMAT_R32_UINT;td.BindFlags=D3D11_BIND_UNORDERED_ACCESS;
+    ComPtr<ID3D11Texture2D> utex;ComPtr<ID3D11UnorderedAccessView> uav;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,utex.GetAddressOf()))||FAILED(d->CreateUnorderedAccessView(utex.Get(),nullptr,uav.GetAddressOf())))return 42;
+    auto* rawUav=uav.Get();c->CSSetUnorderedAccessViews(3,1,&rawUav,nullptr);
+    if(pass.render(av.Get(),bv.Get(),rtv.Get(),calibrated)!=DXGI_ERROR_INVALID_CALL)return 43;
+    ComPtr<ID3D11UnorderedAccessView> gotUav;c->CSGetUnorderedAccessViews(3,1,gotUav.GetAddressOf());
+    if(gotUav.Get()!=rawUav)return 44;
+    ID3D11UnorderedAccessView* noUav=nullptr;c->CSSetUnorderedAccessViews(3,1,&noUav,nullptr);
+    // Verify actual output while original wireframe, scissor and partial
+    // color mask were bound; the private pass must not inherit them.
+    c->CopyResource(read.Get(),out.Get());
+    if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&map)))return 45;
+    p=static_cast<const unsigned short*>(map.pData);
+    for(unsigned i=0;i<8;++i)values[i]=XMConvertHalfToFloat(p[i]);
+    c->Unmap(read.Get(),0);
+    for(unsigned i=0;i<8;++i)if(!std::isfinite(values[i])||std::fabs(values[i]-expectedCalibrated[i])>0.012f)return 46;
     c->ClearState();return 0;
 }
 int main(){
