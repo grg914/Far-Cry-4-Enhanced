@@ -90,7 +90,7 @@ void loadSidecarEnvironment() noexcept {
     CloseHandle(f);
     if (!read || !got) return;
     static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_DIRECT_DLAA_STAGE", L"FC4_DIRECT_DLAA_PRESET", L"FC4_DIRECT_DLAA_FPS", L"FC4_ENHANCED_NGX_RUNTIME",
-        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_DLSS_MIPBIAS"};
+        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_DLSS_MIPBIAS"};
     char* start = text;
     if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
     for (char* line = start; line && *line;) {
@@ -195,12 +195,13 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     proxyNote("proxy_jitter_scope_%s", cfg.jitterScene ? "scene" : "depth");
     { wchar_t v[2]{}; cfg.mipBias = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_MIPBIAS", v, 2) == 1 && v[0] == L'0'); }
     if (!cfg.mipBias) proxyNote("proxy_mip_bias_off");
+    { wchar_t v[2]{}; cfg.af16 = GetEnvironmentVariableW(L"FC4_DIRECT_AF16", v, 2) == 1 && v[0] == L'1'; }
     { wchar_t v[2]{}; cfg.fpsOverlay = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_FPS", v, 2) == 1 && v[0] == L'0'); }
     // Far Cry Enhanced menu (Options > Graphics): its saved choices replace the launcher's.
     fc4menu::Settings menu{};
     menu.mode = !cfg.quality ? 0 : cfg.scale > 0.62f ? 1 : cfg.scale > 0.55f ? 2 : cfg.scale > 0.4f ? 3 : 4;
     { wchar_t v[4]{}; if (GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", v, 4) == 1) { const wchar_t c = wchar_t(v[0] & ~0x20); menu.preset = c == L'K' ? 1 : c == L'L' ? 2 : c == L'M' ? 3 : 0; } }
-    menu.reflex = cfg.reflex; menu.counter = cfg.fpsOverlay ? 3 : 0;
+    menu.reflex = cfg.reflex; menu.counter = cfg.fpsOverlay ? 3 : 0; menu.af = cfg.af16 ? 1 : 0;
     if (fc4menu::loadSaved(menu)) {
         static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};
         static const unsigned phases[] = {8, 18, 24, 32, 72};
@@ -217,9 +218,11 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
             cfg.controller.phases = phases[mode];
         }
         cfg.reflex = menu.reflex; cfg.fpsOverlay = menu.counter != 0; cfg.counter = menu.counter ? menu.counter : 3;
+        cfg.af16 = menu.af == 1;
         fc4menu::applyPresetEnvironment(menu.preset);
-        proxyNote("proxy_menu_settings mode=%d preset=%d reflex=%d counter=%d", menu.mode, menu.preset, menu.reflex, menu.counter);
+        proxyNote("proxy_menu_settings mode=%d preset=%d reflex=%d counter=%d af=%d", menu.mode, menu.preset, menu.reflex, menu.counter, menu.af);
     }
+    if (cfg.af16) proxyNote("proxy_af16");
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", cfg.logPath, 260);
     if (!n || n >= 260 || cfg.logPath[1] != L':') cfg.logPath[0] = 0;
     static CopyBackend copy;

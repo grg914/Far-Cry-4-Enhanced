@@ -20,6 +20,7 @@ param(
     # Pass 238 A/B (owner's request: VadaPavMan/FarCry4_FpsFix and Steam guide 3441667695 idea, own code):
     # once the game runs, High priority and one logical CPU per physical core, core 0 left free.
     [switch]$CpuTweaks,
+    [switch]$AF16,                                    # Pass 250: 16x anisotropic filtering (ChatGPT's AF16 rule; the in-game menu overrides it)
     # Pass 239 A/B: no negative mip bias in DLSS modes (tells mip shimmer from missing object motion vectors)
     [switch]$SansMipBias
 )
@@ -131,6 +132,7 @@ $vars = [ordered]@{
     FC4_DIRECT_REFLEX = $(switch ($Reflex) { 'On' { '1' } 'Boost' { '2' } default { $null } })
     FC4_DIRECT_DLAA_JITTER_SCOPE = $(if ($JitterDepth) { 'depth' } else { $null })
     FC4_DIRECT_DLSS_MIPBIAS = $(if ($SansMipBias) { '0' } else { $null })
+    FC4_DIRECT_AF16 = $(if ($AF16) { '1' } else { $null })
 }
 try {
     $lines = foreach ($k in $vars.Keys) { if ($null -ne $vars[$k]) { "$k=$($vars[$k])" } }

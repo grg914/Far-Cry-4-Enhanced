@@ -18,6 +18,7 @@ struct Settings {
     int preset{0};   // 0 Auto (K, L in Ultra Performance), 1 K, 2 L, 3 M (live)
     int reflex{0};   // 0 off, 1 on, 2 on + boost (live)
     int counter{3};  // 0 off, 1 FPS, 2 latency, 3 FPS + latency (live)
+    int af{0};       // 0 game, 1 16x anisotropic filtering (next launch; ChatGPT's AF16 rule)
 };
 
 // %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
@@ -33,8 +34,8 @@ HRESULT install(const Settings& active) noexcept;
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
-constexpr int kRows = 4;
-// Row 0..3 of an entry index, false for the game's own entries.
+constexpr int kRows = 5;
+// Row 0..4 of an entry index, false for the game's own entries.
 bool ourRow(uint32_t index, int* row) noexcept;
 // Settings with row = value; out-of-range values leave them unchanged.
 Settings withValue(Settings s, int row, int value) noexcept;
