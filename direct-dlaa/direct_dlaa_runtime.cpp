@@ -162,6 +162,8 @@ struct Render {
     // GPU time of one armed frame in 240: scene (Present to the DLSS call),
     // DLSS, and the rest (to the next Present). Read back without stalling.
     ComPtr<ID3D11Query> gpuDisjoint, gpuTs[4]; bool gpuSampling{}, gpuPending{}, gpuAnchor{};
+    // Twin fills of the current frame (scene compute passes / after the anchor), and of the timed frame.
+    unsigned fillsCompute{}, fillsPost{}, gpuFillsCompute{}, gpuFillsPost{};
     ComPtr<ID3D11Buffer> params, engineCb; UINT engineCbBytes{};
     ComPtr<ID3D11Texture2D> motion, depth, output, colorCopy; // output at display size in Quality
     ComPtr<ID3D11UnorderedAccessView> motionUav, depthUav;
@@ -1015,6 +1017,7 @@ Render::Twin* twinOf(ID3D11Resource* r) noexcept {
 void fillTwin(ID3D11DeviceContext* c, Render::Twin& t, bool force = false) noexcept {
     if (t.frame == gR->frameNo && !force) return;
     t.frame = gR->frameNo; t.written = false;
+    ++(force ? gR->fillsCompute : gR->fillsPost);
     if (t.depth) {
         D3D11_TEXTURE2D_DESC d{}; realDesc(t.tex.Get(), &d); DepthFormats f{};
         if (depthFromTexture(d.Format, f)) upscaleDepth(c, t.game.Get(), f.srv, t.fillDsv.Get(), d.Width, d.Height);
@@ -1485,6 +1488,7 @@ void gpuOnPresent() noexcept {
     if (gR->gpuSampling) {
         c->End(gR->gpuTs[3].Get()); c->End(gR->gpuDisjoint.Get());
         gR->gpuSampling = false; gR->gpuPending = true;
+        gR->gpuFillsCompute = gR->fillsCompute; gR->gpuFillsPost = gR->fillsPost;
         return;
     }
     if (gR->gpuPending) {
@@ -1500,9 +1504,9 @@ void gpuOnPresent() noexcept {
         gR->gpuPending = false;
         if (ok) {
             const double f = 1000.0 / double(dj.Frequency);
-            char line[160];
-            if (gR->gpuAnchor) std::snprintf(line, sizeof(line), "gpu_ms frame=%.2f scene=%.2f dlss=%.2f after=%.2f\r\n",
-                (t[3] - t[0]) * f, (t[1] - t[0]) * f, (t[2] - t[1]) * f, (t[3] - t[2]) * f);
+            char line[192];
+            if (gR->gpuAnchor) std::snprintf(line, sizeof(line), "gpu_ms frame=%.2f scene=%.2f dlss=%.2f after=%.2f fills_compute=%u fills_post=%u\r\n",
+                (t[3] - t[0]) * f, (t[1] - t[0]) * f, (t[2] - t[1]) * f, (t[3] - t[2]) * f, gR->gpuFillsCompute, gR->gpuFillsPost);
             else std::snprintf(line, sizeof(line), "gpu_ms frame=%.2f no_dlss\r\n", (t[3] - t[0]) * f);
             logRaw(line);
         }
@@ -1546,6 +1550,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     gR->decision = gR->controller.onPresent(report);
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
+    gR->fillsCompute = gR->fillsPost = 0;
     gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = gR->sceneStarted = false;
     gR->publishedScene = nullptr;
     gR->depthSrv.Reset();
