@@ -1,0 +1,455 @@
+# Required final UI: native Options > Enhanced
+The user explicitly requires the original game settings screen (both main menu and pause menu), not an F8 overlay, external launcher, config-only controls or a mockup. Original FEU front-end assets and AVM1 callback structure have been recovered in prior sessions; see the evidence sections below. The actual native host receiver and registration ABI remain unverified. Do not repeat the original FEU handoffs or the complete on-disk anchor scan. Do not guess a GFx address, ActionScript class, menu identifier or callable engine setter. Public Dunia modding documentation identifies unpacked gfx assets and unpacking FAT archives, but not a verified FC4 Options injection path. FC4Hook F8 remains separate and is not acceptance of this requirement.
+## Backend status
+- FPS top-left: observed in game; diagnostic launch toggle works.
+- FOV factor and existing Ultra/lighting/alpha-to-coverage/texture/mip fields: actual profile transaction implemented in settings/apply_profile.py, requiring game closed and restart. Original SHA backup. Rejects unrelated/pending settings; restoration refuses newer changes. Engine acceptance beyond native limits still unverified.
+- Spatial publication: actual optional SDR path v0.48, WARP coverage, game test pending. Not DLSS.
+- DLSS/DLAA: controlled-host adapter, not live engine integration. v0.47 matrix prefix implausible, jitter zero, no registered camera VS. Need original shader bytecode and verified convention; do not tag BGRA8 final composite as HDR or mask as scene.
+- Reflex: no verified markers, not active. HDR: controlled path only, not game.
+- ADS and weapon FOV: no verified field or binding; no live writes.
+- Archive modules: local rebuild, not live toggles.
+Native menu will require a versioned mapping for menu construction, input/focus/close, value read/set, persistence, immediate vs restart, capability gating and revert; acceptance requires actual runtime effects, no silently inert controls.
+## Source collection (no game launch)
+Use the user's own already unpacked game folders from a trusted Dunia unpacker. Run from kit:
+    python native_source_inventory.py --unpacked "path to unpacked game data" --output native-source-inventory.zip --include-files
+Without --include-files only relative paths, hashes and categories are collected. With it, bounded candidate original UI/weapon source files are included in a local ZIP; review before sharing. No user profile, saves, executables or game modification. Filename/keyword heuristics can miss hashed or stripped sources. Also obtain the original shadersobj.fat/.dat pair (or exact selected DXBCs with matching hashes) separately for shader semantics. Do not commit or redistribute proprietary game assets. Old uploads no longer accessible. No repeated gameplay diagnostics requested for source collection.
+
+## Performance overlay — final requirement
+Native Options > Enhanced, upper left: Off / FPS only / FPS + measured PC latency. The legacy diagnostic `on` is explicitly FPS + Present-derived frame time (1000/FPS), not latency. Retain as a separate diagnostic option for backwards compatibility. `fps` and `--fps-only` select the implemented FPS-only backend; `fps_latency` records the requested final mode but falls back to FPS only until validated Reflex/PCL measurements are available. Do not synthesize latency from frame time. If a valid latency sample becomes unavailable, suppress it (never report 0 ms). Native menu binding and true latency backend remain pending; no new hardware test requested.
+
+## FEU source recovery — 2026-12-03
+The saved UI audit counted 290 common and 143 patch resources with magic
+55454608 (UEF version 8); the old scanner only recognized FWS/GFX/CWS/CFX.
+Community documentation for Dunia FEU describes an uncompressed SWF with
+the three-byte signature replaced. This is a lead, not a verified FC4 movie
+parse: the original volumes were located in Library, but the container
+became inaccessible after materialization. No new original movie was parsed.
+
+The public Open-Source-Modding/FarCry4-File-Lists common.filelist
+(blob cbf247be8873a18ae2ae6f771026c5ba1190ab48) and patch.filelist
+(blob c9f890121553d189a3664e74e0867f7ca2b0f842) name actual menu assets.
+CRC-64/ISO (reflected polynomial, zero initial and final XOR) agrees exactly
+with saved audit keys for inputactionmapcommon.xml, inputactionmapsingle.xml,
+defaultgameconfig.xml, profilespecificdefaultgameconfig.xml, and three
+weapon/icon FEUs. See Gibbed.Dunia NameHasher64/CRC64 for reference.
+New targeted reader `audit/feu_menu_sources.py` reads only 11 named keys
+from common/patch FAT2 v9, keeps both variants, validates sizes/offsets,
+supports raw or installed system liblzo2, validates UEF/FWS v8 and bounded
+SWF tag structure, reports action-tag string candidates and optionally
+exports normalized SWF for private JPEXS decompilation. It does not execute
+movies, patch archives or infer native signatures. Existing unpacked
+inventory now includes .feu. Synthetic tests are wired into existing gate.
+
+    python audit/feu_menu_sources.py "/path/to/data_win32" --output menu-evidence.json --export-dir private-swf
+    python audit/feu_menu_sources.py "/path/to/unpacked" --unpacked --output menu-evidence.json --export-dir private-swf
+
+Only use locally owned original data; output may contain proprietary strings
+and must not be committed. Next: inspect the selected actual FEUs and
+decompile their AS2 code; determine shared options registration, navigation
+and dispatch signatures from real code. Do not call guessed callbacks or
+claim that the native Enhanced menu exists. No gameplay test required.
+References: https://github.com/Open-Source-Modding/FarCry4-File-Lists ;
+https://github.com/gibbed/Gibbed.Dunia ; https://universalmodder.app/games/far-cry-6 .
+
+## Live FPS backend (controlled host)
+FC4Enhanced.dll now exports `FC4RequestFpsOverlayMode` and
+`FC4ReadFpsOverlayState`. Accepted requests require active hooks and a
+Present observer. Values 0 Off, 1 FPS only, 2 legacy diagnostic frame time
+(not PC latency). UI thread changes only the atomic preference; the selected
+render thread applies it on the next eligible legacy Present, resets timing
+on a mode transition, and leaves other chains/test Presents alone. Requested
+mode and last processed mode/result are distinct. The result is the last
+eligible Present, not a live visibility or compatibility assertion.
+Environment launch modes are retained. WARP integration regression exercises
+cross-thread request and real Present; original pixel coverage test unchanged.
+Native Options binding, persistence, HDR overlay and true PC latency still
+require implementation. Do not expose diagnostic mode 2 as PC latency.
+
+## Minimal presentation-only runtime
+`FC4StartPresentationOnly(device, immediateContext, primaryChain)` provides
+a controlled-host alternative to the diagnostic session: installs one legacy
+Present hook, no factory/shader/draw/dispatch interception, no SHA provider,
+no capture or render discovery. Explicit same-thread context and Present
+ownership is a prerequisite; a foreign-thread Present of this chain
+invalidates overlay eligibility. Start Off, apply existing live FPS API.
+Stop quiescently before replacing the chain. Existing diagnostic mode and
+tests remain separate. This is not the actual Dunia startup/menu connection
+and cannot yet supply DLSS or Reflex evidence. WARP test verifies mode
+transitions, rejected diagnostic calls, uncounted shader creation and
+diagnostic reattachment after stopping.
+
+FPS overlay optimization: cache the rendered glyph-mask texture contents.
+Only a visible text change submits UpdateSubresource; timer tick and mode
+changes mark the label dirty. Resize of the same chain keeps the cached mask;
+no backbuffer/RTV is retained. QPC frequency cached once. WARP checks uploads
+on initial/repeated draw, equivalent reset, resize and mode transitions.
+No claim of measured FPS improvement; normal overlay draw/state restoration
+still occurs per eligible Present.
+
+## Targeted private source handoff (no Windows LZO dependency)
+Download the current `audit/feu_menu_sources.py` (single stdlib-only script).
+With the game closed, from the directory containing the script:
+    python feu_menu_sources.py "C:\\path\\to\\Far Cry 4\\data_win32" --raw-bundle --output FC4-menu-sources.zip
+The game root is accepted if it contains data_win32. Use a new ZIP filename.
+Only the 11 known keys from common and patch are read (both versions retained);
+exact stored bytes, compression flags, record offsets and hashes are collected.
+No game launch, DLL install, saves, user profile, network, or entire DAT copying.
+A raw record may need LZO or another decoder, and may still fail FEU parsing.
+The bundle includes FAT hashes and DAT sizes, not complete DAT hashes.
+Do not publish the ZIP or commit game resources; use it for private analysis.
+Analyze later: python feu_menu_sources.py FC4-menu-sources.zip --bundle-input --output menu-evidence.json --export-dir private-swf
+The analyzer verifies member sizes/hashes and expected names without extracting
+ZIP paths; undecodable movies are listed independently rather than losing the
+whole bundle. This is source extraction, not another gameplay diagnostic.
+
+## Original FEU recovery — actual user sources
+All 20 stored records were recovered from the private text handoff; all 20
+stored SHA-256 values, LZO decoded sizes and UEF v8 tag trees matched.
+Both FAT hashes agree with the existing original audit, and all 11 target
+keys are present. See audit/feu-original-menu-evidence.json (metadata only).
+The patch systemicmenu and mainroot each contain exported CSidePanel,
+CSidePanelOptions and PauseFacade classes. CSidePanel has matching tag size
+and candidate methods/offsets; its DataOptionsUpdate, ApplyAndSaveOptions,
+SaveData and SetSaveAction bodies were structurally located, as well as
+OnRequestAdvancedSettings/SaveOptionData constant-pool references. These
+are AVM1 script-level findings, not a verified engine dispatch ABI.
+The new optional --avm1 indexes exported DoInitAction class blocks and
+anonymous member-assignment candidates with offsets, body hashes and string
+references, without executing or rewriting movies. It is intentionally
+not a full decompiler or a proof of native callable addresses.
+
+## AVM1 dispatch evidence (CI141 validated)
+The two patch CSidePanel DoInitAction payloads after the 2-byte sprite ID
+are byte-for-byte identical (9643 bytes). Static instruction indexing found
+FSCommand2 (0x2d) after literal Send and argument-count pushes. SaveData
+sends the serialized values and configured save action; onValueChange writes
+iCurrentValue and emits onValueChanged; RequestPopup emits
+OnReceiveCurrentValues. The serialization uses index;value, skipping entries
+with undefined index/value. onListActivate handles graphics/color/advanced
+requests through a popup path, not simply direct default dispatch.
+See the offset-based metadata in audit/feu-original-menu-evidence.json.
+The analyzer now records immediate FSCommand2 command/count candidates,
+typed Push operands, branch target evidence and body hashes; no emulation
+or engine-side signature inferred. Reference: https://open-flash.github.io/documentation/avm1/actions/ .
+Next: map DataOptions provider and native receiver of Send, then introduce
+only validated Enhanced routing and capability/persistence mapping. Do not
+reuse stock action names for custom settings or assume free numeric indices.
+
+## DataOptions provider and isolated FPS setting controller
+CI142 4/4 passed. The original CSidePanel Init constructs
+fire.utils.DataProvider("DataOptions"), assigns onDataReceived to
+DataOptionsUpdate, and wires list callbacks via m_oFacade.components.CreateList.
+ResetData emits the configured reset action with Send; CheckIfChanged compares
+current and initial values. Metadata in the original menu evidence JSON.
+The new portable FpsMenuSession is an isolated controller for an explicitly
+owned Enhanced FPS row. Host must allocate index/value mapping and verify
+provenance before routing. It stages changes, rejects unknown/mixed/duplicate
+or malformed serialized rows, checks stale backend preference, applies only
+on explicit confirmation, and keeps failed changes pending. Close discards
+unapplied changes; reset restores initial requested value. Off/FPS only;
+diagnostic frame time and true latency are not mapped. A WARP regression
+connects the controller on the UI thread to the real FC4RequestFpsOverlayMode
+and checks the next eligible Present. No native receiver registration,
+proprietary data modifications, persistent config or atomic cross-writer CAS.
+Host must serialize preference writers; native FPS API itself is unchanged.
+
+Follow-up: FC4CompareRequestFpsOverlayMode(expected,desired) is now an
+atomic conditional preference update under the existing lifecycle mutex.
+FpsMenuSession calls it instead of the unconditional setter after checking
+its baseline, closing the check/write race with a concurrent FPS writer.
+Mismatch keeps pending changes and does not overwrite the newer request.
+Tests cover simulated intervening write, actual mismatch and stopped runtime.
+Mode comparison does not identify a lifetime or detect ABA; the host must
+still close the menu before teardown/replacement and serialize controller calls.
+
+Revision-aware preference contract: FC4ReadFpsPreference and
+FC4CompareFpsPreference expose a monotonically increasing 64-bit revision
+under adoptionMutex. Every actual preference change (including legacy
+setters) and successful Present-hook attachment advances it; no-op does not.
+No wrap or reuse during a loaded DLL lifetime. FpsMenuSession now compares
+revision even on no-op Apply, rejects ABA and stale attachments, and receives
+the applied snapshot atomically. WARP exercises off/on ABA and stop/reattach.
+The host still owns the DLL lifetime and menu provenance. No persistent writes
+or native engine callback registration introduced.
+
+Controlled-host C ABI: fps_menu_api.hpp exports FC4FpsMenuOpen/Read/Change/
+Reset/Apply/Close inside FC4Enhanced.dll. One bounded panel, explicit host
+mapping, monotonic non-pointer menu token, opening-thread ownership and
+mutex-protected routing. Old tokens cannot affect a reopened panel; an
+Apply uses the revisioned backend. Host must verify menu provenance, own
+payload memory and close the panel. No stock action interception. WARP now
+exercises actual DLL exports, foreign-thread rejection, wrong row, reset,
+Apply and token invalidation, followed by real Present. These are controlled
+host APIs, not a registered Dunia menu or a persistent setting.
+
+## Explicit FPS persistence in existing Enhanced.cfg
+FC4LoadFpsConfig and FC4SaveFpsConfig operate on an explicitly supplied,
+trusted existing absolute local Enhanced.cfg. Load uses the revision-aware
+runtime API; save checks runtime revision and expected on-disk mode, edits
+only the fps_overlay value bytes, writes a new same-directory temp file,
+flushes, rechecks original bytes and replaces the file. No-op does not rewrite.
+Only off/fps are supported; diagnostic on and pending fps_latency are rejected
+rather than silently downgraded. Missing/duplicate/malformed FPS fields reject.
+The host must exclude all competing preference/file writers and own the
+trusted directory; not a hostile-filesystem or cross-process CAS guarantee.
+Runtime Apply and disk Save remain separate transactions with separate results;
+no automatic loading, profile writes, durability across power loss or verified
+Dunia callback. WARP checks real load/save roundtrip in a temporary directory;
+portable tests verify byte preservation and refusal paths.
+
+## Read-only native receiver reconnaissance
+New audit/native_ui_receiver.py inventories FEU-observed protocol anchor
+substrings (ASCII and UTF-16LE) and generic GFx/Scaleform clues in non-executable
+file-backed sections of a local AMD64 FC64.dll. Restricted RIP-relative
+LEA/MOV byte patterns are mapped to candidate anchor RVAs and unambiguous
+exception ranges. This is not disassembly; unaligned matches, hashed and
+indirect registrations, engine signature and callback ownership remain
+unresolved. The report contains offsets/metadata only, not executable bytes.
+    python native_ui_receiver.py "C:\\Game\\Far Cry 4\\bin\\FC64.dll" --output FC4-native-ui-receiver.json
+Use a new report name. No loading, patching, installation or game launch.
+Synthetic fixtures test ASCII/wide references, malformed PE and false positives.
+The saved original DLL cannot currently be read by the analysis container;
+no result from the actual FC64 binary is claimed. Do not hook any candidate
+without further disassembly and validation.
+
+## Local ActionScript provider alternative (CI149 validated)
+Original patch systemic/mainroot contain identical DataProviderAS,
+DataProviderCreator, CThumbnailMenuPage, IDataProvider, IEventsProxy and
+DataBinderUtils action payloads (see offset metadata in evidence JSON).
+DataProviderCreator.__set__dataId chooses fire.utils.DataProvider for a
+nonempty id and DataProviderAS for an empty id. DataProviderAS stores an
+array, implements getLength/insertAt/SetAt/remove/replace/request, and returns
+DataResult without a FSCommand2 in indexed methods. CThumbnailMenuPage's
+DataRowsUpdate already constructs DataProviderAS, inserts aItems and calls
+facade.components.CreateList. This is a credible local-list reuse path,
+not proof of native Enhanced registration or arbitrary side-panel compatibility.
+No implementation export for fire.utils.DataProvider and no import-assets tags
+in four inspected patch code movies. Native receiver still needs evidence.
+The PE inventory now includes additional provider/navigation anchors,
+string-boundary/termination evidence and co-reference candidates in exception
+ranges; schema 2. Grouping remains heuristic, not disassembly or a hook address.
+
+## Original FC64 static report (schema 2)
+User report matches the audited binary SHA-256. Zero hits across 29 anchors,
+zero co-reference candidates, 238156 nonoverlapping PE exception ranges.
+The original search covered only 1,237,504 bytes in three non-executable
+sections of 44,515,840 file-backed bytes; executable .UBX2 was excluded.
+See audit/native-ui-receiver-original-evidence.json. This is a scoped
+negative result, not evidence of encryption, absence of a receiver, or an ABI.
+Schema 3 reports coverage explicitly. Optional --all-sections scans raw bytes
+in all file-backed sections, including executable ranges; never loads or
+unpacks the binary. Even an executable-section hit remains a heuristic.
+No hook address is accepted solely on this evidence. FC4Hook's documented
+F8 overlay is not an acceptable substitute for original Options > Enhanced.
+
+## Full on-disk scan closed; original widget libraries identified
+CI151 passed 4/4. The user's schema 3 report covers every file-backed section
+(44,515,840 bytes), same audited SHA. Only five nonterminated GFx substrings
+in .UBX2, no references, no co-reference groups. No native ABI evidence.
+Do not repeat the native string scan or infer packing/encryption. See original
+receiver evidence JSON full_scan.
+Actual patch systemic assets ImportAssets2 tags explicitly import
+UI/Common/SidePanelLib.feu (sidePanel_REF id 98), ButtonLib.feu, lib_PC.feu
+and lib.feu. Mainroot assets import ButtonLib and lib. CSidePanel creates
+mcButtonOptions via CreateList and sets setValueChangeFunction on list items.
+The four dependency movies are not in the initial 11-target handoff.
+The reader now indexes import symbols, and --widget-libraries selects only
+these four observed paths, both archive variants, with existing bounds and
+hashes. Default original menu bundle remains compatible. No movie rewriting,
+execution, receiver registration or UI claim. Use a new output name:
+    python feu_menu_sources.py "C:\\Game\\Far Cry 4\\data_win32" --widget-libraries --raw-bundle --output FC4-widget-libraries.zip
+Analyze with --widget-libraries --bundle-input. Synthetic test validates
+import parsing, malformed import rejection and target-set separation.
+
+## Recovered original widget libraries (CI152 validated)
+The private handoff contains all four observed libraries in common and patch.
+All eight stored SHA-256 hashes matched their manifest and decoded UEF v8
+tag trees validated, with matching FAT identities from the original audit.
+See audit/feu-widget-library-evidence.json for decoded identities and offsets.
+Patch lib.feu exports mcButtonOptions (id 125) and controls.CButtonOptions
+(id 245); the sprite init references Object.registerClass. Its setData reads
+sWidgetType, sName, sLocCurrentValues, sDescription, iCurrentValue, iIndex,
+bIsNvidia, bIsLocked, iStep and other fields. Selection attaches mcSelector,
+sets the values array, numeric current index and control ID. setValueChangeFunction
+assigns mCtrl.onValueChange. C_Selector renders m_aValues[m_iIndex]; C_SimpleBar
+clamps its value to 0..100. These are real widget semantics, not verified
+engine IDs. Enhanced must map selection indices and slider positions explicitly;
+stock Nvidia focus events are not custom settings dispatch. No modified FEU
+or active menu has been produced. The reader now exposes exported symbols,
+top-level init references and immediate literal member/method access candidates.
+The analysis runtime remains unavailable; these findings were reconstructed
+through Files and a bounded independent JS decoder, without committing assets.
+
+## Original widget row adapter (CI153 validated)
+Original C_Selector.move calls onValueChange(index, helper) at 201883 or
+onValueChange(index) at 201910. CButtonOptions.onUnfocus clears the callback
+at 199925; CSidePanel.onValueChange updates native DataOptions and sends
+onValueChanged, which Enhanced must NOT reuse. The new original source
+menu/EnhancedFpsRow.as constructs an isolated Selection row with positions
+0=off, 1=fps, uses a per-focus callback lease and routes stage/apply/reset/close
+only through explicit host-supplied synchronous functions. On reset rebuild
+from rowData before rebinding; on focus rebind after setData, unbind before
+removal. On backend stage or invalid snapshot fault close is required.
+Host owns the 64-bit native token, never stores it as an AS Number; host
+must supply verified widget provenance, open and route the six actual C
+ABI methods, serialize calls, and handle errors/cleanup. Node fixture tests
+the shared ES3 subset only; no AVM1 compiler or execution, FEU injection,
+receiver registration, automatic config save or actual game UI is asserted.
+WARP now tests the actual exported API with selector values 0/1 as well as
+the previous arbitrary mapping, followed by Present. Other pending features
+are not exposed as inert rows. No original asset contents are included.
+
+## Isolated AVM1 compilation gate (CI154 validated)
+MTASC 1.14-3 amd64 archival package (2013-06-11): SHA256
+86210e92dd51790c910b36d52f5075e35624833963a91f82deb9d83d3be4d782,
+from the Debian published upload record:
+https://tracker.debian.org/news/403232/accepted-mtasc-114-3-source-amd64/ .
+Package is extracted without installation, only in a separate CI job;
+no compiler or proprietary game assets are distributed. It is an obsolete
+toolchain and the published digest is pinned (PGP signature not independently
+validated here). menu/compile_avm1.py wraps the existing controller in an
+AS2 class, runs MTASC twice with version 8 and explicit classpaths, normalizes
+CWS if needed, checks size/tags/expected strings, rejects imported assets and
+AVM2, compares normalized bytes, outputs compile-only SWF and hash report.
+This is a compilation gate, not a VM test, native receiver, FEU patch, or
+release artifact. The original Node test remains separate. Local container
+is still unavailable; actual toolchain compatibility must be confirmed by CI.
+
+## Verified compilation and AVM1 fixture execution gate
+CI156 passed 5/5. The original controller compiles reproducibly to 2674 bytes
+of SWF8; exact hashes and artifact recorded in audit/avm1-compile-evidence.json.
+New FC4Avm1Fixture.as calls the same compiled source through a synthetic
+host and synthetic widgets; Ruffle 0.7.1 desktop (release API SHA256 pinned)
+under Xvfb/software GL runs the movie, verifies fifteen ordered trace cases
+and a unique pass marker. No real C++ callback or Scaleform engine in this
+fixture. The compile-only movie is unchanged, the execution fixture is not
+published as a game asset. CI must confirm emulator compatibility. Tool
+source: https://github.com/ruffle-rs/ruffle/releases/tag/v0.7.1 .
+
+## Explicit combined Apply and persistence
+FC4FpsMenuApplyAndSave joins the existing runtime transaction and config
+save at the host API boundary. It uses the exact revision returned from
+Apply, not a subsequent uncorrelated read. S_OK means both accepted and
+saved; S_FALSE means accepted but save failed, with exact persistence
+HRESULT and accepted snapshot. Failed Apply leaves output untouched and
+never calls disk Save. Retry the same payload with the expected disk mode;
+no-op acceptance does not advance the revision. No atomic cross-resource
+transaction, rollback, or implicit write. The existing volatile Apply and
+boolean AS2 adapter remain unchanged until a host can handle the richer
+result. Host still must verify widget provenance, exclude other writers,
+provide a trusted absolute Enhanced.cfg path and keep ownership valid.
+WARP tests exact snapshot, stale disk, accepted real change with failed
+save, retry, no-op and byte preservation. No new game deployment.
+
+## Separate compiled module relocation fixture
+CI160 passed 5/5; all fifteen Ruffle cases executed from the combined
+fixture (not the standalone module), and Windows ApplyAndSave passed.
+Evidence is recorded under independent_vm_fixture. The new test compiles
+the original host fixture against a nonfunctional stub class, then replaces
+only its empty DefineSprite and DoInitAction using the independently
+compiled module. A narrow MTASC tag allowlist, unique registry, matching
+export and synthetic stub marker are required; remap the leading UI16
+character ID and preserve all other host tag bytes and export table.
+The initializer code is byte-identical to the separately compiled module.
+Run the merged original fixture in Ruffle with the same fifteen cases;
+reject any stub trace. This tests a limited class relocation mechanism,
+not a general linker or an original FEU patch. No proprietary host accepted
+as supported; no native callback or actual Scaleform test. CI pending.
+
+## Exact-version offline FEU class preview
+CI161 Ruffle passed 15/15 with separately compiled initializer (2585 bytes)
+relocated from ID 20480 to 20481. Audit fixture generator error (missing
+empty payload) corrected separately. Original patch systemic/mainroot code
+movies contain 56/66 empty class sprites and one root frame; only observed
+triplets, initial header tags and final ShowFrame/End. New private tool
+menu/feu_class_preview.py pins exact UEF hashes and compiled module hash,
+checks the narrow topology, appends a new class triplet before ShowFrame
+(ID57 or67), preserves original tag bytes and writes a NEW preview directory.
+No stock action changes, no automatic registration, no archive repacking,
+no native receiver. Synthetic tests only at this commit; actual private
+preview not yet produced. --module-evidence exposes our own compiled SWF
+as Base64 in CI for private offline verification; no original bytes logged.
+
+## Private original class assembly evidence (CI162 green)
+Independent in-memory JS reconstruction verified the exact original UEF
+identities and the CI-built module digest. Both original class registries
+and all original tag bytes were preserved; the appended initializer hash
+matches the CI module exactly. See code_movie_class_preview.private_assembly_verification
+in audit/feu-original-menu-evidence.json. No proprietary bytes persisted.
+The Python preview CLI now pins the independently obtained output lengths
+and SHA256 values and accepts the existing extractor's lossless FWS8
+exports (restore only the UEF signature, then require the exact UEF hash).
+This is a regression oracle for a single compiled module version; intentional
+module changes require fresh reference generation, not bypassing the pin.
+No actual Python invocation on the original private movies was performed
+here. Structural evidence is not an engine execution or native binding.
+The remaining decisive gap is the actual game UI host and native receiver;
+no additional on-disk string scan or speculative game ID is justified.
+
+## Native navigation boundary and camera FOV candidate (CI163 green)
+Original mainroot CMainRoot.requestPageChange dispatches a native Send;
+SetPageToLoad receives feu, parentID, stateMask and menuIndex from the host.
+MainMenu top/sub items are populated via providers; CSystemicMenu initializes
+native event/provider wiring. The verified class append is not registration.
+Public FC4Hook API v3 at commit 1587cbb3b771ba9a2da4a6bfd97a281a177c7184
+has script/render callbacks and no dedicated Scaleform receiver API. Its
+public source corroborates CAPI_Player.SetPlayerFOV and SetPlayerNearFOV
+(player, degrees, blendSeconds, enabled) and GetLocalPlayerId. No dependency
+on FC4Hook or its F8 UI is introduced. New original Lua 5.1 adapter
+EnhancedFovNative.lua calls these functions only when a controlled host
+attests safe offline local camera context, epoch and exclusive ownership.
+Limits world 50..150 degrees and weapon 75..120 degrees (project policy,
+not an engine limit); no conversion of existing profile factor percentage.
+Explicit release uses 0,false only for owned requests, stale context refuses;
+no auto-reassert, no guessed native addresses. Request success means no Lua
+exception or explicit false, not effective camera verification. No native
+binding, actual game call, ADS/cutscene behavior or installation validated.
+Fixture runs stock Lua 5.1, not Dunia's VM. See audit/native-navigation-fov-evidence.json.
+
+## Scoped original common Lua UI bridge search (CI172)
+The analysis container is operational again. The previously supplied
+FC4-Development-Files.7z.001 contained the matching common.dat and common.fat;
+both full SHA256 identities verified against the saved original manifest.
+All 3281 FAT2 v9 entries decoded with the existing LZO1X format; 13 met the
+narrow Lua candidate rule (Lua signature or text starting with --, local,
+function after whitespace). A bounded ASCII identifier heuristic for CAPI_,
+UI, GFx, Scaleform, Movie, Flash, DataProvider, PageChange or Menu found only
+CAPI_Entity in one Lua 5.1 resource. No native UI registration/dispatch
+candidate from that scope. This is a limited negative result, not an opcode
+analysis or a search of patch Lua, and does not exclude a binding elsewhere.
+Do not repeat the common scan. No original bytes committed or executed.
+
+## Append-only original patch archive preview (CI176 green)
+The private FEU class previews already have independent exact output hashes.
+New menu/feu_patch_preview.py accepts only the pinned original patch FAT/DAT
+and both verified UEF8 previews. It copies the entire original DAT unchanged,
+appends two aligned uncompressed resources and redirects only their two existing
+FAT2 v9 records, preserving key order, other records and trailer. Uncompressed
+PC records use zero scheme/uncompressed-size field (Gibbed.Dunia2 BigFile.cs
+format reference: https://github.com/gibbed/Gibbed.Dunia2/blob/master/Gibbed.Dunia2.FileFormats/BigFile.cs).
+It independently rehashes the original DAT prefix and compares appended bytes,
+checks source and output hashes and creates a new private preview folder only.
+No compression library needed, no game installation, no registration, no stock
+callback changes and no native binding. Requires roughly 1.92 GB free space
+for the output plus the existing inputs. Synthetic tests cover preservation,
+identity mismatch, duplicate records, bounds, corruption and refusal to replace.
+Actual original patch pair could not be read this turn (container ClientError);
+no real archive output or Dunia loading is claimed. Do not install the preview.
+
+
+## Playable trial priority — 2026-12-04
+
+Stock rebuild user 1a53c6b PASS 406 resources, 166 unchanged (153 LZO/13 raw), 240 targets/480 fields, 3 fixed, cleanup, exact FAT/DAT SHA in audit. User prioritizes playable FOV/DLSS in original Options > Enhanced; stop secondary work. Experimental 95-degree stock archive trial with exact pinned output, closed game, backup receipt, per-file atomic replacement and recovery, no DLL/no DLSS/no menu, fixture added not executed. Actual menu receiver, camera safe live context, primary chain/temporal contract remain blockers. FC4Hook trusted native dump if available separate session as name lead, no F8 substitute or co-loaded diagnostics. No hosted CI.
+
+
+## Owner FOV choices
+
+2026-12-04 — Owner requests FOV choices up to 120 degrees. Policy for future native Enhanced: independent world 50..120, weapon/vehicle/mount 75..120, step 5, Original/preserve for each, ADS separate. Lower bounds and step follow existing controlled adapter/archive conventions; no engine angle-axis or limit inferred. Updated existing EnhancedFovNative.lua world maximum from 150 to 120 and validate step 5 for both world/weapon requests; release semantics unchanged (only owned override), all endpoints and step choices regression-tested in fixture code; CI pending. Existing archive vehicle/mount/viewmodel choices already 75..120 by five. Existing FOVScaleFactor percent profile schema 100..175 preserved and not interpreted as degrees. No new settings key, actual native menu binding, script host, vehicle setter or activation. Prior pinned FC4Hook source confirms candidate CAPI names and script-thread host, but not actual runtime binding or license for copying upstream implementation. No repeat of closed FOV/TXAA campaigns; retain original archives. Need actual verified script entry/receiver before calling setters in game.
+
+## External format comparison — 2026-12-10
+
+See [FC6 Dunia note](https://github.com/rehan-remade/universal-modder/blob/a34eae75732d7fd5e7810abde188063e72829525/knowledge/games/far-cry-6/dunia-engine-modding-and-swf-format.md) and [FEU format note](https://github.com/rehan-remade/universal-modder/blob/a34eae75732d7fd5e7810abde188063e72829525/knowledge/techniques/dunia-swf-file-format.md). Owner-supplied Universal Modder FC6 FEU/SWF note and companion format note reviewed at a34eae75732d7fd5e7810abde188063e72829525 (MIT root; community workflow not independently reproduced). Existing Gibbed.Dunia pinned revision a43405c unchanged; rechecked EntrySerializerV09 and EntryDecompression. FC6 BigFile v11 uses different bit packing from FC4 v9; never port its offsets or D3D12 shader layout to FC4. Existing FC4 evidence is stronger: 20 original records/11 keys decoded and UEF8 structure verified; shared CSidePanel action structure and original widget library audited, original class preview assembly verified, synthetic AVM1 execution only. Native registration/receiver ABI and game execution remain unverified. FEU header normalization and merge-not-replace policy already implemented as constrained previews; no source imports, archive modification, new scan or change to rendering. Keep these references for native menu/installer after first DLAA publication. CI827 on 2c3f25baa129f3334e582f4c62afab47ee582a42 verified all five jobs successful; CI828 5/5 verified. Fresh licensed private build and five targeted fixtures still required before offline base trial; no SDK/game validation claimed.
+
+## CryHook5 — script-system reference, not a native menu implementation
+
+Pass 110 — CryHook5 native scripting reference and CI reconciliation: Owner reference Force67/CryHook5 archived repository, revision 31b83c90faf02f1d3e9bb549abd3614b9a451466, reviewed README, LICENSE, D3DHook, ScriptSystem, Menu, Init, Game, ContentDumps, CustomText and InputHook. License: code/cryhook5 GPLv3; shared hooking code separately permissive (MIT-style), bundled vendor licenses not fully audited. No imports. ScriptSystem uses signature-resolved engine Lua state, ExecuteString/ExecuteFile and closure/field registration; ContentDumps entire implementation disabled by #if 0, CustomText initializer returns immediately. These are source-level leads only, not operational exports or evidence of FC4 ABI. D3DHook shows FC5 factory/Present call-site differences between builds, but uses raw global swapchain pointer, unchecked COM initialization, direct vtable patching without demonstrated protection restoration, and legacy Present drops flags; no validated resize/teardown or NGX temporal route. Init runs substantial work in DllMain; Menu executes Lua from ImGui drawing path without established game script-thread ownership; arbitrary local script loading and F8 overlay are not accepted Enhanced design. No copying offsets, signatures, hooks, loading third-party DLLs, authentication checks, or changing game assets. Future FC4 work after DLAA: require exact build identity and unique validated script entry/registration context, script-thread and VM epoch ownership, typed limited callbacks, explicit lifetime and rollback; distinguish Lua/C++ bridge from Scaleform/AVM1 host receiver. Existing FC4 FOV adapter and original menu evidence remain unchanged; no repeated receiver/FEU scans. No new evidence for current FP16 raster refusal or first NGX evaluation. Prototype CI827 5/5 verified on 2c3f25baa129f3334e582f4c62afab47ee582a42, private build and five targeted checks/receipt still required before short reversible offline main campaign AA Off trial. CI829 run 48485460769: 5/5 successful, verified; CI830 run 48485732538: 3/5 successful, not fully verified. No runtime change or game validation.

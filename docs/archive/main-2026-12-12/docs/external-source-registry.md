@@ -1,0 +1,64 @@
+# Registre des références externes — 2026-12-10
+
+Owner-supplied source index. Consult before changing the relevant subsystem;
+record new upstream revisions only after targeted comparison. Pinned reference
+revisions are not build dependencies. No third-party binaries, SDK redistribution,
+game assets, blind source imports or automatic runtime changes.
+
+| Reference | Reviewed revision / scope | Use / constraint |
+|---|---|---|
+| [HenDGS/fc5-dlss](https://github.com/HenDGS/fc5-dlss) | [88605f3](https://github.com/HenDGS/fc5-dlss/tree/88605f305892c0941e36dc990556b62d9151274f) | Dunia temporal route, camera upload, native TAA jitter; custom MIT-like attribution/commercial permission; FC5 encodings not FC4 evidence. See docs/fc5-dlss-reference.md. |
+| [Filoppi/Luma-Framework](https://github.com/Filoppi/Luma-Framework) | [30c4045](https://github.com/Filoppi/Luma-Framework/tree/30c4045a47edc1a175646bd8a0e18b89778f91e5) | Temporal reprojection, GPU isolation, deferred consumer, HDR; custom MIT with attribution/commercial permission. See docs/luma-reference-and-source-audit.md. |
+| [emoose/DLSSTweaks](https://github.com/emoose/DLSSTweaks) | [1d2fddb](https://github.com/emoose/DLSSTweaks/tree/1d2fddbe3d1e8f403f795afc17e7db239a83f6a2) | MIT root; parameter observations already adapted; no runtime patches or foreign IDs. See docs/dlsstweaks-reference.md. |
+| [gibbed/Gibbed.Dunia](https://github.com/gibbed/Gibbed.Dunia) | [a43405c](https://github.com/gibbed/Gibbed.Dunia/tree/a43405cab3ea206ed0e9fcc6222fc2e36d545eea) | zlib license; Big/EntrySerializerV09.cs, hash and archive tools; no wholesale import. |
+| [Open-Source-Modding repositories](https://github.com/orgs/Open-Source-Modding/repositories) | organization inventory inspected; not a single revision or license | Select relevant repositories only; per-project license/audit required. |
+| [Open-Source-Modding/Gibbed.Dunia](https://github.com/Open-Source-Modding/Gibbed.Dunia) | [4346e3b](https://github.com/Open-Source-Modding/Gibbed.Dunia/tree/4346e3b30a5b162d783efd36eea76198d0721e38) | FC4 unpack entry point, BigFileV2, BigFileV2_64, Big/BigFileLayoutV09, EntrySerializerV09, NameHasher64, EntryDecompression; zlib source notices. V9 type 2 is LZ4, not zlib. See below. |
+| [Open-Source-Modding/Gibbed.Dunia2](https://github.com/Open-Source-Modding/Gibbed.Dunia2) | [d8d9937](https://github.com/Open-Source-Modding/Gibbed.Dunia2/tree/d8d99375934da0d0c8f4511e346455d396fc031c), tree only | Historical sub-FAT, binary object formats; inspect exact file and license before use. |
+| [Open-Source-Modding/FCBConverter](https://github.com/Open-Source-Modding/FCBConverter) | [03555d3](https://github.com/Open-Source-Modding/FCBConverter/tree/03555d358ce159f7dd2334c9259de73b72228ffb), README/tree | GPLv3; independent reference for binary objects, FCB/menu/FOV and archive tooling, no code imported. |
+| [Open-Source-Modding/FarCry4-File-Lists](https://github.com/Open-Source-Modding/FarCry4-File-Lists) | [8a39b1c](https://github.com/Open-Source-Modding/FarCry4-File-Lists/tree/8a39b1cf2ef5cd430ca72d0728a3e06efd64ed64), README, selected list prefixes | README: 345319 unique names seeded from FCCU 2017, unverified against real install. Shader list header says 6/34925, only index.cso/dso/hso/pso/rs/vso names; useful for archive navigation, not naming all shaders. common.filelist leads engine/settings and Domino. No bulk list import; license/rights not established. CRC64 path identity is not DXBC SHA256 or runtime provenance. |
+| [NVIDIA-RTX/Streamline_Sample](https://github.com/NVIDIA-RTX/Streamline_Sample) | [94da85b](https://github.com/NVIDIA-RTX/Streamline_Sample/tree/94da85b6594e6c5109e84f995f5969811014c71f) | StreamlineSample.cpp lines 1307–1329: raster pixel jitter, reverse depth, pixel motion normalized by render size, reset on new passes; SLWrapper tags resources with render extent and lifetime. NGXWrapper includes D3D11/Reflex/latewarp. Official sample, SDK-specific license and dependencies; no import or SDK switch. Our normalized UV -> NGX pixel scaling is the inverse of sample pixel -> SL normalized scaling. |
+| [NVIDIA/DLSS](https://github.com/NVIDIA/DLSS) | [9981c63](https://github.com/NVIDIA/DLSS/tree/9981c6350dc58c0ce21f024fd65e31e851c31689) | Exact local authorized SDK only; private build pins headers/library/DLL. Native DLAA preset M requested, actual model unverified. |
+| [NVIDIA-RTX/Streamline](https://github.com/NVIDIA-RTX/Streamline) | [625db07](https://github.com/NVIDIA-RTX/Streamline/tree/625db07d4bca5abc67d781c42af7e7fb0761f1b6) | Existing pinned public headers and programming guide; alternative backend only, no simultaneous NGX/SL. |
+| [Universal Modder — FC6 Dunia/SWF/FEU](https://github.com/rehan-remade/universal-modder/blob/a34eae75732d7fd5e7810abde188063e72829525/knowledge/games/far-cry-6/dunia-engine-modding-and-swf-format.md) | [a34eae7](https://github.com/rehan-remade/universal-modder/tree/a34eae75732d7fd5e7810abde188063e72829525); [companion format note](https://github.com/rehan-remade/universal-modder/blob/a34eae75732d7fd5e7810abde188063e72829525/knowledge/techniques/dunia-swf-file-format.md) | MIT root; secondary community notes, FEU/AVM1 and merge strategy; not proof of FC4 receiver or rendering. FC6 v11 packing differs from FC4 v9. No code or assets imported. |
+| [REAC 2023 — Far Cry Dunia Engine Shader Pipeline](https://enginearchitecture.realtimerendering.com/downloads/reac2023_dunia_shader_pipeline.pdf) | Illner / He; original conference PDF, 60 slides, reviewed 2026-12-10 | Public technical presentation; dynamic D3D11 state and shader-family architecture; FC6 migration evidence only. No copying license established; reference only. |
+| [Force67/CryHook5](https://github.com/Force67/CryHook5/tree/31b83c90faf02f1d3e9bb549abd3614b9a451466) | [31b83c9](https://github.com/Force67/CryHook5/tree/31b83c90faf02f1d3e9bb549abd3614b9a451466); targeted source review, archived | GPLv3 code/cryhook5, separate MIT-style shared hooks. Lua registration, version-sensitive D3D11 boundaries; F8 overlay not native menu; disabled dump/localization prototypes. Reference only, no imported code. |
+
+Other organization leads (not source-audited): FC_Plugins, blender-io-dunia,
+Gibbed.IO, Gibbed.ProjectData, FarCry3/5/6/Primal/NewDawn-File-Lists,
+WD_Cam_Tools and XeGTAO. Later priorities only; no new dependency.
+
+## Pass88: archive evidence applied
+
+Existing owner metadata (A56, pass72): fcc_main FAT2 v9, 118852 root entries,
+128219 child entries, 55 subarchives, FAT 4941672 bytes. From the fork's
+BigFileLayoutV09.cs and EntrySerializerV09.cs, zero localization and zero
+unknown-block counts followed by one four-byte count per child block and
+20 bytes per entry predicts:
+
+32 + 20 * (118852 + 128219) + 4 * 55 = 4941672 bytes.
+
+This matches the metadata exactly, not actual original bytes. Implement
+a narrow corpus-only reader for Windows flags 769 and this exact framing.
+Require full validation of every count and EOF before yielding any entry,
+then retain existing bounds, duplicates, resource size and decompression
+checks across root/child entries. No encryption, localization sections,
+unknown2 blocks, additional platform variants, LZ4 decoder or archive
+writing added. All strict exact-identity callers remain flat-only.
+Target only the missing archive if further corpus recovery is necessary;
+no full rescan or hardware trial requested. The source list cannot prove
+which shader was selected by the actual renderer. Existing corpus metrics
+remain unchanged until original FAT/DAT is scanned.
+
+Pass88 follow-up: cap Windows v9 child block count at 4096 before allocating ranges (owner archive has 55), enforce actual FAT read ceiling of 64 MiB even if file grows after stat. Add synthetic exact-size excessive empty-block negative. Original bytes still unavailable; limits are defensive policy, not engine format limits. CI791 pending at inspection; new CI pending.
+
+## Owner reference review — 2026-12-10
+
+Owner-supplied Universal Modder FC6 FEU/SWF note and companion format note reviewed at a34eae75732d7fd5e7810abde188063e72829525 (MIT root; community workflow not independently reproduced). Existing Gibbed.Dunia pinned revision a43405c unchanged; rechecked EntrySerializerV09 and EntryDecompression. FC6 BigFile v11 uses different bit packing from FC4 v9; never port its offsets or D3D12 shader layout to FC4. Existing FC4 evidence is stronger: 20 original records/11 keys decoded and UEF8 structure verified; shared CSidePanel action structure and original widget library audited, original class preview assembly verified, synthetic AVM1 execution only. Native registration/receiver ABI and game execution remain unverified. FEU header normalization and merge-not-replace policy already implemented as constrained previews; no source imports, archive modification, new scan or change to rendering. Keep these references for native menu/installer after first DLAA publication. CI827 on 2c3f25baa129f3334e582f4c62afab47ee582a42 verified all five jobs successful; CI828 5/5 verified. Fresh licensed private build and five targeted fixtures still required before offline base trial; no SDK/game validation claimed.
+
+## REAC 2023 — architectural implications
+
+Owner REAC 2023 reference: Illner/He, Far Cry Dunia Engine Shader Pipeline, 60-slide conference PDF, reviewed 2026-12-10; public presentation, no reuse license established, no copied slides/code/assets. Slides 8/18 distinguish old dynamic D3D11 render state from shader data; slides 15–17 describe families and FC6 32-bit ShaderID, not a proven FC4 archive encoding. Slides 39–41 describe migration-time mismatches and >90% initial runtime-state fallback, with blend and target formats prominent. Slides 35–36 distinguish essential layout/output/skinning from optional variations; slides 46–48/54 describe runtime observations for validation and prioritization. Project implication: key admission on live shader pair/stages and actual bindings/state, not digest alone; prioritize observed producer-consumer edges; preserve native path for unsupported cases, never skip original draws on the strength of this reference. Existing Pass109 native-color hypothesis and state reason trace implement a narrow step; paper does not establish exact FC4 producer state, color encoding, exposure, motion, or a valid NGX boundary. Existing corpus/census not a complete runtime contract. No new render changes before exact CI827-green prototype trial; no redundant capture, no D3D12 port, no relaxed identity/query/rollback guards. CI829 3/5 not fully verified.
+
+## CryHook5 — source-level scripting and renderer comparison
+
+Pass 110 — CryHook5 native scripting reference and CI reconciliation: Owner reference Force67/CryHook5 archived repository, revision 31b83c90faf02f1d3e9bb549abd3614b9a451466, reviewed README, LICENSE, D3DHook, ScriptSystem, Menu, Init, Game, ContentDumps, CustomText and InputHook. License: code/cryhook5 GPLv3; shared hooking code separately permissive (MIT-style), bundled vendor licenses not fully audited. No imports. ScriptSystem uses signature-resolved engine Lua state, ExecuteString/ExecuteFile and closure/field registration; ContentDumps entire implementation disabled by #if 0, CustomText initializer returns immediately. These are source-level leads only, not operational exports or evidence of FC4 ABI. D3DHook shows FC5 factory/Present call-site differences between builds, but uses raw global swapchain pointer, unchecked COM initialization, direct vtable patching without demonstrated protection restoration, and legacy Present drops flags; no validated resize/teardown or NGX temporal route. Init runs substantial work in DllMain; Menu executes Lua from ImGui drawing path without established game script-thread ownership; arbitrary local script loading and F8 overlay are not accepted Enhanced design. No copying offsets, signatures, hooks, loading third-party DLLs, authentication checks, or changing game assets. Future FC4 work after DLAA: require exact build identity and unique validated script entry/registration context, script-thread and VM epoch ownership, typed limited callbacks, explicit lifetime and rollback; distinguish Lua/C++ bridge from Scaleform/AVM1 host receiver. Existing FC4 FOV adapter and original menu evidence remain unchanged; no repeated receiver/FEU scans. No new evidence for current FP16 raster refusal or first NGX evaluation. Prototype CI827 5/5 verified on 2c3f25baa129f3334e582f4c62afab47ee582a42, private build and five targeted checks/receipt still required before short reversible offline main campaign AA Off trial. CI829 run 48485460769: 5/5 successful, verified; CI830 run 48485732538: 3/5 successful, not fully verified. No runtime change or game validation.
