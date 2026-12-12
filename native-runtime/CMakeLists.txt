@@ -71,6 +71,8 @@ if(WIN32 AND MSVC)
   # mock backend, and an SDK-free proxy build that can never arm.
   add_library(FC4DirectRuntime STATIC ../direct-dlaa/direct_dlaa_runtime.cpp)
   target_include_directories(FC4DirectRuntime PUBLIC ../direct-dlaa)
+  # PUBLIC: consumers outside this directory (private-ngx) need C++17 too.
+  target_compile_features(FC4DirectRuntime PUBLIC cxx_std_17)
   target_link_libraries(FC4DirectRuntime PUBLIC minhook d3d11 dxgi d3dcompiler bcrypt)
   add_executable(warp_direct_dlaa_test ../direct-dlaa/warp_direct_dlaa_test.cpp)
   target_link_libraries(warp_direct_dlaa_test PRIVATE FC4DirectRuntime user32)

@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 194 (2026-12-12, branche claude/project-thread-xz761j) — C++17 exigé pour le proxy DLAA direct privé (échec C7525 de la première compilation privée de ddaf848). Aucun essai en jeu.
+
 Pass 193 (2026-12-12, branche claude/project-thread-q70yzx, à fusionner dans claude/project-thread-xz761j) — corrections de l'audit du dépôt sur la route DLAA directe : chemin exact de nvngx_dlss.dll, aucune publication sans viewport décalé, plusieurs instances de shader par rôle, Present étranger ignoré, journal ouvert en continu, compilation à la préparation ; CI sur les branches claude/** avec annulation des exécutions dépassées. Aucun essai en jeu.
 
 Pass 192 (2026-12-11, branche claude/project-thread-xz761j) — route DLAA directe ajoutée, voir docs/direct-dlaa-route.md. Aucun essai en jeu.
