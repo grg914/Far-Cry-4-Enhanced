@@ -1245,6 +1245,17 @@ class PrivateTrialTest(unittest.TestCase):
             saved=json.loads(collect_trial_report(session,"a"*40,None).read_text())
             self.assertEqual(qualification_blockers(saved)["status"],"fault_witness_or_invalid")
 
+    def test_direct_dlaa_launcher_uses_owned_sidecar_rollback(self):
+        root=Path(__file__).resolve().parents[1]
+        launcher=(root/'private-ngx/run_direct_dlaa.ps1').read_text(encoding='utf-8')
+        removal=launcher.split("function Remove-Proxy",1)[1].split("if ($Uninstall)",1)[0]
+        self.assertIn("direct_dlaa_sidecar.ps1",launcher)
+        self.assertIn("$sidecarMarker =",launcher)
+        self.assertIn("Write-FC4DirectDlaaSidecar",launcher)
+        self.assertIn("Remove-FC4DirectDlaaSidecar",removal)
+        self.assertLess(removal.index("Test-Path -LiteralPath $target"),removal.index("Remove-FC4DirectDlaaSidecar"))
+        self.assertIn("Refusing to overwrite a pre-existing sidecar", (root/'private-ngx/direct_dlaa_sidecar.ps1').read_text(encoding='utf-8'))
+
     def test_fault_witness_is_recorded_at_observed_loss(self):
         hooks=(Path(__file__).resolve().parents[1]/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         begin=hooks.split("void STDMETHODCALLTYPE hookBegin(",1)[1].split("void STDMETHODCALLTYPE hookEnd(",1)[0]

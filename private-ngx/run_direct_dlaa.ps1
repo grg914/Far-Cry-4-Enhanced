@@ -30,6 +30,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'direct_dlaa_sidecar.ps1')
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Native Windows x64 PowerShell required.' }
 if ($MotionValidity -and -not $MotionHybrid) { throw '-MotionValidity requires -MotionHybrid.' }
 if ($MotionJitterCorrection -and -not $MotionHybrid) { throw '-MotionJitterCorrection requires -MotionHybrid.' }
@@ -50,17 +51,38 @@ $marker = Join-Path $GameBin 'd3d11.dll.fc4-direct-dlaa.sha256'
 # Ubisoft Connect relaunches FarCry4.exe without this script's environment:
 # the proxy reads its settings from this file next to the DLL instead.
 $sidecar = Join-Path $GameBin 'fc4-direct-dlaa.env'
+$sidecarMarker = Join-Path $GameBin 'fc4-direct-dlaa.env.fc4-sha256'
 
 function Remove-Proxy {
-    if (Test-Path -LiteralPath $sidecar) { Remove-Item -LiteralPath $sidecar -Force }
-    # Remove only the file this script installed (hash recorded in the marker).
-    if (-not (Test-Path -LiteralPath $target)) { if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force }; Write-Host 'Rollback: aucun d3d11.dll a retirer.'; return $true }
-    if (-not (Test-Path -LiteralPath $marker)) { Write-Warning "d3d11.dll present mais non installe par ce script : laisse en place ($target)."; return $false }
-    $expected = (Get-Content -LiteralPath $marker -Raw).Trim()
-    if ((Sha256 $target) -ne $expected) { Write-Warning 'd3d11.dll modifie depuis l''installation : laisse en place.'; return $false }
-    Remove-Item -LiteralPath $target -Force
-    Remove-Item -LiteralPath $marker -Force
-    Write-Host 'Rollback: d3d11.dll retire, jeu revenu a l''etat d''origine.'
+    # The DLL marker proves ownership of the installation. Never delete an
+    # unowned sidecar merely because it has the expected filename.
+    $owned = $false
+    if (Test-Path -LiteralPath $target) {
+        if (-not (Test-Path -LiteralPath $marker)) { Write-Warning "d3d11.dll present mais non installe par ce script : laisse en place ($target)."; return $false }
+        $expected = (Get-Content -LiteralPath $marker -Raw).Trim()
+        if ((Sha256 $target) -ne $expected) { Write-Warning 'd3d11.dll modifie depuis l''installation : laisse en place.'; return $false }
+        Remove-Item -LiteralPath $target -Force
+        Remove-Item -LiteralPath $marker -Force
+        $owned = $true
+    } elseif (Test-Path -LiteralPath $marker) {
+        # Handles interruption after writing the ownership marker but before
+        # the DLL copy completed.
+        Remove-Item -LiteralPath $marker -Force
+        $owned = $true
+    }
+    if ($owned) {
+        if (-not (Remove-FC4DirectDlaaSidecar -Path $sidecar -MarkerPath $sidecarMarker)) {
+            Write-Warning 'Sidecar absent de son marqueur, modifie ou non possede : laisse en place.'
+            return $false
+        }
+        Write-Host 'Rollback: proxy et sidecar possedes retires.'
+        return $true
+    }
+    if ((Test-Path -LiteralPath $sidecar) -or (Test-Path -LiteralPath $sidecarMarker)) {
+        Write-Warning 'Sidecar sans preuve de propriete du proxy : fichiers laisses intacts.'
+        return $false
+    }
+    Write-Host 'Rollback: aucun proxy ou sidecar appartenant au projet.'
     return $true
 }
 
@@ -111,6 +133,10 @@ if (-not (Test-Path -LiteralPath (Join-Path $runtime 'nvngx_dlss.dll') -PathType
 # ---------------------------------------------------------------- confirmation
 if (Game-Running) { throw 'Fermer Far Cry 4 avant l''essai.' }
 if (Test-Path -LiteralPath $target) { throw "Un d3d11.dll existe deja dans $GameBin. Lancer d'abord ce script avec -Uninstall, ou le retirer manuellement s'il ne vient pas de ce projet." }
+if (Test-Path -LiteralPath $marker) { throw "Un marqueur de proxy existe deja dans $GameBin. Lancer d'abord ce script avec -Uninstall." }
+if ((Test-Path -LiteralPath $sidecar) -or (Test-Path -LiteralPath $sidecarMarker)) {
+    throw "Un sidecar ou son marqueur existe deja dans $GameBin. Aucun fichier preexistant ne sera ecrase; verifier puis lancer -Uninstall si ces fichiers appartiennent au projet."
+}
 $guidText = (Read-Host 'GUID de projet NGX autorise (le meme que pour les essais precedents)').Trim()
 $guid = [Guid]::Empty
 if (-not [Guid]::TryParse($guidText, [ref]$guid) -or $guid -eq [Guid]::Empty) { throw 'GUID invalide.' }
@@ -152,9 +178,12 @@ $vars = [ordered]@{
 }
 try {
     $lines = foreach ($k in $vars.Keys) { if ($null -ne $vars[$k]) { "$k=$($vars[$k])" } }
-    [IO.File]::WriteAllText($sidecar, (($lines -join "`r`n") + "`r`n"), (New-Object Text.UTF8Encoding($false)))
-    Copy-Item -LiteralPath $dll -Destination $target
+    $sidecarText = (($lines -join "`r`n") + "`r`n")
+    # Write the DLL ownership marker first so finally/-Uninstall can recover
+    # even if sidecar or DLL installation is interrupted.
     Set-Content -LiteralPath $marker -Value $dllHash -Encoding ASCII
+    Write-FC4DirectDlaaSidecar -Path $sidecar -MarkerPath $sidecarMarker -Content $sidecarText | Out-Null
+    Copy-Item -LiteralPath $dll -Destination $target
     if ((Sha256 $target) -ne $dllHash) { throw 'Copie de d3d11.dll alteree.' }
     foreach ($k in $vars.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k, 'Process'); [Environment]::SetEnvironmentVariable($k, $vars[$k], 'Process') }
     Write-Host "Lancement de Far Cry 4 (journal : $log)"

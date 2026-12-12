@@ -148,6 +148,7 @@ jobs:
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'private-ngx/run_direct_dlaa.ps1'),[ref]$tokens,[ref]$errors)
           if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
           & (Join-Path $PWD 'audit/test_enhanced_stock_guard.ps1')
+          & (Join-Path $PWD 'audit/test_direct_dlaa_sidecar.ps1')
       - name: Exercise private parent build graph with excluded child projects
         shell: pwsh
         run: |
