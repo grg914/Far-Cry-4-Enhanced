@@ -1,3 +1,12 @@
+## Pass 245: faster page discovery, settings folder fallback
+
+c526289 trial: each options page sat in a fresh 64-192 KB private region, so rescanning the
+regions of earlier finds never helped and pages were found by the 15 s full scan only (rows
+missing in the main menu). Regions up to 1 MB are now scanned every 250 ms (`menu_scan ... mb=`
+gives the size scanned). `saved=0` with no file error meant the game process had no usable
+LOCALAPPDATA: the folder now falls back to USERPROFILE\AppData\Local and to the log path;
+`menu_settings_path from=... path=...` logs the choice.
+
 ## Pass 244: rows on every menu opening, settings saved
 
 The 6d46da6 trial showed the game creates a new options page object each time the menu opens
