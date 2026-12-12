@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E13",
+    "checkpoint": "E14",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI991 4/5, native_warp_direct_dlaa 48 assertions; E13 correction CI pending",
+    "validation": "CI994 5/5 verified; E14 producer readback CI pending",
     "available": false,
-    "next": "Verify E13 CI before producer constants instrumentation and controlled hybrid. Merge validated main into branch immediately before combined trial, preserve branch-only work. Include mip bias A/B and motion blur ON/OFF.",
+    "next": "Verify E14 CI; controlled hybrid math and spatial coverage, no live activation; merge validated main immediately before trial.",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -771,7 +771,8 @@
       "producer_constants_verified": false,
       "game_verified": false,
       "upstream_reference_reported": "f3a1ce0",
-      "baseline_policy": "merge not rebase immediately before trial; no modifications to main; Claude owns FPS/stability"
+      "baseline_policy": "merge not rebase immediately before trial; no modifications to main; Claude owns FPS/stability",
+      "producer_probe": "nine exact historical SHA256; sampled b0+832/848 after swaps, MRT4/t1 identity, no verified live coverage"
     }
   }
 }

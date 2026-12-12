@@ -2,6 +2,7 @@
 #include "direct_dlaa_runtime.hpp"
 #include "af16_scope.hpp"
 #include "motion_census.hpp"
+#include "motion_producer_probe.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
@@ -129,6 +130,8 @@ Role roleOf(ID3D11PixelShader* ps) noexcept {
 struct Render {
     Af16Cache af16Cache;
     MotionCensus motionCensus;
+    ProducerReadback producerReadbacks[kMotionProducerCount];
+    uint64_t producerFrame[kMotionProducerCount]{}; // frame + 1, one attempt per producer per sampled frame
     UINT censusAttemptW{}, censusAttemptH{};
     bool af16Logged{};
     ComPtr<ID3D11Device> device;
@@ -457,6 +460,7 @@ void probeScenePass() noexcept {
 }
 
 // ---------------------------------------------------------------- shader identity
+constexpr GUID kMotionProducerTag{0x9756e29b,0x2721,0x45c4,{0x94,0x72,0x35,0x65,0x63,0x92,0x08,0xa1}};
 bool hexToBytes(const char* hex, unsigned char (&out)[32]) noexcept {
     if (!hex || std::strlen(hex) != 64) return false;
     auto nib = [](char c) -> int { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
@@ -483,6 +487,16 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
     if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside) return hr;
     unsigned char digest[32]{};
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
+    if(gCfg.motionProbe) {
+        for(UINT i=0;i<kMotionProducerCount;++i) {
+            unsigned char expected[32]{};
+            if(hexToBytes(kMotionProducerHashes[i],expected) && !std::memcmp(digest,expected,32)) {
+                const UINT tag=i+1;
+                (*out)->SetPrivateData(kMotionProducerTag,sizeof(tag),&tag);
+                break;
+            }
+        }
+    }
     notePixelShader(*out, code, size, digest);
     try { std::lock_guard<std::mutex> lock(gPsIdMutex); if (gPsId.size() < 65536) gPsId[*out] = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3]; } catch (...) {}
     if (gCfg.quality) { const uint32_t id = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3]; if (captureId(id)) keepCode(*out, id, code, size); }
@@ -1476,6 +1490,8 @@ HRESULT ensureSized() noexcept {
 void forgetScene() noexcept {
     forgetTwins();
     gR->motionCensus.reset(); gR->censusAttemptW=gR->censusAttemptH=0;
+    for(auto& readback:gR->producerReadbacks) readback.reset();
+    for(auto& frame:gR->producerFrame) frame=0;
     gR->depthSrv.Reset(); gR->mainDepth.Reset(); gR->mainBound = false;
     gR->width = gR->height = 0;
     releaseSized();
@@ -1527,6 +1543,7 @@ void captureMotion() noexcept {
         HRESULT hr=E_INVALIDARG;
         if(raw) {
             raw->GetDesc(&rv); ComPtr<ID3D11Resource> rr; raw->GetResource(rr.GetAddressOf());
+            for(auto& readback:gR->producerReadbacks) readback.join(gR->frameNo,rr.Get());
             ComPtr<ID3D11Texture2D> mt;
             if(rr && SUCCEEDED(rr.As(&mt))) {
                 realDesc(mt.Get(), &rt);
@@ -1902,6 +1919,62 @@ void afterDraw() noexcept {
     }
     gR->swappedMask = 0;
 }
+// Called only for a draw that will be forwarded, after all view/CB swaps.
+// Limit to one attempted capture per exact shader per 120 frames; no map here.
+void probeMotionProducer() noexcept {
+    if(!gCfg.motionProbe || gR->frameNo%120 || !gR->sceneStarted || gR->postAnchor ||
+       gR->motionSeen || gR->fullPhase || !gR->currentPS) return;
+    auto* c=gR->ctx.Get();
+    ComPtr<ID3D11PixelShader> ps; c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
+    UINT tag=0, len=sizeof(tag);
+    if(!ps || FAILED(ps->GetPrivateData(kMotionProducerTag,&len,&tag)) || len!=sizeof(tag) || !tag || tag>kMotionProducerCount) return;
+    const UINT i=tag-1;
+    if(gR->producerFrame[i]==gR->frameNo+1 || gR->producerReadbacks[i].pending()) return;
+    gR->producerFrame[i]=gR->frameNo+1;
+    Inside inside;
+    ComPtr<ID3D11Buffer> cb;
+    UINT first=0,count=4096;
+    if(gR->ctx1) gR->ctx1->PSGetConstantBuffers1(0,1,cb.GetAddressOf(),&first,&count);
+    else c->PSGetConstantBuffers(0,1,cb.GetAddressOf());
+    ID3D11RenderTargetView* rtvs[5]{}; c->OMGetRenderTargets(5,rtvs,nullptr);
+    ComPtr<ID3D11Resource> res;
+    D3D11_RENDER_TARGET_VIEW_DESC vd{};
+    if(rtvs[4]) { rtvs[4]->GetDesc(&vd); rtvs[4]->GetResource(res.GetAddressOf()); }
+    for(auto* v:rtvs) if(v) v->Release();
+    ComPtr<ID3D11Texture2D> tex;
+    D3D11_TEXTURE2D_DESC td{};
+    HRESULT hr=E_INVALIDARG;
+    if(res && SUCCEEDED(res.As(&tex))) realDesc(tex.Get(),&td);
+    ProducerSample sample{}; sample.frame=gR->frameNo; sample.width=td.Width; sample.height=td.Height;
+    sample.format=UINT(vd.Format); sample.patched=gR->cbMask[0]&1u;
+    UINT nv=1; D3D11_VIEWPORT vp{}; c->RSGetViewports(&nv,&vp);
+    if(nv==1) {
+        sample.viewport[0]=vp.TopLeftX; sample.viewport[1]=vp.TopLeftY;
+        sample.viewport[2]=vp.Width; sample.viewport[3]=vp.Height;
+    }
+    ComPtr<ID3D11Predicate> pred; BOOL predValue=FALSE; c->GetPredication(pred.GetAddressOf(),&predValue);
+    if(cb && !pred && nv==1 && td.Width && td.Height && td.ArraySize==1 && td.SampleDesc.Count==1 &&
+       vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D && vd.Texture2D.MipSlice==0)
+        hr=gR->producerReadbacks[i].submit(c,cb.Get(),res.Get(),first,count,sample);
+    if(hr!=S_OK) {
+        char line[200]; std::snprintf(line,sizeof(line),"motion_producer_refused frame=%llu ps=%.8s rtv=%ux%u fmt=%u first=%u count=%u hr=0x%08x\r\n",
+            (unsigned long long)sample.frame,kMotionProducerHashes[i],sample.width,sample.height,sample.format,first,count,unsigned(hr)); logRaw(line);
+    }
+}
+void pollMotionProducers() noexcept {
+    for(UINT i=0;i<kMotionProducerCount;++i) {
+        ProducerSample s{}; HRESULT hr=gR->producerReadbacks[i].poll(gR->ctx.Get(),s);
+        if(hr==S_FALSE) continue;
+        if(FAILED(hr)) { logRaw("motion_producer_read_failed\r\n"); continue; }
+        float f[8]{}; std::memcpy(f,s.words,sizeof(f));
+        char line[512];
+        std::snprintf(line,sizeof(line),"motion_producer frame=%llu ps=%.8s rtv=%ux%u fmt=%u cb_bytes=%u patched=%u join=%u vp=%.6g,%.6g,%.6g,%.6g b832=%.9g,%.9g,%.9g,%.9g b848=%.9g,%.9g,%.9g,%.9g bits=%08x,%08x,%08x,%08x,%08x,%08x,%08x,%08x\r\n",
+            (unsigned long long)s.frame,kMotionProducerHashes[i],s.width,s.height,s.format,s.bytes,s.patched,s.joined,
+            s.viewport[0],s.viewport[1],s.viewport[2],s.viewport[3],
+            f[0],f[1],f[2],f[3],f[4],f[5],f[6],f[7],
+            s.words[0],s.words[1],s.words[2],s.words[3],s.words[4],s.words[5],s.words[6],s.words[7]); logRaw(line);
+    }
+}
 // Scene-pass probe only: whether the bound depth-stencil state tests depth.
 // Every draw keeps the viewport chosen by submitViewports (Pass 203 removed the
 // unshifting of depth-disabled draws: it brought back the bottom bar).
@@ -2106,7 +2179,7 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     beforeDraw();
     probeBeforeDraw();
     captureDraw("draw", a, 1, b);
-    if (!diagSkip()) oDraw(c, a, b);
+    if (!diagSkip()) { if(a) probeMotionProducer(); oDraw(c, a, b); }
     afterDraw();
 }
 // Do not touch fullscreen anchors, post-processing or non-scene draws.
@@ -2129,6 +2202,7 @@ void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT
     if (!diagSkip()) {
         Af16Scope af(c, gR->device.Get(), gR->af16Cache, af16SceneDraw());
         noteAf16(af);
+        if(a) probeMotionProducer();
         oDrawIndexed(c, a, b, v);
     }
     afterDraw();
@@ -2138,7 +2212,7 @@ void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, U
     beforeDraw();
     probeBeforeDraw();
     captureDraw("instanced", a, b, d);
-    if (!diagSkip()) oDrawInstanced(c, a, b, d, e);
+    if (!diagSkip()) { if(a && b) probeMotionProducer(); oDrawInstanced(c, a, b, d, e); }
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
@@ -2149,6 +2223,7 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UI
     if (!diagSkip()) {
         Af16Scope af(c, gR->device.Get(), gR->af16Cache, af16SceneDraw());
         noteAf16(af);
+        if(a && b) probeMotionProducer();
         oDrawIndexedInstanced(c, a, b, d, v, e);
     }
     afterDraw();
@@ -2268,6 +2343,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     gpuOnPresent();
     if (gCfg.motionProbe && !report.deviceLost) {
         Inside inside;
+        pollMotionProducers();
         MotionCensusResult m{};
         const HRESULT got = gR->motionCensus.poll(gR->ctx.Get(),m);
         if(got==S_OK) {

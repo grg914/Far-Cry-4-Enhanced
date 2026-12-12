@@ -4,6 +4,7 @@
 #include "direct_dlaa_runtime.hpp"
 #include "af16_scope.hpp"
 #include "motion_census.hpp"
+#include "motion_producer_probe.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <bcrypt.h>
@@ -453,6 +454,27 @@ int main() {
         CHECK(result.frame==17 && result.pixels==mw*mh && result.nonzero==1 && result.invalid==2);
         CHECK(probe.poll(censusContext.Get(),result)==S_FALSE);
         probe.reset(); CHECK(probe.submit(censusContext.Get(),srv.Get(),19)==S_FALSE);
+        // Actual GPU CB copy: data must be from submission, not the later update.
+        uint32_t words[240]{};
+        for(UINT i=0;i<8;++i) words[208+i]=0x3f800000u+i;
+        D3D11_BUFFER_DESC bd{}; bd.ByteWidth=sizeof(words); bd.Usage=D3D11_USAGE_DEFAULT; bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        D3D11_SUBRESOURCE_DATA ci{words,0,0};
+        ComPtr<ID3D11Buffer> cb;
+        REQUIRE(SUCCEEDED(censusDevice->CreateBuffer(&bd,&ci,cb.GetAddressOf())));
+        ProducerReadback reader; ProducerSample sample{}; sample.frame=20; sample.width=mw; sample.height=mh; sample.patched=1;
+        CHECK(reader.submit(censusContext.Get(),cb.Get(),tex.Get(),1,60,sample)==E_INVALIDARG);
+        CHECK(reader.submit(censusContext.Get(),cb.Get(),tex.Get(),0,53,sample)==E_INVALIDARG);
+        REQUIRE(reader.submit(censusContext.Get(),cb.Get(),tex.Get(),0,60,sample)==S_OK);
+        CHECK(reader.submit(censusContext.Get(),cb.Get(),tex.Get(),0,60,sample)==S_FALSE);
+        reader.join(19,tex.Get()); reader.join(20,tex.Get());
+        uint32_t later[240]{}; censusContext->UpdateSubresource(cb.Get(),0,nullptr,later,0,0);
+        censusContext->Flush(); ProducerSample out{}; hr=S_FALSE;
+        for(unsigned i=0;i<1000 && hr==S_FALSE;++i) { hr=reader.poll(censusContext.Get(),out); if(hr==S_FALSE) Sleep(1); }
+        REQUIRE(hr==S_OK);
+        CHECK(out.frame==20 && out.bytes==960 && out.joined==1 && out.patched==1);
+        for(UINT i=0;i<8;++i) CHECK(out.words[i]==words[208+i]);
+        CHECK(reader.poll(censusContext.Get(),out)==S_FALSE);
+        reader.reset(); CHECK(!reader.pending());
         ID3D11ShaderResourceView* none=nullptr; censusContext->CSSetShaderResources(0,1,&none);
     }
 
