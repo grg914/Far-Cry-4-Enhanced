@@ -109,6 +109,68 @@ void realDesc(ID3D11Texture2D* t, D3D11_TEXTURE2D_DESC* d) noexcept { if (oTexGe
 // viewports and scissors unscaled, so HBAO+ runs wholly at render scale.
 std::atomic<uintptr_t> gAoLo{0}, gAoHi{0};
 std::atomic<unsigned> gAoProbe{0};
+// Pass 233: HBAO+ 2.2 RenderAO checks the game's input viewport against the
+// depth texture size (status 7, nothing drawn: black scene in the 9da3c5f
+// trial). Shown the real 1440p size, the game's 4K viewport failed that
+// check. RenderAO (context vtable slot 2, RVA 0x10880 of the shipped DLL,
+// timestamp 0x53cd0b49) is hooked: the viewport the game points to at
+// InputData+0x20 (a D3D11_VIEWPORT, read at DepthData+0x20 by the DLL) is
+// scaled to the depth texture's real size for the call, then restored.
+void logRaw(const char* text) noexcept;
+using RenderAOFn = int(__fastcall*)(void*, ID3D11DeviceContext*, const void*, const void*, const void*, int);
+RenderAOFn oRenderAO = nullptr;
+std::atomic<unsigned> gAoCalls{0}, gAoScaled{0};
+std::atomic<int> gAoLastStatus{-1};
+int __fastcall hkRenderAO(void* self, ID3D11DeviceContext* ctx, const void* input, const void* params, const void* output, int mask) {
+    D3D11_VIEWPORT* vp = nullptr; D3D11_VIEWPORT saved{};
+    if (input) {
+        vp = *reinterpret_cast<D3D11_VIEWPORT* const*>(static_cast<const BYTE*>(input) + 0x20);
+        auto* srv = *reinterpret_cast<ID3D11ShaderResourceView* const*>(static_cast<const BYTE*>(input) + 0x18);
+        if (vp && srv) {
+            ComPtr<ID3D11Resource> r; srv->GetResource(r.GetAddressOf());
+            uint32_t logical = 0; UINT size = sizeof(logical); ComPtr<ID3D11Texture2D> t;
+            if (r && SUCCEEDED(r->GetPrivateData(kRenderScaled, &size, &logical)) && size == sizeof(logical) && SUCCEEDED(r.As(&t))) {
+                D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d);
+                const float lw = float(logical & 0xffff), lh = float(logical >> 16);
+                if (lw > 0.f && lh > 0.f && d.Width && d.Height) {
+                    saved = *vp;
+                    const float sx = float(d.Width) / lw, sy = float(d.Height) / lh;
+                    vp->TopLeftX = saved.TopLeftX * sx; vp->TopLeftY = saved.TopLeftY * sy;
+                    vp->Width = (std::min)(saved.Width * sx, float(d.Width) - vp->TopLeftX);
+                    vp->Height = (std::min)(saved.Height * sy, float(d.Height) - vp->TopLeftY);
+                    gAoScaled.fetch_add(1, std::memory_order_relaxed);
+                } else vp = nullptr;
+            } else vp = nullptr;
+        } else vp = nullptr;
+    }
+    const int status = oRenderAO(self, ctx, input, params, output, mask);
+    if (vp) *vp = saved;
+    const unsigned n = gAoCalls.fetch_add(1, std::memory_order_relaxed);
+    if (n < 4 || gAoLastStatus.exchange(status, std::memory_order_relaxed) != status) {
+        if (n < 4) gAoLastStatus.store(status, std::memory_order_relaxed);
+        char line[160]; std::snprintf(line, sizeof(line), "quality_ao_render status=%d call=%u viewport=%.0fx%.0f scaled=%u\r\n",
+            status, n, vp ? saved.Width : 0.f, vp ? saved.Height : 0.f, gAoScaled.load(std::memory_order_relaxed));
+        logRaw(line);
+    }
+    return status;
+}
+std::atomic<bool> gAoHookTried{false};
+void hookRenderAO(HMODULE m) noexcept {
+    if (gAoHookTried.exchange(true)) return;
+    const auto* base = reinterpret_cast<const BYTE*>(m);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + reinterpret_cast<const IMAGE_DOS_HEADER*>(m)->e_lfanew);
+    static const BYTE kProlog[] = {0x40, 0x53, 0x57, 0x48, 0x81, 0xEC, 0x88, 0x01, 0x00, 0x00};
+    void* target = const_cast<BYTE*>(base) + 0x10880;
+    const bool match = nt->FileHeader.TimeDateStamp == 0x53cd0b49u && nt->OptionalHeader.SizeOfImage == 733184u &&
+        std::memcmp(target, kProlog, sizeof(kProlog)) == 0;
+    MH_STATUS st = MH_UNKNOWN;
+    if (match) {
+        st = MH_CreateHook(target, reinterpret_cast<void*>(&hkRenderAO), reinterpret_cast<void**>(&oRenderAO));
+        if (st == MH_OK) st = MH_EnableHook(target);
+    }
+    char line[128]; std::snprintf(line, sizeof(line), "quality_ao_hook match=%d status=%d\r\n", match ? 1 : 0, int(st));
+    logRaw(line);
+}
 bool fromAoLibrary(const void* ret) noexcept {
     uintptr_t lo = gAoLo.load(std::memory_order_acquire);
     if (!lo) {
@@ -120,6 +182,7 @@ bool fromAoLibrary(const void* ret) noexcept {
         gAoHi.store(reinterpret_cast<uintptr_t>(m) + nt->OptionalHeader.SizeOfImage, std::memory_order_relaxed);
         lo = reinterpret_cast<uintptr_t>(m);
         gAoLo.store(lo, std::memory_order_release);
+        hookRenderAO(m);
     }
     const uintptr_t a = reinterpret_cast<uintptr_t>(ret);
     return a >= lo && a < gAoHi.load(std::memory_order_relaxed);
@@ -2509,6 +2572,7 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
     for (const auto& h : hooks) { if (MH_CreateHook(h.target, h.detour, h.original) != MH_OK) return rollback(); ++created; }
     for (const auto& h : hooks) if (MH_QueueEnableHook(h.target) != MH_OK) return rollback();
     if (MH_ApplyQueued() != MH_OK) return rollback();
+    if (cfg.quality) (void)fromAoLibrary(nullptr); // Pass 233: hook HBAO+ RenderAO now if its DLL is loaded
     if (chain && !hookChainOnce(chain)) return E_FAIL;
     return S_OK;
 }
