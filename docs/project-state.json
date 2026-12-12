@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "as_of": "2026-12-10",
+  "as_of": "2026-12-12",
   "source_commit": "8d1bb532dea3760124c4f8bd583e29b7d574bda8",
   "verified_ci": {
     "number": 796,
@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E14",
+    "checkpoint": "E15",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI994 5/5 verified; E14 producer readback CI pending",
+    "validation": "CI995 5/5 verified on f289c90; E15 owner-supplied exact shader disassembly reviewed; documentation-only commit, no new CI",
     "available": false,
-    "next": "Verify E14 CI; controlled hybrid math and spatial coverage, no live activation; merge validated main immediately before trial.",
+    "next": "Offline sibling HDR shader design preserving exact SDR reference; prove producer/consumer runtime binding, input transfer/pre-exposure, MRT1 consumer, RTV formats/sample counts and UI/swapchain contract before code or activation.",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -755,8 +755,19 @@
       "game_verified": false,
       "journal": "docs/native-hdr-direct-plan.md",
       "state_isolation": "manual scoped capture and restore; refuses complex bindings; controlled host only",
-      "compose_candidate": "130fccec, historical BGRA8/R8 MRT and final resolve; exact pre-SDR tap not identified",
-      "original_assembly_accessible": false
+      "compose_candidate": "producer PS 130fccec; exact pre-SDR rational curve boundary identified after focus/mask+bloom+vignette; live runtime bindings and pre-curve linearity/exposure remain unverified",
+      "original_assembly_accessible": false,
+      "private_assembly_received": true,
+      "private_report_sha256": "b4f7896de06c024130c700aaa3546c2be0b46328774344bc7b5dc6ab4e570ea3",
+      "report_committed": false,
+      "archive_errors": 2,
+      "exact_producer_resource": "84cfe2affb993546",
+      "exact_producer_sha256": "130fccec962f039c6103e73c605a77c53ad71cf9329348f466bbf5af7dddd0b5",
+      "exact_final_blit_resource": "d75fe2af8b9d11a1",
+      "exact_final_blit_sha256": "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d",
+      "final_blit_semantics": "sample t0 and copy to SV_Target0; runtime producer-consumer join unverified",
+      "runtime_binding_verified": false,
+      "activation_allowed": false
     },
     "motion_vectors": {
       "status": "diagnostic only; camera-only NGX unchanged",
