@@ -1,3 +1,16 @@
+# Pass 242 (2026-12-12): no code patch in FC64.dll
+
+The Pass 241 trial logged `menu_skipped enable`: MinHook could not make FC64.dll
+code writable (the game's protection), so nothing was hooked. Pass 242 writes
+no FC64.dll memory at all. A background thread (idle priority, every 3 s until
+found, then every 20 s) scans the process's private read-write memory for
+options page objects (first word = vtable 0x28b4ea0 and word +0x128 = 0x28b4e98)
+and swaps their vtable pointer for a private copy with two slots replaced:
+0xC0 (Graphics builder 0x1553550: our rows after the game's) and 0x100 (apply
+one Graphics entry 0x1540ba0: our indexes are applied by the mod and never
+reach the game). The SetOptions payload filter is gone (not needed).
+Logs: menu_installed, menu_scan (pages found, scan time), menu_rows_added, menu_apply.
+
 # Pass 241 (2026-12-12): first live rows in Options > Graphics
 
 The native entry point is found. Decoding FC64.dll from the owner's memory dump

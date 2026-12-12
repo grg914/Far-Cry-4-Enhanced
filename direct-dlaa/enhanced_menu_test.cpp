@@ -1,8 +1,6 @@
-// Payload filter of the Far Cry Enhanced rows (SetOptions "index;value,..."):
-// our entries leave the game's payload, the game's entries keep their order.
+// Far Cry Enhanced rows: entry indexes and value clamping.
 #include "enhanced_menu.hpp"
 #include <cstdio>
-#include <cwchar>
 
 namespace {
 int failures = 0;
@@ -11,17 +9,19 @@ void check(bool ok, const char* what) { if (!ok) { std::printf("FAIL %s\n", what
 
 int main() {
     using namespace fc4menu::detail;
-    wchar_t kept[256]; int v[kRows];
-    check(filterPayload(L"34;1,35;0,72;2", kept, 256, v) == 0 && !std::wcscmp(kept, L"34;1,35;0,72;2") && v[0] == -1, "game only");
-    check(filterPayload(L"34;1,32257;3,35;0,32258;2,32259;1,32260;3", kept, 256, v) == 4 && !std::wcscmp(kept, L"34;1,35;0") &&
-        v[0] == 3 && v[1] == 2 && v[2] == 1 && v[3] == 3, "mixed");
-    check(filterPayload(L"32257;4", kept, 256, v) == 1 && kept[0] == 0 && v[0] == 4, "ours only");
-    check(filterPayload(L"32261;1,32256;1", kept, 256, v) == 0 && !std::wcscmp(kept, L"32261;1,32256;1"), "neighbours are the game's");
-    check(filterPayload(L"", kept, 256, v) == 0 && kept[0] == 0, "empty");
-    check(filterPayload(L"34;1,35;0", kept, 4, v) == -1, "too long");
     int row = -1;
-    check(ourIndex(L"32259", &row) && row == 2, "index");
-    check(!ourIndex(L"abc", &row) && !ourIndex(nullptr, &row) && !ourIndex(L"72", &row), "not ours");
+    check(ourRow(0x7E01, &row) && row == 0, "first row");
+    check(ourRow(0x7E04, &row) && row == 3, "last row");
+    check(!ourRow(0x7E00, &row) && !ourRow(0x7E05, &row) && !ourRow(0x48, &row), "game rows");
+    fc4menu::Settings s{};
+    s = withValue(s, 0, 3); check(s.mode == 3, "mode");
+    s = withValue(s, 0, 5); check(s.mode == 3, "mode range");
+    s = withValue(s, 1, 3); check(s.preset == 3, "preset");
+    s = withValue(s, 2, 2); check(s.reflex == 2, "reflex");
+    s = withValue(s, 2, 3); check(s.reflex == 2, "reflex range");
+    s = withValue(s, 3, 2); check(s.counter == 2, "counter");
+    s = withValue(s, 4, 1); check(s.mode == 3 && s.preset == 3 && s.reflex == 2 && s.counter == 2, "unknown row");
+    s = withValue(s, 1, -1); check(s.preset == 3, "negative");
     std::printf(failures ? "enhanced_menu_test failed\n" : "enhanced_menu_test passed\n");
     return failures ? 1 : 0;
 }

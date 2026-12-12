@@ -4,10 +4,10 @@
 //
 // Rows are added with the game's own row builder, right after the page's own
 // rows, and the game's own selector widgets show them. Their values come back
-// through the page's SetOptions callback, where they are taken out of the
-// payload before the game sees it. Every address below belongs to the one
-// FC64.dll build accepted by game_build_guard.hpp; the bytes at each address
-// are compared with that build before anything is hooked.
+// through the page's per-entry apply, where ours are kept from the game.
+// FC64.dll is never written: the page objects get a private vtable copy.
+// Every address belongs to the one FC64.dll build accepted by
+// game_build_guard.hpp; the bytes used are compared with that build first.
 #include <cstdint>
 #include <windows.h>
 
@@ -26,18 +26,18 @@ bool save(const Settings&) noexcept;
 // FC4_DIRECT_DLAA_PRESET for the NGX backend (Auto clears it).
 void applyPresetEnvironment(int preset) noexcept;
 
-// Hooks the Options page. `active` = settings the runtime started with.
-// S_FALSE: unknown FC64.dll bytes, nothing hooked.
+// Starts the page watcher (background thread). `active` = settings the runtime started with.
+// S_FALSE: unknown FC64.dll bytes, nothing done.
 HRESULT install(const Settings& active) noexcept;
 
 // Pure helpers, shared with the portable test.
 namespace detail {
 constexpr uint32_t kFirstIndex = 0x7E01; // far above the page's own rows (0x22..0x48)
 constexpr int kRows = 4;
-// Splits "i;v,i;v,..." into the game's entries (kept, same order) and ours.
-// Returns the number of our entries written to `values` (row 0..3 -> value, -1 untouched).
-int filterPayload(const wchar_t* payload, wchar_t* kept, size_t keptCap, int values[kRows]) noexcept;
-bool ourIndex(const wchar_t* text, int* row) noexcept;
+// Row 0..3 of an entry index, false for the game's own entries.
+bool ourRow(uint32_t index, int* row) noexcept;
+// Settings with row = value; out-of-range values leave them unchanged.
+Settings withValue(Settings s, int row, int value) noexcept;
 } // namespace detail
 
 } // namespace fc4menu

@@ -1,23 +1,28 @@
 // Far Cry Enhanced rows in Options > Graphics (see enhanced_menu.hpp).
 //
+// FC64.dll code cannot be patched: the game's protection refuses to make its
+// pages writable (Pass 241 trial: MinHook enable failed). Everything here is
+// data only. The options page objects get a private copy of their vtable with
+// two slots replaced; FC64.dll itself is never written.
+//
 // FC64.dll facts used here (decoded from the owner's game memory dump of the
 // guarded build, RVAs relative to FC64.dll):
-//   0x1553550  Graphics page builder, vtable slot 0xC0 of the options page
-//              (called by the OnRequestGraphicsOptions callback, then the rows
-//              are published as "DataOptions").
+//   0x28b4ea0  options page vtable (42 slots), secondary vtable 0x28b4e98 at
+//              object + 0x128 (both written by the page constructors).
+//   slot 0xC0  0x1553550 Graphics page builder (OnRequestGraphicsOptions calls
+//              it, then publishes the rows as "DataOptions").
+//   slot 0x100 0x1540ba0 apply one Graphics entry (this, index, value,
+//              settings) -> "changed" flag; called for every "index;value" of
+//              the page's SetOptions payload.
 //   0x13df890  add selector row (name, description, index, current value,
 //              values array passed by value: the callee destroys it).
 //   0x02e457d8 row count of the page being built.
-//   0xfb9e10   SetOptions callback: args[1] = "index;value,index;value,...".
-//   0xfe5830   onValueChanged callback: args[1] = index, args[2] = value.
-//   0xfe5130   OnSelectorValueChange callback: args[1] = value, args[2] = index.
 //   0x00c640   wide string assign (string, text, length).
 //   0x06ec60   wide string copy (reference count +1).
 //   0x56d9b0   array insert (array, position, count) -> first new slot.
 //   0x023aa0   engine free (string block when its count reaches 0).
 #include "enhanced_menu.hpp"
 #include "direct_dlaa_runtime.hpp"
-#include <MinHook.h>
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
@@ -28,40 +33,17 @@
 namespace fc4menu {
 namespace detail {
 
-bool ourIndex(const wchar_t* text, int* row) noexcept {
-    if (!text) return false;
-    while (*text == L' ') ++text;
-    if (*text < L'0' || *text > L'9') return false;
-    wchar_t* end = nullptr;
-    const unsigned long v = std::wcstoul(text, &end, 10);
-    if (v < kFirstIndex || v >= kFirstIndex + kRows) return false;
-    if (row) *row = int(v - kFirstIndex);
+bool ourRow(uint32_t index, int* row) noexcept {
+    if (index < kFirstIndex || index >= kFirstIndex + kRows) return false;
+    if (row) *row = int(index - kFirstIndex);
     return true;
 }
 
-int filterPayload(const wchar_t* payload, wchar_t* kept, size_t keptCap, int values[kRows]) noexcept {
-    for (int i = 0; i < kRows; ++i) values[i] = -1;
-    if (!kept || !keptCap) return -1;
-    kept[0] = 0;
-    if (!payload) return 0;
-    size_t used = 0; int ours = 0;
-    const wchar_t* p = payload;
-    while (true) {
-        const wchar_t* end = std::wcschr(p, L',');
-        const size_t len = end ? size_t(end - p) : std::wcslen(p);
-        int row = -1;
-        if (len && ourIndex(p, &row)) {
-            const wchar_t* semi = std::wmemchr(p, L';', len);
-            if (semi) { values[row] = int(std::wcstol(semi + 1, nullptr, 10)); ++ours; }
-        } else if (len) {
-            if (used + len + 2 > keptCap) return -1;
-            if (used) kept[used++] = L',';
-            std::wmemcpy(kept + used, p, len); used += len; kept[used] = 0;
-        }
-        if (!end) break;
-        p = end + 1;
-    }
-    return ours;
+Settings withValue(Settings s, int row, int value) noexcept {
+    static const int maxima[kRows] = {4, 3, 2, 3};
+    if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
+    (row == 0 ? s.mode : row == 1 ? s.preset : row == 2 ? s.reflex : s.counter) = value;
+    return s;
 }
 
 } // namespace detail
@@ -109,17 +91,14 @@ using InsertFn = void* (__fastcall*)(GArray*, void*, uint64_t);
 using FreeFn = void (__fastcall*)(void*);
 using AddRowFn = void (__fastcall*)(WStr*, WStr*, uint64_t, uint32_t, GArray*);
 using BuildFn = uint64_t (__fastcall*)(void*, uint64_t);
-using EventFn = uint64_t (__fastcall*)(void*, void*, uint64_t, const wchar_t**);
 
 struct Expect { uint32_t rva; unsigned char bytes[16]; uint32_t size; };
 constexpr uint32_t kImageSize = 0x71b0000;
-constexpr uint32_t kRvaBuild = 0x1553550, kRvaSetOptions = 0xfb9e10, kRvaValueChanged = 0xfe5830, kRvaSelector = 0xfe5130,
+constexpr uint32_t kRvaVtable = 0x28b4ea0, kRvaVtable2 = 0x28b4e98, kVtableSlots = 42, kSlotBuild = 0xC0 / 8, kSlotApply = 0x100 / 8;
+constexpr uint32_t kRvaBuild = 0x1553550, kRvaApply = 0x1540ba0,
     kRvaAddRow = 0x13df890, kRvaAssign = 0xc640, kRvaCopy = 0x6ec60, kRvaInsert = 0x56d9b0, kRvaFree = 0x23aa0, kRvaRowCount = 0x2e457d8;
 const Expect kExpect[] = {
     {kRvaBuild, {0x88, 0x54, 0x24, 0x10, 0x55, 0x53, 0x41, 0x56, 0x48, 0x8d, 0xac, 0x24, 0x90, 0xfc, 0xff, 0xff}, 16},
-    {kRvaSetOptions, {0x66, 0x41, 0x83, 0xf8, 0x02, 0x0f, 0x85, 0x81, 0x01, 0x00, 0x00, 0x56, 0x48, 0x83, 0xec, 0x40}, 16},
-    {kRvaValueChanged, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x55, 0x57, 0x41, 0x54, 0x41, 0x55}, 16},
-    {kRvaSelector, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57}, 16},
     {kRvaAddRow, {0x48, 0x89, 0x5c, 0x24, 0x18, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57}, 16},
     {kRvaAssign, {0x48, 0x89, 0x5c, 0x24, 0x18, 0x48, 0x89, 0x6c, 0x24, 0x20, 0x57, 0x48, 0x83, 0xec, 0x20, 0x49}, 16},
     {kRvaCopy, {0x48, 0x89, 0x5c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0x02, 0x48, 0x8b, 0xfa}, 16},
@@ -127,13 +106,18 @@ const Expect kExpect[] = {
     {kRvaFree, {0x48, 0x83, 0xec, 0x28, 0x8b, 0x15, 0xea, 0x06, 0x2d, 0x03, 0x65, 0x48, 0x8b, 0x04, 0x25, 0x58}, 16},
     // mov r9d, [rip+...] reading the row count inside the row commit (0x13de100).
     {0x13de111, {0x44, 0x8b, 0x0d, 0xc0, 0x76, 0xa6, 0x01}, 7},
+    // Graphics page builder sets the page mode 4 (mov dword [rcx+0x80], 4).
+    {0x155356a, {0xc7, 0x81, 0x80, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00}, 10},
 };
 
+using ApplyFn = uint64_t (__fastcall*)(void*, uint32_t, uint32_t, void*);
 unsigned char* gBase{};
 AssignFn gAssign{}; CopyFn gCopy{}; InsertFn gInsert{}; FreeFn gFree{}; AddRowFn gAddRow{};
-BuildFn oBuild{}; EventFn oSetOptions{}, oValueChanged{}, oSelector{};
-Settings gShown{};          // values shown in the rows and saved
+BuildFn oBuild{}; ApplyFn oApply{};
+void* gTable[kVtableSlots]{};  // the pages' new vtable (never freed)
+Settings gShown{};            // values shown in the rows and saved
 std::atomic<bool> gBroken{false};
+std::atomic<unsigned> gPages{0};
 
 void release(WStr& s) noexcept {
     if (s.block && InterlockedDecrement(reinterpret_cast<volatile LONG*>(s.block)) == 0) gFree(s.block);
@@ -154,20 +138,20 @@ void addSelector(uint32_t index, const wchar_t* name, const wchar_t* desc, const
     release(n); release(d);
 }
 
-const wchar_t* const kModes[] = {L"DLAA", L"Qualité", L"Équilibré", L"Performance", L"Ultra Performance"};
+const wchar_t* const kModes[] = {L"DLAA", L"Qualit\u00e9", L"\u00c9quilibr\u00e9", L"Performance", L"Ultra Performance"};
 const wchar_t* const kPresets[] = {L"Auto (K, L en Ultra Perf.)", L"K", L"L", L"M"};
-const wchar_t* const kReflex[] = {L"Désactivé", L"Activé", L"Activé + Boost"};
-const wchar_t* const kCounter[] = {L"Désactivé", L"FPS seul", L"Latence seule", L"FPS + latence"};
+const wchar_t* const kReflex[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9", L"Activ\u00e9 + Boost"};
+const wchar_t* const kCounter[] = {L"D\u00e9sactiv\u00e9", L"FPS seul", L"Latence seule", L"FPS + latence"};
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
         L"Far Cry Enhanced. DLAA ou DLSS Super Resolution. Pris en compte au prochain lancement du jeu.", kModes, 5, gShown.mode);
     addSelector(kFirstIndex + 1, L"Enhanced : preset DLSS",
-        L"Far Cry Enhanced. Modèle DLSS. Appliqué tout de suite.", kPresets, 4, gShown.preset);
+        L"Far Cry Enhanced. Mod\u00e8le DLSS. Appliqu\u00e9 tout de suite.", kPresets, 4, gShown.preset);
     addSelector(kFirstIndex + 2, L"Enhanced : NVIDIA Reflex",
-        L"Far Cry Enhanced. Réduit la latence. Appliqué tout de suite.", kReflex, 3, gShown.reflex);
+        L"Far Cry Enhanced. R\u00e9duit la latence. Appliqu\u00e9 tout de suite.", kReflex, 3, gShown.reflex);
     addSelector(kFirstIndex + 3, L"Enhanced : compteur",
-        L"Far Cry Enhanced. Compteur en haut à gauche. Appliqué tout de suite.", kCounter, 4, gShown.counter);
+        L"Far Cry Enhanced. Compteur en haut \u00e0 gauche. Appliqu\u00e9 tout de suite.", kCounter, 4, gShown.counter);
 }
 
 // A wrong address must end the menu, never the game.
@@ -191,43 +175,66 @@ uint64_t __fastcall hkBuild(void* self, uint64_t flag) {
     return r;
 }
 
-void apply(const int values[kRows]) noexcept {
-    Settings next = gShown;
-    if (values[0] >= 0 && values[0] <= 4) next.mode = values[0];
-    if (values[1] >= 0 && values[1] <= 3) next.preset = values[1];
-    if (values[2] >= 0 && values[2] <= 2) next.reflex = values[2];
-    if (values[3] >= 0 && values[3] <= 3) next.counter = values[3];
+// Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
+uint64_t __fastcall hkApply(void* self, uint32_t index, uint32_t value, void* settings) {
+    int row = -1;
+    if (!ourRow(index, &row)) return oApply(self, index, value, settings);
+    const Settings next = withValue(gShown, row, int(value));
+    if (std::memcmp(&next, &gShown, sizeof(next)) == 0) return 0;
     if (next.reflex != gShown.reflex) fc4direct::setReflexLevel(next.reflex);
     if (next.counter != gShown.counter) fc4direct::setCounterMode(next.counter);
     if (next.preset != gShown.preset) { applyPresetEnvironment(next.preset); fc4direct::requestFeatureRecreate(); }
-    const bool changed = std::memcmp(&next, &gShown, sizeof(next)) != 0;
     gShown = next;
-    if (changed) {
-        const bool saved = save(next);
-        logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d saved=%d", next.mode, next.preset, next.reflex, next.counter, saved ? 1 : 0);
+    const bool saved = save(next);
+    logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d saved=%d", next.mode, next.preset, next.reflex, next.counter, saved ? 1 : 0);
+    return 0;
+}
+
+// Gives every options page object found the new vtable. Data only: an
+// object whose first word is still the original vtable and whose secondary
+// vtable matches is switched with one atomic exchange.
+bool readable(DWORD protect) noexcept {
+    return (protect & (PAGE_READWRITE | PAGE_WRITECOPY)) && !(protect & (PAGE_GUARD | PAGE_NOACCESS));
+}
+unsigned scanRegion(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2, uintptr_t mine) noexcept {
+    unsigned hits = 0;
+    const size_t limit = n > 0x128 / 8 ? n - 0x128 / 8 : 0;
+    for (size_t i = 0; i < limit; ++i) {
+        if (p[i] != vtable || p[i + 0x128 / 8] != vtable2) continue;
+        if (InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(p + i), LONG64(mine), LONG64(vtable)) == LONG64(vtable)) ++hits;
     }
+    return hits;
 }
-
-uint64_t __fastcall hkSetOptions(void* self, void* ctx, uint64_t argc, const wchar_t** args) {
-    if (gBroken.load() || uint16_t(argc) != 2 || !args || !args[1]) return oSetOptions(self, ctx, argc, args);
-    static wchar_t kept[8192];
-    int values[kRows];
-    const int ours = filterPayload(args[1], kept, sizeof(kept) / sizeof(kept[0]), values);
-    if (ours <= 0) return oSetOptions(self, ctx, argc, args);
-    const wchar_t* filtered[2] = {args[0], kept};
-    const uint64_t r = oSetOptions(self, ctx, argc, filtered);
-    apply(values);
-    return r;
+unsigned guardedScan(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2, uintptr_t mine) noexcept {
+#ifdef _MSC_VER
+    __try { return scanRegion(p, n, vtable, vtable2, mine); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+#else
+    return scanRegion(p, n, vtable, vtable2, mine);
+#endif
 }
-
-// Live selector changes of our rows stay in the page until Apply.
-uint64_t __fastcall hkValueChanged(void* self, void* ctx, uint64_t argc, const wchar_t** args) {
-    if (uint16_t(argc) >= 2 && args && ourIndex(args[1], nullptr)) return 0;
-    return oValueChanged(self, ctx, argc, args);
+unsigned scanOnce() noexcept {
+    const uintptr_t vtable = uintptr_t(gBase + kRvaVtable), vtable2 = uintptr_t(gBase + kRvaVtable2), mine = uintptr_t(&gTable[0]);
+    unsigned hits = 0;
+    MEMORY_BASIC_INFORMATION m{};
+    for (uintptr_t at = 0x10000; at < 0x7FFFFFFF0000ull && VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof(m)) == sizeof(m);
+         at = uintptr_t(m.BaseAddress) + m.RegionSize) {
+        if (m.State != MEM_COMMIT || m.Type != MEM_PRIVATE || !readable(m.Protect) || m.RegionSize < 0x200) continue;
+        hits += guardedScan(static_cast<uintptr_t*>(m.BaseAddress), m.RegionSize / sizeof(uintptr_t), vtable, vtable2, mine);
+    }
+    return hits;
 }
-uint64_t __fastcall hkSelector(void* self, void* ctx, uint64_t argc, const wchar_t** args) {
-    if (uint16_t(argc) >= 3 && args && ourIndex(args[2], nullptr)) return 0;
-    return oSelector(self, ctx, argc, args);
+DWORD WINAPI scanThread(void*) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
+    Sleep(5000);
+    for (unsigned round = 0;; ++round) {
+        LARGE_INTEGER a{}, b{}, f{}; QueryPerformanceCounter(&a);
+        const unsigned hits = scanOnce();
+        QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f);
+        if (hits) gPages += hits;
+        if (hits || round < 3) logLine("menu_scan round=%u new_pages=%u pages=%u ms=%.0f", round, hits, gPages.load(), double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart));
+        // Every 3 s until a page is found, then every 20 s for new pages (pause menu).
+        Sleep(gPages.load() ? 20000 : 3000);
+    }
 }
 
 int clampInt(const char* text, int lo, int hi, int fallback) noexcept {
@@ -299,33 +306,24 @@ HRESULT install(const Settings& active) noexcept {
     }
     for (const auto& e : kExpect)
         if (std::memcmp(gBase + e.rva, e.bytes, e.size) != 0) { logLine("menu_skipped bytes_differ rva=0x%x", e.rva); return S_FALSE; }
+    const auto* table = reinterpret_cast<void* const*>(gBase + kRvaVtable);
+    const auto* table2 = reinterpret_cast<void* const*>(gBase + kRvaVtable2);
+    if (table[kSlotBuild] != gBase + kRvaBuild || table[kSlotApply] != gBase + kRvaApply || table2[0] != gBase + 0x154ae20) {
+        logLine("menu_skipped vtable_differs"); return S_FALSE;
+    }
     gAssign = reinterpret_cast<AssignFn>(gBase + kRvaAssign);
     gCopy = reinterpret_cast<CopyFn>(gBase + kRvaCopy);
     gInsert = reinterpret_cast<InsertFn>(gBase + kRvaInsert);
     gFree = reinterpret_cast<FreeFn>(gBase + kRvaFree);
     gAddRow = reinterpret_cast<AddRowFn>(gBase + kRvaAddRow);
-    const MH_STATUS init = MH_Initialize();
-    if (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED) { logLine("menu_skipped minhook=%d", int(init)); return E_FAIL; }
-    struct H { uint32_t rva; void* detour; void** original; };
-    const H hooks[] = {
-        {kRvaBuild, reinterpret_cast<void*>(&hkBuild), reinterpret_cast<void**>(&oBuild)},
-        {kRvaSetOptions, reinterpret_cast<void*>(&hkSetOptions), reinterpret_cast<void**>(&oSetOptions)},
-        {kRvaValueChanged, reinterpret_cast<void*>(&hkValueChanged), reinterpret_cast<void**>(&oValueChanged)},
-        {kRvaSelector, reinterpret_cast<void*>(&hkSelector), reinterpret_cast<void**>(&oSelector)},
-    };
-    int created = 0;
-    for (const auto& h : hooks) {
-        if (MH_CreateHook(gBase + h.rva, h.detour, h.original) != MH_OK) {
-            for (int i = 0; i < created; ++i) MH_RemoveHook(gBase + hooks[i].rva);
-            logLine("menu_skipped create_hook rva=0x%x", h.rva); return E_FAIL;
-        }
-        ++created;
-    }
-    for (const auto& h : hooks) MH_QueueEnableHook(gBase + h.rva);
-    if (MH_ApplyQueued() != MH_OK) {
-        for (const auto& h : hooks) MH_RemoveHook(gBase + h.rva);
-        logLine("menu_skipped enable"); return E_FAIL;
-    }
+    oBuild = reinterpret_cast<BuildFn>(gBase + kRvaBuild);
+    oApply = reinterpret_cast<ApplyFn>(gBase + kRvaApply);
+    for (uint32_t i = 0; i < kVtableSlots; ++i) gTable[i] = table[i];
+    gTable[kSlotBuild] = reinterpret_cast<void*>(&hkBuild);
+    gTable[kSlotApply] = reinterpret_cast<void*>(&hkApply);
+    HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
+    if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
+    CloseHandle(t);
     logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d", active.mode, active.preset, active.reflex, active.counter);
     return S_OK;
 }
