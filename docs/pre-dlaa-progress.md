@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 216 (2026-12-12) — Qualité : image plein écran obtenue ; compute shaders remis en pleine taille sur jumeaux (ombres décalées, hypothèse) ; mesure GPU `gpu_ms`.
+
 Pass 215 (2026-12-12) — Qualité : textures UAV réduites aussi, Dispatch réduit aux 2/3 (image en coin, hypothèse : compute shaders par identifiant de thread).
 
 Pass 214 (2026-12-12) — Qualité : image visible ; de l'ancre au Present, textures réduites remplacées par des jumeaux pleine taille (image en coin corrigée, hypothèse).
