@@ -1,3 +1,10 @@
+## Pass 243: mode "Désactivé"
+
+The DLSS mode row gains a sixth choice, "Désactivé (jeu d'origine)" (`dlss_mode=5` in
+`fc4-enhanced-menu.ini`). At the next launch the proxy then installs no DLAA/DLSS runtime
+(no upscaling, counter or Reflex: the game renders as shipped) and only installs the menu,
+so the player can pick DLAA or a DLSS mode again. Log: `proxy_menu_off`.
+
 # Pass 242 (2026-12-12): no code patch in FC64.dll
 
 The Pass 241 trial logged `menu_skipped enable`: MinHook could not make FC64.dll

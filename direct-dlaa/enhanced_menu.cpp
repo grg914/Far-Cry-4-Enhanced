@@ -40,7 +40,7 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {4, 3, 2, 3};
+    static const int maxima[kRows] = {5, 3, 2, 3};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
     (row == 0 ? s.mode : row == 1 ? s.preset : row == 2 ? s.reflex : s.counter) = value;
     return s;
@@ -138,14 +138,14 @@ void addSelector(uint32_t index, const wchar_t* name, const wchar_t* desc, const
     release(n); release(d);
 }
 
-const wchar_t* const kModes[] = {L"DLAA", L"Qualit\u00e9", L"\u00c9quilibr\u00e9", L"Performance", L"Ultra Performance"};
+const wchar_t* const kModes[] = {L"DLAA", L"Qualit\u00e9", L"\u00c9quilibr\u00e9", L"Performance", L"Ultra Performance", L"D\u00e9sactiv\u00e9 (jeu d'origine)"};
 const wchar_t* const kPresets[] = {L"Auto (K, L en Ultra Perf.)", L"K", L"L", L"M"};
 const wchar_t* const kReflex[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9", L"Activ\u00e9 + Boost"};
 const wchar_t* const kCounter[] = {L"D\u00e9sactiv\u00e9", L"FPS seul", L"Latence seule", L"FPS + latence"};
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
-        L"Far Cry Enhanced. DLAA ou DLSS Super Resolution. Pris en compte au prochain lancement du jeu.", kModes, 5, gShown.mode);
+        L"Far Cry Enhanced. DLAA, DLSS Super Resolution ou D\u00e9sactiv\u00e9 (rendu d'origine, sans compteur ni Reflex). Pris en compte au prochain lancement du jeu.", kModes, 6, gShown.mode);
     addSelector(kFirstIndex + 1, L"Enhanced : preset DLSS",
         L"Far Cry Enhanced. Mod\u00e8le DLSS. Appliqu\u00e9 tout de suite.", kPresets, 4, gShown.preset);
     addSelector(kFirstIndex + 2, L"Enhanced : NVIDIA Reflex",
@@ -260,7 +260,7 @@ bool loadSaved(Settings& s) noexcept {
         if (next) { *next++ = 0; while (*next == '\r' || *next == '\n') ++next; }
         if (char* eq = std::strchr(line, '=')) {
             *eq = 0; const char* v = eq + 1;
-            if (!std::strcmp(line, "dlss_mode")) { s.mode = clampInt(v, 0, 4, s.mode); any = true; }
+            if (!std::strcmp(line, "dlss_mode")) { s.mode = clampInt(v, 0, 5, s.mode); any = true; }
             else if (!std::strcmp(line, "dlss_preset")) { s.preset = clampInt(v, 0, 3, s.preset); any = true; }
             else if (!std::strcmp(line, "reflex")) { s.reflex = clampInt(v, 0, 2, s.reflex); any = true; }
             else if (!std::strcmp(line, "counter")) { s.counter = clampInt(v, 0, 3, s.counter); any = true; }
@@ -276,7 +276,7 @@ bool save(const Settings& s) noexcept {
     char text[200];
     const int n = std::snprintf(text, sizeof(text),
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
-        "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf; dlss_preset 0 Auto 1 K 2 L 3 M\r\n"
+        "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M\r\n"
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\n", s.mode, s.preset, s.reflex, s.counter);
     if (n <= 0 || n >= int(sizeof(text))) return false;
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

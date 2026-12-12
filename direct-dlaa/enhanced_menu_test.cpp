@@ -15,7 +15,8 @@ int main() {
     check(!ourRow(0x7E00, &row) && !ourRow(0x7E05, &row) && !ourRow(0x48, &row), "game rows");
     fc4menu::Settings s{};
     s = withValue(s, 0, 3); check(s.mode == 3, "mode");
-    s = withValue(s, 0, 5); check(s.mode == 3, "mode range");
+    s = withValue(s, 0, 6); check(s.mode == 3, "mode range");
+    { const auto off = fc4menu::detail::withValue(s, 0, 5); check(off.mode == 5, "mode off"); }
     s = withValue(s, 1, 3); check(s.preset == 3, "preset");
     s = withValue(s, 2, 2); check(s.reflex == 2, "reflex");
     s = withValue(s, 2, 3); check(s.reflex == 2, "reflex range");
