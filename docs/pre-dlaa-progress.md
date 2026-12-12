@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 232 (2026-12-12) — HBAO+ (occlusion ambiante NVIDIA) voit la taille réelle et garde ses viewports : cause des ombres fantômes en DLSS Qualité.
+
 Pass 231 (2026-12-12) — stencil recopié bit par bit dans la profondeur de remplacement et les jumeaux de profondeur (il était effacé).
 
 Pass 230 (2026-12-12) — bissection par texture (-KeepFull) et bissection de shaders sans les passes d'éclairage (-Diag).

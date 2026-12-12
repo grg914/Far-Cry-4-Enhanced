@@ -6,6 +6,12 @@
 #include <bcrypt.h>
 #include <wrl/client.h>
 #include <MinHook.h>
+#if defined(_MSC_VER)
+#include <intrin.h>
+#define FC4_CALLER() _ReturnAddress()
+#else
+#define FC4_CALLER() __builtin_return_address(0)
+#endif
 #include <algorithm>
 #include <atomic>
 #include <climits>
@@ -95,9 +101,34 @@ void realDesc(ID3D11Texture2D* t, D3D11_TEXTURE2D_DESC* d) noexcept { if (oTexGe
 // DLSS Quality: the game is shown the size it asked for. Its render-target
 // pool compares descriptions; a smaller size made it recreate 16 textures per
 // frame until the process ran out of memory (crash at launch, Pass 211).
+// Pass 232: NVIDIA HBAO+ (GFSDK_SSAO.win64.dll, the game's ambient occlusion)
+// sizes its own buffers from GetDesc and sets its own viewports. Shown the
+// game's 4K size over 1440p depth, it computed the occlusion 1.5x off: the
+// ghost shadows of DLSS Quality (gone with ambient occlusion off, owner's
+// trial b85c5cb). Calls made from that library see real sizes and keep their
+// viewports and scissors unscaled, so HBAO+ runs wholly at render scale.
+std::atomic<uintptr_t> gAoLo{0}, gAoHi{0};
+std::atomic<unsigned> gAoProbe{0};
+bool fromAoLibrary(const void* ret) noexcept {
+    uintptr_t lo = gAoLo.load(std::memory_order_acquire);
+    if (!lo) {
+        if ((gAoProbe.fetch_add(1, std::memory_order_relaxed) & 255u) != 0) return false; // look again now and then until it loads
+        HMODULE m = GetModuleHandleW(L"GFSDK_SSAO.win64.dll");
+        if (!m) return false;
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(m);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(reinterpret_cast<const BYTE*>(m) + dos->e_lfanew);
+        gAoHi.store(reinterpret_cast<uintptr_t>(m) + nt->OptionalHeader.SizeOfImage, std::memory_order_relaxed);
+        lo = reinterpret_cast<uintptr_t>(m);
+        gAoLo.store(lo, std::memory_order_release);
+    }
+    const uintptr_t a = reinterpret_cast<uintptr_t>(ret);
+    return a >= lo && a < gAoHi.load(std::memory_order_relaxed);
+}
+std::atomic<unsigned> gAoDescCalls{0};
 void STDMETHODCALLTYPE hkTexGetDesc(ID3D11Texture2D* t, D3D11_TEXTURE2D_DESC* d) {
     oTexGetDesc(t, d);
     if (!d) return; // the mod's own code reads real sizes through realDesc()
+    if (fromAoLibrary(FC4_CALLER())) { gAoDescCalls.fetch_add(1, std::memory_order_relaxed); return; }
     uint32_t logical = 0; UINT size = sizeof(logical);
     if (SUCCEEDED(t->GetPrivateData(kRenderScaled, &size, &logical)) && size == sizeof(logical)) {
         d->Width = logical & 0xffff; d->Height = logical >> 16;
@@ -150,6 +181,7 @@ struct Render {
     UINT targetW{}, targetH{};             // real size of the bound target
     D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT scissorCount{}; bool scissorValid{}, scissorScaledSubmitted{};
+    bool vpNative{}, scissorNative{}; unsigned aoLines{}; // Pass 232: set by HBAO+ (GFSDK_SSAO), applied unscaled
     // DLSS Quality publication: the 4K output replaces the render-scale scene
     // texture in the anchor and compose draws of this frame.
     ID3D11Resource* publishedScene{};      // identity only, valid until Present
@@ -516,7 +548,7 @@ bool jitterWanted() noexcept {
 // partial passes) stayed at full-size coordinates, 1.5x off.
 bool needsScale(const D3D11_VIEWPORT& v) noexcept {
     (void)v;
-    return gR->targetScaled;
+    return gR->targetScaled && !gR->vpNative; // Pass 232: HBAO+ viewports are already at render scale
 }
 // Apply the game's last viewports, scaled to a render-scale target and
 // shifted when required. Returns whether a shifted viewport was submitted.
@@ -561,7 +593,7 @@ void refreshViewports() noexcept {
 void submitScissors() noexcept {
     const UINT n = gR->scissorCount;
     gR->scissorScaledSubmitted = gR->targetScaled;
-    if (!gR->targetScaled) { oRSSetScissorRects(gR->ctx.Get(), n, gR->scissors); return; }
+    if (!gR->targetScaled || gR->scissorNative) { oRSSetScissorRects(gR->ctx.Get(), n, gR->scissors); return; }
     D3D11_RECT tmp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
     for (UINT i = 0; i < n; ++i) {
         // Pass 226: every scissor is in the game's full-size pixels, the
@@ -590,6 +622,7 @@ void STDMETHODCALLTYPE hkRSSetScissorRects(ID3D11DeviceContext* c, UINT n, const
     }
     gR->scissorCount = n; if (n) std::memcpy(gR->scissors, r, n * sizeof(D3D11_RECT));
     gR->scissorValid = true;
+    gR->scissorNative = fromAoLibrary(FC4_CALLER());
     submitScissors();
 }
 // Render-scale state of the targets just bound (first RTV, else the DSV).
@@ -627,6 +660,16 @@ void STDMETHODCALLTYPE hkRSSetViewports(ID3D11DeviceContext* c, UINT n, const D3
     }
     gR->vpCount = n; if (n) std::memcpy(gR->vps, vps, n * sizeof(D3D11_VIEWPORT));
     gR->vpValid = true;
+    // HBAO+ sets viewports from real sizes; when it restores the game's
+    // state it re-sets the viewports read back from the device, which are
+    // the scaled ones. Either way they are applied as they are.
+    gR->vpNative = gCfg.quality && fromAoLibrary(FC4_CALLER());
+    if (gR->vpNative && n && gR->aoLines < 6) {
+        ++gR->aoLines;
+        char line[128]; std::snprintf(line, sizeof(line), "quality_ao viewport=%.0fx%.0f at=%.0f,%.0f target_scaled=%d desc_calls=%u\r\n",
+            vps[0].Width, vps[0].Height, vps[0].TopLeftX, vps[0].TopLeftY, gR->targetScaled ? 1 : 0, gAoDescCalls.load(std::memory_order_relaxed));
+        logRaw(line);
+    }
     submitViewports(n, vps);
 }
 void updateMainBound(ID3D11DepthStencilView* dsv) noexcept {
