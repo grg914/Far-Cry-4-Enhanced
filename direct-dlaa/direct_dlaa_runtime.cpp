@@ -538,13 +538,13 @@ bool shrinkable(const D3D11_TEXTURE2D_DESC& d) noexcept {
 }
 HRESULT STDMETHODCALLTYPE hkCreateTexture2D(ID3D11Device* d, const D3D11_TEXTURE2D_DESC* desc, const D3D11_SUBRESOURCE_DATA* init, ID3D11Texture2D** out) {
     if (desc && !init && out && !tInside && !gDead.load(std::memory_order_relaxed) && shrinkable(*desc)) {
-        D3D11_TEXTURE2D_DESC small = *desc; small.Width = scaledSize(desc->Width); small.Height = scaledSize(desc->Height);
-        const HRESULT hr = oCreateTexture2D(d, &small, nullptr, out);
+        D3D11_TEXTURE2D_DESC reduced = *desc; reduced.Width = scaledSize(desc->Width); reduced.Height = scaledSize(desc->Height);
+        const HRESULT hr = oCreateTexture2D(d, &reduced, nullptr, out);
         if (SUCCEEDED(hr) && *out) {
             const uint32_t logical = (desc->Width & 0xffff) | (desc->Height << 16);
             (*out)->SetPrivateData(kRenderScaled, sizeof(logical), &logical);
             gShrunkTextures.fetch_add(1, std::memory_order_relaxed);
-            if (gProbeOpen.load(std::memory_order_relaxed)) noteTexture(*out, small);
+            if (gProbeOpen.load(std::memory_order_relaxed)) noteTexture(*out, reduced);
             return hr;
         }
         // Fall back to the game's own size if the smaller texture is refused.
