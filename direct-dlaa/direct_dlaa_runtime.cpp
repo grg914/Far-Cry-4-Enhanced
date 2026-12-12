@@ -46,6 +46,9 @@ using PFN_OMSetRenderTargetsAndUAVs = void(STDMETHODCALLTYPE*)(ID3D11DeviceConte
     ID3D11DepthStencilView*, UINT, UINT, ID3D11UnorderedAccessView* const*, const UINT*);
 using PFN_RSSetViewports = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_VIEWPORT*);
 using PFN_ClearState = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
+using PFN_SetDss = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11DepthStencilState*, UINT);
+using PFN_DrawAuto = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
+using PFN_DrawIndirect = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Buffer*, UINT);
 using PFN_SetConstantBuffers = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, ID3D11Buffer* const*);
 using PFN_TexGetDesc = void(STDMETHODCALLTYPE*)(ID3D11Texture2D*, D3D11_TEXTURE2D_DESC*);
 using PFN_RSSetScissorRects = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_RECT*);
@@ -76,6 +79,8 @@ PFN_OMSetRenderTargetsAndUAVs oOMSetRenderTargetsAndUAVs{};
 PFN_RSSetViewports oRSSetViewports{};
 PFN_ClearState oClearState{};
 PFN_SetConstantBuffers oVSSetConstantBuffers{}, oPSSetConstantBuffers{};
+PFN_SetDss oOMSetDepthStencilState{}; PFN_DrawAuto oDrawAuto{}; PFN_DrawIndirect oDrawIndexedInstancedIndirect{}, oDrawInstancedIndirect{};
+bool gDssWrites = true; // Pass 240: the bound depth-stencil state can write depth or stencil (null = default state, writes)
 ID3D11Buffer* gBoundCb[2][D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{}; // Pass 239, see noteBoundCb
 PFN_RSSetScissorRects oRSSetScissorRects{};
 PFN_TexGetDesc oTexGetDesc{};
@@ -283,6 +288,7 @@ struct Render {
     ID3D11Resource* fullDepthSource{}; // identity only
     ComPtr<ID3D11Texture2D> fullDepth; ComPtr<ID3D11DepthStencilView> fullDsv; DXGI_FORMAT fullDsvFormat{};
     bool fullDepthDirty{true}; unsigned bindLines{};
+    ID3D11Resource* selfDepth{}; // Pass 240: render-scale depth bound with targets of its own size (identity only)
     // DLSS Quality, after the anchor: the rest of the frame (compose, post,
     // interface) runs on full-size twins of the render-scale textures.
     struct Twin { ComPtr<ID3D11Resource> game; ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11DepthStencilView> fillDsv; uint64_t frame{~0ull}, preFrame{~0ull}, preGen{}; bool written{}, depth{}; };
@@ -1455,6 +1461,7 @@ bool realSizeOf(ID3D11View* v, ComPtr<ID3D11Resource>& r, UINT& w, UINT& h, bool
 // full-size stand-in when the game's depth is at render scale and the
 // targets are not. nullptr when no stand-in can be made.
 ID3D11DepthStencilView* depthFor(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept {
+    gR->selfDepth = nullptr;
     if (!dsv) return dsv;
     ComPtr<ID3D11Resource> dr; UINT dw = 0, dh = 0; bool dm = false;
     if (!realSizeOf(dsv, dr, dw, dh, dm) || !dm) return dsv;
@@ -1462,8 +1469,10 @@ ID3D11DepthStencilView* depthFor(ID3D11DeviceContext* c, UINT n, ID3D11RenderTar
     for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT && !first; ++i) first = rtv[i];
     ComPtr<ID3D11Resource> rr; UINT rw = 0, rh = 0; bool rm = false;
     if (!first || !realSizeOf(first, rr, rw, rh, rm) || (rw == dw && rh == dh)) { // the scene depth itself
-        gR->fullDepthDirty = true;
-        if (gR->fullDepth) dropStencil(gR->fullDepth.Get()); // refilled, with its stencil, before its next use
+        // Pass 240: the stand-in goes stale only when a draw can write this
+        // depth or its stencil (selfDepthDraw), no longer on every bind: a
+        // depth bound read-only between two stand-in uses cost a refill.
+        gR->selfDepth = dr.Get();
         return dsv;
     }
     D3D11_DEPTH_STENCIL_VIEW_DESC vd{}; dsv->GetDesc(&vd);
@@ -1717,7 +1726,7 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
 }
 void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
     oClearState(c);
-    if (gR && c == gR->ctx.Get()) std::memset(gBoundCb, 0, sizeof(gBoundCb)); // Pass 239: every slot unbound
+    if (gR && c == gR->ctx.Get()) { std::memset(gBoundCb, 0, sizeof(gBoundCb)); gDssWrites = true; gR->selfDepth = nullptr; } // Pass 239/240: default state
     if (!onRender(c)) return;
     gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone;
     gR->targetScaled = gR->vpScaledSubmitted = gR->scissorValid = gR->scissorScaledSubmitted = false; gR->targetW = gR->targetH = 0;
@@ -2176,7 +2185,42 @@ void restoreConstants() noexcept {
 void roleDraw() noexcept;
 void swapScaledConstants() noexcept;
 void stencilForDraw() noexcept;
+// Pass 240: a draw with the stand-in's source depth bound as itself that can
+// write depth or stencil makes the stand-in stale (refilled, with its
+// stencil, before its next use). `always`: indirect draws, not inspected.
+inline void selfDepthDraw(bool always) noexcept {
+    if (!gR->selfDepth || (!always && !gDssWrites) || gR->selfDepth != gR->fullDepthSource || gR->fullDepthDirty) return;
+    gR->fullDepthDirty = true;
+    if (gR->fullDepth) dropStencil(gR->fullDepth.Get());
+}
+bool dssWrites(ID3D11DepthStencilState* s) noexcept {
+    if (!s) return true; // default state: depth test and write on
+    D3D11_DEPTH_STENCIL_DESC d{}; s->GetDesc(&d);
+    if (d.DepthEnable && d.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL) return true;
+    if (!d.StencilEnable || !d.StencilWriteMask) return false;
+    auto ops = [](const D3D11_DEPTH_STENCILOP_DESC& o) { return o.StencilFailOp != D3D11_STENCIL_OP_KEEP || o.StencilDepthFailOp != D3D11_STENCIL_OP_KEEP || o.StencilPassOp != D3D11_STENCIL_OP_KEEP; };
+    return ops(d.FrontFace) || ops(d.BackFace);
+}
+void STDMETHODCALLTYPE hkOMSetDepthStencilState(ID3D11DeviceContext* c, ID3D11DepthStencilState* s, UINT ref) {
+    oOMSetDepthStencilState(c, s, ref);
+    // Every call on the render context, ours included, so the flag always
+    // matches the bound state (the runtime's blits restore the game's).
+    if (gCfg.quality && gR && c == gR->ctx.Get()) gDssWrites = dssWrites(s);
+}
+void STDMETHODCALLTYPE hkDrawAuto(ID3D11DeviceContext* c) {
+    if (gCfg.quality && onRender(c)) selfDepthDraw(true);
+    oDrawAuto(c);
+}
+void STDMETHODCALLTYPE hkDrawIndexedInstancedIndirect(ID3D11DeviceContext* c, ID3D11Buffer* b, UINT o) {
+    if (gCfg.quality && onRender(c)) selfDepthDraw(true);
+    oDrawIndexedInstancedIndirect(c, b, o);
+}
+void STDMETHODCALLTYPE hkDrawInstancedIndirect(ID3D11DeviceContext* c, ID3D11Buffer* b, UINT o) {
+    if (gCfg.quality && onRender(c)) selfDepthDraw(true);
+    oDrawInstancedIndirect(c, b, o);
+}
 void beforeDraw() noexcept {
+    if (gR->selfDepth) selfDepthDraw(false);
     if (!gR->stencilPending.empty()) stencilForDraw();
     roleDraw();
     if (!gR->fullPhase && gR->targetScaled && gR->sceneStarted) swapScaledConstants();
@@ -2955,6 +2999,10 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {cv[110], reinterpret_cast<void*>(&hkClearState), reinterpret_cast<void**>(&oClearState)},
         {cv[7], reinterpret_cast<void*>(&hkVSSetConstantBuffers), reinterpret_cast<void**>(&oVSSetConstantBuffers)},
         {cv[16], reinterpret_cast<void*>(&hkPSSetConstantBuffers), reinterpret_cast<void**>(&oPSSetConstantBuffers)},
+        {cv[36], reinterpret_cast<void*>(&hkOMSetDepthStencilState), reinterpret_cast<void**>(&oOMSetDepthStencilState)},
+        {cv[38], reinterpret_cast<void*>(&hkDrawAuto), reinterpret_cast<void**>(&oDrawAuto)},
+        {cv[39], reinterpret_cast<void*>(&hkDrawIndexedInstancedIndirect), reinterpret_cast<void**>(&oDrawIndexedInstancedIndirect)},
+        {cv[40], reinterpret_cast<void*>(&hkDrawInstancedIndirect), reinterpret_cast<void**>(&oDrawInstancedIndirect)},
         {dv[5], reinterpret_cast<void*>(&hkCreateTexture2D), reinterpret_cast<void**>(&oCreateTexture2D)},
         {cv[46], reinterpret_cast<void*>(&hkCopySubresourceRegion), reinterpret_cast<void**>(&oCopySubresourceRegion)},
         {cv[47], reinterpret_cast<void*>(&hkCopyResource), reinterpret_cast<void**>(&oCopyResource)},
