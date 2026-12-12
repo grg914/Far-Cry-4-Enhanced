@@ -126,6 +126,7 @@ Role roleOf(ID3D11PixelShader* ps) noexcept {
         for (const auto& slot : gRole[r]) if (slot.load(std::memory_order_relaxed) == ps) return Role(r);
     return roleNone;
 }
+UINT motionProducerTag(ID3D11PixelShader* ps) noexcept;
 
 // Everything below is owned by the render (presenting) thread.
 struct Render {
@@ -145,6 +146,7 @@ struct Render {
     // frame
     bool motionSeen{}, anchorSeen{}, published{}, backendFailed{};
     bool nativeMotionValid{}, motionHybridReadyLogged{}, motionHybridRefusalLogged{};
+    UINT currentMotionProducerTag{};
     bool jitteredThisFrame{}; // a shifted viewport was submitted during this frame
     ComPtr<ID3D11ShaderResourceView> depthSrv;
     // identity of the main scene depth and extent
@@ -1402,7 +1404,7 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
 void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
     oClearState(c);
     if (!onRender(c)) return;
-    gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone;
+    gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone; gR->currentMotionProducerTag=0;
     gR->targetScaled = gR->vpScaledSubmitted = gR->scissorValid = gR->scissorScaledSubmitted = false; gR->targetW = gR->targetH = 0;
     gR->fullSizeSlots = 0;
 }
@@ -1410,6 +1412,7 @@ void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* 
     oPSSetShader(c, ps, ci, n);
     if (onRender(c)) {
         gR->currentPS = ps; gR->currentRole = roleOf(ps);
+        gR->currentMotionProducerTag=(gCfg.motionProbe||gCfg.motionHybrid)?motionProducerTag(ps):0;
         if (gCfg.quality) {
             // Loads (ld) without a pixel-position input: the shader computes
             // texel coordinates from its UVs and the game's full-size screen
@@ -1466,9 +1469,22 @@ HRESULT ensureSized() noexcept {
     // resources it is given, and engine textures are released and reallocated
     // at world transitions (stale view -> GPU fault -> device removed).
     if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->colorCopy, nullptr);
-    if (SUCCEEDED(hr) && gCfg.motionHybrid) hr = make(DXGI_FORMAT_R16G16_FLOAT, gR->nativeMotion, nullptr);
-    if (SUCCEEDED(hr) && gCfg.motionHybrid) hr = gR->device->CreateShaderResourceView(gR->nativeMotion.Get(), nullptr, gR->nativeMotionSrv.GetAddressOf());
-    if (SUCCEEDED(hr) && gCfg.motionValidity) hr = make(DXGI_FORMAT_R32_UINT, gR->motionValidity, &gR->motionValidityUav);
+    if (SUCCEEDED(hr) && gCfg.motionHybrid) {
+        HRESULT optionalHr=make(DXGI_FORMAT_R16G16_FLOAT,gR->nativeMotion,nullptr);
+        if(SUCCEEDED(optionalHr)) optionalHr=gR->device->CreateShaderResourceView(gR->nativeMotion.Get(),nullptr,gR->nativeMotionSrv.GetAddressOf());
+        if(FAILED(optionalHr)) {
+            gR->nativeMotion.Reset(); gR->nativeMotionSrv.Reset();
+            gCfg.motionHybrid=false; gCfg.motionValidity=false;
+            logLine("motion_hybrid_storage_unavailable_camera_fallback");
+        }
+    }
+    if (SUCCEEDED(hr) && gCfg.motionValidity) {
+        const HRESULT optionalHr=make(DXGI_FORMAT_R32_UINT,gR->motionValidity,&gR->motionValidityUav);
+        if(FAILED(optionalHr)) {
+            gR->motionValidity.Reset(); gR->motionValidityUav.Reset(); gCfg.motionValidity=false;
+            logLine("motion_validity_storage_unavailable_mask_disabled");
+        }
+    }
     if (FAILED(hr)) { releaseSized(); return hr; }
     gR->sizedW = gR->width; gR->sizedH = gR->height;
     return S_OK;
@@ -1502,7 +1518,9 @@ void captureNativeMotion() noexcept {
         gR->motionHybridRefusalLogged=true;
         char line[160]; std::snprintf(line,sizeof(line),"motion_hybrid_input_refused reason=%s extent=%ux%u\r\n",reason,gR->width,gR->height); logRaw(line);
     };
-    if(FAILED(ensureSized()) || !gR->nativeMotion || !gR->nativeMotionSrv) { refuse("storage"); return; }
+    const HRESULT sized=ensureSized();
+    if(!gCfg.motionHybrid) return; // optional storage failure must preserve camera-only DLSS
+    if(FAILED(sized) || !gR->nativeMotion || !gR->nativeMotionSrv) { refuse("storage"); return; }
     auto* c=gR->ctx.Get();
     ComPtr<ID3D11ShaderResourceView> raw; c->PSGetShaderResources(1,1,raw.GetAddressOf());
     if(!raw) { refuse("missing_t1"); return; }
@@ -1820,7 +1838,11 @@ void roleDraw() noexcept {
     if (!ps || gR->currentRole == roleNone) return;
     // Defend against a stale cache (state swapped by a third party).
     ComPtr<ID3D11PixelShader> bound; gR->ctx->PSGetShader(bound.GetAddressOf(), nullptr, nullptr);
-    if (bound.Get() != ps) { gR->currentPS = bound.Get(); gR->currentRole = roleOf(bound.Get()); return; }
+    if (bound.Get() != ps) {
+        gR->currentPS = bound.Get(); gR->currentRole = roleOf(bound.Get());
+        gR->currentMotionProducerTag=(gCfg.motionProbe||gCfg.motionHybrid)?motionProducerTag(bound.Get()):0;
+        return;
+    }
     const bool motion = gR->currentRole == roleMotion;
     if (motion) { if (!gR->motionSeen) captureMotion(); }
     else if (!gR->anchorSeen) onAnchor();
@@ -1975,12 +1997,11 @@ UINT motionProducerTag(ID3D11PixelShader* ps) noexcept {
 // Record exact audited producer MRT4 identities every frame for the hybrid gate.
 // The expensive CB readback remains separately sampled by MotionProbe.
 void probeMotionProducer() noexcept {
-    const bool sample=gCfg.motionProbe && gR->frameNo%120==0;
-    if((!gCfg.motionHybrid && !sample) || !gR->sceneStarted || gR->postAnchor ||
+    const bool sampleNow=gCfg.motionProbe && gR->frameNo%120==0;
+    if((!gCfg.motionHybrid && !sampleNow) || !gR->sceneStarted || gR->postAnchor ||
        gR->motionSeen || gR->fullPhase || !gR->currentPS) return;
     auto* c=gR->ctx.Get();
-    ComPtr<ID3D11PixelShader> ps; c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-    const UINT tag=motionProducerTag(ps.Get());
+    const UINT tag=gR->currentMotionProducerTag;
     if(!tag || tag>kMotionProducerCount) return;
     const UINT i=tag-1;
     Inside inside;
@@ -1992,7 +2013,7 @@ void probeMotionProducer() noexcept {
     if(gCfg.motionHybrid && res && vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D &&
        vd.Texture2D.MipSlice==0)
         gR->motionProducerGate.note(i,gR->frameNo,res.Get());
-    if(!sample || gR->producerFrame[i]==gR->frameNo+1 || gR->producerReadbacks[i].pending()) return;
+    if(!sampleNow || gR->producerFrame[i]==gR->frameNo+1 || gR->producerReadbacks[i].pending()) return;
     gR->producerFrame[i]=gR->frameNo+1;
     ComPtr<ID3D11Buffer> cb;
     UINT first=0,count=4096;
