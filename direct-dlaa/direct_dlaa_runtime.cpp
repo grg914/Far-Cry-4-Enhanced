@@ -709,10 +709,69 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     refreshViewports();
 }
 
+// ---------------------------------------------------------------- NVIDIA Reflex (low latency, optional boost)
+// Public NVAPI entry points (github.com/NVIDIA/nvapi, MIT): nvapi64.dll ships
+// with the NVIDIA driver; functions are resolved through nvapi_QueryInterface.
+// The game has no Reflex markers of its own: the proxy sleeps right after each
+// Present, the closest point to the start of the next frame's simulation, and
+// marks present start/end and simulation start for the driver.
+namespace reflex {
+struct SleepParams { uint32_t version; uint8_t lowLatency, boost; uint32_t minimumIntervalUs; uint8_t useMarkers, useMinQueue, rsvd[30]; };
+struct MarkerParams { uint32_t version; uint64_t frameId; int32_t marker; uint64_t rsvd0; uint8_t rsvd[56]; };
+static_assert(sizeof(SleepParams) == 44, "NV_SET_SLEEP_MODE_PARAMS_V1 layout");
+static_assert(sizeof(MarkerParams) == 88, "NV_LATENCY_MARKER_PARAMS_V1 layout");
+using QueryFn = void* (__cdecl*)(uint32_t);
+using InitFn = int (__cdecl*)();
+using SetSleepFn = int (__cdecl*)(IUnknown*, SleepParams*);
+using SleepFn = int (__cdecl*)(IUnknown*);
+using MarkerFn = int (__cdecl*)(IUnknown*, MarkerParams*);
+SetSleepFn setSleep{}; SleepFn sleep{}; MarkerFn marker{};
+ComPtr<ID3D11Device> device; uint64_t frame{}; bool tried{}, active{};
+enum : int32_t { simulationStart = 0, presentStart = 4, presentEnd = 5 };
+void mark(int32_t type) noexcept {
+    if (!marker) return;
+    MarkerParams p{}; p.version = uint32_t(sizeof(p)) | (1u << 16); p.frameId = frame; p.marker = type;
+    marker(device.Get(), &p);
+}
+void start(IDXGISwapChain* chain) noexcept {
+    tried = true;
+    if (FAILED(chain->GetDevice(IID_PPV_ARGS(device.GetAddressOf())))) { logRaw("reflex_unavailable no_device\r\n"); return; }
+    wchar_t path[MAX_PATH]{}; const UINT n = GetSystemDirectoryW(path, MAX_PATH);
+    if (!n || n > MAX_PATH - 16) return;
+    std::wcscat(path, L"\\nvapi64.dll");
+    HMODULE m = LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    auto query = m ? reinterpret_cast<QueryFn>(GetProcAddress(m, "nvapi_QueryInterface")) : nullptr;
+    auto init = query ? reinterpret_cast<InitFn>(query(0x0150e828)) : nullptr;
+    if (!init || init() != 0) { logRaw("reflex_unavailable nvapi\r\n"); device.Reset(); return; }
+    setSleep = reinterpret_cast<SetSleepFn>(query(0xac1ca9e0));
+    sleep = reinterpret_cast<SleepFn>(query(0x852cd1d2));
+    marker = reinterpret_cast<MarkerFn>(query(0xd9984c05));
+    if (!setSleep || !sleep) { logRaw("reflex_unavailable entry_points\r\n"); device.Reset(); return; }
+    SleepParams p{}; p.version = uint32_t(sizeof(p)) | (1u << 16);
+    p.lowLatency = 1; p.boost = gCfg.reflex >= 2 ? 1 : 0;
+    const int r = setSleep(device.Get(), &p);
+    active = r == 0;
+    char line[96]; std::snprintf(line, sizeof(line), "reflex_%s boost=%d status=%d\r\n", active ? "on" : "refused", int(p.boost), r);
+    logRaw(line);
+    if (!active) device.Reset();
+}
+} // namespace reflex
+
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
     if (!tInside && !gDead.load(std::memory_order_relaxed) && !(flags & DXGI_PRESENT_TEST)) onPresent(chain);
+    const bool lowLatency = gCfg.reflex && !tInside && !(flags & DXGI_PRESENT_TEST) && owner();
     Inside inside; // DXGI composition, overlays and Auto HDR run inside: never observed
-    return oPresent(chain, sync, flags);
+    if (lowLatency && !reflex::tried) reflex::start(chain);
+    const bool marks = lowLatency && reflex::active;
+    if (marks) reflex::mark(reflex::presentStart);
+    const HRESULT hr = oPresent(chain, sync, flags);
+    if (marks) {
+        reflex::mark(reflex::presentEnd);
+        ++reflex::frame;
+        reflex::sleep(reflex::device.Get()); // waits so the next frame starts as late as the GPU allows
+        reflex::mark(reflex::simulationStart);
+    }
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* chain, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT flags) {

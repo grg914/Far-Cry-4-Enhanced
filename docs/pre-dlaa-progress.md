@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 208 (2026-12-12) — Reflex + Boost (-Reflex) ; sous-rectangle 4K abandonné pour DLSS Qualité (passes en coordonnées normalisées).
+
 Pass 207 (2026-12-12) — code mort du décalage plein écran retiré ; sonde de scène fermée après 1200 images.
 
 Pass 206 (2026-12-12) — Valley of the Yetis validé ; sonde en lecture seule des passes de scène (sample/ld) avant le rendu en sous-rectangle de DLSS Qualité.
