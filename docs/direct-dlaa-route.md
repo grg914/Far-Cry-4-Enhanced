@@ -106,6 +106,6 @@ Rollback : supprimer `d3d11.dll` du dossier du jeu.
 
 - Tests portables exécutés localement : OK.
 - Compilation et édition de liens du runtime, du proxy et du test WARP contrôlées localement avec MinGW-w64. C'est une vérification de types et de symboles, pas une exécution.
-- Le test WARP s'exécute dans la CI Windows (MSVC).
+- CI 879 (run 48903431089, commit `18c1fcd`) : 5/5 réussis ; `direct_dlaa_core` et `native_warp_direct_dlaa` passent sous MSVC/WARP. La CI 878 avait échoué sur des valeurs attendues erronées du test lui-même.
 - Le backend NGX n'est compilé que dans la build privée, avec le SDK.
 - Aucune exécution en jeu.
