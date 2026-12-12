@@ -20,14 +20,17 @@ Le mod **pilote** l'image au lieu de prouver ce que le moteur a fait :
 | `learning` | non | démarrage, resize, fin du repli | 3 images consécutives avec passe de mouvement et ancrage, puis backend prêt → `armed` |
 | `armed` | oui | voir ci-dessus | 3 images consécutives non publiées → `fallback` |
 | `fallback` | non | ratés répétés (menus, cinématiques, chargements) | 120 Present → `learning` |
-| `dead` | non | device retiré, 3 échecs d'évaluation au total, 2 échecs de préparation, Present d'un autre device | aucune : tous les hooks deviennent transparents |
+| `dead` | non | device retiré, 3 échecs d'évaluation au total, 2 échecs de préparation | aucune : tous les hooks deviennent transparents |
 
-Un refus de classification n'est jamais terminal.
+Un refus de classification n'est jamais terminal. Un `Present` venant d'un autre device (overlay, fenêtre annexe) est ignoré et compté (`foreign_presents`), jamais terminal.
+
+Une image armée n'est publiée que si un viewport de la profondeur principale a réellement été décalé pendant cette image. Sinon l'évaluation est refusée, l'image reste native, le refus est compté (`unjittered`) et compte comme un raté.
 
 ## Mesures contre les gels
 
 - **Garde de réentrance `thread_local`** : pendant l'appel original de `Present` (composition DXGI, Auto HDR, overlays) et pendant tout travail du mod (NGX compris), chaque hook appelle directement l'original.
-- **Aucun verrou** sur le thread de rendu. Les identités de shaders sont des pointeurs atomiques écrits par `CreatePixelShader`.
+- **Aucun verrou** sur le thread de rendu. Les identités de shaders sont des pointeurs atomiques écrits par `CreatePixelShader` (jusqu'à 4 instances par rôle si le jeu crée plusieurs fois le même bytecode). Le rôle du shader est calculé une fois au `PSSetShader`, pas à chaque draw.
+- **Aucun travail lourd au milieu d'une image** : le compute shader est compilé et les textures privées sont allouées pendant la préparation du backend, au `Present`. Le journal reste ouvert pour toute la session (aucun appel au système de fichiers par seconde sur le thread de rendu).
 - **Hooks réduits** : `Present`, `ResizeBuffers`, `CreateSwapChain`, `CreatePixelShader`, `PSSetShader`, `OMSetRenderTargets`, `OMSetRenderTargetsAndUnorderedAccessViews`, `RSSetViewports`, `ClearState` et les quatre `Draw*`. Le chemin courant est une comparaison de pointeur. Il n'y a ni Map/Unmap, ni copie hookée, ni requête GPU, ni attente GPU.
 - **État D3D11 isolé** par `SwapDeviceContextState` sur un objet d'état créé une seule fois et vidé à chaque sortie.
 - **`GetDeviceRemovedReason()` à chaque Present** : en cas de perte du device, le mod passe en `dead` et le motif est écrit dans le journal.
@@ -38,7 +41,9 @@ Un refus de classification n'est jamais terminal.
 - La passe `886924cd…` lit en t0 la profondeur principale (R32_FLOAT_X8X24) et en b0, à l'offset 0, la matrice « clip courant non jitteré → clip précédent », stockée colonne par colonne. C'est la même convention que le shader caméra existant (`src/d3d11_frame.cpp`).
 - La profondeur lue par cette passe est la ressource liée comme DSV pendant la géométrie de scène.
 - Les passes de rendu sont émises sur le thread qui appelle `Present`. Sinon, le mod reste en `learning` et le jeu rend nativement.
-- Le signe du jitter attendu par NGX est celui du décalage de viewport. Il peut être inversé sans recompiler avec `FC4_DIRECT_DLAA_JITTER_SIGN_X=-1` ou `FC4_DIRECT_DLAA_JITTER_SIGN_Y=-1`.
+- Le signe du jitter attendu par NGX est celui du décalage de viewport. Référence (pas une preuve en jeu) : `NVIDIA-RTX/Streamline_Sample` 94da85b passe `jitterOffset = GetPixelOffset()`, et Donut décale la projection de +x pixel vers la droite et +y vers le bas pour ce même offset, soit un décalage de viewport de (+x, +y) ; Streamline 625db07 transmet `jitterOffset` tel quel à `NVSDK_NGX_Parameter_Jitter_Offset_X/Y` (`sl.dlss/dlssEntry.cpp`). Le signe +1 par défaut est donc cohérent avec NVIDIA. Il peut être inversé sans recompiler avec `FC4_DIRECT_DLAA_JITTER_SIGN_X=-1` ou `FC4_DIRECT_DLAA_JITTER_SIGN_Y=-1`.
+- Les passes plein écran qui gardent la profondeur principale liée (éclairage différé, brouillard) sont décalées avec la géométrie. Si elles échantillonnent par UV interpolées, un léger flou est possible : à observer.
+- Le backend NGX refuse de s'armer si le `nvngx_dlss.dll` chargé n'est pas le fichier épinglé du dossier `FC4_ENHANCED_NGX_RUNTIME` (journal `ngx_runtime_not_pinned_path`).
 - Phase 1 : mouvement caméra seul. Les objets en mouvement peuvent laisser des traînées. Le flou de mouvement et la profondeur de champ doivent être désactivés pour le premier essai.
 
 ## Fichiers
@@ -89,7 +94,7 @@ Préparation :
 - Anticrénelage Off, flou de mouvement et profondeur de champ désactivés.
 - Indicateur NGX activé (`ShowDlssIndicator`) pour lire le preset et le modèle effectifs.
 
-Variables d'environnement : `FC4_DIRECT_DLAA=1`, `FC4_ENHANCED_NGX_RUNTIME`, `FC4_ENHANCED_NGX_DATA`, `FC4_ENHANCED_NGX_PROJECT_GUID` (identiques à la route privée existante) et `FC4_DIRECT_DLAA_LOG=<chemin absolu>`. Le journal contient une ligne par seconde (`mode`, `published`, `consecutive`, `max_consecutive`, `misses`, `fallbacks`, `last_backend`, `device_removed`) et une ligne à chaque changement de mode.
+Variables d'environnement : `FC4_DIRECT_DLAA=1`, `FC4_ENHANCED_NGX_RUNTIME`, `FC4_ENHANCED_NGX_DATA`, `FC4_ENHANCED_NGX_PROJECT_GUID` (identiques à la route privée existante) et `FC4_DIRECT_DLAA_LOG=<chemin absolu>`. Le journal contient une ligne par seconde (`mode`, `published`, `consecutive`, `max_consecutive`, `misses`, `fallbacks`, `unjittered`, `foreign_presents`, `last_backend`, `device_removed`) et une ligne à chaque changement de mode.
 
 Critères de l'étape 3 :
 

@@ -104,8 +104,8 @@ public:
 
     const Decision& onPresent(const FrameReport& r) noexcept {
         ++stats_.presents;
-        if (r.deviceLost) { enter(Mode::dead); return decide(); }
-        if (mode_ == Mode::dead) return decide();
+        if (r.deviceLost) { enter(Mode::dead); return decide(true); }
+        if (mode_ == Mode::dead) return decide(true);
         if (r.published) {
             ++stats_.published; ++stats_.consecutive;
             if (stats_.consecutive > stats_.maxConsecutive) stats_.maxConsecutive = stats_.consecutive;
@@ -113,7 +113,7 @@ public:
             stats_.consecutive = 0;
         }
         if (r.backendFailed && ++stats_.backendFailures >= cfg_.maxBackendFailures) {
-            enter(Mode::dead); return decide();
+            enter(Mode::dead); return decide(true);
         }
         switch (mode_) {
         case Mode::learning:
@@ -133,7 +133,7 @@ public:
             break;
         default: break;
         }
-        return decide();
+        return decide(true);
     }
 
 private:
@@ -143,13 +143,16 @@ private:
         learnStreak_ = 0; misses_ = 0; resetNext_ = true;
         if (m == Mode::fallback) cooldown_ = cfg_.cooldown ? cfg_.cooldown : 1;
     }
-    const Decision& decide() noexcept {
+    // frame=true only at a Present boundary: that is the only place where the
+    // Halton index and the reset counter advance. Other callers (backend
+    // readiness, restart) re-evaluate the decision without consuming a phase.
+    const Decision& decide(bool frame = false) noexcept {
         next_ = {};
         next_.mode = mode_;
         next_.jitter = mode_ == Mode::armed;
         next_.reset = resetNext_;
-        if (next_.jitter) next_.offset = haltonJitter(jitterFrame_++, cfg_.phases);
-        if (next_.reset && next_.jitter) ++stats_.resets;
+        if (next_.jitter) next_.offset = haltonJitter(frame ? jitterFrame_++ : (jitterFrame_ ? jitterFrame_ - 1 : 0), cfg_.phases);
+        if (frame && next_.reset && next_.jitter) ++stats_.resets;
         next_.wantBackend = mode_ == Mode::learning && !backendReady_ && learnStreak_ >= cfg_.learnFrames;
         return next_;
     }

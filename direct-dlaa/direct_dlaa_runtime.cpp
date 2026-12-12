@@ -53,9 +53,19 @@ thread_local int tInside = 0; // >0: mod work or original Present in progress on
 BCRYPT_ALG_HANDLE gSha{};
 Backend* gBackend{};
 RuntimeConfig gCfg{};
-enum Role { roleMotion, roleAnchor, roleCompose, roleCount };
+enum Role { roleMotion, roleAnchor, roleCompose, roleCount, roleNone = roleCount };
 unsigned char gRoleHash[roleCount][32]{};
-std::atomic<ID3D11PixelShader*> gRole[roleCount]{}; // AddRef'd, compared only
+// The engine may create the same bytecode more than once; every live instance
+// must be recognized. AddRef'd, compared only; a full role evicts round-robin.
+constexpr unsigned kRoleSlots = 4;
+std::atomic<ID3D11PixelShader*> gRole[roleCount][kRoleSlots]{};
+std::atomic<unsigned> gRoleEvict[roleCount]{};
+Role roleOf(ID3D11PixelShader* ps) noexcept {
+    if (!ps) return roleNone;
+    for (int r = 0; r < roleCount; ++r)
+        for (const auto& slot : gRole[r]) if (slot.load(std::memory_order_relaxed) == ps) return Role(r);
+    return roleNone;
+}
 
 // Everything below is owned by the render (presenting) thread.
 struct Render {
@@ -68,12 +78,13 @@ struct Render {
     Decision decision{};
     // frame
     bool motionSeen{}, anchorSeen{}, published{}, backendFailed{};
+    bool jitteredThisFrame{}; // a shifted viewport was submitted during this frame
     ComPtr<ID3D11ShaderResourceView> depthSrv;
     // identity of the main scene depth and extent
     ComPtr<ID3D11Resource> mainDepth;
     UINT width{}, height{};
     // viewport tracking
-    ID3D11PixelShader* currentPS{};
+    ID3D11PixelShader* currentPS{}; Role currentRole{roleNone};
     D3D11_VIEWPORT vps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT vpCount{}; bool vpValid{}, mainBound{}, vpJittered{};
     Jitter vpOffset{};
@@ -85,6 +96,7 @@ struct Render {
     UINT sizedW{}, sizedH{};
     UINT prepareFailures{};
     LARGE_INTEGER lastPresent{}, frequency{};
+    bool foreignPresentLogged{};
     float frameMs{16.6f};
     RuntimeStats st{};
 };
@@ -118,25 +130,32 @@ public:
 };
 
 // ---------------------------------------------------------------- logging
+// The log stays open for the process lifetime: no file-system call on the
+// render thread per tick. Shared for writing with the backend's own notes.
+HANDLE gLog = INVALID_HANDLE_VALUE;
+bool gLogFailed{};
 void logLine(const char* reason) noexcept {
-    if (!gCfg.logPath[0] || !gR) return;
-    HANDLE f = CreateFileW(gCfg.logPath, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return;
+    if (!gCfg.logPath[0] || !gR || gLogFailed) return;
+    if (gLog == INVALID_HANDLE_VALUE) {
+        gLog = CreateFileW(gCfg.logPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (gLog == INVALID_HANDLE_VALUE) { gLogFailed = true; return; }
+    }
+    const HANDLE f = gLog;
     const auto& s = gR->controller.stats();
     char line[512];
     const int n = std::snprintf(line, sizeof(line),
         "%s mode=%s extent=%ux%u presents=%llu published=%llu consecutive=%llu max_consecutive=%llu misses=%llu "
         "fallbacks=%llu backend_failures=%llu evaluations=%llu motion=%llu anchors=%llu jittered_viewports=%llu "
-        "last_backend=0x%08lx device_removed=0x%08lx\r\n",
+        "unjittered=%llu foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx\r\n",
         reason, modeName(gR->controller.mode()), gR->width, gR->height,
         (unsigned long long)s.presents, (unsigned long long)s.published, (unsigned long long)s.consecutive,
         (unsigned long long)s.maxConsecutive, (unsigned long long)s.misses, (unsigned long long)s.fallbacks,
         (unsigned long long)s.backendFailures, (unsigned long long)gR->st.evaluations,
         (unsigned long long)gR->st.motionCaptures, (unsigned long long)gR->st.anchors,
-        (unsigned long long)gR->st.jitteredViewports, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved);
+        (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames,
+        (unsigned long long)gR->st.foreignPresents, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved);
     DWORD written = 0;
     if (n > 0) WriteFile(f, line, DWORD(n < int(sizeof(line)) ? n : int(sizeof(line)) - 1), &written, nullptr);
-    CloseHandle(f);
 }
 
 // ---------------------------------------------------------------- shader identity
@@ -159,8 +178,19 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
     for (int r = 0; r < roleCount; ++r) {
         if (std::memcmp(digest, gRoleHash[r], 32)) continue;
+        bool known = false;
+        for (const auto& slot : gRole[r]) known = known || slot.load() == *out;
+        if (known) continue; // the runtime returned an instance already held
         (*out)->AddRef();
-        if (auto* old = gRole[r].exchange(*out)) old->Release();
+        bool stored = false;
+        for (auto& slot : gRole[r]) {
+            ID3D11PixelShader* empty = nullptr;
+            if (slot.compare_exchange_strong(empty, *out)) { stored = true; break; }
+        }
+        if (!stored) {
+            auto& slot = gRole[r][gRoleEvict[r].fetch_add(1) % kRoleSlots];
+            if (auto* old = slot.exchange(*out)) old->Release();
+        }
     }
     return hr;
 }
@@ -184,6 +214,7 @@ bool submitViewports(UINT n, const D3D11_VIEWPORT* vps) noexcept {
         if (any) {
             oRSSetViewports(gR->ctx.Get(), n, tmp);
             gR->vpJittered = true; gR->vpOffset = gR->decision.offset; ++gR->st.jitteredViewports;
+            gR->jitteredThisFrame = true;
             return true;
         }
     }
@@ -233,11 +264,11 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
 void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
     oClearState(c);
     if (!onRender(c)) return;
-    gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr;
+    gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone;
 }
 void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
     oPSSetShader(c, ps, ci, n);
-    if (onRender(c)) gR->currentPS = ps;
+    if (onRender(c)) { gR->currentPS = ps; gR->currentRole = roleOf(ps); }
 }
 
 // ---------------------------------------------------------------- private GPU work
@@ -312,6 +343,7 @@ void forgetScene() noexcept {
     if (gBackend) { Isolated scope; gBackend->release(gR->ctx.Get()); }
     gR->controller.restart();
     gR->decision = gR->controller.decision();
+    refreshViewports(); // never leave the rest of the frame shifted
 }
 
 // Engine motion pass: capture depth SRV + reprojection constants (GPU copy).
@@ -357,6 +389,9 @@ void captureMotion() noexcept {
 void onAnchor() noexcept {
     gR->anchorSeen = true; ++gR->st.anchors;
     if (gR->controller.mode() != Mode::armed || !gR->decision.jitter || !gR->motionSeen || !gR->depthSrv || !gR->engineCb) return;
+    // Never present an unshifted frame to DLAA as jittered: if no main-depth
+    // viewport was shifted this frame, the engine stays native (counted miss).
+    if (!gR->jitteredThisFrame) { ++gR->st.unjitteredFrames; return; }
     auto* c = gR->ctx.Get();
     ComPtr<ID3D11ShaderResourceView> srv; c->PSGetShaderResources(0, 1, srv.GetAddressOf());
     if (!srv) return;
@@ -405,14 +440,11 @@ void onAnchor() noexcept {
 
 void beforeDraw() noexcept {
     auto* ps = gR->currentPS;
-    if (!ps) return;
-    const bool motion = ps == gRole[roleMotion].load(std::memory_order_relaxed);
-    const bool anchor = !motion && (ps == gRole[roleAnchor].load(std::memory_order_relaxed) ||
-                                    ps == gRole[roleCompose].load(std::memory_order_relaxed));
-    if (!motion && !anchor) return;
+    if (!ps || gR->currentRole == roleNone) return;
     // Defend against a stale cache (state swapped by a third party).
     ComPtr<ID3D11PixelShader> bound; gR->ctx->PSGetShader(bound.GetAddressOf(), nullptr, nullptr);
-    if (bound.Get() != ps) { gR->currentPS = bound.Get(); return; }
+    if (bound.Get() != ps) { gR->currentPS = bound.Get(); gR->currentRole = roleOf(bound.Get()); return; }
+    const bool motion = gR->currentRole == roleMotion;
     if (motion) { if (!gR->motionSeen) captureMotion(); }
     else if (!gR->anchorSeen) onAnchor();
 }
@@ -479,9 +511,11 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         ComPtr<ID3D11Device> d;
         gR->lastChain = chain;
         gR->lastChainOurs = chainDevice(chain, d) && d.Get() == gR->device.Get();
-        if (!gR->lastChainOurs && d) { die("present_from_other_device"); return; }
+        // Another device (overlay, helper window): ignored, never terminal.
+        // The context hooks already filter on the bound immediate context.
+        if (!gR->lastChainOurs && d && !gR->foreignPresentLogged) { gR->foreignPresentLogged = true; logLine("present_from_other_device_ignored"); }
     }
-    if (!gR->lastChainOurs) return;
+    if (!gR->lastChainOurs) { ++gR->st.foreignPresents; return; }
     LARGE_INTEGER now{}; QueryPerformanceCounter(&now);
     if (gR->frequency.QuadPart) {
         const float ms = float(double(now.QuadPart - gR->lastPresent.QuadPart) * 1000.0 / double(gR->frequency.QuadPart));
@@ -495,12 +529,15 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     report.deviceLost = gR->st.deviceRemoved != S_OK;
     const Mode before = gR->controller.mode();
     gR->decision = gR->controller.onPresent(report);
-    gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = false;
+    gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = false;
     gR->depthSrv.Reset();
     if (gR->decision.wantBackend && gBackend && gR->width && gR->height) {
         ++gR->st.prepares;
         HRESULT hr;
         { Isolated scope; hr = scope.ok() ? gBackend->prepare(gR->ctx.Get(), gR->width, gR->height) : E_UNEXPECTED; }
+        // Compile the prepare shader and size private targets here, at the
+        // Present boundary, instead of in the middle of the first armed frame.
+        if (SUCCEEDED(hr)) { Inside inside; hr = ensureProgram(); if (SUCCEEDED(hr)) hr = ensureSized(); }
         gR->st.lastBackend = hr;
         if (SUCCEEDED(hr)) { gR->prepareFailures = 0; gR->controller.setBackendReady(true); }
         else if (++gR->prepareFailures >= 2) gR->controller.backendBroken();

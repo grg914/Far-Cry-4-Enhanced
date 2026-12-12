@@ -125,7 +125,9 @@ static void readScene(float (&out)[4]) {
     }
 }
 
-static FrameResult frame(bool motion = true, bool anchor = true, ID3D11PixelShader* anchorPs = nullptr) {
+// mainDepth=false: the scene geometry is drawn without the main depth bound,
+// so no viewport is shifted during the frame.
+static FrameResult frame(bool motion = true, bool anchor = true, ID3D11PixelShader* anchorPs = nullptr, bool mainDepth = true) {
     FrameResult r{};
     auto* c = e.ctx.Get();
     const float sceneClear[4]{9, 9, 9, 9};
@@ -133,7 +135,7 @@ static FrameResult frame(bool motion = true, bool anchor = true, ID3D11PixelShad
     c->ClearDepthStencilView(e.dsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
     D3D11_VIEWPORT full{0, 0, float(W), float(H), 0, 1}, shadowVp{0, 0, 64, 64, 0, 1};
     c->RSSetViewports(1, &full);                         // viewport first,
-    c->OMSetRenderTargets(1, e.sceneRtv.GetAddressOf(), e.dsv.Get()); // then the main depth
+    c->OMSetRenderTargets(1, e.sceneRtv.GetAddressOf(), mainDepth ? e.dsv.Get() : nullptr); // then the main depth
     r.mainVp = currentViewport();
     c->VSSetShader(e.vs.Get(), nullptr, 0);
     c->PSSetShader(e.otherPs.Get(), nullptr, 0);
@@ -144,7 +146,7 @@ static FrameResult frame(bool motion = true, bool anchor = true, ID3D11PixelShad
     r.shadowVp = currentViewport();                       // other depth: never shifted
     c->RSSetViewports(1, &shadowVp);
     c->RSSetViewports(1, &full);
-    c->OMSetRenderTargets(1, e.sceneRtv.GetAddressOf(), e.dsv.Get());
+    c->OMSetRenderTargets(1, e.sceneRtv.GetAddressOf(), mainDepth ? e.dsv.Get() : nullptr);
     r.backToMainVp = currentViewport();
     if (motion) {
         c->OMSetRenderTargets(1, e.motionRtv.GetAddressOf(), nullptr);
@@ -298,6 +300,44 @@ int main() {
     CHECK(stats().mode == Mode::armed);
     r = frame();
     CHECK(r.scene[0] == 1.f);
+
+    // ---------------------------------------------------------------- 6b. no shifted viewport this frame: never published as jittered
+    {
+        const auto evals = mock.evaluations;
+        const auto unjittered = stats().unjitteredFrames;
+        r = frame(true, true, nullptr, false);
+        CHECK(sameVp(r.mainVp, 0, 0) && r.scene[0] == 0.75f);
+        CHECK(mock.evaluations == evals && stats().unjitteredFrames == unjittered + 1 && stats().mode == Mode::armed);
+        r = frame();
+        CHECK(r.scene[0] == 1.f && mock.last.reset); // the miss requested a history reset
+    }
+
+    // ---------------------------------------------------------------- 6c. the same bytecode created twice: both instances recognized
+    {
+        ComPtr<ID3D11PixelShader> anchor2;
+        REQUIRE(SUCCEEDED(e.device->CreatePixelShader(ab->GetBufferPointer(), ab->GetBufferSize(), nullptr, anchor2.GetAddressOf())));
+        r = frame(true, true, e.anchorPs.Get());
+        CHECK(r.scene[0] == 1.f); // the first instance is still an anchor
+        r = frame(true, true, anchor2.Get());
+        CHECK(r.scene[0] == 1.f);
+    }
+
+    // ---------------------------------------------------------------- 6d. Present from another device: ignored, never terminal
+    {
+        HWND other = CreateWindowW(wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, W, H, nullptr, nullptr, wc.hInstance, nullptr);
+        REQUIRE(other);
+        DXGI_SWAP_CHAIN_DESC od = sd; od.OutputWindow = other;
+        ComPtr<IDXGISwapChain> otherChain; ComPtr<ID3D11Device> otherDevice;
+        REQUIRE(SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &od,
+            otherChain.GetAddressOf(), otherDevice.GetAddressOf(), nullptr, nullptr)));
+        const auto foreign = stats().foreignPresents, presents0 = stats().controller.presents;
+        otherChain->Present(0, 0);
+        CHECK(stats().foreignPresents == foreign + 1 && stats().controller.presents == presents0 && stats().mode == Mode::armed);
+        r = frame();
+        CHECK(r.scene[0] == 1.f && stats().mode == Mode::armed);
+        otherChain.Reset(); otherDevice.Reset();
+        DestroyWindow(other);
+    }
 
     // ---------------------------------------------------------------- 7. repeated failures: terminal native passthrough
     mock.fail = true;

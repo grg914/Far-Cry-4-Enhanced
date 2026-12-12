@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <memory>
 #include <new>
 #include <string>
 
@@ -24,6 +25,19 @@ bool readEnv(const wchar_t* name, std::wstring& out, size_t min, size_t max) noe
     if (n < min || n > max || n >= 1024) return false;
     out.assign(buf, n);
     return true;
+}
+// The loaded nvngx_dlss.dll must be the pinned file of the configured runtime
+// directory, not another copy (driver update, other folder). Same contract as
+// exactModule() in ngx_frame_session.cpp.
+bool loadedFromPinnedPath(const std::wstring& expectedPath) noexcept {
+    const HMODULE h = GetModuleHandleW(L"nvngx_dlss.dll");
+    if (!h) return false;
+    constexpr DWORD capacity = 32768;
+    std::unique_ptr<wchar_t[]> actual(new (std::nothrow) wchar_t[capacity]), expected(new (std::nothrow) wchar_t[capacity]);
+    if (!actual || !expected) return false;
+    const DWORD n = GetModuleFileNameW(h, actual.get(), capacity);
+    const DWORD m = GetFullPathNameW(expectedPath.c_str(), capacity, expected.get(), nullptr);
+    return n && n < capacity && m && m < capacity && _wcsicmp(actual.get(), expected.get()) == 0;
 }
 bool ordinaryDirectory(const std::wstring& p) noexcept {
     if (p.size() < 3 || p[1] != L':' || p[2] != L'\\') return false;
@@ -56,7 +70,10 @@ public:
             w, h, unsigned(made), readback ? preset : 0u);
         note(line);
         if (!ok(made) || !feature_) { feature_ = nullptr; return E_FAIL; }
-        if (GetModuleHandleW(L"nvngx_dlss.dll") == nullptr) { broken_ = true; return E_FAIL; }
+        if (!loadedFromPinnedPath(directory_ + L"nvngx_dlss.dll")) {
+            note("ngx_runtime_not_pinned_path\r\n");
+            releaseFeature(); broken_ = true; return E_FAIL;
+        }
         return S_OK;
     }
     HRESULT evaluate(ID3D11DeviceContext* c, const BackendInputs& in) noexcept override {
@@ -121,7 +138,8 @@ private:
         wchar_t path[260]{};
         const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", path, 260);
         if (!n || n >= 260) return;
-        HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        // FILE_SHARE_WRITE: the runtime keeps the same log open for appending.
+        HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (f == INVALID_HANDLE_VALUE) return;
         DWORD w = 0; WriteFile(f, line, DWORD(std::strlen(line)), &w, nullptr); CloseHandle(f);
     }

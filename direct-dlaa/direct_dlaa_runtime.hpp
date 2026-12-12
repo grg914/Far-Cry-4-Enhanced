@@ -70,6 +70,8 @@ struct RuntimeStats {
     Stats controller{};
     Mode mode{Mode::learning};
     uint64_t evaluations{}, copies{}, motionCaptures{}, anchors{}, jitteredViewports{}, prepares{};
+    uint64_t unjitteredFrames{}; // armed anchors refused: no viewport was shifted this frame
+    uint64_t foreignPresents{};  // Present calls from another device, ignored
     HRESULT lastBackend{S_OK}, deviceRemoved{S_OK};
     UINT width{}, height{};
     bool bound{};

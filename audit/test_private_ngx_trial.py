@@ -2021,7 +2021,8 @@ class PrivateTrialTest(unittest.TestCase):
         child=(root/'audit/prototype-build-graph/child/CMakeLists.txt').read_text(encoding='utf-8')
         self.assertIn('target_compile_definitions(d3d11_snapshot_test PRIVATE FC4_FAIL_FIXTURE)',child)
         workflow=(root/'.github/workflows/native.yml').read_text(encoding='utf-8')
-        self.assertIn("branches: [main, prototype-live]",workflow)
+        self.assertIn("branches: [main, prototype-live, 'claude/**']",workflow)
+        self.assertIn("cancel-in-progress: true",workflow)
         self.assertIn("Parse private prototype build script",workflow)
 
     def test_unique_game_guard_cmake_registration(self):

@@ -123,6 +123,22 @@ static void jitter_changes_every_armed_frame() {
     CHECK(a.x != b.x || a.y != b.y);
 }
 
+// Only a Present consumes a Halton phase or counts a reset: re-evaluating the
+// decision (backend readiness while armed) keeps the frame's offset.
+static void non_present_decisions_keep_the_frame_offset() {
+    auto c = armed();
+    const auto a = c.decision().offset;
+    const auto resets = c.stats().resets;
+    c.setBackendReady(true); c.setBackendReady(true);
+    CHECK(c.decision().jitter && c.decision().offset.x == a.x && c.decision().offset.y == a.y);
+    CHECK(c.stats().resets == resets);
+    c.onPresent(seen(true));
+    const auto b = c.decision().offset;
+    CHECK(b.x != a.x || b.y != a.y);
+    const auto expected = haltonJitter(1, c.config().phases); // second armed frame
+    CHECK(b.x == expected.x && b.y == expected.y);
+}
+
 int main() {
     halton_sequence();
     viewport_policy();
@@ -132,6 +148,7 @@ int main() {
     terminal_conditions();
     resize_returns_to_learning();
     jitter_changes_every_armed_frame();
+    non_present_decisions_keep_the_frame_offset();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("direct_dlaa_core: all tests passed");
     return 0;
