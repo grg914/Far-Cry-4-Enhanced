@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E05",
+    "checkpoint": "E06",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI972 5/5; E05 read-only private archive audit, no runtime change",
+    "validation": "CI974 completed success; E06 actual mod-to-mod texture comparison and staging implementation, CI pending",
     "available": false,
-    "next": "Authenticate stock ADS and sensitivity fields; selectively compare stock texture/bug-fix candidates; keep actual runtime and asset activation gated.",
+    "next": "Verify E06 CI; authenticate stock ADS and sight resources in existing local game before a combined build; no activation yet",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -727,7 +727,14 @@
       "journal": "docs/vanilla-restoration.md",
       "first_candidate": "Sharper Vanilla Sights five XBT textures",
       "golden_archive_complete": false,
-      "game_verified": false
+      "game_verified": false,
+      "sight_staging": "experimental --sharper-sights, five textures; stock and engine effect pending",
+      "weapons_overlap": {
+        "keys": 5,
+        "identical": 1,
+        "distinct": 4,
+        "bc1_to_bc3": 3
+      }
     }
   }
 }

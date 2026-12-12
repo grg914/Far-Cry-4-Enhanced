@@ -125,7 +125,7 @@ def read_blood_resource(path):
         raise ValueError('Blood resource source hash mismatch')
     return raw
 
-def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_resource=None,viewmodel_targets=None,vehicle_levels=None):
+def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_resource=None,viewmodel_targets=None,vehicle_levels=None,sharper_sights=None):
     sources={'base':pair(base,'base')}
     if graphics:sources['graphics']=pair(graphics,'graphics')
     if weapons:sources['weapons']=pair(weapons,'weapons')
@@ -197,6 +197,12 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_reso
         if set(edits)!=wanted:raise ValueError('Vehicle FOV edit coverage')
         for h,raw in edits.items():
             chosen[h]='vehicle_fov';overrides[h]=raw
+    sights_report=None
+    if sharper_sights is not None:
+        sights=runpy.run_path(str(HERE/'sight_restoration.py'))
+        edited,sights_report=sights['prepare'](base,sharper_sights,chosen)
+        for h,raw in edited.items():
+            chosen[h]='sharper_sights';overrides[h]=raw
     out.mkdir(); entries=[]
     with contextlib.ExitStack() as stack:
         files={k:stack.enter_context(p[1].open('rb')) for k,p in sources.items()}
@@ -238,6 +244,7 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_reso
         report['blood_resource']={'key':BLOOD_KEY,'sha256':BLOOD_RESOURCE_SHA,'bytes':BLOOD_RESOURCE_SIZE,'source_package':BLOOD_PACKAGE,'game_effect_verified':False,'scale_verified':False,'archive_precedence_verified':False}
     if viewmodel_report is not None:report['viewmodel']=viewmodel_report
     if vehicle_report is not None:report['vehicle_fov']=vehicle_report
+    if sights_report is not None:report['sharper_sights']=sights_report
     return report
 
 def golden(src,out):

@@ -106,6 +106,14 @@ def rebuild(s,a):
         raise ValueError('Vehicle FOV currently supports stock or stock + Viewmodel only; other modules unverified')
     if vehicle_levels and out.is_relative_to(pathlib.Path(a.base).resolve().parent):
         raise ValueError('Vehicle FOV requires new staging outside the game folder')
+    sharper_sights=getattr(a,'sharper_sights',None)
+    if sharper_sights:
+        # Other Golden Path selections may contain indirect replacement
+        # metadata not represented by their ZIP filenames. Keep separate.
+        if names or s['weapons']=='on':
+            raise ValueError('Sharper Sights requires no Weapons or separate Golden packages')
+        if out.is_relative_to(pathlib.Path(a.base).resolve().parent):
+            raise ValueError('Sharper Sights requires staging outside the game folder')
     overlap=cross_archive_overlap(s,names)
     dof=p['dof_profile_merge']['requested'];merge=dof and s['improved_graphics']=='on';stock=dof and not merge
     blockers=overlap['blocking_candidates']
@@ -164,6 +172,7 @@ def rebuild(s,a):
         native_opts={'merge_dof':True} if merge else ({'stock_dof':b.restore_stock_dof_profile(consumed[b.DOF_PACKAGE])} if stock else {})
         if target_map is not None:native_opts['viewmodel_targets']=target_map
         if vehicle_levels:native_opts['vehicle_levels']=vehicle_levels
+        if sharper_sights:native_opts['sharper_sights']=sharper_sights
         if s['blood']=='on':
             native_opts['blood_resource']=b.read_blood_resource(a.blood)
             report['blood_package_consumed']=b.BLOOD_PACKAGE
@@ -177,4 +186,5 @@ if __name__=='__main__':
     for k in ('graphics','weapons','blood','golden'):p.add_argument('--'+k)
     p.add_argument('--vehicle-fov',type=int,choices=range(75,121,5))
     p.add_argument('--mount-fov',type=int,choices=range(75,121,5))
+    p.add_argument('--sharper-sights',help='Experimental local pinned Golden Path .zip/.bin or Sharper Vanilla Sights .a3; no installation')
     a=p.parse_args();print(json.dumps(rebuild(parse(pathlib.Path(a.settings).read_text()),a),indent=2))
