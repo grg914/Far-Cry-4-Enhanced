@@ -87,9 +87,9 @@ public:
         const auto made = NGX_D3D11_CREATE_DLSS_EXT(c, &feature_, params_, &create);
         unsigned preset = 0;
         const bool readback = ok(NVSDK_NGX_Parameter_GetUI(params_, presetHint, &preset));
-        char line[160];
-        std::snprintf(line, sizeof(line), "ngx_create %ux%u -> %ux%u mode=%s result=0x%08x preset_requested=%c preset_readback=%u\r\n",
-            w, h, ow, oh, modeName, unsigned(made), presetChar, readback ? preset : 0u);
+        char line[224];
+        std::snprintf(line, sizeof(line), "ngx_create %ux%u -> %ux%u mode=%s result=0x%08x preset_requested=%c preset_readback=%u range=%ux%u..%ux%u\r\n",
+            w, h, ow, oh, modeName, unsigned(made), presetChar, readback ? preset : 0u, minw, minh, maxw, maxh);
         note(line);
         if (!ok(made) || !feature_) { feature_ = nullptr; return E_FAIL; }
         if (!loadedFromPinnedPath(directory_ + L"nvngx_dlss.dll")) {

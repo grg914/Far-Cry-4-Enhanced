@@ -176,7 +176,10 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
         if (n && n < 16) {
             if (!_wcsicmp(v, L"qualite")) { cfg.quality = true; cfg.scale = 2.f / 3.f; cfg.controller.phases = 18; proxyNote("proxy_mode_quality scale=2/3 phases=18"); }
             else if (!_wcsicmp(v, L"equilibre")) { cfg.quality = true; cfg.scale = 0.58f; cfg.controller.phases = 24; proxyNote("proxy_mode_balanced scale=0.58 phases=24"); }
-            else if (!_wcsicmp(v, L"performance")) { cfg.quality = true; cfg.scale = 0.5f; cfg.controller.phases = 32; proxyNote("proxy_mode_performance scale=1/2 phases=32"); }
+            // Pass 235: Performance at 0.52, not 1/2: a 1920x1080 render size
+            // equals the game's half-size targets, whose size tests then
+            // misfire (black vertical lines in the 238d259 trial).
+            else if (!_wcsicmp(v, L"performance")) { cfg.quality = true; cfg.scale = 0.52f; cfg.controller.phases = 32; proxyNote("proxy_mode_performance scale=0.52 phases=32"); }
             else if (!_wcsicmp(v, L"ultraperf")) { cfg.quality = true; cfg.scale = 1.f / 3.f; cfg.controller.phases = 72; proxyNote("proxy_mode_ultra_performance scale=1/3 phases=72"); }
         }
     }
