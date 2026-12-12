@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 234 (2026-12-12) — HBAO+ validé en Qualité (plus d'ombres fantômes). Ajout du mode Ultra Performance et du preset automatique (M, L en Ultra Perf).
+
 Pass 233 (2026-12-12) — HBAO+ : le viewport 4K du jeu est réduit à la taille réelle de la profondeur pendant RenderAO (sinon statut 7 et scène noire).
 
 Pass 232 (2026-12-12) — HBAO+ (occlusion ambiante NVIDIA) voit la taille réelle et garde ses viewports : cause des ombres fantômes en DLSS Qualité.
