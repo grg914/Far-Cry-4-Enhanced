@@ -8,7 +8,7 @@ param(
     [switch]$Uninstall,                               # only remove a leftover proxy
     [ValidateSet('complet','sans-ngx')][string]$Stage = 'complet',  # sans-ngx: whole route, NGX replaced by a copy
     [ValidateSet('M','K')][string]$Preset = 'M',                     # K: lighter DLSS transformer preset
-    [ValidateSet('DLAA','Qualite')][string]$Mode = 'DLAA',          # Qualite: DLSS Quality (scene at 2/3, upscaled to the display)
+    [ValidateSet('DLAA','Qualite','Equilibre','Performance')][string]$Mode = 'DLAA',  # DLSS: scene at 2/3, 0.58 or 1/2, upscaled to the display
     [ValidateSet('Off','On','Boost')][string]$Reflex = 'Off',      # NVIDIA Reflex low latency (+ boost)
     [switch]$SansJitter,                              # A/B trial: DLAA with no viewport jitter
     [switch]$JitterScene,                             # default since Pass 205; kept for older command lines
@@ -118,7 +118,7 @@ $vars = [ordered]@{
     FC4_DIRECT_DLAA_JITTER_SIGN_X = $(if ($FlipJitterX) { '-1' } else { $null })
     FC4_DIRECT_DLAA_JITTER_SIGN_Y = $(if ($FlipJitterY) { '-1' } else { $null })
     FC4_DIRECT_DLAA_JITTER = $(if ($SansJitter) { '0' } else { $null })
-    FC4_DIRECT_DLSS_MODE = $(if ($Mode -eq 'Qualite') { 'qualite' } else { $null })
+    FC4_DIRECT_DLSS_MODE = $(if ($Mode -ne 'DLAA') { $Mode.ToLowerInvariant() } else { $null })
     FC4_DIRECT_REFLEX = $(switch ($Reflex) { 'On' { '1' } 'Boost' { '2' } default { $null } })
     FC4_DIRECT_DLAA_JITTER_SCOPE = $(if ($JitterDepth) { 'depth' } else { $null })
 }
@@ -166,7 +166,7 @@ Write-Host "Etape : $Stage, mode : $Mode, preset : $Preset, Reflex : $Reflex, ji
 $rows = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=(\w+).*frame_ms_avg=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ Mode = $Matches[1]; Ms = [double]$Matches[2] } } | Where-Object { $_.Ms -gt 0 })
 foreach ($g in ($rows | Group-Object Mode)) { Write-Host ("Temps d'image moyen ({0}) : {1:N2} ms" -f $g.Name, (($g.Group | Measure-Object Ms -Average).Average)) }
 $gpu = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match '^gpu_ms frame=([0-9.]+) scene=([0-9.]+) dlss=([0-9.]+) after=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ F = [double]$Matches[1]; S = [double]$Matches[2]; D = [double]$Matches[3]; A = [double]$Matches[4] } })
-if ($gpu.Count) { Write-Host ("Temps GPU moyen ({0} mesures) : image {1:N2} ms = scene {2:N2} + DLSS {3:N2} + fin {4:N2}" -f $gpu.Count, ($gpu | Measure-Object F -Average).Average, ($gpu | Measure-Object S -Average).Average, ($gpu | Measure-Object D -Average).Average, ($gpu | Measure-Object A -Average).Average) }
+if ($gpu.Count) { Write-Host ("Temps GPU moyen ({0} mesures) : image {1:N2} ms = scene {2:N2} + fin {3:N2} (DLSS compris dans fin)" -f $gpu.Count, ($gpu | Measure-Object F -Average).Average, ($gpu | Measure-Object S -Average).Average, ($gpu | Measure-Object A -Average).Average) }
 Write-Host "Dossier de l'essai : $session"
 Write-Host 'Renvoyer direct-dlaa.log et vos observations (image, gel, crash, indicateur NGX).'
 if (-not $removed) { exit 2 }

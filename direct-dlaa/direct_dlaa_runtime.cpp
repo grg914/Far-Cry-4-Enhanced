@@ -81,7 +81,7 @@ constexpr GUID kRenderScaled{0x9b1c6f43, 0x5d2e, 0x4c8a, {0x9f, 0x1e, 0x2a, 0x7d
 // {4e7d2a19-8c3b-4f61-b2d5-7a90c1e3f482}: set on a full-size texture (display or
 // half size, kept at its size, e.g. a compute output) and on its shader views.
 constexpr GUID kFullSizeRead{0x4e7d2a19, 0x8c3b, 0x4f61, {0xb2, 0xd5, 0x7a, 0x90, 0xc1, 0xe3, 0xf4, 0x82}};
-UINT scaledSize(UINT v) noexcept { return UINT(double(v) * 2.0 / 3.0 + 0.5); }
+UINT scaledSize(UINT v) noexcept; // render scale of gCfg (defined after it)
 // The real size of a texture, even when the game is shown its own size.
 void realDesc(ID3D11Texture2D* t, D3D11_TEXTURE2D_DESC* d) noexcept { if (oTexGetDesc) oTexGetDesc(t, d); else t->GetDesc(d); }
 // DLSS Quality: the game is shown the size it asked for. Its render-target
@@ -100,6 +100,7 @@ thread_local int tInside = 0; // >0: mod work or original Present in progress on
 BCRYPT_ALG_HANDLE gSha{};
 Backend* gBackend{};
 RuntimeConfig gCfg{};
+UINT scaledSize(UINT v) noexcept { return UINT(double(v) * double(gCfg.scale) + 0.5); }
 enum Role { roleMotion, roleAnchor, roleCompose, roleCount, roleNone = roleCount };
 unsigned char gRoleHash[roleCount][32]{};
 // The engine may create the same bytecode more than once; every live instance
@@ -151,7 +152,7 @@ struct Render {
     // DLSS Quality: scaled copies between textures of different real size.
     ComPtr<ID3D11VertexShader> blitVs; ComPtr<ID3D11PixelShader> blitPs;
     ComPtr<ID3D11SamplerState> blitSampler; ComPtr<ID3D11Buffer> blitCb;
-    ComPtr<ID3D11Texture2D> blitSrcTmp, blitDstTmp; bool blitFailed{};
+    ComPtr<ID3D11Texture2D> blitSrcTmp, blitDstTmp; bool blitFailed{}, blitPoint{}; // blitPoint: nearest texel (small twins: data, not colour)
     unsigned copyLines{};
     // DLSS Quality: full-size stand-in for a render-scale depth bound with a
     // full-size render target (D3D11 drops a binding of mismatched sizes).
@@ -458,7 +459,7 @@ bool submitViewports(UINT n, const D3D11_VIEWPORT* vps) noexcept {
     for (UINT i = 0; i < n; ++i) {
         tmp[i] = vps[i];
         if (needsScale(tmp[i])) {
-            constexpr float k = 2.f / 3.f;
+            const float k = gCfg.scale;
             tmp[i].TopLeftX *= k; tmp[i].TopLeftY *= k; tmp[i].Width = float(scaledSize(UINT(tmp[i].Width + 0.5f)));
             tmp[i].Height = float(scaledSize(UINT(tmp[i].Height + 0.5f))); scaled = true;
         }
@@ -674,6 +675,7 @@ DXGI_FORMAT blitFormat(const D3D11_TEXTURE2D_DESC& d) noexcept {
     case DXGI_FORMAT_R16G16_UNORM: return d.Format;
     case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_R32_FLOAT: return DXGI_FORMAT_R32_FLOAT;
     case DXGI_FORMAT_R16_FLOAT: case DXGI_FORMAT_R16_UNORM: return d.Format;
+    case DXGI_FORMAT_R16_TYPELESS: return DXGI_FORMAT_R16_UNORM; // bit-exact with point sampling (small twins)
     case DXGI_FORMAT_R8_TYPELESS: case DXGI_FORMAT_R8_UNORM: return DXGI_FORMAT_R8_UNORM;
     case DXGI_FORMAT_R8G8_TYPELESS: case DXGI_FORMAT_R8G8_UNORM: return DXGI_FORMAT_R8G8_UNORM;
     default: return DXGI_FORMAT_UNKNOWN;
@@ -832,7 +834,7 @@ bool scaledCopy(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT dsub, UINT x, 
         c->HSSetShader(nullptr, nullptr, 0); c->DSSetShader(nullptr, nullptr, 0); c->GSSetShader(nullptr, nullptr, 0);
         oPSSetShader(c, gR->blitPs.Get(), nullptr, 0);
         ID3D11ShaderResourceView* srvs[]{srv.Get()};
-        c->PSSetShaderResources(0, 1, srvs); c->PSSetSamplers(0, 1, gR->blitSampler.GetAddressOf());
+        c->PSSetShaderResources(0, 1, srvs); c->PSSetSamplers(0, 1, (gR->blitPoint && gR->pointSampler ? gR->pointSampler : gR->blitSampler).GetAddressOf());
         oDraw(c, 3, 0);
     }
     if (viaTemp) oCopyResource(c, dst, gR->blitDstTmp.Get());
@@ -1467,7 +1469,11 @@ ID3D11ShaderResourceView* smallSrv(ID3D11DeviceContext* c, ID3D11ShaderResourceV
     auto& st = it->second;
     if (st.failed) return nullptr;
     if (st.dirty || st.frame != gR->frameNo) {
-        if (!scaledCopy(c, st.tex.Get(), 0, 0, 0, r.Get(), 0, nullptr, false)) { st.failed = true; return nullptr; }
+        ensureDepthBlit(); // its point sampler
+        gR->blitPoint = true;
+        const bool copied = scaledCopy(c, st.tex.Get(), 0, 0, 0, r.Get(), 0, nullptr, false);
+        gR->blitPoint = false;
+        if (!copied) { st.failed = true; return nullptr; }
         st.dirty = false; st.frame = gR->frameNo; ++gR->fillsSmall;
     }
     auto vit = gR->smallViews.find(v);

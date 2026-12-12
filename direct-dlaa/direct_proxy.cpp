@@ -169,8 +169,15 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     cfg.jitterSignY = sign(L"FC4_DIRECT_DLAA_JITTER_SIGN_Y");
     { wchar_t v[2]{}; cfg.jitter = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_JITTER", v, 2) == 1 && v[0] == L'0'); }
     { wchar_t v[2]{}; if (GetEnvironmentVariableW(L"FC4_DIRECT_REFLEX", v, 2) == 1 && v[0] >= L'1' && v[0] <= L'2') cfg.reflex = v[0] - L'0'; }
-    { wchar_t v[16]{}; cfg.quality = GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_MODE", v, 16) == 7 && !_wcsicmp(v, L"qualite"); }
-    if (cfg.quality) { cfg.controller.phases = 18; proxyNote("proxy_mode_quality scale=2/3 phases=18"); } // 8 x (3/2)^2 (DLSS guide)
+    // DLSS upscaling: jitter phases = 8 x (1/scale)^2 (DLSS guide).
+    {
+        wchar_t v[16]{}; const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_MODE", v, 16);
+        if (n && n < 16) {
+            if (!_wcsicmp(v, L"qualite")) { cfg.quality = true; cfg.scale = 2.f / 3.f; cfg.controller.phases = 18; proxyNote("proxy_mode_quality scale=2/3 phases=18"); }
+            else if (!_wcsicmp(v, L"equilibre")) { cfg.quality = true; cfg.scale = 0.58f; cfg.controller.phases = 24; proxyNote("proxy_mode_balanced scale=0.58 phases=24"); }
+            else if (!_wcsicmp(v, L"performance")) { cfg.quality = true; cfg.scale = 0.5f; cfg.controller.phases = 32; proxyNote("proxy_mode_performance scale=1/2 phases=32"); }
+        }
+    }
     if (cfg.reflex) proxyNote("proxy_reflex_requested=%d", cfg.reflex);
     if (!cfg.jitter) proxyNote("proxy_jitter_off");
     { wchar_t v[8]{}; cfg.jitterScene = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_JITTER_SCOPE", v, 8) == 5 && !std::wcscmp(v, L"depth")); }
