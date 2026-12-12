@@ -52,7 +52,7 @@
     "producer_is_post_tonemap": true
   },
   "static_semantics_verified": true,
-  "original_bytecode_independently_rehashed": false,
+  "original_bytecode_independently_rehashed": true,
   "global_fnv_collision_checked": false,
   "runtime_pixel_coverage_verified": false,
   "runtime_actual_writes_verified": false,
@@ -119,5 +119,27 @@
     "producer_input_format": 10,
     "distinct_final_bgra8_resolve": true,
     "digest_alone_sufficient": false
+  },
+  "targeted_revalidation": {
+    "source": "Owner-provided local PowerShell output; full private assembly not committed",
+    "archives_discovered": 98,
+    "archives_scanned": 98,
+    "target_archive": "shadersobj.fat",
+    "candidate_resources_decompressed": 1,
+    "matching_occurrences": 1,
+    "archive_scan_complete": false,
+    "archive_level_errors": 0,
+    "entry_errors": 8,
+    "affected_archives": {
+      "patch_chn_fat": 7,
+      "fcc_main_fat": 1
+    },
+    "error_reason": "oversized FAT entry; incomplete inventory",
+    "shader_sha256": "e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2",
+    "bytes": 788,
+    "shader_model": "ps_4_1",
+    "operation": "Texture2DMS2 sample 1 and sample 0; 50/50 arithmetic RGBA mean",
+    "disassembly_succeeded": true,
+    "interpretation": "Exact target revalidation succeeded; exit code 4 denotes unrelated incomplete archive inventory, not target extraction failure."
   }
 }
