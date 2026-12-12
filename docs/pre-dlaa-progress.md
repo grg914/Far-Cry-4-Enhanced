@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 238 (2026-12-12) — FPS : le CPU (~11 ms) limite autant que le GPU ; constantes lues depuis une copie en cache (plus de lecture write-combined), profil CPU des hooks (cpu_split).
+
 Pass 237 (2026-12-12) — FPS : profil GPU par nature de travail (gpu_split) et CPU/GPU (frame_split) ; cache des jumeaux de calcul réparé, stencil copié seulement s'il est lu.
 
 Pass 236 (2026-12-12) — Biais de mip DLSS sur les samplers anisotropes : textures plus nettes, surtout en Ultra Perf.
