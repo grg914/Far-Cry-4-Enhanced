@@ -69,7 +69,8 @@ struct RuntimeConfig {
     int reflex{0};                            // NVIDIA Reflex: 0 off, 1 low latency, 2 low latency + boost
     bool jitterScene{true};                   // Pass 205 default: jitter all full-extent passes until the anchor (false: only while main depth is bound)
     bool jitter{true};                        // false: DLAA evaluated with no viewport jitter (A/B trial)
-    bool quality{false};                      // DLSS Quality: scene textures at 2/3, NGX upscales to the display size
+    bool quality{false};                      // DLSS upscaling (Quality/Balanced/Performance): scene textures at `scale`, NGX upscales to the display size
+    float scale{2.f / 3.f};                   // render scale: 2/3 Quality, 0.58 Balanced, 0.5 Performance
 };
 
 struct RuntimeStats {

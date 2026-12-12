@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 218 (2026-12-12) — DLSS ≈ 6 ms en sortie 4K mesuré ; petits jumeaux R16 corrigés ; modes Équilibré et Performance.
+
 Pass 217 (2026-12-12) — Qualité : ombres fantômes, cheveux transparents et feuillage en blocs attribués aux sorties compute pleine taille lues par position ; copies réduites avant l'ancre (hypothèse).
 
 Pass 216 (2026-12-12) — Qualité : image plein écran obtenue ; compute shaders remis en pleine taille sur jumeaux (ombres décalées, hypothèse) ; mesure GPU `gpu_ms`.
