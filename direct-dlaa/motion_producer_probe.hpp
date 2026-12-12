@@ -19,12 +19,50 @@ inline constexpr const char* kMotionProducerHashes[]{
     "baf028b5fa6b33745e10c0280b9ad52641d73b91b1dbb3dc27c871768c72235e",
 };
 inline constexpr unsigned kMotionProducerCount=9;
+inline constexpr uint32_t kMotionProducerIds[kMotionProducerCount]{
+    0x3b202fdbu,0x86519938u,0x1cf946efu,0x14ffd8b6u,0xbf2fdec3u,
+    0x1cfffc42u,0x597b7defu,0x6d5cd995u,0xbaf028b5u
+};
 inline constexpr UINT kMotionSizeOffset=832, kMotionOffsetOffset=848, kMotionEnd=864;
 struct ProducerSample {
     uint64_t frame{};
     UINT width{},height{},format{},bytes{},patched{},joined{};
     float viewport[4]{};
     uint32_t words[8]{};
+};
+class MotionProducerFrameGate {
+    static constexpr unsigned kTargetsPerProducer=8;
+    Microsoft::WRL::ComPtr<IUnknown> targets_[kMotionProducerCount][kTargetsPerProducer];
+    uint64_t frames_[kMotionProducerCount][kTargetsPerProducer]{};
+public:
+    bool note(unsigned producer,uint64_t frame,ID3D11Resource* resource) noexcept {
+        if(producer>=kMotionProducerCount || !resource) return false;
+        Microsoft::WRL::ComPtr<IUnknown> identity;
+        if(FAILED(resource->QueryInterface(IID_PPV_ARGS(identity.GetAddressOf())))) return false;
+        const uint64_t tag=frame+1;
+        for(unsigned i=0;i<kTargetsPerProducer;++i)
+            if(frames_[producer][i]==tag && targets_[producer][i].Get()==identity.Get()) return true;
+        for(unsigned i=0;i<kTargetsPerProducer;++i) {
+            if(frames_[producer][i]!=tag || !targets_[producer][i]) {
+                targets_[producer][i]=identity; frames_[producer][i]=tag; return true;
+            }
+        }
+        return false; // bounded and fail closed
+    }
+    bool matches(uint64_t frame,ID3D11Resource* resource) const noexcept {
+        if(!resource) return false;
+        Microsoft::WRL::ComPtr<IUnknown> identity;
+        if(FAILED(resource->QueryInterface(IID_PPV_ARGS(identity.GetAddressOf())))) return false;
+        const uint64_t tag=frame+1;
+        for(unsigned p=0;p<kMotionProducerCount;++p)
+            for(unsigned i=0;i<kTargetsPerProducer;++i)
+                if(frames_[p][i]==tag && targets_[p][i].Get()==identity.Get()) return true;
+        return false;
+    }
+    void reset() noexcept {
+        for(unsigned p=0;p<kMotionProducerCount;++p)
+            for(unsigned i=0;i<kTargetsPerProducer;++i) { targets_[p][i].Reset(); frames_[p][i]=0; }
+    }
 };
 class ProducerReadback {
     template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;

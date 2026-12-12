@@ -132,6 +132,7 @@ struct Render {
     Af16Cache af16Cache;
     MotionCensus motionCensus;
     ProducerReadback producerReadbacks[kMotionProducerCount];
+    MotionProducerFrameGate motionProducerGate;
     uint64_t producerFrame[kMotionProducerCount]{}; // frame + 1, one attempt per producer per sampled frame
     UINT censusAttemptW{}, censusAttemptH{};
     bool af16Logged{};
@@ -206,7 +207,9 @@ struct Render {
     ComPtr<ID3D11Buffer> params, engineCb; UINT engineCbBytes{};
     ComPtr<ID3D11Texture2D> motion, depth, output, colorCopy;
     ComPtr<ID3D11Texture2D> nativeMotion;
-    ComPtr<ID3D11ShaderResourceView> nativeMotionSrv; // output at display size in Quality
+    ComPtr<ID3D11ShaderResourceView> nativeMotionSrv;
+    ComPtr<ID3D11Texture2D> motionValidity;
+    ComPtr<ID3D11UnorderedAccessView> motionValidityUav; // output at display size in Quality
     ComPtr<ID3D11UnorderedAccessView> motionUav, depthUav;
     UINT sizedW{}, sizedH{};
     UINT prepareFailures{};
@@ -272,7 +275,7 @@ public:
         c->CSGetShader(cs_.GetAddressOf(), nullptr, nullptr);
         c->CSGetShaderResources(0, 2, reinterpret_cast<ID3D11ShaderResourceView**>(srv_));
         c->CSGetConstantBuffers(0, 2, reinterpret_cast<ID3D11Buffer**>(cb_));
-        c->CSGetUnorderedAccessViews(0, 2, reinterpret_cast<ID3D11UnorderedAccessView**>(uav_));
+        c->CSGetUnorderedAccessViews(0, 3, reinterpret_cast<ID3D11UnorderedAccessView**>(uav_));
         c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, reinterpret_cast<ID3D11RenderTargetView**>(rtv_), dsv_.GetAddressOf());
         // The engine depth is read by the compute pass: it must not stay bound
         // as the depth target meanwhile (the runtime would drop the SRV).
@@ -280,15 +283,15 @@ public:
     }
     ~ComputeScope() {
         ID3D11ShaderResourceView* noSrv[2]{};
-        ID3D11UnorderedAccessView* noUav[2]{};
+        ID3D11UnorderedAccessView* noUav[3]{};
         c_->CSSetShaderResources(0, 2, noSrv);
-        c_->CSSetUnorderedAccessViews(0, 2, noUav, nullptr);
+        c_->CSSetUnorderedAccessViews(0, 3, noUav, nullptr);
         c_->CSSetShader(cs_.Get(), nullptr, 0);
         ID3D11ShaderResourceView* savedSrv[]{srv_[0].Get(), srv_[1].Get()};
         c_->CSSetShaderResources(0, 2, savedSrv);
         c_->CSSetConstantBuffers(0, 2, reinterpret_cast<ID3D11Buffer* const*>(cb_));
-        const UINT keep[2]{UINT(-1), UINT(-1)};
-        c_->CSSetUnorderedAccessViews(0, 2, reinterpret_cast<ID3D11UnorderedAccessView* const*>(uav_), keep);
+        const UINT keep[3]{UINT(-1), UINT(-1), UINT(-1)};
+        c_->CSSetUnorderedAccessViews(0, 3, reinterpret_cast<ID3D11UnorderedAccessView* const*>(uav_), keep);
         c_->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,
             reinterpret_cast<ID3D11RenderTargetView* const*>(rtv_), dsv_.Get(), D3D11_KEEP_UNORDERED_ACCESS_VIEWS, 0, nullptr, nullptr);
         for (auto& b : cb_) b.Reset();
@@ -303,7 +306,7 @@ private:
     ComPtr<ID3D11ComputeShader> cs_;
     ComPtr<ID3D11ShaderResourceView> srv_[2];
     ComPtr<ID3D11Buffer> cb_[2];
-    ComPtr<ID3D11UnorderedAccessView> uav_[2];
+    ComPtr<ID3D11UnorderedAccessView> uav_[3];
     ComPtr<ID3D11RenderTargetView> rtv_[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
     ComPtr<ID3D11DepthStencilView> dsv_;
 };
@@ -492,7 +495,7 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
     if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside) return hr;
     unsigned char digest[32]{};
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
-    if(gCfg.motionProbe) {
+    if(gCfg.motionProbe || gCfg.motionHybrid) {
         for(UINT i=0;i<kMotionProducerCount;++i) {
             unsigned char expected[32]{};
             if(hexToBytes(kMotionProducerHashes[i],expected) && !std::memcmp(digest,expected,32)) {
@@ -1436,6 +1439,7 @@ HRESULT ensureProgram() noexcept {
 void releaseSized() noexcept {
     gR->motion.Reset(); gR->depth.Reset(); gR->output.Reset(); gR->colorCopy.Reset(); gR->outputSrv.Reset();
     gR->nativeMotion.Reset(); gR->nativeMotionSrv.Reset(); gR->nativeMotionValid=false;
+    gR->motionValidity.Reset(); gR->motionValidityUav.Reset();
     gR->motionUav.Reset(); gR->depthUav.Reset(); gR->sizedW = gR->sizedH = 0;
 }
 
@@ -1464,6 +1468,7 @@ HRESULT ensureSized() noexcept {
     if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->colorCopy, nullptr);
     if (SUCCEEDED(hr) && gCfg.motionHybrid) hr = make(DXGI_FORMAT_R16G16_FLOAT, gR->nativeMotion, nullptr);
     if (SUCCEEDED(hr) && gCfg.motionHybrid) hr = gR->device->CreateShaderResourceView(gR->nativeMotion.Get(), nullptr, gR->nativeMotionSrv.GetAddressOf());
+    if (SUCCEEDED(hr) && gCfg.motionValidity) hr = make(DXGI_FORMAT_R32_UINT, gR->motionValidity, &gR->motionValidityUav);
     if (FAILED(hr)) { releaseSized(); return hr; }
     gR->sizedW = gR->width; gR->sizedH = gR->height;
     return S_OK;
@@ -1473,6 +1478,7 @@ HRESULT ensureSized() noexcept {
 void forgetScene() noexcept {
     forgetTwins();
     gR->nativeMotionValid=false; gR->motionHybridReadyLogged=false; gR->motionHybridRefusalLogged=false;
+    gR->motionProducerGate.reset();
     gR->motionCensus.reset(); gR->censusAttemptW=gR->censusAttemptH=0;
     for(auto& readback:gR->producerReadbacks) readback.reset();
     for(auto& frame:gR->producerFrame) frame=0;
@@ -1504,6 +1510,7 @@ void captureNativeMotion() noexcept {
     if(vd.Format!=DXGI_FORMAT_R16G16_FLOAT || vd.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D ||
        vd.Texture2D.MostDetailedMip!=0 || vd.Texture2D.MipLevels!=1) { refuse("view_descriptor"); return; }
     ComPtr<ID3D11Resource> resource; raw->GetResource(resource.GetAddressOf());
+    if(resource && !gR->motionProducerGate.matches(gR->frameNo,resource.Get())) { refuse("unmatched_producer"); return; }
     ComPtr<ID3D11Texture2D> source;
     if(!resource || FAILED(resource.As(&source)) || resource.Get()==gR->mainDepth.Get() ||
        resource.Get()==gR->nativeMotion.Get()) { refuse("resource_identity"); return; }
@@ -1615,11 +1622,12 @@ void onAnchor() noexcept {
         ComputeScope scope(c);
         ID3D11ShaderResourceView* srvs[]{gR->depthSrv.Get(),p.useNativeMotion?gR->nativeMotionSrv.Get():nullptr};
         ID3D11Buffer* cbs[]{gR->params.Get(), gR->engineCb.Get()};
-        ID3D11UnorderedAccessView* uavs[]{gR->motionUav.Get(), gR->depthUav.Get()};
+        p.writeValidity=(gCfg.motionValidity && gR->motionValidityUav)?1u:0u;
+        ID3D11UnorderedAccessView* uavs[]{gR->motionUav.Get(),gR->depthUav.Get(),p.writeValidity?gR->motionValidityUav.Get():nullptr};
         c->CSSetShader(gR->prepareCs.Get(), nullptr, 0);
         c->CSSetShaderResources(0, 2, srvs);
         c->CSSetConstantBuffers(0, 2, cbs);
-        c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+        c->CSSetUnorderedAccessViews(0, 3, uavs, nullptr);
         c->Dispatch((gR->width + 7) / 8, (gR->height + 7) / 8, 1);
     } // outputs unbound before the backend reads them
     c->CopyResource(gR->colorCopy.Get(), scene.Get()); // never hand the engine texture to NGX
@@ -1951,29 +1959,47 @@ void afterDraw() noexcept {
 }
 // Called only for a draw that will be forwarded, after all view/CB swaps.
 // Limit to one attempted capture per exact shader per 120 frames; no map here.
+UINT motionProducerTag(ID3D11PixelShader* ps) noexcept {
+    if(!ps) return 0;
+    uint32_t id=0;
+    try {
+        std::lock_guard<std::mutex> lock(gPsIdMutex);
+        auto it=gPsId.find(ps); if(it!=gPsId.end()) id=it->second;
+    } catch (...) { return 0; }
+    for(UINT i=0;i<kMotionProducerCount;++i) if(id==kMotionProducerIds[i]) {
+        UINT tag=0,len=sizeof(tag);
+        if(SUCCEEDED(ps->GetPrivateData(kMotionProducerTag,&len,&tag)) && len==sizeof(tag) && tag==i+1) return tag;
+    }
+    return 0;
+}
+// Record exact audited producer MRT4 identities every frame for the hybrid gate.
+// The expensive CB readback remains separately sampled by MotionProbe.
 void probeMotionProducer() noexcept {
-    if(!gCfg.motionProbe || gR->frameNo%120 || !gR->sceneStarted || gR->postAnchor ||
+    const bool sample=gCfg.motionProbe && gR->frameNo%120==0;
+    if((!gCfg.motionHybrid && !sample) || !gR->sceneStarted || gR->postAnchor ||
        gR->motionSeen || gR->fullPhase || !gR->currentPS) return;
     auto* c=gR->ctx.Get();
     ComPtr<ID3D11PixelShader> ps; c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-    UINT tag=0, len=sizeof(tag);
-    if(!ps || FAILED(ps->GetPrivateData(kMotionProducerTag,&len,&tag)) || len!=sizeof(tag) || !tag || tag>kMotionProducerCount) return;
+    const UINT tag=motionProducerTag(ps.Get());
+    if(!tag || tag>kMotionProducerCount) return;
     const UINT i=tag-1;
-    if(gR->producerFrame[i]==gR->frameNo+1 || gR->producerReadbacks[i].pending()) return;
-    gR->producerFrame[i]=gR->frameNo+1;
     Inside inside;
-    ComPtr<ID3D11Buffer> cb;
-    UINT first=0,count=4096;
-    if(gR->ctx1) gR->ctx1->PSGetConstantBuffers1(0,1,cb.GetAddressOf(),&first,&count);
-    else c->PSGetConstantBuffers(0,1,cb.GetAddressOf());
     ID3D11RenderTargetView* rtvs[5]{}; c->OMGetRenderTargets(5,rtvs,nullptr);
     ComPtr<ID3D11Resource> res;
     D3D11_RENDER_TARGET_VIEW_DESC vd{};
     if(rtvs[4]) { rtvs[4]->GetDesc(&vd); rtvs[4]->GetResource(res.GetAddressOf()); }
     for(auto* v:rtvs) if(v) v->Release();
+    if(gCfg.motionHybrid && res && vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D &&
+       vd.Texture2D.MipSlice==0)
+        gR->motionProducerGate.note(i,gR->frameNo,res.Get());
+    if(!sample || gR->producerFrame[i]==gR->frameNo+1 || gR->producerReadbacks[i].pending()) return;
+    gR->producerFrame[i]=gR->frameNo+1;
+    ComPtr<ID3D11Buffer> cb;
+    UINT first=0,count=4096;
+    if(gR->ctx1) gR->ctx1->PSGetConstantBuffers1(0,1,cb.GetAddressOf(),&first,&count);
+    else c->PSGetConstantBuffers(0,1,cb.GetAddressOf());
     ComPtr<ID3D11Texture2D> tex;
     D3D11_TEXTURE2D_DESC td{};
-    HRESULT hr=E_INVALIDARG;
     if(res && SUCCEEDED(res.As(&tex))) realDesc(tex.Get(),&td);
     ProducerSample sample{}; sample.frame=gR->frameNo; sample.width=td.Width; sample.height=td.Height;
     sample.format=UINT(vd.Format); sample.patched=gR->cbMask[0]&1u;
@@ -1983,6 +2009,7 @@ void probeMotionProducer() noexcept {
         sample.viewport[2]=vp.Width; sample.viewport[3]=vp.Height;
     }
     ComPtr<ID3D11Predicate> pred; BOOL predValue=FALSE; c->GetPredication(pred.GetAddressOf(),&predValue);
+    HRESULT hr=E_INVALIDARG;
     if(cb && !pred && nv==1 && td.Width && td.Height && td.ArraySize==1 && td.SampleDesc.Count==1 &&
        vd.ViewDimension==D3D11_RTV_DIMENSION_TEXTURE2D && vd.Texture2D.MipSlice==0)
         hr=gR->producerReadbacks[i].submit(c,cb.Get(),res.Get(),first,count,sample);
@@ -2388,7 +2415,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     }
     gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0;
     gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = gR->sceneStarted = false;
-    gR->nativeMotionValid=false;
+    gR->nativeMotionValid=false; gR->motionProducerGate.reset();
     gR->publishedScene = nullptr;
     gR->depthSrv.Reset();
     if (gR->decision.wantBackend && gBackend && gR->width && gR->height) {
