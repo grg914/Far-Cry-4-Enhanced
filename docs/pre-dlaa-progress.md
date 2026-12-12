@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 207 (2026-12-12) — code mort du décalage plein écran retiré ; sonde de scène fermée après 1200 images.
+
 Pass 206 (2026-12-12) — Valley of the Yetis validé ; sonde en lecture seule des passes de scène (sample/ld) avant le rendu en sous-rectangle de DLSS Qualité.
 
 Pass 205 (2026-12-12) — ombres, barre et flou corrigés en jeu ; jitter « scène » par défaut ; DLAA au plus bas coût, suite : DLSS Qualité.
