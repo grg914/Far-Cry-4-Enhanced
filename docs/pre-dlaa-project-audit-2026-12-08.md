@@ -961,3 +961,7 @@ E17-MV / MV-C3 — Match the histogram WARP input texture to the production cont
 
 ## E17-MV / MV-C4
 E17-MV / MV-C4 — CI1003 caught a Windows SDK macro collision: `max` expands inside `std::numeric_limits<UINT>::max()`. Use the macro-safe spelling `(std::numeric_limits<UINT>::max)()`. The WARP histogram input and state fixtures are already corrected by C2/C3. CI1004 pending; the prototype build-graph's exit-code-17 child remains the intentional failure-propagation fixture, with its parent step passing.
+
+
+## E17-MV / MV-C5
+E17-MV / MV-C5 — CI1004 on a25e476 verified 5/5 jobs. Native Windows CTest 61/61 passed, including `native_warp_direct_dlaa` with the 19x17 asynchronous provenance histogram, exact category totals and CS shader/SRV/UAV restoration fixture. Full-adapter Windows CTest passed; Linux adapter build, AVM1 compile and gate passed. E17 is validated in CI only: no game run, no actual producer coverage measurement, no jitter sign/scale proof and no performance claim. `-MotionHybrid` and `-MotionValidity` remain OFF by default. Next: coordinate with Claude on current main SHA and `-SansMipBias`, then merge main into this branch (never rebase) immediately before a controlled DLAA A/B campaign.

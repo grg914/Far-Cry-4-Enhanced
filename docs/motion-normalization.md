@@ -95,3 +95,6 @@ E17-MV-C3: the histogram WARP input now uses D3D11_USAGE_DEFAULT, matching the p
 
 
 E17-MV-C4: use `(std::numeric_limits<UINT>::max)()` in the Windows build to avoid the SDK `max` macro expansion. No histogram semantics change.
+
+
+E17-MV-C5: CI1004 passed 5/5, native Windows CTest 61/61 including the WARP histogram test; full-adapter Windows CTest and Linux adapter build passed. This is automated evidence only. No game run, native producer pixel coverage, jitter contract or FPS impact is verified.
