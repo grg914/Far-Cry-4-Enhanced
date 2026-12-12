@@ -1256,6 +1256,7 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(end_lock,end.index("origEnd(c,a)",end_lock))
         self.assertLess(end.index("origEnd(c,a)"),end.index("nativeQueries.endLocked(a)"))
         self.assertLess(end.index("nativeQueries.endLocked(a)"),end.index("noteObservedQueryLoss();"))
+        execute=self.active_hook_body(execute,"origExecute(c,list,restore)")
         self.assertLess(execute.index("nativeQueries.opaqueExecution()"),execute.index("noteObservedQueryLoss();"))
         self.assertLess(execute.index("noteObservedQueryLoss();"),execute.index("origExecute(c,list,restore)"))
         self.assertIn('if(mask)privateFaultTrace.event(L".ngx-fault.log",0,"native_query_proof_lost"',hooks)
