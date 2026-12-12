@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 230 (2026-12-12) — bissection par texture (-KeepFull) et bissection de shaders sans les passes d'éclairage (-Diag).
+
 Pass 229 (2026-12-12) — Pass 228 retiré : aucun effet sur les ombres fantômes, +3 ms.
 
 Pass 227 (2026-12-12) — capture du bytecode et de l'état des dessins d'éclairage (cef26076…) pour désassemblage hors ligne ; ombres fantômes toujours là après Pass 226.
