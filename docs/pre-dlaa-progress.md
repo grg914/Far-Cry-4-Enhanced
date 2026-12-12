@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 213 (2026-12-12) — Qualité : une profondeur réduite liée avec une cible pleine taille est remplacée par une copie pleine taille (écran noir, hypothèse).
+
 Pass 212 (2026-12-12) — Qualité : copies entre textures réduites et pleine taille converties en draw mis à l'échelle (écran noir corrigé, hypothèse).
 
 Pass 211 (2026-12-12) — Qualité : GetDesc renvoie au jeu sa taille demandée (recréation infinie des cibles corrigée), arrêt de sécurité à 512.

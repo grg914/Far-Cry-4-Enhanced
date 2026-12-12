@@ -143,6 +143,12 @@ struct Render {
     ComPtr<ID3D11SamplerState> blitSampler; ComPtr<ID3D11Buffer> blitCb;
     ComPtr<ID3D11Texture2D> blitSrcTmp, blitDstTmp; bool blitFailed{};
     unsigned copyLines{};
+    // DLSS Quality: full-size stand-in for a render-scale depth bound with a
+    // full-size render target (D3D11 drops a binding of mismatched sizes).
+    ComPtr<ID3D11PixelShader> depthPs; ComPtr<ID3D11DepthStencilState> depthWriteAll; ComPtr<ID3D11SamplerState> pointSampler;
+    ID3D11Resource* fullDepthSource{}; // identity only
+    ComPtr<ID3D11Texture2D> fullDepth; ComPtr<ID3D11DepthStencilView> fullDsv; DXGI_FORMAT fullDsvFormat{};
+    bool fullDepthDirty{true}; unsigned bindLines{};
     ComPtr<ID3D11Buffer> params, engineCb; UINT engineCbBytes{};
     ComPtr<ID3D11Texture2D> motion, depth, output, colorCopy; // output at display size in Quality
     ComPtr<ID3D11UnorderedAccessView> motionUav, depthUav;
@@ -795,13 +801,123 @@ void STDMETHODCALLTYPE hkCSSetUnorderedAccessViews(ID3D11DeviceContext* c, UINT 
     if (onRender(c) && texProbing() && uav) for (UINT i = 0; i < n && i < D3D11_1_UAV_SLOT_COUNT; ++i) noteUse(uav[i], TexEvent::write);
 }
 
+// ---- DLSS Quality: a render-scale depth bound with a full-size target.
+// D3D11 refuses render targets and depth of different sizes: the whole
+// binding is dropped and every following draw goes nowhere. The game draws
+// its final image and interface into the swapchain with the scene depth
+// bound (main depth written after the anchor in every frame, Pass 209
+// probe), so the screen stayed black (Quality trials 2 and 3, Pass 213).
+// Such a depth is replaced by a full-size copy, refreshed from the scene
+// depth (scaled, SV_Depth) whenever the scene depth was bound since.
+constexpr char kDepthShader[] = R"(
+Texture2D<float> Src : register(t0);
+SamplerState Point : register(s0);
+cbuffer Rect : register(b0) { float4 UvRect; };
+float ps(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Depth { return Src.SampleLevel(Point, uv, 0); }
+)";
+struct DepthFormats { DXGI_FORMAT tex, dsv, srv; };
+bool depthFormats(DXGI_FORMAT viewFormat, DepthFormats& f) noexcept {
+    switch (viewFormat) {
+    case DXGI_FORMAT_D32_FLOAT_S8X24_UINT: f = {DXGI_FORMAT_R32G8X24_TYPELESS, viewFormat, DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS}; return true;
+    case DXGI_FORMAT_D24_UNORM_S8_UINT: f = {DXGI_FORMAT_R24G8_TYPELESS, viewFormat, DXGI_FORMAT_R24_UNORM_X8_TYPELESS}; return true;
+    case DXGI_FORMAT_D32_FLOAT: f = {DXGI_FORMAT_R32_TYPELESS, viewFormat, DXGI_FORMAT_R32_FLOAT}; return true;
+    case DXGI_FORMAT_D16_UNORM: f = {DXGI_FORMAT_R16_TYPELESS, viewFormat, DXGI_FORMAT_R16_UNORM}; return true;
+    default: return false;
+    }
+}
+HRESULT ensureDepthBlit() noexcept {
+    if (gR->depthPs && gR->depthWriteAll && gR->pointSampler) return S_OK;
+    HRESULT hr = ensureBlit(); // vertex shader and constant buffer
+    if (FAILED(hr)) return hr;
+    ComPtr<ID3DBlob> b;
+    hr = D3DCompile(kDepthShader, sizeof(kDepthShader) - 1, "fc4_direct_depth", nullptr, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, b.GetAddressOf(), nullptr);
+    if (SUCCEEDED(hr)) hr = gR->device->CreatePixelShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, gR->depthPs.ReleaseAndGetAddressOf());
+    if (SUCCEEDED(hr)) {
+        D3D11_DEPTH_STENCIL_DESC d{}; d.DepthEnable = TRUE; d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; d.DepthFunc = D3D11_COMPARISON_ALWAYS;
+        hr = gR->device->CreateDepthStencilState(&d, gR->depthWriteAll.ReleaseAndGetAddressOf());
+    }
+    if (SUCCEEDED(hr)) {
+        D3D11_SAMPLER_DESC sd{}; sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+        sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sd.MaxLOD = D3D11_FLOAT32_MAX; sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        hr = gR->device->CreateSamplerState(&sd, gR->pointSampler.ReleaseAndGetAddressOf());
+    }
+    if (FAILED(hr)) { gR->depthPs.Reset(); gR->depthWriteAll.Reset(); gR->pointSampler.Reset(); }
+    return hr;
+}
+bool realSizeOf(ID3D11View* v, ComPtr<ID3D11Resource>& r, UINT& w, UINT& h, bool& marked) noexcept {
+    if (!v) return false;
+    v->GetResource(r.ReleaseAndGetAddressOf());
+    ComPtr<ID3D11Texture2D> t; D3D11_TEXTURE2D_DESC d{}; UINT lw = 0, lh = 0;
+    if (!sizesOf(r.Get(), t, d, lw, lh, marked)) return false;
+    w = d.Width; h = d.Height;
+    return true;
+}
+// The depth view to bind with these render targets: the game's own, or a
+// full-size stand-in when the game's depth is at render scale and the
+// targets are not. nullptr when no stand-in can be made.
+ID3D11DepthStencilView* depthFor(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept {
+    if (!dsv) return dsv;
+    ComPtr<ID3D11Resource> dr; UINT dw = 0, dh = 0; bool dm = false;
+    if (!realSizeOf(dsv, dr, dw, dh, dm) || !dm) return dsv;
+    ID3D11RenderTargetView* first = nullptr;
+    for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT && !first; ++i) first = rtv[i];
+    ComPtr<ID3D11Resource> rr; UINT rw = 0, rh = 0; bool rm = false;
+    if (!first || !realSizeOf(first, rr, rw, rh, rm) || (rw == dw && rh == dh)) { gR->fullDepthDirty = true; return dsv; } // the scene depth itself
+    D3D11_DEPTH_STENCIL_VIEW_DESC vd{}; dsv->GetDesc(&vd);
+    DepthFormats f{};
+    const bool usable = vd.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2D && !vd.Texture2D.MipSlice && depthFormats(vd.Format, f) && SUCCEEDED(ensureDepthBlit());
+    if (gR->bindLines < 8) {
+        ++gR->bindLines;
+        char line[160]; std::snprintf(line, sizeof(line), "quality_depth_standin target=%ux%u depth=%ux%u dsv_fmt=%d usable=%d\r\n", rw, rh, dw, dh, int(vd.Format), usable ? 1 : 0);
+        logRaw(line);
+    }
+    if (!usable) return nullptr; // draw without depth rather than not at all
+    Inside inside;
+    if (gR->fullDepthSource != dr.Get() || !gR->fullDepth || gR->fullDsvFormat != f.dsv) {
+        D3D11_TEXTURE2D_DESC td{}; td.Width = rw; td.Height = rh; td.MipLevels = td.ArraySize = 1; td.Format = f.tex;
+        td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        gR->fullDepth.Reset(); gR->fullDsv.Reset(); gR->fullDepthSource = nullptr;
+        D3D11_DEPTH_STENCIL_VIEW_DESC nd{}; nd.Format = f.dsv; nd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        if (FAILED(oCreateTexture2D(gR->device.Get(), &td, nullptr, gR->fullDepth.GetAddressOf())) ||
+            FAILED(gR->device->CreateDepthStencilView(gR->fullDepth.Get(), &nd, gR->fullDsv.GetAddressOf()))) { gR->fullDepth.Reset(); gR->fullDsv.Reset(); return nullptr; }
+        gR->fullDepthSource = dr.Get(); gR->fullDsvFormat = f.dsv; gR->fullDepthDirty = true;
+    }
+    D3D11_TEXTURE2D_DESC fd{}; realDesc(gR->fullDepth.Get(), &fd);
+    if (fd.Width != rw || fd.Height != rh) { gR->fullDepthSource = nullptr; return nullptr; } // target size changed: rebuilt next time
+    if (gR->fullDepthDirty) {
+        ComPtr<ID3D11ShaderResourceView> srv;
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd{}; sd.Format = f.srv; sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = 1;
+        if (FAILED(gR->device->CreateShaderResourceView(dr.Get(), &sd, srv.GetAddressOf()))) return nullptr;
+        const float rect[4]{0.f, 0.f, 1.f, 1.f};
+        BlitScope scope(c);
+        c->ClearDepthStencilView(gR->fullDsv.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.f, 0);
+        c->UpdateSubresource(gR->blitCb.Get(), 0, nullptr, rect, 0, 0);
+        c->OMSetRenderTargets(0, nullptr, gR->fullDsv.Get());
+        c->OMSetBlendState(nullptr, nullptr, 0xffffffff); c->OMSetDepthStencilState(gR->depthWriteAll.Get(), 0);
+        c->RSSetState(nullptr);
+        D3D11_VIEWPORT vp{0.f, 0.f, float(rw), float(rh), 0.f, 1.f};
+        oRSSetViewports(c, 1, &vp);
+        c->IASetInputLayout(nullptr); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        c->VSSetShader(gR->blitVs.Get(), nullptr, 0); c->VSSetConstantBuffers(0, 1, gR->blitCb.GetAddressOf());
+        c->HSSetShader(nullptr, nullptr, 0); c->DSSetShader(nullptr, nullptr, 0); c->GSSetShader(nullptr, nullptr, 0);
+        oPSSetShader(c, gR->depthPs.Get(), nullptr, 0);
+        ID3D11ShaderResourceView* srvs[]{srv.Get()};
+        c->PSSetShaderResources(0, 1, srvs); c->PSSetSamplers(0, 1, gR->pointSampler.GetAddressOf());
+        oDraw(c, 3, 0);
+        gR->fullDepthDirty = false;
+    }
+    return gR->fullDsv.Get();
+}
 void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
+    if (gCfg.quality && onRender(c)) { oOMSetRenderTargets(c, n, rtv, depthFor(c, n, rtv, dsv)); updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv); return; }
     oOMSetRenderTargets(c, n, rtv, dsv);
     if (onRender(c)) { updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv); }
 }
 void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv,
     ID3D11DepthStencilView* dsv, UINT slot, UINT uavs, ID3D11UnorderedAccessView* const* uav, const UINT* counts) {
-    oOMSetRenderTargetsAndUAVs(c, n, rtv, dsv, slot, uavs, uav, counts);
+    ID3D11DepthStencilView* bound = dsv;
+    if (gCfg.quality && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL && onRender(c)) bound = depthFor(c, n, rtv, dsv);
+    oOMSetRenderTargetsAndUAVs(c, n, rtv, bound, slot, uavs, uav, counts);
     if (onRender(c) && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
         updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv);
         if (texProbing() && uav && uavs != D3D11_KEEP_UNORDERED_ACCESS_VIEWS)
