@@ -59,7 +59,7 @@ public:
         if(SUCCEEDED(hr)) hr=d->CreateComputeShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,cs_.GetAddressOf());
         gx_=(w+15)/16; gy_=(h+15)/16;
         const uint64_t bytes=uint64_t(gx_)*gy_*16u;
-        if(bytes>std::numeric_limits<UINT>::max()) hr=E_OUTOFMEMORY;
+        if(bytes>(std::numeric_limits<UINT>::max)()) hr=E_OUTOFMEMORY;
         D3D11_BUFFER_DESC bd{}; bd.ByteWidth=static_cast<UINT>(bytes); bd.Usage=D3D11_USAGE_DEFAULT;
         bd.BindFlags=D3D11_BIND_UNORDERED_ACCESS; bd.MiscFlags=D3D11_RESOURCE_MISC_BUFFER_STRUCTURED; bd.StructureByteStride=16;
         if(SUCCEEDED(hr)) hr=d->CreateBuffer(&bd,nullptr,groups_.GetAddressOf());

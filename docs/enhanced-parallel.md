@@ -115,3 +115,7 @@ E17-MV / MV-C2 — Preemptive fixture hardening after CI1001 review: the WARP st
 
 ## E17-MV / MV-C3 — match production mask usage in WARP
 E17-MV / MV-C3 — Match the histogram WARP input texture to the production contract: R32_UINT, single mip/sample, D3D11_USAGE_DEFAULT with initial data. The histogram deliberately rejects immutable/dynamic/CPU-access textures; the prior fixture used IMMUTABLE and would be refused. CI1002 is queued against C2; C3 queues the corrected fixture for CI1003.
+
+
+## E17-MV / MV-C4 — Windows max macro collision
+E17-MV / MV-C4 — CI1003 caught a Windows SDK macro collision: `max` expands inside `std::numeric_limits<UINT>::max()`. Use the macro-safe spelling `(std::numeric_limits<UINT>::max)()`. The WARP histogram input and state fixtures are already corrected by C2/C3. CI1004 pending; the prototype build-graph's exit-code-17 child remains the intentional failure-propagation fixture, with its parent step passing.

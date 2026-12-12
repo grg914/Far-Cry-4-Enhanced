@@ -92,3 +92,6 @@ E17-MV-C2: the WARP state-restoration test binds independent sentinel SRV and UA
 
 
 E17-MV-C3: the histogram WARP input now uses D3D11_USAGE_DEFAULT, matching the private runtime provenance texture; immutable and dynamic inputs remain intentionally refused by the production histogram.
+
+
+E17-MV-C4: use `(std::numeric_limits<UINT>::max)()` in the Windows build to avoid the SDK `max` macro expansion. No histogram semantics change.
