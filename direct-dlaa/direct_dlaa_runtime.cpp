@@ -72,7 +72,6 @@ struct Render {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> ctx;
     ComPtr<ID3D11DeviceContext1> ctx1;
-    ComPtr<ID3DDeviceContextState> scratch;
     IDXGISwapChain* lastChain{}; bool lastChainOurs{};
     Controller controller{};
     Decision decision{};
@@ -110,23 +109,51 @@ bool onRender(ID3D11DeviceContext* c) noexcept {
 
 struct Inside { Inside() noexcept { ++tInside; } ~Inside() { --tInside; } };
 
-// Isolated device-context state: the game's pipeline state is swapped out
-// and restored byte-for-byte by the runtime. The scratch state is cleared on
-// exit so it never retains references to game or private resources.
-class Isolated {
-    Inside inside_;
-    ComPtr<ID3DDeviceContextState> previous_;
+// Bindings touched by the runtime's own compute pass, saved and restored by
+// hand. No SwapDeviceContextState in the middle of the game's frame: in game,
+// every armed frame that swapped the whole context state hung the GPU
+// (DXGI_ERROR_DEVICE_HUNG after three frames, with and without NGX), while
+// the same work at the Present boundary did not. Copies need no binding, and
+// NGX preserves the immediate context state itself (DLSS guide 5.2.5).
+class ComputeScope {
 public:
-    Isolated() noexcept {
-        if (gR->ctx1 && gR->scratch) {
-            gR->ctx1->SwapDeviceContextState(gR->scratch.Get(), previous_.GetAddressOf());
-            gR->ctx1->ClearState();
-        }
+    explicit ComputeScope(ID3D11DeviceContext* c) noexcept : c_(c) {
+        c->CSGetShader(cs_.GetAddressOf(), nullptr, nullptr);
+        c->CSGetShaderResources(0, 1, srv_.GetAddressOf());
+        c->CSGetConstantBuffers(0, 2, reinterpret_cast<ID3D11Buffer**>(cb_));
+        c->CSGetUnorderedAccessViews(0, 2, reinterpret_cast<ID3D11UnorderedAccessView**>(uav_));
+        c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, reinterpret_cast<ID3D11RenderTargetView**>(rtv_), dsv_.GetAddressOf());
+        // The engine depth is read by the compute pass: it must not stay bound
+        // as the depth target meanwhile (the runtime would drop the SRV).
+        c->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, D3D11_KEEP_UNORDERED_ACCESS_VIEWS, 0, nullptr, nullptr);
     }
-    bool ok() const noexcept { return previous_ != nullptr; }
-    ~Isolated() {
-        if (previous_) { gR->ctx1->ClearState(); gR->ctx1->SwapDeviceContextState(previous_.Get(), nullptr); }
+    ~ComputeScope() {
+        ID3D11ShaderResourceView* noSrv[1]{};
+        ID3D11UnorderedAccessView* noUav[2]{};
+        c_->CSSetShaderResources(0, 1, noSrv);
+        c_->CSSetUnorderedAccessViews(0, 2, noUav, nullptr);
+        c_->CSSetShader(cs_.Get(), nullptr, 0);
+        c_->CSSetShaderResources(0, 1, srv_.GetAddressOf());
+        c_->CSSetConstantBuffers(0, 2, reinterpret_cast<ID3D11Buffer* const*>(cb_));
+        const UINT keep[2]{UINT(-1), UINT(-1)};
+        c_->CSSetUnorderedAccessViews(0, 2, reinterpret_cast<ID3D11UnorderedAccessView* const*>(uav_), keep);
+        c_->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,
+            reinterpret_cast<ID3D11RenderTargetView* const*>(rtv_), dsv_.Get(), D3D11_KEEP_UNORDERED_ACCESS_VIEWS, 0, nullptr, nullptr);
+        for (auto& b : cb_) b.Reset();
+        for (auto& u : uav_) u.Reset();
+        for (auto& r : rtv_) r.Reset();
     }
+    ComputeScope(const ComputeScope&) = delete;
+    ComputeScope& operator=(const ComputeScope&) = delete;
+private:
+    Inside inside_; // the runtime's own calls are never observed by its hooks
+    ID3D11DeviceContext* c_;
+    ComPtr<ID3D11ComputeShader> cs_;
+    ComPtr<ID3D11ShaderResourceView> srv_;
+    ComPtr<ID3D11Buffer> cb_[2];
+    ComPtr<ID3D11UnorderedAccessView> uav_[2];
+    ComPtr<ID3D11RenderTargetView> rtv_[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
+    ComPtr<ID3D11DepthStencilView> dsv_;
 };
 
 // ---------------------------------------------------------------- logging
@@ -344,7 +371,7 @@ void forgetScene() noexcept {
     gR->depthSrv.Reset(); gR->mainDepth.Reset(); gR->mainBound = false;
     gR->width = gR->height = 0;
     releaseSized();
-    if (gBackend) { Isolated scope; gBackend->release(gR->ctx.Get()); }
+    if (gBackend) { Inside inside; gBackend->release(gR->ctx.Get()); }
     gR->controller.restart();
     gR->decision = gR->controller.decision();
     refreshViewports(); // never leave the rest of the frame shifted
@@ -408,19 +435,20 @@ void onAnchor() noexcept {
         sd.MipLevels != 1 || sd.ArraySize != 1 || sd.SampleDesc.Count != 1 || sd.Usage != D3D11_USAGE_DEFAULT ||
         res.Get() == gR->mainDepth.Get()) return;
     if (FAILED(ensureProgram()) || FAILED(ensureSized()) || !gR->colorCopy) return;
-    Isolated scope;
-    if (!scope.ok()) return;
     struct alignas(16) Params { float jx, jy; UINT w, h; } p{gR->decision.offset.x, gR->decision.offset.y, gR->width, gR->height};
+    Inside inside;
     c->UpdateSubresource(gR->params.Get(), 0, nullptr, &p, 0, 0);
-    ID3D11ShaderResourceView* srvs[]{gR->depthSrv.Get()};
-    ID3D11Buffer* cbs[]{gR->params.Get(), gR->engineCb.Get()};
-    ID3D11UnorderedAccessView* uavs[]{gR->motionUav.Get(), gR->depthUav.Get()};
-    c->CSSetShader(gR->prepareCs.Get(), nullptr, 0);
-    c->CSSetShaderResources(0, 1, srvs);
-    c->CSSetConstantBuffers(0, 2, cbs);
-    c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
-    c->Dispatch((gR->width + 7) / 8, (gR->height + 7) / 8, 1);
-    c->ClearState(); // unbind before the backend reads the outputs
+    {
+        ComputeScope scope(c);
+        ID3D11ShaderResourceView* srvs[]{gR->depthSrv.Get()};
+        ID3D11Buffer* cbs[]{gR->params.Get(), gR->engineCb.Get()};
+        ID3D11UnorderedAccessView* uavs[]{gR->motionUav.Get(), gR->depthUav.Get()};
+        c->CSSetShader(gR->prepareCs.Get(), nullptr, 0);
+        c->CSSetShaderResources(0, 1, srvs);
+        c->CSSetConstantBuffers(0, 2, cbs);
+        c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+        c->Dispatch((gR->width + 7) / 8, (gR->height + 7) / 8, 1);
+    } // outputs unbound before the backend reads them
     c->CopyResource(gR->colorCopy.Get(), scene.Get()); // never hand the engine texture to NGX
     ID3D11Texture2D* color = gR->colorCopy.Get();
     BackendInputs in{};
@@ -476,11 +504,8 @@ bool bind(IDXGISwapChain* chain) noexcept {
     auto* r = new (std::nothrow) Render();
     if (!r) return false;
     r->device = d; d->GetImmediateContext(r->ctx.GetAddressOf());
-    ComPtr<ID3D11Device1> d1;
-    if (!r->ctx || FAILED(d.As(&d1)) || FAILED(r->ctx.As(&r->ctx1))) { delete r; return false; }
-    const D3D_FEATURE_LEVEL level = d->GetFeatureLevel();
-    if (FAILED(d1->CreateDeviceContextState(0, &level, 1, D3D11_SDK_VERSION, __uuidof(ID3D11Device), nullptr,
-        r->scratch.GetAddressOf()))) { delete r; return false; }
+    if (!r->ctx) { delete r; return false; }
+    r->ctx.As(&r->ctx1); // optional: exact constant-buffer range check
     r->controller = Controller(gCfg.controller);
     r->decision = r->controller.decision();
     QueryPerformanceFrequency(&r->frequency); QueryPerformanceCounter(&r->lastPresent);
@@ -533,7 +558,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (gR->decision.wantBackend && gBackend && gR->width && gR->height) {
         ++gR->st.prepares;
         HRESULT hr;
-        { Isolated scope; hr = scope.ok() ? gBackend->prepare(gR->ctx.Get(), gR->width, gR->height) : E_UNEXPECTED; }
+        { Inside inside; hr = gBackend->prepare(gR->ctx.Get(), gR->width, gR->height); }
         // Compile the prepare shader and size private targets here, at the
         // Present boundary, instead of in the middle of the first armed frame.
         if (SUCCEEDED(hr)) { Inside inside; hr = ensureProgram(); if (SUCCEEDED(hr)) hr = ensureSized(); }

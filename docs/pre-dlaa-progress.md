@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 198 (2026-12-12, branche claude/project-thread-xz761j) — gel reproduit sans NGX ; plus de SwapDeviceContextState au milieu de l'image, sauvegarde manuelle des seules liaisons du calcul.
+
 Pass 197 (2026-12-12, branche claude/project-thread-xz761j) — DEVICE_HUNG après 3 évaluations sur b0ea27b ; étape d'isolement sans NGX et journaux NGX pour localiser le blocage GPU.
 
 Pass 196 (2026-12-12, branche claude/project-thread-xz761j) — crash à l'entrée dans le monde analysé (device retiré puis Map sur ressource nulle dans FC64) ; NGX ne reçoit plus que des ressources du mod (copie privée de la couleur). Hypothèse à confirmer en jeu.

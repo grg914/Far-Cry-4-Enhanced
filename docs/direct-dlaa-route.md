@@ -32,7 +32,7 @@ Une image armée n'est publiée que si un viewport de la profondeur principale a
 - **Aucun verrou** sur le thread de rendu. Les identités de shaders sont des pointeurs atomiques écrits par `CreatePixelShader` (jusqu'à 4 instances par rôle si le jeu crée plusieurs fois le même bytecode). Le rôle du shader est calculé une fois au `PSSetShader`, pas à chaque draw.
 - **Aucun travail lourd au milieu d'une image** : le compute shader est compilé et les textures privées sont allouées pendant la préparation du backend, au `Present`. Le journal reste ouvert pour toute la session (aucun appel au système de fichiers par seconde sur le thread de rendu).
 - **Hooks réduits** : `Present`, `ResizeBuffers`, `CreateSwapChain`, `CreatePixelShader`, `PSSetShader`, `OMSetRenderTargets`, `OMSetRenderTargetsAndUnorderedAccessViews`, `RSSetViewports`, `ClearState` et les quatre `Draw*`. Le chemin courant est une comparaison de pointeur. Il n'y a ni Map/Unmap, ni copie hookée, ni requête GPU, ni attente GPU.
-- **État D3D11 isolé** par `SwapDeviceContextState` sur un objet d'état créé une seule fois et vidé à chaque sortie.
+- **État D3D11 préservé à la main** : seules les liaisons touchées par le calcul mouvement/profondeur (shader CS, t0, b0-b1, u0-u1, cibles OM) sont sauvegardées puis restaurées ; plus aucun `SwapDeviceContextState` au milieu de l'image (voir Pass 198). NGX préserve lui-même l'état du contexte immédiat D3D11 (guide DLSS 5.2.5).
 - **`GetDeviceRemovedReason()` à chaque Present** : en cas de perte du device, le mod passe en `dead` et le motif est écrit dans le journal.
 - **Resize** : toutes les références privées et la feature NGX sont libérées avant l'appel original.
 

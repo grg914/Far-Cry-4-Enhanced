@@ -47,6 +47,15 @@ public:
         // NGX must only ever see runtime-owned resources (it caches views).
         if (in.color == e.scene.Get() || in.output == e.scene.Get() || in.depth == e.depth.Get()) engineResourceSeen = true;
         if (checkReentrancy) {
+            // Like NGX (DLSS guide 5.2.5), the mock preserves the immediate
+            // context state around its own pipeline calls.
+            ComPtr<ID3D11DeviceContext1> c1; ComPtr<ID3D11Device> dev; c->GetDevice(dev.GetAddressOf());
+            ComPtr<ID3D11Device1> d1; ComPtr<ID3DDeviceContextState> own, saved;
+            const D3D_FEATURE_LEVEL level = dev->GetFeatureLevel();
+            if (FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf()))) || FAILED(dev.As(&d1)) ||
+                FAILED(d1->CreateDeviceContextState(0, &level, 1, D3D11_SDK_VERSION, __uuidof(ID3D11Device), nullptr, own.GetAddressOf())))
+                return E_FAIL;
+            c1->SwapDeviceContextState(own.Get(), saved.GetAddressOf());
             // Calls made by the backend must not be observed or jittered.
             D3D11_VIEWPORT full{0, 0, float(W), float(H), 0, 1}, got{}; UINT n = 1;
             c->OMSetRenderTargets(0, nullptr, e.dsv.Get());
@@ -56,6 +65,7 @@ public:
             c->PSSetShader(e.anchorPs.Get(), nullptr, 0);
             c->Draw(0, 0);
             c->ClearState();
+            c1->SwapDeviceContextState(saved.Get(), nullptr);
         }
         readMotionAndDepth(c, in);
         if (fail) return E_FAIL;
@@ -115,7 +125,7 @@ static D3D11_VIEWPORT currentViewport() {
     D3D11_VIEWPORT v{}; UINT n = 1; e.ctx->RSGetViewports(&n, &v); return v;
 }
 
-struct FrameResult { D3D11_VIEWPORT mainVp{}, shadowVp{}, backToMainVp{}; float scene[4]{}; };
+struct FrameResult { D3D11_VIEWPORT mainVp{}, shadowVp{}, backToMainVp{}; float scene[4]{}; bool stateKept{}; };
 
 static void readScene(float (&out)[4]) {
     D3D11_TEXTURE2D_DESC d{}; e.scene->GetDesc(&d);
@@ -167,6 +177,12 @@ static FrameResult frame(bool motion = true, bool anchor = true, ID3D11PixelShad
         c->PSSetShaderResources(0, 1, e.sceneSrv.GetAddressOf());
         c->PSSetShader(anchorPs ? anchorPs : e.anchorPs.Get(), nullptr, 0);
         c->Draw(3, 0);
+        // The runtime's work at this draw must leave the game's bindings intact.
+        ComPtr<ID3D11RenderTargetView> rtv; ComPtr<ID3D11ShaderResourceView> srv; ComPtr<ID3D11PixelShader> ps;
+        c->OMGetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+        c->PSGetShaderResources(0, 1, srv.GetAddressOf());
+        c->PSGetShader(ps.GetAddressOf(), nullptr, nullptr);
+        r.stateKept = rtv.Get() == e.ldrRtv.Get() && srv.Get() == e.sceneSrv.Get() && ps.Get() == (anchorPs ? anchorPs : e.anchorPs.Get());
         c->PSSetShaderResources(0, 1, none);
     }
     readScene(r.scene);
@@ -256,6 +272,7 @@ int main() {
     CHECK(sameVp(r.shadowVp, 0, 0));              // other depth: original viewport
     CHECK(sameVp(r.backToMainVp, j0.x, j0.y));
     CHECK(mock.evaluations == 1 && mock.last.reset && mock.last.width == W && mock.last.mvScaleX == float(W));
+    CHECK(r.stateKept); // no context-state swap: the game's bindings survive the evaluated draw
     CHECK(mock.last.jitterX == j0.x && mock.last.jitterY == j0.y);
     CHECK(!mock.engineResourceSeen && mock.last.color != nullptr && mock.colorValue == 0.75f); // private copy of the engine scene
     CHECK(r.scene[0] == 1.f && r.scene[1] == 2.f && r.scene[2] == 3.f && r.scene[3] == 4.f); // copied back before the native draw
