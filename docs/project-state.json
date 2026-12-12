@@ -699,11 +699,12 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E01",
+    "checkpoint": "E02",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "WARP fixture added; CI pending; no private compile or game test",
+    "validation": "CI966 4/5; Windows CTest 61/61, direct WARP passed; gate branch assertion corrected; E02 CI pending",
     "available": false,
-    "next": "Verify targeted WARP and real material coverage; then weapon/ADS FOV, independent ADS sensitivity, quality, HDR and native menu",
-    "journal": "docs/enhanced-parallel.md"
+    "next": "Acquire Competent Weapons source package privately; compare matched stock/mod archetypes or explicit metadata; no repeated 511-resource trial. Verify CI and AF16 actual coverage later.",
+    "journal": "docs/enhanced-parallel.md",
+    "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction."
   }
 }
