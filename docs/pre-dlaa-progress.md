@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 222 (2026-12-12) — bissection : éclairage cef26076 et cheveux 678abf14 lisent par ld à coordonnées pleine taille ; jumeaux pleine taille pour ces shaders ; marqueurs Reflex complets.
+
 Pass 221 (2026-12-12) — bissection F11/F9/F10 des shaders pour trouver la passe des fantômes ; sonde de latence.
 
 Pass 220 (2026-12-12) — fantômes attribués aux masques pleine taille dessinés depuis des entrées réduites ; jumeaux pleine taille pour ces dessins.

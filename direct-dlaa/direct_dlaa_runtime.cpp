@@ -137,6 +137,7 @@ struct Render {
     bool sceneStarted{}; // main depth was bound this frame (jitter scope "scene")
     // DLSS Quality: the bound target is a texture created at render scale.
     bool targetScaled{}, vpScaledSubmitted{};
+    bool currentNeedsFull{}; unsigned loadTwinLines{}; // DLSS: the bound pixel shader loads texels at full-size coordinates (Pass 222)
     bool targetFull{}; // the bound target is a full-size (display or half) texture kept at its size
     UINT targetW{}, targetH{};             // real size of the bound target
     D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
@@ -346,7 +347,7 @@ PsReads scanDxbc(const unsigned char* code, size_t size, const unsigned char (&d
     return r;
 }
 void notePixelShader(const void* ps, const void* code, size_t size, const unsigned char (&digest)[32]) noexcept {
-    if (!gProbeOpen.load(std::memory_order_relaxed)) return;
+    if (!gProbeOpen.load(std::memory_order_relaxed) && !gCfg.quality) return; // DLSS upscaling reads the scan of every shader
     const PsReads r = scanDxbc(static_cast<const unsigned char*>(code), size, digest);
     try { std::lock_guard<std::mutex> lock(gPsMutex); if (gPsReads.size() < 16384) gPsReads[ps] = r; } catch (...) {}
 }
@@ -1131,7 +1132,11 @@ ID3D11ShaderResourceView* twinSrvForCompute(ID3D11DeviceContext* c, ID3D11Shader
     Render::Twin* t = gR->fullPhase ? nullptr : twinOf(r.Get());
     // Before the anchor the texture keeps changing: refresh unless no
     // render-scale texture was written since the last refresh in this frame.
-    if (t && !(t->preFrame == gR->frameNo && t->preGen == gR->scaledGen)) { fillTwin(c, *t, true); t->preFrame = gR->frameNo; t->preGen = gR->scaledGen; }
+    if (t && !(t->preFrame == gR->frameNo && t->preGen == gR->scaledGen)) {
+        ensureDepthBlit(); gR->blitPoint = true; // nearest texel: these readers load exact texels (data, not colour)
+        fillTwin(c, *t, true); gR->blitPoint = false;
+        t->preFrame = gR->frameNo; t->preGen = gR->scaledGen;
+    }
     ID3D11ShaderResourceView* out = twinSrv(c, v);
     if (t) t->frame = ~0ull; // filled for this compute pass only: refilled when next used
     return out;
@@ -1246,7 +1251,17 @@ void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
 }
 void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
     oPSSetShader(c, ps, ci, n);
-    if (onRender(c)) { gR->currentPS = ps; gR->currentRole = roleOf(ps); }
+    if (onRender(c)) {
+        gR->currentPS = ps; gR->currentRole = roleOf(ps);
+        if (gCfg.quality) {
+            // Loads (ld) without a pixel-position input: the shader computes
+            // texel coordinates from its UVs and the game's full-size screen
+            // constants (Pass 222, bisection: lighting pass cef26076, hair 678abf14).
+            bool need = false;
+            { std::lock_guard<std::mutex> lock(gPsMutex); auto it = gPsReads.find(ps); if (it != gPsReads.end()) need = it->second.parsed && it->second.loads && !it->second.position; }
+            gR->currentNeedsFull = need;
+        }
+    }
 }
 
 // ---------------------------------------------------------------- private GPU work
@@ -1446,10 +1461,20 @@ void oPSSetShaderResourcesNoHook(UINT slot, ID3D11ShaderResourceView* v) noexcep
 }
 void swapSmallViews() noexcept;
 void swapFullViews() noexcept;
+void noteLoadTwins() noexcept {
+    if (!gR->swappedMask || gR->loadTwinLines >= 16) return;
+    static std::unordered_map<const void*, bool> told;
+    if (!told.emplace(gR->currentPS, true).second) return;
+    ++gR->loadTwinLines;
+    uint32_t id = 0;
+    { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(gR->currentPS); if (it != gPsId.end()) id = it->second; }
+    char line[96]; std::snprintf(line, sizeof(line), "quality_load_twins ps=%08x views=0x%x\r\n", id, gR->swappedMask); logRaw(line);
+}
 void roleDraw() noexcept;
 void beforeDraw() noexcept {
     roleDraw();
     if (gR->fullPhase) swapPublishedScene();
+    else if (gR->currentNeedsFull && gR->targetScaled && gR->sceneStarted) { swapFullViews(); noteLoadTwins(); }
     else if (gR->fullSizeSlots && gR->targetScaled && gDiag != 1) swapSmallViews();
     else if (gR->targetFull && gR->sceneStarted && gDiag != 3) swapFullViews();
 }
@@ -1865,8 +1890,8 @@ static_assert(sizeof(FrameReport) == 240, "NV_LATENCY_RESULT_PARAMS frame report
 static_assert(sizeof(LatencyResult) == 15400, "NV_LATENCY_RESULT_PARAMS_V1 layout");
 using GetLatencyFn = int (__cdecl*)(IUnknown*, LatencyResult*);
 SetSleepFn setSleep{}; SleepFn sleep{}; MarkerFn marker{}; GetLatencyFn getLatency{};
-ComPtr<ID3D11Device> device; uint64_t frame{}; bool tried{}, active{};
-enum : int32_t { simulationStart = 0, presentStart = 4, presentEnd = 5 };
+ComPtr<ID3D11Device> device; uint64_t frame{1}; bool tried{}, active{};
+enum : int32_t { simulationStart = 0, simulationEnd = 1, submitStart = 2, submitEnd = 3, presentStart = 4, presentEnd = 5 };
 void mark(int32_t type) noexcept {
     if (!marker) return;
     MarkerParams p{}; p.version = uint32_t(sizeof(p)) | (1u << 16); p.frameId = frame; p.marker = type;
@@ -1925,14 +1950,16 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     Inside inside; // DXGI composition, overlays and Auto HDR run inside: never observed
     if (lowLatency && !reflex::tried) reflex::start(chain);
     const bool marks = lowLatency && reflex::active;
-    if (marks) reflex::mark(reflex::presentStart);
+    if (marks) { reflex::mark(reflex::submitEnd); reflex::mark(reflex::presentStart); }
     const HRESULT hr = oPresent(chain, sync, flags);
     if (marks) {
         reflex::mark(reflex::presentEnd);
         ++reflex::frame;
         reflex::sampleLatency();
         if (gCfg.reflex) reflex::sleep(reflex::device.Get()); // waits so the next frame starts as late as the GPU allows
-        reflex::mark(reflex::simulationStart);
+        // The driver reports a frame only with every marker; the game has
+        // none, so simulation end and render submit start follow at once.
+        reflex::mark(reflex::simulationStart); reflex::mark(reflex::simulationEnd); reflex::mark(reflex::submitStart);
     }
     return hr;
 }
