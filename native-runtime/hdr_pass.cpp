@@ -57,7 +57,7 @@ HRESULT HdrPass::initialize(ID3D11DeviceContext* c) noexcept {
     hr=d->CreatePixelShader(p->GetBufferPointer(),p->GetBufferSize(),nullptr,ps.GetAddressOf());if(FAILED(hr))return hr;
     D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;sd.ComparisonFunc=D3D11_COMPARISON_NEVER;sd.MaxAnisotropy=1;sd.MaxLOD=D3D11_FLOAT32_MAX;
     ComPtr<ID3D11SamplerState> sampler;hr=d->CreateSamplerState(&sd,sampler.GetAddressOf());if(FAILED(hr))return hr;
-    D3D11_BUFFER_DESC bd{};bd.ByteWidth=16;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;bd.Usage=D3D11_USAGE_DEFAULT;
+    D3D11_BUFFER_DESC bd{};bd.ByteWidth=32;bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;bd.Usage=D3D11_USAGE_DEFAULT;
     ComPtr<ID3D11Buffer> constants;hr=d->CreateBuffer(&bd,nullptr,constants.GetAddressOf());if(FAILED(hr))return hr;
     device_=d;context_=ctx;scratch_=state;vs_=vs;ps_=ps;sampler_=sampler;constants_=constants;owner_=GetCurrentThreadId();return S_OK;
 }
@@ -69,7 +69,7 @@ HRESULT HdrPass::render(ID3D11ShaderResourceView* scene,ID3D11ShaderResourceView
     if(a.desc.Width!=o.desc.Width||a.desc.Height!=o.desc.Height||b.desc.Width!=o.desc.Width||b.desc.Height!=o.desc.Height)return E_INVALIDARG;
     Restore restore(context_.Get(),scratch_.Get());
     context_->ClearState();
-    const float data[]{settings.peak,settings.paperWhite,settings.uiWhite,0};
+    const float data[]{settings.peak,settings.paperWhite,settings.uiWhite,settings.exposureEv,settings.blackClipNits,0,0,0};
     context_->UpdateSubresource(constants_.Get(),0,nullptr,data,0,0);
     D3D11_VIEWPORT vp{0,0,static_cast<float>(o.desc.Width),static_cast<float>(o.desc.Height),0,1};
     context_->RSSetViewports(1,&vp);

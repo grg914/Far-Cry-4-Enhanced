@@ -26,6 +26,10 @@ extern "C" HRESULT WINAPI FC4HdrRender(FC4HdrHandle* h,ID3D11ShaderResourceView*
     if(!owner(h))return E_INVALIDARG;
     return h->pass.render(scene,ui,output,{peak,white,uiWhite});
 }
+extern "C" HRESULT WINAPI FC4HdrRenderCalibrated(FC4HdrHandle* h,ID3D11ShaderResourceView* scene,ID3D11ShaderResourceView* ui,ID3D11RenderTargetView* output,float peak,float white,float uiWhite,float exposureEv,float blackClipNits) noexcept {
+    if(!owner(h))return E_INVALIDARG;
+    return h->pass.render(scene,ui,output,{peak,white,uiWhite,exposureEv,blackClipNits});
+}
 extern "C" HRESULT WINAPI FC4HdrConfigureOutput(FC4HdrHandle* h,IDXGISwapChain* chain) noexcept {
     if(!owner(h)||!chain)return E_INVALIDARG;
     ComPtr<ID3D11Device> d;ComPtr<IUnknown> actual,expected;

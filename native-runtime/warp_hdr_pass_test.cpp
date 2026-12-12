@@ -38,6 +38,37 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     if(values[0]<=1||values[4]<=values[5])return 13;
     // Repeat to exercise reusable shaders, state and constants.
     if(FAILED(pass.render(av.Get(),bv.Get(),rtv.Get(),{800,160,120})))return 14;
+    // Calibrated scene exposure + near-black cutoff, then verify all pixels.
+    // The fully opaque UI must be independent of scene exposure/black cutoff.
+    const float newScene[]{0.001f,0.001f,0.001f,1,8,4,2,1};
+    const float newUi[]{0,0,0,0,1,1,1,1};
+    c->PSSetShaderResources(7,1,&before);
+    c->UpdateSubresource(a.Get(),0,nullptr,newScene,32,0);
+    c->UpdateSubresource(b.Get(),0,nullptr,newUi,32,0);
+    const fc4::hdr::Settings calibrated{1000,200,160,1.f,0.5f};
+    if(FAILED(pass.render(av.Get(),bv.Get(),rtv.Get(),calibrated)))return 21;
+    c->CopyResource(read.Get(),out.Get());
+    if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&map)))return 22;
+    p=static_cast<const unsigned short*>(map.pData);
+    for(unsigned i=0;i<8;++i)values[i]=XMConvertHalfToFloat(p[i]);
+    c->Unmap(read.Get(),0);
+    for(unsigned i=0;i<8;++i){
+        const float want=i<3?0.f:(i==3||i==7?1.f:2.f);
+        if(!std::isfinite(values[i])||std::fabs(values[i]-want)>0.012f)return 23;
+    }
+    // Changing exposure affects bright scene data, not the opaque HUD.
+    const float visibleScene[]{0.25f,0.125f,0.0625f,1,8,4,2,1};
+    c->UpdateSubresource(a.Get(),0,nullptr,visibleScene,32,0);
+    if(FAILED(pass.render(av.Get(),bv.Get(),rtv.Get(),calibrated)))return 24;
+    c->CopyResource(read.Get(),out.Get());
+    if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&map)))return 25;
+    p=static_cast<const unsigned short*>(map.pData);
+    for(unsigned i=0;i<8;++i)values[i]=XMConvertHalfToFloat(p[i]);
+    c->Unmap(read.Get(),0);
+    const auto calibratedScene=fc4::hdr::sceneToScRgb({0.25f,0.125f,0.0625f},calibrated);
+    const float expectedCalibrated[]{calibratedScene.r,calibratedScene.g,calibratedScene.b,1,2,2,2,1};
+    for(unsigned i=0;i<8;++i)if(!std::isfinite(values[i])||std::fabs(values[i]-expectedCalibrated[i])>0.012f)return 26;
+    if(SUCCEEDED(pass.render(av.Get(),bv.Get(),rtv.Get(),{1000,200,160,5,0})))return 27;
     c->ClearState();return 0;
 }
 int main(){

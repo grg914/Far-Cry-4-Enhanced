@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 namespace fc4::hdr {
-bool valid(Settings s) noexcept {return std::isfinite(s.peak)&&std::isfinite(s.paperWhite)&&std::isfinite(s.uiWhite)&&s.peak>=400&&s.peak<=2000&&s.paperWhite>=100&&s.paperWhite<=300&&s.uiWhite>=80&&s.uiWhite<=300;}
+bool valid(Settings s) noexcept {return std::isfinite(s.peak)&&std::isfinite(s.paperWhite)&&std::isfinite(s.uiWhite)&&s.peak>=400&&s.peak<=2000&&s.paperWhite>=100&&s.paperWhite<=300&&s.uiWhite>=80&&s.uiWhite<=300&&std::isfinite(s.exposureEv)&&s.exposureEv>=-4&&s.exposureEv<=4&&std::isfinite(s.blackClipNits)&&s.blackClipNits>=0&&s.blackClipNits<=1;}
 namespace {float safe(float v){return std::isfinite(v)?std::max(0.f,v):0.f;} float unit(float v){return std::min(1.f,safe(v));}}
 Rgb sceneToScRgb(Rgb c,Settings s) noexcept {
     if(!valid(s))return {};
@@ -10,7 +10,12 @@ Rgb sceneToScRgb(Rgb c,Settings s) noexcept {
     const float m=std::max({c.r,c.g,c.b});if(m==0)return {};
     const float head=s.peak/s.paperWhite-1.f;
     // Smooth shoulder starting at reference white; preserve channel ratios.
-    float mapped=m<=1.f?m:1.f+head*(1.f-1.f/(1.f+(m-1.f)/head));
+    // Bound the working scalar to avoid overflow for pathological FP32 input.
+    // Keep original ratios, and do not expose or clip the independent UI.
+    const float x=std::min(m,1e20f)*std::exp2(s.exposureEv);
+    const float floor=s.blackClipNits/s.paperWhite;
+    const float shadow=x<=1.f?std::max(0.f,(x-floor)/(1.f-floor)):x;
+    const float mapped=shadow<=1.f?shadow:1.f+head*(1.f-1.f/(1.f+(shadow-1.f)/head));
     const float nits=mapped*s.paperWhite/80.f;
     return {c.r/m*nits,c.g/m*nits,c.b/m*nits};
 }

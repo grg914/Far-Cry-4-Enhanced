@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E08",
+    "checkpoint": "E09",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI980 5/5; E08 source and synthetic fixtures published; CI pending",
+    "validation": "CI984 completed success; E09 controlled HDR calibration implementation and tests published; CI pending",
     "available": false,
-    "next": "Verify E08 CI; stock ADS coverage and visual coexistence unverified; retain stock-only direct trial guard until integration with Claude.",
+    "next": "Verify CI; trace final native compose exposure/UI and plan safe FP16 flip swapchain/SDR rollback with Claude; no live HDR activation",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -743,6 +743,17 @@
       "main_observed": "892a0b4 Pass235; Performance correction pending game verification",
       "policy": "branch-only launcher exact stock patch_hd pair guard; selected builder temporal exclusions; no universal enforcement",
       "game_verified": false
+    },
+    "hdr": {
+      "output": "scRGB FP16",
+      "peak_nits": "400..2000",
+      "paper_white": "100..300",
+      "ui_white": "80..300",
+      "exposure_ev": "-4..4",
+      "black_clip_nits": "0..1",
+      "controlled_host_only": true,
+      "game_verified": false,
+      "journal": "docs/native-hdr-direct-plan.md"
     }
   }
 }
