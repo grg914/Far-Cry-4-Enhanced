@@ -168,6 +168,7 @@ struct Render {
     // DLSS Quality: full-size stand-in for a render-scale depth bound with a
     // full-size render target (D3D11 drops a binding of mismatched sizes).
     ComPtr<ID3D11PixelShader> depthPs; ComPtr<ID3D11DepthStencilState> depthWriteAll; ComPtr<ID3D11SamplerState> pointSampler;
+    ComPtr<ID3D11PixelShader> stencilPs[8]; ComPtr<ID3D11DepthStencilState> stencilBit[8]; bool stencilTried{}, stencilOk{}; unsigned stencilLines{}; // Pass 231
     ID3D11Resource* fullDepthSource{}; // identity only
     ComPtr<ID3D11Texture2D> fullDepth; ComPtr<ID3D11DepthStencilView> fullDsv; DXGI_FORMAT fullDsvFormat{};
     bool fullDepthDirty{true}; unsigned bindLines{};
@@ -1019,6 +1020,42 @@ SamplerState Point : register(s0);
 cbuffer Rect : register(b0) { float4 UvRect; };
 float ps(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Depth { return Src.SampleLevel(Point, uv, 0); }
 )";
+// Pass 231: the stencil of a render-scale depth, copied bit by bit into its
+// full-size stand-in or twin (stencil write mask = one bit, reference 0xFF,
+// pixels whose source bit is clear discarded). The fill used to clear it to
+// 0: passes testing the stencil (deferred light and shadow masks) drawn with
+// a stand-in or reading a twin saw no stencil at all.
+constexpr char kStencilShader[] = R"(
+Texture2D<uint2> Sten : register(t0);
+void ps(float4 pos : SV_Position, float2 uv : TEXCOORD0) {
+    uint w, h; Sten.GetDimensions(w, h);
+    uint2 p = min(uint2(uv * float2(w, h)), uint2(w - 1, h - 1));
+    if ((Sten.Load(int3(p, 0)).g & (1u << BIT)) == 0) discard;
+}
+)";
+DXGI_FORMAT stencilSrvFormat(DXGI_FORMAT depthSrv) noexcept {
+    if (depthSrv == DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS) return DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
+    if (depthSrv == DXGI_FORMAT_R24_UNORM_X8_TYPELESS) return DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+    return DXGI_FORMAT_UNKNOWN;
+}
+bool ensureStencilCopy() noexcept {
+    if (gR->stencilTried) return gR->stencilOk;
+    gR->stencilTried = true;
+    for (int b = 0; b < 8; ++b) {
+        char bit[4]; std::snprintf(bit, sizeof(bit), "%d", b);
+        const D3D_SHADER_MACRO macros[]{{"BIT", bit}, {nullptr, nullptr}};
+        ComPtr<ID3DBlob> code;
+        if (FAILED(D3DCompile(kStencilShader, sizeof(kStencilShader) - 1, "fc4_direct_stencil", macros, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, code.GetAddressOf(), nullptr)) ||
+            FAILED(gR->device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, gR->stencilPs[b].GetAddressOf()))) return false;
+        D3D11_DEPTH_STENCIL_DESC d{}; d.DepthEnable = FALSE; d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO; d.DepthFunc = D3D11_COMPARISON_ALWAYS;
+        d.StencilEnable = TRUE; d.StencilReadMask = 0xff; d.StencilWriteMask = UINT8(1u << b);
+        d.FrontFace = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_REPLACE, D3D11_COMPARISON_ALWAYS};
+        d.BackFace = d.FrontFace;
+        if (FAILED(gR->device->CreateDepthStencilState(&d, gR->stencilBit[b].GetAddressOf()))) return false;
+    }
+    gR->stencilOk = true;
+    return true;
+}
 struct DepthFormats { DXGI_FORMAT tex, dsv, srv; };
 bool depthFormats(DXGI_FORMAT viewFormat, DepthFormats& f) noexcept {
     switch (viewFormat) {
@@ -1070,6 +1107,22 @@ bool upscaleDepth(ID3D11DeviceContext* c, ID3D11Resource* src, DXGI_FORMAT srvFo
     ID3D11ShaderResourceView* srvs[]{srv.Get()};
     c->PSSetShaderResources(0, 1, srvs); c->PSSetSamplers(0, 1, gR->pointSampler.GetAddressOf());
     oDraw(c, 3, 0);
+    const DXGI_FORMAT sf = stencilSrvFormat(srvFormat);
+    if (sf != DXGI_FORMAT_UNKNOWN) {
+        ComPtr<ID3D11ShaderResourceView> ssrv;
+        D3D11_SHADER_RESOURCE_VIEW_DESC ssd = sd; ssd.Format = sf;
+        const bool ok = ensureStencilCopy() && SUCCEEDED(gR->device->CreateShaderResourceView(src, &ssd, ssrv.GetAddressOf()));
+        if (ok) {
+            ID3D11ShaderResourceView* s1[]{ssrv.Get()};
+            c->PSSetShaderResources(0, 1, s1);
+            for (int b = 0; b < 8; ++b) { c->OMSetDepthStencilState(gR->stencilBit[b].Get(), 0xff); oPSSetShader(c, gR->stencilPs[b].Get(), nullptr, 0); oDraw(c, 3, 0); }
+        }
+        if (gR->stencilLines < 2) {
+            ++gR->stencilLines;
+            char line[96]; std::snprintf(line, sizeof(line), "quality_stencil_copy size=%ux%u fmt=%d ok=%d\r\n", w, h, int(sf), ok ? 1 : 0);
+            logRaw(line);
+        }
+    }
     return true;
 }
 bool realSizeOf(ID3D11View* v, ComPtr<ID3D11Resource>& r, UINT& w, UINT& h, bool& marked) noexcept {
