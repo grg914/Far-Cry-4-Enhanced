@@ -137,6 +137,7 @@ struct Render {
     bool sceneStarted{}; // main depth was bound this frame (jitter scope "scene")
     // DLSS Quality: the bound target is a texture created at render scale.
     bool targetScaled{}, vpScaledSubmitted{};
+    bool targetFull{}; // the bound target is a full-size (display or half) texture kept at its size
     UINT targetW{}, targetH{};             // real size of the bound target
     D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT scissorCount{}; bool scissorValid{}, scissorScaledSubmitted{};
@@ -162,7 +163,8 @@ struct Render {
     bool fullDepthDirty{true}; unsigned bindLines{};
     // DLSS Quality, after the anchor: the rest of the frame (compose, post,
     // interface) runs on full-size twins of the render-scale textures.
-    struct Twin { ComPtr<ID3D11Resource> game; ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11DepthStencilView> fillDsv; uint64_t frame{~0ull}; bool written{}, depth{}; };
+    struct Twin { ComPtr<ID3D11Resource> game; ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11DepthStencilView> fillDsv; uint64_t frame{~0ull}, preFrame{~0ull}, preGen{}; bool written{}, depth{}; };
+    uint64_t scaledGen{1}; // bumped whenever a render-scale texture may be written (bound as target, copied into)
     std::unordered_map<ID3D11Resource*, Twin> twins;
     struct ViewTwin { ComPtr<ID3D11View> game; ComPtr<ID3D11Resource> res; ComPtr<ID3D11View> twin; };
     std::unordered_map<ID3D11View*, ViewTwin> viewTwins;
@@ -196,6 +198,7 @@ Render* gR{};
 // 3 skip blended depth-tested draws into render-scale targets before the
 // anchor, 4 skip blended draws without depth test there.
 int gDiag{0}; bool gDiagKeys{}; bool gDiagKeyDown{};
+double gLatencyMs{}; // average PC latency from the Reflex markers (simulation start to end of GPU work), 0 when unknown
 void markSmallDirty(ID3D11Resource* r) noexcept;
 void markSmallDirtyView(ID3D11View* v) noexcept;
 
@@ -271,7 +274,7 @@ void logLine(const char* reason) noexcept {
     const int n = std::snprintf(line, sizeof(line),
         "%s mode=%s extent=%ux%u presents=%llu published=%llu consecutive=%llu max_consecutive=%llu misses=%llu "
         "fallbacks=%llu backend_failures=%llu evaluations=%llu motion=%llu anchors=%llu jittered_viewports=%llu "
-        "unjittered=%llu shrunk_textures=%u foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f\r\n",
+        "unjittered=%llu shrunk_textures=%u foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f pc_latency_ms=%.1f reflex=%d\r\n",
         reason, modeName(gR->controller.mode()), gR->width, gR->height,
         (unsigned long long)s.presents, (unsigned long long)s.published, (unsigned long long)s.consecutive,
         (unsigned long long)s.maxConsecutive, (unsigned long long)s.misses, (unsigned long long)s.fallbacks,
@@ -279,7 +282,7 @@ void logLine(const char* reason) noexcept {
         (unsigned long long)gR->st.motionCaptures, (unsigned long long)gR->st.anchors,
         (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames, gShrunkTextures.load(std::memory_order_relaxed),
         (unsigned long long)gR->st.foreignPresents, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved,
-        gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax);
+        gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax, gLatencyMs, gCfg.reflex);
     gR->msSum = gR->msMax = 0; gR->msCount = 0;
     DWORD written = 0;
     if (n > 0) WriteFile(f, line, DWORD(n < int(sizeof(line)) ? n : int(sizeof(line)) - 1), &written, nullptr);
@@ -524,14 +527,20 @@ void updateTargetScale(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthSt
     for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT && !view; ++i) view = rtv[i];
     if (!view) view = dsv;
     bool scaled = false; UINT w = 0, h = 0;
+    gR->targetFull = false;
     if (view) {
         ComPtr<ID3D11Resource> r; view->GetResource(r.GetAddressOf());
         uint32_t logical = 0; UINT size = sizeof(logical);
         ComPtr<ID3D11Texture2D> t;
         if (r && SUCCEEDED(r->GetPrivateData(kRenderScaled, &size, &logical)) && size == sizeof(logical) && SUCCEEDED(r.As(&t))) {
             D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d); scaled = true; w = d.Width; h = d.Height;
+        } else if (r && SUCCEEDED(r.As(&t))) {
+            D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d);
+            const UINT W = gDisplayW.load(std::memory_order_relaxed), H = gDisplayH.load(std::memory_order_relaxed);
+            gR->targetFull = W && ((d.Width == W && d.Height == H) || (d.Width == W / 2 && d.Height == H / 2));
         }
     }
+    if (scaled) ++gR->scaledGen;
     if (scaled == gR->targetScaled && w == gR->targetW && h == gR->targetH) return;
     gR->targetScaled = scaled; gR->targetW = w; gR->targetH = h;
     refreshViewports();
@@ -853,7 +862,7 @@ void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Res
         oCopySubresourceRegion(c, d2, ds, x, y, z, s2, ss, box);
     } else if (!(gCfg.quality && !z && (!box || (box->front == 0 && box->back == 1)) && onRender(c) && scaledCopy(c, dst, ds, x, y, src, ss, box, true)))
         oCopySubresourceRegion(c, dst, ds, x, y, z, src, ss, box);
-    if (gCfg.quality && onRender(c)) markSmallDirty(dst);
+    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; }
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* dst, ID3D11Resource* src) {
@@ -862,7 +871,7 @@ void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* ds
         oCopyResource(c, d2, s2);
     } else if (!(gCfg.quality && onRender(c) && scaledCopy(c, dst, 0, 0, 0, src, 0, nullptr, false)))
         oCopyResource(c, dst, src);
-    if (gCfg.quality && onRender(c)) markSmallDirty(dst);
+    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; }
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkResolveSubresource(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, ID3D11Resource* src, UINT ss, DXGI_FORMAT f) {
@@ -1103,7 +1112,9 @@ ID3D11ShaderResourceView* twinSrvForCompute(ID3D11DeviceContext* c, ID3D11Shader
     Inside inside;
     ComPtr<ID3D11Resource> r; v->GetResource(r.GetAddressOf());
     Render::Twin* t = gR->fullPhase ? nullptr : twinOf(r.Get());
-    if (t) fillTwin(c, *t, true); // before the anchor the texture keeps changing: refresh for each pass
+    // Before the anchor the texture keeps changing: refresh unless no
+    // render-scale texture was written since the last refresh in this frame.
+    if (t && !(t->preFrame == gR->frameNo && t->preGen == gR->scaledGen)) { fillTwin(c, *t, true); t->preFrame = gR->frameNo; t->preGen = gR->scaledGen; }
     ID3D11ShaderResourceView* out = twinSrv(c, v);
     if (t) t->frame = ~0ull; // filled for this compute pass only: refilled when next used
     return out;
@@ -1417,11 +1428,13 @@ void oPSSetShaderResourcesNoHook(UINT slot, ID3D11ShaderResourceView* v) noexcep
     if (oPSSetShaderResources) oPSSetShaderResources(gR->ctx.Get(), slot, 1, &v); else gR->ctx->PSSetShaderResources(slot, 1, &v);
 }
 void swapSmallViews() noexcept;
+void swapFullViews() noexcept;
 void roleDraw() noexcept;
 void beforeDraw() noexcept {
     roleDraw();
     if (gR->fullPhase) swapPublishedScene();
     else if (gR->fullSizeSlots && gR->targetScaled && gDiag != 1) swapSmallViews();
+    else if (gR->targetFull && gR->sceneStarted && gDiag != 3) swapFullViews();
 }
 void roleDraw() noexcept {
     auto* ps = gR->currentPS;
@@ -1506,6 +1519,26 @@ void swapSmallViews() noexcept {
             continue;
         }
         v->Release();
+    }
+}
+// Before the anchor, a pass drawing into a full-size target (render target
+// and UAV texture kept at its size, e.g. a shadow or lighting mask) runs at
+// full size and reads by pixel position: its render-scale inputs are read
+// through full-size twins refreshed for this draw (Pass 220). Read directly,
+// they put a 1.5x magnified copy of the scene in the mask: the ghost
+// shadows of trials 27f26c8 to 990617b.
+void swapFullViews() noexcept {
+    ID3D11ShaderResourceView* views[16]{};
+    gR->ctx->PSGetShaderResources(0, 16, views);
+    for (UINT i = 0; i < 16; ++i) {
+        if (!views[i]) continue;
+        ID3D11ShaderResourceView* out = twinSrvForCompute(gR->ctx.Get(), views[i]);
+        if (out) {
+            oPSSetShaderResourcesNoHook(i, out);
+            gR->swappedOriginal[i] = views[i]; gR->swappedMask |= 1u << i;
+            continue;
+        }
+        views[i]->Release();
     }
 }
 void STDMETHODCALLTYPE hkPSSetShaderResources(ID3D11DeviceContext* c, UINT start, UINT n, ID3D11ShaderResourceView* const* views) {
@@ -1740,6 +1773,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         Inside inside;
         overlay.presented();
         overlay.setTag(gDiagKeys ? gDiag : -1);
+        overlay.setLatency(gLatencyMs);
         overlay.draw(gR->device.Get(), gR->ctx.Get(), chain);
     }
     if (gR->controller.mode() != before) logLine(modeName(gR->controller.mode()));
@@ -1763,7 +1797,14 @@ using InitFn = int (__cdecl*)();
 using SetSleepFn = int (__cdecl*)(IUnknown*, SleepParams*);
 using SleepFn = int (__cdecl*)(IUnknown*);
 using MarkerFn = int (__cdecl*)(IUnknown*, MarkerParams*);
-SetSleepFn setSleep{}; SleepFn sleep{}; MarkerFn marker{};
+// NV_LATENCY_RESULT_PARAMS_V1: the driver's report of the last 64 frames (times in microseconds).
+struct FrameReport { uint64_t frameId, inputSample, simStart, simEnd, submitStart, submitEnd, presentStart, presentEnd,
+    driverStart, driverEnd, queueStart, queueEnd, gpuStart, gpuEnd; uint32_t gpuActiveUs, gpuFrameUs; uint8_t rsvd[120]; };
+struct LatencyResult { uint32_t version; uint32_t pad; FrameReport frames[64]; uint8_t rsvd[32]; };
+static_assert(sizeof(FrameReport) == 240, "NV_LATENCY_RESULT_PARAMS frame report layout");
+static_assert(sizeof(LatencyResult) == 15400, "NV_LATENCY_RESULT_PARAMS_V1 layout");
+using GetLatencyFn = int (__cdecl*)(IUnknown*, LatencyResult*);
+SetSleepFn setSleep{}; SleepFn sleep{}; MarkerFn marker{}; GetLatencyFn getLatency{};
 ComPtr<ID3D11Device> device; uint64_t frame{}; bool tried{}, active{};
 enum : int32_t { simulationStart = 0, presentStart = 4, presentEnd = 5 };
 void mark(int32_t type) noexcept {
@@ -1784,20 +1825,33 @@ void start(IDXGISwapChain* chain) noexcept {
     setSleep = reinterpret_cast<SetSleepFn>(query(0xac1ca9e0));
     sleep = reinterpret_cast<SleepFn>(query(0x852cd1d2));
     marker = reinterpret_cast<MarkerFn>(query(0xd9984c05));
+    getLatency = reinterpret_cast<GetLatencyFn>(query(0x1a587f9c));
     if (!setSleep || !sleep) { logRaw("reflex_unavailable entry_points\r\n"); device.Reset(); return; }
     SleepParams p{}; p.version = uint32_t(sizeof(p)) | (1u << 16);
-    p.lowLatency = 1; p.boost = gCfg.reflex >= 2 ? 1 : 0;
+    p.lowLatency = gCfg.reflex >= 1 ? 1 : 0; p.boost = gCfg.reflex >= 2 ? 1 : 0;
     const int r = setSleep(device.Get(), &p);
     active = r == 0;
-    char line[96]; std::snprintf(line, sizeof(line), "reflex_%s boost=%d status=%d\r\n", active ? "on" : "refused", int(p.boost), r);
+    char line[96]; std::snprintf(line, sizeof(line), "reflex_%s low_latency=%d boost=%d status=%d\r\n", active ? (p.lowLatency ? "on" : "off_measuring") : "refused", int(p.lowLatency), int(p.boost), r);
     logRaw(line);
     if (!active) device.Reset();
+}
+// Every 30 frames: average latency of the frames the driver reports with
+// both a simulation start marker and the end of their GPU work.
+void sampleLatency() noexcept {
+    if (!getLatency || frame % 30) return;
+    static LatencyResult res; std::memset(&res, 0, sizeof(res));
+    res.version = uint32_t(sizeof(res)) | (1u << 16);
+    if (getLatency(device.Get(), &res) != 0) return;
+    double sum = 0; unsigned n = 0;
+    for (const auto& f : res.frames) if (f.frameId && f.simStart && f.gpuEnd > f.simStart && f.gpuEnd - f.simStart < 1000000) { sum += double(f.gpuEnd - f.simStart); ++n; }
+    if (n) gLatencyMs = sum / n / 1000.0;
 }
 } // namespace reflex
 
 HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
     if (!tInside && !gDead.load(std::memory_order_relaxed) && !(flags & DXGI_PRESENT_TEST)) onPresent(chain);
-    const bool lowLatency = gCfg.reflex && !tInside && !(flags & DXGI_PRESENT_TEST) && owner();
+    // Reflex markers are also sent with Reflex off, to measure PC latency for comparison.
+    const bool lowLatency = !tInside && !(flags & DXGI_PRESENT_TEST) && owner() && !gDead.load(std::memory_order_relaxed);
     Inside inside; // DXGI composition, overlays and Auto HDR run inside: never observed
     if (lowLatency && !reflex::tried) reflex::start(chain);
     const bool marks = lowLatency && reflex::active;
@@ -1806,7 +1860,8 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
     if (marks) {
         reflex::mark(reflex::presentEnd);
         ++reflex::frame;
-        reflex::sleep(reflex::device.Get()); // waits so the next frame starts as late as the GPU allows
+        reflex::sampleLatency();
+        if (gCfg.reflex) reflex::sleep(reflex::device.Get()); // waits so the next frame starts as late as the GPU allows
         reflex::mark(reflex::simulationStart);
     }
     return hr;

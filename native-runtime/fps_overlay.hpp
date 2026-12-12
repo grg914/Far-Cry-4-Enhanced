@@ -10,6 +10,7 @@ class FpsOverlay {
     bool frameTime_{true};
     bool labelDirty_{true};
     int tag_{-1};
+    int latencyTenths_{0};
     char uploadedLabel_[32]{};
     UINT64 maskUploads_{};
     // Cached scratch state and all shaders/views belong to one device.
@@ -25,6 +26,8 @@ public:
     void showFrameTime(bool enabled) noexcept {if(frameTime_!=enabled){frameTime_=enabled;labelDirty_=true;}}
     // Optional single digit shown after the label (diagnostic variant); -1 hides it.
     void setTag(int tag) noexcept {if(tag_!=tag){tag_=tag;labelDirty_=true;}}
+    // PC latency in ms (NVIDIA Reflex markers); when > 0 it replaces the frame time, shown as L<ms> MS.
+    void setLatency(double ms) noexcept {const int t=int(ms*10+.5);if(t!=latencyTenths_){latencyTenths_=t;labelDirty_=true;}}
     void resetTiming() noexcept {meter_.reset();labelDirty_=true;}
     // Counts submitted mask uploads, not completed GPU work.
     UINT64 maskUploads() const noexcept {return maskUploads_;}
