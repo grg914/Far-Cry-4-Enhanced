@@ -34,6 +34,11 @@ using PFN_OMSetRenderTargetsAndUAVs = void(STDMETHODCALLTYPE*)(ID3D11DeviceConte
     ID3D11DepthStencilView*, UINT, UINT, ID3D11UnorderedAccessView* const*, const UINT*);
 using PFN_RSSetViewports = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_VIEWPORT*);
 using PFN_ClearState = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
+using PFN_CreateTexture2D = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const D3D11_TEXTURE2D_DESC*, const D3D11_SUBRESOURCE_DATA*, ID3D11Texture2D**);
+using PFN_CopySubresourceRegion = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, UINT, UINT, UINT, ID3D11Resource*, UINT, const D3D11_BOX*);
+using PFN_CopyResource = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, ID3D11Resource*);
+using PFN_ResolveSubresource = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, ID3D11Resource*, UINT, DXGI_FORMAT);
+using PFN_CSSetUnorderedAccessViews = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, ID3D11UnorderedAccessView* const*, const UINT*);
 
 PFN_Present oPresent{};
 PFN_ResizeBuffers oResizeBuffers{};
@@ -48,6 +53,11 @@ PFN_OMSetRenderTargets oOMSetRenderTargets{};
 PFN_OMSetRenderTargetsAndUAVs oOMSetRenderTargetsAndUAVs{};
 PFN_RSSetViewports oRSSetViewports{};
 PFN_ClearState oClearState{};
+PFN_CreateTexture2D oCreateTexture2D{};
+PFN_CopySubresourceRegion oCopySubresourceRegion{};
+PFN_CopyResource oCopyResource{};
+PFN_ResolveSubresource oResolveSubresource{};
+PFN_CSSetUnorderedAccessViews oCSSetUnorderedAccessViews{};
 
 // ---------------------------------------------------------------- global state
 std::atomic<bool> gInstalled{false}, gDead{false}, gChainHooked{false};
@@ -247,8 +257,40 @@ void notePixelShader(const void* ps, const void* code, size_t size, const unsign
 // Called for draws that do not test depth while the scene is jittered: the
 // full-screen scene passes. One line per shader, at most 96.
 std::unordered_map<const void*, bool> gProbeSeen;
+// Texture probe (DLSS Quality step 1): which large render targets the scene
+// writes. Each texture of at least 1920x1080 with a render-target, depth or
+// UAV binding gets a creation ordinal; writes are classed by frame phase:
+// before the first main-depth bind (pre), scene (until the anchor) or post.
+struct TexUse { unsigned ordinal{}; UINT w{}, h{}; DXGI_FORMAT fmt{}; UINT bind{}; uint32_t writes[3]{}; uint32_t copyIn[3]{}, copyOut[3]{}; };
+std::mutex gTexMutex;
+std::unordered_map<const void*, TexUse> gTex; // keyed by resource, never dereferenced
+unsigned gTexOrdinal = 0;
+void noteTexture(const void* res, const D3D11_TEXTURE2D_DESC& d) noexcept {
+    if (d.Width < 1920 || d.Height < 1080 || !(d.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_UNORDERED_ACCESS))) return;
+    try {
+        std::lock_guard<std::mutex> lock(gTexMutex);
+        TexUse t{}; t.ordinal = gTexOrdinal++; t.w = d.Width; t.h = d.Height; t.fmt = d.Format; t.bind = d.BindFlags;
+        if (gTex.size() < 4096) gTex[res] = t;
+    } catch (...) {}
+}
+void dumpTextures() noexcept {
+    try {
+        std::lock_guard<std::mutex> lock(gTexMutex);
+        for (const auto& kv : gTex) {
+            const auto& t = kv.second;
+            const uint32_t any = t.writes[0] + t.writes[1] + t.writes[2] + t.copyIn[0] + t.copyIn[1] + t.copyIn[2] + t.copyOut[0] + t.copyOut[1] + t.copyOut[2];
+            if (!any) continue;
+            char line[256];
+            std::snprintf(line, sizeof(line), "tex ordinal=%u main_depth=%d size=%ux%u fmt=%d bind=0x%x write_pre=%u write_scene=%u write_post=%u copy_to_pre=%u copy_to_scene=%u copy_to_post=%u copy_from_pre=%u copy_from_scene=%u copy_from_post=%u\r\n",
+                t.ordinal, gR && kv.first == gR->mainDepth.Get() ? 1 : 0, t.w, t.h, int(t.fmt), t.bind, t.writes[0], t.writes[1], t.writes[2], t.copyIn[0], t.copyIn[1], t.copyIn[2], t.copyOut[0], t.copyOut[1], t.copyOut[2]);
+            logRaw(line);
+        }
+        std::unordered_map<const void*, TexUse>().swap(gTex);
+    } catch (...) {}
+}
 void closeProbe() noexcept {
     gProbeOpen = false;
+    dumpTextures();
     try { std::lock_guard<std::mutex> lock(gPsMutex); std::unordered_map<const void*, PsReads>().swap(gPsReads); } catch (...) {}
     std::unordered_map<const void*, bool>().swap(gProbeSeen);
 }
@@ -378,14 +420,69 @@ void updateMainBound(ID3D11DepthStencilView* dsv) noexcept {
     gR->mainBound = now;
     refreshViewports();
 }
+// ---- texture probe hooks (active only while the scene probe is open, armed)
+bool texProbing() noexcept { return gProbeOpen.load(std::memory_order_relaxed) && gR->controller.mode() == Mode::armed; }
+int framePhase() noexcept { return !gR->sceneStarted ? 0 : gR->postAnchor ? 2 : 1; }
+enum class TexEvent { write, copyIn, copyOut };
+void noteUse(ID3D11View* view, TexEvent e) noexcept {
+    if (!view) return;
+    ComPtr<ID3D11Resource> r; view->GetResource(r.GetAddressOf());
+    if (!r) return;
+    try {
+        std::lock_guard<std::mutex> lock(gTexMutex);
+        auto it = gTex.find(r.Get()); if (it == gTex.end()) return;
+        const int ph = framePhase();
+        (e == TexEvent::write ? it->second.writes : e == TexEvent::copyIn ? it->second.copyIn : it->second.copyOut)[ph]++;
+    } catch (...) {}
+}
+void noteResource(ID3D11Resource* res, TexEvent e) noexcept {
+    if (!res) return;
+    try {
+        std::lock_guard<std::mutex> lock(gTexMutex);
+        auto it = gTex.find(res); if (it == gTex.end()) return;
+        const int ph = framePhase();
+        (e == TexEvent::write ? it->second.writes : e == TexEvent::copyIn ? it->second.copyIn : it->second.copyOut)[ph]++;
+    } catch (...) {}
+}
+void noteTargets(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept {
+    if (!texProbing()) return;
+    for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) noteUse(rtv[i], TexEvent::write);
+    noteUse(dsv, TexEvent::write);
+}
+HRESULT STDMETHODCALLTYPE hkCreateTexture2D(ID3D11Device* d, const D3D11_TEXTURE2D_DESC* desc, const D3D11_SUBRESOURCE_DATA* init, ID3D11Texture2D** out) {
+    const HRESULT hr = oCreateTexture2D(d, desc, init, out);
+    if (SUCCEEDED(hr) && desc && out && *out && !tInside && gProbeOpen.load(std::memory_order_relaxed)) noteTexture(*out, *desc);
+    return hr;
+}
+void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, UINT x, UINT y, UINT z, ID3D11Resource* src, UINT ss, const D3D11_BOX* box) {
+    oCopySubresourceRegion(c, dst, ds, x, y, z, src, ss, box);
+    if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
+}
+void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* dst, ID3D11Resource* src) {
+    oCopyResource(c, dst, src);
+    if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
+}
+void STDMETHODCALLTYPE hkResolveSubresource(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, ID3D11Resource* src, UINT ss, DXGI_FORMAT f) {
+    oResolveSubresource(c, dst, ds, src, ss, f);
+    if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
+}
+void STDMETHODCALLTYPE hkCSSetUnorderedAccessViews(ID3D11DeviceContext* c, UINT start, UINT n, ID3D11UnorderedAccessView* const* uav, const UINT* counts) {
+    oCSSetUnorderedAccessViews(c, start, n, uav, counts);
+    if (onRender(c) && texProbing() && uav) for (UINT i = 0; i < n && i < D3D11_1_UAV_SLOT_COUNT; ++i) noteUse(uav[i], TexEvent::write);
+}
+
 void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
     oOMSetRenderTargets(c, n, rtv, dsv);
-    if (onRender(c)) updateMainBound(dsv);
+    if (onRender(c)) { updateMainBound(dsv); noteTargets(n, rtv, dsv); }
 }
 void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv,
     ID3D11DepthStencilView* dsv, UINT slot, UINT uavs, ID3D11UnorderedAccessView* const* uav, const UINT* counts) {
     oOMSetRenderTargetsAndUAVs(c, n, rtv, dsv, slot, uavs, uav, counts);
-    if (onRender(c) && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) updateMainBound(dsv);
+    if (onRender(c) && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
+        updateMainBound(dsv); noteTargets(n, rtv, dsv);
+        if (texProbing() && uav && uavs != D3D11_KEEP_UNORDERED_ACCESS_VIEWS)
+            for (UINT i = 0; i < uavs && i < D3D11_1_UAV_SLOT_COUNT; ++i) noteUse(uav[i], TexEvent::write);
+    }
 }
 void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
     oClearState(c);
@@ -828,7 +925,9 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
     // ID3D11Device: 15 CreatePixelShader. ID3D11DeviceContext: 9 PSSetShader,
     // 12 DrawIndexed, 13 Draw, 20 DrawIndexedInstanced, 21 DrawInstanced,
     // 33 OMSetRenderTargets, 34 OMSetRenderTargetsAndUnorderedAccessViews,
-    // 44 RSSetViewports, 110 ClearState. IDXGIFactory: 10 CreateSwapChain.
+    // 44 RSSetViewports, 110 ClearState, 46 CopySubresourceRegion, 47 CopyResource,
+    // 57 ResolveSubresource, 68 CSSetUnorderedAccessViews; ID3D11Device 5
+    // CreateTexture2D. IDXGIFactory: 10 CreateSwapChain.
     const H hooks[]{
         {dv[15], reinterpret_cast<void*>(&hkCreatePixelShader), reinterpret_cast<void**>(&oCreatePixelShader)},
         {cv[9], reinterpret_cast<void*>(&hkPSSetShader), reinterpret_cast<void**>(&oPSSetShader)},
@@ -840,6 +939,11 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {cv[34], reinterpret_cast<void*>(&hkOMSetRenderTargetsAndUAVs), reinterpret_cast<void**>(&oOMSetRenderTargetsAndUAVs)},
         {cv[44], reinterpret_cast<void*>(&hkRSSetViewports), reinterpret_cast<void**>(&oRSSetViewports)},
         {cv[110], reinterpret_cast<void*>(&hkClearState), reinterpret_cast<void**>(&oClearState)},
+        {dv[5], reinterpret_cast<void*>(&hkCreateTexture2D), reinterpret_cast<void**>(&oCreateTexture2D)},
+        {cv[46], reinterpret_cast<void*>(&hkCopySubresourceRegion), reinterpret_cast<void**>(&oCopySubresourceRegion)},
+        {cv[47], reinterpret_cast<void*>(&hkCopyResource), reinterpret_cast<void**>(&oCopyResource)},
+        {cv[57], reinterpret_cast<void*>(&hkResolveSubresource), reinterpret_cast<void**>(&oResolveSubresource)},
+        {cv[68], reinterpret_cast<void*>(&hkCSSetUnorderedAccessViews), reinterpret_cast<void**>(&oCSSetUnorderedAccessViews)},
         {fv[10], reinterpret_cast<void*>(&hkCreateSwapChain), reinterpret_cast<void**>(&oCreateSwapChain)},
     };
     unsigned created = 0;

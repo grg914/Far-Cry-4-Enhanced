@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 209 (2026-12-12) — relevé en lecture seule des textures 4K écrites par la scène (préparation DLSS Qualité).
+
 Pass 208 (2026-12-12) — Reflex + Boost (-Reflex) ; sous-rectangle 4K abandonné pour DLSS Qualité (passes en coordonnées normalisées).
 
 Pass 207 (2026-12-12) — code mort du décalage plein écran retiré ; sonde de scène fermée après 1200 images.
