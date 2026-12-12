@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 206 (2026-12-12) — Valley of the Yetis validé ; sonde en lecture seule des passes de scène (sample/ld) avant le rendu en sous-rectangle de DLSS Qualité.
+
 Pass 205 (2026-12-12) — ombres, barre et flou corrigés en jeu ; jitter « scène » par défaut ; DLAA au plus bas coût, suite : DLSS Qualité.
 
 Pass 204 (2026-12-12) — sans jitter : ombres et barre réglées mais flou à l'arrêt ; option -JitterScene pour jitter aussi l'éclairage différé.

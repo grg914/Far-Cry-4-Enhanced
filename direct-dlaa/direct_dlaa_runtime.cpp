@@ -11,7 +11,9 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <mutex>
 #include <new>
+#include <unordered_map>
 
 namespace fc4direct {
 namespace {
@@ -193,6 +195,78 @@ void logLine(const char* reason) noexcept {
     if (n > 0) WriteFile(f, line, DWORD(n < int(sizeof(line)) ? n : int(sizeof(line)) - 1), &written, nullptr);
 }
 
+// One free-form line (scene-pass probe), same file as the ticks.
+void logRaw(const char* text) noexcept {
+    if (!gCfg.logPath[0] || !gR || gLogFailed || gLog == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0; WriteFile(gLog, text, DWORD(std::strlen(text)), &written, nullptr);
+}
+
+// ---------------------------------------------------------------- scene-pass probe (DLSS Quality groundwork)
+// How each pixel shader reads its inputs, from its DXBC token stream: sampled
+// through interpolated coordinates (normalized UVs, would follow a smaller
+// render rectangle only if the UVs are scaled) or loaded by integer pixel
+// position (follows a viewport-scaled render rectangle as is). Read-only.
+struct PsReads { char id[9]{}; uint16_t samples{}, loads{}; bool position{}; bool parsed{}; };
+std::mutex gPsMutex;
+std::unordered_map<const void*, PsReads> gPsReads; // keyed by shader object, never dereferenced
+
+PsReads scanDxbc(const unsigned char* code, size_t size, const unsigned char (&digest)[32]) noexcept {
+    PsReads r{};
+    std::snprintf(r.id, sizeof(r.id), "%02x%02x%02x%02x", digest[0], digest[1], digest[2], digest[3]);
+    if (size < 32 || std::memcmp(code, "DXBC", 4)) return r;
+    uint32_t chunks = 0; std::memcpy(&chunks, code + 28, 4);
+    if (chunks > 64 || 32 + size_t(chunks) * 4 > size) return r;
+    for (uint32_t c = 0; c < chunks; ++c) {
+        uint32_t off = 0; std::memcpy(&off, code + 32 + c * 4, 4);
+        if (size_t(off) + 8 > size) return r;
+        uint32_t len = 0; std::memcpy(&len, code + off + 4, 4);
+        if (std::memcmp(code + off, "SHEX", 4) && std::memcmp(code + off, "SHDR", 4)) continue;
+        if (size_t(off) + 8 + len > size || len < 8) return r;
+        const uint32_t* t = reinterpret_cast<const uint32_t*>(code + off + 8);
+        const size_t n = len / 4;
+        for (size_t i = 2; i < n;) {
+            const uint32_t op = t[i] & 0x7ff;
+            size_t l = (t[i] >> 24) & 0x7f;
+            if (op == 0x35) l = i + 1 < n ? t[i + 1] : 0; // customdata: length in the next token
+            if (!l) return r;
+            if ((op >= 0x45 && op <= 0x4a) || op == 0x6d || (op >= 0x7e && op <= 0x80)) ++r.samples; // sample*, gather4*
+            if (op == 0x2d || op == 0x2e) ++r.loads; // ld, ld_ms
+            if (op == 0x63 && i + 3 < n && t[i + 3] == 1) r.position = true; // dcl_input_ps_siv ... position
+            i += l;
+        }
+        r.parsed = true;
+        return r;
+    }
+    return r;
+}
+void notePixelShader(const void* ps, const void* code, size_t size, const unsigned char (&digest)[32]) noexcept {
+    const PsReads r = scanDxbc(static_cast<const unsigned char*>(code), size, digest);
+    try { std::lock_guard<std::mutex> lock(gPsMutex); if (gPsReads.size() < 16384) gPsReads[ps] = r; } catch (...) {}
+}
+// Called for draws that do not test depth while the scene is jittered: the
+// full-screen scene passes. One line per shader, at most 96.
+void probeScenePass() noexcept {
+    static unsigned logged = 0;
+    static std::unordered_map<const void*, bool> seen;
+    const void* ps = gR->currentPS;
+    if (logged >= 96 || !ps) return;
+    try {
+        if (!seen.emplace(ps, true).second) return;
+        PsReads r{};
+        { std::lock_guard<std::mutex> lock(gPsMutex); auto it = gPsReads.find(ps); if (it != gPsReads.end()) r = it->second; }
+        ComPtr<ID3D11RenderTargetView> rtv; gR->ctx->OMGetRenderTargets(1, rtv.GetAddressOf(), nullptr);
+        UINT rw = 0, rh = 0; DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
+        if (rtv) {
+            ComPtr<ID3D11Resource> res; rtv->GetResource(res.GetAddressOf()); ComPtr<ID3D11Texture2D> tex;
+            if (res && SUCCEEDED(res.As(&tex))) { D3D11_TEXTURE2D_DESC d{}; tex->GetDesc(&d); rw = d.Width; rh = d.Height; fmt = d.Format; }
+        }
+        char line[192];
+        std::snprintf(line, sizeof(line), "scene_pass ps=%s parsed=%d sample=%u load=%u position_input=%d main_depth=%d rtv=%ux%u fmt=%d\r\n",
+            r.id[0] ? r.id : "unknown", r.parsed ? 1 : 0, r.samples, r.loads, r.position ? 1 : 0, gR->mainBound ? 1 : 0, rw, rh, int(fmt));
+        logRaw(line); ++logged;
+    } catch (...) {}
+}
+
 // ---------------------------------------------------------------- shader identity
 bool hexToBytes(const char* hex, unsigned char (&out)[32]) noexcept {
     if (!hex || std::strlen(hex) != 64) return false;
@@ -211,6 +285,7 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
     if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside) return hr;
     unsigned char digest[32]{};
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
+    notePixelShader(*out, code, size, digest);
     for (int r = 0; r < roleCount; ++r) {
         if (std::memcmp(digest, gRoleHash[r], 32)) continue;
         bool known = false;
@@ -515,6 +590,7 @@ bool depthTestedOrWritten() noexcept {
 // (photo 2026-12-12) and did not stop the shadow flicker.
 constexpr bool gUnshiftDepthDisabled = false;
 template <class F> void drawMaybeUnjittered(F&& draw) noexcept {
+    if (gR->vpJittered && gR->controller.mode() == Mode::armed && !depthTestedOrWritten()) probeScenePass();
     if (!gUnshiftDepthDisabled || !gR->vpJittered || depthTestedOrWritten()) { draw(); return; }
     oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vps);
     draw();
