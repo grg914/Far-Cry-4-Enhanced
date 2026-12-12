@@ -4,6 +4,7 @@
 #include "motion_census.hpp"
 #include "motion_producer_probe.hpp"
 #include "motion_hybrid_shader.hpp"
+#include "motion_validity_histogram.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
@@ -211,7 +212,11 @@ struct Render {
     ComPtr<ID3D11Texture2D> nativeMotion;
     ComPtr<ID3D11ShaderResourceView> nativeMotionSrv;
     ComPtr<ID3D11Texture2D> motionValidity;
-    ComPtr<ID3D11UnorderedAccessView> motionValidityUav; // output at display size in Quality
+    ComPtr<ID3D11ShaderResourceView> motionValiditySrv;
+    ComPtr<ID3D11UnorderedAccessView> motionValidityUav;
+    MotionValidityHistogram motionValidityHistogram;
+    bool motionValidityProduced{};
+    uint64_t motionValidityFrame{}; // output at display size in Quality
     ComPtr<ID3D11UnorderedAccessView> motionUav, depthUav;
     UINT sizedW{}, sizedH{};
     UINT prepareFailures{};
@@ -1442,7 +1447,8 @@ HRESULT ensureProgram() noexcept {
 void releaseSized() noexcept {
     gR->motion.Reset(); gR->depth.Reset(); gR->output.Reset(); gR->colorCopy.Reset(); gR->outputSrv.Reset();
     gR->nativeMotion.Reset(); gR->nativeMotionSrv.Reset(); gR->nativeMotionValid=false;
-    gR->motionValidity.Reset(); gR->motionValidityUav.Reset();
+    gR->motionValidity.Reset(); gR->motionValiditySrv.Reset(); gR->motionValidityUav.Reset();
+    gR->motionValidityHistogram.reset(); gR->motionValidityProduced=false; gR->motionValidityFrame=0;
     gR->motionUav.Reset(); gR->depthUav.Reset(); gR->sizedW = gR->sizedH = 0;
 }
 
@@ -1479,10 +1485,16 @@ HRESULT ensureSized() noexcept {
         }
     }
     if (SUCCEEDED(hr) && gCfg.motionValidity) {
-        const HRESULT optionalHr=make(DXGI_FORMAT_R32_UINT,gR->motionValidity,&gR->motionValidityUav);
+        HRESULT optionalHr=E_OUTOFMEMORY;
+        if(uint64_t(gR->width)*gR->height<=8388608ull) {
+            optionalHr=make(DXGI_FORMAT_R32_UINT,gR->motionValidity,&gR->motionValidityUav);
+            if(SUCCEEDED(optionalHr)) optionalHr=gR->device->CreateShaderResourceView(gR->motionValidity.Get(),nullptr,gR->motionValiditySrv.GetAddressOf());
+            if(SUCCEEDED(optionalHr)) optionalHr=gR->motionValidityHistogram.prepare(gR->device.Get(),gR->width,gR->height);
+        }
         if(FAILED(optionalHr)) {
-            gR->motionValidity.Reset(); gR->motionValidityUav.Reset(); gCfg.motionValidity=false;
-            logLine("motion_validity_storage_unavailable_mask_disabled");
+            gR->motionValidity.Reset(); gR->motionValiditySrv.Reset(); gR->motionValidityUav.Reset();
+            gR->motionValidityHistogram.reset(); gCfg.motionValidity=false;
+            logLine("motion_validity_storage_or_histogram_unavailable_mask_disabled");
         }
     }
     if (FAILED(hr)) { releaseSized(); return hr; }
@@ -1494,7 +1506,7 @@ HRESULT ensureSized() noexcept {
 void forgetScene() noexcept {
     forgetTwins();
     gR->nativeMotionValid=false; gR->motionHybridReadyLogged=false; gR->motionHybridRefusalLogged=false;
-    gR->motionProducerGate.reset();
+    gR->motionProducerGate.reset(); gR->motionValidityProduced=false; gR->motionValidityFrame=0;
     gR->motionCensus.reset(); gR->censusAttemptW=gR->censusAttemptH=0;
     for(auto& readback:gR->producerReadbacks) readback.reset();
     for(auto& frame:gR->producerFrame) frame=0;
@@ -1612,6 +1624,7 @@ void captureMotion() noexcept {
 // texture is left untouched.
 void gpuMark(int i) noexcept;
 void onAnchor() noexcept {
+    gR->motionValidityProduced=false;
     gR->anchorSeen = true; ++gR->st.anchors;
     if (gR->controller.mode() != Mode::armed || !gR->decision.jitter || !gR->motionSeen || !gR->depthSrv || !gR->engineCb) return;
     // Never present an unshifted frame to DLAA as jittered: if no main-depth
@@ -1634,20 +1647,22 @@ void onAnchor() noexcept {
     p.width=gR->width; p.height=gR->height;
     p.useNativeMotion=(gCfg.motionHybrid && gR->nativeMotionValid)?1u:0u;
     p.correctObjectJitter=p.useNativeMotion;
+    p.writeValidity=(gCfg.motionValidity && gR->motionValidityUav && (gR->frameNo%120==0))?1u:0u;
     Inside inside;
     c->UpdateSubresource(gR->params.Get(), 0, nullptr, &p, 0, 0);
     {
         ComputeScope scope(c);
         ID3D11ShaderResourceView* srvs[]{gR->depthSrv.Get(),p.useNativeMotion?gR->nativeMotionSrv.Get():nullptr};
         ID3D11Buffer* cbs[]{gR->params.Get(), gR->engineCb.Get()};
-        p.writeValidity=(gCfg.motionValidity && gR->motionValidityUav)?1u:0u;
         ID3D11UnorderedAccessView* uavs[]{gR->motionUav.Get(),gR->depthUav.Get(),p.writeValidity?gR->motionValidityUav.Get():nullptr};
         c->CSSetShader(gR->prepareCs.Get(), nullptr, 0);
         c->CSSetShaderResources(0, 2, srvs);
         c->CSSetConstantBuffers(0, 2, cbs);
         c->CSSetUnorderedAccessViews(0, 3, uavs, nullptr);
         c->Dispatch((gR->width + 7) / 8, (gR->height + 7) / 8, 1);
-    } // outputs unbound before the backend reads them
+    }
+    if(p.writeValidity) { gR->motionValidityProduced=true; gR->motionValidityFrame=gR->frameNo; }
+    // outputs unbound before the backend reads them
     c->CopyResource(gR->colorCopy.Get(), scene.Get()); // never hand the engine texture to NGX
     ID3D11Texture2D* color = gR->colorCopy.Get();
     BackendInputs in{};
@@ -2419,6 +2434,23 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     gR->decision = gR->controller.onPresent(report);
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
+    if(gCfg.motionValidity && !report.deviceLost) {
+        Inside inside;
+        MotionValidityHistogramResult h{};
+        const HRESULT got=gR->motionValidityHistogram.poll(gR->ctx.Get(),h);
+        if(got==S_OK) {
+            char line[320]; const double pct=h.pixels?100.0*double(h.nativeObject)/double(h.pixels):0.0;
+            std::snprintf(line,sizeof(line),"motion_validity_histogram frame=%llu extent=%ux%u pixels=%llu invalid_camera=%llu camera_only=%llu zero_sentinel=%llu native_object=%llu invalid_native=%llu native_pct=%.3f\\r\\n",
+                (unsigned long long)h.frame,h.width,h.height,(unsigned long long)h.pixels,
+                (unsigned long long)h.invalidCamera,(unsigned long long)h.cameraOnly,(unsigned long long)h.nativeZeroFallback,
+                (unsigned long long)h.nativeObject,(unsigned long long)h.invalidNative,pct); logRaw(line);
+        } else if(FAILED(got)) logLine("motion_validity_histogram_read_failed");
+        if(gR->motionValidityProduced && gR->motionValiditySrv) {
+            const HRESULT submitted=gR->motionValidityHistogram.submit(gR->ctx.Get(),gR->motionValiditySrv.Get(),gR->motionValidityFrame);
+            if(FAILED(submitted)) logLine("motion_validity_histogram_submit_failed");
+        }
+    }
+    gR->motionValidityProduced=false;
     if (gCfg.motionProbe && !report.deviceLost) {
         Inside inside;
         pollMotionProducers();

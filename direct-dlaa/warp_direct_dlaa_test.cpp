@@ -6,6 +6,7 @@
 #include "motion_census.hpp"
 #include "motion_producer_probe.hpp"
 #include "motion_hybrid_shader.hpp"
+#include "motion_validity_histogram.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <bcrypt.h>
@@ -138,6 +139,52 @@ static int testMotionHybridShader(ID3D11Device* d,ID3D11DeviceContext* c) {
     if(!close(result[2],.28125f)||!close(result[3],-.53125f))return 30;
     c->ClearState();
     std::puts("motion_hybrid_shader: object, camera, sentinel, invalid and provenance-mask cases passed");
+    return 0;
+}
+
+static int testMotionValidityHistogram(ID3D11Device* d,ID3D11DeviceContext* c) {
+    constexpr UINT mw=19,mh=17; constexpr size_t pixels=size_t(mw)*mh;
+    uint32_t data[pixels]{}; for(size_t i=0;i<pixels;++i)data[i]=uint32_t(i%5);
+    D3D11_TEXTURE2D_DESC td{}; td.Width=mw; td.Height=mh; td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R32_UINT; td.Usage=D3D11_USAGE_IMMUTABLE; td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{data,mw*4,0};
+    ComPtr<ID3D11Texture2D> maskTex,dummyTex;
+    ComPtr<ID3D11ShaderResourceView> maskSrv,dummySrv;
+    ComPtr<ID3D11UnorderedAccessView> dummyUav;
+    if(FAILED(d->CreateTexture2D(&td,&init,maskTex.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(maskTex.Get(),nullptr,maskSrv.GetAddressOf())))return 1;
+    td.Usage=D3D11_USAGE_DEFAULT; td.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,dummyTex.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(dummyTex.Get(),nullptr,dummySrv.GetAddressOf())))return 2;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC ud{}; ud.Format=DXGI_FORMAT_R32_UINT; ud.ViewDimension=D3D11_UAV_DIMENSION_TEXTURE2D;
+    if(FAILED(d->CreateUnorderedAccessView(dummyTex.Get(),&ud,dummyUav.GetAddressOf())))return 3;
+    static constexpr char dummySource[]="RWTexture2D<uint> D:register(u0); [numthreads(1,1,1)] void main(uint3 p:SV_DispatchThreadID){D[p.xy]=0;}";
+    ComPtr<ID3DBlob> blob; ComPtr<ID3D11ComputeShader> dummyCs;
+    if(FAILED(D3DCompile(dummySource,sizeof(dummySource)-1,"fc4_histogram_state_fixture",nullptr,nullptr,
+       "main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,blob.GetAddressOf(),nullptr))||
+       FAILED(d->CreateComputeShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,dummyCs.GetAddressOf())))return 4;
+    c->ClearState(); c->CSSetShader(dummyCs.Get(),nullptr,0);
+    c->CSSetShaderResources(0,1,dummySrv.GetAddressOf());
+    ID3D11UnorderedAccessView* u=dummyUav.Get(); c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+    MotionValidityHistogram histogram;
+    if(histogram.prepare(d,mw,mh)!=S_OK)return 5;
+    if(histogram.submit(c,maskSrv.Get(),73)!=S_OK)return 6;
+    if(histogram.submit(c,maskSrv.Get(),74)!=S_FALSE)return 7;
+    ComPtr<ID3D11ComputeShader> restoredCs; ComPtr<ID3D11ShaderResourceView> restoredSrv;
+    ComPtr<ID3D11UnorderedAccessView> restoredUav;
+    c->CSGetShader(restoredCs.GetAddressOf(),nullptr,nullptr);
+    c->CSGetShaderResources(0,1,restoredSrv.GetAddressOf());
+    c->CSGetUnorderedAccessViews(0,1,restoredUav.GetAddressOf());
+    if(restoredCs.Get()!=dummyCs.Get()||restoredSrv.Get()!=dummySrv.Get()||restoredUav.Get()!=dummyUav.Get())return 8;
+    c->Flush(); MotionValidityHistogramResult result{}; HRESULT hr=S_FALSE;
+    for(unsigned i=0;i<1000&&hr==S_FALSE;++i){hr=histogram.poll(c,result);if(hr==S_FALSE)Sleep(1);}
+    if(hr!=S_OK)return 9;
+    if(result.frame!=73||result.width!=mw||result.height!=mh||result.pixels!=pixels||
+       result.invalidCamera!=65||result.cameraOnly!=65||result.nativeZeroFallback!=65||
+       result.nativeObject!=64||result.invalidNative!=64)return 10;
+    if(histogram.poll(c,result)!=S_FALSE)return 11;
+    histogram.reset(); c->ClearState();
+    std::puts("motion_validity_histogram: async provenance counts and CS state restoration passed");
     return 0;
 }
 
@@ -598,6 +645,7 @@ int main() {
         CHECK(gate.matches(31,tex.Get()) && gate.matches(31,cb.Get()));
         gate.reset(); CHECK(!gate.matches(31,tex.Get()));
         CHECK(testMotionHybridShader(censusDevice.Get(),censusContext.Get())==0);
+        CHECK(testMotionValidityHistogram(censusDevice.Get(),censusContext.Get())==0);
         ID3D11ShaderResourceView* none=nullptr; censusContext->CSSetShaderResources(0,1,&none);
     }
 

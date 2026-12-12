@@ -103,3 +103,7 @@ Hard guards before any implementation: exact full SHA-256 producer match at Crea
 
 
 E17-HDR validation update — CI1000 on source commit 4f8c8a385322e17189a9aae8613d8924276465db completed 5/5 jobs; Windows native CTest 61/61, including native_warp_hdr_pass and native_warp_hdr_api. This validates the existing controlled HDR backend and the E16-MV source tests in WARP/CI only; it does not validate the producer sidecar, runtime bindings, scRGB output or gameplay. E17-HDR remains a documentation-only design; no new CI was triggered.
+
+
+## E17-MV / MV-C1 — asynchronous provenance histogram
+E17-MV / MV-C1 — CI1000 on 4f8c8a3 verified 5/5 jobs; native Windows CTest 61/61 and full-adapter Windows CTest passed. Add a GPU-side histogram for the optional R32_UINT provenance mask: a 16x16 reduction writes four counters per group (invalid camera/depth, camera-only, native-zero fallback, native object); category 4 is derived from total pixels. Read back only the small structured histogram through a staging buffer with DO_NOT_WAIT, no pixel data or coordinates. Sample every 120 frames and write the full-resolution mask only on sampled frames. Cap mask allocation at 8,388,608 pixels (4K UHD); mask/histogram allocation failure disables only the diagnostic, never DLSS. Fix the E16 ordering bug by setting writeValidity before uploading MotionHybridParams. WARP tests cover 19x17 category counts, async poll, one-pending policy and CS shader/SRV/UAV restoration. CI pending; no game coverage, jitter convention or performance claim.

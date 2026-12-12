@@ -81,3 +81,8 @@ Optional `-MotionValidity` (requires `-MotionHybrid`) writes an R32_UINT provena
 ## E16-MV-B3 — failure containment and producer-tag caching
 
 The sampled-producer boolean is named `sampleNow` to avoid colliding with the `ProducerSample` record. The producer tag is now cached when the pixel shader binding changes, so the opt-in hybrid does not lock the shader registry for every draw. Allocation of the optional native-motion copy now disables the hybrid and preserves camera-only DLSS on failure; allocation of the optional R32_UINT provenance mask disables only the mask. These are fail-closed fallbacks. CI999 identified the compile collision; CI1000 validates the correction.
+
+
+## E17-MV — asynchronous validity histogram
+
+When `-MotionValidity` is enabled with `-MotionHybrid`, the proxy now writes the R32_UINT provenance mask only every 120 frames, then runs a 16x16 GPU reduction. It reads back only a compact structured histogram using a staging buffer and `D3D11_MAP_FLAG_DO_NOT_WAIT`; no full mask, pixel coordinates or raw per-pixel values are exported. The four explicit counters are invalid camera/depth, camera-only, native-zero/camera fallback and native object; invalid-native is derived from total pixels. The optional mask is capped at 8,388,608 pixels (4K UHD). Mask/histogram allocation failure disables only the diagnostic and preserves DLSS. WARP verifies odd 19x17 extents, exact 65/65/65/64/64 category counts, asynchronous polling and restoration of CS shader/SRV/UAV state. The mask remains off by default; no game coverage or performance measurement is claimed.
