@@ -126,6 +126,17 @@ const Expect kExpect[] = {
     {kRvaFree, {0x48, 0x83, 0xec, 0x28, 0x8b, 0x15, 0xea, 0x06, 0x2d, 0x03, 0x65, 0x48, 0x8b, 0x04, 0x25, 0x58}, 16},
     // mov r9d, [rip+...] reading the row count inside the row commit (0x13de100).
     {0x13de111, {0x44, 0x8b, 0x0d, 0xc0, 0x76, 0xa6, 0x01}, 7},
+    // Enhanced tile: handlers, registration, the user options page (mode 3).
+    {0xf9a770, {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0x48, 0x8d, 0x0d}, 12},
+    {0xfc6490, {0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x48, 0x83, 0xec, 0x30, 0x44}, 12},
+    {0xf87db0, {0x83, 0xea, 0x64, 0x74, 0x15, 0xff, 0xca, 0x75, 0x21, 0x49, 0x8b, 0x81}, 12},
+    {0x761ef0, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x48, 0x89}, 12},
+    {0x759fd0, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x48, 0x89}, 12},
+    {0xfc58a0, {0x40, 0x55, 0x56, 0x48, 0x8b, 0xec, 0x48, 0x83, 0xec, 0x68, 0x48, 0x8b}, 12},
+    {0x1541120, {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x80, 0xb9, 0x69, 0x01, 0x00, 0x00}, 12},
+    {0x154d2a0, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x55, 0x48, 0x8b, 0xec, 0x48, 0x83, 0xec}, 12},
+    // mov rax, [rip+registry] in the menu definition copy (0x1360e0d).
+    {0x1360e0d, {0x48, 0x8b, 0x05, 0x9c, 0x3e, 0xae, 0x01}, 7},
     // Graphics page builder sets the page mode 4 (mov dword [rcx+0x80], 4).
     {0x155356a, {0xc7, 0x81, 0x80, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00}, 10},
 };
@@ -136,6 +147,7 @@ AssignFn gAssign{}; CopyFn gCopy{}; InsertFn gInsert{}; FreeFn gFree{}; AddRowFn
 BuildFn oBuild{}; ApplyFn oApply{};
 void* gTable[kVtableSlots]{};  // the pages' new vtable (never freed)
 Settings gShown{};            // values shown in the rows and saved
+int gLaunchMode = 0;          // DLSS mode this launch runs with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
 
@@ -195,19 +207,199 @@ uint64_t __fastcall hkBuild(void* self, uint64_t flag) {
     return r;
 }
 
-// Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
-uint64_t __fastcall hkApply(void* self, uint32_t index, uint32_t value, void* settings) {
-    int row = -1;
-    if (!ourRow(index, &row)) return oApply(self, index, value, settings);
+// A DLSS mode takes effect at the next launch: offer to restart the game.
+// "Oui" starts a hidden PowerShell that waits for this process to end and
+// starts FarCry4.exe again (Ubisoft Connect then relaunches it, as at the
+// first start), then ends the game. The settings file is already written.
+std::atomic<bool> gAsking{false};
+DWORD WINAPI restartThread(void*) {
+    const int answer = MessageBoxW(nullptr,
+        L"Le nouveau mode DLSS sera appliqu\u00e9 au prochain lancement du jeu.\n\nRelancer Far Cry 4 maintenant ?",
+        L"Far Cry Enhanced", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND);
+    if (answer != IDYES) { logLine("menu_restart declined"); gAsking = false; return 0; }
+    wchar_t exe[MAX_PATH]{};
+    const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (!n || n >= MAX_PATH || std::wcschr(exe, L'\'')) { logLine("menu_restart failed path"); gAsking = false; return 0; }
+    wchar_t dir[MAX_PATH]{};
+    wcscpy_s(dir, exe);
+    if (wchar_t* slash = std::wcsrchr(dir, L'\\')) *slash = 0;
+    wchar_t command[1024]{};
+    swprintf_s(command, L"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command \"Wait-Process -Id %lu -ErrorAction SilentlyContinue; "
+        L"Start-Sleep -Seconds 2; Start-Process -FilePath '%s' -WorkingDirectory '%s'\"", GetCurrentProcessId(), exe, dir);
+    STARTUPINFOW si{}; si.cb = sizeof(si); si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW | DETACHED_PROCESS, nullptr, dir, &si, &pi)) {
+        logLine("menu_restart failed err=%lu", GetLastError()); gAsking = false; return 0;
+    }
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    logLine("menu_restart now");
+    TerminateProcess(GetCurrentProcess(), 0);
+    return 0;
+}
+void offerRestart() noexcept {
+    if (gAsking.exchange(true)) return;
+    HANDLE t = CreateThread(nullptr, 0, &restartThread, nullptr, 0, nullptr);
+    if (t) CloseHandle(t); else gAsking = false;
+}
+
+void applyOurs(int row, uint32_t value) noexcept {
     const Settings next = withValue(gShown, row, int(value));
-    if (std::memcmp(&next, &gShown, sizeof(next)) == 0) return 0;
+    if (std::memcmp(&next, &gShown, sizeof(next)) == 0) return;
     if (next.reflex != gShown.reflex) fc4direct::setReflexLevel(next.reflex);
     if (next.counter != gShown.counter) fc4direct::setCounterMode(next.counter);
     if (next.preset != gShown.preset) { applyPresetEnvironment(next.preset); fc4direct::requestFeatureRecreate(); }
     gShown = next;
     const bool saved = save(next);
     logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d saved=%d", next.mode, next.preset, next.reflex, next.counter, saved ? 1 : 0);
+    if (row == 0 && saved && next.mode != gLaunchMode) offerRestart();
+}
+
+// Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
+uint64_t __fastcall hkApply(void* self, uint32_t index, uint32_t value, void* settings) {
+    int row = -1;
+    if (!ourRow(index, &row)) return oApply(self, index, value, settings);
+    applyOurs(row, value);
     return 0;
+}
+
+// ------------------------------------------------------------- Enhanced tile
+// A tile next to "Credits" (main menu PROFIL page, pause menus) opening a page
+// with only the Enhanced rows. Pieces, all data only:
+//  * the tile: one item appended in place (capacity allows it) to the menu
+//    definitions the game keeps in memory (registry at 0x2e44cb0). Its type 0
+//    ("GameplayOption") fires L"OnRequestGameplayOptions", which the game
+//    never handles on PC.
+//  * on the UI thread (page slot 0x28, its update), that event is registered
+//    on the page's dispatcher with 0x761ef0 (removed with 0x759fd0 in slot
+//    0x20, the page's own unregister) and calls hkTile.
+//  * hkTile flags the request and runs the game's "user options" handler
+//    0xf9a770 (clears the rows, calls slot 0xB0, publishes them); slot 0xB0
+//    then builds our rows in page mode 3, whose entries are applied by slot
+//    0xF8. Without the flag, slots 0xB0 and 0xF8 run the game's code.
+struct Delegate { void* object; void* method; };
+using RegisterFn = void (__fastcall*)(void*, const wchar_t*, Delegate*);
+using PageFn = void (__fastcall*)(void*);
+using HandlerFn = void (__fastcall*)(void*, void*, void*, void*);
+using Apply3Fn = void (__fastcall*)(void*, uint32_t, uint32_t, void*);
+constexpr uint32_t kSlotUnregister = 0x20 / 8, kSlotUpdate = 0x28 / 8, kSlotUser = 0xB0 / 8, kSlotApply3 = 0xF8 / 8;
+constexpr uint32_t kRvaUnregisterPage = 0x154d2a0, kRvaUpdate = 0x1541120, kRvaUser = 0xfc6490, kRvaApply3 = 0xf87db0,
+    kRvaUserHandler = 0xf9a770, kRvaSaveAction = 0xfc58a0, kRvaRegister = 0x761ef0, kRvaUnregister = 0x759fd0, kRvaRegistry = 0x2e44cb0;
+constexpr uint32_t kTileType = 0, kTileLabel = 0x541b2;  // label: the game's "advanced settings" text
+const wchar_t kTileEvent[] = L"OnRequestGameplayOptions";
+RegisterFn gRegister{}, gUnregister{};
+PageFn oUnregisterPage{}, oUpdate{}, gSaveAction{};
+BuildFn oUser{};
+HandlerFn gUserHandler{};
+Apply3Fn oApply3{};
+std::atomic<bool> gTileRequest{false};
+struct Registered { void* page; void* dispatcher; };
+Registered gRegistered[16]{};  // UI thread only
+
+void __fastcall hkTile(void* page, void* a, void* b, void* c) {
+    if (*static_cast<void**>(page) != &gTable[0]) return;
+    logLine("menu_tile_opened");
+    gTileRequest = true;
+    gUserHandler(page, a, b, c);
+    gTileRequest = false;
+}
+uint64_t __fastcall hkUser(void* self, uint64_t flag) {
+    if (!gTileRequest.exchange(false)) return oUser(self, flag);
+    gSaveAction(self);
+    *reinterpret_cast<uint32_t*>(static_cast<char*>(self) + 0x80) = 3;
+    if (!gBroken.load()) {
+        if (guardedAddRows()) logLine("menu_tile_rows");
+        else { gBroken = true; logLine("menu_rows_failed exception"); }
+    }
+    return 0;
+}
+void __fastcall hkApply3(void* self, uint32_t index, uint32_t value, void* settings) {
+    int row = -1;
+    if (ourRow(index, &row)) applyOurs(row, value);
+    else oApply3(self, index, value, settings);
+}
+void __fastcall hkUpdate(void* self) {
+    oUpdate(self);
+    void* dispatcher = *reinterpret_cast<void**>(static_cast<char*>(self) + 8);
+    if (!dispatcher || gBroken.load()) return;
+    Registered* free = nullptr;
+    for (auto& r : gRegistered) {
+        if (r.page == self && r.dispatcher == dispatcher) return;
+        if (!free && (!r.page || r.page == self)) free = &r;
+    }
+    if (!free) return;
+    Delegate d{self, reinterpret_cast<void*>(&hkTile)};
+    gRegister(dispatcher, kTileEvent, &d);
+    *free = {self, dispatcher};
+    logLine("menu_tile_registered page=%p", self);
+}
+void __fastcall hkUnregisterPage(void* self) {
+    for (auto& r : gRegistered) {
+        if (r.page != self) continue;
+        void* dispatcher = *reinterpret_cast<void**>(static_cast<char*>(self) + 8);
+        if (dispatcher == r.dispatcher) { Delegate d{self, reinterpret_cast<void*>(&hkTile)}; gUnregister(dispatcher, kTileEvent, &d); }
+        r = {};
+    }
+    oUnregisterPage(self);
+}
+
+// Menu definitions: registry -> pages (0x28 bytes: +8 id, +0x18 sections,
+// +0x20 count) -> sections (0x38: +0x28 items, +0x30 count, +0x34 encoded
+// capacity) -> items (0x20: vtable, +8 type, +0xc order, +0x10 text id,
+// +0x18 icon name string).
+struct Item { void* vtable; uint32_t type, order, text, pad; void* icon; };
+static_assert(sizeof(Item) == 0x20, "menu item");
+bool insertTile(uint32_t pageId, const char* name) noexcept {
+    const auto* registry = *reinterpret_cast<unsigned char* const*>(gBase + kRvaRegistry);
+    if (!registry) return false;
+    const auto* pages = *reinterpret_cast<unsigned char* const*>(registry + 0x28);
+    const uint32_t pageCount = *reinterpret_cast<const uint32_t*>(registry + 0x30);
+    if (!pages || !pageCount || pageCount > 256) return false;
+    for (uint32_t p = 0; p < pageCount; ++p) {
+        const unsigned char* page = pages + size_t(p) * 0x28;
+        if (*reinterpret_cast<const uint32_t*>(page + 8) != pageId) continue;
+        unsigned char* sections = *reinterpret_cast<unsigned char* const*>(page + 0x18);
+        const uint32_t sectionCount = *reinterpret_cast<const uint32_t*>(page + 0x20);
+        if (!sections || sectionCount > 16) return false;
+        void* icon = nullptr;  // the "Video" tile's icon, from the same page
+        for (uint32_t i = 0; i < sectionCount && !icon; ++i) {
+            const auto* items = *reinterpret_cast<Item* const*>(sections + size_t(i) * 0x38 + 0x28);
+            const uint32_t n = *reinterpret_cast<const uint32_t*>(sections + size_t(i) * 0x38 + 0x30);
+            for (uint32_t k = 0; items && k < n && k < 32; ++k) if (items[k].type == 3 && items[k].icon) { icon = items[k].icon; break; }
+        }
+        for (uint32_t i = 0; i < sectionCount; ++i) {
+            unsigned char* section = sections + size_t(i) * 0x38;
+            auto* items = *reinterpret_cast<Item**>(section + 0x28);
+            auto* count = reinterpret_cast<volatile LONG*>(section + 0x30);
+            const uint32_t n = uint32_t(*count), enc = *reinterpret_cast<const uint32_t*>(section + 0x34);
+            const uint32_t capacity = (enc >> 6) << ((enc >> 1) & 31);
+            bool target = false, present = false;
+            uint32_t order = 0;
+            for (uint32_t k = 0; items && k < n && k < 32; ++k) {
+                target |= items[k].type == 5 || items[k].type == 0x13;  // Credits, Quit to desktop
+                present |= items[k].type == kTileType;
+                if (items[k].order > order) order = items[k].order;
+            }
+            if (!target) continue;
+            if (present) return true;
+            if (n >= capacity || n >= 32) { logLine("menu_tile_skipped page=%s full=%u/%u", name, n, capacity); return true; }
+            Item tile{items[n - 1].vtable, kTileType, order + 1, kTileLabel, 0, icon ? icon : items[n - 1].icon};
+            if (tile.icon) InterlockedIncrement(static_cast<volatile LONG*>(tile.icon));
+            items[n] = tile;
+            MemoryBarrier();
+            InterlockedIncrement(count);
+            logLine("menu_tile_added page=%s items=%u", name, n + 1);
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+bool guardedInsertTile(uint32_t pageId, const char* name) noexcept {
+#ifdef _MSC_VER
+    __try { return insertTile(pageId, name); } __except (EXCEPTION_EXECUTE_HANDLER) { logLine("menu_tile_failed page=%s", name); return true; }
+#else
+    return insertTile(pageId, name);
+#endif
 }
 
 // Gives every options page object found the new vtable. Data only: an
@@ -258,7 +450,11 @@ DWORD WINAPI scanThread(void*) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
     Sleep(5000);
     unsigned logged = 0;
+    bool tiles[3]{};
+    static const uint32_t kTilePages[3] = {0x0, 0xb, 0x1d};  // main menu PROFIL, pause, Valley of the Yetis pause
+    static const char* const kTileNames[3] = {"profile", "pause", "pause_dlc"};
     for (unsigned round = 0;; ++round) {
+        for (int i = 0; i < 3; ++i) if (!tiles[i]) tiles[i] = guardedInsertTile(kTilePages[i], kTileNames[i]);
         const bool full = round % 60 == 0;
         LARGE_INTEGER a{}, b{}, f{}; QueryPerformanceCounter(&a);
         const unsigned hits = scanOnce(!full);
@@ -334,6 +530,7 @@ HRESULT install(const Settings& active) noexcept {
     static std::atomic<bool> once{false};
     if (once.exchange(true)) return S_FALSE;
     gShown = active;
+    gLaunchMode = active.mode;
     HMODULE fc64 = GetModuleHandleW(L"FC64.dll");
     if (!fc64) { logLine("menu_skipped no_fc64"); return S_FALSE; }
     gBase = reinterpret_cast<unsigned char*>(fc64);
@@ -346,7 +543,9 @@ HRESULT install(const Settings& active) noexcept {
         if (std::memcmp(gBase + e.rva, e.bytes, e.size) != 0) { logLine("menu_skipped bytes_differ rva=0x%x", e.rva); return S_FALSE; }
     const auto* table = reinterpret_cast<void* const*>(gBase + kRvaVtable);
     const auto* table2 = reinterpret_cast<void* const*>(gBase + kRvaVtable2);
-    if (table[kSlotBuild] != gBase + kRvaBuild || table[kSlotApply] != gBase + kRvaApply || table2[0] != gBase + 0x154ae20) {
+    if (table[kSlotBuild] != gBase + kRvaBuild || table[kSlotApply] != gBase + kRvaApply || table2[0] != gBase + 0x154ae20 ||
+        table[kSlotUnregister] != gBase + kRvaUnregisterPage || table[kSlotUpdate] != gBase + kRvaUpdate ||
+        table[kSlotUser] != gBase + kRvaUser || table[kSlotApply3] != gBase + kRvaApply3) {
         logLine("menu_skipped vtable_differs"); return S_FALSE;
     }
     gAssign = reinterpret_cast<AssignFn>(gBase + kRvaAssign);
@@ -359,6 +558,18 @@ HRESULT install(const Settings& active) noexcept {
     for (uint32_t i = 0; i < kVtableSlots; ++i) gTable[i] = table[i];
     gTable[kSlotBuild] = reinterpret_cast<void*>(&hkBuild);
     gTable[kSlotApply] = reinterpret_cast<void*>(&hkApply);
+    gRegister = reinterpret_cast<RegisterFn>(gBase + kRvaRegister);
+    gUnregister = reinterpret_cast<RegisterFn>(gBase + kRvaUnregister);
+    oUnregisterPage = reinterpret_cast<PageFn>(gBase + kRvaUnregisterPage);
+    oUpdate = reinterpret_cast<PageFn>(gBase + kRvaUpdate);
+    gSaveAction = reinterpret_cast<PageFn>(gBase + kRvaSaveAction);
+    oUser = reinterpret_cast<BuildFn>(gBase + kRvaUser);
+    gUserHandler = reinterpret_cast<HandlerFn>(gBase + kRvaUserHandler);
+    oApply3 = reinterpret_cast<Apply3Fn>(gBase + kRvaApply3);
+    gTable[kSlotUnregister] = reinterpret_cast<void*>(&hkUnregisterPage);
+    gTable[kSlotUpdate] = reinterpret_cast<void*>(&hkUpdate);
+    gTable[kSlotUser] = reinterpret_cast<void*>(&hkUser);
+    gTable[kSlotApply3] = reinterpret_cast<void*>(&hkApply3);
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
