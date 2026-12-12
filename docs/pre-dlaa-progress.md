@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 204 (2026-12-12) — sans jitter : ombres et barre réglées mais flou à l'arrêt ; option -JitterScene pour jitter aussi l'éclairage différé.
+
 Pass 203 (2026-12-12, main + branche claude/project-thread-xz761j) — classement par profondeur désactivé (barre du bas) ; essai A/B -SansJitter pour isoler le clignotement des ombres.
 
 Pass 202 (2026-12-12, branche claude/project-thread-xz761j) — jitter réservé aux draws testés en profondeur (ombres) ; sans-ngx 87 i/s, la cause du clignotement est le jitter.
