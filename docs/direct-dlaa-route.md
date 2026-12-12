@@ -1,3 +1,16 @@
+# Current private-build qualification — 2026-12-12
+
+The current direct-DLAA private build is not qualified until these four checks all pass and appear in `private-build-receipt.json`:
+
+1. `audit/test_private_ngx_trial.py` — Python source/ABI/ownership regression suite.
+2. `audit/test_direct_dlaa_sidecar.ps1` — PowerShell sidecar ownership and rollback fixture.
+3. `direct_dlaa_core_test` — portable DLAA core state-machine fixture.
+4. `warp_direct_dlaa_test` — real D3D11 WARP runtime fixture.
+
+`private-ngx/build_private_proxy.ps1 -DirectDlaa -ConfirmPrivateLicense` runs all four before issuing a receipt. The script compiles only against the owner's existing authorized pinned SDK; no SDK download, game installation or launch. Receipt scope remains private compilation only (`game_verified=false`, `deployable=false`). Do not launch the game until the receipt has all four checks and the exact build/SDK hashes.
+
+---
+
 # Route DLAA directe (Pass 192)
 
 Branche : `claude/project-thread-xz761j`, créée depuis `prototype-live` à `27af405`. `main` et `prototype-live` ne sont pas modifiées.

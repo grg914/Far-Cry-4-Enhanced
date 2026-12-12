@@ -2025,6 +2025,10 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(build.index('function Invoke-Checked'),build.index('Invoke-Checked $cmakeExe @(\'--version\')'))
         self.assertIn('Invoke-Checked $cmakeExe @(\'--version\')',build)
         self.assertLess(build.index("'test_private_ngx_trial.py'"),build.index('$receipt = [ordered]'))
+        self.assertIn("$sidecarTest = Join-Path $repo 'audit\\test_direct_dlaa_sidecar.ps1'",build)
+        self.assertIn('& $sidecarTest',build)
+        self.assertLess(build.index('& $sidecarTest'),build.index('$receipt = [ordered]'))
+        self.assertIn("checks=@('test_private_ngx_trial.py','test_direct_dlaa_sidecar.ps1','direct_dlaa_core_test','warp_direct_dlaa_test')",build)
         fixture=build.split("if ($EnablePermissiveDiagnostic) {",2)[-1]
         self.assertIn("'--target','FC4PrivatePrototypeChecks'",fixture)
         self.assertLess(build.index("'--target','FC4PrivatePrototypeChecks'"),build.index("$receipt = [ordered]"))

@@ -103,8 +103,13 @@ function Pinned-PublicSource {
 $repo = Ordinary-Directory (Join-Path $PSScriptRoot '..')
 $commit = Read-Git $repo @('rev-parse','HEAD')
 if (Read-Git $repo @('status','--porcelain','--untracked-files=no')) { throw 'Tracked repository modifications: use a clean checkout.' }
-# Fail before SDK compilation or receipt generation on a private-trial regression.
+# Four private gates, all before a receipt can be written:
+# 1) Python source/ABI/ownership regressions, 2) PowerShell sidecar ownership/rollback,
+# 3) portable direct-DLAA core state machine, 4) actual D3D11 WARP runtime fixture.
 Invoke-Checked python @('-m','unittest','discover','-s',(Join-Path $repo 'audit'),'-p','test_private_ngx_trial.py') | Out-Host
+$sidecarTest = Join-Path $repo 'audit\test_direct_dlaa_sidecar.ps1'
+& $sidecarTest
+if (-not $?) { throw 'Direct DLAA sidecar PowerShell fixture failed.' }
 # Single work folder %LOCALAPPDATA%\FarCry4Enhanced (see fc4_paths.ps1).
 . (Join-Path $PSScriptRoot 'fc4_paths.ps1')
 $NgxSdkRoot = Resolve-FC4NgxSdkRoot $NgxSdkRoot
@@ -144,7 +149,7 @@ if ($DirectDlaa) {
     $directReceipt = [ordered]@{ schema=1; scope='private compilation only'; route='direct-dlaa'; source_commit=$commit;
         minhook_commit=$minPin; streamline_headers_commit=$slPin; configuration='Release x64';
         files=@([ordered]@{ name='d3d11.dll'; bytes=$direct.Length; sha256=(Get-FileHash -LiteralPath $direct.FullName -Algorithm SHA256).Hash.ToLowerInvariant() });
-        compiled=$true; game_verified=$false; deployable=$false; checks=@('direct_dlaa_core_test','warp_direct_dlaa_test') }
+        compiled=$true; game_verified=$false; deployable=$false; checks=@('test_private_ngx_trial.py','test_direct_dlaa_sidecar.ps1','direct_dlaa_core_test','warp_direct_dlaa_test') }
     $directReceipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
     Remove-OldBuilds $builds $build
     Write-Host "PRIVATE DIRECT DLAA BUILD SUCCEEDED: $($direct.FullName)"

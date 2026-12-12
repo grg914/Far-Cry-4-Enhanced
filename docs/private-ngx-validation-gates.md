@@ -5,7 +5,12 @@
 - CI1028 run 48993907425: 5/5; Windows native CTest 61/61, including native_warp_direct_dlaa; Python gate, full-adapter Windows/Linux and AVM1 compile passed.
 - Pass241: depth_standin_policy.hpp is the shared runtime/WARP policy. The test exercises real D3D11 depth-stencil state objects, reachable stencil writes, write masks, source identity, dirty-state handling and conservative indirect draws. This validates policy code, not live FC4 depth coverage.
 - Pass242: direct_dlaa_sidecar.ps1 writes an exact-byte SHA-256 ownership marker, refuses pre-existing sidecars, and removes only matching owned content. Tampered/unowned files remain; DLL ownership marker is retained until sidecar cleanup succeeds. Dedicated PowerShell and Python integration audits passed.
-- Private SDK build and game trial are still outstanding. Require build_private_proxy.ps1 -DirectDlaa -ConfirmPrivateLicense and all four private fixtures before any launch.
+- Private SDK build and game trial are still outstanding. Require build_private_proxy.ps1 -DirectDlaa -ConfirmPrivateLicense and all four private fixtures before any launch:
+  1. `audit/test_private_ngx_trial.py` — Python source, ABI, ownership and failure regressions;
+  2. `audit/test_direct_dlaa_sidecar.ps1` — PowerShell exact-byte ownership and rollback;
+  3. `direct_dlaa_core_test` — portable DLAA core state machine;
+  4. `warp_direct_dlaa_test` — actual D3D11 WARP runtime fixture.
+  The private build script must execute the first two before SDK compilation and the CMake aggregate must execute the last two. The receipt must enumerate all four. Any failure blocks receipt generation and game launch.
 
 
 Owner requirement, 2026-12-05: prevent repeatable software regressions before game trials. Do not use the owner's play session as a compiler or basic code-review substitute.
