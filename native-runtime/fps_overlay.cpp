@@ -25,10 +25,10 @@ const unsigned char* glyph(char c) noexcept {
         {14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},
         {14,17,17,15,1,1,14},{31,16,16,30,16,16,16},{30,17,17,30,16,16,16},
         {15,16,16,14,1,1,30},{17,27,21,21,17,17,17},{0,0,0,0,0,12,12},
-        {0,0,0,31,0,0,0},{0,0,0,0,0,0,0}};
+        {0,0,0,31,0,0,0},{0,0,0,0,0,0,0},{16,16,16,16,16,16,31}};
     if(c>='0'&&c<='9')return rows[c-'0'];
     switch(c){case 'F':return rows[10];case 'P':return rows[11];case 'S':return rows[12];
-        case 'M':return rows[13];case '.':return rows[14];case '-':return rows[15];default:return rows[16];}
+        case 'M':return rows[13];case '.':return rows[14];case '-':return rows[15];case 'L':return rows[17];default:return rows[16];}
 }
 struct Restore {
     ID3D11DeviceContext1* ctx;ComPtr<ID3DDeviceContextState> old;
@@ -91,7 +91,9 @@ HRESULT FpsOverlay::draw(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* 
         if(!frameTime_){
             if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS",(std::min)(meter_.fps(),9999.));
             else std::snprintf(label,sizeof(label),"---- FPS");
-        }else if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS %5.1f MS",
+        }else if(meter_.fps()>0&&latencyTenths_>0)std::snprintf(label,sizeof(label),"%4.0f FPS L%4.1f MS",
+            (std::min)(meter_.fps(),9999.),(std::min)(latencyTenths_/10.,99.9));
+        else if(meter_.fps()>0)std::snprintf(label,sizeof(label),"%4.0f FPS %5.1f MS",
             (std::min)(meter_.fps(),9999.),(std::min)(meter_.ms(),999.9));
         else std::snprintf(label,sizeof(label),"---- FPS  ---- MS");
         if(tag_>=0&&tag_<=9){const size_t n=std::strlen(label);if(n+2<sizeof(label)){label[n]=' ';label[n+1]=char('0'+tag_);label[n+2]=0;}}
