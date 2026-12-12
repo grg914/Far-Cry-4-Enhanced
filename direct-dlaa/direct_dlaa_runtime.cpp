@@ -44,6 +44,8 @@ using PFN_CopyResource = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Re
 using PFN_ResolveSubresource = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, ID3D11Resource*, UINT, DXGI_FORMAT);
 using PFN_Dispatch = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, UINT);
 using PFN_CSSetUnorderedAccessViews = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, ID3D11UnorderedAccessView* const*, const UINT*);
+using PFN_PSSetShaderResources = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, ID3D11ShaderResourceView* const*);
+using PFN_CreateShaderResourceView = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, ID3D11Resource*, const D3D11_SHADER_RESOURCE_VIEW_DESC*, ID3D11ShaderResourceView**);
 
 PFN_Present oPresent{};
 PFN_ResizeBuffers oResizeBuffers{};
@@ -66,6 +68,8 @@ PFN_CopyResource oCopyResource{};
 PFN_ResolveSubresource oResolveSubresource{};
 PFN_CSSetUnorderedAccessViews oCSSetUnorderedAccessViews{};
 PFN_Dispatch oDispatch{};
+PFN_PSSetShaderResources oPSSetShaderResources{};
+PFN_CreateShaderResourceView oCreateShaderResourceView{};
 
 // ---------------------------------------------------------------- global state
 std::atomic<bool> gInstalled{false}, gDead{false}, gChainHooked{false};
@@ -74,6 +78,9 @@ std::atomic<UINT> gDisplayW{0}, gDisplayH{0};
 std::atomic<unsigned> gShrunkTextures{0};
 // {9b1c6f43-5d2e-4c8a-9f1e-2a7d3c4b5e61}: set on every texture created at render scale.
 constexpr GUID kRenderScaled{0x9b1c6f43, 0x5d2e, 0x4c8a, {0x9f, 0x1e, 0x2a, 0x7d, 0x3c, 0x4b, 0x5e, 0x61}};
+// {4e7d2a19-8c3b-4f61-b2d5-7a90c1e3f482}: set on a full-size texture (display or
+// half size, kept at its size, e.g. a compute output) and on its shader views.
+constexpr GUID kFullSizeRead{0x4e7d2a19, 0x8c3b, 0x4f61, {0xb2, 0xd5, 0x7a, 0x90, 0xc1, 0xe3, 0xf4, 0x82}};
 UINT scaledSize(UINT v) noexcept { return UINT(double(v) * 2.0 / 3.0 + 0.5); }
 // The real size of a texture, even when the game is shown its own size.
 void realDesc(ID3D11Texture2D* t, D3D11_TEXTURE2D_DESC* d) noexcept { if (oTexGetDesc) oTexGetDesc(t, d); else t->GetDesc(d); }
@@ -159,11 +166,18 @@ struct Render {
     struct ViewTwin { ComPtr<ID3D11View> game; ComPtr<ID3D11Resource> res; ComPtr<ID3D11View> twin; };
     std::unordered_map<ID3D11View*, ViewTwin> viewTwins;
     bool fullPhase{}; uint64_t frameNo{}; unsigned twinLines{};
+    // DLSS Quality, before the anchor: render-scale copies ("small twins") of
+    // full-size textures, read by passes drawing into render-scale targets.
+    struct SmallTwin { ComPtr<ID3D11Resource> game; ComPtr<ID3D11Texture2D> tex; uint64_t frame{~0ull}; bool dirty{true}, failed{}; };
+    std::unordered_map<ID3D11Resource*, SmallTwin> smallTwins;
+    std::unordered_map<ID3D11View*, ViewTwin> smallViews;
+    UINT fullSizeSlots{}; // pixel-shader slots holding a view of a full-size texture
+    unsigned smallLines{};
     // GPU time of one armed frame in 240: scene (Present to the DLSS call),
     // DLSS, and the rest (to the next Present). Read back without stalling.
     ComPtr<ID3D11Query> gpuDisjoint, gpuTs[4]; bool gpuSampling{}, gpuPending{}, gpuAnchor{};
     // Twin fills of the current frame (scene compute passes / after the anchor), and of the timed frame.
-    unsigned fillsCompute{}, fillsPost{}, gpuFillsCompute{}, gpuFillsPost{};
+    unsigned fillsCompute{}, fillsPost{}, fillsSmall{}, gpuFillsCompute{}, gpuFillsPost{}, gpuFillsSmall{};
     ComPtr<ID3D11Buffer> params, engineCb; UINT engineCbBytes{};
     ComPtr<ID3D11Texture2D> motion, depth, output, colorCopy; // output at display size in Quality
     ComPtr<ID3D11UnorderedAccessView> motionUav, depthUav;
@@ -176,6 +190,8 @@ struct Render {
     RuntimeStats st{};
 };
 Render* gR{};
+void markSmallDirty(ID3D11Resource* r) noexcept;
+void markSmallDirtyView(ID3D11View* v) noexcept;
 
 bool owner() noexcept { return gOwner.load(std::memory_order_acquire) == GetCurrentThreadId(); }
 // Fast pass-through predicate shared by every context hook.
@@ -587,6 +603,16 @@ bool shrinkable(const D3D11_TEXTURE2D_DESC& d) noexcept {
     if (gShrunkTextures.load(std::memory_order_relaxed) >= 512) return false;
     return (d.Width == W && d.Height == H) || (d.Width == W / 2 && d.Height == H / 2);
 }
+// DLSS Quality: a texture of display or half size that keeps its size (it has
+// a UAV, Pass 216) and can be read by pixel shaders. Passes drawing into
+// render-scale targets read it through a render-scale copy (Pass 217).
+bool fullSizeRead(const D3D11_TEXTURE2D_DESC& d) noexcept {
+    const UINT W = gDisplayW.load(std::memory_order_relaxed), H = gDisplayH.load(std::memory_order_relaxed);
+    if (!gCfg.quality || !W || !H || d.ArraySize != 1 || d.MipLevels != 1 || d.SampleDesc.Count != 1 || d.Usage != D3D11_USAGE_DEFAULT ||
+        d.CPUAccessFlags || !(d.BindFlags & D3D11_BIND_SHADER_RESOURCE) || (d.BindFlags & D3D11_BIND_DEPTH_STENCIL) || shrinkable(d))
+        return false;
+    return (d.Width == W && d.Height == H) || (d.Width == W / 2 && d.Height == H / 2);
+}
 HRESULT STDMETHODCALLTYPE hkCreateTexture2D(ID3D11Device* d, const D3D11_TEXTURE2D_DESC* desc, const D3D11_SUBRESOURCE_DATA* init, ID3D11Texture2D** out) {
     if (desc && !init && out && !tInside && !gDead.load(std::memory_order_relaxed) && shrinkable(*desc)) {
         D3D11_TEXTURE2D_DESC reduced = *desc; reduced.Width = scaledSize(desc->Width); reduced.Height = scaledSize(desc->Height);
@@ -601,7 +627,18 @@ HRESULT STDMETHODCALLTYPE hkCreateTexture2D(ID3D11Device* d, const D3D11_TEXTURE
         // Fall back to the game's own size if the smaller texture is refused.
     }
     const HRESULT hr = oCreateTexture2D(d, desc, init, out);
+    if (SUCCEEDED(hr) && desc && out && *out && !tInside && fullSizeRead(*desc)) { const uint32_t one = 1; (*out)->SetPrivateData(kFullSizeRead, sizeof(one), &one); }
     if (SUCCEEDED(hr) && desc && out && *out && !tInside && gProbeOpen.load(std::memory_order_relaxed)) noteTexture(*out, *desc);
+    return hr;
+}
+// Its shader views carry the mark too: one lookup per bound slot.
+bool hasMark(ID3D11DeviceChild* o, const GUID& g) noexcept {
+    uint32_t v = 0; UINT size = sizeof(v);
+    return o && SUCCEEDED(o->GetPrivateData(g, &size, &v)) && size == sizeof(v);
+}
+HRESULT STDMETHODCALLTYPE hkCreateShaderResourceView(ID3D11Device* d, ID3D11Resource* r, const D3D11_SHADER_RESOURCE_VIEW_DESC* desc, ID3D11ShaderResourceView** out) {
+    const HRESULT hr = oCreateShaderResourceView(d, r, desc, out);
+    if (SUCCEEDED(hr) && out && *out && !tInside && gCfg.quality && hasMark(r, kFullSizeRead)) { const uint32_t one = 1; (*out)->SetPrivateData(kFullSizeRead, sizeof(one), &one); }
     return hr;
 }
 // ---- DLSS Quality: copies between a render-scale texture and a full-size
@@ -809,6 +846,7 @@ void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Res
         oCopySubresourceRegion(c, d2, ds, x, y, z, s2, ss, box);
     } else if (!(gCfg.quality && !z && (!box || (box->front == 0 && box->back == 1)) && onRender(c) && scaledCopy(c, dst, ds, x, y, src, ss, box, true)))
         oCopySubresourceRegion(c, dst, ds, x, y, z, src, ss, box);
+    if (gCfg.quality && onRender(c)) markSmallDirty(dst);
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* dst, ID3D11Resource* src) {
@@ -817,6 +855,7 @@ void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* ds
         oCopyResource(c, d2, s2);
     } else if (!(gCfg.quality && onRender(c) && scaledCopy(c, dst, 0, 0, 0, src, 0, nullptr, false)))
         oCopyResource(c, dst, src);
+    if (gCfg.quality && onRender(c)) markSmallDirty(dst);
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkResolveSubresource(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, ID3D11Resource* src, UINT ss, DXGI_FORMAT f) {
@@ -842,6 +881,11 @@ void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z
         if (!told) { told = true; char line[96]; std::snprintf(line, sizeof(line), "quality_compute_twins groups=%ux%ux%u views=0x%x\r\n", x, y, z, mask); logRaw(line); }
     }
     oDispatch(c, x, y, z);
+    if (!gR->smallTwins.empty()) {
+        ID3D11UnorderedAccessView* uav[8]{};
+        c->CSGetUnorderedAccessViews(0, 8, uav);
+        for (auto* u : uav) if (u) { markSmallDirtyView(u); u->Release(); }
+    }
     if (mask) { Inside inside; for (UINT i = 0; i < 16; ++i) if (mask & (1u << i)) c->CSSetShaderResources(i, 1, &views[i]); }
     for (auto* v : views) if (v) v->Release();
 }
@@ -985,6 +1029,7 @@ bool depthFromTexture(DXGI_FORMAT tex, DepthFormats& f) noexcept {
 }
 void forgetTwins() noexcept {
     gR->viewTwins.clear(); gR->twins.clear(); gR->fullPhase = false;
+    gR->smallViews.clear(); gR->smallTwins.clear();
 }
 Render::Twin* twinOf(ID3D11Resource* r) noexcept {
     if (!r) return nullptr;
@@ -1128,7 +1173,11 @@ void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D
         mapTargets(c, n, rtv, dsv, m, &md);
         oOMSetRenderTargets(c, n, m, md); updateTargetScale(n, m, md); updateMainBound(dsv); return;
     }
-    if (gCfg.quality && onRender(c)) { oOMSetRenderTargets(c, n, rtv, depthFor(c, n, rtv, dsv)); updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv); return; }
+    if (gCfg.quality && onRender(c)) {
+        oOMSetRenderTargets(c, n, rtv, depthFor(c, n, rtv, dsv)); updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv);
+        for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) markSmallDirtyView(rtv[i]);
+        return;
+    }
     oOMSetRenderTargets(c, n, rtv, dsv);
     if (onRender(c)) { updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv); }
 }
@@ -1144,6 +1193,10 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
     oOMSetRenderTargetsAndUAVs(c, n, targets, bound, slot, uavs, uav, counts);
     if (onRender(c) && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
         updateTargetScale(n, targets, bound); updateMainBound(dsv); noteTargets(n, rtv, dsv);
+        if (gCfg.quality) {
+            for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) markSmallDirtyView(rtv[i]);
+            if (uav && uavs != D3D11_KEEP_UNORDERED_ACCESS_VIEWS) for (UINT i = 0; i < uavs && i < D3D11_1_UAV_SLOT_COUNT; ++i) markSmallDirtyView(uav[i]);
+        }
         if (texProbing() && uav && uavs != D3D11_KEEP_UNORDERED_ACCESS_VIEWS)
             for (UINT i = 0; i < uavs && i < D3D11_1_UAV_SLOT_COUNT; ++i) noteUse(uav[i], TexEvent::write);
     }
@@ -1153,6 +1206,7 @@ void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
     if (!onRender(c)) return;
     gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone;
     gR->targetScaled = gR->vpScaledSubmitted = gR->scissorValid = gR->scissorScaledSubmitted = false; gR->targetW = gR->targetH = 0;
+    gR->fullSizeSlots = 0;
 }
 void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
     oPSSetShader(c, ps, ci, n);
@@ -1351,11 +1405,15 @@ void onAnchor() noexcept {
 }
 
 void swapPublishedScene() noexcept;
-void oPSSetShaderResourcesNoHook(UINT slot, ID3D11ShaderResourceView* v) noexcept { gR->ctx->PSSetShaderResources(slot, 1, &v); }
+void oPSSetShaderResourcesNoHook(UINT slot, ID3D11ShaderResourceView* v) noexcept {
+    if (oPSSetShaderResources) oPSSetShaderResources(gR->ctx.Get(), slot, 1, &v); else gR->ctx->PSSetShaderResources(slot, 1, &v);
+}
+void swapSmallViews() noexcept;
 void roleDraw() noexcept;
 void beforeDraw() noexcept {
     roleDraw();
     if (gR->fullPhase) swapPublishedScene();
+    else if (gR->fullSizeSlots && gR->targetScaled) swapSmallViews();
 }
 void roleDraw() noexcept {
     auto* ps = gR->currentPS;
@@ -1367,6 +1425,84 @@ void roleDraw() noexcept {
     if (motion) { if (!gR->motionSeen) captureMotion(); }
     else if (!gR->anchorSeen) onAnchor();
     if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
+}
+// ---- DLSS Quality, before the anchor: small twins (Pass 217).
+// Trial on 27f26c8: shadows came out as large semi-transparent copies of the
+// scene, hair and fur showed the sky, distant foliage was blocky. The scene's
+// compute outputs stay full size (Pass 216), and the passes drawing into
+// render-scale targets read them by pixel position (Load at SV_Position):
+// they see the top-left 2/3 of the texture, magnified. Such a draw now reads
+// a render-scale copy, refreshed when the texture was written since.
+void markSmallDirty(ID3D11Resource* r) noexcept {
+    if (!r || gR->smallTwins.empty()) return;
+    auto it = gR->smallTwins.find(r);
+    if (it != gR->smallTwins.end()) it->second.dirty = true;
+}
+void markSmallDirtyView(ID3D11View* v) noexcept {
+    if (!v || gR->smallTwins.empty()) return;
+    ComPtr<ID3D11Resource> r; v->GetResource(r.GetAddressOf());
+    markSmallDirty(r.Get());
+}
+ID3D11ShaderResourceView* smallSrv(ID3D11DeviceContext* c, ID3D11ShaderResourceView* v) noexcept {
+    ComPtr<ID3D11Resource> r; v->GetResource(r.GetAddressOf());
+    if (!r) return nullptr;
+    auto it = gR->smallTwins.find(r.Get());
+    if (it == gR->smallTwins.end()) {
+        ComPtr<ID3D11Texture2D> t; D3D11_TEXTURE2D_DESC d{}; UINT lw = 0, lh = 0; bool marked = false;
+        if (!sizesOf(r.Get(), t, d, lw, lh, marked) || marked) return nullptr;
+        if (gR->smallTwins.size() >= 32) { gR->smallViews.clear(); gR->smallTwins.clear(); }
+        Render::SmallTwin st{}; st.game = r;
+        D3D11_TEXTURE2D_DESC sd = d; sd.Width = scaledSize(d.Width); sd.Height = scaledSize(d.Height);
+        sd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET; sd.MiscFlags = 0;
+        HRESULT hr = blitFormat(d) == DXGI_FORMAT_UNKNOWN ? E_INVALIDARG : oCreateTexture2D(gR->device.Get(), &sd, nullptr, st.tex.GetAddressOf());
+        if (SUCCEEDED(hr)) { const uint32_t logical = (d.Width & 0xffff) | (d.Height << 16); st.tex->SetPrivateData(kRenderScaled, sizeof(logical), &logical); }
+        else st.failed = true;
+        if (gR->smallLines < 24) {
+            ++gR->smallLines;
+            char line[160]; std::snprintf(line, sizeof(line), "quality_small_twin full=%ux%u small=%ux%u fmt=%d bind=0x%x hr=0x%08lx\r\n", d.Width, d.Height, sd.Width, sd.Height, int(d.Format), d.BindFlags, static_cast<unsigned long>(hr));
+            logRaw(line);
+        }
+        it = gR->smallTwins.emplace(r.Get(), std::move(st)).first;
+    }
+    auto& st = it->second;
+    if (st.failed) return nullptr;
+    if (st.dirty || st.frame != gR->frameNo) {
+        if (!scaledCopy(c, st.tex.Get(), 0, 0, 0, r.Get(), 0, nullptr, false)) { st.failed = true; return nullptr; }
+        st.dirty = false; st.frame = gR->frameNo; ++gR->fillsSmall;
+    }
+    auto vit = gR->smallViews.find(v);
+    if (vit != gR->smallViews.end() && vit->second.res.Get() == r.Get()) return static_cast<ID3D11ShaderResourceView*>(vit->second.twin.Get());
+    if (gR->smallViews.size() >= 256) gR->smallViews.clear();
+    D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; v->GetDesc(&vd);
+    ComPtr<ID3D11ShaderResourceView> out;
+    if (FAILED(oCreateShaderResourceView(gR->device.Get(), st.tex.Get(), &vd, out.GetAddressOf()))) return nullptr;
+    Render::ViewTwin vt{}; vt.game = v; vt.res = r; vt.twin = out;
+    gR->smallViews[v] = std::move(vt);
+    return out.Get();
+}
+void swapSmallViews() noexcept {
+    for (UINT i = 0; i < 16; ++i) {
+        if (!(gR->fullSizeSlots & (1u << i))) continue;
+        ID3D11ShaderResourceView* v = nullptr;
+        gR->ctx->PSGetShaderResources(i, 1, &v);
+        if (!v) continue;
+        ID3D11ShaderResourceView* out = nullptr;
+        { Inside inside; out = smallSrv(gR->ctx.Get(), v); }
+        if (out) {
+            oPSSetShaderResourcesNoHook(i, out);
+            gR->swappedOriginal[i] = v; gR->swappedMask |= 1u << i; // reference kept until restored
+            continue;
+        }
+        v->Release();
+    }
+}
+void STDMETHODCALLTYPE hkPSSetShaderResources(ID3D11DeviceContext* c, UINT start, UINT n, ID3D11ShaderResourceView* const* views) {
+    oPSSetShaderResources(c, start, n, views);
+    if (!gCfg.quality || !onRender(c)) return;
+    for (UINT i = 0; i < n && start + i < 16; ++i) {
+        const UINT bit = 1u << (start + i);
+        if (views && hasMark(views[i], kFullSizeRead)) gR->fullSizeSlots |= bit; else gR->fullSizeSlots &= ~bit;
+    }
 }
 // DLSS Quality, after the anchor: every pixel-shader view of a render-scale
 // texture is replaced by its full-size twin for this draw (the published
@@ -1488,7 +1624,7 @@ void gpuOnPresent() noexcept {
     if (gR->gpuSampling) {
         c->End(gR->gpuTs[3].Get()); c->End(gR->gpuDisjoint.Get());
         gR->gpuSampling = false; gR->gpuPending = true;
-        gR->gpuFillsCompute = gR->fillsCompute; gR->gpuFillsPost = gR->fillsPost;
+        gR->gpuFillsCompute = gR->fillsCompute; gR->gpuFillsPost = gR->fillsPost; gR->gpuFillsSmall = gR->fillsSmall;
         return;
     }
     if (gR->gpuPending) {
@@ -1505,8 +1641,8 @@ void gpuOnPresent() noexcept {
         if (ok) {
             const double f = 1000.0 / double(dj.Frequency);
             char line[192];
-            if (gR->gpuAnchor) std::snprintf(line, sizeof(line), "gpu_ms frame=%.2f scene=%.2f dlss=%.2f after=%.2f fills_compute=%u fills_post=%u\r\n",
-                (t[3] - t[0]) * f, (t[1] - t[0]) * f, (t[2] - t[1]) * f, (t[3] - t[2]) * f, gR->gpuFillsCompute, gR->gpuFillsPost);
+            if (gR->gpuAnchor) std::snprintf(line, sizeof(line), "gpu_ms frame=%.2f scene=%.2f dlss=%.2f after=%.2f fills_compute=%u fills_post=%u fills_small=%u\r\n",
+                (t[3] - t[0]) * f, (t[1] - t[0]) * f, (t[2] - t[1]) * f, (t[3] - t[2]) * f, gR->gpuFillsCompute, gR->gpuFillsPost, gR->gpuFillsSmall);
             else std::snprintf(line, sizeof(line), "gpu_ms frame=%.2f no_dlss\r\n", (t[3] - t[0]) * f);
             logRaw(line);
         }
@@ -1550,7 +1686,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     gR->decision = gR->controller.onPresent(report);
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
-    gR->fillsCompute = gR->fillsPost = 0;
+    gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0;
     gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = gR->sceneStarted = false;
     gR->publishedScene = nullptr;
     gR->depthSrv.Reset();
@@ -1712,8 +1848,9 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
     // 12 DrawIndexed, 13 Draw, 20 DrawIndexedInstanced, 21 DrawInstanced,
     // 33 OMSetRenderTargets, 34 OMSetRenderTargetsAndUnorderedAccessViews,
     // 44 RSSetViewports, 110 ClearState, 46 CopySubresourceRegion, 47 CopyResource,
-    // 57 ResolveSubresource, 68 CSSetUnorderedAccessViews; ID3D11Device 5
-    // CreateTexture2D. IDXGIFactory: 10 CreateSwapChain.
+    // 57 ResolveSubresource, 68 CSSetUnorderedAccessViews, 41 Dispatch,
+    // 8 PSSetShaderResources; ID3D11Device 5 CreateTexture2D, 7
+    // CreateShaderResourceView. IDXGIFactory: 10 CreateSwapChain.
     const H hooks[]{
         {dv[15], reinterpret_cast<void*>(&hkCreatePixelShader), reinterpret_cast<void**>(&oCreatePixelShader)},
         {cv[9], reinterpret_cast<void*>(&hkPSSetShader), reinterpret_cast<void**>(&oPSSetShader)},
@@ -1732,6 +1869,8 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {cv[57], reinterpret_cast<void*>(&hkResolveSubresource), reinterpret_cast<void**>(&oResolveSubresource)},
         {cv[68], reinterpret_cast<void*>(&hkCSSetUnorderedAccessViews), reinterpret_cast<void**>(&oCSSetUnorderedAccessViews)},
         {cv[41], reinterpret_cast<void*>(&hkDispatch), reinterpret_cast<void**>(&oDispatch)},
+        {cv[8], reinterpret_cast<void*>(&hkPSSetShaderResources), reinterpret_cast<void**>(&oPSSetShaderResources)},
+        {dv[7], reinterpret_cast<void*>(&hkCreateShaderResourceView), reinterpret_cast<void**>(&oCreateShaderResourceView)},
         {fv[10], reinterpret_cast<void*>(&hkCreateSwapChain), reinterpret_cast<void**>(&oCreateSwapChain)},
     };
     // DLSS Quality only: ID3D11Texture2D::GetDesc (vtable 10), located on a
