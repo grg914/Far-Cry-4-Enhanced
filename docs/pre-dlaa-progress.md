@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 196 (2026-12-12, branche claude/project-thread-xz761j) — crash à l'entrée dans le monde analysé (device retiré puis Map sur ressource nulle dans FC64) ; NGX ne reçoit plus que des ressources du mod (copie privée de la couleur). Hypothèse à confirmer en jeu.
+
 Pass 195 (2026-12-12, branche claude/project-thread-xz761j) — activation du proxy direct malgré la relance par Ubisoft Connect (fichier fc4-direct-dlaa.env à côté du DLL, attente du jeu relancé, raisons de non-activation journalisées). Aucun résultat en jeu.
 
 Pass 194 (2026-12-12, branche claude/project-thread-xz761j) — C++17 exigé pour le proxy DLAA direct privé (échec C7525 de la première compilation privée de ddaf848). Aucun essai en jeu.

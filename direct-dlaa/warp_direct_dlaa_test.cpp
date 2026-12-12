@@ -38,11 +38,14 @@ public:
     UINT prepares{}, evaluations{}, releases{};
     bool fail{}, checkReentrancy{true}, reentrancyOk{true};
     BackendInputs last{};
-    float motionX{-99}, motionY{-99}, depthValue{-99};
+    float motionX{-99}, motionY{-99}, depthValue{-99}, colorValue{-99};
+    bool engineResourceSeen{};
     HRESULT prepare(ID3D11DeviceContext*, UINT w, UINT h) noexcept override { ++prepares; return w == W && h == H ? S_OK : E_INVALIDARG; }
     void release(ID3D11DeviceContext*) noexcept override { ++releases; }
     HRESULT evaluate(ID3D11DeviceContext* c, const BackendInputs& in) noexcept override {
         ++evaluations; last = in;
+        // NGX must only ever see runtime-owned resources (it caches views).
+        if (in.color == e.scene.Get() || in.output == e.scene.Get() || in.depth == e.depth.Get()) engineResourceSeen = true;
         if (checkReentrancy) {
             // Calls made by the backend must not be observed or jittered.
             D3D11_VIEWPORT full{0, 0, float(W), float(H), 0, 1}, got{}; UINT n = 1;
@@ -79,7 +82,9 @@ public:
         uint16_t mv[2]{}; float z = -1;
         read(in.motion, DXGI_FORMAT_R16G16_FLOAT, 4, mv);
         read(in.depth, DXGI_FORMAT_R32_FLOAT, 4, &z);
-        motionX = half(mv[0]); motionY = half(mv[1]); depthValue = z;
+        uint16_t rgba[4]{};
+        read(in.color, DXGI_FORMAT_R16G16B16A16_FLOAT, 8, rgba);
+        motionX = half(mv[0]); motionY = half(mv[1]); depthValue = z; colorValue = half(rgba[0]);
     }
     static float half(uint16_t h) noexcept {
         const int s = h >> 15, ex = (h >> 10) & 31, m = h & 1023;
@@ -252,6 +257,7 @@ int main() {
     CHECK(sameVp(r.backToMainVp, j0.x, j0.y));
     CHECK(mock.evaluations == 1 && mock.last.reset && mock.last.width == W && mock.last.mvScaleX == float(W));
     CHECK(mock.last.jitterX == j0.x && mock.last.jitterY == j0.y);
+    CHECK(!mock.engineResourceSeen && mock.last.color != nullptr && mock.colorValue == 0.75f); // private copy of the engine scene
     CHECK(r.scene[0] == 1.f && r.scene[1] == 2.f && r.scene[2] == 3.f && r.scene[3] == 4.f); // copied back before the native draw
     CHECK(std::fabs(mock.motionX - 0.1f) < 2e-3f && std::fabs(mock.motionY) < 2e-3f);
     CHECK(mock.depthValue == 0.5f); // geometry pass wrote z=0.5 over the 1.0 clear

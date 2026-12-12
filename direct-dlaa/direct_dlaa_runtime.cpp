@@ -330,6 +330,10 @@ HRESULT ensureSized() noexcept {
     HRESULT hr = make(DXGI_FORMAT_R16G16_FLOAT, gR->motion, &gR->motionUav);
     if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R32_FLOAT, gR->depth, &gR->depthUav);
     if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->output, nullptr);
+    // NGX only ever sees resources owned here: it caches views of the
+    // resources it is given, and engine textures are released and reallocated
+    // at world transitions (stale view -> GPU fault -> device removed).
+    if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->colorCopy, nullptr);
     if (FAILED(hr)) { releaseSized(); return hr; }
     gR->sizedW = gR->width; gR->sizedH = gR->height;
     return S_OK;
@@ -403,12 +407,7 @@ void onAnchor() noexcept {
     if ((!typed && sd.Format != DXGI_FORMAT_R16G16B16A16_TYPELESS) || sd.Width != gR->width || sd.Height != gR->height ||
         sd.MipLevels != 1 || sd.ArraySize != 1 || sd.SampleDesc.Count != 1 || sd.Usage != D3D11_USAGE_DEFAULT ||
         res.Get() == gR->mainDepth.Get()) return;
-    if (FAILED(ensureProgram()) || FAILED(ensureSized())) return;
-    if (!typed && !gR->colorCopy) {
-        D3D11_TEXTURE2D_DESC d = sd; d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT; d.BindFlags = D3D11_BIND_SHADER_RESOURCE; d.MiscFlags = 0; d.CPUAccessFlags = 0;
-        Inside inside;
-        if (FAILED(gR->device->CreateTexture2D(&d, nullptr, gR->colorCopy.GetAddressOf()))) return;
-    }
+    if (FAILED(ensureProgram()) || FAILED(ensureSized()) || !gR->colorCopy) return;
     Isolated scope;
     if (!scope.ok()) return;
     struct alignas(16) Params { float jx, jy; UINT w, h; } p{gR->decision.offset.x, gR->decision.offset.y, gR->width, gR->height};
@@ -422,8 +421,8 @@ void onAnchor() noexcept {
     c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
     c->Dispatch((gR->width + 7) / 8, (gR->height + 7) / 8, 1);
     c->ClearState(); // unbind before the backend reads the outputs
-    ID3D11Texture2D* color = scene.Get();
-    if (!typed) { c->CopyResource(gR->colorCopy.Get(), scene.Get()); color = gR->colorCopy.Get(); }
+    c->CopyResource(gR->colorCopy.Get(), scene.Get()); // never hand the engine texture to NGX
+    ID3D11Texture2D* color = gR->colorCopy.Get();
     BackendInputs in{};
     in.color = color; in.depth = gR->depth.Get(); in.motion = gR->motion.Get(); in.output = gR->output.Get();
     in.width = gR->width; in.height = gR->height;
