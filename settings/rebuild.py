@@ -114,6 +114,22 @@ def rebuild(s,a):
             raise ValueError('Sharper Sights requires no Weapons or separate Golden packages')
         if out.is_relative_to(pathlib.Path(a.base).resolve().parent):
             raise ValueError('Sharper Sights requires staging outside the game folder')
+    detail_mip0=getattr(a,'detail_mip0',False)
+    terrain_detail=getattr(a,'terrain_detail',False)
+    # This protects explicit temporal requests in this selected builder only.
+    # The private direct launcher has separate mode selection and is not bound
+    # to this plan. Never call these rules proof of live compatibility.
+    if s['upscaler']!='native' and any(s[k]=='on' for k in ('improved_graphics','e3_lighting','vibrant_water','dof_remover')):
+        raise ValueError('Unqualified render-profile/material module with DLSS/DLAA request')
+    if terrain_detail and s['upscaler']!='native':
+        raise ValueError('Terrain detail requires separate native test before temporal coexistence')
+    if detail_mip0 or terrain_detail:
+        if names or s['improved_graphics']=='on':
+            raise ValueError('Material detail requires the unmodified stock render profile')
+        if detail_mip0 and s['mip0']=='reduced':
+            raise ValueError('Conflicting mip0 detail requests')
+        if out.is_relative_to(pathlib.Path(a.base).resolve().parent):
+            raise ValueError('Material detail requires staging outside the game folder')
     overlap=cross_archive_overlap(s,names)
     dof=p['dof_profile_merge']['requested'];merge=dof and s['improved_graphics']=='on';stock=dof and not merge
     blockers=overlap['blocking_candidates']
@@ -173,6 +189,8 @@ def rebuild(s,a):
         if target_map is not None:native_opts['viewmodel_targets']=target_map
         if vehicle_levels:native_opts['vehicle_levels']=vehicle_levels
         if sharper_sights:native_opts['sharper_sights']=sharper_sights
+        if detail_mip0:native_opts['detail_mip0']=True
+        if terrain_detail:native_opts['terrain_detail']=True
         if s['blood']=='on':
             native_opts['blood_resource']=b.read_blood_resource(a.blood)
             report['blood_package_consumed']=b.BLOOD_PACKAGE
@@ -187,4 +205,6 @@ if __name__=='__main__':
     p.add_argument('--vehicle-fov',type=int,choices=range(75,121,5))
     p.add_argument('--mount-fov',type=int,choices=range(75,121,5))
     p.add_argument('--sharper-sights',help='Experimental local pinned Golden Path .zip/.bin or Sharper Vanilla Sights .a3; no installation')
+    p.add_argument('--detail-mip0',action='store_true',help='Experimental stock Ultra texture mip0 loading')
+    p.add_argument('--terrain-detail',action='store_true',help='Experimental stock Ultra terrain detail distance 400; native request only')
     a=p.parse_args();print(json.dumps(rebuild(parse(pathlib.Path(a.settings).read_text()),a),indent=2))

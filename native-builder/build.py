@@ -125,7 +125,7 @@ def read_blood_resource(path):
         raise ValueError('Blood resource source hash mismatch')
     return raw
 
-def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_resource=None,viewmodel_targets=None,vehicle_levels=None,sharper_sights=None):
+def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_resource=None,viewmodel_targets=None,vehicle_levels=None,sharper_sights=None,detail_mip0=False,terrain_detail=False):
     sources={'base':pair(base,'base')}
     if graphics:sources['graphics']=pair(graphics,'graphics')
     if weapons:sources['weapons']=pair(weapons,'weapons')
@@ -203,6 +203,11 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_reso
         edited,sights_report=sights['prepare'](base,sharper_sights,chosen)
         for h,raw in edited.items():
             chosen[h]='sharper_sights';overrides[h]=raw
+    detail_report=None
+    if detail_mip0 or terrain_detail:
+        detail=runpy.run_path(str(HERE/'material_detail.py'))
+        edited,detail_report=detail['prepare'](base,chosen,detail_mip0,terrain_detail)
+        chosen[detail['KEY']]='material_detail';overrides[detail['KEY']]=edited
     out.mkdir(); entries=[]
     with contextlib.ExitStack() as stack:
         files={k:stack.enter_context(p[1].open('rb')) for k,p in sources.items()}
@@ -245,6 +250,7 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_reso
     if viewmodel_report is not None:report['viewmodel']=viewmodel_report
     if vehicle_report is not None:report['vehicle_fov']=vehicle_report
     if sights_report is not None:report['sharper_sights']=sights_report
+    if detail_report is not None:report['material_detail']=detail_report
     return report
 
 def golden(src,out):

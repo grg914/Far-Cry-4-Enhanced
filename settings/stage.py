@@ -111,7 +111,8 @@ def reconstruction_policy(s):
             'native_msaa_publication_replacement_verified':False,
             'mip0_detail_warning':temporal and s['mip0']=='reduced',
             'postfx_order_verified':False,'scene_sampler_binding_verified':False,
-            'asset_modules_temporal_compatibility_verified':False}
+            'asset_modules_temporal_compatibility_verified':False,
+            'selected_rebuild_temporal_blockers':[k for k in ('improved_graphics','e3_lighting','vibrant_water','dof_remover') if temporal and s[k]=='on']}
 
 def settings_text(s): return ''.join(f'{k}={v}\n' for k,v in s.items())
 

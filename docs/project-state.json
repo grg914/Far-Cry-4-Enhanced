@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E06",
+    "checkpoint": "E07",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI974 completed success; E06 actual mod-to-mod texture comparison and staging implementation, CI pending",
+    "validation": "CI977 complete success; exact stock reconstructed profile differential and three output SHA256 computed locally; E07 CI pending",
     "available": false,
-    "next": "Verify E06 CI; authenticate stock ADS and sight resources in existing local game before a combined build; no activation yet",
+    "next": "Verify CI; authenticate original stock ADS/sights/material detail in one local staging preflight, then grouped runtime compatibility test after integration with Claude",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -734,7 +734,14 @@
         "identical": 1,
         "distinct": 4,
         "bc1_to_bc3": 3
-      }
+      },
+      "material_detail": "opt-in --detail-mip0, --terrain-detail native-only request; stock profile selective edits, no game validation"
+    },
+    "dlss_compatibility": {
+      "priority": "owner required",
+      "main_observed": "238d259 Pass234 documents HBAO+ fix",
+      "policy": "selected builder blocks unqualified bulk graphics and terrain detail on explicit temporal requests; no direct-launch enforcement",
+      "game_verified": false
     }
   }
 }
