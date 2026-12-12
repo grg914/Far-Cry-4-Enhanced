@@ -89,7 +89,7 @@ void loadSidecarEnvironment() noexcept {
     CloseHandle(f);
     if (!read || !got) return;
     static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_DIRECT_DLAA_STAGE", L"FC4_DIRECT_DLAA_PRESET", L"FC4_DIRECT_DLAA_FPS", L"FC4_ENHANCED_NGX_RUNTIME",
-        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP"};
+        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16"};
     char* start = text;
     if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
     for (char* line = start; line && *line;) {
@@ -184,6 +184,8 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
         wchar_t v[20]{}; const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_KEEP", v, 20);
         if (n && n <= 16) { cfg.keepMask = std::wcstoull(v, nullptr, 16); proxyNote("proxy_keep_mask=%016llx", (unsigned long long)cfg.keepMask); }
     }
+    cfg.af16 = flag(L"FC4_DIRECT_AF16");
+    if (cfg.af16) proxyNote("proxy_af16_requested");
     if (cfg.reflex) proxyNote("proxy_reflex_requested=%d", cfg.reflex);
     if (!cfg.jitter) proxyNote("proxy_jitter_off");
     { wchar_t v[8]{}; cfg.jitterScene = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_JITTER_SCOPE", v, 8) == 5 && !std::wcscmp(v, L"depth")); }

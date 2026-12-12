@@ -1,5 +1,6 @@
 // Direct DLAA route — Windows runtime. See direct_dlaa_runtime.hpp.
 #include "direct_dlaa_runtime.hpp"
+#include "af16_scope.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
@@ -125,6 +126,8 @@ Role roleOf(ID3D11PixelShader* ps) noexcept {
 
 // Everything below is owned by the render (presenting) thread.
 struct Render {
+    Af16Cache af16Cache;
+    bool af16Logged{};
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> ctx;
     ComPtr<ID3D11DeviceContext1> ctx1;
@@ -2085,12 +2088,28 @@ void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (!diagSkip()) oDraw(c, a, b);
     afterDraw();
 }
+// Do not touch fullscreen anchors, post-processing or non-scene draws.
+bool af16SceneDraw() noexcept {
+    return gCfg.af16 && gR->sceneStarted && gR->mainBound &&
+        !gR->postAnchor && !gR->fullPhase && gR->currentRole == roleNone &&
+        gR->currentPS && depthTestedOrWritten();
+}
+void noteAf16(const Af16Scope& scope) noexcept {
+    if (scope.changed() && !gR->af16Logged) {
+        gR->af16Logged = true;
+        logRaw("af16_first_scene_draw\r\n");
+    }
+}
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
     if (!onRender(c)) { oDrawIndexed(c, a, b, v); return; }
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed", a, 1, b);
-    if (!diagSkip()) oDrawIndexed(c, a, b, v);
+    if (!diagSkip()) {
+        Af16Scope af(c, gR->device.Get(), gR->af16Cache, af16SceneDraw());
+        noteAf16(af);
+        oDrawIndexed(c, a, b, v);
+    }
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
@@ -2106,7 +2125,11 @@ void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UI
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed_instanced", a, b, d);
-    if (!diagSkip()) oDrawIndexedInstanced(c, a, b, d, v, e);
+    if (!diagSkip()) {
+        Af16Scope af(c, gR->device.Get(), gR->af16Cache, af16SceneDraw());
+        noteAf16(af);
+        oDrawIndexedInstanced(c, a, b, d, v, e);
+    }
     afterDraw();
 }
 

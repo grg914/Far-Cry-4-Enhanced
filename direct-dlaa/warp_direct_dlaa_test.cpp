@@ -2,6 +2,7 @@
 // Exercises the real hooks (MinHook on d3d11/dxgi), the real compute pass,
 // state isolation, viewport jitter tracking, copy-back and the state machine.
 #include "direct_dlaa_runtime.hpp"
+#include "af16_scope.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <bcrypt.h>
@@ -225,6 +226,49 @@ int main() {
     cfg.logInterval = 0;
     REQUIRE(SUCCEEDED(install(e.device.Get(), e.chain.Get(), &mock, cfg)));
     REQUIRE(FAILED(install(e.device.Get(), e.chain.Get(), &mock, cfg))); // once per process
+
+    // AF16: actual WARP sampler objects, scoped binding and exact restoration.
+    {
+        D3D11_SAMPLER_DESC desc{};
+        desc.Filter = D3D11_FILTER_ANISOTROPIC;
+        desc.AddressU = desc.AddressV = desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+        desc.MaxAnisotropy = 4; desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        desc.MaxLOD = D3D11_FLOAT32_MAX; desc.MipLODBias = -0.25f;
+        ComPtr<ID3D11SamplerState> original, point, comparison;
+        REQUIRE(SUCCEEDED(e.device->CreateSamplerState(&desc, original.GetAddressOf())));
+        desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+        REQUIRE(SUCCEEDED(e.device->CreateSamplerState(&desc, point.GetAddressOf())));
+        desc.Filter = D3D11_FILTER_COMPARISON_ANISOTROPIC;
+        desc.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+        REQUIRE(SUCCEEDED(e.device->CreateSamplerState(&desc, comparison.GetAddressOf())));
+        ID3D11SamplerState* initial[]{original.Get(), point.Get(), comparison.Get()};
+        e.ctx->PSSetSamplers(0, 3, initial);
+        Af16Cache cache;
+        {
+            Af16Scope disabled(e.ctx.Get(), e.device.Get(), cache, false);
+            CHECK(disabled.changed() == 0);
+        }
+        for (int repeat = 0; repeat < 2; ++repeat) {
+            {
+                Af16Scope scope(e.ctx.Get(), e.device.Get(), cache, true);
+                CHECK(scope.changed() == 1);
+                ComPtr<ID3D11SamplerState> a, b, c;
+                e.ctx->PSGetSamplers(0, 1, a.GetAddressOf());
+                e.ctx->PSGetSamplers(1, 1, b.GetAddressOf());
+                e.ctx->PSGetSamplers(2, 1, c.GetAddressOf());
+                REQUIRE(a);
+                D3D11_SAMPLER_DESC actual{}; a->GetDesc(&actual);
+                CHECK(actual.MaxAnisotropy == 16 && actual.MipLODBias == -0.25f);
+                CHECK(actual.Filter == D3D11_FILTER_ANISOTROPIC && actual.AddressU == D3D11_TEXTURE_ADDRESS_WRAP);
+                CHECK(b.Get() == point.Get() && c.Get() == comparison.Get());
+            }
+            ComPtr<ID3D11SamplerState> restored;
+            e.ctx->PSGetSamplers(0, 1, restored.GetAddressOf());
+            CHECK(restored.Get() == original.Get());
+        }
+        ID3D11SamplerState* empty[3]{};
+        e.ctx->PSSetSamplers(0, 3, empty);
+    }
 
     // Created after install so the identity hook sees them.
     REQUIRE(SUCCEEDED(e.device->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, e.vs.GetAddressOf())));

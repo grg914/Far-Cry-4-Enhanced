@@ -3,7 +3,7 @@ on:
   # Public SDK-free hosted runners; trusted main and prototype source only.
   workflow_dispatch:
   push:
-    branches: [main, prototype-live, 'claude/**']
+    branches: [main, prototype-live, 'claude/**', 'chatgpt/enhanced-features']
     # Even documentation-only pushes must pass the tracked-file size gate.
 # A newer push on the same branch supersedes the running validation.
 concurrency:

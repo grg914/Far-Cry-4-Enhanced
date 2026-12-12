@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Branche parallèle ChatGPT E01 (2026-12-12): base main b85c5cb / Pass 231, CI965 successful. AF16 opt-in -AF16 / FC4_DIRECT_AF16=1: scoped indexed PS sampler replacement before the anchor on main depth, ordinary tiled anisotropic samplers only, preserves mip bias/addressing, bounded 32-entry COM cache, restores original slots. No new D3D hook; WARP fixture added, not yet executed. No game/SDK verification; material association and CPU overhead unmeasured. HDR/FOV/ADS/quality/native menu remain open. Claude owns temporal path; no merge into main. See docs/enhanced-parallel.md.
+
 Pass 231 (2026-12-12) — stencil recopié bit par bit dans la profondeur de remplacement et les jumeaux de profondeur (il était effacé).
 
 Pass 230 (2026-12-12) — bissection par texture (-KeepFull) et bissection de shaders sans les passes d'éclairage (-Diag).
