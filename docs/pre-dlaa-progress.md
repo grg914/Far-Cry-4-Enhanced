@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 237 (2026-12-12) — FPS : profil GPU par nature de travail (gpu_split) et CPU/GPU (frame_split) ; cache des jumeaux de calcul réparé, stencil copié seulement s'il est lu.
+
 Pass 236 (2026-12-12) — Biais de mip DLSS sur les samplers anisotropes : textures plus nettes, surtout en Ultra Perf.
 
 Pass 235 (2026-12-12) — Équilibre et Ultra Perf validés ; Performance passe à l'échelle 0,52 (lignes noires à 1/2).
