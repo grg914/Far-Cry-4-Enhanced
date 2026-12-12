@@ -63,3 +63,6 @@ E16-MV / MV-B3 — E16-MV / MV-B3 — CI999 on 7360645 failed the native Windows
 
 
 E17-HDR — producer-boundary shadow-draw design documented; no code or live activation. Candidate reuses current producer VS/IA/texture/CB bindings and draws to a separate FP16 target before forwarding the original draw. Requires exact SHA identity, current RTV sample descriptor, query guard (not yet present), preservation of predication/state, native LUT/color-grade handling, UI separation and scRGB presentation/SDR rollback. CI1000 4/5 jobs done; Windows still running. No new CI triggered; no game trial; main and DLSS unchanged.
+
+
+CI1000 on source commit 4f8c8a385322e17189a9aae8613d8924276465db completed 5/5 jobs; Windows native CTest 61/61, including native_warp_hdr_pass and native_warp_hdr_api. This validates the existing controlled HDR backend and the E16-MV source tests in WARP/CI only; it does not validate the producer sidecar, runtime bindings, scRGB output or gameplay. E17-HDR remains a documentation-only design; no new CI was triggered.

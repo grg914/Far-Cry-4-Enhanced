@@ -701,7 +701,7 @@
     "base_ci": 965,
     "checkpoint": "E16",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI998 5/5 on d0f660b (61/61 Windows CTest); CI999 on 7360645 caught a native compile identifier collision in producer sampling; B3 correction pending CI1000. HDR E16 remains documentation-only.",
+    "validation": "CI1000 on 4f8c8a3 completed 5/5; Windows native CTest 61/61 (including controlled HDR WARP pass/API and E16-MV tests). This is not a live HDR/game validation. E17-HDR shadow-draw design documented only; E17-MV source compile correction verified.",
     "available": false,
     "next": "Disassemble exact e1be1808 resolve PS from existing game archives; then prove live t4/CB0, scene encoding/pre-exposure, RT1 consumer, UI and FP16 scRGB presentation before sibling sidecar implementation.",
     "journal": "docs/enhanced-parallel.md",
@@ -795,7 +795,7 @@
       "fp16_target_contract": "must match live RT0 dimensions/sample count/quality; historical 2x only, not current proof",
       "random_dither": "compiled hash path multiplied by zero; remaining constant -_VignetteNoiseParams.y",
       "automatic_exposure": "not established; _LuminanceParams and _ExposureZoom unused in producer PS",
-      "next": "finish already-running CI1000; then design exact SHA producer registration and query guard; keep HDR disabled until t4/CB0, scene encoding/pre-exposure, LUT/color grade, UI and FP16 presentation contracts are resolved"
+      "next": "Design exact SHA-256 producer role and query-safe shadow-draw state guard; do not implement/activate until t4/CB0, scene encoding/pre-exposure, LUT/color-grade, UI and FP16 presentation contracts are resolved."
     },
     "motion_vectors": {
       "status": "experimental hybrid with same-frame audited MRT4 producer identity gate; camera-only default",
@@ -816,8 +816,8 @@
       "hybrid_switch": "-MotionHybrid / FC4_DIRECT_MOTION_HYBRID=1; OFF by default",
       "dense_validity_verified": false,
       "jitter_contract_verified": false,
-      "hybrid_ci": "CI998 5/5; CI999 compile correction pending CI1000",
-      "next": "Verify CI1000; then E17-MV async provenance histogram and mip-bias/motion-blur A/B plan.",
+      "hybrid_ci": "CI998 5/5; CI999 compile correction; CI1000 5/5 (Windows native CTest 61/61)",
+      "next": "E17-MV async provenance histogram and mip-bias/motion-blur A/B plan; preserve HDR E17 query-safe shadow-draw design",
       "branch_commit_parent": "4b33fe741e459b41442cf7be717719f562bf6bff",
       "producer_identity_gate": "same-frame canonical COM identity match between incoming t1 and MRT4 bound by one of nine exact SHA-256 producer shaders; bounded 8 targets per producer; fail closed",
       "validity_mask": "optional R32_UINT provenance output: 0 invalid camera/depth, 1 camera-only, 2 native zero-sentinel camera fallback, 3 finite native object vector, 4 invalid native vector",
