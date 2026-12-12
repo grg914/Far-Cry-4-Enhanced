@@ -204,9 +204,17 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     if (fc4menu::loadSaved(menu)) {
         static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};
         static const unsigned phases[] = {8, 18, 24, 32, 72};
+        if (menu.mode == 5 && !cfg.diag && !cfg.keepMask) {
+            // "Desactive": the game renders as shipped (no DLAA/DLSS, counter or Reflex);
+            // only the menu stays, so the player can turn the mod back on.
+            proxyNote("proxy_menu_off preset=%d reflex=%d counter=%d", menu.preset, menu.reflex, menu.counter);
+            proxyNote("proxy_menu hr=0x%08lx", (unsigned long)fc4menu::install(menu));
+            return;
+        }
+        const int mode = menu.mode > 4 ? 0 : menu.mode;
         if (!cfg.diag && !cfg.keepMask) {
-            cfg.quality = menu.mode != 0; cfg.scale = menu.mode ? scales[menu.mode] : 2.f / 3.f;
-            cfg.controller.phases = phases[menu.mode];
+            cfg.quality = mode != 0; cfg.scale = mode ? scales[mode] : 2.f / 3.f;
+            cfg.controller.phases = phases[mode];
         }
         cfg.reflex = menu.reflex; cfg.fpsOverlay = menu.counter != 0; cfg.counter = menu.counter ? menu.counter : 3;
         fc4menu::applyPresetEnvironment(menu.preset);

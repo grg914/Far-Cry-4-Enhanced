@@ -14,7 +14,7 @@
 namespace fc4menu {
 
 struct Settings {
-    int mode{0};     // 0 DLAA, 1 Quality, 2 Balanced, 3 Performance, 4 Ultra Performance (next launch)
+    int mode{0};     // 0 DLAA, 1 Quality, 2 Balanced, 3 Performance, 4 Ultra Performance, 5 off: game rendering untouched (next launch)
     int preset{0};   // 0 Auto (K, L in Ultra Performance), 1 K, 2 L, 3 M (live)
     int reflex{0};   // 0 off, 1 on, 2 on + boost (live)
     int counter{3};  // 0 off, 1 FPS, 2 latency, 3 FPS + latency (live)
