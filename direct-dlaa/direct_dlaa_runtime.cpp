@@ -353,6 +353,39 @@ struct SegScope {
     SegScope& operator=(const SegScope&) = delete;
 };
 bool owner() noexcept;
+// ---- Pass 238: CPU time of the hooks in the sampled frame (`cpu_split`).
+// For the outermost hook on the render thread: its whole time and the time
+// of the original D3D11 call inside it; the difference is the mod's work.
+enum CpuCat : int { cpuDraw, cpuBind, cpuConst, cpuCopy, cpuDispatch, cpuCount };
+const char* const kCpuNames[cpuCount]{"draw", "bind", "const", "copy", "dispatch"};
+struct CpuStats { LONGLONG total[cpuCount]{}, orig[cpuCount]{}; unsigned calls[cpuCount]{}; LONGLONG ngx{}; LARGE_INTEGER start{}; };
+CpuStats gCpu;
+thread_local int tCpuDepth = 0;
+thread_local int tCpuCat = -1;
+inline LONGLONG qpcNow() noexcept { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
+struct CpuHook {
+    LONGLONG t0{}; int cat; bool counted{}, outer{};
+    explicit CpuHook(int k) noexcept : cat(k) {
+        if (!gR || !gR->gpuSampling || !owner()) return;
+        counted = true; outer = tCpuDepth++ == 0;
+        if (outer) { tCpuCat = k; t0 = qpcNow(); }
+    }
+    ~CpuHook() {
+        if (!counted) return;
+        --tCpuDepth;
+        if (outer) { gCpu.total[cat] += qpcNow() - t0; ++gCpu.calls[cat]; tCpuCat = -1; }
+    }
+    CpuHook(const CpuHook&) = delete;
+    CpuHook& operator=(const CpuHook&) = delete;
+};
+// Around the original call inside a probed hook.
+struct CpuOrig {
+    LONGLONG t0{}; int cat{-1};
+    CpuOrig() noexcept { if (tCpuDepth == 1 && tCpuCat >= 0) { cat = tCpuCat; t0 = qpcNow(); } }
+    ~CpuOrig() { if (cat >= 0) gCpu.orig[cat] += qpcNow() - t0; }
+    CpuOrig(const CpuOrig&) = delete;
+    CpuOrig& operator=(const CpuOrig&) = delete;
+};
 unsigned char gAoSegPrev{};
 bool aoSegBegin() noexcept {
     if (!gR || !owner() || gDead.load(std::memory_order_relaxed)) return false;
@@ -744,6 +777,7 @@ void submitScissors() noexcept {
     oRSSetScissorRects(gR->ctx.Get(), n, tmp);
 }
 void STDMETHODCALLTYPE hkRSSetScissorRects(ID3D11DeviceContext* c, UINT n, const D3D11_RECT* r) {
+    CpuHook cpu(cpuBind);
     if (!onRender(c) || !gCfg.quality || n > D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE || (n && !r)) {
         if (onRender(c)) gR->scissorValid = false;
         oRSSetScissorRects(c, n, r); return;
@@ -785,6 +819,7 @@ void segTarget() noexcept {
     segSet(gR->fullPhase ? segPost : gR->targetScaled ? segScene : gR->targetFull ? segFull : segOther);
 }
 void STDMETHODCALLTYPE hkRSSetViewports(ID3D11DeviceContext* c, UINT n, const D3D11_VIEWPORT* vps) {
+    CpuHook cpu(cpuBind);
     if (!onRender(c)) { oRSSetViewports(c, n, vps); return; }
     if (n > D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE || (n && !vps)) {
         gR->vpValid = gR->vpJittered = false;
@@ -1139,6 +1174,7 @@ bool scaledCopy(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT dsub, UINT x, 
 }
 ID3D11Resource* twinResource(ID3D11DeviceContext* c, ID3D11Resource* r, bool write) noexcept;
 void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, UINT x, UINT y, UINT z, ID3D11Resource* src, UINT ss, const D3D11_BOX* box) {
+    CpuHook cpu(cpuCopy);
     if (gCfg.quality && gR && gR->fullPhase && onRender(c)) {
         ID3D11Resource* s2 = twinResource(c, src, false); ID3D11Resource* d2 = twinResource(c, dst, true);
         oCopySubresourceRegion(c, d2, ds, x, y, z, s2, ss, box);
@@ -1148,6 +1184,7 @@ void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Res
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* dst, ID3D11Resource* src) {
+    CpuHook cpu(cpuCopy);
     if (gCfg.quality && gR && gR->fullPhase && onRender(c)) {
         ID3D11Resource* s2 = twinResource(c, src, false); ID3D11Resource* d2 = twinResource(c, dst, true);
         oCopyResource(c, d2, s2);
@@ -1172,11 +1209,13 @@ void clearedView(ID3D11View* v) noexcept {
     sourceDepthWritten(r.Get());
 }
 void STDMETHODCALLTYPE hkClearRenderTargetView(ID3D11DeviceContext* c, ID3D11RenderTargetView* v, const FLOAT color[4]) {
-    oClearRenderTargetView(c, v, color);
+    CpuHook cpu(cpuCopy);
+    { CpuOrig o; oClearRenderTargetView(c, v, color); }
     if (gCfg.quality && onRender(c)) clearedView(v);
 }
 void STDMETHODCALLTYPE hkClearDepthStencilView(ID3D11DeviceContext* c, ID3D11DepthStencilView* v, UINT flags, FLOAT depth, UINT8 stencil) {
-    oClearDepthStencilView(c, v, flags, depth, stencil);
+    CpuHook cpu(cpuCopy);
+    { CpuOrig o; oClearDepthStencilView(c, v, flags, depth, stencil); }
     if (gCfg.quality && onRender(c)) clearedView(v);
 }
 void STDMETHODCALLTYPE hkResolveSubresource(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, ID3D11Resource* src, UINT ss, DXGI_FORMAT f) {
@@ -1190,6 +1229,7 @@ ID3D11ShaderResourceView* twinSrvForCompute(ID3D11DeviceContext* c, ID3D11Shader
 bool bisectSkip(const void* shader, bool compute) noexcept;
 void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z) {
     if (!(gCfg.quality && onRender(c))) { oDispatch(c, x, y, z); return; }
+    CpuHook cpu(cpuDispatch);
     if (gDiagKeys && !gR->fullPhase && gR->sceneStarted) {
         ComPtr<ID3D11ComputeShader> cs; c->CSGetShader(cs.GetAddressOf(), nullptr, nullptr);
         if (cs && bisectSkip(cs.Get(), true)) return;
@@ -1207,7 +1247,7 @@ void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z
         static bool told = false;
         if (!told) { told = true; char line[96]; std::snprintf(line, sizeof(line), "quality_compute_twins groups=%ux%ux%u views=0x%x\r\n", x, y, z, mask); logRaw(line); }
     }
-    { SegScope seg(segCompute, !gR->segLock); oDispatch(c, x, y, z); }
+    { SegScope seg(segCompute, !gR->segLock); CpuOrig o; oDispatch(c, x, y, z); }
     if (!gR->smallTwins.empty()) {
         ID3D11UnorderedAccessView* uav[8]{};
         c->CSGetUnorderedAccessViews(0, 8, uav);
@@ -1633,13 +1673,16 @@ void endFullPhase(ID3D11DeviceContext* c) noexcept {
     }
 }
 void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
+    CpuHook cpu(cpuBind);
     if (gCfg.quality && gR && gR->fullPhase && onRender(c) && n <= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) {
         ID3D11RenderTargetView* m[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{}; ID3D11DepthStencilView* md = nullptr;
         mapTargets(c, n, rtv, dsv, m, &md);
-        oOMSetRenderTargets(c, n, m, md); updateTargetScale(n, m, md); updateMainBound(dsv); segTarget(); return;
+        { CpuOrig o; oOMSetRenderTargets(c, n, m, md); } updateTargetScale(n, m, md); updateMainBound(dsv); segTarget(); return;
     }
     if (gCfg.quality && onRender(c)) {
-        oOMSetRenderTargets(c, n, rtv, depthFor(c, n, rtv, dsv)); updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv);
+        ID3D11DepthStencilView* bound = depthFor(c, n, rtv, dsv);
+        { CpuOrig o; oOMSetRenderTargets(c, n, rtv, bound); }
+        updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv);
         for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) markSmallDirtyView(rtv[i]);
         segTarget();
         return;
@@ -1649,6 +1692,7 @@ void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D
 }
 void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv,
     ID3D11DepthStencilView* dsv, UINT slot, UINT uavs, ID3D11UnorderedAccessView* const* uav, const UINT* counts) {
+    CpuHook cpu(cpuBind);
     ID3D11DepthStencilView* bound = dsv;
     ID3D11RenderTargetView* m[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{};
     ID3D11RenderTargetView* const* targets = rtv;
@@ -1656,7 +1700,7 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
         if (gR->fullPhase && n <= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) { mapTargets(c, n, rtv, dsv, m, &bound); targets = m; }
         else bound = depthFor(c, n, rtv, dsv);
     }
-    oOMSetRenderTargetsAndUAVs(c, n, targets, bound, slot, uavs, uav, counts);
+    { CpuOrig o; oOMSetRenderTargetsAndUAVs(c, n, targets, bound, slot, uavs, uav, counts); }
     if (onRender(c) && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
         updateTargetScale(n, targets, bound); updateMainBound(dsv); noteTargets(n, rtv, dsv);
         if (gCfg.quality) {
@@ -1676,18 +1720,11 @@ void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
     gR->fullSizeSlots = 0;
 }
 void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
-    oPSSetShader(c, ps, ci, n);
-    if (onRender(c)) {
-        gR->currentPS = ps; gR->currentRole = roleOf(ps);
-        if (gCfg.quality) {
-            // Loads (ld) without a pixel-position input: the shader computes
-            // texel coordinates from its UVs and the game's full-size screen
-            // constants (Pass 222, bisection: lighting pass cef26076, hair 678abf14).
-            bool need = false;
-            { std::lock_guard<std::mutex> lock(gPsMutex); auto it = gPsReads.find(ps); if (it != gPsReads.end()) need = it->second.parsed && it->second.loads && !it->second.position; }
-            gR->currentNeedsFull = need;
-        }
-    }
+    CpuHook cpu(cpuBind);
+    { CpuOrig o; oPSSetShader(c, ps, ci, n); }
+    // Pass 238: no more locked lookup of the Pass 222 flag here (its routing
+    // was removed by Pass 224; nothing read it).
+    if (onRender(c)) { gR->currentPS = ps; gR->currentRole = roleOf(ps); }
 }
 
 // ---------------------------------------------------------------- private GPU work
@@ -1860,7 +1897,9 @@ void onAnchor() noexcept {
     in.reset = gR->decision.reset; in.frameTimeMs = gR->frameMs;
     ++gR->st.evaluations;
     gpuMark(1);
+    const LONGLONG ngx0 = qpcNow();
     const HRESULT hr = gBackend->evaluate(c, in);
+    if (gR->gpuSampling) gCpu.ngx += qpcNow() - ngx0;
     gpuMark(2);
     gR->st.lastBackend = hr;
     if (FAILED(hr)) { gR->backendFailed = true; return; }
@@ -1906,7 +1945,12 @@ void noteLoadTwins() noexcept {
 // render scale) is bound in place of the original, restored after the draw.
 struct CbShadow { std::vector<uint32_t> data; uint32_t gen{}; ComPtr<ID3D11Buffer> twin; uint32_t twinGen{}; UINT width{}; };
 std::unordered_map<ID3D11Buffer*, CbShadow> gCb; // identity only, render thread
-struct CbPending { void* data{}; UINT width{}; };
+struct CbPending { void* data{}; UINT width{}; void* real{}; }; // real: the driver's mapping when data is a shadow (Pass 238)
+// Pass 238: a constant buffer mapped with WRITE_DISCARD is handed to the game
+// as a cached CPU copy; at Unmap it is written to the driver's
+// write-combined mapping in one go and scanned for size pairs from the copy.
+// Reading the mapping itself (uncached) cost CPU time on every update.
+std::unordered_map<ID3D11Resource*, std::vector<uint32_t>> gCbShadow;
 std::unordered_map<ID3D11Resource*, CbPending> gCbMapped;
 unsigned gCbPatchedBuffers = 0;
 ID3D11Buffer* constantBuffer(ID3D11Resource* r, UINT* width) noexcept {
@@ -1942,37 +1986,56 @@ unsigned patchSizes(uint32_t* words, size_t n) noexcept {
     }
     return count;
 }
+std::vector<uint32_t> gCbScratch; // render thread only (Pass 238: no allocation per update)
 void noteConstants(ID3D11Buffer* b, const void* data, UINT width) noexcept {
     try {
         const size_t n = width / 4;
-        std::vector<uint32_t> words(n);
-        std::memcpy(words.data(), data, n * 4);
-        if (!patchSizes(words.data(), n)) { gCb.erase(b); return; }
+        gCbScratch.resize(n);
+        std::memcpy(gCbScratch.data(), data, n * 4);
+        if (!patchSizes(gCbScratch.data(), n)) { if (!gCb.empty()) gCb.erase(b); return; }
         auto& sh = gCb[b];
         if (!sh.twin) ++gCbPatchedBuffers;
-        sh.data.swap(words); sh.width = width; ++sh.gen;
+        sh.data.swap(gCbScratch); sh.width = width; ++sh.gen;
     } catch (...) {}
 }
 HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub, D3D11_MAP type, UINT flags, D3D11_MAPPED_SUBRESOURCE* m) {
-    const HRESULT hr = oMap(c, r, sub, type, flags, m);
+    CpuHook cpu(cpuConst);
+    HRESULT hr;
+    { CpuOrig o; hr = oMap(c, r, sub, type, flags, m); }
     if (SUCCEEDED(hr) && m && m->pData && gCfg.quality && (type == D3D11_MAP_WRITE_DISCARD || type == D3D11_MAP_WRITE_NO_OVERWRITE || type == D3D11_MAP_WRITE) && onRender(c)) {
         UINT w = 0;
-        if (constantBuffer(r, &w)) { try { gCbMapped[r] = CbPending{m->pData, w}; } catch (...) {} }
+        if (constantBuffer(r, &w)) {
+            try {
+                CbPending p{m->pData, w, nullptr};
+                if (type == D3D11_MAP_WRITE_DISCARD && !sub && w >= 16 && w % 4 == 0) {
+                    if (gCbShadow.size() > 4096 && gCbMapped.empty()) gCbShadow.clear();
+                    auto& shadow = gCbShadow[r];
+                    shadow.resize(w / 4); // contents undefined after DISCARD: nothing to preserve
+                    p.real = m->pData; p.data = shadow.data(); m->pData = shadow.data();
+                }
+                gCbMapped[r] = p;
+            } catch (...) {}
+        }
     }
     return hr;
 }
 void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub) {
-    if (gCfg.quality && onRender(c) && !gCbMapped.empty()) {
+    CpuHook cpu(cpuConst);
+    // Not onRender(): a shadow handed out at Map must reach the driver even
+    // if the runtime died or is inside its own work in between.
+    if (gCfg.quality && gR && owner() && c == gR->ctx.Get() && !gCbMapped.empty()) {
         auto it = gCbMapped.find(r);
         if (it != gCbMapped.end()) {
-            noteConstants(static_cast<ID3D11Buffer*>(r), it->second.data, it->second.width);
+            if (it->second.real) std::memcpy(it->second.real, it->second.data, it->second.width); // the game's data reaches the driver first
+            if (onRender(c)) noteConstants(static_cast<ID3D11Buffer*>(r), it->second.data, it->second.width);
             gCbMapped.erase(it);
         }
     }
-    oUnmap(c, r, sub);
+    CpuOrig o; oUnmap(c, r, sub);
 }
 void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub, const D3D11_BOX* box, const void* data, UINT pitch, UINT depth) {
-    oUpdateSubresource(c, r, sub, box, data, pitch, depth);
+    CpuHook cpu(cpuConst);
+    { CpuOrig o; oUpdateSubresource(c, r, sub, box, data, pitch, depth); }
     if (!box && data && gCfg.quality && onRender(c)) {
         UINT w = 0;
         if (auto* b = constantBuffer(r, &w)) noteConstants(b, data, w);
@@ -2144,7 +2207,8 @@ void swapFullViews() noexcept {
     }
 }
 void STDMETHODCALLTYPE hkPSSetShaderResources(ID3D11DeviceContext* c, UINT start, UINT n, ID3D11ShaderResourceView* const* views) {
-    oPSSetShaderResources(c, start, n, views);
+    CpuHook cpu(cpuBind);
+    { CpuOrig o; oPSSetShaderResources(c, start, n, views); }
     if (!gCfg.quality || !onRender(c)) return;
     for (UINT i = 0; i < n && start + i < 16; ++i) {
         const UINT bit = 1u << (start + i);
@@ -2383,34 +2447,38 @@ void captureDraw(const char* call, UINT count, UINT instances, UINT start) noexc
 }
 void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (!onRender(c)) { oDraw(c, a, b); return; }
+    CpuHook cpu(cpuDraw);
     beforeDraw();
     probeBeforeDraw();
     captureDraw("draw", a, 1, b);
-    if (!diagSkip()) oDraw(c, a, b);
+    if (!diagSkip()) { CpuOrig o; oDraw(c, a, b); }
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
     if (!onRender(c)) { oDrawIndexed(c, a, b, v); return; }
+    CpuHook cpu(cpuDraw);
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed", a, 1, b);
-    if (!diagSkip()) oDrawIndexed(c, a, b, v);
+    if (!diagSkip()) { CpuOrig o; oDrawIndexed(c, a, b, v); }
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
     if (!onRender(c)) { oDrawInstanced(c, a, b, d, e); return; }
+    CpuHook cpu(cpuDraw);
     beforeDraw();
     probeBeforeDraw();
     captureDraw("instanced", a, b, d);
-    if (!diagSkip()) oDrawInstanced(c, a, b, d, e);
+    if (!diagSkip()) { CpuOrig o; oDrawInstanced(c, a, b, d, e); }
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
     if (!onRender(c)) { oDrawIndexedInstanced(c, a, b, d, v, e); return; }
+    CpuHook cpu(cpuDraw);
     beforeDraw();
     probeBeforeDraw();
     captureDraw("indexed_instanced", a, b, d);
-    if (!diagSkip()) oDrawIndexedInstanced(c, a, b, d, v, e);
+    if (!diagSkip()) { CpuOrig o; oDrawIndexedInstanced(c, a, b, d, v, e); }
     afterDraw();
 }
 
@@ -2466,6 +2534,20 @@ void gpuOnPresent() noexcept {
         gR->gpuSampling = false; gR->gpuPending = true;
         gR->gpuFillsCompute = gR->fillsCompute; gR->gpuFillsPost = gR->fillsPost; gR->gpuFillsSmall = gR->fillsSmall;
         gR->gpuStencilCopies = gR->stencilCopies; gR->gpuStencilSkipped = gR->stencilSkipped;
+        // Pass 238: CPU side of the same frame, known at once.
+        if (gR->frequency.QuadPart) {
+            const double f = 1000.0 / double(gR->frequency.QuadPart);
+            char line[512]; int k = std::snprintf(line, sizeof(line), "cpu_split wall=%.2f", double(qpcNow() - gCpu.start.QuadPart) * f);
+            double mod = 0, hooks = 0;
+            for (int i = 0; i < cpuCount && k > 0 && k < int(sizeof(line)) - 64; ++i) {
+                const double t = double(gCpu.total[i]) * f, o = double(gCpu.orig[i]) * f;
+                hooks += t; mod += t - o;
+                k += std::snprintf(line + k, sizeof(line) - size_t(k), " %s=%.2f/%.2f/%u", kCpuNames[i], t, o, gCpu.calls[i]);
+            }
+            if (k > 0 && k < int(sizeof(line)) - 64)
+                std::snprintf(line + k, sizeof(line) - size_t(k), " hooks=%.2f mod=%.2f ngx=%.2f cb_shadows=%zu\r\n", hooks, mod, double(gCpu.ngx) * f, gCbShadow.size());
+            logRaw(line);
+        }
         return;
     }
     if (gR->gpuPending) {
@@ -2513,6 +2595,7 @@ void gpuOnPresent() noexcept {
         gR->gpuSampling = true; gR->gpuAnchor = false;
         gR->segN = gR->segRead = 0; gR->segOverflow = false;
         gR->segCur = 0xff; segSet(segNone); // the kind changes at the first target binding
+        gCpu = CpuStats{}; QueryPerformanceCounter(&gCpu.start);
     }
 }
 void onPresent(IDXGISwapChain* chain) noexcept {
