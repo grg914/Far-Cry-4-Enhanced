@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E04",
+    "checkpoint": "E05",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI970 5/5; 455 local equivalent in-memory ADS sensitivity checks; E04 CI pending",
+    "validation": "CI972 5/5; E05 read-only private archive audit, no runtime change",
     "available": false,
-    "next": "Authenticate stock ADS and sensitivity fields on existing stock targets; integrate only verified selective changes into reversible staging and validate game effect",
+    "next": "Authenticate stock ADS and sensitivity fields; selectively compare stock texture/bug-fix candidates; keep actual runtime and asset activation gated.",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -720,6 +720,13 @@
       "local_checks": 455,
       "matched_other_mod": 57,
       "different_factors": 28,
+      "game_verified": false
+    },
+    "restoration": {
+      "goal": "faithful vanilla texture/visual cleanup and bug fixes",
+      "journal": "docs/vanilla-restoration.md",
+      "first_candidate": "Sharper Vanilla Sights five XBT textures",
+      "golden_archive_complete": false,
       "game_verified": false
     }
   }
