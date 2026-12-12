@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E16",
+    "checkpoint": "E18-MV",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI1004 5/5 on a25e476; native Windows CTest 61/61 including E17-MV histogram; E18-MV jitter switch CI pending.",
+    "validation": "CI1006 5/5 on b2cd2eb; Windows native CTest 61/61",
     "available": false,
-    "next": "Disassemble exact e1be1808 resolve PS from existing game archives; then prove live t4/CB0, scene encoding/pre-exposure, RT1 consumer, UI and FP16 scRGB presentation before sibling sidecar implementation.",
+    "next": "Coordinate Claude's -SansMipBias and merge current main into this branch immediately before controlled A/B; never rebase; no game trial before sync.",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -816,14 +816,15 @@
       "hybrid_switch": "-MotionHybrid / FC4_DIRECT_MOTION_HYBRID=1; OFF by default",
       "dense_validity_verified": false,
       "jitter_contract_verified": false,
-      "hybrid_ci": "CI1004 5/5; native Windows CTest 61/61; WARP histogram and CS state restoration passed",
+      "hybrid_ci": "CI1006 5/5; Windows native CTest 61/61; WARP hybrid shader, provenance histogram, CS restoration",
       "next": "Verify E18-MV CI; then coordinate current main SHA and -SansMipBias with Claude before non-destructive merge and controlled A/B.",
       "branch_commit_parent": "4b33fe741e459b41442cf7be717719f562bf6bff",
       "producer_identity_gate": "same-frame canonical COM identity match between incoming t1 and MRT4 bound by one of nine exact SHA-256 producer shaders; bounded 8 targets per producer; fail closed",
       "validity_mask": "optional R32_UINT provenance output: 0 invalid camera/depth, 1 camera-only, 2 native zero-sentinel camera fallback, 3 finite native object vector, 4 invalid native vector",
       "validity_switch": "-MotionHybrid -MotionValidity / FC4_DIRECT_MOTION_VALIDITY=1; OFF by default",
       "validity_histogram": "CI-validated only: GPU 16x16 reduction, DO_NOT_WAIT staging readback every 120 frames, mask write every 120 frames, 8,388,608-pixel cap; no game histogram captured",
-      "jitter_correction_switch": "-MotionJitterCorrection requires -MotionHybrid; OFF by default; +J/extent applied only after raw sentinel test"
+      "jitter_correction_switch": "-MotionJitterCorrection requires -MotionHybrid; OFF by default; +J/extent applied after raw sentinel",
+      "mip_bias_toggle": "not present on this branch; request -SansMipBias on main from Claude and merge main immediately before trial"
     }
   }
 }
