@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 236 (2026-12-12) — Biais de mip DLSS sur les samplers anisotropes : textures plus nettes, surtout en Ultra Perf.
+
 Pass 235 (2026-12-12) — Équilibre et Ultra Perf validés ; Performance passe à l'échelle 0,52 (lignes noires à 1/2).
 
 Pass 234 (2026-12-12) — HBAO+ validé en Qualité (plus d'ombres fantômes). Ajout du mode Ultra Performance et du preset automatique (M, L en Ultra Perf).

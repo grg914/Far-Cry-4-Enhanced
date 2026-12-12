@@ -84,6 +84,14 @@ PFN_Dispatch oDispatch{};
 PFN_Map oMap{}; PFN_Unmap oUnmap{}; PFN_UpdateSubresource oUpdateSubresource{};
 PFN_PSSetShaderResources oPSSetShaderResources{};
 PFN_CreateShaderResourceView oCreateShaderResourceView{};
+// Pass 236: DLSS texture mip bias (DLSS programming guide: LOD bias =
+// log2(render width / display width)). Without it the game picks texture
+// mips for the render resolution: blurry textures, worst in Ultra
+// Performance (720p). Only anisotropic samplers (material textures) get it;
+// post-process, shadow comparison and the mod's own samplers are untouched.
+using PFN_CreateSamplerState = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const D3D11_SAMPLER_DESC*, ID3D11SamplerState**);
+PFN_CreateSamplerState oCreateSamplerState{};
+std::atomic<unsigned> gBiasedSamplers{0};
 
 // ---------------------------------------------------------------- global state
 std::atomic<bool> gInstalled{false}, gDead{false}, gChainHooked{false};
@@ -850,6 +858,22 @@ bool hasMark(ID3D11DeviceChild* o, const GUID& g) noexcept {
 HRESULT STDMETHODCALLTYPE hkCreateShaderResourceView(ID3D11Device* d, ID3D11Resource* r, const D3D11_SHADER_RESOURCE_VIEW_DESC* desc, ID3D11ShaderResourceView** out) {
     const HRESULT hr = oCreateShaderResourceView(d, r, desc, out);
     if (SUCCEEDED(hr) && out && *out && !tInside && gCfg.quality && hasMark(r, kFullSizeRead)) { const uint32_t one = 1; (*out)->SetPrivateData(kFullSizeRead, sizeof(one), &one); }
+    return hr;
+}
+void logRaw(const char* text) noexcept;
+HRESULT STDMETHODCALLTYPE hkCreateSamplerState(ID3D11Device* d, const D3D11_SAMPLER_DESC* desc, ID3D11SamplerState** out) {
+    if (!desc || tInside || !gCfg.quality || gCfg.scale <= 0.f || gCfg.scale >= 1.f ||
+        (desc->Filter != D3D11_FILTER_ANISOTROPIC && desc->Filter != D3D11_FILTER_MINIMUM_ANISOTROPIC && desc->Filter != D3D11_FILTER_MAXIMUM_ANISOTROPIC))
+        return oCreateSamplerState(d, desc, out);
+    D3D11_SAMPLER_DESC sd = *desc;
+    sd.MipLODBias = (std::max)(-16.f, (std::min)(15.99f, sd.MipLODBias + std::log2(gCfg.scale)));
+    const HRESULT hr = oCreateSamplerState(d, &sd, out);
+    const unsigned n = gBiasedSamplers.fetch_add(1, std::memory_order_relaxed);
+    if (n < 3) {
+        char line[128]; std::snprintf(line, sizeof(line), "quality_mip_bias game=%.2f applied=%.2f aniso=%u hr=0x%08lx\r\n",
+            desc->MipLODBias, sd.MipLODBias, desc->MaxAnisotropy, (unsigned long)hr);
+        logRaw(line);
+    }
     return hr;
 }
 // ---- DLSS Quality: copies between a render-scale texture and a full-size
@@ -2553,6 +2577,7 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {cv[15], reinterpret_cast<void*>(&hkUnmap), reinterpret_cast<void**>(&oUnmap)},
         {cv[48], reinterpret_cast<void*>(&hkUpdateSubresource), reinterpret_cast<void**>(&oUpdateSubresource)},
         {dv[7], reinterpret_cast<void*>(&hkCreateShaderResourceView), reinterpret_cast<void**>(&oCreateShaderResourceView)},
+        {dv[23], reinterpret_cast<void*>(&hkCreateSamplerState), reinterpret_cast<void**>(&oCreateSamplerState)},
         {fv[10], reinterpret_cast<void*>(&hkCreateSwapChain), reinterpret_cast<void**>(&oCreateSwapChain)},
     };
     // DLSS Quality only: ID3D11Texture2D::GetDesc (vtable 10), located on a
