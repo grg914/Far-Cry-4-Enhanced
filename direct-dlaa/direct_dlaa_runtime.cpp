@@ -88,11 +88,9 @@ struct Render {
     // viewport tracking
     ID3D11PixelShader* currentPS{}; Role currentRole{roleNone};
     D3D11_VIEWPORT vps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
-    D3D11_VIEWPORT vpsShifted[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT vpCount{}; bool vpValid{}, mainBound{}, vpJittered{};
     bool sceneStarted{}; // main depth was bound this frame (jitter scope "scene")
     bool postAnchor{}; // the scene is resolved: the rest of the frame (post, UI) is never shifted
-    ComPtr<ID3D11DepthStencilState> dssLast; bool dssLastTested{true}; // held: the cached identity cannot be reused
     Jitter vpOffset{};
     // private resources
     ComPtr<ID3D11ComputeShader> prepareCs;
@@ -181,13 +179,13 @@ void logLine(const char* reason) noexcept {
     const int n = std::snprintf(line, sizeof(line),
         "%s mode=%s extent=%ux%u presents=%llu published=%llu consecutive=%llu max_consecutive=%llu misses=%llu "
         "fallbacks=%llu backend_failures=%llu evaluations=%llu motion=%llu anchors=%llu jittered_viewports=%llu "
-        "unjittered=%llu fullscreen_unshifted=%llu foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f\r\n",
+        "unjittered=%llu foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f\r\n",
         reason, modeName(gR->controller.mode()), gR->width, gR->height,
         (unsigned long long)s.presents, (unsigned long long)s.published, (unsigned long long)s.consecutive,
         (unsigned long long)s.maxConsecutive, (unsigned long long)s.misses, (unsigned long long)s.fallbacks,
         (unsigned long long)s.backendFailures, (unsigned long long)gR->st.evaluations,
         (unsigned long long)gR->st.motionCaptures, (unsigned long long)gR->st.anchors,
-        (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames, (unsigned long long)gR->st.unshiftedFullscreen,
+        (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames,
         (unsigned long long)gR->st.foreignPresents, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved,
         gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax);
     gR->msSum = gR->msMax = 0; gR->msCount = 0;
@@ -208,6 +206,8 @@ void logRaw(const char* text) noexcept {
 // position (follows a viewport-scaled render rectangle as is). Read-only.
 struct PsReads { char id[9]{}; uint16_t samples{}, loads{}; bool position{}; bool parsed{}; };
 std::mutex gPsMutex;
+std::atomic<bool> gProbeOpen{true}; // closed after kProbeFrames armed frames: no probe cost afterwards
+constexpr unsigned kProbeFrames = 1200;
 std::unordered_map<const void*, PsReads> gPsReads; // keyed by shader object, never dereferenced
 
 PsReads scanDxbc(const unsigned char* code, size_t size, const unsigned char (&digest)[32]) noexcept {
@@ -240,14 +240,22 @@ PsReads scanDxbc(const unsigned char* code, size_t size, const unsigned char (&d
     return r;
 }
 void notePixelShader(const void* ps, const void* code, size_t size, const unsigned char (&digest)[32]) noexcept {
+    if (!gProbeOpen.load(std::memory_order_relaxed)) return;
     const PsReads r = scanDxbc(static_cast<const unsigned char*>(code), size, digest);
     try { std::lock_guard<std::mutex> lock(gPsMutex); if (gPsReads.size() < 16384) gPsReads[ps] = r; } catch (...) {}
 }
 // Called for draws that do not test depth while the scene is jittered: the
 // full-screen scene passes. One line per shader, at most 96.
+std::unordered_map<const void*, bool> gProbeSeen;
+void closeProbe() noexcept {
+    gProbeOpen = false;
+    try { std::lock_guard<std::mutex> lock(gPsMutex); std::unordered_map<const void*, PsReads>().swap(gPsReads); } catch (...) {}
+    std::unordered_map<const void*, bool>().swap(gProbeSeen);
+}
+unsigned gProbeLogged = 0, gProbeFrames = 0;
 void probeScenePass() noexcept {
-    static unsigned logged = 0;
-    static std::unordered_map<const void*, bool> seen;
+    auto& logged = gProbeLogged;
+    auto& seen = gProbeSeen;
     const void* ps = gR->currentPS;
     if (logged >= 96 || !ps) return;
     try {
@@ -330,7 +338,6 @@ bool submitViewports(UINT n, const D3D11_VIEWPORT* vps) noexcept {
         }
         if (any) {
             oRSSetViewports(gR->ctx.Get(), n, tmp);
-            std::memcpy(gR->vpsShifted, tmp, n * sizeof(D3D11_VIEWPORT));
             gR->vpJittered = true; gR->vpOffset = gR->decision.offset; ++gR->st.jitteredViewports;
             gR->jitteredThisFrame = true;
             return true;
@@ -569,53 +576,43 @@ void beforeDraw() noexcept {
     else if (!gR->anchorSeen) onAnchor();
     if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
 }
-// Only 3D geometry is jittered: a draw is shifted when it tests or writes the
-// main depth. Passes without depth test and write (deferred lighting and
-// shadow resolves, full-screen post, overlays) read their inputs through
-// interpolated coordinates and keep the game's own viewport, as with a
-// jittered projection matrix (docs/viewport-jitter-pivot.md). A vertex-count
-// heuristic tried in 551de2b also unshifted depth-tested quads and drew a
-// flickering bar at the bottom of the screen.
+// Scene-pass probe only: whether the bound depth-stencil state tests depth.
+// Every draw keeps the viewport chosen by submitViewports (Pass 203 removed the
+// unshifting of depth-disabled draws: it brought back the bottom bar).
 bool depthTestedOrWritten() noexcept {
     ComPtr<ID3D11DepthStencilState> state; UINT ref = 0;
     gR->ctx->OMGetDepthStencilState(state.GetAddressOf(), &ref);
     if (!state) return true; // default state: depth test and write enabled
-    if (state.Get() == gR->dssLast.Get()) return gR->dssLastTested;
     D3D11_DEPTH_STENCIL_DESC d{}; state->GetDesc(&d);
-    gR->dssLast = state;
-    gR->dssLastTested = d.DepthEnable != FALSE; // DepthEnable=FALSE disables both test and write
-    return gR->dssLastTested;
+    return d.DepthEnable != FALSE;
 }
-// Pass 203: off. Unshifting depth-disabled draws brought back the bottom bar
-// (photo 2026-12-12) and did not stop the shadow flicker.
-constexpr bool gUnshiftDepthDisabled = false;
-template <class F> void drawMaybeUnjittered(F&& draw) noexcept {
-    if (gR->vpJittered && gR->controller.mode() == Mode::armed && !depthTestedOrWritten()) probeScenePass();
-    if (!gUnshiftDepthDisabled || !gR->vpJittered || depthTestedOrWritten()) { draw(); return; }
-    oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vps);
-    draw();
-    oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vpsShifted);
-    ++gR->st.unshiftedFullscreen;
+// Probe cost is paid only during the first armed frames, then never again.
+inline void probeBeforeDraw() noexcept {
+    if (gProbeOpen.load(std::memory_order_relaxed) && gR->vpJittered && gR->controller.mode() == Mode::armed && !depthTestedOrWritten()) probeScenePass();
 }
 void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (!onRender(c)) { oDraw(c, a, b); return; }
     beforeDraw();
-    drawMaybeUnjittered([&] { oDraw(c, a, b); });
+    probeBeforeDraw();
+    oDraw(c, a, b);
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
     if (!onRender(c)) { oDrawIndexed(c, a, b, v); return; }
     beforeDraw();
-    drawMaybeUnjittered([&] { oDrawIndexed(c, a, b, v); });
+    probeBeforeDraw();
+    oDrawIndexed(c, a, b, v);
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
     if (!onRender(c)) { oDrawInstanced(c, a, b, d, e); return; }
     beforeDraw();
-    drawMaybeUnjittered([&] { oDrawInstanced(c, a, b, d, e); });
+    probeBeforeDraw();
+    oDrawInstanced(c, a, b, d, e);
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
     if (!onRender(c)) { oDrawIndexedInstanced(c, a, b, d, v, e); return; }
     beforeDraw();
-    drawMaybeUnjittered([&] { oDrawIndexedInstanced(c, a, b, d, v, e); });
+    probeBeforeDraw();
+    oDrawIndexedInstanced(c, a, b, d, v, e);
 }
 
 // ---------------------------------------------------------------- swapchain
@@ -698,6 +695,8 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         gR->decision = gR->controller.decision();
     }
     if (gR->controller.mode() == Mode::dead) { die(report.deviceLost ? "device_removed" : "backend_broken"); return; }
+    if (gProbeOpen.load(std::memory_order_relaxed) && gR->controller.mode() == Mode::armed &&
+        (++gProbeFrames >= kProbeFrames || gProbeLogged >= 96)) { closeProbe(); logLine("scene_probe_closed"); }
     if (gCfg.fpsOverlay) {
         // At the Present boundary, on the game's back buffer, state restored.
         static fc4native::FpsOverlay overlay;
