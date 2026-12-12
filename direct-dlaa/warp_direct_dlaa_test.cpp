@@ -212,34 +212,6 @@ int main() {
     REQUIRE(SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &sd,
         e.chain.GetAddressOf(), e.device.GetAddressOf(), nullptr, e.ctx.GetAddressOf())));
 
-    // Raw census: odd extent crosses group boundaries; negative zero,
-    // one finite nonzero, Inf and NaN. Verify exact counts and CS binding restoration.
-    {
-        constexpr UINT mw=19,mh=17;
-        uint16_t data[mw*mh*2]{};
-        data[0]=0x8000; data[2*(mw*mh-1)]=0x3c00;
-        data[2*16]=0x7c00; data[2*(mw+1)+1]=0x7e00;
-        D3D11_TEXTURE2D_DESC td{}; td.Width=mw; td.Height=mh; td.MipLevels=td.ArraySize=1;
-        td.Format=DXGI_FORMAT_R16G16_FLOAT; td.SampleDesc.Count=1; td.Usage=D3D11_USAGE_IMMUTABLE; td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-        D3D11_SUBRESOURCE_DATA init{data,mw*4,0};
-        ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11ShaderResourceView> srv;
-        REQUIRE(SUCCEEDED(e.device->CreateTexture2D(&td,&init,tex.GetAddressOf())));
-        REQUIRE(SUCCEEDED(e.device->CreateShaderResourceView(tex.Get(),nullptr,srv.GetAddressOf())));
-        e.ctx->CSSetShaderResources(0,1,srv.GetAddressOf());
-        MotionCensus probe; REQUIRE(probe.prepare(e.device.Get(),mw,mh)==S_OK);
-        REQUIRE(probe.submit(e.ctx.Get(),srv.Get(),17)==S_OK);
-        CHECK(probe.submit(e.ctx.Get(),srv.Get(),18)==S_FALSE);
-        ComPtr<ID3D11ShaderResourceView> restored; e.ctx->CSGetShaderResources(0,1,restored.GetAddressOf());
-        CHECK(restored.Get()==srv.Get());
-        e.ctx->Flush(); MotionCensusResult result{}; HRESULT hr=S_FALSE;
-        for(unsigned i=0;i<1000 && hr==S_FALSE;++i) { hr=probe.poll(e.ctx.Get(),result); if(hr==S_FALSE) Sleep(1); }
-        REQUIRE(hr==S_OK);
-        CHECK(result.frame==17 && result.pixels==mw*mh && result.nonzero==1 && result.invalid==2);
-        CHECK(probe.poll(e.ctx.Get(),result)==S_FALSE);
-        probe.reset(); CHECK(probe.submit(e.ctx.Get(),srv.Get(),19)==S_FALSE);
-        ID3D11ShaderResourceView* none=nullptr; e.ctx->CSSetShaderResources(0,1,&none);
-    }
-
     // ---------------------------------------------------------------- shaders (identities from bytecode)
     auto vsb = compile("float4 main(uint id:SV_VertexID):SV_Position{float2 uv=float2((id<<1)&2,id&2);return float4(uv*float2(2,-2)+float2(-1,1),0.5,1);}", "vs_5_0");
     auto mb = compile("Texture2D<float> D:register(t0);cbuffer E:register(b0){float4 m[4];};float2 main(float4 p:SV_Position):SV_Target{return float2(D.Load(int3(p.xy,0)),m[0].x);}", "ps_5_0");
@@ -451,6 +423,38 @@ int main() {
     const auto evaluations = mock.evaluations;
     for (int i = 0; i < 5; ++i) frame();
     CHECK(mock.evaluations == evaluations);
+
+    // Raw census: odd extent crosses group boundaries; negative zero,
+    // one finite nonzero, Inf and NaN. Verify exact counts and CS binding restoration.
+    {
+        ComPtr<ID3D11Device> censusDevice; ComPtr<ID3D11DeviceContext> censusContext;
+        REQUIRE(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,&fl,1,D3D11_SDK_VERSION,
+            censusDevice.GetAddressOf(),nullptr,censusContext.GetAddressOf())));
+        constexpr UINT mw=19,mh=17;
+        uint16_t data[mw*mh*2]{};
+        data[0]=0x8000; data[2*(mw*mh-1)]=0x3c00;
+        data[2*16]=0x7c00; data[2*(mw+1)+1]=0x7e00;
+        D3D11_TEXTURE2D_DESC td{}; td.Width=mw; td.Height=mh; td.MipLevels=td.ArraySize=1;
+        td.Format=DXGI_FORMAT_R16G16_FLOAT; td.SampleDesc.Count=1; td.Usage=D3D11_USAGE_IMMUTABLE; td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA init{data,mw*4,0};
+        ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11ShaderResourceView> srv;
+        REQUIRE(SUCCEEDED(censusDevice->CreateTexture2D(&td,&init,tex.GetAddressOf())));
+        REQUIRE(SUCCEEDED(censusDevice->CreateShaderResourceView(tex.Get(),nullptr,srv.GetAddressOf())));
+        censusContext->CSSetShaderResources(0,1,srv.GetAddressOf());
+        MotionCensus probe; REQUIRE(probe.prepare(censusDevice.Get(),mw,mh)==S_OK);
+        REQUIRE(probe.submit(censusContext.Get(),srv.Get(),17)==S_OK);
+        CHECK(probe.submit(censusContext.Get(),srv.Get(),18)==S_FALSE);
+        ComPtr<ID3D11ShaderResourceView> restored; censusContext->CSGetShaderResources(0,1,restored.GetAddressOf());
+        CHECK(restored.Get()==srv.Get());
+        censusContext->Flush(); MotionCensusResult result{}; HRESULT hr=S_FALSE;
+        for(unsigned i=0;i<1000 && hr==S_FALSE;++i) { hr=probe.poll(censusContext.Get(),result); if(hr==S_FALSE) Sleep(1); }
+        REQUIRE(hr==S_OK);
+        std::fprintf(stderr,"motion census frame=%llu pixels=%llu nonzero=%llu invalid=%llu\n",(unsigned long long)result.frame,(unsigned long long)result.pixels,(unsigned long long)result.nonzero,(unsigned long long)result.invalid);
+        CHECK(result.frame==17 && result.pixels==mw*mh && result.nonzero==1 && result.invalid==2);
+        CHECK(probe.poll(censusContext.Get(),result)==S_FALSE);
+        probe.reset(); CHECK(probe.submit(censusContext.Get(),srv.Get(),19)==S_FALSE);
+        ID3D11ShaderResourceView* none=nullptr; censusContext->CSSetShaderResources(0,1,&none);
+    }
 
     DestroyWindow(hwnd);
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }

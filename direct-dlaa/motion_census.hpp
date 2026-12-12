@@ -39,9 +39,11 @@ void main(uint3 p:SV_DispatchThreadID,uint3 g:SV_GroupID,uint i:SV_GroupIndex) {
     uint w,h; Raw.GetDimensions(w,h);
     uint2 v=0;
     if(p.x<w && p.y<h) {
-        float2 m=Raw.Load(int3(p.xy,0));
-        bool bad=any(isnan(m))||any(isinf(m));
-        v=uint2(!bad && any(m!=0),bad);
+        // Inspect IEEE-754 bits after the typed FP16 -> FP32 load.
+        // Ignore the sign bit for +/- zero; exponent 255 covers Inf/NaN.
+        uint2 bits=asuint(Raw.Load(int3(p.xy,0))) & 0x7fffffffu;
+        bool bad=any(bits>=0x7f800000u);
+        v=uint2(!bad && any(bits!=0u) ? 1u : 0u,bad ? 1u : 0u);
     }
     Part[i]=v;
     GroupMemoryBarrierWithGroupSync();
@@ -68,17 +70,20 @@ void main(uint3 p:SV_DispatchThreadID,uint3 g:SV_GroupID,uint i:SV_GroupIndex) {
     }
     // Execute before native draw and before view substitution. A bound PS SRV
     // is already a read view. No OM mutation, no private resource aliases.
-    HRESULT submit(ID3D11DeviceContext* c, ID3D11ShaderResourceView* raw, uint64_t frame) noexcept {
+    HRESULT submit(ID3D11DeviceContext* c, ID3D11ShaderResourceView* raw, uint64_t frame,
+                   const D3D11_TEXTURE2D_DESC* actual=nullptr) noexcept {
         if(!c || !raw || !ready(w_,h_) || pending_ || c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE) return S_FALSE;
         D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; raw->GetDesc(&vd);
         if(vd.Format!=DXGI_FORMAT_R16G16_FLOAT || vd.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D || vd.Texture2D.MostDetailedMip) return E_INVALIDARG;
         Ptr<ID3D11Resource> res; raw->GetResource(res.GetAddressOf());
         Ptr<ID3D11Texture2D> tex;
         if(!res || FAILED(res.As(&tex))) return E_INVALIDARG;
-        D3D11_TEXTURE2D_DESC td{}; tex->GetDesc(&td);
-        // The live proxy separately validates realDesc: GetDesc can be virtualized.
-        // A mismatch here is a conservative refusal, never a resized sample.
-        if(td.Width!=w_ || td.Height!=h_ || td.SampleDesc.Count!=1 || td.ArraySize!=1) return E_INVALIDARG;
+        D3D11_TEXTURE2D_DESC td{};
+        // Live caller supplies the exact native descriptor from realDesc on
+        // this resource; controlled callers use ordinary GetDesc.
+        if(actual) td=*actual; else tex->GetDesc(&td);
+        if(td.Width!=w_ || td.Height!=h_ || td.SampleDesc.Count!=1 || td.ArraySize!=1 ||
+           (td.Format!=DXGI_FORMAT_R16G16_FLOAT && td.Format!=DXGI_FORMAT_R16G16_TYPELESS)) return E_INVALIDARG;
         Ptr<ID3D11Device> owner, viewDevice; c->GetDevice(owner.GetAddressOf()); raw->GetDevice(viewDevice.GetAddressOf());
         if(owner.Get()!=viewDevice.Get()) return E_INVALIDARG;
         Ptr<ID3D11Predicate> pred; BOOL value=FALSE; c->GetPredication(pred.GetAddressOf(),&value);

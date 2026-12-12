@@ -1531,7 +1531,7 @@ void captureMotion() noexcept {
             if(rr && SUCCEEDED(rr.As(&mt))) {
                 realDesc(mt.Get(), &rt);
                 if(rt.Width==td.Width && rt.Height==td.Height && rr.Get()!=res.Get())
-                    hr=gR->motionCensus.submit(c,raw.Get(),gR->frameNo);
+                    hr=gR->motionCensus.submit(c,raw.Get(),gR->frameNo,&rt);
             }
         }
         char line[220]; std::snprintf(line,sizeof(line),"motion_raw frame=%llu view=%u format=%u real=%ux%u samples=%u depth=%ux%u submit=0x%08x\r\n",

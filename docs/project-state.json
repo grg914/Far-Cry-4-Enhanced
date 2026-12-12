@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E12",
+    "checkpoint": "E13",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI989 5/5 verified; E12 motion census CI pending; no live verification",
+    "validation": "CI991 4/5, native_warp_direct_dlaa 48 assertions; E13 correction CI pending",
     "available": false,
-    "next": "Verify E12 CI; reconcile exact DLSS baseline after owner Pass237 FPS result; qualify native t1 producer constants, real descriptor and spatial coverage before hybrid; preserve HDR/ADS/AF16",
+    "next": "Verify E13 CI before producer constants instrumentation and controlled hybrid. Merge validated main into branch immediately before combined trial, preserve branch-only work. Include mip bias A/B and motion blur ON/OFF.",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -765,11 +765,13 @@
         "branch_only": 11,
         "upstream_only": 7
       },
-      "raw_probe": "explicit MotionProbe; 120 frame interval; group reduction; asynchronous bounded readback",
+      "raw_probe": "explicit MotionProbe; 120 frame interval; group reduction; asynchronous bounded readback; exact real descriptor",
       "native_coverage_verified": false,
       "hybrid_enabled": false,
       "producer_constants_verified": false,
-      "game_verified": false
+      "game_verified": false,
+      "upstream_reference_reported": "f3a1ce0",
+      "baseline_policy": "merge not rebase immediately before trial; no modifications to main; Claude owns FPS/stability"
     }
   }
 }
