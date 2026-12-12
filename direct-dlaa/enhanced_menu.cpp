@@ -52,14 +52,35 @@ namespace {
 using namespace detail;
 
 // ------------------------------------------------------------- settings file
-// %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini: the game folder may
-// not be writable for the game (the 6d46da6 trial saved nothing there).
+// <LocalAppData>\FarCry4Enhanced\fc4-enhanced-menu.ini. The game folder may not
+// be writable (6d46da6 trial) and the game, started by Ubisoft Connect, may
+// not see LOCALAPPDATA (c526289 trial: saved=0, no file error), so the folder
+// is also taken from USERPROFILE or from the log path (inside FarCry4Enhanced).
+void logLine(const char* fmt, ...) noexcept;
+bool workFolder(wchar_t* path, size_t cap, const char** from) noexcept {
+    DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", path, DWORD(cap));
+    if (n && n + 48 < cap && path[1] == L':') { wcscat_s(path, cap, L"\\FarCry4Enhanced"); *from = "localappdata"; return true; }
+    n = GetEnvironmentVariableW(L"USERPROFILE", path, DWORD(cap));
+    if (n && n + 64 < cap && path[1] == L':') { wcscat_s(path, cap, L"\\AppData\\Local\\FarCry4Enhanced"); *from = "userprofile"; return true; }
+    n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", path, DWORD(cap));
+    if (n && n < cap && path[1] == L':') {
+        static const wchar_t kName[] = L"\\FarCry4Enhanced\\";
+        for (wchar_t* at = path; *at; ++at)
+            if (!_wcsnicmp(at, kName, 17)) { at[16] = 0; *from = "log"; return true; }
+    }
+    return false;
+}
 bool settingsPath(wchar_t* path, size_t cap) noexcept {
-    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", path, DWORD(cap));
-    if (!n || n + 48 >= cap || path[1] != L':') return false;
-    wcscat_s(path, cap, L"\\FarCry4Enhanced");
+    const char* from = "none";
+    if (!workFolder(path, cap, &from) || std::wcslen(path) + 24 >= cap) return false;
     CreateDirectoryW(path, nullptr);  // usually exists (work folder)
     wcscat_s(path, cap, L"\\fc4-enhanced-menu.ini");
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true)) {
+        char narrow[MAX_PATH * 2]{};
+        WideCharToMultiByte(CP_UTF8, 0, path, -1, narrow, int(sizeof(narrow)), nullptr, nullptr);
+        logLine("menu_settings_path from=%s path=%s", from, narrow);
+    }
     return true;
 }
 
@@ -213,36 +234,24 @@ unsigned guardedScan(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2
     return scanRegion(p, n, vtable, vtable2, mine);
 #endif
 }
-// Regions where page objects were found: the game re-creates the options
-// page each time the menu opens, usually in the same heap region, so those
-// are rescanned every 250 ms and the whole address space every 15 s.
-constexpr unsigned kHotMax = 16;
-uintptr_t gHot[kHotMax]{}; size_t gHotSize[kHotMax]{}; unsigned gHotCount = 0;
-void rememberHot(uintptr_t base, size_t size) noexcept {
-    for (unsigned i = 0; i < gHotCount; ++i) if (gHot[i] == base) { gHotSize[i] = size; return; }
-    const unsigned slot = gHotCount < kHotMax ? gHotCount++ : base % kHotMax;
-    gHot[slot] = base; gHotSize[slot] = size;
-}
-unsigned scanOnce(bool hotOnly) noexcept {
+// The game creates a new options page object each time the menu opens, in a
+// fresh small private region (64-192 KB in the c526289 trial), so regions up
+// to 1 MB are scanned every 250 ms and every region every 15 s.
+constexpr size_t kSmallRegion = 0x100000;
+size_t gLastScanned = 0;
+unsigned scanOnce(bool smallOnly) noexcept {
     const uintptr_t vtable = uintptr_t(gBase + kRvaVtable), vtable2 = uintptr_t(gBase + kRvaVtable2), mine = uintptr_t(&gTable[0]);
     unsigned hits = 0;
+    size_t scanned = 0;
     MEMORY_BASIC_INFORMATION m{};
-    if (hotOnly) {
-        for (unsigned i = 0; i < gHotCount; ++i) {
-            // The region may have been released since: check it again first.
-            if (VirtualQuery(reinterpret_cast<void*>(gHot[i]), &m, sizeof(m)) != sizeof(m) || m.State != MEM_COMMIT ||
-                m.Type != MEM_PRIVATE || !readable(m.Protect) || uintptr_t(m.BaseAddress) != gHot[i]) continue;
-            hits += guardedScan(static_cast<uintptr_t*>(m.BaseAddress), m.RegionSize / sizeof(uintptr_t), vtable, vtable2, mine);
-        }
-        return hits;
-    }
     for (uintptr_t at = 0x10000; at < 0x7FFFFFFF0000ull && VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof(m)) == sizeof(m);
          at = uintptr_t(m.BaseAddress) + m.RegionSize) {
         if (m.State != MEM_COMMIT || m.Type != MEM_PRIVATE || !readable(m.Protect) || m.RegionSize < 0x200) continue;
-        const unsigned found = guardedScan(static_cast<uintptr_t*>(m.BaseAddress), m.RegionSize / sizeof(uintptr_t), vtable, vtable2, mine);
-        if (found) rememberHot(uintptr_t(m.BaseAddress), m.RegionSize);
-        hits += found;
+        if (smallOnly && m.RegionSize > kSmallRegion) continue;
+        scanned += m.RegionSize;
+        hits += guardedScan(static_cast<uintptr_t*>(m.BaseAddress), m.RegionSize / sizeof(uintptr_t), vtable, vtable2, mine);
     }
+    gLastScanned = scanned;
     return hits;
 }
 DWORD WINAPI scanThread(void*) {
@@ -250,15 +259,15 @@ DWORD WINAPI scanThread(void*) {
     Sleep(5000);
     unsigned logged = 0;
     for (unsigned round = 0;; ++round) {
-        const bool full = round % 60 == 0;  // whole address space every 15 s (1-3 s of idle CPU)
+        const bool full = round % 60 == 0;
         LARGE_INTEGER a{}, b{}, f{}; QueryPerformanceCounter(&a);
         const unsigned hits = scanOnce(!full);
         QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f);
         if (hits) gPages += hits;
-        if ((hits || (full && round < 180)) && logged < 120) {
+        if ((hits || round < 3 || (full && round < 180)) && logged < 120) {
             ++logged;
-            logLine("menu_scan round=%u full=%d new_pages=%u pages=%u hot=%u ms=%.1f", round, full ? 1 : 0, hits, gPages.load(), gHotCount,
-                double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart));
+            logLine("menu_scan round=%u full=%d new_pages=%u pages=%u mb=%zu ms=%.1f", round, full ? 1 : 0, hits, gPages.load(),
+                gLastScanned >> 20, double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart));
         }
         Sleep(250);
     }
@@ -299,7 +308,7 @@ bool loadSaved(Settings& s) noexcept {
 
 bool save(const Settings& s) noexcept {
     wchar_t path[MAX_PATH]{}, temp[MAX_PATH]{};
-    if (!settingsPath(path, MAX_PATH) || swprintf_s(temp, L"%s.tmp", path) < 0) return false;
+    if (!settingsPath(path, MAX_PATH) || swprintf_s(temp, L"%s.tmp", path) < 0) { logLine("menu_save_failed no_folder"); return false; }
     char text[200];
     const int n = std::snprintf(text, sizeof(text),
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
