@@ -50,13 +50,14 @@ public:
     HRESULT prepare(ID3D11DeviceContext* c, UINT w, UINT h, UINT ow, UINT oh) noexcept override {
         if (broken_ || !c || w < 64 || h < 36 || ow < w || oh < h) return E_INVALIDARG;
         const bool quality = ow != w || oh != h; // any upscaling mode
-        // Mode from the runtime's render scale: 2/3 Quality, 0.58 Balanced, 1/2 Performance.
+        // Mode from the runtime's render scale: 2/3 Quality, 0.58 Balanced, 1/2 Performance, 1/3 Ultra Performance.
         const double ratio = double(ow) / double(w);
         const auto perf = !quality ? NVSDK_NGX_PerfQuality_Value_DLAA : ratio < 1.62 ? NVSDK_NGX_PerfQuality_Value_MaxQuality :
-            ratio < 1.86 ? NVSDK_NGX_PerfQuality_Value_Balanced : NVSDK_NGX_PerfQuality_Value_MaxPerf;
-        const char* modeName = !quality ? "dlaa" : perf == NVSDK_NGX_PerfQuality_Value_MaxQuality ? "quality" : perf == NVSDK_NGX_PerfQuality_Value_Balanced ? "balanced" : "performance";
+            ratio < 1.86 ? NVSDK_NGX_PerfQuality_Value_Balanced : ratio < 2.5 ? NVSDK_NGX_PerfQuality_Value_MaxPerf : NVSDK_NGX_PerfQuality_Value_UltraPerformance;
+        const char* modeName = !quality ? "dlaa" : perf == NVSDK_NGX_PerfQuality_Value_MaxQuality ? "quality" : perf == NVSDK_NGX_PerfQuality_Value_Balanced ? "balanced" : perf == NVSDK_NGX_PerfQuality_Value_MaxPerf ? "performance" : "ultra_performance";
         const char* presetHint = !quality ? NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA : perf == NVSDK_NGX_PerfQuality_Value_MaxQuality ? NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality :
-            perf == NVSDK_NGX_PerfQuality_Value_Balanced ? NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced : NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance;
+            perf == NVSDK_NGX_PerfQuality_Value_Balanced ? NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced :
+            perf == NVSDK_NGX_PerfQuality_Value_MaxPerf ? NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance : NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance;
         HRESULT hr = init(c);
         if (FAILED(hr)) { broken_ = true; return hr; }
         releaseFeature();
@@ -69,10 +70,14 @@ public:
             return E_FAIL;
         }
         // Preset M by default; K is lighter (DLSS guide 3.12: M is peak
-        // performant on RTX 40 and above).
+        // performant on RTX 40 and above); L, NVIDIA's Ultra Performance model, by
+        // default in Ultra Performance.
         wchar_t presetName[4]{};
-        const bool presetK = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", presetName, 4) == 1 && (presetName[0] == L'K' || presetName[0] == L'k');
-        NVSDK_NGX_Parameter_SetUI(params_, presetHint, presetK ? NVSDK_NGX_DLSS_Hint_Render_Preset_K : NVSDK_NGX_DLSS_Hint_Render_Preset_M);
+        const bool presetSet = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", presetName, 4) == 1;
+        const wchar_t pc = presetSet ? wchar_t(presetName[0] & ~0x20) : perf == NVSDK_NGX_PerfQuality_Value_UltraPerformance ? L'L' : L'M';
+        const char presetChar = pc == L'K' ? 'K' : pc == L'L' ? 'L' : 'M';
+        NVSDK_NGX_Parameter_SetUI(params_, presetHint, presetChar == 'K' ? NVSDK_NGX_DLSS_Hint_Render_Preset_K :
+            presetChar == 'L' ? NVSDK_NGX_DLSS_Hint_Render_Preset_L : NVSDK_NGX_DLSS_Hint_Render_Preset_M);
         NVSDK_NGX_DLSS_Create_Params create{};
         create.Feature.InWidth = w; create.Feature.InHeight = h;
         create.Feature.InTargetWidth = ow; create.Feature.InTargetHeight = oh;
@@ -84,7 +89,7 @@ public:
         const bool readback = ok(NVSDK_NGX_Parameter_GetUI(params_, presetHint, &preset));
         char line[160];
         std::snprintf(line, sizeof(line), "ngx_create %ux%u -> %ux%u mode=%s result=0x%08x preset_requested=%c preset_readback=%u\r\n",
-            w, h, ow, oh, modeName, unsigned(made), presetK ? 'K' : 'M', readback ? preset : 0u);
+            w, h, ow, oh, modeName, unsigned(made), presetChar, readback ? preset : 0u);
         note(line);
         if (!ok(made) || !feature_) { feature_ = nullptr; return E_FAIL; }
         if (!loadedFromPinnedPath(directory_ + L"nvngx_dlss.dll")) {

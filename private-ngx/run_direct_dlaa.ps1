@@ -7,8 +7,8 @@ param(
     [string]$Build,                                   # private build folder; default: latest direct build of HEAD
     [switch]$Uninstall,                               # only remove a leftover proxy
     [ValidateSet('complet','sans-ngx')][string]$Stage = 'complet',  # sans-ngx: whole route, NGX replaced by a copy
-    [ValidateSet('M','K')][string]$Preset = 'M',                     # K: lighter DLSS transformer preset
-    [ValidateSet('DLAA','Qualite','Equilibre','Performance')][string]$Mode = 'DLAA',  # DLSS: scene at 2/3, 0.58 or 1/2, upscaled to the display
+    [ValidateSet('Auto','M','K','L')][string]$Preset = 'Auto',       # Auto: M, or L in UltraPerf; K: NVIDIA default for DLAA/Quality/Balanced
+    [ValidateSet('DLAA','Qualite','Equilibre','Performance','UltraPerf')][string]$Mode = 'DLAA',  # DLSS: scene at 2/3, 0.58, 1/2 or 1/3, upscaled to the display
     [ValidateSet('Off','On','Boost')][string]$Reflex = 'Off',      # NVIDIA Reflex low latency (+ boost)
     [string]$KeepFull,                                # DLSS bisection (Pass 230): hex mask of shrink candidates kept at full size
     [switch]$Diag,                                    # DLSS: shader bisection, F11 start, F9 defect gone, F10 still there (digit = steps left)
@@ -115,7 +115,7 @@ $saved = @{}
 $vars = [ordered]@{
     FC4_DIRECT_DLAA = '1'; FC4_DIRECT_DLAA_LOG = $log
     FC4_DIRECT_DLAA_STAGE = $(if ($Stage -eq 'sans-ngx') { 'copy' } else { $null })
-    FC4_DIRECT_DLAA_PRESET = $Preset
+    FC4_DIRECT_DLAA_PRESET = $(if ($Preset -ne 'Auto') { $Preset } else { $null })
     FC4_ENHANCED_NGX_RUNTIME = $runtime; FC4_ENHANCED_NGX_DATA = $data; FC4_ENHANCED_NGX_PROJECT_GUID = $guid.ToString()
     FC4_DIRECT_DLAA_JITTER_SIGN_X = $(if ($FlipJitterX) { '-1' } else { $null })
     FC4_DIRECT_DLAA_JITTER_SIGN_Y = $(if ($FlipJitterY) { '-1' } else { $null })
