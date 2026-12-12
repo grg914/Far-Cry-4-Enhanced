@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 220 (2026-12-12) — fantômes attribués aux masques pleine taille dessinés depuis des entrées réduites ; jumeaux pleine taille pour ces dessins.
+
 Pass 219 (2026-12-12) — diagnostic F9 (5 variantes) pour isoler la passe des ombres fantômes ; essai combiné avec Reflex Boost.
 
 Pass 218 (2026-12-12) — DLSS ≈ 6 ms en sortie 4K mesuré ; petits jumeaux R16 corrigés ; modes Équilibré et Performance.

@@ -137,6 +137,7 @@ struct Render {
     bool sceneStarted{}; // main depth was bound this frame (jitter scope "scene")
     // DLSS Quality: the bound target is a texture created at render scale.
     bool targetScaled{}, vpScaledSubmitted{};
+    bool targetFull{}; // the bound target is a full-size (display or half) texture kept at its size
     UINT targetW{}, targetH{};             // real size of the bound target
     D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT scissorCount{}; bool scissorValid{}, scissorScaledSubmitted{};
@@ -162,7 +163,8 @@ struct Render {
     bool fullDepthDirty{true}; unsigned bindLines{};
     // DLSS Quality, after the anchor: the rest of the frame (compose, post,
     // interface) runs on full-size twins of the render-scale textures.
-    struct Twin { ComPtr<ID3D11Resource> game; ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11DepthStencilView> fillDsv; uint64_t frame{~0ull}; bool written{}, depth{}; };
+    struct Twin { ComPtr<ID3D11Resource> game; ComPtr<ID3D11Texture2D> tex; ComPtr<ID3D11DepthStencilView> fillDsv; uint64_t frame{~0ull}, preFrame{~0ull}, preGen{}; bool written{}, depth{}; };
+    uint64_t scaledGen{1}; // bumped whenever a render-scale texture may be written (bound as target, copied into)
     std::unordered_map<ID3D11Resource*, Twin> twins;
     struct ViewTwin { ComPtr<ID3D11View> game; ComPtr<ID3D11Resource> res; ComPtr<ID3D11View> twin; };
     std::unordered_map<ID3D11View*, ViewTwin> viewTwins;
@@ -524,14 +526,20 @@ void updateTargetScale(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthSt
     for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT && !view; ++i) view = rtv[i];
     if (!view) view = dsv;
     bool scaled = false; UINT w = 0, h = 0;
+    gR->targetFull = false;
     if (view) {
         ComPtr<ID3D11Resource> r; view->GetResource(r.GetAddressOf());
         uint32_t logical = 0; UINT size = sizeof(logical);
         ComPtr<ID3D11Texture2D> t;
         if (r && SUCCEEDED(r->GetPrivateData(kRenderScaled, &size, &logical)) && size == sizeof(logical) && SUCCEEDED(r.As(&t))) {
             D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d); scaled = true; w = d.Width; h = d.Height;
+        } else if (r && SUCCEEDED(r.As(&t))) {
+            D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d);
+            const UINT W = gDisplayW.load(std::memory_order_relaxed), H = gDisplayH.load(std::memory_order_relaxed);
+            gR->targetFull = W && ((d.Width == W && d.Height == H) || (d.Width == W / 2 && d.Height == H / 2));
         }
     }
+    if (scaled) ++gR->scaledGen;
     if (scaled == gR->targetScaled && w == gR->targetW && h == gR->targetH) return;
     gR->targetScaled = scaled; gR->targetW = w; gR->targetH = h;
     refreshViewports();
@@ -853,7 +861,7 @@ void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Res
         oCopySubresourceRegion(c, d2, ds, x, y, z, s2, ss, box);
     } else if (!(gCfg.quality && !z && (!box || (box->front == 0 && box->back == 1)) && onRender(c) && scaledCopy(c, dst, ds, x, y, src, ss, box, true)))
         oCopySubresourceRegion(c, dst, ds, x, y, z, src, ss, box);
-    if (gCfg.quality && onRender(c)) markSmallDirty(dst);
+    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; }
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* dst, ID3D11Resource* src) {
@@ -862,7 +870,7 @@ void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* ds
         oCopyResource(c, d2, s2);
     } else if (!(gCfg.quality && onRender(c) && scaledCopy(c, dst, 0, 0, 0, src, 0, nullptr, false)))
         oCopyResource(c, dst, src);
-    if (gCfg.quality && onRender(c)) markSmallDirty(dst);
+    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; }
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkResolveSubresource(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, ID3D11Resource* src, UINT ss, DXGI_FORMAT f) {
@@ -1103,7 +1111,9 @@ ID3D11ShaderResourceView* twinSrvForCompute(ID3D11DeviceContext* c, ID3D11Shader
     Inside inside;
     ComPtr<ID3D11Resource> r; v->GetResource(r.GetAddressOf());
     Render::Twin* t = gR->fullPhase ? nullptr : twinOf(r.Get());
-    if (t) fillTwin(c, *t, true); // before the anchor the texture keeps changing: refresh for each pass
+    // Before the anchor the texture keeps changing: refresh unless no
+    // render-scale texture was written since the last refresh in this frame.
+    if (t && !(t->preFrame == gR->frameNo && t->preGen == gR->scaledGen)) { fillTwin(c, *t, true); t->preFrame = gR->frameNo; t->preGen = gR->scaledGen; }
     ID3D11ShaderResourceView* out = twinSrv(c, v);
     if (t) t->frame = ~0ull; // filled for this compute pass only: refilled when next used
     return out;
@@ -1417,11 +1427,13 @@ void oPSSetShaderResourcesNoHook(UINT slot, ID3D11ShaderResourceView* v) noexcep
     if (oPSSetShaderResources) oPSSetShaderResources(gR->ctx.Get(), slot, 1, &v); else gR->ctx->PSSetShaderResources(slot, 1, &v);
 }
 void swapSmallViews() noexcept;
+void swapFullViews() noexcept;
 void roleDraw() noexcept;
 void beforeDraw() noexcept {
     roleDraw();
     if (gR->fullPhase) swapPublishedScene();
     else if (gR->fullSizeSlots && gR->targetScaled && gDiag != 1) swapSmallViews();
+    else if (gR->targetFull && gR->sceneStarted && gDiag != 3) swapFullViews();
 }
 void roleDraw() noexcept {
     auto* ps = gR->currentPS;
@@ -1506,6 +1518,26 @@ void swapSmallViews() noexcept {
             continue;
         }
         v->Release();
+    }
+}
+// Before the anchor, a pass drawing into a full-size target (render target
+// and UAV texture kept at its size, e.g. a shadow or lighting mask) runs at
+// full size and reads by pixel position: its render-scale inputs are read
+// through full-size twins refreshed for this draw (Pass 220). Read directly,
+// they put a 1.5x magnified copy of the scene in the mask: the ghost
+// shadows of trials 27f26c8 to 990617b.
+void swapFullViews() noexcept {
+    ID3D11ShaderResourceView* views[16]{};
+    gR->ctx->PSGetShaderResources(0, 16, views);
+    for (UINT i = 0; i < 16; ++i) {
+        if (!views[i]) continue;
+        ID3D11ShaderResourceView* out = twinSrvForCompute(gR->ctx.Get(), views[i]);
+        if (out) {
+            oPSSetShaderResourcesNoHook(i, out);
+            gR->swappedOriginal[i] = views[i]; gR->swappedMask |= 1u << i;
+            continue;
+        }
+        views[i]->Release();
     }
 }
 void STDMETHODCALLTYPE hkPSSetShaderResources(ID3D11DeviceContext* c, UINT start, UINT n, ID3D11ShaderResourceView* const* views) {
