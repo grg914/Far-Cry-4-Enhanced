@@ -388,7 +388,9 @@ void dumpTextures() noexcept {
 void closeProbe() noexcept {
     gProbeOpen = false;
     dumpTextures();
-    try { std::lock_guard<std::mutex> lock(gPsMutex); std::unordered_map<const void*, PsReads>().swap(gPsReads); } catch (...) {}
+    // DLSS upscaling keeps the scans: beforeDraw reads them every frame (Pass 223,
+    // the clear here had emptied the table, so Pass 222 never reached cef26076/678abf14).
+    if (!gCfg.quality) try { std::lock_guard<std::mutex> lock(gPsMutex); std::unordered_map<const void*, PsReads>().swap(gPsReads); } catch (...) {}
     std::unordered_map<const void*, bool>().swap(gProbeSeen);
 }
 unsigned gProbeLogged = 0, gProbeFrames = 0;
