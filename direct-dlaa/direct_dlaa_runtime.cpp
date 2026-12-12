@@ -99,6 +99,9 @@ std::atomic<unsigned> gBiasedSamplers{0};
 
 // ---------------------------------------------------------------- global state
 std::atomic<bool> gInstalled{false}, gDead{false}, gChainHooked{false};
+// Far Cry Enhanced menu (live settings): Reflex level, counter mode, NGX feature re-creation (preset).
+std::atomic<int> gReflexLevel{0}, gCounterMode{3};
+std::atomic<bool> gRecreateFeature{false};
 // DLSS Quality: display (swapchain) size, and textures created at render scale.
 std::atomic<UINT> gDisplayW{0}, gDisplayH{0};
 std::atomic<unsigned> gShrunkTextures{0};
@@ -524,7 +527,7 @@ void logLine(const char* reason) noexcept {
         (unsigned long long)gR->st.motionCaptures, (unsigned long long)gR->st.anchors,
         (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames, gShrunkTextures.load(std::memory_order_relaxed),
         (unsigned long long)gR->st.foreignPresents, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved,
-        gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax, gLatencyMs, gCfg.reflex);
+        gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax, gLatencyMs, gReflexLevel.load(std::memory_order_relaxed));
     gR->msSum = gR->msMax = 0; gR->msCount = 0;
     DWORD written = 0;
     if (n > 0) WriteFile(f, line, DWORD(n < int(sizeof(line)) ? n : int(sizeof(line)) - 1), &written, nullptr);
@@ -2740,14 +2743,25 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         else gR->controller.restart();
         gR->decision = gR->controller.decision();
     }
+    // Menu: a new DLSS preset re-creates the NGX feature at this Present boundary.
+    if (gRecreateFeature.exchange(false) && gBackend && gR->width && gR->height && gR->controller.mode() == Mode::armed) {
+        HRESULT hr;
+        { Inside inside; hr = gBackend->prepare(gR->ctx.Get(), gR->width, gR->height, outputWidth(), outputHeight()); }
+        gR->st.lastBackend = hr;
+        logLine(SUCCEEDED(hr) ? "menu_feature_recreated" : "menu_feature_recreate_failed");
+        if (FAILED(hr)) { gR->controller.setBackendReady(false); gR->controller.restart(); gR->decision = gR->controller.decision(); }
+    }
     if (gR->controller.mode() == Mode::dead) { die(report.deviceLost ? "device_removed" : "backend_broken"); return; }
     if (gProbeOpen.load(std::memory_order_relaxed) && gR->controller.mode() == Mode::armed &&
         (++gProbeFrames >= kProbeFrames || gProbeLogged >= 96)) { closeProbe(); logLine("scene_probe_closed"); }
     if (gDiagKeys) bisectKeys();
-    if (gCfg.fpsOverlay) {
+    if (const int counter = gCounterMode.load(std::memory_order_relaxed)) {
         // At the Present boundary, on the game's back buffer, state restored.
+        // Counter: 1 FPS only, 2 latency only, 3 FPS + latency (frame time while no latency is measured).
         static fc4native::FpsOverlay overlay;
         Inside inside;
+        overlay.showFrameTime(counter == 3);
+        overlay.showLatencyOnly(counter == 2);
         overlay.presented();
         overlay.setTag(gDiagKeys ? bisectStepsLeft() : -1);
         overlay.setLatency(gLatencyMs);
@@ -2782,7 +2796,17 @@ static_assert(sizeof(FrameReport) == 240, "NV_LATENCY_RESULT_PARAMS frame report
 static_assert(sizeof(LatencyResult) == 15400, "NV_LATENCY_RESULT_PARAMS_V1 layout");
 using GetLatencyFn = int (__cdecl*)(IUnknown*, LatencyResult*);
 SetSleepFn setSleep{}; SleepFn sleep{}; MarkerFn marker{}; GetLatencyFn getLatency{};
-ComPtr<ID3D11Device> device; uint64_t frame{1}; bool tried{}, active{};
+ComPtr<ID3D11Device> device; uint64_t frame{1}; bool tried{}, active{}; int applied{-1};
+// Menu: a new Reflex level is sent to the driver at the next Present.
+void follow() noexcept {
+    const int level = gReflexLevel.load(std::memory_order_relaxed);
+    if (!active || !setSleep || level == applied) return;
+    SleepParams p{}; p.version = uint32_t(sizeof(p)) | (1u << 16);
+    p.lowLatency = level >= 1 ? 1 : 0; p.boost = level >= 2 ? 1 : 0;
+    const int r = setSleep(device.Get(), &p);
+    applied = level;
+    char line[80]; std::snprintf(line, sizeof(line), "menu_reflex level=%d status=%d\r\n", level, r); logRaw(line);
+}
 enum : int32_t { simulationStart = 0, simulationEnd = 1, submitStart = 2, submitEnd = 3, presentStart = 4, presentEnd = 5 };
 void mark(int32_t type) noexcept {
     if (!marker) return;
@@ -2805,8 +2829,10 @@ void start(IDXGISwapChain* chain) noexcept {
     getLatency = reinterpret_cast<GetLatencyFn>(query(0x1a587f9c));
     if (!setSleep || !sleep) { logRaw("reflex_unavailable entry_points\r\n"); device.Reset(); return; }
     SleepParams p{}; p.version = uint32_t(sizeof(p)) | (1u << 16);
-    p.lowLatency = gCfg.reflex >= 1 ? 1 : 0; p.boost = gCfg.reflex >= 2 ? 1 : 0;
+    const int level = gReflexLevel.load(std::memory_order_relaxed);
+    p.lowLatency = level >= 1 ? 1 : 0; p.boost = level >= 2 ? 1 : 0;
     const int r = setSleep(device.Get(), &p);
+    applied = level;
     active = r == 0;
     char line[96]; std::snprintf(line, sizeof(line), "reflex_%s low_latency=%d boost=%d status=%d\r\n", active ? (p.lowLatency ? "on" : "off_measuring") : "refused", int(p.lowLatency), int(p.boost), r);
     logRaw(line);
@@ -2864,7 +2890,8 @@ HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags
         reflex::mark(reflex::presentEnd);
         ++reflex::frame;
         reflex::sampleLatency();
-        if (gCfg.reflex) reflex::sleep(reflex::device.Get()); // waits so the next frame starts as late as the GPU allows
+        reflex::follow();
+        if (gReflexLevel.load(std::memory_order_relaxed)) reflex::sleep(reflex::device.Get()); // waits so the next frame starts as late as the GPU allows
         // The driver reports a frame only with every marker; the game has
         // none, so simulation end and render submit start follow at once.
         reflex::mark(reflex::simulationStart); reflex::mark(reflex::simulationEnd); reflex::mark(reflex::submitStart);
@@ -2919,6 +2946,7 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
     bool expected = false;
     if (!device || !backend || !gInstalled.compare_exchange_strong(expected, true)) return E_INVALIDARG;
     gCfg = cfg; gBackend = backend; gDiagKeys = cfg.diag && cfg.quality;
+    gReflexLevel = cfg.reflex; gCounterMode = cfg.fpsOverlay ? cfg.counter : 0;
     if (chain) noteDisplay(chain);
     const char* ids[roleCount]{cfg.shaders.motion, cfg.shaders.anchor, cfg.shaders.compose};
     for (int r = 0; r < roleCount; ++r) if (!hexToBytes(ids[r], gRoleHash[r])) { gDead = true; return E_INVALIDARG; }
@@ -2994,6 +3022,10 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
 }
 
 bool installed() noexcept { return gInstalled.load() && !gDead.load(); }
+
+void setReflexLevel(int level) noexcept { gReflexLevel = level < 0 ? 0 : level > 2 ? 2 : level; }
+void setCounterMode(int mode) noexcept { gCounterMode = mode < 0 ? 0 : mode > 3 ? 3 : mode; }
+void requestFeatureRecreate() noexcept { gRecreateFeature = true; }
 
 RuntimeStats stats() noexcept {
     RuntimeStats s{};

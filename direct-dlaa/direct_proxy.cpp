@@ -4,6 +4,7 @@
 // device. Never changes the original HRESULT or output pointers.
 // Rollback: delete this d3d11.dll from the game folder.
 #include "direct_dlaa_backend.hpp"
+#include "enhanced_menu.hpp"
 #ifndef FC4_DIRECT_TEST_PROXY
 #include "../native-runtime/game_build_guard.hpp"
 #endif
@@ -195,6 +196,22 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     { wchar_t v[2]{}; cfg.mipBias = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_MIPBIAS", v, 2) == 1 && v[0] == L'0'); }
     if (!cfg.mipBias) proxyNote("proxy_mip_bias_off");
     { wchar_t v[2]{}; cfg.fpsOverlay = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_FPS", v, 2) == 1 && v[0] == L'0'); }
+    // Far Cry Enhanced menu (Options > Graphics): its saved choices replace the launcher's.
+    fc4menu::Settings menu{};
+    menu.mode = !cfg.quality ? 0 : cfg.scale > 0.62f ? 1 : cfg.scale > 0.55f ? 2 : cfg.scale > 0.4f ? 3 : 4;
+    { wchar_t v[4]{}; if (GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", v, 4) == 1) { const wchar_t c = wchar_t(v[0] & ~0x20); menu.preset = c == L'K' ? 1 : c == L'L' ? 2 : c == L'M' ? 3 : 0; } }
+    menu.reflex = cfg.reflex; menu.counter = cfg.fpsOverlay ? 3 : 0;
+    if (fc4menu::loadSaved(menu)) {
+        static const float scales[] = {1.f, 2.f / 3.f, 0.58f, 0.52f, 1.f / 3.f};
+        static const unsigned phases[] = {8, 18, 24, 32, 72};
+        if (!cfg.diag && !cfg.keepMask) {
+            cfg.quality = menu.mode != 0; cfg.scale = menu.mode ? scales[menu.mode] : 2.f / 3.f;
+            cfg.controller.phases = phases[menu.mode];
+        }
+        cfg.reflex = menu.reflex; cfg.fpsOverlay = menu.counter != 0; cfg.counter = menu.counter ? menu.counter : 3;
+        fc4menu::applyPresetEnvironment(menu.preset);
+        proxyNote("proxy_menu_settings mode=%d preset=%d reflex=%d counter=%d", menu.mode, menu.preset, menu.reflex, menu.counter);
+    }
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", cfg.logPath, 260);
     if (!n || n >= 260 || cfg.logPath[1] != L':') cfg.logPath[0] = 0;
     static CopyBackend copy;
@@ -202,6 +219,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     if (!backend) { proxyNote("proxy_backend_alloc_failed"); return; }
     const HRESULT installed = fc4direct::install(device.Get(), chain ? *chain : nullptr, backend, cfg);
     proxyNote("proxy_install hr=0x%08lx", (unsigned long)installed);
+    if (SUCCEEDED(installed)) proxyNote("proxy_menu hr=0x%08lx", (unsigned long)fc4menu::install(menu));
     OutputDebugStringA(SUCCEEDED(installed) ? "fc4_direct_dlaa_installed" : "fc4_direct_dlaa_install_failed");
 }
 } // namespace
