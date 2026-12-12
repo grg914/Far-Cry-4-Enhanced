@@ -34,6 +34,7 @@ using PFN_OMSetRenderTargetsAndUAVs = void(STDMETHODCALLTYPE*)(ID3D11DeviceConte
     ID3D11DepthStencilView*, UINT, UINT, ID3D11UnorderedAccessView* const*, const UINT*);
 using PFN_RSSetViewports = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_VIEWPORT*);
 using PFN_ClearState = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
+using PFN_TexGetDesc = void(STDMETHODCALLTYPE*)(ID3D11Texture2D*, D3D11_TEXTURE2D_DESC*);
 using PFN_RSSetScissorRects = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_RECT*);
 using PFN_CreateTexture2D = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const D3D11_TEXTURE2D_DESC*, const D3D11_SUBRESOURCE_DATA*, ID3D11Texture2D**);
 using PFN_CopySubresourceRegion = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, UINT, UINT, UINT, ID3D11Resource*, UINT, const D3D11_BOX*);
@@ -55,6 +56,7 @@ PFN_OMSetRenderTargetsAndUAVs oOMSetRenderTargetsAndUAVs{};
 PFN_RSSetViewports oRSSetViewports{};
 PFN_ClearState oClearState{};
 PFN_RSSetScissorRects oRSSetScissorRects{};
+PFN_TexGetDesc oTexGetDesc{};
 PFN_CreateTexture2D oCreateTexture2D{};
 PFN_CopySubresourceRegion oCopySubresourceRegion{};
 PFN_CopyResource oCopyResource{};
@@ -69,6 +71,19 @@ std::atomic<unsigned> gShrunkTextures{0};
 // {9b1c6f43-5d2e-4c8a-9f1e-2a7d3c4b5e61}: set on every texture created at render scale.
 constexpr GUID kRenderScaled{0x9b1c6f43, 0x5d2e, 0x4c8a, {0x9f, 0x1e, 0x2a, 0x7d, 0x3c, 0x4b, 0x5e, 0x61}};
 UINT scaledSize(UINT v) noexcept { return UINT(double(v) * 2.0 / 3.0 + 0.5); }
+// The real size of a texture, even when the game is shown its own size.
+void realDesc(ID3D11Texture2D* t, D3D11_TEXTURE2D_DESC* d) noexcept { if (oTexGetDesc) oTexGetDesc(t, d); else t->GetDesc(d); }
+// DLSS Quality: the game is shown the size it asked for. Its render-target
+// pool compares descriptions; a smaller size made it recreate 16 textures per
+// frame until the process ran out of memory (crash at launch, Pass 211).
+void STDMETHODCALLTYPE hkTexGetDesc(ID3D11Texture2D* t, D3D11_TEXTURE2D_DESC* d) {
+    oTexGetDesc(t, d);
+    if (!d) return; // the mod's own code reads real sizes through realDesc()
+    uint32_t logical = 0; UINT size = sizeof(logical);
+    if (SUCCEEDED(t->GetPrivateData(kRenderScaled, &size, &logical)) && size == sizeof(logical)) {
+        d->Width = logical & 0xffff; d->Height = logical >> 16;
+    }
+}
 std::atomic<DWORD> gOwner{0};
 thread_local int tInside = 0; // >0: mod work or original Present in progress on this thread
 BCRYPT_ALG_HANDLE gSha{};
@@ -326,7 +341,7 @@ void probeScenePass() noexcept {
         UINT rw = 0, rh = 0; DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
         if (rtv) {
             ComPtr<ID3D11Resource> res; rtv->GetResource(res.GetAddressOf()); ComPtr<ID3D11Texture2D> tex;
-            if (res && SUCCEEDED(res.As(&tex))) { D3D11_TEXTURE2D_DESC d{}; tex->GetDesc(&d); rw = d.Width; rh = d.Height; fmt = d.Format; }
+            if (res && SUCCEEDED(res.As(&tex))) { D3D11_TEXTURE2D_DESC d{}; realDesc(tex.Get(), &d); rw = d.Width; rh = d.Height; fmt = d.Format; }
         }
         char line[192];
         std::snprintf(line, sizeof(line), "scene_pass ps=%s parsed=%d sample=%u load=%u position_input=%d main_depth=%d rtv=%ux%u fmt=%d\r\n",
@@ -465,7 +480,7 @@ void updateTargetScale(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthSt
         uint32_t logical = 0; UINT size = sizeof(logical);
         ComPtr<ID3D11Texture2D> t;
         if (r && SUCCEEDED(r->GetPrivateData(kRenderScaled, &size, &logical)) && size == sizeof(logical) && SUCCEEDED(r.As(&t))) {
-            D3D11_TEXTURE2D_DESC d{}; t->GetDesc(&d); scaled = true; w = d.Width; h = d.Height;
+            D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d); scaled = true; w = d.Width; h = d.Height;
         }
     }
     if (scaled == gR->targetScaled && w == gR->targetW && h == gR->targetH) return;
@@ -534,6 +549,10 @@ bool shrinkable(const D3D11_TEXTURE2D_DESC& d) noexcept {
         (d.CPUAccessFlags) || !(d.BindFlags & (D3D11_BIND_RENDER_TARGET | D3D11_BIND_DEPTH_STENCIL)) ||
         (d.BindFlags & D3D11_BIND_UNORDERED_ACCESS)) // compute passes may address texels by thread id: keep their size
         return false;
+    // Safety stop: the game creates its render targets once; hundreds of
+    // creations mean it keeps rebuilding them, and the process would run out
+    // of memory. Later textures keep the game's size.
+    if (gShrunkTextures.load(std::memory_order_relaxed) >= 512) return false;
     return (d.Width == W && d.Height == H) || (d.Width == W / 2 && d.Height == H / 2);
 }
 HRESULT STDMETHODCALLTYPE hkCreateTexture2D(ID3D11Device* d, const D3D11_TEXTURE2D_DESC* desc, const D3D11_SUBRESOURCE_DATA* init, ID3D11Texture2D** out) {
@@ -690,7 +709,7 @@ void captureMotion() noexcept {
     ComPtr<ID3D11Resource> res; srv->GetResource(res.GetAddressOf());
     ComPtr<ID3D11Texture2D> tex;
     if (!res || FAILED(res.As(&tex))) return;
-    D3D11_TEXTURE2D_DESC td{}; tex->GetDesc(&td);
+    D3D11_TEXTURE2D_DESC td{}; realDesc(tex.Get(), &td);
     if (td.SampleDesc.Count != 1 || td.ArraySize != 1 || td.Width < 64 || td.Height < 36) return;
     D3D11_BUFFER_DESC bd{}; cb->GetDesc(&bd);
     if (bd.ByteWidth < 64 || bd.ByteWidth > 4096 || !(bd.BindFlags & D3D11_BIND_CONSTANT_BUFFER)) return;
@@ -730,7 +749,7 @@ void onAnchor() noexcept {
     ComPtr<ID3D11Resource> res; srv->GetResource(res.GetAddressOf());
     ComPtr<ID3D11Texture2D> scene;
     if (!res || FAILED(res.As(&scene))) return;
-    D3D11_TEXTURE2D_DESC sd{}; scene->GetDesc(&sd);
+    D3D11_TEXTURE2D_DESC sd{}; realDesc(scene.Get(), &sd);
     const bool typed = sd.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
     if ((!typed && sd.Format != DXGI_FORMAT_R16G16B16A16_TYPELESS) || sd.Width != gR->width || sd.Height != gR->height ||
         sd.MipLevels != 1 || sd.ArraySize != 1 || sd.SampleDesc.Count != 1 || sd.Usage != D3D11_USAGE_DEFAULT ||
@@ -770,7 +789,7 @@ void onAnchor() noexcept {
             told = true;
             ComPtr<ID3D11RenderTargetView> rtv; c->OMGetRenderTargets(1, rtv.GetAddressOf(), nullptr);
             D3D11_TEXTURE2D_DESC td{}; ComPtr<ID3D11Resource> tr; ComPtr<ID3D11Texture2D> tt;
-            if (rtv) { rtv->GetResource(tr.GetAddressOf()); if (tr && SUCCEEDED(tr.As(&tt))) tt->GetDesc(&td); }
+            if (rtv) { rtv->GetResource(tr.GetAddressOf()); if (tr && SUCCEEDED(tr.As(&tt))) realDesc(tt.Get(), &td); }
             char line[160]; std::snprintf(line, sizeof(line), "quality_first_publish render=%ux%u output=%ux%u anchor_target=%ux%u render_scale_target=%d\r\n",
                 gR->width, gR->height, outputWidth(), outputHeight(), td.Width, td.Height, gR->targetScaled ? 1 : 0);
             logRaw(line);
@@ -1109,6 +1128,18 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {cv[68], reinterpret_cast<void*>(&hkCSSetUnorderedAccessViews), reinterpret_cast<void**>(&oCSSetUnorderedAccessViews)},
         {fv[10], reinterpret_cast<void*>(&hkCreateSwapChain), reinterpret_cast<void**>(&oCreateSwapChain)},
     };
+    // DLSS Quality only: ID3D11Texture2D::GetDesc (vtable 10), located on a
+    // throwaway texture of this device.
+    void* texGetDesc = nullptr;
+    if (cfg.quality) {
+        D3D11_TEXTURE2D_DESC td{}; td.Width = td.Height = 4; td.MipLevels = td.ArraySize = 1; td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.SampleDesc.Count = 1; td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> probe;
+        if (FAILED(device->CreateTexture2D(&td, nullptr, probe.GetAddressOf()))) { gDead = true; return E_FAIL; }
+        texGetDesc = (*reinterpret_cast<void***>(probe.Get()))[10];
+        if (MH_CreateHook(texGetDesc, reinterpret_cast<void*>(&hkTexGetDesc), reinterpret_cast<void**>(&oTexGetDesc)) != MH_OK ||
+            MH_QueueEnableHook(texGetDesc) != MH_OK) { gDead = true; return E_FAIL; }
+    }
     unsigned created = 0;
     auto rollback = [&]() noexcept { for (unsigned i = 0; i < created; ++i) MH_RemoveHook(hooks[i].target); gDead = true; return E_FAIL; };
     for (const auto& h : hooks) { if (MH_CreateHook(h.target, h.detour, h.original) != MH_OK) return rollback(); ++created; }
