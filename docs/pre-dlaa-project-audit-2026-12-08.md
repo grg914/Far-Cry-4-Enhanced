@@ -965,3 +965,7 @@ E17-MV / MV-C4 — CI1003 caught a Windows SDK macro collision: `max` expands in
 
 ## E17-MV / MV-C5
 E17-MV / MV-C5 — CI1004 on a25e476 verified 5/5 jobs. Native Windows CTest 61/61 passed, including `native_warp_direct_dlaa` with the 19x17 asynchronous provenance histogram, exact category totals and CS shader/SRV/UAV restoration fixture. Full-adapter Windows CTest passed; Linux adapter build, AVM1 compile and gate passed. E17 is validated in CI only: no game run, no actual producer coverage measurement, no jitter sign/scale proof and no performance claim. `-MotionHybrid` and `-MotionValidity` remain OFF by default. Next: coordinate with Claude on current main SHA and `-SansMipBias`, then merge main into this branch (never rebase) immediately before a controlled DLAA A/B campaign.
+
+
+## E18-MV / MV-D1
+E18-MV / MV-D1 — Make the hypothesized native-object jitter compensation independently controllable instead of assuming Claude's +J/extent correction is correct. Add opt-in `-MotionJitterCorrection` / `FC4_DIRECT_MOTION_JITTER_CORRECTION=1`, requiring `-MotionHybrid`; OFF by default. Without it, the hybrid path uses raw nonzero native object vectors; with it, the shader applies +J/extent after the raw-zero sentinel test. Existing WARP shader tests already exercise corrected and uncorrected paths. CI pending. This exposes a controlled A/B dimension; it does not prove the sign, scale or viewport-jitter convention.

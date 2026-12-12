@@ -1646,7 +1646,7 @@ void onAnchor() noexcept {
     p.jitterX=gCfg.jitter?gR->decision.offset.x:0.f; p.jitterY=gCfg.jitter?gR->decision.offset.y:0.f;
     p.width=gR->width; p.height=gR->height;
     p.useNativeMotion=(gCfg.motionHybrid && gR->nativeMotionValid)?1u:0u;
-    p.correctObjectJitter=p.useNativeMotion;
+    p.correctObjectJitter=(p.useNativeMotion && gCfg.motionJitterCorrection)?1u:0u;
     p.writeValidity=(gCfg.motionValidity && gR->motionValidityUav && (gR->frameNo%120==0))?1u:0u;
     Inside inside;
     c->UpdateSubresource(gR->params.Get(), 0, nullptr, &p, 0, 0);

@@ -13,6 +13,7 @@ param(
     [switch]$MotionProbe,                             # raw motion census only; does not change NGX inputs
     [switch]$MotionHybrid,                            # experimental native object vectors + camera zero-sentinel fallback; OFF by default
     [switch]$MotionValidity,                          # optional R32_UINT provenance mask; requires MotionHybrid
+    [switch]$MotionJitterCorrection,                  # experimental +J/extent correction; requires MotionHybrid
     [switch]$AF16,                                    # experimental scoped anisotropy upgrade
     [string]$KeepFull,                                # DLSS bisection (Pass 230): hex mask of shrink candidates kept at full size
     [switch]$Diag,                                    # DLSS: shader bisection, F11 start, F9 defect gone, F10 still there (digit = steps left)
@@ -26,6 +27,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Native Windows x64 PowerShell required.' }
 if ($MotionValidity -and -not $MotionHybrid) { throw '-MotionValidity requires -MotionHybrid.' }
+if ($MotionJitterCorrection -and -not $MotionHybrid) { throw '-MotionJitterCorrection requires -MotionHybrid.' }
 
 function Ordinary-Directory([string]$Path) {
     $item = Get-Item -LiteralPath $Path
@@ -137,6 +139,7 @@ $vars = [ordered]@{
     FC4_DIRECT_MOTION_PROBE = $(if ($MotionProbe) { '1' } else { $null })
     FC4_DIRECT_MOTION_HYBRID = $(if ($MotionHybrid) { '1' } else { $null })
     FC4_DIRECT_MOTION_VALIDITY = $(if ($MotionValidity) { '1' } else { $null })
+    FC4_DIRECT_MOTION_JITTER_CORRECTION = $(if ($MotionJitterCorrection) { '1' } else { $null })
     FC4_DIRECT_DLSS_KEEP = $(if ($KeepFull) { $KeepFull } else { $null })
     FC4_DIRECT_REFLEX = $(switch ($Reflex) { 'On' { '1' } 'Boost' { '2' } default { $null } })
     FC4_DIRECT_DLAA_JITTER_SCOPE = $(if ($JitterDepth) { 'depth' } else { $null })

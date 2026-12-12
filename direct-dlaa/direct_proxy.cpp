@@ -89,7 +89,7 @@ void loadSidecarEnvironment() noexcept {
     CloseHandle(f);
     if (!read || !got) return;
     static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_DIRECT_DLAA_STAGE", L"FC4_DIRECT_DLAA_PRESET", L"FC4_DIRECT_DLAA_FPS", L"FC4_ENHANCED_NGX_RUNTIME",
-        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_MOTION_PROBE", L"FC4_DIRECT_MOTION_HYBRID", L"FC4_DIRECT_MOTION_VALIDITY"};
+        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_MOTION_PROBE", L"FC4_DIRECT_MOTION_HYBRID", L"FC4_DIRECT_MOTION_VALIDITY", L"FC4_DIRECT_MOTION_JITTER_CORRECTION"};
     char* start = text;
     if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
     for (char* line = start; line && *line;) {
@@ -188,8 +188,10 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     cfg.motionProbe = flag(L"FC4_DIRECT_MOTION_PROBE");
     cfg.motionHybrid = flag(L"FC4_DIRECT_MOTION_HYBRID");
     cfg.motionValidity = cfg.motionHybrid && flag(L"FC4_DIRECT_MOTION_VALIDITY");
+    cfg.motionJitterCorrection = cfg.motionHybrid && flag(L"FC4_DIRECT_MOTION_JITTER_CORRECTION");
     if (cfg.motionHybrid) proxyNote("proxy_motion_hybrid_experimental");
     if (cfg.motionValidity) proxyNote("proxy_motion_validity_experimental");
+    if (cfg.motionJitterCorrection) proxyNote("proxy_motion_jitter_correction_experimental");
     if (cfg.af16) proxyNote("proxy_af16_requested");
     if (cfg.reflex) proxyNote("proxy_reflex_requested=%d", cfg.reflex);
     if (!cfg.jitter) proxyNote("proxy_jitter_off");

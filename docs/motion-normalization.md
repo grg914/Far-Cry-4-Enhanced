@@ -98,3 +98,8 @@ E17-MV-C4: use `(std::numeric_limits<UINT>::max)()` in the Windows build to avoi
 
 
 E17-MV-C5: CI1004 passed 5/5, native Windows CTest 61/61 including the WARP histogram test; full-adapter Windows CTest and Linux adapter build passed. This is automated evidence only. No game run, native producer pixel coverage, jitter contract or FPS impact is verified.
+
+
+## E18-MV — independent jitter-correction switch
+
+`-MotionJitterCorrection` (environment `FC4_DIRECT_MOTION_JITTER_CORRECTION=1`) is an opt-in submode requiring `-MotionHybrid`. Without it, native nonzero object vectors pass through without the hypothesized `+J/extent` adjustment. With it, the correction is applied only after the raw zero-sentinel test. Both modes are covered by the WARP shader fixture. The default is OFF and the correct sign/scale remains unverified until a controlled in-game A/B.
