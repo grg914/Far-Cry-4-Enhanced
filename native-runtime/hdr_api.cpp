@@ -1,5 +1,6 @@
 #include "hdr_api.hpp"
 #include "hdr_pass.hpp"
+#include "native_query_guard.hpp"
 #include "hdr_dxgi.hpp"
 #include "hdr_output_policy.hpp"
 #include <wrl/client.h>
@@ -8,10 +9,22 @@ using Microsoft::WRL::ComPtr;
 struct FC4HdrHandle {
     fc4native::HdrPass pass;
     ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
     DWORD owner{};
 };
 namespace {
 bool owner(FC4HdrHandle* h) noexcept {return h&&h->owner==GetCurrentThreadId();}
+struct GuardedRender {
+    FC4HdrHandle* handle{};
+    ID3D11ShaderResourceView* scene{};
+    ID3D11ShaderResourceView* ui{};
+    ID3D11RenderTargetView* output{};
+    fc4::hdr::Settings settings{};
+};
+HRESULT renderUnderQueryGuard(void* value) noexcept {
+    auto* r=static_cast<GuardedRender*>(value);
+    return r&&r->handle?r->handle->pass.render(r->scene,r->ui,r->output,r->settings):E_INVALIDARG;
+}
 }
 extern "C" HRESULT WINAPI FC4HdrCreate(ID3D11DeviceContext* ctx,FC4HdrHandle** out) noexcept {
     if(!out||!ctx)return E_POINTER;
@@ -20,7 +33,7 @@ extern "C" HRESULT WINAPI FC4HdrCreate(ID3D11DeviceContext* ctx,FC4HdrHandle** o
     if(!h)return E_OUTOFMEMORY;
     const auto hr=h->pass.initialize(ctx);
     if(FAILED(hr)){delete h;return hr;}
-    ctx->GetDevice(h->device.GetAddressOf());h->owner=GetCurrentThreadId();*out=h;return S_OK;
+    ctx->GetDevice(h->device.GetAddressOf());h->context=ctx;h->owner=GetCurrentThreadId();*out=h;return S_OK;
 }
 extern "C" HRESULT WINAPI FC4HdrRender(FC4HdrHandle* h,ID3D11ShaderResourceView* scene,ID3D11ShaderResourceView* ui,ID3D11RenderTargetView* output,float peak,float white,float uiWhite) noexcept {
     if(!owner(h))return E_INVALIDARG;
@@ -29,6 +42,11 @@ extern "C" HRESULT WINAPI FC4HdrRender(FC4HdrHandle* h,ID3D11ShaderResourceView*
 extern "C" HRESULT WINAPI FC4HdrRenderCalibrated(FC4HdrHandle* h,ID3D11ShaderResourceView* scene,ID3D11ShaderResourceView* ui,ID3D11RenderTargetView* output,float peak,float white,float uiWhite,float exposureEv,float blackClipNits) noexcept {
     if(!owner(h))return E_INVALIDARG;
     return h->pass.render(scene,ui,output,{peak,white,uiWhite,exposureEv,blackClipNits});
+}
+extern "C" HRESULT WINAPI FC4HdrRenderGuarded(FC4HdrHandle* h,ID3D11ShaderResourceView* scene,ID3D11ShaderResourceView* ui,ID3D11RenderTargetView* output,float peak,float white,float uiWhite,float exposureEv,float blackClipNits) noexcept {
+    if(!owner(h))return E_INVALIDARG;
+    GuardedRender call{h,scene,ui,output,{peak,white,uiWhite,exposureEv,blackClipNits}};
+    return fc4native::withNativeQueryGuard(h->context.Get(),renderUnderQueryGuard,&call);
 }
 extern "C" HRESULT WINAPI FC4HdrConfigureOutput(FC4HdrHandle* h,IDXGISwapChain* chain) noexcept {
     if(!owner(h)||!chain)return E_INVALIDARG;

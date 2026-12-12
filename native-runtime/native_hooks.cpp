@@ -21,6 +21,7 @@
 #include "geometry_stage_links.hpp"
 #include "native_upload_mirror.hpp"
 #include "native_active_queries.hpp"
+#include "native_query_guard.hpp"
 #include "native_draw_submission.hpp"
 #include "native_geometry_frame.hpp"
 #include "fps_overlay.hpp"
@@ -104,7 +105,7 @@ QueryBoundaryFn origBegin{},origEnd{};
 fc4native::NativeActiveQueries nativeQueries;
 constexpr unsigned nativeWriterHookCount=21;
 constexpr unsigned nativeGeometryHookCount=3;
-bool uploadCompareEnabled{},nativeUploadEnabled{};
+bool uploadCompareEnabled{},nativeUploadEnabled{},hdrQueryGuardEnabled{},queryObserverEnabled{};
 fc4native::NativeUploadMirror nativeUploadMirror;
 fc4native::MotionUpload112 motionUpload112;
 fc4native::MotionUpload128 motionUpload128;
@@ -1759,8 +1760,11 @@ void STDMETHODCALLTYPE hookDiscardResource(ID3D11DeviceContext1* c,ID3D11Resourc
 void STDMETHODCALLTYPE hookBegin(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
     if(privateTerminalBypass())return origBegin(c,a);
     checkNativeWriteOwner(c,false);
-    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){
-        nativeQueries.begin(a,captureThread()?commandOrdinal:0);
+    std::unique_lock<std::mutex> queryLock;
+    const bool observe=active.load()&&queryObserverEnabled&&c==context.Get()&&!overlayInternal;
+    if(observe){
+        queryLock=nativeQueries.lockSubmission();
+        nativeQueries.beginLocked(a,captureThread()?commandOrdinal:0);
         noteObservedQueryLoss();
     }
     origBegin(c,a);
@@ -1768,10 +1772,15 @@ void STDMETHODCALLTYPE hookBegin(ID3D11DeviceContext* c,ID3D11Asynchronous* a) n
 void STDMETHODCALLTYPE hookEnd(ID3D11DeviceContext* c,ID3D11Asynchronous* a) noexcept {
     if(privateTerminalBypass())return origEnd(c,a);
     checkNativeWriteOwner(c,false);
+    std::unique_lock<std::mutex> queryLock;
+    const bool observe=active.load()&&queryObserverEnabled&&c==context.Get()&&!overlayInternal;
+    if(observe)queryLock=nativeQueries.lockSubmission();
+    // Keep the observer lock across the real End. Otherwise an HDR draw
+    // could slip between End submission and removal from the active set.
     origEnd(c,a);
     if(privateTerminalBypass())return;
-    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){
-        nativeQueries.end(a);
+    if(observe){
+        nativeQueries.endLocked(a);
         noteObservedQueryLoss();
     }
 }
@@ -1781,7 +1790,9 @@ void STDMETHODCALLTYPE hookExecute(ID3D11DeviceContext* c,ID3D11CommandList* lis
     // The native-upload observer has no proof of the contents of an
     // opaque deferred list. Lose query qualification before forwarding,
     // even before geometry attachment; do not reset it at Present.
-    if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){
+    if(active.load()&&queryObserverEnabled&&c==context.Get()&&!overlayInternal){
+        // A command list has no query inventory. Mark the observer unknown
+        // before forwarding so a guarded HDR pass cannot race its playback.
         nativeQueries.opaqueExecution();
         noteObservedQueryLoss();
     }
@@ -3844,8 +3855,8 @@ bool cleanup() noexcept {
     // These traces retain canonical texture identities until a boundary.
     // Release them at confirmed teardown, even if there is no later start.
     passTrace.boundary();discoveryTrace.boundary();lateTrace.boundary();
-    nativeQueries.reset();origBegin=origEnd=nullptr;
-    nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();domainCameraRegistry.reset();geometryStageLinks.reset();nativeUploadEnabled=false;origGeometry=nullptr;origDomain=nullptr;origHull=nullptr;
+    nativeQueries.reset();origBegin=origEnd=nullptr;origExecute=nullptr;
+    nativeUploadMirror.reset();motionUpload112.reset();motionUpload128.reset();geometryCameraRegistry.reset();domainCameraRegistry.reset();geometryStageLinks.reset();nativeUploadEnabled=false;hdrQueryGuardEnabled=false;queryObserverEnabled=false;origGeometry=nullptr;origDomain=nullptr;origHull=nullptr;
     geometryActive=false;geometryCallbacks={};geometryChain=nullptr;geometryWidth=geometryHeight=geometryOutputWidth=geometryOutputHeight=0;geometryInterval=1;geometryReady=geometryFault=false;
     privateDepthUsage.finish();privateCoverageStall.reset();coverageStallFirstDepth={};privateCoverageOnly=privateJitterOnly=privatePermissiveDiagnostic=false;callbackTimingFrequency=0;privateJitterGate.reset();priorJitterOk=priorJitterRejected=0;
     combinedGeometry=false;combinedCallbacks={};geometryFrame.reset();mainDepthSelection.reset();geometryWarmup.reset();sceneWriters.reset();composeClock.reset();
@@ -3905,11 +3916,27 @@ extern "C" BOOL WINAPI FC4StartTracked(ID3D11Device* d,ID3D11DeviceContext* c,FC
     uploadCompareEnabled=publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_NATIVE_TEMPORAL_SAMPLES",uploadFlag,2)==1&&uploadFlag[0]==L'1';
     wchar_t nativeUploadFlag[2]{};
     nativeUploadEnabled=!publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_NATIVE_UPLOAD_MIRROR",nativeUploadFlag,2)==1&&nativeUploadFlag[0]==L'1';
+    wchar_t hdrQueryFlag[2]{};
+    hdrQueryGuardEnabled=!publicationTraceOnly&&GetEnvironmentVariableW(L"FC4_ENHANCED_HDR_QUERY_GUARD",hdrQueryFlag,2)==1&&hdrQueryFlag[0]==L'1';
+    queryObserverEnabled=nativeUploadEnabled||hdrQueryGuardEnabled;
     if(uploadCompareEnabled||nativeUploadEnabled){
         targets[installed]=cv[14];
         if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookMap),reinterpret_cast<void**>(&origMap))!=MH_OK){return rollback();}++installed;
         targets[installed]=cv[15];
         if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookUnmap),reinterpret_cast<void**>(&origUnmap))!=MH_OK){return rollback();}++installed;
+    }
+    if(queryObserverEnabled){
+        // ID3D11DeviceContext::ExecuteCommandList (58), Begin (27), End (28).
+        // The same bounded observer protects native upload and opt-in HDR.
+        const UINT slots[]{58,27,28};
+        const void* detours[]{reinterpret_cast<void*>(&hookExecute),reinterpret_cast<void*>(&hookBegin),reinterpret_cast<void*>(&hookEnd)};
+        void** originals[]{reinterpret_cast<void**>(&origExecute),reinterpret_cast<void**>(&origBegin),reinterpret_cast<void**>(&origEnd)};
+        static_assert(std::size(slots)==std::size(detours)&&std::size(slots)==std::size(originals));
+        for(unsigned i=0;i<std::size(slots);++i){
+            targets[installed]=cv[slots[i]];
+            if(MH_CreateHook(targets[installed],const_cast<void*>(detours[i]),originals[i])!=MH_OK){return rollback();}
+            ++installed;
+        }
     }
     if(nativeUploadEnabled){
         // ID3D11Device::CreateGeometryShader follows CreateVertexShader
@@ -3926,21 +3953,19 @@ extern "C" BOOL WINAPI FC4StartTracked(ID3D11Device* d,ID3D11DeviceContext* c,FC
         targets[installed]=dv[17];
         if(MH_CreateHook(targets[installed],reinterpret_cast<void*>(&hookCreateDomainShader),reinterpret_cast<void**>(&origDomain))!=MH_OK){return rollback();}
         ++installed;
-        // Begin/End are base context slots 27/28. Same startup rollback
-        // and capacity accounting as the other private native hooks.
-        const UINT slots[]{46,47,48,58,38,39,40,42,50,51,52,57,53,27,28};
+        // Query boundaries are installed separately for native upload and
+        // the opt-in HDR guard; keep this block limited to resource writers.
+        const UINT slots[]{46,47,48,38,39,40,42,50,51,52,57,53};
         const void* detours[]{reinterpret_cast<void*>(&hookCopyRegion),reinterpret_cast<void*>(&hookCopyResource),
-            reinterpret_cast<void*>(&hookUpdate),reinterpret_cast<void*>(&hookExecute),
-            reinterpret_cast<void*>(&hookDrawAuto),reinterpret_cast<void*>(&hookIndexedIndirect),reinterpret_cast<void*>(&hookIndirect),
-            reinterpret_cast<void*>(&hookDispatchIndirect),reinterpret_cast<void*>(&hookClearRtv),reinterpret_cast<void*>(&hookClearUavUint),
-            reinterpret_cast<void*>(&hookClearUavFloat),reinterpret_cast<void*>(&hookResolve),reinterpret_cast<void*>(&hookClearDsv),
-            reinterpret_cast<void*>(&hookBegin),reinterpret_cast<void*>(&hookEnd)};
+            reinterpret_cast<void*>(&hookUpdate),reinterpret_cast<void*>(&hookDrawAuto),reinterpret_cast<void*>(&hookIndexedIndirect),
+            reinterpret_cast<void*>(&hookIndirect),reinterpret_cast<void*>(&hookDispatchIndirect),reinterpret_cast<void*>(&hookClearRtv),
+            reinterpret_cast<void*>(&hookClearUavUint),reinterpret_cast<void*>(&hookClearUavFloat),reinterpret_cast<void*>(&hookResolve),
+            reinterpret_cast<void*>(&hookClearDsv)};
         void** originals[]{reinterpret_cast<void**>(&origCopyRegion),reinterpret_cast<void**>(&origCopyResource),
-            reinterpret_cast<void**>(&origUpdate),reinterpret_cast<void**>(&origExecute),
-            reinterpret_cast<void**>(&origDrawAuto),reinterpret_cast<void**>(&origIndexedIndirect),reinterpret_cast<void**>(&origIndirect),
-            reinterpret_cast<void**>(&origDispatchIndirect),reinterpret_cast<void**>(&origClearRtv),reinterpret_cast<void**>(&origClearUavUint),
-            reinterpret_cast<void**>(&origClearUavFloat),reinterpret_cast<void**>(&origResolve),reinterpret_cast<void**>(&origClearDsv),
-            reinterpret_cast<void**>(&origBegin),reinterpret_cast<void**>(&origEnd)};
+            reinterpret_cast<void**>(&origUpdate),reinterpret_cast<void**>(&origDrawAuto),reinterpret_cast<void**>(&origIndexedIndirect),
+            reinterpret_cast<void**>(&origIndirect),reinterpret_cast<void**>(&origDispatchIndirect),reinterpret_cast<void**>(&origClearRtv),
+            reinterpret_cast<void**>(&origClearUavUint),reinterpret_cast<void**>(&origClearUavFloat),reinterpret_cast<void**>(&origResolve),
+            reinterpret_cast<void**>(&origClearDsv)};
         static_assert(std::size(slots)==std::size(detours)&&std::size(slots)==std::size(originals));
         for(unsigned i=0;i<std::size(slots);++i){
             targets[installed]=cv[slots[i]];
@@ -4008,6 +4033,27 @@ extern "C" BOOL WINAPI FC4StartPresentationOnly(ID3D11Device* d,ID3D11DeviceCont
     BOOL retained=FALSE;return FC4StartPresentationOnlyTracked(d,c,chain,&retained);
 }
 extern "C" BOOL WINAPI FC4Stop() noexcept {if(!initialized)return TRUE;if(GetCurrentThreadId()!=owner||liveDlaaActive.load()||geometryActive.load())return FALSE;return cleanup()?TRUE:FALSE;}
+namespace {
+HRESULT runNativeQueryGuard(ID3D11DeviceContext* requested,fc4native::QueryGuardCallback callback,void* user) noexcept {
+    if(!requested||!callback||!active.load()||!hdrQueryGuardEnabled||presentationOnly||
+       requested!=context.Get()||!captureThread()||contextConflict.load()||
+       privateResizeGuard.suspended()||privateTerminalBypass()||overlayInternal)
+        return E_UNEXPECTED;
+    fc4native::NativeActiveQueries::SubmissionLock queryLock;
+    if(!nativeQueries.lockIfClear(queryLock))return DXGI_ERROR_INVALID_CALL;
+    struct OverlayScope {
+        bool previous{overlayInternal};
+        OverlayScope() noexcept {overlayInternal=true;}
+        ~OverlayScope(){overlayInternal=previous;}
+    } suppress;
+    return callback(user);
+}
+}
+namespace fc4native {
+HRESULT withNativeQueryGuard(ID3D11DeviceContext* context,QueryGuardCallback callback,void* user) noexcept {
+    return runNativeQueryGuard(context,callback,user);
+}
+}
 extern "C" HRESULT WINAPI FC4TransferPrePresentationOwner(DWORD target,BOOL quiescent,
     FC4NativeOwnerTransfer transfer,void* user) noexcept {
     // External host serializes all graphics and lifecycle operations. Only

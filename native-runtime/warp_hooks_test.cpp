@@ -301,6 +301,18 @@ static int run(){
            fc4native::prototypePendingQueryWait(true,queries.knownActive(),true,false))return 1108;
         queries.reset();
         if(queries.beginEpoch()!=0||!queries.clearSince(0))return 1109;
+        // Private HDR work must acquire a nonblocking exclusion lock. It
+        // refuses lock contention and active queries without poisoning the
+        // observer; after a paired End a fresh guarded draw is admissible.
+        fc4native::NativeActiveQueries::SubmissionLock held,contended;
+        if(!queries.lockIfClear(held)||!held.owns_lock())return 1113;
+        if(queries.lockIfClear(contended)||contended.owns_lock()||!queries.clear())return 1114;
+        held.unlock();
+        queries.begin(query.Get(),149);
+        if(queries.lockIfClear(held)||held.owns_lock())return 1115;
+        queries.end(query.Get());
+        if(!queries.lockIfClear(held))return 1116;
+        held.unlock();
         for(const auto* route:{&combined,&viewportCombined}){
             // Before any accepted draw, no callback/coverage is admitted.
             frame.reset();
