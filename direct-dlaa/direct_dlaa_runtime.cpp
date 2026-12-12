@@ -88,6 +88,8 @@ constexpr GUID kRenderScaled{0x9b1c6f43, 0x5d2e, 0x4c8a, {0x9f, 0x1e, 0x2a, 0x7d
 // {4e7d2a19-8c3b-4f61-b2d5-7a90c1e3f482}: set on a full-size texture (display or
 // half size, kept at its size, e.g. a compute output) and on its shader views.
 constexpr GUID kFullSizeRead{0x4e7d2a19, 0x8c3b, 0x4f61, {0xb2, 0xd5, 0x7a, 0x90, 0xc1, 0xe3, 0xf4, 0x82}};
+// Pass 228: on the shader views of a render-scale texture.
+constexpr GUID kScaledView{0x6a3f1c27, 0x2b9e, 0x4d58, {0x8e, 0x41, 0x5c, 0x02, 0xa7, 0xd9, 0x13, 0x6b}};
 UINT scaledSize(UINT v) noexcept; // render scale of gCfg (defined after it)
 // The real size of a texture, even when the game is shown its own size.
 void realDesc(ID3D11Texture2D* t, D3D11_TEXTURE2D_DESC* d) noexcept { if (oTexGetDesc) oTexGetDesc(t, d); else t->GetDesc(d); }
@@ -146,6 +148,7 @@ struct Render {
     bool targetScaled{}, vpScaledSubmitted{};
     bool currentNeedsFull{}; unsigned loadTwinLines{}, scissorLines{}; // DLSS: the bound pixel shader loads texels at full-size coordinates (Pass 222)
     bool targetFull{}; // the bound target is a full-size (display or half) texture kept at its size
+    bool targetOther{}; UINT otherW{}, otherH{}; unsigned otherLines{}; // Pass 228: a target of any other size (not render scale)
     UINT targetW{}, targetH{};             // real size of the bound target
     D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT scissorCount{}; bool scissorValid{}, scissorScaledSubmitted{};
@@ -184,6 +187,7 @@ struct Render {
     std::unordered_map<ID3D11Resource*, SmallTwin> smallTwins;
     std::unordered_map<ID3D11View*, ViewTwin> smallViews;
     UINT fullSizeSlots{}; // pixel-shader slots holding a view of a full-size texture
+    UINT scaledSlots{}; // Pass 228: pixel-shader slots holding a view of a render-scale texture
     unsigned smallLines{};
     // GPU time of one armed frame in 240: scene (Present to the DLSS call),
     // DLSS, and the rest (to the next Present). Read back without stalling.
@@ -588,7 +592,7 @@ void updateTargetScale(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthSt
     for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT && !view; ++i) view = rtv[i];
     if (!view) view = dsv;
     bool scaled = false; UINT w = 0, h = 0;
-    gR->targetFull = false;
+    gR->targetFull = false; gR->targetOther = false;
     if (view) {
         ComPtr<ID3D11Resource> r; view->GetResource(r.GetAddressOf());
         uint32_t logical = 0; UINT size = sizeof(logical);
@@ -599,6 +603,7 @@ void updateTargetScale(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthSt
             D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d);
             const UINT W = gDisplayW.load(std::memory_order_relaxed), H = gDisplayH.load(std::memory_order_relaxed);
             gR->targetFull = W && ((d.Width == W && d.Height == H) || (d.Width == W / 2 && d.Height == H / 2));
+            gR->targetOther = !gR->targetFull; gR->otherW = d.Width; gR->otherH = d.Height;
         }
     }
     if (scaled) ++gR->scaledGen;
@@ -715,6 +720,7 @@ bool hasMark(ID3D11DeviceChild* o, const GUID& g) noexcept {
 HRESULT STDMETHODCALLTYPE hkCreateShaderResourceView(ID3D11Device* d, ID3D11Resource* r, const D3D11_SHADER_RESOURCE_VIEW_DESC* desc, ID3D11ShaderResourceView** out) {
     const HRESULT hr = oCreateShaderResourceView(d, r, desc, out);
     if (SUCCEEDED(hr) && out && *out && !tInside && gCfg.quality && hasMark(r, kFullSizeRead)) { const uint32_t one = 1; (*out)->SetPrivateData(kFullSizeRead, sizeof(one), &one); }
+    if (SUCCEEDED(hr) && out && *out && !tInside && gCfg.quality && hasMark(r, kRenderScaled)) { const uint32_t one = 1; (*out)->SetPrivateData(kScaledView, sizeof(one), &one); }
     return hr;
 }
 // ---- DLSS Quality: copies between a render-scale texture and a full-size
@@ -1295,7 +1301,7 @@ void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
     if (!onRender(c)) return;
     gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone;
     gR->targetScaled = gR->vpScaledSubmitted = gR->scissorValid = gR->scissorScaledSubmitted = false; gR->targetW = gR->targetH = 0;
-    gR->fullSizeSlots = 0;
+    gR->fullSizeSlots = 0; gR->scaledSlots = 0;
 }
 void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
     oPSSetShader(c, ps, ci, n);
@@ -1654,6 +1660,19 @@ void beforeDraw() noexcept {
     if (gR->fullPhase) swapPublishedScene();
     else if (gR->fullSizeSlots && gR->targetScaled && gDiag != 1) swapSmallViews();
     else if (gR->targetFull && gR->sceneStarted && gDiag != 3) swapFullViews();
+    else if (gR->targetOther && gR->scaledSlots && gDiag != 3) {
+        // Pass 228: a target of another size (quarter-size buffers, tiles,
+        // reductions read back by the game) is drawn in the game's own
+        // coordinates: its render-scale inputs are read as full-size twins.
+        if (gR->otherLines < 8) {
+            ++gR->otherLines;
+            uint32_t id = 0;
+            { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(gR->currentPS); if (it != gPsId.end()) id = it->second; }
+            char line[160]; std::snprintf(line, sizeof(line), "quality_other_target ps=%08x target=%ux%u slots=0x%x scene=%d\r\n", id, gR->otherW, gR->otherH, gR->scaledSlots, gR->sceneStarted ? 1 : 0);
+            logRaw(line);
+        }
+        swapFullViews();
+    }
 }
 void roleDraw() noexcept {
     auto* ps = gR->currentPS;
@@ -1766,6 +1785,7 @@ void STDMETHODCALLTYPE hkPSSetShaderResources(ID3D11DeviceContext* c, UINT start
     for (UINT i = 0; i < n && start + i < 16; ++i) {
         const UINT bit = 1u << (start + i);
         if (views && hasMark(views[i], kFullSizeRead)) gR->fullSizeSlots |= bit; else gR->fullSizeSlots &= ~bit;
+        if (views && hasMark(views[i], kScaledView)) gR->scaledSlots |= bit; else gR->scaledSlots &= ~bit;
     }
 }
 // DLSS Quality, after the anchor: every pixel-shader view of a render-scale
