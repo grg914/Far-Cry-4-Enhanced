@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 203 (2026-12-12, main + branche claude/project-thread-xz761j) — classement par profondeur désactivé (barre du bas) ; essai A/B -SansJitter pour isoler le clignotement des ombres.
+
 Pass 202 (2026-12-12, branche claude/project-thread-xz761j) — jitter réservé aux draws testés en profondeur (ombres) ; sans-ngx 87 i/s, la cause du clignotement est le jitter.
 
 Pass 201 (2026-12-12, branche claude/project-thread-xz761j) — 44 i/s contre 90 sans le mod en DLAA M ; retrait du plein écran non décalé (barre en bas) ; mesure sans-ngx à faire.
