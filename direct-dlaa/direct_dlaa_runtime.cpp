@@ -6,6 +6,7 @@
 #include <bcrypt.h>
 #include <wrl/client.h>
 #include <MinHook.h>
+#include <algorithm>
 #include <atomic>
 #include <climits>
 #include <cstdio>
@@ -137,6 +138,11 @@ struct Render {
     Jitter vpOffset{};
     // private resources
     ComPtr<ID3D11ComputeShader> prepareCs;
+    // DLSS Quality: scaled copies between textures of different real size.
+    ComPtr<ID3D11VertexShader> blitVs; ComPtr<ID3D11PixelShader> blitPs;
+    ComPtr<ID3D11SamplerState> blitSampler; ComPtr<ID3D11Buffer> blitCb;
+    ComPtr<ID3D11Texture2D> blitSrcTmp, blitDstTmp; bool blitFailed{};
+    unsigned copyLines{};
     ComPtr<ID3D11Buffer> params, engineCb; UINT engineCbBytes{};
     ComPtr<ID3D11Texture2D> motion, depth, output, colorCopy; // output at display size in Quality
     ComPtr<ID3D11UnorderedAccessView> motionUav, depthUav;
@@ -572,12 +578,212 @@ HRESULT STDMETHODCALLTYPE hkCreateTexture2D(ID3D11Device* d, const D3D11_TEXTURE
     if (SUCCEEDED(hr) && desc && out && *out && !tInside && gProbeOpen.load(std::memory_order_relaxed)) noteTexture(*out, *desc);
     return hr;
 }
+// ---- DLSS Quality: copies between a render-scale texture and a full-size
+// one. The game copies its final image (and a few others) with
+// CopyResource / CopySubresourceRegion; once one side is smaller the GPU
+// drops the copy, and the screen stayed black (Quality trial 2, Pass 212).
+// Such copies become a scaled draw; copies between two render-scale
+// textures get their box and offsets scaled. Everything else is untouched.
+bool sizesOf(ID3D11Resource* r, ComPtr<ID3D11Texture2D>& t, D3D11_TEXTURE2D_DESC& real, UINT& lw, UINT& lh, bool& marked) noexcept {
+    if (!r) return false;
+    D3D11_RESOURCE_DIMENSION dim{}; r->GetType(&dim);
+    if (dim != D3D11_RESOURCE_DIMENSION_TEXTURE2D || FAILED(r->QueryInterface(IID_PPV_ARGS(t.GetAddressOf())))) return false;
+    realDesc(t.Get(), &real);
+    uint32_t logical = 0; UINT size = sizeof(logical);
+    marked = SUCCEEDED(r->GetPrivateData(kRenderScaled, &size, &logical)) && size == sizeof(logical);
+    lw = marked ? (logical & 0xffff) : real.Width; lh = marked ? (logical >> 16) : real.Height;
+    return true;
+}
+// Format a texture is read or written through in the scaled copy; UNKNOWN
+// when it cannot be (depth, integer, block-compressed).
+DXGI_FORMAT blitFormat(const D3D11_TEXTURE2D_DESC& d) noexcept {
+    if (d.BindFlags & D3D11_BIND_DEPTH_STENCIL) return DXGI_FORMAT_UNKNOWN;
+    switch (d.Format) {
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS: case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: return DXGI_FORMAT_B8G8R8A8_UNORM;
+    case DXGI_FORMAT_B8G8R8X8_TYPELESS: case DXGI_FORMAT_B8G8R8X8_UNORM: case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB: return DXGI_FORMAT_B8G8R8X8_UNORM;
+    case DXGI_FORMAT_R10G10B10A2_TYPELESS: case DXGI_FORMAT_R10G10B10A2_UNORM: return DXGI_FORMAT_R10G10B10A2_UNORM;
+    case DXGI_FORMAT_R16G16B16A16_TYPELESS: case DXGI_FORMAT_R16G16B16A16_FLOAT: return DXGI_FORMAT_R16G16B16A16_FLOAT;
+    case DXGI_FORMAT_R16G16B16A16_UNORM: return d.Format;
+    case DXGI_FORMAT_R32G32B32A32_TYPELESS: case DXGI_FORMAT_R32G32B32A32_FLOAT: return DXGI_FORMAT_R32G32B32A32_FLOAT;
+    case DXGI_FORMAT_R11G11B10_FLOAT: return d.Format;
+    case DXGI_FORMAT_R16G16_TYPELESS: case DXGI_FORMAT_R16G16_FLOAT: return DXGI_FORMAT_R16G16_FLOAT;
+    case DXGI_FORMAT_R16G16_UNORM: return d.Format;
+    case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_R32_FLOAT: return DXGI_FORMAT_R32_FLOAT;
+    case DXGI_FORMAT_R16_FLOAT: case DXGI_FORMAT_R16_UNORM: return d.Format;
+    case DXGI_FORMAT_R8_TYPELESS: case DXGI_FORMAT_R8_UNORM: return DXGI_FORMAT_R8_UNORM;
+    case DXGI_FORMAT_R8G8_TYPELESS: case DXGI_FORMAT_R8G8_UNORM: return DXGI_FORMAT_R8G8_UNORM;
+    default: return DXGI_FORMAT_UNKNOWN;
+    }
+}
+constexpr char kBlitShader[] = R"(
+Texture2D<float4> Src : register(t0);
+SamplerState Linear : register(s0);
+cbuffer Rect : register(b0) { float4 UvRect; }; // origin xy, size zw
+void vs(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : TEXCOORD0) {
+    float2 t = float2((id << 1) & 2, id & 2);
+    pos = float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
+    uv = UvRect.xy + t * UvRect.zw;
+}
+float4 ps(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target { return Src.SampleLevel(Linear, uv, 0); }
+)";
+HRESULT ensureBlit() noexcept {
+    if (gR->blitVs && gR->blitPs && gR->blitSampler && gR->blitCb) return S_OK;
+    if (gR->blitFailed) return E_FAIL;
+    gR->blitFailed = true;
+    ComPtr<ID3DBlob> vsb, psb;
+    HRESULT hr = D3DCompile(kBlitShader, sizeof(kBlitShader) - 1, "fc4_direct_blit", nullptr, nullptr, "vs", "vs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, vsb.GetAddressOf(), nullptr);
+    if (SUCCEEDED(hr)) hr = D3DCompile(kBlitShader, sizeof(kBlitShader) - 1, "fc4_direct_blit", nullptr, nullptr, "ps", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, psb.GetAddressOf(), nullptr);
+    if (SUCCEEDED(hr)) hr = gR->device->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, gR->blitVs.ReleaseAndGetAddressOf());
+    if (SUCCEEDED(hr)) hr = gR->device->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, gR->blitPs.ReleaseAndGetAddressOf());
+    if (SUCCEEDED(hr)) {
+        D3D11_SAMPLER_DESC sd{}; sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sd.MaxLOD = D3D11_FLOAT32_MAX; sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        hr = gR->device->CreateSamplerState(&sd, gR->blitSampler.ReleaseAndGetAddressOf());
+    }
+    if (SUCCEEDED(hr)) {
+        D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        hr = gR->device->CreateBuffer(&bd, nullptr, gR->blitCb.ReleaseAndGetAddressOf());
+    }
+    if (SUCCEEDED(hr)) gR->blitFailed = false;
+    return hr;
+}
+// A private texture with the given size and format, reused while it matches.
+HRESULT ensureTemp(ComPtr<ID3D11Texture2D>& t, UINT w, UINT h, DXGI_FORMAT f, UINT bind) noexcept {
+    if (t) { D3D11_TEXTURE2D_DESC d{}; realDesc(t.Get(), &d); if (d.Width == w && d.Height == h && d.Format == f && d.BindFlags == bind) return S_OK; }
+    t.Reset();
+    D3D11_TEXTURE2D_DESC d{}; d.Width = w; d.Height = h; d.MipLevels = d.ArraySize = 1; d.Format = f;
+    d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = bind;
+    return oCreateTexture2D(gR->device.Get(), &d, nullptr, t.GetAddressOf());
+}
+// Graphics bindings touched by the scaled copy, saved and restored by hand
+// (never SwapDeviceContextState mid-frame, see ComputeScope).
+class BlitScope {
+public:
+    explicit BlitScope(ID3D11DeviceContext* c) noexcept : c_(c) {
+        c->IAGetInputLayout(il_.GetAddressOf()); c->IAGetPrimitiveTopology(&topo_);
+        c->VSGetShader(vs_.GetAddressOf(), nullptr, nullptr); c->VSGetConstantBuffers(0, 1, vsCb_.GetAddressOf());
+        c->HSGetShader(hs_.GetAddressOf(), nullptr, nullptr); c->DSGetShader(ds_.GetAddressOf(), nullptr, nullptr);
+        c->GSGetShader(gs_.GetAddressOf(), nullptr, nullptr);
+        c->PSGetShader(ps_.GetAddressOf(), nullptr, nullptr); c->PSGetShaderResources(0, 1, psSrv_.GetAddressOf());
+        c->PSGetSamplers(0, 1, psSampler_.GetAddressOf());
+        c->RSGetState(rs_.GetAddressOf()); vpCount_ = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE; c->RSGetViewports(&vpCount_, vps_);
+        c->OMGetBlendState(blend_.GetAddressOf(), blendFactor_, &sampleMask_); c->OMGetDepthStencilState(dss_.GetAddressOf(), &stencilRef_);
+        c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, reinterpret_cast<ID3D11RenderTargetView**>(rtv_), dsv_.GetAddressOf());
+    }
+    ~BlitScope() {
+        ID3D11ShaderResourceView* noSrv[1]{};
+        c_->PSSetShaderResources(0, 1, noSrv);
+        c_->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,
+            reinterpret_cast<ID3D11RenderTargetView* const*>(rtv_), dsv_.Get(), D3D11_KEEP_UNORDERED_ACCESS_VIEWS, 0, nullptr, nullptr);
+        c_->IASetInputLayout(il_.Get()); c_->IASetPrimitiveTopology(topo_);
+        c_->VSSetShader(vs_.Get(), nullptr, 0); c_->VSSetConstantBuffers(0, 1, vsCb_.GetAddressOf());
+        c_->HSSetShader(hs_.Get(), nullptr, 0); c_->DSSetShader(ds_.Get(), nullptr, 0); c_->GSSetShader(gs_.Get(), nullptr, 0);
+        oPSSetShader(c_, ps_.Get(), nullptr, 0);
+        c_->PSSetShaderResources(0, 1, psSrv_.GetAddressOf()); c_->PSSetSamplers(0, 1, psSampler_.GetAddressOf());
+        c_->RSSetState(rs_.Get()); oRSSetViewports(c_, vpCount_, vpCount_ ? vps_ : nullptr);
+        c_->OMSetBlendState(blend_.Get(), blendFactor_, sampleMask_); c_->OMSetDepthStencilState(dss_.Get(), stencilRef_);
+        for (auto& r : rtv_) r.Reset();
+    }
+    BlitScope(const BlitScope&) = delete;
+    BlitScope& operator=(const BlitScope&) = delete;
+private:
+    Inside inside_;
+    ID3D11DeviceContext* c_;
+    ComPtr<ID3D11InputLayout> il_; D3D11_PRIMITIVE_TOPOLOGY topo_{};
+    ComPtr<ID3D11VertexShader> vs_; ComPtr<ID3D11Buffer> vsCb_;
+    ComPtr<ID3D11HullShader> hs_; ComPtr<ID3D11DomainShader> ds_; ComPtr<ID3D11GeometryShader> gs_;
+    ComPtr<ID3D11PixelShader> ps_; ComPtr<ID3D11ShaderResourceView> psSrv_; ComPtr<ID3D11SamplerState> psSampler_;
+    ComPtr<ID3D11RasterizerState> rs_; D3D11_VIEWPORT vps_[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{}; UINT vpCount_{};
+    ComPtr<ID3D11BlendState> blend_; FLOAT blendFactor_[4]{}; UINT sampleMask_{};
+    ComPtr<ID3D11DepthStencilState> dss_; UINT stencilRef_{};
+    ComPtr<ID3D11RenderTargetView> rtv_[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
+    ComPtr<ID3D11DepthStencilView> dsv_;
+};
+void noteCopy(const char* kind, const D3D11_TEXTURE2D_DESC& s, UINT slw, UINT slh, const D3D11_TEXTURE2D_DESC& d, UINT dlw, UINT dlh, bool region) noexcept {
+    if (gR->copyLines >= 16) return;
+    ++gR->copyLines;
+    char line[224];
+    std::snprintf(line, sizeof(line), "quality_copy kind=%s region=%d src=%ux%u(logical %ux%u) fmt=%d bind=0x%x dst=%ux%u(logical %ux%u) fmt=%d bind=0x%x\r\n",
+        kind, region ? 1 : 0, s.Width, s.Height, slw, slh, int(s.Format), s.BindFlags, d.Width, d.Height, dlw, dlh, int(d.Format), d.BindFlags);
+    logRaw(line);
+}
+// Copies src (box in logical texels, null = all) to dst at logical (x, y).
+// Returns false when the copy is not the runtime's business: the caller then
+// issues the game's own copy.
+bool scaledCopy(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT dsub, UINT x, UINT y, ID3D11Resource* src, UINT ssub, const D3D11_BOX* box, bool region) noexcept {
+    if (!gCfg.quality || !dst || !src || dst == src) return false;
+    ComPtr<ID3D11Texture2D> st, dt; D3D11_TEXTURE2D_DESC sd{}, dd{}; UINT slw = 0, slh = 0, dlw = 0, dlh = 0; bool sm = false, dm = false;
+    if (!sizesOf(src, st, sd, slw, slh, sm) || !sizesOf(dst, dt, dd, dlw, dlh, dm) || (!sm && !dm)) return false;
+    // Shrunk textures have a single subresource (shrinkable()).
+    if (ssub || dsub || sd.ArraySize != 1 || dd.ArraySize != 1 || sd.MipLevels != 1 || dd.MipLevels != 1 || sd.SampleDesc.Count != 1 || dd.SampleDesc.Count != 1) {
+        noteCopy("skipped_subresource", sd, slw, slh, dd, dlw, dlh, region); return false;
+    }
+    D3D11_BOX b{0, 0, 0, slw, slh, 1};
+    if (box) b = *box;
+    if (b.right <= b.left || b.bottom <= b.top || b.right > slw || b.bottom > slh) return false;
+    const double sx = double(sd.Width) / slw, sy = double(sd.Height) / slh, dx = double(dd.Width) / dlw, dy = double(dd.Height) / dlh;
+    auto rnd = [](double v) { return UINT(v + 0.5); };
+    if (sd.Width == dd.Width && sd.Height == dd.Height && slw == dlw && slh == dlh && !box && !x && !y) return false; // same real size
+    if (sm && dm && sx == dx && sy == dy) { // both at render scale: same copy, real coordinates
+        D3D11_BOX r{rnd(b.left * sx), rnd(b.top * sy), 0, rnd(b.right * sx), rnd(b.bottom * sy), 1};
+        r.right = std::min<UINT>(r.right, sd.Width); r.bottom = std::min<UINT>(r.bottom, sd.Height);
+        Inside inside;
+        oCopySubresourceRegion(c, dst, 0, rnd(x * dx), rnd(y * dy), 0, src, 0, &r);
+        noteCopy("scaled_box", sd, slw, slh, dd, dlw, dlh, region);
+        return true;
+    }
+    const DXGI_FORMAT sf = blitFormat(sd), df = blitFormat(dd);
+    if (sf == DXGI_FORMAT_UNKNOWN || df == DXGI_FORMAT_UNKNOWN || FAILED(ensureBlit())) { noteCopy("skipped_format", sd, slw, slh, dd, dlw, dlh, region); return false; }
+    Inside inside;
+    // Source view: the texture itself when it can be sampled, else a copy.
+    ID3D11Texture2D* readTex = st.Get();
+    if (!(sd.BindFlags & D3D11_BIND_SHADER_RESOURCE)) {
+        if (FAILED(ensureTemp(gR->blitSrcTmp, sd.Width, sd.Height, sf, D3D11_BIND_SHADER_RESOURCE))) return false;
+        oCopyResource(c, gR->blitSrcTmp.Get(), src); readTex = gR->blitSrcTmp.Get();
+    }
+    // Target view: the texture itself when it is a render target, else a copy back.
+    ID3D11Texture2D* writeTex = dt.Get();
+    const bool viaTemp = !(dd.BindFlags & D3D11_BIND_RENDER_TARGET);
+    if (viaTemp) {
+        if (FAILED(ensureTemp(gR->blitDstTmp, dd.Width, dd.Height, df, D3D11_BIND_RENDER_TARGET))) return false;
+        oCopyResource(c, gR->blitDstTmp.Get(), dst); writeTex = gR->blitDstTmp.Get(); // keep texels outside the region
+    }
+    ComPtr<ID3D11ShaderResourceView> srv; ComPtr<ID3D11RenderTargetView> rtv;
+    D3D11_SHADER_RESOURCE_VIEW_DESC svd{}; svd.Format = sf; svd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; svd.Texture2D.MipLevels = 1;
+    D3D11_RENDER_TARGET_VIEW_DESC rvd{}; rvd.Format = df; rvd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    if (FAILED(gR->device->CreateShaderResourceView(readTex, &svd, srv.GetAddressOf())) ||
+        FAILED(gR->device->CreateRenderTargetView(writeTex, &rvd, rtv.GetAddressOf()))) { noteCopy("skipped_view", sd, slw, slh, dd, dlw, dlh, region); return false; }
+    const float rect[4]{float(b.left) / slw, float(b.top) / slh, float(b.right - b.left) / slw, float(b.bottom - b.top) / slh};
+    {
+        BlitScope scope(c);
+        c->UpdateSubresource(gR->blitCb.Get(), 0, nullptr, rect, 0, 0);
+        ID3D11RenderTargetView* rtvs[]{rtv.Get()};
+        c->OMSetRenderTargets(1, rtvs, nullptr);
+        c->OMSetBlendState(nullptr, nullptr, 0xffffffff); c->OMSetDepthStencilState(nullptr, 0);
+        c->RSSetState(nullptr);
+        D3D11_VIEWPORT vp{float(x * dx), float(y * dy), float((b.right - b.left) * dx), float((b.bottom - b.top) * dy), 0.f, 1.f};
+        oRSSetViewports(c, 1, &vp);
+        c->IASetInputLayout(nullptr); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        c->VSSetShader(gR->blitVs.Get(), nullptr, 0); c->VSSetConstantBuffers(0, 1, gR->blitCb.GetAddressOf());
+        c->HSSetShader(nullptr, nullptr, 0); c->DSSetShader(nullptr, nullptr, 0); c->GSSetShader(nullptr, nullptr, 0);
+        oPSSetShader(c, gR->blitPs.Get(), nullptr, 0);
+        ID3D11ShaderResourceView* srvs[]{srv.Get()};
+        c->PSSetShaderResources(0, 1, srvs); c->PSSetSamplers(0, 1, gR->blitSampler.GetAddressOf());
+        oDraw(c, 3, 0);
+    }
+    if (viaTemp) oCopyResource(c, dst, gR->blitDstTmp.Get());
+    noteCopy(viaTemp ? "blit_via_copy" : "blit", sd, slw, slh, dd, dlw, dlh, region);
+    return true;
+}
 void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, UINT x, UINT y, UINT z, ID3D11Resource* src, UINT ss, const D3D11_BOX* box) {
-    oCopySubresourceRegion(c, dst, ds, x, y, z, src, ss, box);
+    if (!(gCfg.quality && !z && (!box || (box->front == 0 && box->back == 1)) && onRender(c) && scaledCopy(c, dst, ds, x, y, src, ss, box, true)))
+        oCopySubresourceRegion(c, dst, ds, x, y, z, src, ss, box);
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* dst, ID3D11Resource* src) {
-    oCopyResource(c, dst, src);
+    if (!(gCfg.quality && onRender(c) && scaledCopy(c, dst, 0, 0, 0, src, 0, nullptr, false)))
+        oCopyResource(c, dst, src);
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkResolveSubresource(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, ID3D11Resource* src, UINT ss, DXGI_FORMAT f) {
