@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 214 (2026-12-12) — Qualité : image visible ; de l'ancre au Present, textures réduites remplacées par des jumeaux pleine taille (image en coin corrigée, hypothèse).
+
 Pass 213 (2026-12-12) — Qualité : une profondeur réduite liée avec une cible pleine taille est remplacée par une copie pleine taille (écran noir, hypothèse).
 
 Pass 212 (2026-12-12) — Qualité : copies entre textures réduites et pleine taille converties en draw mis à l'échelle (écran noir corrigé, hypothèse).
