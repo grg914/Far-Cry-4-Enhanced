@@ -299,6 +299,10 @@ static int testDepthStandInPolicy(ID3D11Device* device) {
     D3D11_DEPTH_STENCIL_DESC d{};
     d.DepthEnable = TRUE; d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
     d.DepthFunc = D3D11_COMPARISON_LESS;
+    d.StencilReadMask = 0xff; d.StencilWriteMask = 0xff;
+    d.FrontFace.StencilFailOp = d.FrontFace.StencilDepthFailOp = d.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+    d.BackFace.StencilFailOp = d.BackFace.StencilDepthFailOp = d.BackFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+    d.FrontFace.StencilFunc = d.BackFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
     ComPtr<ID3D11DepthStencilState> state;
     REQUIRE(SUCCEEDED(device->CreateDepthStencilState(&d, state.GetAddressOf())));
     CHECK(depthStencilStateMayWrite(state.Get()));
