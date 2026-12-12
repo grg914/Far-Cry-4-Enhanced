@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <atomic>
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
@@ -43,6 +44,9 @@ using PFN_CopySubresourceRegion = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*,
 using PFN_CopyResource = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, ID3D11Resource*);
 using PFN_ResolveSubresource = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, ID3D11Resource*, UINT, DXGI_FORMAT);
 using PFN_Dispatch = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, UINT);
+using PFN_Map = HRESULT(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, D3D11_MAP, UINT, D3D11_MAPPED_SUBRESOURCE*);
+using PFN_Unmap = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT);
+using PFN_UpdateSubresource = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, const D3D11_BOX*, const void*, UINT, UINT);
 using PFN_CSSetUnorderedAccessViews = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, ID3D11UnorderedAccessView* const*, const UINT*);
 using PFN_PSSetShaderResources = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, ID3D11ShaderResourceView* const*);
 using PFN_CreateShaderResourceView = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, ID3D11Resource*, const D3D11_SHADER_RESOURCE_VIEW_DESC*, ID3D11ShaderResourceView**);
@@ -68,6 +72,7 @@ PFN_CopyResource oCopyResource{};
 PFN_ResolveSubresource oResolveSubresource{};
 PFN_CSSetUnorderedAccessViews oCSSetUnorderedAccessViews{};
 PFN_Dispatch oDispatch{};
+PFN_Map oMap{}; PFN_Unmap oUnmap{}; PFN_UpdateSubresource oUpdateSubresource{};
 PFN_PSSetShaderResources oPSSetShaderResources{};
 PFN_CreateShaderResourceView oCreateShaderResourceView{};
 
@@ -147,6 +152,7 @@ struct Render {
     ID3D11Resource* publishedScene{};      // identity only, valid until Present
     ComPtr<ID3D11ShaderResourceView> outputSrv;
     ID3D11ShaderResourceView* swappedOriginal[16]{}; UINT swappedMask{};
+    ID3D11Buffer* cbOriginal[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{}; UINT cbMask{}; unsigned cbLines{}; // Pass 224
     bool postAnchor{}; // the scene is resolved: the rest of the frame (post, UI) is never shifted
     Jitter vpOffset{};
     // private resources
@@ -1472,11 +1478,127 @@ void noteLoadTwins() noexcept {
     { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(gR->currentPS); if (it != gPsId.end()) id = it->second; }
     char line[96]; std::snprintf(line, sizeof(line), "quality_load_twins ps=%08x views=0x%x\r\n", id, gR->swappedMask); logRaw(line);
 }
+// ---------------------------------------------------------------- DLSS: screen-size constants (Pass 224)
+// Scene passes drawn into render-scale targets compute texel positions from the
+// game's screen-size constants (pairs W,H or 1/W,1/H for display and half size).
+// Constant buffers written by the game are mirrored on the CPU when they hold
+// such a pair; for a draw into a render-scale target, a patched copy (sizes at
+// render scale) is bound in place of the original, restored after the draw.
+struct CbShadow { std::vector<uint32_t> data; uint32_t gen{}; ComPtr<ID3D11Buffer> twin; uint32_t twinGen{}; UINT width{}; };
+std::unordered_map<ID3D11Buffer*, CbShadow> gCb; // identity only, render thread
+struct CbPending { void* data{}; UINT width{}; };
+std::unordered_map<ID3D11Resource*, CbPending> gCbMapped;
+unsigned gCbPatchedBuffers = 0;
+ID3D11Buffer* constantBuffer(ID3D11Resource* r, UINT* width) noexcept {
+    if (!r) return nullptr;
+    D3D11_RESOURCE_DIMENSION dim{}; r->GetType(&dim);
+    if (dim != D3D11_RESOURCE_DIMENSION_BUFFER) return nullptr;
+    auto* b = static_cast<ID3D11Buffer*>(r);
+    D3D11_BUFFER_DESC d{}; b->GetDesc(&d);
+    if (!(d.BindFlags & D3D11_BIND_CONSTANT_BUFFER) || d.ByteWidth > 65536) return nullptr;
+    *width = d.ByteWidth; return b;
+}
+// Replaces size pairs in place; returns how many pairs were changed.
+unsigned patchSizes(uint32_t* words, size_t n) noexcept {
+    const UINT W = gDisplayW.load(std::memory_order_relaxed), H = gDisplayH.load(std::memory_order_relaxed);
+    if (!W || !H) return 0;
+    const float sizes[2][2]{{float(W), float(H)}, {float(W / 2), float(H / 2)}};
+    unsigned count = 0;
+    for (size_t i = 0; i + 1 < n; ++i) {
+        float x, y; std::memcpy(&x, words + i, 4); std::memcpy(&y, words + i + 1, 4);
+        for (const auto& sz : sizes) {
+            const float sw = float(scaledSize(UINT(sz[0]))), sh = float(scaledSize(UINT(sz[1])));
+            float nx = 0, ny = 0;
+            if (x == sz[0] && y == sz[1]) { nx = sw; ny = sh; }
+            else if (x > 0 && y > 0 && std::fabs(x * sz[0] - 1.f) < 1e-4f && std::fabs(y * sz[1] - 1.f) < 1e-4f) { nx = 1.f / sw; ny = 1.f / sh; }
+            else continue;
+            std::memcpy(words + i, &nx, 4); std::memcpy(words + i + 1, &ny, 4);
+            ++count; ++i; break;
+        }
+    }
+    return count;
+}
+void noteConstants(ID3D11Buffer* b, const void* data, UINT width) noexcept {
+    try {
+        const size_t n = width / 4;
+        std::vector<uint32_t> words(n);
+        std::memcpy(words.data(), data, n * 4);
+        if (!patchSizes(words.data(), n)) { gCb.erase(b); return; }
+        auto& sh = gCb[b];
+        if (!sh.twin) ++gCbPatchedBuffers;
+        sh.data.swap(words); sh.width = width; ++sh.gen;
+    } catch (...) {}
+}
+HRESULT STDMETHODCALLTYPE hkMap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub, D3D11_MAP type, UINT flags, D3D11_MAPPED_SUBRESOURCE* m) {
+    const HRESULT hr = oMap(c, r, sub, type, flags, m);
+    if (SUCCEEDED(hr) && m && m->pData && gCfg.quality && (type == D3D11_MAP_WRITE_DISCARD || type == D3D11_MAP_WRITE_NO_OVERWRITE || type == D3D11_MAP_WRITE) && onRender(c)) {
+        UINT w = 0;
+        if (constantBuffer(r, &w)) { try { gCbMapped[r] = CbPending{m->pData, w}; } catch (...) {} }
+    }
+    return hr;
+}
+void STDMETHODCALLTYPE hkUnmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub) {
+    if (gCfg.quality && onRender(c) && !gCbMapped.empty()) {
+        auto it = gCbMapped.find(r);
+        if (it != gCbMapped.end()) {
+            noteConstants(static_cast<ID3D11Buffer*>(r), it->second.data, it->second.width);
+            gCbMapped.erase(it);
+        }
+    }
+    oUnmap(c, r, sub);
+}
+void STDMETHODCALLTYPE hkUpdateSubresource(ID3D11DeviceContext* c, ID3D11Resource* r, UINT sub, const D3D11_BOX* box, const void* data, UINT pitch, UINT depth) {
+    oUpdateSubresource(c, r, sub, box, data, pitch, depth);
+    if (!box && data && gCfg.quality && onRender(c)) {
+        UINT w = 0;
+        if (auto* b = constantBuffer(r, &w)) noteConstants(b, data, w);
+    }
+}
+void swapScaledConstants() noexcept {
+    if (gCb.empty()) return;
+    ID3D11Buffer* cbs[D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT]{};
+    gR->ctx->PSGetConstantBuffers(0, D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT, cbs);
+    for (UINT i = 0; i < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT; ++i) {
+        if (!cbs[i]) continue;
+        auto it = gCb.find(cbs[i]);
+        UINT w = 0;
+        if (it == gCb.end() || !constantBuffer(cbs[i], &w) || w != it->second.width) { cbs[i]->Release(); continue; }
+        auto& sh = it->second;
+        if (!sh.twin) {
+            D3D11_BUFFER_DESC d{}; d.ByteWidth = sh.width; d.Usage = D3D11_USAGE_DEFAULT; d.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            if (FAILED(gR->device->CreateBuffer(&d, nullptr, sh.twin.GetAddressOf()))) { cbs[i]->Release(); continue; }
+            sh.twinGen = sh.gen - 1;
+        }
+        if (sh.twinGen != sh.gen) { oUpdateSubresource(gR->ctx.Get(), sh.twin.Get(), 0, nullptr, sh.data.data(), 0, 0); sh.twinGen = sh.gen; }
+        ID3D11Buffer* t = sh.twin.Get();
+        gR->ctx->PSSetConstantBuffers(i, 1, &t);
+        gR->cbOriginal[i] = cbs[i]; gR->cbMask |= 1u << i; // reference kept until restored
+        if (gR->cbLines < 12) {
+            static std::unordered_map<const void*, UINT> told;
+            auto& m = told[gR->currentPS];
+            if (!(m & (1u << i))) {
+                m |= 1u << i; ++gR->cbLines;
+                uint32_t id = 0;
+                { std::lock_guard<std::mutex> lock(gPsIdMutex); auto jt = gPsId.find(gR->currentPS); if (jt != gPsId.end()) id = jt->second; }
+                char line[96]; std::snprintf(line, sizeof(line), "quality_constants ps=%08x slot=%u bytes=%u\r\n", id, i, sh.width); logRaw(line);
+            }
+        }
+    }
+}
+void restoreConstants() noexcept {
+    for (UINT i = 0; i < D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT; ++i) {
+        if (!(gR->cbMask & (1u << i))) continue;
+        gR->ctx->PSSetConstantBuffers(i, 1, &gR->cbOriginal[i]);
+        gR->cbOriginal[i]->Release(); gR->cbOriginal[i] = nullptr;
+    }
+    gR->cbMask = 0;
+}
 void roleDraw() noexcept;
+void swapScaledConstants() noexcept;
 void beforeDraw() noexcept {
     roleDraw();
+    if (!gR->fullPhase && gR->targetScaled && gR->sceneStarted) swapScaledConstants();
     if (gR->fullPhase) swapPublishedScene();
-    else if (gR->currentNeedsFull && gR->targetScaled && gR->sceneStarted) { swapFullViews(); noteLoadTwins(); }
     else if (gR->fullSizeSlots && gR->targetScaled && gDiag != 1) swapSmallViews();
     else if (gR->targetFull && gR->sceneStarted && gDiag != 3) swapFullViews();
 }
@@ -1611,7 +1733,9 @@ void swapPublishedScene() noexcept {
         views[i]->Release();
     }
 }
+void restoreConstants() noexcept;
 void afterDraw() noexcept {
+    if (gR->cbMask) restoreConstants();
     if (!gR->swappedMask) return;
     for (UINT i = 0; i < 16; ++i) {
         if (!(gR->swappedMask & (1u << i))) continue;
@@ -2053,6 +2177,9 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {cv[68], reinterpret_cast<void*>(&hkCSSetUnorderedAccessViews), reinterpret_cast<void**>(&oCSSetUnorderedAccessViews)},
         {cv[41], reinterpret_cast<void*>(&hkDispatch), reinterpret_cast<void**>(&oDispatch)},
         {cv[8], reinterpret_cast<void*>(&hkPSSetShaderResources), reinterpret_cast<void**>(&oPSSetShaderResources)},
+        {cv[14], reinterpret_cast<void*>(&hkMap), reinterpret_cast<void**>(&oMap)},
+        {cv[15], reinterpret_cast<void*>(&hkUnmap), reinterpret_cast<void**>(&oUnmap)},
+        {cv[48], reinterpret_cast<void*>(&hkUpdateSubresource), reinterpret_cast<void**>(&oUpdateSubresource)},
         {dv[7], reinterpret_cast<void*>(&hkCreateShaderResourceView), reinterpret_cast<void**>(&oCreateShaderResourceView)},
         {fv[10], reinterpret_cast<void*>(&hkCreateSwapChain), reinterpret_cast<void**>(&oCreateSwapChain)},
     };

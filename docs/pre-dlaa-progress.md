@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 224 (2026-12-12) — constant buffers de la scène corrigés à la taille de rendu pour les dessins dans des cibles réduites ; routage Pass 222 retiré (image pire).
+
 Pass 223 (2026-12-12) — la table d'analyse des shaders n'est plus vidée à la fin de la sonde en mode upscaling (Pass 222 ne s'appliquait pas aux shaders fautifs).
 
 Pass 222 (2026-12-12) — bissection : éclairage cef26076 et cheveux 678abf14 lisent par ld à coordonnées pleine taille ; jumeaux pleine taille pour ces shaders ; marqueurs Reflex complets.
