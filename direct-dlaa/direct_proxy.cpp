@@ -89,7 +89,7 @@ void loadSidecarEnvironment() noexcept {
     CloseHandle(f);
     if (!read || !got) return;
     static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_DIRECT_DLAA_STAGE", L"FC4_DIRECT_DLAA_PRESET", L"FC4_DIRECT_DLAA_FPS", L"FC4_ENHANCED_NGX_RUNTIME",
-        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_MOTION_PROBE", L"FC4_DIRECT_MOTION_HYBRID", L"FC4_DIRECT_MOTION_VALIDITY", L"FC4_DIRECT_MOTION_JITTER_CORRECTION"};
+        L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y", L"FC4_DIRECT_DLAA_JITTER", L"FC4_DIRECT_DLAA_JITTER_SCOPE", L"FC4_DIRECT_REFLEX", L"FC4_DIRECT_DLSS_MODE", L"FC4_DIRECT_DLSS_DIAG", L"FC4_DIRECT_DLSS_KEEP", L"FC4_DIRECT_AF16", L"FC4_DIRECT_MOTION_PROBE", L"FC4_DIRECT_MOTION_HYBRID", L"FC4_DIRECT_MOTION_VALIDITY", L"FC4_DIRECT_MOTION_JITTER_CORRECTION", L"FC4_DIRECT_DLSS_MIPBIAS"};
     char* start = text;
     if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
     for (char* line = start; line && *line;) {
@@ -176,7 +176,11 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
         if (n && n < 16) {
             if (!_wcsicmp(v, L"qualite")) { cfg.quality = true; cfg.scale = 2.f / 3.f; cfg.controller.phases = 18; proxyNote("proxy_mode_quality scale=2/3 phases=18"); }
             else if (!_wcsicmp(v, L"equilibre")) { cfg.quality = true; cfg.scale = 0.58f; cfg.controller.phases = 24; proxyNote("proxy_mode_balanced scale=0.58 phases=24"); }
-            else if (!_wcsicmp(v, L"performance")) { cfg.quality = true; cfg.scale = 0.5f; cfg.controller.phases = 32; proxyNote("proxy_mode_performance scale=1/2 phases=32"); }
+            // Pass 235: Performance at 0.52, not 1/2: a 1920x1080 render size
+            // equals the game's half-size targets, whose size tests then
+            // misfire (black vertical lines in the 238d259 trial).
+            else if (!_wcsicmp(v, L"performance")) { cfg.quality = true; cfg.scale = 0.52f; cfg.controller.phases = 32; proxyNote("proxy_mode_performance scale=0.52 phases=32"); }
+            else if (!_wcsicmp(v, L"ultraperf")) { cfg.quality = true; cfg.scale = 1.f / 3.f; cfg.controller.phases = 72; proxyNote("proxy_mode_ultra_performance scale=1/3 phases=72"); }
         }
     }
     {
@@ -197,6 +201,8 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     if (!cfg.jitter) proxyNote("proxy_jitter_off");
     { wchar_t v[8]{}; cfg.jitterScene = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_JITTER_SCOPE", v, 8) == 5 && !std::wcscmp(v, L"depth")); }
     proxyNote("proxy_jitter_scope_%s", cfg.jitterScene ? "scene" : "depth");
+    { wchar_t v[2]{}; cfg.mipBias = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_MIPBIAS", v, 2) == 1 && v[0] == L'0'); }
+    if (!cfg.mipBias) proxyNote("proxy_mip_bias_off");
     { wchar_t v[2]{}; cfg.fpsOverlay = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_FPS", v, 2) == 1 && v[0] == L'0'); }
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", cfg.logPath, 260);
     if (!n || n >= 260 || cfg.logPath[1] != L':') cfg.logPath[0] = 0;

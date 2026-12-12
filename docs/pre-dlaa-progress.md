@@ -1,5 +1,21 @@
 # DLAA / DLSS qualification progress
 
+Pass 240 (2026-12-12) — FPS : Qualité K 90, Performance 100 ; profondeur de substitution rafraîchie seulement après une écriture réelle.
+Pass 239 (2026-12-12) — FPS : preset K deux fois moins cher que M (DLSS 3,2 contre 6,3 ms en Qualité) ; moins de travail CPU par mise à jour de constantes et par draw ; option -SansMipBias.
+Pass 238 (2026-12-12) — FPS : le CPU (~11 ms) limite autant que le GPU ; constantes lues depuis une copie en cache (plus de lecture write-combined), profil CPU des hooks (cpu_split).
+
+Pass 237 (2026-12-12) — FPS : profil GPU par nature de travail (gpu_split) et CPU/GPU (frame_split) ; cache des jumeaux de calcul réparé, stencil copié seulement s'il est lu.
+
+Pass 236 (2026-12-12) — Biais de mip DLSS sur les samplers anisotropes : textures plus nettes, surtout en Ultra Perf.
+
+Pass 235 (2026-12-12) — Équilibre et Ultra Perf validés ; Performance passe à l'échelle 0,52 (lignes noires à 1/2).
+
+Pass 234 (2026-12-12) — HBAO+ validé en Qualité (plus d'ombres fantômes). Ajout du mode Ultra Performance et du preset automatique (M, L en Ultra Perf).
+
+Pass 233 (2026-12-12) — HBAO+ : le viewport 4K du jeu est réduit à la taille réelle de la profondeur pendant RenderAO (sinon statut 7 et scène noire).
+
+Pass 232 (2026-12-12) — HBAO+ (occlusion ambiante NVIDIA) voit la taille réelle et garde ses viewports : cause des ombres fantômes en DLSS Qualité.
+
 E15 / MV-B1 — CI995 on f289c90 verified 5/5 (48976878794). Wire an opt-in private direct-DLAA hybrid path only: capture PS t1 at the exact motion-pass boundary into a runtime-owned same-frame R16G16_FLOAT texture before later reuse; require exact typed SRV, single mip/array/sample, matching physical depth extent, default usage, SRV bind and same device. Extend the existing prepare CS to read t1: classify raw exact (0,0) sentinel before any correction; finite nonzero object vectors pass through with +actual raster jitter/extent only for the audited current-viewport-shifted convention; invalid NaN/Inf is suppressed to zero, not camera fallback; raw zero uses existing camera reprojection; missing/invalid t1 falls back to the prior camera-only route. Correct compute jitter to zero for -SansJitter (previous code passed Halton despite no raster shift). Extend ComputeScope to save/restore CS SRV t0-t1. Add explicit -MotionHybrid / FC4_DIRECT_MOTION_HYBRID=1, OFF by default; no automatic activation, no main merge or user trial. Shared HLSL header WARP fixture covers moving object, camera translation, signed-zero sentinel, exact cancellation after compensation, NaN, one-component-zero and camera-only/no-correction branches. CI pending; game/producer semantics, dense validity, actual jitter sign and cost remain unverified. No mask yet; E16 next.
 
 E14 / MV-A3 — CI994 on 7858a50 verified 5/5 (48975700155). Add opt-in bounded producer CB probe under existing MotionProbe: tag only nine full SHA256 audited PS at creation (no prefix match or pointer lifetime registry), observe forwarded direct draws after CB/view swaps, one attempt per exact variant per 120 frames before motion pass. Read actual PS b0 range and bound MRT4 physical descriptor/viewport; GPU CopyResource to private staging (max 9 x 4096 bytes), poll DO_NOT_WAIT at Present. Log b0+832/848 as floats and raw words, patched flag, frame and canonical MRT4 resource identity comparison to incoming t1 (join 0 unobserved, 1 same resource, 2 different). Reject predication, ranged offsets, short buffers, non-simple RTV; no engine writes or NGX change. Same resource is only binding evidence, not proof of shader writes, subresource/last writer or valid vectors. One sample per shader can miss later instances; unknown producer variants not covered. WARP fixture checks exact copy before later CB update, range refusal, busy/reset and join; CI pending. No merge, no user trial, no live constants proven. Next controlled hybrid math and improve spatial coverage; retain raw zero test and no automatic jitter correction until evidence.

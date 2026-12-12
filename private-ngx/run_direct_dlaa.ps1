@@ -7,8 +7,8 @@ param(
     [string]$Build,                                   # private build folder; default: latest direct build of HEAD
     [switch]$Uninstall,                               # only remove a leftover proxy
     [ValidateSet('complet','sans-ngx')][string]$Stage = 'complet',  # sans-ngx: whole route, NGX replaced by a copy
-    [ValidateSet('M','K')][string]$Preset = 'M',                     # K: lighter DLSS transformer preset
-    [ValidateSet('DLAA','Qualite','Equilibre','Performance')][string]$Mode = 'DLAA',  # DLSS: scene at 2/3, 0.58 or 1/2, upscaled to the display
+    [ValidateSet('Auto','M','K','L')][string]$Preset = 'Auto',       # Auto: K (Pass 239), or L in UltraPerf; M: previous default
+    [ValidateSet('DLAA','Qualite','Equilibre','Performance','UltraPerf')][string]$Mode = 'DLAA',  # DLSS: scene at 2/3, 0.58, 0.52 or 1/3, upscaled to the display
     [ValidateSet('Off','On','Boost')][string]$Reflex = 'Off',      # NVIDIA Reflex low latency (+ boost)
     [switch]$MotionProbe,                             # raw motion census only; does not change NGX inputs
     [switch]$MotionHybrid,                            # experimental native object vectors + camera zero-sentinel fallback; OFF by default
@@ -21,7 +21,12 @@ param(
     [switch]$JitterScene,                             # default since Pass 205; kept for older command lines
     [switch]$JitterDepth,                             # old scope: jitter only while the main depth is bound
     [switch]$FlipJitterX,                             # calibration only, see docs
-    [switch]$FlipJitterY
+    [switch]$FlipJitterY,
+    # Pass 238 A/B (owner's request: VadaPavMan/FarCry4_FpsFix and Steam guide 3441667695 idea, own code):
+    # once the game runs, High priority and one logical CPU per physical core, core 0 left free.
+    [switch]$CpuTweaks,
+    # Pass 239 A/B: no negative mip bias in DLSS modes (tells mip shimmer from missing object motion vectors)
+    [switch]$SansMipBias
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -128,7 +133,7 @@ $saved = @{}
 $vars = [ordered]@{
     FC4_DIRECT_DLAA = '1'; FC4_DIRECT_DLAA_LOG = $log
     FC4_DIRECT_DLAA_STAGE = $(if ($Stage -eq 'sans-ngx') { 'copy' } else { $null })
-    FC4_DIRECT_DLAA_PRESET = $Preset
+    FC4_DIRECT_DLAA_PRESET = $(if ($Preset -ne 'Auto') { $Preset } else { $null })
     FC4_ENHANCED_NGX_RUNTIME = $runtime; FC4_ENHANCED_NGX_DATA = $data; FC4_ENHANCED_NGX_PROJECT_GUID = $guid.ToString()
     FC4_DIRECT_DLAA_JITTER_SIGN_X = $(if ($FlipJitterX) { '-1' } else { $null })
     FC4_DIRECT_DLAA_JITTER_SIGN_Y = $(if ($FlipJitterY) { '-1' } else { $null })
@@ -143,6 +148,7 @@ $vars = [ordered]@{
     FC4_DIRECT_DLSS_KEEP = $(if ($KeepFull) { $KeepFull } else { $null })
     FC4_DIRECT_REFLEX = $(switch ($Reflex) { 'On' { '1' } 'Boost' { '2' } default { $null } })
     FC4_DIRECT_DLAA_JITTER_SCOPE = $(if ($JitterDepth) { 'depth' } else { $null })
+    FC4_DIRECT_DLSS_MIPBIAS = $(if ($SansMipBias) { '0' } else { $null })
 }
 try {
     $lines = foreach ($k in $vars.Keys) { if ($null -ne $vars[$k]) { "$k=$($vars[$k])" } }
@@ -162,6 +168,19 @@ try {
     $deadline = (Get-Date).AddMinutes(3)
     while (-not (Game-Running) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
     if (Game-Running) { Write-Host 'Jeu en cours. Le retour arriere se fera a sa fermeture.' }
+    if ($CpuTweaks -and (Game-Running)) {
+        # Logical CPUs 2, 4, 6...: SMT pairs are (0,1), (2,3)... on Ryzen, so one thread per core from core 1 on.
+        $count = [Environment]::ProcessorCount
+        $mask = [long]0
+        for ($i = 2; $i -lt [Math]::Min($count, 63); $i += 2) { $mask = $mask -bor ([long]1 -shl $i) }
+        foreach ($p in @(Get-Process -Name 'FarCry4' -ErrorAction SilentlyContinue)) {
+            try {
+                $p.PriorityClass = [Diagnostics.ProcessPriorityClass]::High
+                if ($mask) { $p.ProcessorAffinity = [IntPtr]$mask }
+                Write-Host ("Reglages CPU appliques : priorite haute, affinite 0x{0:X} ({1} processeurs logiques)" -f $mask, $count)
+            } catch { Write-Warning "Reglages CPU refuses : $($_.Exception.Message)" }
+        }
+    }
     $idle = 0
     while ($idle -lt 15) { if (Game-Running) { $idle = 0 } else { $idle++ }; Start-Sleep -Seconds 1 }
 } finally {
@@ -184,7 +203,7 @@ if (Test-Path -LiteralPath $log) {
 }
 $ngxLogs = @(Get-ChildItem -LiteralPath $data -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue)
 if ($ngxLogs.Count) { Write-Host "Journaux NGX : $($ngxLogs.Count) fichier(s) dans $data" }
-Write-Host "Etape : $Stage, mode : $Mode, preset : $Preset, Reflex : $Reflex, jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
+Write-Host "Etape : $Stage, mode : $Mode, preset : $Preset, Reflex : $Reflex, CPU : $(if ($CpuTweaks) { 'reglages' } else { 'normal' }), mip bias : $(if ($SansMipBias) { 'non' } else { 'oui' }), jitter : $(if ($SansJitter) { 'non' } elseif ($JitterDepth) { 'profondeur' } else { 'scene' })"
 $rows = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=(\w+).*frame_ms_avg=([0-9.]+)' } | ForEach-Object { [pscustomobject]@{ Mode = $Matches[1]; Ms = [double]$Matches[2] } } | Where-Object { $_.Ms -gt 0 })
 foreach ($g in ($rows | Group-Object Mode)) { Write-Host ("Temps d'image moyen ({0}) : {1:N2} ms" -f $g.Name, (($g.Group | Measure-Object Ms -Average).Average)) }
 $lat = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { $_ -match 'mode=armed.*pc_latency_ms=([0-9.]+)' } | ForEach-Object { [double]$Matches[1] } | Where-Object { $_ -gt 0 })
