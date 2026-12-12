@@ -20,7 +20,7 @@ struct Settings {
     int counter{3};  // 0 off, 1 FPS, 2 latency, 3 FPS + latency (live)
 };
 
-// fc4-enhanced-menu.ini next to the proxy DLL. False: no file or no valid key.
+// %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini. False: no file or no valid key.
 bool loadSaved(Settings& inOut) noexcept;
 bool save(const Settings&) noexcept;
 // FC4_DIRECT_DLAA_PRESET for the NGX backend (Auto clears it).
