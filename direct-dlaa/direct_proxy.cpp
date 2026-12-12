@@ -117,6 +117,15 @@ public:
     HRESULT prepare(ID3D11DeviceContext*, UINT w, UINT h, UINT, UINT) noexcept override { return w && h ? S_OK : E_INVALIDARG; }
     HRESULT evaluate(ID3D11DeviceContext* c, const fc4direct::BackendInputs& in) noexcept override {
         if (!c || !in.color || !in.output) return E_INVALIDARG;
+        // DLSS Quality: the output is larger than the color; the copy goes to
+        // its top-left corner (timing comparison only, the image is not upscaled).
+        D3D11_TEXTURE2D_DESC cd{}, od{};
+        in.color->GetDesc(&cd); in.output->GetDesc(&od);
+        if (cd.Width != od.Width || cd.Height != od.Height) {
+            const D3D11_BOX box{0, 0, 0, cd.Width < od.Width ? cd.Width : od.Width, cd.Height < od.Height ? cd.Height : od.Height, 1};
+            c->CopySubresourceRegion(in.output, 0, 0, 0, 0, in.color, 0, &box);
+            return S_OK;
+        }
         c->CopyResource(in.output, in.color);
         return S_OK;
     }
