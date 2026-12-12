@@ -7,6 +7,7 @@
 #     corpus\        shader corpus runs (audit/run_shader_corpus.ps1)
 #     probe\         isolated NGX probe build (private-ngx/README.md)
 #     crash-dumps\   latest Far Cry 4 crash dump kept by the cleanup
+#     ngx-dll-extra\ nvngx DLLs from old probe folders that differ from the SDK's
 # Dot-source only; defines functions, changes nothing.
 
 function Get-FC4WorkRoot { Join-Path $env:LOCALAPPDATA 'FarCry4Enhanced' }

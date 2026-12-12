@@ -40,6 +40,12 @@ class LocalFolders(unittest.TestCase):
                          {'FC4NgxProxy', 'FC4NgxProbe', 'FC4CrashCapture', 'FC4DebugSymbols', 'FC4NgxReports', 'FC4Corpus'})
         self.assertIn("$prototypeRe = '^FC4-?(Prototype|Offline|Test)-[0-9a-f]'", clean)
         self.assertIn("-Filter 'FarCry4*.dmp'", clean)
+        # On the Desktop only the old probe build folder, never the DLSS stash.
+        self.assertIn("(Join-Path $desktop 'FC4NgxProbe')", clean)
+        self.assertNotIn('GAME', clean)
+        self.assertIn("$allowed = (Under $r.Path $local) -or ($desktopProbe -and $r.Path -eq $desktopProbe.FullName)", clean)
+        # A different nvngx DLL is kept, never recycled.
+        self.assertIn("'ngx-dll-extra'", clean)
         for other in ('Battle.net', 'Epic', 'NVIDIA', 'Packages', 'Temp', 'Ubisoft'):
             self.assertNotIn(other + "'", clean)
         # DBG (WinDbg cache) only on request.
