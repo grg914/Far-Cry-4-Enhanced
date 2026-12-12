@@ -3,10 +3,10 @@
   "as_of": "2026-12-12",
   "source_commit": "c68ec349c60196ef9dda053bd13fbd24b6513430",
   "verified_ci": {
-    "number": 796,
-    "run": 48443886545,
+    "number": 1008,
+    "run": 48984115816,
     "jobs": "5/5",
-    "commit": "8d1bb532dea3760124c4f8bd583e29b7d574bda8"
+    "commit": "92971082d96b39d6f849848bdccc4a9d5d0e035c"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
   "closed_campaigns": [
@@ -874,6 +874,6 @@
     "run": 48988882362,
     "commit": "c68ec349c60196ef9dda053bd13fbd24b6513430",
     "status": "in_progress",
-    "jobs": "3/5 complete; Windows jobs pending"
+    "jobs": "3/5 complete; full-adapter Windows and Windows jobs pending"
   }
 }
