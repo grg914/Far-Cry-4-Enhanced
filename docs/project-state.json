@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E15",
+    "checkpoint": "E16",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI995 5/5 verified on f289c90; E15 owner-supplied exact shader disassembly reviewed; documentation-only commit, no new CI",
+    "validation": "CI995 5/5 on f289c90; E15/E16 docs-only; original producer disassembly SHA/FNV verified and reconciled with historical CI220/281 descriptors",
     "available": false,
-    "next": "Offline sibling HDR shader design preserving exact SDR reference; prove producer/consumer runtime binding, input transfer/pre-exposure, MRT1 consumer, RTV formats/sample counts and UI/swapchain contract before code or activation.",
+    "next": "Disassemble exact e1be1808 resolve PS from existing game archives; then prove live t4/CB0, scene encoding/pre-exposure, RT1 consumer, UI and FP16 scRGB presentation before sibling sidecar implementation.",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -767,7 +767,28 @@
       "final_blit_semantics": "sample t0 and copy to SV_Target0; runtime producer-consumer join unverified",
       "runtime_binding_verified": false,
       "activation_allowed": false,
-      "access_scope": "owner-uploaded private conversation file; not committed to Git"
+      "access_scope": "owner-uploaded private conversation file; not committed to Git",
+      "historical_resolve_sha256": "e1be180844d58da6459ac83ba031cbe6284c28eba1a70145b8eff58d9509c5e2",
+      "historical_producer_input_descriptors": [
+        "t0:3840x2160 1x FP16 format 10",
+        "t1:1920x1080 1x FP16 format 10",
+        "t2:1920x1080 1x R11G11B10_FLOAT format 26",
+        "t3:3840x2160 1x R16_FLOAT format 54"
+      ],
+      "historical_missing_runtime_bindings": [
+        "t4 3D LUT",
+        "CB0 values"
+      ],
+      "historical_producer_outputs": [
+        "RT0:3840x2160 2x BGRA8_UNORM format 87",
+        "RT1:3840x2160 2x R8_UNORM format 61"
+      ],
+      "historical_resolve_output": "3840x2160 1x BGRA8 backbuffer",
+      "sidecar_hdr_candidate": "sibling HDR producer at original producer boundary into separate FP16 target; original SDR MRT0/MRT1 draw and e1be resolve unchanged; not implemented or runtime-proven",
+      "ui_consumer_verified": false,
+      "mrt1_complete_consumers_verified": false,
+      "pre_exposure_verified": false,
+      "scene_encoding_verified": false
     },
     "motion_vectors": {
       "status": "diagnostic only; camera-only NGX unchanged",
