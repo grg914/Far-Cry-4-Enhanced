@@ -69,7 +69,7 @@ if(WIN32 AND MSVC)
   target_link_libraries(FC4Enhanced PRIVATE minhook d3d11 bcrypt d3dcompiler dxgi)
   # Direct DLAA route (independent of FC4Enhanced): runtime, WARP test with a
   # mock backend, and an SDK-free proxy build that can never arm.
-  add_library(FC4DirectRuntime STATIC ../direct-dlaa/direct_dlaa_runtime.cpp)
+  add_library(FC4DirectRuntime STATIC ../direct-dlaa/direct_dlaa_runtime.cpp fps_overlay.cpp)
   target_include_directories(FC4DirectRuntime PUBLIC ../direct-dlaa)
   # PUBLIC: consumers outside this directory (private-ngx) need C++17 too.
   target_compile_features(FC4DirectRuntime PUBLIC cxx_std_17)

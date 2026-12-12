@@ -1,5 +1,6 @@
 // Direct DLAA route — Windows runtime. See direct_dlaa_runtime.hpp.
 #include "direct_dlaa_runtime.hpp"
+#include "../native-runtime/fps_overlay.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <bcrypt.h>
@@ -85,7 +86,9 @@ struct Render {
     // viewport tracking
     ID3D11PixelShader* currentPS{}; Role currentRole{roleNone};
     D3D11_VIEWPORT vps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    D3D11_VIEWPORT vpsShifted[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT vpCount{}; bool vpValid{}, mainBound{}, vpJittered{};
+    bool postAnchor{}; // the scene is resolved: the rest of the frame (post, UI) is never shifted
     Jitter vpOffset{};
     // private resources
     ComPtr<ID3D11ComputeShader> prepareCs;
@@ -170,17 +173,17 @@ void logLine(const char* reason) noexcept {
     }
     const HANDLE f = gLog;
     const auto& s = gR->controller.stats();
-    char line[512];
+    char line[768];
     const int n = std::snprintf(line, sizeof(line),
         "%s mode=%s extent=%ux%u presents=%llu published=%llu consecutive=%llu max_consecutive=%llu misses=%llu "
         "fallbacks=%llu backend_failures=%llu evaluations=%llu motion=%llu anchors=%llu jittered_viewports=%llu "
-        "unjittered=%llu foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f\r\n",
+        "unjittered=%llu fullscreen_unshifted=%llu foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f\r\n",
         reason, modeName(gR->controller.mode()), gR->width, gR->height,
         (unsigned long long)s.presents, (unsigned long long)s.published, (unsigned long long)s.consecutive,
         (unsigned long long)s.maxConsecutive, (unsigned long long)s.misses, (unsigned long long)s.fallbacks,
         (unsigned long long)s.backendFailures, (unsigned long long)gR->st.evaluations,
         (unsigned long long)gR->st.motionCaptures, (unsigned long long)gR->st.anchors,
-        (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames,
+        (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames, (unsigned long long)gR->st.unshiftedFullscreen,
         (unsigned long long)gR->st.foreignPresents, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved,
         gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax);
     gR->msSum = gR->msMax = 0; gR->msCount = 0;
@@ -226,7 +229,7 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
 }
 
 // ---------------------------------------------------------------- viewport jitter
-bool jitterWanted() noexcept { return gR->decision.jitter && gR->mainBound && gR->width && gR->height; }
+bool jitterWanted() noexcept { return gR->decision.jitter && !gR->postAnchor && gR->mainBound && gR->width && gR->height; }
 
 // Apply the game's last viewports, shifted when required. Returns whether a
 // shifted viewport was submitted.
@@ -243,6 +246,7 @@ bool submitViewports(UINT n, const D3D11_VIEWPORT* vps) noexcept {
         }
         if (any) {
             oRSSetViewports(gR->ctx.Get(), n, tmp);
+            std::memcpy(gR->vpsShifted, tmp, n * sizeof(D3D11_VIEWPORT));
             gR->vpJittered = true; gR->vpOffset = gR->decision.offset; ++gR->st.jitteredViewports;
             gR->jitteredThisFrame = true;
             return true;
@@ -477,18 +481,32 @@ void beforeDraw() noexcept {
     const bool motion = gR->currentRole == roleMotion;
     if (motion) { if (!gR->motionSeen) captureMotion(); }
     else if (!gR->anchorSeen) onAnchor();
+    if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
+}
+// Full-screen passes (a triangle or a quad, no index buffer) read their
+// inputs through interpolated coordinates: a shifted viewport would offset
+// those reads by the jitter (shadow masks, lighting resolves flicker). Only
+// geometry is jittered, as with a jittered projection matrix.
+template <class F> void drawMaybeUnjittered(UINT vertices, UINT instances, F&& draw) noexcept {
+    if (vertices > 4 || instances > 1 || !gR->vpJittered) { draw(); return; }
+    oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vps);
+    draw();
+    oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vpsShifted);
+    ++gR->st.unshiftedFullscreen;
 }
 void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
-    if (onRender(c)) beforeDraw();
-    oDraw(c, a, b);
+    if (!onRender(c)) { oDraw(c, a, b); return; }
+    beforeDraw();
+    drawMaybeUnjittered(a, 1, [&] { oDraw(c, a, b); });
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
     if (onRender(c)) beforeDraw();
     oDrawIndexed(c, a, b, v);
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
-    if (onRender(c)) beforeDraw();
-    oDrawInstanced(c, a, b, d, e);
+    if (!onRender(c)) { oDrawInstanced(c, a, b, d, e); return; }
+    beforeDraw();
+    drawMaybeUnjittered(a, b, [&] { oDrawInstanced(c, a, b, d, e); });
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
     if (onRender(c)) beforeDraw();
@@ -559,7 +577,7 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     report.deviceLost = gR->st.deviceRemoved != S_OK;
     const Mode before = gR->controller.mode();
     gR->decision = gR->controller.onPresent(report);
-    gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = false;
+    gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = false;
     gR->depthSrv.Reset();
     if (gR->decision.wantBackend && gBackend && gR->width && gR->height) {
         ++gR->st.prepares;
@@ -575,6 +593,13 @@ void onPresent(IDXGISwapChain* chain) noexcept {
         gR->decision = gR->controller.decision();
     }
     if (gR->controller.mode() == Mode::dead) { die(report.deviceLost ? "device_removed" : "backend_broken"); return; }
+    if (gCfg.fpsOverlay) {
+        // At the Present boundary, on the game's back buffer, state restored.
+        static fc4native::FpsOverlay overlay;
+        Inside inside;
+        overlay.presented();
+        overlay.draw(gR->device.Get(), gR->ctx.Get(), chain);
+    }
     if (gR->controller.mode() != before) logLine(modeName(gR->controller.mode()));
     else if (gCfg.logInterval && gR->controller.stats().presents % gCfg.logInterval == 0) logLine("tick");
     refreshViewports();

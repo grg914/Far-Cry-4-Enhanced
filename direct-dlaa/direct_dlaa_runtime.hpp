@@ -64,6 +64,7 @@ struct RuntimeConfig {
     float jitterSignX{1.f}, jitterSignY{1.f}; // sign of the offset sent to the backend
     wchar_t logPath[260]{};                   // optional; one line per logInterval presents
     UINT logInterval{60};
+    bool fpsOverlay{true};                    // small FPS / frame-time counter, top left
 };
 
 struct RuntimeStats {
@@ -71,6 +72,7 @@ struct RuntimeStats {
     Mode mode{Mode::learning};
     uint64_t evaluations{}, copies{}, motionCaptures{}, anchors{}, jitteredViewports{}, prepares{};
     uint64_t unjitteredFrames{}; // armed anchors refused: no viewport was shifted this frame
+    uint64_t unshiftedFullscreen{}; // full-screen draws issued with the game's own viewport while jittering
     uint64_t foreignPresents{};  // Present calls from another device, ignored
     HRESULT lastBackend{S_OK}, deviceRemoved{S_OK};
     UINT width{}, height{};

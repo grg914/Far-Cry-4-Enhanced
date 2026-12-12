@@ -125,7 +125,7 @@ static D3D11_VIEWPORT currentViewport() {
     D3D11_VIEWPORT v{}; UINT n = 1; e.ctx->RSGetViewports(&n, &v); return v;
 }
 
-struct FrameResult { D3D11_VIEWPORT mainVp{}, shadowVp{}, backToMainVp{}; float scene[4]{}; bool stateKept{}; };
+struct FrameResult { D3D11_VIEWPORT mainVp{}, shadowVp{}, backToMainVp{}, uiVp{}; float scene[4]{}; bool stateKept{}; };
 
 static void readScene(float (&out)[4]) {
     D3D11_TEXTURE2D_DESC d{}; e.scene->GetDesc(&d);
@@ -184,6 +184,11 @@ static FrameResult frame(bool motion = true, bool anchor = true, ID3D11PixelShad
         c->PSGetShader(ps.GetAddressOf(), nullptr, nullptr);
         r.stateKept = rtv.Get() == e.ldrRtv.Get() && srv.Get() == e.sceneSrv.Get() && ps.Get() == (anchorPs ? anchorPs : e.anchorPs.Get());
         c->PSSetShaderResources(0, 1, none);
+        // UI after the resolved scene, even with the main depth bound: never shifted.
+        c->OMSetRenderTargets(1, e.ldrRtv.GetAddressOf(), e.dsv.Get());
+        c->RSSetViewports(1, &full);
+        r.uiVp = currentViewport();
+        c->OMSetRenderTargets(0, nullptr, nullptr);
     }
     readScene(r.scene);
     e.chain->Present(0, 0);
@@ -273,6 +278,8 @@ int main() {
     CHECK(sameVp(r.backToMainVp, j0.x, j0.y));
     CHECK(mock.evaluations == 1 && mock.last.reset && mock.last.width == W && mock.last.mvScaleX == float(W));
     CHECK(r.stateKept); // no context-state swap: the game's bindings survive the evaluated draw
+    CHECK(sameVp(r.uiVp, 0, 0));                  // nothing after the anchor is jittered
+    CHECK(stats().unshiftedFullscreen > 0);       // full-screen draws keep the game's viewport
     CHECK(mock.last.jitterX == j0.x && mock.last.jitterY == j0.y);
     CHECK(!mock.engineResourceSeen && mock.last.color != nullptr && mock.colorValue == 0.75f); // private copy of the engine scene
     CHECK(r.scene[0] == 1.f && r.scene[1] == 2.f && r.scene[2] == 3.f && r.scene[3] == 4.f); // copied back before the native draw
