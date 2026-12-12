@@ -89,6 +89,7 @@ struct Render {
     D3D11_VIEWPORT vpsShifted[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
     UINT vpCount{}; bool vpValid{}, mainBound{}, vpJittered{};
     bool postAnchor{}; // the scene is resolved: the rest of the frame (post, UI) is never shifted
+    ComPtr<ID3D11DepthStencilState> dssLast; bool dssLastTested{true}; // held: the cached identity cannot be reused
     Jitter vpOffset{};
     // private resources
     ComPtr<ID3D11ComputeShader> prepareCs;
@@ -483,13 +484,25 @@ void beforeDraw() noexcept {
     else if (!gR->anchorSeen) onAnchor();
     if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
 }
-// Full-screen passes (a triangle or a quad, no index buffer) with the game's
-// own viewport. Disabled after the 551de2b trial: shadows still flickered and
-// a flickering bar appeared at the bottom of the screen. Kept behind
-// gUnshiftFullscreen for a later, measured attempt.
-constexpr bool gUnshiftFullscreen = false;
-template <class F> void drawMaybeUnjittered(UINT vertices, UINT instances, F&& draw) noexcept {
-    if (!gUnshiftFullscreen || vertices > 4 || instances > 1 || !gR->vpJittered) { draw(); return; }
+// Only 3D geometry is jittered: a draw is shifted when it tests or writes the
+// main depth. Passes without depth test and write (deferred lighting and
+// shadow resolves, full-screen post, overlays) read their inputs through
+// interpolated coordinates and keep the game's own viewport, as with a
+// jittered projection matrix (docs/viewport-jitter-pivot.md). A vertex-count
+// heuristic tried in 551de2b also unshifted depth-tested quads and drew a
+// flickering bar at the bottom of the screen.
+bool depthTestedOrWritten() noexcept {
+    ComPtr<ID3D11DepthStencilState> state; UINT ref = 0;
+    gR->ctx->OMGetDepthStencilState(state.GetAddressOf(), &ref);
+    if (!state) return true; // default state: depth test and write enabled
+    if (state.Get() == gR->dssLast.Get()) return gR->dssLastTested;
+    D3D11_DEPTH_STENCIL_DESC d{}; state->GetDesc(&d);
+    gR->dssLast = state;
+    gR->dssLastTested = d.DepthEnable != FALSE; // DepthEnable=FALSE disables both test and write
+    return gR->dssLastTested;
+}
+template <class F> void drawMaybeUnjittered(F&& draw) noexcept {
+    if (!gR->vpJittered || depthTestedOrWritten()) { draw(); return; }
     oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vps);
     draw();
     oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vpsShifted);
@@ -498,20 +511,22 @@ template <class F> void drawMaybeUnjittered(UINT vertices, UINT instances, F&& d
 void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (!onRender(c)) { oDraw(c, a, b); return; }
     beforeDraw();
-    drawMaybeUnjittered(a, 1, [&] { oDraw(c, a, b); });
+    drawMaybeUnjittered([&] { oDraw(c, a, b); });
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
-    if (onRender(c)) beforeDraw();
-    oDrawIndexed(c, a, b, v);
+    if (!onRender(c)) { oDrawIndexed(c, a, b, v); return; }
+    beforeDraw();
+    drawMaybeUnjittered([&] { oDrawIndexed(c, a, b, v); });
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
     if (!onRender(c)) { oDrawInstanced(c, a, b, d, e); return; }
     beforeDraw();
-    drawMaybeUnjittered(a, b, [&] { oDrawInstanced(c, a, b, d, e); });
+    drawMaybeUnjittered([&] { oDrawInstanced(c, a, b, d, e); });
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
-    if (onRender(c)) beforeDraw();
-    oDrawIndexedInstanced(c, a, b, d, v, e);
+    if (!onRender(c)) { oDrawIndexedInstanced(c, a, b, d, v, e); return; }
+    beforeDraw();
+    drawMaybeUnjittered([&] { oDrawIndexedInstanced(c, a, b, d, v, e); });
 }
 
 // ---------------------------------------------------------------- swapchain
