@@ -55,7 +55,12 @@ public:
         UINT rw = 0, rh = 0, maxw = 0, maxh = 0, minw = 0, minh = 0; float sharp = 0;
         if (!ok(NGX_DLSS_GET_OPTIMAL_SETTINGS(caps_, w, h, NVSDK_NGX_PerfQuality_Value_DLAA, &rw, &rh, &maxw, &maxh, &minw, &minh, &sharp)) ||
             rw != w || rh != h) return E_FAIL;
-        NVSDK_NGX_Parameter_SetUI(params_, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_DLSS_Hint_Render_Preset_M);
+        // Preset M by default; K is lighter (DLSS guide 3.12: M is peak
+        // performant on RTX 40 and above).
+        wchar_t presetName[4]{};
+        const bool presetK = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", presetName, 4) == 1 && (presetName[0] == L'K' || presetName[0] == L'k');
+        NVSDK_NGX_Parameter_SetUI(params_, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,
+            presetK ? NVSDK_NGX_DLSS_Hint_Render_Preset_K : NVSDK_NGX_DLSS_Hint_Render_Preset_M);
         NVSDK_NGX_DLSS_Create_Params create{};
         create.Feature.InWidth = w; create.Feature.InHeight = h;
         create.Feature.InTargetWidth = w; create.Feature.InTargetHeight = h;
@@ -66,8 +71,8 @@ public:
         unsigned preset = 0;
         const bool readback = ok(NVSDK_NGX_Parameter_GetUI(params_, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, &preset));
         char line[160];
-        std::snprintf(line, sizeof(line), "ngx_create %ux%u result=0x%08x preset_requested=M preset_readback=%u\r\n",
-            w, h, unsigned(made), readback ? preset : 0u);
+        std::snprintf(line, sizeof(line), "ngx_create %ux%u result=0x%08x preset_requested=%c preset_readback=%u\r\n",
+            w, h, unsigned(made), presetK ? 'K' : 'M', readback ? preset : 0u);
         note(line);
         if (!ok(made) || !feature_) { feature_ = nullptr; return E_FAIL; }
         if (!loadedFromPinnedPath(directory_ + L"nvngx_dlss.dll")) {

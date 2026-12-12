@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 199 (2026-12-12, branche claude/project-thread-xz761j) — premier essai DLAA complet stable (3004 publications consécutives, aucun gel) ; mesure du temps d'image et choix du preset K/M. Ensuite : DLSS Qualité, Reflex + Boost.
+
 Pass 198 (2026-12-12, branche claude/project-thread-xz761j) — gel reproduit sans NGX ; plus de SwapDeviceContextState au milieu de l'image, sauvegarde manuelle des seules liaisons du calcul.
 
 Pass 197 (2026-12-12, branche claude/project-thread-xz761j) — DEVICE_HUNG après 3 évaluations sur b0ea27b ; étape d'isolement sans NGX et journaux NGX pour localiser le blocage GPU.

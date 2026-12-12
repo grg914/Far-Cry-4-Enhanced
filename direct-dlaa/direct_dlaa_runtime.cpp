@@ -97,6 +97,7 @@ struct Render {
     LARGE_INTEGER lastPresent{}, frequency{};
     bool foreignPresentLogged{};
     float frameMs{16.6f};
+    double msSum{}, msMax{}; unsigned msCount{}; // frame pacing since the last log line
     RuntimeStats st{};
 };
 Render* gR{};
@@ -173,14 +174,16 @@ void logLine(const char* reason) noexcept {
     const int n = std::snprintf(line, sizeof(line),
         "%s mode=%s extent=%ux%u presents=%llu published=%llu consecutive=%llu max_consecutive=%llu misses=%llu "
         "fallbacks=%llu backend_failures=%llu evaluations=%llu motion=%llu anchors=%llu jittered_viewports=%llu "
-        "unjittered=%llu foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx\r\n",
+        "unjittered=%llu foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f\r\n",
         reason, modeName(gR->controller.mode()), gR->width, gR->height,
         (unsigned long long)s.presents, (unsigned long long)s.published, (unsigned long long)s.consecutive,
         (unsigned long long)s.maxConsecutive, (unsigned long long)s.misses, (unsigned long long)s.fallbacks,
         (unsigned long long)s.backendFailures, (unsigned long long)gR->st.evaluations,
         (unsigned long long)gR->st.motionCaptures, (unsigned long long)gR->st.anchors,
         (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames,
-        (unsigned long long)gR->st.foreignPresents, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved);
+        (unsigned long long)gR->st.foreignPresents, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved,
+        gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax);
+    gR->msSum = gR->msMax = 0; gR->msCount = 0;
     DWORD written = 0;
     if (n > 0) WriteFile(f, line, DWORD(n < int(sizeof(line)) ? n : int(sizeof(line)) - 1), &written, nullptr);
 }
@@ -543,7 +546,10 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     LARGE_INTEGER now{}; QueryPerformanceCounter(&now);
     if (gR->frequency.QuadPart) {
         const float ms = float(double(now.QuadPart - gR->lastPresent.QuadPart) * 1000.0 / double(gR->frequency.QuadPart));
-        if (ms > 0.f && ms < 1000.f) gR->frameMs = ms;
+        if (ms > 0.f && ms < 1000.f) {
+            gR->frameMs = ms; gR->msSum += ms; ++gR->msCount;
+            if (ms > gR->msMax) gR->msMax = ms;
+        }
     }
     gR->lastPresent = now;
     FrameReport report{};
