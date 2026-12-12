@@ -50,5 +50,29 @@ class AdsFovTests(unittest.TestCase):
                 M['stage_ads'](fixture(), v, 100)
 
 
+    def test_independent_sensitivity_and_angles(self):
+        ads = node(0xBB04E184, [(0xED2BBBA7, 40), (0xC857C8DA, 60),
+                                (0xDD39539B, 0.5)])
+        common = node(0xFC33DE57, [(0xDD39539B, 1.0)], [ads])
+        root = node(0xA115F62D, [], [node(0x5B7C0249, [], [common])])
+        raw = b'nbCF\x02\x00\x00\x00' + struct.pack('<II', 3, 4) + root
+        self.assertEqual(M['stage_ads'](raw), raw)
+        for pct, expected in [(25,0.125),(100,0.5),(200,1.0)]:
+            out = M['stage_ads'](raw, 125, 75, pct)
+            self.assertEqual(M['layout'](out), M['layout'](raw))
+            self.assertEqual([struct.unpack_from('<f',out,f[3])[0]
+                              for f in M['layout'](out)[1]], [1,50,45,expected])
+        for pct in (True, 24, 201, 101, 100.0, '100'):
+            with self.assertRaises(ValueError):
+                M['stage_ads'](raw, sensitivity_pct=pct)
+        with self.assertRaises(ValueError):
+            M['stage_ads'](fixture(), sensitivity_pct=150)
+        for invalid in (0, -0.5, 1.01, float('nan')):
+            bad = bytearray(raw)
+            offset = M['layout'](raw)[1][-1][3]
+            struct.pack_into('<f', bad, offset, invalid)
+            with self.assertRaises(ValueError):
+                M['stage_ads'](bytes(bad), sensitivity_pct=150)
+
 if __name__ == '__main__':
     unittest.main()

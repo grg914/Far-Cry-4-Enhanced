@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E03",
+    "checkpoint": "E04",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI967 5/5; 62 decoded mod resources passed 310 local equivalent ADS selective edits; E03 CI pending",
+    "validation": "CI970 5/5; 455 local equivalent in-memory ADS sensitivity checks; E04 CI pending",
     "available": false,
-    "next": "Competent Weapons package for independent sensitivity; stock ADS field authentication; no actual game effect yet",
+    "next": "Authenticate stock ADS and sensitivity fields on existing stock targets; integrate only verified selective changes into reversible staging and validate game effect",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -712,6 +712,14 @@
       "attachment_preserved": "2C114A0D",
       "mod_resources": 62,
       "offline_edit_trials": 310,
+      "game_verified": false
+    },
+    "ads_sensitivity": {
+      "hash": "DD39539B",
+      "mod_resources": 91,
+      "local_checks": 455,
+      "matched_other_mod": 57,
+      "different_factors": 28,
       "game_verified": false
     }
   }
