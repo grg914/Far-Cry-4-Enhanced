@@ -200,6 +200,36 @@ int main(){
         assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,stationary,identityMotion,65,36));
         auto wrongMotion=identityMotion;wrongMotion[12]=.25f;
         assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,stationary,wrongMotion,64,36));
+        auto inverseRounded=stationary;inverseRounded[88]+=1e-6f;
+        assert(inverseRounded[88]!=stationary[88]);
+        assert(selectedRaster.matchesDiagnosticTemporalCandidate(1,inverseRounded,identityMotion,64,36));
+        assert(equivalentDiagnosticTemporalCamera(stationary,inverseRounded,identityMotion,64,36));
+        auto badInverse=stationary;badInverse[88]+=0.1f;
+        assert(!equivalentDiagnosticTemporalCamera(stationary,badInverse,identityMotion,64,36));
+        assert(!equivalentDiagnosticTemporalCamera(stationary,other,identityMotion,64,36));
+        assert(!equivalentDiagnosticTemporalCamera(stationary,inverseRounded,wrongMotion,64,36));
+        unsigned refusalMask=0;
+        assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,other,identityMotion,64,36,&refusalMask)&&refusalMask==1u);
+        assert(!selectedRaster.matchesDiagnosticTemporalCandidate(1,stationary,wrongMotion,64,36,&refusalMask)&&refusalMask==2u);
+        // Same current raster, different previous pose; the retained
+        // temporal consumer is independently matched to native motion.
+        auto firstRaster=centered;firstRaster[36]=3.f;
+        DuniaProjectionWitness split;
+        split.recordDraw(7,firstRaster,false);
+        std::array<float,232> recovered{};recovered.fill(-7.f);
+        const auto untouched=recovered;
+        assert(!split.readDiagnosticTemporalWitness(7,firstRaster,liveRaw.currentToPrev,64,36,recovered)&&recovered==untouched);
+        assert(split.compatibleDraw(7,centered,64,36,true));
+        split.recordDraw(7,centered,true);
+        assert(!split.matchesDiagnosticTemporalCandidate(7,firstRaster,liveRaw.currentToPrev,64,36,&refusalMask)&&refusalMask==2u);
+        assert(split.readDiagnosticTemporalWitness(7,firstRaster,liveRaw.currentToPrev,64,36,recovered)&&recovered==centered);
+        recovered=untouched;
+        assert(!split.readDiagnosticTemporalWitness(8,firstRaster,liveRaw.currentToPrev,64,36,recovered)&&recovered==untouched);
+        assert(!split.readDiagnosticTemporalWitness(7,firstRaster,identityMotion,64,36,recovered)&&recovered==untouched);
+        assert(!split.readDiagnosticTemporalWitness(7,other,liveRaw.currentToPrev,64,36,recovered)&&recovered==untouched);
+        assert(!split.readDiagnosticTemporalWitness(7,firstRaster,liveRaw.currentToPrev,65,36,recovered)&&recovered==untouched);
+        auto shiftConflict=firstRaster;shiftConflict[192+8]+=0.01f;
+        assert(!split.readDiagnosticTemporalWitness(7,shiftConflict,liveRaw.currentToPrev,64,36,recovered)&&recovered==untouched);
     }
     // Large absolute coordinates must cancel before projection. The engine
     // matrix is derived analytically from relative translation, independently

@@ -1,5 +1,10 @@
 #include "frame_surface_probe.hpp"
+#include "native_active_queries.hpp"
+#include "native_geometry_warmup.hpp"
+#include "private_permissive_policy.hpp"
 #include "native_publication_gate.hpp"
+#include "deferred_native_activation.hpp"
+#include "private_terminal_passthrough.hpp"
 #include "native_geometry_frame.hpp"
 #include <vector>
 #include <d3dcompiler.h>
@@ -24,8 +29,9 @@ struct LiveCheck {
     ID3D11UnorderedAccessView* depth{};
     ID3D11ShaderResourceView* motion{},*color{};
     ID3D11RenderTargetView* sdr{},*luma{};
-    UINT capture{},compose{},cancel{};UINT64 interval{};
-    bool accept=true,valid=true,evaluateOnly=false,privateCompose=false;
+    UINT capture{},compose{},cancel{},refresh{};UINT64 interval{};
+    bool allowDepthRefresh{};ComPtr<ID3D11Resource> refreshedDepth;
+    bool accept=true,valid=true,evaluateOnly=false,privateCompose=false,corruptRestore=false,submittedCancelled=false;
     ID3D11ShaderResourceView* privateSrv{};
     static HRESULT WINAPI privateColor(void* user,UINT64 frame,ID3D11ShaderResourceView** out) noexcept {
         auto& x=*static_cast<LiveCheck*>(user);
@@ -51,14 +57,20 @@ struct LiveCheck {
         return x.valid?S_OK:E_FAIL;
     }
     static HRESULT WINAPI early(void* user,ID3D11DeviceContext*,UINT64 frame,ID3D11UnorderedAccessView* d,ID3D11ShaderResourceView* m) noexcept {
-        auto& x=*static_cast<LiveCheck*>(user);++x.capture;x.interval=frame;
+        auto& x=*static_cast<LiveCheck*>(user);
+        if(!m&&x.allowDepthRefresh){
+            if(!d||d==x.depth||x.interval!=frame||x.refresh)return E_INVALIDARG;
+            ++x.refresh;d->GetResource(x.refreshedDepth.GetAddressOf());return x.refreshedDepth?S_OK:E_FAIL;
+        }
+        ++x.capture;x.interval=frame;
         x.valid=x.valid&&x.depth==d&&x.motion==m;return x.valid?S_OK:E_FAIL;
     }
-    static HRESULT WINAPI late(void* user,ID3D11DeviceContext*,UINT64 frame,ID3D11ShaderResourceView* color,
+    static HRESULT WINAPI late(void* user,ID3D11DeviceContext* ctx,UINT64 frame,ID3D11ShaderResourceView* color,
         ID3D11RenderTargetView* sdr,ID3D11RenderTargetView* luma) noexcept {
         auto& x=*static_cast<LiveCheck*>(user);++x.compose;
         x.valid=x.valid&&x.interval==frame&&x.color==color&&x.sdr==sdr&&x.luma==luma;
-        return x.valid&&x.accept?(x.privateCompose?FC4_NATIVE_PRIVATE_COMPOSED:x.evaluateOnly?FC4_NATIVE_EVALUATED:S_OK):E_FAIL;
+        if(x.corruptRestore){ID3D11ShaderResourceView* empty=nullptr;ctx->PSSetShaderResources(0,1,&empty);}
+        return x.valid&&x.accept?(x.submittedCancelled?FC4_NATIVE_SUBMITTED_CANCELLED:x.privateCompose?FC4_NATIVE_PRIVATE_COMPOSED:x.evaluateOnly?FC4_NATIVE_EVALUATED:S_OK):E_FAIL;
     }
     static void WINAPI clear(void* user) noexcept {++static_cast<LiveCheck*>(user)->cancel;}
 };
@@ -272,6 +284,22 @@ int run(){
     live.boundary();x.accept=true;
     if(!early(5000)||!late(5010,true)||composeStatus!=S_OK||late(5011,true)||composeStatus!=E_UNEXPECTED||x.capture!=4||x.compose!=2||x.cancel!=3||!x.valid)return 36;
     live.boundary();if(x.cancel!=3)return 37;
+    // A callback reporting an already-submitted but revoked native draw
+    // must suppress replay without ever offering provisional history.
+    {
+        LiveCheck cancelled;cancelled.depth=x.depth;cancelled.motion=x.motion;cancelled.color=x.color;cancelled.sdr=x.sdr;cancelled.luma=x.luma;
+        cancelled.submittedCancelled=true;
+        FC4NativeDlaaCallbacks callbacks{&cancelled,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P route;if(route.armLive(c.Get(),128,72,callbacks)!=S_OK||!earlyFor(route,5050))return 1549;
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* targets[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,targets,nullptr);
+        HRESULT status{};
+        if(!route.liveDraw(c.Get(),P::composeShader,5060,4,0,&status)||status!=FC4_NATIVE_SUBMITTED_CANCELLED||
+           route.completedNativePublication()||cancelled.compose!=1||cancelled.cancel!=1||route.liveStage())return 1550;
+        route.confirmLivePublication(true);route.confirmLivePublication(false);
+        if(route.completedNativePublication()||cancelled.cancel!=1||route.takeLiveEvaluationOnly()||route.wantsDepth())return 1551;
+        c->ClearState();route.boundary();
+    }
     // Independent fixture: opaque work cancels pending work, does not
     // advance the logical interval, and cannot permit a second capture.
     {
@@ -303,6 +331,180 @@ int run(){
         if(!earlyFor(route,5600)||opaque.capture!=4||opaque.interval!=priorInterval+3)return 985;
         route.validatePendingGeometry(false);
         if(opaque.cancel!=4)return 986;
+    }
+    // Explicit loss between acquisitions must retire previously confirmed
+    // history exactly once, without inventing a new logical boundary.
+    {
+        LiveCheck check;check.depth=x.depth;check.motion=x.motion;check.color=x.color;check.sdr=x.sdr;check.luma=x.luma;
+        FC4NativeDlaaCallbacks callbacks{&check,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P route;if(route.armLive(c.Get(),128,72,callbacks)!=S_OK)return 1300;
+        if(!earlyFor(route,5700)||check.capture!=1)return 1301;
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* outputs[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,outputs,nullptr);
+        if(!route.liveDraw(c.Get(),P::composeShader,5710,4,0)||check.compose!=1||check.cancel)return 1302;
+        c->ClearState();route.confirmLivePublication(true);route.boundary();
+        const auto interval=route.liveInterval();
+        if(check.cancel||!route.wantsDepth())return 1303;
+        route.invalidateLiveInterval();route.invalidateLiveInterval();
+        if(check.cancel!=1||route.liveInterval()!=interval||route.wantsDepth()||route.wantsPixel())return 1304;
+        route.boundary();if(!earlyFor(route,5800)||check.capture!=2)return 1305;
+        route.invalidateLiveInterval();route.invalidateLiveInterval();
+        if(check.cancel!=2||route.wantsDepth())return 1306;
+    }
+    // Real WARP Begin/End with an isolated snapshot. Keep the snapshot
+    // during unrelated native work; execute compose only after End.
+    {
+        LiveCheck check;check.depth=x.depth;check.motion=x.motion;check.color=x.color;check.sdr=x.sdr;check.luma=x.luma;
+        FC4NativeDlaaCallbacks callbacks{&check,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P route;if(route.armLive(c.Get(),128,72,callbacks)!=S_OK)return 1200;
+        fc4native::NativeActiveQueries queries;
+        D3D11_QUERY_DESC desc{D3D11_QUERY_OCCLUSION,0};ComPtr<ID3D11Query> q;
+        if(FAILED(d->CreateQuery(&desc,q.GetAddressOf())))return 1201;
+        if(!earlyFor(route,6000)||!route.canAwaitLiveCompose(6003)||
+           route.canAwaitLiveCompose(6002)||!route.canAwaitLiveCompose(16002)||
+           route.canAwaitLiveCompose(16003))return 1202;
+        const auto oldEpoch=queries.beginEpoch();
+        queries.begin(q.Get());c->Begin(q.Get());
+        if(!fc4native::prototypePendingQueryWait(true,queries.knownActive(),route.canAwaitLiveCompose(6003),false)||
+           queries.clear()||check.compose||check.cancel)return 1203;
+        c->End(q.Get());queries.end(q.Get());
+        if(!queries.clear()||queries.clearSince(oldEpoch)||!queries.clearSince(queries.beginEpoch())||
+           !route.canAwaitLiveCompose(6010))return 1204;
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* outputs[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,outputs,nullptr);
+        if(!route.liveDraw(c.Get(),P::composeShader,6010,4,0)||check.compose!=1||check.cancel)return 1205;
+        c->ClearState();route.confirmLivePublication(true);route.boundary();
+        if(!earlyFor(route,6100))return 1206;
+        queries.begin(q.Get());c->Begin(q.Get());
+        if(fc4native::prototypePendingQueryWait(true,queries.knownActive(),route.canAwaitLiveCompose(6110),true))return 1207;
+        route.validatePendingGeometry(false);
+        c->End(q.Get());queries.end(q.Get());
+        if(route.liveStage()||check.cancel!=1||check.compose!=1||route.canAwaitLiveCompose(6111))return 1208;
+    }
+    // Exercise recovery with real WARP resources and all three pending
+    // route phases. The host is a fixture, not NGX. Recovery never retries
+    // the failed logical interval and cannot reuse its input snapshot.
+    {
+        LiveCheck check;check.depth=x.depth;check.motion=x.motion;check.color=x.color;check.sdr=x.sdr;check.luma=x.luma;
+        FC4NativeDlaaCallbacks callbacks{&check,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P route;if(route.armLive(c.Get(),128,72,callbacks)!=S_OK)return 1210;
+        fc4native::NativeGeometryWarmup warm;warm.presentPrototype(true,false,false);
+        for(unsigned phase=1;phase<=3;++phase){
+            const UINT64 base=7000+phase*100,oldInterval=route.liveInterval();
+            if(!warm.armed())return 1211;
+            c->ClearState();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+            route.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
+            if(route.liveStage()!=1)return 1212;
+            if(phase>=2){
+                r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
+                if(route.liveDraw(c.Get(),P::motionShader,base+1,4,0)||route.liveStage()!=2)return 1213;
+                c->ClearState();
+            }
+            if(phase==3){
+                r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
+                if(route.liveDraw(c.Get(),P::copyShader,base+2,4,0)||route.liveStage()!=3)return 1214;
+                c->ClearState();
+            }
+            warm.noteExperimentalSubmission(true);
+            const auto captures=check.capture,cancels=check.cancel;
+            route.validatePendingGeometry(false);
+            if(route.liveStage()||route.wantsDepth()||check.compose||
+               check.cancel!=cancels+(phase==3?1u:0u))return 1215; // corrected-motion fixture captures at the adjacent copy
+            route.boundary();warm.presentPrototype(true,false,false,true);
+            const unsigned delay=8u<<(phase-1);
+            if(warm.armed()||warm.experimentalFailed()||warm.prototypeCooldown()!=delay)return 1216;
+            for(unsigned k=0;k<delay;++k){
+                route.boundary();warm.presentPrototype(true,false,false,true);
+                if(warm.armed()!=(k+1==delay)||check.capture!=captures||check.compose)return 1217;
+            }
+            if(route.liveInterval()!=oldInterval+1+delay||!route.wantsDepth())return 1218;
+        }
+        if(!earlyFor(route,8000)||route.liveStage()!=3)return 1219;
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* outputs[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,outputs,nullptr);
+        warm.noteExperimentalSubmission(true);warm.notePrototypeComposeAttempt();
+        if(!route.liveDraw(c.Get(),P::composeShader,8010,4,0)||check.compose!=1||!check.valid)return 1220;
+        c->ClearState();route.confirmLivePublication(true);route.boundary();warm.presentPrototype(true,true,true,true);
+        if(!warm.armed()||warm.experimentalFailed()||warm.prototypeRetries()!=3)return 1221;
+    }
+    // Same raw depth identity is written AFTER the adjacent motion copy.
+    // A private scalar refresh must see the new depth, preserve bindings,
+    // and leave both the earlier native conversion and motion untouched.
+    {
+        LiveCheck check;check.depth=x.depth;check.motion=x.motion;check.color=x.color;check.sdr=x.sdr;check.luma=x.luma;check.allowDepthRefresh=true;
+        FC4NativeDlaaCallbacks callbacks{&check,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P route;if(route.armLive(c.Get(),128,72,callbacks,nullptr,nullptr,false,nullptr,nullptr,false,128,72,false,false,true)!=S_OK)return 1230;
+        D3D11_DEPTH_STENCIL_VIEW_DESC dd{};dd.Format=DXGI_FORMAT_D32_FLOAT_S8X24_UINT;dd.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
+        Tex lateInput;
+        if(!make(d.Get(),lateInput,DXGI_FORMAT_R32G8X24_TYPELESS,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,
+            srv|D3D11_BIND_DEPTH_STENCIL,8,0x3e800000))return 1240;
+        ComPtr<ID3D11DepthStencilView> dsv,otherDsv;
+        if(FAILED(d->CreateDepthStencilView(lateInput.t.Get(),&dd,dsv.GetAddressOf()))||
+           FAILED(d->CreateDepthStencilView(input.t.Get(),&dd,otherDsv.GetAddressOf())))return 1231;
+        auto lateEarly=[&](P& candidate,UINT64 base){
+            c->ClearState();auto* raw=lateInput.srv.Get();c->CSSetShaderResources(0,1,&raw);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
+            candidate.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
+            r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);
+            ID3D11ShaderResourceView* pair[]{raw,motion.srv.Get()};c->PSSetShaderResources(0,2,pair);
+            if(candidate.liveDraw(c.Get(),P::motionShader,base+1,4,0))return false;
+            c->ClearState();r=motion.rtv.Get();in=corrected.srv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,1,&in);
+            const auto suppressed=candidate.liveDraw(c.Get(),P::copyShader,base+2,4,0);c->ClearState();
+            return !suppressed&&candidate.liveStage()==3;
+        };
+        if(!lateEarly(route,9000)||route.notePrototypeLateDepth(c.Get(),otherDsv.Get(),9003)||
+           !route.notePrototypeLateDepth(c.Get(),dsv.Get(),9003)||
+           !route.prototypeLateDepthDirty()||!route.prototypeLateDepthWriter(9003)||route.prototypeLateDepthWriter(9004))return 1232;
+        auto readWords=[&](ID3D11Texture2D* source,std::vector<unsigned char>& words){
+            D3D11_TEXTURE2D_DESC desc{};source->GetDesc(&desc);
+            desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            if(desc.Format==DXGI_FORMAT_R32_TYPELESS)desc.Format=DXGI_FORMAT_R32_FLOAT;
+            if(desc.Format==DXGI_FORMAT_R16G16_TYPELESS)desc.Format=DXGI_FORMAT_R16G16_FLOAT;
+            ComPtr<ID3D11Texture2D> read;if(FAILED(d->CreateTexture2D(&desc,nullptr,read.GetAddressOf())))return false;
+            c->CopyResource(read.Get(),source);D3D11_MAPPED_SUBRESOURCE mapped{};
+            if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)))return false;
+            words.resize(size_t(desc.Width)*desc.Height*4);
+            for(UINT y=0;y<desc.Height;++y)std::memcpy(words.data()+size_t(y)*desc.Width*4,
+                static_cast<const unsigned char*>(mapped.pData)+y*mapped.RowPitch,size_t(desc.Width)*4);
+            c->Unmap(read.Get(),0);return true;
+        };
+        std::vector<unsigned char> depthBefore,motionBefore,depthAfter,motionAfter;
+        if(!readWords(depth.t.Get(),depthBefore)||!readWords(motion.t.Get(),motionBefore))return 1246;
+        c->ClearDepthStencilView(dsv.Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,.75f,7);
+        c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);
+        ID3D11RenderTargetView* targets[]{sdr.rtv.Get(),luma.rtv.Get()};c->OMSetRenderTargets(2,targets,nullptr);
+        D3D11_QUERY_DESC predicateDesc{D3D11_QUERY_OCCLUSION_PREDICATE,0};
+        ComPtr<ID3D11Predicate> pred;
+        if(FAILED(d->CreatePredicate(&predicateDesc,pred.GetAddressOf())))return 1241;
+        c->SetPredication(pred.Get(),TRUE);
+        if(route.refreshPrototypeLateDepth(c.Get(),9010)==S_OK||check.refresh)return 1242;
+        c->SetPredication(nullptr,FALSE);
+        if(route.refreshPrototypeLateDepth(c.Get(),9010)!=S_OK||route.prototypeLateDepthDirty()||check.refresh!=1||
+           route.refreshPrototypeLateDepth(c.Get(),9010)==S_OK)return 1233;
+        ComPtr<ID3D11ShaderResourceView> stillColor;c->PSGetShaderResources(0,1,stillColor.GetAddressOf());
+        ComPtr<ID3D11RenderTargetView> stillTarget;c->OMGetRenderTargets(1,stillTarget.GetAddressOf(),nullptr);
+        if(stillColor.Get()!=color.srv.Get()||stillTarget.Get()!=sdr.rtv.Get())return 1234;
+        if(!readWords(depth.t.Get(),depthAfter)||!readWords(motion.t.Get(),motionAfter)||
+           depthBefore!=depthAfter||motionBefore!=motionAfter)return 1247;
+        ComPtr<ID3D11Texture2D> copied; if(FAILED(check.refreshedDepth.As(&copied)))return 1235;
+        D3D11_TEXTURE2D_DESC td{};copied->GetDesc(&td);td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> read;if(FAILED(d->CreateTexture2D(&td,nullptr,read.GetAddressOf())))return 1236;
+        c->CopyResource(read.Get(),copied.Get());D3D11_MAPPED_SUBRESOURCE mapped{};
+        if(FAILED(c->Map(read.Get(),0,D3D11_MAP_READ,0,&mapped)))return 1237;
+        bool equal=true;for(UINT y=0;y<72;++y)for(UINT x0=0;x0<128;++x0){
+            float v{};std::memcpy(&v,static_cast<const unsigned char*>(mapped.pData)+y*mapped.RowPitch+x0*4,4);equal=equal&&v==.75f;}
+        c->Unmap(read.Get(),0);
+        if(!equal||!route.liveDraw(c.Get(),P::composeShader,9010,4,0)||check.compose!=1||check.cancel)return 1238;
+        c->ClearState();route.confirmLivePublication(true);route.boundary();
+        if(route.prototypeLateDepthDirty()||route.notePrototypeLateDepth(c.Get(),dsv.Get(),9011))return 1239;
+        // A dirty late source cannot be consumed without its refresh.
+        if(!lateEarly(route,9100)||!route.notePrototypeLateDepth(c.Get(),dsv.Get(),9103))return 1243;
+        in=color.srv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(2,targets,nullptr);
+        if(route.liveDraw(c.Get(),P::composeShader,9110,4,0)||check.compose!=1||check.cancel!=1)return 1244;
+        c->ClearState();route.boundary();
+        // Strict route never retains a late-depth writer.
+        P strict;if(strict.armLive(c.Get(),128,72,callbacks)!=S_OK||!lateEarly(strict,9200)||
+           strict.notePrototypeLateDepth(c.Get(),dsv.Get(),9203))return 1245;
+        strict.boundary();c->ClearState();
     }
     // Controlled SR: 128x72 temporal inputs, separate 192x108
     // publication targets. The game still has to establish this geometry.
@@ -829,13 +1031,14 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         FC4NativeDlaaCallbacks cb{&choice,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
         P candidate;
         if(candidate.armLive(c.Get(),128,72,cb,LiveCheck::matrix,LiveCheck::camera,true,readCamera,readMotion,true)!=S_OK)return 275;
-        for(UINT variant=0;variant<2;++variant){
+        for(UINT variant=0;variant<3;++variant){
             const UINT64 base=32000+100*variant;
+            choice.corruptRestore=variant==2;
             c->ClearState();c->RSSetViewports(1,&cameraViewport);c->OMSetRenderTargets(0,nullptr,cameraDsv.Get());
             c->VSSetConstantBuffers(0,1,&rawCameraPtr);
             cameraFault=0;candidate.observeLiveCamera(c.Get(),true,base-4,false,nullptr,true);
             cameraFault=7;candidate.observeLiveCamera(c.Get(),true,base-3,false,nullptr,true);
-            if(!variant){cameraFault=13;candidate.observeLiveCamera(c.Get(),true,base-2,false,nullptr,true);}
+            if(variant!=1){cameraFault=13;candidate.observeLiveCamera(c.Get(),true,base-2,false,nullptr,true);}
             c->ClearState();c->CSSetShaderResources(0,1,&dep);c->CSSetUnorderedAccessViews(0,1,&u,nullptr);
             candidate.depth(c.Get(),P::depthShader,base,8,5,1);c->ClearState();
             r=corrected.rtv.Get();c->OMSetRenderTargets(1,&r,nullptr);c->PSSetShaderResources(0,2,srcs);
@@ -845,12 +1048,23 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
             c->PSSetShaderResources(0,1,&in);
             if(candidate.liveDraw(c.Get(),P::copyShader,base+2,4,0)||candidate.liveStage()!=3)return 277;
             c->ClearState();in=color.srv.Get();c->PSSetShaderResources(0,1,&in);c->OMSetRenderTargets(2,targets,nullptr);
-            const bool delivered=candidate.liveDraw(c.Get(),P::composeShader,base+10,4,0);
-            if(delivered!=(!variant)||choice.compose!=1||choice.selectedCameras!=1||
-               choice.matrices!=variant+1||choice.cameras!=2+variant||!choice.valid)return 278;
-            candidate.confirmLivePublication(true);c->ClearState();candidate.boundary();
+            P::LiveComposeDetails details{};
+            HRESULT outcome=E_PENDING;
+            const bool delivered=candidate.liveDraw(c.Get(),P::composeShader,base+10,4,0,&outcome,&details);
+            const bool matched=variant!=1;
+            if(delivered!=matched||choice.compose!=(variant==2?2u:1u)||choice.selectedCameras!=(variant==2?2u:1u)||
+               choice.matrices!=variant+1||choice.cameras!=(variant==2?5u:2u+variant)||!choice.valid)return 278;
+            using Refusal=P::LiveComposeRefusal;
+            if(details.matrixResult!=S_OK||details.candidateCount!=(matched?2u:1u)||details.refused!=1u||
+               details.accepted!=(matched?1u:0u)||details.callbackReached!=matched||
+               details.reason!=(variant==2?Refusal::restoration:matched?Refusal::none:Refusal::noMatchingCamera)||
+               details.restorationMask!=(variant==2?1u:0u)||outcome!=(matched?S_OK:E_UNEXPECTED))return 280;
+            // Submitted result is preserved even on a restoration failure;
+            // the caller rejects the publication rather than replaying draw.
+            candidate.confirmLivePublication(variant!=2);c->ClearState();candidate.boundary();
         }
-        if(choice.cancel!=1)return 279;
+        if(choice.cancel!=2)return 279;
+        candidate.discardLiveHistory();if(choice.cancel!=3)return 281;
         cameraFault=0;
     }
     // Actual WARP resource identities with a synthetic selected destination.
@@ -998,12 +1212,140 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         if(!activation.claim(select.selected()==b.Get(),true,true)||
            activation.claim(true,true,true)||activation.arm())return 76;
         if(select.present(a.Get(),true)!=b.Get()||select.selected()!=b.Get())return 74;
+        // Frozen-chain post-selection continuation. Real WARP resources
+        // and DXGI identities; injected boundary results and clock (no SDK).
+        if(select.inspecting()||select.camera(128,72)||select.selectedInterval(b.Get(),true))return 1500;
+        if(!select.beginSelectedObservation()||select.beginSelectedObservation()||!select.inspecting())return 1501;
+        fc4native::DeferredNativeActivation deferred;
+        fc4native::NativePublicationActivationOnce delayedClaim;
+        fc4native::NativePublicationResizeGuard delayedResize;
+        if(!delayedClaim.arm()||!delayedResize.arm(b.Get())||delayedResize.suspend(a.Get()))return 1502;
+        UINT64 seq=10000;
+        auto freshPair=[&](bool camera,UINT w=128,UINT h=72){
+            if(camera&&!select.camera(w,h))return false;
+            pair(seq,seq+1);seq+=2;return true;
+        };
+        // Fresh exact route, not just a successful Present or a stale camera.
+        if(select.selectedInterval(b.Get(),true))return 1503;
+        if(!freshPair(false)||select.selectedInterval(b.Get(),true))return 1504;
+        if(!freshPair(true,64,36)||select.selectedInterval(b.Get(),true))return 1505;
+        if(!freshPair(true)||!select.selectedInterval(b.Get(),true))return 1506;
+        if(!freshPair(false)||select.selectedInterval(b.Get(),true))return 1507;
+        if(!freshPair(true)||select.selectedInterval(a.Get(),true)||select.selected()!=b.Get())return 1508;
+        if(select.selectedInterval(b.Get(),true))return 1509;
+        if(!freshPair(true)||select.selectedInterval(b.Get(),false))return 1510;
+        if(select.selectedInterval(b.Get(),true))return 1511;
+        // An interruption just before the threshold discards the entire window.
+        for(unsigned i=0;i<300;++i){
+            if(!freshPair(true)||!select.selectedInterval(b.Get(),true)||
+               deferred.sample(i*100,true,0,false))return 1512;
+        }
+        if(!freshPair(true)||select.selectedInterval(a.Get(),true)||
+           deferred.sample(30000,false,0,false))return 1513;
+        for(unsigned i=0;i<=300;++i){
+            if(!freshPair(true))return 1514;
+            const bool witness=select.selectedInterval(b.Get(),!delayedResize.suspended());
+            if(!witness||deferred.sample(30100+i*100,witness,0,false)!=(i==300))return 1515;
+        }
+        if(!delayedClaim.claim(select.selected()==b.Get(),true,true)||
+           delayedClaim.claim(true,true,true))return 1516;
+        if(!delayedResize.suspend(b.Get())||!freshPair(true)||
+           select.selectedInterval(b.Get(),!delayedResize.suspended()))return 1517;
+        select.endSelectedObservation();
+        if(select.inspecting()||select.selectedInterval(b.Get(),true)||select.selected()!=b.Get())return 1518;
+        // Real resource witness gaps may be tolerated only at an otherwise
+        // safe selected boundary; no stale camera counts as a fresh sample.
+        if(!select.beginSelectedObservation())return 1519;
+        fc4native::DeferredNativeActivation sparseDeferred;
+        for(unsigned i=0;i<300;++i){
+            const bool expected=(i%20)!=19;
+            if(!freshPair(expected))return 1520;
+            const bool witness=select.selectedInterval(b.Get(),true);
+            if(witness!=expected)return 1521;
+            if(witness?sparseDeferred.sample(i*100,true,0,false):
+                sparseDeferred.missSafeWitness(i*100,0,false))return 1522;
+        }
+        for(unsigned i=300;i<=307;++i){
+            if(!freshPair(true)||!select.selectedInterval(b.Get(),true)||
+                sparseDeferred.sample(i*100,true,0,false)!=(i==307))return 1523;
+        }
+        select.endSelectedObservation();
+        std::puts("WARP deferred activation: frozen chain, fresh witness, reset and resize fixtures passed");
+        // Exercise the terminal latch with actual native WARP Presents.
+        // TEST does not reopen private intervention. This is a
+        // controlled latch/forwarding fixture, not installed detour coverage.
+        fc4native::PrivateTerminalPassthrough terminal;
+        fc4native::NativeGeometryWarmup aborted;
+        aborted.presentPrototype(true,false,false);
+        aborted.noteExperimentalSubmission(true);
+        aborted.notePrototypeComposeAttempt();
+        aborted.presentPrototype(true,false,false,true);
+        if(!aborted.experimentalFailed()||!terminal.latchAfterBoundary(true,aborted.experimentalFailed(),true))return 1530;
+        unsigned nativePresents=0,privateObservations=0;
+        for(unsigned i=0;i<2048;++i){
+            if(!terminal.bypass()){++privateObservations;select.present(b.Get(),true);}
+            const auto hr=b->Present(0,0);
+            if(hr!=S_OK&&hr!=DXGI_STATUS_OCCLUDED)return 1531;
+            ++nativePresents;
+        }
+        if(nativePresents!=2048||privateObservations||!terminal.bypass())return 1532;
+        if(FAILED(b->Present(0,DXGI_PRESENT_TEST))||!terminal.bypass())return 1533;
+        std::puts("WARP terminal passthrough: 2048 native Present calls, zero private observations");
         fc4native::NativePublicationResizeGuard resize;
         if(resize.suspended()||resize.suspend(b.Get())||resize.arm(nullptr)||
            !resize.arm(b.Get())||resize.arm(a.Get())||resize.suspend(a.Get())||
            resize.suspended())return 77;
         if(!resize.suspend(b.Get())||!resize.suspended()||resize.suspend(b.Get())||
            resize.arm(b.Get())||!resize.suspended())return 78;
+        // Real DXGI resize with the selected chain and private allocations
+        // retained. The negative control intentionally holds a backbuffer;
+        // only fixture-owned native views are released before the retry.
+        LiveCheck retainedCheck;
+        FC4NativeDlaaCallbacks retainedCallbacks{&retainedCheck,LiveCheck::early,LiveCheck::late,LiveCheck::clear};
+        P retainedRoute;
+        if(retainedRoute.armLive(c.Get(),128,72,retainedCallbacks,nullptr,nullptr,false,nullptr,nullptr,false,128,72,false,false,true)!=S_OK)return 1534;
+        fc4native::NativePublicationGate retainedGate;
+        c->ClearState();ID3D11RenderTargetView* retainedMrt[]{composed.rtv.Get(),luma.rtv.Get()};
+        c->OMSetRenderTargets(2,retainedMrt,nullptr);
+        if(!retainedGate.compose(c.Get(),bb.Get(),1))return 1535;
+        c->ClearState();retainedRoute.invalidateLiveInterval();
+        if(SUCCEEDED(b->ResizeBuffers(1,160,96,DXGI_FORMAT_B8G8R8A8_UNORM,0)))return 1536;
+        br.Reset();bb.Reset();
+        if(b->ResizeBuffers(1,160,96,DXGI_FORMAT_B8G8R8A8_UNORM,0)!=S_OK)return 1537;
+        {ComPtr<ID3D11Texture2D> resized;
+         if(FAILED(b->GetBuffer(0,IID_PPV_ARGS(resized.GetAddressOf()))))return 1538;
+         D3D11_TEXTURE2D_DESC extent{};resized->GetDesc(&extent);
+         if(extent.Width!=160||extent.Height!=96)return 1539;}
+        if(!terminal.bypass()||!resize.suspended()||select.selected()!=b.Get()||retainedCheck.capture||retainedCheck.compose)return 1540;
+        const auto resizedPresent=b->Present(0,0);
+        if(resizedPresent!=S_OK&&resizedPresent!=DXGI_STATUS_OCCLUDED)return 1541;
+        // Restore only the fixture extent for subsequent independent tests.
+        if(b->ResizeBuffers(1,128,72,DXGI_FORMAT_B8G8R8A8_UNORM,0)!=S_OK||
+           FAILED(b->GetBuffer(0,IID_PPV_ARGS(bb.GetAddressOf())))||
+           FAILED(d->CreateRenderTargetView(bb.Get(),nullptr,br.GetAddressOf())))return 1542;
+        std::puts("WARP terminal resize: held-buffer negative control; live private storage and selected chain retained");
+        // Same scoped hold used by the actual Present hook. With no
+        // fixture-native references left, it alone prevents resizing.
+        fc4native::ScopedPresentBackbuffer presentHold(b.Get());
+        if(!presentHold.get()||presentHold.retireForResize(true,false)||
+           presentHold.retireForResize(false,true)||!presentHold.get())return 1543;
+        br.Reset();bb.Reset();
+        if(SUCCEEDED(b->ResizeBuffers(1,160,96,DXGI_FORMAT_B8G8R8A8_UNORM,0)))return 1544;
+        if(!presentHold.retireForResize(false,false)||presentHold.get()||
+           presentHold.retireForResize(false,false))return 1545;
+        if(b->ResizeBuffers(1,160,96,DXGI_FORMAT_B8G8R8A8_UNORM,0)!=S_OK)return 1546;
+        if(b->ResizeBuffers(1,128,72,DXGI_FORMAT_B8G8R8A8_UNORM,0)!=S_OK||
+           FAILED(b->GetBuffer(0,IID_PPV_ARGS(bb.GetAddressOf())))||
+           FAILED(d->CreateRenderTargetView(bb.Get(),nullptr,br.GetAddressOf())))return 1547;
+        // A resize during an already-issued shifted interval is terminal,
+        // not a reset that silently forgets the submission.
+        fc4native::NativeGeometryWarmup interrupted;
+        interrupted.presentPrototype(true,false,false);
+        interrupted.noteExperimentalSubmission(true);
+        interrupted.notePrototypeComposeAttempt();
+        interrupted.presentPrototype(false,false,true);
+        if(!interrupted.experimentalFailed()||interrupted.prototypeCooldown())return 1548;
+        std::puts("WARP scoped Present backbuffer: guarded retirement and real resize passed");
         resize.reset(); // quiescent cleanup only
         if(resize.suspended()||resize.suspend(b.Get())||!resize.arm(a.Get())||
            !resize.suspend(a.Get()))return 79;
@@ -1036,6 +1378,7 @@ struct F{float e[3]:SV_TessFactor;float i:SV_InsideTessFactor;};
         pair(106);if(select.present(q.Get(),true))return 549;
         if(!select.camera(128,72))return 550;
         pair(108);if(select.present(q.Get(),true)!=q.Get())return 551;
+        if(select.beginSelectedObservation()||select.inspecting())return 1519;
         qr.Reset();qb.Reset();q.Reset();DestroyWindow(qw);
     }
     {

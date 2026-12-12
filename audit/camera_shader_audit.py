@@ -543,6 +543,42 @@ def native_temporal_disassembly(resources, disassemble=disassemble_windows, targ
             "runtime_binding_verified":False,"actual_raster_projection_verified":False,
             "activation_allowed":False}
 
+# Pass118 exact live Present tail, not a guessed archive shader or role.
+PRESENT_TAIL_TARGETS = {
+    "9b308968c6040bf34c446d1462010b8d76c8af39305b762519aa26e314cc7ee0": ("present_tail_vs", "vertex"),
+    "11fbd79683230e08de1d91c5fde7f0b85a403179b6f4dd071fc4575f759c5b86": ("present_tail_ps", "pixel"),
+}
+
+def present_tail_disassembly(resources, disassemble=disassemble_windows, targets=None):
+    """Exact private JSON, compatible with previous temporal disassembly.
+    Static sampling leads cannot prove live resource or writer identity.
+    """
+    targets=PRESENT_TAIL_TARGETS if targets is None else targets
+    result=native_temporal_disassembly(resources,disassemble=disassemble,targets=targets)
+    result["requested_sha256"]=sorted(targets)
+    result["unmatched_sha256"]=sorted(set(targets)-{row["sha256"] for row in result["matches"]})
+    result["actual_color_source_verified"]=False
+    result["last_writer_verified"]=False
+    for row in result["matches"]:
+        if row["stage"]=="pixel" and row["assembly"]:
+            try:
+                row["leads"]=pixel_assembly_leads(row["assembly"])
+            except ValueError:
+                row["leads"]=None
+    return result
+
+def present_tail_binary_resources(paths):
+    """Read explicitly supplied local PE/DXBC files without loading DLLs.
+    Report only basename plus content digest, not absolute local paths.
+    """
+    if not 0<len(paths)<=512:
+        raise ValueError("present tail binary input count limit")
+    for path in paths:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("unsupported present tail binary path")
+        for sha,data in loose_resources([path]):
+            yield path.name+":"+sha,data
+
 def rejected_vertex_targets(report_path):
     """Read the existing bounded functional-trial report; no game capture."""
     with report_path.open("rb") as f:
@@ -836,6 +872,8 @@ def main():
     modes.add_argument("--publication-map",action="store_true",help="reverse map exact v0.55 publication shaders; metadata only")
     modes.add_argument("--3dmigoto-map",dest="migoto_map",action="store_true",help="map historical FC4 depth/HUD shader identifiers; metadata only")
     modes.add_argument("--native-temporal-disassembly",action="store_true",help="Windows: PRIVATE assembly of exact CI291 temporal shaders; never publish report")
+    modes.add_argument("--present-tail-disassembly",action="store_true",
+                       help="Windows: PRIVATE exact VS/PS Present-tail assembly from selected FAT or local binary files")
     modes.add_argument("--active-motion-audit",type=Path,metavar="REPORT_OR_ZIP",
                        help="Windows: PRIVATE disassembly of exact active pixel shaders and static camera-layout candidates")
     modes.add_argument("--rejected-vs-report",type=Path,metavar="TRIAL_REPORT_JSON",
@@ -843,7 +881,7 @@ def main():
     args=p.parse_args()
     try:
         if args.sampling_replay:
-            if not args.sampling_runtime or any((args.publication_disassembly,args.native_msaa_disassembly,args.publication_map,args.migoto_map,args.native_temporal_disassembly,args.active_motion_audit,args.rejected_vs_report)):
+            if not args.sampling_runtime or any((args.publication_disassembly,args.native_msaa_disassembly,args.publication_map,args.migoto_map,args.native_temporal_disassembly,args.present_tail_disassembly,args.active_motion_audit,args.rejected_vs_report)):
                 raise ValueError('sampling replay requires only --sampling-runtime')
             from analyze_runtime_report import analyze_surface_probe
             report,digest=read_sampling_archive(args.sampling_replay)
@@ -851,6 +889,10 @@ def main():
             print(json.dumps(replay_sampling(report,surface.get('geometry_sampling_lead'),digest),indent=2,allow_nan=False))
             return
         if args.sampling_runtime:raise ValueError('--sampling-runtime requires --sampling-replay')
+        if args.present_tail_disassembly:
+            resources=archive_resources(args.fat) if args.fat else present_tail_binary_resources(args.dxbc)
+            print(json.dumps(present_tail_disassembly(resources),indent=2))
+            return
         if args.rejected_vs_report:
             targets,source_sha=rejected_vertex_targets(args.rejected_vs_report)
             resources=archive_resources(args.fat) if args.fat else loose_resources(args.dxbc)

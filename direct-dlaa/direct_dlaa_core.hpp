@@ -1,0 +1,168 @@
+#pragma once
+// Direct DLAA route: portable decision logic (no D3D, no Windows headers).
+//
+// Principle: the mod DRIVES the frame instead of proving what the engine did.
+// Jitter is only an armed-mode rasterizer offset on the main scene depth.
+// A frame that cannot be published is still presented (sub-pixel shift, one
+// frame) and the next one requests a history reset. Repeated misses fall back
+// to native rendering with no jitter and retry later. Only device loss or a
+// broken backend is terminal.
+#include <cstdint>
+#include <cmath>
+
+namespace fc4direct {
+
+struct Jitter { float x{}, y{}; };
+
+// Radical inverse, base 2/3 Halton sequence in [0,1).
+inline float halton(uint32_t index, uint32_t base) noexcept {
+    float f = 1.f, r = 0.f;
+    while (index) { f /= float(base); r += f * float(index % base); index /= base; }
+    return r;
+}
+// Pixel offset in [-0.5,0.5), +X right, +Y down (viewport/screen space).
+inline Jitter haltonJitter(uint64_t frame, uint32_t phases) noexcept {
+    if (!phases) phases = 8;
+    const uint32_t i = uint32_t(frame % phases) + 1;
+    return { halton(i, 2) - .5f, halton(i, 3) - .5f };
+}
+
+struct Viewport { float x{}, y{}, w{}, h{}, minZ{}, maxZ{1}; };
+// Only the full-extent main scene viewport is shifted. Partial viewports
+// (shadow atlases, reflections, UI) are never touched.
+inline bool fullExtentViewport(const Viewport& v, uint32_t w, uint32_t h) noexcept {
+    return w && h && v.x == 0.f && v.y == 0.f && v.w == float(w) && v.h == float(h);
+}
+inline Viewport shiftedViewport(const Viewport& v, Jitter j) noexcept {
+    Viewport out = v; out.x += j.x; out.y += j.y; return out;
+}
+
+enum class Mode : uint8_t { learning, armed, fallback, dead };
+
+inline const char* modeName(Mode m) noexcept {
+    switch (m) {
+    case Mode::learning: return "learning";
+    case Mode::armed: return "armed";
+    case Mode::fallback: return "fallback";
+    default: return "dead";
+    }
+}
+
+struct Config {
+    uint32_t learnFrames = 3;      // consecutive frames with motion pass + anchor before arming
+    uint32_t maxMisses = 3;        // consecutive unpublished armed frames before fallback
+    uint32_t cooldown = 120;       // presents spent in native fallback before re-learning
+    uint32_t maxBackendFailures = 3; // evaluation failures (total) before the route is dead
+    uint32_t phases = 8;           // Halton phases; 8 is NVIDIA's base count for DLAA
+};
+
+// What happened during the frame that ends at this Present.
+struct FrameReport {
+    bool motionSeen{};    // engine motion pass observed (depth + reprojection matrix captured)
+    bool anchorSeen{};    // HDR scene anchor draw observed
+    bool published{};     // DLAA output copied back into the engine scene texture
+    bool backendFailed{}; // backend evaluation returned an error
+    bool deviceLost{};    // GetDeviceRemovedReason != S_OK
+};
+
+// Decision for the NEXT frame.
+struct Decision {
+    Mode mode{Mode::learning};
+    bool jitter{};       // apply viewport jitter to the main scene depth
+    Jitter offset{};     // offset in pixels, valid when jitter
+    bool reset{true};    // request a history reset on the next evaluation
+    bool wantBackend{};  // learning has converged: runtime should prepare the backend
+};
+
+struct Stats {
+    uint64_t presents{}, published{}, consecutive{}, maxConsecutive{};
+    uint64_t misses{}, fallbacks{}, backendFailures{}, resets{};
+};
+
+class Controller {
+public:
+    explicit Controller(Config c = {}) noexcept : cfg_(c) {}
+    const Config& config() const noexcept { return cfg_; }
+    Mode mode() const noexcept { return mode_; }
+    const Stats& stats() const noexcept { return stats_; }
+    const Decision& decision() const noexcept { return next_; }
+
+    // Backend readiness is owned by the runtime (NGX feature created for the
+    // current extent). Losing it (resize) returns to learning.
+    void setBackendReady(bool ready) noexcept {
+        backendReady_ = ready;
+        if (!ready && mode_ == Mode::armed) enter(Mode::learning);
+        decide();
+    }
+    void backendBroken() noexcept { enter(Mode::dead); decide(); }
+    // Swapchain resize or loss of the main depth identity.
+    void restart() noexcept {
+        if (mode_ != Mode::dead) enter(Mode::learning);
+        backendReady_ = false;
+        decide();
+    }
+
+    const Decision& onPresent(const FrameReport& r) noexcept {
+        ++stats_.presents;
+        if (r.deviceLost) { enter(Mode::dead); return decide(true); }
+        if (mode_ == Mode::dead) return decide(true);
+        if (r.published) {
+            ++stats_.published; ++stats_.consecutive;
+            if (stats_.consecutive > stats_.maxConsecutive) stats_.maxConsecutive = stats_.consecutive;
+        } else {
+            stats_.consecutive = 0;
+        }
+        if (r.backendFailed && ++stats_.backendFailures >= cfg_.maxBackendFailures) {
+            enter(Mode::dead); return decide(true);
+        }
+        switch (mode_) {
+        case Mode::learning:
+            learnStreak_ = (r.motionSeen && r.anchorSeen) ? learnStreak_ + 1 : 0;
+            if (learnStreak_ >= cfg_.learnFrames && backendReady_) { enter(Mode::armed); resetNext_ = true; }
+            break;
+        case Mode::armed:
+            if (r.published) { misses_ = 0; resetNext_ = false; }
+            else {
+                ++stats_.misses; ++misses_; resetNext_ = true;
+                if (misses_ >= cfg_.maxMisses) { ++stats_.fallbacks; enter(Mode::fallback); }
+            }
+            break;
+        case Mode::fallback:
+            if (cooldown_ > 0) --cooldown_;
+            if (cooldown_ == 0) enter(Mode::learning);
+            break;
+        default: break;
+        }
+        return decide(true);
+    }
+
+private:
+    void enter(Mode m) noexcept {
+        if (mode_ == Mode::dead) return;
+        mode_ = m;
+        learnStreak_ = 0; misses_ = 0; resetNext_ = true;
+        if (m == Mode::fallback) cooldown_ = cfg_.cooldown ? cfg_.cooldown : 1;
+    }
+    // frame=true only at a Present boundary: that is the only place where the
+    // Halton index and the reset counter advance. Other callers (backend
+    // readiness, restart) re-evaluate the decision without consuming a phase.
+    const Decision& decide(bool frame = false) noexcept {
+        next_ = {};
+        next_.mode = mode_;
+        next_.jitter = mode_ == Mode::armed;
+        next_.reset = resetNext_;
+        if (next_.jitter) next_.offset = haltonJitter(frame ? jitterFrame_++ : (jitterFrame_ ? jitterFrame_ - 1 : 0), cfg_.phases);
+        if (frame && next_.reset && next_.jitter) ++stats_.resets;
+        next_.wantBackend = mode_ == Mode::learning && !backendReady_ && learnStreak_ >= cfg_.learnFrames;
+        return next_;
+    }
+    Config cfg_;
+    Mode mode_{Mode::learning};
+    Decision next_{};
+    Stats stats_{};
+    uint32_t learnStreak_{}, misses_{}, cooldown_{};
+    uint64_t jitterFrame_{};
+    bool backendReady_{}, resetNext_{true};
+};
+
+} // namespace fc4direct

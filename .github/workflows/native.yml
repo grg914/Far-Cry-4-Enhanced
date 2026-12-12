@@ -1,10 +1,14 @@
 name: Native runtime validation
 on:
-  # Public repository: hosted standard runners; only trusted main pushes.
+  # Public SDK-free hosted runners; trusted main and prototype source only.
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, prototype-live, 'claude/**']
     # Even documentation-only pushes must pass the tracked-file size gate.
+# A newer push on the same branch supersedes the running validation.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -129,6 +133,25 @@ jobs:
           $errors=$null
           [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'audit/run_shader_corpus.ps1'),[ref]$tokens,[ref]$errors)
           if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
+      - name: Parse private prototype build script (no SDK required)
+        shell: pwsh
+        run: |
+          $tokens=$null
+          $errors=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'private-ngx/build_private_proxy.ps1'),[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { $errors | Out-String | Write-Error; exit 1 }
+      - name: Exercise private parent build graph with excluded child projects
+        shell: pwsh
+        run: |
+          cmake -S audit/prototype-build-graph -B build-prototype-graph -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-prototype-graph --config Release --target FC4PrivatePrototypeChecks --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake -S audit/prototype-build-graph -B build-prototype-graph -A x64 -DFC4_FAIL_FIXTURE=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-prototype-graph --config Release --target FC4PrivatePrototypeChecks --parallel 4
+          if ($LASTEXITCODE -eq 0) { throw 'Fixture failure did not propagate' }
+          exit 0
       - name: Obtain pinned MinHook source
         shell: pwsh
         run: |

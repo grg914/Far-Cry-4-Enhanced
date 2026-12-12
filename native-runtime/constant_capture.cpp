@@ -1,4 +1,5 @@
 #include "constant_capture.hpp"
+#include "checked_read_map.hpp"
 #include "constant_layout_policy.hpp"
 #include <cstring>
 using Microsoft::WRL::ComPtr;
@@ -36,7 +37,7 @@ CaptureState ConstantCapture::poll() noexcept {
     if(FAILED(hr)){state_=CaptureState::failed;return state_;}
     D3D11_MAPPED_SUBRESOURCE map{};
     auto* staging=padded_?paddedStaging_.Get():staging_.Get();
-    hr=context_->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&map);
+    hr=checkedReadMap(context_.Get(),staging,map);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return state_;
     if(FAILED(hr)){state_=CaptureState::failed;return state_;}
     std::memcpy(bytes_.data(),map.pData,bytes_.size());context_->Unmap(staging,0);

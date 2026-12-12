@@ -1,11 +1,6 @@
-# Far Cry 4 Enhanced — current status (2026-12-10)
+# Far Cry 4 Enhanced — current status (2026-12-09)
 
-**Development / diagnostics only. No playable DLAA/DLSS release.** Start with [AGENTS.md](AGENTS.md), [current handoff](docs/session-handoff.md), [canonical state](docs/project-state.json), [A53–A64 progress](docs/pre-dlaa-progress.md) and [repository maturity audit](docs/repository-status-audit-2026-12-09.md).
-
-- Last verified prototype [CI851](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48525915773) 5/5 on 3a7758f; Windows 58/58 and adapter 20/20; 600 synthetic direct/mono-instance WARP draws with viewport variations. Strict main CI838 separately.
-- Last actual base trial 3a7758f: first prototype DLAA publication, 56 sampled joins at Present60, DXGI joined accepted1/refused0, followed by FC64.dll C0000005 RVA1806F9 crash. [Prototype c5f3482](https://github.com/grg914/Far-Cry-4-Enhanced/commit/c5f3482155eaade5eff8340b72c882d3316195ab) hardens restoration and crash reporting; [CI852](https://github.com/grg914/Far-Cry-4-Enhanced/actions/runs/48529252347) pending.
-- Hard crash hold: no game relaunch before offline exact FC64 fault-site disassembly or existing dump analysis and review, even if CI852 passes. No strict or stability proof; no raw private binaries or logs published.
-- Strict A60/A61/A62/A63 acceptance outstanding. First sustained native DLAA and visual/temporal validation in base campaign; DLC afterward, then DLSS 4.5 Quality.
+**Development / diagnostics only. No playable DLAA/DLSS release.** Start with [AGENTS.md](AGENTS.md), [current handoff](docs/session-handoff.md), [repository maturity audit](docs/repository-status-audit-2026-12-09.md) and [A53–A64 progress](docs/pre-dlaa-progress.md). The older version sections below are historical and must not be used to request repeated diagnostics. The updated offline corpus summary has been received and analyzed; do not repeat the scan. Next: correct the base-first qualification plan; no game launch yet. The numeric plan now uses 14 base-only sessions (CI pending); A63 handoff, deferred visual checks and remaining A60 evidence still block owner trial.
 
 ---
 

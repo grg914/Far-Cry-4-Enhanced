@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from private_ngx_trial import NAMES, RECEIPT, MINHOOK_PIN, STREAMLINE_PIN, digest, load_build_receipt, install, uninstall, collect_trial_report, trial_env, run_group, CAMPAIGNS, sustained_viewport_publication, sustained_projection_publication, classify_application_errors, application_crash_check
 
-from private_ngx_trial import summarize_trial_progress
+from private_ngx_trial import summarize_trial_progress, PROTOTYPE_CHECKS
 
 class PrivateTrialTest(unittest.TestCase):
     def setUp(self):
@@ -32,11 +32,19 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertEqual(set(expected),set(NAMES))
         with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head,permissive_diagnostic=True)
         r['permissive_diagnostic']=True
+        for bad in (None, [], PROTOTYPE_CHECKS[:-1], PROTOTYPE_CHECKS[::-1], PROTOTYPE_CHECKS+['extra'], PROTOTYPE_CHECKS[:-1]+[PROTOTYPE_CHECKS[0]]):
+            r['prototype_checks']=bad
+            receipt.write_text(json.dumps(r),encoding='utf-8-sig')
+            with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head,permissive_diagnostic=True)
+        r['prototype_checks']=PROTOTYPE_CHECKS
         receipt.write_text(json.dumps(r),encoding='utf-8-sig')
         diagnostic=load_build_receipt(self.payload,self.payload,head,permissive_diagnostic=True)
         self.assertEqual(set(diagnostic),set(NAMES))
         with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head,permissive_diagnostic=False)
         r['permissive_diagnostic']=False
+        receipt.write_text(json.dumps(r),encoding='utf-8-sig')
+        with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,head)
+        r['prototype_checks']=[]
         receipt.write_text(json.dumps(r),encoding='utf-8-sig')
         with self.assertRaises(ValueError):load_build_receipt(self.payload,self.payload,'b'*40)
         (self.payload/NAMES[0]).write_bytes(b'changed')
@@ -413,6 +421,31 @@ class PrivateTrialTest(unittest.TestCase):
         result=observe()
         self.assertEqual(result["status"],"publication_observed")
         self.assertEqual(result["sampled_joined_images"],1)
+        record["application_crash_check"]={"status":"game_crash_event","matching_events":1}
+        crashed=observe()
+        self.assertEqual(crashed["status"],"publication_observed_with_crash")
+        self.assertEqual(crashed["sampled_joined_images"],1)
+        self.assertTrue(crashed["fault_evidence"])
+        self.assertTrue(crashed["application_crash_observed"])
+        self.assertFalse(crashed["game_verified"])
+        record.pop("application_crash_check")
+        writer=marker("diagnostic_scene_writer interval=5 ordinal=792787 native_color=1 state=none")
+        logs["trial.ngx-permissive.log"]=markers[:5]+[writer]+markers[5:]
+        self.assertEqual(observe()["status"],"publication_observed")
+        logs["trial.ngx-permissive.log"]=markers[:5]+[writer]+markers[5:-1]+[marker("diagnostic_shifted_interval_aborted",1),marker("diagnostic_history_discarded",1)]
+        logs["trial.ngx-progress.log"]=[sample.replace("diagnostic_present=1","diagnostic_present=0")]
+        result=observe()
+        self.assertEqual(result["status"],"route_incomplete")
+        self.assertTrue(result["shifted_interval_aborted"])
+        self.assertTrue(result["history_discard_observed"])
+        self.assertEqual(result["sampled_joined_images"],0)
+        for bad in (writer.replace("state=none","state=blend_or_mask"),writer.replace("tid=2","tid=3")):
+            logs["trial.ngx-permissive.log"]=markers[:5]+[bad]+markers[5:]
+            self.assertEqual(observe()["status"],"invalid_evidence")
+        logs["trial.ngx-permissive.log"]=markers[:5]+[writer,writer]+markers[5:]
+        self.assertEqual(observe()["status"],"invalid_evidence")
+        logs["trial.ngx-permissive.log"]=markers
+        logs["trial.ngx-progress.log"]=[sample]
         for key in ("game_verified","deployable","strict_qualification_allowed","visual_quality_verified"):
             self.assertFalse(result[key])
         logs["trial.ngx-progress.log"]=[sample.replace("diagnostic_present=1","diagnostic_present=0")]
@@ -472,6 +505,90 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertFalse(complete["full_draw_admission_evaluated"])
         self.assertEqual(permissive_refusal_ranking(rows+[""])["status"],"invalid_or_incomplete")
 
+    def test_terminal_passthrough_hook_entry_coverage(self):
+        import re
+        source=(Path(__file__).resolve().parent.parent/"native-runtime"/"native_hooks.cpp").read_text(encoding="utf-8")
+        hooks=re.findall(r"(?:HRESULT|void) STDMETHODCALLTYPE (hook\w+)\([^{}]*?\) noexcept \{\s*([^\n]+)",source)
+        self.assertGreaterEqual(len(hooks),39)
+        names=set()
+        lifecycle={"hookPrivateResizeBuffers","hookPrivateResizeBuffers1"}
+        for name,first in hooks:
+            self.assertNotIn(name,names)
+            names.add(name)
+            if name in lifecycle:
+                self.assertIn("ownerBefore=captureThread()",first)
+            else:
+                self.assertRegex(first,r"^if\(privateTerminalBypass\(\)\)return orig\w+\(.*\);$")
+        self.assertTrue(lifecycle<=names)
+        # The owner check must precede the read of the owner-only policy.
+        self.assertRegex(source,r"if\(fc4native::privatePrototypeLiveBuilt\(\)&&captureThread\(\)&&!ignoreBoundary&&\s*privatePermissiveDiagnostic&&combinedGeometry&&publicationActivationSink&&\s*chain==captureChain\(\)&&!insideDraw&&!overlayInternal\)\{")
+        present=source.split("STDMETHODCALLTYPE hookPresent(",1)[1].split("bool installPresent(",1)[0]
+        stop=present.split("// At this point the owner has already executed",1)[1].split("if(traceIdentity",1)[0]
+        self.assertIn("prototypeTerminalRequired(failedInterval,geometryFault,contextConflict.load(),\n            privateResizeGuard.suspended(),nativeQueries.lossMask())",stop)
+        self.assertLess(stop.index("if(!failedInterval)liveDlaaRoute.invalidateLiveInterval();"),stop.index("privateTerminalPassthrough.latchAfterBoundary(true,terminal,true)"))
+        self.assertLess(present.index("privateTrialComposed=privateTrialEvaluated=false;"),present.index("prototypeTerminalRequired("))
+        self.assertNotIn("nativeQueries.clear()",stop)
+
+    def test_terminal_passthrough_after_native_return(self):
+        source=(Path(__file__).resolve().parent.parent/"native-runtime"/"native_hooks.cpp").read_text(encoding="utf-8")
+        calls={
+            "hookPSSetShader":"origBind(c,s,instances,count);",
+            "hookUnmap":"origUnmap(c,r,sub);",
+            "hookCopyRegion":"origCopyRegion(c,dst,sub,x,y,z,src,srcSub,box);",
+            "hookCopyResource":"origCopyResource(c,dst,src);",
+            "hookUpdate":"origUpdate(c,dst,sub,box,data,row,slice);",
+            "hookCopyRegion1":"origCopyRegion1(c,dst,sub,x,y,z,src,srcSub,box,flags);",
+            "hookUpdate1":"origUpdate1(c,dst,sub,box,data,row,slice,flags);",
+            "hookDiscardResource":"origDiscardResource(c,dst);",
+            "hookEnd":"origEnd(c,a);",
+            "hookExecute":"origExecute(c,list,restore);",
+            "hookMap":"const auto hr=origMap(c,r,sub,type,flags,mapped);",
+        }
+        for name,call in calls.items():
+            body=source.split("STDMETHODCALLTYPE "+name+"(",1)[1].split("\n}",1)[0]
+            ret="return hr;" if name=="hookMap" else "return;"
+            self.assertIn("\n    "+call+"\n    if(privateTerminalBypass())"+ret,body,name)
+        present=source.split("STDMETHODCALLTYPE hookPresent(",1)[1].split("\n}",1)[0]
+        post=present.split("const auto hr=origPresent(chain,interval,flags);",1)[1]
+        for cleanup in ("presentComposedHold=nullptr;composedSource.reset();",
+                        "presentTailWitness=nullptr;", "presentMutationWitness=nullptr;"):
+            self.assertLess(post.index(cleanup),post.index("if(privateTerminalBypass()){inside=false;return hr;}"))
+        self.assertLess(post.index("if(privateTerminalBypass()){inside=false;return hr;}"),post.index("queryClearAfterPresent"))
+        for name,detach in (("setNativeDlaaRoute","if(!callbacks)"),("FC4SetNativeGeometryRoute","if(!cb)"),
+                            ("FC4SetNativeDlaaCombinedRoute","if(!cb)")):
+            body=source.split("HRESULT "+("WINAPI " if name.startswith("FC4") else "")+name+"(",1)[1].split("\n}",1)[0]
+            self.assertLess(body.index(detach),body.index("if(privateTerminalBypass())return E_UNEXPECTED;"))
+        for name in ("hookPrivateResizeBuffers","hookPrivateResizeBuffers1"):
+            body=source.split("STDMETHODCALLTYPE "+name+"(",1)[1].split("\n}",1)[0]
+            self.assertIn("suspendPrivateResize(chain)",body)
+            self.assertIn("suspendLostDevice(chain,hr)",body)
+            self.assertNotIn("privateTerminalBypass()",body)
+
+    def test_terminal_passthrough_observation(self):
+        from private_ngx_trial import terminal_passthrough_observation
+        name="trial.ngx-terminal.log"
+        line="diagnostic_terminal_native_passthrough pid=1 tid=2 value=0x00000000"
+        def read(rows):
+            return terminal_passthrough_observation({"mode":"permissive_diagnostic","logs":{name:rows}})
+        self.assertEqual(read([line])["status"],"observed")
+        self.assertFalse(read([line])["activation_allowed"])
+        for rows in ([line,line],[line,""],[line.replace("value=0x00000000","value=0x80004005")]):
+            self.assertEqual(read(rows)["status"],"invalid_evidence")
+
+    def test_deferred_activation_census(self):
+        from private_ngx_trial import deferred_activation_census
+        name="trial.ngx-deferred-census.log"
+        first="deferred_census seq=1 ms=5000 n=300 ok=260 unsafe=0 miss=30 burst=10 busy=0 dup=0 max_create=12 best_ms=2000 max_gap=80 pid=1 tid=2 value=0x00000000"
+        second="deferred_census seq=2 ms=10000 n=600 ok=530 unsafe=0 miss=50 burst=20 busy=0 dup=0 max_create=12 best_ms=4000 max_gap=90 pid=1 tid=2 value=0x00000000"
+        def read(rows):
+            return deferred_activation_census({"mode":"permissive_diagnostic","logs":{name:rows}})
+        self.assertEqual(read([first,second])["snapshots"][-1]["best_ms"],4000)
+        self.assertFalse(read([first,second])["activation_allowed"])
+        for rows in ([first,first],[second],[first,second.replace("tid=2","tid=3")],
+                     [first,second.replace("burst=20","burst=9")],
+                     [first,second.replace("ms=10000","ms=9999")],[first,""]):
+            self.assertEqual(read(rows)["status"],"invalid_evidence")
+
     def test_diagnostic_warmup_observation(self):
         from private_ngx_trial import diagnostic_warmup_observation
         name="trial.ngx-warmup.log"
@@ -483,12 +600,36 @@ class PrivateTrialTest(unittest.TestCase):
         fail=line("diagnostic_sealed_present_refusal bit=2 mask=12 streak=2",1)
         def read(rows):
             return diagnostic_warmup_observation({"mode":"permissive_diagnostic","logs":{name:rows}})
+        wait=line("native_deferred_activation_wait")
+        stable=line("native_deferred_activation_stable")
+        missing=line("native_deferred_activation_witness_missing",1)
+        self.assertEqual(read([wait])["deferred_activation"]["status"],"waiting")
+        self.assertEqual(read([wait,missing,stable,exact,first])["deferred_activation"]["status"],"stable")
+        self.assertFalse(read([wait,stable])["activation_allowed"])
+        for rows in ([stable],[wait,wait],[wait,missing,missing],[wait,stable,missing],[wait,stable.replace("tid=2","tid=3")]):
+            self.assertEqual(read(rows)["status"],"invalid_evidence")
         good=read([exact,first,second,fail])
         self.assertEqual(good["status"],"observed")
         self.assertEqual(good["max_observed_native_streak"],2)
         self.assertEqual(good["sealed_present_refusals"][0]["reason"],"publication_not_ready")
         self.assertFalse(good["activation_allowed"])
         self.assertEqual(read([fail])["status"],"observed")
+        fast=line("diagnostic_prototype_fast_arm")
+        self.assertTrue(read([fast])["prototype_fast_arm_observed"])
+        self.assertEqual(read([fast])["max_observed_native_streak"],0)
+        endpoint=line("diagnostic_prototype_endpoint_arm mask=65 mutation=1 query_epoch=0")
+        armed=read([fast,endpoint])
+        self.assertEqual(armed["status"],"observed")
+        self.assertEqual(armed["prototype_endpoint_arm"],{"prior_mask":65,"mutation_observed":True,"query_epoch_changed":False})
+        self.assertFalse(armed["activation_allowed"])
+        for rows in ([endpoint],[fast,endpoint,endpoint],
+                     [fast,endpoint.replace("mask=65","mask=97")],
+                     [fast,endpoint.replace("mutation=1","mutation=0")],
+                     [fast,endpoint.replace("tid=2","tid=3")]):
+            self.assertEqual(read(rows)["status"],"invalid_evidence")
+        self.assertEqual(read([fast,endpoint.replace("mutation=1 query_epoch=0","mutation=0 query_epoch=1")])["status"],"observed")
+        for rows in ([fast,fast],[exact,first,fast],[fast,exact,first]):
+            self.assertEqual(read(rows)["status"],"invalid_evidence")
         for rows in ([first],[exact,second],[exact,first,first],[fail,fail],
                      [fail.replace("mask=12","mask=8")],[fail.replace("tid=2","tid=3"),exact],[fail,""]):
             self.assertEqual(read(rows)["status"],"invalid_evidence")
@@ -526,6 +667,11 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn("std::string_view(writer.pixelSha256,64)==fc4native::archivedFp16Writer",writer)
         self.assertLess(writer.index("sceneWriters.recordOutputUavs("),writer.index("if(trackColorWrites&&!outputs.writes"))
         self.assertLess(writer.index("geometryFrame.observeSealedDepthWrite("),writer.index("if(trackColorWrites&&!outputs.writes"))
+        self.assertIn('!retainedLateDepth&&geometryFrame.observeSealedDepthWrite',writer)
+        self.assertIn('liveDlaaRoute.notePrototypeLateDepth(c,depth.Get(),commandOrdinal)',writer)
+        self.assertIn('privatePermissiveDiagnostic&&',writer)
+        self.assertIn('!nativeQueries.lossMask()',writer)
+        self.assertIn('privateLateDepthTrace.event(L".ngx-late-depth.log",0,label,S_FALSE)',writer)
         temporal=(Path(__file__).resolve().parents[1]/'src/native_dlaa_session.cpp').read_text(encoding='utf-8')
         conversion=(Path(__file__).resolve().parents[1]/'src/dunia_conversion.cpp').read_text(encoding='utf-8')
         frame=(Path(__file__).resolve().parents[1]/'src/d3d11_frame.cpp').read_text(encoding='utf-8')
@@ -533,6 +679,14 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(!b->projectionWitness)return E_INVALIDARG;',camera)
         self.assertLess(camera.index('matchesDiagnosticTemporalCandidate('),camera.index('if(b->cameraInterval)'))
         self.assertIn('else if(!matchesDuniaCenteredCamera(',camera)
+        self.assertIn('if(prototype&&!(mask&1u)&&b->projectionWitness->readDiagnosticTemporalWitness(',camera)
+        self.assertLess(camera.index('readDiagnosticTemporalWitness('),camera.index('if(b->cameraInterval)'))
+        self.assertIn('candidate=retained;matched=true;',camera)
+        self.assertIn('b->cameraWords=candidate;b->cameraInterval=interval;',camera)
+        retained=conversion.split('bool DuniaProjectionWitness::readDiagnosticTemporalWitness(',1)[1].split('bool DuniaProjectionWitness::matchesPublicationCamera(',1)[0]
+        for guard in ('i!=interval_', 'i!=temporalInterval_', 'matchesDiagnosticCamera(i,observer', 'nativeCameraShiftsAgree(', 'matchesPublicationCamera(i,temporal_', 'matchesDiagnosticTemporalCandidate(i,temporal_,motion'):
+            self.assertIn(guard,retained)
+        self.assertGreater(retained.index('out=temporal_'),retained.index('matchesDiagnosticTemporalCandidate('))
         self.assertIn('nativeCameraDecoderWordsAgree(',camera)
         self.assertIn('compose_projection_camera_mismatch',temporal)
         host=(Path(__file__).resolve().parents[1]/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
@@ -1093,7 +1247,7 @@ class PrivateTrialTest(unittest.TestCase):
 
     def test_fault_witness_is_recorded_at_observed_loss(self):
         hooks=(Path(__file__).resolve().parents[1]/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
-        for name,action in (("Begin","begin(a)"),("End","end(a)"),("Execute","opaqueExecution()")):
+        for name,action in (("Begin","begin(a,captureThread()?commandOrdinal:0)"),("End","end(a)"),("Execute","opaqueExecution()")):
             body=hooks.split("void STDMETHODCALLTYPE hook"+name+"(",1)[1].split("\n}",1)[0]
             self.assertLess(body.index("nativeQueries."+action),body.index("noteObservedQueryLoss();"))
         self.assertIn('if(mask)privateFaultTrace.event(L".ngx-fault.log",0,"native_query_proof_lost"',hooks)
@@ -1123,13 +1277,45 @@ class PrivateTrialTest(unittest.TestCase):
         source=(Path(__file__).resolve().parents[1]/"src/native_dlaa_session.cpp").read_text(encoding="utf-8")
         cancel=source.split("void cancelPending() noexcept {",1)[1].split("static void WINAPI cancel",1)[0]
         self.assertIn("pending=matrixInterval=cameraInterval=published=0;",cancel)
-        self.assertIn("executor.cancelHandoff(*session);session->invalidateHistory();",cancel)
+        self.assertIn("if(!executor.cancelHandoff(*session))cancelFault=true;",cancel)
+        self.assertLess(cancel.index("if(callbackBusy){cancelRequested=true;return;}"),cancel.index("pending=matrixInterval=cameraInterval=published=0;"))
+        self.assertIn("if(binding.cancelRequested)binding.cancelPending();",cancel)
+        self.assertIn("session->invalidateHistory();",cancel)
         color=source.split("static HRESULT WINAPI privateColor",1)[1].split("NativeDlaaInstaller",1)[0]
         self.assertIn("nativePrivateColorCurrent(",color)
         self.assertIn("currentEvaluatedFrame(b->lastIndex)",color)
         capture=source.split("static HRESULT WINAPI capture",1)[1].split("static HRESULT WINAPI matrix",1)[0]
         self.assertIn("b->cancelPending();return E_INVALIDARG;",capture)
         self.assertIn("else b->cancelPending();",capture)
+        self.assertIn("CallbackScope callbackScope(*b);",capture)
+        self.assertLess(capture.index("if(b->cancelRequested)return E_ABORT;"),capture.index("b->executor.captureDuniaDepthMotion"))
+        compose=source.split("static HRESULT WINAPI compose",1)[1].split("NativeDlaaSession::NativeDlaaSession()",1)[0]
+        self.assertIn("CallbackScope callbackScope(*b);",compose)
+        stage=compose.index("b->executor.stageDuniaSplitPostFx")
+        publish=compose.index("b->executor.publishPostFx")
+        self.assertIn("if(b->cancelRequested)return reject(E_ABORT);",compose[:stage])
+        self.assertIn("if(b->cancelRequested||!b->session->currentEvaluatedFrame(index))return reject(E_ABORT);",compose[stage:publish])
+        self.assertIn("if(b->cancelRequested||!b->session->currentEvaluatedFrame(index)){",compose[publish:])
+        self.assertIn("return b->privateSrComposition?E_ABORT:FC4_NATIVE_SUBMITTED_CANCELLED;",compose[publish:])
+        self.assertIn("return b->privateSrComposition?FC4_NATIVE_PRIVATE_COMPOSED:S_OK;",compose[publish:])
+        detach=source.split("HRESULT NativeDlaaSession::detach(",1)[1]
+        self.assertLess(detach.index("binding_->callbackBusy"),detach.index("binding_->combinedInstall"))
+        self.assertIn("if(binding_->cancelFault)return E_UNEXPECTED;",detach)
+
+    def test_cancelled_native_submission_never_confirms_history(self):
+        root=Path(__file__).resolve().parents[1]
+        probe=(root/'native-runtime/frame_surface_probe.cpp').read_text(encoding='utf-8')
+        revoked=probe.split('if(outcome==FC4_NATIVE_SUBMITTED_CANCELLED&&!livePrivateComposition_){',1)[1].split('const bool submitted=',1)[0]
+        self.assertIn('clearRoute();confirmLivePublication(false);',revoked)
+        self.assertIn('return true;',revoked)
+        self.assertNotIn('livePublishedAwaiting_=true',revoked)
+        hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        cancelled=hooks.split('if(composeStatus==FC4_NATIVE_SUBMITTED_CANCELLED){',1)[1].split('if(!temporal.valid())',1)[0]
+        for guard in ('geometryFault=true;','temporal.reject();','if(submitted&&publicationActivationSink)privateTrialComposed=true;','return submitted;'):
+            self.assertIn(guard,cancelled)
+        self.assertNotIn('trialHit(TS::diagnostic_compose)',cancelled)
+        self.assertIn('const bool composedHistoryReady=captureThread()&&(!privateTrialComposed||liveDlaaRoute.completedNativePublication());',hooks)
+        self.assertIn('const bool finalDiagnosticPresentWitness=(finalPresentWitness||safePrototypeTail)&&composedHistoryReady;',hooks)
 
     def test_ngx_parameter_observation_is_not_model_evidence(self):
         from private_ngx_trial import ngx_parameter_observation
@@ -1210,11 +1396,34 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(render.index('if(!h.native){invalidateHistory();return failure('),
                         render.index('NGX_D3D11_EVALUATE_DLSS_EXT'))
 
+    def test_private_ngx_reentrant_call_boundaries(self):
+        root=Path(__file__).resolve().parents[1]
+        backend=(root/'private-ngx/ngx_frame_session.cpp').read_text(encoding='utf-8')
+        start=backend.split('HRESULT NgxFrameSession::start(',1)[1].split('HRESULT NgxFrameSession::frameDelta(',1)[0]
+        render=backend.split('Reply NgxFrameSession::render(',1)[1].split('HRESULT NgxFrameSession::stop(',1)[0]
+        stop=backend.split('HRESULT NgxFrameSession::stop(',1)[1]
+        for section,operation in ((start,'NVSDK_NGX_D3D11_Init_with_ProjectID'),(render,'h.native(h.user)'),(stop,'NVSDK_NGX_D3D11_ReleaseFeature')):
+            self.assertLess(section.index('NgxCallGate::Scope operation(p.call)'),section.index(operation))
+        self.assertLess(render.index('if(!operation)return failure("NGX reentrant evaluation")'),render.index('h.native(h.user)'))
+        self.assertLess(render.index('if(p.call.cancelled()){h.restore(h.user);'),render.index('NGX_D3D11_EVALUATE_DLSS_EXT'))
+        self.assertLess(render.index('const auto result=NGX_D3D11_EVALUATE_DLSS_EXT'),render.index('if(p.call.cancelled())return reject(failure("NGX cancelled after evaluation"))'))
+        self.assertLess(render.index('if(p.call.cancelled())return reject(failure("NGX cancelled after evaluation"))'),render.index('if(!h.publish(h.user))'))
+        self.assertIn('p.reset=p.call.cancelled();return {Outcome::rendered};',render)
+        self.assertIn('p.call.invalidate();p.reset=true;p.deltaReady=false;',backend)
+        self.assertIn('p.owns()&&!p.call.busy()&&p.prepared',backend)
+        host=(root/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
+        attach=host.split('HRESULT WINAPI FC4PrivateNgxAttach(',1)[1].split('HRESULT WINAPI FC4PrivateNgxDetach(',1)[0]
+        detach=host.split('HRESULT WINAPI FC4PrivateNgxDetach(',1)[1].split('bool FC4PrivateNgxHostRetained',1)[0]
+        self.assertLess(attach.index('Scope lifecycle(hostLifecycle)'),attach.index('host=next.release()'))
+        self.assertLess(detach.index('Scope lifecycle(hostLifecycle)'),detach.index('host->session.detach(true)'))
+        self.assertLess(detach.index('Scope lifecycle(hostLifecycle)'),detach.index('delete host'))
+        self.assertIn('thread_local fc4::NgxCallGate hostLifecycle;',host)
+
     def test_quality_prepare_only_boundary(self):
         root = Path(__file__).resolve().parents[1]
         source = (root/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
         backend = (root/'private-ngx/ngx_frame_session.cpp').read_text(encoding='utf-8')
-        branch = source.split('    if(quality){\n        // Prepare only.',1)[1].split('    fc4::PrivateNgxHostConfig cfg{};',1)[0]
+        branch = source.split('    if(quality){\n        fc4::NgxCallGate::Scope lifecycle(hostLifecycle);if(!lifecycle)return E_UNEXPECTED;\n        // Prepare only.',1)[1].split('    fc4::PrivateNgxHostConfig cfg{};',1)[0]
         self.assertIn('FC4ReadSelectedQualityGeometry(&observed)',branch)
         self.assertIn('opts.expectedRenderWidth=observed.renderWidth',branch)
         self.assertIn('opts.mode=QualityMode::quality',branch)
@@ -1230,7 +1439,7 @@ class PrivateTrialTest(unittest.TestCase):
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         session = (root/'src/native_dlaa_session.cpp').read_text(encoding='utf-8')
         self.assertIn('geometry->viewportTrial==TRUE||geometry->unjitteredEvaluationOnly==TRUE,', hooks)
-        self.assertIn('geometry->privateSrComposition==TRUE,geometry->unjitteredEvaluationOnly==TRUE);', hooks)
+        self.assertIn('geometry->privateSrComposition==TRUE,geometry->unjitteredEvaluationOnly==TRUE,diagnostic&&fc4native::privatePrototypeLiveBuilt());', hooks)
         self.assertIn('if(b->viewportTrial||b->unjitteredEvaluationOnly){', session)
         self.assertIn('nativeDlaaIsolatedResult(publicationReady,b->unjitteredEvaluationOnly)', session)
         self.assertIn('if(b->unjitteredEvaluationOnly&&!b->isolatedBudget.canCaptureIsolatedSr())return S_FALSE;', session)
@@ -1240,25 +1449,43 @@ class PrivateTrialTest(unittest.TestCase):
         warmup = (root/'native-runtime/native_geometry_warmup.hpp').read_text(encoding='utf-8')
         self.assertIn('if(viewport)presentViewport(covered,evaluated,composed);',warmup)
         self.assertIn('else present(covered,composed);',warmup)
-        self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness);', hooks)
-        self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());\n    const bool resizeWitnessBefore=captureThread()&&privateResizeWitness.armed();\n    fc4native::NativeTemporalCallWitness presentMutation;\n    const bool observedPrivateOwner=captureThread()&&nativeUploadEnabled&&publicationActivationSink&&liveDlaaActive.load();\n    if(observedPrivateOwner)presentMutationWitness=&presentMutation;\n    const auto hr=origPresent(chain,interval,flags);\n    presentMutationWitness=nullptr;\n    const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));',hooks)
+        self.assertIn('exactGeometryPublication=fc4native::nativeGeometryPublicationVerified(covered,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness)&&composedHistoryReady;', hooks)
+        self.assertIn('const auto queryBeginBeforePresent=captureThread()&&nativeUploadEnabled?nativeQueries.beginEpoch():0;\n    const bool queryClearBeforePresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());',hooks)
+        self.assertIn('presentTailWitness=nullptr;\n    presentMutationWitness=nullptr;',hooks)
+        post_present=hooks.split('const auto hr=origPresent(chain,interval,flags);',1)[1]
+        self.assertLess(post_present.index('presentMutationWitness=nullptr;'),post_present.index('if(privateTerminalBypass()){inside=false;return hr;}'))
+        self.assertLess(post_present.index('if(privateTerminalBypass()){inside=false;return hr;}'),post_present.index('const bool queryClearAfterPresent=captureThread()&&(!nativeUploadEnabled||nativeQueries.clearSince(queryBeginBeforePresent));'))
         self.assertIn('queryClearBeforePresent&&finalPresentWitness);',hooks)
         self.assertIn('nativeGeometryPublicationVerified(coveredBeforePresent,selectedDepthBeforePresent,rejectedBeforePresent,\n                queryClearBeforePresent,finalPresentWitness)',hooks)
         self.assertIn('const bool retainHistory=joined&&exactGeometryPublication;', hooks)
         self.assertIn('if(retainHistory){trialHit(TS::present_join);', hooks)
         self.assertNotIn('if(joined){trialHit(TS::present_join);', hooks)
 
+    def active_hook_body(self, body, native_call):
+        # The sticky terminal branch forwards and returns before any active
+        # observers. Check that exact early branch, then keep the existing
+        # active-path ordering and single-call assertions independently.
+        signature, separator, code = body.partition(") noexcept {\n")
+        self.assertTrue(separator)
+        expected = "    if(privateTerminalBypass())return " + native_call + ";\n"
+        self.assertTrue(code.startswith(expected))
+        return code[len(expected):]
+
     def test_observed_gpu_queries_block_private_extra_commands(self):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         begin = hooks.split('void STDMETHODCALLTYPE hookBegin(',1)[1].split('void STDMETHODCALLTYPE hookEnd(',1)[0]
         end = hooks.split('void STDMETHODCALLTYPE hookEnd(',1)[1].split('void STDMETHODCALLTYPE hookExecute(',1)[0]
-        self.assertLess(begin.index('nativeQueries.begin(a)'),begin.index('origBegin(c,a)'))
+        begin=self.active_hook_body(begin,"origBegin(c,a)")
+        end=self.active_hook_body(end,"origEnd(c,a)")
+        self.assertEqual(begin.count("origBegin(c,a)"),1)
+        self.assertEqual(end.count("origEnd(c,a)"),1)
+        self.assertLess(begin.index('nativeQueries.begin(a,captureThread()?commandOrdinal:0)'),begin.index('origBegin(c,a)'))
         self.assertLess(end.index('origEnd(c,a)'),end.index('nativeQueries.end(a)'))
         self.assertIn('c==context.Get()&&!overlayInternal',begin)
         self.assertIn('c==context.Get()&&!overlayInternal',end)
         self.assertIn('else if(!nativeUploadEnabled||nativeQueries.clear())',hooks)
-        self.assertIn('if(!querySafe)liveDlaaRoute.validatePendingGeometry(false);',hooks)
+        self.assertIn('if(!querySafe&&!queryWait){',hooks)
         self.assertIn('if(!querySafe||!liveDlaaRoute.wantsPixel())',hooks)
         self.assertIn('safeReplacement?privateSrPublisher.replace',hooks)
         self.assertEqual(hooks.count('nativeQueries.reset()'),1)
@@ -1297,12 +1524,80 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('geometryWarmup.presentExperimental(exactGeometryPublication,privateTrialEvaluated,',hooks)
         self.assertIn('!failed&&geometryWarmup.experimentalFailed()',hooks)
 
+    def test_prototype_scene_writer_requires_positive_structural_provenance(self):
+        root=Path(__file__).resolve().parents[1]
+        host=(root/'private-ngx/ngx_proxy_host.cpp').read_text(encoding='utf-8')
+        provide=host.split('static HRESULT WINAPI provide(',1)[1]
+        self.assertIn('fc4native::privatePrototypeLiveBuilt(),host.permissiveDiagnostic,host.admit!=nullptr,',provide)
+        self.assertIn('w.interval==interval&&((privateViewport||prototypeWriter)?fc4native::structuralSceneWriterCandidate(w):',provide)
+        self.assertIn('fc4native::archivedSceneWriterCandidate(w)',provide)
+        self.assertIn('writerRead==S_OK&&writerCandidate(writer)',provide)
+        self.assertIn('if(!nativeDlaaSceneWriterAllowed(isolated,acceptsArchivedNativeTrial(host.trialAssumptions),false))',provide)
+        self.assertIn('FC4ReadNativeSceneWriter(c,&after)!=S_OK||after.ordinal!=writer.ordinal',provide)
+        self.assertIn('!writerCandidate(after)||std::memcmp(after.pixelSha256,writer.pixelSha256,65)!=0',provide)
+        self.assertIn('e->privateSceneWriterUnverified=!writerReady;',provide)
+        self.assertIn('compose_scene_writer_unavailable',provide)
+        self.assertIn('compose_scene_writer_structural_rejected',provide)
+
+    def test_prototype_scene_writer_recording_matches_host_policy(self):
+        root=Path(__file__).resolve().parents[1]
+        hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        writer=hooks.split('void recordSceneDraw(',1)[1].split('void recordSceneCompute(',1)[0]
+        self.assertIn('const bool diagnostic=privatePermissiveDiagnostic&&publicationActivationSink;',writer)
+        self.assertIn('const bool prototypeWriter=diagnostic&&fc4native::privatePrototypeLiveBuilt();',writer)
+        self.assertIn('const bool structuralWriter=shared||prototypeWriter;',writer)
+        self.assertIn('if((structuralWriter&&sha[0]&&(count==3||count==4))',writer)
+        self.assertIn('||(structuralWriter&&writer.pixelSha256[0]&&(count==3||count==4))||',writer)
+        self.assertIn('structuralWriter?outputs.sceneSlotZeroCandidate(writers):',writer)
+        self.assertIn('diagnostic?outputs.singleSceneSlotZeroCandidate(writers):writers==1;',writer)
+        self.assertIn('relevant&&direct&&!depth&&!outputUav&&index==0&&slotZeroCandidate&&',writer)
+        self.assertIn('sceneWriterRasterState(c,geometryWidth,geometryHeight,count,start,viewportZeroVerified,\n                prototypeNativeColor,&writerRefusal)',writer)
+        self.assertIn('prototypeNativeColor=prototypeWriter&&vs&&',writer)
+        self.assertIn('std::string_view(sha.data(),64)==fc4native::archivedFp16Writer&&',writer)
+        self.assertIn('f70075b127d7976d4f79d18075f53c316064699e7fe072e9ce29aff8b04a0a69',writer)
+        self.assertIn('outputs.colorSlots!=fc4native::unknownPixelColorSlots&&outputs.writes(0,true)',writer)
+        self.assertIn('recordSceneResource(resource.Get(),direct?&writer:nullptr);',writer)
+
+    def test_prototype_route_diagnostics_collected(self):
+        for name in ('trial.ngx-route.log','trial.ngx-camera-selection.log'):
+            (self.payload/name).write_bytes(b'diagnostic_test pid=1 tid=2 value=0x8000ffff\n')
+        report=json.loads(collect_trial_report(self.payload,'a'*40,None,mode='permissive_diagnostic').read_text())
+        for name in ('trial.ngx-route.log','trial.ngx-camera-selection.log'):
+            self.assertEqual(report['logs'][name],['diagnostic_test pid=1 tid=2 value=0x8000ffff'])
+        self.assertFalse(report['game_verified'])
+        self.assertFalse(report['strict_qualification_allowed'])
+
+    def test_prototype_late_depth_requires_fresh_private_copy(self):
+        root=Path(__file__).resolve().parents[1]
+        hooks=(root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
+        probe=(root/'native-runtime/frame_surface_probe.cpp').read_text(encoding='utf-8')
+        session=(root/'src/native_dlaa_session.cpp').read_text(encoding='utf-8')
+        executor=(root/'src/d3d11_frame.cpp').read_text(encoding='utf-8')
+        draw=hooks.split('const bool composeAttempt=trialCompose&&priorStage==3;',1)[1].split('const bool submitted=liveDlaaRoute.liveDraw(',1)[0]
+        self.assertIn('temporal.valid()?liveDlaaRoute.refreshPrototypeLateDepth(c,commandOrdinal)',draw)
+        self.assertIn('if(refreshed!=S_OK||!temporal.valid())',draw)
+        self.assertIn('prototypeLateDepthDirty()||!unpredicated()',probe)
+        self.assertIn('live_.capture(live_.user,c,interval_,lateDepthUav_.Get(),nullptr)',probe)
+        self.assertIn('!motion&&b->permissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()',session)
+        self.assertIn('p.depthRefreshed&&!(incoming&&incoming->cameraOnly)',executor)
+
     def test_pending_geometry_refusal_precedes_temporal_work(self):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         draw = hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
         self.assertIn('const bool valid=geometryReady&&!geometryFault&&!geometryWarmup.experimentalFailed()&&geometryFrame.ready()&&', draw)
         self.assertLess(draw.index('liveDlaaRoute.validatePendingGeometry(valid);'), draw.index('if(n!=4||start)'))
+        self.assertLess(draw.index('if(!querySafe&&!queryWait){'),draw.index('pendingRefusal(queryRoutePass?"query_route_pass":"query")'))
+        self.assertLess(draw.index('pendingRefusal(queryRoutePass?"query_route_pass":"query")'),draw.index('liveDlaaRoute.validatePendingGeometry(false);'))
+        wait=draw.split('const bool queryWaitCandidate=',1)[1].split('if(!querySafe&&!queryWait){',1)[0]
+        for required in ('privatePrototypeLiveBuilt()', 'geometryFrame.diagnosticReady()', 'nativeQueries.knownActive()', 'liveDlaaRoute.canAwaitLiveCompose(commandOrdinal)', 'liveDlaaRoute.liveInterval()==geometryInterval', 'FrameSurfaceProbe::composeShader', 'PassTrace::singleSampleBlit', 'FrameSurfaceProbe::motionShader', 'FrameSurfaceProbe::copyShader'):
+            self.assertIn(required,wait)
+        self.assertLess(draw.index('if(!querySafe||!liveDlaaRoute.wantsPixel())'),draw.index('const bool submitted=liveDlaaRoute.liveDraw('))
+        self.assertIn('if(querySafe&&!privateNoEvaluation()&&livePublication.ready()&&liveDlaaRoute.wantsPixel())',draw)
+        self.assertLess(draw.index('pendingRefusal("geometry")'),draw.index('liveDlaaRoute.validatePendingGeometry(valid);'))
+        self.assertIn('diagnostic_pending_lost_%s',draw)
+        self.assertIn('rejected=%u first=%u',draw)
+        self.assertIn('unsigned(geometryFrame.firstRefusal())',draw)
         self.assertIn('geometryFrame.reject();\n        liveDlaaRoute.validatePendingGeometry(false);', draw)
         self.assertLess(draw.index('liveDlaaRoute.validatePendingGeometry(false);'), draw.index('const auto priorStage='))
 
@@ -1314,6 +1609,11 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('const bool alternate=captureThread()&&!independent&&combinedGeometry&&publicationActivationSink&&', present)
         self.assertIn('if(captureThread()&&publicationActivationSink&&liveDlaaActive.load())', present)
         self.assertIn('if(captureThread()&&combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&chain==captureChain()&&ordinary)', present)
+        # A foreign Present can overlap combined-route attachment. The
+        # post-call mirror refresh must test ownership before mode state.
+        refresh=present.split('// A native-only prototype boundary',1)[1].split('expireUploads(); // refresh mirrors only',1)[0]
+        self.assertIn('if(!ignoreBoundary&&captureThread()&&eligible&&privatePermissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()&&',refresh)
+        self.assertIn('hr==S_OK&&stableSelected&&queryClearBeforePresent&&queryClearAtReturn&&',refresh)
         self.assertNotIn('const bool alternate=!independent&&combinedGeometry', present)
         self.assertNotIn('if(combinedGeometry&&publicationActivationSink&&liveDlaaActive.load()&&captureThread()', present)
 
@@ -1321,6 +1621,8 @@ class PrivateTrialTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         hooks = (root/'native-runtime/native_hooks.cpp').read_text(encoding='utf-8')
         execute = hooks.split('void STDMETHODCALLTYPE hookExecute(', 1)[1].split('void opaqueViewWrite(', 1)[0]
+        execute=self.active_hook_body(execute,"origExecute(c,list,restore)")
+        self.assertEqual(execute.count("origExecute(c,list,restore)"),1)
         self.assertIn('if(active.load()&&nativeUploadEnabled&&c==context.Get()&&!overlayInternal){\n        nativeQueries.opaqueExecution();\n        noteObservedQueryLoss();\n    }',execute)
         for marker in ('nativeQueries.opaqueExecution()', 'noteObservedQueryLoss()', 'geometryFrame.reject()', 'liveDlaaRoute.invalidateLiveInterval()', 'livePublication.invalidateInterval()', 'privateSrPublisher.boundary()'):
             self.assertLess(execute.index(marker), execute.index('origExecute(c,list,restore)'))
@@ -1391,6 +1693,20 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('privateResizeGuard.suspend(chain)', resize)
         self.assertIn('liveDlaaRoute.invalidateLiveInterval()', resize)
         self.assertNotIn('liveDlaaRoute.boundary()', resize)
+        # Sticky device/resize state remains active; terminal mode never
+        # reenters optional host cancellation, warmup reset or recovery witness.
+        self.assertLess(lost.index('privateResizeGuard.suspend(selected)'),lost.index('if(!privateTerminalBypass()&&captureThread()'))
+        self.assertLess(lost.index('if(!privateTerminalBypass()&&captureThread()'),lost.index('liveDlaaRoute.invalidateLiveInterval()'))
+        self.assertLess(resize.index('privateResizeGuard.suspend(chain)'),resize.index('if(!privateTerminalBypass()&&captureThread()'))
+        self.assertLess(resize.index('if(!privateTerminalBypass()&&captureThread()'),resize.index('liveDlaaRoute.invalidateLiveInterval()'))
+        self.assertIn('if(!privateTerminalBypass()&&ownerBefore&&captureThread()',resize)
+        reentrant=resize.split('privatePermissiveDiagnostic&&presentMutationWitness){',1)[1].split('}else if',1)[0]
+        self.assertIn('presentMutationWitness->observe(false)',reentrant)
+        self.assertIn('presentTailWitness->observe(PresentTail::other)',reentrant)
+        self.assertIn('presentComposedHold->retireForResize(insideDraw,overlayInternal)',reentrant)
+        self.assertNotIn('geometryWarmup.reset()',reentrant)
+        self.assertNotIn('invalidateLiveInterval()',reentrant)
+        self.assertIn('!(fc4native::privatePrototypeLiveBuilt()&&privatePermissiveDiagnostic&&presentMutationWitness)',lost)
         for name in ('ResizeBuffers','ResizeBuffers1'):
             body=hooks.split('HRESULT STDMETHODCALLTYPE hookPrivate'+name+'(',1)[1].split('return hr;',1)[0]
             self.assertLess(body.index('suspendPrivateResize(chain)'),body.index('orig'+name+'('))
@@ -1425,7 +1741,8 @@ class PrivateTrialTest(unittest.TestCase):
         draw=hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
         self.assertIn('const bool safeReplacement=querySafe&&joined&&covered&&temporal.valid();',draw)
         self.assertIn('return hr==S_OK; // an issued replacement is not repeated',draw)
-        self.assertLess(draw.index('if(!temporal.valid()){temporal.reject();return false;}'),draw.index('const bool submitted=liveDlaaRoute.liveDraw('))
+        guard='if(!temporal.valid()){pendingRefusal("temporal");temporal.reject();return false;}'
+        self.assertLess(draw.index(guard),draw.index('const bool submitted=liveDlaaRoute.liveDraw('))
         after=draw.split('const bool submitted=liveDlaaRoute.liveDraw(',1)[1]
         self.assertLess(after.index('if(!temporal.valid())'),after.index('if(privateSr'))
         self.assertIn('if(submitted&&publicationActivationSink)privateTrialComposed=true;',after)
@@ -1464,6 +1781,29 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('geometryReady&&!geometryFault&&livePublication.ready()',test)
         self.assertIn('!contextConflict.load()&&!privateResizeGuard.suspended()',test)
         self.assertIn('exactDiagnosticPublication=mask==0;',present)
+        self.assertIn('prototypeNativeRouteReady=fc4native::prototypeNativeArmReady(mask,queryClearAtReturn,stableSelected);',present)
+        self.assertIn('const bool queryClearAtReturn=captureThread()&&(!nativeUploadEnabled||nativeQueries.clear());',present)
+        self.assertIn('const bool presentMutationObserved=!presentMutation.valid();',present)
+        self.assertIn('!finalPresentWitness&&!geometryWarmup.armed()&&!privateTrialComposed)\n        expireUploads();',present)
+        uploads=present.split('auto expireUploads=',1)[1].split('auto expireInputs=',1)[0]
+        self.assertIn('nativeUploadMirror.boundary();motionUpload112.boundary();motionUpload128.boundary();',uploads)
+        self.assertNotIn('liveDlaaRoute.boundary()',uploads)
+        self.assertEqual(present.count('liveDlaaRoute.boundary()'),1)
+        self.assertEqual(present.count('expireInputs();'),2)
+        self.assertLess(present.index('expireUploads(); // refresh mirrors only'),present.index('++geometryInterval;'))
+        dispatch=hooks.split('void STDMETHODCALLTYPE hookDispatch(',1)[1].split('void STDMETHODCALLTYPE hookDispatchIndirect(',1)[0]
+        self.assertIn('liveDlaaRoute.liveInterval()!=geometryInterval',dispatch)
+        self.assertLess(dispatch.index('diagnostic_live_interval_mismatch'),dispatch.index('liveDlaaRoute.depth(c,key,commandOrdinal,x,y,z)'))
+        self.assertIn('diagnostic_prototype_endpoint_arm mask=%u mutation=%u query_epoch=%u',present)
+        self.assertIn('const bool retainDiagnosticHistory=joined&&exactDiagnosticPublication;',present)
+        self.assertIn('if(fc4native::privatePrototypeLiveBuilt())',present)
+        self.assertIn('geometryWarmup.presentPrototype(prototypeNativeRouteReady,exactDiagnosticPublication,privateTrialComposed,recoverable,recoverablePostCompose);',present)
+        self.assertIn('!nativeQueries.lossMask()&&prototypeNativeRouteReady&&',present)
+        self.assertIn('firstRefusalBeforePresent==First::sealedDepthWrite',present)
+        self.assertLess(present.index('const auto firstRefusalBeforePresent='),present.index('geometryFrame.reset(privateCoverageOnly,privatePermissiveDiagnostic)'))
+        self.assertIn('geometryWarmup.prototypeAborts())?1:0',present)
+        self.assertIn('TS::prototype_retry,geometryWarmup.prototypeRetries()',present)
+        self.assertIn('const bool retainDiagnosticHistory=joined&&exactDiagnosticPublication;',present)
         self.assertIn('diagnosticSealBeforePresent&&mask',present)
         self.assertIn('if((independent&&!preserveIndependent)||(alternate&&!preserveAlternate)||(selectedTest&&!preserveTest))expireInputs();',present)
         independent=present.split('const bool preserveIndependent=fc4native::nativeIndependentPresentPreserves(',1)[1].split(';',1)[0]
@@ -1480,7 +1820,7 @@ class PrivateTrialTest(unittest.TestCase):
         dispatch=hooks.split('void STDMETHODCALLTYPE hookDispatch(',1)[1].split('void ',1)[0]
         self.assertIn('const bool wantsDepth=!presentMutationWitness&&selected&&',dispatch)
         self.assertIn('const bool learnDepth=!presentMutationWitness&&selected&&',dispatch)
-        self.assertLess(dispatch.index('notePresentMutation(c);'),dispatch.index('const bool wantsDepth='))
+        self.assertLess(dispatch.index('notePresentMutation(c,PresentTail::other,PresentTail::opDispatch);'),dispatch.index('const bool wantsDepth='))
         draw=hooks.split('bool nativeDlaaDraw(',1)[1].split('bool sceneGeometryDepthExtent(',1)[0]
         self.assertLess(draw.index('if(presentMutationWitness||'),draw.index('PrivateTemporalCall temporal('))
         geometry=hooks.split('bool nativeGeometryDraw(',1)[1].split('void STDMETHODCALLTYPE hookDraw(',1)[0]
@@ -1509,17 +1849,91 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(presentMutationWitness&&!overlayInternal&&c==context.Get())',hooks)
         self.assertIn('presentMutationWitness->observe(false);',hooks)
         bind=hooks.split('void STDMETHODCALLTYPE hookPSSetShader(',1)[1].split('template<class View>',1)[0]
-        self.assertLess(bind.index('notePresentMutation(c);'),bind.index('origBind('))
+        bind=self.active_hook_body(bind,"origBind(c,s,instances,count)")
+        self.assertLess(bind.index('notePresentMutation(c,PresentTail::shaderBinding,PresentTail::opShader);'),bind.index('origBind('))
         self.assertEqual(bind.count('origBind('),1)
-        for signature in ('void STDMETHODCALLTYPE hookDispatch(', 'void observe(', 'void STDMETHODCALLTYPE hookDispatchIndirect(', 'template<class Draw> bool opaqueGeometryDraw('):
-            self.assertIn('notePresentMutation(c);',hooks.split(signature,1)[1].split('}',1)[0])
-        self.assertIn('if(mutation)notePresentMutation(c);',hooks)
+        for signature,operation in (('void STDMETHODCALLTYPE hookDispatch(', 'opDispatch'), ('void STDMETHODCALLTYPE hookDispatchIndirect(', 'opIndirect'), ('template<class Draw> bool opaqueGeometryDraw(', 'opIndirect')):
+            self.assertIn('notePresentMutation(c,PresentTail::other,PresentTail::'+operation+');',hooks.split(signature,1)[1].split('}',1)[0])
+        observed=hooks.split('void observe(',1)[1].split('incrementCounter(drawsSelected)',1)[0]
+        self.assertIn('fc4native::prototypePresentDrawRefusals(c)',observed)
+        self.assertIn('if(!refused)tailKind=PresentTail::nonImage;',observed)
+        self.assertIn('fc4native::prototypePresentDxgiTail(c,presentComposedSource,refused,geometryOutputWidth,geometryOutputHeight,count,start,',observed)
+        self.assertIn('tailKind=PresentTail::nativeDxgi;',observed)
+        self.assertIn('tailKind=PresentTail::nativeDxgiUnjoined;',observed)
+        self.assertNotIn('tailKind=PresentTail::nativeOffscreen;',observed)
+        self.assertIn('prototypeDxgiDrawShape(kind,count,start,instances,firstInstance)',observed)
+        self.assertIn('const auto bridge=callerMask==0?',observed)
+        for guard in ('!nativeQueries.clear()?8u:0u','nativeQueries.lossMask()?16u:0u','contextConflict.load()?32u:0u','privateResizeGuard.suspended()?64u:0u','instances=%u first_instance=%u caller_mask=%u'):
+            self.assertIn(guard,observed)
+        frame=(Path(__file__).resolve().parents[1]/'native-runtime/native_geometry_frame.hpp').read_text(encoding='utf-8')
+        offscreen=frame.split('inline bool prototypePresentOffscreenTail(',1)[1].split('inline bool nonCameraColorPass(',1)[0]
+        for required in ('refusals!=1u','9b308968c6040bf3','11fbd79683230e08','if(depth||!targets[0])','if(targets[i])return fail(3)','DXGI_FORMAT_R16G16B16A16_FLOAT','DXGI_USAGE_BACK_BUFFER','vd.Texture2D.MipSlice','prototypePresentOffscreenAllocation(d,width,height)'):
+            self.assertIn(required,offscreen)
+        allocation=frame.split('inline bool prototypePresentOffscreenAllocation(',1)[1].split('struct PrototypePresentOffscreenDetails',1)[0]
+        for required in ('d.Width==width&&d.Height==height','d.MipLevels>=1','d.ArraySize==1','!d.CPUAccessFlags','!(d.MiscFlags&~UINT(D3D11_RESOURCE_MISC_GENERATE_MIPS))','D3D11_BIND_SHADER_RESOURCE'):
+            self.assertIn(required,allocation)
+        self.assertIn('diagnostic_present_offscreen_refused reason=',observed)
+        self.assertIn('tailDetails.usageResult',observed)
+        self.assertIn('diagnostic_present_dxgi_refused reason=',observed)
+        for marker in ('diagnostic_dxgi_viewports','diagnostic_dxgi_state','diagnostic_dxgi_inputs'):
+            self.assertIn(marker,observed)
+        self.assertIn('prototypeDxgiViewport(views[0],n,width,height)',frame)
+        vp=frame.split('inline bool prototypeDxgiViewport(',1)[1].split('inline PrototypeDxgiTail prototypePresentDxgiBindings(',1)[0]
+        for guard in ('!n||n>capacity','std::isfinite(v)','vp.MinDepth>vp.MaxDepth','x+w>=width&&y+h>=height','std::floor(x)==x'):
+            self.assertIn(guard,vp)
+        shape=frame.split('inline constexpr bool prototypeDxgiDrawShape(',1)[1].split('inline constexpr bool prototypeDxgiDestinationUsage(',1)[0]
+        for guard in ('kind==FC4DrawDirect||kind==FC4DrawInstanced','count==4','start==0','instances==1','firstInstance==0'):
+            self.assertIn(guard,shape)
+        bridge=frame.split('inline PrototypeDxgiTail prototypePresentDxgiBindings(',1)[1].split('inline bool nonCameraColorPass(',1)[0]
+        for required in ('prototypeDxgiDestinationUsage(usage)','prototypePresentDrawRefusals(c)!=1u','targetId.Get()!=dstId.Get()','composedId.Get()==dstId.Get()','D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP','D3D11_SRV_DIMENSION_TEXTURE3D','prototypePresentBridgeBinding(c,composed,destination,0,width,height)','actualId.Get()==composedId.Get()','dxgi->GetUsage(&usage)!=S_OK'):
+            self.assertIn(required,bridge)
+        self.assertIn('ScopedPresentBackbuffer composedSource(completedPrototypeTail?chain:nullptr)',present)
+        self.assertLess(present.index('presentComposedHold=&composedSource'),present.index('const auto hr=origPresent('))
+        self.assertGreater(present.index('presentComposedHold=nullptr;composedSource.reset();'),present.index('const auto hr=origPresent('))
+        self.assertIn('presentComposedHold?presentComposedHold->get():nullptr',observed)
+        gate=(Path(__file__).resolve().parents[1]/'native-runtime/native_publication_gate.hpp').read_text(encoding='utf-8')
+        hold=gate.split('class ScopedPresentBackbuffer {',1)[1].split('// Selected render-owner only.',1)[0]
+        self.assertIn('chain->GetBuffer(0,IID_PPV_ARGS(source_.GetAddressOf()))!=S_OK',hold)
+        self.assertIn('GetCurrentThreadId()!=owner_||insideDraw||internal||!source_',hold)
+        self.assertIn('ScopedPresentBackbuffer(const ScopedPresentBackbuffer&)=delete',hold)
+        endpoint=present.split('const bool safeUnjoinedPrototypeTail=',1)[1].split(';',1)[0]
+        for required in ('completedPrototypeTail','tailMutation.recoverableUnjoined()','geometryFrame.diagnosticReady()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()'):
+            self.assertIn(required,endpoint)
+        recovery=present.split('const bool recoverablePostCompose=',1)[1].split(';',1)[0]
+        for required in ('firstRefusalBeforePresent==First::none','diagnosticMask==64u','safeUnjoinedPrototypeTail','queryClearAfterPresent','!nativeQueries.lossMask()','prototypeNativeRouteReady'):
+            self.assertIn(required,recovery)
+        self.assertIn('notePresentMutation(c,tailKind,PresentTail::opDraw);',observed)
+        self.assertIn('if(mutation){',hooks)
+        self.assertIn('if(presentTailWitness&&upload&&!overlayInternal&&c==context.Get()){',hooks)
+        self.assertIn('fc4native::prototypePresentReadback(upload)',hooks)
+        self.assertIn('checkNativeWriteOwner(c,true,r,PresentTail::opMap,type==D3D11_MAP_READ);',hooks)
+        self.assertIn('checkNativeWriteOwner(c,true,dst,PresentTail::opCopyResource,true);',hooks)
+        self.assertIn('checkNativeWriteOwner(c,true,nullptr,PresentTail::opExecute);',hooks)
+        self.assertIn('tailMutation.unsafeOperations()',present)
         for name in ('Begin','End'):
             self.assertIn('checkNativeWriteOwner(c,false);',hooks.split('void STDMETHODCALLTYPE hook'+name+'(',1)[1].split('}',1)[0])
-        # Five pre-existing consumers plus the exact diagnostic mask.
-        self.assertEqual(present.count('queryClearBeforePresent,finalPresentWitness'),6)
+        # The five strict/other consumers retain the original witness.
+        self.assertEqual(present.count('queryClearBeforePresent,finalPresentWitness'),5)
         diagnostic=present.split('const auto mask=fc4native::diagnosticPublicationRefusals(',1)[1].split(';',1)[0]
-        self.assertIn('selectedDepthBeforePresent,queryClearBeforePresent,finalPresentWitness',diagnostic)
+        self.assertIn('selectedDepthBeforePresent,queryClearBeforePresent,finalDiagnosticPresentWitness',diagnostic)
+        tail=present.split('const bool completedPrototypeTail=',1)[1].split(';',1)[0]
+        for required in ('eligible','ordinary','privatePermissiveDiagnostic','privatePrototypeLiveBuilt()','privateTrialComposed','diagnosticBeforePresent','selectedDepthBeforePresent','queryClearBeforePresent','!nativeQueries.lossMask()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()'):
+            self.assertIn(required,tail)
+        safe=present.split('const bool safePrototypeTail=',1)[1].split(';',1)[0]
+        for required in ('completedPrototypeTail','stableSelected','hr==S_OK','queryClearAfterPresent','queryClearAtReturn','!nativeQueries.lossMask()','tailMutation.safe()','geometryFrame.diagnosticReady()','mainDepthSelection.currentMatchesSelection()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()'):
+            self.assertIn(required,safe)
+        self.assertIn('if(safePrototypeTail)expireUploads();',present)
+        clear=hooks.split('void STDMETHODCALLTYPE hookClearDsv(',1)[1].split('void STDMETHODCALLTYPE hookClearUavUint(',1)[0]
+        for required in ('privatePermissiveDiagnostic','privatePrototypeLiveBuilt()','privateTrialComposed','!insideDraw','!presentMutationWitness','nativeQueries.clear()','!nativeQueries.lossMask()','mainDepthSelection.currentMatchesSelection()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()','geometryFrame.notePrototypeRetiredDepth(v,flags,completedBlit)','geometryFrame.opaqueDepthWrite(r.Get());'):
+            self.assertIn(required,clear)
+        clear=self.active_hook_body(clear,"origClearDsv(c,v,flags,depth,stencil)")
+        self.assertEqual(clear.count('origClearDsv(c,v,flags,depth,stencil);'),1)
+        projection=hooks.split('bool nativeGeometryDraw(',1)[1].split('void STDMETHODCALLTYPE hookDraw(',1)[0]
+        retired=projection.split('// Owner Pass114:',1)[1].split('// Native writer already classified',1)[0]
+        for required in ('privatePermissiveDiagnostic','privatePrototypeLiveBuilt()','privateTrialComposed','nativeQueries.clear()','!nativeQueries.lossMask()','mainDepthSelection.currentMatchesSelection()','liveDlaaRoute.completedNativePublication()','livePublication.matchedCurrent()','geometryFrame.prototypeRetiredStencilPass','7b308974ced279d56','5983c82ad630d1de','return false;'):
+            self.assertIn(required,retired)
+        self.assertNotIn('submit.apply',retired)
+        self.assertNotIn('geometryFrame.uncovered',retired)
         self.assertIn('queryClearBeforePresent&&finalPresentWitness);',present)
 
     def test_projection_material_reflection_metadata_single_lookup(self):
@@ -1583,6 +1997,33 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertLess(build.index('function Invoke-Checked'),build.index('Invoke-Checked $cmakeExe @(\'--version\')'))
         self.assertIn('Invoke-Checked $cmakeExe @(\'--version\')',build)
         self.assertLess(build.index("'test_private_ngx_trial.py'"),build.index('$receipt = [ordered]'))
+        fixture=build.split("if ($EnablePermissiveDiagnostic) {",2)[-1]
+        self.assertIn("'--target','FC4PrivatePrototypeChecks'",fixture)
+        self.assertLess(build.index("'--target','FC4PrivatePrototypeChecks'"),build.index("$receipt = [ordered]"))
+        checks=(root/'private-ngx/prototype_checks.cmake').read_text(encoding='utf-8')
+        self.assertIn('include("${CMAKE_CURRENT_SOURCE_DIR}/prototype_checks.cmake")',private)
+        self.assertIn("add_custom_target(FC4PrivatePrototypeChecks",checks)
+        self.assertIn("DEPENDS",checks)
+        for target in ("native_geometry_warmup_test","warp_hooks_test","warp_frame_surface_probe_test","dunia_constants_test","d3d11_motion_decode_test","warp_constant_capture_test","d3d11_frame_test","d3d11_snapshot_test"):
+            self.assertIn('COMMAND "$<TARGET_FILE:'+target+'>"',checks)
+            self.assertIn(target,checks.split("DEPENDS",1)[1])
+            self.assertNotIn("'--target','"+target+"'",fixture)
+        self.assertEqual(checks.count('COMMAND "$<TARGET_FILE:'),9)
+        self.assertIn('COMMAND "$<TARGET_FILE:warp_hooks_test>" dxgi-pixels',checks)
+        self.assertIn("eight targeted native/temporal/WARP fixtures passed (nine executions)",fixture)
+        import re
+        commands = re.findall(r'COMMAND "\$<TARGET_FILE:([^>]+)>"(?: (dxgi-pixels))?',checks)
+        self.assertEqual([target+(" "+arg if arg else "") for target,arg in commands],PROTOTYPE_CHECKS)
+        declared=fixture.split('$prototypeChecks = @(',1)[1].split(')',1)[0]
+        self.assertEqual(re.findall(r"'([^']+)'",declared),PROTOTYPE_CHECKS)
+        self.assertLess(fixture.index("'--target','FC4PrivatePrototypeChecks'"),fixture.index('$prototypeChecks = @('))
+        self.assertIn('prototype_checks=$prototypeChecks',build)
+        child=(root/'audit/prototype-build-graph/child/CMakeLists.txt').read_text(encoding='utf-8')
+        self.assertIn('target_compile_definitions(d3d11_snapshot_test PRIVATE FC4_FAIL_FIXTURE)',child)
+        workflow=(root/'.github/workflows/native.yml').read_text(encoding='utf-8')
+        self.assertIn("branches: [main, prototype-live, 'claude/**']",workflow)
+        self.assertIn("cancel-in-progress: true",workflow)
+        self.assertIn("Parse private prototype build script",workflow)
 
     def test_unique_game_guard_cmake_registration(self):
         # Check the specific duplicate introduced by CI412 even on the

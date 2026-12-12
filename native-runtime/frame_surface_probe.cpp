@@ -1,10 +1,12 @@
 #include "frame_surface_probe.hpp"
+#include "checked_read_map.hpp"
 #include "native_geometry_frame.hpp"
 #include "scoped_viewport_jitter.hpp"
 #include "constant_layout_policy.hpp"
 #include "fc4_camera_fields.hpp"
 #include "../src/render_geometry.hpp"
 #include <d3d11_1.h>
+#include <d3dcompiler.h>
 #include <cstring>
 #include <cmath>
 using Microsoft::WRL::ComPtr;
@@ -68,7 +70,7 @@ HRESULT FrameSurfaceProbe::arm(ID3D11DeviceContext* c,UINT w,UINT h,bool dense,b
     }
     state_=1;return S_OK;
 }
-HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead,bool temporalCameraSelection,UINT ow,UINT oh,bool privateComposition,bool privateInputOnly) noexcept {
+HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC4NativeDlaaCallbacks& cb,FC4NativeDlaaMatrixSink matrix,FC4NativeDlaaCameraSink camera,bool incomingMotion,LiveUploadRead uploadRead,LiveUploadRead motionRead,bool temporalCameraSelection,UINT ow,UINT oh,bool privateComposition,bool privateInputOnly,bool prototypeLateDepth) noexcept {
     if(!ow&&!oh){ow=w;oh=h;}
     if((privateInputOnly&&cb.privateColor)||
        (privateComposition&&((!privateInputOnly&&!cb.privateColor)||!fc4::compatibleRenderGeometry(w,h,ow,oh))))return E_INVALIDARG;
@@ -79,6 +81,10 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
     if(temporalCameraSelection&&(!uploadRead||!motionRead||!incomingMotion||!camera||!matrix))return E_INVALIDARG;
     liveTemporalCameraSelection_=temporalCameraSelection;livePrivateComposition_=privateComposition;
     livePrivateInputOnly_=privateInputOnly;
+    if(prototypeLateDepth){
+        if(privateComposition||privateInputOnly||w!=ow||h!=oh)return E_INVALIDARG;
+        const auto hr=prepareLateDepthCopy(c,w,h);if(hr!=S_OK)return hr;
+    }
     if(matrix&&!motionRead){
         ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
         if(!d)return E_INVALIDARG;
@@ -92,6 +98,67 @@ HRESULT FrameSurfaceProbe::armLive(ID3D11DeviceContext* c,UINT w,UINT h,const FC
     }
     context_=c;width_=w;height_=h;outputWidth_=ow;outputHeight_=oh;owner_=GetCurrentThreadId();live_=cb;liveMatrix_=matrix;liveCamera_=camera;liveIncoming_=incomingMotion;liveUploadRead_=uploadRead;liveMotionRead_=motionRead;state_=1;
     return S_OK;
+}
+// Original audited CS 9de8d342 stores the raw t0 projective d unchanged
+// to u0; its separate reciprocal u1 is NOT the NGX input. Reimplement only
+// that scalar copy on private storage, with bounds for arbitrary extent.
+HRESULT FrameSurfaceProbe::prepareLateDepthCopy(ID3D11DeviceContext* c,UINT w,UINT h) noexcept {
+    ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
+    ComPtr<ID3D11Device1> d1;ComPtr<ID3D11DeviceContext1> c1;
+    if(!d||FAILED(d.As(&d1))||FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf()))))return E_NOINTERFACE;
+    auto level=d->GetFeatureLevel();if(level<D3D_FEATURE_LEVEL_11_0)return E_NOTIMPL;
+    ComPtr<ID3DDeviceContextState> state;
+    auto hr=d1->CreateDeviceContextState(0,&level,1,D3D11_SDK_VERSION,__uuidof(ID3D11Device),nullptr,state.GetAddressOf());
+    if(FAILED(hr))return hr;
+    constexpr char code[]="Texture2D<float> Src:register(t0);RWTexture2D<float> Dst:register(u0);"
+        "[numthreads(16,16,1)] void main(uint3 p:SV_DispatchThreadID){uint w,h;Dst.GetDimensions(w,h);"
+        "if(p.x<w&&p.y<h)Dst[p.xy]=Src.Load(int3(p.xy,0));}";
+    ComPtr<ID3DBlob> blob;ComPtr<ID3D11ComputeShader> shader;
+    hr=D3DCompile(code,sizeof(code)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,blob.GetAddressOf(),nullptr);
+    if(FAILED(hr))return hr;
+    hr=d->CreateComputeShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,shader.GetAddressOf());if(FAILED(hr))return hr;
+    D3D11_TEXTURE2D_DESC td{};td.Width=w;td.Height=h;td.ArraySize=td.MipLevels=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R32_FLOAT;td.BindFlags=D3D11_BIND_UNORDERED_ACCESS|D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> tex;ComPtr<ID3D11UnorderedAccessView> uav;
+    hr=d->CreateTexture2D(&td,nullptr,tex.GetAddressOf());if(FAILED(hr))return hr;
+    hr=d->CreateUnorderedAccessView(tex.Get(),nullptr,uav.GetAddressOf());if(FAILED(hr))return hr;
+    lateDepthState_=std::move(state);lateDepthShader_=std::move(shader);lateDepthUav_=std::move(uav);return S_OK;
+}
+bool FrameSurfaceProbe::notePrototypeLateDepth(ID3D11DeviceContext* c,ID3D11DepthStencilView* view,UINT64 ordinal) noexcept {
+    if(!lateDepthUav_||!liveRawDepthView_||!view||c!=context_.Get()||GetCurrentThreadId()!=owner_||
+       !canAwaitLiveCompose(ordinal)||lateDepthRefreshed_||(lateDepthOrdinal_&&ordinal<=lateDepthOrdinal_))return false;
+    D3D11_DEPTH_STENCIL_VIEW_DESC desc{};view->GetDesc(&desc);
+    if(desc.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||desc.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||
+       desc.Texture2D.MipSlice)return false;
+    auto src=resource(view,DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
+    if(!src.identity||src.identity.Get()!=depthIn_.identity.Get())return false;
+    lateDepthOrdinal_=ordinal;return true;
+}
+HRESULT FrameSurfaceProbe::refreshPrototypeLateDepth(ID3D11DeviceContext* c,UINT64 ordinal) noexcept {
+    if(!prototypeLateDepthDirty()||!lateDepthUav_||!lateDepthShader_||!lateDepthState_||!liveRawDepthView_||
+       c!=context_.Get()||GetCurrentThreadId()!=owner_||!canAwaitLiveCompose(ordinal)||
+       ordinal<=lateDepthOrdinal_||!unpredicated())return E_INVALIDARG;
+    // The hook must provide a fresh pre/post NativeTemporalCall query and
+    // ownership witness. Only the private scratch state is used for dispatch.
+    ComPtr<ID3D11DeviceContext1> c1;ComPtr<ID3D11Device> d;c->GetDevice(d.GetAddressOf());
+    if(!d||FAILED(c->QueryInterface(IID_PPV_ARGS(c1.GetAddressOf()))))return E_NOINTERFACE;
+    auto hr=d->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    const auto source=resource(liveRawDepthView_.Get(),DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS);
+    if(!source.identity||source.identity.Get()!=depthIn_.identity.Get())return E_INVALIDARG;
+    ComPtr<ID3DDeviceContextState> previous;
+    c1->SwapDeviceContextState(lateDepthState_.Get(),previous.GetAddressOf());
+    c1->ClearState();
+    auto* src=liveRawDepthView_.Get();auto* dst=lateDepthUav_.Get();
+    c1->CSSetShader(lateDepthShader_.Get(),nullptr,0);
+    c1->CSSetShaderResources(0,1,&src);c1->CSSetUnorderedAccessViews(0,1,&dst,nullptr);
+    c1->Dispatch((width_+15)/16,(height_+15)/16,1);
+    c1->ClearState();c1->SwapDeviceContextState(previous.Get(),nullptr);
+    hr=d->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    // Existing ABI: a null motion is reserved for a private prototype
+    // same-interval depth-only refresh. Strict callbacks never receive it.
+    hr=live_.capture(live_.user,c,interval_,lateDepthUav_.Get(),nullptr);
+    if(hr==S_OK)lateDepthRefreshed_=true;
+    return hr;
 }
 void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShader,UINT64 ordinal,bool viewportZeroVerified,ID3D11GeometryShader* expectedGeometry,bool compare,
     ID3D11DomainShader* expectedDomain,ID3D11HullShader* expectedHull,D3D11_PRIMITIVE_TOPOLOGY expectedTopology) noexcept {
@@ -237,81 +304,165 @@ void FrameSurfaceProbe::observeLiveCamera(ID3D11DeviceContext* c,bool exactShade
     c->CopyResource(liveCameraStaging_.Get(),cb.Get());
     liveCameraDepth_=source.identity;liveCameraFirst_=first;liveCameraOrdinal_=ordinal;
 }
-bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT vertices,UINT start,HRESULT* composeStatus) noexcept {
+bool FrameSurfaceProbe::liveDraw(ID3D11DeviceContext* c,std::string_view sha,UINT64 ordinal,UINT vertices,UINT start,HRESULT* composeStatus,LiveComposeDetails* details) noexcept {
+    using Reason=LiveComposeRefusal;
     if(composeStatus)*composeStatus=E_UNEXPECTED;
-    if(!liveEnabled()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!wantsPixel())return false;
+    if(details)*details={};
+    const auto fail=[&](Reason reason,unsigned mask=0u) noexcept {
+        if(details){details->reason=reason;details->guardMask=mask;}
+        reject();return false;
+    };
+    if(!liveEnabled()||GetCurrentThreadId()!=owner_||c!=context_.Get()||!wantsPixel()){
+        if(details)details->reason=Reason::route;
+        return false;
+    }
     if(step_!=3){
         if(vertices==4&&!start)pixel(c,sha,ordinal);
         else if(step_&&ordinal>route_[0])reject();
         return false; // never suppress native motion/copy
     }
-    if(ordinal<=route_[2]||ordinal-route_[2]>10000){reject();return false;}
+    if(ordinal<=route_[2]||ordinal-route_[2]>10000)return fail(Reason::ordinal);
     if(sha!=composeShader)return false;
-    if(vertices!=4||start||!livePending_||!unpredicated()){reject();return false;}
+    if(vertices!=4||start||!livePending_||prototypeLateDepthDirty()||!unpredicated()){
+        const unsigned mask=(vertices!=4?1u:0u)|(start?2u:0u)|(!livePending_?4u:0u)|
+            (prototypeLateDepthDirty()?8u:0u);
+        return fail(Reason::drawState,mask?mask:16u);
+    }
     const auto scene=srv(false,0,DXGI_FORMAT_R16G16B16A16_FLOAT);
     const auto target=rtv(0,DXGI_FORMAT_B8G8R8A8_UNORM,!livePrivateComposition_),luma=rtv(1,DXGI_FORMAT_R8_UNORM,!livePrivateComposition_);
     if(!scene.identity||!target.identity||!luma.identity||
        scene.identity.Get()==depth_.identity.Get()||scene.identity.Get()==motion_.identity.Get()||
        scene.identity.Get()==corrected_.identity.Get()||target.identity.Get()==luma.identity.Get()){
-        reject();return false;
+        const unsigned mask=(!scene.identity?1u:0u)|(!target.identity?2u:0u)|(!luma.identity?4u:0u)|
+            (scene.identity&&scene.identity.Get()==depth_.identity.Get()?8u:0u)|
+            (scene.identity&&scene.identity.Get()==motion_.identity.Get()?16u:0u)|
+            (scene.identity&&scene.identity.Get()==corrected_.identity.Get()?32u:0u)|
+            (target.identity&&target.identity.Get()==luma.identity.Get()?64u:0u);
+        return fail(Reason::surfaces,mask);
     }
     ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> ds;
     c->OMGetRenderTargets(8,raw,ds.GetAddressOf());
     std::array<ComPtr<ID3D11RenderTargetView>,8> rt;
     unsigned used=0;for(unsigned i=0;i<8;++i){rt[i].Attach(raw[i]);if(rt[i])++used;}
     ComPtr<ID3D11ShaderResourceView> color;c->PSGetShaderResources(0,1,color.GetAddressOf());
-    if(ds||used!=2||!color||!rt[0]||!rt[1]){reject();return false;}
+    if(ds||used!=2||!color||!rt[0]||!rt[1])
+        return fail(Reason::attachments,(ds?1u:0u)|(used!=2?2u:0u)|(!color?4u:0u)|(!rt[0]?8u:0u)|(!rt[1]?16u:0u));
     // Host still validates constants, viewports, shaders, output state,
     // exposure, color encoding and SDK success. Never infer them here.
     if(liveCamera_){
-        if(liveCameraConflict_||!liveCameraOrdinal_||liveCameraOrdinal_>=route_[0]||liveCameraDepth_.Get()!=depthIn_.identity.Get()){reject();return false;}
+        if(liveCameraConflict_||!liveCameraOrdinal_||liveCameraOrdinal_>=route_[0]||liveCameraDepth_.Get()!=depthIn_.identity.Get())
+            return fail(Reason::cameraWitness,(liveCameraConflict_?1u:0u)|(!liveCameraOrdinal_?2u:0u)|
+                (liveCameraOrdinal_>=route_[0]?4u:0u)|(liveCameraDepth_.Get()!=depthIn_.identity.Get()?8u:0u));
         if(liveTemporalCameraSelection_){
             // Only the private CPU route changes callback ordering. Match
             // against its actual motion matrix, not the first plausible CB.
-            if(!pendingMatrixBytes_||liveMatrix_(live_.user,interval_,liveMotionWords_.data())!=S_OK){reject();return false;}
+            if(details)details->candidateCount=1+liveCameraAlternativeCount_;
+            if(!pendingMatrixBytes_)return fail(Reason::matrix,1u);
+            const auto matrixHr=liveMatrix_(live_.user,interval_,liveMotionWords_.data());
+            if(details)details->matrixResult=matrixHr;
+            if(matrixHr!=S_OK)return fail(Reason::matrix,2u);
             bool accepted=false;
             for(unsigned i=0;i<=liveCameraAlternativeCount_;++i){
                 const auto* words=i?liveCameraAlternatives_[i-1].data():liveCameraWords_.data();
                 const auto hr=liveCamera_(live_.user,interval_,words);
-                if(hr==S_OK)accepted=true;
-                else if(hr!=S_FALSE){reject();return false;}
+                if(details)details->cameraResult=hr;
+                if(hr==S_OK){accepted=true;if(details)++details->accepted;}
+                else if(hr==S_FALSE){if(details)++details->refused;}
+                else return fail(Reason::cameraCallback);
             }
-            if(!accepted){reject();return false;}
+            if(!accepted)return fail(Reason::noMatchingCamera);
         }else if(liveUploadRead_){
-            if(liveCamera_(live_.user,interval_,liveCameraWords_.data())!=S_OK){reject();return false;}
+            const auto hr=liveCamera_(live_.user,interval_,liveCameraWords_.data());
+            if(details){details->candidateCount=1;details->cameraResult=hr;}
+            if(hr!=S_OK)return fail(Reason::cameraCallback);
+            if(details)details->accepted=1;
         }else{
             D3D11_MAPPED_SUBRESOURCE mapped{};
-            if(c->Map(liveCameraStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped)!=S_OK){reject();return false;}
+            const auto hr=c->Map(liveCameraStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped);
+            if(hr!=S_OK){if(details)details->cameraResult=hr;return fail(Reason::staging,1u);}
             std::array<float,232> words{};const bool readable=mapped.pData!=nullptr;
             if(readable)std::memcpy(words.data(),static_cast<const unsigned char*>(mapped.pData)+16*liveCameraFirst_,sizeof(words));
             c->Unmap(liveCameraStaging_.Get(),0);
-            if(!readable||liveCamera_(live_.user,interval_,words.data())!=S_OK){reject();return false;}
+            if(!readable)return fail(Reason::staging,2u);
+            const auto cameraHr=liveCamera_(live_.user,interval_,words.data());
+            if(details){details->candidateCount=1;details->cameraResult=cameraHr;}
+            if(cameraHr!=S_OK)return fail(Reason::cameraCallback);
+            if(details)details->accepted=1;
         }
     }
     if(liveMatrix_&&!liveTemporalCameraSelection_){
         // Copy was enqueued before the exact motion draw. Never flush, wait,
         // spin or reuse a previous frame if the GPU is behind.
-        if(!pendingMatrixBytes_){reject();return false;}
+        if(!pendingMatrixBytes_)return fail(Reason::matrix,1u);
         if(liveMotionRead_){
-            if(liveMatrix_(live_.user,interval_,liveMotionWords_.data())!=S_OK){reject();return false;}
+            const auto hr=liveMatrix_(live_.user,interval_,liveMotionWords_.data());
+            if(details)details->matrixResult=hr;
+            if(hr!=S_OK)return fail(Reason::matrix,2u);
         }else{
         auto* staging=matrixStaging_[pendingMatrixBytes_==128?1:0].Get();
         D3D11_MAPPED_SUBRESOURCE mapped{};
-        if(!staging||c->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped)!=S_OK){reject();return false;}
+        if(!staging)return fail(Reason::staging,4u);
+        const auto hr=c->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&mapped);
+        if(hr!=S_OK){if(details)details->matrixResult=hr;return fail(Reason::staging,8u);}
         std::array<float,16> words{};
         const bool readable=mapped.pData!=nullptr;
         if(readable)std::memcpy(words.data(),mapped.pData,sizeof(words));
         c->Unmap(staging,0);
-        if(!readable||liveMatrix_(live_.user,interval_,words.data())!=S_OK){reject();return false;}
+        if(!readable)return fail(Reason::staging,16u);
+        const auto matrixHr=liveMatrix_(live_.user,interval_,words.data());
+        if(details)details->matrixResult=matrixHr;
+        if(matrixHr!=S_OK)return fail(Reason::matrix,2u);
         }
     }
+    // The caller's experimental diagnostics also verify the native
+    // bindings surrounding the callback. Keep the submitted result
+    // independent: an already-issued draw must never be replayed.
+    ComPtr<ID3D11PixelShader> psBefore;ComPtr<ID3D11VertexShader> vsBefore;
+    D3D11_PRIMITIVE_TOPOLOGY topologyBefore{};
+    constexpr UINT cap=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    D3D11_VIEWPORT vpBefore[cap]{};UINT nBefore=cap;
+    D3D11_RECT scBefore[cap]{};UINT scnBefore=cap;
+    if(details){
+        details->callbackReached=true;
+        c->PSGetShader(psBefore.GetAddressOf(),nullptr,nullptr);
+        c->VSGetShader(vsBefore.GetAddressOf(),nullptr,nullptr);
+        c->IAGetPrimitiveTopology(&topologyBefore);
+        c->RSGetViewports(&nBefore,vpBefore);c->RSGetScissorRects(&scnBefore,scBefore);
+    }
     const auto outcome=live_.compose(live_.user,c,interval_,color.Get(),rt[0].Get(),rt[1].Get());
+    if(details){
+        ComPtr<ID3D11ShaderResourceView> after;c->PSGetShaderResources(0,1,after.GetAddressOf());
+        ComPtr<ID3D11PixelShader> psAfter;ComPtr<ID3D11VertexShader> vsAfter;
+        c->PSGetShader(psAfter.GetAddressOf(),nullptr,nullptr);c->VSGetShader(vsAfter.GetAddressOf(),nullptr,nullptr);
+        D3D11_PRIMITIVE_TOPOLOGY topologyAfter{};c->IAGetPrimitiveTopology(&topologyAfter);
+        ID3D11RenderTargetView* afterRaw[8]{};ComPtr<ID3D11DepthStencilView> afterDs;
+        c->OMGetRenderTargets(8,afterRaw,afterDs.GetAddressOf());
+        unsigned mask=(after.Get()!=color.Get()?1u:0u)|(psAfter.Get()!=psBefore.Get()?2u:0u)|
+            (vsAfter.Get()!=vsBefore.Get()?4u:0u)|(afterDs.Get()!=ds.Get()?8u:0u)|
+            (topologyAfter!=topologyBefore?32u:0u);
+        for(unsigned i=0;i<8;++i){ComPtr<ID3D11RenderTargetView> v;v.Attach(afterRaw[i]);if(v.Get()!=rt[i].Get())mask|=16u;}
+        D3D11_VIEWPORT vpAfter[cap]{};UINT nAfter=cap;
+        D3D11_RECT scAfter[cap]{};UINT scnAfter=cap;
+        c->RSGetViewports(&nAfter,vpAfter);c->RSGetScissorRects(&scnAfter,scAfter);
+        if(nBefore>cap||nAfter!=nBefore||std::memcmp(vpBefore,vpAfter,sizeof(D3D11_VIEWPORT)*nBefore)!=0)mask|=64u;
+        if(scnBefore>cap||scnAfter!=scnBefore||std::memcmp(scBefore,scAfter,sizeof(D3D11_RECT)*scnBefore)!=0)mask|=128u;
+        details->restorationMask=mask;
+        if(mask)details->reason=Reason::restoration;
+    }
     // Explicit input-only DLAA/SR cannot acknowledge a functional publication.
-    if(livePrivateInputOnly_&&(outcome==S_OK||outcome==FC4_NATIVE_PRIVATE_COMPOSED)){
+    if(livePrivateInputOnly_&&(outcome==S_OK||outcome==FC4_NATIVE_PRIVATE_COMPOSED||outcome==FC4_NATIVE_SUBMITTED_CANCELLED)){
         if(composeStatus)*composeStatus=E_INVALIDARG;
+        if(details)details->reason=Reason::inputOnly;
         clearRoute();return false;
     }
     if(composeStatus)*composeStatus=outcome;
+    // A submitted native replacement cannot be undone. Retire the pending
+    // handoff/history without setting the provisional publication flag.
+    if(outcome==FC4_NATIVE_SUBMITTED_CANCELLED&&!livePrivateComposition_){
+        clearRoute();confirmLivePublication(false);
+        if(liveConfirmedHistory_)cancelLiveHistory();
+        return true;
+    }
     const bool submitted=outcome==S_OK&&!livePrivateComposition_;
     const bool privateReady=outcome==FC4_NATIVE_PRIVATE_COMPOSED&&livePrivateComposition_;
     if(outcome==FC4_NATIVE_EVALUATED)liveEvaluated_=true; // never suppress original compose
@@ -328,10 +479,22 @@ HRESULT FrameSurfaceProbe::readPrivateColor(ID3D11ShaderResourceView** out) noex
     livePrivateColorRead_=true;
     return live_.privateColor(live_.user,interval_,out);
 }
+void FrameSurfaceProbe::cancelLiveHistory() noexcept {
+    liveConfirmedHistory_=false;
+    live_.cancel(live_.user);
+}
+void FrameSurfaceProbe::discardLiveHistory() noexcept {
+    if(!liveEnabled()||GetCurrentThreadId()!=owner_)return;
+    // At the selected boundary clearRoute has already retired any pending
+    // input. Cancel is idempotent and explicitly invalidates host history.
+    if(livePending_||livePublishedAwaiting_)return;
+    cancelLiveHistory();
+}
 void FrameSurfaceProbe::confirmLivePublication(bool presented) noexcept {
     if(!liveEnabled()||GetCurrentThreadId()!=owner_||!livePublishedAwaiting_)return;
     livePublishedAwaiting_=false;livePrivateColorInterval_=0;
-    if(!presented)live_.cancel(live_.user);
+    if(presented)liveConfirmedHistory_=true;
+    else cancelLiveHistory();
 }
 FrameSurfaceProbe::Surface FrameSurfaceProbe::resource(ID3D11View* view,DXGI_FORMAT fmt,bool publication)const noexcept {
     Surface s{};if(!view)return s;
@@ -459,7 +622,7 @@ bool FrameSurfaceProbe::copyGeometryConstants() noexcept {
 void FrameSurfaceProbe::pollGeometryConstants() noexcept {
     if(geometryConstantState_!=2)return;
     D3D11_MAPPED_SUBRESOURCE m{};
-    const auto hr=context_->Map(geometryConstantsStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    const auto hr=checkedReadMap(context_.Get(),geometryConstantsStaging_.Get(),m);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){geometryConstantState_=4;return;}
     std::memcpy(geometryConstantBytes_.data(),static_cast<const unsigned char*>(m.pData)+16*matchedGeometryBinding_.first+832,24);
@@ -489,7 +652,7 @@ void FrameSurfaceProbe::pollMotionMatrix() noexcept {
     if(matrixState_!=2||state_!=3)return;
     D3D11_MAPPED_SUBRESOURCE m{};
     auto* staging=matrixStaging_[matrixBytes_==128?1:0].Get();
-    const auto hr=context_->Map(staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    const auto hr=checkedReadMap(context_.Get(),staging,m);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){matrixState_=4;return;}
     std::memcpy(matrixWords_.data(),m.pData,matrixWords_.size());
@@ -510,6 +673,10 @@ std::string FrameSurfaceProbe::matrixJson() const {
 void FrameSurfaceProbe::invalidateLiveInterval() noexcept {
     if(!liveEnabled()||GetCurrentThreadId()!=owner_)return;
     clearRoute();confirmLivePublication(false);
+    // An explicit loss of the interval also invalidates the last confirmed
+    // history, even before a new acquisition. The pending/awaiting paths
+    // already cancelled it, so do not notify twice for those paths.
+    if(liveConfirmedHistory_)cancelLiveHistory();
     liveAttempted_=true;liveEvaluated_=false;liveCameraConflict_=true;
     liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraFirst_=0;
     liveCameraAlternativeCount_=0;clearCameraEpochs();
@@ -520,8 +687,8 @@ void FrameSurfaceProbe::boundary() noexcept {
     if(liveEnabled()){attempts_=0;liveAttempted_=false;liveEvaluated_=false;liveCameraDepth_.Reset();liveCameraOrdinal_=0;liveCameraInspections_=0;liveCameraFirst_=0;liveCameraAlternativeCount_=0;clearCameraEpochs();liveCameraConflict_=false;}
 }
 void FrameSurfaceProbe::clearRoute() noexcept {
-    if(livePending_){livePending_=false;live_.cancel(live_.user);}
-    liveDepthView_.Reset();
+    if(livePending_){livePending_=false;cancelLiveHistory();}
+    liveDepthView_.Reset();liveRawDepthView_.Reset();lateDepthOrdinal_=0;lateDepthRefreshed_=false;
     geometryMotion_.Reset();geometryOrdinal_=0;geometryConstantsCopied_=false;geometryBinding_={};geometrySampling_={};pendingMatrixBytes_=0;
     if(nativeSplit_&&state_==1&&step_)++expired_;
     depthIn_={};depth_={};motion_={};corrected_={};color_={};step_=0;
@@ -587,6 +754,7 @@ void FrameSurfaceProbe::depth(ID3D11DeviceContext* c,std::string_view sha,UINT64
     if(!out.identity||out.identity.Get()==in.identity.Get()){reject();return;}
     depthIn_=in;depth_=out;route_[0]=ordinal;step_=1;++depthAccepted_;
     if(liveEnabled())liveDepthView_=u;
+    if(lateDepthUav_)c->CSGetShaderResources(0,1,liveRawDepthView_.GetAddressOf());
     if(nativeSplit_&&geometry&&geometryOrdinal<ordinal){geometryMotion_=geometry;geometryOrdinal_=geometryOrdinal;geometryShader_=geometryShader;geometryConstantsCopied_=geometryConstants;geometryBinding_=geometryBinding;geometrySampling_=geometrySampling;}
 }
 void FrameSurfaceProbe::opaqueLiveWrite(ID3D11Resource* resource) noexcept {
@@ -778,7 +946,7 @@ void FrameSurfaceProbe::pollLuminance() noexcept {
     if(colorState_==4){luminanceState_=4;return;}
     if(colorState_!=3)return;
     D3D11_MAPPED_SUBRESOURCE m{};
-    auto hr=context_->Map(luminanceStaging_.Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    auto hr=checkedReadMap(context_.Get(),luminanceStaging_.Get(),m);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){luminanceState_=4;return;}
     const auto* bytes=static_cast<const unsigned char*>(m.pData);
@@ -808,7 +976,7 @@ void FrameSurfaceProbe::pollColor() noexcept {
     BOOL complete=FALSE;auto hr=context_->GetData(colorEvent_.Get(),&complete,sizeof(complete),D3D11_ASYNC_GETDATA_DONOTFLUSH);
     if(hr==S_FALSE||(hr==S_OK&&!complete))return;
     if(FAILED(hr)){colorState_=4;return;}
-    D3D11_MAPPED_SUBRESOURCE m{};hr=context_->Map(staging_[2].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    D3D11_MAPPED_SUBRESOURCE m{};hr=checkedReadMap(context_.Get(),staging_[2].Get(),m,24);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){colorState_=4;return;}
     for(unsigned y=0;y<3;++y)std::memcpy(pixels_[2].data()+y*24,static_cast<const unsigned char*>(m.pData)+y*m.RowPitch,24);
@@ -843,7 +1011,7 @@ void FrameSurfaceProbe::poll() noexcept {
     for(unsigned i=0;i<(nativeSplit_?4u:3u);++i){
         if(nativeSplit_&&i==2)continue;
         D3D11_MAPPED_SUBRESOURCE m{};
-        hr=context_->Map(staging_[i].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+        hr=checkedReadMap(context_.Get(),staging_[i].Get(),m,3*bytes[i]);
         if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
         if(FAILED(hr)){state_=4;if(denseState_==2){denseState_=4;denseStaging_={};}
         if(nativePairState_==2){nativePairState_=4;denseStaging_={};}return;}
@@ -855,10 +1023,10 @@ void FrameSurfaceProbe::poll() noexcept {
 void FrameSurfaceProbe::pollNativePair() noexcept {
     if(nativePairState_!=2||state_!=3)return;
     D3D11_MAPPED_SUBRESOURCE incoming{},corrected{};
-    auto hr=context_->Map(denseStaging_[0].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&incoming);
+    auto hr=checkedReadMap(context_.Get(),denseStaging_[0].Get(),incoming,width_*4);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){nativePairState_=4;denseStaging_={};return;}
-    hr=context_->Map(denseStaging_[1].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&corrected);
+    hr=checkedReadMap(context_.Get(),denseStaging_[1].Get(),corrected,width_*4);
     if(FAILED(hr)){
         context_->Unmap(denseStaging_[0].Get(),0);
         if(hr!=DXGI_ERROR_WAS_STILL_DRAWING){nativePairState_=4;denseStaging_={};}
@@ -887,10 +1055,10 @@ void FrameSurfaceProbe::pollNativePair() noexcept {
 void FrameSurfaceProbe::pollDense() noexcept {
     if(denseState_!=2||state_!=3)return;
     D3D11_MAPPED_SUBRESOURCE d{},m{};
-    auto hr=context_->Map(denseStaging_[0].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&d);
+    auto hr=checkedReadMap(context_.Get(),denseStaging_[0].Get(),d,width_*4);
     if(hr==DXGI_ERROR_WAS_STILL_DRAWING)return;
     if(FAILED(hr)){denseState_=4;denseStaging_={};return;}
-    hr=context_->Map(denseStaging_[1].Get(),0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,&m);
+    hr=checkedReadMap(context_.Get(),denseStaging_[1].Get(),m,width_*4);
     if(FAILED(hr)){
         context_->Unmap(denseStaging_[0].Get(),0);
         if(hr!=DXGI_ERROR_WAS_STILL_DRAWING){denseState_=4;denseStaging_={};}

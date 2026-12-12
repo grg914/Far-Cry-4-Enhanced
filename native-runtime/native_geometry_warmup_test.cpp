@@ -1,8 +1,22 @@
 #include "native_geometry_warmup.hpp"
+#include "private_terminal_passthrough.hpp"
+#include "../private-ngx/ngx_call_gate.hpp"
 #include <cstdio>
 #include <initializer_list>
 using fc4native::NativeGeometryWarmup;
 int main(){
+    // Exhaust the independent terminal inputs, including an unshifted
+    // session with permanent suspension. Preserve native-only warmup on
+    // the all-clear case (temporary outstanding queries are not loss).
+    for(unsigned mask=0;mask<32;++mask){
+        const bool terminal=fc4native::prototypeTerminalRequired(mask&1u,mask&2u,mask&4u,mask&8u,(mask&16u)?16u:0u);
+        if(terminal!=(mask!=0))return 90;
+        fc4native::PrivateTerminalPassthrough latch;
+        if(latch.latchAfterBoundary(false,terminal,true)||latch.bypass())return 91;
+        if(latch.latchAfterBoundary(true,terminal,false)||latch.bypass())return 92;
+        if(latch.latchAfterBoundary(true,terminal,true)!=terminal||latch.bypass()!=terminal)return 93;
+        if(latch.latchAfterBoundary(true,false,true)||latch.bypass()!=terminal)return 94;
+    }
     NativeGeometryWarmup w;
     for(unsigned i=0;i<w.required;++i){
         w.present(true,false);
@@ -163,6 +177,173 @@ int main(){
         for(unsigned i=0;i<trial.required;++i)trial.presentExperimental(actual==0,false,false,false);
         if(trial.armed()!=(mask==0))return 57;
         if(trial.streak()!=(mask==0?trial.required:0))return 58;
+    }
+    // The unmodified preceding frame is not a history proof. Exhaust
+    // every mask and both independent endpoint/identity prerequisites.
+    for(unsigned mask=0;mask<2048;++mask)
+    for(bool endpoint:{false,true})for(bool stable:{false,true}){
+        NativeGeometryWarmup trial;
+        const bool route=fc4native::prototypeNativeArmReady(mask,endpoint,stable);
+        const bool expected=endpoint&&stable&&(mask==0||mask==1||mask==64||mask==65);
+        if(route!=expected)return 59;
+        trial.presentPrototype(route,mask==0,false);
+        if(trial.armed()!=expected||trial.streak()!=0)return 59;
+        if(route){
+            trial.noteExperimentalSubmission(true);
+            trial.presentPrototype(true,false,true);
+            if(trial.armed()||!trial.experimentalFailed())return 60;
+            trial.presentPrototype(true,true,false);
+            if(trial.armed())return 61;
+        }
+    }
+    for(bool issued:{false,true})for(bool exact:{false,true})for(bool composed:{false,true}){
+        NativeGeometryWarmup trial;
+        trial.presentPrototype(true,false,false);
+        trial.noteExperimentalSubmission(issued);
+        trial.presentPrototype(true,exact,composed);
+        if(trial.armed()!=(exact&&composed)||trial.experimentalFailed()!=(issued&&(!exact||!composed)))return 62;
+    }
+    // Owner's actual mask 65 can start an entirely new interval, but
+    // cannot retain an already shifted interval or rearm after its failure.
+    NativeGeometryWarmup observed65;
+    observed65.presentPrototype(fc4native::prototypeNativeArmReady(65,true,true),false,false);
+    if(!observed65.armed()||observed65.streak())return 63;
+    observed65.noteExperimentalSubmission(true);
+    observed65.presentPrototype(fc4native::prototypeNativeArmReady(65,true,true),false,true);
+    if(observed65.armed()||!observed65.experimentalFailed())return 64;
+    observed65.presentPrototype(true,true,false);
+    if(observed65.armed())return 65;
+    NativeGeometryWarmup completed;
+    completed.presentPrototype(fc4native::prototypeNativeArmReady(65,true,true),false,false);
+    completed.noteExperimentalSubmission(true);
+    completed.presentPrototype(true,true,true);
+    if(!completed.armed()||completed.experimentalFailed())return 66;
+    // Exact retry backoff: failures are isolated at the boundary, only
+    // eligible native frames count, no same-frame retry, hard cap.
+    NativeGeometryWarmup retry;
+    retry.presentPrototype(true,false,false);
+    for(unsigned n=0;n<retry.prototypeMaxRetries;++n){
+        retry.noteExperimentalSubmission(true);
+        retry.presentPrototype(true,false,false,true);
+        const unsigned wait=8u<<n;
+        if(retry.armed()||retry.experimentalFailed()||retry.prototypeCooldown()!=wait||
+           retry.prototypeRetries()!=n+1||retry.prototypeAborts()!=n+1)return 67;
+        for(unsigned k=0;k<wait;++k){
+            retry.presentPrototype(false,false,false,true);
+            if(retry.prototypeCooldown()!=wait-k||retry.armed())return 68;
+            retry.presentPrototype(true,false,false,true);
+            if(retry.armed()!=(k+1==wait))return 69;
+        }
+    }
+    retry.noteExperimentalSubmission(true);retry.presentPrototype(true,false,false,true);
+    if(!retry.experimentalFailed()||retry.armed()||retry.prototypeAborts()!=7||retry.prototypeRetries()!=6)return 70;
+    for(unsigned k=0;k<512;++k)retry.presentPrototype(true,false,false,true);
+    if(retry.armed())return 71;
+    retry.reset();retry.presentPrototype(true,false,false);
+    retry.noteExperimentalSubmission(true);retry.notePrototypeComposeAttempt();
+    retry.presentPrototype(true,false,false,true);
+    if(!retry.experimentalFailed()||retry.prototypeRetries())return 72;
+    retry.reset();retry.presentPrototype(true,false,false);
+    retry.noteExperimentalSubmission(true);retry.presentPrototype(false,false,false,true);
+    if(!retry.experimentalFailed()||retry.prototypeRetries())return 73;
+    retry.reset();retry.presentPrototype(true,false,false);
+    retry.noteExperimentalSubmission(true);retry.presentPrototype(true,false,false,true);
+    for(unsigned k=0;k<8;++k)retry.presentPrototype(true,false,false,true);
+    for(unsigned k=0;k<retry.prototypeRecoverySuccesses;++k){
+        retry.noteExperimentalSubmission(true);retry.notePrototypeComposeAttempt();retry.presentPrototype(true,true,true,true);
+    }
+    retry.noteExperimentalSubmission(true);retry.presentPrototype(true,false,false,true);
+    if(retry.prototypeCooldown()!=8||retry.prototypeRetries()!=2||retry.prototypeAborts()!=2)return 74;
+    using Tail=fc4native::PrototypePresentTailWitness;
+    for(unsigned first=0;first<9;++first)for(unsigned second=0;second<9;++second){
+        Tail tail;tail.observe(first);tail.observe(second);
+        const bool expected=(first==Tail::shaderBinding||first==Tail::bufferUpload||first==Tail::nonImage)&&
+            (second==Tail::shaderBinding||second==Tail::bufferUpload||second==Tail::nonImage);
+        if(tail.safe()!=expected)return 75;
+        tail.observe(Tail::other);tail.observe(Tail::shaderBinding);
+        if(tail.safe())return 76;
+    }
+    Tail empty;if(!empty.safe()||empty.mask())return 77;
+    Tail operations;
+    operations.observe(Tail::shaderBinding,Tail::opShader);
+    operations.observe(Tail::nonImage,Tail::opCopyResource);
+    operations.observe(Tail::other,Tail::opDraw);
+    operations.observe(Tail::bufferUpload,Tail::opMap);
+    operations.observe(Tail::other,Tail::opExecute);
+    if(operations.safe()||operations.operations()!=(Tail::opShader|Tail::opCopyResource|Tail::opDraw|Tail::opMap|Tail::opExecute)||
+       operations.unsafeOperations()!=(Tail::opDraw|Tail::opExecute))return 78;
+    Tail nativeTail;
+    nativeTail.observe(Tail::shaderBinding,Tail::opShader);
+    nativeTail.observe(Tail::nativeOffscreen,Tail::opDraw);
+    if(!nativeTail.safe()||nativeTail.mask()!=(Tail::shaderBinding|Tail::nativeOffscreen)||
+       nativeTail.unsafeOperations())return 79;
+    nativeTail.observe(Tail::nativeOffscreen,Tail::opDispatch);
+    if(nativeTail.safe()||nativeTail.unsafeOperations()!=Tail::opDispatch)return 80;
+    Tail dxgi;dxgi.observe(Tail::shaderBinding,Tail::opShader);dxgi.observe(Tail::nativeDxgi,Tail::opDraw);
+    if(!dxgi.safe()||dxgi.recoverableUnjoined()||dxgi.unsafeOperations())return 81;
+    dxgi.observe(Tail::nativeDxgi,Tail::opDraw);
+    if(dxgi.safe()||dxgi.recoverableUnjoined())return 82;
+    Tail missed;missed.observe(Tail::shaderBinding,Tail::opShader);missed.observe(Tail::nativeDxgiUnjoined,Tail::opDraw);
+    if(missed.safe()||!missed.recoverableUnjoined()||missed.unsafeOperations()!=Tail::opDraw)return 83;
+    missed.observe(Tail::other,Tail::opUpdate);
+    if(missed.safe()||missed.recoverableUnjoined())return 84;
+    // Completed-but-unjoined DXGI only: every retry is on a new native
+    // interval; no exact publication or failed history counted.
+    NativeGeometryWarmup post;post.presentPrototype(true,false,false);
+    for(unsigned n=0;n<post.prototypeMaxRetries;++n){
+        post.noteExperimentalSubmission(true);post.notePrototypeComposeAttempt();
+        post.presentPrototype(true,false,true,false,true);
+        const unsigned wait=8u<<n;
+        if(post.armed()||post.experimentalFailed()||post.prototypeCooldown()!=wait||post.prototypeRetries()!=n+1)return 85;
+        for(unsigned k=0;k<wait;++k){
+            post.presentPrototype(false,false,false);
+            if(post.prototypeCooldown()!=wait-k)return 86;
+            post.presentPrototype(true,false,false);
+        }
+        if(!post.armed())return 87;
+    }
+    post.noteExperimentalSubmission(true);post.notePrototypeComposeAttempt();post.presentPrototype(true,false,true,false,true);
+    if(!post.experimentalFailed()||post.armed()||post.prototypeRetries()!=6)return 88;
+    for(bool attempted:{false,true})for(bool composed:{false,true})for(bool route:{false,true}){
+        NativeGeometryWarmup check;check.presentPrototype(true,false,false);check.noteExperimentalSubmission(true);
+        if(attempted)check.notePrototypeComposeAttempt();
+        check.presentPrototype(route,false,composed,false,true);
+        if((check.prototypeRetries()!=0)!=(attempted&&composed&&route))return 89;
+    }
+    NativeGeometryWarmup sustained;sustained.presentPrototype(true,false,false);
+    for(unsigned n=0;n<600;++n){
+        sustained.noteExperimentalSubmission(true);sustained.notePrototypeComposeAttempt();
+        sustained.presentPrototype(true,true,true);
+        if(!sustained.armed()||sustained.experimentalFailed())return 90;
+    }
+    // Actual gate used by the SDK backend and host lifecycle. Model the
+    // independent save/evaluation/restore/publish callback boundaries.
+    for(unsigned cancelAt=0;cancelAt<5;++cancelAt){
+        fc4::NgxCallGate gate;
+        unsigned saves=0,restores=0,evaluations=0,publishes=0;
+        bool history=false;
+        {
+            fc4::NgxCallGate::Scope outer(gate);
+            if(!outer||!gate.busy()||gate.cancelled())return 91;
+            auto nested=[&](){fc4::NgxCallGate::Scope attempt(gate);return !attempt&&gate.busy();};
+            if(!nested())return 92;
+            if(cancelAt==1)gate.invalidate();
+            if(!gate.cancelled()){
+                ++saves;if(cancelAt==2)gate.invalidate();
+                if(!gate.cancelled()){++evaluations;if(cancelAt==3)gate.invalidate();}
+                ++restores;
+            }
+            if(!gate.cancelled()){
+                ++publishes;if(cancelAt==4)gate.invalidate();
+                history=!gate.cancelled();
+            }
+            if(!nested()||gate.cancelled()!=(cancelAt!=0))return 93;
+        }
+        if(gate.busy()||gate.cancelled()||saves!=restores||
+           evaluations!=unsigned(cancelAt==0||cancelAt>=3)||
+           publishes!=unsigned(cancelAt==0||cancelAt==4)||history!=(cancelAt==0))return 94;
+        fc4::NgxCallGate::Scope next(gate);
+        if(!next||gate.cancelled())return 95;
     }
     std::puts("native_geometry_warmup: all fixtures passed");
 }

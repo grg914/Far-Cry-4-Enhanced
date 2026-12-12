@@ -26,13 +26,18 @@ static void verify(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11Texture2D* t,DXG
 namespace {
 struct MockFrameSession final:FrameSession {
     unsigned evaluated{},invalidated{};
+    void (*onInvalidate)(void*) noexcept{};
+    void* invalidateUser{};
     bool preparedSettings(sl::DLSSOptimalSettings& s) const noexcept override{
         s={};s.optimalRenderWidth=128;s.optimalRenderHeight=72;return true;
     }
     bool nativeResolutionMode() const noexcept override{return true;}
     bool historyResetRequired() const noexcept override{return true;}
     Reply render(const Frame&,const FrameHooks&) override{++evaluated;return {Outcome::api_failure};}
-    void invalidateHistory() noexcept override{++invalidated;}
+    void invalidateHistory() noexcept override{
+        ++invalidated;
+        if(onInvalidate){auto fn=onInvalidate;onInvalidate=nullptr;fn(invalidateUser);}
+    }
     bool currentEvaluatedFrame(uint32_t) const noexcept override{return false;}
 };
 FC4NativeDlaaCallbacks callback{};
@@ -87,7 +92,32 @@ void routeTest(ID3D11Device* d,ID3D11DeviceContext* c,ID3D11UnorderedAccessView*
     failDetach=true;assert(FAILED(route.detach(true))&&route.attached()&&callback.user);failDetach=false;
     assert(route.detach(true)==S_OK&&!callback.user&&!route.attached());
     assert(attach(0,true)==E_INVALIDARG&&attach(1,true)==E_INVALIDARG&&attach(2,true)==S_OK);
-    assert(route.detach(true)==S_OK);chain.Reset();DestroyWindow(window);
+    // Reenter from the backend while the capture callback owns its
+    // transaction. Cancel is deferred, nested capture/sinks/detach fail,
+    // and a later interval cannot see an abandoned snapshot.
+    struct Reentry {NativeDlaaSession* route;ID3D11DeviceContext* ctx;HRESULT detach{},capture{},matrix{};};
+    Reentry reentry{&route,c};
+    backend.invalidateUser=&reentry;
+    backend.onInvalidate=[](void* user) noexcept {
+        auto& r=*static_cast<Reentry*>(user);
+        callback.cancel(callback.user);
+        r.detach=r.route->detach(true);
+        r.capture=callback.capture(callback.user,r.ctx,2,nullptr,nullptr);
+        float words[16]{};
+        r.matrix=matrixSink(callback.user,1,words);
+    };
+    assert(callback.capture(callback.user,c,1,depth,motion)==E_ABORT);
+    assert(reentry.detach==E_INVALIDARG&&FAILED(reentry.capture)&&FAILED(reentry.matrix));
+    assert(route.attached()&&callback.user&&FAILED(matrixSink(callback.user,1,words)));
+    assert(FAILED(callback.capture(callback.user,c,1,depth,motion)));
+    assert(callback.capture(callback.user,c,2,depth,motion)==S_OK);
+    callback.cancel(callback.user);
+    assert(FAILED(matrixSink(callback.user,2,words))&&backend.evaluated==0);
+    c->End(q.Get());c->Flush();done=FALSE;
+    for(unsigned i=0;i<2000&&!done;++i){
+        assert(SUCCEEDED(c->GetData(q.Get(),&done,sizeof(done),D3D11_ASYNC_GETDATA_DONOTFLUSH)));if(!done)Sleep(1);
+    }
+    assert(done&&route.detach(true)==S_OK);chain.Reset();DestroyWindow(window);
 }
 }
 int main(){

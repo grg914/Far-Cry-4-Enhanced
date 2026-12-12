@@ -1,0 +1,118 @@
+# Route DLAA directe (Pass 192)
+
+Branche : `claude/project-thread-xz761j`, créée depuis `prototype-live` à `27af405`. `main` et `prototype-live` ne sont pas modifiées.
+
+La revue indépendante qui justifie cette route est dans la Claude Doc « Far Cry 4 Enhanced — revue critique de prototype-live et route DLAA directe ».
+
+## Principe
+
+Le mod **pilote** l'image au lieu de prouver ce que le moteur a fait :
+
+1. Le jitter est un simple décalage de viewport, appliqué uniquement quand la profondeur principale de la scène est liée et que le viewport est plein écran. Les ombres, réflexions, post-traitements et l'interface ne sont jamais décalés.
+2. À la passe de mouvement du moteur (PS `886924cd…`), le mod garde le SRV de profondeur et recopie **sur le GPU** le constant buffer b0 qui contient la matrice de reprojection du moteur. Il n'y a ni relecture CPU, ni contrat caméra, ni comparaison entre deux reconstructions de caméra.
+3. À la première passe qui lit la scène HDR (PS `e93204fe…`, sinon la composition `130fccec…`), le mod calcule les vecteurs de mouvement et une copie R32 de la profondeur, évalue le DLAA, puis recopie le résultat dans la texture de scène du moteur **avant** le draw natif. Le reste de l'image (bloom, tone mapping, UI, `Present`, Auto HDR, overlays) n'est ni observé ni classé.
+4. En cas d'échec, rien n'est recopié et le moteur compose sa propre image. L'image suivante demande un reset de l'historique.
+
+## Machine d'état (`direct-dlaa/direct_dlaa_core.hpp`)
+
+| Mode | Jitter | Entrée | Sortie |
+|---|---|---|---|
+| `learning` | non | démarrage, resize, fin du repli | 3 images consécutives avec passe de mouvement et ancrage, puis backend prêt → `armed` |
+| `armed` | oui | voir ci-dessus | 3 images consécutives non publiées → `fallback` |
+| `fallback` | non | ratés répétés (menus, cinématiques, chargements) | 120 Present → `learning` |
+| `dead` | non | device retiré, 3 échecs d'évaluation au total, 2 échecs de préparation | aucune : tous les hooks deviennent transparents |
+
+Un refus de classification n'est jamais terminal. Un `Present` venant d'un autre device (overlay, fenêtre annexe) est ignoré et compté (`foreign_presents`), jamais terminal.
+
+Une image armée n'est publiée que si un viewport de la profondeur principale a réellement été décalé pendant cette image. Sinon l'évaluation est refusée, l'image reste native, le refus est compté (`unjittered`) et compte comme un raté.
+
+## Mesures contre les gels
+
+- **Garde de réentrance `thread_local`** : pendant l'appel original de `Present` (composition DXGI, Auto HDR, overlays) et pendant tout travail du mod (NGX compris), chaque hook appelle directement l'original.
+- **Aucun verrou** sur le thread de rendu. Les identités de shaders sont des pointeurs atomiques écrits par `CreatePixelShader` (jusqu'à 4 instances par rôle si le jeu crée plusieurs fois le même bytecode). Le rôle du shader est calculé une fois au `PSSetShader`, pas à chaque draw.
+- **Aucun travail lourd au milieu d'une image** : le compute shader est compilé et les textures privées sont allouées pendant la préparation du backend, au `Present`. Le journal reste ouvert pour toute la session (aucun appel au système de fichiers par seconde sur le thread de rendu).
+- **Hooks réduits** : `Present`, `ResizeBuffers`, `CreateSwapChain`, `CreatePixelShader`, `PSSetShader`, `OMSetRenderTargets`, `OMSetRenderTargetsAndUnorderedAccessViews`, `RSSetViewports`, `ClearState` et les quatre `Draw*`. Le chemin courant est une comparaison de pointeur. Il n'y a ni Map/Unmap, ni copie hookée, ni requête GPU, ni attente GPU.
+- **État D3D11 préservé à la main** : seules les liaisons touchées par le calcul mouvement/profondeur (shader CS, t0, b0-b1, u0-u1, cibles OM) sont sauvegardées puis restaurées ; plus aucun `SwapDeviceContextState` au milieu de l'image (voir Pass 198). NGX préserve lui-même l'état du contexte immédiat D3D11 (guide DLSS 5.2.5).
+- **`GetDeviceRemovedReason()` à chaque Present** : en cas de perte du device, le mod passe en `dead` et le motif est écrit dans le journal.
+- **Resize** : toutes les références privées et la feature NGX sont libérées avant l'appel original.
+
+## Hypothèses explicites (non vérifiées en jeu)
+
+- La passe `886924cd…` lit en t0 la profondeur principale (R32_FLOAT_X8X24) et en b0, à l'offset 0, la matrice « clip courant non jitteré → clip précédent », stockée colonne par colonne. C'est la même convention que le shader caméra existant (`src/d3d11_frame.cpp`).
+- La profondeur lue par cette passe est la ressource liée comme DSV pendant la géométrie de scène.
+- Les passes de rendu sont émises sur le thread qui appelle `Present`. Sinon, le mod reste en `learning` et le jeu rend nativement.
+- Le signe du jitter attendu par NGX est celui du décalage de viewport. Référence (pas une preuve en jeu) : `NVIDIA-RTX/Streamline_Sample` 94da85b passe `jitterOffset = GetPixelOffset()`, et Donut décale la projection de +x pixel vers la droite et +y vers le bas pour ce même offset, soit un décalage de viewport de (+x, +y) ; Streamline 625db07 transmet `jitterOffset` tel quel à `NVSDK_NGX_Parameter_Jitter_Offset_X/Y` (`sl.dlss/dlssEntry.cpp`). Le signe +1 par défaut est donc cohérent avec NVIDIA. Il peut être inversé sans recompiler avec `FC4_DIRECT_DLAA_JITTER_SIGN_X=-1` ou `FC4_DIRECT_DLAA_JITTER_SIGN_Y=-1`.
+- Les passes plein écran qui gardent la profondeur principale liée (éclairage différé, brouillard) sont décalées avec la géométrie. Si elles échantillonnent par UV interpolées, un léger flou est possible : à observer.
+- Le backend NGX refuse de s'armer si le `nvngx_dlss.dll` chargé n'est pas le fichier épinglé du dossier `FC4_ENHANCED_NGX_RUNTIME` (journal `ngx_runtime_not_pinned_path`).
+- Phase 1 : mouvement caméra seul. Les objets en mouvement peuvent laisser des traînées. Le flou de mouvement et la profondeur de champ doivent être désactivés pour le premier essai.
+
+## Fichiers
+
+| Fichier | Rôle |
+|---|---|
+| `direct-dlaa/direct_dlaa_core.hpp` | Halton, politique de viewport, machine d'état (portable) |
+| `direct-dlaa/direct_dlaa_core_test.cpp` | tests portables (CI Linux et Windows) |
+| `direct-dlaa/direct_dlaa_runtime.{hpp,cpp}` | hooks, capture, compute shader, évaluation, recopie |
+| `direct-dlaa/warp_direct_dlaa_test.cpp` | test WARP complet avec backend simulé |
+| `direct-dlaa/direct_proxy.cpp`, `.def` | `d3d11.dll` proxy, activé seulement si `FC4_DIRECT_DLAA=1` (environnement, ou fichier `fc4-direct-dlaa.env` à côté du DLL car Ubisoft Connect relance le jeu sans l'environnement) et build FC4 vérifié ; chaque raison de non-activation est journalisée |
+| `direct-dlaa/direct_null_backend.cpp` | backend sans SDK pour la CI : ne s'arme jamais |
+| `private-ngx/direct_ngx_backend.cpp` | backend NGX privé : DLAA, preset M demandé, HDR, AutoExposure, profondeur inversée |
+
+## Compilation privée (le jeu n'est ni installé ni lancé)
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+$cmake = Get-Command cmake.exe -ErrorAction SilentlyContinue
+if (-not $cmake) {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $cmakePath = $null
+    if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
+        $cmakePath = & $vswhere -latest -products '*' -find '**\CMake\bin\cmake.exe' | Select-Object -First 1
+    }
+    if (-not $cmakePath) {
+        $standard = Join-Path $env:ProgramFiles 'CMake\bin\cmake.exe'
+        if (Test-Path -LiteralPath $standard -PathType Leaf) { $cmakePath = $standard }
+    }
+    if (-not $cmakePath -or -not (Test-Path -LiteralPath $cmakePath -PathType Leaf)) { throw "CMake introuvable : verifier Visual Studio / CMake." }
+    $env:Path = "$(Split-Path -Parent $cmakePath);$env:Path"
+}
+cmake --version
+if ($LASTEXITCODE -ne 0) { throw "CMake failed." }
+# Depuis un clone propre de la branche, au commit exact a tester :
+.\private-ngx\build_private_proxy.ps1 -ConfirmPrivateLicense -DirectDlaa -NgxSdkRoot "<SDK_NGX_EPINGLE>"
+```
+
+Le script compile un seul `d3d11.dll` dans `…\direct-proxy\Release\`, exécute `direct_dlaa_core_test` et `warp_direct_dlaa_test`, puis écrit un reçu `route=direct-dlaa`. Il s'arrête au premier échec.
+
+## Essai en jeu (étape 3 — suspendu, autorisation distincte requise)
+
+Préparation :
+
+- Auto HDR de Windows désactivé pour FC4.
+- Plein écran fenêtré, pour qu'un éventuel blocage reste fermable.
+- Overlays désactivés.
+- Anticrénelage Off, flou de mouvement et profondeur de champ désactivés.
+- Indicateur NGX activé (`ShowDlssIndicator`) pour lire le preset et le modèle effectifs.
+
+Variables d'environnement : `FC4_DIRECT_DLAA=1`, `FC4_ENHANCED_NGX_RUNTIME`, `FC4_ENHANCED_NGX_DATA`, `FC4_ENHANCED_NGX_PROJECT_GUID` (identiques à la route privée existante) et `FC4_DIRECT_DLAA_LOG=<chemin absolu>`. Le journal contient une ligne par seconde (`mode`, `published`, `consecutive`, `max_consecutive`, `misses`, `fallbacks`, `unjittered`, `foreign_presents`, `last_backend`, `device_removed`) et une ligne à chaque changement de mode.
+
+Critères de l'étape 3 :
+
+- aucun gel ni crash pendant 10 minutes à Kyrat ;
+- `device_removed=0x00000000` ;
+- `max_consecutive >= 600` ;
+- indicateur NGX montrant DLAA, preset M et le modèle ;
+- image fixe stable : un mauvais signe de jitter produit un flou ou un scintillement net ;
+- fermeture normale.
+
+Rollback : `private-ngx/run_direct_dlaa.ps1` le fait automatiquement à la fermeture du jeu relancé par Ubisoft Connect ; à la main, supprimer `d3d11.dll` et `fc4-direct-dlaa.env` du dossier du jeu.
+
+## Couverture actuelle
+
+- Tests portables exécutés localement : OK.
+- Compilation et édition de liens du runtime, du proxy et du test WARP contrôlées localement avec MinGW-w64. C'est une vérification de types et de symboles, pas une exécution.
+- CI 879 (run 48903431089, commit `18c1fcd`) : 5/5 réussis ; `direct_dlaa_core` et `native_warp_direct_dlaa` passent sous MSVC/WARP. La CI 878 avait échoué sur des valeurs attendues erronées du test lui-même.
+- Le backend NGX n'est compilé que dans la build privée, avec le SDK.
+- Aucune exécution en jeu.
+
+- Pass 202 — jitter classé par état de profondeur — Essai sans-ngx de f5a169e : 87 i/s, 3465 publications d'affilée, aucun gel, mais les ombres clignotent toujours, donc la cause est notre jitter et non NGX ni Auto HDR (le jeu de base, AA coupé et Auto HDR coupé, ne clignote pas). Le temps d'image du journal est l'intervalle entre deux Present : 1 à 3 ms en « learning » correspond aux menus et chargements, 9,5 ms en « armed » au monde 3D ; l'écart vient de la scène, pas d'un surcoût du mod. Changement : comme le prévoyait docs/viewport-jitter-pivot.md, seuls les draws dont l'état depth-stencil active le test de profondeur reçoivent le viewport décalé ; les passes sans test de profondeur (éclairage plein écran, masques d'ombre, composition) gardent le viewport du jeu. Les quads testés en profondeur restent décalés, ce qui évite la barre du bas du Pass 200. L'état est mis en cache par identité (référence conservée). À tester en jeu : ombres et barre du bas.

@@ -1,0 +1,168 @@
+// Private NGX D3D11 DLAA backend for the direct route. Local authorized SDK
+// build only (FC4_DIRECT_DLAA in private-ngx/CMakeLists.txt); never in hosted CI.
+// Requests preset M; the effective model must be confirmed independently
+// (NGX on-screen indicator), it is not implied by the request.
+#include "../direct-dlaa/direct_dlaa_backend.hpp"
+#include "../src/streamline_loader.hpp"
+#include <nvsdk_ngx_helpers.h>
+#include <dxgi.h>
+#include <wrl/client.h>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <memory>
+#include <new>
+#include <string>
+
+namespace fc4direct {
+namespace {
+using Microsoft::WRL::ComPtr;
+bool ok(NVSDK_NGX_Result r) noexcept { return r == NVSDK_NGX_Result_Success; }
+
+bool readEnv(const wchar_t* name, std::wstring& out, size_t min, size_t max) noexcept {
+    wchar_t buf[1024]{};
+    const DWORD n = GetEnvironmentVariableW(name, buf, 1024);
+    if (n < min || n > max || n >= 1024) return false;
+    out.assign(buf, n);
+    return true;
+}
+// The loaded nvngx_dlss.dll must be the pinned file of the configured runtime
+// directory, not another copy (driver update, other folder). Same contract as
+// exactModule() in ngx_frame_session.cpp.
+bool loadedFromPinnedPath(const std::wstring& expectedPath) noexcept {
+    const HMODULE h = GetModuleHandleW(L"nvngx_dlss.dll");
+    if (!h) return false;
+    constexpr DWORD capacity = 32768;
+    std::unique_ptr<wchar_t[]> actual(new (std::nothrow) wchar_t[capacity]), expected(new (std::nothrow) wchar_t[capacity]);
+    if (!actual || !expected) return false;
+    const DWORD n = GetModuleFileNameW(h, actual.get(), capacity);
+    const DWORD m = GetFullPathNameW(expectedPath.c_str(), capacity, expected.get(), nullptr);
+    return n && n < capacity && m && m < capacity && _wcsicmp(actual.get(), expected.get()) == 0;
+}
+bool ordinaryDirectory(const std::wstring& p) noexcept {
+    if (p.size() < 3 || p[1] != L':' || p[2] != L'\\') return false;
+    const auto a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+class NgxBackend final : public Backend {
+public:
+    HRESULT prepare(ID3D11DeviceContext* c, UINT w, UINT h) noexcept override {
+        if (broken_ || !c || w < 64 || h < 36) return E_INVALIDARG;
+        HRESULT hr = init(c);
+        if (FAILED(hr)) { broken_ = true; return hr; }
+        releaseFeature();
+        UINT rw = 0, rh = 0, maxw = 0, maxh = 0, minw = 0, minh = 0; float sharp = 0;
+        if (!ok(NGX_DLSS_GET_OPTIMAL_SETTINGS(caps_, w, h, NVSDK_NGX_PerfQuality_Value_DLAA, &rw, &rh, &maxw, &maxh, &minw, &minh, &sharp)) ||
+            rw != w || rh != h) return E_FAIL;
+        // Preset M by default; K is lighter (DLSS guide 3.12: M is peak
+        // performant on RTX 40 and above).
+        wchar_t presetName[4]{};
+        const bool presetK = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", presetName, 4) == 1 && (presetName[0] == L'K' || presetName[0] == L'k');
+        NVSDK_NGX_Parameter_SetUI(params_, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA,
+            presetK ? NVSDK_NGX_DLSS_Hint_Render_Preset_K : NVSDK_NGX_DLSS_Hint_Render_Preset_M);
+        NVSDK_NGX_DLSS_Create_Params create{};
+        create.Feature.InWidth = w; create.Feature.InHeight = h;
+        create.Feature.InTargetWidth = w; create.Feature.InTargetHeight = h;
+        create.Feature.InPerfQualityValue = NVSDK_NGX_PerfQuality_Value_DLAA;
+        create.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure |
+            NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
+        const auto made = NGX_D3D11_CREATE_DLSS_EXT(c, &feature_, params_, &create);
+        unsigned preset = 0;
+        const bool readback = ok(NVSDK_NGX_Parameter_GetUI(params_, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, &preset));
+        char line[160];
+        std::snprintf(line, sizeof(line), "ngx_create %ux%u result=0x%08x preset_requested=%c preset_readback=%u\r\n",
+            w, h, unsigned(made), presetK ? 'K' : 'M', readback ? preset : 0u);
+        note(line);
+        if (!ok(made) || !feature_) { feature_ = nullptr; return E_FAIL; }
+        if (!loadedFromPinnedPath(directory_ + L"nvngx_dlss.dll")) {
+            note("ngx_runtime_not_pinned_path\r\n");
+            releaseFeature(); broken_ = true; return E_FAIL;
+        }
+        return S_OK;
+    }
+    HRESULT evaluate(ID3D11DeviceContext* c, const BackendInputs& in) noexcept override {
+        if (broken_ || !feature_ || !c || !in.color || !in.depth || !in.motion || !in.output) return E_INVALIDARG;
+        NVSDK_NGX_D3D11_DLSS_Eval_Params eval{};
+        eval.Feature.pInColor = in.color; eval.Feature.pInOutput = in.output;
+        eval.pInDepth = in.depth; eval.pInMotionVectors = in.motion;
+        eval.InRenderSubrectDimensions.Width = in.width; eval.InRenderSubrectDimensions.Height = in.height;
+        eval.InJitterOffsetX = in.jitterX; eval.InJitterOffsetY = in.jitterY;
+        eval.InMVScaleX = in.mvScaleX; eval.InMVScaleY = in.mvScaleY;
+        eval.InReset = in.reset ? 1 : 0;
+        eval.InPreExposure = 1.f; eval.InExposureScale = 1.f;
+        eval.InFrameTimeDeltaInMsec = in.frameTimeMs;
+        const auto r = NGX_D3D11_EVALUATE_DLSS_EXT(c, feature_, params_, &eval);
+        if (!ok(r)) {
+            char line[96]; std::snprintf(line, sizeof(line), "ngx_evaluate_failed result=0x%08x\r\n", unsigned(r)); note(line);
+            return E_FAIL;
+        }
+        return S_OK;
+    }
+    void release(ID3D11DeviceContext*) noexcept override { releaseFeature(); }
+
+private:
+    HRESULT init(ID3D11DeviceContext* c) noexcept {
+        if (initialized_) return S_OK;
+        std::wstring runtime, data, guidW;
+        if (!readEnv(L"FC4_ENHANCED_NGX_RUNTIME", runtime, 3, 1023) || !readEnv(L"FC4_ENHANCED_NGX_DATA", data, 3, 1023) ||
+            !readEnv(L"FC4_ENHANCED_NGX_PROJECT_GUID", guidW, 36, 36) || !ordinaryDirectory(runtime) || !ordinaryDirectory(data))
+            return E_INVALIDARG;
+        for (size_t i = 0; i < 36; ++i) {
+            const wchar_t ch = guidW[i];
+            const bool hyphen = i == 8 || i == 13 || i == 18 || i == 23;
+            if (hyphen ? ch != L'-' : !((ch >= L'0' && ch <= L'9') || (ch >= L'a' && ch <= L'f') || (ch >= L'A' && ch <= L'F'))) return E_INVALIDARG;
+            guid_[i] = char(ch);
+        }
+        if (GetModuleHandleW(L"nvngx_dlss.dll") || GetModuleHandleW(L"sl.interposer.dll")) return E_INVALIDARG;
+        directory_ = runtime; if (directory_.back() != L'\\') directory_ += L'\\';
+        data_ = data;
+        // Keep the exact pinned runtime open (no replacement while loaded).
+        const std::wstring dll = directory_ + L"nvngx_dlss.dll";
+        if (pinned_.open(dll.c_str(), FC4_NGX_PINNED_DLL_SHA256) != S_OK) return E_ACCESSDENIED;
+        ComPtr<ID3D11Device> device; c->GetDevice(device.GetAddressOf());
+        ComPtr<IDXGIDevice> dx; ComPtr<IDXGIAdapter> adapter; DXGI_ADAPTER_DESC desc{};
+        if (!device || FAILED(device.As(&dx)) || FAILED(dx->GetAdapter(adapter.GetAddressOf())) ||
+            FAILED(adapter->GetDesc(&desc)) || desc.VendorId != 0x10de) return E_INVALIDARG;
+        paths_[0] = directory_.c_str();
+        common_.PathListInfo.Path = paths_; common_.PathListInfo.Length = 1;
+        // NGX's own log files go to the trial's data directory (ngx-data).
+        common_.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
+        if (!ok(NVSDK_NGX_D3D11_Init_with_ProjectID(guid_, NVSDK_NGX_ENGINE_TYPE_CUSTOM, "FC4Enhanced-Direct",
+            data_.c_str(), device.Get(), &common_))) { note("ngx_init_failed\r\n"); return E_FAIL; }
+        int available = 0;
+        if (!ok(NVSDK_NGX_D3D11_GetCapabilityParameters(&caps_)) || !caps_ ||
+            !ok(NVSDK_NGX_Parameter_GetI(caps_, NVSDK_NGX_Parameter_SuperSampling_Available, &available)) || available != 1 ||
+            !ok(NVSDK_NGX_D3D11_AllocateParameters(&params_)) || !params_) { note("ngx_capability_failed\r\n"); return E_FAIL; }
+        initialized_ = true;
+        note("ngx_init_ok\r\n");
+        return S_OK;
+    }
+    void releaseFeature() noexcept {
+        if (feature_) { NVSDK_NGX_D3D11_ReleaseFeature(feature_); feature_ = nullptr; }
+    }
+    void note(const char* line) noexcept {
+        wchar_t path[260]{};
+        const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", path, 260);
+        if (!n || n >= 260) return;
+        // FILE_SHARE_WRITE: the runtime keeps the same log open for appending.
+        HANDLE f = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (f == INVALID_HANDLE_VALUE) return;
+        DWORD w = 0; WriteFile(f, line, DWORD(std::strlen(line)), &w, nullptr); CloseHandle(f);
+    }
+    fc4::VerifiedFile pinned_;
+    std::wstring directory_, data_;
+    char guid_[37]{};
+    const wchar_t* paths_[1]{};
+    NVSDK_NGX_FeatureCommonInfo common_{};
+    NVSDK_NGX_Parameter* caps_{}, *params_{};
+    NVSDK_NGX_Handle* feature_{};
+    bool initialized_{}, broken_{};
+};
+} // namespace
+
+// The SDK is intentionally never shut down: the process owns it until exit,
+// matching the existing private host's quarantine policy.
+Backend* createBackend() noexcept { return new (std::nothrow) NgxBackend(); }
+
+} // namespace fc4direct

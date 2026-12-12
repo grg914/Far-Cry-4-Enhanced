@@ -1,0 +1,719 @@
+// Direct DLAA route — Windows runtime. See direct_dlaa_runtime.hpp.
+#include "direct_dlaa_runtime.hpp"
+#include "../native-runtime/fps_overlay.hpp"
+#include <d3d11_1.h>
+#include <d3dcompiler.h>
+#include <bcrypt.h>
+#include <wrl/client.h>
+#include <MinHook.h>
+#include <atomic>
+#include <climits>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <new>
+
+namespace fc4direct {
+namespace {
+using Microsoft::WRL::ComPtr;
+
+// ---------------------------------------------------------------- originals
+using PFN_Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
+using PFN_ResizeBuffers = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+using PFN_CreateSwapChain = HRESULT(STDMETHODCALLTYPE*)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
+using PFN_CreatePixelShader = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11PixelShader**);
+using PFN_PSSetShader = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11PixelShader*, ID3D11ClassInstance* const*, UINT);
+using PFN_Draw = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT);
+using PFN_DrawIndexed = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, INT);
+using PFN_DrawInstanced = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, UINT, UINT);
+using PFN_DrawIndexedInstanced = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, UINT, UINT, INT, UINT);
+using PFN_OMSetRenderTargets = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, ID3D11RenderTargetView* const*, ID3D11DepthStencilView*);
+using PFN_OMSetRenderTargetsAndUAVs = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, ID3D11RenderTargetView* const*,
+    ID3D11DepthStencilView*, UINT, UINT, ID3D11UnorderedAccessView* const*, const UINT*);
+using PFN_RSSetViewports = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, UINT, const D3D11_VIEWPORT*);
+using PFN_ClearState = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
+
+PFN_Present oPresent{};
+PFN_ResizeBuffers oResizeBuffers{};
+PFN_CreateSwapChain oCreateSwapChain{};
+PFN_CreatePixelShader oCreatePixelShader{};
+PFN_PSSetShader oPSSetShader{};
+PFN_Draw oDraw{};
+PFN_DrawIndexed oDrawIndexed{};
+PFN_DrawInstanced oDrawInstanced{};
+PFN_DrawIndexedInstanced oDrawIndexedInstanced{};
+PFN_OMSetRenderTargets oOMSetRenderTargets{};
+PFN_OMSetRenderTargetsAndUAVs oOMSetRenderTargetsAndUAVs{};
+PFN_RSSetViewports oRSSetViewports{};
+PFN_ClearState oClearState{};
+
+// ---------------------------------------------------------------- global state
+std::atomic<bool> gInstalled{false}, gDead{false}, gChainHooked{false};
+std::atomic<DWORD> gOwner{0};
+thread_local int tInside = 0; // >0: mod work or original Present in progress on this thread
+BCRYPT_ALG_HANDLE gSha{};
+Backend* gBackend{};
+RuntimeConfig gCfg{};
+enum Role { roleMotion, roleAnchor, roleCompose, roleCount, roleNone = roleCount };
+unsigned char gRoleHash[roleCount][32]{};
+// The engine may create the same bytecode more than once; every live instance
+// must be recognized. AddRef'd, compared only; a full role evicts round-robin.
+constexpr unsigned kRoleSlots = 4;
+std::atomic<ID3D11PixelShader*> gRole[roleCount][kRoleSlots]{};
+std::atomic<unsigned> gRoleEvict[roleCount]{};
+Role roleOf(ID3D11PixelShader* ps) noexcept {
+    if (!ps) return roleNone;
+    for (int r = 0; r < roleCount; ++r)
+        for (const auto& slot : gRole[r]) if (slot.load(std::memory_order_relaxed) == ps) return Role(r);
+    return roleNone;
+}
+
+// Everything below is owned by the render (presenting) thread.
+struct Render {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> ctx;
+    ComPtr<ID3D11DeviceContext1> ctx1;
+    IDXGISwapChain* lastChain{}; bool lastChainOurs{};
+    Controller controller{};
+    Decision decision{};
+    // frame
+    bool motionSeen{}, anchorSeen{}, published{}, backendFailed{};
+    bool jitteredThisFrame{}; // a shifted viewport was submitted during this frame
+    ComPtr<ID3D11ShaderResourceView> depthSrv;
+    // identity of the main scene depth and extent
+    ComPtr<ID3D11Resource> mainDepth;
+    UINT width{}, height{};
+    // viewport tracking
+    ID3D11PixelShader* currentPS{}; Role currentRole{roleNone};
+    D3D11_VIEWPORT vps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    D3D11_VIEWPORT vpsShifted[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    UINT vpCount{}; bool vpValid{}, mainBound{}, vpJittered{};
+    bool postAnchor{}; // the scene is resolved: the rest of the frame (post, UI) is never shifted
+    ComPtr<ID3D11DepthStencilState> dssLast; bool dssLastTested{true}; // held: the cached identity cannot be reused
+    Jitter vpOffset{};
+    // private resources
+    ComPtr<ID3D11ComputeShader> prepareCs;
+    ComPtr<ID3D11Buffer> params, engineCb; UINT engineCbBytes{};
+    ComPtr<ID3D11Texture2D> motion, depth, output, colorCopy;
+    ComPtr<ID3D11UnorderedAccessView> motionUav, depthUav;
+    UINT sizedW{}, sizedH{};
+    UINT prepareFailures{};
+    LARGE_INTEGER lastPresent{}, frequency{};
+    bool foreignPresentLogged{};
+    float frameMs{16.6f};
+    double msSum{}, msMax{}; unsigned msCount{}; // frame pacing since the last log line
+    RuntimeStats st{};
+};
+Render* gR{};
+
+bool owner() noexcept { return gOwner.load(std::memory_order_acquire) == GetCurrentThreadId(); }
+// Fast pass-through predicate shared by every context hook.
+bool onRender(ID3D11DeviceContext* c) noexcept {
+    return !tInside && !gDead.load(std::memory_order_relaxed) && owner() && c == gR->ctx.Get();
+}
+
+struct Inside { Inside() noexcept { ++tInside; } ~Inside() { --tInside; } };
+
+// Bindings touched by the runtime's own compute pass, saved and restored by
+// hand. No SwapDeviceContextState in the middle of the game's frame: in game,
+// every armed frame that swapped the whole context state hung the GPU
+// (DXGI_ERROR_DEVICE_HUNG after three frames, with and without NGX), while
+// the same work at the Present boundary did not. Copies need no binding, and
+// NGX preserves the immediate context state itself (DLSS guide 5.2.5).
+class ComputeScope {
+public:
+    explicit ComputeScope(ID3D11DeviceContext* c) noexcept : c_(c) {
+        c->CSGetShader(cs_.GetAddressOf(), nullptr, nullptr);
+        c->CSGetShaderResources(0, 1, srv_.GetAddressOf());
+        c->CSGetConstantBuffers(0, 2, reinterpret_cast<ID3D11Buffer**>(cb_));
+        c->CSGetUnorderedAccessViews(0, 2, reinterpret_cast<ID3D11UnorderedAccessView**>(uav_));
+        c->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, reinterpret_cast<ID3D11RenderTargetView**>(rtv_), dsv_.GetAddressOf());
+        // The engine depth is read by the compute pass: it must not stay bound
+        // as the depth target meanwhile (the runtime would drop the SRV).
+        c->OMSetRenderTargetsAndUnorderedAccessViews(0, nullptr, nullptr, D3D11_KEEP_UNORDERED_ACCESS_VIEWS, 0, nullptr, nullptr);
+    }
+    ~ComputeScope() {
+        ID3D11ShaderResourceView* noSrv[1]{};
+        ID3D11UnorderedAccessView* noUav[2]{};
+        c_->CSSetShaderResources(0, 1, noSrv);
+        c_->CSSetUnorderedAccessViews(0, 2, noUav, nullptr);
+        c_->CSSetShader(cs_.Get(), nullptr, 0);
+        c_->CSSetShaderResources(0, 1, srv_.GetAddressOf());
+        c_->CSSetConstantBuffers(0, 2, reinterpret_cast<ID3D11Buffer* const*>(cb_));
+        const UINT keep[2]{UINT(-1), UINT(-1)};
+        c_->CSSetUnorderedAccessViews(0, 2, reinterpret_cast<ID3D11UnorderedAccessView* const*>(uav_), keep);
+        c_->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT,
+            reinterpret_cast<ID3D11RenderTargetView* const*>(rtv_), dsv_.Get(), D3D11_KEEP_UNORDERED_ACCESS_VIEWS, 0, nullptr, nullptr);
+        for (auto& b : cb_) b.Reset();
+        for (auto& u : uav_) u.Reset();
+        for (auto& r : rtv_) r.Reset();
+    }
+    ComputeScope(const ComputeScope&) = delete;
+    ComputeScope& operator=(const ComputeScope&) = delete;
+private:
+    Inside inside_; // the runtime's own calls are never observed by its hooks
+    ID3D11DeviceContext* c_;
+    ComPtr<ID3D11ComputeShader> cs_;
+    ComPtr<ID3D11ShaderResourceView> srv_;
+    ComPtr<ID3D11Buffer> cb_[2];
+    ComPtr<ID3D11UnorderedAccessView> uav_[2];
+    ComPtr<ID3D11RenderTargetView> rtv_[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
+    ComPtr<ID3D11DepthStencilView> dsv_;
+};
+
+// ---------------------------------------------------------------- logging
+// The log stays open for the process lifetime: no file-system call on the
+// render thread per tick. Shared for writing with the backend's own notes.
+HANDLE gLog = INVALID_HANDLE_VALUE;
+bool gLogFailed{};
+void logLine(const char* reason) noexcept {
+    if (!gCfg.logPath[0] || !gR || gLogFailed) return;
+    if (gLog == INVALID_HANDLE_VALUE) {
+        gLog = CreateFileW(gCfg.logPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (gLog == INVALID_HANDLE_VALUE) { gLogFailed = true; return; }
+    }
+    const HANDLE f = gLog;
+    const auto& s = gR->controller.stats();
+    char line[768];
+    const int n = std::snprintf(line, sizeof(line),
+        "%s mode=%s extent=%ux%u presents=%llu published=%llu consecutive=%llu max_consecutive=%llu misses=%llu "
+        "fallbacks=%llu backend_failures=%llu evaluations=%llu motion=%llu anchors=%llu jittered_viewports=%llu "
+        "unjittered=%llu fullscreen_unshifted=%llu foreign_presents=%llu last_backend=0x%08lx device_removed=0x%08lx frame_ms_avg=%.2f frame_ms_max=%.2f\r\n",
+        reason, modeName(gR->controller.mode()), gR->width, gR->height,
+        (unsigned long long)s.presents, (unsigned long long)s.published, (unsigned long long)s.consecutive,
+        (unsigned long long)s.maxConsecutive, (unsigned long long)s.misses, (unsigned long long)s.fallbacks,
+        (unsigned long long)s.backendFailures, (unsigned long long)gR->st.evaluations,
+        (unsigned long long)gR->st.motionCaptures, (unsigned long long)gR->st.anchors,
+        (unsigned long long)gR->st.jitteredViewports, (unsigned long long)gR->st.unjitteredFrames, (unsigned long long)gR->st.unshiftedFullscreen,
+        (unsigned long long)gR->st.foreignPresents, (unsigned long)gR->st.lastBackend, (unsigned long)gR->st.deviceRemoved,
+        gR->msCount ? gR->msSum / gR->msCount : 0.0, gR->msMax);
+    gR->msSum = gR->msMax = 0; gR->msCount = 0;
+    DWORD written = 0;
+    if (n > 0) WriteFile(f, line, DWORD(n < int(sizeof(line)) ? n : int(sizeof(line)) - 1), &written, nullptr);
+}
+
+// ---------------------------------------------------------------- shader identity
+bool hexToBytes(const char* hex, unsigned char (&out)[32]) noexcept {
+    if (!hex || std::strlen(hex) != 64) return false;
+    auto nib = [](char c) -> int { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+    for (int i = 0; i < 32; ++i) {
+        const int a = nib(hex[2 * i]), b = nib(hex[2 * i + 1]);
+        if (a < 0 || b < 0) return false;
+        out[i] = static_cast<unsigned char>(a * 16 + b);
+    }
+    return true;
+}
+
+HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code, SIZE_T size,
+    ID3D11ClassLinkage* linkage, ID3D11PixelShader** out) {
+    const HRESULT hr = oCreatePixelShader(d, code, size, linkage, out);
+    if (FAILED(hr) || !out || !*out || !code || !size || size > ULONG_MAX || gDead.load() || tInside) return hr;
+    unsigned char digest[32]{};
+    if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
+    for (int r = 0; r < roleCount; ++r) {
+        if (std::memcmp(digest, gRoleHash[r], 32)) continue;
+        bool known = false;
+        for (const auto& slot : gRole[r]) known = known || slot.load() == *out;
+        if (known) continue; // the runtime returned an instance already held
+        (*out)->AddRef();
+        bool stored = false;
+        for (auto& slot : gRole[r]) {
+            ID3D11PixelShader* empty = nullptr;
+            if (slot.compare_exchange_strong(empty, *out)) { stored = true; break; }
+        }
+        if (!stored) {
+            auto& slot = gRole[r][gRoleEvict[r].fetch_add(1) % kRoleSlots];
+            if (auto* old = slot.exchange(*out)) old->Release();
+        }
+    }
+    return hr;
+}
+
+// ---------------------------------------------------------------- viewport jitter
+bool jitterWanted() noexcept { return gR->decision.jitter && !gR->postAnchor && gR->mainBound && gR->width && gR->height; }
+
+// Apply the game's last viewports, shifted when required. Returns whether a
+// shifted viewport was submitted.
+bool submitViewports(UINT n, const D3D11_VIEWPORT* vps) noexcept {
+    if (jitterWanted() && n && n <= D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) {
+        D3D11_VIEWPORT tmp[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+        bool any = false;
+        for (UINT i = 0; i < n; ++i) {
+            tmp[i] = vps[i];
+            const Viewport v{vps[i].TopLeftX, vps[i].TopLeftY, vps[i].Width, vps[i].Height, vps[i].MinDepth, vps[i].MaxDepth};
+            if (fullExtentViewport(v, gR->width, gR->height)) {
+                tmp[i].TopLeftX += gR->decision.offset.x; tmp[i].TopLeftY += gR->decision.offset.y; any = true;
+            }
+        }
+        if (any) {
+            oRSSetViewports(gR->ctx.Get(), n, tmp);
+            std::memcpy(gR->vpsShifted, tmp, n * sizeof(D3D11_VIEWPORT));
+            gR->vpJittered = true; gR->vpOffset = gR->decision.offset; ++gR->st.jitteredViewports;
+            gR->jitteredThisFrame = true;
+            return true;
+        }
+    }
+    oRSSetViewports(gR->ctx.Get(), n, vps);
+    gR->vpJittered = false;
+    return false;
+}
+// Re-issue the cached viewports when the wanted jitter differs from the
+// submitted one (main depth bound/unbound, new frame offset, mode change).
+void refreshViewports() noexcept {
+    if (!gR->vpValid) return;
+    const bool want = jitterWanted();
+    if (!want && !gR->vpJittered) return;
+    if (want && gR->vpJittered && gR->vpOffset.x == gR->decision.offset.x && gR->vpOffset.y == gR->decision.offset.y) return;
+    submitViewports(gR->vpCount, gR->vps);
+}
+void STDMETHODCALLTYPE hkRSSetViewports(ID3D11DeviceContext* c, UINT n, const D3D11_VIEWPORT* vps) {
+    if (!onRender(c)) { oRSSetViewports(c, n, vps); return; }
+    if (n > D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE || (n && !vps)) {
+        gR->vpValid = gR->vpJittered = false;
+        oRSSetViewports(c, n, vps);
+        return;
+    }
+    gR->vpCount = n; if (n) std::memcpy(gR->vps, vps, n * sizeof(D3D11_VIEWPORT));
+    gR->vpValid = true;
+    submitViewports(n, vps);
+}
+void updateMainBound(ID3D11DepthStencilView* dsv) noexcept {
+    bool now = false;
+    if (dsv && gR->mainDepth) {
+        ComPtr<ID3D11Resource> r; dsv->GetResource(r.GetAddressOf());
+        now = r.Get() == gR->mainDepth.Get();
+    }
+    if (now == gR->mainBound) return;
+    gR->mainBound = now;
+    refreshViewports();
+}
+void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) {
+    oOMSetRenderTargets(c, n, rtv, dsv);
+    if (onRender(c)) updateMainBound(dsv);
+}
+void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv,
+    ID3D11DepthStencilView* dsv, UINT slot, UINT uavs, ID3D11UnorderedAccessView* const* uav, const UINT* counts) {
+    oOMSetRenderTargetsAndUAVs(c, n, rtv, dsv, slot, uavs, uav, counts);
+    if (onRender(c) && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) updateMainBound(dsv);
+}
+void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
+    oClearState(c);
+    if (!onRender(c)) return;
+    gR->vpValid = gR->mainBound = gR->vpJittered = false; gR->vpCount = 0; gR->currentPS = nullptr; gR->currentRole = roleNone;
+}
+void STDMETHODCALLTYPE hkPSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
+    oPSSetShader(c, ps, ci, n);
+    if (onRender(c)) { gR->currentPS = ps; gR->currentRole = roleOf(ps); }
+}
+
+// ---------------------------------------------------------------- private GPU work
+constexpr char kPrepareShader[] = R"(
+Texture2D<float> Depth : register(t0);
+cbuffer Params : register(b0) { float2 Jitter; uint2 Extent; };
+// Engine motion-pass constants. The first 16 words are the native
+// current-clip -> previous-clip matrix, stored column by column.
+cbuffer Engine : register(b1) { float4 EngineWords[4]; };
+RWTexture2D<float2> Motion : register(u0);
+RWTexture2D<float> DepthOut : register(u1);
+[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= Extent)) return;
+    float z = Depth.Load(int3(id.xy, 0));
+    bool valid = !(isnan(z) || isinf(z));
+    DepthOut[id.xy] = valid ? saturate(z) : 0;
+    float4x4 M = transpose(float4x4(EngineWords[0], EngineWords[1], EngineWords[2], EngineWords[3]));
+    // Unjittered position of the surface rasterized at this pixel.
+    float2 uv = (float2(id.xy) + 0.5 - Jitter) / float2(Extent);
+    float4 prev = mul(float4(2 * uv.x - 1, 1 - 2 * uv.y, z, 1), M);
+    float2 motion = 0;
+    if (valid && !any(isnan(prev) || isinf(prev)) && prev.w > 1e-8) {
+        float2 ndc = prev.xy / prev.w;
+        motion = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) - uv;
+        if (any(isnan(motion) || isinf(motion)) || any(abs(motion) > 4.0)) motion = 0;
+    }
+    Motion[id.xy] = motion;
+}
+)";
+
+HRESULT ensureProgram() noexcept {
+    if (gR->prepareCs && gR->params) return S_OK;
+    ComPtr<ID3DBlob> blob;
+    HRESULT hr = D3DCompile(kPrepareShader, sizeof(kPrepareShader) - 1, "fc4_direct_prepare", nullptr, nullptr,
+        "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, blob.GetAddressOf(), nullptr);
+    if (FAILED(hr)) return hr;
+    hr = gR->device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, gR->prepareCs.ReleaseAndGetAddressOf());
+    if (FAILED(hr)) return hr;
+    D3D11_BUFFER_DESC bd{}; bd.ByteWidth = 16; bd.Usage = D3D11_USAGE_DEFAULT; bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    return gR->device->CreateBuffer(&bd, nullptr, gR->params.ReleaseAndGetAddressOf());
+}
+
+void releaseSized() noexcept {
+    gR->motion.Reset(); gR->depth.Reset(); gR->output.Reset(); gR->colorCopy.Reset();
+    gR->motionUav.Reset(); gR->depthUav.Reset(); gR->sizedW = gR->sizedH = 0;
+}
+
+HRESULT ensureSized() noexcept {
+    if (gR->sizedW == gR->width && gR->sizedH == gR->height && gR->output) return S_OK;
+    releaseSized();
+    auto make = [&](DXGI_FORMAT f, ComPtr<ID3D11Texture2D>& t, ComPtr<ID3D11UnorderedAccessView>* uav) -> HRESULT {
+        D3D11_TEXTURE2D_DESC d{}; d.Width = gR->width; d.Height = gR->height; d.MipLevels = d.ArraySize = 1;
+        d.Format = f; d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+        HRESULT hr = gR->device->CreateTexture2D(&d, nullptr, t.GetAddressOf());
+        if (SUCCEEDED(hr) && uav) hr = gR->device->CreateUnorderedAccessView(t.Get(), nullptr, uav->GetAddressOf());
+        return hr;
+    };
+    HRESULT hr = make(DXGI_FORMAT_R16G16_FLOAT, gR->motion, &gR->motionUav);
+    if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R32_FLOAT, gR->depth, &gR->depthUav);
+    if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->output, nullptr);
+    // NGX only ever sees resources owned here: it caches views of the
+    // resources it is given, and engine textures are released and reallocated
+    // at world transitions (stale view -> GPU fault -> device removed).
+    if (SUCCEEDED(hr)) hr = make(DXGI_FORMAT_R16G16B16A16_FLOAT, gR->colorCopy, nullptr);
+    if (FAILED(hr)) { releaseSized(); return hr; }
+    gR->sizedW = gR->width; gR->sizedH = gR->height;
+    return S_OK;
+}
+
+// Forget the main depth identity and everything sized from it.
+void forgetScene() noexcept {
+    gR->depthSrv.Reset(); gR->mainDepth.Reset(); gR->mainBound = false;
+    gR->width = gR->height = 0;
+    releaseSized();
+    if (gBackend) { Inside inside; gBackend->release(gR->ctx.Get()); }
+    gR->controller.restart();
+    gR->decision = gR->controller.decision();
+    refreshViewports(); // never leave the rest of the frame shifted
+}
+
+// Engine motion pass: capture depth SRV + reprojection constants (GPU copy).
+void captureMotion() noexcept {
+    auto* c = gR->ctx.Get();
+    ComPtr<ID3D11ShaderResourceView> srv; c->PSGetShaderResources(0, 1, srv.GetAddressOf());
+    ComPtr<ID3D11Buffer> cb; c->PSGetConstantBuffers(0, 1, cb.GetAddressOf());
+    if (!srv || !cb) return;
+    D3D11_SHADER_RESOURCE_VIEW_DESC vd{}; srv->GetDesc(&vd);
+    if (vd.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || vd.Texture2D.MostDetailedMip ||
+        (vd.Format != DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS && vd.Format != DXGI_FORMAT_R32_FLOAT)) return;
+    ComPtr<ID3D11Resource> res; srv->GetResource(res.GetAddressOf());
+    ComPtr<ID3D11Texture2D> tex;
+    if (!res || FAILED(res.As(&tex))) return;
+    D3D11_TEXTURE2D_DESC td{}; tex->GetDesc(&td);
+    if (td.SampleDesc.Count != 1 || td.ArraySize != 1 || td.Width < 64 || td.Height < 36) return;
+    D3D11_BUFFER_DESC bd{}; cb->GetDesc(&bd);
+    if (bd.ByteWidth < 64 || bd.ByteWidth > 4096 || !(bd.BindFlags & D3D11_BIND_CONSTANT_BUFFER)) return;
+    if (gR->ctx1) { // the matrix must start at the beginning of the bound range
+        ComPtr<ID3D11Buffer> ranged; UINT first = 0, count = 0;
+        gR->ctx1->PSGetConstantBuffers1(0, 1, ranged.GetAddressOf(), &first, &count);
+        if (ranged.Get() != cb.Get() || first) return;
+    }
+    if (gR->mainDepth.Get() != res.Get() || gR->width != td.Width || gR->height != td.Height) {
+        const bool known = gR->mainDepth != nullptr;
+        if (known) { forgetScene(); logLine("scene_identity_changed"); }
+        gR->mainDepth = res; gR->width = td.Width; gR->height = td.Height;
+    }
+    Inside inside;
+    if (gR->engineCbBytes != bd.ByteWidth) {
+        D3D11_BUFFER_DESC copy{}; copy.ByteWidth = bd.ByteWidth; copy.Usage = D3D11_USAGE_DEFAULT; copy.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        gR->engineCb.Reset(); gR->engineCbBytes = 0;
+        if (FAILED(gR->device->CreateBuffer(&copy, nullptr, gR->engineCb.GetAddressOf()))) return;
+        gR->engineCbBytes = bd.ByteWidth;
+    }
+    c->CopyResource(gR->engineCb.Get(), cb.Get()); // ordered on the GPU, no CPU readback
+    gR->depthSrv = srv; gR->motionSeen = true; ++gR->st.motionCaptures;
+}
+
+// HDR scene anchor: evaluate DLAA and copy the result into the engine texture
+// that this draw (and the following compose) reads. On any failure the engine
+// texture is left untouched.
+void onAnchor() noexcept {
+    gR->anchorSeen = true; ++gR->st.anchors;
+    if (gR->controller.mode() != Mode::armed || !gR->decision.jitter || !gR->motionSeen || !gR->depthSrv || !gR->engineCb) return;
+    // Never present an unshifted frame to DLAA as jittered: if no main-depth
+    // viewport was shifted this frame, the engine stays native (counted miss).
+    if (!gR->jitteredThisFrame) { ++gR->st.unjitteredFrames; return; }
+    auto* c = gR->ctx.Get();
+    ComPtr<ID3D11ShaderResourceView> srv; c->PSGetShaderResources(0, 1, srv.GetAddressOf());
+    if (!srv) return;
+    ComPtr<ID3D11Resource> res; srv->GetResource(res.GetAddressOf());
+    ComPtr<ID3D11Texture2D> scene;
+    if (!res || FAILED(res.As(&scene))) return;
+    D3D11_TEXTURE2D_DESC sd{}; scene->GetDesc(&sd);
+    const bool typed = sd.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+    if ((!typed && sd.Format != DXGI_FORMAT_R16G16B16A16_TYPELESS) || sd.Width != gR->width || sd.Height != gR->height ||
+        sd.MipLevels != 1 || sd.ArraySize != 1 || sd.SampleDesc.Count != 1 || sd.Usage != D3D11_USAGE_DEFAULT ||
+        res.Get() == gR->mainDepth.Get()) return;
+    if (FAILED(ensureProgram()) || FAILED(ensureSized()) || !gR->colorCopy) return;
+    struct alignas(16) Params { float jx, jy; UINT w, h; } p{gR->decision.offset.x, gR->decision.offset.y, gR->width, gR->height};
+    Inside inside;
+    c->UpdateSubresource(gR->params.Get(), 0, nullptr, &p, 0, 0);
+    {
+        ComputeScope scope(c);
+        ID3D11ShaderResourceView* srvs[]{gR->depthSrv.Get()};
+        ID3D11Buffer* cbs[]{gR->params.Get(), gR->engineCb.Get()};
+        ID3D11UnorderedAccessView* uavs[]{gR->motionUav.Get(), gR->depthUav.Get()};
+        c->CSSetShader(gR->prepareCs.Get(), nullptr, 0);
+        c->CSSetShaderResources(0, 1, srvs);
+        c->CSSetConstantBuffers(0, 2, cbs);
+        c->CSSetUnorderedAccessViews(0, 2, uavs, nullptr);
+        c->Dispatch((gR->width + 7) / 8, (gR->height + 7) / 8, 1);
+    } // outputs unbound before the backend reads them
+    c->CopyResource(gR->colorCopy.Get(), scene.Get()); // never hand the engine texture to NGX
+    ID3D11Texture2D* color = gR->colorCopy.Get();
+    BackendInputs in{};
+    in.color = color; in.depth = gR->depth.Get(); in.motion = gR->motion.Get(); in.output = gR->output.Get();
+    in.width = gR->width; in.height = gR->height;
+    in.jitterX = gR->decision.offset.x * gCfg.jitterSignX; in.jitterY = gR->decision.offset.y * gCfg.jitterSignY;
+    in.mvScaleX = float(gR->width); in.mvScaleY = float(gR->height);
+    in.reset = gR->decision.reset; in.frameTimeMs = gR->frameMs;
+    ++gR->st.evaluations;
+    const HRESULT hr = gBackend->evaluate(c, in);
+    gR->st.lastBackend = hr;
+    if (FAILED(hr)) { gR->backendFailed = true; return; }
+    c->CopyResource(scene.Get(), gR->output.Get());
+    gR->published = true; ++gR->st.copies;
+}
+
+void beforeDraw() noexcept {
+    auto* ps = gR->currentPS;
+    if (!ps || gR->currentRole == roleNone) return;
+    // Defend against a stale cache (state swapped by a third party).
+    ComPtr<ID3D11PixelShader> bound; gR->ctx->PSGetShader(bound.GetAddressOf(), nullptr, nullptr);
+    if (bound.Get() != ps) { gR->currentPS = bound.Get(); gR->currentRole = roleOf(bound.Get()); return; }
+    const bool motion = gR->currentRole == roleMotion;
+    if (motion) { if (!gR->motionSeen) captureMotion(); }
+    else if (!gR->anchorSeen) onAnchor();
+    if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
+}
+// Only 3D geometry is jittered: a draw is shifted when it tests or writes the
+// main depth. Passes without depth test and write (deferred lighting and
+// shadow resolves, full-screen post, overlays) read their inputs through
+// interpolated coordinates and keep the game's own viewport, as with a
+// jittered projection matrix (docs/viewport-jitter-pivot.md). A vertex-count
+// heuristic tried in 551de2b also unshifted depth-tested quads and drew a
+// flickering bar at the bottom of the screen.
+bool depthTestedOrWritten() noexcept {
+    ComPtr<ID3D11DepthStencilState> state; UINT ref = 0;
+    gR->ctx->OMGetDepthStencilState(state.GetAddressOf(), &ref);
+    if (!state) return true; // default state: depth test and write enabled
+    if (state.Get() == gR->dssLast.Get()) return gR->dssLastTested;
+    D3D11_DEPTH_STENCIL_DESC d{}; state->GetDesc(&d);
+    gR->dssLast = state;
+    gR->dssLastTested = d.DepthEnable != FALSE; // DepthEnable=FALSE disables both test and write
+    return gR->dssLastTested;
+}
+template <class F> void drawMaybeUnjittered(F&& draw) noexcept {
+    if (!gR->vpJittered || depthTestedOrWritten()) { draw(); return; }
+    oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vps);
+    draw();
+    oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vpsShifted);
+    ++gR->st.unshiftedFullscreen;
+}
+void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
+    if (!onRender(c)) { oDraw(c, a, b); return; }
+    beforeDraw();
+    drawMaybeUnjittered([&] { oDraw(c, a, b); });
+}
+void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
+    if (!onRender(c)) { oDrawIndexed(c, a, b, v); return; }
+    beforeDraw();
+    drawMaybeUnjittered([&] { oDrawIndexed(c, a, b, v); });
+}
+void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
+    if (!onRender(c)) { oDrawInstanced(c, a, b, d, e); return; }
+    beforeDraw();
+    drawMaybeUnjittered([&] { oDrawInstanced(c, a, b, d, e); });
+}
+void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
+    if (!onRender(c)) { oDrawIndexedInstanced(c, a, b, d, v, e); return; }
+    beforeDraw();
+    drawMaybeUnjittered([&] { oDrawIndexedInstanced(c, a, b, d, v, e); });
+}
+
+// ---------------------------------------------------------------- swapchain
+bool chainDevice(IDXGISwapChain* chain, ComPtr<ID3D11Device>& out) noexcept {
+    return chain && SUCCEEDED(chain->GetDevice(IID_PPV_ARGS(out.GetAddressOf()))) && out;
+}
+
+// Bind the runtime to the first presenting chain's device, on this thread.
+bool bind(IDXGISwapChain* chain) noexcept {
+    ComPtr<ID3D11Device> d;
+    if (!chainDevice(chain, d)) return false;
+    auto* r = new (std::nothrow) Render();
+    if (!r) return false;
+    r->device = d; d->GetImmediateContext(r->ctx.GetAddressOf());
+    if (!r->ctx) { delete r; return false; }
+    r->ctx.As(&r->ctx1); // optional: exact constant-buffer range check
+    r->controller = Controller(gCfg.controller);
+    r->decision = r->controller.decision();
+    QueryPerformanceFrequency(&r->frequency); QueryPerformanceCounter(&r->lastPresent);
+    r->lastChain = chain; r->lastChainOurs = true;
+    gR = r;
+    gOwner.store(GetCurrentThreadId(), std::memory_order_release);
+    return true;
+}
+
+void die(const char* reason) noexcept {
+    if (gR) {
+        gR->decision = {};
+        refreshViewports(); // leave the game's own viewport in place
+        gR->depthSrv.Reset();
+        logLine(reason);
+    }
+    gDead.store(true);
+}
+
+void onPresent(IDXGISwapChain* chain) noexcept {
+    if (!gR) {
+        if (!bind(chain)) return;
+        logLine("bound");
+    }
+    if (!owner()) return;
+    if (chain != gR->lastChain) {
+        ComPtr<ID3D11Device> d;
+        gR->lastChain = chain;
+        gR->lastChainOurs = chainDevice(chain, d) && d.Get() == gR->device.Get();
+        // Another device (overlay, helper window): ignored, never terminal.
+        // The context hooks already filter on the bound immediate context.
+        if (!gR->lastChainOurs && d && !gR->foreignPresentLogged) { gR->foreignPresentLogged = true; logLine("present_from_other_device_ignored"); }
+    }
+    if (!gR->lastChainOurs) { ++gR->st.foreignPresents; return; }
+    LARGE_INTEGER now{}; QueryPerformanceCounter(&now);
+    if (gR->frequency.QuadPart) {
+        const float ms = float(double(now.QuadPart - gR->lastPresent.QuadPart) * 1000.0 / double(gR->frequency.QuadPart));
+        if (ms > 0.f && ms < 1000.f) {
+            gR->frameMs = ms; gR->msSum += ms; ++gR->msCount;
+            if (ms > gR->msMax) gR->msMax = ms;
+        }
+    }
+    gR->lastPresent = now;
+    FrameReport report{};
+    report.motionSeen = gR->motionSeen; report.anchorSeen = gR->anchorSeen;
+    report.published = gR->published; report.backendFailed = gR->backendFailed;
+    gR->st.deviceRemoved = gR->device->GetDeviceRemovedReason();
+    report.deviceLost = gR->st.deviceRemoved != S_OK;
+    const Mode before = gR->controller.mode();
+    gR->decision = gR->controller.onPresent(report);
+    gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = false;
+    gR->depthSrv.Reset();
+    if (gR->decision.wantBackend && gBackend && gR->width && gR->height) {
+        ++gR->st.prepares;
+        HRESULT hr;
+        { Inside inside; hr = gBackend->prepare(gR->ctx.Get(), gR->width, gR->height); }
+        // Compile the prepare shader and size private targets here, at the
+        // Present boundary, instead of in the middle of the first armed frame.
+        if (SUCCEEDED(hr)) { Inside inside; hr = ensureProgram(); if (SUCCEEDED(hr)) hr = ensureSized(); }
+        gR->st.lastBackend = hr;
+        if (SUCCEEDED(hr)) { gR->prepareFailures = 0; gR->controller.setBackendReady(true); }
+        else if (++gR->prepareFailures >= 2) gR->controller.backendBroken();
+        else gR->controller.restart();
+        gR->decision = gR->controller.decision();
+    }
+    if (gR->controller.mode() == Mode::dead) { die(report.deviceLost ? "device_removed" : "backend_broken"); return; }
+    if (gCfg.fpsOverlay) {
+        // At the Present boundary, on the game's back buffer, state restored.
+        static fc4native::FpsOverlay overlay;
+        Inside inside;
+        overlay.presented();
+        overlay.draw(gR->device.Get(), gR->ctx.Get(), chain);
+    }
+    if (gR->controller.mode() != before) logLine(modeName(gR->controller.mode()));
+    else if (gCfg.logInterval && gR->controller.stats().presents % gCfg.logInterval == 0) logLine("tick");
+    refreshViewports();
+}
+
+HRESULT STDMETHODCALLTYPE hkPresent(IDXGISwapChain* chain, UINT sync, UINT flags) {
+    if (!tInside && !gDead.load(std::memory_order_relaxed) && !(flags & DXGI_PRESENT_TEST)) onPresent(chain);
+    Inside inside; // DXGI composition, overlays and Auto HDR run inside: never observed
+    return oPresent(chain, sync, flags);
+}
+
+HRESULT STDMETHODCALLTYPE hkResizeBuffers(IDXGISwapChain* chain, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT flags) {
+    if (!tInside && !gDead.load() && owner() && chain == gR->lastChain && gR->lastChainOurs) {
+        gR->decision = {};
+        refreshViewports();
+        forgetScene(); // releases every private reference before the buffers go away
+        logLine("resize");
+    }
+    Inside inside;
+    return oResizeBuffers(chain, n, w, h, f, flags);
+}
+
+bool hookChainOnce(IDXGISwapChain* chain) noexcept {
+    if (!chain) return false;
+    bool expected = false;
+    if (!gChainHooked.compare_exchange_strong(expected, true)) return true;
+    void** vt = *reinterpret_cast<void***>(chain);
+    // IDXGISwapChain: 8 Present, 13 ResizeBuffers.
+    if (MH_CreateHook(vt[8], reinterpret_cast<void*>(&hkPresent), reinterpret_cast<void**>(&oPresent)) != MH_OK ||
+        MH_CreateHook(vt[13], reinterpret_cast<void*>(&hkResizeBuffers), reinterpret_cast<void**>(&oResizeBuffers)) != MH_OK ||
+        MH_EnableHook(vt[8]) != MH_OK || MH_EnableHook(vt[13]) != MH_OK) {
+        gDead.store(true);
+        return false;
+    }
+    return true;
+}
+
+HRESULT STDMETHODCALLTYPE hkCreateSwapChain(IDXGIFactory* f, IUnknown* dev, DXGI_SWAP_CHAIN_DESC* desc, IDXGISwapChain** out) {
+    const HRESULT hr = oCreateSwapChain(f, dev, desc, out);
+    if (SUCCEEDED(hr) && out && *out && !gDead.load()) hookChainOnce(*out);
+    return hr;
+}
+
+} // namespace
+
+HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, const RuntimeConfig& cfg) noexcept {
+    bool expected = false;
+    if (!device || !backend || !gInstalled.compare_exchange_strong(expected, true)) return E_INVALIDARG;
+    gCfg = cfg; gBackend = backend;
+    const char* ids[roleCount]{cfg.shaders.motion, cfg.shaders.anchor, cfg.shaders.compose};
+    for (int r = 0; r < roleCount; ++r) if (!hexToBytes(ids[r], gRoleHash[r])) { gDead = true; return E_INVALIDARG; }
+    if (BCryptOpenAlgorithmProvider(&gSha, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) { gDead = true; return E_FAIL; }
+    ComPtr<ID3D11DeviceContext> ctx; device->GetImmediateContext(ctx.GetAddressOf());
+    ComPtr<IDXGIDevice> dx; ComPtr<IDXGIAdapter> adapter; ComPtr<IDXGIFactory> factory;
+    if (!ctx || FAILED(device->QueryInterface(IID_PPV_ARGS(dx.GetAddressOf()))) || FAILED(dx->GetAdapter(adapter.GetAddressOf())) ||
+        FAILED(adapter->GetParent(IID_PPV_ARGS(factory.GetAddressOf())))) { gDead = true; return E_FAIL; }
+    const MH_STATUS init = MH_Initialize();
+    if (init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED) { gDead = true; return E_FAIL; }
+    void** dv = *reinterpret_cast<void***>(device);
+    void** cv = *reinterpret_cast<void***>(ctx.Get());
+    void** fv = *reinterpret_cast<void***>(factory.Get());
+    struct H { void* target; void* detour; void** original; };
+    // ID3D11Device: 15 CreatePixelShader. ID3D11DeviceContext: 9 PSSetShader,
+    // 12 DrawIndexed, 13 Draw, 20 DrawIndexedInstanced, 21 DrawInstanced,
+    // 33 OMSetRenderTargets, 34 OMSetRenderTargetsAndUnorderedAccessViews,
+    // 44 RSSetViewports, 110 ClearState. IDXGIFactory: 10 CreateSwapChain.
+    const H hooks[]{
+        {dv[15], reinterpret_cast<void*>(&hkCreatePixelShader), reinterpret_cast<void**>(&oCreatePixelShader)},
+        {cv[9], reinterpret_cast<void*>(&hkPSSetShader), reinterpret_cast<void**>(&oPSSetShader)},
+        {cv[12], reinterpret_cast<void*>(&hkDrawIndexed), reinterpret_cast<void**>(&oDrawIndexed)},
+        {cv[13], reinterpret_cast<void*>(&hkDraw), reinterpret_cast<void**>(&oDraw)},
+        {cv[20], reinterpret_cast<void*>(&hkDrawIndexedInstanced), reinterpret_cast<void**>(&oDrawIndexedInstanced)},
+        {cv[21], reinterpret_cast<void*>(&hkDrawInstanced), reinterpret_cast<void**>(&oDrawInstanced)},
+        {cv[33], reinterpret_cast<void*>(&hkOMSetRenderTargets), reinterpret_cast<void**>(&oOMSetRenderTargets)},
+        {cv[34], reinterpret_cast<void*>(&hkOMSetRenderTargetsAndUAVs), reinterpret_cast<void**>(&oOMSetRenderTargetsAndUAVs)},
+        {cv[44], reinterpret_cast<void*>(&hkRSSetViewports), reinterpret_cast<void**>(&oRSSetViewports)},
+        {cv[110], reinterpret_cast<void*>(&hkClearState), reinterpret_cast<void**>(&oClearState)},
+        {fv[10], reinterpret_cast<void*>(&hkCreateSwapChain), reinterpret_cast<void**>(&oCreateSwapChain)},
+    };
+    unsigned created = 0;
+    auto rollback = [&]() noexcept { for (unsigned i = 0; i < created; ++i) MH_RemoveHook(hooks[i].target); gDead = true; return E_FAIL; };
+    for (const auto& h : hooks) { if (MH_CreateHook(h.target, h.detour, h.original) != MH_OK) return rollback(); ++created; }
+    for (const auto& h : hooks) if (MH_QueueEnableHook(h.target) != MH_OK) return rollback();
+    if (MH_ApplyQueued() != MH_OK) return rollback();
+    if (chain && !hookChainOnce(chain)) return E_FAIL;
+    return S_OK;
+}
+
+bool installed() noexcept { return gInstalled.load() && !gDead.load(); }
+
+RuntimeStats stats() noexcept {
+    RuntimeStats s{};
+    if (!gR) return s;
+    s = gR->st;
+    s.controller = gR->controller.stats();
+    s.mode = gDead.load() ? Mode::dead : gR->controller.mode();
+    s.width = gR->width; s.height = gR->height; s.bound = true;
+    return s;
+}
+
+} // namespace fc4direct

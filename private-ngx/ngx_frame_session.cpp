@@ -1,4 +1,5 @@
 #include "ngx_frame_session.hpp"
+#include "ngx_call_gate.hpp"
 #ifdef _WIN32
 #include "../src/d3d11_bridge.hpp"
 #include "../src/render_geometry.hpp"
@@ -71,6 +72,7 @@ struct NgxFrameSession::Private {
     NgxNativeOptions options{};
     sl::DLSSOptimalSettings optimal{};
     DWORD owner{};
+    NgxCallGate call;
     bool leased{},initialized{},prepared{},failed{},reset{true},submitted{},deltaReady{},contractEvalNoted{};
     uint32_t last{},deltaFrame{};
     float delta{};
@@ -86,6 +88,8 @@ NgxFrameSession::~NgxFrameSession(){
 HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const wchar_t* data,
     const char* project,const NgxNativeOptions& opts,bool exclusive,bool quiet) noexcept {
     auto& p=*impl_;
+    if(p.leased)return E_INVALIDARG;
+    NgxCallGate::Scope operation(p.call);if(!operation)return E_UNEXPECTED;
     if(p.leased||!c||!exclusive||!quiet||!ordinaryDirectory(dir)||!ordinaryDirectory(data)||!guid(project)||
        opts.width<64||opts.height<36||opts.width>16384||opts.height>16384||
        (opts.mode!=QualityMode::dlaa&&opts.mode!=QualityMode::quality)||
@@ -177,24 +181,26 @@ HRESULT NgxFrameSession::start(ID3D11DeviceContext* c,const wchar_t* dir,const w
 }
 HRESULT NgxFrameSession::frameDelta(uint32_t frame,float ms) noexcept {
     auto& p=*impl_;
-    if(!p.owns()||!p.prepared||p.failed||!std::isfinite(ms)||ms<=0||ms>10000||
+    if(!p.owns()||p.call.busy()||!p.prepared||p.failed||!std::isfinite(ms)||ms<=0||ms>10000||
        (p.submitted&&frame<=p.last))return E_INVALIDARG;
     p.deltaFrame=frame;p.delta=ms;p.deltaReady=true;return S_OK;
 }
 bool NgxFrameSession::preparedSettings(sl::DLSSOptimalSettings& s) const noexcept {
-    const auto& p=*impl_;if(!p.owns()||!p.prepared||p.failed)return false;s=p.optimal;return true;
+    const auto& p=*impl_;if(!p.owns()||p.call.busy()||!p.prepared||p.failed)return false;s=p.optimal;return true;
 }
 bool NgxFrameSession::nativeResolutionMode() const noexcept {return impl_->options.mode==QualityMode::dlaa;}
 bool NgxFrameSession::historyResetRequired() const noexcept {return impl_->reset;}
 void NgxFrameSession::invalidateHistory() noexcept {
-    auto& p=*impl_;if(p.owns()){p.reset=true;p.deltaReady=false;}
+    auto& p=*impl_;if(p.owns()){p.call.invalidate();p.reset=true;p.deltaReady=false;}
 }
 bool NgxFrameSession::currentEvaluatedFrame(uint32_t index) const noexcept {
-    const auto& p=*impl_;return p.owns()&&p.prepared&&!p.failed&&!p.reset&&p.submitted&&p.last==index;
+    const auto& p=*impl_;return p.owns()&&!p.call.busy()&&p.prepared&&!p.failed&&!p.reset&&p.submitted&&p.last==index;
 }
 Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     auto& p=*impl_;
     if(!p.owns())return failure("NGX owner/fallback");
+    NgxCallGate::Scope operation(p.call);
+    if(!operation)return failure("NGX reentrant evaluation"); // no nested fallback callback
     if(!h.native){invalidateHistory();return failure("NGX owner/fallback");}
     auto note=[&](unsigned id,const char* label,HRESULT value=S_OK) noexcept {if(p.options.privateTrialStatus)evalTrace.event(L".ngx-eval.log",id,label,value);};
     auto reject=[&](Reply r){note(0,"ngx_frame_rejected",static_cast<HRESULT>(r.outcome));invalidateHistory();h.native(h.user);return r;};
@@ -250,7 +256,11 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     // Auto-exposure does not make an engine pre-exposure factor optional.
     eval.InPreExposure=f.preExposure;eval.InExposureScale=1.f;eval.InFrameTimeDeltaInMsec=p.delta;
     p.deltaReady=false;
+    if(p.call.cancelled())return reject(failure("NGX cancelled before save"));
     if(!h.save(h.user))return reject(failure("NGX save"));
+    // A successful save always has its matching restore, even if the
+    // owner invalidated the history from inside that callback.
+    if(p.call.cancelled()){h.restore(h.user);return reject(failure("NGX cancelled before evaluation"));}
     p.submitted=true;p.last=f.index;
     if(p.options.privateTrialStatus&&!p.contractEvalNoted){
         p.contractEvalNoted=true;
@@ -271,16 +281,20 @@ Reply NgxFrameSession::render(const Frame& f,const FrameHooks& h) {
     if(FAILED(deviceStatus)){
         note(5,"ngx_device_lost",deviceStatus);p.failed=true;return reject(failure("NGX evaluation or publication"));
     }
+    if(p.call.cancelled())return reject(failure("NGX cancelled after evaluation"));
     if(!h.publish(h.user)){
         note(6,"ngx_output_handoff_failed",E_FAIL);p.failed=true;return reject(failure("NGX evaluation or publication"));
     }
     note(7,"ngx_output_handoff_succeeded");
-    p.reset=false;return {Outcome::rendered};
+    // A successful publication callback may already have submitted a copy.
+    // Never replay it; withhold temporal history if invalidated in that call.
+    p.reset=p.call.cancelled();return {Outcome::rendered};
 }
 HRESULT NgxFrameSession::stop(bool quiet) noexcept {
     auto& p=*impl_;
     if(!p.leased)return S_FALSE;
     if(!p.owns()||!quiet)return E_INVALIDARG;
+    NgxCallGate::Scope operation(p.call);if(!operation)return E_UNEXPECTED;
     p.prepared=false;p.failed=true;
     if(p.feature){if(!ok(NVSDK_NGX_D3D11_ReleaseFeature(p.feature)))return E_FAIL;p.feature=nullptr;}
     if(p.params){if(!ok(NVSDK_NGX_D3D11_DestroyParameters(p.params)))return E_FAIL;p.params=nullptr;}

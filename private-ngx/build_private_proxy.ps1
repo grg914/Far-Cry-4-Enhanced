@@ -5,10 +5,13 @@ param(
     [string]$MinHookRoot,
     [string]$StreamlineRoot,
     [switch]$ConfirmPrivateLicense,
-    [switch]$EnablePermissiveDiagnostic
+    [switch]$EnablePermissiveDiagnostic,
+    # Direct DLAA route (docs/direct-dlaa-route.md): one d3d11.dll, exclusive with the historical proxy.
+    [switch]$DirectDlaa
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($DirectDlaa -and $EnablePermissiveDiagnostic) { throw '-DirectDlaa and -EnablePermissiveDiagnostic are exclusive.' }
 if (-not $ConfirmPrivateLicense) { throw 'Review the NVIDIA/DLSS license and confirm authorized private use with -ConfirmPrivateLicense.' }
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitProcess) { throw 'Native Windows x64 PowerShell required.' }
 Get-Command git,python -ErrorAction Stop | Out-Null
@@ -118,12 +121,44 @@ if ($StreamlineRoot) {
 $build = Join-Path $work ('build-' + $commit.Substring(0,12) + '-' + [Guid]::NewGuid().ToString('N'))
 if (Test-Path -LiteralPath $build) { throw 'Build directory already exists.' }
 $diagnosticOption = if ($EnablePermissiveDiagnostic) { 'ON' } else { 'OFF' }
+if ($DirectDlaa) {
+    Invoke-Checked $cmakeExe @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
+        '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON','-DFC4_NGX_FRAME_BACKEND=ON','-DFC4_NGX_PRIVATE_PROXY=OFF','-DFC4_DIRECT_DLAA=ON',
+        "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
+        "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
+    # Builds the proxy, then runs the portable and WARP regressions; a failure stops here.
+    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4DirectDlaaChecks','--parallel','4')
+    if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
+    $direct = Get-Item -LiteralPath (Join-Path $build 'direct-proxy\Release\d3d11.dll')
+    if ($direct.PSIsContainer -or ($direct.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $direct.Length -le 0) { throw 'Invalid output: d3d11.dll' }
+    $directReceipt = [ordered]@{ schema=1; scope='private compilation only'; route='direct-dlaa'; source_commit=$commit;
+        minhook_commit=$minPin; streamline_headers_commit=$slPin; configuration='Release x64';
+        files=@([ordered]@{ name='d3d11.dll'; bytes=$direct.Length; sha256=(Get-FileHash -LiteralPath $direct.FullName -Algorithm SHA256).Hash.ToLowerInvariant() });
+        compiled=$true; game_verified=$false; deployable=$false; checks=@('direct_dlaa_core_test','warp_direct_dlaa_test') }
+    $directReceipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
+    Write-Host "PRIVATE DIRECT DLAA BUILD SUCCEEDED: $($direct.FullName)"
+    Write-Host "Receipt: $(Join-Path $build 'private-build-receipt.json')"
+    Write-Host 'No game installed or launched. Do not distribute these private binaries.'
+    return
+}
 Invoke-Checked $cmakeExe @('-S',(Join-Path $repo 'private-ngx'),'-B',$build,'-A','x64',
     "-DFC4_NGX_PRIVATE_PERMISSIVE_DIAGNOSTIC=$diagnosticOption",
     '-DFC4_NGX_PRIVATE_LICENSE_ACCEPTED=ON','-DFC4_NGX_FRAME_BACKEND=ON','-DFC4_NGX_PRIVATE_PROXY=ON',
     "-DFC4_NGX_SDK_ROOT=$NgxSdkRoot","-DMINHOOK_SOURCE_DIR=$MinHookRoot",
     "-DSTREAMLINE_INCLUDE_DIR=$(Join-Path $StreamlineRoot 'include')")
 Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4PrivateNgxProxy','--parallel','4')
+$prototypeChecks = @()
+if ($EnablePermissiveDiagnostic) {
+    # Reuse the existing focused fixtures on the exact private build,
+    # not the full historical qualification or a second hardware session.
+    # No receipt is issued if any test executable fails.
+    # Build the parent-level aggregate. Direct --target names for
+    # EXCLUDE_FROM_ALL child projects are not in the parent VS solution.
+    Invoke-Checked $cmakeExe @('--build',$build,'--config','Release','--target','FC4PrivatePrototypeChecks','--parallel','4')
+    # Assigned only after the checked aggregate returns successfully.
+    $prototypeChecks = @('native_geometry_warmup_test','warp_hooks_test','warp_hooks_test dxgi-pixels','warp_frame_surface_probe_test','dunia_constants_test','d3d11_motion_decode_test','warp_constant_capture_test','d3d11_frame_test','d3d11_snapshot_test')
+    Write-Host 'PRIVATE PROTOTYPE: eight targeted native/temporal/WARP fixtures passed (nine executions).'
+}
 if ((Read-Git $repo @('rev-parse','HEAD')) -ne $commit -or (Read-Git $repo @('status','--porcelain','--untracked-files=no'))) { throw 'Source changed during private build; do not install.' }
 $payload = Ordinary-Directory (Join-Path $build 'proxy\Release')
 $files = @()
@@ -134,7 +169,8 @@ foreach ($name in @('d3d11.dll','FC4Enhanced.dll','FC4D3D11Bridge.dll')) {
 }
 $receipt = [ordered]@{ schema=1; scope='private compilation only'; source_commit=$commit;
     minhook_commit=$minPin; streamline_headers_commit=$slPin; configuration='Release x64';
-    files=$files; compiled=$true; game_verified=$false; deployable=$false; permissive_diagnostic=[bool]$EnablePermissiveDiagnostic }
+    files=$files; compiled=$true; game_verified=$false; deployable=$false; permissive_diagnostic=[bool]$EnablePermissiveDiagnostic;
+    prototype_checks=$prototypeChecks }
 $receipt | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $build 'private-build-receipt.json') -Encoding UTF8
 Write-Host "PRIVATE BUILD SUCCEEDED: $payload"
 Write-Host "Receipt: $(Join-Path $build 'private-build-receipt.json')"

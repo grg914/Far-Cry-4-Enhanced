@@ -27,6 +27,8 @@ CONFLICTS = {n.casefold() for n in NAMES} | {
 SDK_BLOB = "23c4672e4a31ef303e8f98ff4f0d146bd1718ccf"
 MINHOOK_PIN = "c3fcafdc10146beb5919319d0683e44e3c30d537"
 STREAMLINE_PIN = "625db07d4bca5abc67d781c42af7e7fb0761f1b6"
+# Exact checked aggregate executions; not an SDK or gameplay attestation.
+PROTOTYPE_CHECKS = ["native_geometry_warmup_test","warp_hooks_test","warp_hooks_test dxgi-pixels","warp_frame_surface_probe_test","dunia_constants_test","d3d11_motion_decode_test","warp_constant_capture_test","d3d11_frame_test","d3d11_snapshot_test"]
 
 def digest(path):
     info = regular(path)
@@ -51,6 +53,9 @@ def load_build_receipt(build, payload, expected_commit, *, permissive_diagnostic
         r.get('game_verified') is not False or r.get('deployable') is not False or
         r.get('permissive_diagnostic',False) is not permissive_diagnostic):
         raise ValueError('private build receipt does not match current source/pins; build a fresh private kit')
+    checks = r.get('prototype_checks', [])
+    if checks != (PROTOTYPE_CHECKS if permissive_diagnostic else []):
+        raise ValueError('private targeted fixture list missing or mismatched; build a fresh private kit')
     rows = r.get('files')
     if not isinstance(rows, list) or len(rows) != len(NAMES):
         raise ValueError('invalid private build file list')
@@ -575,7 +580,10 @@ def permissive_publication_observation(record):
         return {**result,"status":"invalid_evidence"}
     marker_file="trial.ngx-permissive.log"
     required=(marker_file,"trial.ngx-host.log","trial.ngx-eval.log","trial.ngx-progress.log")
-    result["fault_evidence"]="trial.ngx-fault.log" in logs or "trial.ngx-fault.log" in invalid
+    crash=record.get("application_crash_check")
+    crash_observed=isinstance(crash,dict) and crash.get("status")=="game_crash_event"
+    result["application_crash_observed"]=crash_observed
+    result["fault_evidence"]=crash_observed or "trial.ngx-fault.log" in logs or "trial.ngx-fault.log" in invalid
     if any(name in invalid for name in required):
         return {**result,"status":"invalid_evidence"}
     markers=logs.get(marker_file)
@@ -587,8 +595,20 @@ def permissive_publication_observation(record):
              "diagnostic_geometry_submitted","diagnostic_partial_raster_sealed",
              "diagnostic_compose_submitted","diagnostic_compose_present_join")
     negative=("diagnostic_shifted_interval_aborted","diagnostic_partial_raster_miss","diagnostic_history_discarded")
-    identity=None;seen={}
+    identity=None;seen={};writer_states=set()
     for i,line in enumerate(markers):
+        # Pass109 added bounded state witnesses to this same log. They
+        # never establish a publication marker or replace SDK evidence.
+        writer=re.fullmatch(r"diagnostic_scene_writer interval=([1-9]\d{0,19}) ordinal=([1-9]\d{0,19}) native_color=([01]) state=(none|binding|draw|depth|topology|viewport_count|viewport_extent_or_range|secondary_viewport|predication_or_stage|shader|stream_output|raster_or_scissor|sample_mask|blend_or_mask|logic_op) pid=(\d{1,10}) tid=(\d{1,10}) value=0x(00000000|00000001)",line)
+        if writer:
+            interval,ordinal,native_color,state,pid,tid,value=writer.groups()
+            if (int(interval)>2**64-1 or int(ordinal)>2**64-1 or
+                identity!=(pid,tid) or value in writer_states or
+                (state=="none")!=(value=="00000000") or
+                "diagnostic_geometry_submitted" not in seen):
+                return {**result,"status":"invalid_evidence"}
+            writer_states.add(value)
+            continue
         m=re.fullmatch(r"([a-z_]+) pid=(\d{1,10}) tid=(\d{1,10}) value=0x([0-9a-f]{8})",line)
         if not m:return {**result,"status":"invalid_evidence"}
         name,pid,tid,value=m.groups()
@@ -646,7 +666,8 @@ def permissive_publication_observation(record):
                               ("ngx_output_handoff_succeeded","00000000"))):
         return {**result,"status":"sdk_witness_missing_or_invalid"}
     result["process_id"]=int(pid);result["thread_id"]=int(tid)
-    result["status"]="publication_observed" if result["sampled_joined_images"] else "publication_markers_only"
+    result["status"]=("publication_observed_with_crash" if crash_observed else "publication_observed") if result["sampled_joined_images"] else (
+        "publication_markers_with_crash" if crash_observed else "publication_markers_only")
     return result
 
 
@@ -713,7 +734,7 @@ def ngx_parameter_observation(record):
 def diagnostic_warmup_observation(record):
     """First-occurrence witnesses, not a frequency census or a safety gate."""
     result={"status":"unavailable","exact_native_present_observed":False,
-            "max_observed_native_streak":0,"sealed_present_refusals":[],
+            "max_observed_native_streak":0,"prototype_fast_arm_observed":False,"prototype_endpoint_arm":None,"sealed_present_refusals":[],
             "activation_allowed":False}
     name="trial.ngx-warmup.log"
     if record.get("mode")!="permissive_diagnostic":
@@ -724,16 +745,48 @@ def diagnostic_warmup_observation(record):
     if name not in logs:
         return result
     lines=logs[name]
-    if not qualification_marker_lines(lines) or not 1<=len(lines)<=20:
+    if not qualification_marker_lines(lines) or not 1<=len(lines)<=32:
         return {**result,"status":"invalid_evidence"}
     suffix=r" pid=(\d{1,10}) tid=(\d{1,10}) value=0x([0-9a-f]{8})"
+    deferred_values={"wait":"00000000","rejected":"80004005","stable":"00000000",
+                     "boundary":"00000001","witness_missing":"00000001","shader_burst":"00000001",
+                     "shader_busy":"00000001","foreign":"00000001","sample":"00000000",
+                     "recheck":"00000001","terminal":"80004005"}
+    deferred=[]
+    native=[]
+    deferred_identity=None
+    for line in lines:
+        if not line.startswith("native_deferred_activation_"):
+            native.append(line)
+            continue
+        m=re.fullmatch(r"native_deferred_activation_([a-z_]+)"+suffix,line)
+        if not m:
+            return {**result,"status":"invalid_evidence"}
+        marker,pid,tid,value=m.groups()
+        if (deferred_values.get(marker)!=value or marker in deferred or
+            (deferred_identity is not None and deferred_identity!=(pid,tid)) or
+            (not deferred and marker not in ("wait","rejected")) or
+            (deferred and marker in ("wait","rejected")) or
+            ("rejected" in deferred or "stable" in deferred or "terminal" in deferred)):
+            return {**result,"status":"invalid_evidence"}
+        deferred_identity=(pid,tid)
+        deferred.append(marker)
+    if deferred:
+        result["deferred_activation"]={"status":"stable" if "stable" in deferred else
+            "rejected" if "rejected" in deferred or "terminal" in deferred else "waiting",
+            "markers":deferred}
+    if not native:
+        return {**result,"status":"observed"}
+    if len(native)>21:
+        return {**result,"status":"invalid_evidence"}
+    lines=native
     names=("raster_not_ready","next_geometry_not_ready","publication_not_ready","next_depth_not_ready",
            "selected_depth_mismatch","query_not_clear","present_mutation_or_query_loss",
            "present_ineligible","present_failed","context_conflict","resize_suspended")
-    identity=None
+    identity=deferred_identity
     seen=set()
     for line in lines:
-        m=re.fullmatch(r"(diagnostic_exact_native_present|diagnostic_native_streak count=\d{1,2}|diagnostic_sealed_present_refusal bit=\d{1,2} mask=\d{1,4} streak=\d{1,2})"+suffix,line)
+        m=re.fullmatch(r"(diagnostic_exact_native_present|diagnostic_prototype_fast_arm|diagnostic_prototype_endpoint_arm mask=\d{1,4} mutation=[01] query_epoch=[01]|diagnostic_native_streak count=\d{1,2}|diagnostic_sealed_present_refusal bit=\d{1,2} mask=\d{1,4} streak=\d{1,2})"+suffix,line)
         if not m:
             return {**result,"status":"invalid_evidence"}
         label,pid,tid,value=m.groups()
@@ -744,7 +797,19 @@ def diagnostic_warmup_observation(record):
             if value!="00000000" or result["exact_native_present_observed"]:
                 return {**result,"status":"invalid_evidence"}
             result["exact_native_present_observed"]=True
+        elif label=="diagnostic_prototype_fast_arm":
+            if value!="00000000" or result["prototype_fast_arm_observed"] or result["max_observed_native_streak"]:
+                return {**result,"status":"invalid_evidence"}
+            result["prototype_fast_arm_observed"]=True
+        elif label.startswith("diagnostic_prototype_endpoint_arm"):
+            mask,mutation,epoch=(int(x.split("=")[1]) for x in label.split()[1:])
+            if (value!="00000000" or not result["prototype_fast_arm_observed"] or
+                result["prototype_endpoint_arm"] is not None or mask not in (64,65) or not (mutation or epoch)):
+                return {**result,"status":"invalid_evidence"}
+            result["prototype_endpoint_arm"]={"prior_mask":mask,"mutation_observed":bool(mutation),"query_epoch_changed":bool(epoch)}
         elif label.startswith("diagnostic_native_streak"):
+            if result["prototype_fast_arm_observed"]:
+                return {**result,"status":"invalid_evidence"}
             count=int(label.split("=")[1])
             if (value!="00000000" or not result["exact_native_present_observed"] or
                 not 1<=count<=8 or count!=result["max_observed_native_streak"]+1):
@@ -760,10 +825,67 @@ def diagnostic_warmup_observation(record):
     return result
 
 
+def terminal_passthrough_observation(record):
+    """One terminal marker, not a native stability or qualification proof."""
+    name="trial.ngx-terminal.log"
+    result={"status":"unavailable","activation_allowed":False}
+    if record.get("mode")!="permissive_diagnostic":
+        return result
+    if name in record.get("invalid_logs",[]):
+        return {**result,"status":"invalid_evidence"}
+    logs=record.get("logs",{})
+    if name not in logs:
+        return result
+    lines=logs[name]
+    if not qualification_marker_lines(lines) or len(lines)!=1 or not re.fullmatch(
+        r"diagnostic_terminal_native_passthrough pid=\d{1,10} tid=\d{1,10} value=0x00000000",lines[0]):
+        return {**result,"status":"invalid_evidence"}
+    return {**result,"status":"observed"}
+
+
+def deferred_activation_census(record):
+    """Bounded cumulative pre-attach evidence; never an activation gate."""
+    name="trial.ngx-deferred-census.log"
+    result={"status":"unavailable","snapshots":[],"activation_allowed":False}
+    if record.get("mode")!="permissive_diagnostic":
+        return result
+    logs=record.get("logs",{})
+    if name in record.get("invalid_logs",[]):
+        return {**result,"status":"invalid_evidence"}
+    if name not in logs:
+        return result
+    lines=logs[name]
+    if not qualification_marker_lines(lines):
+        return {**result,"status":"invalid_evidence"}
+    keys=("seq","ms","n","ok","unsafe","miss","burst","busy","dup","max_create","best_ms","max_gap")
+    pattern="deferred_census "+" ".join(key+r"=(\d{1,10})" for key in keys)+r" pid=(\d{1,10}) tid=(\d{1,10}) value=0x00000000"
+    rows=[]
+    identity=None
+    previous={key:0 for key in keys}
+    for line in lines:
+        m=re.fullmatch(pattern,line)
+        if not m:
+            return {**result,"status":"invalid_evidence"}
+        values=tuple(map(int,m.groups()))
+        row=dict(zip(keys,values[:-2]))
+        ident=values[-2:]
+        if (any(v>0xffffffff for v in values) or (identity is not None and identity!=ident) or
+            row["seq"]!=previous["seq"]+1 or row["ms"]-previous["ms"]<5000 or
+            row["n"]<=previous["n"] or any(row[k]<previous[k] for k in keys) or
+            row["ok"]+row["unsafe"]+row["miss"]>row["n"] or
+            any(row[k]>row["n"] for k in ("burst","busy","dup")) or
+            (row["burst"]>0)!=(row["max_create"]>8)):
+            return {**result,"status":"invalid_evidence"}
+        identity=ident
+        rows.append(row)
+        previous=row
+    return {**result,"status":"observed","snapshots":rows}
+
+
 def collect_trial_report(session, source_commit, cleanup, process_exit_code=None, mode='legacy_shader',
                          *, crash_check=None, build_identity=None, campaign=None):
     limits = {"trial.ngx-trial.log":8192, "trial.ngx-resize.log":8192, "trial.ngx-fault.log":8192, "trial.ngx-host.log":8192, "trial.ngx-jitter.log":8192, "trial.ngx-camera-pair.log":8192, "trial.ngx-patch-audit.log":8192, "trial.ngx-memory.log":8192, "trial.ngx-callback-time.log":8192, "trial.ngx-material.log":8192, "trial.ngx-eval.log":8192, "trial.ngx-compose.log":8192, "trial.ngx-contract.log":8192,
-              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-permissive.log":8192, "trial.ngx-warmup.log":8192, "trial.ngx-present-callers.log":8192,
+              "trial.ngx-progress.log":64*3072, "trial.ngx-refusals.log":513*384, "trial.ngx-stall.log":8192, "trial.ngx-raster.log":513*2048, "trial.ngx-pairs.log":513*2048, "trial.ngx-structural.log":513*2048, "trial.ngx-permissive.log":8192, "trial.ngx-warmup.log":8192, "trial.ngx-deferred-census.log":8192, "trial.ngx-terminal.log":8192, "trial.ngx-retry.log":8192, "trial.ngx-late-depth.log":8192, "trial.ngx-postcompose.log":8192, "trial.ngx-route.log":8192, "trial.ngx-camera-selection.log":8192, "trial.ngx-present-callers.log":8192,
               "trial.bridge.log":8192, "trial.hooks.log":8192}
     logs, unavailable, invalid_logs = {}, [], []
     for name, limit in limits.items():
@@ -777,7 +899,7 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
                 raise ValueError("oversize log")
             if name in ('trial.ngx-progress.log','trial.ngx-patch-audit.log','trial.ngx-camera-pair.log','trial.ngx-callback-time.log',
                         'trial.ngx-trial.log','trial.ngx-host.log','trial.ngx-resize.log','trial.ngx-fault.log','trial.ngx-contract.log',
-                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log','trial.ngx-permissive.log','trial.ngx-warmup.log') or (
+                        'trial.ngx-refusals.log','trial.ngx-raster.log','trial.ngx-pairs.log','trial.ngx-structural.log','trial.ngx-permissive.log','trial.ngx-warmup.log','trial.ngx-deferred-census.log','trial.ngx-terminal.log','trial.ngx-retry.log','trial.ngx-late-depth.log','trial.ngx-postcompose.log','trial.ngx-route.log','trial.ngx-camera-selection.log') or (
                         mode=='permissive_diagnostic' and name=='trial.ngx-eval.log'):
                 # Preserve blank lines and a torn final record for strict
                 # evidence logs. A malformed existing file is not absence.
@@ -817,6 +939,8 @@ def collect_trial_report(session, source_commit, cleanup, process_exit_code=None
     if mode == 'permissive_diagnostic':
         report['observer_census'] = observer_census_status(logs)
         report['diagnostic_warmup']=diagnostic_warmup_observation(report)
+        report['deferred_activation_census']=deferred_activation_census(report)
+        report['terminal_passthrough']=terminal_passthrough_observation(report)
         report['diagnostic_only']=True
         report['strict_qualification_allowed']=False
         report['permissive_publication']=permissive_publication_observation(report)

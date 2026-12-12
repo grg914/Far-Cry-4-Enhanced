@@ -8,7 +8,7 @@
 #include "../native-runtime/private_permissive_policy.hpp"
 namespace fc4 {
 namespace {
-fc4native::StartupTrace composeTrace,memoryTrace;
+fc4native::StartupTrace composeTrace,memoryTrace,cameraSelectionTrace;
 void noteNativeMemory(ID3D11Device* device,const NativeTexturePlan& plan,bool allocated) noexcept {
     LocalMemoryBudget budget{};
     const auto hr=queryLocalMemoryBudget(device,budget);
@@ -34,9 +34,10 @@ struct NativeDlaaSession::Binding {
     ComPtr<ID3D11ShaderResourceView> reconstructed;
     D3DPostFxTargets privatePostFx;
     bool privateSrComposition{};
+    bool callbackBusy{},cancelRequested{},cancelFault{}; // render owner only
     static HRESULT WINAPI privateColor(void* u,UINT64 interval,ID3D11ShaderResourceView** out) noexcept {
         auto* b=static_cast<Binding*>(u);
-        if(!out||*out||!b||!b->owns()||!b->session||!b->privateSrComposition||b->unjitteredEvaluationOnly||
+        if(!out||*out||!b||!b->owns()||!b->session||b->callbackBusy||b->cancelFault||!b->privateSrComposition||b->unjitteredEvaluationOnly||
            !b->privatePostFx.colorSrv||
            !nativePrivateColorCurrent(interval,b->published,b->pending,b->frameBase,b->lastIndex,
                b->session->currentEvaluatedFrame(b->lastIndex)))return E_INVALIDARG;
@@ -62,11 +63,26 @@ struct NativeDlaaSession::Binding {
     bool owns() const noexcept{return owner==GetCurrentThreadId();}
     void cancelPending() noexcept {
         if(!owns()||!session)return;
+        if(callbackBusy){cancelRequested=true;return;}
+        // Guard cleanup itself against a nested host callback.
+        callbackBusy=true;
         pending=matrixInterval=cameraInterval=published=0;
         // Cancel both the pending input handoff and any provisional
         // publication. Never expose an old private SR image after reset.
-        executor.cancelHandoff(*session);session->invalidateHistory();
+        if(!executor.cancelHandoff(*session))cancelFault=true;
+        session->invalidateHistory();
+        cancelRequested=false;callbackBusy=false;
     }
+    struct CallbackScope {
+        Binding& binding;
+        explicit CallbackScope(Binding& b) noexcept:binding(b){binding.callbackBusy=true;}
+        ~CallbackScope() noexcept {
+            binding.callbackBusy=false;
+            if(binding.cancelRequested)binding.cancelPending();
+        }
+        CallbackScope(const CallbackScope&)=delete;
+        CallbackScope& operator=(const CallbackScope&)=delete;
+    };
     static void WINAPI cancel(void* u) noexcept {
         auto* b=static_cast<Binding*>(u);
         if(!b||!b->owns()||!b->session)return;
@@ -76,7 +92,15 @@ struct NativeDlaaSession::Binding {
     static HRESULT WINAPI capture(void* u,ID3D11DeviceContext* ctx,UINT64 interval,
         ID3D11UnorderedAccessView* depth,ID3D11ShaderResourceView* motion) noexcept {
         auto* b=static_cast<Binding*>(u);
-        if(!b||!b->owns()||!b->session)return E_INVALIDARG;
+        if(!b||!b->owns()||!b->session||b->callbackBusy||b->cancelFault)return E_INVALIDARG;
+        CallbackScope callbackScope(*b);
+        if(!motion&&b->permissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()){
+            if(!b->executor.matches(ctx)||!interval||b->pending!=interval||b->last!=interval||
+               b->matrixInterval||b->cameraInterval){b->cancelPending();return E_INVALIDARG;}
+            const auto hr=b->executor.refreshDuniaSplitDepth(*b->session,b->lastIndex,depth);
+            if(hr!=S_OK)b->cancelPending();
+            return b->cancelRequested? (hr==S_OK?E_ABORT:hr):hr;
+        }
         if(!b->executor.matches(ctx)||!interval||interval<=b->last||
            interval>UINT64(UINT(-1))-b->frameBase||b->pending){
             // A refused same-owner capture cannot leave a stale pending
@@ -89,41 +113,80 @@ struct NativeDlaaSession::Binding {
         if(!b->published||interval!=b->published+1)b->session->invalidateHistory();
         b->last=interval;b->matrixInterval=b->cameraInterval=0;
         const UINT index=b->frameBase+static_cast<UINT>(interval);
+        if(b->cancelRequested)return E_ABORT;
         const auto hr=b->executor.captureDuniaDepthMotion(*b->session,index,depth,motion,true,true,b->incomingMotion,true);
-        if(hr==S_OK){b->pending=interval;b->lastIndex=index;}
+        if(hr==S_OK){b->lastIndex=index;if(!b->cancelRequested)b->pending=interval;}
         else b->cancelPending();
-        return hr;
+        return hr==S_OK&&b->cancelRequested?E_ABORT:hr;
     }
     static HRESULT WINAPI matrix(void* u,UINT64 interval,const float* words) noexcept {
         auto* b=static_cast<Binding*>(u);
-        if(!b||!b->owns()||!words||!interval||b->pending!=interval||b->matrixInterval)return E_INVALIDARG;
+        if(!b||!b->owns()||b->callbackBusy||b->cancelFault||!words||!interval||b->pending!=interval||b->matrixInterval)return E_INVALIDARG;
         for(unsigned i=0;i<16;++i)if(!std::isfinite(words[i]))return E_INVALIDARG;
         std::memcpy(b->matrixWords.data(),words,16*sizeof(float));b->matrixInterval=interval;return S_OK;
     }
     static HRESULT WINAPI camera(void* u,UINT64 interval,const float* words) noexcept {
         auto* b=static_cast<Binding*>(u);
-        if(!b||!b->owns()||!words||!interval||b->pending!=interval)return E_INVALIDARG;
+        if(!b||!b->owns()||b->callbackBusy||b->cancelFault||!words||!interval||b->pending!=interval)return E_INVALIDARG;
         if(b->viewportTrial||b->unjitteredEvaluationOnly||b->permissiveDiagnostic){
             if(b->matrixInterval!=interval)return E_INVALIDARG;
             std::array<float,232> candidate{};std::memcpy(candidate.data(),words,sizeof(candidate));
             if(b->permissiveDiagnostic){
                 if(!b->projectionWitness)return E_INVALIDARG;
-                if(!b->projectionWitness->matchesDiagnosticTemporalCandidate(interval,candidate,
-                    b->matrixWords,b->width,b->height))return S_FALSE;
+                unsigned mask{};
+                const bool prototype=fc4native::privatePrototypeLiveBuilt();
+                bool matched=b->projectionWitness->matchesDiagnosticTemporalCandidate(interval,candidate,
+                    b->matrixWords,b->width,b->height,prototype?&mask:nullptr);
+                // The raster observer and accepted temporal draw can retain
+                // different previous poses. Try the latter only against the
+                // same current raster, shifts and independent native matrix.
+                // Never replace or hide a distinct valid temporal match.
+                std::array<float,232> retained{};
+                if(prototype&&!(mask&1u)&&b->projectionWitness->readDiagnosticTemporalWitness(
+                    interval,candidate,b->matrixWords,b->width,b->height,retained)){
+                    if(matched&&!fc4native::nativeCameraDecoderWordsAgree(candidate.data(),retained.data())&&
+                       !equivalentDiagnosticTemporalCamera(candidate,retained,b->matrixWords,b->width,b->height)){
+                        cameraSelectionTrace.event(L".ngx-camera-selection.log",5,"diagnostic_camera_distinct_matches",E_INVALIDARG);
+                        return E_INVALIDARG;
+                    }
+                    if(!matched){
+                        candidate=retained;matched=true;
+                        cameraSelectionTrace.event(L".ngx-camera-selection.log",6,"diagnostic_camera_retained_temporal_witness");
+                    }
+                }
+                if(!matched){
+                    if(prototype){
+                        char label[112]{};
+                        std::snprintf(label,sizeof(label),"diagnostic_camera_candidate_refused interval=%llu mask=%u",
+                            static_cast<unsigned long long>(interval),mask);
+                        cameraSelectionTrace.event(L".ngx-camera-selection.log",mask,label,S_FALSE);
+                    }
+                    return S_FALSE;
+                }
             }else if(!matchesDuniaCenteredCamera(candidate,b->matrixWords,b->width,b->height))return S_FALSE;
             if(b->cameraInterval){
                 // Reprojection alone can be identical for different absolute
                 // poses. Never choose arbitrarily among distinct matches.
-                return b->cameraInterval==interval&&fc4native::nativeCameraDecoderWordsAgree(
-                    b->cameraWords.data(),candidate.data())?S_OK:E_INVALIDARG;
+                if(b->cameraInterval!=interval)return E_INVALIDARG;
+                if(fc4native::nativeCameraDecoderWordsAgree(b->cameraWords.data(),candidate.data()))return S_OK;
+                if(b->permissiveDiagnostic&&fc4native::privatePrototypeLiveBuilt()){
+                    if(equivalentDiagnosticTemporalCamera(b->cameraWords,candidate,b->matrixWords,b->width,b->height)){
+                        cameraSelectionTrace.event(L".ngx-camera-selection.log",4,"diagnostic_camera_redundant_inverse_equivalent");
+                        return S_OK;
+                    }
+                    cameraSelectionTrace.event(L".ngx-camera-selection.log",5,"diagnostic_camera_distinct_matches",E_INVALIDARG);
+                }
+                return E_INVALIDARG;
             }
+            b->cameraWords=candidate;b->cameraInterval=interval;return S_OK;
         }else if(b->cameraInterval)return E_INVALIDARG;
         std::memcpy(b->cameraWords.data(),words,232*sizeof(float));b->cameraInterval=interval;return S_OK;
     }
     static HRESULT WINAPI compose(void* u,ID3D11DeviceContext* ctx,UINT64 interval,
         ID3D11ShaderResourceView* scene,ID3D11RenderTargetView* color,ID3D11RenderTargetView* luma) noexcept {
         auto* b=static_cast<Binding*>(u);
-        if(!b||!b->owns())return E_INVALIDARG;
+        if(!b||!b->owns()||!b->session||b->callbackBusy||b->cancelFault)return E_INVALIDARG;
+        CallbackScope callbackScope(*b);
         auto note=[&](unsigned id,const char* label,HRESULT value=S_OK) noexcept {
             if(b->viewportTrial||b->unjitteredEvaluationOnly||b->permissiveDiagnostic)composeTrace.event(L".ngx-compose.log",id,label,value);
         };
@@ -275,8 +338,12 @@ struct NativeDlaaSession::Binding {
             // FC5-style private input ownership: color, depth and motion
             // are isolated from native resources before SDK evaluation.
             // Keep the exact native scene solely as the publication join.
+            if(b->cancelRequested)return reject(E_ABORT);
             const auto stage=b->executor.stageDuniaSplitPostFx(*b->session,frame,scene,temporal,e.convention,camera,e.frame,producer.Get(),true,b->incomingMotion?&e.incomingMotion:nullptr,false);
             if(stage.outcome!=Outcome::ready)return refuse(16,stage.stage?stage.stage:"compose_evaluation_stage",E_FAIL);
+            // A cancellation during SDK evaluation cannot be overwritten by
+            // a successful evaluation return or grant a new native draw.
+            if(b->cancelRequested||!b->session->currentEvaluatedFrame(index))return reject(E_ABORT);
             // Bring-up is an isolated NGX evaluation, never an image
             // replacement. The original native compose runs once; discard
             // the private output/history. The explicit result acknowledges
@@ -288,6 +355,13 @@ struct NativeDlaaSession::Binding {
             }
             const auto result=b->executor.publishPostFx(*b->session,index,route,true,true);
             if(result.outcome!=Outcome::rendered)return refuse(18,result.stage?result.stage:"compose_publish_failed",E_FAIL);
+            // The native replacement draw has already been submitted.
+            // Preserve its return status (no duplicate native draw), but
+            // never renew publication/history after a nested cancellation.
+            if(b->cancelRequested||!b->session->currentEvaluatedFrame(index)){
+                b->cancelPending();
+                return b->privateSrComposition?E_ABORT:FC4_NATIVE_SUBMITTED_CANCELLED;
+            }
             b->lastPublishedCamera=camera;
             b->pending=b->matrixInterval=b->cameraInterval=0;b->published=interval;
             return b->privateSrComposition?FC4_NATIVE_PRIVATE_COMPOSED:S_OK;
@@ -379,11 +453,13 @@ HRESULT NativeDlaaSession::attachImpl(FrameSession& session,ID3D11DeviceContext*
 }
 HRESULT NativeDlaaSession::detach(bool quiet) noexcept {
     if(!binding_)return S_FALSE;
-    if(!quiet||!binding_->owns())return E_INVALIDARG;
+    if(!quiet||!binding_->owns()||binding_->callbackBusy)return E_INVALIDARG;
+    if(binding_->cancelFault)return E_UNEXPECTED; // retain storage on unresolved cancellation
     const auto hr=binding_->combinedInstall?binding_->combinedInstall(nullptr,nullptr,nullptr,nullptr,nullptr):
         binding_->install(nullptr,nullptr,nullptr,nullptr);
     if(hr!=S_OK)return hr;
     binding_->cancelPending();
+    if(binding_->cancelFault)return E_UNEXPECTED;
     if(binding_->lastIndex>highWater_)highWater_=binding_->lastIndex;
     binding_.reset();return S_OK;
 }

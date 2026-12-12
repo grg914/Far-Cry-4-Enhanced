@@ -2,6 +2,7 @@
 #include "native_draw_submission.hpp"
 #include "native_geometry_frame.hpp"
 #include "native_active_queries.hpp"
+#include "private_permissive_policy.hpp"
 #include "scoped_viewport_jitter.hpp"
 #include "single_viewport.hpp"
 #include "pass_trace.hpp"
@@ -11,6 +12,8 @@
 #include <memory>
 #include <thread>
 #include <atomic>
+#include <vector>
+#include <cstdio>
 #include <wrl/client.h>
 using Microsoft::WRL::ComPtr;
 static unsigned observations;
@@ -31,7 +34,7 @@ static HRESULT WINAPI beginNativeOnly(void*,UINT64,UINT,UINT,float* j) noexcept 
 static HRESULT WINAPI sealNativeOnly(void*,UINT64,ID3D11Resource*,UINT64 count,const float* j) noexcept {
     return count==1&&j[0]==0.f&&j[1]==0.f?S_OK:S_FALSE;
 }
-int main(){
+static int run(){
     unsigned count=0,mode=0;
     auto original=[&]() noexcept {++count;};
     FC4NativeGeometryCallbacks cb{&mode,exerciseGeometry};
@@ -267,10 +270,17 @@ int main(){
         // both endpoint states are clear but the old witness is invalid.
         const auto before=queries.beginEpoch();
         if(!queries.clearSince(before))return 1100;
-        queries.begin(query.Get());ctx->Begin(query.Get());
-        if(queries.clearSince(before)||queries.clear())return 1101;
+        queries.begin(query.Get(),100);ctx->Begin(query.Get());
+        if(queries.clearSince(before)||queries.clear()||!queries.knownActive())return 1101;
+        const auto detail=queries.describeActive(147);
+        if(detail.count!=1||detail.typeMask!=(1u<<D3D11_QUERY_OCCLUSION)||detail.maxAge!=47)return 1111;
+        if(!fc4native::prototypePendingQueryWait(true,queries.knownActive(),true,false)||
+           fc4native::prototypePendingQueryWait(false,true,true,false)||
+           fc4native::prototypePendingQueryWait(true,true,false,false)||
+           fc4native::prototypePendingQueryWait(true,true,true,true))return 1110;
         ctx->End(query.Get());queries.end(query.Get());
-        if(!queries.clear()||queries.clearSince(before)||queries.lossMask())return 1102;
+        if(!queries.clear()||queries.clearSince(before)||queries.lossMask()||queries.knownActive())return 1102;
+        if(queries.describeActive(148).count||queries.describeActive(148).typeMask)return 1112;
         const auto next=queries.beginEpoch();
         if(next==before||!queries.clearSince(next))return 1103;
         fc4native::NativeGeometryWarmup witness;
@@ -287,7 +297,8 @@ int main(){
         ctx->End(event.Get());queries.end(event.Get());
         if(!queries.clearSince(next)||queries.lossMask())return 1107;
         queries.opaqueExecution();
-        if(queries.clearSince(next))return 1108;
+        if(queries.clearSince(next)||queries.knownActive()||
+           fc4native::prototypePendingQueryWait(true,queries.knownActive(),true,false))return 1108;
         queries.reset();
         if(queries.beginEpoch()!=0||!queries.clearSince(0))return 1109;
         for(const auto* route:{&combined,&viewportCombined}){
@@ -749,8 +760,50 @@ int main(){
         ctx->RSSetState(nullptr);ctx->RSSetViewports(1,&vp);
         ctx->RSSetScissorRects(0,nullptr);
     }
+    {
+        // A full native color composition may blend; strict overwrite
+        // mode must still refuse the very same live blend state.
+        D3D11_BLEND_DESC bd{};
+        auto& rt=bd.RenderTarget[0];rt.BlendEnable=TRUE;
+        rt.SrcBlend=D3D11_BLEND_ONE;rt.DestBlend=D3D11_BLEND_ONE;rt.BlendOp=D3D11_BLEND_OP_ADD;
+        rt.SrcBlendAlpha=D3D11_BLEND_ONE;rt.DestBlendAlpha=D3D11_BLEND_ONE;rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;
+        rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+        ComPtr<ID3D11BlendState> additive,partial;
+        if(FAILED(device->CreateBlendState(&bd,additive.GetAddressOf())))return 1660;
+        ctx->OMSetBlendState(additive.Get(),nullptr,0xffffffffu);
+        const char* reason=nullptr;
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,false,&reason)||
+           std::strcmp(reason,"blend_or_mask")||
+           !fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true,&reason))return 1661;
+        bd.RenderTarget[0].RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_RED;
+        if(FAILED(device->CreateBlendState(&bd,partial.GetAddressOf())))return 1662;
+        ctx->OMSetBlendState(partial.Get(),nullptr,0xffffffffu);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true))return 1663;
+        ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+        auto range=vp;range.MinDepth=.25f;range.MaxDepth=.75f;
+        ctx->RSSetViewports(1,&range);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true)||
+           !fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true))return 1664;
+        range.Width=127;ctx->RSSetViewports(1,&range);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true))return 1665;
+        ctx->RSSetViewports(1,&vp);
+        D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.ScissorEnable=TRUE;
+        ComPtr<ID3D11RasterizerState> scissor;
+        if(FAILED(device->CreateRasterizerState(&rd,scissor.GetAddressOf())))return 1666;
+        ctx->RSSetState(scissor.Get());
+        D3D11_RECT rect{-1,-1,129,73};ctx->RSSetScissorRects(1,&rect);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true)||
+           !fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true))return 1667;
+        rect.right=127;ctx->RSSetScissorRects(1,&rect);
+        if(fc4native::sceneWriterRasterState(ctx.Get(),128,72,4,0,true,true))return 1668;
+        ctx->RSSetState(nullptr);ctx->RSSetScissorRects(0,nullptr);
+    }
     fp16.fullscreenStateCandidate=TRUE;
     if(!fc4native::archivedSceneWriterCandidate(fp16))return 54;
+    for(unsigned mask=0;mask<16;++mask){
+        const bool allowed=fc4native::prototypeStructuralSceneWriterAllowed(mask&1,mask&2,mask&4,mask&8);
+        if(allowed!=(mask==11))return 55;
+    }
     auto alternateWriter=fp16;
     alternateWriter.pixelSha256[0]='a';
     if(!fc4native::structuralSceneWriterCandidate(alternateWriter)||fc4native::archivedSceneWriterCandidate(alternateWriter))return 55;
@@ -867,7 +920,8 @@ int main(){
         if(!prepare()||sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||
            !sealed.seal(combined,7,stencilTex.Get()))return 262;
         ctx->OMSetDepthStencilState(readState.Get(),0);
-        if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready())return 263;
+        if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready()||
+           fc4native::rasterDepthStencilWriteMask(ctx.Get(),stencilView.Get()))return 263;
         ctx->OMSetDepthStencilState(writeState.Get(),0);
         if(sealed.observeSealedDepthWrite(ctx.Get(),otherView.Get())||!sealed.ready())return 264;
         D3D11_DEPTH_STENCIL_VIEW_DESC readOnlyDesc{};stencilView->GetDesc(&readOnlyDesc);
@@ -875,15 +929,200 @@ int main(){
         ComPtr<ID3D11DepthStencilView> readOnlyView;
         if(FAILED(device->CreateDepthStencilView(stencilTex.Get(),&readOnlyDesc,readOnlyView.GetAddressOf()))||
            sealed.observeSealedDepthWrite(ctx.Get(),readOnlyView.Get())||!sealed.ready())return 265;
-        if(!sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected())return 266;
-        if(!prepare()||!sealed.seal(combined,7,stencilTex.Get()))return 267;
+        using First=fc4native::GeometryFirstRefusal;
+        if(!(fc4native::rasterDepthStencilWriteMask(ctx.Get(),stencilView.Get())&1u)||
+           !sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected()||
+           sealed.firstRefusal()!=First::sealedDepthWrite)return 266;
+        sealed.reject();sealed.requireRasterBoundary(false);
+        if(sealed.firstRefusal()!=First::sealedDepthWrite)return 266;
+        if(!prepare()||sealed.firstRefusal()!=First::none||!sealed.seal(combined,7,stencilTex.Get()))return 267;
         ctx->OMSetDepthStencilState(backWriteState.Get(),0);
         if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready())return 268;
         ctx->OMSetDepthStencilState(reachableBackState.Get(),0);
-        if(!sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected())return 269;
+        if(fc4native::rasterDepthStencilWriteMask(ctx.Get(),stencilView.Get())!=2u||
+           !sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.rejected())return 269;
         if(!prepare()||!sealed.seal(combined,7,stencilTex.Get()))return 270;
         sealed.closeViewport();ctx->OMSetDepthStencilState(nullptr,0);
         if(sealed.observeSealedDepthWrite(ctx.Get(),stencilView.Get())||!sealed.ready())return 271;
+        // Opaque writes remain hard refusals even after the raster window;
+        // an unrelated allocation cannot change the sticky first reason.
+        ComPtr<ID3D11Resource> otherResource;otherView->GetResource(otherResource.GetAddressOf());
+        if(!otherResource)return 271;
+        sealed.opaqueDepthWrite(otherResource.Get());
+        if(sealed.firstRefusal()!=First::none)return 271;
+        sealed.opaqueDepthWrite(stencilTex.Get());
+        if(!sealed.rejected()||sealed.firstRefusal()!=First::opaqueDepthWrite)return 271;
+        // Strict closed raster never gets this narrowly typed exception.
+        if(!prepare()||!sealed.seal(combined,7,stencilTex.Get()))return 1669;
+        sealed.closeViewport();
+        if(sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,true))return 1670;
+        sealed.reset(false,true);
+        if(!sealed.begin(combined,7,128,72)||!sealed.admit(stencilView.Get()))return 1671;
+        sealed.submitted(true,true);sealed.submitted(true,true);
+        if(!sealed.seal(combined,7,stencilTex.Get())||
+           sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,true))return 1672;
+        sealed.closeViewport();
+        if(!sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,true)||
+           !sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,true)||
+           sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,false)||
+           sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_STENCIL,true)||
+           sealed.prototypeRetiredDepthClear(readOnlyView.Get(),D3D11_CLEAR_DEPTH,true)||
+           sealed.prototypeRetiredDepthClear(otherView.Get(),D3D11_CLEAR_DEPTH,true)||
+           sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH|4u,true))return 1673;
+        auto bgraDesc=stencilDesc;bgraDesc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;bgraDesc.BindFlags=D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> bgra;ComPtr<ID3D11RenderTargetView> bgraView;
+        if(FAILED(device->CreateTexture2D(&bgraDesc,nullptr,bgra.GetAddressOf()))||
+           FAILED(device->CreateRenderTargetView(bgra.Get(),nullptr,bgraView.GetAddressOf())))return 1675;
+        D3D11_DEPTH_STENCIL_DESC stencilOnly=noWrite;stencilOnly.DepthEnable=FALSE;
+        stencilOnly.StencilEnable=TRUE;stencilOnly.FrontFace.StencilPassOp=D3D11_STENCIL_OP_REPLACE;
+        stencilOnly.BackFace=stencilOnly.FrontFace;
+        ComPtr<ID3D11DepthStencilState> stencilOnlyState;
+        if(FAILED(device->CreateDepthStencilState(&stencilOnly,stencilOnlyState.GetAddressOf())))return 1676;
+        D3D11_BLEND_DESC masked{};masked.RenderTarget[0].SrcBlend=D3D11_BLEND_ONE;
+        masked.RenderTarget[0].DestBlend=D3D11_BLEND_ZERO;masked.RenderTarget[0].BlendOp=D3D11_BLEND_OP_ADD;
+        masked.RenderTarget[0].SrcBlendAlpha=D3D11_BLEND_ONE;masked.RenderTarget[0].DestBlendAlpha=D3D11_BLEND_ZERO;
+        masked.RenderTarget[0].BlendOpAlpha=D3D11_BLEND_OP_ADD;
+        ComPtr<ID3D11BlendState> zeroColor;
+        if(FAILED(device->CreateBlendState(&masked,zeroColor.GetAddressOf())))return 1677;
+        auto* bgraTarget=bgraView.Get();ctx->OMSetRenderTargets(1,&bgraTarget,stencilView.Get());
+        ctx->OMSetDepthStencilState(stencilOnlyState.Get(),0);ctx->OMSetBlendState(zeroColor.Get(),nullptr,0xffffffffu);
+        if(sealed.prototypeRetiredStencilPass(ctx.Get(),stencilView.Get())||
+           !sealed.notePrototypeRetiredDepth(stencilView.Get(),D3D11_CLEAR_DEPTH,true)||
+           !sealed.prototypeRetiredStencilPass(ctx.Get(),stencilView.Get())||
+           sealed.prototypeRetiredStencilPass(ctx.Get(),otherView.Get()))return 1678;
+        ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+        if(sealed.prototypeRetiredStencilPass(ctx.Get(),stencilView.Get()))return 1679;
+        ctx->OMSetBlendState(zeroColor.Get(),nullptr,0xffffffffu);ctx->OMSetDepthStencilState(writeState.Get(),0);
+        if(sealed.prototypeRetiredStencilPass(ctx.Get(),stencilView.Get()))return 1680;
+        ctx->OMSetDepthStencilState(stencilOnlyState.Get(),0);
+        if(fc4native::prototypePresentDrawRefusals(ctx.Get())!=2u)return 1681;
+        ctx->OMSetDepthStencilState(readState.Get(),0);
+        if(fc4native::prototypePresentDrawRefusals(ctx.Get()))return 1682;
+        ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);
+        if(fc4native::prototypePresentDrawRefusals(ctx.Get())!=1u)return 1683;
+        constexpr std::string_view tailVS="9b308968c6040bf34c446d1462010b8d76c8af39305b762519aa26e314cc7ee0";
+        constexpr std::string_view tailPS="11fbd79683230e08de1d91c5fde7f0b85a403179b6f4dd071fc4575f759c5b86";
+        auto fp16Desc=bgraDesc;fp16Desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        ComPtr<ID3D11Texture2D> fp16;ComPtr<ID3D11RenderTargetView> fp16View;
+        if(FAILED(device->CreateTexture2D(&fp16Desc,nullptr,fp16.GetAddressOf()))||
+           FAILED(device->CreateRenderTargetView(fp16.Get(),nullptr,fp16View.GetAddressOf())))return 1687;
+        auto* fp16Target=fp16View.Get();ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+        auto tail=[&](std::string_view v,std::string_view p,UINT w,UINT h) noexcept {
+            return fc4native::prototypePresentOffscreenTail(ctx.Get(),fc4native::prototypePresentDrawRefusals(ctx.Get()),w,h,v,p);
+        };
+        if(!tail(tailVS,tailPS,fp16Desc.Width,fp16Desc.Height)||
+           tail("unknown",tailPS,fp16Desc.Width,fp16Desc.Height)||
+           tail(tailVS,"unknown",fp16Desc.Width,fp16Desc.Height)||
+           tail(tailVS,tailPS,fp16Desc.Width+1,fp16Desc.Height))return 1688;
+        // Extra mips are not a different mip-0 output path. Actual WARP
+        // texture with GENERATE_MIPS, plus rejected shared and nonzero view.
+        auto mipDesc=fp16Desc;mipDesc.MipLevels=2;
+        mipDesc.BindFlags|=D3D11_BIND_SHADER_RESOURCE;mipDesc.MiscFlags=D3D11_RESOURCE_MISC_GENERATE_MIPS;
+        ComPtr<ID3D11Texture2D> mipTexture;
+        ComPtr<ID3D11RenderTargetView> mip0,mip1;
+        D3D11_RENDER_TARGET_VIEW_DESC md{};md.Format=mipDesc.Format;md.ViewDimension=D3D11_RTV_DIMENSION_TEXTURE2D;
+        if(FAILED(device->CreateTexture2D(&mipDesc,nullptr,mipTexture.GetAddressOf()))||
+           FAILED(device->CreateRenderTargetView(mipTexture.Get(),&md,mip0.GetAddressOf())))return 1691;
+        md.Texture2D.MipSlice=1;
+        if(FAILED(device->CreateRenderTargetView(mipTexture.Get(),&md,mip1.GetAddressOf())))return 1692;
+        auto* mipTarget=mip0.Get();ctx->OMSetRenderTargets(1,&mipTarget,nullptr);
+        fc4native::PrototypePresentOffscreenDetails details;
+        auto classify=[&]() noexcept {return fc4native::prototypePresentOffscreenTail(ctx.Get(),
+            fc4native::prototypePresentDrawRefusals(ctx.Get()),mipDesc.Width,mipDesc.Height,tailVS,tailPS,&details);};
+        if(!classify()||details.reason||details.texture.MipLevels!=2)return 1693;
+        mipTarget=mip1.Get();ctx->OMSetRenderTargets(1,&mipTarget,nullptr);
+        if(classify()||details.reason!=4||details.view.Texture2D.MipSlice!=1)return 1694;
+        auto shared=mipDesc;shared.MiscFlags|=D3D11_RESOURCE_MISC_SHARED;
+        if(fc4native::prototypePresentOffscreenAllocation(shared,mipDesc.Width,mipDesc.Height))return 1695;
+        shared=mipDesc;shared.BindFlags=D3D11_BIND_RENDER_TARGET;
+        if(fc4native::prototypePresentOffscreenAllocation(shared,mipDesc.Width,mipDesc.Height))return 1696;
+        // Candidate bridge: distinguish the real source from an identical
+        // descriptor, destination alias, unbound/incorrect input slot.
+        // The slot is synthetic, not an assertion about the original PS.
+        auto sourceDesc=bgraDesc;sourceDesc.BindFlags|=D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture2D> bridgeSource,impostor;
+        ComPtr<ID3D11ShaderResourceView> bridgeSrv,impostorSrv;
+        if(FAILED(device->CreateTexture2D(&sourceDesc,nullptr,bridgeSource.GetAddressOf()))||
+           FAILED(device->CreateTexture2D(&sourceDesc,nullptr,impostor.GetAddressOf()))||
+           FAILED(device->CreateShaderResourceView(bridgeSource.Get(),nullptr,bridgeSrv.GetAddressOf()))||
+           FAILED(device->CreateShaderResourceView(impostor.Get(),nullptr,impostorSrv.GetAddressOf())))return 1697;
+        ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+        constexpr UINT inputSlot=3;
+        auto* input=bridgeSrv.Get();ctx->PSSetShaderResources(inputSlot,1,&input);
+        auto bridge=[&](ID3D11Resource* dst,UINT slot) noexcept {
+            return fc4native::prototypePresentBridgeBinding(ctx.Get(),bridgeSource.Get(),dst,slot,sourceDesc.Width,sourceDesc.Height);
+        };
+        if(!bridge(fp16.Get(),inputSlot)||bridge(bridgeSource.Get(),inputSlot)||
+           bridge(nullptr,inputSlot)||bridge(fp16.Get(),inputSlot+1)||
+           bridge(fp16.Get(),D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT)||
+           fc4native::prototypePresentBridgeBinding(ctx.Get(),impostor.Get(),fp16.Get(),inputSlot,sourceDesc.Width,sourceDesc.Height))return 1698;
+        input=impostorSrv.Get();ctx->PSSetShaderResources(inputSlot,1,&input);
+        if(bridge(fp16.Get(),inputSlot))return 1699;
+        input=nullptr;ctx->PSSetShaderResources(inputSlot,1,&input);
+        if(bridge(fp16.Get(),inputSlot))return 1700;
+        // WARP uses actual textures and SRVs for the authenticated t0/t1
+        // contract. The observed DXGI flag is supplied only to the
+        // structural helper; the live wrapper obtains it from GetUsage.
+        using Bridge=fc4native::PrototypeDxgiTail;
+        D3D11_TEXTURE3D_DESC lutDesc{};lutDesc.Width=lutDesc.Height=lutDesc.Depth=32;
+        lutDesc.MipLevels=1;lutDesc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;lutDesc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        ComPtr<ID3D11Texture3D> lut;ComPtr<ID3D11ShaderResourceView> lutSrv;
+        D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;sd.MaxLOD=D3D11_FLOAT32_MAX;
+        sd.ComparisonFunc=D3D11_COMPARISON_NEVER;
+        ComPtr<ID3D11SamplerState> linear;
+        if(FAILED(device->CreateTexture3D(&lutDesc,nullptr,lut.GetAddressOf()))||
+           FAILED(device->CreateShaderResourceView(lut.Get(),nullptr,lutSrv.GetAddressOf()))||
+           FAILED(device->CreateSamplerState(&sd,linear.GetAddressOf())))return 1701;
+        ctx->ClearState();ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+        D3D11_VIEWPORT bridgeVp{0,0,float(sourceDesc.Width),float(sourceDesc.Height),0,1};
+        ctx->RSSetViewports(1,&bridgeVp);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        ID3D11ShaderResourceView* bridgeInputs[]{bridgeSrv.Get(),lutSrv.Get()};
+        ctx->PSSetShaderResources(0,2,bridgeInputs);auto* sampler=linear.Get();ctx->PSSetSamplers(1,1,&sampler);
+        auto classifyDxgi=[&](UINT count=4,UINT start=0,DXGI_USAGE flags=DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_BACK_BUFFER) noexcept {
+            return fc4native::prototypePresentDxgiBindings(ctx.Get(),bridgeSource.Get(),fp16.Get(),
+                sourceDesc.Width,sourceDesc.Height,count,start,flags);
+        };
+        if(classifyDxgi()!=Bridge::joined||classifyDxgi(3)!=Bridge::rejected||
+           classifyDxgi(4,1)!=Bridge::rejected||classifyDxgi(4,0,DXGI_USAGE_RENDER_TARGET_OUTPUT)!=Bridge::rejected||
+           fc4native::prototypePresentDxgiTail(ctx.Get(),bridgeSource.Get(),1,sourceDesc.Width,sourceDesc.Height,4,0,tailVS,tailPS)!=Bridge::rejected)return 1702;
+        bridgeInputs[0]=impostorSrv.Get();ctx->PSSetShaderResources(0,2,bridgeInputs);
+        if(classifyDxgi()!=Bridge::unjoined)return 1703;
+        bridgeInputs[0]=nullptr;ctx->PSSetShaderResources(0,2,bridgeInputs);
+        if(classifyDxgi()!=Bridge::rejected)return 1704;
+        bridgeInputs[0]=bridgeSrv.Get();bridgeInputs[1]=nullptr;ctx->PSSetShaderResources(0,2,bridgeInputs);
+        if(classifyDxgi()!=Bridge::rejected)return 1705;
+        bridgeInputs[1]=lutSrv.Get();ctx->PSSetShaderResources(0,2,bridgeInputs);
+        ctx->OMSetRenderTargets(1,&fp16Target,stencilView.Get());
+        if(classifyDxgi()!=Bridge::rejected)return 1706;
+        ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        if(classifyDxgi()!=Bridge::rejected)return 1707;
+        ctx->ClearState();
+        ctx->OMSetDepthStencilState(readState.Get(),0);
+        ctx->OMSetRenderTargets(1,&fp16Target,stencilView.Get());
+        if(tail(tailVS,tailPS,fp16Desc.Width,fp16Desc.Height))return 1689;
+        ctx->OMSetRenderTargets(1,&bgraTarget,nullptr);
+        if(tail(tailVS,tailPS,fp16Desc.Width,fp16Desc.Height))return 1690;
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+        if(fc4native::prototypePresentDrawRefusals(ctx.Get())||
+           tail(tailVS,tailPS,fp16Desc.Width,fp16Desc.Height))return 1684;
+        auto stagingDesc=bgraDesc;stagingDesc.Usage=D3D11_USAGE_STAGING;stagingDesc.BindFlags=0;
+        stagingDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> stagingRead,stagingWrite;
+        if(FAILED(device->CreateTexture2D(&stagingDesc,nullptr,stagingRead.GetAddressOf())))return 1685;
+        stagingDesc.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+        if(FAILED(device->CreateTexture2D(&stagingDesc,nullptr,stagingWrite.GetAddressOf()))||
+           !fc4native::prototypePresentReadback(stagingRead.Get())||
+           fc4native::prototypePresentReadback(stagingWrite.Get())||
+           fc4native::prototypePresentReadback(bgra.Get()))return 1686;
+        sealed.opaqueDepthWrite(stencilTex.Get()); // all nonclassified writes still hard-refuse
+        if(sealed.prototypeRetiredDepthClear(stencilView.Get(),D3D11_CLEAR_DEPTH,true)||!sealed.rejected())return 1674;
+        sealed.reset();
+        if(sealed.firstRefusal()!=First::none||sealed.requireRasterBoundary(false)||
+           sealed.firstRefusal()!=First::rasterBoundary)return 271;
+        sealed.reject();
+        if(sealed.firstRefusal()!=First::rasterBoundary)return 271;
     }
     ctx->OMSetDepthStencilState(readState.Get(),0);
     ID3D11RenderTargetView* pair[]{colorView.Get(),motionView.Get()};
@@ -1362,7 +1601,9 @@ int main(){
         if(!FC4ReadActivePixelStats(&stats)||stats.draws)return 7;
         ctx->Draw(3,0);ctx->DrawIndexed(3,0,0);
         ctx->PSSetShader(nullptr,nullptr,0);ctx->Draw(3,0);
-        if(!FC4ReadActivePixelStats(&stats)||stats.draws!=3||stats.nullShader!=1||stats.unknown)return 8;
+        if(!FC4ReadActivePixelStats(&stats)||stats.draws!=3||stats.nullShader!=1||stats.unknown){
+            std::fprintf(stderr,"hook stats draws=%u null=%u unknown=%u expected=3,1,0\n",stats.draws,stats.nullShader,stats.unknown);return 8;
+        }
         unsigned rows=0;
         for(UINT i=0;i<4096;++i){FC4ActivePixelRow row{};if(FC4ReadActivePixelRow(i,&row)){
             ++rows;if(row.draws!=2||!row.firstOrdinal||row.fullscreenOrdinal)return 9;
@@ -1422,4 +1663,184 @@ int main(){
         if(registry->composeVertex(ctx.Get(),128,72,proof.GetAddressOf())!=E_INVALIDARG||proof)return 18;
     }
     ctx->ClearState();if(!FC4Stop())return 6;return result;
+}
+// Separate process from the interception fixture: WARP may specialize
+// its context dispatch after actual rendering. Keep FC4Start's original
+// hook-test preconditions and all legacy counter assertions unchanged.
+static int runDxgiPixels(){
+    ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> ctx;
+    if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,device.GetAddressOf(),nullptr,ctx.GetAddressOf())))return 1;
+    D3D11_TEXTURE2D_DESC sourceDesc{};sourceDesc.Width=128;sourceDesc.Height=72;
+    sourceDesc.MipLevels=sourceDesc.ArraySize=sourceDesc.SampleDesc.Count=1;
+    sourceDesc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;sourceDesc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    auto fp16Desc=sourceDesc;fp16Desc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;fp16Desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> bridgeSource,fp16;
+    ComPtr<ID3D11ShaderResourceView> bridgeSrv;ComPtr<ID3D11RenderTargetView> fp16View;
+    if(FAILED(device->CreateTexture2D(&sourceDesc,nullptr,bridgeSource.GetAddressOf()))||
+       FAILED(device->CreateTexture2D(&fp16Desc,nullptr,fp16.GetAddressOf()))||
+       FAILED(device->CreateShaderResourceView(bridgeSource.Get(),nullptr,bridgeSrv.GetAddressOf()))||
+       FAILED(device->CreateRenderTargetView(fp16.Get(),nullptr,fp16View.GetAddressOf())))return 1697;
+    auto* fp16Target=fp16View.Get();
+    using Bridge=fc4native::PrototypeDxgiTail;
+    D3D11_TEXTURE3D_DESC lutDesc{};lutDesc.Width=lutDesc.Height=lutDesc.Depth=32;
+    lutDesc.MipLevels=1;lutDesc.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;lutDesc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    // Synthetic constant RGB LUT with exactly representable FP16 values.
+    // No original Windows shader or LUT contents are used.
+    std::vector<unsigned short> lutData(32*32*32*4);
+    for(size_t i=0;i<lutData.size();i+=4){
+        lutData[i]=0x3800;lutData[i+1]=0x3400;lutData[i+2]=0x3c00;lutData[i+3]=0x3c00;
+    }
+    D3D11_SUBRESOURCE_DATA lutInit{lutData.data(),32*8,32*32*8};
+    ComPtr<ID3D11Texture3D> lut;ComPtr<ID3D11ShaderResourceView> lutSrv;
+    D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;sd.MaxLOD=D3D11_FLOAT32_MAX;
+    sd.ComparisonFunc=D3D11_COMPARISON_NEVER;
+    ComPtr<ID3D11SamplerState> linear;
+    if(FAILED(device->CreateTexture3D(&lutDesc,&lutInit,lut.GetAddressOf()))||
+       FAILED(device->CreateShaderResourceView(lut.Get(),nullptr,lutSrv.GetAddressOf()))||
+       FAILED(device->CreateSamplerState(&sd,linear.GetAddressOf())))return 1701;
+    ctx->ClearState();ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+    D3D11_VIEWPORT bridgeVp{0,0,float(sourceDesc.Width),float(sourceDesc.Height),0,1};
+    ctx->RSSetViewports(1,&bridgeVp);ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ID3D11ShaderResourceView* bridgeInputs[]{bridgeSrv.Get(),lutSrv.Get()};
+    ctx->PSSetShaderResources(0,2,bridgeInputs);auto* sampler=linear.Get();ctx->PSSetSamplers(1,1,&sampler);
+    // End-to-end WARP surrogate: actual GPU pipeline draw, readback and
+    // 600 consecutive confirmed logical joins. This is not DXGI/NGX
+    // runtime proof: the synthetic shaders and usage flag are explicit.
+    constexpr char bridgeVertex[]="float4 main(uint i:SV_VertexID):SV_Position{return float4((i&1u)?1.0:-1.0,(i&2u)?-1.0:1.0,0.0,1.0);}";
+    constexpr char bridgePixel[]="Texture2D<float4> InputColor:register(t0);Texture3D<float4> ColorLut:register(t1);SamplerState LinearFilter:register(s1);float4 main(float4 p:SV_Position):SV_Target{float4 c=InputColor.Load(int3(int2(p.xy),0));return float4(ColorLut.SampleLevel(LinearFilter,c.rgb*(31.0/32.0)+(0.5/32.0),0.0).rgb,c.a);}";
+    ComPtr<ID3DBlob> bridgeVCode,bridgePCode;
+    ComPtr<ID3D11VertexShader> bridgeVS;ComPtr<ID3D11PixelShader> bridgePS;
+    auto compileBridge=[&](const char* shader,size_t length,const char* profile,ID3DBlob** code){
+        ComPtr<ID3DBlob> errors;
+        const HRESULT hr=D3DCompile(shader,length,nullptr,nullptr,nullptr,"main",profile,0,0,code,errors.GetAddressOf());
+        if(FAILED(hr))std::fprintf(stderr,"bridge compile %s hr=%08lx %s\n",profile,static_cast<unsigned long>(hr),
+            errors?static_cast<const char*>(errors->GetBufferPointer()):"");
+        return SUCCEEDED(hr);
+    };
+    if(!compileBridge(bridgeVertex,sizeof(bridgeVertex)-1,"vs_5_0",bridgeVCode.GetAddressOf())||
+       !compileBridge(bridgePixel,sizeof(bridgePixel)-1,"ps_5_0",bridgePCode.GetAddressOf())||
+       FAILED(device->CreateVertexShader(bridgeVCode->GetBufferPointer(),bridgeVCode->GetBufferSize(),nullptr,bridgeVS.GetAddressOf()))||
+       FAILED(device->CreatePixelShader(bridgePCode->GetBufferPointer(),bridgePCode->GetBufferSize(),nullptr,bridgePS.GetAddressOf())))return 1708;
+    // Explicit fixture state, independent of WARP defaults and previous
+    // tests. This still passes the identical live classification guards.
+    D3D11_RASTERIZER_DESC rs{};rs.FillMode=D3D11_FILL_SOLID;rs.CullMode=D3D11_CULL_NONE;rs.DepthClipEnable=TRUE;
+    D3D11_DEPTH_STENCIL_DESC ds{};ds.DepthEnable=FALSE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;ds.DepthFunc=D3D11_COMPARISON_ALWAYS;
+    ComPtr<ID3D11RasterizerState> bridgeRaster;ComPtr<ID3D11DepthStencilState> bridgeDepth;
+    if(FAILED(device->CreateRasterizerState(&rs,bridgeRaster.GetAddressOf()))||
+       FAILED(device->CreateDepthStencilState(&ds,bridgeDepth.GetAddressOf())))return 1717;
+    ctx->RSSetState(bridgeRaster.Get());ctx->OMSetDepthStencilState(bridgeDepth.Get(),0);
+    ctx->OMSetBlendState(nullptr,nullptr,0xffffffffu);ctx->IASetInputLayout(nullptr);
+    auto dstReadDesc=fp16Desc;dstReadDesc.Usage=D3D11_USAGE_STAGING;dstReadDesc.BindFlags=0;dstReadDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    auto srcReadDesc=sourceDesc;srcReadDesc.Usage=D3D11_USAGE_STAGING;srcReadDesc.BindFlags=0;srcReadDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> dstRead,srcRead;
+    if(FAILED(device->CreateTexture2D(&dstReadDesc,nullptr,dstRead.GetAddressOf()))||
+       FAILED(device->CreateTexture2D(&srcReadDesc,nullptr,srcRead.GetAddressOf())))return 1709;
+    ctx->VSSetShader(bridgeVS.Get(),nullptr,0);ctx->PSSetShader(bridgePS.Get(),nullptr,0);
+    fc4native::NativeGeometryWarmup consecutive;consecutive.presentPrototype(true,false,false);
+    unsigned joinedFrames=0;
+    using fc4native::prototypeDxgiDrawShape;
+    if(!prototypeDxgiDrawShape(FC4DrawDirect,4,0,1,0)||
+       !prototypeDxgiDrawShape(FC4DrawInstanced,4,0,1,0)||
+       prototypeDxgiDrawShape(FC4DrawInstanced,4,0,0,0)||
+       prototypeDxgiDrawShape(FC4DrawInstanced,4,0,2,0)||
+       prototypeDxgiDrawShape(FC4DrawInstanced,4,0,1,1)||
+       prototypeDxgiDrawShape(FC4DrawInstanced,4,1,1,0)||
+       prototypeDxgiDrawShape(FC4DrawInstanced,3,0,1,0)||
+       prototypeDxgiDrawShape(FC4DrawIndexed,4,0,1,0)||
+       prototypeDxgiDrawShape(FC4DrawIndexedInstanced,4,0,1,0)||
+       prototypeDxgiDrawShape(FC4DrawUnknown,4,0,1,0))return 1720;
+    // Exercise exact active viewport, dormant extra viewport, legal
+    // degenerate depth range, and integer-aligned containing viewport.
+    // PS uses absolute screen coordinates, so all four cover the same pixels.
+    auto covering=bridgeVp;covering.TopLeftX=-8;covering.TopLeftY=-4;
+    covering.Width+=16;covering.Height+=8;
+    auto reduced=bridgeVp;reduced.Width-=1;
+    auto shifted=bridgeVp;shifted.TopLeftX=1;
+    auto fractional=bridgeVp;fractional.TopLeftX=-.25f;fractional.Width+=1;
+    auto badDepth=bridgeVp;badDepth.MinDepth=.9f;badDepth.MaxDepth=.1f;
+    using fc4native::prototypeDxgiViewport;
+    if(!prototypeDxgiViewport(bridgeVp,1,128,72)||!prototypeDxgiViewport(covering,2,128,72)||
+       prototypeDxgiViewport(reduced,1,128,72)||prototypeDxgiViewport(shifted,1,128,72)||
+       prototypeDxgiViewport(fractional,1,128,72)||prototypeDxgiViewport(badDepth,1,128,72)||
+       prototypeDxgiViewport(bridgeVp,0,128,72)||prototypeDxgiViewport(bridgeVp,17,128,72))return 1722;
+    std::vector<unsigned char> sourceBytes(size_t(sourceDesc.Width)*sourceDesc.Height*4);
+    for(unsigned frame=0;frame<600;++frame){
+        D3D11_VIEWPORT activeViews[]{(frame&8u)?covering:bridgeVp,{0,0,1,1,0,1}};
+        if(frame&4u)activeViews[0].MinDepth=activeViews[0].MaxDepth=.5f;
+        ctx->RSSetViewports((frame&16u)?2u:1u,activeViews);
+        // Upload exact BGRA bytes, not a floating-point Clear conversion.
+        // Alternate alpha to prove the source belongs to this frame.
+        const unsigned char alpha=frame&1u?255:0;
+        for(size_t i=0;i<sourceBytes.size();i+=4){
+            sourceBytes[i]=255;sourceBytes[i+1]=128;sourceBytes[i+2]=64;sourceBytes[i+3]=alpha;
+        }
+        const float zero[]{0,0,0,0};
+        ID3D11ShaderResourceView* empty[2]{};
+        ctx->PSSetShaderResources(0,2,empty);
+        ctx->UpdateSubresource(bridgeSource.Get(),0,nullptr,sourceBytes.data(),sourceDesc.Width*4,0);
+        ctx->ClearRenderTargetView(fp16View.Get(),zero);
+        ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+        ctx->PSSetShaderResources(0,2,bridgeInputs);
+        consecutive.noteExperimentalSubmission(true);consecutive.notePrototypeComposeAttempt();
+        unsigned reason=0;
+        if(fc4native::prototypePresentDxgiBindings(ctx.Get(),bridgeSource.Get(),fp16.Get(),
+            sourceDesc.Width,sourceDesc.Height,4,0,DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_BACK_BUFFER,&reason)!=Bridge::joined){
+            std::fprintf(stderr,"bridge frame=%u classification reason=%u\n",frame,reason);return 1710;
+        }
+        fc4native::PrototypePresentTailWitness witness;
+        witness.observe(fc4native::PrototypePresentTailWitness::nativeDxgi,fc4native::PrototypePresentTailWitness::opDraw);
+        // 300 direct and 300 single-instance draws; both modes see both
+        // source alpha values, with the same per-frame pixel assertions.
+        const auto kind=(frame&2u)?FC4DrawInstanced:FC4DrawDirect;
+        if(!prototypeDxgiDrawShape(kind,4,0,1,0))return 1721;
+        if(kind==FC4DrawInstanced)ctx->DrawInstanced(4,1,0,0);
+        else ctx->Draw(4,0);
+        ctx->OMSetRenderTargets(0,nullptr,nullptr);
+        ctx->CopyResource(dstRead.Get(),fp16.Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if(FAILED(ctx->Map(dstRead.Get(),0,D3D11_MAP_READ,0,&map)))return 1711;
+        const unsigned short expected[]{0x3800,0x3400,0x3c00,static_cast<unsigned short>(frame&1u?0x3c00:0)};
+        const auto* first=static_cast<const unsigned short*>(map.pData);
+        const auto* last=reinterpret_cast<const unsigned short*>(static_cast<const unsigned char*>(map.pData)+(dstReadDesc.Height-1)*map.RowPitch)+(dstReadDesc.Width-1)*4;
+        const bool pixelsOk=std::memcmp(first,expected,sizeof(expected))==0&&std::memcmp(last,expected,sizeof(expected))==0;
+        if(!pixelsOk)std::fprintf(stderr,"bridge frame=%u FP16 first=%04x,%04x,%04x,%04x last=%04x,%04x,%04x,%04x expected=%04x,%04x,%04x,%04x\n",
+            frame,unsigned(first[0]),unsigned(first[1]),unsigned(first[2]),unsigned(first[3]),
+            unsigned(last[0]),unsigned(last[1]),unsigned(last[2]),unsigned(last[3]),
+            unsigned(expected[0]),unsigned(expected[1]),unsigned(expected[2]),unsigned(expected[3]));
+        ctx->Unmap(dstRead.Get(),0);if(!pixelsOk)return 1712;
+        // Full source pixels are not rewritten by the downstream pass.
+        if(frame==0||frame==599){
+            ctx->PSSetShaderResources(0,2,empty);ctx->CopyResource(srcRead.Get(),bridgeSource.Get());
+            if(FAILED(ctx->Map(srcRead.Get(),0,D3D11_MAP_READ,0,&map)))return 1713;
+            const auto* bytes=static_cast<const unsigned char*>(map.pData);
+            const bool sourceOk=bytes[0]==255&&bytes[1]==128&&bytes[2]==64&&bytes[3]==(frame&1u?255:0);
+            if(!sourceOk)std::fprintf(stderr,"bridge frame=%u source BGRA=%u,%u,%u,%u\n",frame,unsigned(bytes[0]),unsigned(bytes[1]),unsigned(bytes[2]),unsigned(bytes[3]));
+            ctx->Unmap(srcRead.Get(),0);if(!sourceOk)return 1714;
+        }
+        consecutive.presentPrototype(true,witness.safe(),true);
+        if(!consecutive.armed()||consecutive.experimentalFailed())return 1715;
+        ++joinedFrames;
+    }
+    if(joinedFrames!=600)return 1716;
+    // The live classifier must still reject incomplete active viewport
+    // even when a second full viewport exists; only index zero is used.
+    D3D11_VIEWPORT partialViews[]{reduced,bridgeVp};
+    ctx->OMSetRenderTargets(1,&fp16Target,nullptr);
+    ctx->PSSetShaderResources(0,2,bridgeInputs);
+    ctx->RSSetViewports(2,partialViews);
+    unsigned rejectedReason=0;
+    if(fc4native::prototypePresentDxgiBindings(ctx.Get(),bridgeSource.Get(),fp16.Get(),
+        sourceDesc.Width,sourceDesc.Height,4,0,DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_BACK_BUFFER,
+        &rejectedReason)!=Bridge::rejected||rejectedReason!=9)return 1723;
+    std::puts("WARP synthetic DXGI consumer: 600 consecutive pixel-verified draws");
+    ctx->ClearState();
+    return 0;
+}
+int main(int argc,char** argv){
+    if(argc!=1&&(argc!=2||std::strcmp(argv[1],"dxgi-pixels")!=0))return 2;
+    const bool pixels=argc==2;
+    const int result=pixels?runDxgiPixels():run();
+    if(result)std::fprintf(stderr,"%s failure code=%d\n",pixels?"native_warp_dxgi_pixels":"native_warp_hooks",result);
+    return result;
 }

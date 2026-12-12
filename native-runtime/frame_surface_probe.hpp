@@ -1,5 +1,5 @@
 #pragma once
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <dxgi.h>
 #include <wrl/client.h>
 #include <array>
@@ -48,7 +48,15 @@ class FrameSurfaceProbe {
     void clearCameraEpochs() noexcept {liveCameraInspectedEpochs_={};liveCameraEpochCursor_=0;}
     bool liveCameraAllocationAttempted_{},liveCameraConflict_{};
     Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> liveDepthView_;
-    bool livePending_{},liveAttempted_{},liveIncoming_{},livePublishedAwaiting_{},liveEvaluated_{};
+    // Prototype-only late depth copy; never write the native conversion UAV.
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> liveRawDepthView_;
+    Microsoft::WRL::ComPtr<ID3D11ComputeShader> lateDepthShader_;
+    Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> lateDepthUav_;
+    Microsoft::WRL::ComPtr<ID3DDeviceContextState> lateDepthState_;
+    UINT64 lateDepthOrdinal_{};
+    bool lateDepthRefreshed_{};
+    HRESULT prepareLateDepthCopy(ID3D11DeviceContext*,UINT,UINT) noexcept;
+    bool livePending_{},liveAttempted_{},liveIncoming_{},livePublishedAwaiting_{},liveEvaluated_{},liveConfirmedHistory_{};
     bool livePrivateComposition_{},livePrivateColorRead_{},livePrivateInputOnly_{};
     UINT64 livePrivateColorInterval_{};
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
@@ -76,6 +84,7 @@ class FrameSurfaceProbe {
     // boundaries advance the counter; internal route cleanup never does.
     UINT64 interval_{1},pairInterval_{},colorInterval_{};
     void clearRoute() noexcept;
+    void cancelLiveHistory() noexcept;
     void retireExhaustedCapture() noexcept;
     // Exact bloom shader, two raw 16-byte windows at audited b0 offsets.
     // No assumption about their interpretation as SDK exposure.
@@ -151,7 +160,7 @@ public:
     bool nativeSplitEnabled()const noexcept{return nativeSplit_;}
     bool nativeMatrixAt(UINT64 ordinal)const noexcept{return nativeSplit_&&ordinal&&route_[1]==ordinal;}
     std::string matrixJson() const;
-    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr,bool temporalCameraSelection=false,UINT outputWidth=0,UINT outputHeight=0,bool privateComposition=false,bool privateInputOnly=false) noexcept;
+    HRESULT armLive(ID3D11DeviceContext*,UINT,UINT,const FC4NativeDlaaCallbacks&,FC4NativeDlaaMatrixSink=nullptr,FC4NativeDlaaCameraSink=nullptr,bool incomingMotion=false,LiveUploadRead uploadRead=nullptr,LiveUploadRead motionRead=nullptr,bool temporalCameraSelection=false,UINT outputWidth=0,UINT outputHeight=0,bool privateComposition=false,bool privateInputOnly=false,bool prototypeLateDepth=false) noexcept;
     // Optional explicit output extent is a controlled-host contract only;
     // existing callers omit it and retain native-resolution behavior.
     bool wantsLiveCamera()const noexcept{return liveCamera_&&!liveCameraConflict_&&!liveCameraOrdinal_&&!step_&&!liveAttempted_&&liveCameraInspections_<16384;}
@@ -203,16 +212,48 @@ public:
     }
     bool liveEnabled()const noexcept{return live_.capture!=nullptr;}
     UINT liveStage()const noexcept{return liveEnabled()?step_:0;} // owner-only trial milestone
+    bool completedNativePublication()const noexcept {
+        return liveEnabled()&&!livePrivateComposition_&&livePublishedAwaiting_&&!livePending_&&!step_;
+    }
+    UINT64 liveInterval()const noexcept{return liveEnabled()?interval_:0;} // same owner as liveStage
+    // Read-only eligibility to retain isolated inputs; same bound as liveDraw.
+    bool canAwaitLiveCompose(UINT64 ordinal)const noexcept {
+        return liveStage()==3&&livePending_&&ordinal>route_[2]&&ordinal-route_[2]<=10000;
+    }
+    // A late raster writer can dirty only the exact raw depth that supplied
+    // the isolated stage-3 input. No GPU work or new raster admission here.
+    bool notePrototypeLateDepth(ID3D11DeviceContext*,ID3D11DepthStencilView*,UINT64 ordinal) noexcept;
+    bool prototypeLateDepthWriter(UINT64 ordinal)const noexcept {
+        return liveStage()==3&&lateDepthOrdinal_&&lateDepthOrdinal_==ordinal;
+    }
+    bool prototypeLateDepthDirty()const noexcept{return lateDepthOrdinal_&&!lateDepthRefreshed_;}
+    HRESULT refreshPrototypeLateDepth(ID3D11DeviceContext*,UINT64 ordinal) noexcept;
     // Only the pending incoming-motion route, never the corrected output.
     bool matchesLiveIncomingMotion(IUnknown* identity) const noexcept {
         return liveEnabled()&&liveIncoming_&&livePending_&&step_==3&&identity&&motion_.identity.Get()==identity;
     }
+    // Scalar-only attribution, no resource references or camera words.
+    enum class LiveComposeRefusal : unsigned {
+        none, route, ordinal, drawState, surfaces, attachments, cameraWitness,
+        matrix, cameraCallback, noMatchingCamera, staging, inputOnly, restoration
+    };
+    struct LiveComposeDetails {
+        LiveComposeRefusal reason=LiveComposeRefusal::none;
+        unsigned guardMask{},candidateCount{},accepted{},refused{};
+        HRESULT matrixResult=E_PENDING,cameraResult=E_PENDING;
+        bool callbackReached{};
+        unsigned restorationMask{};
+    };
     // True only if callback submitted the exact original compose draw.
     // Optional status retains the callback HRESULT, or E_UNEXPECTED if never reached.
-    bool liveDraw(ID3D11DeviceContext*,std::string_view,UINT64,UINT vertices,UINT start,HRESULT* composeStatus=nullptr) noexcept;
+    bool liveDraw(ID3D11DeviceContext*,std::string_view,UINT64,UINT vertices,UINT start,HRESULT* composeStatus=nullptr,
+                  LiveComposeDetails* details=nullptr) noexcept;
     // Private combined host only: a completed compose may still lose its
     // selected Present. Consume its acknowledgement at most once.
     void confirmLivePublication(bool presented) noexcept;
+    // Terminal prototype abort with no issued compose: invalidate even a
+    // previously confirmed history if this interval had no pending input.
+    void discardLiveHistory() noexcept;
     // Opaque GPU work: cancel pending and unpublished inputs, and block
     // further acquisitions until the next actual boundary on the owner.
     void invalidateLiveInterval() noexcept;

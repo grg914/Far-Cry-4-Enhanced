@@ -258,18 +258,274 @@ inline bool boundRasterTestsRejectAll(ID3D11DeviceContext* c,ID3D11DepthStencilV
 }
 // Depth/stencil side effects are independent of PS color output. Only
 // reachable operations on writable, actually present components count.
-inline bool rasterDepthStencilMayWrite(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) noexcept {
-    if(!c||!view)return false;
+// 1 depth, 2 stencil, 4 unknown format. Preserve the conservative
+// boolean gate; expose only the classification for diagnosis.
+inline unsigned rasterDepthStencilWriteMask(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) noexcept {
+    if(!c||!view)return 0;
     D3D11_DEPTH_STENCIL_VIEW_DESC dv{};view->GetDesc(&dv);
     const bool stencil=dv.Format==DXGI_FORMAT_D32_FLOAT_S8X24_UINT||dv.Format==DXGI_FORMAT_D24_UNORM_S8_UINT;
-    if(!stencil&&dv.Format!=DXGI_FORMAT_D32_FLOAT&&dv.Format!=DXGI_FORMAT_D16_UNORM)return true;
+    if(!stencil&&dv.Format!=DXGI_FORMAT_D32_FLOAT&&dv.Format!=DXGI_FORMAT_D16_UNORM)return 4;
     Microsoft::WRL::ComPtr<ID3D11DepthStencilState> state;c->OMGetDepthStencilState(state.GetAddressOf(),nullptr);
     D3D11_DEPTH_STENCIL_DESC ds{};
     ds.DepthEnable=TRUE;ds.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;ds.DepthFunc=D3D11_COMPARISON_LESS;
     if(state)state->GetDesc(&ds);
     const bool depthWrite=ds.DepthEnable&&ds.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO&&
         !(dv.Flags&D3D11_DSV_READ_ONLY_DEPTH)&&!rasterTestsRejectAll(ds,stencil);
-    return depthWrite||(stencil&&stencilMayWrite(ds,dv.Flags));
+    return (depthWrite?1u:0u)|((stencil&&stencilMayWrite(ds,dv.Flags))?2u:0u);
+}
+inline bool rasterDepthStencilMayWrite(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) noexcept {
+    return rasterDepthStencilWriteMask(c,view)!=0;
+}
+// Only a CPU-read-only unbound staging texture can qualify as readback.
+inline bool prototypePresentReadback(ID3D11Resource* r) noexcept {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Texture2D> tex;
+    if(!r||FAILED(r->QueryInterface(IID_PPV_ARGS(tex.GetAddressOf())))||!tex)return false;
+    D3D11_TEXTURE2D_DESC d{};tex->GetDesc(&d);
+    return d.Usage==D3D11_USAGE_STAGING&&!d.BindFlags&&
+        d.CPUAccessFlags==D3D11_CPU_ACCESS_READ&&!d.MiscFlags;
+}
+// Prove absence of actual output paths, independent of shader digests.
+// Zero masks for all bound color targets, no UAV/SO or predication.
+inline unsigned prototypePresentDrawRefusals(ID3D11DeviceContext* c) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return 32u;
+    ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
+    if(!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return 32u;
+    unsigned mask=0;
+    ComPtr<ID3D11Predicate> pred;BOOL value{};c->GetPredication(pred.GetAddressOf(),&value);
+    if(pred)mask|=16u;
+    ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
+    c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+    for(auto* b:so)if(b){mask|=8u;b->Release();}
+    ID3D11UnorderedAccessView* uav[D3D11_1_UAV_SLOT_COUNT]{};
+    const UINT n=readOutputUavs(c,device->GetFeatureLevel(),uav);
+    for(UINT i=0;i<n;++i)if(uav[i]){mask|=4u;uav[i]->Release();}
+    ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> depth;
+    c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
+    ComPtr<ID3D11BlendState> blend;c->OMGetBlendState(blend.GetAddressOf(),nullptr,nullptr);
+    D3D11_BLEND_DESC bd{};if(blend)blend->GetDesc(&bd);
+    for(UINT i=0;i<8;++i)if(raw[i]){
+        if(!blend||bd.RenderTarget[bd.IndependentBlendEnable?i:0].RenderTargetWriteMask)mask|=1u;
+        raw[i]->Release();
+    }
+    if(depth&&rasterDepthStencilMayWrite(c,depth.Get()))mask|=2u;
+    return mask;
+}
+// Pass116: the observed native Present tail writes a separate FP16 allocation.
+// This is not non-image work. Only the completed prototype blit's scoped
+// witness may admit it; no claim about semantic role or target contents.
+// Descriptor checks concern the bound mip-0 subresource, not whether
+// the allocation contains additional mips. No draw implicitly generates
+// mipmaps; shared, tiled and other unknown resource flags remain refused.
+inline bool prototypePresentOffscreenAllocation(const D3D11_TEXTURE2D_DESC& d,UINT width,UINT height) noexcept {
+    return d.Format==DXGI_FORMAT_R16G16B16A16_FLOAT&&d.Width==width&&d.Height==height&&
+        d.MipLevels>=1&&d.ArraySize==1&&d.SampleDesc.Count==1&&!d.SampleDesc.Quality&&
+        d.Usage==D3D11_USAGE_DEFAULT&&!d.CPUAccessFlags&&
+        !(d.MiscFlags&~UINT(D3D11_RESOURCE_MISC_GENERATE_MIPS))&&
+        (!(d.MiscFlags&D3D11_RESOURCE_MISC_GENERATE_MIPS)||(d.BindFlags&D3D11_BIND_SHADER_RESOURCE))&&
+        (d.BindFlags&D3D11_BIND_RENDER_TARGET);
+}
+// Exact canonical source identity. The Pass119 private disassembly proves
+// the DXGI PS reads SdrSource at t0; binding alone is still not proof of
+// actual display or of the color-space conversion parameters.
+inline bool prototypePresentBridgeBinding(ID3D11DeviceContext* c,ID3D11Texture2D* source,
+    ID3D11Resource* destination,UINT inputSlot,UINT width,UINT height) noexcept {
+    using Microsoft::WRL::ComPtr;
+    if(!c||!source||!destination||!width||!height||inputSlot>=D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT||
+       c->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
+    D3D11_TEXTURE2D_DESC d{};source->GetDesc(&d);
+    if(d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||d.Width!=width||d.Height!=height||
+       d.MipLevels!=1||d.ArraySize!=1||d.SampleDesc.Count!=1||d.SampleDesc.Quality||
+       d.Usage!=D3D11_USAGE_DEFAULT||d.CPUAccessFlags)return false;
+    ComPtr<IUnknown> srcId,dstId,readId;
+    if(FAILED(source->QueryInterface(IID_PPV_ARGS(srcId.GetAddressOf())))||!srcId||
+       FAILED(destination->QueryInterface(IID_PPV_ARGS(dstId.GetAddressOf())))||!dstId||
+       srcId.Get()==dstId.Get())return false;
+    ComPtr<ID3D11ShaderResourceView> srv;c->PSGetShaderResources(inputSlot,1,srv.GetAddressOf());
+    if(!srv)return false;
+    D3D11_SHADER_RESOURCE_VIEW_DESC v{};srv->GetDesc(&v);
+    if(v.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||v.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE2D||
+       v.Texture2D.MostDetailedMip||v.Texture2D.MipLevels!=1)return false;
+    ComPtr<ID3D11Resource> resource;srv->GetResource(resource.GetAddressOf());
+    return resource&&SUCCEEDED(resource.As(&readId))&&readId&&readId.Get()==srcId.Get();
+}
+// Scalar-only witness for the first refusal. No addresses or retained COM.
+struct PrototypePresentOffscreenDetails {
+    unsigned reason=9; // caller guard not satisfied
+    D3D11_TEXTURE2D_DESC texture{};
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    DXGI_USAGE dxgiUsage{};
+    HRESULT usageResult=E_PENDING;
+};
+inline bool prototypePresentOffscreenTail(ID3D11DeviceContext* c,unsigned refusals,
+    UINT width,UINT height,std::string_view vs,std::string_view ps,
+    PrototypePresentOffscreenDetails* details=nullptr) noexcept {
+    using Microsoft::WRL::ComPtr;
+    auto fail=[&](unsigned reason) noexcept {if(details)details->reason=reason;return false;};
+    if(details)*details={};
+    if(!c||refusals!=1u||!width||!height||
+       vs!="9b308968c6040bf34c446d1462010b8d76c8af39305b762519aa26e314cc7ee0"||
+       ps!="11fbd79683230e08de1d91c5fde7f0b85a403179b6f4dd071fc4575f759c5b86")return fail(1);
+    ID3D11RenderTargetView* raw[8]{};
+    ComPtr<ID3D11DepthStencilView> depth;
+    c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
+    std::array<ComPtr<ID3D11RenderTargetView>,8> targets;
+    for(UINT i=0;i<8;++i)targets[i].Attach(raw[i]);
+    if(depth||!targets[0])return fail(2);
+    for(UINT i=1;i<8;++i)if(targets[i])return fail(3);
+    D3D11_RENDER_TARGET_VIEW_DESC vd{};targets[0]->GetDesc(&vd);
+    if(details)details->view=vd;
+    if(vd.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
+       vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return fail(4);
+    ComPtr<ID3D11Resource> resource;targets[0]->GetResource(resource.GetAddressOf());
+    ComPtr<ID3D11Texture2D> texture;ComPtr<IDXGIResource> dxgi;
+    if(!resource||FAILED(resource.As(&texture))||!texture)return fail(5);
+    D3D11_TEXTURE2D_DESC d{};texture->GetDesc(&d);
+    if(details)details->texture=d;
+    if(FAILED(resource.As(&dxgi))||!dxgi)return fail(6);
+    DXGI_USAGE usage{};
+    const HRESULT usageResult=dxgi->GetUsage(&usage);
+    if(details){details->usageResult=usageResult;details->dxgiUsage=usage;}
+    if(FAILED(usageResult)||(usage&DXGI_USAGE_BACK_BUFFER))return fail(7);
+    if(!prototypePresentOffscreenAllocation(d,width,height))return fail(8);
+    if(details)details->reason=0;
+    return true;
+}
+// Pass119: the exact system shader is a downstream SDR-to-HDR consumer,
+// not an ordinary offscreen scene writer. Keep the previous offscreen
+// predicate only for descriptor regression tests; no live fallback to it.
+enum class PrototypeDxgiTail : unsigned { rejected, unjoined, joined };
+// The exact procedural quad consumes SV_VertexID only. One non-indexed
+// instance with zero offsets is equivalent to the direct four-vertex draw.
+// This is only a command-shape gate; the shader/resource/state guards remain.
+inline constexpr bool prototypeDxgiDrawShape(FC4DrawKind kind,UINT count,UINT start,
+    UINT instances,UINT firstInstance) noexcept {
+    return (kind==FC4DrawDirect||kind==FC4DrawInstanced)&&count==4&&start==0&&
+        instances==1&&firstInstance==0;
+}
+inline constexpr bool prototypeDxgiDestinationUsage(DXGI_USAGE usage) noexcept {
+    return usage==(DXGI_USAGE_SHADER_INPUT|DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_BACK_BUFFER);
+}
+// Exact system quad writes SV_Position only, and its PS loads t0 using
+// integer SV_Position.xy. No depth attachment, depth output or viewport
+// index exists in this path. The first viewport/scissor is authoritative;
+// unused array elements and legal depth ranges do not change XY coverage.
+// Keep full integer-aligned coverage (including a containing viewport).
+inline bool prototypeDxgiViewport(const D3D11_VIEWPORT& vp,UINT n,UINT width,UINT height) noexcept {
+    constexpr UINT capacity=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    if(!n||n>capacity||!width||!height||width>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION||
+       height>D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)return false;
+    for(float v:{vp.TopLeftX,vp.TopLeftY,vp.Width,vp.Height,vp.MinDepth,vp.MaxDepth})
+        if(!std::isfinite(v))return false;
+    if(vp.MinDepth<0.f||vp.MaxDepth>1.f||vp.MinDepth>vp.MaxDepth)return false;
+    const double x=vp.TopLeftX,y=vp.TopLeftY,w=vp.Width,h=vp.Height;
+    return x>=D3D11_VIEWPORT_BOUNDS_MIN&&y>=D3D11_VIEWPORT_BOUNDS_MIN&&
+        x<=0&&y<=0&&w>0&&h>0&&x+w<=D3D11_VIEWPORT_BOUNDS_MAX&&y+h<=D3D11_VIEWPORT_BOUNDS_MAX&&
+        x+w>=width&&y+h>=height&&std::floor(x)==x&&std::floor(y)==y&&std::floor(w)==w&&std::floor(h)==h;
+}
+// Only a full-screen quad from the exact shader pair, one distinct
+// native FP16 RTV and no other output path. No mutation of native state.
+// The unjoined classification is structurally bounded, never publication.
+inline PrototypeDxgiTail prototypePresentDxgiBindings(ID3D11DeviceContext* c,
+    ID3D11Texture2D* composed,ID3D11Texture2D* destination,UINT width,UINT height,
+    UINT count,UINT start,DXGI_USAGE usage,unsigned* reason=nullptr) noexcept {
+    using Microsoft::WRL::ComPtr;
+    using Result=PrototypeDxgiTail;
+    auto reject=[&](unsigned code) noexcept {if(reason)*reason=code;return Result::rejected;};
+    if(reason)*reason=0;
+    if(!c||!composed||!destination||count!=4||start||
+       !prototypeDxgiDestinationUsage(usage)||prototypePresentDrawRefusals(c)!=1u)return reject(1);
+    D3D11_TEXTURE2D_DESC dst{};destination->GetDesc(&dst);
+    if(!prototypePresentOffscreenAllocation(dst,width,height)||dst.MipLevels!=1||dst.MiscFlags)return reject(2);
+    // Check actual view identity, including when called by a WARP fixture.
+    ID3D11RenderTargetView* raw[8]{};
+    ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(8,raw,depth.GetAddressOf());
+    std::array<ComPtr<ID3D11RenderTargetView>,8> targets;
+    for(UINT i=0;i<8;++i)targets[i].Attach(raw[i]);
+    if(depth||!targets[0])return reject(3);
+    for(UINT i=1;i<8;++i)if(targets[i])return reject(3);
+    D3D11_RENDER_TARGET_VIEW_DESC vd{};targets[0]->GetDesc(&vd);
+    if(vd.Format!=DXGI_FORMAT_R16G16B16A16_FLOAT||
+       vd.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||vd.Texture2D.MipSlice)return reject(4);
+    ComPtr<ID3D11Resource> target;targets[0]->GetResource(target.GetAddressOf());
+    ComPtr<IUnknown> targetId,dstId,composedId;
+    if(!target||FAILED(target.As(&targetId))||!targetId||
+       FAILED(destination->QueryInterface(IID_PPV_ARGS(dstId.GetAddressOf())))||!dstId||targetId.Get()!=dstId.Get()||
+       FAILED(composed->QueryInterface(IID_PPV_ARGS(composedId.GetAddressOf())))||!composedId||
+       composedId.Get()==dstId.Get())return reject(5);
+    D3D11_TEXTURE2D_DESC src{};composed->GetDesc(&src);
+    if(src.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||src.Width!=width||src.Height!=height||
+       src.MipLevels!=1||src.ArraySize!=1||src.SampleDesc.Count!=1||src.SampleDesc.Quality||
+       src.Usage!=D3D11_USAGE_DEFAULT||src.CPUAccessFlags)return reject(6);
+    ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
+    c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);
+    c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+    if(hs||ds||gs)return reject(7);
+    D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
+    if(topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)return reject(8);
+    D3D11_VIEWPORT views[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    UINT n=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;c->RSGetViewports(&n,views);
+    if(!prototypeDxgiViewport(views[0],n,width,height))return reject(9);
+    ComPtr<ID3D11RasterizerState> raster;c->RSGetState(raster.GetAddressOf());
+    if(raster){
+        D3D11_RASTERIZER_DESC rd{};raster->GetDesc(&rd);
+        if(rd.FillMode!=D3D11_FILL_SOLID||
+           (rd.CullMode!=D3D11_CULL_NONE&&!(rd.CullMode==D3D11_CULL_BACK&&!rd.FrontCounterClockwise))||
+           (rd.ScissorEnable&&!fullScissorRects(c,width,height,1,true)))return reject(10);
+    }
+    ComPtr<ID3D11BlendState> blend;UINT sampleMask{};c->OMGetBlendState(blend.GetAddressOf(),nullptr,&sampleMask);
+    if(!(sampleMask&1u))return reject(11);
+    if(blend){
+        D3D11_BLEND_DESC bd{};blend->GetDesc(&bd);
+        if(bd.AlphaToCoverageEnable||bd.RenderTarget[0].BlendEnable||
+           bd.RenderTarget[0].RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL)return reject(11);
+        ComPtr<ID3D11BlendState1> extended;
+        if(SUCCEEDED(blend.As(&extended))&&extended){
+            D3D11_BLEND_DESC1 bd1{};extended->GetDesc1(&bd1);
+            if(bd1.RenderTarget[0].LogicOpEnable)return reject(11);
+        }
+    }
+    ComPtr<ID3D11ShaderResourceView> lut;c->PSGetShaderResources(1,1,lut.GetAddressOf());
+    ComPtr<ID3D11SamplerState> sampler;c->PSGetSamplers(1,1,sampler.GetAddressOf());
+    if(!lut||!sampler)return reject(12);
+    D3D11_SHADER_RESOURCE_VIEW_DESC lv{};lut->GetDesc(&lv);
+    if(lv.ViewDimension!=D3D11_SRV_DIMENSION_TEXTURE3D)return reject(12);
+    ComPtr<ID3D11Resource> lutResource;lut->GetResource(lutResource.GetAddressOf());
+    ComPtr<ID3D11Texture3D> lutTexture;
+    if(!lutResource||FAILED(lutResource.As(&lutTexture))||!lutTexture)return reject(12);
+    // Authenticated original shader uses a texture load at t0 and a 3D
+    // lookup at t1. Never infer which resource t0 denotes from its format.
+    if(prototypePresentBridgeBinding(c,composed,destination,0,width,height))return Result::joined;
+    ComPtr<ID3D11ShaderResourceView> actual;c->PSGetShaderResources(0,1,actual.GetAddressOf());
+    ComPtr<ID3D11Resource> actualResource;ComPtr<ID3D11Texture2D> actualTexture;ComPtr<IUnknown> actualId;
+    if(!actual)return reject(13);
+    actual->GetResource(actualResource.GetAddressOf());
+    if(!actualResource||FAILED(actualResource.As(&actualTexture))||!actualTexture||
+       FAILED(actualResource.As(&actualId))||!actualId||actualId.Get()==composedId.Get()||
+       !prototypePresentBridgeBinding(c,actualTexture.Get(),destination,0,width,height))return reject(14);
+    // Same proven DXGI conversion with a different valid SDR source:
+    // no write to the composed resource, but no history/publication proof.
+    return Result::unjoined;
+}
+inline PrototypeDxgiTail prototypePresentDxgiTail(ID3D11DeviceContext* c,ID3D11Texture2D* composed,
+    unsigned refusals,UINT width,UINT height,UINT count,UINT start,
+    std::string_view vs,std::string_view ps,unsigned* reason=nullptr) noexcept {
+    using Microsoft::WRL::ComPtr;
+    using Result=PrototypeDxgiTail;
+    auto reject=[&](unsigned code) noexcept {if(reason)*reason=code;return Result::rejected;};
+    if(reason)*reason=0;
+    if(!c||!composed||refusals!=1u||
+       vs!="9b308968c6040bf34c446d1462010b8d76c8af39305b762519aa26e314cc7ee0"||
+       ps!="11fbd79683230e08de1d91c5fde7f0b85a403179b6f4dd071fc4575f759c5b86")return reject(15);
+    ComPtr<ID3D11RenderTargetView> rtv;c->OMGetRenderTargets(1,rtv.GetAddressOf(),nullptr);
+    if(!rtv)return reject(16);
+    ComPtr<ID3D11Resource> resource;rtv->GetResource(resource.GetAddressOf());
+    ComPtr<ID3D11Texture2D> texture;ComPtr<IDXGIResource> dxgi;
+    DXGI_USAGE usage{};
+    if(!resource||FAILED(resource.As(&texture))||!texture||FAILED(resource.As(&dxgi))||!dxgi||
+       dxgi->GetUsage(&usage)!=S_OK)return reject(17);
+    return prototypePresentDxgiBindings(c,composed,texture.Get(),width,height,count,start,usage,reason);
 }
 inline bool nonCameraColorPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* expected,
     std::string_view sha) noexcept {
@@ -1086,51 +1342,66 @@ inline bool archivedSceneWriterCandidate(const FC4NativeSceneWriter& writer) noe
 // Restrict to a direct triangle/strip candidate with an ordinary full
 // viewport and overwrite state. Does not establish actual vertex positions,
 // shader discard, coverage, radiometry or pre-exposure.
-inline bool sceneWriterRasterState(ID3D11DeviceContext* c,UINT w,UINT h,UINT vertices,UINT start,bool viewportZeroVerified=false) noexcept {
+inline bool sceneWriterRasterState(ID3D11DeviceContext* c,UINT w,UINT h,UINT vertices,UINT start,bool viewportZeroVerified=false,
+    bool prototypeNativeColor=false,const char** rejection=nullptr) noexcept {
     using Microsoft::WRL::ComPtr;
-    if(!c||!w||!h||start||(vertices!=3&&vertices!=4))return false;
+    auto reject=[&](const char* reason) noexcept {if(rejection)*rejection=reason;return false;};
+    if(rejection)*rejection="none";
+    if(!c||!w||!h||start||(vertices!=3&&vertices!=4))return reject("draw");
+    // A native composition may blend with existing scene color. This
+    // private hypothesis never authorizes a depth-bound pass.
+    if(prototypeNativeColor){
+        ComPtr<ID3D11DepthStencilView> depth;c->OMGetRenderTargets(0,nullptr,depth.GetAddressOf());
+        if(depth)return reject("depth");
+    }
     D3D11_PRIMITIVE_TOPOLOGY topology{};c->IAGetPrimitiveTopology(&topology);
     if((vertices==3&&topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST&&topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP)||
-       (vertices==4&&topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP))return false;
+       (vertices==4&&topology!=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP))return reject("topology");
     constexpr UINT capacity=D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     D3D11_VIEWPORT vp[capacity]{};UINT n=capacity;c->RSGetViewports(&n,vp);
-    if(!n||n>capacity)return false;
+    if(!n||n>capacity)return reject("viewport_count");
     auto full=[&](const D3D11_VIEWPORT& v) noexcept {
-        return v.TopLeftX==0&&v.TopLeftY==0&&v.Width==float(w)&&v.Height==float(h)&&v.MinDepth==0&&v.MaxDepth==1;
+        return v.TopLeftX==0&&v.TopLeftY==0&&v.Width==float(w)&&v.Height==float(h)&&
+            (prototypeNativeColor?(std::isfinite(v.MinDepth)&&std::isfinite(v.MaxDepth)&&v.MinDepth>=0&&v.MaxDepth<=1&&v.MinDepth<=v.MaxDepth):
+                (v.MinDepth==0&&v.MaxDepth==1));
     };
-    if(!full(vp[0]))return false;
+    if(!full(vp[0]))return reject("viewport_extent_or_range");
     // With a reflected absent viewport-index output and no HS/DS/GS
     // (checked below), rasterization uses viewport 0. Otherwise require
     // every possible viewport to have the exact same full extent.
-    if(!viewportZeroVerified)for(UINT i=1;i<n;++i)if(!full(vp[i]))return false;
+    if(!viewportZeroVerified)for(UINT i=1;i<n;++i)if(!full(vp[i]))return reject("secondary_viewport");
     ComPtr<ID3D11Predicate> pred;BOOL predValue{};c->GetPredication(pred.GetAddressOf(),&predValue);
     ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;ComPtr<ID3D11GeometryShader> gs;
     c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);c->DSGetShader(ds.GetAddressOf(),nullptr,nullptr);c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
-    if(pred||hs||ds||gs)return false;
+    if(pred||hs||ds||gs)return reject("predication_or_stage");
     // A fullscreen-shaped submission is not a structural color producer
     // with an absent shader or stream-output state. These checks still do
     // not prove that the actual shader covers every pixel.
     ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
     c->VSGetShader(vs.GetAddressOf(),nullptr,nullptr);
     c->PSGetShader(ps.GetAddressOf(),nullptr,nullptr);
-    if(!vs||!ps)return false;
+    if(!vs||!ps)return reject("shader");
     ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};
     c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
     bool noSO=true;for(auto* b:so)if(b){noSO=false;b->Release();}
-    if(!noSO)return false;
+    if(!noSO)return reject("stream_output");
     ComPtr<ID3D11RasterizerState> raster;c->RSGetState(raster.GetAddressOf());
     if(raster){
         D3D11_RASTERIZER_DESC d{};raster->GetDesc(&d);
         if(d.FillMode!=D3D11_FILL_SOLID||
-           (d.ScissorEnable&&!fullScissorRects(c,w,h,viewportZeroVerified?1u:n)))return false;
+           (d.ScissorEnable&&!fullScissorRects(c,w,h,viewportZeroVerified?1u:n,prototypeNativeColor)))return reject("raster_or_scissor");
     }
     ComPtr<ID3D11BlendState> blend;UINT mask{};c->OMGetBlendState(blend.GetAddressOf(),nullptr,&mask);
-    if(!(mask&1))return false;
+    if(!(mask&1))return reject("sample_mask");
     if(blend){
         D3D11_BLEND_DESC d{};blend->GetDesc(&d);
-        if(d.AlphaToCoverageEnable||d.RenderTarget[0].BlendEnable||d.RenderTarget[0].RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL)return false;
+        // On the exact observed prototype producer, consume native composed
+        // color, not a claim that the last draw independently overwrote it.
+        // Retain full write mask, no alpha-to-coverage and no logic operation.
+        if(d.AlphaToCoverageEnable||(!prototypeNativeColor&&d.RenderTarget[0].BlendEnable)||
+           d.RenderTarget[0].RenderTargetWriteMask!=D3D11_COLOR_WRITE_ENABLE_ALL)return reject("blend_or_mask");
         ComPtr<ID3D11BlendState1> extended;
-        if(SUCCEEDED(blend.As(&extended))){D3D11_BLEND_DESC1 ex{};extended->GetDesc1(&ex);if(ex.RenderTarget[0].LogicOpEnable)return false;}
+        if(SUCCEEDED(blend.As(&extended))){D3D11_BLEND_DESC1 ex{};extended->GetDesc1(&ex);if(ex.RenderTarget[0].LogicOpEnable)return reject("logic_op");}
     }
     return true;
 }
@@ -1374,7 +1645,14 @@ public:
         if(nativeFrames_<required)++nativeFrames_;
     }
 };
+// First hard refusal is sticky for the entire interval. The reason is
+// attribution only: no new admission or recovery is based on it.
+enum class GeometryFirstRefusal : unsigned {
+    none=0, explicitGuard=1, rasterBoundary=2, closedRaster=3,
+    opaqueDepthWrite=4, sealedDepthWrite=5, invalidDepthIdentity=6
+};
 class NativeGeometryFrame {
+    GeometryFirstRefusal firstRefusal_{GeometryFirstRefusal::none};
     Microsoft::WRL::ComPtr<IUnknown> depth_;
     // Only unhandled draws on candidate-sized depth surfaces are recorded.
     // Retain canonical identities until the boundary; never infer aliasing
@@ -1387,16 +1665,20 @@ class NativeGeometryFrame {
         return false;
     }
     bool begun_{},rejected_{},sealed_{},unjittered_{},viewport_{},viewportClosed_{},viewportCoverageMiss_{};
-    bool observationOnly_{},observationMiss_{},diagnostic_{};
+    bool observationOnly_{},observationMiss_{},diagnostic_{},retiredDepth_{};
     float jitter_[2]{};
 public:
-    void reset(bool observationOnly=false,bool diagnostic=false) noexcept {depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=interval_=0;width_=height_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=observationMiss_=false;observationOnly_=observationOnly;diagnostic_=diagnostic;jitter_[0]=jitter_[1]=0;}
-    void reject() noexcept {rejected_=true;}
+    void reset(bool observationOnly=false,bool diagnostic=false) noexcept {firstRefusal_=GeometryFirstRefusal::none;depth_.Reset();for(auto& entry:uncovered_)entry.Reset();submitted_=nativeWitnesses_=interval_=0;width_=height_=0;begun_=rejected_=sealed_=unjittered_=viewport_=viewportClosed_=viewportCoverageMiss_=observationMiss_=false;observationOnly_=observationOnly;diagnostic_=diagnostic;retiredDepth_=false;jitter_[0]=jitter_[1]=0;}
+    void reject(GeometryFirstRefusal reason=GeometryFirstRefusal::explicitGuard) noexcept {
+        if(!rejected_)firstRefusal_=reason;
+        rejected_=true;
+    }
+    GeometryFirstRefusal firstRefusal() const noexcept {return firstRefusal_;}
     // A selected scene raster boundary must remain admissible for the
     // entire interval. A later safe observation cannot undo a refusal
     // or repair a native draw that has already been forwarded.
     bool requireRasterBoundary(bool safe) noexcept {
-        if(!safe)reject();
+        if(!safe)reject(GeometryFirstRefusal::rasterBoundary);
         return !rejected_;
     }
     bool begin(const FC4NativeCombinedGeometry& c,UINT64 interval,UINT w,UINT h) noexcept {
@@ -1465,7 +1747,7 @@ public:
         Microsoft::WRL::ComPtr<ID3D11Resource> r;
         if(view)view->GetResource(r.GetAddressOf());
         Microsoft::WRL::ComPtr<IUnknown> id;
-        if(!r||FAILED(r.As(&id))||!id){reject();return;}
+        if(!r||FAILED(r.As(&id))||!id){reject(GeometryFirstRefusal::invalidDepthIdentity);return;}
         // Only selected-depth, nonpublishing Stage A invokes this path.
         // A refusal remains sticky for coverage but must not prevent
         // subsequent validate-only callbacks on the same allocation.
@@ -1474,7 +1756,7 @@ public:
             // of the selected scene raster. They remain untouched and must
             // not poison its partial-raster diagnostic. Actual submissions,
             // late writes and sealing still require the committed identity.
-            if(viewportClosed_){reject();return;}
+            if(viewportClosed_){reject(GeometryFirstRefusal::closedRaster);return;}
             if(depth_&&id.Get()!=depth_.Get())return;
             observationMiss_=true;return;
         }
@@ -1574,10 +1856,79 @@ public:
         Microsoft::WRL::ComPtr<IUnknown> id;
         return depth_&&r&&SUCCEEDED(r->QueryInterface(IID_PPV_ARGS(id.GetAddressOf())))&&id.Get()==depth_.Get();
     }
+    // Only a typed clear of the exact retired main DSV, after the caller
+    // proves completed native compose AND the adjacent blit. This is not
+    // a new raster admission: the seal stays closed, and all other opaque
+    // writes/late geometry continue to be refused by their existing guards.
+    bool prototypeRetiredDepthClear(ID3D11DepthStencilView* view,UINT flags,bool completedBlit) const noexcept {
+        if(!completedBlit||!diagnosticReady()||!viewportClosed_||!view||
+           !(flags&D3D11_CLEAR_DEPTH)||(flags&~(D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL)))return false;
+        D3D11_DEPTH_STENCIL_VIEW_DESC d{};view->GetDesc(&d);
+        if(d.Format!=DXGI_FORMAT_D32_FLOAT_S8X24_UINT||d.ViewDimension!=D3D11_DSV_DIMENSION_TEXTURE2D||
+           d.Texture2D.MipSlice||d.Flags&D3D11_DSV_READ_ONLY_DEPTH||
+           ((flags&D3D11_CLEAR_STENCIL)&&(d.Flags&D3D11_DSV_READ_ONLY_STENCIL)))return false;
+        Microsoft::WRL::ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
+        return matchesDepth(r.Get());
+    }
+    // Record a successful, positively classified retirement in this interval.
+    // A closed seal never reopens, and an earlier refusal remains sticky.
+    bool notePrototypeRetiredDepth(ID3D11DepthStencilView* view,UINT flags,bool completedBlit) noexcept {
+        if(!prototypeRetiredDepthClear(view,flags,completedBlit))return false;
+        retiredDepth_=true;return true;
+    }
+    // Exact retired DSV plus a native stencil-only pass. Require explicitly
+    // disabled depth test and zero RTV0 write mask, a single typed BGRA8
+    // attachment, no predication, GS/HS/DS, stream output or output UAV.
+    // The caller separately checks exact shader pair and completed blit.
+    bool prototypeRetiredStencilPass(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) const noexcept {
+        using Microsoft::WRL::ComPtr;
+        if(!c||!retiredDepth_||!diagnosticReady()||!viewportClosed_||!view)return false;
+        ComPtr<ID3D11Resource> depthResource;view->GetResource(depthResource.GetAddressOf());
+        if(!matchesDepth(depthResource.Get()))return false;
+        ComPtr<ID3D11DepthStencilState> state;c->OMGetDepthStencilState(state.GetAddressOf(),nullptr);
+        if(!state)return false;
+        D3D11_DEPTH_STENCIL_DESC ds{};state->GetDesc(&ds);
+        if(ds.DepthEnable||!ds.StencilEnable)return false;
+        ComPtr<ID3D11BlendState> blend;c->OMGetBlendState(blend.GetAddressOf(),nullptr,nullptr);
+        if(!blend)return false;
+        D3D11_BLEND_DESC bd{};blend->GetDesc(&bd);
+        if(bd.RenderTarget[0].RenderTargetWriteMask)return false;
+        ID3D11RenderTargetView* raw[8]{};ComPtr<ID3D11DepthStencilView> bound;
+        c->OMGetRenderTargets(8,raw,bound.GetAddressOf());
+        bool clean=bound.Get()==view&&raw[0];
+        for(UINT i=0;i<8;++i){
+            ComPtr<ID3D11RenderTargetView> rt;rt.Attach(raw[i]);if(!rt)continue;
+            D3D11_RENDER_TARGET_VIEW_DESC d{};rt->GetDesc(&d);
+            if(i||d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM||
+               d.ViewDimension!=D3D11_RTV_DIMENSION_TEXTURE2D||d.Texture2D.MipSlice)clean=false;
+        }
+        if(!clean)return false;
+        ComPtr<ID3D11Predicate> pred;c->GetPredication(pred.GetAddressOf(),nullptr);
+        ComPtr<ID3D11GeometryShader> gs;c->GSGetShader(gs.GetAddressOf(),nullptr,nullptr);
+        ComPtr<ID3D11HullShader> hs;c->HSGetShader(hs.GetAddressOf(),nullptr,nullptr);
+        ComPtr<ID3D11DomainShader> domain;c->DSGetShader(domain.GetAddressOf(),nullptr,nullptr);
+        if(pred||gs||hs||domain)return false;
+        ID3D11Buffer* so[D3D11_SO_BUFFER_SLOT_COUNT]{};c->SOGetTargets(D3D11_SO_BUFFER_SLOT_COUNT,so);
+        for(auto* b:so)if(b){clean=false;b->Release();}
+        ComPtr<ID3D11Device> device;c->GetDevice(device.GetAddressOf());
+        if(!clean||!device||device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0)return false;
+        ID3D11UnorderedAccessView* uav[D3D11_1_UAV_SLOT_COUNT]{};
+        const UINT n=readOutputUavs(c,device->GetFeatureLevel(),uav);
+        for(UINT i=0;i<n;++i)if(uav[i]){clean=false;uav[i]->Release();}
+        return clean;
+    }
     // Opaque writes after admission can invalidate the submitted jitter.
     // Initial clears and unrelated depth surfaces remain native.
     void opaqueDepthWrite(ID3D11Resource* r) noexcept {
-        if(!rejected_&&matchesDepth(r))reject();
+        if(!rejected_&&matchesDepth(r))reject(GeometryFirstRefusal::opaqueDepthWrite);
+    }
+    // Explicit prototype can observe a native late writer without claiming
+    // coverage, ONLY when the route owes a fresh depth copy before compose.
+    bool notePrototypeLateDepth(ID3D11DeviceContext* c,ID3D11DepthStencilView* view) noexcept {
+        if(!diagnosticReady()||viewportClosed_||!view)return false;
+        Microsoft::WRL::ComPtr<ID3D11Resource> r;view->GetResource(r.GetAddressOf());
+        if(!matchesDepth(r.Get())||!rasterDepthStencilMayWrite(c,view))return false;
+        observationMiss_=true;return true;
     }
     // Before native composition, a writable alias of sealed main depth
     // is a late temporal writer even if no geometry classifier admitted it.
@@ -1586,7 +1937,7 @@ public:
         if(!ready()||viewportClosed_||!view)return false;
         Microsoft::WRL::ComPtr<ID3D11Resource> resource;view->GetResource(resource.GetAddressOf());
         if(!matchesDepth(resource.Get())||!rasterDepthStencilMayWrite(c,view))return false;
-        reject();return true;
+        reject(GeometryFirstRefusal::sealedDepthWrite);return true;
     }
     // Only a positively validated native conversion candidate may consume
     // the seal. Absent and auxiliary candidates leave the frame untouched.

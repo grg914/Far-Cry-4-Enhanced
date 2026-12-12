@@ -1,7 +1,5 @@
 # A61/A62 — private pre-DLAA qualification
 
-**Scope notice (2026-12-10):** strict qualification is deferred. Owner Pass118 stops even private prototype game trials until exact last-writer/presentation-route and bounded-recovery corrections pass WARP, full CI and the five private targeted fixtures. See [current handoff](session-handoff.md); do not run the 14-session campaign or DLC now. All strict thresholds below remain unchanged.
-
 This is an owner-operated diagnostic, not a release or activation gate. Build the matched private Windows DLLs with the authorized SDK and the current source commit, using the existing private build procedure. Do not install unverified artifacts. No NGX evaluation or publication occurs in this campaign.
 
 One command, after preparing the existing private build:

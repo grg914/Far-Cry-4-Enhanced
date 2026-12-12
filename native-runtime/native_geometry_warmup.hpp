@@ -15,6 +15,13 @@ constexpr unsigned diagnosticPublicationRefusals(bool rasterReady,bool nextGeome
         (!finalWitness?64u:0u)|(!eligible?128u:0u)|(!presentSucceeded?256u:0u)|
         (!conflictFree?512u:0u)|(!resizeClear?1024u:0u);
 }
+// Initial prototype arming authorizes a NEW interval, not the preceding
+// native image or its temporal history. Only the previous raster seal and
+// across-Present witness may be absent; both query endpoints must be clear
+// and the selected chain must remain stable. Shifted-frame proof is unchanged.
+constexpr bool prototypeNativeArmReady(unsigned mask,bool queryClearAtReturn,bool stableSelected) noexcept {
+    return queryClearAtReturn&&stableSelected&&(mask&~(1u|64u))==0;
+}
 // A different DXGI device is ordinarily not a selected interval boundary.
 // But a reentrant observed call on the selected context invalidates that
 // inference in the scoped private owner route. Outside that route retain
@@ -28,6 +35,40 @@ class NativeTemporalCallWitness {
     bool valid_{true};
 public:
     bool observe(bool safe) noexcept {valid_=valid_&&safe;return valid_;}
+    bool valid() const noexcept {return valid_;}
+};
+// Prototype-only selected, completed native compose/blit tail. State binds
+// and positively proven non-image operations cannot directly alter the
+// joined image. Unproven draws, dispatches, texture writes, opaque execution
+// and unknown observations poison it. The all-mutation witness is independent.
+class PrototypePresentTailWitness {
+    unsigned mask_{},operations_{},unsafeOperations_{},dxgiDraws_{};
+public:
+    enum : unsigned { shaderBinding=1u, bufferUpload=2u, other=4u, nonImage=8u, nativeOffscreen=16u, nativeDxgi=32u, nativeDxgiUnjoined=64u };
+    enum : unsigned {
+        opUnknown=1u,opShader=2u,opDraw=4u,opDispatch=8u,opIndirect=16u,
+        opMap=32u,opUnmap=64u,opCopyRegion=128u,opCopyResource=256u,
+        opUpdate=512u,opCopyRegion1=1024u,opUpdate1=2048u,opDiscard=4096u,
+        opExecute=8192u,opViewWrite=16384u,opClearDepth=32768u,opResolve=65536u
+    };
+    void observe(unsigned kind,unsigned operation=opUnknown) noexcept {
+        const bool dxgi=kind==nativeDxgi||kind==nativeDxgiUnjoined;
+        const bool exactDxgi=dxgi&&operation==opDraw&&++dxgiDraws_==1;
+        const bool unjoined=exactDxgi&&kind==nativeDxgiUnjoined;
+        const bool safeKind=kind==shaderBinding||kind==bufferUpload||kind==nonImage||
+            (kind==nativeOffscreen&&operation==opDraw)||(exactDxgi&&kind==nativeDxgi);
+        mask_|=(safeKind||unjoined)?kind:other;
+        operations_|=operation;
+        if(!safeKind)unsafeOperations_|=operation;
+    }
+    unsigned mask() const noexcept{return mask_;}
+    unsigned operations() const noexcept{return operations_;}
+    unsigned unsafeOperations() const noexcept{return unsafeOperations_;}
+    bool safe() const noexcept{return (mask_&(other|nativeDxgiUnjoined))==0;}
+    bool recoverableUnjoined() const noexcept {
+        return dxgiDraws_==1&&(mask_&nativeDxgiUnjoined)&&!(mask_&(other|nativeDxgi|nativeOffscreen))&&
+            unsafeOperations_==opDraw;
+    }
 };
 // Diagnostic-only, render-owner witness. A successful resize must return
 // before any subsequent selected ordinary Present counts. This is not a
@@ -59,6 +100,8 @@ public:
 class NativeGeometryWarmup {
     unsigned streak_{};
     bool armed_{},experimentalIssued_{},experimentalFailed_{};
+    bool prototypeComposeAttempted_{};
+    unsigned prototypeCooldown_{},prototypeConsecutive_{},prototypeSuccessStreak_{},prototypeRetries_{},prototypeAborts_{};
     void disarm() noexcept {streak_=0;armed_=false;}
     void advance(bool covered,bool nativeProof,bool composed) noexcept {
         if(experimentalFailed_||!covered||(armed_?!composed:!nativeProof)){disarm();return;}
@@ -71,7 +114,13 @@ public:
     static constexpr unsigned required=8;
     bool armed()const noexcept{return armed_;}
     unsigned streak()const noexcept{return streak_;}
-    void reset()noexcept{disarm();experimentalIssued_=experimentalFailed_=false;}
+    void reset()noexcept{disarm();experimentalIssued_=experimentalFailed_=prototypeComposeAttempted_=false;
+        prototypeCooldown_=prototypeConsecutive_=prototypeSuccessStreak_=prototypeRetries_=prototypeAborts_=0;}
+    static constexpr unsigned prototypeMaxRetries=6,prototypeRecoverySuccesses=8;
+    unsigned prototypeCooldown()const noexcept{return prototypeCooldown_;}
+    unsigned prototypeRetries()const noexcept{return prototypeRetries_;}
+    unsigned prototypeAborts()const noexcept{return prototypeAborts_;}
+    void notePrototypeComposeAttempt()noexcept{prototypeComposeAttempted_=true;}
     bool experimentalFailed()const noexcept{return experimentalFailed_;}
     // Track actual invocation of the synchronous original draw, not only
     // successful admission/counters. An inconsistent issued draw can
@@ -84,6 +133,47 @@ public:
         experimentalIssued_=false;
         if(viewport)presentViewport(covered,evaluated,composed);
         else present(covered,composed);
+    }
+    // Prototype only: replace the eight native raster preflight joins
+    // with one native route/depth Present boundary. The preceding native
+    // frame need not prove its across-Present witness; no history or raster
+    // coverage is inferred. Every shifted interval still fails closed.
+    // A classified pre-compose failure or a completed, positively known
+    // unjoined DXGI conversion may schedule a NEW interval. The caller
+    // discards history and must attest the safe selected boundary.
+    // Never retry incomplete compose, unknown writes or failed boundary.
+    void presentPrototype(bool nativeRouteReady,bool exactPublication,bool composed,bool recoverable=false,
+        bool recoverablePostCompose=false) noexcept {
+        const bool issued=experimentalIssued_,attempted=prototypeComposeAttempted_;
+        experimentalIssued_=prototypeComposeAttempted_=false;
+        streak_=0;
+        if(experimentalFailed_){disarm();return;}
+        if(issued&&(!exactPublication||!composed)){
+            if(prototypeAborts_!=~0u)++prototypeAborts_;
+            prototypeSuccessStreak_=0;disarm();
+            const bool retryBefore=recoverable&&!attempted&&!composed;
+            const bool retryAfter=recoverablePostCompose&&attempted&&composed&&!exactPublication;
+            if(nativeRouteReady&&(retryBefore||retryAfter)&&prototypeConsecutive_<prototypeMaxRetries){
+                prototypeCooldown_=8u<<prototypeConsecutive_;
+                ++prototypeConsecutive_;
+                if(prototypeRetries_!=~0u)++prototypeRetries_;
+            }else{experimentalFailed_=true;prototypeCooldown_=0;}
+            return;
+        }
+        if(prototypeCooldown_){
+            // Only successful qualifying native selected boundaries count.
+            if(!nativeRouteReady||composed)return;
+            if(--prototypeCooldown_==0)armed_=true;
+            return;
+        }
+        if(armed_){
+            if(!exactPublication||!composed){prototypeSuccessStreak_=0;disarm();}
+            else if(++prototypeSuccessStreak_>=prototypeRecoverySuccesses){
+                prototypeConsecutive_=0;prototypeSuccessStreak_=0;
+            }
+            return;
+        }
+        if(nativeRouteReady&&!composed)armed_=true;
     }
     void present(bool coveredPublication,bool composed)noexcept{
         // Native projection preflight never composes a replacement.

@@ -53,6 +53,27 @@ static R evaluate(sl::Feature f,const sl::FrameToken&,const sl::BaseStructure**,
     return failEval?R::eErrorNGXFailed:R::eOk;
 }
 static R release(sl::Feature,const sl::ViewportHandle&){return R::eOk;}
+// Backend contract fault injection: no real SDK calls or GPU evaluation.
+struct BrokenFrameSession final : FrameSession {
+    unsigned mode{};bool invalidated{},earlyPublishAccepted{};
+    bool preparedSettings(sl::DLSSOptimalSettings&) const noexcept override{return false;}
+    bool nativeResolutionMode() const noexcept override{return false;}
+    bool historyResetRequired() const noexcept override{return invalidated;}
+    void invalidateHistory() noexcept override{invalidated=true;}
+    bool currentEvaluatedFrame(uint32_t) const noexcept override{return false;}
+    Reply render(const Frame& frame,const FrameHooks& hooks) override {
+        if(mode==0)return {Outcome::rendered}; // no callbacks
+        if(mode==1){earlyPublishAccepted=hooks.publish(hooks.user);return {Outcome::rendered};}
+        if(!hooks.save(hooks.user))return {Outcome::api_failure};
+        static_cast<ID3D11DeviceContext*>(frame.context)->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
+        if(mode==2)return {Outcome::api_failure}; // forgotten restore
+        if(mode==3){earlyPublishAccepted=hooks.publish(hooks.user);return {Outcome::rendered};}
+        hooks.restore(hooks.user);
+        if(mode==4)return {Outcome::rendered}; // forgotten publish
+        hooks.restore(hooks.user); // duplicate restore poisons publication
+        earlyPublishAccepted=hooks.publish(hooks.user);return {Outcome::rendered};
+    }
+};
 static ComPtr<ID3D11Texture2D> texture(ID3D11Device* d,DXGI_FORMAT format,UINT w=64,UINT h=36){
     D3D11_TEXTURE2D_DESC desc{};desc.Width=w;desc.Height=h;desc.MipLevels=1;desc.ArraySize=1;
     desc.Format=format;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
@@ -1590,6 +1611,12 @@ int main(){
     k.depthInverted=sl::Boolean::eFalse;k.cameraMotionIncluded=sl::Boolean::eTrue;k.motionVectors3D=sl::Boolean::eFalse;k.reset=sl::Boolean::eTrue;
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
     auto checkState=[&](){D3D11_PRIMITIVE_TOPOLOGY t{};c->IAGetPrimitiveTopology(&t);assert(t==D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);};
+    for(unsigned mode=0;mode<6;++mode){
+        BrokenFrameSession broken;broken.mode=mode;
+        const auto refused=exec.render(broken,f);
+        assert(refused.outcome==Outcome::api_failure&&broken.invalidated&&!broken.earlyPublishAccepted);
+        assert(!std::strcmp(refused.stage,"evaluation callback sequence"));checkState();
+    }
     auto invalid=f;invalid.safeBoundary=false;assert(exec.render(session,invalid).outcome==Outcome::missing_evidence);
     invalid=f;invalid.motion=color.Get();assert(exec.render(session,invalid).outcome==Outcome::invalid_resources);
     // Both color and output roles accept the output's FP16 descriptor,
@@ -2055,6 +2082,16 @@ O main(float4 p:SV_Position){
         c->PSSetShaderResources(1,1,&boundMotion);
         assert(prepared.captureDuniaDepthMotion(isolated,6,rawDepthView.Get(),boundMotion,true,true,true,true)==S_OK);
         assert(prepared.inputStorageBytes()==UINT64(64)*36*20);
+        // Late-depth refresh may consume only the same pending input
+        // frame, not the earlier native conversion or a second refresh.
+        ComPtr<ID3D11Texture2D> lateDepth;ComPtr<ID3D11UnorderedAccessView> lateDepthView;
+        assert(createProjectiveDepth(d.Get(),64,36,lateDepth.GetAddressOf())==S_OK);
+        assert(SUCCEEDED(d->CreateUnorderedAccessView(lateDepth.Get(),nullptr,lateDepthView.GetAddressOf())));
+        const float lateValue[]{.75f,0,0,0};c->ClearUnorderedAccessViewFloat(lateDepthView.Get(),lateValue);
+        assert(prepared.refreshDuniaSplitDepth(isolated,5,lateDepthView.Get())==E_INVALIDARG);
+        assert(prepared.refreshDuniaSplitDepth(isolated,6,rawDepthView.Get())==E_INVALIDARG);
+        assert(prepared.refreshDuniaSplitDepth(isolated,6,lateDepthView.Get())==S_OK&&prepared.splitInputsPending());
+        assert(prepared.refreshDuniaSplitDepth(isolated,6,lateDepthView.Get())==E_INVALIDARG);
         assert(prepared.prepareNativeInputStorage(64,36,true)==E_UNEXPECTED);
         assert(prepared.cancelHandoff(isolated));
         assert(prepared.releaseInputStorage(true)==S_OK&&prepared.inputStorageBytes()==0);

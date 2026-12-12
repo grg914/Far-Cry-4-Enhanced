@@ -834,6 +834,22 @@ HRESULT D3DFrameExecutor::captureDuniaDepthMotion(FrameSession& session,uint32_t
     pending_.preserveNativeBindings=preserveNativeBindings;
     pending_.originalDepth=d;pending_.originalMotion=m;return S_OK;
 }
+HRESULT D3DFrameExecutor::refreshDuniaSplitDepth(FrameSession& session,uint32_t frame,ID3D11UnorderedAccessView* depth) noexcept {
+    if(!context_||GetCurrentThreadId()!=owner_||active_||pending_.session!=&session||!pending_.splitInputs||
+       !pending_.incomingMotion||pending_.index!=frame||pending_.depthRefreshed||!depth||!inputs_.depth)return E_INVALIDARG;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC u{};depth->GetDesc(&u);
+    if(u.Format!=DXGI_FORMAT_R32_FLOAT||u.ViewDimension!=D3D11_UAV_DIMENSION_TEXTURE2D||u.Texture2D.MipSlice)return E_INVALIDARG;
+    ComPtr<ID3D11Texture2D> d;
+    if(!snapshotSource(depth,device_.Get(),inputs_.width,inputs_.height,DXGI_FORMAT_R32_FLOAT,DXGI_FORMAT_R32_TYPELESS,d))return E_INVALIDARG;
+    ID3D11Texture2D* resources[]{d.Get(),pending_.originalDepth.Get(),pending_.originalMotion.Get(),inputs_.color.Get(),inputs_.depth.Get(),inputs_.motion.Get()};
+    if(!distinctResources(resources))return E_INVALIDARG;
+    ComPtr<ID3D11Predicate> predicate;BOOL value{};context_->GetPredication(predicate.GetAddressOf(),&value);
+    if(predicate)return E_INVALIDARG;
+    auto hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    context_->CopyResource(inputs_.depth.Get(),d.Get());
+    hr=device_->GetDeviceRemovedReason();if(FAILED(hr))return hr;
+    pending_.depthRefreshed=true;return S_OK;
+}
 Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,ID3D11ShaderResourceView* color,
     const DuniaTemporalRaw& raw,const DuniaConvention& convention,const CameraTransforms& camera,
     const DuniaFrameEvidence& evidence,ID3D11PixelShader* producer,bool routeVerified,const DuniaIncomingMotionEvidence* incoming,bool allowDirectScene) {
@@ -841,7 +857,7 @@ Reply D3DFrameExecutor::stageDuniaSplitPostFx(FrameSession& session,D3DFrame f,I
         return {Outcome::api_failure,sl::Result::eErrorInvalidState,"split snapshot ownership"};
     auto p=std::move(pending_);pending_={};
     auto reject=[&](Outcome o,const char* stage){session.invalidateHistory();return Reply{o,sl::Result::eErrorInvalidParameter,stage};};
-    if(!routeVerified||p.incomingMotion!=(incoming!=nullptr)||f.cameraOnlyDiagnostic!=(incoming&&incoming->cameraOnly)||
+    if(!routeVerified||(p.depthRefreshed&&!(incoming&&incoming->cameraOnly))||p.incomingMotion!=(incoming!=nullptr)||f.cameraOnlyDiagnostic!=(incoming&&incoming->cameraOnly)||
        p.index!=f.index||f.index!=evidence.frame||inputs_.width!=evidence.renderWidth||inputs_.height!=evidence.renderHeight)
         return reject(Outcome::missing_evidence,"split snapshot frame or route");
     auto assembled=assembleDunia(session,f,raw,convention,camera,evidence);
@@ -1226,31 +1242,34 @@ Reply D3DFrameExecutor::renderImpl(FrameSession& session,const D3DFrame& f,ID3D1
     auto* base=static_cast<ID3D11DeviceContext*>(context_.Get());
     if(timingEnabled_)timing_.Poll(base);
     FC5::GPUProbe::Scope timer(timing_,device_.Get(),base,timingEnabled_);
-    struct Publication {D3DFrameExecutor* exec;ID3D11Texture2D* source;ID3D11Texture2D* destination;FC5::GPUProbe::Scope* timer;FC5::PerfCounter::Clock::time_point start{};};
+    struct Publication {D3DFrameExecutor* exec;ID3D11Texture2D* source;ID3D11Texture2D* destination;FC5::GPUProbe::Scope* timer;FC5::PerfCounter::Clock::time_point start{};bool saved{},restored{},published{},fault{};};
     Publication publication{this,f.output,destination,&timer};
     FrameHooks hooks{&publication,
       [](void* p) noexcept{
           auto& r=*static_cast<Publication*>(p);
+          if(r.saved||r.fault){r.fault=true;return false;}
           if(!r.exec->save())return false;
-          r.timer->Mark(1);
+          r.saved=true;r.timer->Mark(1);
           if(r.exec->timingEnabled_)r.start=FC5::PerfCounter::Clock::now();
           return true;
       },
       [](void* p) noexcept{
           auto& r=*static_cast<Publication*>(p);
+          if(!r.saved||r.restored||!r.exec->active_){r.fault=true;return;}
           if(r.exec->timingEnabled_)r.exec->evaluationWall_.Add(r.start);
-          r.timer->Mark(2);r.exec->restore();
+          r.timer->Mark(2);r.exec->restore();r.restored=true;
       },
       [](void* p) noexcept{
           auto& request=*static_cast<Publication*>(p);auto& exec=*request.exec;
+          if(request.fault||!request.saved||!request.restored||request.published||exec.active_){request.fault=true;return false;}
           if(FAILED(exec.device_->GetDeviceRemovedReason()))return false;
-          if(!request.destination)return true;
+          if(!request.destination){request.published=true;return true;}
           // Same immediate context orders the copy after evaluation. Clear
           // bindings in isolated context state before touching destination.
           if(!exec.save())return false;
           exec.context_->CopyResource(request.destination,request.source);
           exec.restore();
-          return SUCCEEDED(exec.device_->GetDeviceRemovedReason());
+          request.published=SUCCEEDED(exec.device_->GetDeviceRemovedReason());return request.published;
       },
       [](void*) noexcept{}};
     // Native callback deliberately does not render: caller runs its original
@@ -1258,6 +1277,11 @@ Reply D3DFrameExecutor::renderImpl(FrameSession& session,const D3DFrame& f,ID3D1
     // only executes after successful evaluation and original state restoration.
     try{
         auto result=session.render(frame,hooks);
+        // A backend may return normally after saving state but before
+        // restoring it. Never leak the scratch context into native fallback.
+        const bool invalid=active_||publication.fault||
+            (result.outcome==Outcome::rendered&&(!publication.saved||!publication.restored||!publication.published));
+        if(invalid){restore();timer.Cancel();session.invalidateHistory();return {Outcome::api_failure,sl::Result::eErrorInvalidState,"evaluation callback sequence"};}
         if(result.outcome!=Outcome::rendered)timer.Cancel();
         return result;
     }catch(...){timer.Cancel();restore();session.invalidateHistory();return {Outcome::api_failure,sl::Result::eErrorInvalidState,"evaluation exception"};}
