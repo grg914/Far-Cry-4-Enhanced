@@ -1,5 +1,6 @@
 # DLAA / DLSS qualification progress
 
+Pass 239 (2026-12-12) — FPS : preset K deux fois moins cher que M (DLSS 3,2 contre 6,3 ms en Qualité) ; moins de travail CPU par mise à jour de constantes et par draw ; option -SansMipBias.
 Pass 238 (2026-12-12) — FPS : le CPU (~11 ms) limite autant que le GPU ; constantes lues depuis une copie en cache (plus de lecture write-combined), profil CPU des hooks (cpu_split).
 
 Pass 237 (2026-12-12) — FPS : profil GPU par nature de travail (gpu_split) et CPU/GPU (frame_split) ; cache des jumeaux de calcul réparé, stencil copié seulement s'il est lu.

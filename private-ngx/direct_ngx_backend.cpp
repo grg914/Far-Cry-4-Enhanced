@@ -1,6 +1,6 @@
 // Private NGX D3D11 DLAA backend for the direct route. Local authorized SDK
 // build only (FC4_DIRECT_DLAA in private-ngx/CMakeLists.txt); never in hosted CI.
-// Requests preset M; the effective model must be confirmed independently
+// Requests preset K by default (L in Ultra Performance, Pass 239); the effective model must be confirmed independently
 // (NGX on-screen indicator), it is not implied by the request.
 #include "../direct-dlaa/direct_dlaa_backend.hpp"
 #include "../src/streamline_loader.hpp"
@@ -69,12 +69,13 @@ public:
             char line[160]; std::snprintf(line, sizeof(line), "ngx_render_size_refused %ux%u optimal=%ux%u min=%ux%u max=%ux%u\r\n", w, h, rw, rh, minw, minh, maxw, maxh); note(line);
             return E_FAIL;
         }
-        // Preset M by default; K is lighter (DLSS guide 3.12: M is peak
+        // Preset K by default since Pass 239 (owner's choice after the f3a1ce0
+        // trial: K 3.2 ms vs M 6.3 ms in Quality); before: M; K is lighter (DLSS guide 3.12: M is peak
         // performant on RTX 40 and above); L, NVIDIA's Ultra Performance model, by
         // default in Ultra Performance.
         wchar_t presetName[4]{};
         const bool presetSet = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_PRESET", presetName, 4) == 1;
-        const wchar_t pc = presetSet ? wchar_t(presetName[0] & ~0x20) : perf == NVSDK_NGX_PerfQuality_Value_UltraPerformance ? L'L' : L'M';
+        const wchar_t pc = presetSet ? wchar_t(presetName[0] & ~0x20) : perf == NVSDK_NGX_PerfQuality_Value_UltraPerformance ? L'L' : L'K'; // Pass 239: K by default (owner's choice: DLSS 3.2 vs 6.3 ms for M in Quality)
         const char presetChar = pc == L'K' ? 'K' : pc == L'L' ? 'L' : 'M';
         NVSDK_NGX_Parameter_SetUI(params_, presetHint, presetChar == 'K' ? NVSDK_NGX_DLSS_Hint_Render_Preset_K :
             presetChar == 'L' ? NVSDK_NGX_DLSS_Hint_Render_Preset_L : NVSDK_NGX_DLSS_Hint_Render_Preset_M);

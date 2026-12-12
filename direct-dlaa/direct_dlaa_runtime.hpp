@@ -30,7 +30,7 @@ struct BackendInputs {
     float frameTimeMs{};
 };
 
-// Evaluation backend. The private build wraps NGX DLAA (preset M); tests use
+// Evaluation backend. The private build wraps NGX DLAA/DLSS (preset K by default); tests use
 // a mock. All calls happen on the render thread inside the mod's isolated
 // device-context state, with every hook in pass-through.
 class Backend {
@@ -65,6 +65,7 @@ struct RuntimeConfig {
     float jitterSignX{1.f}, jitterSignY{1.f}; // sign of the offset sent to the backend
     wchar_t logPath[260]{};                   // optional; one line per logInterval presents
     UINT logInterval{60};
+    bool mipBias{true};                       // DLSS upscaling: negative LOD bias log2(scale) on anisotropic samplers (Pass 236)
     bool fpsOverlay{true};                    // small FPS / frame-time counter, top left
     int reflex{0};                            // NVIDIA Reflex: 0 off, 1 low latency, 2 low latency + boost
     bool jitterScene{true};                   // Pass 205 default: jitter all full-extent passes until the anchor (false: only while main depth is bound)
