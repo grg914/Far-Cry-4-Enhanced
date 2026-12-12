@@ -1,5 +1,14 @@
 # Parallel Enhanced features — E01
 
+## Current checkpoint — E20-MV Pass241/242 + E20-HDR query guard (2026-12-12)
+
+Code checkpoint b037269415d70b976c2b833098b14d8667b62759; CI1028 run 48993907425 completed 5/5. Windows native CTest 61/61 (native_warp_direct_dlaa passed), PowerShell sidecar ownership/rollback test passed, Python gate, full-adapter Windows/Linux and AVM1 compile passed. No private SDK build or game trial.
+
+- Pass241: shared D3D11 depth/stencil writer classification and depth-stand-in invalidation predicate; WARP tests cover writable/read-only depth, reachable stencil operations, zero write mask, resource identity, dirty state and conservative indirect draws.
+- Pass242: sidecar preflight refuses existing files; exact UTF-8 bytes are SHA-256 marked; cleanup removes only an unchanged owned sidecar; modified/unowned files remain; DLL marker stays until cleanup succeeds for retry.
+- E20-HDR: NativeActiveQueries/queryObserverEnabled observes Begin/End under a submission lock; ExecuteCommandList invalidates observer certainty and fails closed. No proof of queries predating hook installation; no live HDR route.
+- K is a performance/legacy comparison; M is required for DLSS 4.5 qualification. First private/game acceptance remains native DLAA with preset M.
+
 Owner request 2026-12-12: native HDR, weapon FOV, ADS FOV, independent ADS sensitivity, AF16x, graphics quality options, native Enhanced menu. Branch chatgpt/enhanced-features, fork b85c5cbaf5abc4833123311c67d41ff0a4b8debd (Pass 231, CI965 success). Claude continues DLSS. Never merge into main without coordination.
 
 ## E01 — experimental AF16

@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "as_of": "2026-12-12",
-  "source_commit": "c68ec349c60196ef9dda053bd13fbd24b6513430",
+  "source_commit": "b037269415d70b976c2b833098b14d8667b62759",
   "verified_ci": {
-    "number": 1012,
-    "run": 48988882362,
+    "number": 1028,
+    "run": 48993907425,
     "jobs": "5/5",
-    "commit": "c68ec349c60196ef9dda053bd13fbd24b6513430"
+    "commit": "b037269415d70b976c2b833098b14d8667b62759"
   },
   "authority": "Registre de planification et traçabilité, pas activation. settings/schema.json et stage.py restent autorités exécutables. Requested != backend != game verified.",
   "closed_campaigns": [
@@ -537,18 +537,19 @@
       "natural": "on"
     }
   },
-  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur https://github.com/grg914/Far-Cry-4-Enhanced/tree/chatgpt/enhanced-features. Modifie et publie uniquement cette branche; main et toutes les autres branches restent en lecture seule. Le code de référence a été synchronisé par le merge à deux parents c68ec349c60196ef9dda053bd13fbd24b6513430 (premier parent 92971082, snapshot main 0ad770f6). Ne fusionne pas les nouveaux commits de main et ne poursuis pas sa tête courante.\nLis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/external-source-registry.md, docs/owner-acceptance-criteria.md, docs/offline-first-validation.md et docs/private-ngx-validation-gates.md; vérifie HEAD et les CI exactes.\nPass239 est intégré: `-SansMipBias` pose FC4_DIRECT_DLSS_MIPBIAS=0; sans le switch, la variable n'est pas définie et le biais par défaut reste actif. Le sidecar et les variables de processus sont restaurés. Le preset K est le défaut. Pass240 est intégré: l'état OM depth/stencil est suivi; le depth stand-in n'est invalidé qu'avant les draws susceptibles d'écrire depth/stencil; DrawAuto et les draws indirect sont conservateurs.\nAudit statique E18: captureMotion conserve le PS t0 depth SRV original dans gR->depthSrv avant twin substitution; onAnchor lit ce SRV et écrit une profondeur privée. E18 ne lit pas directement le fullDepth DSV stand-in. Pass240 ne change donc pas directement l'entrée SRV du compute E18; cela ne prouve ni le contrat sémantique ni le fonctionnement en jeu. Vérifier la couverture WARP des transitions Pass240.\nE20-HDR: le resolve e1be1808 a été ré-extrait et re-hashé; PS 4.1, Texture2DMS2, moyenne arithmétique des deux échantillons, sans tone mapping/exposure/transfer. La corrélation historique le situe après la composition SDR, sans preuve du routage live actuel. Préserver le resolve; HDR reste controlled-host only, sans sidecar ni activation en jeu. Garder les prérequis t4/CB0, encodage/pré-exposition, LUT, cible FP16/MSAA, garde Begin/End query, HUD/UI, scRGB et rollback SDR.\nCI1012 (run 48988882362) a terminé 5/5 sur c68ec349. Les commits suivants 9f792517 et 4d45149 sont documentaires/audit-only [skip ci]. C'est la dernière validation source du code; aucun build SDK privé ni essai en jeu sur c68ec349 n'est établi.\nMotionHybrid, MotionValidity, MotionJitterCorrection et AF16 restent OFF par défaut; MotionValidity et MotionJitterCorrection exigent MotionHybrid. Couverture native, validité dense, signe/échelle du jitter, performances et gameplay ne sont pas validés. Respecte les gates offline-first. Aucun SDK/assets/binaires propriétaires ou secrets dans Git; pas de force-push, rebase, reset, activation par défaut ni essai utilisateur sans accord explicite.\nAprès CI, compiler le commit code exact avec build_private_proxy.ps1 -DirectDlaa -ConfirmPrivateLicense et les quatre fixtures requises. Une seule campagne groupée après acceptation: DLSS Qualité, preset K, Reflex Boost; baseline Hybrid ON / correction jitter OFF / mip bias ON / motion blur ON, puis quatre variantes qui changent un seul facteur par lancement (CameraOnly, correction ON, -SansMipBias, motion blur OFF). La correction jitter ne se teste qu'en Hybrid; MotionValidity reste OFF.\nÀ chaque avancée, actualise docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/enhanced-parallel.md, docs/native-hdr-direct-plan.md et ETAT_AVANCEMENT.txt. Garde ce prompt identique dans docs/project-state.json, docs/graphics-enhancement-roadmap.md et ETAT_AVANCEMENT.txt. Les commandes Windows commencent par le bypass de session et détectent CMake via vswhere/PATH.\nProchaine priorité: auditer les transitions Pass240 et compléter seulement les fixtures WARP manquantes; vérifier le build privé exact avant toute campagne. Ne modifie aucune autre branche.",
+  "resume_prompt": "Reprends Far Cry 4 Enhanced exclusivement sur https://github.com/grg914/Far-Cry-4-Enhanced/tree/chatgpt/enhanced-features. Modifie et publie uniquement cette branche; main et toutes les autres branches restent en lecture seule. Dernier checkpoint code: b037269415d70b976c2b833098b14d8667b62759 (Pass241/242); HEAD peut être un descendant documentaire, donc vérifie toujours la SHA et la CI exactes. Le merge à deux parents c68ec349c60196ef9dda053bd13fbd24b6513430 a importé le snapshot main 0ad770f6; ne fusionne pas la tête actuelle de main, ne rebase/reset/force-push jamais.\nLis AGENTS.md, docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/external-source-registry.md, docs/owner-acceptance-criteria.md, docs/offline-first-validation.md et docs/private-ngx-validation-gates.md avant toute modification.\nCI1028 (run 48993907425) est terminée 5/5 sur b0372694: Windows CTest 61/61, native_warp_direct_dlaa passé, test PowerShell sidecar passé, gate Python, adaptateurs Windows/Linux et AVM1 compile passés. Aucun build SDK privé ni essai en jeu n'a été réalisé.\nPass239 est intégré: -SansMipBias pose FC4_DIRECT_DLSS_MIPBIAS=0; sans le switch, la variable reste non définie et le biais par défaut s'applique. Le preset Auto utilise K en DLSS Qualité; M reste explicitement sélectionnable.\nPass240 suit OMSetDepthStencilState et invalide le depth stand-in uniquement avant les draws pouvant écrire depth/stencil; DrawAuto et les draws indirect sont conservateurs. E18 lit son SRV de profondeur PS t0 original et une texture privée, pas directement le fullDepth DSV stand-in; aucune preuve de contrat sémantique ni de couverture en jeu.\nPass241 extrait la politique depth/stencil dans direct-dlaa/depth_standin_policy.hpp. Le helper ignore StencilDepthFailOp quand le depth test est désactivé; les opérations stencil accessibles restent conservatrices. native_warp_direct_dlaa valide les états D3D11 réels et la politique d'invalidation; CTest 61/61.\nPass242 protège le sidecar fc4-direct-dlaa.env: refus d'écraser un fichier préexistant, marqueur SHA-256 des octets UTF-8 exacts, suppression uniquement si le contenu correspond au marqueur, fichiers modifiés/non possédés laissés intacts. Le marqueur DLL est conservé jusqu'au succès du nettoyage du sidecar pour permettre un nouvel essai de -Uninstall. Le test PowerShell dédié et l'audit Python passent.\nE20-HDR ajoute NativeActiveQueries et queryObserverEnabled: Begin/End sont observés sous verrou de soumission; ExecuteCommandList rend l'observation opaque et bloque de façon conservatrice. C'est un garde-fou préalable, pas une activation HDR. Il ne prouve pas l'absence de requêtes démarrées avant l'installation des hooks; HDR reste controlled-host only, sans route live ni essai jeu.\nLes options MotionHybrid, MotionValidity, MotionJitterCorrection et AF16 restent OFF par défaut. MotionValidity et MotionJitterCorrection exigent MotionHybrid. Couverture native, validité dense, signe/échelle du jitter, performances et gameplay ne sont pas validés.\nProchaine priorité: compiler exactement le checkpoint code avec private-ngx/build_private_proxy.ps1 -DirectDlaa -ConfirmPrivateLicense, exiger les quatre fixtures privées et un reçu valide, puis tester le DLAA natif dans Kyrat avec -Mode DLAA -Preset M. Le critère propriétaire exige M; K ne doit pas être présenté comme validation DLSS 4.5 de deuxième génération.\nAprès validation DLAA, préparer la campagne DLSS Qualité one-factor-at-a-time. La matrice K proposée par Claude peut servir de comparaison de performances/ancienne génération; elle ne valide pas DLSS 4.5. Pour l'acceptation DLSS 4.5, utiliser explicitement -Preset M. Baseline Hybrid ON / correction jitter OFF / mip bias ON / motion blur ON, puis quatre lancements qui ne changent qu'un facteur: CameraOnly, correction jitter ON (Hybrid seulement), -SansMipBias, motion blur OFF. MotionValidity reste OFF.\nAucun SDK, asset ou binaire propriétaire dans Git; pas d'activation par défaut, pas de lancement utilisateur intermédiaire sans accord explicite. Les commandes Windows commencent par le bypass de session et détectent CMake via vswhere/PATH.\nÀ chaque avancée, actualise docs/session-handoff.md, docs/project-state.json, docs/pre-dlaa-progress.md, docs/enhanced-parallel.md, docs/native-hdr-direct-plan.md et ETAT_AVANCEMENT.txt. Garde ce prompt identique dans docs/project-state.json, docs/graphics-enhancement-roadmap.md et ETAT_AVANCEMENT.txt. Ne modifie aucune autre branche.",
   "last_work": {
-    "scope": "E20-MV / MV-E1 + E20-HDR — synchronisation Pass239/240 de main vers chatgpt/enhanced-features; audit statique E18 de l'entrée profondeur; révalidation privée du resolve MSAA e1be1808.",
-    "validation": "Merge c68ec349 à deux parents (92971082 et snapshot main 0ad770f) publié uniquement sur chatgpt/enhanced-features. CI1012 run 48988882362 terminé 5/5. Commits descendants 9f792517 et 4d45149 documentaires/audit-only [skip ci]. Aucun build SDK privé ni essai jeu sur c68ec349.",
+    "scope": "Pass241 depth/stencil invalidation policy; Pass242 hash-owned DLAA sidecar rollback; E20-HDR D3D11 query observer guard.",
+    "validation": "CI1028 run 48993907425 completed 5/5 on b037269415d70b976c2b833098b14d8667b62759. Windows native CTest 61/61 including native_warp_direct_dlaa; dedicated PowerShell sidecar ownership/rollback test passed; Python gate, full-adapter Windows/Linux and AVM1 compile passed.",
     "actual_game_activation": false,
     "next_blockers": [
-      "Auditer les transitions Pass240 (OMSetDepthStencilState, draws directs, DrawAuto/indirect, ClearState, clears/copies) et compléter les fixtures WARP manquantes sans élargir l'admission.",
-      "L'audit statique E18 utilise le PS t0 depth SRV original et une texture privée; confirmer la restauration/identité des bindings par fixtures, sans revendiquer une preuve de sémantique en jeu.",
-      "Après validation WARP, compiler exactement c68ec349 avec build_private_proxy.ps1 -DirectDlaa -ConfirmPrivateLicense et exiger les quatre fixtures et le reçu.",
-      "Seulement après build et acceptation: campagne DLSS Qualité/K/Reflex Boost en cinq lancements one-factor-at-a-time; MotionValidity reste OFF."
+      "Run the exact private SDK build with private-ngx/build_private_proxy.ps1 -DirectDlaa -ConfirmPrivateLicense; require all four fixtures and a valid receipt.",
+      "Only after private build acceptance, validate native DLAA in Kyrat with -Mode DLAA -Preset M; no game activation is proven by CI.",
+      "After native DLAA stability, run a one-factor DLSS Quality campaign. K is a performance/legacy comparison only; M is required for DLSS 4.5 acceptance.",
+      "Motion vector coverage, dense validity, jitter sign/scale, visual quality and performance remain unverified in game.",
+      "HDR query observation is fail-closed but cannot prove queries predating hook installation; no live HDR route."
     ],
-    "evidence": "Merge commit c68ec349c60196ef9dda053bd13fbd24b6513430; parents 92971082d96b39d6f849848bdccc4a9d5d0e035c et 0ad770f6e0ea6665272a110eec0f3b2c54e94630. CI1012 run 48988882362 5/5. Resolve MSAA e1be1808: 788 bytes, PS4.1, Texture2DMS2, two-sample arithmetic mean; targeted rehash succeeded, global inventory incomplete due eight oversized entries."
+    "evidence": "CI1028 5/5 (48993907425) on b037269415d70b976c2b833098b14d8667b62759; Windows CTest 61/61; native_warp_direct_dlaa passed; direct DLAA sidecar PowerShell test passed. No private SDK build or game trial."
   },
   "startup_build_gate": {
     "status": "implemented_ci_verified_diagnostic_only",
@@ -693,11 +694,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E20-MV / MV-E1 + E20-HDR",
+    "checkpoint": "E20-MV Pass241/242 + E20-HDR query observer",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI1012 run 48988882362 5/5 sur c68ec349; descendants 9f792517 et 4d45149 documentaires/audit-only [skip ci]. Aucun build privé ni essai jeu.",
+    "validation": "CI1028 run 48993907425 completed 5/5 on b0372694; Windows native CTest 61/61, native_warp_direct_dlaa and direct sidecar PowerShell test passed. No private SDK build or game run.",
     "available": false,
-    "next": "Auditer Pass240 WARP et l'isolation de l'entrée profondeur E18; build privé exact ensuite.",
+    "next": "Build the exact private proxy with -DirectDlaa -ConfirmPrivateLicense; then validate native DLAA with preset M before the DLSS one-factor campaign.",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -785,11 +786,11 @@
       "scene_encoding_verified": false,
       "integration_candidate": "producer-boundary shadow draw: same bound VS/IA/viewport/scissor/raster/depth/predication and t0..t4/s0/s1/CB0, separate FP16 RTV; original producer draw, RT0/RT1 and e1be resolve unchanged",
       "current_hook_boundary": "hkDraw* calls beforeDraw/probes then original draw; candidate insertion after view/constant substitutions and before original draw; not wired",
-      "query_safety": "no Begin/End query tracker in current runtime; required fail-closed guard for occlusion/pipeline-statistics queries; timestamp overhead expected and must be measured",
+      "query_safety": "NativeActiveQueries/queryObserverEnabled observes Begin/End under a submission lock; ExecuteCommandList marks the observer opaque and fails closed. CI1028 WARP/audit passed. It cannot prove absence of queries predating hook installation; HDR remains controlled-host only and is not wired to a live game route.",
       "fp16_target_contract": "must match live RT0 dimensions/sample count/quality; historical 2x only, not current proof",
       "random_dither": "compiled hash path multiplied by zero; remaining constant -_VignetteNoiseParams.y",
       "automatic_exposure": "not established; _LuminanceParams and _ExposureZoom unused in producer PS",
-      "next": "Keep e1be1808 resolve unchanged; it is only a two-sample average and historical CI220/281 correlates it with post-SDR BGRA8 output. Continue sidecar HDR design at producer PS 130fccec before its SDR compression curve. Establish live t4/CB0, input encoding/pre-exposure, LUT/color grade, current RTV/sample descriptor, active-query guard, HUD/UI, FP16 scRGB and SDR rollback before implementation.",
+      "next": "Keep HDR disabled in game. Before any controlled-host integration, establish hook installation before all app queries or obtain a trusted graphics-quiescent baseline; preserve SDR producer/resolve and prove live t4/CB0, exposure, LUT, FP16 scRGB, UI and rollback.",
       "targeted_resolve_revalidation": {
         "source": "Owner-provided local PowerShell output from fc4_msaa_resolve.py; report remains local and private",
         "archives_discovered": 98,
@@ -865,13 +866,8 @@
       "merge_commit": "c68ec349c60196ef9dda053bd13fbd24b6513430",
       "depth_input_isolation": "Audit statique: captureMotion conserve le PS t0 depth SRV dans gR->depthSrv avant twin substitution; onAnchor lit ce SRV et produit gR->depth privé. E18 ne lit pas directement gR->fullDepth DSV stand-in Pass240. Pas de preuve de contrat sémantique/runtime."
     },
-    "code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430"
+    "code_checkpoint": "c68ec349c60196ef9dda053bd13fbd24b6513430",
+    "mip_bias_toggle": "Integrated on this branch: -SansMipBias sets FC4_DIRECT_DLSS_MIPBIAS=0 only when present; unset otherwise. Sidecar SHA-256 ownership prevents overwriting or deleting pre-existing/modified files."
   },
-  "pending_ci": {
-    "number": 1009,
-    "run": 48988882362,
-    "commit": "c68ec349c60196ef9dda053bd13fbd24b6513430",
-    "status": "in_progress",
-    "jobs": "3/5 complete; full-adapter Windows and Windows jobs pending"
-  }
+  "pending_ci": null
 }

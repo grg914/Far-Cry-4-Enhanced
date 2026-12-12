@@ -1,5 +1,10 @@
 # E09 — native scRGB HDR after direct NGX
 
+## E20-HDR query observer — CI1028 (2026-12-12)
+
+NativeActiveQueries/queryObserverEnabled now observes D3D11 Begin/End under a submission lock shared with guarded HDR work. ExecuteCommandList is opaque: the observer marks state unknown and fails closed. CI1028 validates the WARP path and static audit. Limitation: this cannot prove absence of queries started before hook installation; do not describe it as a complete query inventory. No live HDR hook/compose/swapchain activation is enabled. Keep HDR controlled-host only until a trusted quiescent baseline, live t4/CB0, input encoding/pre-exposure, LUT, FP16 scRGB, UI and SDR rollback are proven.
+
+
 Owner requested native HDR, not an SDR expansion or HDR10+ signaling. Reuse the existing controlled HDR backend rather than a parallel tonemapper. Microsoft Advanced Color documentation (https://learn.microsoft.com/en-us/windows/win32/direct3darticles/high-dynamic-range, checked 2026-12-12) establishes Windows FP16 scRGB composition and HDR reference 1.0 = 80 nits. No external code copied.
 
 ## Implemented controlled-host calibration

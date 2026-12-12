@@ -1,5 +1,13 @@
 # Mandatory private NGX validation gates
 
+## Pass241/242 — verified source gates (2026-12-12)
+
+- CI1028 run 48993907425: 5/5; Windows native CTest 61/61, including native_warp_direct_dlaa; Python gate, full-adapter Windows/Linux and AVM1 compile passed.
+- Pass241: depth_standin_policy.hpp is the shared runtime/WARP policy. The test exercises real D3D11 depth-stencil state objects, reachable stencil writes, write masks, source identity, dirty-state handling and conservative indirect draws. This validates policy code, not live FC4 depth coverage.
+- Pass242: direct_dlaa_sidecar.ps1 writes an exact-byte SHA-256 ownership marker, refuses pre-existing sidecars, and removes only matching owned content. Tampered/unowned files remain; DLL ownership marker is retained until sidecar cleanup succeeds. Dedicated PowerShell and Python integration audits passed.
+- Private SDK build and game trial are still outstanding. Require build_private_proxy.ps1 -DirectDlaa -ConfirmPrivateLicense and all four private fixtures before any launch.
+
+
 Owner requirement, 2026-12-05: prevent repeatable software regressions before game trials. Do not use the owner's play session as a compiler or basic code-review substitute.
 
 ## Failure register
