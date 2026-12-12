@@ -15,6 +15,7 @@
 #include <cwchar>
 #include <mutex>
 #include <new>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -296,12 +297,21 @@ private:
 // The log stays open for the process lifetime: no file-system call on the
 // render thread per tick. Shared for writing with the backend's own notes.
 HANDLE gLog = INVALID_HANDLE_VALUE;
+// Lines written before the log opens (texture creation at startup), flushed
+// when it opens (Pass 230). Bounded.
+std::mutex gPendingMutex; std::string gPending;
+void logPending(const char* text) noexcept {
+    if (!gCfg.logPath[0] || gLogFailed) return;
+    try { std::lock_guard<std::mutex> lock(gPendingMutex); if (gPending.size() < 32768) gPending += text; } catch (...) {}
+}
 bool gLogFailed{};
 void logLine(const char* reason) noexcept {
     if (!gCfg.logPath[0] || !gR || gLogFailed) return;
     if (gLog == INVALID_HANDLE_VALUE) {
         gLog = CreateFileW(gCfg.logPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (gLog == INVALID_HANDLE_VALUE) { gLogFailed = true; return; }
+        std::lock_guard<std::mutex> lock(gPendingMutex);
+        if (!gPending.empty()) { DWORD w = 0; WriteFile(gLog, gPending.data(), DWORD(gPending.size()), &w, nullptr); gPending.clear(); gPending.shrink_to_fit(); }
     }
     const HANDLE f = gLog;
     const auto& s = gR->controller.stats();
@@ -325,7 +335,7 @@ void logLine(const char* reason) noexcept {
 
 // One free-form line (scene-pass probe), same file as the ticks.
 void logRaw(const char* text) noexcept {
-    if (!gCfg.logPath[0] || !gR || gLogFailed || gLog == INVALID_HANDLE_VALUE) return;
+    if (!gCfg.logPath[0] || !gR || gLogFailed || gLog == INVALID_HANDLE_VALUE) { logPending(text); return; }
     DWORD written = 0; WriteFile(gLog, text, DWORD(std::strlen(text)), &written, nullptr);
 }
 
@@ -689,7 +699,25 @@ bool fullSizeRead(const D3D11_TEXTURE2D_DESC& d) noexcept {
         return false;
     return (d.Width == W && d.Height == H) || (d.Width == W / 2 && d.Height == H / 2);
 }
+unsigned gKeepIndex = 0;
 HRESULT STDMETHODCALLTYPE hkCreateTexture2D(ID3D11Device* d, const D3D11_TEXTURE2D_DESC* desc, const D3D11_SUBRESOURCE_DATA* init, ID3D11Texture2D** out) {
+    // Pass 230 (bisection of the ghost shadows): candidates without a depth
+    // binding are numbered in creation order; those set in keepMask keep the
+    // game's size and are read through render-scale copies (Pass 217).
+    bool keep = false;
+    if (desc && !init && out && !tInside && !gDead.load(std::memory_order_relaxed) && shrinkable(*desc) && !(desc->BindFlags & D3D11_BIND_DEPTH_STENCIL)) {
+        const unsigned idx = gKeepIndex++;
+        keep = idx < 64 && ((gCfg.keepMask >> idx) & 1u);
+        if (idx < 64) {
+            char line[160]; std::snprintf(line, sizeof(line), "quality_candidate idx=%u size=%ux%u fmt=%d bind=0x%x keep=%d\r\n", idx, desc->Width, desc->Height, int(desc->Format), desc->BindFlags, keep ? 1 : 0);
+            logRaw(line);
+        }
+    }
+    if (keep) {
+        const HRESULT hr = oCreateTexture2D(d, desc, init, out);
+        if (SUCCEEDED(hr) && *out && (desc->BindFlags & D3D11_BIND_SHADER_RESOURCE)) { const uint32_t one = 1; (*out)->SetPrivateData(kFullSizeRead, sizeof(one), &one); }
+        return hr;
+    }
     if (desc && !init && out && !tInside && !gDead.load(std::memory_order_relaxed) && shrinkable(*desc)) {
         D3D11_TEXTURE2D_DESC reduced = *desc; reduced.Width = scaledSize(desc->Width); reduced.Height = scaledSize(desc->Height);
         const HRESULT hr = oCreateTexture2D(d, &reduced, nullptr, out);
@@ -1823,6 +1851,13 @@ bool bisectSkip(const void* ps, bool compute) noexcept {
     auto it = b.index.find(ps);
     if (it == b.index.end()) {
         if (b.active || b.list.size() >= 4096) return false;
+        if (!compute) {
+            // Pass 230: the lighting passes that show the ghosts (Pass 221
+            // result) stay drawn, so the bisection finds the pass producing them.
+            uint32_t id = 0;
+            { std::lock_guard<std::mutex> lock(gPsIdMutex); auto jt = gPsId.find(ps); if (jt != gPsId.end()) id = jt->second; }
+            if (id == 0xcef26076u || id == 0xed344c53u || id == 0xb096b322u) return false;
+        }
         try { b.index.emplace(ps, b.list.size()); b.list.push_back(ps); } catch (...) {}
         return false;
     }
