@@ -483,12 +483,13 @@ void beforeDraw() noexcept {
     else if (!gR->anchorSeen) onAnchor();
     if (!motion && !gR->postAnchor) { gR->postAnchor = true; refreshViewports(); }
 }
-// Full-screen passes (a triangle or a quad, no index buffer) read their
-// inputs through interpolated coordinates: a shifted viewport would offset
-// those reads by the jitter (shadow masks, lighting resolves flicker). Only
-// geometry is jittered, as with a jittered projection matrix.
+// Full-screen passes (a triangle or a quad, no index buffer) with the game's
+// own viewport. Disabled after the 551de2b trial: shadows still flickered and
+// a flickering bar appeared at the bottom of the screen. Kept behind
+// gUnshiftFullscreen for a later, measured attempt.
+constexpr bool gUnshiftFullscreen = false;
 template <class F> void drawMaybeUnjittered(UINT vertices, UINT instances, F&& draw) noexcept {
-    if (vertices > 4 || instances > 1 || !gR->vpJittered) { draw(); return; }
+    if (!gUnshiftFullscreen || vertices > 4 || instances > 1 || !gR->vpJittered) { draw(); return; }
     oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vps);
     draw();
     oRSSetViewports(gR->ctx.Get(), gR->vpCount, gR->vpsShifted);

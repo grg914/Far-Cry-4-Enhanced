@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 201 (2026-12-12, branche claude/project-thread-xz761j) — 44 i/s contre 90 sans le mod en DLAA M ; retrait du plein écran non décalé (barre en bas) ; mesure sans-ngx à faire.
+
 Pass 200 (2026-12-12, branche claude/project-thread-xz761j) — décalage limité à la géométrie avant l'ancre (interface et passes plein écran non décalées) ; compteur FPS en haut à gauche.
 
 Pass 199 (2026-12-12, branche claude/project-thread-xz761j) — premier essai DLAA complet stable (3004 publications consécutives, aucun gel) ; mesure du temps d'image et choix du preset K/M. Ensuite : DLSS Qualité, Reflex + Boost.
