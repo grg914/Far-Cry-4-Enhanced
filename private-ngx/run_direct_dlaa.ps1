@@ -10,7 +10,7 @@ param(
     [ValidateSet('M','K')][string]$Preset = 'M',                     # K: lighter DLSS transformer preset
     [ValidateSet('DLAA','Qualite','Equilibre','Performance')][string]$Mode = 'DLAA',  # DLSS: scene at 2/3, 0.58 or 1/2, upscaled to the display
     [ValidateSet('Off','On','Boost')][string]$Reflex = 'Off',      # NVIDIA Reflex low latency (+ boost)
-    [switch]$Diag,                                    # DLSS: F9 cycles diagnostic variants 0-4 (digit after the FPS counter)
+    [switch]$Diag,                                    # DLSS: shader bisection, F11 start, F9 defect gone, F10 still there (digit = steps left)
     [switch]$SansJitter,                              # A/B trial: DLAA with no viewport jitter
     [switch]$JitterScene,                             # default since Pass 205; kept for older command lines
     [switch]$JitterDepth,                             # old scope: jitter only while the main depth is bound
