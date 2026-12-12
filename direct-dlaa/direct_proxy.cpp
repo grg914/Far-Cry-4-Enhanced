@@ -88,7 +88,7 @@ void loadSidecarEnvironment() noexcept {
     const BOOL read = ReadFile(f, text, sizeof(text) - 1, &got, nullptr);
     CloseHandle(f);
     if (!read || !got) return;
-    static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_ENHANCED_NGX_RUNTIME",
+    static const wchar_t* const allowed[] = {L"FC4_DIRECT_DLAA", L"FC4_DIRECT_DLAA_LOG", L"FC4_DIRECT_DLAA_STAGE", L"FC4_ENHANCED_NGX_RUNTIME",
         L"FC4_ENHANCED_NGX_DATA", L"FC4_ENHANCED_NGX_PROJECT_GUID", L"FC4_DIRECT_DLAA_JITTER_SIGN_X", L"FC4_DIRECT_DLAA_JITTER_SIGN_Y"};
     char* start = text;
     if (got >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF) start += 3;
@@ -108,11 +108,31 @@ void loadSidecarEnvironment() noexcept {
     }
 }
 
-void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, ID3D11Device** d, ID3D11DeviceContext** c, IDXGISwapChain** chain) noexcept {
+// Isolation stage "copy": every step of the route (jitter, motion/depth
+// compute, copies, publication into the engine scene) except NGX, whose
+// output is replaced by the jittered color. Separates a GPU hang caused by
+// the runtime's own work from one caused by NGX evaluation.
+class CopyBackend final : public fc4direct::Backend {
+public:
+    HRESULT prepare(ID3D11DeviceContext*, UINT w, UINT h) noexcept override { return w && h ? S_OK : E_INVALIDARG; }
+    HRESULT evaluate(ID3D11DeviceContext* c, const fc4direct::BackendInputs& in) noexcept override {
+        if (!c || !in.color || !in.output) return E_INVALIDARG;
+        c->CopyResource(in.output, in.color);
+        return S_OK;
+    }
+    void release(ID3D11DeviceContext*) noexcept override {}
+};
+bool copyStage() noexcept {
+    wchar_t v[8]{};
+    return GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_STAGE", v, 8) == 4 && !_wcsicmp(v, L"copy");
+}
+
+void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d, ID3D11DeviceContext** c, IDXGISwapChain** chain) noexcept {
     if (attempted.load()) return;
     loadSidecarEnvironment();
     if (!flag(L"FC4_DIRECT_DLAA")) return;
-    proxyNote("proxy_create_device hr=0x%08lx driver=%d chain=%d", (unsigned long)hr, int(driver), chain && *chain ? 1 : 0);
+    proxyNote("proxy_create_device hr=0x%08lx driver=%d flags=0x%x chain=%d stage=%s", (unsigned long)hr, int(driver), flags,
+        chain && *chain ? 1 : 0, copyStage() ? "copy" : "ngx");
     if (FAILED(hr)) return;
     ComPtr<ID3D11Device> device;
     if (d && *d) device = *d;
@@ -140,7 +160,8 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, ID3D11Device** d, ID3D11Devi
     cfg.jitterSignY = sign(L"FC4_DIRECT_DLAA_JITTER_SIGN_Y");
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", cfg.logPath, 260);
     if (!n || n >= 260 || cfg.logPath[1] != L':') cfg.logPath[0] = 0;
-    auto* backend = fc4direct::createBackend();
+    static CopyBackend copy;
+    fc4direct::Backend* backend = copyStage() ? static_cast<fc4direct::Backend*>(&copy) : fc4direct::createBackend();
     if (!backend) { proxyNote("proxy_backend_alloc_failed"); return; }
     const HRESULT installed = fc4direct::install(device.Get(), chain ? *chain : nullptr, backend, cfg);
     proxyNote("proxy_install hr=0x%08lx", (unsigned long)installed);
@@ -153,7 +174,7 @@ extern "C" HRESULT WINAPI DirectCreateDevice(IDXGIAdapter* a, D3D_DRIVER_TYPE t,
     const auto& r = real();
     if (!r.create) return E_FAIL;
     const HRESULT hr = r.create(a, t, sw, flags, levels, count, sdk, d, level, c);
-    tryInstall(hr, t, d, c, nullptr);
+    tryInstall(hr, t, flags, d, c, nullptr);
     return hr;
 }
 
@@ -163,7 +184,7 @@ extern "C" HRESULT WINAPI DirectCreateDeviceAndSwapChain(IDXGIAdapter* a, D3D_DR
     const auto& r = real();
     if (!r.createWithChain) return E_FAIL;
     const HRESULT hr = r.createWithChain(a, t, sw, flags, levels, count, sdk, desc, chain, d, level, c);
-    tryInstall(hr, t, d, c, chain);
+    tryInstall(hr, t, flags, d, c, chain);
     return hr;
 }
 

@@ -121,6 +121,8 @@ private:
             FAILED(adapter->GetDesc(&desc)) || desc.VendorId != 0x10de) return E_INVALIDARG;
         paths_[0] = directory_.c_str();
         common_.PathListInfo.Path = paths_; common_.PathListInfo.Length = 1;
+        // NGX's own log files go to the trial's data directory (ngx-data).
+        common_.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
         if (!ok(NVSDK_NGX_D3D11_Init_with_ProjectID(guid_, NVSDK_NGX_ENGINE_TYPE_CUSTOM, "FC4Enhanced-Direct",
             data_.c_str(), device.Get(), &common_))) { note("ngx_init_failed\r\n"); return E_FAIL; }
         int available = 0;

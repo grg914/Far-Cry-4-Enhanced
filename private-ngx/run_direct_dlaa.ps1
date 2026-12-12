@@ -6,6 +6,7 @@ param(
     [string]$GameBin = 'C:\Game\Far Cry 4\bin',  # folder containing FarCry4.exe
     [string]$Build,                                   # private build folder; default: latest direct build of HEAD
     [switch]$Uninstall,                               # only remove a leftover proxy
+    [ValidateSet('complet','sans-ngx')][string]$Stage = 'complet',  # sans-ngx: whole route, NGX replaced by a copy
     [switch]$FlipJitterX,                             # calibration only, see docs
     [switch]$FlipJitterY
 )
@@ -84,7 +85,7 @@ $guidText = (Read-Host 'GUID de projet NGX autorise (le meme que pour les essais
 $guid = [Guid]::Empty
 if (-not [Guid]::TryParse($guidText, [ref]$guid) -or $guid -eq [Guid]::Empty) { throw 'GUID invalide.' }
 Write-Host ''
-Write-Host 'ESSAI PRIVE DLAA DIRECT - campagne principale, solo hors ligne.'
+Write-Host "ESSAI PRIVE DLAA DIRECT ($Stage) - campagne principale, solo hors ligne."
 Write-Host 'Avant de continuer : Auto HDR Windows desactive pour FC4, jeu en plein ecran fenetre (borderless),'
 Write-Host 'overlays coupes, anticrenelage Off, flou de mouvement et profondeur de champ desactives.'
 Write-Host 'Fermer le jeu au moindre probleme ; le rollback est automatique a la fermeture.'
@@ -100,6 +101,7 @@ $exitCode = $null
 $saved = @{}
 $vars = [ordered]@{
     FC4_DIRECT_DLAA = '1'; FC4_DIRECT_DLAA_LOG = $log
+    FC4_DIRECT_DLAA_STAGE = $(if ($Stage -eq 'sans-ngx') { 'copy' } else { $null })
     FC4_ENHANCED_NGX_RUNTIME = $runtime; FC4_ENHANCED_NGX_DATA = $data; FC4_ENHANCED_NGX_PROJECT_GUID = $guid.ToString()
     FC4_DIRECT_DLAA_JITTER_SIGN_X = $(if ($FlipJitterX) { '-1' } else { $null })
     FC4_DIRECT_DLAA_JITTER_SIGN_Y = $(if ($FlipJitterY) { '-1' } else { $null })
@@ -142,6 +144,9 @@ if (Test-Path -LiteralPath $log) {
 } else {
     Write-Warning 'Aucun journal : le jeu n''a pas charge le proxy (d3d11.dll), ou il n''a pas demarre pendant l''essai.'
 }
+$ngxLogs = @(Get-ChildItem -LiteralPath $data -Recurse -File -Filter '*.log' -ErrorAction SilentlyContinue)
+if ($ngxLogs.Count) { Write-Host "Journaux NGX : $($ngxLogs.Count) fichier(s) dans $data" }
+Write-Host "Etape : $Stage"
 Write-Host "Dossier de l'essai : $session"
 Write-Host 'Renvoyer direct-dlaa.log et vos observations (image, gel, crash, indicateur NGX).'
 if (-not $removed) { exit 2 }
