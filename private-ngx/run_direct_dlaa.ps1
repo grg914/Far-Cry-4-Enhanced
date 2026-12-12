@@ -7,7 +7,7 @@ param(
     [string]$Build,                                   # private build folder; default: latest direct build of HEAD
     [switch]$Uninstall,                               # only remove a leftover proxy
     [ValidateSet('complet','sans-ngx')][string]$Stage = 'complet',  # sans-ngx: whole route, NGX replaced by a copy
-    [ValidateSet('Auto','M','K','L')][string]$Preset = 'Auto',       # Auto: M, or L in UltraPerf; K: NVIDIA default for DLAA/Quality/Balanced
+    [ValidateSet('Auto','M','K','L')][string]$Preset = 'Auto',       # Auto: K (Pass 239), or L in UltraPerf; M: previous default
     [ValidateSet('DLAA','Qualite','Equilibre','Performance','UltraPerf')][string]$Mode = 'DLAA',  # DLSS: scene at 2/3, 0.58, 0.52 or 1/3, upscaled to the display
     [ValidateSet('Off','On','Boost')][string]$Reflex = 'Off',      # NVIDIA Reflex low latency (+ boost)
     [string]$KeepFull,                                # DLSS bisection (Pass 230): hex mask of shrink candidates kept at full size

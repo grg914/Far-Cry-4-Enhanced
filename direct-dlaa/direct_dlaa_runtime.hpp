@@ -30,7 +30,7 @@ struct BackendInputs {
     float frameTimeMs{};
 };
 
-// Evaluation backend. The private build wraps NGX DLAA (preset M); tests use
+// Evaluation backend. The private build wraps NGX DLAA/DLSS (preset K by default); tests use
 // a mock. All calls happen on the render thread inside the mod's isolated
 // device-context state, with every hook in pass-through.
 class Backend {
