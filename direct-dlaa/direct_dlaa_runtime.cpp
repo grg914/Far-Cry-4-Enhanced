@@ -22,6 +22,7 @@
 #include <mutex>
 #include <new>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -129,6 +130,8 @@ using RenderAOFn = int(__fastcall*)(void*, ID3D11DeviceContext*, const void*, co
 RenderAOFn oRenderAO = nullptr;
 std::atomic<unsigned> gAoCalls{0}, gAoScaled{0};
 std::atomic<int> gAoLastStatus{-1};
+bool aoSegBegin() noexcept; // Pass 237: HBAO+ GPU time (`gpu_split` ao)
+void aoSegEnd(bool track) noexcept;
 int __fastcall hkRenderAO(void* self, ID3D11DeviceContext* ctx, const void* input, const void* params, const void* output, int mask) {
     D3D11_VIEWPORT* vp = nullptr; D3D11_VIEWPORT saved{};
     if (input) {
@@ -151,7 +154,9 @@ int __fastcall hkRenderAO(void* self, ID3D11DeviceContext* ctx, const void* inpu
             } else vp = nullptr;
         } else vp = nullptr;
     }
+    const bool track = aoSegBegin();
     const int status = oRenderAO(self, ctx, input, params, output, mask);
+    aoSegEnd(track);
     if (vp) *vp = saved;
     const unsigned n = gAoCalls.fetch_add(1, std::memory_order_relaxed);
     if (n < 4 || gAoLastStatus.exchange(status, std::memory_order_relaxed) != status) {
@@ -295,6 +300,18 @@ struct Render {
     ComPtr<ID3D11Query> gpuDisjoint, gpuTs[4]; bool gpuSampling{}, gpuPending{}, gpuAnchor{};
     // Twin fills of the current frame (scene compute passes / after the anchor), and of the timed frame.
     unsigned fillsCompute{}, fillsPost{}, fillsSmall{}, gpuFillsCompute{}, gpuFillsPost{}, gpuFillsSmall{};
+    // Pass 237: GPU time of the sampled frame split by kind of work (`gpu_split`).
+    // A timestamp is taken whenever the kind changes; segment i lasts until mark i+1.
+    static constexpr unsigned kSegMax = 2048;
+    ComPtr<ID3D11Query> segQ[kSegMax]; unsigned char segCat[kSegMax]{}; unsigned segN{}, segRead{}; bool segOverflow{};
+    unsigned char segCur{}; int segLock{}; // segLock > 0: HBAO+ is drawing, its target binds keep the category
+    UINT64 segT[kSegMax]{};
+    // Pass 237: depth stand-ins and twins get their stencil only when something
+    // can observe it (stencil-enabled draw, stencil view, copy): the eight
+    // per-bit passes at 4K cost GPU time every frame and nothing used them.
+    struct StencilPending { ID3D11Resource* res{}; ComPtr<ID3D11DepthStencilView> dsv; ComPtr<ID3D11Resource> src; DXGI_FORMAT srv{}; UINT w{}, h{}; };
+    std::vector<StencilPending> stencilPending;
+    unsigned stencilCopies{}, stencilSkipped{}, gpuStencilCopies{}, gpuStencilSkipped{};
     ComPtr<ID3D11Buffer> params, engineCb; UINT engineCbBytes{};
     ComPtr<ID3D11Texture2D> motion, depth, output, colorCopy; // output at display size in Quality
     ComPtr<ID3D11UnorderedAccessView> motionUav, depthUav;
@@ -307,6 +324,45 @@ struct Render {
     RuntimeStats st{};
 };
 Render* gR{};
+// ---- Pass 237: GPU time by kind of work in the sampled frame (`gpu_split`).
+enum Seg : unsigned char { segNone, segScene, segFull, segOther, segCompute, segAo, segDlss, segPost,
+    segFillSmall, segFillFull, segFillPost, segDepth, segStencil, segWriteback, segCount };
+const char* const kSegNames[segCount]{"none", "scene", "full", "other", "compute", "ao", "dlss", "post",
+    "fill_small", "fill_full", "fill_post", "depth", "stencil", "writeback"};
+void segSet(unsigned char cat) noexcept {
+    if (!gR || !gR->gpuSampling || cat == gR->segCur) return;
+    gR->segCur = cat;
+    if (gR->segN >= Render::kSegMax) { gR->segOverflow = true; return; }
+    auto& q = gR->segQ[gR->segN];
+    if (!q) {
+        D3D11_QUERY_DESC qd{D3D11_QUERY_TIMESTAMP, 0};
+        if (FAILED(gR->device->CreateQuery(&qd, q.GetAddressOf()))) { gR->segOverflow = true; return; }
+    }
+    gR->ctx->End(q.Get());
+    gR->segCat[gR->segN++] = cat;
+}
+// Mod work of one kind; the previous kind resumes after it.
+struct SegScope {
+    unsigned char prev{}; bool on{};
+    explicit SegScope(unsigned char cat, bool track = true) noexcept {
+        on = track && gR && gR->gpuSampling;
+        if (on) { prev = gR->segCur; segSet(cat); }
+    }
+    ~SegScope() { if (on && gR->gpuSampling) segSet(prev); }
+    SegScope(const SegScope&) = delete;
+    SegScope& operator=(const SegScope&) = delete;
+};
+bool owner() noexcept;
+unsigned char gAoSegPrev{};
+bool aoSegBegin() noexcept {
+    if (!gR || !owner() || gDead.load(std::memory_order_relaxed)) return false;
+    gAoSegPrev = gR->segCur; segSet(segAo); ++gR->segLock;
+    return true;
+}
+void aoSegEnd(bool track) noexcept {
+    if (!track) return;
+    --gR->segLock; segSet(gAoSegPrev);
+}
 // DLSS upscaling diagnostic (FC4_DIRECT_DLSS_DIAG=1): F9 cycles variants shown
 // after the FPS counter. 0 normal, 1 no small twins, 2 no compute twins,
 // 3 skip blended depth-tested draws into render-scale targets before the
@@ -340,6 +396,7 @@ void keepCode(const void* shader, uint32_t id, const void* code, size_t size) no
 }
 double gLatencyMs{}; // average PC latency from the Reflex markers (simulation start to end of GPU work), 0 when unknown
 void markSmallDirty(ID3D11Resource* r) noexcept;
+void sourceDepthWritten(ID3D11Resource* r) noexcept;
 void markSmallDirtyView(ID3D11View* v) noexcept;
 
 bool owner() noexcept { return gOwner.load(std::memory_order_acquire) == GetCurrentThreadId(); }
@@ -722,6 +779,11 @@ void updateTargetScale(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthSt
     refreshViewports();
     if (gR->scissorValid && gR->scissorScaledSubmitted != scaled) submitScissors();
 }
+// Pass 237: the kind of the game's work that follows a target binding.
+void segTarget() noexcept {
+    if (!gR->gpuSampling || gR->segLock) return;
+    segSet(gR->fullPhase ? segPost : gR->targetScaled ? segScene : gR->targetFull ? segFull : segOther);
+}
 void STDMETHODCALLTYPE hkRSSetViewports(ID3D11DeviceContext* c, UINT n, const D3D11_VIEWPORT* vps) {
     if (!onRender(c)) { oRSSetViewports(c, n, vps); return; }
     if (n > D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE || (n && !vps)) {
@@ -1082,7 +1144,7 @@ void STDMETHODCALLTYPE hkCopySubresourceRegion(ID3D11DeviceContext* c, ID3D11Res
         oCopySubresourceRegion(c, d2, ds, x, y, z, s2, ss, box);
     } else if (!(gCfg.quality && !z && (!box || (box->front == 0 && box->back == 1)) && onRender(c) && scaledCopy(c, dst, ds, x, y, src, ss, box, true)))
         oCopySubresourceRegion(c, dst, ds, x, y, z, src, ss, box);
-    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; }
+    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; sourceDepthWritten(dst); }
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
 }
 void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* dst, ID3D11Resource* src) {
@@ -1091,8 +1153,31 @@ void STDMETHODCALLTYPE hkCopyResource(ID3D11DeviceContext* c, ID3D11Resource* ds
         oCopyResource(c, d2, s2);
     } else if (!(gCfg.quality && onRender(c) && scaledCopy(c, dst, 0, 0, 0, src, 0, nullptr, false)))
         oCopyResource(c, dst, src);
-    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; }
+    if (gCfg.quality && onRender(c)) { markSmallDirty(dst); ++gR->scaledGen; sourceDepthWritten(dst); }
     if (onRender(c) && texProbing()) { noteResource(dst, TexEvent::copyIn); noteResource(src, TexEvent::copyOut); }
+}
+// Pass 237: clears change textures without binding them. A cleared
+// render-scale texture invalidates the twins filled from it (scaledGen), a
+// cleared full-size one its render-scale copy, the scene depth its stand-in.
+using PFN_ClearRenderTargetView = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11RenderTargetView*, const FLOAT[4]);
+using PFN_ClearDepthStencilView = void(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11DepthStencilView*, UINT, FLOAT, UINT8);
+PFN_ClearRenderTargetView oClearRenderTargetView{};
+PFN_ClearDepthStencilView oClearDepthStencilView{};
+void clearedView(ID3D11View* v) noexcept {
+    if (!v || gR->fullPhase) return;
+    ComPtr<ID3D11Resource> r; v->GetResource(r.GetAddressOf());
+    if (!r) return;
+    if (hasMark(r.Get(), kRenderScaled)) ++gR->scaledGen;
+    markSmallDirty(r.Get());
+    sourceDepthWritten(r.Get());
+}
+void STDMETHODCALLTYPE hkClearRenderTargetView(ID3D11DeviceContext* c, ID3D11RenderTargetView* v, const FLOAT color[4]) {
+    oClearRenderTargetView(c, v, color);
+    if (gCfg.quality && onRender(c)) clearedView(v);
+}
+void STDMETHODCALLTYPE hkClearDepthStencilView(ID3D11DeviceContext* c, ID3D11DepthStencilView* v, UINT flags, FLOAT depth, UINT8 stencil) {
+    oClearDepthStencilView(c, v, flags, depth, stencil);
+    if (gCfg.quality && onRender(c)) clearedView(v);
 }
 void STDMETHODCALLTYPE hkResolveSubresource(ID3D11DeviceContext* c, ID3D11Resource* dst, UINT ds, ID3D11Resource* src, UINT ss, DXGI_FORMAT f) {
     oResolveSubresource(c, dst, ds, src, ss, f);
@@ -1122,7 +1207,7 @@ void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z
         static bool told = false;
         if (!told) { told = true; char line[96]; std::snprintf(line, sizeof(line), "quality_compute_twins groups=%ux%ux%u views=0x%x\r\n", x, y, z, mask); logRaw(line); }
     }
-    oDispatch(c, x, y, z);
+    { SegScope seg(segCompute, !gR->segLock); oDispatch(c, x, y, z); }
     if (!gR->smallTwins.empty()) {
         ID3D11UnorderedAccessView* uav[8]{};
         c->CSGetUnorderedAccessViews(0, 8, uav);
@@ -1216,44 +1301,104 @@ HRESULT ensureDepthBlit() noexcept {
     return hr;
 }
 // Fills a full-size depth view from a render-scale depth (scaled, SV_Depth).
+// Pass 237: its stencil is copied later, only if something observes it
+// (flushStencil), into `res` (the texture behind dst).
+void dropStencil(ID3D11Resource* res) noexcept {
+    auto& v = gR->stencilPending;
+    for (size_t i = 0; i < v.size(); ++i) if (v[i].res == res) { v.erase(v.begin() + ptrdiff_t(i)); ++gR->stencilSkipped; return; }
+}
+// The stand-in's source depth changed outside a binding (copy, clear).
+void sourceDepthWritten(ID3D11Resource* r) noexcept {
+    if (!r || r != gR->fullDepthSource) return;
+    gR->fullDepthDirty = true;
+    if (gR->fullDepth) dropStencil(gR->fullDepth.Get());
+}
 bool upscaleDepth(ID3D11DeviceContext* c, ID3D11Resource* src, DXGI_FORMAT srvFormat, ID3D11DepthStencilView* dst, UINT w, UINT h) noexcept {
     if (FAILED(ensureDepthBlit())) return false;
+    SegScope seg(segDepth);
     ComPtr<ID3D11ShaderResourceView> srv;
     D3D11_SHADER_RESOURCE_VIEW_DESC sd{}; sd.Format = srvFormat; sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = 1;
     if (FAILED(gR->device->CreateShaderResourceView(src, &sd, srv.GetAddressOf()))) return false;
     const float rect[4]{0.f, 0.f, 1.f, 1.f};
-    BlitScope scope(c);
-    c->ClearDepthStencilView(dst, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.f, 0);
-    c->UpdateSubresource(gR->blitCb.Get(), 0, nullptr, rect, 0, 0);
-    c->OMSetRenderTargets(0, nullptr, dst);
-    c->OMSetBlendState(nullptr, nullptr, 0xffffffff); c->OMSetDepthStencilState(gR->depthWriteAll.Get(), 0);
-    c->RSSetState(nullptr);
-    D3D11_VIEWPORT vp{0.f, 0.f, float(w), float(h), 0.f, 1.f};
-    oRSSetViewports(c, 1, &vp);
-    c->IASetInputLayout(nullptr); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    c->VSSetShader(gR->blitVs.Get(), nullptr, 0); c->VSSetConstantBuffers(0, 1, gR->blitCb.GetAddressOf());
-    c->HSSetShader(nullptr, nullptr, 0); c->DSSetShader(nullptr, nullptr, 0); c->GSSetShader(nullptr, nullptr, 0);
-    oPSSetShader(c, gR->depthPs.Get(), nullptr, 0);
-    ID3D11ShaderResourceView* srvs[]{srv.Get()};
-    c->PSSetShaderResources(0, 1, srvs); c->PSSetSamplers(0, 1, gR->pointSampler.GetAddressOf());
-    oDraw(c, 3, 0);
-    const DXGI_FORMAT sf = stencilSrvFormat(srvFormat);
-    if (sf != DXGI_FORMAT_UNKNOWN) {
-        ComPtr<ID3D11ShaderResourceView> ssrv;
-        D3D11_SHADER_RESOURCE_VIEW_DESC ssd = sd; ssd.Format = sf;
-        const bool ok = ensureStencilCopy() && SUCCEEDED(gR->device->CreateShaderResourceView(src, &ssd, ssrv.GetAddressOf()));
-        if (ok) {
-            ID3D11ShaderResourceView* s1[]{ssrv.Get()};
-            c->PSSetShaderResources(0, 1, s1);
-            for (int b = 0; b < 8; ++b) { c->OMSetDepthStencilState(gR->stencilBit[b].Get(), 0xff); oPSSetShader(c, gR->stencilPs[b].Get(), nullptr, 0); oDraw(c, 3, 0); }
-        }
-        if (gR->stencilLines < 2) {
-            ++gR->stencilLines;
-            char line[96]; std::snprintf(line, sizeof(line), "quality_stencil_copy size=%ux%u fmt=%d ok=%d\r\n", w, h, int(sf), ok ? 1 : 0);
-            logRaw(line);
-        }
+    {
+        BlitScope scope(c);
+        c->ClearDepthStencilView(dst, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.f, 0);
+        c->UpdateSubresource(gR->blitCb.Get(), 0, nullptr, rect, 0, 0);
+        c->OMSetRenderTargets(0, nullptr, dst);
+        c->OMSetBlendState(nullptr, nullptr, 0xffffffff); c->OMSetDepthStencilState(gR->depthWriteAll.Get(), 0);
+        c->RSSetState(nullptr);
+        D3D11_VIEWPORT vp{0.f, 0.f, float(w), float(h), 0.f, 1.f};
+        oRSSetViewports(c, 1, &vp);
+        c->IASetInputLayout(nullptr); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        c->VSSetShader(gR->blitVs.Get(), nullptr, 0); c->VSSetConstantBuffers(0, 1, gR->blitCb.GetAddressOf());
+        c->HSSetShader(nullptr, nullptr, 0); c->DSSetShader(nullptr, nullptr, 0); c->GSSetShader(nullptr, nullptr, 0);
+        oPSSetShader(c, gR->depthPs.Get(), nullptr, 0);
+        ID3D11ShaderResourceView* srvs[]{srv.Get()};
+        c->PSSetShaderResources(0, 1, srvs); c->PSSetSamplers(0, 1, gR->pointSampler.GetAddressOf());
+        oDraw(c, 3, 0);
+    }
+    ComPtr<ID3D11Resource> res; dst->GetResource(res.GetAddressOf());
+    dropStencil(res.Get());
+    if (stencilSrvFormat(srvFormat) != DXGI_FORMAT_UNKNOWN) {
+        Render::StencilPending p{}; p.res = res.Get(); p.dsv = dst; p.src = src; p.srv = srvFormat; p.w = w; p.h = h;
+        try { gR->stencilPending.push_back(std::move(p)); } catch (...) {}
+        if (gR->stencilPending.size() > 64) { gR->stencilPending.erase(gR->stencilPending.begin()); ++gR->stencilSkipped; }
     }
     return true;
+}
+// The stencil of a render-scale depth, copied bit by bit into the stand-in or
+// twin `res` (Pass 231), now that something reads or tests it.
+void flushStencil(ID3D11DeviceContext* c, ID3D11Resource* res) noexcept {
+    auto& v = gR->stencilPending;
+    size_t i = 0;
+    while (i < v.size() && v[i].res != res) ++i;
+    if (i == v.size()) return;
+    Render::StencilPending p = std::move(v[i]); v.erase(v.begin() + ptrdiff_t(i));
+    Inside inside;
+    SegScope seg(segStencil);
+    D3D11_SHADER_RESOURCE_VIEW_DESC ssd{}; ssd.Format = stencilSrvFormat(p.srv); ssd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; ssd.Texture2D.MipLevels = 1;
+    ComPtr<ID3D11ShaderResourceView> ssrv;
+    const bool ok = SUCCEEDED(ensureDepthBlit()) && ensureStencilCopy() && SUCCEEDED(gR->device->CreateShaderResourceView(p.src.Get(), &ssd, ssrv.GetAddressOf()));
+    if (ok) {
+        const float rect[4]{0.f, 0.f, 1.f, 1.f};
+        BlitScope scope(c);
+        c->UpdateSubresource(gR->blitCb.Get(), 0, nullptr, rect, 0, 0);
+        c->OMSetRenderTargets(0, nullptr, p.dsv.Get());
+        c->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        c->RSSetState(nullptr);
+        D3D11_VIEWPORT vp{0.f, 0.f, float(p.w), float(p.h), 0.f, 1.f};
+        oRSSetViewports(c, 1, &vp);
+        c->IASetInputLayout(nullptr); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        c->VSSetShader(gR->blitVs.Get(), nullptr, 0); c->VSSetConstantBuffers(0, 1, gR->blitCb.GetAddressOf());
+        c->HSSetShader(nullptr, nullptr, 0); c->DSSetShader(nullptr, nullptr, 0); c->GSSetShader(nullptr, nullptr, 0);
+        ID3D11ShaderResourceView* s1[]{ssrv.Get()};
+        c->PSSetShaderResources(0, 1, s1);
+        for (int b = 0; b < 8; ++b) { c->OMSetDepthStencilState(gR->stencilBit[b].Get(), 0xff); oPSSetShader(c, gR->stencilPs[b].Get(), nullptr, 0); oDraw(c, 3, 0); }
+        ++gR->stencilCopies;
+    }
+    if (gR->stencilLines < 4) {
+        ++gR->stencilLines;
+        char line[112]; std::snprintf(line, sizeof(line), "quality_stencil_copy size=%ux%u fmt=%d ok=%d lazy=1\r\n", p.w, p.h, int(ssd.Format), ok ? 1 : 0);
+        logRaw(line);
+    }
+}
+bool stencilFormatView(DXGI_FORMAT f) noexcept {
+    return f == DXGI_FORMAT_X32_TYPELESS_G8X24_UINT || f == DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+}
+// Before a draw: the bound depth's pending stencil is copied if the draw
+// tests or writes the stencil.
+void stencilForDraw() noexcept {
+    ComPtr<ID3D11DepthStencilView> dsv; gR->ctx->OMGetRenderTargets(0, nullptr, dsv.GetAddressOf());
+    if (!dsv) return;
+    ComPtr<ID3D11Resource> res; dsv->GetResource(res.GetAddressOf());
+    bool pending = false;
+    for (const auto& p : gR->stencilPending) if (p.res == res.Get()) { pending = true; break; }
+    if (!pending) return;
+    ComPtr<ID3D11DepthStencilState> state; UINT ref = 0;
+    gR->ctx->OMGetDepthStencilState(state.GetAddressOf(), &ref);
+    if (!state) return; // default state: stencil off
+    D3D11_DEPTH_STENCIL_DESC d{}; state->GetDesc(&d);
+    if (d.StencilEnable) flushStencil(gR->ctx.Get(), res.Get());
 }
 bool realSizeOf(ID3D11View* v, ComPtr<ID3D11Resource>& r, UINT& w, UINT& h, bool& marked) noexcept {
     if (!v) return false;
@@ -1273,7 +1418,11 @@ ID3D11DepthStencilView* depthFor(ID3D11DeviceContext* c, UINT n, ID3D11RenderTar
     ID3D11RenderTargetView* first = nullptr;
     for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT && !first; ++i) first = rtv[i];
     ComPtr<ID3D11Resource> rr; UINT rw = 0, rh = 0; bool rm = false;
-    if (!first || !realSizeOf(first, rr, rw, rh, rm) || (rw == dw && rh == dh)) { gR->fullDepthDirty = true; return dsv; } // the scene depth itself
+    if (!first || !realSizeOf(first, rr, rw, rh, rm) || (rw == dw && rh == dh)) { // the scene depth itself
+        gR->fullDepthDirty = true;
+        if (gR->fullDepth) dropStencil(gR->fullDepth.Get()); // refilled, with its stencil, before its next use
+        return dsv;
+    }
     D3D11_DEPTH_STENCIL_VIEW_DESC vd{}; dsv->GetDesc(&vd);
     DepthFormats f{};
     const bool usable = vd.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2D && !vd.Texture2D.MipSlice && depthFormats(vd.Format, f) && SUCCEEDED(ensureDepthBlit());
@@ -1287,6 +1436,7 @@ ID3D11DepthStencilView* depthFor(ID3D11DeviceContext* c, UINT n, ID3D11RenderTar
     if (gR->fullDepthSource != dr.Get() || !gR->fullDepth || gR->fullDsvFormat != f.dsv) {
         D3D11_TEXTURE2D_DESC td{}; td.Width = rw; td.Height = rh; td.MipLevels = td.ArraySize = 1; td.Format = f.tex;
         td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        if (gR->fullDepth) dropStencil(gR->fullDepth.Get());
         gR->fullDepth.Reset(); gR->fullDsv.Reset(); gR->fullDepthSource = nullptr;
         D3D11_DEPTH_STENCIL_VIEW_DESC nd{}; nd.Format = f.dsv; nd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
         if (FAILED(oCreateTexture2D(gR->device.Get(), &td, nullptr, gR->fullDepth.GetAddressOf())) ||
@@ -1322,6 +1472,7 @@ bool depthFromTexture(DXGI_FORMAT tex, DepthFormats& f) noexcept {
     }
 }
 void forgetTwins() noexcept {
+    gR->stencilPending.clear(); gR->fullDepthDirty = true;
     gR->viewTwins.clear(); gR->twins.clear(); gR->fullPhase = false;
     gR->smallViews.clear(); gR->smallTwins.clear();
 }
@@ -1357,6 +1508,7 @@ void fillTwin(ID3D11DeviceContext* c, Render::Twin& t, bool force = false) noexc
     if (t.frame == gR->frameNo && !force) return;
     t.frame = gR->frameNo; t.written = false;
     ++(force ? gR->fillsCompute : gR->fillsPost);
+    SegScope seg(gR->fullPhase ? segFillPost : segFillFull);
     if (t.depth) {
         D3D11_TEXTURE2D_DESC d{}; realDesc(t.tex.Get(), &d); DepthFormats f{};
         if (depthFromTexture(d.Format, f)) upscaleDepth(c, t.game.Get(), f.srv, t.fillDsv.Get(), d.Width, d.Height);
@@ -1374,6 +1526,12 @@ View* twinView(ID3D11DeviceContext* c, View* v, bool write, Create create) noexc
     if (!t) return nullptr;
     fillTwin(c, *t);
     if (write) t->written = true;
+    if (t->depth && !gR->stencilPending.empty()) {
+        if constexpr (std::is_same<View, ID3D11ShaderResourceView>::value) {
+            D3D11_SHADER_RESOURCE_VIEW_DESC sd{}; v->GetDesc(&sd);
+            if (stencilFormatView(sd.Format)) flushStencil(c, t->tex.Get());
+        }
+    }
     auto it = gR->viewTwins.find(v);
     if (it != gR->viewTwins.end() && it->second.res.Get() == r.Get()) return static_cast<View*>(it->second.twin.Get());
     if (gR->viewTwins.size() >= 512) gR->viewTwins.clear();
@@ -1396,6 +1554,11 @@ ID3D11ShaderResourceView* twinSrvForCompute(ID3D11DeviceContext* c, ID3D11Shader
         fillTwin(c, *t, true); gR->blitPoint = false;
         t->preFrame = gR->frameNo; t->preGen = gR->scaledGen;
     }
+    // Pass 237: filled above or still current (no render-scale texture
+    // written since): twinSrv must not fill it again. It used to, with a
+    // bilinear 4K fill (and for depth eight stencil passes) for every
+    // further reader of the same texture in the frame.
+    if (t) t->frame = gR->frameNo;
     ID3D11ShaderResourceView* out = twinSrv(c, v);
     if (t) t->frame = ~0ull; // filled for this compute pass only: refilled when next used
     return out;
@@ -1431,6 +1594,7 @@ ID3D11Resource* twinResource(ID3D11DeviceContext* c, ID3D11Resource* r, bool wri
     if (!t) return r;
     fillTwin(c, *t);
     if (write) t->written = true;
+    if (t->depth) flushStencil(c, t->tex.Get()); // a copy carries the stencil
     return t->tex.Get();
 }
 void updateTargetScale(UINT n, ID3D11RenderTargetView* const* rtv, ID3D11DepthStencilView* dsv) noexcept;
@@ -1460,6 +1624,7 @@ void endFullPhase(ID3D11DeviceContext* c) noexcept {
     if (!gR->fullPhase) return;
     gR->fullPhase = false;
     Inside inside;
+    SegScope seg(segWriteback);
     for (auto& kv : gR->twins) {
         auto& t = kv.second;
         if (t.frame != gR->frameNo || !t.written) continue;
@@ -1471,15 +1636,16 @@ void STDMETHODCALLTYPE hkOMSetRenderTargets(ID3D11DeviceContext* c, UINT n, ID3D
     if (gCfg.quality && gR && gR->fullPhase && onRender(c) && n <= D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT) {
         ID3D11RenderTargetView* m[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT]{}; ID3D11DepthStencilView* md = nullptr;
         mapTargets(c, n, rtv, dsv, m, &md);
-        oOMSetRenderTargets(c, n, m, md); updateTargetScale(n, m, md); updateMainBound(dsv); return;
+        oOMSetRenderTargets(c, n, m, md); updateTargetScale(n, m, md); updateMainBound(dsv); segTarget(); return;
     }
     if (gCfg.quality && onRender(c)) {
         oOMSetRenderTargets(c, n, rtv, depthFor(c, n, rtv, dsv)); updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv);
         for (UINT i = 0; rtv && i < n && i < D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i) markSmallDirtyView(rtv[i]);
+        segTarget();
         return;
     }
     oOMSetRenderTargets(c, n, rtv, dsv);
-    if (onRender(c)) { updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv); }
+    if (onRender(c)) { updateTargetScale(n, rtv, dsv); updateMainBound(dsv); noteTargets(n, rtv, dsv); segTarget(); }
 }
 void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT n, ID3D11RenderTargetView* const* rtv,
     ID3D11DepthStencilView* dsv, UINT slot, UINT uavs, ID3D11UnorderedAccessView* const* uav, const UINT* counts) {
@@ -1499,6 +1665,7 @@ void STDMETHODCALLTYPE hkOMSetRenderTargetsAndUAVs(ID3D11DeviceContext* c, UINT 
         }
         if (texProbing() && uav && uavs != D3D11_KEEP_UNORDERED_ACCESS_VIEWS)
             for (UINT i = 0; i < uavs && i < D3D11_1_UAV_SLOT_COUNT; ++i) noteUse(uav[i], TexEvent::write);
+        segTarget();
     }
 }
 void STDMETHODCALLTYPE hkClearState(ID3D11DeviceContext* c) {
@@ -1669,6 +1836,7 @@ void onAnchor() noexcept {
     if (FAILED(ensureProgram()) || FAILED(ensureSized()) || !gR->colorCopy) return;
     struct alignas(16) Params { float jx, jy; UINT w, h; } p{gR->decision.offset.x, gR->decision.offset.y, gR->width, gR->height};
     Inside inside;
+    SegScope seg(segDlss); // motion/depth preparation, DLSS, publication
     c->UpdateSubresource(gR->params.Get(), 0, nullptr, &p, 0, 0);
     {
         ComputeScope scope(c);
@@ -1699,6 +1867,7 @@ void onAnchor() noexcept {
     if (gCfg.quality) {
         gR->publishedScene = res.Get();
         beginFullPhase(c, res.Get()); // the rest of the frame runs on full-size twins
+        seg.prev = segPost;
         static bool told = false;
         if (!told) {
             told = true;
@@ -1859,7 +2028,9 @@ void restoreConstants() noexcept {
 }
 void roleDraw() noexcept;
 void swapScaledConstants() noexcept;
+void stencilForDraw() noexcept;
 void beforeDraw() noexcept {
+    if (!gR->stencilPending.empty()) stencilForDraw();
     roleDraw();
     if (!gR->fullPhase && gR->targetScaled && gR->sceneStarted) swapScaledConstants();
     if (gR->fullPhase) swapPublishedScene();
@@ -1918,6 +2089,7 @@ ID3D11ShaderResourceView* smallSrv(ID3D11DeviceContext* c, ID3D11ShaderResourceV
     auto& st = it->second;
     if (st.failed) return nullptr;
     if (st.dirty || st.frame != gR->frameNo) {
+        SegScope seg(segFillSmall);
         ensureDepthBlit(); // its point sampler
         gR->blitPoint = true;
         const bool copied = scaledCopy(c, st.tex.Get(), 0, 0, 0, r.Get(), 0, nullptr, false);
@@ -2171,7 +2343,9 @@ void logConstants(int stage) noexcept {
     }
 }
 void captureDraw(const char* call, UINT count, UINT instances, UINT start) noexcept {
-    if (!gCfg.quality || !gR->sceneStarted || gR->fullPhase || !gR->currentPS) return;
+    // Pass 237: the Pass 227 capture is done; it ran a locked lookup on every
+    // scene draw. Kept for -Diag sessions only.
+    if (!gDiagKeys || !gCfg.quality || !gR->sceneStarted || gR->fullPhase || !gR->currentPS) return;
     uint32_t id = 0;
     { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(gR->currentPS); if (it != gPsId.end()) id = it->second; }
     if (!captureId(id)) return;
@@ -2291,11 +2465,17 @@ void gpuOnPresent() noexcept {
         c->End(gR->gpuTs[3].Get()); c->End(gR->gpuDisjoint.Get());
         gR->gpuSampling = false; gR->gpuPending = true;
         gR->gpuFillsCompute = gR->fillsCompute; gR->gpuFillsPost = gR->fillsPost; gR->gpuFillsSmall = gR->fillsSmall;
+        gR->gpuStencilCopies = gR->stencilCopies; gR->gpuStencilSkipped = gR->stencilSkipped;
         return;
     }
     if (gR->gpuPending) {
         D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
         if (c->GetData(gR->gpuDisjoint.Get(), &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) return;
+        // Pass 237: segment timestamps, read where the last call stopped.
+        while (!dj.Disjoint && gR->segRead < gR->segN) {
+            if (c->GetData(gR->segQ[gR->segRead].Get(), &gR->segT[gR->segRead], sizeof(UINT64), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK) return;
+            ++gR->segRead;
+        }
         UINT64 t[4]{};
         bool ok = !dj.Disjoint && dj.Frequency;
         for (int i = 0; i < 4 && ok; ++i) {
@@ -2311,12 +2491,28 @@ void gpuOnPresent() noexcept {
                 (t[3] - t[0]) * f, (t[1] - t[0]) * f, (t[2] - t[1]) * f, (t[3] - t[2]) * f, gR->gpuFillsCompute, gR->gpuFillsPost, gR->gpuFillsSmall);
             else std::snprintf(line, sizeof(line), "gpu_ms frame=%.2f no_dlss\r\n", (t[3] - t[0]) * f);
             logRaw(line);
+            if (gR->segN) {
+                double ms[segCount]{}; unsigned marks[segCount]{};
+                for (unsigned i = 0; i < gR->segN; ++i) {
+                    const UINT64 end = i + 1 < gR->segN ? gR->segT[i + 1] : t[3];
+                    if (end >= gR->segT[i] && gR->segCat[i] < segCount) { ms[gR->segCat[i]] += double(end - gR->segT[i]) * f; ++marks[gR->segCat[i]]; }
+                }
+                char split[640]; int k = std::snprintf(split, sizeof(split), "gpu_split frame=%.2f", (t[3] - t[0]) * f);
+                for (int i = 0; i < segCount && k > 0 && k < int(sizeof(split)) - 40; ++i)
+                    k += std::snprintf(split + k, sizeof(split) - size_t(k), " %s=%.2f/%u", kSegNames[i], ms[i], marks[i]);
+                if (k > 0 && k < int(sizeof(split)) - 80)
+                    std::snprintf(split + k, sizeof(split) - size_t(k), " marks=%u overflow=%d stencil_copies=%u stencil_skipped=%u\r\n",
+                        gR->segN, gR->segOverflow ? 1 : 0, gR->gpuStencilCopies, gR->gpuStencilSkipped);
+                logRaw(split);
+            }
         }
         return;
     }
     if (gR->controller.mode() == Mode::armed && gR->frameNo % 240 == 0) {
         c->Begin(gR->gpuDisjoint.Get()); c->End(gR->gpuTs[0].Get());
         gR->gpuSampling = true; gR->gpuAnchor = false;
+        gR->segN = gR->segRead = 0; gR->segOverflow = false;
+        gR->segCur = 0xff; segSet(segNone); // the kind changes at the first target binding
     }
 }
 void onPresent(IDXGISwapChain* chain) noexcept {
@@ -2352,7 +2548,14 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     gR->decision = gR->controller.onPresent(report);
     endFullPhase(gR->ctx.Get()); ++gR->frameNo;
     gpuOnPresent();
-    gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0;
+    gR->fillsCompute = gR->fillsPost = gR->fillsSmall = 0; gR->stencilCopies = gR->stencilSkipped = 0;
+    // Twins are refilled at their first use in the next frame: their pending
+    // stencil copies go. The stand-in keeps its own until its depth changes.
+    {
+        auto& v = gR->stencilPending; size_t k = 0;
+        for (size_t i = 0; i < v.size(); ++i) if (v[i].res == gR->fullDepth.Get()) v[k++] = std::move(v[i]); else ++gR->stencilSkipped;
+        v.resize(k);
+    }
     gR->motionSeen = gR->anchorSeen = gR->published = gR->backendFailed = gR->jitteredThisFrame = gR->postAnchor = gR->sceneStarted = false;
     gR->publishedScene = nullptr;
     gR->depthSrv.Reset();
@@ -2461,6 +2664,22 @@ void sampleLatency() noexcept {
     double sum = 0; unsigned n = 0;
     for (const auto& f : res.frames) if (f.frameId && f.simStart && f.gpuEnd > f.simStart && f.gpuEnd - f.simStart < 1000000) { sum += double(f.gpuEnd - f.simStart); ++n; }
     if (n) gLatencyMs = sum / n / 1000.0;
+    // Pass 237, every 240 frames: is the frame limited by the CPU or the GPU?
+    // cpu = render thread from the end of the Reflex sleep to Present (game
+    // and mod work, waits for the game's other threads included); gpu_active =
+    // time the GPU was busy on the frame; gpu_frame = GPU start to start.
+    if (frame % 240) return;
+    double cpu = 0, active = 0, gframe = 0, present = 0; unsigned m = 0;
+    for (const auto& f : res.frames) {
+        if (!f.frameId || !f.simStart || f.presentStart <= f.simStart || f.presentStart - f.simStart > 1000000 || !f.gpuActiveUs) continue;
+        cpu += double(f.presentStart - f.simStart); active += f.gpuActiveUs; gframe += f.gpuFrameUs;
+        if (f.presentEnd > f.presentStart && f.presentEnd - f.presentStart < 1000000) present += double(f.presentEnd - f.presentStart);
+        ++m;
+    }
+    if (!m) return;
+    char line[200]; std::snprintf(line, sizeof(line), "frame_split cpu_ms=%.2f present_ms=%.2f gpu_active_ms=%.2f gpu_frame_ms=%.2f latency_ms=%.1f frames=%u\r\n",
+        cpu / m / 1000.0, present / m / 1000.0, active / m / 1000.0, gframe / m / 1000.0, gLatencyMs, m);
+    logRaw(line);
 }
 } // namespace reflex
 
@@ -2569,6 +2788,8 @@ HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, c
         {dv[5], reinterpret_cast<void*>(&hkCreateTexture2D), reinterpret_cast<void**>(&oCreateTexture2D)},
         {cv[46], reinterpret_cast<void*>(&hkCopySubresourceRegion), reinterpret_cast<void**>(&oCopySubresourceRegion)},
         {cv[47], reinterpret_cast<void*>(&hkCopyResource), reinterpret_cast<void**>(&oCopyResource)},
+        {cv[50], reinterpret_cast<void*>(&hkClearRenderTargetView), reinterpret_cast<void**>(&oClearRenderTargetView)},
+        {cv[53], reinterpret_cast<void*>(&hkClearDepthStencilView), reinterpret_cast<void**>(&oClearDepthStencilView)},
         {cv[57], reinterpret_cast<void*>(&hkResolveSubresource), reinterpret_cast<void**>(&oResolveSubresource)},
         {cv[68], reinterpret_cast<void*>(&hkCSSetUnorderedAccessViews), reinterpret_cast<void**>(&oCSSetUnorderedAccessViews)},
         {cv[41], reinterpret_cast<void*>(&hkDispatch), reinterpret_cast<void**>(&oDispatch)},
