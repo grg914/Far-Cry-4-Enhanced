@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 233 (2026-12-12) — HBAO+ : le viewport 4K du jeu est réduit à la taille réelle de la profondeur pendant RenderAO (sinon statut 7 et scène noire).
+
 Pass 232 (2026-12-12) — HBAO+ (occlusion ambiante NVIDIA) voit la taille réelle et garde ses viewports : cause des ombres fantômes en DLSS Qualité.
 
 Pass 231 (2026-12-12) — stencil recopié bit par bit dans la profondeur de remplacement et les jumeaux de profondeur (il était effacé).
