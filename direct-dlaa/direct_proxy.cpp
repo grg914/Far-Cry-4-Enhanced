@@ -160,8 +160,8 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     cfg.jitterSignY = sign(L"FC4_DIRECT_DLAA_JITTER_SIGN_Y");
     { wchar_t v[2]{}; cfg.jitter = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_JITTER", v, 2) == 1 && v[0] == L'0'); }
     if (!cfg.jitter) proxyNote("proxy_jitter_off");
-    { wchar_t v[8]{}; cfg.jitterScene = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_JITTER_SCOPE", v, 8) == 5 && !std::wcscmp(v, L"scene"); }
-    if (cfg.jitterScene) proxyNote("proxy_jitter_scope_scene");
+    { wchar_t v[8]{}; cfg.jitterScene = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_JITTER_SCOPE", v, 8) == 5 && !std::wcscmp(v, L"depth")); }
+    proxyNote("proxy_jitter_scope_%s", cfg.jitterScene ? "scene" : "depth");
     { wchar_t v[2]{}; cfg.fpsOverlay = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_FPS", v, 2) == 1 && v[0] == L'0'); }
     const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_LOG", cfg.logPath, 260);
     if (!n || n >= 260 || cfg.logPath[1] != L':') cfg.logPath[0] = 0;

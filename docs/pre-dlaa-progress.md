@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 205 (2026-12-12) — ombres, barre et flou corrigés en jeu ; jitter « scène » par défaut ; DLAA au plus bas coût, suite : DLSS Qualité.
+
 Pass 204 (2026-12-12) — sans jitter : ombres et barre réglées mais flou à l'arrêt ; option -JitterScene pour jitter aussi l'éclairage différé.
 
 Pass 203 (2026-12-12, main + branche claude/project-thread-xz761j) — classement par profondeur désactivé (barre du bas) ; essai A/B -SansJitter pour isoler le clignotement des ombres.

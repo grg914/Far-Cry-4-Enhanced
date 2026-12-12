@@ -65,7 +65,7 @@ struct RuntimeConfig {
     wchar_t logPath[260]{};                   // optional; one line per logInterval presents
     UINT logInterval{60};
     bool fpsOverlay{true};                    // small FPS / frame-time counter, top left
-    bool jitterScene{false};                  // true: jitter all full-extent passes until the anchor
+    bool jitterScene{true};                   // Pass 205 default: jitter all full-extent passes until the anchor (false: only while main depth is bound)
     bool jitter{true};                        // false: DLAA evaluated with no viewport jitter (A/B trial)
 };
 
