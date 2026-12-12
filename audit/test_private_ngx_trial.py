@@ -1252,7 +1252,8 @@ class PrivateTrialTest(unittest.TestCase):
         execute=hooks.split("void STDMETHODCALLTYPE hookExecute(",1)[1].split("\n}",1)[0]
         self.assertLess(begin.index("nativeQueries.lockSubmission()"),begin.index("nativeQueries.beginLocked(a,captureThread()?commandOrdinal:0)"))
         self.assertLess(begin.index("nativeQueries.beginLocked(a,captureThread()?commandOrdinal:0)"),begin.index("noteObservedQueryLoss();"))
-        self.assertLess(end.index("nativeQueries.lockSubmission()"),end.index("origEnd(c,a)"))
+        end_lock=end.index("nativeQueries.lockSubmission()")
+        self.assertLess(end_lock,end.index("origEnd(c,a)",end_lock))
         self.assertLess(end.index("origEnd(c,a)"),end.index("nativeQueries.endLocked(a)"))
         self.assertLess(end.index("nativeQueries.endLocked(a)"),end.index("noteObservedQueryLoss();"))
         self.assertLess(execute.index("nativeQueries.opaqueExecution()"),execute.index("noteObservedQueryLoss();"))
@@ -1498,7 +1499,9 @@ class PrivateTrialTest(unittest.TestCase):
         self.assertIn('if(!querySafe||!liveDlaaRoute.wantsPixel())',hooks)
         self.assertIn('safeReplacement?privateSrPublisher.replace',hooks)
         self.assertEqual(hooks.count('nativeQueries.reset()'),1)
-        self.assertIn('53,27,28};',hooks)
+        self.assertIn('const UINT slots[]{58,27,28};',hooks)
+        self.assertIn('queryObserverEnabled=nativeUploadEnabled||hdrQueryGuardEnabled;',hooks)
+        self.assertIn('const UINT slots[]{46,47,48,38,39,40,42,50,51,52,57,53};',hooks)
 
     def test_raster_identity_prepared_before_callback_and_committed_after(self):
         root = Path(__file__).resolve().parents[1]
