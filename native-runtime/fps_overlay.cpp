@@ -64,7 +64,7 @@ HRESULT FpsOverlay::initialize(ID3D11Device* d) noexcept {
     td.Format=DXGI_FORMAT_R8_UNORM;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     if(FAILED(hr=d->CreateTexture2D(&td,nullptr,mask_.GetAddressOf()))||
        FAILED(hr=d->CreateShaderResourceView(mask_.Get(),nullptr,srv_.GetAddressOf())))return hr;
-    D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;
+    D3D11_RASTERIZER_DESC rd{};rd.FillMode=D3D11_FILL_SOLID;rd.CullMode=D3D11_CULL_NONE;rd.DepthClipEnable=TRUE;rd.ScissorEnable=TRUE;
     if(FAILED(hr=d->CreateRasterizerState(&rd,raster_.GetAddressOf())))return hr;
     device_=d;failed_=false;return S_OK;
 }
@@ -115,7 +115,11 @@ HRESULT FpsOverlay::draw(ID3D11Device* d,ID3D11DeviceContext* c,IDXGISwapChain* 
         labelDirty_=false;
     }
     D3D11_VIEWPORT vp{float(margin),float(margin),float(w),float(h),0,1};
-    ctx->RSSetViewports(1,&vp);ctx->RSSetState(raster_.Get());
+    // The dark box ends 4 texels after the label's last glyph (shorter labels:
+    // "FPS" or latency only), instead of always spanning the mask's 128 texels.
+    const UINT chars=UINT(std::strlen(uploadedLabel_)),texels=(std::min)(W,chars?6*chars+7:W);
+    const D3D11_RECT box{LONG(margin),LONG(margin),LONG(margin+texels*scale),LONG(margin+h)};
+    ctx->RSSetViewports(1,&vp);ctx->RSSetScissorRects(1,&box);ctx->RSSetState(raster_.Get());
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetShader(vs_.Get(),nullptr,0);ctx->PSSetShader(ps_.Get(),nullptr,0);
     auto* source=srv_.Get();ctx->PSSetShaderResources(0,1,&source);
