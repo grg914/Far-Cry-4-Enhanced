@@ -129,8 +129,8 @@ static FrameResult frame(bool motion = true, bool anchor = true, ID3D11PixelShad
     FrameResult r{};
     auto* c = e.ctx.Get();
     const float sceneClear[4]{9, 9, 9, 9};
-    c->ClearRenderTargetView(e.sceneRtv.Get(), sceneClear);
-    c->ClearDepthStencilView(e.dsv.Get(), D3D11_CLEAR_DEPTH, 0.25f, 0);
+    c->ClearRenderTargetView(e.sceneRtv.Get(), sceneClear); // then overwritten by the 0.75 geometry draw
+    c->ClearDepthStencilView(e.dsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
     D3D11_VIEWPORT full{0, 0, float(W), float(H), 0, 1}, shadowVp{0, 0, 64, 64, 0, 1};
     c->RSSetViewports(1, &full);                         // viewport first,
     c->OMSetRenderTargets(1, e.sceneRtv.GetAddressOf(), e.dsv.Get()); // then the main depth
@@ -183,7 +183,7 @@ int main() {
         e.chain.GetAddressOf(), e.device.GetAddressOf(), nullptr, e.ctx.GetAddressOf())));
 
     // ---------------------------------------------------------------- shaders (identities from bytecode)
-    auto vsb = compile("float4 main(uint id:SV_VertexID):SV_Position{float2 uv=float2((id<<1)&2,id&2);return float4(uv*float2(2,-2)+float2(-1,1),0,1);}", "vs_5_0");
+    auto vsb = compile("float4 main(uint id:SV_VertexID):SV_Position{float2 uv=float2((id<<1)&2,id&2);return float4(uv*float2(2,-2)+float2(-1,1),0.5,1);}", "vs_5_0");
     auto mb = compile("Texture2D<float> D:register(t0);cbuffer E:register(b0){float4 m[4];};float2 main(float4 p:SV_Position):SV_Target{return float2(D.Load(int3(p.xy,0)),m[0].x);}", "ps_5_0");
     auto ab = compile("Texture2D<float4> S:register(t0);float4 main(float4 p:SV_Position):SV_Target{return S.Load(int3(p.xy,0))*0.5;}", "ps_5_0");
     auto cb = compile("Texture2D<float4> S:register(t0);float4 main(float4 p:SV_Position):SV_Target{return S.Load(int3(p.xy,0))*0.25;}", "ps_5_0");
@@ -235,7 +235,7 @@ int main() {
     // The runtime binds at the first Present; frames 2-4 are observed natively.
     for (int i = 0; i < 4; ++i) {
         auto r = frame();
-        CHECK(sameVp(r.mainVp, 0, 0) && sameVp(r.shadowVp, 0, 0) && r.scene[0] == 9.f);
+        CHECK(sameVp(r.mainVp, 0, 0) && sameVp(r.shadowVp, 0, 0) && r.scene[0] == 0.75f);
     }
     CHECK(mock.prepares == 1 && mock.evaluations == 0);
     CHECK(stats().mode == Mode::learning && stats().width == W && stats().height == H && stats().motionCaptures == 3 && stats().anchors == 3);
@@ -252,7 +252,7 @@ int main() {
     CHECK(mock.last.jitterX == j0.x && mock.last.jitterY == j0.y);
     CHECK(r.scene[0] == 1.f && r.scene[1] == 2.f && r.scene[2] == 3.f && r.scene[3] == 4.f); // copied back before the native draw
     CHECK(std::fabs(mock.motionX - 0.1f) < 2e-3f && std::fabs(mock.motionY) < 2e-3f);
-    CHECK(mock.depthValue == 0.25f);
+    CHECK(mock.depthValue == 0.5f); // geometry pass wrote z=0.5 over the 1.0 clear
     CHECK(mock.reentrancyOk);
     for (int i = 0; i < 20; ++i) {
         const auto j = haltonJitter(uint64_t(i + 1), 8);
@@ -275,14 +275,14 @@ int main() {
     frame(true, false); frame(true, false); frame(true, false);
     CHECK(stats().mode == Mode::fallback);
     r = frame();
-    CHECK(sameVp(r.mainVp, 0, 0) && r.scene[0] == 9.f);
+    CHECK(sameVp(r.mainVp, 0, 0) && r.scene[0] == 0.75f);
     for (int i = 0; i < 130 && stats().mode != Mode::armed; ++i) frame();
     CHECK(stats().mode == Mode::armed);
 
     // ---------------------------------------------------------------- 5. backend failure leaves the scene untouched
     mock.fail = true;
     r = frame();
-    CHECK(r.scene[0] == 9.f && stats().controller.backendFailures == 1 && stats().mode == Mode::armed);
+    CHECK(r.scene[0] == 0.75f && stats().controller.backendFailures == 1 && stats().mode == Mode::armed);
     mock.fail = false;
     r = frame();
     CHECK(r.scene[0] == 1.f && mock.last.reset);
@@ -293,7 +293,7 @@ int main() {
     REQUIRE(SUCCEEDED(e.chain->ResizeBuffers(0, W, H, DXGI_FORMAT_UNKNOWN, 0)));
     CHECK(mock.releases == releases + 1 && stats().mode == Mode::learning && stats().width == 0);
     r = frame();
-    CHECK(sameVp(r.mainVp, 0, 0) && r.scene[0] == 9.f);
+    CHECK(sameVp(r.mainVp, 0, 0) && r.scene[0] == 0.75f);
     for (int i = 0; i < 4; ++i) frame();
     CHECK(stats().mode == Mode::armed);
     r = frame();
@@ -304,7 +304,7 @@ int main() {
     frame(); frame();
     CHECK(stats().mode == Mode::dead);
     r = frame();
-    CHECK(sameVp(r.mainVp, 0, 0) && r.scene[0] == 9.f);
+    CHECK(sameVp(r.mainVp, 0, 0) && r.scene[0] == 0.75f);
     const auto evaluations = mock.evaluations;
     for (int i = 0; i < 5; ++i) frame();
     CHECK(mock.evaluations == evaluations);
