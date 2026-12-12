@@ -5,6 +5,7 @@
 #include "af16_scope.hpp"
 #include "motion_census.hpp"
 #include "motion_producer_probe.hpp"
+#include "motion_hybrid_shader.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <bcrypt.h>
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,102 @@ static int failures = 0;
 #define REQUIRE(c) do { if(!(c)) { std::fprintf(stderr, "FATAL %s:%d %s\n", __FILE__, __LINE__, #c); return 1; } } while(0)
 
 constexpr UINT W = 128, H = 72;
+
+static float motionHalfToFloat(uint16_t h) noexcept {
+    const unsigned exp=(h>>10)&31u, mantissa=h&1023u;
+    if(exp==31u) return std::numeric_limits<float>::quiet_NaN();
+    const float v=exp?std::ldexp(1.f+float(mantissa)/1024.f,int(exp)-15):std::ldexp(float(mantissa),-24);
+    return h&0x8000u?-v:v;
+}
+static int testMotionHybridShader(ID3D11Device* d,ID3D11DeviceContext* c) {
+    constexpr UINT mw=9,mh=7; constexpr size_t pixels=size_t(mw)*mh;
+    float depth[pixels]; for(auto& z:depth)z=.25f;
+    uint16_t raw[pixels*2]{};
+    raw[0]=0x8000; raw[1]=0x0000;             // signed zero -> camera fallback
+    raw[2]=0x3400; raw[3]=0xb800;             // (.25,-.5) -> object + jitter/extent
+    raw[4]=0xa800; raw[5]=0x2800;             // (-1/32,+1/32) -> exactly zero AFTER correction
+    raw[6]=0x7e00; raw[7]=0x3400;             // NaN -> invalid zero, not camera fallback
+    raw[8]=0x0000; raw[9]=0x3400;             // one zero component is still an object vector
+    D3D11_TEXTURE2D_DESC td{}; td.Width=mw; td.Height=mh; td.MipLevels=td.ArraySize=td.SampleDesc.Count=1;
+    td.Format=DXGI_FORMAT_R32_FLOAT; td.Usage=D3D11_USAGE_IMMUTABLE; td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init{depth,mw*sizeof(float),0};
+    ComPtr<ID3D11Texture2D> depthTex,rawTex,motionOut,depthOut,motionRead,depthRead;
+    ComPtr<ID3D11ShaderResourceView> depthSrv,rawSrv;
+    ComPtr<ID3D11UnorderedAccessView> motionUav,depthUav;
+    if(FAILED(d->CreateTexture2D(&td,&init,depthTex.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(depthTex.Get(),nullptr,depthSrv.GetAddressOf())))return 1;
+    td.Format=DXGI_FORMAT_R16G16_FLOAT; init.pSysMem=raw; init.SysMemPitch=mw*4;
+    if(FAILED(d->CreateTexture2D(&td,&init,rawTex.GetAddressOf()))||
+       FAILED(d->CreateShaderResourceView(rawTex.Get(),nullptr,rawSrv.GetAddressOf())))return 2;
+    td.Usage=D3D11_USAGE_DEFAULT; td.BindFlags=D3D11_BIND_UNORDERED_ACCESS; td.CPUAccessFlags=0;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,motionOut.GetAddressOf())))return 3;
+    td.Format=DXGI_FORMAT_R32_FLOAT;
+    if(FAILED(d->CreateTexture2D(&td,nullptr,depthOut.GetAddressOf())))return 4;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC ud{}; ud.ViewDimension=D3D11_UAV_DIMENSION_TEXTURE2D;
+    ud.Format=DXGI_FORMAT_R16G16_FLOAT;
+    if(FAILED(d->CreateUnorderedAccessView(motionOut.Get(),&ud,motionUav.GetAddressOf())))return 5;
+    ud.Format=DXGI_FORMAT_R32_FLOAT;
+    if(FAILED(d->CreateUnorderedAccessView(depthOut.Get(),&ud,depthUav.GetAddressOf())))return 6;
+    D3D11_TEXTURE2D_DESC staging{}; motionOut->GetDesc(&staging);
+    staging.Usage=D3D11_USAGE_STAGING; staging.BindFlags=0; staging.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if(FAILED(d->CreateTexture2D(&staging,nullptr,motionRead.GetAddressOf())))return 7;
+    depthOut->GetDesc(&staging); staging.Usage=D3D11_USAGE_STAGING; staging.BindFlags=0; staging.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if(FAILED(d->CreateTexture2D(&staging,nullptr,depthRead.GetAddressOf())))return 8;
+    ComPtr<ID3DBlob> blob; ComPtr<ID3D11ComputeShader> shader;
+    if(FAILED(D3DCompile(kPrepareShader,sizeof(kPrepareShader)-1,"fc4_motion_hybrid_warp",nullptr,nullptr,
+        "main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,blob.GetAddressOf(),nullptr))||
+       FAILED(d->CreateComputeShader(blob->GetBufferPointer(),blob->GetBufferSize(),nullptr,shader.GetAddressOf())))return 9;
+    D3D11_BUFFER_DESC cbd{}; cbd.ByteWidth=sizeof(MotionHybridParams); cbd.Usage=D3D11_USAGE_DEFAULT; cbd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    ComPtr<ID3D11Buffer> paramsCb,engineCb;
+    if(FAILED(d->CreateBuffer(&cbd,nullptr,paramsCb.GetAddressOf())))return 10;
+    float engine[16]{1,0,0,.25f, 0,1,0,-.125f, 0,0,1,0, 0,0,0,1};
+    cbd.ByteWidth=sizeof(engine); D3D11_SUBRESOURCE_DATA engineInit{engine,0,0};
+    if(FAILED(d->CreateBuffer(&cbd,&engineInit,engineCb.GetAddressOf())))return 11;
+    auto dispatch=[&](UINT useNative,UINT correct,float* result)->int {
+        MotionHybridParams p{}; p.jitterX=9.f/32.f; p.jitterY=-7.f/32.f;
+        p.width=mw; p.height=mh; p.useNativeMotion=useNative; p.correctObjectJitter=correct;
+        c->UpdateSubresource(paramsCb.Get(),0,nullptr,&p,0,0);
+        ID3D11Buffer* cbs[]{paramsCb.Get(),engineCb.Get()};
+        ID3D11ShaderResourceView* srvs[]{depthSrv.Get(),rawSrv.Get()};
+        ID3D11UnorderedAccessView* uavs[]{motionUav.Get(),depthUav.Get()};
+        c->CSSetShader(shader.Get(),nullptr,0); c->CSSetConstantBuffers(0,2,cbs);
+        c->CSSetShaderResources(0,2,srvs); c->CSSetUnorderedAccessViews(0,2,uavs,nullptr);
+        c->Dispatch((mw+7)/8,(mh+7)/8,1);
+        ID3D11ShaderResourceView* noSrvs[2]{}; ID3D11UnorderedAccessView* noUavs[2]{};
+        c->CSSetShaderResources(0,2,noSrvs); c->CSSetUnorderedAccessViews(0,2,noUavs,nullptr);
+        c->CopyResource(motionRead.Get(),motionOut.Get()); c->CopyResource(depthRead.Get(),depthOut.Get());
+        c->Flush(); D3D11_MAPPED_SUBRESOURCE m{};
+        HRESULT hr=c->Map(motionRead.Get(),0,D3D11_MAP_READ,0,&m); if(FAILED(hr))return 1;
+        for(UINT y=0;y<mh;++y)for(UINT x=0;x<mw;++x){
+            uint16_t bits[2]{}; std::memcpy(bits,static_cast<const unsigned char*>(m.pData)+y*m.RowPitch+x*4,4);
+            const size_t i=(size_t(y)*mw+x)*2; result[i]=motionHalfToFloat(bits[0]); result[i+1]=motionHalfToFloat(bits[1]);
+        }
+        c->Unmap(motionRead.Get(),0);
+        if(FAILED(c->Map(depthRead.Get(),0,D3D11_MAP_READ,0,&m)))return 2;
+        for(UINT y=0;y<mh;++y)for(UINT x=0;x<mw;++x){float z{};std::memcpy(&z,static_cast<const unsigned char*>(m.pData)+y*m.RowPitch+x*4,4);if(std::abs(z-.25f)>.0001f){c->Unmap(depthRead.Get(),0);return 3;}}
+        c->Unmap(depthRead.Get(),0); return 0;
+    };
+    auto close=[](float a,float b){return std::isfinite(a)&&std::abs(a-b)<.001f;};
+    float result[pixels*2]{};
+    c->ClearState();
+    if(dispatch(1,1,result)!=0)return 12;
+    if(!close(result[0],.125f)||!close(result[1],.0625f))return 13; // signed-zero sentinel
+    for(size_t i=5;i<pixels;++i)if(!close(result[2*i],.125f)||!close(result[2*i+1],.0625f))return 13;
+    if(!close(result[2],.28125f)||!close(result[3],-.53125f))return 14;
+    if(!close(result[4],0.f)||!close(result[5],0.f))return 15; // raw sentinel tested before correction
+    if(!close(result[6],0.f)||!close(result[7],0.f))return 16; // invalid is not camera sentinel
+    if(!close(result[8],.03125f)||!close(result[9],.21875f))return 17; // only both-zero is sentinel
+    if(dispatch(1,0,result)!=0)return 18;
+    if(!close(result[2],.25f)||!close(result[3],-.5f)||
+       !close(result[4],-.03125f)||!close(result[5],.03125f)||
+       !close(result[8],0.f)||!close(result[9],.25f))return 19;
+    if(dispatch(0,0,result)!=0)return 20; // no native input: camera-only path unchanged
+    if(!close(result[2],.125f)||!close(result[3],.0625f))return 21;
+    c->ClearState();
+    std::puts("motion_hybrid_shader: object, camera, sentinel and jitter cases passed");
+    return 0;
+}
+
 
 struct Env {
     ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> ctx; ComPtr<IDXGISwapChain> chain;
@@ -475,6 +573,7 @@ int main() {
         for(UINT i=0;i<8;++i) CHECK(out.words[i]==words[208+i]);
         CHECK(reader.poll(censusContext.Get(),out)==S_FALSE);
         reader.reset(); CHECK(!reader.pending());
+        CHECK(testMotionHybridShader(censusDevice.Get(),censusContext.Get())==0);
         ID3D11ShaderResourceView* none=nullptr; censusContext->CSSetShaderResources(0,1,&none);
     }
 
