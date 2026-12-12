@@ -1,5 +1,6 @@
 // Direct DLAA route — Windows runtime. See direct_dlaa_runtime.hpp.
 #include "direct_dlaa_runtime.hpp"
+#include "af16_scope.hpp"
 #include "../native-runtime/fps_overlay.hpp"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
@@ -96,6 +97,7 @@ PFN_CreateShaderResourceView oCreateShaderResourceView{};
 using PFN_CreateSamplerState = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device*, const D3D11_SAMPLER_DESC*, ID3D11SamplerState**);
 PFN_CreateSamplerState oCreateSamplerState{};
 std::atomic<unsigned> gBiasedSamplers{0};
+std::atomic<unsigned> gAf16Samplers{0};
 
 // ---------------------------------------------------------------- global state
 std::atomic<bool> gInstalled{false}, gDead{false}, gChainHooked{false};
@@ -965,17 +967,28 @@ HRESULT STDMETHODCALLTYPE hkCreateShaderResourceView(ID3D11Device* d, ID3D11Reso
 }
 void logRaw(const char* text) noexcept;
 HRESULT STDMETHODCALLTYPE hkCreateSamplerState(ID3D11Device* d, const D3D11_SAMPLER_DESC* desc, ID3D11SamplerState** out) {
-    if (!desc || tInside || !gCfg.quality || !gCfg.mipBias || gCfg.scale <= 0.f || gCfg.scale >= 1.f ||
-        (desc->Filter != D3D11_FILTER_ANISOTROPIC && desc->Filter != D3D11_FILTER_MINIMUM_ANISOTROPIC && desc->Filter != D3D11_FILTER_MAXIMUM_ANISOTROPIC))
-        return oCreateSamplerState(d, desc, out);
+    if (!desc || tInside) return oCreateSamplerState(d, desc, out);
+    const bool bias = gCfg.quality && gCfg.mipBias && gCfg.scale > 0.f && gCfg.scale < 1.f &&
+        (desc->Filter == D3D11_FILTER_ANISOTROPIC || desc->Filter == D3D11_FILTER_MINIMUM_ANISOTROPIC || desc->Filter == D3D11_FILTER_MAXIMUM_ANISOTROPIC);
     D3D11_SAMPLER_DESC sd = *desc;
-    sd.MipLODBias = (std::max)(-16.f, (std::min)(15.99f, sd.MipLODBias + std::log2(gCfg.scale)));
+    // Pass 250, ChatGPT's AF16 rule (af16_scope.hpp): only ordinary anisotropic
+    // samplers with wrap/mirror U/V (material textures), 1..15x -> 16x; nothing
+    // else of the descriptor changes. Applied when the game creates them.
+    const bool af = gCfg.af16 && fc4direct::af16Descriptor(*desc, sd);
+    if (!bias && !af) return oCreateSamplerState(d, desc, out);
+    if (bias) sd.MipLODBias = (std::max)(-16.f, (std::min)(15.99f, sd.MipLODBias + std::log2(gCfg.scale)));
     const HRESULT hr = oCreateSamplerState(d, &sd, out);
-    const unsigned n = gBiasedSamplers.fetch_add(1, std::memory_order_relaxed);
-    if (n < 3) {
+    if (bias && gBiasedSamplers.fetch_add(1, std::memory_order_relaxed) < 3) {
         char line[128]; std::snprintf(line, sizeof(line), "quality_mip_bias game=%.2f applied=%.2f aniso=%u hr=0x%08lx\r\n",
             desc->MipLODBias, sd.MipLODBias, desc->MaxAnisotropy, (unsigned long)hr);
         logRaw(line);
+    }
+    if (af) {
+        const unsigned n = gAf16Samplers.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n <= 3 || (n & (n - 1)) == 0) {
+            char line[128]; std::snprintf(line, sizeof(line), "af16_sampler n=%u game_aniso=%u hr=0x%08lx\r\n", n, desc->MaxAnisotropy, (unsigned long)hr);
+            logRaw(line);
+        }
     }
     return hr;
 }

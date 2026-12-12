@@ -40,9 +40,10 @@ bool ourRow(uint32_t index, int* row) noexcept {
 }
 
 Settings withValue(Settings s, int row, int value) noexcept {
-    static const int maxima[kRows] = {5, 3, 2, 3};
+    static const int maxima[kRows] = {5, 3, 2, 3, 1};
     if (row < 0 || row >= kRows || value < 0 || value > maxima[row]) return s;
-    (row == 0 ? s.mode : row == 1 ? s.preset : row == 2 ? s.reflex : s.counter) = value;
+    int* const fields[kRows] = {&s.mode, &s.preset, &s.reflex, &s.counter, &s.af};
+    *fields[row] = value;
     return s;
 }
 
@@ -148,6 +149,7 @@ BuildFn oBuild{}; ApplyFn oApply{};
 void* gTable[kVtableSlots]{};  // the pages' new vtable (never freed)
 Settings gShown{};            // values shown in the rows and saved
 int gLaunchMode = 0;          // DLSS mode this launch runs with
+int gLaunchAf = 0;            // anisotropic filtering this launch runs with
 std::atomic<bool> gBroken{false};
 std::atomic<unsigned> gPages{0};
 
@@ -174,6 +176,7 @@ const wchar_t* const kModes[] = {L"DLAA", L"Qualit\u00e9", L"\u00c9quilibr\u00e9
 const wchar_t* const kPresets[] = {L"Auto (K, L en Ultra Perf.)", L"K", L"L", L"M"};
 const wchar_t* const kReflex[] = {L"D\u00e9sactiv\u00e9", L"Activ\u00e9", L"Activ\u00e9 + Boost"};
 const wchar_t* const kCounter[] = {L"D\u00e9sactiv\u00e9", L"FPS seul", L"Latence seule", L"FPS + latence"};
+const wchar_t* const kAf[] = {L"Jeu d'origine", L"16x"};
 
 void addRows() noexcept {
     addSelector(kFirstIndex + 0, L"Enhanced : mode DLSS",
@@ -184,6 +187,8 @@ void addRows() noexcept {
         L"Far Cry Enhanced. R\u00e9duit la latence. Appliqu\u00e9 tout de suite.", kReflex, 3, gShown.reflex);
     addSelector(kFirstIndex + 3, L"Enhanced : compteur",
         L"Far Cry Enhanced. Compteur en haut \u00e0 gauche. Appliqu\u00e9 tout de suite.", kCounter, 4, gShown.counter);
+    addSelector(kFirstIndex + 4, L"Enhanced : filtrage anisotrope",
+        L"Far Cry Enhanced. Textures nettes de loin et en biais (16x sur les textures du d\u00e9cor). Pris en compte au prochain lancement du jeu.", kAf, 2, gShown.af);
 }
 
 // A wrong address must end the menu, never the game.
@@ -229,7 +234,7 @@ void base64Utf16(const wchar_t* text, wchar_t* out, size_t cap) noexcept {
 std::atomic<bool> gAsking{false};
 DWORD WINAPI restartThread(void*) {
     const int answer = MessageBoxW(nullptr,
-        L"Le nouveau mode DLSS sera appliqu\u00e9 au prochain lancement du jeu.\n\nRelancer Far Cry 4 maintenant ?",
+        L"Ce r\u00e9glage sera appliqu\u00e9 au prochain lancement du jeu.\n\nRelancer Far Cry 4 maintenant ?",
         L"Far Cry Enhanced", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND);
     if (answer != IDYES) { logLine("menu_restart declined"); gAsking = false; return 0; }
     wchar_t exe[MAX_PATH]{};
@@ -280,8 +285,8 @@ void applyOurs(int row, uint32_t value) noexcept {
     if (next.preset != gShown.preset) { applyPresetEnvironment(next.preset); fc4direct::requestFeatureRecreate(); }
     gShown = next;
     const bool saved = save(next);
-    logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d saved=%d", next.mode, next.preset, next.reflex, next.counter, saved ? 1 : 0);
-    if (row == 0 && saved && next.mode != gLaunchMode) offerRestart();
+    logLine("menu_apply mode=%d preset=%d reflex=%d counter=%d af=%d saved=%d", next.mode, next.preset, next.reflex, next.counter, next.af, saved ? 1 : 0);
+    if (saved && ((row == 0 && next.mode != gLaunchMode) || (row == 4 && next.af != gLaunchAf))) offerRestart();
 }
 
 // Graphics entries of the page's SetOptions payload, one by one; ours never reach the game.
@@ -528,6 +533,7 @@ bool loadSaved(Settings& s) noexcept {
             else if (!std::strcmp(line, "dlss_preset")) { s.preset = clampInt(v, 0, 3, s.preset); any = true; }
             else if (!std::strcmp(line, "reflex")) { s.reflex = clampInt(v, 0, 2, s.reflex); any = true; }
             else if (!std::strcmp(line, "counter")) { s.counter = clampInt(v, 0, 3, s.counter); any = true; }
+            else if (!std::strcmp(line, "af16")) { s.af = clampInt(v, 0, 1, s.af); any = true; }
         }
         line = next;
     }
@@ -540,8 +546,8 @@ bool save(const Settings& s) noexcept {
     char text[512];  // 200 was too small for the header: save() failed silently (saved=0)
     const int n = std::snprintf(text, sizeof(text),
         "; Far Cry Enhanced, written by the in-game menu (Options > Graphics)\r\n"
-        "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M\r\n"
-        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\n", s.mode, s.preset, s.reflex, s.counter);
+        "; dlss_mode 0 DLAA 1 Qualite 2 Equilibre 3 Performance 4 Ultra Perf 5 Desactive; dlss_preset 0 Auto 1 K 2 L 3 M; af16 0 jeu 1 16x\r\n"
+        "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\naf16=%d\r\n", s.mode, s.preset, s.reflex, s.counter, s.af);
     if (n <= 0 || n >= int(sizeof(text))) { logLine("menu_save_failed format n=%d", n); return false; }
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
@@ -563,6 +569,7 @@ HRESULT install(const Settings& active) noexcept {
     if (once.exchange(true)) return S_FALSE;
     gShown = active;
     gLaunchMode = active.mode;
+    gLaunchAf = active.af;
     HMODULE fc64 = GetModuleHandleW(L"FC64.dll");
     if (!fc64) { logLine("menu_skipped no_fc64"); return S_FALSE; }
     gBase = reinterpret_cast<unsigned char*>(fc64);
@@ -605,7 +612,7 @@ HRESULT install(const Settings& active) noexcept {
     HANDLE t = CreateThread(nullptr, 0, &scanThread, nullptr, 0, nullptr);
     if (!t) { logLine("menu_skipped thread"); return E_FAIL; }
     CloseHandle(t);
-    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d", active.mode, active.preset, active.reflex, active.counter);
+    logLine("menu_installed mode=%d preset=%d reflex=%d counter=%d af=%d", active.mode, active.preset, active.reflex, active.counter, active.af);
     return S_OK;
 }
 

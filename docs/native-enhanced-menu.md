@@ -82,6 +82,17 @@ re-created at the next Present) are live; the DLSS mode is saved for the next
 launch (textures are shrunk at creation). Choices are saved in
 fc4-enhanced-menu.ini next to d3d11.dll and replace the launcher's options.
 
+Pass 250 adds a fifth row, 0x7E05 "Enhanced : filtrage anisotrope" (Jeu
+d'origine / 16x, ini key `af16`, launcher `-AF16`), applied at the next launch
+with the same restart prompt as the DLSS mode. The rule comes from ChatGPT's
+E01 AF16 work on branch chatgpt/enhanced-features (direct-dlaa/af16_scope.hpp,
+kept as written there): only ordinary anisotropic samplers with wrap/mirror
+U/V and 1..15x get 16x, nothing else of the descriptor changes. main applies
+it once, when the game creates the sampler (hkCreateSamplerState, together
+with the DLSS mip bias), instead of per draw: no per-frame cost. Logs:
+`proxy_af16`, `af16_sampler n= game_aniso=`. No effect in mode "Désactivé"
+(runtime not installed).
+
 # Required final UI: native Options > Enhanced
 The user explicitly requires the original game settings screen (both main menu and pause menu), not an F8 overlay, external launcher, config-only controls or a mockup. Original FEU front-end assets and AVM1 callback structure have been recovered in prior sessions; see the evidence sections below. The actual native host receiver and registration ABI remain unverified. Do not repeat the original FEU handoffs or the complete on-disk anchor scan. Do not guess a GFx address, ActionScript class, menu identifier or callable engine setter. Public Dunia modding documentation identifies unpacked gfx assets and unpacking FAT archives, but not a verified FC4 Options injection path. FC4Hook F8 remains separate and is not acceptance of this requirement.
 ## Backend status

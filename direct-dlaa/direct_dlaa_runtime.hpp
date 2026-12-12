@@ -66,6 +66,7 @@ struct RuntimeConfig {
     wchar_t logPath[260]{};                   // optional; one line per logInterval presents
     UINT logInterval{60};
     bool mipBias{true};                       // DLSS upscaling: negative LOD bias log2(scale) on anisotropic samplers (Pass 236)
+    bool af16{false};                         // Pass 250: material anisotropic samplers created at 16x (ChatGPT E01 rule)
     bool fpsOverlay{true};                    // small FPS / frame-time counter, top left
     int counter{3};                           // counter content: 1 FPS only, 2 latency only, 3 FPS + latency (menu)
     int reflex{0};                            // NVIDIA Reflex: 0 off, 1 low latency, 2 low latency + boost
