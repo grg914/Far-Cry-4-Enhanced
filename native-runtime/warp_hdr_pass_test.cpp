@@ -1,6 +1,7 @@
 #include "hdr_pass.hpp"
 #include <DirectXPackedVector.h>
 #include <cmath>
+#include <cstdio>
 using Microsoft::WRL::ComPtr;
 using DirectX::PackedVector::XMConvertHalfToFloat;
 int run(ID3D11Device* d,ID3D11DeviceContext* c){
@@ -76,8 +77,8 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
     ComPtr<ID3D11Buffer> priorCb;if(FAILED(d->CreateBuffer(&cbDesc,nullptr,priorCb.GetAddressOf())))return 29;
     D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
     if(FAILED(d->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS,&options,sizeof(options))))return 30;
-    auto* rawCb=priorCb.Get();UINT first=16,count=16;
-    if(options.ConstantBufferOffsetting)c1->PSSetConstantBuffers1(0,1,&rawCb,&first,&count);
+    auto* rawCb=priorCb.Get();UINT rangeFirst=16,rangeCount=16;
+    if(options.ConstantBufferOffsetting)c1->PSSetConstantBuffers1(0,1,&rawCb,&rangeFirst,&rangeCount);
     else c->PSSetConstantBuffers(0,1,&rawCb);
     UINT beforeFirst=0,beforeCount=0;
     ComPtr<ID3D11Buffer> getCb;c1->PSGetConstantBuffers1(0,1,getCb.GetAddressOf(),&beforeFirst,&beforeCount);
@@ -139,5 +140,7 @@ int run(ID3D11Device* d,ID3D11DeviceContext* c){
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(FAILED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())))return 1;
-    return run(d.Get(),c.Get());
+    const int result=run(d.Get(),c.Get());
+    if(result)std::fprintf(stderr,"HDR WARP fixture failed at check %d\n",result);
+    return result;
 }

@@ -39,15 +39,15 @@ class HdrDrawScope {
         for(auto*& p:v) if(p){any=true;p->Release();p=nullptr;}
         return any;
     }
-    template<class Get> static bool outputReadAlias(Get get, ID3D11Resource* out) noexcept {
+    template<class Get> static bool outputReadAlias(Get get, IUnknown* outIdentity) noexcept {
         ID3D11ShaderResourceView* views[D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT]{};
         get(views);
         bool alias=false;
         for(auto* v:views) if(v){
             Ptr<ID3D11Resource> r;v->GetResource(r.GetAddressOf());
             // Canonical IUnknown identity, not a raw pointer across interfaces.
-            Ptr<IUnknown> a,b;
-            if(!r||FAILED(r.As(&a))||FAILED(out->QueryInterface(IID_PPV_ARGS(b.GetAddressOf())))||a.Get()==b.Get())
+            Ptr<IUnknown> a;
+            if(!r||FAILED(r.As(&a))||a.Get()==outIdentity)
                 alias=true;
             v->Release();
         }
@@ -61,13 +61,15 @@ public:
         if(!c_||!out||active_|| (uavCount!=8&&uavCount!=64))return false;
         // A private draw may not implicitly unbind unrelated SRVs. Checking
         // all stages also covers high slots beyond the two used by HDR.
+        Ptr<IUnknown> outIdentity;
+        if(FAILED(out->QueryInterface(IID_PPV_ARGS(outIdentity.GetAddressOf()))))return false;
         constexpr UINT n=D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT;
-        if(outputReadAlias([&](auto v){c_->VSGetShaderResources(0,n,v);},out)||
-           outputReadAlias([&](auto v){c_->PSGetShaderResources(0,n,v);},out)||
-           outputReadAlias([&](auto v){c_->GSGetShaderResources(0,n,v);},out)||
-           outputReadAlias([&](auto v){c_->HSGetShaderResources(0,n,v);},out)||
-           outputReadAlias([&](auto v){c_->DSGetShaderResources(0,n,v);},out)||
-           outputReadAlias([&](auto v){c_->CSGetShaderResources(0,n,v);},out))return false;
+        if(outputReadAlias([&](auto v){c_->VSGetShaderResources(0,n,v);},outIdentity.Get())||
+           outputReadAlias([&](auto v){c_->PSGetShaderResources(0,n,v);},outIdentity.Get())||
+           outputReadAlias([&](auto v){c_->GSGetShaderResources(0,n,v);},outIdentity.Get())||
+           outputReadAlias([&](auto v){c_->HSGetShaderResources(0,n,v);},outIdentity.Get())||
+           outputReadAlias([&](auto v){c_->DSGetShaderResources(0,n,v);},outIdentity.Get())||
+           outputReadAlias([&](auto v){c_->CSGetShaderResources(0,n,v);},outIdentity.Get()))return false;
         ID3D11UnorderedAccessView* uav[64]{};
         c_->CSGetUnorderedAccessViews(0,uavCount,uav);
         if(releaseAny(uav))return false;
