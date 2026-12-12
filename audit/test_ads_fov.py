@@ -74,5 +74,28 @@ class AdsFovTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 M['stage_ads'](bytes(bad), sensitivity_pct=150)
 
+    def test_stock_subset_transaction(self):
+        from unittest.mock import patch
+        keys={f'{i:016x}':(95,95) for i in range(240)}
+        stock={k:fixture() for k in keys}
+        bad=next(iter(keys));stock[bad]=fixture(valid=False)
+        adapter={'pinned_targets':lambda _:keys,
+                 'read_stock_targets':lambda base,targets:(stock,{'fixture':240}),
+                 'aggregate_payloads':lambda edits:'fixture'}
+        with patch.object(runpy,'run_path',return_value=adapter):
+            edits,report=M['prepare_stock']('unused',{},125,100,100)
+            self.assertEqual(len(edits),239)
+            self.assertEqual(report['changed'],239)
+            self.assertEqual(set(report['refused']),{bad})
+            self.assertTrue(report['partial_scope'])
+            self.assertFalse(report['dlss_compatibility_verified'])
+            self.assertEqual(edits[next(k for k in edits)],M['stage_ads'](fixture(),125,100))
+            with self.assertRaisesRegex(ValueError,'overlaps'):
+                M['prepare_stock']('unused',{bad:'other'},125,100,100)
+            with self.assertRaisesRegex(ValueError,'no eligible'):
+                M['prepare_stock']('unused',{},100,100,150)
+            with self.assertRaises(ValueError):
+                M['prepare_stock']('unused',{},100,100,100)
+
 if __name__ == '__main__':
     unittest.main()

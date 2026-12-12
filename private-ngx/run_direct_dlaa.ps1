@@ -59,6 +59,11 @@ if ($Uninstall) {
     exit 0
 }
 
+# Parallel branch: do not launch with unqualified staged asset archives.
+# Uninstall remains available even if the game data is modified.
+. (Join-Path $PSScriptRoot 'enhanced_stock_guard.ps1')
+Assert-FC4EnhancedTemporalBaseline $GameBin
+
 # ---------------------------------------------------------------- build selection
 $repo = Ordinary-Directory (Join-Path $PSScriptRoot '..')
 $commit = (& git -C $repo rev-parse HEAD).Trim()
@@ -105,6 +110,7 @@ Write-Host 'overlays coupes, anticrenelage Off, flou de mouvement et profondeur 
 Write-Host 'Fermer le jeu au moindre probleme ; le rollback est automatique a la fermeture.'
 if ((Read-Host 'Continuer ? [o/N]').Trim().ToLowerInvariant() -ne 'o') { Write-Host 'Annule.'; exit 0 }
 
+Assert-FC4EnhancedTemporalBaseline $GameBin
 $session = Join-Path $Build ('direct-trial-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss'))
 $data = Join-Path $session 'ngx-data'
 New-Item -ItemType Directory -Path $data -Force | Out-Null

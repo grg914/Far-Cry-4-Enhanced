@@ -125,7 +125,7 @@ def read_blood_resource(path):
         raise ValueError('Blood resource source hash mismatch')
     return raw
 
-def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_resource=None,viewmodel_targets=None,vehicle_levels=None,sharper_sights=None,detail_mip0=False,terrain_detail=False):
+def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_resource=None,viewmodel_targets=None,vehicle_levels=None,sharper_sights=None,detail_mip0=False,terrain_detail=False,ads_scales=None):
     sources={'base':pair(base,'base')}
     if graphics:sources['graphics']=pair(graphics,'graphics')
     if weapons:sources['weapons']=pair(weapons,'weapons')
@@ -208,6 +208,14 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_reso
         detail=runpy.run_path(str(HERE/'material_detail.py'))
         edited,detail_report=detail['prepare'](base,chosen,detail_mip0,terrain_detail)
         chosen[detail['KEY']]='material_detail';overrides[detail['KEY']]=edited
+    ads_report=None
+    if ads_scales is not None:
+        if viewmodel_targets is not None or vehicle_levels or weapons or graphics:
+            raise ValueError('ADS stock staging must remain separate from FOV or bulk modules')
+        ads=runpy.run_path(str(HERE/'ads_fov.py'))
+        edited,ads_report=ads['prepare_stock'](base,chosen,*ads_scales)
+        for h,raw in edited.items():
+            chosen[h]='ads';overrides[h]=raw
     out.mkdir(); entries=[]
     with contextlib.ExitStack() as stack:
         files={k:stack.enter_context(p[1].open('rb')) for k,p in sources.items()}
@@ -251,6 +259,7 @@ def native(base,graphics,weapons,out,*,merge_dof=False,stock_dof=None,blood_reso
     if vehicle_report is not None:report['vehicle_fov']=vehicle_report
     if sights_report is not None:report['sharper_sights']=sights_report
     if detail_report is not None:report['material_detail']=detail_report
+    if ads_report is not None:report['ads']=ads_report
     return report
 
 def golden(src,out):

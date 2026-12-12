@@ -77,3 +77,45 @@ def stage_ads(raw, scene_pct=100, weapon_pct=100, sensitivity_pct=100):
            for i, (a, b) in enumerate(zip(raw, result))):
         raise ValueError('foreign edit')
     return result
+
+
+def prepare_stock(base, chosen, scene_pct, weapon_pct, sensitivity_pct):
+    """Experimental stock subset, never silently claim all weapons.
+
+    Reuse the authenticated 240-target inventory; values in pinned_targets
+    are NOT applied. Each changed resource passes all requested ADS fields
+    atomically. Refused targets are left in the original lower archive.
+    """
+    if any(type(v) is not int or v % 5 or not lo <= v <= hi
+           for v,lo,hi in ((scene_pct,75,125),(weapon_pct,75,125),(sensitivity_pct,25,200))):
+        raise ValueError('invalid ADS scale request')
+    if (scene_pct,weapon_pct,sensitivity_pct)==(100,100,100):
+        raise ValueError('no ADS edits requested')
+    view = runpy.run_path(str(pathlib.Path(__file__).with_name('viewmodel.py')))
+    targets = view['pinned_targets'](95)
+    if set(targets) & set(chosen):
+        raise ValueError('ADS overlaps selected native resources')
+    stock, counts = view['read_stock_targets'](base, targets)
+    if set(stock)!=set(targets) or len(stock)!=240:
+        raise ValueError('ADS stock inventory mismatch')
+    edits, refused, unchanged = {}, {}, []
+    for key,raw in sorted(stock.items()):
+        try:
+            edited = stage_ads(raw, scene_pct, weapon_pct, sensitivity_pct)
+        except ValueError as e:
+            refused[key] = str(e)
+            continue
+        if edited == raw:
+            unchanged.append(key)
+        else:
+            edits[key] = edited
+    if not edits:
+        raise ValueError('no eligible changed ADS stock targets; no archive staged')
+    return edits, {'inventory':len(stock),'sources':counts,
+                   'requested_pct':{'scene':scene_pct,'weapon':weapon_pct,'sensitivity':sensitivity_pct},
+                   'changed':len(edits),'changed_keys':sorted(edits),
+                   'unchanged_keys':unchanged,'refused':refused,
+                   'output_payload_aggregate_sha256':view['aggregate_payloads'](edits),
+                   'partial_scope':bool(refused),'staged':True,
+                   'archive_precedence_verified':False,'game_effect_verified':False,
+                   'dlss_compatibility_verified':False}

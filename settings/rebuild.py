@@ -130,6 +130,22 @@ def rebuild(s,a):
             raise ValueError('Conflicting mip0 detail requests')
         if out.is_relative_to(pathlib.Path(a.base).resolve().parent):
             raise ValueError('Material detail requires staging outside the game folder')
+    ads_scales=None
+    if getattr(a,'experimental_ads',False):
+        # Opt-in staging only, not a native receiver or a qualification.
+        # Keep camera changes separate from any temporal launch at first.
+        if s['upscaler']!='native':
+            raise ValueError('Experimental ADS requires separate native validation')
+        if names or vehicle_levels or s['viewmodel_fov']!='preserve' or s['weapons']=='on' or s['improved_graphics']=='on':
+            raise ValueError('Experimental ADS requires stock weapon resources and no other FOV package')
+        if out.is_relative_to(pathlib.Path(a.base).resolve().parent):
+            raise ValueError('Experimental ADS requires staging outside the game folder')
+        ads_scales=(getattr(a,'ads_scene_pct',100),getattr(a,'ads_weapon_pct',100),
+                    s['ads_scale_pct'] if s['ads_mode']=='custom' else 100)
+        if ads_scales==(100,100,100):
+            raise ValueError('No experimental ADS changes requested')
+    elif getattr(a,'ads_scene_pct',100)!=100 or getattr(a,'ads_weapon_pct',100)!=100:
+        raise ValueError('ADS angle options require --experimental-ads')
     overlap=cross_archive_overlap(s,names)
     dof=p['dof_profile_merge']['requested'];merge=dof and s['improved_graphics']=='on';stock=dof and not merge
     blockers=overlap['blocking_candidates']
@@ -191,6 +207,7 @@ def rebuild(s,a):
         if sharper_sights:native_opts['sharper_sights']=sharper_sights
         if detail_mip0:native_opts['detail_mip0']=True
         if terrain_detail:native_opts['terrain_detail']=True
+        if ads_scales is not None:native_opts['ads_scales']=ads_scales
         if s['blood']=='on':
             native_opts['blood_resource']=b.read_blood_resource(a.blood)
             report['blood_package_consumed']=b.BLOOD_PACKAGE
@@ -207,4 +224,7 @@ if __name__=='__main__':
     p.add_argument('--sharper-sights',help='Experimental local pinned Golden Path .zip/.bin or Sharper Vanilla Sights .a3; no installation')
     p.add_argument('--detail-mip0',action='store_true',help='Experimental stock Ultra texture mip0 loading')
     p.add_argument('--terrain-detail',action='store_true',help='Experimental stock Ultra terrain detail distance 400; native request only')
+    p.add_argument('--experimental-ads',action='store_true',help='Stage eligible authenticated stock ADS records, report all refusals; native request only')
+    p.add_argument('--ads-scene-pct',type=int,choices=range(75,126,5),default=100)
+    p.add_argument('--ads-weapon-pct',type=int,choices=range(75,126,5),default=100)
     a=p.parse_args();print(json.dumps(rebuild(parse(pathlib.Path(a.settings).read_text()),a),indent=2))

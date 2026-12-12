@@ -699,11 +699,11 @@
     "branch": "chatgpt/enhanced-features",
     "base_commit": "b85c5cbaf5abc4833123311c67d41ff0a4b8debd",
     "base_ci": 965,
-    "checkpoint": "E07",
+    "checkpoint": "E08",
     "scope": "experimental existing anisotropic scoped sampler upgrade",
-    "validation": "CI977 complete success; exact stock reconstructed profile differential and three output SHA256 computed locally; E07 CI pending",
+    "validation": "CI980 5/5; E08 source and synthetic fixtures published; CI pending",
     "available": false,
-    "next": "Verify CI; authenticate original stock ADS/sights/material detail in one local staging preflight, then grouped runtime compatibility test after integration with Claude",
+    "next": "Verify E08 CI; stock ADS coverage and visual coexistence unverified; retain stock-only direct trial guard until integration with Claude.",
     "journal": "docs/enhanced-parallel.md",
     "owner_ao_report": "Owner identifies ambient occlusion as source of displaced shadows; Claude handles DLSS correction.",
     "ads_fields": {
@@ -720,7 +720,8 @@
       "local_checks": 455,
       "matched_other_mod": 57,
       "different_factors": 28,
-      "game_verified": false
+      "game_verified": false,
+      "staging": "explicit stock subset --experimental-ads, refusal report, native only"
     },
     "restoration": {
       "goal": "faithful vanilla texture/visual cleanup and bug fixes",
@@ -739,8 +740,8 @@
     },
     "dlss_compatibility": {
       "priority": "owner required",
-      "main_observed": "238d259 Pass234 documents HBAO+ fix",
-      "policy": "selected builder blocks unqualified bulk graphics and terrain detail on explicit temporal requests; no direct-launch enforcement",
+      "main_observed": "892a0b4 Pass235; Performance correction pending game verification",
+      "policy": "branch-only launcher exact stock patch_hd pair guard; selected builder temporal exclusions; no universal enforcement",
       "game_verified": false
     }
   }

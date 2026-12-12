@@ -316,3 +316,25 @@ class GoldenSelectionTests(unittest.TestCase):
                 with self.assertRaises(FileExistsError):
                     rebuild.selected_golden(src,["one.a3"],out)
 if __name__=="__main__":unittest.main()
+
+
+class ExperimentalAdsSelectionTests(unittest.TestCase):
+    def test_opt_in_and_temporal_refusal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args=SimpleNamespace(base=Path(tmp)/'game'/'data_win32',graphics=None, weapons=None,
+                                 blood=None,golden=None,output=Path(tmp)/'out',
+                                 experimental_ads=True,ads_scene_pct=110,ads_weapon_pct=100)
+            with patch.object(rebuild.b,'native',return_value={'ads':{'changed':1}}) as build:
+                result=rebuild.rebuild(parse('ads_mode=custom\nads_scale_pct=150'),args)
+                self.assertEqual(build.call_args.kwargs['ads_scales'],(110,100,150))
+                self.assertEqual(result['native']['ads']['changed'],1)
+            args.output=Path(tmp)/'refused'
+            with patch.object(rebuild.b,'native') as build:
+                for request in ('upscaler=quality_m','viewmodel_fov=95'):
+                    with self.assertRaises(ValueError):
+                        rebuild.rebuild(parse(request),args)
+                args.experimental_ads=False
+                with self.assertRaisesRegex(ValueError,'require --experimental-ads'):
+                    rebuild.rebuild(parse(''),args)
+                build.assert_not_called()
+            self.assertFalse(args.output.exists())
