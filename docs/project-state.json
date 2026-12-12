@@ -756,7 +756,6 @@
       "journal": "docs/native-hdr-direct-plan.md",
       "state_isolation": "manual scoped capture and restore; refuses complex bindings; controlled host only",
       "compose_candidate": "producer PS 130fccec; exact pre-SDR rational curve boundary identified after focus/mask+bloom+vignette; live runtime bindings and pre-curve linearity/exposure remain unverified",
-      "original_assembly_accessible": false,
       "private_assembly_received": true,
       "private_report_sha256": "b4f7896de06c024130c700aaa3546c2be0b46328774344bc7b5dc6ab4e570ea3",
       "report_committed": false,
@@ -767,7 +766,8 @@
       "exact_final_blit_sha256": "1f572a8b21b1d07e4afdcb038aac09162766e1dbce32e43cc519c6254d925b1d",
       "final_blit_semantics": "sample t0 and copy to SV_Target0; runtime producer-consumer join unverified",
       "runtime_binding_verified": false,
-      "activation_allowed": false
+      "activation_allowed": false,
+      "access_scope": "owner-uploaded private conversation file; not committed to Git"
     },
     "motion_vectors": {
       "status": "diagnostic only; camera-only NGX unchanged",
