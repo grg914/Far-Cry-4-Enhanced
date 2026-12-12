@@ -1,5 +1,7 @@
 # DLAA / DLSS qualification progress
 
+Pass 221 (2026-12-12) — bissection F11/F9/F10 des shaders pour trouver la passe des fantômes ; sonde de latence.
+
 Pass 220 (2026-12-12) — fantômes attribués aux masques pleine taille dessinés depuis des entrées réduites ; jumeaux pleine taille pour ces dessins.
 
 Pass 219 (2026-12-12) — diagnostic F9 (5 variantes) pour isoler la passe des ombres fantômes ; essai combiné avec Reflex Boost.

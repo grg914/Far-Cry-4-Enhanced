@@ -198,6 +198,17 @@ Render* gR{};
 // 3 skip blended depth-tested draws into render-scale targets before the
 // anchor, 4 skip blended draws without depth test there.
 int gDiag{0}; bool gDiagKeys{}; bool gDiagKeyDown{};
+// Pixel-shader bisection (FC4_DIRECT_DLSS_DIAG=1, replaces the F9 variants):
+// the pixel shaders drawing before the anchor are listed; F11 starts, then
+// half of the remaining candidates are skipped. F9: the defect is gone (it is
+// in the skipped half), F10: still there (it is in the other half). The digit
+// after the FPS counter is the number of steps left; at 0 the shader is logged.
+struct Bisect {
+    std::vector<const void*> list; std::unordered_map<const void*, size_t> index;
+    size_t lo{}, hi{}; bool active{}, reported{}; bool keys[3]{};
+};
+Bisect gBisect;
+std::mutex gPsIdMutex; std::unordered_map<const void*, uint32_t> gPsId; // first bytes of each pixel shader's SHA-256
 double gLatencyMs{}; // average PC latency from the Reflex markers (simulation start to end of GPU work), 0 when unknown
 void markSmallDirty(ID3D11Resource* r) noexcept;
 void markSmallDirtyView(ID3D11View* v) noexcept;
@@ -421,6 +432,7 @@ HRESULT STDMETHODCALLTYPE hkCreatePixelShader(ID3D11Device* d, const void* code,
     unsigned char digest[32]{};
     if (BCryptHash(gSha, nullptr, 0, static_cast<PUCHAR>(const_cast<void*>(code)), ULONG(size), digest, sizeof(digest)) != 0) return hr;
     notePixelShader(*out, code, size, digest);
+    try { std::lock_guard<std::mutex> lock(gPsIdMutex); if (gPsId.size() < 65536) gPsId[*out] = (uint32_t(digest[0]) << 24) | (uint32_t(digest[1]) << 16) | (uint32_t(digest[2]) << 8) | digest[3]; } catch (...) {}
     for (int r = 0; r < roleCount; ++r) {
         if (std::memcmp(digest, gRoleHash[r], 32)) continue;
         bool known = false;
@@ -882,8 +894,13 @@ ID3D11ShaderResourceView* twinSrvForCompute(ID3D11DeviceContext* c, ID3D11Shader
 // DLSS Quality: a compute pass reads render-scale textures through full-size
 // twins, refreshed for this dispatch, so its pixel coordinates and size
 // constants (all full size) match what it reads.
+bool bisectSkip(const void* shader, bool compute) noexcept;
 void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z) {
     if (!(gCfg.quality && onRender(c))) { oDispatch(c, x, y, z); return; }
+    if (gDiagKeys && !gR->fullPhase && gR->sceneStarted) {
+        ComPtr<ID3D11ComputeShader> cs; c->CSGetShader(cs.GetAddressOf(), nullptr, nullptr);
+        if (cs && bisectSkip(cs.Get(), true)) return;
+    }
     ID3D11ShaderResourceView* views[16]{}; ID3D11ShaderResourceView* swapped[16]{}; UINT mask = 0;
     c->CSGetShaderResources(0, 16, views);
     for (UINT i = 0; i < 16; ++i) {
@@ -1590,13 +1607,63 @@ bool depthTestedOrWritten() noexcept {
 inline void probeBeforeDraw() noexcept {
     if (gProbeOpen.load(std::memory_order_relaxed) && gR->vpJittered && gR->controller.mode() == Mode::armed && !depthTestedOrWritten()) probeScenePass();
 }
+void bisectReport() noexcept;
+bool bisectSkip(const void* ps, bool compute) noexcept;
 bool diagSkip() noexcept {
-    if (gDiag < 3 || gR->fullPhase || !gR->targetScaled || gR->currentRole != roleNone) return false;
-    ComPtr<ID3D11BlendState> b; FLOAT f[4]; UINT m = 0; gR->ctx->OMGetBlendState(b.GetAddressOf(), f, &m);
-    if (!b) return false;
-    D3D11_BLEND_DESC d{}; b->GetDesc(&d);
-    if (!d.RenderTarget[0].BlendEnable) return false;
-    return gDiag == 3 ? depthTestedOrWritten() : !depthTestedOrWritten();
+    if (!gDiagKeys || gR->fullPhase || !gR->sceneStarted || gR->currentRole != roleNone || !gR->currentPS) return false;
+    return bisectSkip(gR->currentPS, false);
+}
+bool gBisectCompute{};
+bool bisectSkip(const void* ps, bool compute) noexcept {
+    auto& b = gBisect;
+    auto it = b.index.find(ps);
+    if (it == b.index.end()) {
+        if (b.active || b.list.size() >= 4096) return false;
+        try { b.index.emplace(ps, b.list.size()); b.list.push_back(ps); } catch (...) {}
+        return false;
+    }
+    if (!b.active || b.hi <= b.lo) return false;
+    const size_t mid = b.hi - b.lo == 1 ? b.hi : (b.lo + b.hi) / 2;
+    const bool skip = it->second >= b.lo && it->second < mid;
+    if (skip && b.hi - b.lo == 1 && !b.reported) { gBisectCompute = compute; bisectReport(); }
+    return skip;
+}
+void bisectReport() noexcept {
+    gBisect.reported = true;
+    uint32_t id = 0;
+    if (!gBisectCompute) { std::lock_guard<std::mutex> lock(gPsIdMutex); auto it = gPsId.find(gR->currentPS); if (it != gPsId.end()) id = it->second; }
+    char line[640]; int n = std::snprintf(line, sizeof(line), "bisect_result index=%zu of=%zu %s=%08x target_scaled=%d target_full=%d target=%ux%u srvs=",
+        gBisect.lo, gBisect.list.size(), gBisectCompute ? "cs" : "ps", id, gR->targetScaled ? 1 : 0, gR->targetFull ? 1 : 0, gR->targetW, gR->targetH);
+    ID3D11ShaderResourceView* views[16]{};
+    if (gBisectCompute) gR->ctx->CSGetShaderResources(0, 16, views); else gR->ctx->PSGetShaderResources(0, 16, views);
+    for (UINT i = 0; i < 16; ++i) {
+        if (!views[i]) continue;
+        ComPtr<ID3D11Resource> r; views[i]->GetResource(r.GetAddressOf());
+        ComPtr<ID3D11Texture2D> t; D3D11_TEXTURE2D_DESC d{}; UINT lw = 0, lh = 0; bool marked = false;
+        if (n > 0 && n < int(sizeof(line)) - 48 && sizesOf(r.Get(), t, d, lw, lh, marked))
+            n += std::snprintf(line + n, sizeof(line) - n, "t%u:%ux%u/f%d%s%s ", i, d.Width, d.Height, int(d.Format), marked ? "/shrunk" : "", hasMark(r.Get(), kFullSizeRead) ? "/full" : "");
+        views[i]->Release();
+    }
+    if (n > 0 && n < int(sizeof(line)) - 3) { line[n++] = '\r'; line[n++] = '\n'; line[n] = 0; }
+    logRaw(line);
+}
+void bisectKeys() noexcept {
+    auto& b = gBisect;
+    const int vk[3]{VK_F11, VK_F9, VK_F10};
+    for (int k = 0; k < 3; ++k) {
+        const bool down = (GetAsyncKeyState(vk[k]) & 0x8000) != 0;
+        const bool pressed = down && !b.keys[k]; b.keys[k] = down;
+        if (!pressed) continue;
+        if (k == 0) { b.active = true; b.reported = false; b.lo = 0; b.hi = b.list.size(); }
+        else if (b.active && b.hi - b.lo > 1) { const size_t mid = (b.lo + b.hi) / 2; if (k == 1) b.hi = mid; else b.lo = mid; }
+        char line[96]; std::snprintf(line, sizeof(line), "bisect_step key=%s lo=%zu hi=%zu of=%zu\r\n", k == 0 ? "F11" : k == 1 ? "F9" : "F10", b.lo, b.hi, b.list.size()); logRaw(line);
+    }
+}
+int bisectStepsLeft() noexcept {
+    if (!gBisect.active) return -1;
+    size_t n = gBisect.hi - gBisect.lo; int steps = 0;
+    while (n > 1) { n = (n + 1) / 2; ++steps; }
+    return steps > 9 ? 9 : steps;
 }
 void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (!onRender(c)) { oDraw(c, a, b); return; }
@@ -1759,20 +1826,13 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (gR->controller.mode() == Mode::dead) { die(report.deviceLost ? "device_removed" : "backend_broken"); return; }
     if (gProbeOpen.load(std::memory_order_relaxed) && gR->controller.mode() == Mode::armed &&
         (++gProbeFrames >= kProbeFrames || gProbeLogged >= 96)) { closeProbe(); logLine("scene_probe_closed"); }
-    if (gDiagKeys) {
-        const bool down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
-        if (down && !gDiagKeyDown) {
-            gDiag = (gDiag + 1) % 5;
-            char line[48]; std::snprintf(line, sizeof(line), "dlss_diag variant=%d\r\n", gDiag); logRaw(line);
-        }
-        gDiagKeyDown = down;
-    }
+    if (gDiagKeys) bisectKeys();
     if (gCfg.fpsOverlay) {
         // At the Present boundary, on the game's back buffer, state restored.
         static fc4native::FpsOverlay overlay;
         Inside inside;
         overlay.presented();
-        overlay.setTag(gDiagKeys ? gDiag : -1);
+        overlay.setTag(gDiagKeys ? bisectStepsLeft() : -1);
         overlay.setLatency(gLatencyMs);
         overlay.draw(gR->device.Get(), gR->ctx.Get(), chain);
     }
@@ -1841,7 +1901,17 @@ void sampleLatency() noexcept {
     if (!getLatency || frame % 30) return;
     static LatencyResult res; std::memset(&res, 0, sizeof(res));
     res.version = uint32_t(sizeof(res)) | (1u << 16);
-    if (getLatency(device.Get(), &res) != 0) return;
+    const int status = getLatency(device.Get(), &res);
+    static int told = 0;
+    if (told < 3) {
+        ++told; unsigned ids = 0; const FrameReport* last = nullptr;
+        for (const auto& f : res.frames) if (f.frameId) { ++ids; last = &f; }
+        char line[256]; std::snprintf(line, sizeof(line), "reflex_latency_probe status=%d frames=%u id=%llu sim=%llu present=%llu gpu_start=%llu gpu_end=%llu\r\n", status, ids,
+            last ? (unsigned long long)last->frameId : 0ull, last ? (unsigned long long)last->simStart : 0ull, last ? (unsigned long long)last->presentStart : 0ull,
+            last ? (unsigned long long)last->gpuStart : 0ull, last ? (unsigned long long)last->gpuEnd : 0ull);
+        logRaw(line);
+    }
+    if (status != 0) return;
     double sum = 0; unsigned n = 0;
     for (const auto& f : res.frames) if (f.frameId && f.simStart && f.gpuEnd > f.simStart && f.gpuEnd - f.simStart < 1000000) { sum += double(f.gpuEnd - f.simStart); ++n; }
     if (n) gLatencyMs = sum / n / 1000.0;
