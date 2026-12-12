@@ -3,6 +3,7 @@
 // state isolation, viewport jitter tracking, copy-back and the state machine.
 #include "direct_dlaa_runtime.hpp"
 #include "af16_scope.hpp"
+#include "depth_standin_policy.hpp"
 #include "motion_census.hpp"
 #include "motion_producer_probe.hpp"
 #include "motion_hybrid_shader.hpp"
@@ -290,6 +291,56 @@ static ComPtr<ID3DBlob> compile(const char* src, const char* target) {
     return b;
 }
 
+static int testDepthStandInPolicy(ID3D11Device* device) {
+    if (!device) return 1;
+    // Null OMSetDepthStencilState selects D3D11's default writable depth state.
+    CHECK(depthStencilStateMayWrite(nullptr));
+
+    D3D11_DEPTH_STENCIL_DESC d{};
+    d.DepthEnable = TRUE; d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    d.DepthFunc = D3D11_COMPARISON_LESS;
+    ComPtr<ID3D11DepthStencilState> state;
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilState(&d, state.GetAddressOf())));
+    CHECK(depthStencilStateMayWrite(state.Get()));
+
+    d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    state.Reset();
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilState(&d, state.GetAddressOf())));
+    CHECK(!depthStencilStateMayWrite(state.Get()));
+
+    // Stencil KEEP on both faces is read-only even with a nonzero write mask.
+    d.DepthEnable = FALSE; d.StencilEnable = TRUE;
+    d.StencilReadMask = 0xff; d.StencilWriteMask = 0xff;
+    d.FrontFace.StencilFailOp = d.FrontFace.StencilDepthFailOp = d.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+    d.BackFace.StencilFailOp = d.BackFace.StencilDepthFailOp = d.BackFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+    d.FrontFace.StencilFunc = d.BackFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
+    state.Reset();
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilState(&d, state.GetAddressOf())));
+    CHECK(!depthStencilStateMayWrite(state.Get()));
+
+    // Any potentially mutating face/op is conservatively treated as a writer.
+    d.BackFace.StencilDepthFailOp = D3D11_STENCIL_OP_INCR;
+    state.Reset();
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilState(&d, state.GetAddressOf())));
+    CHECK(depthStencilStateMayWrite(state.Get()));
+
+    // A zero write mask makes even non-KEEP stencil operations non-mutating.
+    d.StencilWriteMask = 0;
+    state.Reset();
+    REQUIRE(SUCCEEDED(device->CreateDepthStencilState(&d, state.GetAddressOf())));
+    CHECK(!depthStencilStateMayWrite(state.Get()));
+
+    // Only source-depth draws invalidate a clean matching stand-in. Indirect
+    // draws are deliberately conservative even when the bound state is read-only.
+    CHECK(depthStandInNeedsRefresh(true, true, false, false, true));
+    CHECK(!depthStandInNeedsRefresh(true, true, false, false, false));
+    CHECK(depthStandInNeedsRefresh(true, true, false, true, false));
+    CHECK(!depthStandInNeedsRefresh(false, true, false, true, true));
+    CHECK(!depthStandInNeedsRefresh(true, false, false, true, true));
+    CHECK(!depthStandInNeedsRefresh(true, true, true, true, true));
+    return 0;
+}
+
 static D3D11_VIEWPORT currentViewport() {
     D3D11_VIEWPORT v{}; UINT n = 1; e.ctx->RSGetViewports(&n, &v); return v;
 }
@@ -367,6 +418,7 @@ static FrameResult frame(bool motion = true, bool anchor = true, ID3D11PixelShad
 static bool sameVp(const D3D11_VIEWPORT& a, float x, float y) { return a.TopLeftX == x && a.TopLeftY == y && a.Width == float(W) && a.Height == float(H); }
 
 int main() {
+    // ---------------------------------------------------------------- Pass 240 depth stand-in policy
     // ---------------------------------------------------------------- device
     WNDCLASSW wc{}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"fc4_direct_dlaa_test";
     RegisterClassW(&wc);
@@ -378,6 +430,7 @@ int main() {
     const D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
     REQUIRE(SUCCEEDED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &fl, 1, D3D11_SDK_VERSION, &sd,
         e.chain.GetAddressOf(), e.device.GetAddressOf(), nullptr, e.ctx.GetAddressOf())));
+    REQUIRE(testDepthStandInPolicy(e.device.Get()) == 0);
 
     // ---------------------------------------------------------------- shaders (identities from bytecode)
     auto vsb = compile("float4 main(uint id:SV_VertexID):SV_Position{float2 uv=float2((id<<1)&2,id&2);return float4(uv*float2(2,-2)+float2(-1,1),0.5,1);}", "vs_5_0");

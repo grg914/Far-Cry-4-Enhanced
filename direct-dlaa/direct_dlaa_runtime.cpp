@@ -1,6 +1,7 @@
 // Direct DLAA route — Windows runtime. See direct_dlaa_runtime.hpp.
 #include "direct_dlaa_runtime.hpp"
 #include "af16_scope.hpp"
+#include "depth_standin_policy.hpp"
 #include "motion_census.hpp"
 #include "motion_producer_probe.hpp"
 #include "motion_hybrid_shader.hpp"
@@ -2300,23 +2301,15 @@ void stencilForDraw() noexcept;
 // write depth or stencil makes the stand-in stale (refilled, with its
 // stencil, before its next use). `always`: indirect draws, not inspected.
 inline void selfDepthDraw(bool always) noexcept {
-    if (!gR->selfDepth || (!always && !gDssWrites) || gR->selfDepth != gR->fullDepthSource || gR->fullDepthDirty) return;
+    if (!depthStandInNeedsRefresh(gR->selfDepth != nullptr, gR->selfDepth == gR->fullDepthSource, gR->fullDepthDirty, always, gDssWrites)) return;
     gR->fullDepthDirty = true;
     if (gR->fullDepth) dropStencil(gR->fullDepth.Get());
-}
-bool dssWrites(ID3D11DepthStencilState* s) noexcept {
-    if (!s) return true; // default state: depth test and write on
-    D3D11_DEPTH_STENCIL_DESC d{}; s->GetDesc(&d);
-    if (d.DepthEnable && d.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ALL) return true;
-    if (!d.StencilEnable || !d.StencilWriteMask) return false;
-    auto ops = [](const D3D11_DEPTH_STENCILOP_DESC& o) { return o.StencilFailOp != D3D11_STENCIL_OP_KEEP || o.StencilDepthFailOp != D3D11_STENCIL_OP_KEEP || o.StencilPassOp != D3D11_STENCIL_OP_KEEP; };
-    return ops(d.FrontFace) || ops(d.BackFace);
 }
 void STDMETHODCALLTYPE hkOMSetDepthStencilState(ID3D11DeviceContext* c, ID3D11DepthStencilState* s, UINT ref) {
     oOMSetDepthStencilState(c, s, ref);
     // Every call on the render context, ours included, so the flag always
     // matches the bound state (the runtime's blits restore the game's).
-    if (gCfg.quality && gR && c == gR->ctx.Get()) gDssWrites = dssWrites(s);
+    if (gCfg.quality && gR && c == gR->ctx.Get()) gDssWrites = depthStencilStateMayWrite(s);
 }
 void STDMETHODCALLTYPE hkDrawAuto(ID3D11DeviceContext* c) {
     if (gCfg.quality && onRender(c)) selfDepthDraw(true);
