@@ -1,3 +1,12 @@
+## Pass 244: rows on every menu opening, settings saved
+
+The 6d46da6 trial showed the game creates a new options page object each time the menu opens
+(found 20-40 s apart), so rows vanished and changes went to the unswapped object; and the
+settings file next to d3d11.dll could not be written (`saved=0`). Now the regions where pages
+were found are rescanned every 250 ms (whole address space every 15 s, 1-3 s of idle CPU),
+`menu_page at=... region=...` logs each find, and the file lives in
+`%LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini` (`menu_save_failed ... err=` on failure).
+
 ## Pass 243: mode "Désactivé"
 
 The DLSS mode row gains a sixth choice, "Désactivé (jeu d'origine)" (`dlss_mode=5` in

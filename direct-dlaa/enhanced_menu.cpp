@@ -52,15 +52,14 @@ namespace {
 using namespace detail;
 
 // ------------------------------------------------------------- settings file
+// %LOCALAPPDATA%\FarCry4Enhanced\fc4-enhanced-menu.ini: the game folder may
+// not be writable for the game (the 6d46da6 trial saved nothing there).
 bool settingsPath(wchar_t* path, size_t cap) noexcept {
-    HMODULE self{};
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            reinterpret_cast<LPCWSTR>(&settingsPath), &self)) return false;
-    const DWORD n = GetModuleFileNameW(self, path, DWORD(cap));
-    if (!n || n >= cap) return false;
-    wchar_t* slash = std::wcsrchr(path, L'\\');
-    if (!slash || size_t(slash + 1 - path) + 24 >= cap) return false;
-    wcscpy_s(slash + 1, cap - size_t(slash + 1 - path), L"fc4-enhanced-menu.ini");
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", path, DWORD(cap));
+    if (!n || n + 48 >= cap || path[1] != L':') return false;
+    wcscat_s(path, cap, L"\\FarCry4Enhanced");
+    CreateDirectoryW(path, nullptr);  // usually exists (work folder)
+    wcscat_s(path, cap, L"\\fc4-enhanced-menu.ini");
     return true;
 }
 
@@ -201,7 +200,9 @@ unsigned scanRegion(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2,
     const size_t limit = n > 0x128 / 8 ? n - 0x128 / 8 : 0;
     for (size_t i = 0; i < limit; ++i) {
         if (p[i] != vtable || p[i + 0x128 / 8] != vtable2) continue;
-        if (InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(p + i), LONG64(mine), LONG64(vtable)) == LONG64(vtable)) ++hits;
+        if (InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(p + i), LONG64(mine), LONG64(vtable)) == LONG64(vtable)) {
+            ++hits; logLine("menu_page at=%p region=%p size=0x%zx", static_cast<void*>(p + i), static_cast<void*>(p), n * sizeof(uintptr_t));
+        }
     }
     return hits;
 }
@@ -212,28 +213,54 @@ unsigned guardedScan(uintptr_t* p, size_t n, uintptr_t vtable, uintptr_t vtable2
     return scanRegion(p, n, vtable, vtable2, mine);
 #endif
 }
-unsigned scanOnce() noexcept {
+// Regions where page objects were found: the game re-creates the options
+// page each time the menu opens, usually in the same heap region, so those
+// are rescanned every 250 ms and the whole address space every 15 s.
+constexpr unsigned kHotMax = 16;
+uintptr_t gHot[kHotMax]{}; size_t gHotSize[kHotMax]{}; unsigned gHotCount = 0;
+void rememberHot(uintptr_t base, size_t size) noexcept {
+    for (unsigned i = 0; i < gHotCount; ++i) if (gHot[i] == base) { gHotSize[i] = size; return; }
+    const unsigned slot = gHotCount < kHotMax ? gHotCount++ : base % kHotMax;
+    gHot[slot] = base; gHotSize[slot] = size;
+}
+unsigned scanOnce(bool hotOnly) noexcept {
     const uintptr_t vtable = uintptr_t(gBase + kRvaVtable), vtable2 = uintptr_t(gBase + kRvaVtable2), mine = uintptr_t(&gTable[0]);
     unsigned hits = 0;
     MEMORY_BASIC_INFORMATION m{};
+    if (hotOnly) {
+        for (unsigned i = 0; i < gHotCount; ++i) {
+            // The region may have been released since: check it again first.
+            if (VirtualQuery(reinterpret_cast<void*>(gHot[i]), &m, sizeof(m)) != sizeof(m) || m.State != MEM_COMMIT ||
+                m.Type != MEM_PRIVATE || !readable(m.Protect) || uintptr_t(m.BaseAddress) != gHot[i]) continue;
+            hits += guardedScan(static_cast<uintptr_t*>(m.BaseAddress), m.RegionSize / sizeof(uintptr_t), vtable, vtable2, mine);
+        }
+        return hits;
+    }
     for (uintptr_t at = 0x10000; at < 0x7FFFFFFF0000ull && VirtualQuery(reinterpret_cast<void*>(at), &m, sizeof(m)) == sizeof(m);
          at = uintptr_t(m.BaseAddress) + m.RegionSize) {
         if (m.State != MEM_COMMIT || m.Type != MEM_PRIVATE || !readable(m.Protect) || m.RegionSize < 0x200) continue;
-        hits += guardedScan(static_cast<uintptr_t*>(m.BaseAddress), m.RegionSize / sizeof(uintptr_t), vtable, vtable2, mine);
+        const unsigned found = guardedScan(static_cast<uintptr_t*>(m.BaseAddress), m.RegionSize / sizeof(uintptr_t), vtable, vtable2, mine);
+        if (found) rememberHot(uintptr_t(m.BaseAddress), m.RegionSize);
+        hits += found;
     }
     return hits;
 }
 DWORD WINAPI scanThread(void*) {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_IDLE);
     Sleep(5000);
+    unsigned logged = 0;
     for (unsigned round = 0;; ++round) {
+        const bool full = round % 60 == 0;  // whole address space every 15 s (1-3 s of idle CPU)
         LARGE_INTEGER a{}, b{}, f{}; QueryPerformanceCounter(&a);
-        const unsigned hits = scanOnce();
+        const unsigned hits = scanOnce(!full);
         QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f);
         if (hits) gPages += hits;
-        if (hits || round < 3) logLine("menu_scan round=%u new_pages=%u pages=%u ms=%.0f", round, hits, gPages.load(), double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart));
-        // Every 3 s until a page is found, then every 20 s for new pages (pause menu).
-        Sleep(gPages.load() ? 20000 : 3000);
+        if ((hits || (full && round < 180)) && logged < 120) {
+            ++logged;
+            logLine("menu_scan round=%u full=%d new_pages=%u pages=%u hot=%u ms=%.1f", round, full ? 1 : 0, hits, gPages.load(), gHotCount,
+                double(b.QuadPart - a.QuadPart) * 1000.0 / double(f.QuadPart));
+        }
+        Sleep(250);
     }
 }
 
@@ -280,11 +307,13 @@ bool save(const Settings& s) noexcept {
         "dlss_mode=%d\r\ndlss_preset=%d\r\nreflex=%d\r\ncounter=%d\r\n", s.mode, s.preset, s.reflex, s.counter);
     if (n <= 0 || n >= int(sizeof(text))) return false;
     HANDLE f = CreateFileW(temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
+    if (f == INVALID_HANDLE_VALUE) { logLine("menu_save_failed create err=%lu", GetLastError()); return false; }
     DWORD w = 0;
     const BOOL ok = WriteFile(f, text, DWORD(n), &w, nullptr) && w == DWORD(n) && FlushFileBuffers(f);
     CloseHandle(f);
-    return ok && MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    if (!ok) { logLine("menu_save_failed write err=%lu", GetLastError()); DeleteFileW(temp); return false; }
+    if (!MoveFileExW(temp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { logLine("menu_save_failed move err=%lu", GetLastError()); return false; }
+    return true;
 }
 
 void applyPresetEnvironment(int preset) noexcept {
