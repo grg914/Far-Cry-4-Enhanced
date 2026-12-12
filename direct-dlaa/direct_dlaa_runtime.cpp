@@ -191,6 +191,11 @@ struct Render {
     RuntimeStats st{};
 };
 Render* gR{};
+// DLSS upscaling diagnostic (FC4_DIRECT_DLSS_DIAG=1): F9 cycles variants shown
+// after the FPS counter. 0 normal, 1 no small twins, 2 no compute twins,
+// 3 skip blended depth-tested draws into render-scale targets before the
+// anchor, 4 skip blended draws without depth test there.
+int gDiag{0}; bool gDiagKeys{}; bool gDiagKeyDown{};
 void markSmallDirty(ID3D11Resource* r) noexcept;
 void markSmallDirtyView(ID3D11View* v) noexcept;
 
@@ -874,6 +879,7 @@ void STDMETHODCALLTYPE hkDispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z
     c->CSGetShaderResources(0, 16, views);
     for (UINT i = 0; i < 16; ++i) {
         if (!views[i]) continue;
+        if (gDiag == 2 && !gR->fullPhase) continue;
         if (ID3D11ShaderResourceView* t = twinSrvForCompute(c, views[i])) { swapped[i] = t; mask |= 1u << i; }
     }
     if (mask) {
@@ -1415,7 +1421,7 @@ void roleDraw() noexcept;
 void beforeDraw() noexcept {
     roleDraw();
     if (gR->fullPhase) swapPublishedScene();
-    else if (gR->fullSizeSlots && gR->targetScaled) swapSmallViews();
+    else if (gR->fullSizeSlots && gR->targetScaled && gDiag != 1) swapSmallViews();
 }
 void roleDraw() noexcept {
     auto* ps = gR->currentPS;
@@ -1551,32 +1557,40 @@ bool depthTestedOrWritten() noexcept {
 inline void probeBeforeDraw() noexcept {
     if (gProbeOpen.load(std::memory_order_relaxed) && gR->vpJittered && gR->controller.mode() == Mode::armed && !depthTestedOrWritten()) probeScenePass();
 }
+bool diagSkip() noexcept {
+    if (gDiag < 3 || gR->fullPhase || !gR->targetScaled || gR->currentRole != roleNone) return false;
+    ComPtr<ID3D11BlendState> b; FLOAT f[4]; UINT m = 0; gR->ctx->OMGetBlendState(b.GetAddressOf(), f, &m);
+    if (!b) return false;
+    D3D11_BLEND_DESC d{}; b->GetDesc(&d);
+    if (!d.RenderTarget[0].BlendEnable) return false;
+    return gDiag == 3 ? depthTestedOrWritten() : !depthTestedOrWritten();
+}
 void STDMETHODCALLTYPE hkDraw(ID3D11DeviceContext* c, UINT a, UINT b) {
     if (!onRender(c)) { oDraw(c, a, b); return; }
     beforeDraw();
     probeBeforeDraw();
-    oDraw(c, a, b);
+    if (!diagSkip()) oDraw(c, a, b);
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexed(ID3D11DeviceContext* c, UINT a, UINT b, INT v) {
     if (!onRender(c)) { oDrawIndexed(c, a, b, v); return; }
     beforeDraw();
     probeBeforeDraw();
-    oDrawIndexed(c, a, b, v);
+    if (!diagSkip()) oDrawIndexed(c, a, b, v);
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, UINT e) {
     if (!onRender(c)) { oDrawInstanced(c, a, b, d, e); return; }
     beforeDraw();
     probeBeforeDraw();
-    oDrawInstanced(c, a, b, d, e);
+    if (!diagSkip()) oDrawInstanced(c, a, b, d, e);
     afterDraw();
 }
 void STDMETHODCALLTYPE hkDrawIndexedInstanced(ID3D11DeviceContext* c, UINT a, UINT b, UINT d, INT v, UINT e) {
     if (!onRender(c)) { oDrawIndexedInstanced(c, a, b, d, v, e); return; }
     beforeDraw();
     probeBeforeDraw();
-    oDrawIndexedInstanced(c, a, b, d, v, e);
+    if (!diagSkip()) oDrawIndexedInstanced(c, a, b, d, v, e);
     afterDraw();
 }
 
@@ -1712,11 +1726,20 @@ void onPresent(IDXGISwapChain* chain) noexcept {
     if (gR->controller.mode() == Mode::dead) { die(report.deviceLost ? "device_removed" : "backend_broken"); return; }
     if (gProbeOpen.load(std::memory_order_relaxed) && gR->controller.mode() == Mode::armed &&
         (++gProbeFrames >= kProbeFrames || gProbeLogged >= 96)) { closeProbe(); logLine("scene_probe_closed"); }
+    if (gDiagKeys) {
+        const bool down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+        if (down && !gDiagKeyDown) {
+            gDiag = (gDiag + 1) % 5;
+            char line[48]; std::snprintf(line, sizeof(line), "dlss_diag variant=%d\r\n", gDiag); logRaw(line);
+        }
+        gDiagKeyDown = down;
+    }
     if (gCfg.fpsOverlay) {
         // At the Present boundary, on the game's back buffer, state restored.
         static fc4native::FpsOverlay overlay;
         Inside inside;
         overlay.presented();
+        overlay.setTag(gDiagKeys ? gDiag : -1);
         overlay.draw(gR->device.Get(), gR->ctx.Get(), chain);
     }
     if (gR->controller.mode() != before) logLine(modeName(gR->controller.mode()));
@@ -1835,7 +1858,7 @@ HRESULT STDMETHODCALLTYPE hkCreateSwapChain(IDXGIFactory* f, IUnknown* dev, DXGI
 HRESULT install(ID3D11Device* device, IDXGISwapChain* chain, Backend* backend, const RuntimeConfig& cfg) noexcept {
     bool expected = false;
     if (!device || !backend || !gInstalled.compare_exchange_strong(expected, true)) return E_INVALIDARG;
-    gCfg = cfg; gBackend = backend;
+    gCfg = cfg; gBackend = backend; gDiagKeys = cfg.diag && cfg.quality;
     if (chain) noteDisplay(chain);
     const char* ids[roleCount]{cfg.shaders.motion, cfg.shaders.anchor, cfg.shaders.compose};
     for (int r = 0; r < roleCount; ++r) if (!hexToBytes(ids[r], gRoleHash[r])) { gDead = true; return E_INVALIDARG; }

@@ -70,7 +70,8 @@ struct RuntimeConfig {
     bool jitterScene{true};                   // Pass 205 default: jitter all full-extent passes until the anchor (false: only while main depth is bound)
     bool jitter{true};                        // false: DLAA evaluated with no viewport jitter (A/B trial)
     bool quality{false};                      // DLSS upscaling (Quality/Balanced/Performance): scene textures at `scale`, NGX upscales to the display size
-    float scale{2.f / 3.f};                   // render scale: 2/3 Quality, 0.58 Balanced, 0.5 Performance
+    float scale{2.f / 3.f};
+    bool diag{false};                         // F9 cycles DLSS upscaling diagnostic variants (shown after the FPS counter)                   // render scale: 2/3 Quality, 0.58 Balanced, 0.5 Performance
 };
 
 struct RuntimeStats {

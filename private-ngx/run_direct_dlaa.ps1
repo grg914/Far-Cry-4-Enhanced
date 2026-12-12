@@ -10,6 +10,7 @@ param(
     [ValidateSet('M','K')][string]$Preset = 'M',                     # K: lighter DLSS transformer preset
     [ValidateSet('DLAA','Qualite','Equilibre','Performance')][string]$Mode = 'DLAA',  # DLSS: scene at 2/3, 0.58 or 1/2, upscaled to the display
     [ValidateSet('Off','On','Boost')][string]$Reflex = 'Off',      # NVIDIA Reflex low latency (+ boost)
+    [switch]$Diag,                                    # DLSS: F9 cycles diagnostic variants 0-4 (digit after the FPS counter)
     [switch]$SansJitter,                              # A/B trial: DLAA with no viewport jitter
     [switch]$JitterScene,                             # default since Pass 205; kept for older command lines
     [switch]$JitterDepth,                             # old scope: jitter only while the main depth is bound
@@ -119,6 +120,7 @@ $vars = [ordered]@{
     FC4_DIRECT_DLAA_JITTER_SIGN_Y = $(if ($FlipJitterY) { '-1' } else { $null })
     FC4_DIRECT_DLAA_JITTER = $(if ($SansJitter) { '0' } else { $null })
     FC4_DIRECT_DLSS_MODE = $(if ($Mode -ne 'DLAA') { $Mode.ToLowerInvariant() } else { $null })
+    FC4_DIRECT_DLSS_DIAG = $(if ($Diag) { '1' } else { $null })
     FC4_DIRECT_REFLEX = $(switch ($Reflex) { 'On' { '1' } 'Boost' { '2' } default { $null } })
     FC4_DIRECT_DLAA_JITTER_SCOPE = $(if ($JitterDepth) { 'depth' } else { $null })
 }

@@ -169,6 +169,7 @@ void tryInstall(HRESULT hr, D3D_DRIVER_TYPE driver, UINT flags, ID3D11Device** d
     cfg.jitterSignY = sign(L"FC4_DIRECT_DLAA_JITTER_SIGN_Y");
     { wchar_t v[2]{}; cfg.jitter = !(GetEnvironmentVariableW(L"FC4_DIRECT_DLAA_JITTER", v, 2) == 1 && v[0] == L'0'); }
     { wchar_t v[2]{}; if (GetEnvironmentVariableW(L"FC4_DIRECT_REFLEX", v, 2) == 1 && v[0] >= L'1' && v[0] <= L'2') cfg.reflex = v[0] - L'0'; }
+    { wchar_t v[4]{}; cfg.diag = GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_DIAG", v, 4) == 1 && v[0] == L'1'; }
     // DLSS upscaling: jitter phases = 8 x (1/scale)^2 (DLSS guide).
     {
         wchar_t v[16]{}; const DWORD n = GetEnvironmentVariableW(L"FC4_DIRECT_DLSS_MODE", v, 16);
